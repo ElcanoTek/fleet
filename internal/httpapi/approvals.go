@@ -23,6 +23,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -165,36 +166,49 @@ type turnStagedCard struct {
 	args [sha256.Size]byte
 }
 
-// turnStagedFor returns the cards this turn already staged for toolName when
-// they form a batch (keepsTurnBatch), kept pending when the same tool is
-// staged again this turn. A card with the same arguments as rawInput is left
-// out, and forgotten, so it is superseded: the same call made twice in one
-// turn is a retry, and keeping both would leave two cards that each run it on
-// approval. Forgetting it keeps it out of later calls' kept lists, which
-// clients read as the cards still pending.
-func (a *approvalStager) turnStagedFor(toolName, toolCallID string, args [sha256.Size]byte) []string {
+// turnStagedFor splits the cards this turn already staged for toolName, when
+// they form a batch (keepsTurnBatch), into the ones to keep pending when the
+// same tool is staged again this turn and the twins: cards with the same
+// arguments, which are superseded, because the same call made twice in one
+// turn is a retry and keeping both would leave two cards that each run it on
+// approval. It changes nothing; forgetTwins does, once they were superseded.
+func (a *approvalStager) turnStagedFor(toolName string, args [sha256.Size]byte) (keep, twins []string) {
 	a.turnStagedMu.Lock()
 	defer a.turnStagedMu.Unlock()
-	var keep, replaced []string
-	var rest []turnStagedCard
 	for _, c := range a.turnStaged[toolName] {
-		if c.args != args {
-			keep = append(keep, c.id)
-			rest = append(rest, c)
+		if c.args == args {
+			twins = append(twins, c.id)
 		} else {
-			replaced = append(replaced, c.id)
+			keep = append(keep, c.id)
 		}
 	}
-	if a.turnStaged != nil {
-		a.turnStaged[toolName] = rest
+	return keep, twins
+}
+
+// forgetTwins records that toolCallID's call superseded twins, cards this
+// turn staged for toolName with the same arguments (ReplacedTurnCards), and
+// drops them from the turn's batch, so later calls' kept lists, which clients
+// read as the cards still pending, do not name them. Called only once the
+// supersede succeeded: a twin that is still pending stays known.
+func (a *approvalStager) forgetTwins(toolName, toolCallID string, twins []string) {
+	if len(twins) == 0 {
+		return
 	}
-	if len(replaced) > 0 && toolCallID != "" {
+	a.turnStagedMu.Lock()
+	defer a.turnStagedMu.Unlock()
+	var rest []turnStagedCard
+	for _, c := range a.turnStaged[toolName] {
+		if !slices.Contains(twins, c.id) {
+			rest = append(rest, c)
+		}
+	}
+	a.turnStaged[toolName] = rest
+	if toolCallID != "" {
 		if a.replacedByCall == nil {
 			a.replacedByCall = map[string][]string{}
 		}
-		a.replacedByCall[toolCallID] = replaced
+		a.replacedByCall[toolCallID] = twins
 	}
-	return keep
 }
 
 // ReplacedTurnCards implements agentcore.TurnCardReplacer: the cards this
@@ -1026,6 +1040,41 @@ func supersedesEarlierCards(toolName string) bool {
 	return toolName != tools.ScheduleTaskToolName
 }
 
+// supersedeOlderCards rejects the pending cards toolName already has in the
+// conversation, before this call's card is created (stage): every one from an
+// earlier turn, and, when the tool's cards form a batch (keepsTurnBatch), only
+// this turn's twins (turnStagedFor). A failure is logged and leaves them all
+// pending.
+func (a *approvalStager) supersedeOlderCards(toolName, toolCallID string, batch bool, key [sha256.Size]byte) {
+	var keep, twins []string
+	if batch {
+		keep, twins = a.turnStagedFor(toolName, key)
+	}
+	n, err := a.store.SupersedePendingApprovals(a.ctx, a.userEmail, a.conversationID, toolName, keep...)
+	if err != nil {
+		logging.From(a.ctx).Error("supersede approvals failed", "tool", safe.LogSafe(toolName), "conv_id", safe.LogSafe(a.conversationID), "err", err)
+		return
+	}
+	a.forgetTwins(toolName, toolCallID, twins)
+	if n == 0 {
+		return
+	}
+	a.rememberSuperseded(toolCallID, n)
+	// Tell the UI to mark the old card as resolved. The client already
+	// handles rejected approvals — this just nudges any open stream to
+	// refresh its approval state.
+	ev := map[string]any{
+		"tool":  toolName,
+		"count": n,
+	}
+	// The batch this turn staged stays pending: clients drop only the tool's
+	// cards NOT listed here (Codex P2 on #2231).
+	if len(keep) > 0 {
+		ev["kept_approval_ids"] = keep
+	}
+	a.emitUserScoped("tool.approval_superseded", ev)
+}
+
 // keepsTurnBatch reports whether the cards one turn stages for toolName form a
 // batch, kept pending together when the same tool is staged again in that
 // turn (stage, below), rather than each new card replacing the last.
@@ -1170,28 +1219,7 @@ func (a *approvalStager) stage(toolName, toolCallID, rawInput string, critical b
 		key = argsKey(rawInput)
 	}
 	if supersedesEarlierCards(toolName) {
-		var keep []string
-		if batch {
-			keep = a.turnStagedFor(toolName, toolCallID, key)
-		}
-		if n, err := a.store.SupersedePendingApprovals(a.ctx, a.userEmail, a.conversationID, toolName, keep...); err != nil {
-			logging.From(a.ctx).Error("supersede approvals failed", "tool", safe.LogSafe(toolName), "conv_id", safe.LogSafe(a.conversationID), "err", err)
-		} else if n > 0 {
-			a.rememberSuperseded(toolCallID, n)
-			// Tell the UI to mark the old card as resolved. The client
-			// already handles rejected approvals — this just nudges any
-			// open stream to refresh its approval state.
-			ev := map[string]any{
-				"tool":  toolName,
-				"count": n,
-			}
-			// The batch this turn staged stays pending: clients drop only the
-			// tool's cards NOT listed here (Codex P2 on #2231).
-			if len(keep) > 0 {
-				ev["kept_approval_ids"] = keep
-			}
-			a.emitUserScoped("tool.approval_superseded", ev)
-		}
+		a.supersedeOlderCards(toolName, toolCallID, batch, key)
 	}
 
 	seat := a.seatFor(toolName)

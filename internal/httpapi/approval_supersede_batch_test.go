@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"testing"
@@ -18,11 +19,16 @@ type supersedeBatchStore struct {
 	tools      []string
 	keeps      [][]string
 	superseded int64
+	failOnce   bool
 }
 
 func (s *supersedeBatchStore) SupersedePendingApprovals(_ context.Context, _, _, tool string, keep ...string) (int64, error) {
 	s.tools = append(s.tools, tool)
 	s.keeps = append(s.keeps, slices.Clone(keep))
+	if s.failOnce {
+		s.failOnce = false
+		return 0, errors.New("database unavailable")
+	}
 	return s.superseded, nil
 }
 
@@ -286,5 +292,31 @@ func TestCanonicalArgs(t *testing.T) {
 		if canonicalArgs(tc.a) == canonicalArgs(tc.b) {
 			t.Errorf("%s and %s read as the same call", tc.a, tc.b)
 		}
+	}
+}
+
+// When superseding fails, the twin is still pending, so the stager keeps
+// knowing it: it is not reported as replaced (the critical gate would forget a
+// live card) and a later call still keeps it (Codex P2 on #2261).
+func TestStage_FailedSupersedeKeepsTheTwinKnown(t *testing.T) {
+	batchPolicy(t)
+	st := &supersedeBatchStore{}
+	a := &approvalStager{ctx: context.Background(), store: st, conversationID: "c1", userEmail: "u@e.com", sink: &eventSink{}}
+	const tool = "mcp_magnite_publisher_mcp_mgpub_update_rtb_rule"
+	if _, err := a.StageCritical(tool, "call-1", `{"deal_id":1}`); err != nil {
+		t.Fatal(err)
+	}
+	st.failOnce = true
+	if _, err := a.StageCritical(tool, "call-2", `{"deal_id":1}`); err != nil {
+		t.Fatal(err)
+	}
+	if got := a.ReplacedTurnCards("call-2"); len(got) != 0 {
+		t.Fatalf("ReplacedTurnCards(call-2) = %v after a failed supersede, want none", got)
+	}
+	if _, err := a.StageCritical(tool, "call-3", `{"deal_id":3}`); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := st.keeps[2], []string{"ap-1", "ap-2"}; !slices.Equal(got, want) {
+		t.Fatalf("a later call kept %v, want %v (the twin was never superseded)", got, want)
 	}
 }
