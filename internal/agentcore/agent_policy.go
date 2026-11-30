@@ -114,12 +114,13 @@ type AgentPolicy struct {
 	// it runs outside the audit gate, so an entry whose describer is critical
 	// is dropped (see CardDescriberProblems). Empty = every card is generic.
 	CriticalToolCardDescribers map[string]string
-	// CriticalToolResume lists critical suffixes whose approval cards, once
-	// they reach a terminal outcome (approved with its result recorded,
-	// declined, or timed out), start one new agent turn in the conversation
-	// so the agent can verify the outcome and carry on without the user
-	// typing (docs/RESUME-AFTER-APPROVAL.md). Matched by suffix exactly like
-	// CriticalToolSuffixes. Members must be critical suffixes; see
+	// CriticalToolResume lists the tools whose approval cards, once they
+	// reach a terminal outcome (approved with its result recorded, declined,
+	// or timed out), start one new agent turn in the conversation so the agent
+	// can verify the outcome and carry on without the user typing
+	// (docs/RESUME-AFTER-APPROVAL.md). A member is a critical suffix, matched
+	// by suffix exactly like CriticalToolSuffixes, or the exact name of one of
+	// fleet's own card-staging tools (gatedCardTools); see
 	// ResumeAfterApprovalProblems. Empty = no turn ever starts on its own, as
 	// before.
 	CriticalToolResume []string
@@ -263,9 +264,11 @@ var (
 	// Empty by default: no card is described.
 	activeCardDescribers = map[string]string{}
 	// activeResume is the set of critical suffixes whose resolved cards start
-	// a resume turn, and activeResumeMaxPerHour its per-conversation cap.
-	// Empty by default: no turn starts without user input.
+	// a resume turn, activeResumeExact the tools of gatedCardTools that do (by
+	// exact name), and activeResumeMaxPerHour the per-conversation cap. Empty
+	// by default: no turn starts without user input.
 	activeResume           = map[string]bool{}
+	activeResumeExact      = map[string]bool{}
 	activeResumeMaxPerHour = DefaultResumeMaxPerHour
 	// activeGroupApproval is the set of critical suffixes whose cards join
 	// their turn's approval group. Empty by default: every card stands alone.
@@ -347,8 +350,8 @@ func ConfigureAgentPolicy(p AgentPolicy) {
 	describers, describerProblems := buildCardDescribers(p.CriticalToolCardDescribers, critical, parallel)
 	activeCardDescribers = describers
 
-	resume, resumeMax, resumeProblems := buildResumeSet(p, seen)
-	activeResume, activeResumeMaxPerHour = resume, resumeMax
+	resume, resumeExact, resumeMax, resumeProblems := buildResumeSet(p, seen)
+	activeResume, activeResumeExact, activeResumeMaxPerHour = resume, resumeExact, resumeMax
 
 	group, groupProblems := buildStagedCardSuffixSet("critical_tool_group_approval", p.CriticalToolGroupApproval, p.CriticalToolModes, seen)
 	activeGroupApproval = group

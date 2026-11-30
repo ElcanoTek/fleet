@@ -1,7 +1,8 @@
 # Resume after approval: the agent carries on once a card is settled
 
 Design note for `agent_policy.critical_tool_resume`: a bundle can say that,
-for chosen critical tools, a settled approval card starts one new agent turn in
+for chosen critical tools (or fleet's own tools that stage cards for some of
+their calls), a settled approval card starts one new agent turn in
 the conversation, so the agent verifies the outcome and continues without the
 user typing. Recorded as
 [ADR-0083](adr/0083-a-settled-approval-card-may-start-a-turn.md), because it
@@ -34,10 +35,36 @@ agent_policy:
 
 - Suffix matching exactly like `critical_tools` (the tool name equals the
   suffix or ends in `_<suffix>`, so a named-account variant is covered).
-- A member that is not a critical suffix, or whose `critical_tool_modes` entry
-  is `notify`, stages no card and so could never resume: boot drops it with a
-  log line, and `fleet validate-config` reports it in the `agent_policy` floor
-  check (`agentcore.ResumeAfterApprovalProblems`, the same code). So is a cap
+- **fleet's own card-staging tools opt in by name.** `playwright_browser`,
+  `connector_studio`, `bash` and `chat_patrol` stage a card for some of their
+  calls without being critical: a browser step that changes a page (`fill`,
+  `click`, `press`, `select`), a connector or patrol change, a risky shell
+  command (`agentcore/interactive_gates.go`). Listing one of them resumes after
+  those cards, so an agent whose click was approved goes on to check what it
+  did:
+
+  ```yaml
+  agent_policy:
+    critical_tool_resume: [playwright_browser, connector_studio]
+  ```
+
+  Such a member matches the tool's name exactly, not as a suffix, because the
+  entry names fleet's tool and a suffix would reach an MCP tool ending in the
+  same word (`mcp_tools_bash`). Listing the tool in `critical_tools` as well
+  was the only way before, and it costs more than it buys: in chat its own
+  gate still decides which calls get a card (the critical gate leaves these
+  four to their gates), but a scheduled run then holds every call of it until
+  its audit passes, and the suffix makes every MCP tool ending in the same
+  name critical. A member that is also in `critical_tools` keeps the suffix
+  rule; in `notify` mode it is kept for fleet's own tool by its exact name,
+  since that tool's gate still stages cards. The handler-only tools
+  (`schedule_task`, `manage_tasks`, `preview_email`,
+  `suggest_advanced_model`) cannot opt in: their cards never resume.
+- A member that is neither a critical suffix nor one of those four tools, or
+  whose `critical_tool_modes` entry is `notify`, stages no card and so could
+  never resume: boot drops it with a log line, and `fleet validate-config`
+  reports it in the `agent_policy` floor check
+  (`agentcore.ResumeAfterApprovalProblems`, the same code). So is a cap
   outside 1–60, which falls back to the default.
 - Installed at boot from `cmd/fleet/main.go` like every other `agent_policy`
   value. The scheduled `fleet run` path stages no cards and does not install

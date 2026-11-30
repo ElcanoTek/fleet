@@ -436,10 +436,14 @@ remote_mcp_catalog: []
 #                               coalesce into one turn; a running turn queues
 #                               it; nothing starts on its own after a restart.
 #                               Every member must be in critical_tools (and not
-#                               notify mode). Absent = no turn ever starts on
-#                               its own. See docs/RESUME-AFTER-APPROVAL.md.
-#                               Example:
-#                                 critical_tool_resume: [create_deal, update_deal]
+#                               notify mode), or be one of fleet's own tools
+#                               that stage a card for some calls, named
+#                               exactly: playwright_browser, connector_studio
+#                               (a step that changes a page, a connector
+#                               change), bash (a risky command), chat_patrol.
+#                               Absent = no turn ever starts on its own. See
+#                               docs/RESUME-AFTER-APPROVAL.md. Example:
+#                                 critical_tool_resume: [create_deal, update_deal, playwright_browser]
 #   critical_tool_resume_max_per_hour:
 #                               OPTIONAL cap on automatic resumes per
 #                               conversation in a rolling hour (1-60; absent =
