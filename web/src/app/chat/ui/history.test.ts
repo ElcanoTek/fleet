@@ -1166,6 +1166,17 @@ describe("historyToMessages: when a message was stored", () => {
     expect(reply.dbId).toBeGreaterThanOrEqual(5);
   });
 
+  it("gives a steered message no time: its row is written when the turn ends", () => {
+    const messages = historyToMessages([
+      { id: 1, role: "user", type: "text", content: { text: "start" }, created_at: at },
+      { id: 2, role: "user", type: "text", content: { text: "also check Q3", steered: true }, created_at: at + 600 },
+      { id: 3, role: "assistant", type: "text", content: { text: "Done." }, created_at: at + 600 },
+    ]);
+    const steer = messages.find((m) => m.steered);
+    expect(steer?.content).toBe("also check Q3");
+    expect(steer?.createdAt).toBeUndefined();
+  });
+
   it("leaves the time unset when the server sent none", () => {
     const bare = entries.map(({ created_at: _unused, ...e }) => e);
     for (const m of historyToMessages(bare)) expect(m.createdAt).toBeUndefined();

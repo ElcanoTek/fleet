@@ -2416,7 +2416,8 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
       const text = (p.text ?? "").trim();
       if (!text) return;
       // When the message was sent (Unix seconds on the frame). A steer frame
-      // carries none and is live, so it is now.
+      // carries none, and a steered bubble shows no time: its row is stored
+      // when the turn ends, so a reload could not show the same one.
       const sentAt =
         typeof p.created_at === "number" && p.created_at > 0 ? p.created_at * 1000 : undefined;
       const senderEmail =
@@ -2462,7 +2463,6 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
             return current;
           const bubble = {
             id: allocMessageIds(),
-            createdAt: sentAt ?? Date.now(),
             role: "user" as const,
             content: text,
             ...(senderEmail ? { senderEmail } : {}),

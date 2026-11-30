@@ -193,7 +193,9 @@ quando é de outro ano. Passe o cursor sobre a hora para ver a data completa, os
 segundos e o fuso horário. As horas são mostradas no seu próprio fuso horário. Uma
 mensagem que enviou enquanto outro turno ainda decorria mostra quando o
 assistente começou a tratá-la, e uma resposta que ainda está a ser escrita ainda
-não tem hora. As mensagens copiadas para uma ramificação mantêm as horas originais.
+não tem hora. Uma mensagem que o assistente integrou num turno que já estava a
+decorrer não tem hora própria; a hora da resposta abrange-a. As mensagens copiadas
+para uma ramificação mantêm as horas originais.
 
 As conversas longas ocultam os turnos mais antigos em **Mostrar N turnos anteriores**; um minimapa na margem permite saltar entre mensagens (fica oculto na vista de painel).
 

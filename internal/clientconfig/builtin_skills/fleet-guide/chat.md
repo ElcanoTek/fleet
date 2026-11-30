@@ -694,7 +694,9 @@ the time alone; an older one adds the day, and the year once it is from another
 year. Hover the time for the full date, the seconds and the time zone. Times are
 shown in your own time zone. A message you sent while another turn was still
 running shows when the assistant started on it, and a reply that is still being
-written has no time yet. Messages copied into a branch keep their original times.
+written has no time yet. A message the assistant took into a turn that was
+already running has no time of its own; the reply's time covers it. Messages
+copied into a branch keep their original times.
 
 Long conversations collapse their older turns behind **Show N earlier turns**,
 and a minimap along the edge lets you jump between messages (it is hidden in

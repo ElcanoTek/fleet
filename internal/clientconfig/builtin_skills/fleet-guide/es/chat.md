@@ -192,8 +192,10 @@ de hoy muestra solo la hora; uno anterior añade el día, y el año cuando es de
 año. Pasa el cursor sobre la hora para ver la fecha completa, los segundos y la
 zona horaria. Las horas se muestran en tu propia zona horaria. Un mensaje que
 enviaste mientras otro turno seguía en curso muestra cuándo empezó el asistente
-con él, y una respuesta que aún se está escribiendo todavía no tiene hora. Los
-mensajes copiados a una rama conservan sus horas originales.
+con él, y una respuesta que aún se está escribiendo todavía no tiene hora. Un
+mensaje que el asistente incorporó a un turno que ya estaba en curso no tiene hora
+propia; la hora de la respuesta lo cubre. Los mensajes copiados a una rama
+conservan sus horas originales.
 
 Las conversaciones largas ocultan los turnos más antiguos tras **Mostrar N turnos anteriores**; un minimapa en el borde permite saltar entre mensajes (se oculta en la vista de panel).
 

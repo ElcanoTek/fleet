@@ -1467,7 +1467,9 @@ export function historyToMessages(entries: HistoryEntry[]): Message[] {
       messages.push({
         id: nextId++,
         dbId: e.id,
-        createdAt: entryTime(e),
+        // A steered message is stored with the rest of its turn, when the turn
+        // ends, so its row's time is not when it was sent: it shows none.
+        createdAt: userContent.steered === true ? undefined : entryTime(e),
         role: "user",
         content: String(userContent.text ?? ""),
         ...(senderEmail ? { senderEmail } : {}),
