@@ -354,6 +354,16 @@ type SupersedeReporter interface {
 	SupersededCount(toolCallID string) int64
 }
 
+// TurnCardReplacer is implemented by a stager that can say which cards this
+// turn staged a call's card replaced: the same call made again in one turn
+// supersedes its earlier card. The critical gate drops those from
+// stagedCriticalApprovals, so it never blocks or names a card that was
+// rejected. Known as soon as the stager has superseded them, even when it then
+// failed to create the new card.
+type TurnCardReplacer interface {
+	ReplacedTurnCards(toolCallID string) []string
+}
+
 // CriticalStager is implemented by a stager that treats the cards the
 // critical-tool gate stages as a batch: a later call to the same tool in the
 // same turn keeps them pending instead of superseding them. The gate uses it

@@ -111,6 +111,9 @@ func TestStagerOffersCriticalStaging(t *testing.T) {
 	if _, ok := stager.(agentcore.CriticalStager); !ok {
 		t.Fatal("approvalStager must implement agentcore.CriticalStager, or the critical gate stages through plain Stage and batches are superseded")
 	}
+	if _, ok := stager.(agentcore.TurnCardReplacer); !ok {
+		t.Fatal("approvalStager must implement agentcore.TurnCardReplacer, or the critical gate keeps a replaced card in its turn ledger")
+	}
 }
 
 // The superseded event names the batch it kept, so clients drop only the
@@ -248,6 +251,12 @@ func TestStage_SameCallTwiceInOneTurnSupersedesItsTwin(t *testing.T) {
 			stage("call-3", `{ "n": 1e400, "url": "https://a.example", "action": "probe_http" }`)
 			if got, want := st.keeps[2], []string{"ap-2"}; !slices.Equal(got, want) {
 				t.Fatalf("a repeat of call-1 kept %v, want %v (its twin superseded, the other action kept)", got, want)
+			}
+			if got := a.ReplacedTurnCards("call-3"); !slices.Equal(got, []string{"ap-1"}) {
+				t.Fatalf("ReplacedTurnCards(call-3) = %v, want [ap-1]", got)
+			}
+			if got := a.ReplacedTurnCards("call-2"); len(got) != 0 {
+				t.Fatalf("ReplacedTurnCards(call-2) = %v, want none", got)
 			}
 			// A fourth, different call keeps everything still pending this turn.
 			stage("call-4", `{"action":"probe_http","url":"https://c.example"}`)

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/ElcanoTek/fleet/internal/tools"
@@ -326,6 +327,7 @@ func (o *orchestrationState) checkCriticalToolApproval(toolName, toolCallID, raw
 		stage = batch.StageCritical
 	}
 	id, err := stage(toolName, toolCallID, rawInput)
+	o.forgetReplacedCriticalCards(toolCallID)
 	if refused := stageRefusal(err); refused != "" {
 		return true, refused
 	}
@@ -374,6 +376,28 @@ func supersededNote(sink ApprovalStager, toolCallID string) string {
 	}
 	return fmt.Sprintf(" Staging it REPLACED %d older pending card(s) for this same tool (from an earlier turn, or from earlier in this turn): those were "+
 		"rejected as superseded and will NOT run. Tell the user they are gone; never describe them as waiting for approval.", n)
+}
+
+// forgetReplacedCriticalCards drops from stagedCriticalApprovals the cards
+// this turn staged that toolCallID's card replaced (TurnCardReplacer): they
+// were rejected, so they must not block the next write or be named as
+// waiting. Caller holds o.mu.
+func (o *orchestrationState) forgetReplacedCriticalCards(toolCallID string) {
+	replacer, ok := o.approvalSink.(TurnCardReplacer)
+	if !ok {
+		return
+	}
+	replaced := replacer.ReplacedTurnCards(toolCallID)
+	if len(replaced) == 0 {
+		return
+	}
+	kept := o.stagedCriticalApprovals[:0]
+	for _, staged := range o.stagedCriticalApprovals {
+		if !slices.Contains(replaced, staged.approvalID) {
+			kept = append(kept, staged)
+		}
+	}
+	o.stagedCriticalApprovals = kept
 }
 
 // pendingApprovalOnSameServer reports an already-staged critical action from the

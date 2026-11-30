@@ -148,6 +148,10 @@ type approvalStager struct {
 	// (turnStagedFor). Guarded by turnStagedMu.
 	turnStagedMu sync.Mutex
 	turnStaged   map[string][]turnStagedCard
+	// replacedByCall maps a staged call's tool_call_id to the cards this turn
+	// staged that its card replaced (the same call made again), for
+	// ReplacedTurnCards. Guarded by turnStagedMu.
+	replacedByCall map[string][]string
 	// supersededByCall maps a staged call's tool_call_id to how many older
 	// pending cards its card replaced, so the gate can tell the model which
 	// cards will no longer run (SupersededCount). Guarded by turnStagedMu.
@@ -168,21 +172,38 @@ type turnStagedCard struct {
 // turn is a retry, and keeping both would leave two cards that each run it on
 // approval. Forgetting it keeps it out of later calls' kept lists, which
 // clients read as the cards still pending.
-func (a *approvalStager) turnStagedFor(toolName string, args [sha256.Size]byte) []string {
+func (a *approvalStager) turnStagedFor(toolName, toolCallID string, args [sha256.Size]byte) []string {
 	a.turnStagedMu.Lock()
 	defer a.turnStagedMu.Unlock()
-	var keep []string
+	var keep, replaced []string
 	var rest []turnStagedCard
 	for _, c := range a.turnStaged[toolName] {
 		if c.args != args {
 			keep = append(keep, c.id)
 			rest = append(rest, c)
+		} else {
+			replaced = append(replaced, c.id)
 		}
 	}
 	if a.turnStaged != nil {
 		a.turnStaged[toolName] = rest
 	}
+	if len(replaced) > 0 && toolCallID != "" {
+		if a.replacedByCall == nil {
+			a.replacedByCall = map[string][]string{}
+		}
+		a.replacedByCall[toolCallID] = replaced
+	}
 	return keep
+}
+
+// ReplacedTurnCards implements agentcore.TurnCardReplacer: the cards this
+// turn staged that the card staged for toolCallID replaced, because they were
+// the same call (nil when none).
+func (a *approvalStager) ReplacedTurnCards(toolCallID string) []string {
+	a.turnStagedMu.Lock()
+	defer a.turnStagedMu.Unlock()
+	return append([]string(nil), a.replacedByCall[toolCallID]...)
 }
 
 func (a *approvalStager) rememberTurnStaged(toolName, approvalID string, args [sha256.Size]byte) {
@@ -1151,7 +1172,7 @@ func (a *approvalStager) stage(toolName, toolCallID, rawInput string, critical b
 	if supersedesEarlierCards(toolName) {
 		var keep []string
 		if batch {
-			keep = a.turnStagedFor(toolName, key)
+			keep = a.turnStagedFor(toolName, toolCallID, key)
 		}
 		if n, err := a.store.SupersedePendingApprovals(a.ctx, a.userEmail, a.conversationID, toolName, keep...); err != nil {
 			logging.From(a.ctx).Error("supersede approvals failed", "tool", safe.LogSafe(toolName), "conv_id", safe.LogSafe(a.conversationID), "err", err)

@@ -1,6 +1,7 @@
 package agentcore
 
 import (
+	"errors"
 	"strings"
 	"testing"
 )
@@ -125,5 +126,62 @@ func TestGatedToolsNameSupersededCards(t *testing.T) {
 				t.Fatalf("msg = %q, want no note when nothing was replaced", msg)
 			}
 		})
+	}
+}
+
+// replacingStager stages critical calls in order (ids from ids, or an error)
+// and says which of this turn's cards each call replaced.
+type replacingStager struct {
+	sentinelStager
+	ids      []string
+	errs     map[string]error
+	replaced map[string][]string
+	n        int
+}
+
+func (s *replacingStager) StageCritical(_, call, _ string) (string, error) {
+	if err := s.errs[call]; err != nil {
+		return "", err
+	}
+	s.n++
+	return s.ids[s.n-1], nil
+}
+
+func (s *replacingStager) ReplacedTurnCards(call string) []string { return s.replaced[call] }
+
+// A card the same call replaced in this turn was rejected, so the gate forgets
+// it: it no longer blocks another write to the same server under its id, and
+// when the replacement card could not be created nothing blocks at all
+// (Codex P2 on #2261).
+func TestCriticalGateForgetsReplacedTurnCards(t *testing.T) {
+	t.Cleanup(func() { ConfigureAgentPolicy(testFixturePolicy()) })
+	ConfigureAgentPolicy(AgentPolicy{CriticalToolSuffixes: []string{"update_rtb_rule", "delete_rtb_rule"}})
+	const update, del = "mcp_mg_update_rtb_rule", "mcp_mg_delete_rtb_rule"
+
+	sink := &replacingStager{ids: []string{"a1", "a2"}, replaced: map[string][]string{"call-2": {"a1"}}}
+	o := newOrchestrationState(NewLogSession())
+	o.setApprovalSink(sink)
+	for _, call := range []string{"call-1", "call-2"} {
+		if blocked, msg := o.checkCriticalToolApproval(update, call, `{"deal_id":1}`); !blocked || !strings.Contains(msg, "APPROVAL_REQUIRED") {
+			t.Fatalf("%s: blocked=%v msg=%q, want a staged card", call, blocked, msg)
+		}
+	}
+	blocked, msg := o.checkCriticalToolApproval(del, "call-3", `{"deal_id":1}`)
+	if !blocked || !strings.Contains(msg, "APPROVAL_BLOCKED") || !strings.Contains(msg, "approval_id=a2") || strings.Contains(msg, "a1") {
+		t.Fatalf("msg = %q, want the same-server write blocked by the live card a2, never the replaced a1", msg)
+	}
+
+	// The repeat replaced a1 but its own card failed: nothing is pending.
+	failing := &replacingStager{ids: []string{"b1", "b3"}, errs: map[string]error{"call-2": errors.New("db down")}, replaced: map[string][]string{"call-2": {"b1"}}}
+	o2 := newOrchestrationState(NewLogSession())
+	o2.setApprovalSink(failing)
+	if _, msg := o2.checkCriticalToolApproval(update, "call-1", `{"deal_id":1}`); !strings.Contains(msg, "APPROVAL_REQUIRED") {
+		t.Fatalf("msg = %q", msg)
+	}
+	if _, msg := o2.checkCriticalToolApproval(update, "call-2", `{"deal_id":1}`); !strings.Contains(msg, "Could not stage") {
+		t.Fatalf("msg = %q, want the staging failure", msg)
+	}
+	if _, msg := o2.checkCriticalToolApproval(del, "call-3", `{"deal_id":1}`); strings.Contains(msg, "APPROVAL_BLOCKED") {
+		t.Fatalf("msg = %q, want no block: the only card this turn staged was replaced", msg)
 	}
 }
