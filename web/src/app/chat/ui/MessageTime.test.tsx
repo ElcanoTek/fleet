@@ -58,6 +58,11 @@ describe("UserTurn", () => {
     expect(screen.getByTestId("message-time").getAttribute("datetime")).toBe(new Date(at).toISOString());
   });
 
+  it("shows no time for a message that was not sent", () => {
+    renderTurn(turn({ createdAt: at, notSent: true }));
+    expect(screen.queryByTestId("message-time")).toBeNull();
+  });
+
   it("shows no time for a message that has none", () => {
     renderTurn(turn({}));
     expect(screen.queryByTestId("message-time")).toBeNull();

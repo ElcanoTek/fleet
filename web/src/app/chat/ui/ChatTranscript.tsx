@@ -1680,6 +1680,9 @@ export const UserTurn = memo(function UserTurn({
   onResend?: (edited: string) => void;
   onResendMessage?: (messageId: number, edited: string) => void | Promise<void>;
 }) {
+  // A message that never reached the server was not sent, so it has no send
+  // time to show beside its "not sent" notice.
+  const sentAt = message.notSent ? undefined : message.createdAt;
   if (message.kind === APPROVAL_RESUME_KIND) {
     // fleet's own input for a turn it started after an approval card was
     // settled: a notice, never the user's bubble, and no Edit.
@@ -1722,7 +1725,7 @@ export const UserTurn = memo(function UserTurn({
     return (
       <>
         <SubmissionBubble submission={submission} raw={message.content} notSent={message.notSent} message={message} />
-        <MessageTime at={message.createdAt} align="end" />
+        <MessageTime at={sentAt} align="end" />
         <InjectedContextNote text={message.injectedContext} />
       </>
     );
@@ -1731,7 +1734,7 @@ export const UserTurn = memo(function UserTurn({
     return (
       <>
         <ReplyBubble reply={reply} notSent={message.notSent} message={message} />
-        <MessageTime at={message.createdAt} align="end" />
+        <MessageTime at={sentAt} align="end" />
         <InjectedContextNote text={message.injectedContext} />
       </>
     );
@@ -1746,7 +1749,7 @@ export const UserTurn = memo(function UserTurn({
         onResend={onResend}
         onResendMessage={onResendMessage}
       />
-      <MessageTime at={message.createdAt} align="end" />
+      <MessageTime at={sentAt} align="end" />
       {/* Below the bubble because that is where it sat in the prompt: fleet
           appends its context after the user's text. Renders nothing at all
           when the turn has none — including every row written before
