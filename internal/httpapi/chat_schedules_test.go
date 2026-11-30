@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -23,6 +25,8 @@ import (
 type scheduleFakeStore struct {
 	*fakeChatStore
 	schedules map[string]store.ChatSchedule
+	// refreshErrs fails that many RefreshClaimedPatrolInput calls first.
+	refreshErrs int
 }
 
 func newScheduleFakeStore() *scheduleFakeStore {
@@ -156,6 +160,33 @@ func (s *scheduleFakeStore) UpdateChatSchedule(_ context.Context, userEmail, con
 	sc.UpdatedAt = time.Now().Unix()
 	s.schedules[scheduleID] = sc
 	return &sc, nil
+}
+
+// RefreshClaimedPatrolInput gives a claimed patrol run its schedule's
+// definition as the fake holds it now, as the real store does.
+func (s *scheduleFakeStore) RefreshClaimedPatrolInput(_ context.Context, row *store.InputQueueRow) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.refreshErrs > 0 {
+		s.refreshErrs--
+		return errors.New("fake: schedule read failed")
+	}
+	if row.Mode != store.InputModePatrol {
+		return nil
+	}
+	parts := strings.Split(strings.TrimPrefix(row.ClientInputID, store.ChatPatrolInputKeyPrefix), ":")
+	sc, ok := s.schedules[parts[0]]
+	if !ok || len(parts) < 2 {
+		return nil
+	}
+	run, _ := strconv.Atoi(parts[1])
+	row.Message = store.ChatPatrolInputText(sc, run)
+	for i := range s.queue {
+		if s.queue[i].ID == row.ID {
+			s.queue[i].Message = row.Message
+		}
+	}
+	return nil
 }
 
 func (s *scheduleFakeStore) CancelChatSchedule(ctx context.Context, userEmail, convID, scheduleID string) (*store.ChatSchedule, error) {
@@ -337,6 +368,69 @@ func TestChatScheduleRoutes_AndPatrolDrain(t *testing.T) {
 	rec = doJSON(http.MethodDelete, "/conversations/"+conv.ID+"/schedules/"+createResp.Schedule.ID, "")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("DELETE schedule status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+}
+
+// TestPatrolRunLaunchesWithCurrentDefinition: the drain launches a patrol
+// run with its schedule's definition as it is at launch, not the text the
+// run waited in the queue with, so an edit made while it waited reaches it;
+// a failed read of the schedule launches nothing and puts the run back.
+func TestPatrolRunLaunchesWithCurrentDefinition(t *testing.T) {
+	t.Parallel()
+	st := newScheduleFakeStore()
+	eng := &patrolRecordingEngine{}
+	srv := newDefaultChatServer(t, eng, st)
+	defer srv.StopBackground()
+	ctx := context.Background()
+	const user = "trader@elcanotek.com"
+	conv, err := st.CreateConversation(ctx, user, "Patrol", "victoria", "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sc, err := st.CreateChatSchedule(ctx, store.ChatScheduleInput{ConversationID: conv.ID, UserEmail: user, Title: "Sweep", Prompt: "Check the OLD thing.", CronExpr: "0 9 * * *"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fire := models.ChatScheduleFire{ScheduleID: sc.ID, ConversationID: conv.ID, UserEmail: user, RunNumber: 3, FireID: "f1", Trigger: models.ChatScheduleTriggerSchedule}
+	if _, _, err := st.EnqueueInput(ctx, store.InputQueueRow{
+		ID: "q-patrol", ConversationID: conv.ID, UserEmail: user, ClientInputID: store.ChatScheduleInputKey(fire),
+		Message: store.ChatPatrolInputText(*sc, 3), Attachments: "[]", Mode: store.InputModePatrol,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	newPrompt := "Check the NEW thing."
+	if _, err := st.UpdateChatSchedule(ctx, user, conv.ID, sc.ID, store.ChatSchedulePatch{Prompt: &newPrompt}); err != nil {
+		t.Fatal(err)
+	}
+	launched := func() string {
+		eng.mu.Lock()
+		defer eng.mu.Unlock()
+		return eng.lastUserMessage
+	}
+	rowState := func() string {
+		st.mu.Lock()
+		defer st.mu.Unlock()
+		for _, r := range st.queue {
+			if r.ID == "q-patrol" {
+				return r.State
+			}
+		}
+		return ""
+	}
+
+	st.mu.Lock()
+	st.refreshErrs = 1
+	st.mu.Unlock()
+	srv.maybeDrainQueue(conv.ID)
+	srv.DrainTurns(ctx)
+	if got := launched(); got != "" || rowState() != store.InputStateQueued {
+		t.Fatalf("after a failed schedule read: launched %q, row %s; want nothing launched and the run queued", got, rowState())
+	}
+
+	srv.maybeDrainQueue(conv.ID)
+	srv.DrainTurns(ctx)
+	if got := launched(); !strings.Contains(got, "Check the NEW thing.") || strings.Contains(got, "OLD") || !strings.Contains(got, "(run #3)") {
+		t.Fatalf("launched %q; want the edited prompt, run #3", got)
 	}
 }
 

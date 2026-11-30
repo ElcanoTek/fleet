@@ -7,7 +7,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"strconv"
 	"strings"
 	"time"
 )
@@ -60,12 +59,12 @@ type AdminChatSchedule struct {
 	FireInFlight      bool   `json:"fire_in_flight"`
 	PromptSHA256      string `json:"prompt_sha256"`
 	// QueuedRunsUpdated, on the schedule AdminSetChatSchedulePrompt returns,
-	// is how many of its runs were already waiting in the chat's queue and now
-	// carry the new instructions.
+	// is how many of its runs were already waiting in the chat's queue: each
+	// starts with the new instructions (RefreshClaimedPatrolInput).
 	QueuedRunsUpdated int `json:"queued_runs_updated,omitempty"`
-	// RunningWithOldPrompt reports a run of the schedule that was already
-	// running when the edit landed: it finishes with the instructions it
-	// started with.
+	// RunningWithOldPrompt reports a run of the schedule that the chat had
+	// already taken from its queue when the edit landed: it may finish with
+	// the instructions it started with.
 	RunningWithOldPrompt bool `json:"running_with_old_prompt,omitempty"`
 }
 
@@ -255,7 +254,9 @@ func (s *Store) AdminGetChatSchedule(ctx context.Context, idOrPrefix string) (Ad
 // prompt — and optionally its title — as an operator, compare-and-swap on the
 // prompt's sha256. It returns the schedule before and after. The status, cron
 // and next run are untouched; def_version is bumped like an owner's edit, so
-// a fire claimed under the old prompt is superseded rather than run with it.
+// a fire claimed under the old prompt is superseded rather than run with it,
+// and a run already waiting in the chat's queue starts with the new prompt
+// (RefreshClaimedPatrolInput).
 func (s *Store) AdminSetChatSchedulePrompt(ctx context.Context, in AdminChatSchedulePromptEdit) (before, after AdminChatSchedule, err error) {
 	prompt := strings.TrimSpace(in.Prompt)
 	if prompt == "" {
@@ -333,15 +334,17 @@ func (s *Store) AdminSetChatSchedulePrompt(ctx context.Context, in AdminChatSche
 		prompt, title, time.Now().Unix(), id); err != nil {
 		return before, after, err
 	}
-	rewritten, err := rewriteQueuedPatrolRuns(ctx, tx, before, prompt, title)
-	if err != nil {
-		return before, after, err
-	}
+	// Runs already delivered into the chat's queue are counted, not written:
+	// the drain gives each the definition as it is when it launches it
+	// (RefreshClaimedPatrolInput), and a write here would hold their locks
+	// until commit, so the drain's claim would pass over them.
+	var waiting int
 	var running bool
 	if err := tx.QueryRowContext(ctx,
-		`SELECT EXISTS (SELECT 1 FROM chat_input_queue
-		  WHERE conversation_id = $1 AND state = 'running' AND mode = 'patrol' AND client_input_id LIKE $2)`,
-		before.ConversationID, likePrefix(ChatPatrolInputKeyPrefix+before.ID+":")).Scan(&running); err != nil {
+		`SELECT count(*) FILTER (WHERE state = 'queued'), count(*) FILTER (WHERE state = 'running') > 0
+		   FROM chat_input_queue
+		  WHERE conversation_id = $1 AND mode = 'patrol' AND client_input_id LIKE $2`,
+		before.ConversationID, likePrefix(ChatPatrolInputKeyPrefix+before.ID+":")).Scan(&waiting, &running); err != nil {
 		return before, after, err
 	}
 	if n := strings.TrimSpace(in.Notice); n != "" {
@@ -368,62 +371,9 @@ func (s *Store) AdminSetChatSchedulePrompt(ctx context.Context, in AdminChatSche
 	if err := tx.Commit(); err != nil {
 		return before, after, err
 	}
-	after.QueuedRunsUpdated = rewritten
+	after.QueuedRunsUpdated = waiting
 	after.RunningWithOldPrompt = running
 	return before, after, nil
-}
-
-// rewriteQueuedPatrolRuns gives the new instructions to the schedule's runs
-// that were already delivered into the chat's input queue and are still
-// waiting there. The def_version bump only supersedes a fire that has not
-// been delivered yet; a delivered run's queue row carries the prompt it was
-// claimed with, and would otherwise run the old instructions once more. The
-// rows are locked here; a drain claims with FOR UPDATE SKIP LOCKED, so it
-// cannot take one of them until this edit commits, and the update re-checks
-// that each is still queued.
-func rewriteQueuedPatrolRuns(ctx context.Context, tx *sql.Tx, sched AdminChatSchedule, prompt, title string) (int, error) {
-	prefix := ChatPatrolInputKeyPrefix + sched.ID + ":"
-	rows, err := tx.QueryContext(ctx,
-		`SELECT id, client_input_id FROM chat_input_queue
-		  WHERE conversation_id = $1 AND state = 'queued' AND mode = 'patrol' AND client_input_id LIKE $2
-		  FOR UPDATE`,
-		sched.ConversationID, likePrefix(prefix))
-	if err != nil {
-		return 0, err
-	}
-	type queued struct {
-		id  string
-		run int
-	}
-	var todo []queued
-	for rows.Next() {
-		var rowID, key string
-		if err := rows.Scan(&rowID, &key); err != nil {
-			_ = rows.Close()
-			return 0, err
-		}
-		run := 0
-		if rest := strings.TrimPrefix(key, prefix); rest != key {
-			if i := strings.IndexByte(rest, ':'); i > 0 {
-				run, _ = strconv.Atoi(rest[:i])
-			}
-		}
-		todo = append(todo, queued{id: rowID, run: run})
-	}
-	if err := rows.Close(); err != nil {
-		return 0, err
-	}
-	edited := sched.ChatSchedule
-	edited.Prompt, edited.Title = prompt, title
-	now := time.Now().Unix()
-	for _, q := range todo {
-		if _, err := tx.ExecContext(ctx,
-			`UPDATE chat_input_queue SET message = $1, updated_at = $2 WHERE id = $3 AND state = 'queued'`,
-			ChatPatrolInputText(edited, q.run), now, q.id); err != nil {
-			return 0, err
-		}
-	}
-	return len(todo), nil
 }
 
 // AdminSetChatScheduleStatus pauses or resumes a live schedule as an

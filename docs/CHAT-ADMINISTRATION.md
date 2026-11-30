@@ -96,10 +96,17 @@ view and pinned notes are [ADR-0117](adr/0117-helping-a-chats-people.md)). Opera
   - **Prompt and title only.** Owner, status, cron and next run are untouched.
   - **Scheduler bookkeeping.** It bumps `def_version` exactly as the owner's
     edit does, so a fire claimed but not yet delivered is superseded.
-  - **Queued runs are rewritten.** Runs already delivered into the chat's
-    input queue (waiting behind a running turn) are rewritten to carry the new
-    instructions, so none of them runs the old ones. A run already running
-    finishes with the instructions it started with; the command says so.
+  - **Queued runs start with the new prompt.** Runs already delivered into
+    the chat's input queue (waiting behind a running turn) carry the text they
+    were delivered with. The chat's queue drain gives each patrol run its
+    schedule's definition as it is when it launches the run
+    (`RefreshClaimedPatrolInput`, reading the schedule `FOR SHARE`, so an
+    edit still committing is waited for), the same for the owner's own edit,
+    so none of them runs the old instructions; the command counts them. The
+    edit does not write the queue rows: holding their locks would make the
+    drain's `SKIP LOCKED` claim pass over a patrol at the head of the queue.
+    A run the chat had already taken from its queue may finish with the
+    instructions it started with; the command says so.
   - **Deleted chats.** A soft-deleted chat's patrols are neither listed nor
     editable.
   - **Notice.** It writes a UI-only `patrol_updated` notice into the chat,
@@ -145,10 +152,6 @@ view and pinned notes are [ADR-0117](adr/0117-helping-a-chats-people.md)). Opera
 - The CLI does not reach the running server, so its message, stop and transfer
   wait for the next scheduler pass (30 s by default) instead of happening at
   once. `--wait` follows them to the end.
-- The owner's own edit (`PATCH /conversations/{id}/schedules/{sid}`) does not
-  rewrite runs already in the queue. The operator path does, because an
-  operator edits without the owner's view of what is pending. Bringing the
-  owner path in line is left for its own change.
 - Sharing the owner's edit path changed it in one respect: a new cron or
   timezone on a **paused** patrol is now validated when it is set. Before, it
   was stored unchecked and refused only when someone resumed the patrol.

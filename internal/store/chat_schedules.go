@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -885,6 +886,82 @@ func updateLockedChatScheduleTx(ctx context.Context, tx *sql.Tx, cur ChatSchedul
 	}
 
 	return updated, nil
+}
+
+// RefreshClaimedPatrolInput gives row, a patrol run the drain has claimed
+// (ClaimNextQueuedInput) and is about to launch, the text of its schedule's
+// definition as it is now, and stores that text on the row. A run waits in
+// the chat's queue with the text it was delivered with, and an edit's
+// def_version bump only supersedes a fire not yet delivered; refreshing at
+// launch is what lets an edit made while the run waited (or after a claim
+// that was put back) reach it. An edit never writes the queue rows itself:
+// it would hold their locks until it committed, and the drain's claim (FOR
+// UPDATE SKIP LOCKED) would then pass over a patrol at the head of the queue.
+//
+// The schedule is read FOR SHARE, so an edit still committing is waited for
+// and the run starts with the edited text (the scheduler's due claim passes
+// over the row for that moment, as it does an edit, and takes it on its next
+// pass). Once the refresh has read it, the run has started: a later edit
+// reaches the next run, not this one. A row that is not a patrol run, or
+// whose schedule is gone, keeps its text.
+func (s *Store) RefreshClaimedPatrolInput(ctx context.Context, row *InputQueueRow) error {
+	if s == nil || s.db == nil || row == nil || row.Mode != InputModePatrol {
+		return nil
+	}
+	schedID, run, ok := parseChatScheduleInputKey(row.ClientInputID)
+	if !ok {
+		return nil
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	sched, err := scanChatSchedule(tx.QueryRowContext(ctx,
+		`SELECT `+chatScheduleSelectCols+`
+		   FROM `+chatSchedulesTable+`
+		  WHERE id = $1 AND conversation_id = $2
+		  FOR SHARE`,
+		schedID, row.ConversationID))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	text := ChatPatrolInputText(sched, run)
+	if text == row.Message {
+		return nil
+	}
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE chat_input_queue SET message = $1, updated_at = $2
+		  WHERE id = $3 AND state = 'running' AND turn_id = $4`,
+		text, time.Now().Unix(), row.ID, row.TurnID); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	row.Message = text
+	return nil
+}
+
+// parseChatScheduleInputKey reads the schedule id and run number out of a
+// patrol run's input key (ChatScheduleInputKey).
+func parseChatScheduleInputKey(key string) (scheduleID string, run int, ok bool) {
+	rest, found := strings.CutPrefix(key, ChatPatrolInputKeyPrefix)
+	if !found {
+		return "", 0, false
+	}
+	parts := strings.SplitN(rest, ":", 3)
+	if len(parts) < 2 || parts[0] == "" {
+		return "", 0, false
+	}
+	run, err := strconv.Atoi(parts[1])
+	if err != nil {
+		return "", 0, false
+	}
+	return parts[0], run, true
 }
 
 // editsDefinition reports whether the patch edits the schedule's definition

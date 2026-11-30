@@ -253,8 +253,9 @@ func TestAdminSetChatSchedulePromptSupersedesClaimedFire(t *testing.T) {
 }
 
 // A run already delivered into the chat's queue (waiting behind a running
-// turn) carries the prompt it was claimed with; an operator edit rewrites it
-// so it runs the new instructions, not the old ones once more.
+// turn) carries the prompt it was claimed with; after an operator edit it
+// starts with the new instructions, not the old ones once more, and the edit
+// reports it.
 func TestAdminSetChatSchedulePromptRewritesQueuedRuns(t *testing.T) {
 	t.Parallel()
 	s, dsn := newTestStoreDSN(t)
@@ -281,17 +282,15 @@ func TestAdminSetChatSchedulePromptRewritesQueuedRuns(t *testing.T) {
 	if after.QueuedRunsUpdated != 1 {
 		t.Fatalf("queued runs updated = %d, want 1", after.QueuedRunsUpdated)
 	}
-	queued, err := s.ListQueuedInputs(ctx, "", conv.ID)
-	if err != nil || len(queued) != 1 {
-		t.Fatalf("queue = %+v, %v", queued, err)
-	}
-	if !strings.Contains(queued[0].Message, "Append to the shared team log.") || strings.Contains(queued[0].Message, "memory card") || !strings.Contains(queued[0].Message, "(run #1)") {
-		t.Fatalf("queued run message = %q", queued[0].Message)
+	run := claimPatrolRun(t, s, conv.ID, "claim-1")
+	if !strings.Contains(run.Message, "Append to the shared team log.") || strings.Contains(run.Message, "memory card") || !strings.Contains(run.Message, "(run #1)") {
+		t.Fatalf("queued run launched with %q", run.Message)
 	}
 }
 
-// A run already claimed by the queue's drain (running) keeps its message; the
-// edit reports it instead of implying the old instructions can no longer run.
+// A run the queue's drain had already taken (running) may keep its message;
+// the edit reports it instead of implying the old instructions can no longer
+// run.
 func TestAdminSetChatSchedulePromptReportsRunningRun(t *testing.T) {
 	t.Parallel()
 	s, dsn := newTestStoreDSN(t)
