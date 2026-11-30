@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -432,6 +433,9 @@ func (s *Store) CreateChatSchedule(ctx context.Context, in ChatScheduleInput) (*
 			if err != nil {
 				return nil, err
 			}
+			if _, err := rewriteQueuedPatrolRuns(ctx, tx, sched); err != nil {
+				return nil, err
+			}
 			if err := tx.Commit(); err != nil {
 				return nil, err
 			}
@@ -826,7 +830,8 @@ func (s *Store) UpdateChatSchedule(ctx context.Context, userEmail, convID, sched
 // write path of a schedule edit, shared by the owner (UpdateChatSchedule) and
 // an administrator (AdminSetChatScheduleCron), so both validate the same way
 // (applyChatSchedulePatch), bump def_version the same way (a definition edit
-// supersedes a fire claimed under the old definition), recompute the next run
+// supersedes a fire claimed under the old definition), give a run already
+// waiting in the chat's queue the edited definition, recompute the next run
 // the same way, and revoke a fire in flight on a pause or cancel.
 func updateLockedChatScheduleTx(ctx context.Context, tx *sql.Tx, cur ChatSchedule, patch ChatSchedulePatch, now time.Time) (ChatSchedule, error) {
 	nowUnix := now.Unix()
@@ -882,9 +887,79 @@ func updateLockedChatScheduleTx(ctx context.Context, tx *sql.Tx, cur ChatSchedul
 		); err != nil {
 			return ChatSchedule{}, err
 		}
+	} else if patch.editsDefinition() {
+		if _, err := rewriteQueuedPatrolRuns(ctx, tx, updated); err != nil {
+			return ChatSchedule{}, err
+		}
 	}
 
 	return updated, nil
+}
+
+// rewriteQueuedPatrolRuns gives sched's definition, as it now is, to the
+// schedule's runs that were already delivered into the chat's input queue
+// and are still waiting there (behind a running turn), and returns how many
+// it rewrote. An edit's def_version bump only supersedes a fire that has not
+// been delivered yet; a delivered run's queue row carries the text it was
+// claimed with, and would otherwise run the old instructions once more. A
+// row whose text the edit does not change (a new cadence only) is left
+// alone, and a run already running keeps the text it started with. The rows
+// are locked here; a drain claims with FOR UPDATE SKIP LOCKED, so it cannot
+// take one of them until the edit commits, and the update re-checks that
+// each is still queued.
+func rewriteQueuedPatrolRuns(ctx context.Context, tx *sql.Tx, sched ChatSchedule) (int, error) {
+	prefix := ChatPatrolInputKeyPrefix + sched.ID + ":"
+	rows, err := tx.QueryContext(ctx,
+		`SELECT id, client_input_id FROM chat_input_queue
+		  WHERE conversation_id = $1 AND state = 'queued' AND mode = 'patrol' AND client_input_id LIKE $2
+		  FOR UPDATE`,
+		sched.ConversationID, likePrefix(prefix))
+	if err != nil {
+		return 0, err
+	}
+	type queued struct {
+		id  string
+		run int
+	}
+	var todo []queued
+	for rows.Next() {
+		var rowID, key string
+		if err := rows.Scan(&rowID, &key); err != nil {
+			_ = rows.Close()
+			return 0, err
+		}
+		run := 0
+		if rest := strings.TrimPrefix(key, prefix); rest != key {
+			if i := strings.IndexByte(rest, ':'); i > 0 {
+				run, _ = strconv.Atoi(rest[:i])
+			}
+		}
+		todo = append(todo, queued{id: rowID, run: run})
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return 0, err
+	}
+	if err := rows.Close(); err != nil {
+		return 0, err
+	}
+	now := time.Now().Unix()
+	rewritten := 0
+	for _, q := range todo {
+		res, err := tx.ExecContext(ctx,
+			`UPDATE chat_input_queue SET message = $1, updated_at = $2
+			  WHERE id = $3 AND state = 'queued' AND message <> $1`,
+			ChatPatrolInputText(sched, q.run), now, q.id)
+		if err != nil {
+			return 0, err
+		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return 0, err
+		}
+		rewritten += int(n)
+	}
+	return rewritten, nil
 }
 
 // editsDefinition reports whether the patch edits the schedule's definition

@@ -562,9 +562,9 @@ func TestChatScheduleEditSupersedesAClaimedFire(t *testing.T) {
 
 // TestChatScheduleEditAfterDeliveryCountsTheRun: an edit that lands after a
 // fire's turn was delivered but before it settled does not supersede it:
-// exactly one turn runs for that slot (the old prompt), it is counted and
-// recorded, the slot advances by the edited cadence, and the next slot fires
-// the edited definition.
+// exactly one turn runs for that slot (rewritten to the edited prompt while
+// it waits in the queue), it is counted and recorded, the slot advances by
+// the edited cadence, and the next slot fires the edited definition.
 func TestChatScheduleEditAfterDeliveryCountsTheRun(t *testing.T) {
 	t.Parallel()
 	s, dsn := newTestStoreDSN(t)
@@ -609,10 +609,10 @@ func TestChatScheduleEditAfterDeliveryCountsTheRun(t *testing.T) {
 		t.Fatalf("the slot fired again: %+v", again)
 	}
 	row := inputByID(t, s, conv.ID, d.InputID)
-	if !strings.Contains(row.Message, "OLD thing") {
-		t.Fatalf("the delivered turn = %q; want the old prompt", row.Message)
+	if !strings.Contains(row.Message, "NEW thing") || strings.Contains(row.Message, "OLD thing") {
+		t.Fatalf("the delivered turn = %q; want the edited prompt, which it now waits with", row.Message)
 	}
-	// The old turn finishes; the next slot fires the edited definition.
+	// That turn finishes; the next slot fires the edited definition.
 	if _, err := s.db.Exec(`UPDATE chat_input_queue SET state = 'completed' WHERE id = $1`, d.InputID); err != nil {
 		t.Fatal(err)
 	}
@@ -622,6 +622,72 @@ func TestChatScheduleEditAfterDeliveryCountsTheRun(t *testing.T) {
 	}
 	if row := inputByID(t, s, conv.ID, fired[0].delivery.InputID); !strings.Contains(row.Message, "NEW thing") {
 		t.Fatalf("the next slot's turn = %q; want the edited prompt", row.Message)
+	}
+}
+
+// TestChatScheduleOwnerEditRewritesQueuedRun: a run already delivered into
+// the chat's queue (waiting behind a running turn) carries the prompt it was
+// claimed with, which the def_version bump cannot supersede. The owner's
+// edits rewrite it, as the operator's does, so it runs the new instructions
+// rather than the retired ones once more; a run already running keeps the
+// text it started with.
+func TestChatScheduleOwnerEditRewritesQueuedRun(t *testing.T) {
+	t.Parallel()
+	s, dsn := newTestStoreDSN(t)
+	const user = "queue-editor@elcanotek.com"
+	seedAccount(t, s, user)
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name    string
+		running bool // the drain claimed the run before the edit
+		edit    func(convID, schedID string) error
+	}{
+		{"patch", false, func(convID, schedID string) error {
+			p, title := "Check the NEW thing.", "New sweep"
+			_, err := s.UpdateChatSchedule(ctx, user, convID, schedID, ChatSchedulePatch{Prompt: &p, Title: &title})
+			return err
+		}},
+		{"re-create in place", false, func(convID, _ string) error {
+			_, err := s.CreateChatSchedule(ctx, ChatScheduleInput{ConversationID: convID, UserEmail: user, Title: "New sweep", Prompt: "Check the NEW thing.", CronExpr: "0 10 * * *"})
+			return err
+		}},
+		{"already running", true, func(convID, schedID string) error {
+			p := "Check the NEW thing."
+			_, err := s.UpdateChatSchedule(ctx, user, convID, schedID, ChatSchedulePatch{Prompt: &p})
+			return err
+		}},
+	} {
+		conv, err := s.CreateConversation(ctx, user, tc.name, "victoria", "", false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sc, err := s.CreateChatSchedule(ctx, ChatScheduleInput{ConversationID: conv.ID, UserEmail: user, Title: "Old sweep", Prompt: "Check the OLD thing.", CronExpr: "0 9 * * *"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		fired := fireDueChatSchedules(t, s, dsn, time.Unix(sc.NextRunAt+1, 0))
+		if len(fired) != 1 || fired[0].delivery.Outcome != models.ChatScheduleQueued {
+			t.Fatalf("%s: fire = %+v", tc.name, fired)
+		}
+		if tc.running {
+			if row, err := s.ClaimNextQueuedInput(ctx, conv.ID, "turn-1"); err != nil || row == nil {
+				t.Fatalf("%s: claim = %v, %v", tc.name, row, err)
+			}
+		}
+		if err := tc.edit(conv.ID, sc.ID); err != nil {
+			t.Fatalf("%s: edit: %v", tc.name, err)
+		}
+		msg := inputByID(t, s, conv.ID, fired[0].delivery.InputID).Message
+		if tc.running {
+			if !strings.Contains(msg, "OLD thing") || strings.Contains(msg, "NEW thing") {
+				t.Fatalf("%s: the running turn = %q; want the text it started with", tc.name, msg)
+			}
+			continue
+		}
+		if !strings.Contains(msg, "Check the NEW thing.") || strings.Contains(msg, "OLD") ||
+			!strings.Contains(msg, "New sweep (run #1)") || !strings.Contains(msg, "id="+sc.ID) {
+			t.Fatalf("%s: the queued turn = %q; want the new title and prompt, run #1", tc.name, msg)
+		}
 	}
 }
 
