@@ -127,6 +127,7 @@ type chatStore interface {
 	InputsAhead(ctx context.Context, id string) (ahead int, inLine bool, err error)
 	ListQueuedInputs(ctx context.Context, userEmail, convID string) ([]store.InputQueueRow, error)
 	ClaimNextQueuedInput(ctx context.Context, convID, turnID string) (*store.InputQueueRow, error)
+	RefreshClaimedPatrolInput(ctx context.Context, row *store.InputQueueRow) error
 	MarkInputInjected(ctx context.Context, id, turnID string) (bool, error)
 	MarkInputTerminal(ctx context.Context, id, state string) error
 	MarkClaimedInputTerminal(ctx context.Context, id, claimTurnID, state string) error

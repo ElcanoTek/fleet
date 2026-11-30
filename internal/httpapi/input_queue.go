@@ -588,6 +588,15 @@ func (s *Server) launchQueuedTurn(convID string, row *store.InputQueueRow) bool 
 		}
 		conv.Model = defaultModel
 	}
+	// A patrol run starts with its schedule's definition as it is now, not
+	// the text it waited in the queue with, so an edit made meanwhile reaches
+	// it (including after a claim this function put back for weather).
+	if err := s.store.RefreshClaimedPatrolInput(lctx, row); err != nil {
+		logging.From(lctx).Error("input queue: patrol definition load failed", "conv_id", safe.LogSafe(convID), "input_id", safe.LogSafe(row.ID), "err", safe.LogSafe(err.Error()))
+		s.terminalizeQueueRow(convID, row.ID, row.TurnID, store.InputStateQueued)
+		s.rekickDrainAfter(convID, 3*time.Second)
+		return true
+	}
 	var attachments []chatAttachment
 	if row.Attachments != "" {
 		_ = json.Unmarshal([]byte(row.Attachments), &attachments)

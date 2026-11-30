@@ -562,9 +562,10 @@ func TestChatScheduleEditSupersedesAClaimedFire(t *testing.T) {
 
 // TestChatScheduleEditAfterDeliveryCountsTheRun: an edit that lands after a
 // fire's turn was delivered but before it settled does not supersede it:
-// exactly one turn runs for that slot (rewritten to the edited prompt while
-// it waits in the queue), it is counted and recorded, the slot advances by
-// the edited cadence, and the next slot fires the edited definition.
+// exactly one turn runs for that slot (with the edited prompt, which the
+// drain gives it when it launches it), it is counted and recorded, the slot
+// advances by the edited cadence, and the next slot fires the edited
+// definition.
 func TestChatScheduleEditAfterDeliveryCountsTheRun(t *testing.T) {
 	t.Parallel()
 	s, dsn := newTestStoreDSN(t)
@@ -608,9 +609,8 @@ func TestChatScheduleEditAfterDeliveryCountsTheRun(t *testing.T) {
 	if again := fireDueChatSchedules(t, s, dsn, at); len(again) != 0 {
 		t.Fatalf("the slot fired again: %+v", again)
 	}
-	row := inputByID(t, s, conv.ID, d.InputID)
-	if !strings.Contains(row.Message, "NEW thing") || strings.Contains(row.Message, "OLD thing") {
-		t.Fatalf("the delivered turn = %q; want the edited prompt, which it now waits with", row.Message)
+	if row := claimPatrolRun(t, s, conv.ID, "claim-1"); row.ID != d.InputID || !strings.Contains(row.Message, "NEW thing") || strings.Contains(row.Message, "OLD thing") {
+		t.Fatalf("the delivered turn launched = %+v; want the edited prompt", row)
 	}
 	// That turn finishes; the next slot fires the edited definition.
 	if _, err := s.db.Exec(`UPDATE chat_input_queue SET state = 'completed' WHERE id = $1`, d.InputID); err != nil {
@@ -625,37 +625,58 @@ func TestChatScheduleEditAfterDeliveryCountsTheRun(t *testing.T) {
 	}
 }
 
-// TestChatScheduleOwnerEditRewritesQueuedRun: a run already delivered into
-// the chat's queue (waiting behind a running turn) carries the prompt it was
-// claimed with, which the def_version bump cannot supersede. The owner's
-// edits rewrite it, as the operator's does, so it runs the new instructions
-// rather than the retired ones once more; a run already running keeps the
-// text it started with.
-func TestChatScheduleOwnerEditRewritesQueuedRun(t *testing.T) {
+// claimPatrolRun claims the head of convID's queue and refreshes it, as the
+// chat server's drain does before it launches a patrol run.
+func claimPatrolRun(t *testing.T, s *Store, convID, claimTurnID string) InputQueueRow {
+	t.Helper()
+	ctx := context.Background()
+	row, err := s.ClaimNextQueuedInput(ctx, convID, claimTurnID)
+	if err != nil || row == nil {
+		t.Fatalf("claim = %v, %v", row, err)
+	}
+	if err := s.RefreshClaimedPatrolInput(ctx, row); err != nil {
+		t.Fatalf("refresh: %v", err)
+	}
+	if stored := inputByID(t, s, convID, row.ID); stored.Message != row.Message {
+		t.Fatalf("stored text %q, launched text %q", stored.Message, row.Message)
+	}
+	return *row
+}
+
+// TestChatSchedulePatrolRunStartsWithCurrentDefinition: a run already
+// delivered into the chat's queue (waiting behind a running turn) carries the
+// text it was claimed with, which the def_version bump cannot supersede. The
+// drain gives it the schedule's definition as it is when it launches it, so
+// an owner's edit made while it waited reaches it, as does one made after a
+// claim that was put back; a run that had already started keeps its text.
+// The edit itself leaves the queue row alone (it would otherwise hold the
+// row's lock, and the drain's claim would pass over it).
+func TestChatSchedulePatrolRunStartsWithCurrentDefinition(t *testing.T) {
 	t.Parallel()
 	s, dsn := newTestStoreDSN(t)
 	const user = "queue-editor@elcanotek.com"
 	seedAccount(t, s, user)
 	ctx := context.Background()
+	patch := func(convID, schedID string) error {
+		p, title := "Check the NEW thing.", "New sweep"
+		_, err := s.UpdateChatSchedule(ctx, user, convID, schedID, ChatSchedulePatch{Prompt: &p, Title: &title})
+		return err
+	}
 	for _, tc := range []struct {
-		name    string
-		running bool // the drain claimed the run before the edit
-		edit    func(convID, schedID string) error
+		name string
+		// before runs between the delivery and the edit: "" leaves the run
+		// waiting, "claimed" has the drain claim and launch it, "put back"
+		// has it claim the run and return it to the queue.
+		before string
+		edit   func(convID, schedID string) error
 	}{
-		{"patch", false, func(convID, schedID string) error {
-			p, title := "Check the NEW thing.", "New sweep"
-			_, err := s.UpdateChatSchedule(ctx, user, convID, schedID, ChatSchedulePatch{Prompt: &p, Title: &title})
-			return err
-		}},
-		{"re-create in place", false, func(convID, _ string) error {
+		{"patch", "", patch},
+		{"re-create in place", "", func(convID, _ string) error {
 			_, err := s.CreateChatSchedule(ctx, ChatScheduleInput{ConversationID: convID, UserEmail: user, Title: "New sweep", Prompt: "Check the NEW thing.", CronExpr: "0 10 * * *"})
 			return err
 		}},
-		{"already running", true, func(convID, schedID string) error {
-			p := "Check the NEW thing."
-			_, err := s.UpdateChatSchedule(ctx, user, convID, schedID, ChatSchedulePatch{Prompt: &p})
-			return err
-		}},
+		{"put back after a claim", "put back", patch},
+		{"already started", "claimed", patch},
 	} {
 		conv, err := s.CreateConversation(ctx, user, tc.name, "victoria", "", false)
 		if err != nil {
@@ -669,25 +690,99 @@ func TestChatScheduleOwnerEditRewritesQueuedRun(t *testing.T) {
 		if len(fired) != 1 || fired[0].delivery.Outcome != models.ChatScheduleQueued {
 			t.Fatalf("%s: fire = %+v", tc.name, fired)
 		}
-		if tc.running {
-			if row, err := s.ClaimNextQueuedInput(ctx, conv.ID, "turn-1"); err != nil || row == nil {
-				t.Fatalf("%s: claim = %v, %v", tc.name, row, err)
+		inputID := fired[0].delivery.InputID
+		switch tc.before {
+		case "claimed":
+			if got := claimPatrolRun(t, s, conv.ID, "claim-1"); !strings.Contains(got.Message, "OLD thing") {
+				t.Fatalf("%s: launched text = %q", tc.name, got.Message)
+			}
+		case "put back":
+			claimPatrolRun(t, s, conv.ID, "claim-1")
+			if err := s.MarkClaimedInputTerminal(ctx, inputID, "claim-1", InputStateQueued); err != nil {
+				t.Fatal(err)
 			}
 		}
+		waiting := inputByID(t, s, conv.ID, inputID)
 		if err := tc.edit(conv.ID, sc.ID); err != nil {
 			t.Fatalf("%s: edit: %v", tc.name, err)
 		}
-		msg := inputByID(t, s, conv.ID, fired[0].delivery.InputID).Message
-		if tc.running {
-			if !strings.Contains(msg, "OLD thing") || strings.Contains(msg, "NEW thing") {
-				t.Fatalf("%s: the running turn = %q; want the text it started with", tc.name, msg)
+		if row := inputByID(t, s, conv.ID, inputID); row.Message != waiting.Message || row.UpdatedAt != waiting.UpdatedAt {
+			t.Fatalf("%s: the edit wrote the queue row: %+v", tc.name, row)
+		}
+		if tc.before == "claimed" {
+			if row := inputByID(t, s, conv.ID, inputID); !strings.Contains(row.Message, "OLD thing") {
+				t.Fatalf("%s: the started run = %q; want the text it started with", tc.name, row.Message)
 			}
 			continue
 		}
-		if !strings.Contains(msg, "Check the NEW thing.") || strings.Contains(msg, "OLD") ||
-			!strings.Contains(msg, "New sweep (run #1)") || !strings.Contains(msg, "id="+sc.ID) {
-			t.Fatalf("%s: the queued turn = %q; want the new title and prompt, run #1", tc.name, msg)
+		got := claimPatrolRun(t, s, conv.ID, "claim-2")
+		if got.ID != inputID {
+			t.Fatalf("%s: claimed %s, want the patrol run %s", tc.name, got.ID, inputID)
 		}
+		if !strings.Contains(got.Message, "Check the NEW thing.") || strings.Contains(got.Message, "OLD") ||
+			!strings.Contains(got.Message, "New sweep (run #1)") || !strings.Contains(got.Message, "id="+sc.ID) {
+			t.Fatalf("%s: launched text = %q; want the new title and prompt, run #1", tc.name, got.Message)
+		}
+	}
+}
+
+// TestRefreshClaimedPatrolInputWaitsForAnEdit: an edit still committing
+// neither holds the patrol run back from the drain's claim (FIFO: the patrol
+// at the head of the queue is claimed, not a later input) nor lets it start
+// with the old text: the refresh waits for the edit's commit and reads it.
+func TestRefreshClaimedPatrolInputWaitsForAnEdit(t *testing.T) {
+	t.Parallel()
+	s, dsn := newTestStoreDSN(t)
+	const user = "racing-editor@elcanotek.com"
+	seedAccount(t, s, user)
+	ctx := context.Background()
+	conv, err := s.CreateConversation(ctx, user, "race", "victoria", "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sc, err := s.CreateChatSchedule(ctx, ChatScheduleInput{ConversationID: conv.ID, UserEmail: user, Prompt: "Check the OLD thing.", CronExpr: "0 9 * * *"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fired := fireDueChatSchedules(t, s, dsn, time.Unix(sc.NextRunAt+1, 0))
+	if len(fired) != 1 || fired[0].delivery.Outcome != models.ChatScheduleQueued {
+		t.Fatalf("fire = %+v", fired)
+	}
+	if _, _, err := s.EnqueueInput(ctx, InputQueueRow{ID: "later-input", ConversationID: conv.ID, UserEmail: user, ClientInputID: "later", Message: "a later message", Attachments: "[]", Mode: InputModeQueued}); err != nil {
+		t.Fatal(err)
+	}
+
+	// An edit in progress: the schedule row is locked and changed, not yet
+	// committed.
+	edit, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = edit.Rollback() }()
+	if _, err := edit.ExecContext(ctx,
+		`UPDATE `+chatSchedulesTable+` SET prompt = 'Check the NEW thing.', def_version = def_version + 1 WHERE id = $1`, sc.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	row, err := s.ClaimNextQueuedInput(ctx, conv.ID, "claim-1")
+	if err != nil || row == nil || row.ID != fired[0].delivery.InputID {
+		t.Fatalf("claim = %+v, %v; want the patrol run at the head of the queue", row, err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- s.RefreshClaimedPatrolInput(ctx, row) }()
+	select {
+	case err := <-done:
+		t.Fatalf("the refresh returned (%v) before the edit committed: %q", err, row.Message)
+	case <-time.After(300 * time.Millisecond):
+	}
+	if err := edit.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(row.Message, "Check the NEW thing.") || strings.Contains(row.Message, "OLD") {
+		t.Fatalf("launched text = %q; want the edit's", row.Message)
 	}
 }
 

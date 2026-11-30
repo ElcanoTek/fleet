@@ -96,10 +96,16 @@ view and pinned notes are [ADR-0117](adr/0117-helping-a-chats-people.md)). Opera
   - **Prompt and title only.** Owner, status, cron and next run are untouched.
   - **Scheduler bookkeeping.** It bumps `def_version` exactly as the owner's
     edit does, so a fire claimed but not yet delivered is superseded.
-  - **Queued runs are rewritten.** Runs already delivered into the chat's
-    input queue (waiting behind a running turn) are rewritten to carry the new
-    instructions, so none of them runs the old ones, as on the owner's own
-    edit (`rewriteQueuedPatrolRuns`). A run already running finishes with the
+  - **Queued runs start with the new prompt.** Runs already delivered into
+    the chat's input queue (waiting behind a running turn) carry the text they
+    were delivered with. The chat's queue drain gives each patrol run its
+    schedule's definition as it is when it launches the run
+    (`RefreshClaimedPatrolInput`, reading the schedule `FOR SHARE`, so an
+    edit still committing is waited for), the same for the owner's own edit,
+    so none of them runs the old instructions; the command counts them. The
+    edit does not write the queue rows: holding their locks would make the
+    drain's `SKIP LOCKED` claim pass over a patrol at the head of the queue.
+    A run the chat had already taken from its queue may finish with the
     instructions it started with; the command says so.
   - **Deleted chats.** A soft-deleted chat's patrols are neither listed nor
     editable.
