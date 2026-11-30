@@ -354,6 +354,16 @@ type SupersedeReporter interface {
 	SupersededCount(toolCallID string) int64
 }
 
+// TurnCardReplacer is implemented by a stager that can say which cards this
+// turn staged a call's card replaced: the same call made again in one turn
+// supersedes its earlier card. The critical gate drops those from
+// stagedCriticalApprovals, so it never blocks or names a card that was
+// rejected. Known as soon as the stager has superseded them, even when it then
+// failed to create the new card.
+type TurnCardReplacer interface {
+	ReplacedTurnCards(toolCallID string) []string
+}
+
 // CriticalStager is implemented by a stager that treats the cards the
 // critical-tool gate stages as a batch: a later call to the same tool in the
 // same turn keeps them pending instead of superseding them. The gate uses it
@@ -965,7 +975,7 @@ func (o *orchestrationState) checkEmailSafety(toolName, toolCallID, rawInput str
 		}
 		if err != nil {
 			o.log().Error("approval stage failed", "err", err)
-			return true, fmt.Sprintf("APPROVAL_REQUIRED: could not stage send for user approval (%v). Ask the user what to do.", err)
+			return true, fmt.Sprintf("APPROVAL_REQUIRED: could not stage send for user approval (%v). Ask the user what to do.%s", err, supersededNote(o.approvalSink, toolCallID))
 		}
 		switch id {
 		case PreApprovedSentinel:
@@ -988,7 +998,7 @@ func (o *orchestrationState) checkEmailSafety(toolName, toolCallID, rawInput str
 			return true, fmt.Sprintf("APPROVAL_DENIED: the user pre-denied %s for this conversation (session policy). Do NOT retry; tell the user it was blocked by their own pre-approval setting.", toolName)
 		}
 		return true, fmt.Sprintf("APPROVAL_REQUIRED: this send_email call has been staged for explicit user approval "+
-			"(approval_id=%s). Do NOT retry. Summarize to the user what you would send and wait for them to click Send.", id)
+			"(approval_id=%s). Do NOT retry. Summarize to the user what you would send and wait for them to click Send.%s", id, supersededNote(o.approvalSink, toolCallID))
 	}
 	o.claimEmailSend(fp)
 	return false, ""
