@@ -1336,9 +1336,16 @@ const entryTime = (e: HistoryEntry): number | undefined =>
 /**
  * stampEntry records on an assistant message one more history entry grouped
  * into it: dbId is the MAX entry id it spans, createdAt the newest entry's time.
+ *
+ * A tool_result does not move the time (`time: false`). Inside a turn it is
+ * written in the same batch as the entries around it, so it adds nothing; the
+ * one that differs is an approval settled after its turn ended, appended
+ * out-of-band at the time of the click, which would otherwise make a reply
+ * read as finished hours later, or restamp whichever reply is open.
  */
-const stampEntry = (m: Message, e: HistoryEntry): void => {
+const stampEntry = (m: Message, e: HistoryEntry, opts: { time?: boolean } = {}): void => {
   m.dbId = Math.max(m.dbId ?? 0, e.id ?? 0) || undefined;
+  if (opts.time === false) return;
   m.createdAt = Math.max(m.createdAt ?? 0, entryTime(e) ?? 0) || undefined;
 };
 
@@ -1652,7 +1659,7 @@ export function historyToMessages(entries: HistoryEntry[]): Message[] {
       }
       // Track the highest persisted messages.id in this assistant group as its
       // branch point (#454); undefined until a persisted entry contributes one.
-      stampEntry(current, e);
+      stampEntry(current, e, { time: false });
       const c = e.content as { id: string; name: string; text: string; is_err: boolean; card?: unknown };
       if ((current.toolCalls ?? []).some((t) => t.id === c.id)) {
         current.toolCalls = applyToolResult(current.toolCalls ?? [], c.id, (t) => withResult(t, c));
