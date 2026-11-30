@@ -1199,8 +1199,9 @@ func checkAgentPolicy(bundle *clientconfig.Bundle, bundleErr error) checkResult 
 		CriticalToolSuffixes:       p.CriticalToolSuffixes,
 		CriticalToolCardDescribers: p.CriticalToolCardDescribers,
 	})...)
-	// critical_tool_resume: a member must stage a card (critical, not notify
-	// mode), and the hourly cap must be in range. The boot install drops any
+	// critical_tool_resume: a member must stage a card (critical and not
+	// notify mode, or one of fleet's own card-staging tools by name), and the
+	// hourly cap must be in range. The boot install drops any
 	// member this reports, so a typo would quietly leave the tool not resuming.
 	problems = append(problems, agentcore.ResumeAfterApprovalProblems(agentcore.AgentPolicy{
 		CriticalToolSuffixes:         p.CriticalToolSuffixes,

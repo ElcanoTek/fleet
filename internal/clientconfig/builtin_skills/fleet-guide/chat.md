@@ -1292,8 +1292,8 @@ the assistant is told which ones you left out. In terminal chat, `/approve`
 approves the whole action.
 
 A deployment can also have the assistant **carry on by itself** once you decide
-a card for chosen actions (updating a record in an external system, for
-example), so it can check the result and continue without you typing "done";
+a card for chosen actions (updating a record in an external system, or a
+click or form entry in the browser, for example), so it can check the result and continue without you typing "done";
 and if an action you approved fails with an error (and you did not press
 **Stop**), the assistant automatically starts one recovery turn to diagnose the
 error and fix or retry it gracefully.

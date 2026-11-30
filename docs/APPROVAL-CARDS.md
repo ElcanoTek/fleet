@@ -210,7 +210,8 @@ recorded. See [APPROVED-CALL-BUDGET.md](APPROVED-CALL-BUDGET.md).
 
 ## The agent can carry on once a card is settled
 
-For tools a bundle lists in `agent_policy.critical_tool_resume`, a settled
+For tools a bundle lists in `agent_policy.critical_tool_resume` (its critical
+tools, or fleet's own card-staging tools such as `playwright_browser`), a settled
 card (approved and its result recorded, declined, or timed out) starts one new
 turn in the conversation once no other card there is pending or executing, so
 the agent verifies the outcome and continues without the user typing. In

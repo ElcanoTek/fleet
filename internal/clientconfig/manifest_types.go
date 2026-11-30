@@ -341,16 +341,18 @@ type AgentPolicy struct {
 	//	  critical_tool_card_describers:
 	//	    update_deal: describe_deal_update
 	CriticalToolCardDescribers map[string]string `yaml:"critical_tool_card_describers"`
-	// CriticalToolResume is an OPTIONAL list of critical suffixes (same
-	// suffix matching as critical_tools) whose approval cards start one new
+	// CriticalToolResume is an OPTIONAL list of tools (critical suffixes, with
+	// the same suffix matching as critical_tools) whose approval cards start one new
 	// agent turn in the conversation once they are settled (approved with its
 	// result recorded, declined, or timed out), so the agent can verify the
 	// outcome and carry on without the user typing. Members must be in
-	// critical_tools. Absent = no turn ever starts on its own, as before. See
-	// docs/RESUME-AFTER-APPROVAL.md.
+	// critical_tools, or name exactly one of fleet's own tools that stage a
+	// card for some of their calls (playwright_browser, connector_studio,
+	// bash, chat_patrol). Absent = no turn ever starts on its own, as before.
+	// See docs/RESUME-AFTER-APPROVAL.md.
 	//
 	//	agent_policy:
-	//	  critical_tool_resume: [create_deal, update_deal]
+	//	  critical_tool_resume: [create_deal, update_deal, playwright_browser]
 	CriticalToolResume []string `yaml:"critical_tool_resume"`
 	// CriticalToolResumeMaxPerHour caps the automatic resumes one conversation
 	// may start in a rolling hour (1-60; absent or 0 = 10).

@@ -628,6 +628,50 @@ func TestApprovalResume_NotOptedInChangesNothing(t *testing.T) {
 	}
 }
 
+// A browser card (fleet's own gate: a step that changes a page) opts in by the
+// tool's name, without making the tool critical. Its card is armed and
+// flagged for the client, and settling it starts a turn like a critical
+// tool's card. A decline is used: an approval would run a real browser.
+func TestApprovalResume_BrowserCardOptsInByName(t *testing.T) {
+	const tool = "playwright_browser"
+	h := newResumeHarness(t, agentcore.AgentPolicy{CriticalToolResume: []string{tool}}, 30*time.Millisecond)
+	conv := h.conversation()
+	a := h.stage(conv.ID, tool, "call_1")
+	if a.ResumeState != store.ApprovalResumeArmed {
+		t.Fatalf("staged browser card resume_state = %q, want armed", a.ResumeState)
+	}
+	if fields := approvalClientFields(tool, `{"action":"run","url":"https://example.com"}`, conv.ID); fields["resume_after_approval"] != true {
+		t.Fatalf("browser card payload lacks resume_after_approval: %v", fields)
+	}
+	if out := h.resolve(conv.ID, a.ID, false); out["status"] != "rejected" || out["resume"] != true {
+		t.Fatalf("decline answer = %v, want rejected with resume:true", out)
+	}
+	res := h.decision()
+	if res.Input == nil || len(res.Claimed) != 1 || res.Claimed[0].Outcome != store.ApprovalResumeOutcomeDeclined {
+		t.Fatalf("decision = %+v, want one resume input for the declined card", res)
+	}
+	h.idle(conv.ID)
+	reqs := h.resumeRequests()
+	if len(reqs) != 1 {
+		t.Fatalf("%d resume requests, want 1", len(reqs))
+	}
+	for _, want := range []string{"[Approval resolved] " + tool, "outcome=declined", "User declined the " + tool + " call"} {
+		if !strings.Contains(reqs[0].body, want) {
+			t.Errorf("the resume turn's model request lacks %q", want)
+		}
+	}
+
+	// Not opted in (the default): the same card is not armed and nothing runs.
+	agentcore.ConfigureAgentPolicy(agentcore.AgentPolicy{})
+	b := h.stage(conv.ID, tool, "call_2")
+	if b.ResumeState != "" {
+		t.Fatalf("browser card resume_state = %q without the key, want empty", b.ResumeState)
+	}
+	if out := h.resolve(conv.ID, b.ID, false); out["resume"] != nil {
+		t.Fatalf("decline answer = %v, want no resume flag", out)
+	}
+}
+
 // A conversation deleted before the decision is never resumed, whether the
 // deployment hard-deletes (the default) or soft-deletes conversations.
 func TestApprovalResume_DeletedConversationIsNotResumed(t *testing.T) {

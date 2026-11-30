@@ -69,3 +69,19 @@ rules:
   the stream contract records a turn with `input_kind`.
 - A restart loses a due resume (with a note) rather than risking an
   unattended or duplicate run.
+
+## Amendment — fleet's own card-staging tools may opt in (2026-11-30)
+
+`critical_tool_resume` also accepts, by exact name, the four tools of fleet's
+own that stage a card for some of their calls without being critical:
+`playwright_browser` and `connector_studio` (a browser step that changes a
+page; a connector change), `bash` (a risky command) and `chat_patrol` (a
+patrol created or changed). Before, a member had to be critical. Listing one
+of these in `critical_tools` as well did opt it in, since in chat its own gate
+still decides which calls get a card, but at a cost unrelated to resuming: a
+scheduled run held every call of the tool until its audit passed, and the
+suffix made every MCP tool ending in the same name critical. Every rule above
+is unchanged: the bundle opts in per tool, the turn goes through the queue,
+the cap and the restart rule hold, and a resume approves nothing. The
+handler-only tools (`schedule_task`, `manage_tasks`, `preview_email`,
+`suggest_advanced_model`) still cannot opt in. Found in the #1928 QA round.
