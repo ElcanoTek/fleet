@@ -63,7 +63,7 @@ func TestStage_CriticalBatchInOneTurnKeepsEveryCard(t *testing.T) {
 // A new turn's stager has staged nothing yet: a pending card from an earlier
 // turn is still superseded (the agent re-staged it), and so is a non-critical
 // tool's card in the same turn (preview_email's re-stage is a retry), and so is
-// a card staged outside the critical gate (plain Stage: e.g. send_email's own
+// a plain-Stage card of a tool outside keepsTurnBatch (e.g. send_email's own
 // gate), even for a tool the policy lists as critical.
 func TestStage_EarlierTurnAndNonCriticalCardsAreStillSuperseded(t *testing.T) {
 	batchPolicy(t)
@@ -82,24 +82,24 @@ func TestStage_EarlierTurnAndNonCriticalCardsAreStillSuperseded(t *testing.T) {
 		t.Fatalf("a new turn kept %v; an earlier turn's card must still be superseded", st.keeps[1])
 	}
 
-	if _, err := turn2.Stage("mcp_pages_deploy_page", "call-3", `{}`); err != nil {
+	if _, err := turn2.Stage("mcp_pages_deploy_page", "call-3", `{"n":1}`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := turn2.Stage("mcp_pages_deploy_page", "call-4", `{}`); err != nil {
+	if _, err := turn2.Stage("mcp_pages_deploy_page", "call-4", `{"n":2}`); err != nil {
 		t.Fatal(err)
 	}
 	if got := st.keeps[3]; len(got) != 0 {
 		t.Fatalf("a non-critical tool kept %v; its re-stage is a retry and supersedes", got)
 	}
 
-	if _, err := turn2.Stage(tool, "call-5", `{}`); err != nil {
+	if _, err := turn2.Stage(tool, "call-5", `{"n":1}`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := turn2.Stage(tool, "call-6", `{}`); err != nil {
+	if _, err := turn2.Stage(tool, "call-6", `{"n":2}`); err != nil {
 		t.Fatal(err)
 	}
 	if got := st.keeps[5]; len(got) != 0 {
-		t.Fatalf("plain Stage kept %v; only the critical gate's cards form a batch", got)
+		t.Fatalf("plain Stage kept %v; a tool outside keepsTurnBatch forms no batch", got)
 	}
 }
 
@@ -122,7 +122,7 @@ func TestStage_SupersededEventNamesTheKeptBatch(t *testing.T) {
 	a := &approvalStager{ctx: context.Background(), store: st, conversationID: "c1", userEmail: "u@e.com", sink: sink}
 	const tool = "mcp_magnite_publisher_mcp_mgpub_update_rtb_rule"
 	for i := 1; i <= 2; i++ {
-		if _, err := a.StageCritical(tool, fmt.Sprintf("call-%d", i), `{}`); err != nil {
+		if _, err := a.StageCritical(tool, fmt.Sprintf("call-%d", i), fmt.Sprintf(`{"deal_id":%d}`, i)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -159,5 +159,123 @@ func TestStage_ReportsSupersededCount(t *testing.T) {
 	}
 	if got := reporter.SupersededCount("call-other"); got != 0 {
 		t.Fatalf("SupersededCount for another call = %d, want 0", got)
+	}
+}
+
+// Live 2026-11-30: one turn staged an HTTP probe and a browser probe through
+// connector_studio and asked the user to approve both, but the second card had
+// already rejected the first. fleet's own gated tools tell the model never to
+// retry, so cards one turn stages for them are a batch too; a new turn still
+// supersedes them, and preview_email and send_email keep the retry reading.
+func TestStage_GatedToolBatchInOneTurnKeepsEveryCard(t *testing.T) {
+	for _, tool := range []string{"connector_studio", "playwright_browser", "bash", "chat_patrol", "manage_tasks"} {
+		t.Run(tool, func(t *testing.T) {
+			st := &supersedeBatchStore{}
+			turn1 := &approvalStager{ctx: context.Background(), store: st, conversationID: "c1", userEmail: "u@e.com", sink: &eventSink{}}
+			for i := 1; i <= 3; i++ {
+				if _, err := turn1.Stage(tool, fmt.Sprintf("call-%d", i), fmt.Sprintf(`{"n":%d}`, i)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			want := [][]string{nil, {"ap-1"}, {"ap-1", "ap-2"}}
+			for i, keep := range st.keeps {
+				if !slices.Equal(keep, want[i]) {
+					t.Fatalf("supersede call %d kept %v, want %v (every card this turn staged)", i+1, keep, want[i])
+				}
+			}
+			turn2 := &approvalStager{ctx: context.Background(), store: st, conversationID: "c1", userEmail: "u@e.com", sink: &eventSink{}}
+			if _, err := turn2.Stage(tool, "call-4", `{}`); err != nil {
+				t.Fatal(err)
+			}
+			if got := st.keeps[3]; len(got) != 0 {
+				t.Fatalf("a new turn kept %v; an earlier turn's cards must still be superseded", got)
+			}
+		})
+	}
+	// Different arguments on purpose: an identical call would supersede its
+	// twin whatever the tool.
+	for _, tool := range []string{"preview_email", "mcp_sendgrid_send_email"} {
+		t.Run(tool, func(t *testing.T) {
+			st := &supersedeBatchStore{}
+			a := &approvalStager{ctx: context.Background(), store: st, conversationID: "c1", userEmail: "u@e.com", sink: &eventSink{}}
+			for i := 1; i <= 2; i++ {
+				if _, err := a.Stage(tool, fmt.Sprintf("call-%d", i), fmt.Sprintf(`{"to":"someone%d@example.com","subject":"Report","content":"Hello"}`, i)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if len(st.keeps) != 2 {
+				t.Fatalf("%d supersede calls, want 2", len(st.keeps))
+			}
+			if got := st.keeps[1]; len(got) != 0 {
+				t.Fatalf("%s kept %v; its re-stage is a retry and supersedes", tool, got)
+			}
+		})
+	}
+}
+
+// The same call made twice in one turn is a retry, not a second action: its
+// earlier card is superseded, so approving both cannot run it twice. Spacing
+// and key order do not make a call different; any other argument does. The
+// rule is the same for a critical tool's batch.
+func TestStage_SameCallTwiceInOneTurnSupersedesItsTwin(t *testing.T) {
+	batchPolicy(t)
+	for _, tc := range []struct {
+		tool     string
+		critical bool
+	}{
+		{"connector_studio", false},
+		{"bash", false},
+		{"mcp_magnite_publisher_mcp_mgpub_update_rtb_rule", true},
+	} {
+		t.Run(tc.tool, func(t *testing.T) {
+			st := &supersedeBatchStore{}
+			a := &approvalStager{ctx: context.Background(), store: st, conversationID: "c1", userEmail: "u@e.com", sink: &eventSink{}}
+			stage := func(call, args string) {
+				t.Helper()
+				var err error
+				if tc.critical {
+					_, err = a.StageCritical(tc.tool, call, args)
+				} else {
+					_, err = a.Stage(tc.tool, call, args)
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			stage("call-1", `{"action":"probe_http","url":"https://a.example","n":1e400}`)
+			stage("call-2", `{"action":"probe_http","url":"https://b.example"}`)
+			// The first call again, respaced and reordered: its twin goes.
+			stage("call-3", `{ "n": 1e400, "url": "https://a.example", "action": "probe_http" }`)
+			if got, want := st.keeps[2], []string{"ap-2"}; !slices.Equal(got, want) {
+				t.Fatalf("a repeat of call-1 kept %v, want %v (its twin superseded, the other action kept)", got, want)
+			}
+			// A fourth, different call keeps everything still pending this turn.
+			stage("call-4", `{"action":"probe_http","url":"https://c.example"}`)
+			if got, want := st.keeps[3], []string{"ap-2", "ap-3"}; !slices.Equal(got, want) {
+				t.Fatalf("a new action kept %v, want %v", got, want)
+			}
+		})
+	}
+}
+
+func TestCanonicalArgs(t *testing.T) {
+	for _, tc := range []struct{ a, b string }{
+		{`{"a":1,"b":[1,2]}`, `{ "b": [1, 2], "a": 1 }`},
+		{`{"n":12345678901234567890}`, `{"n": 12345678901234567890}`},
+	} {
+		if canonicalArgs(tc.a) != canonicalArgs(tc.b) {
+			t.Errorf("%s and %s differ", tc.a, tc.b)
+		}
+	}
+	for _, tc := range []struct{ a, b string }{
+		{`{"n":1.0}`, `{"n":1}`},
+		{`{"a":"x"}`, `{"a":"X"}`},
+		{`not json`, `not  json`},
+		{`{"a":1} {"a":1}`, `{"a":1}`},
+		{`{"a":1}}`, `{"a":1}`},
+	} {
+		if canonicalArgs(tc.a) == canonicalArgs(tc.b) {
+			t.Errorf("%s and %s read as the same call", tc.a, tc.b)
+		}
 	}
 }

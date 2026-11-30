@@ -82,3 +82,48 @@ func TestCriticalGateStagesThroughStageCritical(t *testing.T) {
 		t.Fatalf("StageCritical=%v Stage=%v; want both critical calls through StageCritical", sink.critical, sink.plain)
 	}
 }
+
+// fleet's own gated tools say so too when their card replaced older ones
+// (from an earlier turn, or the same call earlier in this turn), so the model
+// never tells the user a replaced card is still waiting.
+func TestGatedToolsNameSupersededCards(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		check func(o *orchestrationState, call string) (bool, string)
+	}{
+		{"bash", func(o *orchestrationState, call string) (bool, string) {
+			return o.checkBashSafety("bash", call, `{"command":"git push origin main"}`)
+		}},
+		{"playwright_browser", func(o *orchestrationState, call string) (bool, string) {
+			return o.checkBrowserSafety("playwright_browser", call, `{"action":"run","url":"https://example.com","steps":[{"action":"click","selector":"#a"}]}`)
+		}},
+		{"connector_studio", func(o *orchestrationState, call string) (bool, string) {
+			return o.checkConnectorStudioSafety("connector_studio", call, `{"action":"probe_http","url":"https://example.com"}`)
+		}},
+		{"chat_patrol", func(o *orchestrationState, call string) (bool, string) {
+			return o.checkChatPatrolSafety("chat_patrol", call, `{"action":"create","name":"Daily","prompt":"Check","schedule":"0 9 * * *"}`)
+		}},
+		{"manage_tasks", func(o *orchestrationState, call string) (bool, string) {
+			return o.checkManageTasksSafety("manage_tasks", call, `{"action":"pause","task_ids":["t1"]}`)
+		}},
+		// send_email keeps superseding even within a turn, so it says so too.
+		{"send_email", func(o *orchestrationState, call string) (bool, string) {
+			return o.checkEmailSafety("mcp_sendgrid_send_email", call, `{"to":"a@example.com","subject":"Hi","content":"Hello `+call+`"}`)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			o := newOrchestrationState(NewLogSession())
+			o.setApprovalSink(supersedingStager{sentinelStager: sentinelStager{ret: "appr-9"}, replaced: map[string]int64{"call-2": 2}})
+			blocked, msg := tc.check(o, "call-2")
+			if !blocked || !strings.Contains(msg, "approval_id=appr-9") {
+				t.Fatalf("blocked=%v msg=%q, want the staged card", blocked, msg)
+			}
+			if !strings.Contains(msg, "REPLACED 2 older pending card(s)") || !strings.Contains(msg, "will NOT run") {
+				t.Fatalf("msg = %q, want the superseded cards named", msg)
+			}
+			if _, msg := tc.check(o, "call-3"); strings.Contains(msg, "REPLACED") {
+				t.Fatalf("msg = %q, want no note when nothing was replaced", msg)
+			}
+		})
+	}
+}

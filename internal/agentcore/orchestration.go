@@ -988,7 +988,7 @@ func (o *orchestrationState) checkEmailSafety(toolName, toolCallID, rawInput str
 			return true, fmt.Sprintf("APPROVAL_DENIED: the user pre-denied %s for this conversation (session policy). Do NOT retry; tell the user it was blocked by their own pre-approval setting.", toolName)
 		}
 		return true, fmt.Sprintf("APPROVAL_REQUIRED: this send_email call has been staged for explicit user approval "+
-			"(approval_id=%s). Do NOT retry. Summarize to the user what you would send and wait for them to click Send.", id)
+			"(approval_id=%s). Do NOT retry. Summarize to the user what you would send and wait for them to click Send.%s", id, supersededNote(o.approvalSink, toolCallID))
 	}
 	o.claimEmailSend(fp)
 	return false, ""

@@ -65,7 +65,7 @@ func (o *orchestrationState) checkBashSafety(toolName, toolCallID, rawInput stri
 	case PreDeniedSentinel:
 		return true, fmt.Sprintf("APPROVAL_DENIED: %s - the user pre-denied bash for this conversation (session policy). Do NOT retry.", reason)
 	}
-	return true, fmt.Sprintf("APPROVAL_REQUIRED: %s - staged for user approval (approval_id=%s). Do NOT retry. Summarize intent and wait for the user to click Approve.", reason, id)
+	return true, fmt.Sprintf("APPROVAL_REQUIRED: %s - staged for user approval (approval_id=%s). Do NOT retry. Summarize intent and wait for the user to click Approve.%s", reason, id, supersededNote(o.approvalSink, toolCallID))
 }
 
 // checkPythonSafety refuses git push attempts routed through run_python so the
@@ -177,7 +177,7 @@ func (o *orchestrationState) checkBrowserSafety(toolName, toolCallID, rawInput s
 	case PreDeniedSentinel:
 		return true, fmt.Sprintf("APPROVAL_DENIED: %s - the user pre-denied %s for this conversation (session policy). Do NOT retry.", reason, toolName)
 	}
-	return true, fmt.Sprintf("APPROVAL_REQUIRED: %s - staged for user approval (approval_id=%s). Do NOT retry. Summarize intent and wait for the user to click Approve.", reason, id)
+	return true, fmt.Sprintf("APPROVAL_REQUIRED: %s - staged for user approval (approval_id=%s). Do NOT retry. Summarize intent and wait for the user to click Approve.%s", reason, id, supersededNote(o.approvalSink, toolCallID))
 }
 
 // checkConnectorStudioSafety stages non-search connector_studio actions
@@ -211,7 +211,7 @@ func (o *orchestrationState) checkConnectorStudioSafety(toolName, toolCallID, ra
 	case PreDeniedSentinel:
 		return true, "APPROVAL_DENIED: the user pre-denied connector_studio for this conversation (session policy). Do NOT retry."
 	}
-	return true, fmt.Sprintf("APPROVAL_REQUIRED: connector_studio action has been staged for explicit user approval (approval_id=%s). Do NOT retry. Summarize the connector action and wait for the user to click Approve.", id)
+	return true, fmt.Sprintf("APPROVAL_REQUIRED: connector_studio action has been staged for explicit user approval (approval_id=%s). Do NOT retry. Summarize the connector action and wait for the user to click Approve.%s", id, supersededNote(o.approvalSink, toolCallID))
 }
 
 // checkChatPatrolSafety stages chat_patrol 'create' and 'update' calls for
@@ -248,7 +248,7 @@ func (o *orchestrationState) checkChatPatrolSafety(toolName, toolCallID, rawInpu
 	case PreDeniedSentinel:
 		return true, "APPROVAL_DENIED: the user pre-denied chat_patrol for this conversation (session policy). Do NOT retry."
 	}
-	return true, fmt.Sprintf("APPROVAL_REQUIRED: the patrol schedule change has been staged for explicit user approval (approval_id=%s). Do NOT retry. Summarize the patrol schedule and prompt you proposed and wait for the user to click Approve.", id)
+	return true, fmt.Sprintf("APPROVAL_REQUIRED: the patrol schedule change has been staged for explicit user approval (approval_id=%s). Do NOT retry. Summarize the patrol schedule and prompt you proposed and wait for the user to click Approve.%s", id, supersededNote(o.approvalSink, toolCallID))
 }
 
 // checkCriticalToolApproval stages bundle-declared critical tools (the
@@ -359,7 +359,8 @@ func (o *orchestrationState) checkCriticalToolApproval(toolName, toolCallID, raw
 }
 
 // supersededNote tells the model that staging this card replaced older pending
-// cards for the same tool (from an earlier turn): those were rejected and will
+// cards for the same tool (from an earlier turn, or the same call made earlier
+// in this turn, or for send_email any earlier card): those were rejected and will
 // not run, so the summary must not present them as waiting for the user.
 // Caller holds o.mu.
 func supersededNote(sink ApprovalStager, toolCallID string) string {
@@ -371,7 +372,7 @@ func supersededNote(sink ApprovalStager, toolCallID string) string {
 	if n <= 0 {
 		return ""
 	}
-	return fmt.Sprintf(" Staging it REPLACED %d older pending card(s) for this same tool from an earlier turn: those were "+
+	return fmt.Sprintf(" Staging it REPLACED %d older pending card(s) for this same tool (from an earlier turn, or from earlier in this turn): those were "+
 		"rejected as superseded and will NOT run. Tell the user they are gone; never describe them as waiting for approval.", n)
 }
 
@@ -484,7 +485,7 @@ func (o *orchestrationState) checkManageTasksSafety(toolName, toolCallID, rawInp
 		o.log().Error("approval stage failed (manage_tasks)", "err", err)
 		return true, fmt.Sprintf("APPROVAL_REQUIRED: could not stage manage_tasks for user approval (%v). Ask the user what to do.", err)
 	}
-	return true, fmt.Sprintf("APPROVAL_REQUIRED: the change has been staged for explicit user approval (approval_id=%s). Do NOT retry. Say plainly which tasks you are about to change and what changes, then wait for the user to click Approve.", id)
+	return true, fmt.Sprintf("APPROVAL_REQUIRED: the change has been staged for explicit user approval (approval_id=%s). Do NOT retry. Say plainly which tasks you are about to change and what changes, then wait for the user to click Approve.%s", id, supersededNote(o.approvalSink, toolCallID))
 }
 
 // checkSuggestAdvancedSafety intercepts suggest_advanced_model — the staged

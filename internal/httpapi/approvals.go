@@ -17,6 +17,7 @@ package httpapi
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -139,33 +140,85 @@ type approvalStager struct {
 	// resume-after-approval automatically.
 	inputKind string
 	// turnStaged holds, per tool, the cards this stager (this turn) staged for
-	// a bundle-declared critical tool. A later call to the same tool in the
-	// same turn keeps them pending instead of superseding them: one card per
-	// deal is a batch of separate decisions, not a retry (the critical gate
-	// tells the model never to retry). Guarded by turnStagedMu.
+	// a critical tool or one of fleet's own gated tools (keepsTurnBatch). A
+	// later call to the same tool in the same turn keeps them pending instead
+	// of superseding them: one card per separate action is a batch of
+	// decisions, not a retry (those gates tell the model never to retry). A
+	// later call with the same arguments still supersedes its twin
+	// (turnStagedFor). Guarded by turnStagedMu.
 	turnStagedMu sync.Mutex
-	turnStaged   map[string][]string
+	turnStaged   map[string][]turnStagedCard
 	// supersededByCall maps a staged call's tool_call_id to how many older
 	// pending cards its card replaced, so the gate can tell the model which
 	// cards will no longer run (SupersededCount). Guarded by turnStagedMu.
 	supersededByCall map[string]int64
 }
 
-// turnStagedFor returns the critical-tool cards this turn already staged for
-// toolName (kept pending when the same tool is staged again this turn).
-func (a *approvalStager) turnStagedFor(toolName string) []string {
-	a.turnStagedMu.Lock()
-	defer a.turnStagedMu.Unlock()
-	return append([]string(nil), a.turnStaged[toolName]...)
+// turnStagedCard is one card this turn staged for a batch tool, with a hash
+// of its arguments in canonical form (argsKey).
+type turnStagedCard struct {
+	id   string
+	args [sha256.Size]byte
 }
 
-func (a *approvalStager) rememberTurnStaged(toolName, approvalID string) {
+// turnStagedFor returns the cards this turn already staged for toolName when
+// they form a batch (keepsTurnBatch), kept pending when the same tool is
+// staged again this turn. A card with the same arguments as rawInput is left
+// out, and forgotten, so it is superseded: the same call made twice in one
+// turn is a retry, and keeping both would leave two cards that each run it on
+// approval. Forgetting it keeps it out of later calls' kept lists, which
+// clients read as the cards still pending.
+func (a *approvalStager) turnStagedFor(toolName string, args [sha256.Size]byte) []string {
+	a.turnStagedMu.Lock()
+	defer a.turnStagedMu.Unlock()
+	var keep []string
+	var rest []turnStagedCard
+	for _, c := range a.turnStaged[toolName] {
+		if c.args != args {
+			keep = append(keep, c.id)
+			rest = append(rest, c)
+		}
+	}
+	if a.turnStaged != nil {
+		a.turnStaged[toolName] = rest
+	}
+	return keep
+}
+
+func (a *approvalStager) rememberTurnStaged(toolName, approvalID string, args [sha256.Size]byte) {
 	a.turnStagedMu.Lock()
 	defer a.turnStagedMu.Unlock()
 	if a.turnStaged == nil {
-		a.turnStaged = map[string][]string{}
+		a.turnStaged = map[string][]turnStagedCard{}
 	}
-	a.turnStaged[toolName] = append(a.turnStaged[toolName], approvalID)
+	a.turnStaged[toolName] = append(a.turnStaged[toolName], turnStagedCard{id: approvalID, args: args})
+}
+
+// argsKey is the hash of canonicalArgs(rawInput): what a turn keeps per card
+// to recognise the same call made again, without holding every argument.
+func argsKey(rawInput string) [sha256.Size]byte {
+	return sha256.Sum256([]byte(canonicalArgs(rawInput)))
+}
+
+// canonicalArgs is a call's arguments re-encoded with sorted keys and no
+// spacing, numbers kept as written, so two calls with the same arguments
+// compare equal however the model spaced or ordered them. Arguments that are
+// not exactly one JSON value are compared as written.
+func canonicalArgs(rawInput string) string {
+	dec := json.NewDecoder(strings.NewReader(rawInput))
+	dec.UseNumber()
+	var v any
+	if err := dec.Decode(&v); err != nil {
+		return rawInput
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return rawInput
+	}
+	b, err := json.Marshal(v)
+	if err != nil {
+		return rawInput
+	}
+	return string(b)
 }
 
 func (a *approvalStager) rememberSuperseded(toolCallID string, n int64) {
@@ -952,6 +1005,30 @@ func supersedesEarlierCards(toolName string) bool {
 	return toolName != tools.ScheduleTaskToolName
 }
 
+// keepsTurnBatch reports whether the cards one turn stages for toolName form a
+// batch, kept pending together when the same tool is staged again in that
+// turn (stage, below), rather than each new card replacing the last.
+//
+// That holds for a critical tool staged by the critical gate, and for fleet's
+// own tools whose gates stage a card for some of their calls and tell the
+// model "Do NOT retry" (agentcore/interactive_gates.go): a second call in the
+// same turn is a separate action, not a retry. Live 2026-11-30: a turn staged
+// an HTTP probe and a browser probe through connector_studio and asked the
+// user to approve both, but the second card had already rejected the first.
+// preview_email keeps the retry reading (a revised preview replaces the old
+// one), and so does send_email, whose own gate stages it: a stale card left
+// beside its correction could send twice.
+func keepsTurnBatch(toolName string, critical bool) bool {
+	if critical {
+		return true
+	}
+	switch toolName {
+	case "bash", tools.PlaywrightBrowserToolName, tools.ConnectorStudioToolName, tools.ChatPatrolToolName, tools.ManageTasksToolName:
+		return true
+	}
+	return false
+}
+
 // StageCritical implements agentcore.CriticalStager: the critical-tool gate
 // stages through it, so a card it stages joins this turn's batch for the tool
 // (kept pending when the same tool is staged again this turn). The gate owns
@@ -1063,12 +1140,18 @@ func (a *approvalStager) stage(toolName, toolCallID, rawInput string, critical b
 	// A critical tool staged by the critical gate (StageCritical) keeps the
 	// cards this same turn staged for it: one card per deal is a batch, and
 	// superseding them rejected every card but the last while the agent told
-	// the user all were waiting (live 2026-11-23). A card from an earlier turn
-	// is still superseded.
+	// the user all were waiting (live 2026-11-23). So do fleet's own gated
+	// tools (keepsTurnBatch). A card from an earlier turn is still superseded,
+	// and so is one this turn staged with the same arguments.
+	batch := keepsTurnBatch(toolName, critical)
+	var key [sha256.Size]byte
+	if batch {
+		key = argsKey(rawInput)
+	}
 	if supersedesEarlierCards(toolName) {
 		var keep []string
-		if critical {
-			keep = a.turnStagedFor(toolName)
+		if batch {
+			keep = a.turnStagedFor(toolName, key)
 		}
 		if n, err := a.store.SupersedePendingApprovals(a.ctx, a.userEmail, a.conversationID, toolName, keep...); err != nil {
 			logging.From(a.ctx).Error("supersede approvals failed", "tool", safe.LogSafe(toolName), "conv_id", safe.LogSafe(a.conversationID), "err", err)
@@ -1095,8 +1178,8 @@ func (a *approvalStager) stage(toolName, toolCallID, rawInput string, critical b
 	if err != nil {
 		return "", err
 	}
-	if critical {
-		a.rememberTurnStaged(toolName, approval.ID)
+	if batch {
+		a.rememberTurnStaged(toolName, approval.ID, key)
 	}
 	// A tool in critical_tool_resume: settling this card starts the turn that
 	// carries on (approval_resume.go). Armed before the card is announced.
