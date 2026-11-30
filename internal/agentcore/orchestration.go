@@ -975,7 +975,7 @@ func (o *orchestrationState) checkEmailSafety(toolName, toolCallID, rawInput str
 		}
 		if err != nil {
 			o.log().Error("approval stage failed", "err", err)
-			return true, fmt.Sprintf("APPROVAL_REQUIRED: could not stage send for user approval (%v). Ask the user what to do.", err)
+			return true, fmt.Sprintf("APPROVAL_REQUIRED: could not stage send for user approval (%v). Ask the user what to do.%s", err, supersededNote(o.approvalSink, toolCallID))
 		}
 		switch id {
 		case PreApprovedSentinel:

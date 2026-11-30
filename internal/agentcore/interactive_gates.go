@@ -57,7 +57,7 @@ func (o *orchestrationState) checkBashSafety(toolName, toolCallID, rawInput stri
 	id, err := o.approvalSink.Stage(toolName, toolCallID, rawInput)
 	if err != nil {
 		o.log().Error("approval stage failed (bash)", "err", err)
-		return true, fmt.Sprintf("APPROVAL_REQUIRED: %s. Could not stage for user approval (%v).", reason, err)
+		return true, fmt.Sprintf("APPROVAL_REQUIRED: %s. Could not stage for user approval (%v).%s", reason, err, supersededNote(o.approvalSink, toolCallID))
 	}
 	switch id {
 	case PreApprovedSentinel, RecordedSentinel:
@@ -170,7 +170,7 @@ func (o *orchestrationState) checkBrowserSafety(toolName, toolCallID, rawInput s
 	id, err := o.approvalSink.Stage(toolName, toolCallID, rawInput)
 	if err != nil {
 		o.log().Error("approval stage failed", "tool", toolName, "err", err)
-		return true, fmt.Sprintf("APPROVAL_REQUIRED: %s. Could not stage for user approval (%v).", reason, err)
+		return true, fmt.Sprintf("APPROVAL_REQUIRED: %s. Could not stage for user approval (%v).%s", reason, err, supersededNote(o.approvalSink, toolCallID))
 	}
 	switch id {
 	case PreApprovedSentinel, RecordedSentinel:
@@ -204,7 +204,7 @@ func (o *orchestrationState) checkConnectorStudioSafety(toolName, toolCallID, ra
 	id, err := o.approvalSink.Stage(toolName, toolCallID, rawInput)
 	if err != nil {
 		o.log().Error("approval stage failed (connector_studio)", "err", err)
-		return true, fmt.Sprintf("APPROVAL_REQUIRED: connector_studio requires user approval. Could not stage (%v).", err)
+		return true, fmt.Sprintf("APPROVAL_REQUIRED: connector_studio requires user approval. Could not stage (%v).%s", err, supersededNote(o.approvalSink, toolCallID))
 	}
 	switch id {
 	case PreApprovedSentinel, RecordedSentinel:
@@ -241,7 +241,7 @@ func (o *orchestrationState) checkChatPatrolSafety(toolName, toolCallID, rawInpu
 	}
 	if err != nil {
 		o.log().Error("approval stage failed (chat_patrol)", "err", err)
-		return true, fmt.Sprintf("APPROVAL_REQUIRED: could not stage chat_patrol for user approval (%v). Ask the user what to do.", err)
+		return true, fmt.Sprintf("APPROVAL_REQUIRED: could not stage chat_patrol for user approval (%v). Ask the user what to do.%s", err, supersededNote(o.approvalSink, toolCallID))
 	}
 	switch id {
 	case PreApprovedSentinel, RecordedSentinel:
@@ -333,7 +333,7 @@ func (o *orchestrationState) checkCriticalToolApproval(toolName, toolCallID, raw
 	}
 	if err != nil {
 		o.log().Error("approval stage failed", "tool", toolName, "err", err)
-		return true, fmt.Sprintf("APPROVAL_REQUIRED: %s is a critical action. Could not stage it for user approval (%v). Ask the user what to do.", toolName, err)
+		return true, fmt.Sprintf("APPROVAL_REQUIRED: %s is a critical action. Could not stage it for user approval (%v). Ask the user what to do.%s", toolName, err, supersededNote(o.approvalSink, toolCallID))
 	}
 	switch id {
 	case PreApprovedSentinel:
@@ -374,7 +374,7 @@ func supersededNote(sink ApprovalStager, toolCallID string) string {
 	if n <= 0 {
 		return ""
 	}
-	return fmt.Sprintf(" Staging it REPLACED %d older pending card(s) for this same tool (from an earlier turn, or from earlier in this turn): those were "+
+	return fmt.Sprintf(" This call REPLACED %d older pending card(s) for this same tool (from an earlier turn, or from earlier in this turn): those were "+
 		"rejected as superseded and will NOT run. Tell the user they are gone; never describe them as waiting for approval.", n)
 }
 
@@ -507,7 +507,7 @@ func (o *orchestrationState) checkManageTasksSafety(toolName, toolCallID, rawInp
 	}
 	if err != nil {
 		o.log().Error("approval stage failed (manage_tasks)", "err", err)
-		return true, fmt.Sprintf("APPROVAL_REQUIRED: could not stage manage_tasks for user approval (%v). Ask the user what to do.", err)
+		return true, fmt.Sprintf("APPROVAL_REQUIRED: could not stage manage_tasks for user approval (%v). Ask the user what to do.%s", err, supersededNote(o.approvalSink, toolCallID))
 	}
 	return true, fmt.Sprintf("APPROVAL_REQUIRED: the change has been staged for explicit user approval (approval_id=%s). Do NOT retry. Say plainly which tasks you are about to change and what changes, then wait for the user to click Approve.%s", id, supersededNote(o.approvalSink, toolCallID))
 }

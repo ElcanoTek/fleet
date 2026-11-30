@@ -185,3 +185,46 @@ func TestCriticalGateForgetsReplacedTurnCards(t *testing.T) {
 		t.Fatalf("msg = %q, want no block: the only card this turn staged was replaced", msg)
 	}
 }
+
+// failingSupersedingStager superseded older cards and then failed to create
+// the new one.
+type failingSupersedingStager struct {
+	sentinelStager
+	replaced map[string]int64
+}
+
+func (s failingSupersedingStager) Stage(_, _, _ string) (string, error) {
+	return "", errors.New("insert failed")
+}
+
+func (s failingSupersedingStager) SupersededCount(call string) int64 { return s.replaced[call] }
+
+// When the new card could not be created after older ones were rejected, the
+// failure message still says those cards are gone, so the model does not send
+// the user to approve one that no longer exists (Codex P2 on #2261).
+func TestStagingFailureNamesSupersededCards(t *testing.T) {
+	t.Cleanup(func() { ConfigureAgentPolicy(testFixturePolicy()) })
+	ConfigureAgentPolicy(AgentPolicy{CriticalToolSuffixes: []string{"update_rtb_rule"}})
+	sink := failingSupersedingStager{replaced: map[string]int64{"call-1": 1}}
+	for name, check := range map[string]func(o *orchestrationState) (bool, string){
+		"critical": func(o *orchestrationState) (bool, string) {
+			return o.checkCriticalToolApproval("mcp_mg_update_rtb_rule", "call-1", `{"deal_id":1}`)
+		},
+		"bash": func(o *orchestrationState) (bool, string) {
+			return o.checkBashSafety("bash", "call-1", `{"command":"git push origin main"}`)
+		},
+		"connector_studio": func(o *orchestrationState) (bool, string) {
+			return o.checkConnectorStudioSafety("connector_studio", "call-1", `{"action":"probe_http","url":"https://example.com"}`)
+		},
+		"manage_tasks": func(o *orchestrationState) (bool, string) {
+			return o.checkManageTasksSafety("manage_tasks", "call-1", `{"action":"pause","task_ids":["t1"]}`)
+		},
+	} {
+		o := newOrchestrationState(NewLogSession())
+		o.setApprovalSink(sink)
+		blocked, msg := check(o)
+		if !blocked || !strings.Contains(msg, "insert failed") || !strings.Contains(msg, "REPLACED 1 older pending card(s)") {
+			t.Errorf("%s: blocked=%v msg=%q, want the failure and the replaced card named", name, blocked, msg)
+		}
+	}
+}

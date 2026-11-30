@@ -185,11 +185,27 @@ func (a *approvalStager) turnStagedFor(toolName string, args [sha256.Size]byte) 
 	return keep, twins
 }
 
+// rejectedTwins returns the twins that are now rejected. The supersede only
+// rejects pending cards, so a twin the user approved (or that is running)
+// while the turn went on was left alone, and must stay known: it is not
+// replaced, and the critical gate must keep it in its turn ledger. A twin that
+// cannot be read is kept known too.
+func (a *approvalStager) rejectedTwins(twins []string) []string {
+	var rejected []string
+	for _, id := range twins {
+		if ap, err := a.store.GetApproval(a.ctx, a.userEmail, id); err == nil && ap != nil && ap.Status == "rejected" {
+			rejected = append(rejected, id)
+		}
+	}
+	return rejected
+}
+
 // forgetTwins records that toolCallID's call superseded twins, cards this
 // turn staged for toolName with the same arguments (ReplacedTurnCards), and
 // drops them from the turn's batch, so later calls' kept lists, which clients
 // read as the cards still pending, do not name them. Called only once the
-// supersede succeeded: a twin that is still pending stays known.
+// supersede succeeded, with the twins it actually rejected (rejectedTwins): a
+// twin that is still pending, approved or running stays known.
 func (a *approvalStager) forgetTwins(toolName, toolCallID string, twins []string) {
 	if len(twins) == 0 {
 		return
@@ -1055,7 +1071,7 @@ func (a *approvalStager) supersedeOlderCards(toolName, toolCallID string, batch 
 		logging.From(a.ctx).Error("supersede approvals failed", "tool", safe.LogSafe(toolName), "conv_id", safe.LogSafe(a.conversationID), "err", err)
 		return
 	}
-	a.forgetTwins(toolName, toolCallID, twins)
+	a.forgetTwins(toolName, toolCallID, a.rejectedTwins(twins))
 	if n == 0 {
 		return
 	}

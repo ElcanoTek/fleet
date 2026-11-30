@@ -20,6 +20,10 @@ type supersedeBatchStore struct {
 	keeps      [][]string
 	superseded int64
 	failOnce   bool
+	// status and tool are each card's, as the real store would hold them:
+	// a supersede rejects the tool's pending cards not kept.
+	status map[string]string
+	tool   map[string]string
 }
 
 func (s *supersedeBatchStore) SupersedePendingApprovals(_ context.Context, _, _, tool string, keep ...string) (int64, error) {
@@ -29,12 +33,30 @@ func (s *supersedeBatchStore) SupersedePendingApprovals(_ context.Context, _, _,
 		s.failOnce = false
 		return 0, errors.New("database unavailable")
 	}
+	for id, st := range s.status {
+		if st == "pending" && s.tool[id] == tool && !slices.Contains(keep, id) {
+			s.status[id] = "rejected"
+		}
+	}
 	return s.superseded, nil
 }
 
 func (s *supersedeBatchStore) CreateApproval(_ context.Context, conv, user, tool, call, args string, expiry int64, _ store.ApprovalSeat) (*store.Approval, error) {
 	s.n++
-	return &store.Approval{ID: fmt.Sprintf("ap-%d", s.n), ConversationID: conv, UserEmail: user, ToolName: tool, ToolCallID: call, ArgsJSON: args, ExpiresAt: expiry, Status: "pending"}, nil
+	id := fmt.Sprintf("ap-%d", s.n)
+	if s.status == nil {
+		s.status, s.tool = map[string]string{}, map[string]string{}
+	}
+	s.status[id], s.tool[id] = "pending", tool
+	return &store.Approval{ID: id, ConversationID: conv, UserEmail: user, ToolName: tool, ToolCallID: call, ArgsJSON: args, ExpiresAt: expiry, Status: "pending"}, nil
+}
+
+func (s *supersedeBatchStore) GetApproval(_ context.Context, _, id string) (*store.Approval, error) {
+	st, ok := s.status[id]
+	if !ok {
+		return nil, nil
+	}
+	return &store.Approval{ID: id, ToolName: s.tool[id], Status: st}, nil
 }
 
 func batchPolicy(t *testing.T) {
@@ -318,5 +340,31 @@ func TestStage_FailedSupersedeKeepsTheTwinKnown(t *testing.T) {
 	}
 	if got, want := st.keeps[2], []string{"ap-1", "ap-2"}; !slices.Equal(got, want) {
 		t.Fatalf("a later call kept %v, want %v (the twin was never superseded)", got, want)
+	}
+}
+
+// A twin the user approved while the turn went on is not pending, so the
+// supersede leaves it alone: it is not reported as replaced (the critical gate
+// keeps it in its ledger) and later calls keep naming it (Codex P1 on #2261).
+func TestStage_ApprovedTwinIsNotForgotten(t *testing.T) {
+	batchPolicy(t)
+	st := &supersedeBatchStore{}
+	a := &approvalStager{ctx: context.Background(), store: st, conversationID: "c1", userEmail: "u@e.com", sink: &eventSink{}}
+	const tool = "mcp_magnite_publisher_mcp_mgpub_update_rtb_rule"
+	if _, err := a.StageCritical(tool, "call-1", `{"deal_id":1}`); err != nil {
+		t.Fatal(err)
+	}
+	st.status["ap-1"] = "approved"
+	if _, err := a.StageCritical(tool, "call-2", `{"deal_id":1}`); err != nil {
+		t.Fatal(err)
+	}
+	if got := a.ReplacedTurnCards("call-2"); len(got) != 0 {
+		t.Fatalf("ReplacedTurnCards(call-2) = %v for an approved twin, want none", got)
+	}
+	if _, err := a.StageCritical(tool, "call-3", `{"deal_id":3}`); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := st.keeps[2], []string{"ap-1", "ap-2"}; !slices.Equal(got, want) {
+		t.Fatalf("a later call kept %v, want %v (the approved twin is still this turn's)", got, want)
 	}
 }
