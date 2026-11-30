@@ -1132,3 +1132,27 @@ describe("hydrateResolvedApproval", () => {
     expect(card.status).toBe("failed");
   });
 });
+
+describe("historyToMessages: when a message was stored", () => {
+  const at = 1_795_000_000;
+  const entries: HistoryEntry[] = [
+    { id: 1, role: "user", type: "text", content: { text: "what is the CPM?" }, created_at: at },
+    { id: 2, role: "assistant", type: "reasoning", content: { text: "thinking" }, created_at: at + 40 },
+    { id: 3, role: "assistant", type: "text", content: { text: "It is $4.20." }, created_at: at + 42 },
+    { id: 4, role: "assistant", type: "turn_summary", content: {}, created_at: at + 42 },
+    { id: 5, role: "user", type: "text", content: { text: "an old row" } },
+  ];
+
+  it("gives a user message the time it was sent and a reply the time it finished, in milliseconds", () => {
+    const [question, reply, old] = historyToMessages(entries);
+    expect(question.createdAt).toBe(at * 1000);
+    expect(reply.role).toBe("assistant");
+    expect(reply.createdAt).toBe((at + 42) * 1000);
+    expect(old.createdAt).toBeUndefined();
+  });
+
+  it("leaves the time unset when the server sent none", () => {
+    const bare = entries.map(({ created_at: _unused, ...e }) => e);
+    for (const m of historyToMessages(bare)) expect(m.createdAt).toBeUndefined();
+  });
+});

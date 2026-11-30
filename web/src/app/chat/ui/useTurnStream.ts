@@ -2411,9 +2411,14 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
         kind?: string;
         sender_email?: string;
         admin_email?: string;
+        created_at?: number;
       };
       const text = (p.text ?? "").trim();
       if (!text) return;
+      // When the message was sent (Unix seconds on the frame). A steer frame
+      // carries none and is live, so it is now.
+      const sentAt =
+        typeof p.created_at === "number" && p.created_at > 0 ? p.created_at * 1000 : undefined;
       const senderEmail =
         typeof p.admin_email === "string" && p.admin_email.trim()
           ? p.admin_email.trim()
@@ -2457,6 +2462,7 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
             return current;
           const bubble = {
             id: allocMessageIds(),
+            createdAt: sentAt ?? Date.now(),
             role: "user" as const,
             content: text,
             ...(senderEmail ? { senderEmail } : {}),
@@ -2501,6 +2507,7 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
         }
         const userMsg: Message = {
           id: ctx.assistantId - 1,
+          ...(sentAt ? { createdAt: sentAt } : {}),
           role: "user",
           content: text,
           ...(senderEmail ? { senderEmail } : {}),
@@ -2982,9 +2989,12 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
         const next = current.slice();
         const aIdx = next.findIndex((m) => m.id === ctx.assistantId);
         if (aIdx >= 0 && assistantMax) {
+          // The rows were written just now, which is the time a reload
+          // would show for this reply (Message.createdAt).
           next[aIdx] = {
             ...next[aIdx],
             dbId: Math.max(next[aIdx].dbId ?? 0, assistantMax),
+            createdAt: next[aIdx].createdAt ?? Date.now(),
           };
         }
         // The user message sits directly above its assistant slot; only fill a
@@ -4589,6 +4599,7 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
     const nextMessages: Message[] = [
       {
         id: baseId,
+        createdAt: Date.now(),
         role: "user",
         content: value,
         injectedContext: attachmentReceipt,

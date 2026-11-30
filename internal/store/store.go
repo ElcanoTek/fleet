@@ -2304,7 +2304,7 @@ func (s *Store) Get(ctx context.Context, userEmail, convID string) (*Conversatio
 // paths. See agent/injected.go and ADR-0058.
 func (s *Store) LoadHistory(ctx context.Context, convID string) ([]agent.HistoryEntry, error) {
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT id, role, type, content, injected_context
+		`SELECT id, role, type, content, injected_context, created_at
 		   FROM messages WHERE conversation_id = $1 ORDER BY id ASC`,
 		convID,
 	)

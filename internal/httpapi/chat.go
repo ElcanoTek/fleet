@@ -1111,7 +1111,11 @@ func appendMultiplayerSenderBlock(injected string, conv *store.Conversation, use
 
 func buildUserMessageEvent(message, inputKind, injected string, conv *store.Conversation, userWords bool, user, adminSender string) map[string]any {
 	_ = userWords
-	userEvent := withInputKind(map[string]any{"text": message}, "kind", inputKind)
+	// created_at (Unix seconds) is when the turn started, the time the stored
+	// user entry carries: a viewer that attaches later, or to a turn someone
+	// else or a patrol started, shows when the message was sent, not when the
+	// frame was replayed.
+	userEvent := withInputKind(map[string]any{"text": message, "created_at": time.Now().Unix()}, "kind", inputKind)
 	if injected != "" {
 		userEvent["injected_context"] = injected
 	}

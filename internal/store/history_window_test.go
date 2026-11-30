@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ElcanoTek/fleet/internal/agent"
 )
@@ -383,4 +384,43 @@ func TestLoadHistoryOutline(t *testing.T) {
 	if got, err := s.LoadHistoryOutline(ctx, convID, 0); err != nil || got != nil {
 		t.Errorf("outline with no cursor = %v, %v", got, err)
 	}
+}
+
+// Every history read carries when each entry was stored, the time the
+// transcript shows beside a message.
+func TestHistoryReadsCarryCreatedAt(t *testing.T) {
+	t.Parallel()
+	s := newTestStore(t)
+	ctx := context.Background()
+	convID := newWindowConversation(t, s)
+	before := time.Now().Unix()
+	seedWindowTurns(t, s, convID, 2)
+	after := time.Now().Unix()
+
+	check := func(name string, entries []agent.HistoryEntry) {
+		t.Helper()
+		if len(entries) == 0 {
+			t.Fatalf("%s: no entries", name)
+		}
+		for _, e := range entries {
+			if e.CreatedAt < before || e.CreatedAt > after {
+				t.Errorf("%s: entry %d CreatedAt = %d, want within [%d, %d]", name, e.ID, e.CreatedAt, before, after)
+			}
+		}
+	}
+	full, err := s.LoadHistory(ctx, convID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check("LoadHistory", full)
+	tail, err := s.LoadHistoryTail(ctx, convID, 1, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check("LoadHistoryTail", tail.Entries)
+	outline, err := s.LoadHistoryOutline(ctx, convID, full[len(full)-1].ID+1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check("LoadHistoryOutline", outline)
 }

@@ -964,6 +964,14 @@ export type Message = {
    * = not yet persisted (cannot be a branch point).
    */
   dbId?: number;
+  /**
+   * When this message was stored, in milliseconds since the epoch: when a user
+   * message was sent, when a reply was finished. From HistoryEntry.created_at
+   * for loaded history (the newest entry grouped into the message); a turn
+   * that just streamed sets it when its rows are persisted. Undefined when
+   * unknown, and then no time is shown.
+   */
+  createdAt?: number;
   role: "assistant" | "user";
   /**
    * Optional discriminator. Absent (or "text") means a normal turn.
@@ -1314,6 +1322,24 @@ export type HistoryEntry = {
    * rewrite history).
    */
   injected_context?: string;
+  /**
+   * messages.created_at, Unix seconds: a turn's user entry is written when the
+   * turn starts and the rest when it ends. `GET /conversations/{id}` only.
+   */
+  created_at?: number;
+};
+
+/** HistoryEntry.created_at as Message.createdAt (ms), or undefined when absent. */
+const entryTime = (e: HistoryEntry): number | undefined =>
+  typeof e.created_at === "number" && e.created_at > 0 ? e.created_at * 1000 : undefined;
+
+/**
+ * stampEntry records on an assistant message one more history entry grouped
+ * into it: dbId is the MAX entry id it spans, createdAt the newest entry's time.
+ */
+const stampEntry = (m: Message, e: HistoryEntry): void => {
+  m.dbId = Math.max(m.dbId ?? 0, e.id ?? 0) || undefined;
+  m.createdAt = Math.max(m.createdAt ?? 0, entryTime(e) ?? 0) || undefined;
 };
 
 /**
@@ -1434,6 +1460,7 @@ export function historyToMessages(entries: HistoryEntry[]): Message[] {
       messages.push({
         id: nextId++,
         dbId: e.id,
+        createdAt: entryTime(e),
         role: "user",
         content: String(userContent.text ?? ""),
         ...(senderEmail ? { senderEmail } : {}),
@@ -1496,7 +1523,7 @@ export function historyToMessages(entries: HistoryEntry[]): Message[] {
       }
       // Track the highest persisted messages.id in this assistant group as its
       // branch point (#454); undefined until a persisted entry contributes one.
-      current.dbId = Math.max(current.dbId ?? 0, e.id ?? 0) || undefined;
+      stampEntry(current, e);
       // Separate rows are separately written text (journal recovery flushes
       // one per step), so they join as paragraphs, never "deal.Found it."
       current.content = joinTextSegments(
@@ -1511,7 +1538,7 @@ export function historyToMessages(entries: HistoryEntry[]): Message[] {
       }
       // Track the highest persisted messages.id in this assistant group as its
       // branch point (#454); undefined until a persisted entry contributes one.
-      current.dbId = Math.max(current.dbId ?? 0, e.id ?? 0) || undefined;
+      stampEntry(current, e);
       const txt = String((e.content as { text?: string }).text ?? "");
       current.reasoning = joinTextSegments(current.reasoning ?? "", txt);
       continue;
@@ -1522,7 +1549,7 @@ export function historyToMessages(entries: HistoryEntry[]): Message[] {
       }
       // Track the highest persisted messages.id in this assistant group as its
       // branch point (#454); undefined until a persisted entry contributes one.
-      current.dbId = Math.max(current.dbId ?? 0, e.id ?? 0) || undefined;
+      stampEntry(current, e);
       const c = e.content as { id: string; name: string; input: string };
       const tc: ToolCall = { id: c.id, name: c.name, input: c.input, state: "done" };
       current.toolCalls = [...(current.toolCalls ?? []), tc];
@@ -1552,6 +1579,7 @@ export function historyToMessages(entries: HistoryEntry[]): Message[] {
       messages.push({
         id: nextId++,
         dbId: e.id,
+        createdAt: entryTime(e),
         role: "assistant",
         kind: "summary",
         content: String(c.text ?? ""),
@@ -1571,7 +1599,7 @@ export function historyToMessages(entries: HistoryEntry[]): Message[] {
       }
       // Track the highest persisted messages.id in this assistant group as its
       // branch point (#454); undefined until a persisted entry contributes one.
-      current.dbId = Math.max(current.dbId ?? 0, e.id ?? 0) || undefined;
+      stampEntry(current, e);
       const c = e.content as {
         cost_usd?: number;
         prompt_tokens?: number;
@@ -1624,7 +1652,7 @@ export function historyToMessages(entries: HistoryEntry[]): Message[] {
       }
       // Track the highest persisted messages.id in this assistant group as its
       // branch point (#454); undefined until a persisted entry contributes one.
-      current.dbId = Math.max(current.dbId ?? 0, e.id ?? 0) || undefined;
+      stampEntry(current, e);
       const c = e.content as { id: string; name: string; text: string; is_err: boolean; card?: unknown };
       if ((current.toolCalls ?? []).some((t) => t.id === c.id)) {
         current.toolCalls = applyToolResult(current.toolCalls ?? [], c.id, (t) => withResult(t, c));

@@ -9,6 +9,7 @@ package httpapi
 // no reason.
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -105,5 +106,47 @@ func TestHistoryForParticipantExposesOwnerInjectedContextSeparately(t *testing.T
 	// grow a null field.
 	if out := historyForParticipant(nil, owner, owner); out == nil || len(out) != 0 {
 		t.Error("nil history must project to an empty slice, not a nil one")
+	}
+}
+
+// The conversation read carries when each entry was stored, as created_at in
+// Unix seconds, for the owner and for another participant alike; an entry
+// with no time (none is written that way) leaves the field off the wire.
+func TestHistoryForParticipantCarriesCreatedAt(t *testing.T) {
+	t.Parallel()
+
+	const owner, guest = "owner@x.com", "guest@x.com"
+	entries := []agent.HistoryEntry{
+		{ID: 7, Role: "user", Type: "text", Content: []byte(`{"text":"hi"}`), CreatedAt: 1795000000},
+		{ID: 8, Role: "assistant", Type: "text", Content: []byte(`{"text":"hello"}`), CreatedAt: 1795000042},
+		{ID: 9, Role: "assistant", Type: "summary", Content: []byte(`{"text":"so far"}`), CreatedAt: 1795000100},
+		{ID: 10, Role: "user", Type: "text", Content: []byte(`{"text":"old"}`)},
+	}
+	for _, viewer := range []string{owner, guest} {
+		out := historyForParticipant(entries, viewer, owner)
+		if len(out) != len(entries) {
+			t.Fatalf("%s: entries = %d, want %d", viewer, len(out), len(entries))
+		}
+		for i, e := range entries {
+			if out[i].CreatedAt != e.CreatedAt {
+				t.Errorf("%s: entry %d created_at = %d, want %d", viewer, e.ID, out[i].CreatedAt, e.CreatedAt)
+			}
+		}
+		raw, err := json.Marshal(out)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Count(string(raw), `"created_at":`); got != 3 {
+			t.Errorf("%s: created_at appears %d times in %s, want 3", viewer, got, raw)
+		}
+	}
+	// The stored share snapshot is agent.HistoryEntry marshaled: it must not
+	// change shape.
+	raw, err := json.Marshal(entries[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), "created_at") || strings.Contains(string(raw), "CreatedAt") {
+		t.Errorf("agent.HistoryEntry marshals its time: %s", raw)
 	}
 }

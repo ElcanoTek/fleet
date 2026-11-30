@@ -57,6 +57,15 @@ type HistoryEntry struct {
 	// conversation GET, the live turn stream) opt in explicitly by naming
 	// it in their own response shape.
 	InjectedContext string `json:"-"`
+
+	// CreatedAt is messages.created_at (Unix seconds), populated on READ. A
+	// turn's user entry is written when the turn starts and the rest when it
+	// ends, so this is when a message was sent and when a reply was finished.
+	// `json:"-"` for the same reason as InjectedContext: the stored share
+	// snapshot is this struct marshaled, and a response that wants the time
+	// names it in its own shape (the conversation GET does, so the transcript
+	// can show it).
+	CreatedAt int64 `json:"-"`
 }
 
 // entryTypeToolCall is the HistoryEntry.Type for an assistant tool call. The

@@ -41,6 +41,10 @@ type historyEntryResponse struct {
 	Type            string          `json:"type"`
 	Content         json.RawMessage `json:"content"`
 	InjectedContext string          `json:"injected_context,omitempty"`
+	// CreatedAt is when the entry was stored, in Unix seconds: for a user
+	// message when it was sent, for the rest of a turn when the turn ended.
+	// The transcript shows it beside each message.
+	CreatedAt int64 `json:"created_at,omitempty"`
 }
 
 // isPrivateTurnTraceEntry reports whether e is a working-trace entry
@@ -298,10 +302,11 @@ func historyForParticipant(entries []agent.HistoryEntry, viewerEmail, convOwnerE
 	for i, e := range entries {
 		if viewerEmail != "" && e.Type == "summary" && convOwnerEmail != "" && !pgtext.SameEmail(viewerEmail, convOwnerEmail) {
 			out = append(out, historyEntryResponse{
-				ID:      e.ID,
-				Role:    e.Role,
-				Type:    agent.EntryTypeSummaryBoundary,
-				Content: json.RawMessage(`{}`),
+				ID:        e.ID,
+				Role:      e.Role,
+				Type:      agent.EntryTypeSummaryBoundary,
+				Content:   json.RawMessage(`{}`),
+				CreatedAt: e.CreatedAt,
 			})
 			continue
 		}
@@ -376,6 +381,7 @@ func historyForParticipant(entries []agent.HistoryEntry, viewerEmail, convOwnerE
 			Type:            e.Type,
 			Content:         content,
 			InjectedContext: injected,
+			CreatedAt:       e.CreatedAt,
 		})
 	}
 	return out

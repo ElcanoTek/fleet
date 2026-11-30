@@ -89,6 +89,7 @@ import { currentAdvancedModel } from "@/app/lib/modelAliases";
 import { advancedRetryAllowed, anySwitchSuggestionPending, useQueuedSwitchRetry } from "./useQueuedSwitchRetry";
 import { AdminMessageNotice, AutoContinueNotice, FleetNotices, PatrolTurnNotice } from "./FleetNotices";
 import { InjectedContextNote } from "./InjectedContextNote";
+import { MessageTime } from "./MessageTime";
 import {
   buildTranscriptRows,
   canRetryTurn,
@@ -1535,6 +1536,10 @@ export function ChatTranscript({
                                 </div>
                               ) : null}
 
+                              {/* When the reply was finished. Not while it streams:
+                                  there is no finished time yet. */}
+                              {message.state === "done" ? <MessageTime at={message.createdAt} /> : null}
+
                               {message.state === "done" && message.content ? (
                                 <div className="reply-actions">
                                   <CopyButton text={message.content} variant="action" />
@@ -1681,6 +1686,7 @@ export const UserTurn = memo(function UserTurn({
     return (
       <>
         <AutoContinueNotice text={message.content} />
+        <MessageTime at={message.createdAt} />
         <InjectedContextNote text={message.injectedContext} />
       </>
     );
@@ -1691,6 +1697,7 @@ export const UserTurn = memo(function UserTurn({
     return (
       <>
         <PatrolTurnNotice text={message.content} />
+        <MessageTime at={message.createdAt} />
         <InjectedContextNote text={message.injectedContext} />
       </>
     );
@@ -1701,6 +1708,7 @@ export const UserTurn = memo(function UserTurn({
     return (
       <>
         <AdminMessageNotice sender={message.senderEmail} text={message.content} />
+        <MessageTime at={message.createdAt} />
         <InjectedContextNote text={message.injectedContext} />
       </>
     );
@@ -1714,6 +1722,7 @@ export const UserTurn = memo(function UserTurn({
     return (
       <>
         <SubmissionBubble submission={submission} raw={message.content} notSent={message.notSent} message={message} />
+        <MessageTime at={message.createdAt} align="end" />
         <InjectedContextNote text={message.injectedContext} />
       </>
     );
@@ -1722,6 +1731,7 @@ export const UserTurn = memo(function UserTurn({
     return (
       <>
         <ReplyBubble reply={reply} notSent={message.notSent} message={message} />
+        <MessageTime at={message.createdAt} align="end" />
         <InjectedContextNote text={message.injectedContext} />
       </>
     );
@@ -1736,6 +1746,7 @@ export const UserTurn = memo(function UserTurn({
         onResend={onResend}
         onResendMessage={onResendMessage}
       />
+      <MessageTime at={message.createdAt} align="end" />
       {/* Below the bubble because that is where it sat in the prompt: fleet
           appends its context after the user's text. Renders nothing at all
           when the turn has none — including every row written before
