@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/ElcanoTek/fleet/internal/agent"
 )
@@ -228,4 +229,54 @@ func mustHistoryLen(t *testing.T, s *Store, convID string) int {
 		t.Fatalf("LoadHistory(%s): %v", convID, err)
 	}
 	return len(h)
+}
+
+// A branch keeps the times of the messages it copies: the transcript shows
+// when each was sent and answered in the parent, not the moment of the branch.
+// A message appended afterwards is new and gets the current time, even when
+// its entry was loaded from history and still carries an old one.
+func TestBranchConversation_KeepsMessageTimes(t *testing.T) {
+	t.Parallel()
+
+	s := newTestStore(t)
+	seedAccount(t, s, "alice@example.com")
+	ctx := context.Background()
+	const owner = "alice@example.com"
+	parent := seedBranchConv(t, s, owner)
+	ids := messageIDs(t, s, parent.ID)
+	const longAgo = int64(1_700_000_000)
+	for i, id := range ids {
+		if _, err := s.db.ExecContext(ctx, `UPDATE messages SET created_at = $1 WHERE id = $2`, longAgo+int64(i)*60, id); err != nil {
+			t.Fatalf("backdate message: %v", err)
+		}
+	}
+
+	branch, err := s.BranchConversation(ctx, owner, parent.ID, ids[1], "")
+	if err != nil {
+		t.Fatalf("BranchConversation: %v", err)
+	}
+	copied, err := s.LoadHistory(ctx, branch.ID)
+	if err != nil {
+		t.Fatalf("LoadHistory(branch): %v", err)
+	}
+	if len(copied) != 2 {
+		t.Fatalf("branch history len = %d, want 2", len(copied))
+	}
+	for i, e := range copied {
+		if want := longAgo + int64(i)*60; e.CreatedAt != want {
+			t.Errorf("copied message %d CreatedAt = %d, want the parent's %d", i, e.CreatedAt, want)
+		}
+	}
+
+	before := time.Now().Unix()
+	if _, err := s.AppendHistory(ctx, branch.ID, []agent.HistoryEntry{copied[0]}); err != nil {
+		t.Fatalf("AppendHistory: %v", err)
+	}
+	after, err := s.LoadHistory(ctx, branch.ID)
+	if err != nil {
+		t.Fatalf("LoadHistory(branch): %v", err)
+	}
+	if got := after[len(after)-1].CreatedAt; got < before {
+		t.Errorf("a newly appended message CreatedAt = %d, want now (>= %d)", got, before)
+	}
 }

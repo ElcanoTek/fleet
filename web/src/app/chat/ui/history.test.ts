@@ -1132,3 +1132,53 @@ describe("hydrateResolvedApproval", () => {
     expect(card.status).toBe("failed");
   });
 });
+
+describe("historyToMessages: when a message was stored", () => {
+  const at = 1_795_000_000;
+  const entries: HistoryEntry[] = [
+    { id: 1, role: "user", type: "text", content: { text: "what is the CPM?" }, created_at: at },
+    { id: 2, role: "assistant", type: "reasoning", content: { text: "thinking" }, created_at: at + 40 },
+    { id: 3, role: "assistant", type: "text", content: { text: "It is $4.20." }, created_at: at + 42 },
+    { id: 4, role: "assistant", type: "turn_summary", content: {}, created_at: at + 42 },
+    { id: 5, role: "user", type: "text", content: { text: "an old row" } },
+  ];
+
+  it("gives a user message the time it was sent and a reply the time it finished, in milliseconds", () => {
+    const [question, reply, old] = historyToMessages(entries);
+    expect(question.createdAt).toBe(at * 1000);
+    expect(reply.role).toBe("assistant");
+    expect(reply.createdAt).toBe((at + 42) * 1000);
+    expect(old.createdAt).toBeUndefined();
+  });
+
+  it("keeps a reply's finish time when an approval is settled later", () => {
+    const [, reply] = historyToMessages([
+      { id: 1, role: "user", type: "text", content: { text: "send it" }, created_at: at },
+      { id: 2, role: "assistant", type: "tool_call", content: { id: "c1", name: "send_email", input: "{}" }, created_at: at + 30 },
+      { id: 3, role: "tool", type: "tool_result", content: { id: "c1", name: "send_email", text: "APPROVAL_REQUIRED" }, created_at: at + 30 },
+      { id: 4, role: "assistant", type: "text", content: { text: "Ready to send." }, created_at: at + 30 },
+      { id: 5, role: "assistant", type: "turn_summary", content: {}, created_at: at + 30 },
+      // The click, three hours on: appended out-of-band with the call's id.
+      { id: 6, role: "tool", type: "tool_result", content: { id: "c1", name: "send_email", text: "sent" }, created_at: at + 3 * 3600 },
+    ]);
+    expect(reply.role).toBe("assistant");
+    expect(reply.createdAt).toBe((at + 30) * 1000);
+    expect(reply.dbId).toBeGreaterThanOrEqual(5);
+  });
+
+  it("gives a steered message no time: its row is written when the turn ends", () => {
+    const messages = historyToMessages([
+      { id: 1, role: "user", type: "text", content: { text: "start" }, created_at: at },
+      { id: 2, role: "user", type: "text", content: { text: "also check Q3", steered: true }, created_at: at + 600 },
+      { id: 3, role: "assistant", type: "text", content: { text: "Done." }, created_at: at + 600 },
+    ]);
+    const steer = messages.find((m) => m.steered);
+    expect(steer?.content).toBe("also check Q3");
+    expect(steer?.createdAt).toBeUndefined();
+  });
+
+  it("leaves the time unset when the server sent none", () => {
+    const bare = entries.map(({ created_at: _unused, ...e }) => e);
+    for (const m of historyToMessages(bare)) expect(m.createdAt).toBeUndefined();
+  });
+});

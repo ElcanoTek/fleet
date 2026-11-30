@@ -156,7 +156,7 @@ func (s *Store) loadHistoryWindow(ctx context.Context, convID string, start, bef
 		return HistoryWindow{}, nil
 	}
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT id, role, type, content, injected_context
+		`SELECT id, role, type, content, injected_context, created_at
 		   FROM messages
 		  WHERE conversation_id = $1 AND id >= $2 AND ($3 = 0 OR id < $3)
 		  ORDER BY id ASC`,
@@ -179,8 +179,8 @@ func (s *Store) loadHistoryWindow(ctx context.Context, convID string, start, bef
 	return w, nil
 }
 
-// scanHistoryRows reads (id, role, type, content, injected_context) rows into
-// history entries and closes rows.
+// scanHistoryRows reads (id, role, type, content, injected_context,
+// created_at) rows into history entries and closes rows.
 func scanHistoryRows(rows *sql.Rows) ([]agent.HistoryEntry, error) {
 	defer func() { _ = rows.Close() }()
 	var out []agent.HistoryEntry
@@ -191,7 +191,7 @@ func scanHistoryRows(rows *sql.Rows) ([]agent.HistoryEntry, error) {
 		// inside content.text, so an empty string here is the honest read —
 		// there is no separately-stored suffix to hand back.
 		var injected sql.NullString
-		if err := rows.Scan(&e.ID, &e.Role, &e.Type, &content, &injected); err != nil {
+		if err := rows.Scan(&e.ID, &e.Role, &e.Type, &content, &injected, &e.CreatedAt); err != nil {
 			return nil, err
 		}
 		e.InjectedContext = injected.String
@@ -220,7 +220,7 @@ func (s *Store) LoadHistoryOutline(ctx context.Context, convID string, beforeID 
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT id, role, type,
 		        CASE WHEN type = 'summary' THEN '{}' ELSE content END,
-		        NULL::text
+		        NULL::text, created_at
 		   FROM messages
 		  WHERE conversation_id = $1 AND id < $2
 		    AND ((role = 'user' AND type = 'text')

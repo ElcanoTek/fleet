@@ -336,7 +336,9 @@ func (s *Server) postWebhook(w http.ResponseWriter, r *http.Request) {
 		turnStarted["trace_id"] = traceID
 	}
 	buf.Emit("turn.started", turnStarted)
-	buf.Emit("user.message", map[string]any{"text": prompt})
+	// created_at as on a chat turn's frame (buildUserMessageEvent): when the
+	// turn started, so a viewer who attaches mid-turn shows the prompt's time.
+	buf.Emit("user.message", map[string]any{"text": prompt, "created_at": time.Now().Unix()})
 
 	// Surface any files persisted from earlier turns (empty on this first
 	// turn). Accumulated as the turn's INJECTED context, separate from the

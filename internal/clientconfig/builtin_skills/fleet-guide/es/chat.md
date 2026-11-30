@@ -186,6 +186,17 @@ Cada respuesta del asistente sigue un orden fijo, de arriba abajo, para que veas
 | Tarjetas | Cualquier elemento que pida una decisión: una aprobación, un recuerdo propuesto o una sugerencia de cambio de modelo. Consulta [Tarjetas que piden una decisión](#6-cards-that-ask-for-a-decision). |
 | Pie | Las acciones de una respuesta terminada: **Copiar**, **Regenerar** y **Reintentar con** el modelo más potente (estas dos últimas solo aparecen bajo la última respuesta; **Reintentar con** cuando el chat aún no usa ese modelo y no hay una tarjeta de cambio pendiente, porque la tarjeta ofrece lo mismo), **Crear rama**, **Guardar como flujo de trabajo** y **Guardar en memoria** (la respuesta como recuerdo). En un teléfono, o en una ventana demasiado estrecha para mostrarlas todas en una línea, **Copiar** y **Regenerar** quedan a la vista y el resto se abre con el botón **•••** (más acciones) que está al lado, cada una con una línea que explica qué hace. Cada una se explica más adelante en su sección de la guía. |
 
+Cada mensaje lleva debajo una hora pequeña: cuándo lo enviaste, cuándo empezó un
+turno de patrulla o de temporizador y cuándo se terminó una respuesta. Un mensaje
+de hoy muestra solo la hora; uno anterior añade el día, y el año cuando es de otro
+año. Pasa el cursor sobre la hora para ver la fecha completa, los segundos y la
+zona horaria. Las horas se muestran en tu propia zona horaria. Un mensaje que
+enviaste mientras otro turno seguía en curso muestra cuándo empezó el asistente
+con él, y una respuesta que aún se está escribiendo todavía no tiene hora. Un
+mensaje que el asistente incorporó a un turno que ya estaba en curso no tiene hora
+propia; la hora de la respuesta lo cubre. Los mensajes copiados a una rama
+conservan sus horas originales.
+
 Las conversaciones largas ocultan los turnos más antiguos tras **Mostrar N turnos anteriores**; un minimapa en el borde permite saltar entre mensajes (se oculta en la vista de panel).
 
 ### El editor de mensajes
