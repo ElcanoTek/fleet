@@ -186,6 +186,15 @@ Cada resposta do assistente segue uma ordem fixa, de cima para baixo, para ver p
 | Cartões | Qualquer elemento que peça uma decisão: uma aprovação, uma memória proposta ou uma sugestão de mudança de modelo. Consulte [Cartões que pedem uma decisão](#6-cards-that-ask-for-a-decision). |
 | Rodapé | As ações de uma resposta concluída: **Copiar**, **Gerar novamente** e **Tentar novamente com** o modelo mais potente (estas duas últimas só aparecem sob a última resposta; **Tentar novamente com** quando o chat ainda não usa esse modelo e não há um cartão de mudança pendente, porque o cartão oferece o mesmo), **Criar ramificação**, **Guardar como fluxo de trabalho** e **Guardar na memória** (a resposta como memória). Num telemóvel, ou numa janela demasiado estreita para as mostrar todas numa linha, **Copiar** e **Gerar novamente** ficam à vista e as restantes abrem-se com o botão **•••** (mais ações) ao lado, cada uma com uma linha a explicar o que faz. Cada uma é explicada mais à frente na respetiva secção do guia. |
 
+Cada mensagem tem por baixo uma hora pequena: quando a enviaste, quando começou
+um turno de patrulha ou de temporizador e quando uma resposta ficou concluída.
+Uma mensagem de hoje mostra só a hora; uma mais antiga acrescenta o dia, e o ano
+quando é de outro ano. Passa o cursor sobre a hora para veres a data completa, os
+segundos e o fuso horário. As horas são mostradas no teu próprio fuso horário. Uma
+mensagem que enviaste enquanto outro turno ainda decorria mostra quando o
+assistente começou a tratá-la, e uma resposta que ainda está a ser escrita ainda
+não tem hora. As mensagens copiadas para uma ramificação mantêm as horas originais.
+
 As conversas longas ocultam os turnos mais antigos em **Mostrar N turnos anteriores**; um minimapa na margem permite saltar entre mensagens (fica oculto na vista de painel).
 
 ### O editor de mensagens

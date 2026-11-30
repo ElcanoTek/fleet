@@ -688,6 +688,14 @@ your eye lands on the answer and then on anything that needs you:
 | Cards | Anything asking for your decision: an approval, a proposed memory, a suggested model switch. See [Cards that ask for a decision](#6-cards-that-ask-for-a-decision). |
 | Footer | The actions on a finished reply: **Copy**, **Regenerate** and **Retry with** the stronger model (both under the latest reply only; **Retry with** when the chat is not already on it and no switch card is waiting, since the card offers the same), **Branch**, **Save as workflow**, and **Save to memory** (the answer, as a memory). On a phone, or in a window too narrow to show them all on one line, **Copy** and **Regenerate** stay in view and the rest open from the **•••** (more actions) button beside them, each with a line saying what it does. Each is covered where it belongs later in the guide. |
 
+Every message has a small time underneath it: when you sent it, when a patrol
+or timer turn started, and when a reply was finished. A message from today shows
+the time alone; an older one adds the day, and the year once it is from another
+year. Hover the time for the full date, the seconds and the time zone. Times are
+shown in your own time zone. A message you sent while another turn was still
+running shows when the assistant started on it, and a reply that is still being
+written has no time yet. Messages copied into a branch keep their original times.
+
 Long conversations collapse their older turns behind **Show N earlier turns**,
 and a minimap along the edge lets you jump between messages (it is hidden in
 dashboard view).

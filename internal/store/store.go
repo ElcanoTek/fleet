@@ -619,7 +619,11 @@ func (s *Store) BranchConversation(ctx context.Context, userEmail, parentConvID 
 	// value — the suffix, or '' for a turn that injected nothing — so NULL
 	// means and only means "written before the split, blocks may still be
 	// inside content.text". The marker strip below runs on those rows alone.
-	copyQuery := `SELECT role, type, content, injected_context IS NULL FROM messages
+	//
+	// created_at IS copied: a branch shows its copied messages at the times
+	// they were sent and answered in the parent, not all at the moment of the
+	// branch (appendHistoryKeepingTimesTx).
+	copyQuery := `SELECT role, type, content, injected_context IS NULL, created_at FROM messages
 		 WHERE conversation_id = $1 AND id <= $2`
 	if redact {
 		// teamTranscriptEntry below is the authoritative filter; this narrows
@@ -639,11 +643,13 @@ func (s *Store) BranchConversation(ctx context.Context, userEmail, parentConvID 
 		var e agent.HistoryEntry
 		var content string
 		var preSplit bool
-		if err := rows.Scan(&e.Role, &e.Type, &content, &preSplit); err != nil {
+		var createdAt int64
+		if err := rows.Scan(&e.Role, &e.Type, &content, &preSplit, &createdAt); err != nil {
 			_ = rows.Close()
 			return nil, err
 		}
 		e.Content = json.RawMessage(content)
+		e.CreatedAt = createdAt
 		if redact {
 			// Exactly what the team view showed: text, and a content-free
 			// boundary where the owner's chat has a summary, so the branch's
@@ -654,6 +660,7 @@ func (s *Store) BranchConversation(ctx context.Context, userEmail, parentConvID 
 				continue
 			}
 			e = kept
+			e.CreatedAt = createdAt
 			if e.Type == agent.EntryTypeSummaryBoundary {
 				entries = append(entries, e)
 				continue
@@ -743,7 +750,7 @@ func (s *Store) BranchConversation(ctx context.Context, userEmail, parentConvID 
 	); err != nil {
 		return nil, err
 	}
-	if _, err := s.appendHistoryTx(ctx, tx, id, entries); err != nil {
+	if _, err := s.appendHistoryKeepingTimesTx(ctx, tx, id, entries); err != nil {
 		return nil, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -2339,6 +2346,20 @@ func (s *Store) AppendHistory(ctx context.Context, convID string, entries []agen
 // so a multi-statement op (BranchConversation's row + copy, #597) can make the
 // message write part of its own atomic unit. The caller commits or rolls back.
 func (s *Store) appendHistoryTx(ctx context.Context, tx *sql.Tx, convID string, entries []agent.HistoryEntry) ([]int64, error) {
+	return s.appendHistoryAtTx(ctx, tx, convID, entries, false)
+}
+
+// appendHistoryKeepingTimesTx is appendHistoryTx for a COPY of messages that
+// already happened (the branch copy): each row keeps its entry's CreatedAt, so
+// the transcript shows when a copied message was really sent, and an entry
+// without one is written as now. Every other write is a new message and goes
+// through appendHistoryTx, which stamps now whatever the entry carries — an
+// entry that was loaded and is appended again must not bring its old time.
+func (s *Store) appendHistoryKeepingTimesTx(ctx context.Context, tx *sql.Tx, convID string, entries []agent.HistoryEntry) ([]int64, error) {
+	return s.appendHistoryAtTx(ctx, tx, convID, entries, true)
+}
+
+func (s *Store) appendHistoryAtTx(ctx context.Context, tx *sql.Tx, convID string, entries []agent.HistoryEntry, keepTimes bool) ([]int64, error) {
 	now := time.Now().Unix()
 
 	// Bump updated_at FIRST: it takes the conversation row lock before any
@@ -2370,7 +2391,11 @@ func (s *Store) appendHistoryTx(ctx context.Context, tx *sql.Tx, convID string, 
 		// except a deliberate carry-over; the branch copy CLEARS it on
 		// purpose (ADR-0058), so writing the field rather than defaulting the
 		// column keeps that intent visible instead of implicit.
-		args = append(args, ids[i], convID, e.Role, e.Type, string(e.Content), now, e.InjectedContext)
+		at := now
+		if keepTimes && e.CreatedAt > 0 {
+			at = e.CreatedAt
+		}
+		args = append(args, ids[i], convID, e.Role, e.Type, string(e.Content), at, e.InjectedContext)
 	}
 	if _, err := tx.ExecContext(ctx, b.String(), args...); err != nil {
 		return nil, err
