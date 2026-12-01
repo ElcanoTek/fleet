@@ -362,7 +362,7 @@ func TestUpstreamPinQuantizationsNotAliased(t *testing.T) {
 // fallback; it must agree with upstreamPinFor on which family owns a slug.
 func TestPreferredUpstreamFor(t *testing.T) {
 	cases := map[string]string{
-		DefaultCoreModel:             "Google",    // default frontier tier: Gemini 4 Hydrogen
+		DefaultCoreModel:             "Google", // default frontier tier: Gemini 4 Hydrogen
 		"openai/gpt-6-luna-pro":      "OpenAI",
 		"deepseek/v3":                "DeepInfra",
 		"~z-ai/glm-latest":           "Z.AI",
