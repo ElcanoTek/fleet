@@ -929,6 +929,61 @@ func TestApprovalResume_ExecutionFailureDeferredByBlockerWithoutOptInPolicy(t *t
 	h.idle(conv.ID)
 }
 
+// heldFailingBroker holds an approved call until released, then fails it.
+type heldFailingBroker struct{ release chan struct{} }
+
+func (b *heldFailingBroker) CallMCP(ctx context.Context, _, _ string, _ map[string]any) (string, bool, error) {
+	select {
+	case <-b.release:
+	case <-ctx.Done():
+		return "", false, ctx.Err()
+	}
+	return "", false, errors.New("upstream 500")
+}
+
+// A call of a tool in critical_tool_progress answers "executing" after a
+// couple of seconds, before it fails, so that answer cannot say resume: the
+// failed-call recovery is armed only when the failure lands. The open tab
+// learns the card settled from its poll of the one-card GET, so that GET's
+// settled card must say resume, or the tab never follows the recovery turn.
+func TestApprovalResume_FailureAfterEarlyAnswerSaysResumeOnThePoll(t *testing.T) {
+	h := newResumeHarness(t, agentcore.AgentPolicy{
+		CriticalToolSuffixes: []string{"update_deal"},
+		CriticalToolProgress: []string{"update_deal"},
+	}, 30*time.Millisecond)
+	prev := approvalProgressEarlyReplyAfter
+	approvalProgressEarlyReplyAfter = 10 * time.Millisecond
+	t.Cleanup(func() { approvalProgressEarlyReplyAfter = prev })
+	broker := &heldFailingBroker{release: make(chan struct{})}
+	h.s.agent.(*resumeEngine).broker = broker
+	conv := h.conversation()
+	a := h.stage(conv.ID, resumeToolA, "call_1")
+	if a.ResumeState != "" {
+		t.Fatalf("staged card resume_state = %q, want not armed (the tool did not opt in)", a.ResumeState)
+	}
+
+	out := h.resolve(conv.ID, a.ID, true)
+	if out["executing"] != true || out["resume"] == true {
+		t.Fatalf("early answer = %v, want executing without resume", out)
+	}
+	close(broker.release)
+	if res := h.decision(); res.Input == nil || len(res.Claimed) != 1 || !res.Claimed[0].IsErr {
+		t.Fatalf("decision = %+v, want the recovery turn for the failed call", res)
+	}
+
+	w := do(t, h.s.Routes(), http.MethodGet, "/conversations/"+conv.ID+"?approval_id="+a.ID, nil, resumeTestUser)
+	var poll struct {
+		Resolved []map[string]any `json:"resolved_approvals"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &poll); err != nil || w.Code != http.StatusOK || len(poll.Resolved) != 1 {
+		t.Fatalf("poll: %d %s: %v", w.Code, w.Body.String(), err)
+	}
+	if card := poll.Resolved[0]; card["is_err"] != true || card["resume"] != true {
+		t.Fatalf("polled card = %v, want the failure with resume:true", card)
+	}
+	h.idle(conv.ID)
+}
+
 // An outcome-unknown error (e.g. MCP transport died after sending the request)
 // must not auto-arm a retry turn when the tool did not opt into
 // critical_tool_resume, since the side effect may already have executed.

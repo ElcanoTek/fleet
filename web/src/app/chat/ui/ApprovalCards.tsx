@@ -561,7 +561,10 @@ export function ApprovalCard({
   // per-kind early returns to satisfy the rules of hooks.
   // A stoppable call polls too, so the card settles on its own after a Stop
   // (docs/APPROVAL-STOP.md).
-  useApprovalProgressPoll(card, conversationId, executing && (approval.progressUpdates === true || approval.stoppable === true), (next) => {
+  // A card that settles here, not through its POST, follows the turn fleet
+  // starts on its own the same way (docs/RESUME-AFTER-APPROVAL.md).
+  useApprovalProgressPoll(card, conversationId, executing && (approval.progressUpdates === true || approval.stoppable === true), (next, resume) => {
+    if (resume) onResumeExpected?.(false);
     if (next.status !== "pending") setHeldExecuting(false);
     onResolved(next);
   });

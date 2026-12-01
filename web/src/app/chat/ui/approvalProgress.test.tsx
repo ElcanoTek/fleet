@@ -110,3 +110,68 @@ describe("a running card of a tool that reports progress", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 });
+
+// A running card settles through the poll, not through its POST, so the poll
+// answer's resume is the only word the open tab gets that fleet is starting a
+// turn on its own (docs/RESUME-AFTER-APPROVAL.md): the failed-call recovery,
+// armed after the early "executing" answer, is the case that has no other.
+describe("a running card that settles through the poll", () => {
+  const settle = (extra: Record<string, unknown>) =>
+    vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({ pending_approvals: [], resolved_approvals: [{ approval_id: "ap-run", status: "approved", is_err: true, result_text: "plan failed: upstream 500", ...extra }] }),
+        { status: 200 },
+      ),
+    );
+
+  for (const [kind, extra] of [
+    ["progress", {}],
+    ["stoppable", { progressUpdates: undefined, stoppable: true }],
+  ] as const) {
+    it(`follows the turn fleet starts when the answer says resume (${kind})`, async () => {
+      vi.useFakeTimers();
+      vi.stubGlobal("fetch", settle({ resume: true }));
+      const onResolved = vi.fn();
+      const onResumeExpected = vi.fn();
+      render(<ApprovalCard approval={running(extra)} conversationId="conv_1" onResolved={onResolved} onResumeExpected={onResumeExpected} />);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(APPROVAL_PROGRESS_POLL_MS);
+      });
+      expect(onResolved).toHaveBeenLastCalledWith(expect.objectContaining({ status: "failed", executing: false }));
+      expect(onResumeExpected).toHaveBeenCalledTimes(1);
+      expect(onResumeExpected).toHaveBeenCalledWith(false);
+    });
+  }
+
+  it("does not follow when the settled answer says nothing about a resume", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("fetch", settle({}));
+    const onResolved = vi.fn();
+    const onResumeExpected = vi.fn();
+    render(<ApprovalCard approval={running()} conversationId="conv_1" onResolved={onResolved} onResumeExpected={onResumeExpected} />);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(APPROVAL_PROGRESS_POLL_MS);
+    });
+    expect(onResolved).toHaveBeenLastCalledWith(expect.objectContaining({ status: "failed" }));
+    expect(onResumeExpected).not.toHaveBeenCalled();
+  });
+
+  it("does not follow on a progress tick, even one that says resume", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(
+          JSON.stringify({ pending_approvals: [], resolved_approvals: [{ approval_id: "ap-run", status: "approved", executing: true, resume: true, progress: { progress: 3, total: 24 } }] }),
+          { status: 200 },
+        ),
+      ),
+    );
+    const onResumeExpected = vi.fn();
+    render(<ApprovalCard approval={running()} conversationId="conv_1" onResolved={vi.fn()} onResumeExpected={onResumeExpected} />);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(APPROVAL_PROGRESS_POLL_MS);
+    });
+    expect(onResumeExpected).not.toHaveBeenCalled();
+  });
+});

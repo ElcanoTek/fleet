@@ -371,6 +371,16 @@ func (s *Server) handleConversationApprovalGetWithMode(w http.ResponseWriter, r 
 		withApprovalCard(card, a)
 		withApprovalGroup(card, a)
 		s.withApprovalProgress(card, a)
+		// A running card of a tool in critical_tool_progress or
+		// critical_tool_stop settles here, through the web's poll, not
+		// through its POST: so a settled answer says resume exactly as the
+		// POST and its replays do (docs/RESUME-AFTER-APPROVAL.md), or the
+		// open tab never follows the turn fleet starts, such as the recovery
+		// a call that failed after its early "executing" answer arms. A
+		// running answer is left as it was: the tab acts on the settle only.
+		if card["executing"] != true {
+			card = s.resumeReplyFlag(r.Context(), card, a)
+		}
 		resolved = append(resolved, card)
 	}
 	writeJSON(w, r, map[string]any{"pending_approvals": pending, "resolved_approvals": resolved})

@@ -6,7 +6,9 @@
 // and the tab is visible, it asks the one-card approval GET every
 // APPROVAL_PROGRESS_POLL_MS for the progress (shown as a bar and "12 of 24 ·
 // message") and, once the call has finished, for its outcome — so the card
-// settles on its own instead of waiting for Check result.
+// settles on its own instead of waiting for Check result. That settled answer
+// is the only one the tab gets, so it also carries whether fleet starts a turn
+// on its own now (docs/RESUME-AFTER-APPROVAL.md), which the card follows.
 
 import { useEffect, useRef } from "react";
 import {
@@ -24,17 +26,21 @@ export const APPROVAL_PROGRESS_POLL_MS = 2000;
 type PolledCard = ApprovalOutcomePayload & {
   approval_id?: string;
   progress?: unknown;
+  resume?: boolean;
 };
+
+type PollAnswer = { resolved_approvals?: PolledCard[] } | null | undefined;
+
+function polledRow(id: string, data: PollAnswer): PolledCard | undefined {
+  return data?.resolved_approvals?.find((r) => r.approval_id === id);
+}
 
 /**
  * Maps one poll answer onto the card, or null when nothing changed (still
  * running with the same progress, or the card is not in the answer).
  */
-export function approvalFromPoll(
-  current: Approval,
-  data: { resolved_approvals?: PolledCard[] } | null | undefined,
-): Approval | null {
-  const row = data?.resolved_approvals?.find((r) => r.approval_id === current.id);
+export function approvalFromPoll(current: Approval, data: PollAnswer): Approval | null {
+  const row = polledRow(current.id, data);
   if (!row) return null;
   if (row.executing === true) {
     const progress = parseApprovalProgress(row.progress) ?? current.progress;
@@ -70,11 +76,17 @@ export function approvalFromPoll(
   };
 }
 
+/**
+ * Polls a running card while active. onUpdate gets each change, and resume is
+ * true only for the answer that settles the card when the server says fleet
+ * starts a turn on its own: the failed-call recovery, or an opted-in card's
+ * resume.
+ */
 export function useApprovalProgressPoll(
   approval: Approval,
   conversationId: string,
   active: boolean,
-  onUpdate: (next: Approval) => void,
+  onUpdate: (next: Approval, resume: boolean) => void,
 ): void {
   const latest = useRef({ approval, onUpdate });
   useEffect(() => {
@@ -93,8 +105,12 @@ export function useApprovalProgressPoll(
         try {
           const res = await fetch(url, { cache: "no-store" });
           if (res.ok && !stopped) {
-            const next = approvalFromPoll(latest.current.approval, await res.json());
-            if (next && !stopped) latest.current.onUpdate(next);
+            const data = (await res.json()) as PollAnswer;
+            const next = approvalFromPoll(latest.current.approval, data);
+            if (next && !stopped) {
+              const resume = next.status !== "pending" && polledRow(id, data)?.resume === true;
+              latest.current.onUpdate(next, resume);
+            }
           }
         } catch {
           // A failed poll is retried on the next tick; Check result still works.

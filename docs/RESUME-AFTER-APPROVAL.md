@@ -209,8 +209,15 @@ running twice.
   for up to 31 minutes when the answer was `executing` (the approved-call
   budget's ceiling is 30). A conversation reloaded while such a card is still
   executing follows the same way (`resume_after_approval` on the executing
-  card). If nothing appears in time it reloads the transcript, which shows a
-  turn that ran unseen or the note saying why none started. A hidden tab keeps
+  card). A running card of a tool in `critical_tool_progress` or
+  `critical_tool_stop` settles through its poll of the one-card GET
+  ([APPROVAL-PROGRESS.md](APPROVAL-PROGRESS.md)) rather than a POST, so that
+  GET's settled card carries `"resume": true` on the same terms and the card
+  follows for 30 s when it does. This is the only signal for a call that fails
+  after its early `executing` answer: its recovery is armed after that answer
+  was sent. A running card's poll answer carries no `resume`. If nothing
+  appears in time it reloads the transcript, which shows a turn that ran
+  unseen or the note saying why none started. A hidden tab keeps
   waiting without probing; the existing tab-return handler reattaches.
 - The resume input renders as a muted **Continued automatically after an
   approval — not typed by you** row (exact text behind **Show**), live
@@ -265,7 +272,8 @@ running twice.
   declines still resumes, whichever turn staged it.
 - **The approve POST is the web's trigger.** Nothing pushes a server-started
   turn to an open tab; the web follows after the POST (or after a reload with
-  an executing card) and otherwise relies on tab return and reload. So a turn
+  an executing card, or when a running card's poll sees it settle) and
+  otherwise relies on tab return and reload. So a turn
   started because a card **timed out** (the expiry sweep, no POST) appears in
   an open, idle tab only on tab return or reload; the user guide says so.
 - **The resume input counts as a user message** for the `suggest_advanced_model`
