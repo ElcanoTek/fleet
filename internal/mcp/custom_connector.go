@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 
@@ -134,15 +135,25 @@ func (c *Client) AddPlaywrightToolsOnServer(serverName string, specs []Playwrigh
 	return nil
 }
 
+// playwrightMutatingSteps and playwrightWriteVerbs decide which saved
+// playwright tools are critical: a step that changes the page, or a name that
+// starts or ends with a write verb. connector_studio's test_custom_tool refuses
+// a critical tool, and the connector-builder skill lists both sets so the
+// model calls such a tool directly instead of staging a test that cannot run
+// (TestConnectorBuilderSkillNamesCriticalPlaywrightRules keeps them in step).
+var (
+	playwrightMutatingSteps = []string{"fill", "click", "press", "select"}
+	playwrightWriteVerbs    = []string{"create", "update", "delete", "remove", "destroy", "submit", "write"}
+)
+
 func isPlaywrightToolSpecCritical(spec PlaywrightToolSpec) bool {
 	for _, st := range spec.Steps {
-		switch strings.ToLower(strings.TrimSpace(st.Action)) {
-		case "fill", "click", "press", "select":
+		if slices.Contains(playwrightMutatingSteps, strings.ToLower(strings.TrimSpace(st.Action))) {
 			return true
 		}
 	}
 	lower := strings.ToLower(strings.TrimSpace(spec.Name))
-	for _, verb := range []string{"create", "update", "delete", "remove", "destroy", "submit", "write"} {
+	for _, verb := range playwrightWriteVerbs {
 		if lower == verb || strings.HasPrefix(lower, verb+"_") || strings.HasSuffix(lower, "_"+verb) {
 			return true
 		}
