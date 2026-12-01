@@ -1,0 +1,287 @@
+package httpapi
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/ElcanoTek/fleet/internal/agent"
+	"github.com/ElcanoTek/fleet/internal/agentcore"
+	"github.com/ElcanoTek/fleet/internal/mcp"
+	"github.com/ElcanoTek/fleet/internal/playwrightrunner"
+	"github.com/ElcanoTek/fleet/internal/store"
+	"github.com/ElcanoTek/fleet/internal/tools"
+)
+
+// A connector_studio call the handler is certain to refuse is refused before
+// an approval card exists: the model learns the reason at once, and nobody is
+// asked to approve a call that then fails. Found in the #1928 QA round: the
+// user approved a test_custom_tool card for a Playwright login tool, and the
+// handler then refused it because the tool types and clicks (test_custom_tool
+// runs only read-only tools); the model had to call the tool directly, which
+// asked for a second approval.
+//
+// "Certain" means decided by the call's arguments, the server's configuration,
+// and the user's saved connectors as they are when the call is made, unless a
+// card that survives this staging would change that connector. Every refusal
+// here is one the handler gives itself, with the same check, so the handler
+// stays the authority and re-checks on execution: this only moves the answer
+// earlier, and a call that passes here is staged exactly as before. A saved
+// connector can still change elsewhere while a card would wait (another chat,
+// a shared connector's owner, Settings); the refusal then reflects the tool
+// as it was when the model called, which is what an immediate run would have
+// seen, and the model can call again.
+//
+// Left to the handler, because they can change between staging and approval:
+// a vaulted secret and its confirmed origins (a form the user submits while
+// the card waits), the share_scope="everyone" confirmation (used up on
+// execution), a live browser session (it expires), whether the connector
+// mounts and whether a remote MCP server marks the tool destructive (the
+// server's own answer), and a connector or tool that does not exist yet (a
+// create card still waiting may add it).
+
+var (
+	errRemoteMCPNotConfigured = errors.New("remote MCP connections are not configured on this server")
+	errCustomConnectorsOff    = errors.New("custom connectors require remote MCP storage to be configured on this server")
+	errNoCustomTools          = errors.New("custom_tools is required and must define at least one tool")
+	errTestCustomToolArgs     = errors.New("both 'name' (connector name) and 'tool_name' are required")
+)
+
+// customToolTestRefusal is test_custom_tool's answer for a tool it will not
+// run because the tool changes something. It names the call to make instead:
+// the tool itself, which goes through its own approval check.
+func customToolTestRefusal(tool, why, fullToolName string) error {
+	return fmt.Errorf("test_custom_tool only runs read-only tools, and %q %s, so it will not run here. Do not call test_custom_tool for it again: call %s directly; that call goes through its own approval check", tool, why, fullToolName)
+}
+
+// customConnectorTransport is create_custom_connector's transport: the one
+// given, else playwright when a tool has steps, else http_tools.
+func customConnectorTransport(params tools.ConnectorStudioParams) (string, error) {
+	transport := strings.ToLower(strings.TrimSpace(params.Transport))
+	if transport == "" {
+		transport = store.RemoteMCPTransportHTTPTools
+		for _, t := range params.CustomTools {
+			if len(t.Steps) > 0 {
+				transport = store.RemoteMCPTransportPlaywright
+				break
+			}
+		}
+	}
+	if transport != store.RemoteMCPTransportHTTPTools && transport != store.RemoteMCPTransportPlaywright {
+		return "", fmt.Errorf("transport must be %q or %q", store.RemoteMCPTransportHTTPTools, store.RemoteMCPTransportPlaywright)
+	}
+	return transport, nil
+}
+
+func (s *Server) remoteMCPEnabled() bool {
+	return s.remoteMCP != nil && s.remoteMCP.Enabled()
+}
+
+// connectorStudioCertainRefusal returns the refusal connector_studio's handler
+// is certain to give this call (see the file comment), or nil. user and convID
+// are the staging turn's: an approved card runs as the user who staged it.
+// keptCards names the user's own waiting connector_studio cards that staging
+// this call keeps pending (this turn's batch); their other ones are superseded.
+func (s *Server) connectorStudioCertainRefusal(ctx context.Context, user, convID string, params tools.ConnectorStudioParams, keptCards map[string]bool) error {
+	if tools.ArgsCarryRedactionMarker(params) {
+		return tools.ErrRedactionMarkerArgument
+	}
+	switch tools.NormalizeConnectorStudioAction(params.Action) {
+	case tools.ConnectorStudioActionProbeHTTP:
+		_, _, err := probeHTTPTarget(params, s.allowInsecureHTTP())
+		return err
+	case tools.ConnectorStudioActionProbeBrowser:
+		// Without a url, a call in a live session goes where the session is.
+		if strings.TrimSpace(params.URL) != "" || strings.TrimSpace(params.SessionID) == "" {
+			_, err := playwrightrunner.ValidateTargetURL(params.URL, s.allowInsecureHTTP())
+			return err
+		}
+	case tools.ConnectorStudioActionStartCopilotSession:
+		_, err := playwrightrunner.ValidateTargetURL(params.URL, s.allowInsecureHTTP())
+		return err
+	case tools.ConnectorStudioActionConnectMCP:
+		if !s.remoteMCPEnabled() {
+			return errRemoteMCPNotConfigured
+		}
+	case tools.ConnectorStudioActionCreateCustom:
+		if !s.remoteMCPEnabled() {
+			return errCustomConnectorsOff
+		}
+		if len(params.CustomTools) == 0 {
+			return errNoCustomTools
+		}
+		_, err := customConnectorTransport(params)
+		return err
+	case tools.ConnectorStudioActionTestCustomTool:
+		return s.customToolTestStageRefusal(ctx, user, convID, params, keptCards)
+	}
+	return nil
+}
+
+// customToolTestStageRefusal refuses a test_custom_tool call for a saved
+// custom tool that changes something: test_custom_tool refuses it on
+// execution (checkCustomToolTestReadOnly), whatever the person decides.
+// It reads the user's saved connectors, with the same classification the
+// mounted tool gets (mcp.HTTPToolMethodCritical, mcp.IsPlaywrightToolSpecCritical,
+// the bundle's critical tools). It refuses only when every seat the call could
+// mount has the tool and finds it critical; anything it cannot see (a remote
+// MCP server's own tools, a connector or tool not saved yet) is staged.
+func (s *Server) customToolTestStageRefusal(ctx context.Context, user, convID string, params tools.ConnectorStudioParams, keptCards map[string]bool) error {
+	if !s.remoteMCPEnabled() {
+		return errRemoteMCPNotConfigured
+	}
+	wantName := strings.TrimSpace(params.Name)
+	wantTool := strings.TrimSpace(params.ToolName)
+	if wantName == "" || wantTool == "" {
+		return errTestCustomToolArgs
+	}
+	wantAcct := strings.TrimSpace(params.Account)
+	if s.connectorChangeAwaitsApproval(ctx, user, convID, wantName, keptCards) {
+		return nil
+	}
+	conns, err := s.remoteMCP.ConnectedServersForUser(ctx, user)
+	if err != nil {
+		return nil //nolint:nilerr // the handler reports a store failure; a card is the safe answer here
+	}
+	var critical []agent.RemoteMCPConn
+	for _, c := range conns {
+		if !strings.EqualFold(c.Name, wantName) || (wantAcct != "" && !strings.EqualFold(c.Account, wantAcct)) {
+			continue
+		}
+		if why, _, _ := customToolCriticalReason(c, wantName, wantTool); why == "" {
+			return nil
+		}
+		critical = append(critical, c)
+	}
+	if len(critical) == 0 {
+		return nil
+	}
+	// Name the seat the run mounts for an unpinned call, so the model is told
+	// to call a tool that exists (agent.defaultRemoteSeat's order).
+	seat := critical[0]
+	if wantAcct == "" {
+		seat = unpinnedSeat(critical)
+	}
+	why, tool, full := customToolCriticalReason(seat, wantName, wantTool)
+	return customToolTestRefusal(tool, why, full)
+}
+
+// unpinnedSeat is the seat a run mounts for a name nothing pins: the default
+// one, else the unlabeled one, else the first.
+func unpinnedSeat(seats []agent.RemoteMCPConn) agent.RemoteMCPConn {
+	for _, c := range seats {
+		if c.Default {
+			return c
+		}
+	}
+	for _, c := range seats {
+		if c.Account == "" {
+			return c
+		}
+	}
+	return seats[0]
+}
+
+// customToolCriticalReason says why test_custom_tool would refuse wantTool on
+// this saved seat, with the tool's name and registered name, or why == "" when
+// it would run it or this seat does not have the tool. The name is resolved
+// as connectorStudioTestCustomTool and resolveMountedCustomTool resolve it.
+func customToolCriticalReason(c agent.RemoteMCPConn, wantName, wantTool string) (why, tool, fullToolName string) {
+	regName := agentcore.RegisteredMCPName(c.Name, c.Account)
+	tool = strings.TrimPrefix(wantTool, "mcp_"+wantName+"_")
+	tool = strings.TrimPrefix(tool, "mcp_"+regName+"_")
+	tool = strings.TrimPrefix(tool, "mcp_"+wantName+"_")
+	fullToolName = fmt.Sprintf("mcp_%s_%s", regName, tool)
+	if agentcore.IsCriticalTool(fullToolName) {
+		return "is a mutating/critical tool", tool, fullToolName
+	}
+	for _, ct := range c.CustomTools {
+		if strings.TrimSpace(ct.Name) != tool {
+			continue
+		}
+		switch c.Transport {
+		case store.RemoteMCPTransportHTTPTools:
+			if mcp.HTTPToolMethodCritical(ct.Method) {
+				return "uses HTTP " + strings.ToUpper(strings.TrimSpace(ct.Method)) + " (a mutating/critical tool)", tool, fullToolName
+			}
+		case store.RemoteMCPTransportPlaywright:
+			steps := make([]playwrightrunner.Step, 0, len(ct.Steps))
+			for _, st := range ct.Steps {
+				steps = append(steps, playwrightrunner.Step{Action: st.Action})
+			}
+			if mcp.IsPlaywrightToolSpecCritical(mcp.PlaywrightToolSpec{Name: ct.Name, Steps: steps}) {
+				return "is a mutating/critical tool (it types, clicks, presses or selects on the page, or its name says it writes)", tool, fullToolName
+			}
+		}
+		return "", tool, fullToolName
+	}
+	return "", tool, fullToolName
+}
+
+// connectorChangeAwaitsApproval reports whether a connector_studio card that
+// stays pending after this call is staged would create or change the
+// connector name: approved first, it can make a refusal read from today's
+// saved tools wrong. Staging supersedes the user's own earlier cards except
+// keptCards (this turn's batch), so only those count, plus every other
+// participant's cards (a shared connector's owner may be updating it). A
+// store that cannot answer counts as yes, so the call is staged.
+func (s *Server) connectorChangeAwaitsApproval(ctx context.Context, user, convID, name string, keptCards map[string]bool) bool {
+	if s.store == nil || strings.TrimSpace(convID) == "" {
+		return false // no store, no cards (tests)
+	}
+	pending, err := s.store.ListPendingApprovals(ctx, "", convID)
+	if err != nil {
+		return true
+	}
+	for _, ap := range pending {
+		if ap.ToolName != tools.ConnectorStudioToolName {
+			continue
+		}
+		if strings.EqualFold(strings.TrimSpace(ap.UserEmail), strings.TrimSpace(user)) && !keptCards[ap.ID] {
+			continue // superseded by this staging
+		}
+		var p tools.ConnectorStudioParams
+		if json.Unmarshal([]byte(ap.ArgsJSON), &p) != nil {
+			return true
+		}
+		switch tools.NormalizeConnectorStudioAction(p.Action) {
+		case tools.ConnectorStudioActionCreateCustom, tools.ConnectorStudioActionConnectMCP:
+			if strings.EqualFold(strings.TrimSpace(p.Name), name) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// prevalidateConnectorStudio refuses, before a card exists, a connector_studio
+// call its handler is certain to refuse (Server.connectorStudioCertainRefusal).
+// Args that do not parse are left to the card and the executor.
+func (a *approvalStager) prevalidateConnectorStudio(toolName, rawInput string) error {
+	if toolName != tools.ConnectorStudioToolName || a.connectorStudioRefusal == nil {
+		return nil
+	}
+	var params tools.ConnectorStudioParams
+	if err := json.Unmarshal([]byte(rawInput), &params); err != nil {
+		return nil //nolint:nilerr // intentional: unparseable JSON is handled by the card and executor
+	}
+	err := a.connectorStudioRefusal(a.ctx, params, a.turnStagedIDs(toolName))
+	if err == nil {
+		return nil
+	}
+	return &agentcore.StageRefusedError{Reason: strings.TrimRight(strings.TrimSpace(err.Error()), ".") + ". Nothing was staged for approval and nothing ran."}
+}
+
+// turnStagedIDs names the cards this turn staged for toolName, which staging
+// it again keeps pending (turnStagedFor).
+func (a *approvalStager) turnStagedIDs(toolName string) map[string]bool {
+	a.turnStagedMu.Lock()
+	defer a.turnStagedMu.Unlock()
+	ids := make(map[string]bool, len(a.turnStaged[toolName]))
+	for _, c := range a.turnStaged[toolName] {
+		ids[c.id] = true
+	}
+	return ids
+}

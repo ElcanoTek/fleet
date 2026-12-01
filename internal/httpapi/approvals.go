@@ -116,6 +116,11 @@ type approvalStager struct {
 	// the connectors chat was running with. nil stages the card without a
 	// snapshot (tests, legacy construction).
 	taskConnectors func(context.Context) (chatTaskConnectors, error)
+	// connectorStudioRefusal returns the refusal connector_studio's handler
+	// is certain to give a call (Server.connectorStudioCertainRefusal), given
+	// the cards this turn staged for it, so it is refused before a card
+	// exists. nil checks nothing (promote_task's stager, tests).
+	connectorStudioRefusal func(ctx context.Context, params tools.ConnectorStudioParams, keptCards map[string]bool) error
 	// groupID is the approval group a card joins when its tool is listed in
 	// agent_policy.critical_tool_group_approval (approval_group.go): the
 	// staging turn's id, so the cards one turn stages share it. "" (promote
@@ -1135,6 +1140,11 @@ func (a *approvalStager) stage(toolName, toolCallID, rawInput string, critical b
 	// schema does not list): refused before a card, and before a session or
 	// Autonomous pre-approval would run it.
 	if err := a.prevalidateMCPArguments(toolName, rawInput); err != nil {
+		return "", err
+	}
+	// And a connector_studio call its handler is certain to refuse, such as
+	// test_custom_tool for a tool that types or clicks.
+	if err := a.prevalidateConnectorStudio(toolName, rawInput); err != nil {
 		return "", err
 	}
 	if sentinel, ok := a.tryPreResolveBeforeMaterialize(toolName, rawInput); ok {

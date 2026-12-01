@@ -262,6 +262,37 @@ func TestCriticalToolGateReportsAStageRefusalAsARefusal(t *testing.T) {
 	}
 }
 
+// And for connector_studio, through both gates that stage it: a call its
+// handler is certain to refuse (test_custom_tool for a tool that clicks, a
+// probe_browser with an unusable url) reaches the model as a refusal that
+// says what to do, never as a card to wait on.
+func TestConnectorStudioGatesReportAStageRefusalAsARefusal(t *testing.T) {
+	reason := `test_custom_tool only runs read-only tools, and "login" is a mutating/critical tool, so it will not run here. Do not call test_custom_tool for it again: call mcp_acme_login directly; that call goes through its own approval check. Nothing was staged for approval and nothing ran.`
+	for _, raw := range []string{
+		`{"action":"test_custom_tool","name":"acme","tool_name":"login"}`,         // checkConnectorStudioSafety
+		`{"action":"probe_browser","url":"ftp://x","steps":[{"action":"click"}]}`, // checkBrowserSafety
+	} {
+		sink := &stagerFake{err: fmt.Errorf("stage: %w", &StageRefusedError{Reason: reason})}
+		p := NewInteractivePolicy(0, 0, sink, nil)
+		blocked, msg := p.BeforeToolCall("connector_studio", "tc-1", raw)
+		if !blocked || msg != "CONNECTOR_STUDIO_REFUSED: "+reason {
+			t.Fatalf("%s: blocked=%v msg=%q, want the CONNECTOR_STUDIO_REFUSED refusal", raw, blocked, msg)
+		}
+		if len(sink.staged) != 1 {
+			t.Fatalf("%s: staged %d times, want the one refused attempt", raw, len(sink.staged))
+		}
+		// A call the stager accepts still waits on its card.
+		sink.err = nil
+		if blocked, msg := p.BeforeToolCall("connector_studio", "tc-2", raw); !blocked || !strings.HasPrefix(msg, "APPROVAL_REQUIRED") {
+			t.Fatalf("%s: an accepted call did not stage: blocked=%v msg=%q", raw, blocked, msg)
+		}
+	}
+	// Another tool's stage failure keeps its own wording.
+	if got := connectorStudioStageRefusal("playwright_browser", &StageRefusedError{Reason: "x"}); got != "" {
+		t.Fatalf("a playwright_browser refusal was worded as connector_studio's: %q", got)
+	}
+}
+
 // And for an outbound email tool, which the email gate owns.
 func TestEmailGateReportsAStageRefusalAsARefusal(t *testing.T) {
 	o := newOrchestrationState(nil)

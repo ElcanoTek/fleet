@@ -17,6 +17,7 @@ import (
 	"github.com/ElcanoTek/fleet/internal/agent"
 	"github.com/ElcanoTek/fleet/internal/agentcore"
 	"github.com/ElcanoTek/fleet/internal/clientconfig"
+	"github.com/ElcanoTek/fleet/internal/mcp"
 	"github.com/ElcanoTek/fleet/internal/mcpoauth"
 	"github.com/ElcanoTek/fleet/internal/pgtext"
 	"github.com/ElcanoTek/fleet/internal/playwrightrunner"
@@ -1139,16 +1140,9 @@ func (s *Server) safeProbeHTTPClient() *http.Client {
 }
 
 func (s *Server) connectorStudioProbeHTTP(ctx context.Context, user, convID string, params tools.ConnectorStudioParams) (any, error) {
-	method := strings.ToUpper(strings.TrimSpace(params.Method))
-	if method == "" {
-		method = http.MethodGet
-	}
-	if method != http.MethodGet && method != http.MethodHead {
-		return nil, fmt.Errorf("probe_http only supports read-only GET or HEAD requests (got %q); save mutating methods as custom connector tools so they route through the approval gate", method)
-	}
-	targetURL, err := mcpoauth.ValidateServerURL(strings.TrimSpace(params.URL), s.allowInsecureHTTP())
+	method, targetURL, err := probeHTTPTarget(params, s.allowInsecureHTTP())
 	if err != nil {
-		return nil, fmt.Errorf("invalid url: %w", err)
+		return nil, err
 	}
 
 	secret, err := s.resolveSecretForURL(ctx, user, convID, params.SecretRef, targetURL)
@@ -1229,6 +1223,24 @@ func (s *Server) connectorStudioProbeHTTP(ctx context.Context, user, convID stri
 		"headers":      safeHeaders,
 		"body_preview": preview,
 	}, nil
+}
+
+// probeHTTPTarget is probe_http's method and validated URL, or the refusal of
+// a call it will not make. Arguments and server config only, so the approval
+// stager refuses the same call before a card (connectorStudioCertainRefusal).
+func probeHTTPTarget(params tools.ConnectorStudioParams, allowInsecureHTTP bool) (method, targetURL string, err error) {
+	method = strings.ToUpper(strings.TrimSpace(params.Method))
+	if method == "" {
+		method = http.MethodGet
+	}
+	if method != http.MethodGet && method != http.MethodHead {
+		return "", "", fmt.Errorf("probe_http only supports read-only GET or HEAD requests (got %q); save mutating methods as custom connector tools so they route through the approval gate", method)
+	}
+	targetURL, err = mcpoauth.ValidateServerURL(strings.TrimSpace(params.URL), allowInsecureHTTP)
+	if err != nil {
+		return "", "", fmt.Errorf("invalid url: %w", err)
+	}
+	return method, targetURL, nil
 }
 
 func appendQueryParam(rawURL, key, val string) string {
@@ -1436,8 +1448,8 @@ func (s *Server) enableConnectorOnConversation(ctx context.Context, user string,
 }
 
 func (s *Server) connectorStudioConnectMCP(ctx context.Context, user string, conv *store.Conversation, params tools.ConnectorStudioParams) (any, error) {
-	if s.remoteMCP == nil || !s.remoteMCP.Enabled() {
-		return nil, fmt.Errorf("remote MCP connections are not configured on this server")
+	if !s.remoteMCPEnabled() {
+		return nil, errRemoteMCPNotConfigured
 	}
 	convID := ""
 	if conv != nil {
@@ -1533,11 +1545,11 @@ func (s *Server) connectorStudioConnectMCP(ctx context.Context, user string, con
 }
 
 func (s *Server) connectorStudioCreateCustom(ctx context.Context, user string, conv *store.Conversation, params tools.ConnectorStudioParams) (any, error) {
-	if s.remoteMCP == nil || !s.remoteMCP.Enabled() {
-		return nil, fmt.Errorf("custom connectors require remote MCP storage to be configured on this server")
+	if !s.remoteMCPEnabled() {
+		return nil, errCustomConnectorsOff
 	}
 	if len(params.CustomTools) == 0 {
-		return nil, fmt.Errorf("custom_tools is required and must define at least one tool")
+		return nil, errNoCustomTools
 	}
 	convID := ""
 	if conv != nil {
@@ -1560,18 +1572,9 @@ func (s *Server) connectorStudioCreateCustom(ctx context.Context, user string, c
 		}()
 	}
 
-	transport := strings.ToLower(strings.TrimSpace(params.Transport))
-	if transport == "" {
-		transport = store.RemoteMCPTransportHTTPTools
-		for _, t := range params.CustomTools {
-			if len(t.Steps) > 0 {
-				transport = store.RemoteMCPTransportPlaywright
-				break
-			}
-		}
-	}
-	if transport != store.RemoteMCPTransportHTTPTools && transport != store.RemoteMCPTransportPlaywright {
-		return nil, fmt.Errorf("transport must be %q or %q", store.RemoteMCPTransportHTTPTools, store.RemoteMCPTransportPlaywright)
+	transport, err := customConnectorTransport(params)
+	if err != nil {
+		return nil, err
 	}
 
 	storeTools := make([]store.CustomConnectorTool, 0, len(params.CustomTools))
@@ -1718,11 +1721,11 @@ func resolveMountedCustomTool(ov *agent.RemoteMCPOverlay, wantName, wantAcct, wa
 
 func (s *Server) checkCustomToolTestReadOnly(ctx context.Context, ov *agent.RemoteMCPOverlay, user, wantName, wantAcct, regName, wantTool, fullToolName string) error {
 	if agentcore.IsCriticalTool(fullToolName) {
-		return fmt.Errorf("test_custom_tool only executes read-only tools directly; %q is a mutating/critical tool — invoke %s directly so it routes through the approval gate", wantTool, fullToolName)
+		return customToolTestRefusal(wantTool, "is a mutating/critical tool", fullToolName)
 	}
 	for _, st := range ov.Catalog {
 		if st.ServerName == regName && st.Tool.Name == wantTool && st.Tool.Critical {
-			return fmt.Errorf("test_custom_tool only executes read-only tools directly; %q is a mutating/critical tool — invoke %s directly so it routes through the approval gate", wantTool, fullToolName)
+			return customToolTestRefusal(wantTool, "is a mutating/critical tool", fullToolName)
 		}
 	}
 	if conns, cerr := s.remoteMCP.ConnectedServersForUser(ctx, user); cerr == nil {
@@ -1731,8 +1734,8 @@ func (s *Server) checkCustomToolTestReadOnly(ctx context.Context, ov *agent.Remo
 				continue
 			}
 			for _, ct := range c.CustomTools {
-				if ct.Name == wantTool && c.Transport == "http_tools" && ct.Method != "" && !strings.EqualFold(ct.Method, http.MethodGet) {
-					return fmt.Errorf("test_custom_tool only executes read-only GET tools directly; %q uses HTTP %s — invoke %s directly so it routes through the approval gate", wantTool, ct.Method, fullToolName)
+				if ct.Name == wantTool && c.Transport == store.RemoteMCPTransportHTTPTools && mcp.HTTPToolMethodCritical(ct.Method) {
+					return customToolTestRefusal(wantTool, "uses HTTP "+ct.Method, fullToolName)
 				}
 			}
 		}
@@ -1741,13 +1744,13 @@ func (s *Server) checkCustomToolTestReadOnly(ctx context.Context, ov *agent.Remo
 }
 
 func (s *Server) connectorStudioTestCustomTool(ctx context.Context, user string, params tools.ConnectorStudioParams) (any, error) {
-	if s.remoteMCP == nil || !s.remoteMCP.Enabled() {
-		return nil, fmt.Errorf("remote MCP connections are not configured on this server")
+	if !s.remoteMCPEnabled() {
+		return nil, errRemoteMCPNotConfigured
 	}
 	wantName := strings.TrimSpace(params.Name)
 	wantTool := strings.TrimSpace(params.ToolName)
 	if wantName == "" || wantTool == "" {
-		return nil, fmt.Errorf("both 'name' (connector name) and 'tool_name' are required")
+		return nil, errTestCustomToolArgs
 	}
 	wantTool = strings.TrimPrefix(wantTool, "mcp_"+wantName+"_")
 
