@@ -277,15 +277,12 @@ func (s *Server) newShowUIDisplayedHandler(
 			Replaces string `json:"replaces"`
 		}
 		_ = json.Unmarshal(specJSON, &meta)
-		// superseded stays true only while every cancellation this card asks
-		// for is confirmed. An unconfirmed one may have left an earlier card's
-		// countdown or queued auto-submit live, and arming this card beside it
-		// would let both submit, so the arm below is skipped.
-		superseded := true
 		if rep := strings.TrimSpace(meta.Replaces); rep != "" {
+			// A failure here does not by itself block arming: an eligible
+			// card always runs the conversation-wide cancel below, which
+			// also covers rep.
 			cancelled, cancelledQueued, cerr := s.store.CancelActiveUIAutoSubmits(ctx, conv.ID, rep)
 			if cerr != nil {
-				superseded = false
 				logging.From(ctx).Warn("autosubmit supersede failed", "conv_id", safe.LogSafe(conv.ID), "call_id", safe.LogSafe(callID), "replaces", safe.LogSafe(rep), "err", cerr)
 			} else {
 				for _, r := range cancelled {
@@ -307,23 +304,22 @@ func (s *Server) newShowUIDisplayedHandler(
 			// countdown untouched.
 			cancelled, cancelledQueued, cerr := s.store.CancelActiveUIAutoSubmits(ctx, conv.ID, "")
 			if cerr != nil {
-				superseded = false
+				// An earlier card's countdown or queued auto-submit may
+				// still be live; arming this card beside it would let both
+				// submit, so this card waits for a manual submit instead.
 				logging.From(ctx).Warn("autosubmit supersede failed", "conv_id", safe.LogSafe(conv.ID), "call_id", safe.LogSafe(callID), "err", cerr)
-			} else {
-				for _, r := range cancelled {
-					if r.CallID != callID {
-						s.emitUIAutoSubmit(buf, conv.ID, r)
-					}
+				return
+			}
+			for _, r := range cancelled {
+				if r.CallID != callID {
+					s.emitUIAutoSubmit(buf, conv.ID, r)
 				}
-				if cancelledQueued > 0 {
-					s.emitQueueUpdate(ctx, ownerEmail, conv.ID)
-				}
+			}
+			if cancelledQueued > 0 {
+				s.emitQueueUpdate(ctx, ownerEmail, conv.ID)
 			}
 		}
 
-		if !superseded {
-			return
-		}
 		if unattendedTurn(inputKind) {
 			return
 		}

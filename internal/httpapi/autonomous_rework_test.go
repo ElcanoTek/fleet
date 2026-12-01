@@ -763,6 +763,20 @@ func (s *cancelAutoSubmitErrStore) CancelActiveUIAutoSubmits(context.Context, st
 	return nil, 0, s.err
 }
 
+// scopedCancelErrStore fails only a cancel scoped to one card (a replaces
+// target); the conversation-wide cancel still works.
+type scopedCancelErrStore struct {
+	*scheduleFakeStore
+	err error
+}
+
+func (s *scopedCancelErrStore) CancelActiveUIAutoSubmits(ctx context.Context, convID, callID string) ([]store.UIAutoSubmit, int, error) {
+	if callID != "" {
+		return nil, 0, s.err
+	}
+	return s.scheduleFakeStore.CancelActiveUIAutoSubmits(ctx, convID, callID)
+}
+
 // A new interactive card arms its countdown only after the earlier card's
 // countdown is confirmed cancelled: when the supersede fails, the earlier
 // row is still live, and arming would leave two cards able to auto-submit.
@@ -841,6 +855,18 @@ func TestShowUIDisplayed_DoesNotArmWhenSupersedeCancelFails(t *testing.T) {
 		if len(active) != 1 || active[0].CallID != "call_first" {
 			t.Fatalf("%s: armed a countdown although call_first could not be cancelled; active = %+v", tc.callID, active)
 		}
+	}
+
+	// When only the replaces cancel fails, the conversation-wide cancel that
+	// follows still stops call_first, so the replacement arms.
+	scopedStore := &scopedCancelErrStore{scheduleFakeStore: st, err: os.ErrClosed}
+	scopedSrv := newDefaultChatServer(t, &fakeEngine{}, scopedStore)
+	scopedSrv.cfg = &config.Config{}
+	defer scopedSrv.StopBackground()
+	scopedBuf := newTurnBuffer("turn-supersede-scoped", "")
+	scopedSrv.newShowUIDisplayedHandler(updatedConv, "alice@example.com", "", "Plan deal for Acme", scopedBuf, newStager(scopedStore, scopedBuf), nil)(ctx, "call_replacement_ok", replaceSpec)
+	if active, _ := st.ListActiveUIAutoSubmits(ctx, conv.ID); len(active) != 1 || active[0].CallID != "call_replacement_ok" {
+		t.Fatalf("expected only call_replacement_ok armed after the conversation-wide cancel succeeded, got %+v", active)
 	}
 }
 
