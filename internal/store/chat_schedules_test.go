@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/ElcanoTek/fleet/internal/agent"
 	"github.com/ElcanoTek/fleet/internal/config"
 	scheddb "github.com/ElcanoTek/fleet/internal/sched/db"
@@ -1092,6 +1094,140 @@ func TestArchiveStopsRunNowOnPausedSchedule(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantNoTurn("claimed after archive", conv.ID, runNow(sc))
+}
+
+// A run a drain has claimed but not launched yet is cancelled by an archive or
+// a pause, as a waiting one is. The claim moves the row off 'queued' without
+// taking the chat's or the schedule's lock, so a run claimed a moment before,
+// or while the archive or pause was writing, would otherwise start after it
+// had succeeded: the drain's bind (BindInputTurn) must find the row no longer
+// running, which is what refuses the launch. A run already bound to its turn
+// has started and is left to it.
+func TestArchiveAndPauseCancelClaimedPatrolRun(t *testing.T) {
+	t.Parallel()
+	s, dsn := newTestStoreDSN(t)
+	const owner = "claimed@elcanotek.com"
+	seedAccount(t, s, owner)
+	ctx := context.Background()
+
+	// deliveredRun creates a chat with a patrol and delivers one run into
+	// its queue.
+	deliveredRun := func(t *testing.T, title string) (Conversation, ChatSchedule, string) {
+		t.Helper()
+		conv, err := s.CreateConversation(ctx, owner, title, "victoria", "", false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		patrol, err := s.CreateChatSchedule(ctx, ChatScheduleInput{ConversationID: conv.ID, UserEmail: owner, Prompt: "check", CronExpr: "0 9 * * *"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		fired := fireDueChatSchedules(t, s, dsn, time.Unix(patrol.NextRunAt+1, 0))
+		if len(fired) != 1 || fired[0].delivery.InputID == "" {
+			t.Fatalf("fired = %+v", fired)
+		}
+		return *conv, *patrol, fired[0].delivery.InputID
+	}
+	// claimedRun delivers a run and claims it the way the drain does (a
+	// ClaimTurnPrefix placeholder until the turn is bound).
+	claimedRun := func(t *testing.T, title string) (Conversation, ChatSchedule, string) {
+		t.Helper()
+		conv, patrol, id := deliveredRun(t, title)
+		claimed, err := s.ClaimNextQueuedInput(ctx, conv.ID, ClaimTurnPrefix+uuid.NewString())
+		if err != nil || claimed == nil || claimed.ID != id {
+			t.Fatalf("ClaimNextQueuedInput = %+v, %v; want the patrol run %s", claimed, err, id)
+		}
+		return conv, patrol, id
+	}
+	refused := func(t *testing.T, stop string, conv Conversation, id string) {
+		t.Helper()
+		if bound, err := s.BindInputTurn(ctx, id, "turn-"+uuid.NewString()); err != nil || bound {
+			t.Fatalf("BindInputTurn after %s = %v, %v; want the launch refused", stop, bound, err)
+		}
+		if got := inputByID(t, s, conv.ID, id); got.State != InputStateCancelled {
+			t.Fatalf("claimed run after %s is %q, want cancelled", stop, got.State)
+		}
+	}
+	paused := ChatScheduleStatusPaused
+	stops := []struct {
+		name string
+		stop func(conv Conversation, patrol ChatSchedule) error
+	}{
+		{"archive", func(conv Conversation, _ ChatSchedule) error {
+			return s.SetArchived(ctx, owner, conv.ID, true)
+		}},
+		{"pause", func(conv Conversation, patrol ChatSchedule) error {
+			_, err := s.UpdateChatSchedule(ctx, owner, conv.ID, patrol.ID, ChatSchedulePatch{Status: &paused})
+			return err
+		}},
+	}
+	for _, stop := range stops {
+		t.Run(stop.name+"/claimed run is cancelled", func(t *testing.T) {
+			conv, patrol, id := claimedRun(t, "Claimed "+stop.name)
+			if err := stop.stop(conv, patrol); err != nil {
+				t.Fatal(err)
+			}
+			refused(t, stop.name, conv, id)
+		})
+		t.Run(stop.name+"/claim committing meanwhile is cancelled", func(t *testing.T) {
+			conv, patrol, id := deliveredRun(t, "Claiming "+stop.name)
+			// The drain's claim, written and not yet committed: the stop
+			// meets the row locked, waits, and re-checks it as claimed.
+			claim, err := s.db.BeginTx(ctx, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = claim.Rollback() }()
+			if _, err := claim.ExecContext(ctx,
+				`UPDATE chat_input_queue SET state = 'running', turn_id = $2, updated_at = $3
+				  WHERE id = $1 AND state = 'queued'`,
+				id, ClaimTurnPrefix+uuid.NewString(), time.Now().Unix()); err != nil {
+				t.Fatal(err)
+			}
+			done := make(chan error, 1)
+			go func() { done <- stop.stop(conv, patrol) }()
+			deadline := time.Now().Add(10 * time.Second)
+			for {
+				select {
+				case err := <-done:
+					t.Fatalf("the %s finished (err %v) while the claim was still in flight, instead of waiting for it", stop.name, err)
+				default:
+				}
+				var waiting int
+				if err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM pg_stat_activity
+					WHERE datname = current_database() AND wait_event_type = 'Lock'`).Scan(&waiting); err != nil {
+					t.Fatal(err)
+				}
+				if waiting > 0 {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatalf("the %s never waited on the claimed row", stop.name)
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+			if err := claim.Commit(); err != nil {
+				t.Fatal(err)
+			}
+			if err := <-done; err != nil {
+				t.Fatal(err)
+			}
+			refused(t, stop.name, conv, id)
+		})
+		t.Run(stop.name+"/started run is left to its turn", func(t *testing.T) {
+			conv, patrol, id := claimedRun(t, "Started "+stop.name)
+			turnID := "turn-" + uuid.NewString()
+			if bound, err := s.BindInputTurn(ctx, id, turnID); err != nil || !bound {
+				t.Fatalf("BindInputTurn = %v, %v", bound, err)
+			}
+			if err := stop.stop(conv, patrol); err != nil {
+				t.Fatal(err)
+			}
+			if got := inputByID(t, s, conv.ID, id); got.State != InputStateRunning || got.TurnID != turnID {
+				t.Fatalf("started run after %s = %q on %q, want running on its turn", stop.name, got.State, got.TurnID)
+			}
+		})
+	}
 }
 
 func chatNoticesOf(t *testing.T, s *Store, convID string) []string {
