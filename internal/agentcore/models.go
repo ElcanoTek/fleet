@@ -72,15 +72,18 @@ const (
 	// as the frontier fallback and operator-pinned free/cheaper models
 	// (`FLEET_PINNED_MODELS`) for spend optimization.
 	DefaultCoreModel = "google/gemini-4-hydrogen"
-	// DefaultFallbackModel is the frontier fallback model — the second pinned
-	// picker slot, the automatic cross-provider fallback for scheduled tasks and
-	// chat patrols, and the fallback switch target when a turn struggles. Exact
-	// slug, never a `~latest` alias.
+	// DefaultFallbackModel is the frontier fallback / advanced model — the second
+	// pinned picker slot, the automatic fallback for scheduled tasks and chat
+	// patrols, and the target of suggest_advanced_model when a turn struggles.
+	// Exact slug, never a `~latest` alias.
 	//
-	// Claude Opus 5.5 (2026-11-09): 1,000,000-token context window and eleven
-	// official endpoints across Anthropic, Claude Platform on AWS, Amazon
-	// Bedrock, Azure and Google Vertex, with explicit prompt-cache breakpoints.
-	DefaultFallbackModel = "anthropic/claude-opus-5.5"
+	// Google Gemini 4 Neon (2026-11-30, upgrading from anthropic/claude-opus-5.5):
+	// $3.00/M input, $15.00/M output, $0.15/M cache reads (95% cache discount),
+	// 1,048,576-token context window, 943,718 max output tokens, 32K minimum
+	// output floor, served across five first-party Google endpoints on Google
+	// Vertex AI ("Google") and Google AI Studio ("Google AI Studio") with
+	// soft-pinned first-party failover.
+	DefaultFallbackModel = "google/gemini-4-neon"
 	// DefaultMaxModel is the historical name for DefaultFallbackModel.
 	DefaultMaxModel = DefaultFallbackModel
 	// AdvancedModelSlug is chat's historical name for DefaultFallbackModel.
@@ -149,13 +152,15 @@ var modelContextWindows = []struct {
 	// this from the live OpenRouter catalog.
 	//
 	// Gemini 4 Hydrogen is the primary default tier (DefaultCoreModel, 2026-11-13);
-	// Gemini 4 Argon keeps its row alongside it so historical/override selections
-	// keep their full 1,048,576-token window.
+	// Gemini 4 Neon is the advanced/fallback frontier tier (DefaultFallbackModel,
+	// 2026-11-30); Gemini 4 Argon keeps its row alongside them so historical/override
+	// selections keep their full 1,048,576-token window.
 	//
 	// 3.7 keeps its row alongside 3.8: the slug stays
 	// selectable (and stays the fallback an admin-configured tier may point
 	// at), and both serve the same 1,048,576 window.
 	{"google/gemini-4-hydrogen", 1_048_576},
+	{"google/gemini-4-neon", 1_048_576},
 	{"google/gemini-4-argon", 1_048_576},
 	{"google/gemini-3.8-flash", 1_048_576},
 	{"google/gemini-3.7-flash", 1_048_576},
@@ -416,6 +421,7 @@ func recordObservedContextWindow(ctx context.Context, key observedContextKey, to
 // and operator CLI/UI summaries. Unknown slugs fall back to the raw slug.
 var knownModelDisplayLabels = map[string]string{
 	"google/gemini-4-hydrogen":          "Google: Gemini 4 Hydrogen",
+	"google/gemini-4-neon":              "Google: Gemini 4 Neon",
 	"google/gemini-4-argon":             "Google: Gemini 4 Argon",
 	"google/gemini-3.8-flash":           "Google: Gemini 3.8 Flash",
 	"google/gemini-3.7-flash":           "Google: Gemini 3.7 Flash",

@@ -1,6 +1,6 @@
-# Model defaults: Gemini 4 Hydrogen as primary default, Claude Opus 5.5 as fallback frontier tier
+# Model defaults: Gemini 4 Hydrogen as primary default, Gemini 4 Neon as advanced/fallback frontier tier
 
-**Status:** shipped 2026-11-13 (previous swaps 2026-11-09, 2026-10-28, 2026-10-15, 2026-10-14, 2026-09-22 and 2026-09-21, recorded below). Design
+**Status:** shipped 2026-11-30 (previous swaps 2026-11-13, 2026-11-09, 2026-10-28, 2026-10-15, 2026-10-14, 2026-09-22 and 2026-09-21, recorded below). Design
 note for the default-model swaps, operator rollout across existing chats and tasks, and the checklist for the next one.
 
 ## Changing the defaults (checklist)
@@ -72,6 +72,19 @@ Conversations and scheduled/recurring tasks persist their chosen `model` (and `f
   fleet model reset --yes
   ```
   If a recurring cron task happens to be mid-run (`leased`, `running`, or `paused`) during a rollout, its historical run record keeps the model it actually executed on, while a durable per-occurrence override is committed in PostgreSQL inside the rollout transaction so its next spawned `scheduled` occurrence automatically inherits the upgraded primary/fallback model across restarts — without overriding any subsequent operator edits to scheduled tasks.
+
+## 2026-11-30: Gemini 4 Neon as advanced/fallback frontier tier
+
+| Slot | Before | After |
+|---|---|---|
+| `DefaultCoreModel` (chat default, pre-filled `task_model` tier, and auxiliary calls) | `google/gemini-4-hydrogen` | unchanged (`google/gemini-4-hydrogen`) |
+| `DefaultFallbackModel` / `DefaultMaxModel` (advanced/fallback frontier model for in-chat patrols, Operations Center task form pre-fill, and `suggest_advanced_model`) | `anthropic/claude-opus-5.5` | `google/gemini-4-neon` |
+
+- **Why: Gemini 4 Neon upgrades our advanced/fallback frontier tier while cutting input/output cost by 25% vs Claude Opus 5.5 (`$3.00/M` in, `$15.00/M` out, `$0.15/M` cache reads — a 95% cache discount), with a 1,048,576-token context window (up to 943,718 output tokens) and the existing 32K `google/gemini-4` minimum output floor.**
+- **Endpoints & live prompt caching verified (2026-11-30):**
+  - OpenRouter serves `google/gemini-4-neon` across 5 first-party Google endpoints (`Google` ×2: `google-vertex/global`, `google-vertex/global/priority`; `Google AI Studio` ×3: `google-ai-studio`, `google-ai-studio/flex`, `google-ai-studio/priority`), all reporting `quantization: "unknown"` and pinned in `officialPoolSlugs` (`Order=["Google"], Only=["Google", "Google AI Studio"], AllowFallbacks=true`).
+  - Live `TestPromptCacheLive` verification against `google/gemini-4-neon` passed with **6/6 warm requests hitting cache (`73.9%` warm hit rate across turns, `84,156 / 113,896` tokens, peaking at `90.5%` on Turn 3 — `21,155 / 23,388` tokens)**.
+- Claude Opus 5.5 keeps its `officialPoolSlugs` entry, display label, and context-window prefix so it remains selectable and any admin override still works.
 
 ## 2026-11-13: Gemini 4 Hydrogen as primary default tier, Claude Opus 5.5 as fallback frontier tier
 

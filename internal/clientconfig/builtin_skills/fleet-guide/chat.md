@@ -814,7 +814,7 @@ reasoning and tool use out of the box — and the second is the **fallback model
 another smart frontier model from a different provider family that tasks and
 patrols fail over to automatically and that the assistant offers to switch to if
 a turn struggles. By default those two are **Gemini 4 Hydrogen** (new conversations
-start on it) and **Claude Opus 5.5** (the frontier fallback model); your admin
+start on it) and **Gemini 4 Neon** (the frontier fallback model); your admin
 can point either slot at a different model, and when your admin upgrades the
 workspace's primary or fallback model, existing conversations and recurring
 tasks can move to the new model automatically with a short note in active chats. When you want to optimize your spend
