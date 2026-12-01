@@ -2,6 +2,7 @@ package agentcore
 
 import (
 	"encoding/json"
+	"os/exec"
 	"strings"
 	"testing"
 )
@@ -765,7 +766,15 @@ func TestGitPushFloorUnresolvedSubcommand(t *testing.T) {
 		`bash -c 'git p origin main'`,
 		// git's own commands that push are not on the list either.
 		`git send-pack origin main`,
+		`git receive-pack /tmp/r.git`,
+		`git remote-ext origin 'ext::sh -c touch% /tmp/x'`,
 		`git for-each-repo --config=maintenance.repo push origin main`,
+		// Built-ins newer than git 2.23 (an older git looks them up as an
+		// alias), and one Git 3.0 removes.
+		`git maintenance run`,
+		`git sparse-checkout list`,
+		`git bisect start`,
+		`git whatchanged -1`,
 		// A `git-<name>` program the floor cannot read.
 		`git lfs push origin main`,
 	} {
@@ -795,6 +804,9 @@ func TestGitPushFloorUnresolvedSubcommand(t *testing.T) {
 		`git merge-base HEAD origin/main`,
 		`git help push`,
 		`git config user.email bot@example.com`,
+		`git fast-export --all > /tmp/repo.fi`,
+		`printf 'protocol=https\nhost=github.com\n\n' | git credential fill`,
+		`git stage a.go`,
 		`git --version`,
 		// git runs its own `status`, never alias.status.
 		`git -c alias.status=push status`,
@@ -806,6 +818,33 @@ func TestGitPushFloorUnresolvedSubcommand(t *testing.T) {
 	} {
 		if bashCommandRunsGitPush(cmd) {
 			t.Errorf("bashCommandRunsGitPush(%q) = true, want false", cmd)
+		}
+	}
+}
+
+// TestGitOwnCommandsAreBuiltins checks gitOwnCommands against the git on
+// this host: a name that stops being a built-in is looked up as an alias
+// again, so it must leave the list.
+func TestGitOwnCommandsAreBuiltins(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not on PATH")
+	}
+	out, err := exec.Command("git", "--list-cmds=builtins").Output()
+	if err != nil {
+		t.Fatalf("git --list-cmds=builtins: %v", err)
+	}
+	builtins := make(map[string]bool)
+	for _, name := range strings.Fields(string(out)) {
+		builtins[name] = true
+	}
+	for name := range gitOwnCommands {
+		if !builtins[name] {
+			t.Errorf("gitOwnCommands has %q, which this git does not build in", name)
+		}
+	}
+	for _, name := range []string{"push", "send-pack", "receive-pack", "remote-ext", "remote-fd", "submodule--helper", "for-each-repo"} {
+		if gitOwnCommands[name] {
+			t.Errorf("gitOwnCommands must not trust %q, which pushes or runs a remote helper", name)
 		}
 	}
 }

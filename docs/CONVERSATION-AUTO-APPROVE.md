@@ -90,13 +90,16 @@ high-consequence gates.
        `metadata-facts`, `metadata-get`, `metadata-versions`). Any other
        action, an unknown one included, keeps its card; so do `preview-url`
        and `preview-transform`, which hand out a link to the content.
-       For bash, any git subcommand that is not one of git's own built-in
-       commands (`status`, `log`, `commit`, …) counts as `git push`: git
-       resolves other names from aliases in its configuration or from
-       `git-<name>` programs, which the gate cannot read, so
-       `git config alias.p push` followed by `git p` still asks. Git's own
-       pushing commands (`push`, `send-pack`, `for-each-repo`) are not on
-       that list, and the names match case-sensitively, as git's do.
+       For bash, a git subcommand counts as `git push` unless it is built
+       into every git from 2.23 (the oldest a sandbox may carry) on, such as
+       `status`, `log`, `commit` or `fast-export`: git resolves any other
+       name from aliases in its configuration or from `git-<name>`
+       programs, which the gate cannot read, so `git config alias.p push`
+       followed by `git p` still asks. Git's own pushing commands (`push`,
+       `send-pack`, `receive-pack`, `for-each-repo`), built-ins newer than
+       2.23 (`maintenance`, `sparse-checkout`, `bisect`, …) and the two that
+       Git 3.0 removes (`whatchanged`, `pack-redundant`) ask too. Names
+       match case-sensitively, as git's do.
    - Explicit session-level deny policies (`SessionApprovalRegistry` `mode:
      "deny"`) are evaluated before `auto_approve` and always take precedence.
 

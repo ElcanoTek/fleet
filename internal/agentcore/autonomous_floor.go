@@ -2013,44 +2013,62 @@ func gitTokensHavePushSubcommandDepth(args []shellToken, viaXargs, textOnly bool
 }
 
 // gitOwnCommands are the subcommands the floor judges from the command line:
-// commands built into the git binary (bisect was a git-core script in older
-// releases). git runs one of its own commands before it looks for a
-// `git-<name>` program or an alias, so no alias can stand in for these
-// names. Any other name is resolved from state the floor cannot see:
-// an alias from the repository or global config, an include file, `-c`, or
-// the GIT_CONFIG_COUNT/GIT_CONFIG_KEY_n environment (`git config alias.p
-// push`, then `git p origin main`), or a `git-<name>` program on PATH. So
-// any other name stays gated, which also covers commands git ships that
-// push: push, send-pack, and for-each-repo (which runs a git command in
-// each configured repository). Matching is case-sensitive like git's own:
-// git looks `git STATUS` up as alias.status, which can be `push`.
+// the commands built into every git binary from 2.23 (the oldest git a
+// sandbox may carry, ADR-0118) to 2.55, checked against git.c at v2.23.0
+// and `git --list-cmds=builtins`. git runs one of its own commands before
+// it looks for a `git-<name>` program or an alias, so no alias can stand in
+// for these names. Any other name is resolved from state the floor cannot
+// see: an alias from the repository or global config, an include file,
+// `-c`, or the GIT_CONFIG_COUNT/GIT_CONFIG_KEY_n environment (`git config
+// alias.p push`, then `git p origin main`), or a `git-<name>` program on
+// PATH. So any other name stays gated. Left out on purpose:
+//   - built-ins that push or run a remote helper: push, send-pack,
+//     receive-pack, remote-ext (runs the command in its URL), remote-fd and
+//     submodule--helper (its foreach runs commands; `submodule` is judged
+//     by gitSubcommandIsPush);
+//   - built-ins newer than 2.23, which an older git still looks up as an
+//     alias: bisect, sparse-checkout, maintenance, hook, for-each-repo
+//     (which also runs a git command in each configured repository), …;
+//   - pack-redundant and whatchanged, which Git 3.0 removes.
+//
+// Matching is case-sensitive like git's own: git looks `git STATUS` up as
+// alias.status, which can be `push`.
 var gitOwnCommands = map[string]bool{
-	"add": true, "am": true, "annotate": true, "apply": true, "archive": true,
-	"bisect": true, "blame": true, "branch": true, "bundle": true,
+	"add": true, "am": true, "annotate": true, "apply": true,
+	"archive": true, "blame": true, "branch": true, "bundle": true,
 	"cat-file": true, "check-attr": true, "check-ignore": true,
 	"check-mailmap": true, "check-ref-format": true, "checkout": true,
 	"checkout-index": true, "cherry": true, "cherry-pick": true,
 	"clean": true, "clone": true, "column": true, "commit": true,
 	"commit-graph": true, "commit-tree": true, "config": true,
-	"count-objects": true, "describe": true, "diff": true,
-	"diff-files": true, "diff-index": true, "diff-tree": true,
-	"difftool": true, "fetch": true, "for-each-ref": true,
-	"format-patch": true, "fsck": true, "gc": true, "grep": true,
-	"hash-object": true, "help": true, "init": true,
+	"count-objects": true, "credential": true, "describe": true,
+	"diff": true, "diff-files": true, "diff-index": true, "diff-tree": true,
+	"difftool": true, "fast-export": true, "fetch": true,
+	"fetch-pack": true, "fmt-merge-msg": true, "for-each-ref": true,
+	"format-patch": true, "fsck": true, "fsck-objects": true, "gc": true,
+	"get-tar-commit-id": true, "grep": true, "hash-object": true,
+	"help": true, "index-pack": true, "init": true, "init-db": true,
 	"interpret-trailers": true, "log": true, "ls-files": true,
-	"ls-remote": true, "ls-tree": true, "merge": true, "merge-base": true,
-	"merge-file": true, "merge-tree": true, "mktag": true, "mktree": true,
-	"mv": true, "name-rev": true, "notes": true, "prune": true,
+	"ls-remote": true, "ls-tree": true, "mailinfo": true, "mailsplit": true,
+	"merge": true, "merge-base": true, "merge-file": true,
+	"merge-index": true, "merge-ours": true, "merge-recursive": true,
+	"merge-recursive-ours": true, "merge-recursive-theirs": true,
+	"merge-subtree": true, "merge-tree": true, "mktag": true,
+	"mktree": true, "multi-pack-index": true, "mv": true, "name-rev": true,
+	"notes": true, "pack-objects": true, "pack-refs": true,
+	"patch-id": true, "pickaxe": true, "prune": true, "prune-packed": true,
 	"pull": true, "range-diff": true, "read-tree": true, "rebase": true,
 	"reflog": true, "remote": true, "repack": true, "replace": true,
 	"rerere": true, "reset": true, "restore": true, "rev-list": true,
 	"rev-parse": true, "revert": true, "rm": true, "shortlog": true,
-	"show": true, "show-branch": true, "show-ref": true,
-	"sparse-checkout": true, "stash": true, "status": true,
-	"switch": true, "symbolic-ref": true, "tag": true,
-	"update-index": true, "update-ref": true, "var": true,
-	"verify-commit": true, "verify-tag": true, "version": true,
-	"whatchanged": true, "worktree": true, "write-tree": true,
+	"show": true, "show-branch": true, "show-index": true, "show-ref": true,
+	"stage": true, "stash": true, "status": true, "stripspace": true,
+	"switch": true, "symbolic-ref": true, "tag": true, "unpack-file": true,
+	"unpack-objects": true, "update-index": true, "update-ref": true,
+	"update-server-info": true, "upload-archive": true,
+	"upload-archive--writer": true, "upload-pack": true, "var": true,
+	"verify-commit": true, "verify-pack": true, "verify-tag": true,
+	"version": true, "worktree": true, "write-tree": true,
 }
 
 func gitSubcommandIsPush(sub string, rest []shellToken, viaXargs, textOnly bool, depth int) bool {
