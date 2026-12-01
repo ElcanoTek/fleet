@@ -735,20 +735,22 @@ func valueOr(v, def string) string {
 	return v
 }
 
-// latestReply returns the assistant's last text after the admin message.
+// latestReply returns the assistant's last text in the turn the admin
+// message ran as. It reads that turn's own entries, not the chat's latest:
+// another administrator's message to the same chat can run and finish before
+// this command's next poll, and its reply is not this message's. A message
+// whose turn never started has no turn id, and no reply.
 func latestReply(ctx context.Context, st chatsStore, r store.AdminRequest) string {
-	entries, err := st.AdminChatTranscript(ctx, r.ConversationID, store.AdminTranscriptOptions{Tail: 40, MaxTextRunes: 6000})
+	if r.TurnID == "" {
+		return ""
+	}
+	entries, err := st.AdminChatTranscript(ctx, r.ConversationID, store.AdminTranscriptOptions{TurnID: r.TurnID, Tail: 40, MaxTextRunes: 6000})
 	if err != nil {
 		return ""
 	}
 	reply := ""
-	seen := false
 	for _, e := range entries {
-		if e.Role == "user" && e.Kind == "admin_message" && e.CreatedAt >= r.CreatedAt {
-			seen, reply = true, ""
-			continue
-		}
-		if seen && e.Role == "assistant" && e.Type == "text" && strings.TrimSpace(e.Text) != "" {
+		if e.Role == "assistant" && e.Type == "text" && strings.TrimSpace(e.Text) != "" {
 			reply = strings.TrimSpace(e.Text)
 		}
 	}

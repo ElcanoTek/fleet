@@ -86,6 +86,55 @@ func TestAdminRequest_MessageRunsAsOwnerFromAdmin(t *testing.T) {
 	}
 }
 
+// Two administrators' messages to one chat, recorded in the same second, run
+// one after the other. Each request's turn id names the history its own turn
+// wrote, which is how `fleet chats send --wait` prints that message's reply
+// and not the other's.
+func TestAdminRequest_TurnIDNamesItsOwnHistory(t *testing.T) {
+	srv, st, _, _ := adminChatsFixture(t)
+	ctx := context.Background()
+	conv, err := st.CreateConversation(ctx, "owner@x", "Workbench", "victoria", "m1", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	payloads := map[string]string{"robbie@ops": "Publish the team log now.", "dana@ops": "Delete the draft."}
+	reqs := make([]store.AdminRequest, 0, len(payloads))
+	for _, admin := range []string{"robbie@ops", "dana@ops"} {
+		r, err := st.CreateAdminRequest(ctx, store.AdminRequestInput{
+			Actor: store.AdminActor{Email: admin, Via: store.AdminViaCLI}, Kind: store.AdminRequestMessage,
+			ConversationID: conv.ID, Payload: payloads[admin], Reason: "r",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		reqs = append(reqs, r)
+	}
+	for range reqs {
+		srv.KickQueuedChatScheduleTurns(ctx)
+		srv.DrainTurns(ctx)
+	}
+
+	turns := map[string]bool{}
+	for _, r := range reqs {
+		got, err := st.GetAdminRequest(ctx, r.ID)
+		if err != nil || got.InputState != store.InputStateCompleted || got.TurnID == "" {
+			t.Fatalf("request = %+v, %v", got, err)
+		}
+		turns[got.TurnID] = true
+		entries, err := st.AdminChatTranscript(ctx, conv.ID, store.AdminTranscriptOptions{TurnID: got.TurnID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(entries) != 2 || entries[0].Role != "user" || !strings.Contains(entries[0].Text, payloads[got.Actor]) ||
+			entries[1].Role != "assistant" || entries[1].Text != "fake reply" {
+			t.Fatalf("%s's turn %s history = %+v", got.Actor, got.TurnID, entries)
+		}
+	}
+	if len(turns) != 2 {
+		t.Fatalf("the two messages share a turn: %v", turns)
+	}
+}
+
 func TestAdminChatRoutes(t *testing.T) {
 	srv, st, _, h := adminChatsFixture(t)
 	ctx := context.Background()
