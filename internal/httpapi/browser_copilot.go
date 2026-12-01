@@ -564,6 +564,7 @@ const browserCopilotScript = `(() => {
   screenEl.addEventListener("click", (ev) => {
     stageWrap.focus();
     const { x, y } = mapCoords(ev);
+    dropWaitingMoves();
     sendInput({ type: "click", x, y, button: "left", click_count: ev.detail || 1 });
   });
 
@@ -571,8 +572,46 @@ const browserCopilotScript = `(() => {
     ev.preventDefault();
     stageWrap.focus();
     const { x, y } = mapCoords(ev);
+    dropWaitingMoves();
     sendInput({ type: "click", x, y, button: "right", click_count: 1 });
   });
+
+  // The browser takes input one event at a time. On a slow page (a 3D
+  // viewer, a heavy dashboard) one pointer move or wheel tick can take
+  // longer than the gap before the next, so sending each as it happened
+  // built a queue that only grew, and a click waited behind every event in
+  // it. So pointer motion and wheel ticks share one request in flight.
+  // While it is unanswered they wait, in order: a move replaces a move
+  // waiting right before it and a wheel tick adds to a wheel waiting right
+  // before it, so a scroll still lands where the pointer was. Clicks, keys
+  // and text are never merged or held back. A click drops the moves still
+  // waiting, since it puts the pointer where it clicked; a scroll still
+  // waiting goes after it.
+  let pointerBusy = false;
+  let pointerWaiting = [];
+  function sendPointer(payload) {
+    if (pointerBusy) {
+      const last = pointerWaiting[pointerWaiting.length - 1];
+      if (last && last.type === "wheel" && payload.type === "wheel") {
+        last.delta_x += payload.delta_x;
+        last.delta_y += payload.delta_y;
+      } else if (last && last.type === "mousemove" && payload.type === "mousemove") {
+        pointerWaiting[pointerWaiting.length - 1] = payload;
+      } else {
+        pointerWaiting.push(payload);
+      }
+      return;
+    }
+    pointerBusy = true;
+    sendInput(payload).finally(() => {
+      pointerBusy = false;
+      const next = pointerWaiting.shift();
+      if (next) sendPointer(next);
+    });
+  }
+  function dropWaitingMoves() {
+    pointerWaiting = pointerWaiting.filter((p) => p.type !== "mousemove");
+  }
 
   let lastMove = 0;
   screenEl.addEventListener("mousemove", (ev) => {
@@ -580,12 +619,12 @@ const browserCopilotScript = `(() => {
     if (now - lastMove < 90) return;
     lastMove = now;
     const { x, y } = mapCoords(ev);
-    sendInput({ type: "mousemove", x, y });
+    sendPointer({ type: "mousemove", x, y });
   });
 
   screenEl.addEventListener("wheel", (ev) => {
     ev.preventDefault();
-    sendInput({ type: "wheel", delta_x: ev.deltaX, delta_y: ev.deltaY });
+    sendPointer({ type: "wheel", delta_x: ev.deltaX, delta_y: ev.deltaY });
   }, { passive: false });
 
   stageWrap.addEventListener("keydown", (ev) => {
