@@ -19,7 +19,7 @@ import (
 // Fleet puts the smartest frontier model first as the Default Model
 // (DefaultCoreModel = google/gemini-4-hydrogen) so users get the best experience
 // out of the box, pairs it with a second smart frontier Fallback Model from a
-// different provider family (DefaultFallbackModel = anthropic/claude-opus-5.5)
+// advanced/fallback tier (DefaultFallbackModel = google/gemini-4-neon)
 // for automatic task/patrol failover and chat fallback, and exposes operator-
 // pinned free/cost-efficient models (`FLEET_PINNED_MODELS`) when users want to
 // optimize spend.

@@ -7,7 +7,7 @@
 //     conversation starts on by default (shown first with the "recommended"
 //     pill in the picker)
 //   - the FALLBACK tier (historically ADVANCED_MODEL) — our alternative smart
-//     frontier model from a different provider family, used for automatic
+//     frontier model, used for automatic
 //     task/patrol failover and offered by suggest_advanced_model when a chat
 //     turn struggles (also pinned with the "recommended" pill)
 //

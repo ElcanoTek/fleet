@@ -55,10 +55,10 @@ Conversations and scheduled/recurring tasks persist their chosen `model` (and `f
   # 2. Upgrade primary + fallback everywhere in one command (persists workspace_settings,
   #    refreshes the running server's live model tiers, updates all chats +
   #    upcoming/recurring tasks, and posts the upgrade notice in active chats):
-  fleet model set --model google/gemini-4-hydrogen --fallback-model anthropic/claude-opus-5.5 --yes --json
+  fleet model set --model google/gemini-4-hydrogen --fallback-model google/gemini-4-neon --yes --json
 
   # 3. Set DIFFERENT models for live chats vs scheduled/recurring tasks when needed:
-  fleet model set --chat-model google/gemini-4-hydrogen --task-model anthropic/claude-sonnet-4-6 --fallback-model anthropic/claude-opus-5.5 --yes
+  fleet model set --chat-model google/gemini-4-hydrogen --task-model anthropic/claude-sonnet-4-6 --fallback-model google/gemini-4-neon --yes
 
   # 4. Target ONLY live chats (or ONLY recurring tasks), or skip chat banners (--notify=false):
   fleet model set --chat-model google/gemini-4-hydrogen --tasks=false --notify=false --yes

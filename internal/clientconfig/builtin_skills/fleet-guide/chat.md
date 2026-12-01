@@ -811,7 +811,7 @@ and pick the one that fits the job. Models your deployment marks **recommended**
 sit at the top of the list. The first is the **default model** — our smartest
 frontier model, which every new conversation starts on so you get the best
 reasoning and tool use out of the box — and the second is the **fallback model**,
-another smart frontier model from a different provider family that tasks and
+another smart frontier model that tasks and
 patrols fail over to automatically and that the assistant offers to switch to if
 a turn struggles. By default those two are **Gemini 4 Hydrogen** (new conversations
 start on it) and **Gemini 4 Neon** (the frontier fallback model); your admin
