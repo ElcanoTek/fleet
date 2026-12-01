@@ -936,7 +936,15 @@ const MaxNeedsSetupInPrompt = 25
 // list follows the box with no hand-kept names. A connector that is running
 // is configured whatever the snapshot says, as in the picker. A connector
 // whose every declared tool the persona or interactive_hidden_tools hides is
-// left out. Sorted by prompt-safe name for prompt-cache byte stability.
+// left out. Sorted by prompt-safe name, then by the connector's own name, for
+// prompt-cache byte stability.
+//
+// Every such connector is listed, even one whose prompt-safe name another
+// shares (`sales force` and `sales_force` are both `sales_force`): nothing is
+// called by this name, so a shared one is not ambiguous, and dropping one
+// leaves a request that needs it with no setup guidance while the picker shows
+// it as Needs setup. Labels and descriptions tell them apart; two that would
+// print the same row print it once, since that row says the same about both.
 func (m *Manager) needsSetupForPrompt(persona string, hidden []string) []clientconfig.ConnectorMeta {
 	if m == nil {
 		return nil
@@ -957,15 +965,18 @@ func (m *Manager) needsSetupForPrompt(persona string, hidden []string) []clientc
 		running[strings.TrimSpace(srv.Name)] = true
 	}
 	policy := m.personaPolicy(persona)
-	out := make([]clientconfig.ConnectorMeta, 0)
-	seen := map[string]bool{}
+	type candidate struct {
+		safe string
+		meta clientconfig.ConnectorMeta
+	}
+	listed := make([]candidate, 0)
 	for _, c := range meta {
 		name := strings.TrimSpace(c.Name)
 		if c.Configured || name == "" || running[name] {
 			continue
 		}
 		safe := agentcore.PromptSafeName(name) // case kept: connector names are case-sensitive
-		if safe == "" || seen[safe] {
+		if safe == "" {
 			continue
 		}
 		if len(c.Tools) > 0 {
@@ -981,14 +992,30 @@ func (m *Manager) needsSetupForPrompt(persona string, hidden []string) []clientc
 				continue
 			}
 		}
-		seen[safe] = true
-		entry := c
-		entry.Name = safe
-		out = append(out, entry)
+		listed = append(listed, candidate{safe: safe, meta: c})
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
-	if len(out) > MaxNeedsSetupInPrompt {
-		out = out[:MaxNeedsSetupInPrompt]
+	// The manifest's own names are unique, so this order is total: it does not
+	// follow the manifest's order when two connectors share a prompt-safe name.
+	sort.Slice(listed, func(i, j int) bool {
+		if listed[i].safe != listed[j].safe {
+			return listed[i].safe < listed[j].safe
+		}
+		return listed[i].meta.Name < listed[j].meta.Name
+	})
+	out := make([]clientconfig.ConnectorMeta, 0, min(len(listed), MaxNeedsSetupInPrompt))
+	printed := map[string]bool{}
+	for _, l := range listed {
+		entry := l.meta
+		entry.Name = l.safe
+		row := needsSetupRow(entry)
+		if printed[row] {
+			continue
+		}
+		printed[row] = true
+		out = append(out, entry)
+		if len(out) == MaxNeedsSetupInPrompt {
+			break
+		}
 	}
 	return out
 }
@@ -1004,22 +1031,27 @@ func writeNeedsSetupConnectorsSection(sb *strings.Builder, list []clientconfig.C
 	sb.WriteString("## Connectors not set up on this server\n\n")
 	sb.WriteString("These connectors are part of this workspace but their credentials have not been added on the server yet, so they have no tools in any chat and cannot be switched on (the Tools picker shows them as **Needs setup**):\n")
 	for _, c := range list {
-		label := trunc.Runes(trunc.OneLine(c.DisplayName), maxOptionalConnectorLabelRunes, "…")
-		desc := trunc.Runes(trunc.OneLine(c.Description), maxOptionalConnectorDescRunes, "…")
-		head := "**`" + c.Name + "`**"
-		if label != "" && !strings.EqualFold(label, c.Name) {
-			head = "**" + label + "** (`" + c.Name + "`)"
-		}
-		if desc != "" {
-			fmt.Fprintf(sb, "- %s: %s\n", head, desc)
-		} else {
-			fmt.Fprintf(sb, "- %s\n", head)
-		}
+		sb.WriteString(needsSetupRow(c))
 	}
 	sb.WriteString("\nIf a request needs one of these:\n")
 	sb.WriteString("- Say plainly that it is not connected in this workspace yet and an admin has to set it up. Name it as listed above.\n")
 	sb.WriteString("- Do **NOT** tell the user to switch it on in the Tools picker or to add it under Settings → Connections, do not call `enable_mcp_connectors` for it, and do not look for a workaround through other tools, `bash` or `run_python`.\n")
 	sb.WriteString("- Do the parts of the request the connected tools can do, and say which part waits on the connector.\n\n")
+}
+
+// needsSetupRow is the system-prompt row for one connector that is not set up,
+// its Name already prompt-safe.
+func needsSetupRow(c clientconfig.ConnectorMeta) string {
+	label := trunc.Runes(trunc.OneLine(c.DisplayName), maxOptionalConnectorLabelRunes, "…")
+	desc := trunc.Runes(trunc.OneLine(c.Description), maxOptionalConnectorDescRunes, "…")
+	head := "**`" + c.Name + "`**"
+	if label != "" && !strings.EqualFold(label, c.Name) {
+		head = "**" + label + "** (`" + c.Name + "`)"
+	}
+	if desc != "" {
+		return "- " + head + ": " + desc + "\n"
+	}
+	return "- " + head + "\n"
 }
 
 func writeAvailableOptionalConnectorsSection(sb *strings.Builder, available []OptionalServerInfo) {
