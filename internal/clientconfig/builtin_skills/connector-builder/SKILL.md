@@ -22,7 +22,7 @@ Always evaluate and choose the highest tier that works for the target service:
    - If an official or curated MCP server exists in `catalog_matches` (or `bundled_matches`), use it! Official MCP servers are vendor-maintained and support OAuth or API keys out of the box.
 
 2. **Tier 2 — Custom HTTP / API Connector (`transport="http_tools"`)** *(Preferred Custom Path)*
-   - If there is no official MCP server, check whether the service has a REST, GraphQL, or JSON API — either documented by the vendor OR discovered by inspecting the web app's background XHR/fetch calls via `connector_studio(action="probe_browser", url="...", capture_network=true)`.
+   - If there is no official MCP server, check whether the service has a REST, GraphQL, or JSON API — either documented by the vendor OR discovered by inspecting the web app's background XHR/fetch calls with a read-only `playwright_browser(action="run", url="...", capture_network=true)` (no card by default; see Step 1), or with `probe_browser` when the calls only start after login steps.
    - Whenever a clean JSON/REST/GraphQL endpoint exists, build a **`transport="http_tools"`** custom connector. Direct HTTP tools are fast, deterministic, and resilient to UI layout changes.
 
 3. **Tier 3 — Headless Chromium + Playwright Browser Connector (`transport="playwright"`)** *(Universal Fallback)*
@@ -36,8 +36,10 @@ Always evaluate and choose the highest tier that works for the target service:
 ### Step 1 — Search the Catalog & Recon the Target
 
 1. Call `connector_studio(action="search_catalog", query="<service name or domain>")` first.
-2. If the user gave you a URL or service name and you need credentials or scope preferences before probing or connecting, render a single, polished **`show_ui`** intake card (see Step 2).
-3. If the target is a public URL or API doc page, you can immediately probe it with `connector_studio(action="probe_http", ...)` or `connector_studio(action="probe_browser", url="...", inspect_dom=true, capture_network=true)` to see how it works before asking the user for credentials.
+2. If the user gave you a URL or service name and you need credentials or scope preferences before probing or connecting, render a single, polished **`show_ui`** intake card (see Step 2). In that turn, call nothing else that stages an approval card: end the turn and wait for the submission. What the user submits can change your next step, and a card you stage now is cancelled when you stage another `connector_studio` card after the submission, so the user would see a card they never needed.
+3. Every `connector_studio` action except `search_catalog` costs the user an approval card, and so does any browser call with a `fill`, `click`, `press` or `select` step, so stage as few as the task needs. To learn how a public page or API works, use tools that need no card by default:
+   - `web_fetch` for API docs and JSON endpoints. It returns a web page as Markdown, so a form's field ids and names are lost.
+   - `playwright_browser(action="run", url="...", inspect_dom=true, capture_network=true)` with no steps, or only `goto`, `wait_for`, `extract` and `sleep` steps, for a login page's fields, buttons and selectors and the JSON calls the page makes. It renders the page in headless Chromium, so JavaScript-built pages work too.
 
 ### Step 2 — Collect Credentials & Scope Safely with `show_ui` (`format: "password"`)
 
@@ -119,6 +121,7 @@ Pass `"$secret:password"` directly in `secret_ref` or `password_ref` on `connect
   - Inspect the status code and JSON body preview to design accurate tool endpoints and schemas.
 
 - **For Websites & Portals (`probe_browser`)**:
+  - A read-only `playwright_browser` run (Step 1) is usually enough to learn a page's selectors. Use `probe_browser` only when you must see the page after login steps that fill and submit the form; it stages a card. You do not need to rehearse a plain login before saving: the saved tool's first run is its test (Step 5).
   - Call `connector_studio(action="probe_browser", url="...", username_ref="...", password_ref="$secret:password", inspect_dom=true, capture_network=true, steps=[...])`.
   - Check `network_calls` in the result! Many web portals fetch clean JSON from an internal `/api/...` or `/graphql` endpoint after login. If you spot a clean API call, prefer wrapping that API or extracting straight from it.
   - Use `{{USERNAME}}` and `{{PASSWORD}}` inside Playwright step `value` fields (e.g. `{"action": "fill", "selector": "input[type=email]", "value": "{{USERNAME}}"}`, `{"action": "fill", "selector": "input[type=password]", "value": "{{PASSWORD}}"}`, `{"action": "click", "selector": "button[type=submit]"}`).
@@ -129,7 +132,7 @@ Pass `"$secret:password"` directly in `secret_ref` or `password_ref` on `connect
   - This launches a live headless Chromium session with real-time JPEG screencasting and interactive mouse/keyboard control, returning `session_id` and `live_view_url` (`/api/browser-sessions/<id>/view?token=...`).
   - Present the link clearly as `[Open Live Browser View](<live_view_url>)`, tell the user what to complete (e.g. *"Click the link to solve the CAPTCHA / enter your 2FA code, then click **Done — Return to Chat** and reply here"*), and **end your turn**.
   - When the user replies that they are done:
-    1. Call `connector_studio(action="probe_browser", session_id="<session_id>", inspect_dom=true, capture_network=true)` to inspect the authenticated page and design the extraction steps.
+    1. Call `playwright_browser(action="snapshot", session_id="<session_id>", inspect_dom=true)` to inspect the authenticated page and design the extraction steps. It needs no approval card by default.
     2. Pass `session_id="<session_id>"` to `connector_studio(action="create_custom_connector", ...)` — Fleet automatically exports the live session's authenticated cookies and `localStorage` (`storage_state`) and seals them into the connector so future tool calls stay logged in!
 
 ### Step 4 — Create & Save the Connector (`connect_mcp` or `create_custom_connector`)
@@ -154,7 +157,7 @@ Pass `"$secret:password"` directly in `secret_ref` or `password_ref` on `connect
 
 ### Step 5 — Verify End-to-End with `test_custom_tool`
 
-Always test at least one read-only tool on every custom connector you create before finishing:
+Always test every custom connector you create before finishing: a read-only tool with `test_custom_tool`, or, when it has none, one of its own tools called directly (see below):
 ```json
 {
   "action": "test_custom_tool",
@@ -163,6 +166,8 @@ Always test at least one read-only tool on every custom connector you create bef
   "tool_args": {}
 }
 ```
+`test_custom_tool` runs read-only tools only: an `http_tools` tool that uses `GET`, or a `playwright` tool with no `fill`, `click`, `press` or `select` step whose name does not start or end with a write verb (`create`, `update`, `delete`, `remove`, `destroy`, `submit`, `write`). Any other tool is refused there, so do not call `test_custom_tool` on it. Call the connector's own tool (`mcp_<name>_<tool>`, e.g. a login tool that fills and submits a form) directly instead: it goes through the approval gate on its own, and its result is the test.
+
 If `test_custom_tool` reports an error (e.g., a selector timed out or an endpoint path was wrong), fix the tool definition and call `create_custom_connector` again (calling `create_custom_connector` with the same `name` updates the custom connector in place) and re-test until it succeeds!
 
 ### Step 6 — Delight the User with a Clear Summary
@@ -171,5 +176,5 @@ Once verified, present a concise summary showing:
 - **Connector name & type**: e.g. `acme_portal` (`Custom API` or `Browser Automation` or `Official MCP`)
 - **Access scope**: Personal (`Just for you`) or Fleet-wide (`Shared with everyone on this box`)
 - **Registered tools**: List each `mcp_<name>_<tool>` and what it does
-- **Live verification result**: Briefly show the real data returned by `test_custom_tool`
+- **Live verification result**: Briefly show the real data returned by the test
 - **Where to manage it**: Link to [Settings → Connections](/settings/connections)
