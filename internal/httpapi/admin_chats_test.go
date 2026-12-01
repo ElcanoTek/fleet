@@ -371,6 +371,46 @@ func TestAdminChatArchive_WaitsBehindAnEarlierRequest(t *testing.T) {
 	}
 }
 
+// A chat whose requests wait behind one still running (here a claim another
+// server process holds) does not hold up another chat's request: the same
+// scheduler pass carries that one out.
+func TestExecuteAdminRequests_OneChatsBacklogDoesNotHoldUpAnother(t *testing.T) {
+	srv, st, _, _ := adminChatsFixture(t)
+	ctx := context.Background()
+	busy, err := st.CreateConversation(ctx, "owner@x", "Busy", "victoria", "m1", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	quiet, err := st.CreateConversation(ctx, "owner@x", "Quiet", "victoria", "m1", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stop := func(conv string) store.AdminRequest {
+		t.Helper()
+		r, err := st.CreateAdminRequest(ctx, store.AdminRequestInput{
+			Actor: store.AdminActor{Email: "robbie@ops", Via: store.AdminViaCLI}, Kind: store.AdminRequestStop,
+			ConversationID: conv, Reason: "runaway turn",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	held := stop(busy.ID)
+	if ok, err := st.ClaimAdminRequest(ctx, held.ID); err != nil || !ok {
+		t.Fatalf("claim = %v, %v", ok, err)
+	}
+	for range adminRequestBatch + 5 {
+		stop(busy.ID)
+	}
+	ready := stop(quiet.ID)
+
+	srv.KickQueuedChatScheduleTurns(ctx) // the scheduler pass
+	if r, err := st.GetAdminRequest(ctx, ready.ID); err != nil || r.State != store.AdminRequestDone {
+		t.Fatalf("the quiet chat's request after the pass = %+v, %v; want it done", r, err)
+	}
+}
+
 func TestUnattendedTurnKinds(t *testing.T) {
 	for kind, want := range map[string]bool{
 		agent.InputKindChatPatrol:     true,

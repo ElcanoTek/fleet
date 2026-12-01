@@ -913,15 +913,21 @@ func (s *Store) GetAdminRequest(ctx context.Context, id string) (AdminRequest, e
 const adminRequestWaitsSQL = `EXISTS (SELECT 1 FROM chat.admin_requests e
 	WHERE e.conversation_id = r.conversation_id AND e.seq < r.seq AND e.state IN ('pending', 'running'))`
 
-// ListPendingAdminRequests returns pending requests in the order they were
-// made. That is seq, which the database assigns on insert (migration 0216):
-// created_at holds whole seconds and the id is random, so requests made in
-// the same second would otherwise be carried out in any order.
+// ListPendingAdminRequests returns the pending requests that can be carried
+// out now: each chat's next one, the earliest still pending with nothing
+// before it pending or running (adminRequestWaitsSQL). The ones behind it
+// are left out before the limit applies, so a chat with a long backlog, or
+// one waiting behind a running transfer, cannot fill the batch and hold up
+// other chats; they are listed in turn as the ones before them settle
+// (ExecuteAdminRequests lists again within its pass). The order is seq,
+// which the database assigns on insert (migration 0216): created_at holds
+// whole seconds and the id is random, so requests made in the same second
+// would otherwise be carried out in any order.
 func (s *Store) ListPendingAdminRequests(ctx context.Context, limit int) ([]AdminRequest, error) {
 	if limit <= 0 {
 		limit = 20
 	}
-	rows, err := s.db.QueryContext(ctx, adminRequestSelect+` WHERE r.state = 'pending' ORDER BY r.seq LIMIT $1`, limit)
+	rows, err := s.db.QueryContext(ctx, adminRequestSelect+` WHERE r.state = 'pending' AND NOT `+adminRequestWaitsSQL+` ORDER BY r.seq LIMIT $1`, limit)
 	if err != nil {
 		return nil, err
 	}

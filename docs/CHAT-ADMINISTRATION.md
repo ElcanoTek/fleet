@@ -63,7 +63,9 @@ view and pinned notes are [ADR-0117](adr/0117-helping-a-chats-people.md)). Opera
   that waits stays pending for a later pass (and expires after 15 minutes
   like any other); a browser archive that waits answers 202 with the
   request, and the page follows it. Requests for different chats do not
-  wait for each other.
+  wait for each other: the pass lists only each chat's next request, so a
+  chat with a backlog cannot fill its batch (20), and lists again after
+  carrying requests out, so a backlog still drains within one pass.
   - A message becomes a queue row of mode `admin`. It runs as the owner, in
     Manual approvals whatever the chat's mode, with the administrator
     recorded on the entry (`admin_email`), kind `admin_message`. The owner

@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -228,21 +227,58 @@ func TestAdminRequests_PendingInCreationOrder(t *testing.T) {
 	if _, err := s.db.ExecContext(ctx, `UPDATE chat.admin_requests SET created_at = $1`, time.Now().Unix()); err != nil {
 		t.Fatal(err)
 	}
-	pending, err := s.ListPendingAdminRequests(ctx, len(made))
+	// The chat's requests are offered one at a time, each once the one
+	// before it has settled, in the order they were made.
+	for i, id := range made {
+		pending, err := s.ListPendingAdminRequests(ctx, len(made))
+		if err != nil || len(pending) != 1 || pending[0].ID != id {
+			t.Fatalf("pending with %d settled = %+v, %v; want only %s (creation order %v)", i, pending, err, id, made)
+		}
+		if ok, err := s.FinishAdminRequest(ctx, id, AdminRequestDone, "done"); err != nil || !ok {
+			t.Fatalf("settle %s = %v, %v", id, ok, err)
+		}
+	}
+}
+
+// A chat whose requests wait behind one that is still running (a long
+// transfer, or a claim a stopped server left) does not fill the batch: the
+// requests other chats can carry out now are listed first.
+func TestAdminRequests_WaitingRequestsLeaveTheBatchToOtherChats(t *testing.T) {
+	t.Parallel()
+	s := newTestStore(t)
+	seedAccount(t, s, "owner@client.example")
+	ctx := context.Background()
+	busy, err := s.CreateConversation(ctx, "owner@client.example", "Busy", "victoria", "m1", false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	got := make([]string, 0, len(pending))
-	for _, r := range pending {
-		got = append(got, r.ID)
+	quiet, err := s.CreateConversation(ctx, "owner@client.example", "Quiet", "victoria", "m1", false)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if !slices.Equal(got, made) {
-		t.Fatalf("pending order = %v, want the creation order %v", got, made)
+	stop := func(conv string) AdminRequest {
+		t.Helper()
+		r, err := s.CreateAdminRequest(ctx, AdminRequestInput{Actor: cliAdmin, Kind: AdminRequestStop, ConversationID: conv, Reason: "r"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
 	}
-	// A batch smaller than the backlog takes the oldest.
-	first, err := s.ListPendingAdminRequests(ctx, 3)
-	if err != nil || len(first) != 3 || first[0].ID != made[0] || first[2].ID != made[2] {
-		t.Fatalf("first batch = %+v, %v", first, err)
+	running := stop(busy.ID)
+	if ok, err := s.ClaimAdminRequest(ctx, running.ID); err != nil || !ok {
+		t.Fatalf("claim = %v, %v", ok, err)
+	}
+	for range 25 {
+		stop(busy.ID)
+	}
+	ready := stop(quiet.ID)
+	pending, err := s.ListPendingAdminRequests(ctx, 20)
+	if err != nil || len(pending) != 1 || pending[0].ID != ready.ID {
+		ids := make([]string, 0, len(pending))
+		for _, r := range pending {
+			ids = append(ids, r.ConversationID)
+		}
+		t.Fatalf("batch = %d requests for chats %v, %v; want only the quiet chat's %s", len(pending), ids, err, ready.ID)
 	}
 }
 
