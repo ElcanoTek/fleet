@@ -32,7 +32,7 @@ Examples (SSH operator / agent workflows):
 
   # Upgrade primary + fallback everywhere (persists workspace_settings, hot-reloads server,
   # updates all chats + recurring/scheduled tasks, and posts upgrade notice in active chats):
-  fleet model set --model google/gemini-4-hydrogen --fallback-model anthropic/claude-opus-5.5 --yes
+  fleet model set --model google/gemini-4-hydrogen --fallback-model google/gemini-4-neon --yes
 
   # Set DIFFERENT models for live chats vs scheduled/recurring tasks:
   fleet model set --chat-model google/gemini-4-hydrogen --task-model anthropic/claude-sonnet-4-6 --yes

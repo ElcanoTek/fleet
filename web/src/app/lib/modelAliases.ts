@@ -7,7 +7,7 @@
 //     conversation starts on by default (shown first with the "recommended"
 //     pill in the picker)
 //   - the FALLBACK tier (historically ADVANCED_MODEL) — our alternative smart
-//     frontier model from a different provider family, used for automatic
+//     frontier model, used for automatic
 //     task/patrol failover and offered by suggest_advanced_model when a chat
 //     turn struggles (also pinned with the "recommended" pill)
 //
@@ -40,8 +40,8 @@
 export const DEFAULT_MODEL = "google/gemini-4-hydrogen";
 export const DEFAULT_MODEL_LABEL = "Google: Gemini 4 Hydrogen";
 
-export const FALLBACK_MODEL = "anthropic/claude-opus-5.5";
-export const FALLBACK_MODEL_LABEL = "Anthropic: Claude Opus 5.5";
+export const FALLBACK_MODEL = "google/gemini-4-neon";
+export const FALLBACK_MODEL_LABEL = "Google: Gemini 4 Neon";
 
 export const ADVANCED_MODEL = FALLBACK_MODEL;
 export const ADVANCED_MODEL_LABEL = FALLBACK_MODEL_LABEL;
@@ -59,6 +59,7 @@ export const DEFAULT_TASK_FALLBACK_MODEL = FALLBACK_MODEL;
 const KNOWN_LABELS: Readonly<Record<string, string>> = {
   [DEFAULT_MODEL]: DEFAULT_MODEL_LABEL,
   [ADVANCED_MODEL]: ADVANCED_MODEL_LABEL,
+  "anthropic/claude-opus-5.5": "Anthropic: Claude Opus 5.5",
   "google/gemini-4-argon": "Google: Gemini 4 Argon",
   "google/gemini-3.8-flash": "Google: Gemini 3.8 Flash",
   "anthropic/claude-sonnet-4-6": "Anthropic: Claude Sonnet 4.6",

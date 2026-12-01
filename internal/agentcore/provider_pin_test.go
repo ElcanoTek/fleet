@@ -26,7 +26,8 @@ func TestUpstreamPinFor(t *testing.T) {
 		{"~z-ai/glm-latest", "Z.AI", false}, // `~` alias inherits the pin
 		{"deepseek/deepseek-v4-flash-0731", "DeepInfra", false},
 		{"deepseek/deepseek-v4.1-flash-1017", "DeepInfra", false},
-		{DefaultMaxModel, "Anthropic", false},              // fallback frontier tier (Claude Opus 5.5): soft pin to Anthropic, official-weights pool
+		{DefaultMaxModel, "Google", false},                 // fallback frontier tier (Gemini 4 Neon): soft pin to Google, official-weights pool (Google + Google AI Studio)
+		{"anthropic/claude-opus-5.5", "Anthropic", false},  // previous fallback tier: soft pin to Anthropic, official-weights pool
 		{"anthropic/claude-haiku-5.5", "Anthropic", false}, // previous default: soft pin to Anthropic
 		{"openai/gpt-5.4", "OpenAI", false},
 		// x-ai/ has no entry: it held the strong tier for one release and was
@@ -361,12 +362,13 @@ func TestUpstreamPinQuantizationsNotAliased(t *testing.T) {
 // fallback; it must agree with upstreamPinFor on which family owns a slug.
 func TestPreferredUpstreamFor(t *testing.T) {
 	cases := map[string]string{
-		DefaultCoreModel:             "Google", // default frontier tier: Gemini 4 Argon
+		DefaultCoreModel:             "Google", // default frontier tier: Gemini 4 Hydrogen
 		"openai/gpt-6-luna-pro":      "OpenAI",
 		"deepseek/v3":                "DeepInfra",
 		"~z-ai/glm-latest":           "Z.AI",
 		"openai/gpt-5.4":             "OpenAI",
-		DefaultMaxModel:              "Anthropic", // fallback frontier tier: Claude Opus 5.5
+		DefaultMaxModel:              "Google",    // fallback frontier tier: Gemini 4 Neon
+		"anthropic/claude-opus-5.5":  "Anthropic", // previous fallback tier
 		"anthropic/claude-haiku-5.5": "Anthropic", // previous default tier
 		"x-ai/grok-4.6":              "",          // xAI is unpinned: single upstream already
 		"mistralai/mixtral":          "",

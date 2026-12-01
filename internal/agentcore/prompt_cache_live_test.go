@@ -70,7 +70,7 @@ var fullLiveCacheModels = []string{
 	DefaultCoreModel,             // google/gemini-4-hydrogen (Google implicit prefix cache, default frontier tier)
 	"anthropic/claude-haiku-5.5", // Anthropic fast tier (explicit rolling 4-breakpoint cache)
 	"google/gemini-3.8-flash",    // Google Gemini explicit stable-prefix + implicit cache
-	DefaultMaxModel,              // anthropic/claude-opus-5.5 (Anthropic flagship, explicit rolling 4-breakpoint cache)
+	DefaultMaxModel,              // google/gemini-4-neon (Google implicit prefix cache, advanced/fallback frontier tier)
 	"openai/gpt-6-luna-pro",      // OpenAI implicit prefix cache + sticky provider routing
 }
 
@@ -732,10 +732,11 @@ func assertPromptCacheLive(t *testing.T, slug string, records []liveCacheRecord,
 }
 
 // liveImplicitOnly lists models that take fleet's stable-prefix breakpoint but
-// have no explicit cache upstream (cache.go: Gemini 4 Hydrogen / Argon use
+// have no explicit cache upstream (cache.go: Gemini 4 Hydrogen / Neon / Argon use
 // Google Vertex implicit prefix caching); see their use in TestPromptCacheLive.
 var liveImplicitOnly = map[string]bool{
 	"google/gemini-4-hydrogen": true,
+	"google/gemini-4-neon":     true,
 	"google/gemini-4-argon":    true,
 }
 

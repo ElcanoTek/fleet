@@ -178,7 +178,7 @@ const META: Record<string, SettingMeta> = {
   advanced_model: {
     label: tr("Fallback model"),
     description:
-      tr("Our alternative smart frontier model from a different provider family — offered when a chat turn struggles, and used as the fallback for tasks and patrols if their primary model fails. Shown second in each model picker. When rollout on save is enabled below, saving updates task fallbacks and upgrades chats pinned to the previous fallback."),
+      tr("Our alternative smart frontier model — offered when a chat turn struggles, and used as the fallback for tasks and patrols if their primary model fails. Shown second in each model picker. When rollout on save is enabled below, saving updates task fallbacks and upgrades chats pinned to the previous fallback."),
   },
   task_model: {
     label: tr("Task model"),
