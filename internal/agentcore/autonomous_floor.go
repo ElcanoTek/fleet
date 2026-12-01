@@ -1208,12 +1208,12 @@ func segmentIsGitPush(seg shellSegment, writesPushText, assignOnlyOK bool, depth
 		return true
 	}
 	if cmdBase == "git" {
-		return gitTokensHavePushSubcommandDepth(seg.tokens[res.next+1:], res.viaXargs, depth)
+		return gitTokensHavePushSubcommandDepth(seg.tokens[res.next+1:], res.viaXargs, false, depth)
 	}
 	if (cmdBase == "echo" || cmdBase == "printf") && !seg.hasOutRedir && !seg.pipedStdin {
 		return false
 	}
-	if nonGitCommandEmbedsGitPush(seg.tokens[res.next+1:], depth) {
+	if nonGitCommandEmbedsGitPush(seg.tokens[res.next+1:], argsAreText(tok, seg.tokens[res.next+1:]), depth) {
 		return true
 	}
 	for _, body := range seg.stdinBodies {
@@ -1638,13 +1638,43 @@ func gitSensitiveAssignName(tok string) bool {
 		strings.HasPrefix(name, "LD_") || gitSensitiveVarNames[name]
 }
 
-func nonGitCommandEmbedsGitPush(args []shellToken, depth int) bool {
+// gitWordIsTextCommands take patterns, paths or names as arguments and never
+// run one as a program, so a `git` word among them is text (`grep -rn git .`,
+// `rg git docs/`, `which git python3`), not a git run. After any other
+// command (`find -exec`, `flock`, a program the floor does not know) the
+// word may be run, so it is judged like a git command line.
+var gitWordIsTextCommands = map[string]bool{
+	"grep": true, "egrep": true, "fgrep": true, "rg": true, "ls": true,
+	"cat": true, "head": true, "tail": true, "wc": true, "which": true,
+	"whereis": true, "type": true, "cd": true, "cp": true, "mv": true,
+	"rm": true, "mkdir": true, "touch": true, "stat": true, "file": true,
+	"du": true, "diff": true,
+}
+
+// argsAreText reports whether cmd is one of gitWordIsTextCommands by its bare
+// literal name (`./grep` may be anything), and not `rg --pre`, which runs
+// the program it names on every file.
+func argsAreText(cmd shellToken, args []shellToken) bool {
+	if !cmd.literal || !gitWordIsTextCommands[cmd.val] {
+		return false
+	}
+	if cmd.val == "rg" {
+		for _, a := range args {
+			if strings.HasPrefix(a.val, "--pre") {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func nonGitCommandEmbedsGitPush(args []shellToken, textOnly bool, depth int) bool {
 	for j, tok := range args {
 		base := executableBaseName(tok.val)
 		if base == "git-push" {
 			return true
 		}
-		if base == "git" && gitTokensHavePushSubcommandDepth(args[j+1:], false, depth+1) {
+		if base == "git" && gitTokensHavePushSubcommandDepth(args[j+1:], false, textOnly, depth+1) {
 			return true
 		}
 		if tokenContainsEmbeddedGitAndPush(tok.val) {
@@ -1936,12 +1966,13 @@ func skipTimeoutWrapper(tokens []shellToken, i int) int {
 	return i
 }
 
-func gitTokensHavePushSubcommandDepth(args []shellToken, viaXargs bool, depth int) bool {
+// gitTokensHavePushSubcommandDepth judges the arguments after a `git` word.
+// textOnly: the word is an argument of one of gitWordIsTextCommands, so only
+// a literal push counts.
+func gitTokensHavePushSubcommandDepth(args []shellToken, viaXargs, textOnly bool, depth int) bool {
 	if depth > 4 {
 		return true
 	}
-	var aliases map[string]string
-	hasConfigEnvAlias := false
 	i := 0
 	for i < len(args) {
 		arg := args[i]
@@ -1953,7 +1984,7 @@ func gitTokensHavePushSubcommandDepth(args []shellToken, viaXargs bool, depth in
 			if arg.dynamic {
 				return true
 			}
-			return gitSubcommandIsPush(arg.val, args[i+1:], aliases, hasConfigEnvAlias, viaXargs, depth)
+			return gitSubcommandIsPush(arg.val, args[i+1:], viaXargs, textOnly, depth)
 		}
 		if arg.dynamic {
 			return true
@@ -1961,19 +1992,12 @@ func gitTokensHavePushSubcommandDepth(args []shellToken, viaXargs bool, depth in
 		if arg.val == "-h" || arg.val == "--help" || arg.val == "-v" || arg.val == "--version" {
 			return false
 		}
-		name, val, dynSpec, isAlias := parseGitInlineAliasFlag(args, i)
-		if dynSpec {
-			return true
-		}
-		if isAlias {
-			if aliases == nil {
-				aliases = make(map[string]string)
-			}
-			aliases[name] = val
-		} else if gitConfigEnvDefinesOrDynAlias(args, i) {
-			hasConfigEnvAlias = true
-		}
 		if gitFlagsTakingArg[arg.val] {
+			// A config override whose text is unknown (`-c "$x"`) can set
+			// anything; a dynamic -C or --git-dir only picks a repository.
+			if (arg.val == "-c" || arg.val == "--config-env") && i+1 < len(args) && args[i+1].dynamic {
+				return true
+			}
 			i += 2
 			continue
 		}
@@ -1985,112 +2009,80 @@ func gitTokensHavePushSubcommandDepth(args []shellToken, viaXargs bool, depth in
 	if args[i].dynamic {
 		return true
 	}
-	return gitSubcommandIsPush(args[i].val, args[i+1:], aliases, hasConfigEnvAlias, viaXargs, depth)
+	return gitSubcommandIsPush(args[i].val, args[i+1:], viaXargs, textOnly, depth)
 }
 
-func parseGitInlineAliasFlag(args []shellToken, i int) (name, val string, dynSpec, ok bool) {
-	arg := args[i].val
-	var spec string
-	switch {
-	case arg == "-c":
-		if i+1 >= len(args) {
-			return "", "", false, false
-		}
-		if args[i+1].dynamic {
-			return "", "", true, false
-		}
-		spec = args[i+1].val
-	case strings.HasPrefix(arg, "-c") && len(arg) > 2:
-		spec = arg[2:]
-	default:
-		return "", "", false, false
-	}
-	key, v, hasEq := strings.Cut(strings.TrimSpace(spec), "=")
-	if !hasEq {
-		return "", "", false, false
-	}
-	keyLower := strings.ToLower(strings.TrimSpace(key))
-	if !strings.HasPrefix(keyLower, "alias.") || len(keyLower) <= len("alias.") {
-		return "", "", false, false
-	}
-	return keyLower[len("alias."):], strings.TrimSpace(v), false, true
+// gitOwnCommands are the subcommands the floor judges from the command line:
+// the commands built into every git binary from 2.23 (the oldest git a
+// sandbox may carry, ADR-0118) to 2.55, checked against git.c at v2.23.0
+// and `git --list-cmds=builtins`. git runs one of its own commands before
+// it looks for a `git-<name>` program or an alias, so no alias can stand in
+// for these names. Any other name is resolved from state the floor cannot
+// see: an alias from the repository or global config, an include file,
+// `-c`, or the GIT_CONFIG_COUNT/GIT_CONFIG_KEY_n environment (`git config
+// alias.p push`, then `git p origin main`), or a `git-<name>` program on
+// PATH. So any other name stays gated. Left out on purpose:
+//   - built-ins that push or run a remote helper: push, send-pack,
+//     receive-pack, remote-ext (runs the command in its URL), remote-fd and
+//     submodule--helper (its foreach runs commands; `submodule` is judged
+//     by gitSubcommandIsPush);
+//   - built-ins newer than 2.23, which an older git still looks up as an
+//     alias: bisect, sparse-checkout, maintenance, hook, for-each-repo
+//     (which also runs a git command in each configured repository), …;
+//   - pack-redundant and whatchanged, which Git 3.0 removes.
+//
+// Matching is case-sensitive like git's own: git looks `git STATUS` up as
+// alias.status, which can be `push`.
+var gitOwnCommands = map[string]bool{
+	"add": true, "am": true, "annotate": true, "apply": true,
+	"archive": true, "blame": true, "branch": true, "bundle": true,
+	"cat-file": true, "check-attr": true, "check-ignore": true,
+	"check-mailmap": true, "check-ref-format": true, "checkout": true,
+	"checkout-index": true, "cherry": true, "cherry-pick": true,
+	"clean": true, "clone": true, "column": true, "commit": true,
+	"commit-graph": true, "commit-tree": true, "config": true,
+	"count-objects": true, "credential": true, "describe": true,
+	"diff": true, "diff-files": true, "diff-index": true, "diff-tree": true,
+	"difftool": true, "fast-export": true, "fetch": true,
+	"fetch-pack": true, "fmt-merge-msg": true, "for-each-ref": true,
+	"format-patch": true, "fsck": true, "fsck-objects": true, "gc": true,
+	"get-tar-commit-id": true, "grep": true, "hash-object": true,
+	"help": true, "index-pack": true, "init": true, "init-db": true,
+	"interpret-trailers": true, "log": true, "ls-files": true,
+	"ls-remote": true, "ls-tree": true, "mailinfo": true, "mailsplit": true,
+	"merge": true, "merge-base": true, "merge-file": true,
+	"merge-index": true, "merge-ours": true, "merge-recursive": true,
+	"merge-recursive-ours": true, "merge-recursive-theirs": true,
+	"merge-subtree": true, "merge-tree": true, "mktag": true,
+	"mktree": true, "multi-pack-index": true, "mv": true, "name-rev": true,
+	"notes": true, "pack-objects": true, "pack-refs": true,
+	"patch-id": true, "pickaxe": true, "prune": true, "prune-packed": true,
+	"pull": true, "range-diff": true, "read-tree": true, "rebase": true,
+	"reflog": true, "remote": true, "repack": true, "replace": true,
+	"rerere": true, "reset": true, "restore": true, "rev-list": true,
+	"rev-parse": true, "revert": true, "rm": true, "shortlog": true,
+	"show": true, "show-branch": true, "show-index": true, "show-ref": true,
+	"stage": true, "stash": true, "status": true, "stripspace": true,
+	"switch": true, "symbolic-ref": true, "tag": true, "unpack-file": true,
+	"unpack-objects": true, "update-index": true, "update-ref": true,
+	"update-server-info": true, "upload-archive": true,
+	"upload-archive--writer": true, "upload-pack": true, "var": true,
+	"verify-commit": true, "verify-pack": true, "verify-tag": true,
+	"version": true, "worktree": true, "write-tree": true,
 }
 
-func gitConfigEnvDefinesOrDynAlias(args []shellToken, i int) bool {
-	arg := args[i].val
-	var spec string
-	switch {
-	case arg == "--config-env":
-		if i+1 >= len(args) {
-			return false
-		}
-		if args[i+1].dynamic {
-			return true
-		}
-		spec = args[i+1].val
-	case strings.HasPrefix(arg, "--config-env="):
-		spec = strings.TrimPrefix(arg, "--config-env=")
-	default:
-		return false
-	}
-	key, _, _ := strings.Cut(strings.ToLower(strings.TrimSpace(spec)), "=")
-	return strings.HasPrefix(key, "alias.")
-}
-
-func gitSubcommandIsPush(sub string, rest []shellToken, aliases map[string]string, hasConfigEnvAlias, viaXargs bool, depth int) bool {
-	if strings.EqualFold(sub, "push") {
-		return true
-	}
-	if strings.EqualFold(sub, "submodule") {
+func gitSubcommandIsPush(sub string, rest []shellToken, viaXargs, textOnly bool, depth int) bool {
+	if sub == "submodule" {
+		// A git-core script, so no alias replaces it either.
 		if viaXargs && len(rest) == 1 && strings.EqualFold(rest[0].val, "foreach") {
 			return true
 		}
-		return nonGitCommandEmbedsGitPush(rest, depth)
+		return nonGitCommandEmbedsGitPush(rest, textOnly, depth)
 	}
-	if strings.EqualFold(sub, "config") && gitConfigSetsPushAlias(rest, depth) {
-		return true
+	if textOnly {
+		return strings.EqualFold(sub, "push")
 	}
-	if hasConfigEnvAlias {
-		return true
-	}
-	target, ok := aliases[strings.ToLower(strings.TrimSpace(sub))]
-	if !ok {
-		return false
-	}
-	return gitAliasTargetRunsPush(target, depth)
-}
-
-func gitConfigSetsPushAlias(rest []shellToken, depth int) bool {
-	for idx, tok := range rest {
-		lower := strings.ToLower(strings.TrimSpace(tok.val))
-		if !strings.HasPrefix(lower, "alias.") {
-			continue
-		}
-		if idx+1 >= len(rest) {
-			return false
-		}
-		valTok := rest[idx+1]
-		if valTok.dynamic || gitAliasTargetRunsPush(valTok.val, depth) {
-			return true
-		}
-	}
-	return false
-}
-
-func gitAliasTargetRunsPush(target string, depth int) bool {
-	if strings.HasPrefix(target, "!") {
-		return bashCommandRunsGitPushDepth(strings.TrimPrefix(target, "!"), depth+1)
-	}
-	subSegs, subCmds, _ := parseShellScript(target)
-	for _, sc := range subCmds {
-		if bashCommandRunsGitPushDepth(sc, depth+1) {
-			return true
-		}
-	}
-	if len(subSegs) == 0 {
-		return false
-	}
-	return gitTokensHavePushSubcommandDepth(subSegs[0].tokens, false, depth+1)
+	return !gitOwnCommands[sub]
 }
 
 func isEnvAssignmentToken(tok string) bool {
