@@ -53,10 +53,17 @@ view and pinned notes are [ADR-0117](adr/0117-helping-a-chats-people.md)). Opera
   include tool calls.
 - **Message, stop, transfer.** These are recorded in `chat.admin_requests` and
   carried out by the running server: on the scheduler pass for the CLI, at once
-  for the browser. The pass takes waiting requests in the order they were
-  made, by a sequence number the database assigns on insert (`seq`, migration
-  0216); `created_at` holds whole seconds and the id is random, so neither
-  orders two requests made in the same second.
+  for the browser. A chat's requests are carried out one at a time, in the
+  order they were made: by a sequence number the database assigns on insert
+  (`seq`, migration 0216; `created_at` holds whole seconds and the id is
+  random, so neither orders two requests made in the same second). A request
+  is claimed or queued only when no earlier request for its chat is still
+  pending or running, so a second server process, or the browser path
+  racing the scheduler sweep, cannot overtake one that is under way. One
+  that waits stays pending for a later pass (and expires after 15 minutes
+  like any other); a browser archive that waits answers 202 with the
+  request, and the page follows it. Requests for different chats do not
+  wait for each other.
   - A message becomes a queue row of mode `admin`. It runs as the owner, in
     Manual approvals whatever the chat's mode, with the administrator
     recorded on the entry (`admin_email`), kind `admin_message`. The owner

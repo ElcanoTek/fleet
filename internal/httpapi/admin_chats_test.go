@@ -330,6 +330,47 @@ func TestAdminChatArchive(t *testing.T) {
 	}
 }
 
+// An archive from the admin page that has to wait behind an earlier request
+// for the chat (here a stop `fleet chats stop` recorded) is not reported as
+// done: the answer carries the waiting request to follow, and the next
+// scheduler pass carries out both, in the order they were made.
+func TestAdminChatArchive_WaitsBehindAnEarlierRequest(t *testing.T) {
+	srv, st, _, h := adminChatsFixture(t)
+	ctx := context.Background()
+	conv, err := st.CreateConversation(ctx, "owner@x", "Old work", "victoria", "m1", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stop, err := st.CreateAdminRequest(ctx, store.AdminRequestInput{
+		Actor: store.AdminActor{Email: "robbie@ops", Via: store.AdminViaCLI}, Kind: store.AdminRequestStop,
+		ConversationID: conv.ID, Reason: "runaway turn",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := adminDo(t, h, "admin@x", http.MethodPatch, "/admin/chats/"+conv.ID, `{"archived":true,"reason":"client finished"}`)
+	var body struct {
+		Chat    store.AdminChat    `json:"chat"`
+		Request store.AdminRequest `json:"request"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("archive = %d %s: %v", rec.Code, rec.Body.String(), err)
+	}
+	if rec.Code != http.StatusAccepted || body.Chat.Archived || body.Request.Kind != store.AdminRequestArchive || body.Request.State != store.AdminRequestPending {
+		t.Fatalf("archive behind a pending stop = %d %s; want 202 with the archive request still pending", rec.Code, rec.Body.String())
+	}
+
+	srv.KickQueuedChatScheduleTurns(ctx) // the scheduler pass
+	for _, id := range []string{stop.ID, body.Request.ID} {
+		if r, err := st.GetAdminRequest(ctx, id); err != nil || r.State != store.AdminRequestDone {
+			t.Fatalf("request %s after the pass = %+v, %v", id, r, err)
+		}
+	}
+	if chat, err := st.AdminGetChat(ctx, conv.ID); err != nil || !chat.Archived {
+		t.Fatalf("chat after the pass = %+v, %v; want it archived", chat, err)
+	}
+}
+
 func TestUnattendedTurnKinds(t *testing.T) {
 	for kind, want := range map[string]bool{
 		agent.InputKindChatPatrol:     true,

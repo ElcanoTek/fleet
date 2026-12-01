@@ -718,12 +718,21 @@ func (s *Server) adminChatPatch(w http.ResponseWriter, r *http.Request, st admin
 		}
 		ctx := context.WithoutCancel(r.Context())
 		s.executeAdminRequest(ctx, st, req)
-		if got, gerr := st.GetAdminRequest(ctx, req.ID); gerr == nil && got.State == store.AdminRequestFailed {
+		got, gerr := st.GetAdminRequest(ctx, req.ID)
+		if gerr == nil && got.State == store.AdminRequestFailed {
 			http.Error(w, "archive failed: "+got.Result, http.StatusConflict)
 			return
 		}
 		if fresh, gerr := st.AdminGetChat(ctx, chat.ID); gerr == nil {
 			after = fresh
+		}
+		if gerr == nil && (got.State == store.AdminRequestPending || got.State == store.AdminRequestRunning) {
+			// Not carried out yet: it waits behind an earlier request for
+			// this chat (the next scheduler pass carries it out after that
+			// one), or another server process is carrying it out. The page
+			// follows the request, as for a stop or a transfer.
+			writeJSONStatus(w, r, http.StatusAccepted, map[string]any{"chat": after, "request": got})
+			return
 		}
 	}
 	writeJSON(w, r, map[string]any{"chat": after})

@@ -106,6 +106,8 @@ let purged: boolean;
 let laggingNote: AdminNote | null | undefined;
 let overviewNow: ChatOverview;
 let patrolNow: AdminPatrol;
+// What the chat's PATCH answers: by default the chat, at once.
+let patchAnswer: { status: number; body: unknown } | undefined;
 
 beforeEach(() => {
   calls = [];
@@ -116,6 +118,7 @@ beforeEach(() => {
   laggingNote = undefined;
   overviewNow = OVERVIEW;
   patrolNow = PATROL;
+  patchAnswer = undefined;
   nav.set("");
   vi.stubGlobal(
     "fetch",
@@ -168,6 +171,7 @@ beforeEach(() => {
         return jsonResponse({ request: requestPolls.shift() ?? { id: "req-1", kind: "message", state: "done", input_state: "completed" } });
       }
       if (url === `/api/admin/chats/${CHAT.id}` && method === "PATCH") {
+        if (patchAnswer) return jsonResponse(patchAnswer.body, patchAnswer.status);
         return jsonResponse({ chat: CHAT });
       }
       if (url.startsWith("/api/admin/patrols/") && method === "PATCH") {
@@ -594,7 +598,20 @@ describe("chat settings", () => {
     fireEvent.click(screen.getByTestId("admin-archive"));
     await waitFor(() => expect(calls.some((c) => c.method === "PATCH")).toBe(true));
     expect(calls.find((c) => c.method === "PATCH")?.body).toEqual({ archived: true, reason: "project ended" });
+    expect(await screen.findByText("Archived and noted in the chat.")).toBeTruthy();
   });
+
+  it("follows an archive that waits behind an earlier request instead of reporting it done", async () => {
+    patchAnswer = { status: 202, body: { chat: CHAT, request: { id: "req-9", kind: "archive", state: "pending" } } };
+    requestPolls = [{ id: "req-9", kind: "archive", state: "done", result: "archived the chat" }];
+    await openChat("settings");
+    fireEvent.change(await screen.findByTestId("admin-delete-reason"), { target: { value: "project ended" } });
+    fireEvent.click(screen.getByTestId("admin-archive"));
+    expect(await screen.findByText("Waiting for the server…")).toBeTruthy();
+    expect(screen.queryByText("Archived and noted in the chat.")).toBeNull();
+    expect(await screen.findByText("Done: archived the chat", {}, { timeout: 4000 })).toBeTruthy();
+    expect(calls.some((c) => c.url === "/api/admin/chat-requests/req-9")).toBe(true);
+  }, 8000);
 
   it("transfers to a new owner with a reason", async () => {
     await openChat("settings");

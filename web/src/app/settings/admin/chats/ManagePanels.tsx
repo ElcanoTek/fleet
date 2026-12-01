@@ -11,7 +11,7 @@ import { cn } from "@/lib/utils";
 
 import { ConnBadge, FormActions, MissingFieldsHint, SETTINGS_INPUT, btnClass } from "../../ui/atoms";
 import { ConnPanel, ConnPanelHead, ConnPanelSub } from "../../ui/panels";
-import { chatUrl, sendJSON, type AdminChat } from "./api";
+import { chatUrl, sendJSON, type AdminChat, type AdminRequest } from "./api";
 import { Field, Status, postRequest, useRequestFollower } from "./StepIn";
 
 export function ReasonField({ value, onChange, testId }: { value: string; onChange: (v: string) => void; testId?: string }) {
@@ -166,7 +166,14 @@ export function LifecyclePanel({ chat, onDone }: { chat: AdminChat; onDone: () =
     });
   const archive = (archived: boolean) =>
     guarded(async () => {
-      await sendJSON(chatUrl(chat.id), "PATCH", { archived, reason });
+      const res = await sendJSON<{ request?: AdminRequest }>(chatUrl(chat.id), "PATCH", { archived, reason });
+      if (res?.request) {
+        // Not carried out yet (it waits behind an earlier request for this
+        // chat): follow it like a delete.
+        setReason("");
+        follow(res.request);
+        return;
+      }
       setFailed(false);
       setStatus(archived ? tr("Archived and noted in the chat.") : tr("Restored from the archive and noted in the chat."));
       setReason("");

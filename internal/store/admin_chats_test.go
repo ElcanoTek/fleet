@@ -246,6 +246,77 @@ func TestAdminRequests_PendingInCreationOrder(t *testing.T) {
 	}
 }
 
+// Two server processes (or the browser path and the scheduler sweep) can
+// drain the same batch at once. One that finds an earlier request claimed by
+// the other must not go on to carry out a later one for the same chat while
+// the earlier one is still running.
+func TestAdminRequests_NoneOvertakesAnEarlierOneForItsChat(t *testing.T) {
+	t.Parallel()
+	s := newTestStore(t)
+	seedAccount(t, s, "owner@client.example")
+	ctx := context.Background()
+	c, err := s.CreateConversation(ctx, "owner@client.example", "W", "victoria", "m1", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := s.CreateConversation(ctx, "owner@client.example", "Other", "victoria", "m1", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mk := func(conv, kind, payload string) AdminRequest {
+		t.Helper()
+		r, err := s.CreateAdminRequest(ctx, AdminRequestInput{Actor: cliAdmin, Kind: kind, ConversationID: conv, Payload: payload, Reason: "r"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	archive := mk(c.ID, AdminRequestArchive, "archive")
+	unarchive := mk(c.ID, AdminRequestArchive, "unarchive")
+	msg := mk(c.ID, AdminRequestMessage, "after the restore")
+	elsewhere := mk(other.ID, AdminRequestStop, "")
+
+	// Process A claims the archive and is still carrying it out.
+	if ok, err := s.ClaimAdminRequest(ctx, archive.ID); err != nil || !ok {
+		t.Fatalf("claim archive = %v, %v", ok, err)
+	}
+	// Process B loses that claim and moves on down the batch: nothing later
+	// for this chat may start, and nothing is settled by trying.
+	if ok, err := s.ClaimAdminRequest(ctx, unarchive.ID); err != nil || ok {
+		t.Fatalf("claim unarchive while the archive runs = %v, %v; want it to wait", ok, err)
+	}
+	if _, ok, err := s.QueueAdminMessage(ctx, msg.ID); err != nil || ok {
+		t.Fatalf("queue message while the archive runs = %v, %v; want it to wait", ok, err)
+	}
+	for _, id := range []string{unarchive.ID, msg.ID} {
+		if r, err := s.GetAdminRequest(ctx, id); err != nil || r.State != AdminRequestPending {
+			t.Fatalf("request %s = %+v, %v; want it still pending", id, r, err)
+		}
+	}
+	// Another chat's request does not wait.
+	if ok, err := s.ClaimAdminRequest(ctx, elsewhere.ID); err != nil || !ok {
+		t.Fatalf("claim on another chat = %v, %v", ok, err)
+	}
+
+	// Once the archive settles, the unarchive is next; the message still
+	// waits for it, and a failed request releases the queue like a done one.
+	if ok, err := s.FinishAdminRequest(ctx, archive.ID, AdminRequestDone, "archived the chat"); err != nil || !ok {
+		t.Fatalf("finish archive = %v, %v", ok, err)
+	}
+	if ok, err := s.ClaimAdminRequest(ctx, unarchive.ID); err != nil || !ok {
+		t.Fatalf("claim unarchive after the archive = %v, %v", ok, err)
+	}
+	if _, ok, err := s.QueueAdminMessage(ctx, msg.ID); err != nil || ok {
+		t.Fatalf("queue message while the unarchive runs = %v, %v; want it to wait", ok, err)
+	}
+	if ok, err := s.FinishAdminRequest(ctx, unarchive.ID, AdminRequestFailed, "archive failed"); err != nil || !ok {
+		t.Fatalf("finish unarchive = %v, %v", ok, err)
+	}
+	if row, ok, err := s.QueueAdminMessage(ctx, msg.ID); err != nil || !ok || row.ID == "" {
+		t.Fatalf("queue message after both = %+v, %v, %v", row, ok, err)
+	}
+}
+
 func TestAdminRequests_ArchivedChatAndSettling(t *testing.T) {
 	t.Parallel()
 	s := newTestStore(t)
