@@ -763,6 +763,87 @@ func (s *cancelAutoSubmitErrStore) CancelActiveUIAutoSubmits(context.Context, st
 	return nil, 0, s.err
 }
 
+// A new interactive card arms its countdown only after the earlier card's
+// countdown is confirmed cancelled: when the supersede fails, the earlier
+// row is still live, and arming would leave two cards able to auto-submit.
+func TestShowUIDisplayed_DoesNotArmWhenSupersedeCancelFails(t *testing.T) {
+	t.Parallel()
+
+	st := newScheduleFakeStore()
+	ctx := context.Background()
+	_ = st.AcceptAutonomousPolicy(ctx, "alice@example.com", store.CurrentAutonomousPolicyVersion)
+	conv, err := st.CreateConversation(ctx, "alice@example.com", "Supersede Fails", "default", "m", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = st.SetApprovalMode(ctx, "alice@example.com", conv.ID, store.ConversationApprovalAutonomous)
+	updatedConv, _ := st.Get(ctx, "alice@example.com", conv.ID)
+
+	newStager := func(cs chatStore, buf *turnBuffer) *approvalStager {
+		return &approvalStager{
+			ctx:              ctx,
+			store:            cs,
+			conversationID:   conv.ID,
+			userEmail:        "alice@example.com",
+			sink:             buf,
+			convApprovalMode: store.ConversationApprovalAutonomous,
+			liveApprovalMode: func(context.Context) string { return store.ConversationApprovalAutonomous },
+		}
+	}
+	eligibleSpec := []byte(`{
+		"title": "Confirm Deal Clone",
+		"components": [
+			{"type": "text_input", "id": "deal_name", "label": "Name", "required": true, "value": "Cloned Deal"}
+		],
+		"actions": [
+			{"id": "clone", "label": "Clone deal"}
+		]
+	}`)
+
+	// The first card arms normally against the working store.
+	srv := newDefaultChatServer(t, &fakeEngine{}, st)
+	srv.cfg = &config.Config{}
+	defer srv.StopBackground()
+	buf := newTurnBuffer("turn-supersede", "")
+	srv.newShowUIDisplayedHandler(updatedConv, "alice@example.com", "", "Plan deal for Acme", buf, newStager(st, buf), nil)(ctx, "call_first", eligibleSpec)
+	if active, _ := st.ListActiveUIAutoSubmits(ctx, conv.ID); len(active) != 1 || active[0].CallID != "call_first" {
+		t.Fatalf("expected call_first armed, got %+v", active)
+	}
+
+	// Later cards are shown while cancelling call_first fails; arming still
+	// works, so only the hook's own check can keep a second countdown off.
+	errStore := &cancelAutoSubmitErrStore{scheduleFakeStore: st, err: os.ErrClosed}
+	errSrv := newDefaultChatServer(t, &fakeEngine{}, errStore)
+	errSrv.cfg = &config.Config{}
+	defer errSrv.StopBackground()
+	errBuf := newTurnBuffer("turn-supersede-err", "")
+	hook := errSrv.newShowUIDisplayedHandler(updatedConv, "alice@example.com", "", "Plan deal for Acme", errBuf, newStager(errStore, errBuf), nil)
+
+	replaceSpec := []byte(`{
+		"title": "Confirm Deal Clone v2",
+		"replaces": "call_first",
+		"components": [
+			{"type": "text_input", "id": "deal_name", "label": "Name", "required": true, "value": "Cloned Deal v2"}
+		],
+		"actions": [
+			{"id": "clone", "label": "Clone deal"}
+		]
+	}`)
+	for _, tc := range []struct {
+		callID string
+		spec   []byte
+	}{
+		{"call_second", eligibleSpec},
+		{"call_replacement", replaceSpec},
+	} {
+		hook(ctx, tc.callID, tc.spec)
+		active, _ := st.ListActiveUIAutoSubmits(ctx, conv.ID)
+		if len(active) != 1 || active[0].CallID != "call_first" {
+			t.Fatalf("%s: armed a countdown although call_first could not be cancelled; active = %+v", tc.callID, active)
+		}
+	}
+}
+
 func TestConversationGet_ExposesUIAutoSubmitsAndAcceptance(t *testing.T) {
 	t.Parallel()
 

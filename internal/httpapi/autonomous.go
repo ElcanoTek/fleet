@@ -260,7 +260,7 @@ func cardHasInteractiveAction(specJSON []byte) bool {
 // replacement or interactive cards supersede earlier active/queued countdowns,
 // and eligible prefilled cards in owner-initiated non-patrol Autonomous turns
 // arm a 10-second server-owned countdown row (up to maxAutoSubmitChain
-// consecutive auto=1 turns).
+// consecutive auto=1 turns) once that supersede is confirmed.
 func (s *Server) newShowUIDisplayedHandler(
 	conv *store.Conversation,
 	user, inputKind, currentUserInput string,
@@ -277,8 +277,17 @@ func (s *Server) newShowUIDisplayedHandler(
 			Replaces string `json:"replaces"`
 		}
 		_ = json.Unmarshal(specJSON, &meta)
+		// superseded stays true only while every cancellation this card asks
+		// for is confirmed. An unconfirmed one may have left an earlier card's
+		// countdown or queued auto-submit live, and arming this card beside it
+		// would let both submit, so the arm below is skipped.
+		superseded := true
 		if rep := strings.TrimSpace(meta.Replaces); rep != "" {
-			if cancelled, cancelledQueued, cerr := s.store.CancelActiveUIAutoSubmits(ctx, conv.ID, rep); cerr == nil {
+			cancelled, cancelledQueued, cerr := s.store.CancelActiveUIAutoSubmits(ctx, conv.ID, rep)
+			if cerr != nil {
+				superseded = false
+				logging.From(ctx).Warn("autosubmit supersede failed", "conv_id", safe.LogSafe(conv.ID), "call_id", safe.LogSafe(callID), "replaces", safe.LogSafe(rep), "err", cerr)
+			} else {
 				for _, r := range cancelled {
 					s.emitUIAutoSubmit(buf, conv.ID, r)
 				}
@@ -296,7 +305,11 @@ func (s *Server) newShowUIDisplayedHandler(
 			// cards (e.g. a metrics summary without submit actions and
 			// replaces == "") leave an earlier interactive card's pending
 			// countdown untouched.
-			if cancelled, cancelledQueued, cerr := s.store.CancelActiveUIAutoSubmits(ctx, conv.ID, ""); cerr == nil {
+			cancelled, cancelledQueued, cerr := s.store.CancelActiveUIAutoSubmits(ctx, conv.ID, "")
+			if cerr != nil {
+				superseded = false
+				logging.From(ctx).Warn("autosubmit supersede failed", "conv_id", safe.LogSafe(conv.ID), "call_id", safe.LogSafe(callID), "err", cerr)
+			} else {
 				for _, r := range cancelled {
 					if r.CallID != callID {
 						s.emitUIAutoSubmit(buf, conv.ID, r)
@@ -308,6 +321,9 @@ func (s *Server) newShowUIDisplayedHandler(
 			}
 		}
 
+		if !superseded {
+			return
+		}
 		if unattendedTurn(inputKind) {
 			return
 		}
