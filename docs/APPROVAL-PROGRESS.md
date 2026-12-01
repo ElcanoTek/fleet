@@ -106,8 +106,12 @@ server's sink keeps only the latest update and wakes a writer goroutine.
   tab is visible (`useApprovalProgressPoll`). It shows a bar when the server
   knows the total, plus `12 of 24 · message` (`ApprovalProgressBar`), and when the
   answer says the call has finished it settles the card on its outcome by
-  itself. **Check result** still works as before. The progress survives a
-  reload because it is on the row.
+  itself. That settled answer carries `"resume": true` when fleet starts a
+  turn on its own (an opted-in card, or the recovery of a call that failed),
+  and the card then follows that turn as an approve answer would
+  ([RESUME-AFTER-APPROVAL.md](RESUME-AFTER-APPROVAL.md)). **Check result**
+  still works as before. The progress survives a reload because it is on the
+  row.
 
 ### Browser push (internal/webpush, #292)
 

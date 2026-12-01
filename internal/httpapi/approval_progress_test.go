@@ -4,10 +4,12 @@ import (
 	"context"
 	"crypto/ecdh"
 	"crypto/rand"
+	"database/sql"
 	"encoding/base64"
 	"encoding/json"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
@@ -399,5 +401,48 @@ func TestHandleApproval_ProgressCallAnswersExecutingEarly(t *testing.T) {
 	agentcore.ConfigureAgentPolicy(agentcore.AgentPolicy{CriticalToolSuffixes: []string{"create_deal"}})
 	if _, ok := s.approvalEarlyReplyWait(&approval); ok {
 		t.Fatal("without progress or a declared budget the POST must wait for the outcome, as before")
+	}
+}
+
+// The card of a tool in critical_tool_progress or critical_tool_stop answers
+// "executing" after a couple of seconds and then settles through the
+// one-card GET poll, not through its POST. When the call fails after that
+// early answer, executeClaimedApproval arms the failed-call recovery, so the
+// settled poll answer must say resume exactly as the POST would have: it is
+// the only answer the open tab gets, and without it the recovery turn runs
+// unseen. A running row's answer stays as it was.
+func TestConversationApprovalGet_SettledCardCarriesResume(t *testing.T) {
+	useProgressPolicy(t)
+	for _, tc := range []struct {
+		name        string
+		resultText  string
+		isErr       bool
+		resumeState string
+		want        bool
+	}{
+		{name: "failed call armed for recovery", resultText: "create failed: upstream 500", isErr: true, resumeState: store.ApprovalResumeArmed, want: true},
+		{name: "recovery already claimed", resultText: "create failed: upstream 500", isErr: true, resumeState: store.ApprovalResumeClaimed, want: true},
+		{name: "success without a resume", resultText: "24 created", want: false},
+		{name: "still executing", resultText: approvalExecutingSentinel, resumeState: store.ApprovalResumeArmed, want: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			approval := store.Approval{ID: "ap1", ConversationID: "c1", UserEmail: "u@e.com", ToolName: "mcp_deals_create_deal",
+				ArgsJSON: `{}`, Status: "approved", ResultText: tc.resultText, ResumeState: tc.resumeState}
+			if tc.resultText != approvalExecutingSentinel {
+				approval.IsErr = sql.NullBool{Bool: tc.isErr, Valid: true}
+			}
+			s := &Server{store: &claimStore{approval: approval}}
+			rec := httptest.NewRecorder()
+			s.handleConversationApprovalGet(rec, httptest.NewRequest(http.MethodGet, "/conversations/c1?approval_id=ap1", nil), "u@e.com", "c1", "ap1")
+			var body struct {
+				Resolved []map[string]any `json:"resolved_approvals"`
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || len(body.Resolved) != 1 {
+				t.Fatalf("%d %s: %v", rec.Code, rec.Body.String(), err)
+			}
+			if got := body.Resolved[0]["resume"] == true; got != tc.want {
+				t.Fatalf("resolved card = %v, want resume %v", body.Resolved[0], tc.want)
+			}
+		})
 	}
 }
