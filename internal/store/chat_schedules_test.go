@@ -999,10 +999,10 @@ func TestArchivePausesChatSchedules(t *testing.T) {
 		t.Fatalf("notices = %v", notices)
 	}
 	active := ChatScheduleStatusActive
-	if _, err := s.UpdateChatSchedule(ctx, owner, conv.ID, patrol.ID, ChatSchedulePatch{Status: &active}); !errors.Is(err, ErrInvalidChatSchedule) {
+	if _, err := s.UpdateChatSchedule(ctx, owner, conv.ID, patrol.ID, ChatSchedulePatch{Status: &active}); !errors.Is(err, ErrScheduleInArchivedChat) {
 		t.Fatalf("resume in an archived chat err = %v", err)
 	}
-	if _, err := s.CreateChatSchedule(ctx, ChatScheduleInput{ConversationID: conv.ID, UserEmail: owner, Prompt: "new", CronExpr: "0 10 * * *", AllowMultiple: true}); !errors.Is(err, ErrInvalidChatSchedule) {
+	if _, err := s.CreateChatSchedule(ctx, ChatScheduleInput{ConversationID: conv.ID, UserEmail: owner, Prompt: "new", CronExpr: "0 10 * * *", AllowMultiple: true}); !errors.Is(err, ErrScheduleInArchivedChat) {
 		t.Fatalf("create in an archived chat err = %v", err)
 	}
 	// Unarchive: still paused, and now resumable.

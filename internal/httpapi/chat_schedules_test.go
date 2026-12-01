@@ -498,6 +498,64 @@ func TestWriteScheduleError_RunNowRefusals(t *testing.T) {
 	}
 }
 
+// TestWriteScheduleError_ArchivedChat: starting or resuming a patrol in an
+// archived chat is refused with a sentence written here, not the store's
+// "invalid chat schedule: …" text, so the browser's error catalog (which
+// TestBackendErrorCatalog builds from this package) can translate it.
+func TestWriteScheduleError_ArchivedChat(t *testing.T) {
+	t.Parallel()
+	for _, err := range []error{
+		store.ErrScheduleInArchivedChat,
+		fmt.Errorf("resume: %w", store.ErrScheduleInArchivedChat),
+	} {
+		rec := httptest.NewRecorder()
+		writeScheduleError(rec, nil, err)
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("%v: status %d, want %d", err, rec.Code, http.StatusBadRequest)
+		}
+		if got, want := strings.TrimSpace(rec.Body.String()), "this chat is archived; unarchive it before starting a patrol or timer"; got != want {
+			t.Errorf("%v: body %q, want %q", err, got, want)
+		}
+	}
+}
+
+// TestScheduleRoutes_ArchivedChatRefusal: against the real store, creating a
+// patrol in an archived chat and resuming one there both answer 400 with the
+// sentence the browser's error catalog translates.
+func TestScheduleRoutes_ArchivedChatRefusal(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	const owner = "u@x.com"
+	s := serverFixture(t)
+	seedUsers(t, s, owner)
+	st := s.concreteStore(t)
+	h := s.Routes()
+	conv, err := st.CreateConversation(ctx, owner, "Archived patrols", "victoria", "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	patrol, err := st.CreateChatSchedule(ctx, store.ChatScheduleInput{ConversationID: conv.ID, UserEmail: owner, Prompt: "check", CronExpr: "0 9 * * *"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetArchived(ctx, owner, conv.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	const want = "this chat is archived; unarchive it before starting a patrol or timer"
+	for _, tc := range []struct {
+		name, method, path string
+		body               any
+	}{
+		{"create", http.MethodPost, "/conversations/" + conv.ID + "/schedules", map[string]any{"prompt": "new", "cron": "0 10 * * *", "allow_multiple": true}},
+		{"resume", http.MethodPatch, "/conversations/" + conv.ID + "/schedules/" + patrol.ID, map[string]any{"action": "resume"}},
+	} {
+		w := do(t, h, tc.method, tc.path, tc.body, owner)
+		if w.Code != http.StatusBadRequest || strings.TrimSpace(w.Body.String()) != want {
+			t.Errorf("%s in an archived chat: %d %q, want 400 %q", tc.name, w.Code, w.Body.String(), want)
+		}
+	}
+}
+
 // TestScheduleRunNow_PublishesOnce: a Run now's updates come from the fire's
 // settle alone — one queue.updated, one patrol.updated, one drain kick — not
 // again from the HTTP handler.
