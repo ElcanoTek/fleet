@@ -43,7 +43,7 @@ var caseFoldAllowed = map[string]string{
 	"internal/agentcore/provider_stream_error.go.contextLengthRejection: strings.EqualFold(detail.Code, contextLengthCode)":             "a provider error code against its constant",
 	"internal/agentcore/provider_stream_error.go.contextLengthRejection: strings.EqualFold(detail.ProviderCode, contextLengthCode)":     "a provider error code against its constant",
 	"internal/agent/prompt.go.writeAvailableOptionalConnectorsSection: strings.EqualFold(label, srv.Name)":                              foldLabel,
-	"internal/agent/prompt.go.writeNeedsSetupConnectorsSection: strings.EqualFold(label, c.Name)":                                       foldLabel,
+	"internal/agent/prompt.go.needsSetupRow: strings.EqualFold(label, c.Name)":                                                          foldLabel,
 	"internal/agent/session.go.FormatModelUpgradeNotice: strings.EqualFold(from, to)":                                                   "two model slugs, for the wording of a notice",
 	"internal/httpapi/approval_browser_summary.go.withBrowserSessionSite: strings.EqualFold(now, start)":                                foldURL,
 	"internal/httpapi/connector_studio.go.checkCustomToolTestReadOnly: strings.EqualFold(c.Name, wantName)":                             foldConnector,

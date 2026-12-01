@@ -146,3 +146,60 @@ func TestNeedsSetupForPrompt_CaseDistinctNamesBothListed(t *testing.T) {
 		t.Fatalf("got %v, want [Salesforce salesforce]", names)
 	}
 }
+
+// PromptSafeName replaces characters and truncates, so two connectors the
+// manifest accepts as distinct (`sales force` and `sales_force`, or two long
+// names sharing their first 64 bytes) can share a prompt-safe name. Both are
+// Needs setup in the picker, so both are listed: dropping one left a request
+// that needed it with no setup guidance. Their labels tell them apart, and the
+// order does not follow the manifest's (prompt-cache byte stability).
+func TestNeedsSetupForPrompt_PromptSafeCollisionsAllListed(t *testing.T) {
+	long := strings.Repeat("x", 64)
+	meta := []clientconfig.ConnectorMeta{
+		{Name: "sales_force", DisplayName: "Sales Force (US)", Tools: []string{"read"}},
+		{Name: "sales force", DisplayName: "Sales Force (EU)", Tools: []string{"read"}},
+		{Name: long + "_reports", DisplayName: "Reports", Tools: []string{"read"}},
+		{Name: long + "_deals", DisplayName: "Deals", Tools: []string{"read"}},
+	}
+	want := []string{
+		"- **Sales Force (EU)** (`sales_force`)\n",
+		"- **Sales Force (US)** (`sales_force`)\n",
+		"- **Deals** (`" + long + "`)\n",
+		"- **Reports** (`" + long + "`)\n",
+	}
+	for _, order := range [][]clientconfig.ConnectorMeta{meta, {meta[3], meta[2], meta[1], meta[0]}} {
+		m := fixtureManager(t)
+		m.SetConnectorMeta(order)
+		var sb strings.Builder
+		writeNeedsSetupConnectorsSection(&sb, m.needsSetupForPrompt("victoria", nil))
+		section := sb.String()
+		at := -1
+		for _, row := range want {
+			i := strings.Index(section, row)
+			if i < 0 {
+				t.Fatalf("missing row %q in:\n%s", row, section)
+			}
+			if i < at {
+				t.Fatalf("row %q out of order in:\n%s", row, section)
+			}
+			at = i
+		}
+	}
+}
+
+// Two colliding connectors that would print the same row (no labels of their
+// own, so both derive "Sales Force") print it once: the one row says the same
+// thing about either.
+func TestNeedsSetupForPrompt_IdenticalRowsPrintedOnce(t *testing.T) {
+	m := fixtureManager(t)
+	m.SetConnectorMeta([]clientconfig.ConnectorMeta{
+		{Name: "sales force", DisplayName: "Sales Force", Tools: []string{"read"}},
+		{Name: "sales_force", DisplayName: "Sales Force", Tools: []string{"read"}},
+	})
+	var sb strings.Builder
+	writeNeedsSetupConnectorsSection(&sb, m.needsSetupForPrompt("victoria", nil))
+	row := "- **Sales Force** (`sales_force`)\n"
+	if n := strings.Count(sb.String(), row); n != 1 {
+		t.Fatalf("row %q printed %d times, want 1:\n%s", row, n, sb.String())
+	}
+}
