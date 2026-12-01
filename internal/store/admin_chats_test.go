@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -191,6 +193,56 @@ func TestAdminRequests_MessageQueuesAsOwnerWithSender(t *testing.T) {
 	actions, _ := s.ListAdminActions(ctx, c.ID, 10)
 	if len(actions) != 1 || actions[0].Action != "request_message" {
 		t.Fatalf("actions = %+v", actions)
+	}
+}
+
+// Requests made in the same second (a script running `fleet chats send`
+// twice) are carried out in the order they were made: created_at holds whole
+// seconds and the id is a random UUID, so neither can order them.
+func TestAdminRequests_PendingInCreationOrder(t *testing.T) {
+	t.Parallel()
+	s := newTestStore(t)
+	seedAccount(t, s, "owner@client.example")
+	ctx := context.Background()
+	c, err := s.CreateConversation(ctx, "owner@client.example", "W", "victoria", "m1", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inputs := make([]AdminRequestInput, 0, 12)
+	for i := range 10 {
+		inputs = append(inputs, AdminRequestInput{Actor: cliAdmin, Kind: AdminRequestMessage, ConversationID: c.ID, Payload: fmt.Sprintf("step %d", i), Reason: "r"})
+	}
+	// Archive, then restore: carried out the other way round, the chat would
+	// end up archived.
+	for _, p := range []string{"archive", "unarchive"} {
+		inputs = append(inputs, AdminRequestInput{Actor: cliAdmin, Kind: AdminRequestArchive, ConversationID: c.ID, Payload: p, Reason: "r"})
+	}
+	made := make([]string, 0, len(inputs))
+	for _, in := range inputs {
+		r, err := s.CreateAdminRequest(ctx, in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		made = append(made, r.ID)
+	}
+	if _, err := s.db.ExecContext(ctx, `UPDATE chat.admin_requests SET created_at = $1`, time.Now().Unix()); err != nil {
+		t.Fatal(err)
+	}
+	pending, err := s.ListPendingAdminRequests(ctx, len(made))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := make([]string, 0, len(pending))
+	for _, r := range pending {
+		got = append(got, r.ID)
+	}
+	if !slices.Equal(got, made) {
+		t.Fatalf("pending order = %v, want the creation order %v", got, made)
+	}
+	// A batch smaller than the backlog takes the oldest.
+	first, err := s.ListPendingAdminRequests(ctx, 3)
+	if err != nil || len(first) != 3 || first[0].ID != made[0] || first[2].ID != made[2] {
+		t.Fatalf("first batch = %+v, %v", first, err)
 	}
 }
 

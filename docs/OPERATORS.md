@@ -1048,7 +1048,10 @@ above takes `--json`.
 - **send, stop and transfer** are carried out by the running server: the CLI
   records an admin request and the server executes it on its next scheduler
   pass (`FLEET_SCHED_TICK_SECONDS`, 30 s by default). `--wait` follows it to
-  the end; for a message it waits for the turn and prints the reply.
+  the end; for a message it waits for the turn and prints the reply. Waiting
+  requests are carried out in the order they were made, even within one
+  second: two `send`s reach the chat in the order they were sent, and
+  `--archive` then `--unarchive` leaves the chat restored.
 - **set** can turn the approval mode down to `manual` only. Auto-approve and
   Autonomous are the owner's own decision. A Lockdown chat keeps its model. `--archive` /
   `--unarchive` are carried out by the server like `stop` (archiving also

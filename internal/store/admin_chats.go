@@ -901,12 +901,15 @@ func (s *Store) GetAdminRequest(ctx context.Context, id string) (AdminRequest, e
 	return r, err
 }
 
-// ListPendingAdminRequests returns pending requests, oldest first.
+// ListPendingAdminRequests returns pending requests in the order they were
+// made. That is seq, which the database assigns on insert (migration 0216):
+// created_at holds whole seconds and the id is random, so requests made in
+// the same second would otherwise be carried out in any order.
 func (s *Store) ListPendingAdminRequests(ctx context.Context, limit int) ([]AdminRequest, error) {
 	if limit <= 0 {
 		limit = 20
 	}
-	rows, err := s.db.QueryContext(ctx, adminRequestSelect+` WHERE r.state = 'pending' ORDER BY r.created_at, r.id LIMIT $1`, limit)
+	rows, err := s.db.QueryContext(ctx, adminRequestSelect+` WHERE r.state = 'pending' ORDER BY r.seq LIMIT $1`, limit)
 	if err != nil {
 		return nil, err
 	}
