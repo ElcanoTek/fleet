@@ -126,7 +126,7 @@ func conversationArchivedTx(ctx context.Context, tx *sql.Tx, convID string) (boo
 }
 
 // cancelUnstartedPatrolRunsTx cancels a chat's patrol runs that have not
-// started, for a pause, a cancel or an archive; keyLike narrows them to one
+// started, for a pause, a cancel or an archive; runsLike narrows them to one
 // schedule's runs (a LIKE pattern on the input key), or is "%" for every
 // schedule in the chat. A run has not started while it waits in the queue,
 // nor after a drain has claimed it (ClaimNextQueuedInput: 'running' under a
@@ -139,12 +139,12 @@ func conversationArchivedTx(ctx context.Context, tx *sql.Tx, convID string) (boo
 // running, and the launch is refused, as for a Stop by key
 // (CancelUnlaunchedInput). A run bound to its turn has started and is left to
 // finish, as a pause has always left it.
-func cancelUnstartedPatrolRunsTx(ctx context.Context, tx *sql.Tx, convID, keyLike string, nowUnix int64) error {
+func cancelUnstartedPatrolRunsTx(ctx context.Context, tx *sql.Tx, convID, runsLike string, nowUnix int64) error {
 	_, err := tx.ExecContext(ctx,
 		`UPDATE chat_input_queue SET state = 'cancelled', updated_at = $1
 		  WHERE conversation_id = $2 AND mode = 'patrol' AND client_input_id LIKE $3
 		    AND (state = 'queued' OR (state = 'running' AND turn_id LIKE $4))`,
-		nowUnix, convID, keyLike, ClaimTurnPrefix+"%")
+		nowUnix, convID, runsLike, ClaimTurnPrefix+"%")
 	return err
 }
 
