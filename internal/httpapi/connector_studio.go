@@ -1220,7 +1220,14 @@ func (s *Server) connectorStudioSearchCatalog(ctx context.Context, user, query s
 	var existing []map[string]any
 	var reauthHints []string
 	if s.remoteMCP != nil && s.remoteMCP.Enabled() && user != "" {
+		// ownSeats holds the registered names of every connection the caller
+		// owns, matched or not: a shared connection under one of them is not
+		// what the caller's runs mount (serversForUser prefers their own).
+		ownSeats := map[string]bool{}
 		if own, err := s.remoteMCP.ListServers(ctx, user); err == nil {
+			for _, srv := range own {
+				ownSeats[agentcore.RegisteredMCPName(srv.Name, srv.Account)] = true
+			}
 			// The caller's own connections say how they are shared, so the
 			// model can tell the user, and knows that a same-name save of
 			// one with any share_scope but "everyone" makes it personal
@@ -1270,6 +1277,9 @@ func (s *Server) connectorStudioSearchCatalog(ctx context.Context, user, query s
 						"scope":             "shared",
 						"owner":             srv.UserEmail,
 					}
+					if ownSeats[agentcore.RegisteredMCPName(srv.Name, srv.Account)] {
+						entry["hidden_by_own"] = true
+					}
 					if strings.EqualFold(strings.TrimSpace(srv.Status), "login_required") {
 						hint := sharedConnectorReauthHint(srv.Name, srv.UserEmail)
 						entry["hint"] = hint
@@ -1286,7 +1296,7 @@ func (s *Server) connectorStudioSearchCatalog(ctx context.Context, user, query s
 		"catalog_matches":      catalogMatches,
 		"bundled_matches":      bundledMatches,
 		"existing_connections": existing,
-		"tier_guidance":        "Existing connections first: existing_connections lists connections the user can already use whose name, account, URL or transport contains a word of the query (scope 'personal', 'people' or 'everyone' is the user's own, 'shared' is someone else's, named in owner). If one is for the same site or service (compare the host of its url with the site the user named), do not build another one silently: tell the user it exists (name and scope) and ask whether to use it as is (no new connector and no credentials form; its tools work in a chat where it is switched on in the Tools menu), update it (only the user's own custom connector: create_custom_connector with the same name and account replaces it in place; share_scope='everyone' keeps or makes it shared with everyone, and any other share_scope, or none, removes every share it has), or create a separate one under a new name. A save under a 'shared' connection's name and account does not change it: it makes the user's own copy, with none of the owner's credentials, which takes its place in the user's chats and scheduled tasks. Tier 1 (Preferred): If an official MCP server exists in catalog_matches, connect it with action='connect_mcp'. Tier 2 (API Wrapper): If the service has a REST/GraphQL/JSON API (or you discover one via action='probe_http', a read-only playwright_browser run with capture_network=true, or action='probe_browser' after login steps), build a custom 'http_tools' connector with action='create_custom_connector'. Tier 3 (Browser Automation Fallback): If the site has no usable API, learn its selectors with a read-only playwright_browser run (inspect_dom=true, no fill/click/press/select steps; no approval card by default), use action='probe_browser' only to see the page after login steps (or action='start_copilot_session' if login hits CAPTCHA/2FA), and build a custom 'playwright' connector with action='create_custom_connector'.",
+		"tier_guidance":        "Existing connections first: existing_connections lists connections the user can already use whose name, account, URL or transport contains a word of the query (scope 'personal', 'people' or 'everyone' is the user's own, 'shared' is someone else's, named in owner; a 'shared' one with hidden_by_own is not used while the user's own connection of the same name and account is connected and on, so offer that one instead). If one is for the same site or service (compare the host of its url with the site the user named), do not build another one silently: tell the user it exists (name and scope) and ask whether to use it as is (no new connector and no credentials form; its tools work in a chat where it is switched on in the Tools menu), update it (only the user's own custom connector: create_custom_connector with the same name and account replaces it in place; share_scope='everyone' keeps or makes it shared with everyone, and any other share_scope, or none, removes every share it has), or create a separate one under a new name. A save under a 'shared' connection's name and account does not change it: it makes the user's own copy, with none of the owner's credentials, which takes its place in the user's chats and scheduled tasks. Tier 1 (Preferred): If an official MCP server exists in catalog_matches, connect it with action='connect_mcp'. Tier 2 (API Wrapper): If the service has a REST/GraphQL/JSON API (or you discover one via action='probe_http', a read-only playwright_browser run with capture_network=true, or action='probe_browser' after login steps), build a custom 'http_tools' connector with action='create_custom_connector'. Tier 3 (Browser Automation Fallback): If the site has no usable API, learn its selectors with a read-only playwright_browser run (inspect_dom=true, no fill/click/press/select steps; no approval card by default), use action='probe_browser' only to see the page after login steps (or action='start_copilot_session' if login hits CAPTCHA/2FA), and build a custom 'playwright' connector with action='create_custom_connector'.",
 	}
 	if len(reauthHints) > 0 {
 		out["reauth_required_hint"] = strings.Join(reauthHints, " ")

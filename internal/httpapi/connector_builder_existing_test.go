@@ -140,6 +140,35 @@ func TestConnectorBuilderOffersTheExistingConnection(t *testing.T) {
 		if !slices.Equal(seats, []string{srv.ID}) {
 			t.Errorf("alice's chats mount herokuapp_portal as %v, want only her own %s", seats, srv.ID)
 		}
+		// ...and search_catalog says so on bob's row.
+		res, err := s.newConnectorStudioHandler(conv, alice)(context.Background(), tools.ConnectorStudioParams{
+			Action: tools.ConnectorStudioActionSearchCatalog,
+			Query:  "herokuapp_portal",
+		})
+		if err != nil {
+			t.Fatalf("search_catalog: %v", err)
+		}
+		for _, e := range res.(map[string]any)["existing_connections"].([]map[string]any) {
+			if e["scope"] == "shared" && e["hidden_by_own"] != true {
+				t.Errorf("bob's herokuapp_portal, hidden by alice's own, is not marked hidden_by_own: %#v", e)
+			}
+		}
+	})
+
+	t.Run("a save that changes the transport drops the credential", func(t *testing.T) {
+		memStore.servers["srv-the_internet_pw"] = &store.RemoteMCPServer{
+			ID: "srv-the_internet_pw", UserEmail: alice, Name: "the_internet_pw",
+			URL: siteURL, Transport: store.RemoteMCPTransportPlaywright, Status: store.RemoteMCPStatusConnected,
+			AuthKind: store.RemoteMCPAuthAPIKey,
+		}
+		memStore.apiKeys["srv-the_internet_pw"] = `{"username":"tomsmith","password":"pw-bundle-7373"}`
+		srv := save(t, "the_internet_pw", "personal")
+		if srv.ID != "srv-the_internet_pw" {
+			t.Fatalf("the save made %s, want srv-the_internet_pw updated", srv.ID)
+		}
+		if memStore.apiKeys[srv.ID] != "" || srv.AuthKind != store.RemoteMCPAuthOpen {
+			t.Errorf("an http_tools save of a playwright connector kept its credential bundle as the key (auth %s)", srv.AuthKind)
+		}
 	})
 
 	t.Run("unreadable shares leave scope out", func(t *testing.T) {
@@ -191,7 +220,7 @@ func checkExistingConnectionGuidance(t *testing.T) {
 		"do not build another one silently", "`name` and `scope`",
 		"**Use it as it is.**", "No new connector and no credentials form", "**Tools** menu",
 		"**Update it**", "same `name` and `account`", "in place", "whole `custom_tools` list",
-		"same scheme, host and port", "`session_id`", "replaces all the stored credentials",
+		"transport stays the same", "same scheme, host and port", "changes the transport", "`session_id`", "`hidden_by_own: true`", "replaces all the stored credentials",
 		`share_scope="everyone"`, "or none, makes it personal", "removes every share", "**Settings → Connections**",
 		"**Create a separate one**", "new `name`", "can only be changed by its owner", "takes the shared one's place", "none of the owner's credentials", "drops them",
 	} {
@@ -203,7 +232,7 @@ func checkExistingConnectionGuidance(t *testing.T) {
 	desc := tools.NewConnectorStudioTool().Info().Description
 	for _, want := range []string{
 		"existing_connections", "do not build another one silently", "use it as is",
-		"same 'name' and 'account'", "in place", "share_scope='everyone' keeps or makes it shared", "none of the owner's credentials", "another scheme, host or port drops them",
+		"same 'name' and 'account'", "in place", "share_scope='everyone' keeps or makes it shared", "none of the owner's credentials", "a change of transport, scheme, host or port drops them", "hidden_by_own=true",
 		"or none, makes it personal", "'people'", "Settings → Connections",
 		"new 'name'", "only be changed by its owner", "takes its place",
 	} {
@@ -218,7 +247,7 @@ func checkExistingConnectionGuidance(t *testing.T) {
 func checkExistingConnectionsResult(t *testing.T, out map[string]any, bob string) {
 	t.Helper()
 	g, _ := out["tier_guidance"].(string)
-	for _, want := range []string{"do not build another one silently", "'people'", "same name and account", "or none, removes every share", "none of the owner's credentials", "takes its place"} {
+	for _, want := range []string{"do not build another one silently", "'people'", "same name and account", "or none, removes every share", "none of the owner's credentials", "takes its place", "hidden_by_own"} {
 		if !strings.Contains(g, want) {
 			t.Errorf("tier_guidance does not say %q", want)
 		}
@@ -237,7 +266,7 @@ func checkExistingConnectionsResult(t *testing.T, out map[string]any, bob string
 	if people := byName["the_internet_api"]; people["scope"] != "people" || people["shared_with_people"] != 2 {
 		t.Errorf("alice's own connection shared with carol and dave: scope %v, shared_with_people %v", people["scope"], people["shared_with_people"])
 	}
-	if theirs := byName["herokuapp_portal"]; theirs["scope"] != "shared" || theirs["owner"] != bob {
-		t.Errorf("bob's connection shared with alice: scope %v, owner %v", theirs["scope"], theirs["owner"])
+	if theirs := byName["herokuapp_portal"]; theirs["scope"] != "shared" || theirs["owner"] != bob || theirs["hidden_by_own"] != nil {
+		t.Errorf("bob's connection shared with alice: scope %v, owner %v, hidden_by_own %v", theirs["scope"], theirs["owner"], theirs["hidden_by_own"])
 	}
 }
