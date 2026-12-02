@@ -971,6 +971,12 @@ func (s *Server) newConnectorStudioHandler(conv *store.Conversation, user string
 		if tools.ArgsCarryRedactionMarker(params) {
 			return nil, tools.ErrRedactionMarkerArgument
 		}
+		// A test_call belongs to create_custom_connector only; on any other
+		// action (search_catalog, which stages no card, included) it is refused
+		// rather than ignored.
+		if err := params.CheckTestCall(); err != nil {
+			return nil, err
+		}
 		// Normalized here as well as in the tool: an approved call reaches
 		// this handler with the action exactly as the model wrote it.
 		switch tools.NormalizeConnectorStudioAction(params.Action) {
@@ -985,7 +991,7 @@ func (s *Server) newConnectorStudioHandler(conv *store.Conversation, user string
 		case tools.ConnectorStudioActionConnectMCP:
 			return s.connectorStudioConnectMCP(ctx, user, conv, params)
 		case tools.ConnectorStudioActionCreateCustom:
-			return s.connectorStudioCreateCustom(ctx, user, conv, params)
+			return s.connectorStudioCreateCustomCall(ctx, user, conv, params)
 		case tools.ConnectorStudioActionTestCustomTool:
 			return s.connectorStudioTestCustomTool(ctx, user, params)
 		default:

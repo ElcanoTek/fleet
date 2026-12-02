@@ -168,6 +168,9 @@ func (o *orchestrationState) checkBrowserSafety(toolName, toolCallID, rawInput s
 		return false, ""
 	}
 	id, err := o.approvalSink.Stage(toolName, toolCallID, rawInput)
+	if refused := stageRefusal(err); refused != "" {
+		return true, refused
+	}
 	if err != nil {
 		o.log().Error("approval stage failed", "tool", toolName, "err", err)
 		return true, fmt.Sprintf("APPROVAL_REQUIRED: %s. Could not stage for user approval (%v).%s", reason, err, supersededNote(o.approvalSink, toolCallID))
@@ -202,6 +205,11 @@ func (o *orchestrationState) checkConnectorStudioSafety(toolName, toolCallID, ra
 		return false, ""
 	}
 	id, err := o.approvalSink.Stage(toolName, toolCallID, rawInput)
+	// Arguments refused before any card (a test_call that names a tool the
+	// call does not define, say): nothing waits on the user.
+	if refused := stageRefusal(err); refused != "" {
+		return true, refused
+	}
 	if err != nil {
 		o.log().Error("approval stage failed (connector_studio)", "err", err)
 		return true, fmt.Sprintf("APPROVAL_REQUIRED: connector_studio requires user approval. Could not stage (%v).%s", err, supersededNote(o.approvalSink, toolCallID))

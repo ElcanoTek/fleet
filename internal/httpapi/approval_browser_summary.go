@@ -605,6 +605,13 @@ func hideCredentials(v any, hidden []string, keys bool) any {
 			return hiddenValue
 		}
 		return t
+	case json.Number:
+		// A number decoded as written (a test call's arguments): a numeric
+		// credential (a PIN) is hidden like a string one.
+		if contains(t.String()) {
+			return hiddenValue
+		}
+		return t
 	case map[string]any:
 		out := make(map[string]any, len(t))
 		n := 0

@@ -332,3 +332,26 @@ func TestManageTasksShowIsNotStagedByABundleCriticalList(t *testing.T) {
 		t.Fatalf("staged = %v, want exactly the update", sink.staged)
 	}
 }
+
+// And for connector_studio, whose own gates stage its cards: a save whose
+// test_call the stager refused (ADR-0124), and a browser call refused the same
+// way, are refusals the model can fix, not cards to wait on.
+func TestConnectorStudioGatesReportAStageRefusalAsARefusal(t *testing.T) {
+	for _, tc := range []struct {
+		name, input string
+		check       func(o *orchestrationState, tool, call, input string) (bool, string)
+	}{
+		{"save", `{"action":"create_custom_connector","test_call":{"tool_name":"nope"}}`, (*orchestrationState).checkConnectorStudioSafety},
+		{"browser", `{"action":"probe_browser","steps":[{"action":"click","selector":"#go"}],"test_call":{"tool_name":"nope"}}`, (*orchestrationState).checkBrowserSafety},
+	} {
+		o := newOrchestrationState(nil)
+		o.approvalSink = &stagerFake{err: &StageRefusedError{Reason: `test_call.tool_name "nope" is not one of the tools. Nothing was staged for approval and nothing ran`}}
+		blocked, msg := tc.check(o, "connector_studio", "call-1", tc.input)
+		if !blocked || !strings.HasPrefix(msg, "ARGUMENTS_REFUSED: ") || !strings.Contains(msg, "Nothing was staged") {
+			t.Fatalf("%s: blocked=%v msg=%q, want an ARGUMENTS_REFUSED refusal", tc.name, blocked, msg)
+		}
+		if strings.Contains(msg, "APPROVAL_REQUIRED") {
+			t.Fatalf("%s: a refused input was reported as awaiting approval: %q", tc.name, msg)
+		}
+	}
+}
