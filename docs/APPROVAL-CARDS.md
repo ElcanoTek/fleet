@@ -348,6 +348,12 @@ arguments, open strings, `$ref`/`allOf` declarations. A false refusal would
 block a legitimate call outright, which is worse than a card for a call that
 then fails.
 
+`connector_studio` does the same for the refusals its own handler is certain
+to give, such as `test_custom_tool` for a saved tool that types, clicks or
+writes (`CONNECTOR_STUDIO_REFUSED`, which tells the model to call the tool
+directly); [CONNECTOR-BUILDER.md](CONNECTOR-BUILDER.md) lists which checks
+moved and which did not.
+
 ## Honest scope / deliberately not done
 
 - **No approvals-table mode column.** Notify records are tagged by their
