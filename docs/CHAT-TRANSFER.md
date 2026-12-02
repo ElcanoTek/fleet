@@ -63,6 +63,7 @@ made to hold for the whole transfer:
 | Approval timeout | The chat's own timeout override is cleared, so the new owner's approval cards use the default. |
 | Patrols and timers | The previous owner's active and paused schedules in the chat move to the new owner and are **paused**, as are any the new owner already had in the chat as a participant; a fire in flight is revoked. A patrol runs with its owner's connectors, so it runs again only when the new owner resumes it. |
 | Queue | Every queued input in the chat is cancelled. |
+| Resume after approval | Every approval card in the chat armed to start a turn once settled ([RESUME-AFTER-APPROVAL.md](RESUME-AFTER-APPROVAL.md)) is disarmed (`resume_state = 'dropped'`), settled or still waiting, the new owner's own from taking part in the chat included. An armed card is a turn not queued yet, so it goes the way of the queue: a card that times out after the transfer, or one settled just before it, starts no turn the new owner did not ask for. A waiting card can still be decided. |
 
 The transcript, the workspace files (attachments included), the persona, the
 model and the enabled optional connectors are untouched.
@@ -123,9 +124,10 @@ for an admin. The dialog says what goes with the chat and what the person
 giving it away loses, takes the email, and after the transfer says how many
 patrols moved. The chat then leaves the previous owner's lists.
 
-**Tests.** `TestTransferConversation`, `TestTransferConversationRefusals`
-(store, against Postgres), `TestConversationTransferRoute` (who may ask, the
-refusals, the cleanup), and `web/e2e/mocked/transfer-chat.spec.ts` (the menu
+**Tests.** `TestTransferConversation`, `TestTransferConversationRefusals`,
+`TestTransferConversationDropsArmedApprovalResumes` (store, against
+Postgres), `TestConversationTransferRoute` (who may ask, the refusals, the
+cleanup), and `web/e2e/mocked/transfer-chat.spec.ts` (the menu
 item, the dialog's copy, a refusal, the request, the row leaving, the admin
 entry, axe in both themes).
 

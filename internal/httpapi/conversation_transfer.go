@@ -22,8 +22,8 @@ import (
 // (docs/CHAT-TRANSFER.md). The transfer is direct: there is no offer for the
 // new owner to accept. What keeps that safe is in the store
 // (TransferConversation): the chat arrives private, on Manual approval, with
-// its patrols paused, so nothing runs on the new owner's connectors until
-// they start it.
+// its patrols paused, its queue cancelled and no approval card armed to
+// resume, so nothing runs on the new owner's connectors until they start it.
 //
 // A caller who is neither the owner nor an admin gets the same 404 as for a
 // chat that does not exist.
