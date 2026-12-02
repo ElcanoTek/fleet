@@ -48,7 +48,7 @@ func (a *approvalStager) prevalidateConnectorStudioTestCall(toolName, rawInput s
 		}
 	}
 	if err != nil {
-		return &agentcore.StageRefusedError{Reason: fmt.Sprintf("%v. Nothing was staged for approval and nothing ran: fix test_call (or leave it out) and call %s again", err, toolName)}
+		return &agentcore.StageRefusedError{Label: "ARGUMENTS_REFUSED", Reason: fmt.Sprintf("%v. Nothing was staged for approval and nothing ran: fix test_call (or leave it out) and call %s again", err, toolName)}
 	}
 	return nil
 }

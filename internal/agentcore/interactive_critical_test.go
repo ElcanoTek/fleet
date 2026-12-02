@@ -262,6 +262,37 @@ func TestCriticalToolGateReportsAStageRefusalAsARefusal(t *testing.T) {
 	}
 }
 
+// And for connector_studio, through both gates that stage it: a call its
+// handler is certain to refuse (test_custom_tool for a tool that clicks, a
+// probe_browser with an unusable url) reaches the model as a refusal that
+// says what to do, never as a card to wait on.
+func TestConnectorStudioGatesReportAStageRefusalAsARefusal(t *testing.T) {
+	reason := `test_custom_tool only runs read-only tools, and "login" is a mutating/critical tool, so it will not run here. Do not call test_custom_tool for it again: call mcp_acme_login directly; that call goes through its own approval check. Nothing was staged for approval and nothing ran.`
+	for _, raw := range []string{
+		`{"action":"test_custom_tool","name":"acme","tool_name":"login"}`,         // checkConnectorStudioSafety
+		`{"action":"probe_browser","url":"ftp://x","steps":[{"action":"click"}]}`, // checkBrowserSafety
+	} {
+		sink := &stagerFake{err: fmt.Errorf("stage: %w", &StageRefusedError{Reason: reason})}
+		p := NewInteractivePolicy(0, 0, sink, nil)
+		blocked, msg := p.BeforeToolCall("connector_studio", "tc-1", raw)
+		if !blocked || msg != "CONNECTOR_STUDIO_REFUSED: "+reason {
+			t.Fatalf("%s: blocked=%v msg=%q, want the CONNECTOR_STUDIO_REFUSED refusal", raw, blocked, msg)
+		}
+		if len(sink.staged) != 1 {
+			t.Fatalf("%s: staged %d times, want the one refused attempt", raw, len(sink.staged))
+		}
+		// A call the stager accepts still waits on its card.
+		sink.err = nil
+		if blocked, msg := p.BeforeToolCall("connector_studio", "tc-2", raw); !blocked || !strings.HasPrefix(msg, "APPROVAL_REQUIRED") {
+			t.Fatalf("%s: an accepted call did not stage: blocked=%v msg=%q", raw, blocked, msg)
+		}
+	}
+	// Another tool's stage failure keeps its own wording.
+	if got := connectorStudioStageRefusal("playwright_browser", &StageRefusedError{Reason: "x"}); got != "" {
+		t.Fatalf("a playwright_browser refusal was worded as connector_studio's: %q", got)
+	}
+}
+
 // And for an outbound email tool, which the email gate owns.
 func TestEmailGateReportsAStageRefusalAsARefusal(t *testing.T) {
 	o := newOrchestrationState(nil)
@@ -333,10 +364,10 @@ func TestManageTasksShowIsNotStagedByABundleCriticalList(t *testing.T) {
 	}
 }
 
-// And for connector_studio, whose own gates stage its cards: a save whose
-// test_call the stager refused (ADR-0124), and a browser call refused the same
-// way, are refusals the model can fix, not cards to wait on.
-func TestConnectorStudioGatesReportAStageRefusalAsARefusal(t *testing.T) {
+// A save whose test_call the stager refused (ADR-0124), through either
+// connector_studio gate, keeps the ARGUMENTS_REFUSED label the stager gives
+// it: a refusal the model can fix, not a card to wait on.
+func TestConnectorStudioGatesKeepATestCallRefusalsLabel(t *testing.T) {
 	for _, tc := range []struct {
 		name, input string
 		check       func(o *orchestrationState, tool, call, input string) (bool, string)
@@ -345,7 +376,7 @@ func TestConnectorStudioGatesReportAStageRefusalAsARefusal(t *testing.T) {
 		{"browser", `{"action":"probe_browser","steps":[{"action":"click","selector":"#go"}],"test_call":{"tool_name":"nope"}}`, (*orchestrationState).checkBrowserSafety},
 	} {
 		o := newOrchestrationState(nil)
-		o.approvalSink = &stagerFake{err: &StageRefusedError{Reason: `test_call.tool_name "nope" is not one of the tools. Nothing was staged for approval and nothing ran`}}
+		o.approvalSink = &stagerFake{err: &StageRefusedError{Label: "ARGUMENTS_REFUSED", Reason: `test_call.tool_name "nope" is not one of the tools. Nothing was staged for approval and nothing ran`}}
 		blocked, msg := tc.check(o, "connector_studio", "call-1", tc.input)
 		if !blocked || !strings.HasPrefix(msg, "ARGUMENTS_REFUSED: ") || !strings.Contains(msg, "Nothing was staged") {
 			t.Fatalf("%s: blocked=%v msg=%q, want an ARGUMENTS_REFUSED refusal", tc.name, blocked, msg)

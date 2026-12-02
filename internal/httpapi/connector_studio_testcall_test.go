@@ -336,6 +336,11 @@ func TestSaveAndTest_StageRefusesABadTestCall(t *testing.T) {
 		if !strings.Contains(refused.Reason, "Nothing was staged") {
 			t.Errorf("%s: reason %q does not say nothing was staged", name, refused.Reason)
 		}
+		// The model reads it as a refused argument, not as the gate's
+		// CONNECTOR_STUDIO_REFUSED for a call the handler would refuse.
+		if refused.Label != "ARGUMENTS_REFUSED" {
+			t.Errorf("%s: label %q, want ARGUMENTS_REFUSED", name, refused.Label)
+		}
 		if st.n != 0 {
 			t.Errorf("%s: a card was created", name)
 		}

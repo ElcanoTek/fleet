@@ -1782,10 +1782,13 @@ func (s *Server) newTurnStager(ctx context.Context, conv *store.Conversation, us
 		push:              s.push,
 		bg:                &s.background,
 		taskConnectors:    s.chatTaskConnectorsFor(user, conv.ID),
-		groupID:           buf.turnID,
-		modelAllowed:      s.cfg.LockdownAllows,
-		lockdownOnly:      s.cfg.LockdownOnly,
-		inputKind:         buf.inputKind,
+		connectorStudioRefusal: func(c context.Context, p tools.ConnectorStudioParams, kept map[string]bool) error {
+			return s.connectorStudioCertainRefusal(c, user, conv.ID, p, kept)
+		},
+		groupID:      buf.turnID,
+		modelAllowed: s.cfg.LockdownAllows,
+		lockdownOnly: s.cfg.LockdownOnly,
+		inputKind:    buf.inputKind,
 	}
 }
 

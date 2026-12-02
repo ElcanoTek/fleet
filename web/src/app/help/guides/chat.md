@@ -1175,6 +1175,16 @@ credentials instead), Fleet refuses the call rather than sending the
 placeholder or reference text — submit the credential again on a fresh form or
 update the saved connection in **Settings → Connections**.
 
+Some connector calls cannot run whatever you decide, so Fleet turns them down
+at once instead of showing you a card that would only fail after you approve
+it: a test of a saved tool that types, clicks or otherwise changes something
+(the test runs only tools that just read), or a call Fleet would refuse anyway,
+such as one to an address it won't open. The assistant is told why. To try such
+a tool, it calls the tool itself, and that call shows its own card by default.
+If an earlier change to that connection is still waiting on its card, the
+assistant is told the test read the tool as it is saved now, and may ask you to
+approve that change first.
+
 Every connector call shows up in the execution trail as a chip. If a figure looks
 wrong, open the chip and read what the connector actually returned before
 questioning the arithmetic.

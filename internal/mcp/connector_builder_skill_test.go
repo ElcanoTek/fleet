@@ -10,7 +10,7 @@ import (
 
 // TestConnectorBuilderSkillNamesCriticalPlaywrightRules keeps the
 // connector-builder skill's test_custom_tool paragraph in step with
-// isPlaywrightToolSpecCritical: test_custom_tool refuses a critical tool, so
+// IsPlaywrightToolSpecCritical: test_custom_tool refuses a critical tool, so
 // the skill names every step and write verb that makes a playwright tool
 // critical, and the model calls such a tool directly instead of staging a
 // test card that can never run (#1928 QA round).
@@ -34,7 +34,7 @@ func TestConnectorBuilderSkillNamesCriticalPlaywrightRules(t *testing.T) {
 		if !strings.Contains(para, "`"+step+"`") {
 			t.Errorf("skill paragraph does not name the %q step that makes a playwright tool critical", step)
 		}
-		if !isPlaywrightToolSpecCritical(PlaywrightToolSpec{Name: "read", Steps: []playwrightrunner.Step{{Action: step}}}) {
+		if !IsPlaywrightToolSpecCritical(PlaywrightToolSpec{Name: "read", Steps: []playwrightrunner.Step{{Action: step}}}) {
 			t.Errorf("a %q step no longer makes a playwright tool critical", step)
 		}
 	}

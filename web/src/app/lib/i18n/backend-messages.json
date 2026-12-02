@@ -1883,7 +1883,7 @@
       ]
     },
     {
-      "message": "test_custom_tool only executes read-only GET tools directly; {0} uses HTTP {1} — invoke {2} directly so it routes through the approval gate",
+      "message": "test_custom_tool only runs read-only tools, and {0} {1}, so it will not run here. Do not call test_custom_tool for it again: call {2} directly; that call goes through its own approval check",
       "fields": [
         "%q",
         "%s",
@@ -1891,8 +1891,11 @@
       ]
     },
     {
-      "message": "test_custom_tool only executes read-only tools directly; {0} is a mutating/critical tool — invoke {1} directly so it routes through the approval gate",
+      "message": "test_custom_tool only runs read-only tools, and as connector {0} is saved now, {1} {2}, so it will not run here. An earlier change to connector {3} is still waiting for the user's approval, and this answer does not include it: if that change makes the tool read-only, ask the user to approve that change first, then call test_custom_tool again; otherwise call {4} directly; that call goes through its own approval check",
       "fields": [
+        "%q",
+        "%q",
+        "%s",
         "%q",
         "%s"
       ]

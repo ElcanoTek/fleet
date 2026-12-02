@@ -383,9 +383,25 @@ type ApprovalStager interface {
 // EXECUTION REQUIREMENTS line is malformed). It is not a staging failure: there
 // is nothing for the user to approve, and the model can fix the arguments and
 // call again, so the gates report it as a refusal rather than APPROVAL_REQUIRED.
-type StageRefusedError struct{ Reason string }
+//
+// Label, when set, is the word the model's tool result starts with in place of
+// the gate's own (connectorStudioStageRefusal): a connector save whose
+// test_call was refused reads ARGUMENTS_REFUSED, as any refused argument
+// does, not the gate's CONNECTOR_STUDIO_REFUSED.
+type StageRefusedError struct {
+	Reason string
+	Label  string
+}
 
 func (e *StageRefusedError) Error() string { return e.Reason }
+
+// label is e.Label, or def when it names none.
+func (e *StageRefusedError) label(def string) string {
+	if e.Label != "" {
+		return e.Label
+	}
+	return def
+}
 
 // ActionRecorder is the OPTIONAL half of ApprovalStager that a `notify`-mode
 // critical tool needs (#1153): post a card recording that an action ran, rather
