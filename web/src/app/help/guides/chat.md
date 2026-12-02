@@ -1221,8 +1221,11 @@ That is how cards behave by default. A deployment can also put an individual
 tool into **notify** mode, where the call runs first and its card is the record
 of what was done rather than a gate before it — so read the card's buttons, not
 just its presence: a card offering you a decision is holding the action, and one
-that only offers to be dismissed is telling you about it. The rules below are
-about the first kind.
+that only offers to be dismissed is telling you about it. Notify mode never
+covers a message an administrator sends into your chat, a tool on a connection
+you added yourself, or a tool you declined for every later call in the chat:
+those calls are handled like any other action that needs your decision. The
+rules below are about the first kind.
 
 | Card | When it appears | Your choices |
 | --- | --- | --- |

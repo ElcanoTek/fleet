@@ -323,7 +323,7 @@ Cada chamada a um conector aparece como uma etiqueta no registo de execução. S
 
 Quando o assistente quer fazer algo com consequências fora da conversa, para e prepara um cartão. Nada acontece até responder; se ninguém responder, considera-se um não.
 
-É assim que os cartões funcionam por predefinição. Uma instalação também pode colocar uma ferramenta em modo **notificação**, em que a chamada é executada primeiro e o cartão regista o que foi feito em vez de pedir permissão. Leia os botões, não apenas a presença de um cartão: se oferece uma decisão, está a reter a ação; se só permite descartá-lo, está a informar. As regras seguintes referem-se ao primeiro tipo.
+É assim que os cartões funcionam por predefinição. Uma instalação também pode colocar uma ferramenta em modo **notificação**, em que a chamada é executada primeiro e o cartão regista o que foi feito em vez de pedir permissão. Leia os botões, não apenas a presença de um cartão: se oferece uma decisão, está a reter a ação; se só permite descartá-lo, está a informar. O modo notificação nunca se aplica a uma mensagem que um administrador envia para o seu chat, a uma ferramenta de uma ligação que adicionou ou a uma ferramenta que recusou para todas as chamadas seguintes do chat: essas chamadas são tratadas como qualquer outra ação que precisa da sua decisão. As regras seguintes referem-se ao primeiro tipo.
 
 | Cartão | Quando aparece | As suas opções |
 | --- | --- | --- |

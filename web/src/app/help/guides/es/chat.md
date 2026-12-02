@@ -323,7 +323,7 @@ Cada llamada a un conector aparece como una etiqueta en el registro de ejecució
 
 Cuando el asistente quiere hacer algo con consecuencias fuera de la conversación, se detiene y prepara una tarjeta. No ocurre nada hasta que respondas; si nadie responde, se considera un no.
 
-Así funcionan las tarjetas de forma predeterminada. Una instalación también puede poner una herramienta en modo **notificación**, donde la llamada se ejecuta primero y la tarjeta registra lo hecho en vez de pedir permiso. Lee los botones, no solo la presencia de una tarjeta: si ofrece una decisión, está reteniendo la acción; si solo permite descartarla, te está informando. Las reglas siguientes se refieren al primer tipo.
+Así funcionan las tarjetas de forma predeterminada. Una instalación también puede poner una herramienta en modo **notificación**, donde la llamada se ejecuta primero y la tarjeta registra lo hecho en vez de pedir permiso. Lee los botones, no solo la presencia de una tarjeta: si ofrece una decisión, está reteniendo la acción; si solo permite descartarla, te está informando. El modo notificación nunca se aplica a un mensaje que un administrador envía a tu chat, a una herramienta de una conexión que añadiste tú ni a una herramienta que rechazaste para todas las llamadas posteriores del chat: esas llamadas se tratan como cualquier otra acción que necesita tu decisión. Las reglas siguientes se refieren al primer tipo.
 
 | Tarjeta | Cuándo aparece | Tus opciones |
 | --- | --- | --- |

@@ -4,7 +4,10 @@
 package agentcore
 
 import (
+	"bytes"
 	"errors"
+	"fmt"
+	"log/slog"
 	"strings"
 	"testing"
 )
@@ -211,5 +214,44 @@ func TestNotifyModeReportsARefusedCallInsteadOfRunningOrStagingIt(t *testing.T) 
 	}
 	if strings.Contains(msg, "APPROVAL_REQUIRED") || len(sink.recorded) != 0 {
 		t.Fatalf("a refused notify-mode call was staged or recorded: msg=%q recorded=%v", msg, sink.recorded)
+	}
+}
+
+// A notify-mode call the recorder declines (ErrRecordDeclined: an
+// administrator's message, a user-connected server, a session deny) does not
+// run: it is staged like any other critical call, and whatever staging decides
+// is what the model is told. A decline is a decision, not a record failure, so
+// it is not logged as one.
+func TestNotifyModeDeclinedRecordIsStaged(t *testing.T) {
+	t.Cleanup(func() { ConfigureAgentPolicy(testFixturePolicy()) })
+	ConfigureAgentPolicy(AgentPolicy{
+		CriticalToolSuffixes: []string{"deploy_page"},
+		CriticalToolModes:    map[string]string{"deploy_page": ApprovalModeNotify},
+	})
+	declined := fmt.Errorf("%w: an administrator's message", ErrRecordDeclined)
+	for _, tc := range []struct {
+		name, stageID, want string
+	}{
+		{"staged as a card", "appr-1", "APPROVAL_REQUIRED: mcp_pages_deploy_page is a critical action and has been staged for explicit user approval (approval_id=appr-1)"},
+		{"pre-denied by the session", PreDeniedSentinel, "APPROVAL_DENIED: the user pre-denied mcp_pages_deploy_page"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var logs bytes.Buffer
+			sink := &recordingStager{stageID: tc.stageID, recordErr: declined}
+			o := newOrchestrationState(NewLogSession())
+			o.logger.Store(slog.New(slog.NewTextHandler(&logs, nil)))
+			o.setApprovalSink(sink)
+
+			blocked, msg := o.checkCriticalToolApproval("mcp_pages_deploy_page", "call-1", `{"slug":"home"}`)
+			if !blocked || !strings.HasPrefix(msg, tc.want) {
+				t.Fatalf("blocked=%v msg=%q, want it blocked with %q", blocked, msg, tc.want)
+			}
+			if len(sink.recorded) != 0 {
+				t.Fatalf("recorded %v, want nothing for a declined call", sink.recorded)
+			}
+			if strings.Contains(logs.String(), "record failed") {
+				t.Fatalf("a decline was logged as a record failure:\n%s", logs.String())
+			}
+		})
 	}
 }
