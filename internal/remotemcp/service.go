@@ -670,44 +670,46 @@ type AddCustomConnectorInput struct {
 // Playwright browser ("playwright") connector in remote_mcp_servers. If a seat
 // with the same (email, name, account) already exists and is a custom connector,
 // it updates its tools and credentials in place so iterative connector building
-// in chat is seamless.
-func (s *Service) AddCustomConnector(ctx context.Context, in AddCustomConnectorInput) (*store.RemoteMCPServer, error) {
+// in chat is seamless. updated reports which of the two the save did, as the
+// save itself found it (not a lookup made before it), so what the caller tells
+// the user matches what was written.
+func (s *Service) AddCustomConnector(ctx context.Context, in AddCustomConnectorInput) (server *store.RemoteMCPServer, updated bool, err error) {
 	if !s.Enabled() {
-		return nil, ErrDisabled
+		return nil, false, ErrDisabled
 	}
 	name := strings.ToLower(strings.TrimSpace(in.Name))
 	if name == "" {
-		return nil, errors.New("a connector name is required")
+		return nil, false, errors.New("a connector name is required")
 	}
 	if !isValidCustomToolIdentifier(name) {
-		return nil, fmt.Errorf("connector name %q must match ^[a-z0-9][a-z0-9_]{0,48}$", in.Name)
+		return nil, false, fmt.Errorf("connector name %q must match ^[a-z0-9][a-z0-9_]{0,48}$", in.Name)
 	}
 	account, err := store.CanonicalRemoteMCPAccount(in.Account)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	canonURL, err := mcpoauth.ValidateServerURL(in.BaseURL, s.cfg.AllowInsecureHTTP)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	transport := strings.ToLower(strings.TrimSpace(in.Transport))
 	if transport != store.RemoteMCPTransportHTTPTools && transport != store.RemoteMCPTransportPlaywright {
-		return nil, fmt.Errorf("unsupported custom connector transport %q (expected http_tools or playwright)", in.Transport)
+		return nil, false, fmt.Errorf("unsupported custom connector transport %q (expected http_tools or playwright)", in.Transport)
 	}
 	if len(in.CustomTools) == 0 {
-		return nil, errors.New("at least one custom tool definition is required")
+		return nil, false, errors.New("at least one custom tool definition is required")
 	}
 
 	in = s.inheritExistingCustomAuth(ctx, name, account, canonURL, transport, in)
 	authKind, header, query, prefix, err := s.resolveCustomConnectorAuth(in)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 
 	regName := agentcore.RegisteredMCPName(name, account)
 	customTools, err := s.validateCustomConnectorTools(regName, canonURL, transport, authKind, in.CustomTools)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 
 	input := store.RemoteMCPServerInput{
@@ -1025,9 +1027,15 @@ func normalizeCustomHTTPMethod(rawMethod string, idx int, toolName string) (stri
 	}
 }
 
-func (s *Service) upsertCustomConnector(ctx context.Context, email, name, account, shareScope string, input store.RemoteMCPServerInput) (*store.RemoteMCPServer, error) {
+// upsertCustomConnector writes the connector and reports whether it replaced
+// the caller's existing custom connector of the same name and account
+// (updated) or added a new one. A store without UpdateCustomConnector
+// replaces the old row with a new one, which is still an update of that
+// connector to the person who asked for it.
+func (s *Service) upsertCustomConnector(ctx context.Context, email, name, account, shareScope string, input store.RemoteMCPServerInput) (*store.RemoteMCPServer, bool, error) {
 	var srv *store.RemoteMCPServer
 	var err error
+	updated := false
 	existingList, _ := s.store.ListRemoteMCPServers(ctx, email)
 	for _, ex := range existingList {
 		if strings.EqualFold(ex.Name, name) && ex.Account == account &&
@@ -1035,37 +1043,38 @@ func (s *Service) upsertCustomConnector(ctx context.Context, email, name, accoun
 			if updater, ok := s.store.(customConnectorUpdater); ok {
 				srv, err = updater.UpdateCustomConnector(ctx, ex.ID, input)
 				if err != nil {
-					return nil, err
+					return nil, false, err
 				}
 			} else {
 				_ = s.store.DeleteRemoteMCPServer(ctx, email, ex.ID)
 			}
+			updated = true
 			break
 		}
 	}
 	if srv == nil {
 		srv, err = s.store.CreateRemoteMCPServer(ctx, input)
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 	}
 	if strings.EqualFold(strings.TrimSpace(shareScope), "everyone") || strings.TrimSpace(shareScope) == store.GranteeEveryone {
 		if err := s.store.ShareRemoteMCPServer(ctx, email, srv.ID, store.GranteeEveryone); err != nil {
-			return nil, fmt.Errorf("share custom connector with everyone: %w", err)
+			return nil, false, fmt.Errorf("share custom connector with everyone: %w", err)
 		}
 	} else {
 		if err := s.store.UnshareRemoteMCPServer(ctx, email, srv.ID, store.GranteeEveryone); err != nil && !errors.Is(err, store.ErrRemoteMCPNotFound) {
-			return nil, fmt.Errorf("revoke everyone share on custom connector: %w", err)
+			return nil, false, fmt.Errorf("revoke everyone share on custom connector: %w", err)
 		}
 		if shares, err := s.store.ListRemoteMCPSharesByOwner(ctx, email); err == nil {
 			for _, grantee := range shares[srv.ID] {
 				if err := s.store.UnshareRemoteMCPServer(ctx, email, srv.ID, grantee); err != nil && !errors.Is(err, store.ErrRemoteMCPNotFound) {
-					return nil, fmt.Errorf("revoke share %q on custom connector: %w", grantee, err)
+					return nil, false, fmt.Errorf("revoke share %q on custom connector: %w", grantee, err)
 				}
 			}
 		}
 	}
-	return srv, nil
+	return srv, updated, nil
 }
 
 // SetDefaultSeat makes serverID the default seat among the caller's seats of

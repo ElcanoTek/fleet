@@ -213,7 +213,7 @@ func TestSaveAndTest_FailedSaveRunsNoTest(t *testing.T) {
 	// A tool URL on another origin: the save refuses it.
 	args := strings.Replace(f.args(`"test_call":{"tool_name":"archive_item","tool_args":{"id":"c-1"}}`), f.upstream.URL+"/v1/archive", "https://other.example.com/v1/archive", 1)
 	reply := f.run(t, args)
-	if reply["is_err"] != true || !strings.Contains(f.st.result, "create custom connector") {
+	if reply["is_err"] != true || !strings.Contains(f.st.result, "save custom connector") {
 		t.Fatalf("reply = %#v, outcome = %q, want the save's error", reply, f.st.result)
 	}
 	if strings.Contains(f.st.result, "test run") {

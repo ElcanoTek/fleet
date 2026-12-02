@@ -75,7 +75,7 @@ func TestConnectorBuilderOffersTheExistingConnection(t *testing.T) {
 
 	save := func(t *testing.T, name, scope string) *store.RemoteMCPServer {
 		t.Helper()
-		srv, err := rmcp.AddCustomConnector(context.Background(), remotemcp.AddCustomConnectorInput{
+		srv, _, err := rmcp.AddCustomConnector(context.Background(), remotemcp.AddCustomConnectorInput{
 			Email: alice, Name: name, BaseURL: siteURL, Transport: store.RemoteMCPTransportHTTPTools, ShareScope: scope,
 			CustomTools: []store.CustomConnectorTool{{Name: "get_page", Method: "GET", URL: "https://the-internet.herokuapp.com/secure"}},
 		})
@@ -104,7 +104,7 @@ func TestConnectorBuilderOffersTheExistingConnection(t *testing.T) {
 		if len(memStore.shares[srv.ID]) != 0 {
 			t.Errorf("a personal save kept shares %v", memStore.shares[srv.ID])
 		}
-		if _, err := rmcp.AddCustomConnector(context.Background(), remotemcp.AddCustomConnectorInput{
+		if _, _, err := rmcp.AddCustomConnector(context.Background(), remotemcp.AddCustomConnectorInput{
 			Email: alice, Name: "the_internet_login", BaseURL: "https://the-internet.example.com", Transport: store.RemoteMCPTransportHTTPTools,
 			CustomTools: []store.CustomConnectorTool{{Name: "get_page", Method: "GET", URL: "https://the-internet.example.com/secure"}},
 		}); err != nil {

@@ -1117,12 +1117,6 @@
       ]
     },
     {
-      "message": "create custom connector: {0}",
-      "fields": [
-        "%s"
-      ]
-    },
-    {
       "message": "create: {0}",
       "fields": [
         "%w"
@@ -1763,6 +1757,12 @@
       "message": "sanitize xlsx: {0}",
       "fields": [
         "%w"
+      ]
+    },
+    {
+      "message": "save custom connector: {0}",
+      "fields": [
+        "%s"
       ]
     },
     {

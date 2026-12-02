@@ -4462,7 +4462,7 @@
   "couldn’t load image:": "não foi possível carregar a imagem:",
   "couldn’t load image: {0}": "não foi possível carregar a imagem: {0}",
   "count user turns: {0}": "Contar turnos do utilizador: {0}",
-  "create custom connector: {0}": "Criar conector personalizado: {0}",
+  "save custom connector: {0}": "Guardar conector personalizado: {0}",
   "create permission required": "É necessária permissão de criação",
   "create {0}: {1}": "Criar {0}: {1}",
   "create: {0}": "Criar: {0}",
