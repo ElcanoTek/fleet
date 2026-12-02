@@ -350,7 +350,7 @@ agent_policy:
     deploy_page: "Undo with mcp_pages_rollback_page(slug, version_id)."
 ```
 
-Three properties keep this narrow:
+Four properties keep this narrow:
 
 - **Opt-in per suffix.** A tool the bundle does not name keeps blocking, so this
   changes nothing for a deployment that ignores it.
@@ -361,6 +361,14 @@ Three properties keep this narrow:
 - **Recording is load-bearing.** If the transport cannot post the record card, or
   fails to, the call falls back to a blocking approval. Executing unrecorded
   would remove the only thing that makes `notify` defensible.
+- **The conversation can still require a card.** `notify` is the bundle's
+  judgment about its own tool, so it never covers an administrator's message
+  (ADR-0115 stages every critical action for the owner), a tool on a server
+  the user connected (the remote MCP overlay, which only shares the suffix,
+  not the bundle's undo story), or a call the user denied for the rest of the
+  chat. The stager declines the record (`agentcore.ErrRecordDeclined`) and the
+  gate stages the call like any other critical tool, so each of those rules is
+  applied in the one place it is applied for every critical call.
 
 `critical_tool_undo_hints` is bundle-authored on purpose: fleet does not know any
 client's reversal verb and must not invent one. "We can always roll back" is only

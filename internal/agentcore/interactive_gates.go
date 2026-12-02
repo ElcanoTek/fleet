@@ -335,9 +335,14 @@ func (o *orchestrationState) checkCriticalToolApproval(toolName, toolCallID, raw
 			if refused := stageRefusal(err); refused != "" {
 				return true, refused
 			}
-			if err != nil {
+			switch {
+			case errors.Is(err, ErrRecordDeclined):
+				// This call must be asked (an administrator's message, a
+				// user-connected server, a session deny): stage it below, where
+				// that rule is applied.
+			case err != nil:
 				o.log().Warn("notify-mode record failed — falling back to a blocking approval", "tool", toolName, "err", err)
-			} else {
+			default:
 				// A tool in critical_tool_result_cards: its record waits for the
 				// call's result, to show the outcome card it carries
 				// (recordToolResult hands it over). Display only.

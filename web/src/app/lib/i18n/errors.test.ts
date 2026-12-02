@@ -44,3 +44,12 @@ it("translates an account deletion's refusals and its warnings of steps left", (
     localizeError("removing the account's uploads failed: disk full; the server's hourly maintenance pass tries again", "pt"),
   ).toBe("não foi possível eliminar os ficheiros carregados da conta: disk full; a manutenção horária do servidor volta a tentar");
 });
+
+it("translates the archived chat refusals of starting, resuming and running a patrol", () => {
+  expect(localizeError("this chat is archived; unarchive it before starting a patrol or timer", "es"))
+    .toBe("este chat está archivado; desarchívalo antes de iniciar una patrulla o un temporizador");
+  expect(localizeError("this chat is archived; unarchive it before starting a patrol or timer", "pt"))
+    .toBe("este chat está arquivado; desarquive-o antes de iniciar uma patrulha ou um temporizador");
+  expect(localizeError("this chat is archived; unarchive it before running a patrol or timer", "es"))
+    .toBe("este chat está archivado; desarchívalo antes de ejecutar una patrulla o un temporizador");
+});

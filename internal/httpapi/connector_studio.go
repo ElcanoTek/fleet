@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -1138,6 +1139,29 @@ func sharedConnectorReauthHint(name, owner string) string {
 	return fmt.Sprintf("The shared '%s' connection (owned by %s) requires re-authentication (status: login_required). Stop immediately and tell the user to ask %s to re-sign in to '%s' in Settings → Connections (/settings/connections), or to connect their own '%s' account — do NOT fall back to unrelated shared report tools or other users' data as a substitute.", name, owner, owner, name, name)
 }
 
+// ownConnectionScope names how one of the caller's own connections is shared,
+// for search_catalog's existing_connections: "everyone" when it is shared with
+// everyone, else "people" when it is shared with named people, else
+// "personal"; people counts the named grantees.
+func ownConnectionScope(grantees []string) (scope string, people int) {
+	everyone := false
+	for _, g := range grantees {
+		if g == store.GranteeEveryone {
+			everyone = true
+		} else {
+			people++
+		}
+	}
+	switch {
+	case everyone:
+		return "everyone", people
+	case people > 0:
+		return "people", people
+	default:
+		return "personal", 0
+	}
+}
+
 func (s *Server) connectorStudioSearchCatalog(ctx context.Context, user, query string) (any, error) {
 	q := strings.ToLower(strings.TrimSpace(query))
 	tokens := strings.Fields(q)
@@ -1197,7 +1221,24 @@ func (s *Server) connectorStudioSearchCatalog(ctx context.Context, user, query s
 	var existing []map[string]any
 	var reauthHints []string
 	if s.remoteMCP != nil && s.remoteMCP.Enabled() && user != "" {
+		// mounted holds, per registered name, the seat the caller's chats
+		// mount, as the resolver picks it (status, the Settings →
+		// Connections switch, own before shared, one seat per name): a
+		// shared connection under that name that is not this seat is not
+		// what the caller's chats use.
+		mounted := map[string]agent.RemoteMCPConn{}
+		if conns, err := s.remoteMCP.ConnectedServersForUser(ctx, user); err == nil {
+			for _, c := range conns {
+				mounted[agentcore.RegisteredMCPName(c.Name, c.Account)] = c
+			}
+		}
 		if own, err := s.remoteMCP.ListServers(ctx, user); err == nil {
+			// The caller's own connections say how they are shared, so the
+			// model can tell the user, and knows that a same-name save of
+			// one with any share_scope but "everyone" makes it personal
+			// (upsertCustomConnector removes every share). When the shares
+			// cannot be read, scope is left out rather than guessed.
+			shares, sharesErr := s.remoteMCP.SharesByOwner(ctx, user)
 			for _, srv := range own {
 				if matchesQuery(srv.Name, srv.Account, srv.URL, srv.Transport) {
 					entry := map[string]any{
@@ -1209,7 +1250,13 @@ func (s *Server) connectorStudioSearchCatalog(ctx context.Context, user, query s
 						"transport":         srv.Transport,
 						"status":            srv.Status,
 						"custom_tool_count": len(srv.CustomTools),
-						"scope":             "personal",
+					}
+					if sharesErr == nil {
+						scope, people := ownConnectionScope(shares[srv.ID])
+						entry["scope"] = scope
+						if people > 0 {
+							entry["shared_with_people"] = people
+						}
 					}
 					if strings.EqualFold(strings.TrimSpace(srv.Status), "login_required") {
 						hint := connectorReauthHint(srv.Name)
@@ -1235,7 +1282,14 @@ func (s *Server) connectorStudioSearchCatalog(ctx context.Context, user, query s
 						"scope":             "shared",
 						"owner":             srv.UserEmail,
 					}
-					if strings.EqualFold(strings.TrimSpace(srv.Status), "login_required") {
+					// A hidden row is not the one the caller's chats use, so its
+					// sign-in state is not theirs to act on: no reauth hint.
+					inUse, ok := mounted[agentcore.RegisteredMCPName(srv.Name, srv.Account)]
+					hidden := ok && inUse.ID != srv.ID
+					if hidden {
+						entry["hidden_by"] = cmp.Or(inUse.Owner, "own")
+					}
+					if !hidden && strings.EqualFold(strings.TrimSpace(srv.Status), "login_required") {
 						hint := sharedConnectorReauthHint(srv.Name, srv.UserEmail)
 						entry["hint"] = hint
 						reauthHints = append(reauthHints, hint)
@@ -1251,7 +1305,7 @@ func (s *Server) connectorStudioSearchCatalog(ctx context.Context, user, query s
 		"catalog_matches":      catalogMatches,
 		"bundled_matches":      bundledMatches,
 		"existing_connections": existing,
-		"tier_guidance":        "Tier 1 (Preferred): If an official MCP server exists in catalog_matches, connect it with action='connect_mcp'. Tier 2 (API Wrapper): If the service has a REST/GraphQL/JSON API (or you discover one via action='probe_http', a read-only playwright_browser run with capture_network=true, or action='probe_browser' after login steps), build a custom 'http_tools' connector with action='create_custom_connector'. Tier 3 (Browser Automation Fallback): If the site has no usable API, learn its selectors with a read-only playwright_browser run (inspect_dom=true, no fill/click/press/select steps; no approval card by default), use action='probe_browser' only to see the page after login steps (or action='start_copilot_session' if login hits CAPTCHA/2FA), and build a custom 'playwright' connector with action='create_custom_connector'.",
+		"tier_guidance":        "Existing connections first: existing_connections lists connections the user can already use whose name, account, URL or transport contains a word of the query (scope 'personal', 'people' or 'everyone' is the user's own, 'shared' is someone else's, named in owner; a 'shared' one with hidden_by is not the one the user's chats use: the connection of the same name and account that hidden_by names (own, or another owner) is, so offer that one instead). If one is for the same site or service (compare the host of its url with the site the user named), do not build another one silently: tell the user it exists (name and scope) and ask whether to use it as is (only when its status is 'connected': no new connector and no credentials form; its tools work in a chat where it is switched on in the Tools menu; any other status needs a sign-in or a fix in Settings → Connections first), update it (only the user's own custom connector: create_custom_connector with the same name and account replaces it in place; share_scope='everyone' keeps or makes it shared with everyone, and any other share_scope, or none, removes every share it has), or create a separate one under a new name. A save under a 'shared' connection's name and account does not change it: it makes the user's own copy, with none of the owner's credentials, which takes its place in the user's chats and scheduled tasks. Tier 1 (Preferred): If an official MCP server exists in catalog_matches, connect it with action='connect_mcp'. Tier 2 (API Wrapper): If the service has a REST/GraphQL/JSON API (or you discover one via action='probe_http', a read-only playwright_browser run with capture_network=true, or action='probe_browser' after login steps), build a custom 'http_tools' connector with action='create_custom_connector'. Tier 3 (Browser Automation Fallback): If the site has no usable API, learn its selectors with a read-only playwright_browser run (inspect_dom=true, no fill/click/press/select steps; no approval card by default), use action='probe_browser' only to see the page after login steps (or action='start_copilot_session' if login hits CAPTCHA/2FA), and build a custom 'playwright' connector with action='create_custom_connector'.",
 	}
 	if len(reauthHints) > 0 {
 		out["reauth_required_hint"] = strings.Join(reauthHints, " ")
