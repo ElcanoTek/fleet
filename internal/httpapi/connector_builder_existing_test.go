@@ -153,18 +153,18 @@ func TestConnectorBuilderOffersTheExistingConnection(t *testing.T) {
 			}
 			for _, e := range res.(map[string]any)["existing_connections"].([]map[string]any) {
 				if e["scope"] == "shared" {
-					return e["hidden_by_own"]
+					return e["hidden_by"]
 				}
 			}
 			t.Fatal("search_catalog lost bob's herokuapp_portal")
 			return nil
 		}
-		if got := bobsHidden(t); got != true {
-			t.Errorf("bob's herokuapp_portal, hidden by alice's own, has hidden_by_own %v", got)
+		if got := bobsHidden(t); got != "own" {
+			t.Errorf("bob's herokuapp_portal, hidden by alice's own, has hidden_by %v", got)
 		}
 		memStore.servers[srv.ID].Status = store.RemoteMCPStatusError
 		if got := bobsHidden(t); got != nil {
-			t.Errorf("bob's herokuapp_portal is mounted while alice's own is in error, but has hidden_by_own %v", got)
+			t.Errorf("bob's herokuapp_portal is mounted while alice's own is in error, but has hidden_by %v", got)
 		}
 	})
 
@@ -184,22 +184,12 @@ func TestConnectorBuilderOffersTheExistingConnection(t *testing.T) {
 		}
 	})
 
+	t.Run("of two shared connections with one name, the one not in use is marked", func(t *testing.T) {
+		checkDuplicateSharedConnections(t, s, conv, memStore, alice)
+	})
+
 	t.Run("unreadable shares leave scope out", func(t *testing.T) {
-		s := &Server{store: chatSt, remoteMCP: remotemcp.NewService(sharesErrStore{memStore}, remotemcp.Config{PublicBaseURL: "https://fleet.example.com"})}
-		res, err := s.newConnectorStudioHandler(conv, alice)(context.Background(), tools.ConnectorStudioParams{
-			Action: tools.ConnectorStudioActionSearchCatalog,
-			Query:  "the_internet_api",
-		})
-		if err != nil {
-			t.Fatalf("search_catalog: %v", err)
-		}
-		existing, _ := res.(map[string]any)["existing_connections"].([]map[string]any)
-		if len(existing) != 1 {
-			t.Fatalf("want alice's the_internet_api, got %#v", existing)
-		}
-		if scope, ok := existing[0]["scope"]; ok {
-			t.Errorf("scope %v reported for a connection whose shares could not be read", scope)
-		}
+		checkUnreadableShares(t, chatSt, conv, memStore, alice)
 	})
 }
 
@@ -233,7 +223,7 @@ func checkExistingConnectionGuidance(t *testing.T) {
 		"do not build another one silently", "`name` and `scope`",
 		"**Use it as it is**", "No new connector and no credentials form", "**Tools** menu",
 		"**Update it**", "same `name` and `account`", "in place", "whole `custom_tools` list",
-		"transport stays the same", "same scheme, host and port", "when its `status` is `connected`", "`needs_reauth`", "changes the transport", "`session_id`", "`hidden_by_own: true`", "replaces all the stored credentials",
+		"transport stays the same", "same scheme, host and port", "when its `status` is `connected`", "`needs_reauth`", "changes the transport", "`session_id`", "`hidden_by`", "replaces all the stored credentials",
 		`share_scope="everyone"`, "or none, makes it personal", "removes every share", "**Settings → Connections**",
 		"**Create a separate one**", "new `name`", "can only be changed by its owner", "takes the shared one's place", "none of the owner's credentials", "drops them",
 	} {
@@ -245,7 +235,7 @@ func checkExistingConnectionGuidance(t *testing.T) {
 	desc := tools.NewConnectorStudioTool().Info().Description
 	for _, want := range []string{
 		"existing_connections", "do not build another one silently", "use it as is",
-		"same 'name' and 'account'", "in place", "share_scope='everyone' keeps or makes it shared", "none of the owner's credentials", "a change of transport, scheme, host or port drops them", "hidden_by_own=true", "when its status is 'connected'", "'needs_reauth'",
+		"same 'name' and 'account'", "in place", "share_scope='everyone' keeps or makes it shared", "none of the owner's credentials", "a change of transport, scheme, host or port drops them", "'hidden_by'", "when its status is 'connected'", "'needs_reauth'",
 		"or none, makes it personal", "'people'", "Settings → Connections",
 		"new 'name'", "only be changed by its owner", "takes its place",
 	} {
@@ -260,7 +250,7 @@ func checkExistingConnectionGuidance(t *testing.T) {
 func checkExistingConnectionsResult(t *testing.T, out map[string]any, bob string) {
 	t.Helper()
 	g, _ := out["tier_guidance"].(string)
-	for _, want := range []string{"do not build another one silently", "'people'", "same name and account", "or none, removes every share", "none of the owner's credentials", "takes its place", "hidden_by_own", "only when its status is 'connected'"} {
+	for _, want := range []string{"do not build another one silently", "'people'", "same name and account", "or none, removes every share", "none of the owner's credentials", "takes its place", "hidden_by", "only when its status is 'connected'"} {
 		if !strings.Contains(g, want) {
 			t.Errorf("tier_guidance does not say %q", want)
 		}
@@ -279,7 +269,63 @@ func checkExistingConnectionsResult(t *testing.T, out map[string]any, bob string
 	if people := byName["the_internet_api"]; people["scope"] != "people" || people["shared_with_people"] != 2 {
 		t.Errorf("alice's own connection shared with carol and dave: scope %v, shared_with_people %v", people["scope"], people["shared_with_people"])
 	}
-	if theirs := byName["herokuapp_portal"]; theirs["scope"] != "shared" || theirs["owner"] != bob || theirs["hidden_by_own"] != nil {
-		t.Errorf("bob's connection shared with alice: scope %v, owner %v, hidden_by_own %v", theirs["scope"], theirs["owner"], theirs["hidden_by_own"])
+	if theirs := byName["herokuapp_portal"]; theirs["scope"] != "shared" || theirs["owner"] != bob || theirs["hidden_by"] != nil {
+		t.Errorf("bob's connection shared with alice: scope %v, owner %v, hidden_by %v", theirs["scope"], theirs["owner"], theirs["hidden_by"])
+	}
+}
+
+// checkDuplicateSharedConnections shares two connections of one name with
+// alice: the resolver mounts one, and search_catalog marks the other with the
+// owner of the one in use.
+func checkDuplicateSharedConnections(t *testing.T, s *Server, conv *store.Conversation, memStore *memRemoteMCPStore, alice string) {
+	for _, owner := range []string{"erin@example.com", "frank@example.com"} {
+		id := "srv-dup-" + owner
+		memStore.servers[id] = &store.RemoteMCPServer{
+			ID: id, UserEmail: owner, Name: "dup_portal", URL: "https://dup.example.com",
+			Transport: store.RemoteMCPTransportHTTPTools, Status: store.RemoteMCPStatusConnected, AuthKind: store.RemoteMCPAuthOpen,
+		}
+		memStore.shares[id] = []string{store.GranteeEveryone}
+	}
+	res, err := s.newConnectorStudioHandler(conv, alice)(context.Background(), tools.ConnectorStudioParams{
+		Action: tools.ConnectorStudioActionSearchCatalog,
+		Query:  "dup_portal",
+	})
+	if err != nil {
+		t.Fatalf("search_catalog: %v", err)
+	}
+	rows := res.(map[string]any)["existing_connections"].([]map[string]any)
+	if len(rows) != 2 {
+		t.Fatalf("want erin's and frank's dup_portal, got %#v", rows)
+	}
+	var hidden, inUse []map[string]any
+	for _, e := range rows {
+		if e["hidden_by"] != nil {
+			hidden = append(hidden, e)
+		} else {
+			inUse = append(inUse, e)
+		}
+	}
+	if len(hidden) != 1 || len(inUse) != 1 || hidden[0]["hidden_by"] != inUse[0]["owner"] {
+		t.Errorf("want one row marked hidden_by the other's owner, got %#v", rows)
+	}
+}
+
+// checkUnreadableShares leaves scope out of alice's own rows when her shares
+// cannot be read.
+func checkUnreadableShares(t *testing.T, chatSt *fakeChatStore, conv *store.Conversation, memStore *memRemoteMCPStore, alice string) {
+	s := &Server{store: chatSt, remoteMCP: remotemcp.NewService(sharesErrStore{memStore}, remotemcp.Config{PublicBaseURL: "https://fleet.example.com"})}
+	res, err := s.newConnectorStudioHandler(conv, alice)(context.Background(), tools.ConnectorStudioParams{
+		Action: tools.ConnectorStudioActionSearchCatalog,
+		Query:  "the_internet_api",
+	})
+	if err != nil {
+		t.Fatalf("search_catalog: %v", err)
+	}
+	existing, _ := res.(map[string]any)["existing_connections"].([]map[string]any)
+	if len(existing) != 1 {
+		t.Fatalf("want alice's the_internet_api, got %#v", existing)
+	}
+	if scope, ok := existing[0]["scope"]; ok {
+		t.Errorf("scope %v reported for a connection whose shares could not be read", scope)
 	}
 }
