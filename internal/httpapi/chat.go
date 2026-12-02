@@ -1785,6 +1785,9 @@ func (s *Server) newTurnStager(ctx context.Context, conv *store.Conversation, us
 		connectorStudioRefusal: func(c context.Context, p tools.ConnectorStudioParams, kept map[string]bool) error {
 			return s.connectorStudioCertainRefusal(c, user, conv.ID, p, kept)
 		},
+		playwrightBrowserRefusal: func(c context.Context, p tools.PlaywrightBrowserParams) error {
+			return s.playwrightBrowserCertainRefusal(c, user, conv.ID, p)
+		},
 		groupID:      buf.turnID,
 		modelAllowed: s.cfg.LockdownAllows,
 		lockdownOnly: s.cfg.LockdownOnly,

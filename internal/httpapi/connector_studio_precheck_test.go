@@ -240,6 +240,8 @@ func TestStageRefusesCertainConnectorStudioRefusalsBeforeACard(t *testing.T) {
 		{`{"action":"create_custom_connector","name":"acme_x","transport":"grpc","custom_tools":[{"name":"a"}]}`, "transport must be"},
 		{`{"action":"test_custom_tool","name":"acme_portal"}`, errTestCustomToolArgs.Error()},
 		{`{"action":"probe_http","url":"https://api.acme.example/items","headers":{"X-Key":"[REDACTED]"}}`, tools.ErrRedactionMarkerArgument.Error()},
+		// The vault holds no such field (connector_studio_secret_precheck_test.go has the rest).
+		{`{"action":"probe_http","url":"https://api.acme.example/items","secret_ref":"$secret:api_key"}`, `no vaulted secret from the "api_key" field`},
 	} {
 		a, st, _ := newPrecheckStager(t)
 		_, err := a.Stage(tools.ConnectorStudioToolName, "call-1", tc.raw)
@@ -250,8 +252,7 @@ func TestStageRefusesCertainConnectorStudioRefusalsBeforeACard(t *testing.T) {
 	}
 
 	for _, raw := range []string{
-		`{"action":"probe_http","url":"https://api.acme.example/items","secret_ref":"$secret:api_key"}`,  // the vault is the handler's to check
-		`{"action":"probe_browser","session_id":"sess-1","steps":[{"action":"click","selector":"#go"}]}`, // so is the live session
+		`{"action":"probe_browser","session_id":"sess-1","steps":[{"action":"click","selector":"#go"}]}`, // the live session is the handler's to check
 		`{"action":"create_custom_connector","name":"acme_x","share_scope":"everyone","custom_tools":[{"name":"a","url":"https://x.example"}]}`,
 		`{"action":"connect_mcp","name":"slack","url":"https://mcp.slack.com/mcp"}`,
 	} {
