@@ -56,7 +56,10 @@ view and pinned notes are [ADR-0117](adr/0117-helping-a-chats-people.md)). Opera
   for the browser. A chat's requests are carried out one at a time, in the
   order they were made: by a sequence number the database assigns on insert
   (`seq`, migration 0216; `created_at` holds whole seconds and the id is
-  random, so neither orders two requests made in the same second). A request
+  random, so neither orders two requests made in the same second). The
+  migration numbers the requests already recorded in the order the previous
+  release carried them out (`created_at`, then id), so requests still pending
+  at the upgrade keep their order. A request
   is claimed or queued only when no earlier request for its chat is still
   pending or running, so a second server process, or the browser path
   racing the scheduler sweep, cannot overtake one that is under way. One

@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/ElcanoTek/fleet/internal/agent"
+	"github.com/ElcanoTek/fleet/internal/migrations"
 )
 
 func entry(t *testing.T, role, typ string, content any) agent.HistoryEntry {
@@ -238,6 +240,91 @@ func TestAdminRequests_PendingInCreationOrder(t *testing.T) {
 			t.Fatalf("settle %s = %v, %v", id, ok, err)
 		}
 	}
+}
+
+// Requests still pending when a server upgrades to the release that orders
+// them by seq keep the order the previous release carried them out in
+// (created_at, then id), whatever order their rows sit in on disk, and a
+// request made after the upgrade comes after all of them.
+func TestAdminRequests_UpgradeKeepsTheOrderOfPendingRequests(t *testing.T) {
+	t.Parallel()
+	dsn := emptyTestDSN(t)
+	ctx := context.Background()
+	raw, err := sql.Open("pgx", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = raw.Close() })
+	if err := migrations.UpTo(ctx, raw, versionBeforeAdminRequestOrder(t)); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().Unix()
+	if _, err := raw.Exec(`INSERT INTO core.users (email, password_hash, created_at, updated_at) VALUES ('owner@client.example', 'x', $1, $1)`, now); err != nil {
+		t.Fatal(err)
+	}
+	const chatID = "0c4a7d2e-5b1f-4e8a-9c3d-2f6b8a1e7d40"
+	if _, err := raw.Exec(`INSERT INTO chat.conversations (id, user_email, title, created_at, updated_at) VALUES ($2, 'owner@client.example', 't', $1, $1)`, now, chatID); err != nil {
+		t.Fatal(err)
+	}
+	// An archive, then (in one later second) an unarchive and a message,
+	// inserted last to first so the rows' order on disk is the reverse.
+	older := []struct{ id, kind, payload string }{
+		{"req-c", "archive", "archive"},
+		{"req-a", "archive", "unarchive"},
+		{"req-b", "message", "after the restore"},
+	}
+	for i := len(older) - 1; i >= 0; i-- {
+		r, at := older[i], now-1
+		if i == 0 {
+			at = now - 3
+		}
+		if _, err := raw.Exec(`INSERT INTO chat.admin_requests (id, created_at, updated_at, actor, via, kind, conversation_id, payload, reason)
+			VALUES ($1, $2, $2, $3, 'cli', $4, $5, $6, 'r')`, r.id, at, cliAdmin.Email, r.kind, chatID, r.payload); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	s, err := Open(dsn, testPool()) // runs the migration that adds seq
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	later, err := s.CreateAdminRequest(ctx, AdminRequestInput{Actor: cliAdmin, Kind: AdminRequestStop, ConversationID: chatID, Reason: "r"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"req-c", "req-a", "req-b", later.ID} {
+		pending, err := s.ListPendingAdminRequests(ctx, 10)
+		if err != nil || len(pending) != 1 || pending[0].ID != id {
+			t.Fatalf("pending = %+v, %v; want only %s", pending, err, id)
+		}
+		if ok, err := s.FinishAdminRequest(ctx, id, AdminRequestDone, "done"); err != nil || !ok {
+			t.Fatalf("settle %s = %v, %v", id, ok, err)
+		}
+	}
+}
+
+// versionBeforeAdminRequestOrder is the migration just before the one that
+// adds chat.admin_requests.seq, found by name so a renumbering at rebase needs
+// no edit.
+func versionBeforeAdminRequestOrder(t *testing.T) int {
+	t.Helper()
+	set, err := migrations.Embedded()
+	if err != nil {
+		t.Fatal(err)
+	}
+	prev := 0
+	for _, m := range set.All() {
+		if strings.HasSuffix(m.Name, "_admin_request_order") {
+			if prev == 0 {
+				t.Fatal("the admin_request_order migration has no predecessor")
+			}
+			return prev
+		}
+		prev = m.Version
+	}
+	t.Fatal("no admin_request_order migration in the embedded set")
+	return 0
 }
 
 // A chat whose requests wait behind one that is still running (a long
