@@ -323,7 +323,7 @@ above fails otherwise.
 - [`CONFIG-RELOAD.md`](CONFIG-RELOAD.md) — Config hot-reload (#286)
 - [`CONFIGURATION.md`](CONFIGURATION.md) — Configuration reference: every environment variable (generated)
 - [`CONNECTION-SHARING.md`](CONNECTION-SHARING.md) — Sharing a remote MCP connection
-- [`CONNECTOR-BUILDER.md`](CONNECTOR-BUILDER.md) — Connector Builder (`/connector-builder`), Custom Connector Runtime (`http_tools` & `playwright`), and Co-Piloted Live Browser View
+- [`CONNECTOR-BUILDER.md`](CONNECTOR-BUILDER.md) — Connector Builder (`/connector-builder`), Custom Connector Runtime (`http_tools` & `playwright`), and Co-Piloted Live Browser View; saving a connector and test-running one of its tools on one card (ADR-0124)
 - [`CONNECTOR-ONBOARDING.md`](CONNECTOR-ONBOARDING.md) — Connector-directory onboarding — guided setup, API keys, BYO OAuth clients
 - [`CONNECTOR-PREFS.md`](CONNECTOR-PREFS.md) — Unified connector enablement — availability, selection, binding
 - [`MULTI-ACCOUNT-CHATS.md`](MULTI-ACCOUNT-CHATS.md) — Several accounts of one connector in one chat: storage, the picker checklist, what the assistant is told, approval cards

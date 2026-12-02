@@ -121,7 +121,7 @@ Pass `"$secret:password"` directly in `secret_ref` or `password_ref` on `connect
   - Inspect the status code and JSON body preview to design accurate tool endpoints and schemas.
 
 - **For Websites & Portals (`probe_browser`)**:
-  - A read-only `playwright_browser` run (Step 1) is usually enough to learn a page's selectors. Use `probe_browser` only when you must see the page after login steps that fill and submit the form; it stages a card. You do not need to rehearse a plain login before saving: the saved tool's first run is its test (Step 5).
+  - A read-only `playwright_browser` run (Step 1) is usually enough to learn a page's selectors. Use `probe_browser` only when you must see the page after login steps that fill and submit the form; it stages a card. You do not need to rehearse a plain login before saving: attach the login tool's test to the save as `test_call` (Step 4), so the one save card runs it.
   - Call `connector_studio(action="probe_browser", url="...", username_ref="...", password_ref="$secret:password", inspect_dom=true, capture_network=true, steps=[...])`.
   - Check `network_calls` in the result! Many web portals fetch clean JSON from an internal `/api/...` or `/graphql` endpoint after login. If you spot a clean API call, prefer wrapping that API or extracting straight from it.
   - Use `{{USERNAME}}` and `{{PASSWORD}}` inside Playwright step `value` fields (e.g. `{"action": "fill", "selector": "input[type=email]", "value": "{{USERNAME}}"}`, `{"action": "fill", "selector": "input[type=password]", "value": "{{PASSWORD}}"}`, `{"action": "click", "selector": "button[type=submit]"}`).
@@ -154,10 +154,11 @@ Pass `"$secret:password"` directly in `secret_ref` or `password_ref` on `connect
   - Define declarative `steps` (`goto`, `fill`, `click`, `wait_for`, `press`, `select`, `extract`, `sleep`).
   - Include at least one `extract` step (`mode: "text"`, `"table_json"`, `"html"`, or `"attribute"`) so the tool returns structured data from the page.
   - Pass `session_id` if the user authenticated in a Co-Pilot Live Browser session so their `storage_state` cookies are sealed into the connector.
+- **Save and test on one card (`test_call`)**: to verify the connector as you save it, above all a tool `test_custom_tool` would refuse (Step 5: a login that fills and submits a form, say), add `"test_call": {"tool_name": "<one of this call's custom_tools>", "tool_args": {...}}` to `create_custom_connector`. The one approval card then says it saves the connector and test-runs that tool once with those arguments, and the result of both comes back together, so do not also stage `test_custom_tool` or a direct call for that check. A failed test still leaves the connector saved: fix the tool and save again with a new `test_call`. That approval covers only this one run; later calls of the connector's tools are approved as they would be without it.
 
 ### Step 5 — Verify End-to-End with `test_custom_tool`
 
-Always test every custom connector you create before finishing: a read-only tool with `test_custom_tool`, or, when it has none, one of its own tools called directly (see below):
+Always test every custom connector you create before finishing: a `test_call` on the save (Step 4) counts, and needs no card of its own. Otherwise test a read-only tool with `test_custom_tool`, or, when it has none, one of its own tools called directly (see below):
 ```json
 {
   "action": "test_custom_tool",
@@ -166,7 +167,7 @@ Always test every custom connector you create before finishing: a read-only tool
   "tool_args": {}
 }
 ```
-`test_custom_tool` runs read-only tools only: an `http_tools` tool that uses `GET`, or a `playwright` tool with no `fill`, `click`, `press` or `select` step whose name does not start or end with a write verb (`create`, `update`, `delete`, `remove`, `destroy`, `submit`, `write`). Any other tool is refused there, so do not call `test_custom_tool` on it. Call the connector's own tool (`mcp_<name>_<tool>`, e.g. a login tool that fills and submits a form) directly instead: it goes through the approval gate on its own, and its result is the test.
+`test_custom_tool` runs read-only tools only: an `http_tools` tool that uses `GET`, or a `playwright` tool with no `fill`, `click`, `press` or `select` step whose name does not start or end with a write verb (`create`, `update`, `delete`, `remove`, `destroy`, `submit`, `write`). Any other tool is refused there, so do not call `test_custom_tool` on it. Call the connector's own tool (`mcp_<name>_<tool>`, e.g. a login tool that fills and submits a form) directly instead: it goes through the approval gate on its own, and its result is the test. When you are saving the connector anyway, attach that test to the save as `test_call` (Step 4) instead, so one card covers both.
 
 If `test_custom_tool` reports an error (e.g., a selector timed out or an endpoint path was wrong), fix the tool definition and call `create_custom_connector` again (calling `create_custom_connector` with the same `name` updates the custom connector in place) and re-test until it succeeds!
 

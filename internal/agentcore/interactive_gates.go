@@ -226,13 +226,14 @@ func (o *orchestrationState) checkConnectorStudioSafety(toolName, toolCallID, ra
 // handler is certain to refuse, such as test_custom_tool for a tool that
 // types or clicks), or "" for any other outcome and any other tool. Nothing
 // waits on the user, so it must not read as APPROVAL_REQUIRED: the reason says
-// what to do instead.
+// what to do instead. A refusal that names its own Label (a save's test_call
+// the stager refused, ADR-0124: ARGUMENTS_REFUSED) keeps it.
 func connectorStudioStageRefusal(toolName string, err error) string {
 	var refused *StageRefusedError
 	if toolName != toolNameConnectorStudio || !errors.As(err, &refused) {
 		return ""
 	}
-	return "CONNECTOR_STUDIO_REFUSED: " + refused.Reason
+	return refused.label("CONNECTOR_STUDIO_REFUSED") + ": " + refused.Reason
 }
 
 // checkChatPatrolSafety stages chat_patrol 'create' and 'update' calls for

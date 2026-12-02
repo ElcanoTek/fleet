@@ -1147,6 +1147,10 @@ func (a *approvalStager) stage(toolName, toolCallID, rawInput string, critical b
 	if err := a.prevalidateConnectorStudio(toolName, rawInput); err != nil {
 		return "", err
 	}
+	// A connector save's test_call that could not run as its card would say.
+	if err := a.prevalidateConnectorStudioTestCall(toolName, rawInput); err != nil {
+		return "", err
+	}
 	if sentinel, ok := a.tryPreResolveBeforeMaterialize(toolName, rawInput); ok {
 		return sentinel, nil
 	}

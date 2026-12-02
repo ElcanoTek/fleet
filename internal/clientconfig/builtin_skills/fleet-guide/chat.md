@@ -1156,6 +1156,14 @@ the assistant closes it, after 10 minutes without activity, when Fleet restarts,
 or when Fleet needs its place for a newer session; its link then opens a page
 saying the session is no longer available, and the assistant can open a new one.
 
+The card that saves a connector can also try it once. It then reads **Save
+connector "…" and test-run "…" once** and shows that test's arguments under
+**Details**. Approving saves the connector and, only if the save worked, runs
+that one tool with exactly those arguments; the card's result shows both. The
+card approves only that one run: later uses of the connector's tools ask or
+not as they would without it (by default, one that changes something, such as
+a login, asks every time).
+
 When the live browser view can't do something you ask, a short note at its top
 says so, and for an address it won't open (one that isn't a web page, say), why.
 

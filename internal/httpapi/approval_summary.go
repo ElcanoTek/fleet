@@ -127,6 +127,10 @@ func summarizeApprovalInput(toolName, rawInput, convID string) map[string]any {
 	// the one card class whose entire job is telling the user what is about to
 	// happen.
 	if toolName == tools.ConnectorStudioToolName || toolName == tools.PlaywrightBrowserToolName {
+		// A connector save that also runs one test says both (ADR-0124).
+		if save := summarizeConnectorSaveAndTest(toolName, rawInput); save != nil {
+			return save
+		}
 		if browser := summarizeBrowserInput(toolName, rawInput); browser != nil {
 			return browser
 		}

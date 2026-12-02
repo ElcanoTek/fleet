@@ -237,6 +237,18 @@ time** (the individual cards) and **Cancel all**. Each call is still decided by
 the same code as its own card, with its own claim and execution. See
 [GROUPED-APPROVALS.md](GROUPED-APPROVALS.md).
 
+## A connector save may carry one test run
+
+A `connector_studio` `create_custom_connector` call may carry a `test_call`
+naming one tool of the connector it saves. Its card says "Save connector
+`<name>` and test-run `<tool>` once" and shows the test's arguments under
+Details; approving runs the save and, only if it succeeded, that one call with
+those arguments, through the same path an approved direct call of the tool
+takes. Both results are the card's outcome. The card approves only that
+one run: later calls of the connector's tools are gated as they would be
+without it. See [CONNECTOR-BUILDER.md](CONNECTOR-BUILDER.md)
+§1.4 and ADR-0124.
+
 ## Leave records out of one call
 
 For tools a bundle lists in `agent_policy.critical_tool_narrowable_args` (with
