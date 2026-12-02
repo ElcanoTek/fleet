@@ -797,6 +797,18 @@ type AdminRequestInput struct {
 	Reason  string
 }
 
+// adminRequestCreateLockSQL takes the per-chat lock request creation holds
+// until it commits ($1 is the chat's id). seq is assigned when the row is
+// inserted, not when it commits, so without it two requests for one chat
+// written at the same moment could commit in the other order: while the
+// earlier one is still uncommitted, a consumer would not see it, take the
+// later one for the chat's next, and the earlier one, once committed, would
+// have nothing before it pending or running and run alongside. Holding the
+// lock from before the insert to the commit means a chat's requests are
+// numbered and committed one after another, so every request with a lower
+// seq is visible wherever a later one is.
+const adminRequestCreateLockSQL = `SELECT pg_advisory_xact_lock(hashtext('admin_requests'), hashtext($1))`
+
 // CreateAdminRequest validates and records a request for the server to carry
 // out. The chat must exist; a message also needs a chat that is not archived
 // or Lockdown.
@@ -862,6 +874,9 @@ func (s *Store) CreateAdminRequest(ctx context.Context, in AdminRequestInput) (A
 		return AdminRequest{}, err
 	}
 	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, adminRequestCreateLockSQL, r.ConversationID); err != nil {
+		return AdminRequest{}, err
+	}
 	if _, err := tx.ExecContext(ctx,
 		`INSERT INTO chat.admin_requests (id, created_at, updated_at, actor, via, kind, conversation_id, payload, reason, state)
 		 VALUES ($1, $2, $2, $3, $4, $5, $6, $7, $8, 'pending')`,
@@ -913,8 +928,10 @@ func (s *Store) GetAdminRequest(ctx context.Context, id string) (AdminRequest, e
 // server process that loses the claim on an earlier request (another process
 // is carrying it out) cannot go on to a later one for that chat. Settled
 // states are final, so once this is false for a request it stays false.
-// Requests for different chats do not wait for each other. The column refs
-// name the request being checked "r".
+// Requests for one chat are committed in seq order (adminRequestCreateLockSQL),
+// so an earlier one is never hidden from this check by a transaction still
+// in flight. Requests for different chats do not wait for each other. The
+// column refs name the request being checked "r".
 const adminRequestWaitsSQL = `EXISTS (SELECT 1 FROM chat.admin_requests e
 	WHERE e.conversation_id = r.conversation_id AND e.seq < r.seq AND e.state IN ('pending', 'running'))`
 

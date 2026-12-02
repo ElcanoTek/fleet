@@ -304,6 +304,79 @@ func TestAdminRequests_UpgradeKeepsTheOrderOfPendingRequests(t *testing.T) {
 	}
 }
 
+// Two requests for one chat written at the same moment: the second waits for
+// the first to commit, so it is never listed (and carried out) while the
+// first is still being written, and the two run in order.
+func TestAdminRequests_CreatorsOfOneChatTakeTurns(t *testing.T) {
+	t.Parallel()
+	s := newTestStore(t)
+	seedAccount(t, s, "owner@client.example")
+	ctx := context.Background()
+	c, err := s.CreateConversation(ctx, "owner@client.example", "W", "victoria", "m1", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A creator part way through: its row is written, and numbered, but not
+	// committed yet.
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, adminRequestCreateLockSQL, c.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO chat.admin_requests (id, created_at, updated_at, actor, via, kind, conversation_id, payload, reason)
+		VALUES ('req-first', $1, $1, $2, 'cli', 'archive', $3, 'archive', 'r')`, time.Now().Unix(), cliAdmin.Email, c.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	type created struct {
+		r   AdminRequest
+		err error
+	}
+	second := make(chan created, 1)
+	go func() {
+		r, err := s.CreateAdminRequest(ctx, AdminRequestInput{Actor: cliAdmin, Kind: AdminRequestArchive, ConversationID: c.ID, Payload: "unarchive", Reason: "r"})
+		second <- created{r, err}
+	}()
+	// Until the second creator has either finished or is waiting for the lock.
+	for deadline := time.Now().Add(10 * time.Second); ; {
+		var waiting bool
+		if err := s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+			WHERE datname = current_database() AND wait_event_type = 'Lock' AND wait_event = 'advisory')`).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		if waiting || len(second) > 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the second creator neither finished nor waited for the first")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if pending, err := s.ListPendingAdminRequests(ctx, 10); err != nil || len(pending) != 0 {
+		t.Fatalf("pending while the first request is still being written = %+v, %v; want none", pending, err)
+	}
+
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	got := <-second
+	if got.err != nil {
+		t.Fatal(got.err)
+	}
+	for _, id := range []string{"req-first", got.r.ID} {
+		pending, err := s.ListPendingAdminRequests(ctx, 10)
+		if err != nil || len(pending) != 1 || pending[0].ID != id {
+			t.Fatalf("pending = %+v, %v; want only %s", pending, err, id)
+		}
+		if ok, err := s.FinishAdminRequest(ctx, id, AdminRequestDone, "done"); err != nil || !ok {
+			t.Fatalf("settle %s = %v, %v", id, ok, err)
+		}
+	}
+}
+
 // versionBeforeAdminRequestOrder is the migration just before the one that
 // adds chat.admin_requests.seq, found by name so a renumbering at rebase needs
 // no edit.
