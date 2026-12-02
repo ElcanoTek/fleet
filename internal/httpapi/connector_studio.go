@@ -1867,7 +1867,7 @@ func (s *Server) connectorStudioCreateCustom(ctx context.Context, user string, c
 		authMode = store.RemoteMCPAuthAPIKey
 	}
 
-	server, err := s.remoteMCP.AddCustomConnector(ctx, remotemcp.AddCustomConnectorInput{
+	server, updated, err := s.remoteMCP.AddCustomConnector(ctx, remotemcp.AddCustomConnectorInput{
 		Email:        user,
 		Name:         params.Name,
 		Account:      params.Account,
@@ -1882,9 +1882,9 @@ func (s *Server) connectorStudioCreateCustom(ctx context.Context, user string, c
 		ShareScope:   params.ShareScope,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("create custom connector: %s", agentcore.RedactSecrets(err.Error()))
+		return nil, fmt.Errorf("save custom connector: %s", agentcore.RedactSecrets(err.Error()))
 	}
-	everyoneShareDone = true // the create applied ShareScope
+	everyoneShareDone = true // the save applied ShareScope
 
 	s.enableConnectorOnConversation(ctx, user, conv, server.Name, server.Account)
 
@@ -1894,6 +1894,14 @@ func (s *Server) connectorStudioCreateCustom(ctx context.Context, user string, c
 		toolNames = append(toolNames, fmt.Sprintf("mcp_%s_%s", regName, ct.Name))
 	}
 
+	// The same name and account saves over the caller's existing connector
+	// (remotemcp.AddCustomConnector), so the message says which happened:
+	// "created" for a save that replaced one would tell the user they now
+	// have two.
+	saved := "created"
+	if updated {
+		saved = "updated"
+	}
 	return map[string]any{
 		"status":               "connected",
 		"server_id":            server.ID,
@@ -1907,7 +1915,7 @@ func (s *Server) connectorStudioCreateCustom(ctx context.Context, user string, c
 		"has_storage_state":    hasStorageState,
 		"shared_with_everyone": strings.EqualFold(strings.TrimSpace(params.ShareScope), "everyone"),
 		"settings_url":         "/settings/connections",
-		"message":              fmt.Sprintf("Custom connector %q created and enabled for this conversation (%d tools: %s). It is also visible and manageable in Settings → Connections.", server.Name, len(server.CustomTools), strings.Join(toolNames, ", ")),
+		"message":              fmt.Sprintf("Custom connector %q %s and enabled for this conversation (%d tools: %s). It is also visible and manageable in Settings → Connections.", server.Name, saved, len(server.CustomTools), strings.Join(toolNames, ", ")),
 	}, nil
 }
 
