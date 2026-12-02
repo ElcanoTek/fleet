@@ -2901,6 +2901,11 @@ export function ChatExperience({
       // to the read-only TeamChatViewer if the owner has since turned off
       // multiplayer or excluded this viewer (HTTP 403/404 on the live chat).
       fallbackToTeamChatView?: boolean;
+      // Called once this load has put its transcript on screen. A load can
+      // end without doing so (a stream attached while it was in flight, a
+      // failed request), and a caller that must see fresh history keeps its
+      // own retry until this fires.
+      onApplied?: () => void;
     } = {},
   ) => {
     // Opening a conversation dismisses a project home overlaying the chat
@@ -3357,6 +3362,7 @@ export function ChatExperience({
             }
           : undefined,
       );
+      options.onApplied?.();
       // A boot restore or background revalidation must not close navigation
       // the reader opened while that request was in flight.
       if (!options.background && !options.restore) setSidebarOpen(false);
@@ -5557,11 +5563,14 @@ export function ChatExperience({
     ],
   );
 
-  // Chats archived while this tab followed a turn in them. The archive's
-  // notice is in the database, but the stream never carries it and a normal
-  // turn end keeps the streamed copy, so the chat is re-read once the turn
-  // has settled (the effect beside loadConversationRef). The server commits
-  // a turn's history before its terminal event, so the reply is not lost.
+  // Open chats this tab archived whose re-read (toggleArchive) has not put
+  // the archive's paused schedules and notice on screen yet. A re-read is
+  // dropped while a stream is attached to the chat (it was attached already,
+  // or one attached while the read was in flight), and a normal turn end
+  // keeps the streamed copy, so the mark stays until a re-read applies
+  // (onApplied) and the effect beside loadConversationRef retries once the
+  // turn has settled. The server commits a turn's history before its
+  // terminal event, so the reply is not lost.
   const rereadWhenSettledRef = useRef<Set<string>>(new Set());
   // toggleArchive moves a conversation between the active and archived lists
   // (#282). Optimistic: the row hops sections immediately; on a backend error
@@ -5636,12 +5645,13 @@ export function ChatExperience({
       // loadConversation leaves an attached chat alone, so its notice waits
       // for the turn to settle (rereadWhenSettledRef).
       if (archived && activeConversationIdRef.current === conversation.id) {
-        if (attachedConvIdsRef.current.has(conversation.id)) {
-          rereadWhenSettledRef.current.add(conversation.id);
-        } else {
-          void loadConversation(conversation.id, {
+        const id = conversation.id;
+        rereadWhenSettledRef.current.add(id);
+        if (!attachedConvIdsRef.current.has(id)) {
+          void loadConversation(id, {
             preserveScroll: true,
             background: true,
+            onApplied: () => rereadWhenSettledRef.current.delete(id),
           });
         }
       }
@@ -7091,18 +7101,18 @@ export function ChatExperience({
     refreshConversationsRef.current = refreshConversations;
     loadMcpServerCatalogPreviewRef.current = loadMcpServerCatalogPreview;
   });
-  // Re-reads a chat archived mid-turn (rereadWhenSettledRef) once its turn
-  // has settled. A chat still attached (a queued turn picked up straight
-  // after) waits for that one; one the person has left is re-read when they
-  // come back to it.
+  // Retries an archived chat's re-read (rereadWhenSettledRef) once no turn
+  // is streaming in it. A chat still attached (a queued turn picked up
+  // straight after) waits for that one; one the person has left is re-read
+  // when they come back to it. The mark clears only when a re-read applies.
   useEffect(() => {
     const id = activeConversationId;
     if (!id || isStreaming || !rereadWhenSettledRef.current.has(id)) return;
     if (attachedConvIdsRef.current.has(id)) return;
-    rereadWhenSettledRef.current.delete(id);
     void loadConversationRef.current(id, {
       preserveScroll: true,
       background: true,
+      onApplied: () => rereadWhenSettledRef.current.delete(id),
     });
   }, [activeConversationId, isStreaming, attachedConvIdsRef]);
   // The rail's search looks in every list (docs/SIDEBAR-SEARCH.md), and the
