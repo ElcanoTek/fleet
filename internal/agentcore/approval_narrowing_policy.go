@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/ElcanoTek/fleet/internal/mcp"
+	"github.com/ElcanoTek/fleet/internal/tools"
 )
 
 // Approval narrowing (docs/APPROVAL-NARROWING.md, ADR-0089).
@@ -140,6 +141,19 @@ func IsOutboundEmailTool(toolName string) bool {
 		}
 	}
 	return false
+}
+
+// HasEmailFileArguments reports whether toolName's arguments may name
+// workspace files that fleet resolves itself before the connector sees them
+// (content_file, attachments, inline_attachments): the send_email-shaped
+// tools (tools.IsEmailToolName, preview_email included) and every outbound
+// email send (IsOutboundEmailTool, send_template_email included). Staging
+// materializes those arguments, and every dispatch (an approved card, a call
+// that runs without one, a scheduled run) checks and snapshots them, under
+// this one predicate: a tool staging accepts files for must never reach a
+// connector without the send-time check.
+func HasEmailFileArguments(toolName string) bool {
+	return tools.IsEmailToolName(toolName) || IsOutboundEmailTool(toolName)
 }
 
 // NarrowableArgProblems is the preflight face of the narrowable-argument map,

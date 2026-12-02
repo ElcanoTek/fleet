@@ -265,8 +265,10 @@ fleet writes. See ADR-0058; do not add `NOT NULL DEFAULT ''` to this column.
 ## Outgoing email attachments
 
 An email tool's `attachments` and `inline_attachments` name files by path.
-Those paths are confined to the sending conversation in two steps
-(`internal/tools/email_materialize.go`):
+The email tools are `send_email`, `preview_email` and every outbound send,
+`send_template_email` included (`agentcore.HasEmailFileArguments`, the one
+predicate staging and every dispatch use). Those paths are confined to the
+sending conversation in two steps (`internal/tools/email_materialize.go`):
 
 - **When a card is staged**, every path must lie in the conversation's own
   workspace directory or the staged shared-file library (`shared/<name>`). A
