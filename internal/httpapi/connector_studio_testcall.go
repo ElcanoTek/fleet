@@ -191,12 +191,10 @@ func summarizeConnectorSaveAndTest(toolName, rawInput string) map[string]any {
 
 	name := strings.ToLower(strings.TrimSpace(p.Name))
 	tool := strings.TrimSpace(p.TestCall.ToolName)
-	rows := make([]map[string]string, 0, 2+len(baseRows))
-	rows = append(rows,
-		map[string]string{"key": "What", "value": fmt.Sprintf("Save connector %q and test-run %q once", name, tool)},
-		map[string]string{"key": "Test run", "value": fmt.Sprintf("Right after the save, and only if it succeeds, runs %s once with the arguments under Details. This approval covers only that one run: later calls of this connector's tools are approved as they would be without it.", tool)},
-	)
-	rows = append(rows, baseRows...)
+	rows := slices.Concat([]map[string]string{
+		{"key": "What", "value": fmt.Sprintf("Save connector %q and test-run %q once", name, tool)},
+		{"key": "Test run", "value": fmt.Sprintf("Right after the save, and only if it succeeds, runs %s once with the arguments under Details. This approval covers only that one run: later calls of this connector's tools are approved as they would be without it.", tool)},
+	}, baseRows)
 
 	hidden := plainCredentialValues(browserApprovalArgs{PasswordRef: p.PasswordRef, SecretRef: p.SecretRef})
 	toolArgs := testCallArgs(*p.TestCall)
@@ -265,7 +263,7 @@ func (s *Server) runStagedConnectorSaveAndTest(ctx context.Context, approval *st
 		savedText, _ := json.MarshalIndent(saved, "", "  ")
 		return "", fmt.Errorf("the connector was saved, but its test run failed.\nTest run: %s\nError: %w\nSave result:\n%s", full, testErr, savedText)
 	}
-	out := make(map[string]any, len(saved)+1)
+	out := make(map[string]any)
 	for k, v := range saved {
 		out[k] = v
 	}
