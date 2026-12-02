@@ -10,6 +10,7 @@ import (
 	"github.com/ElcanoTek/fleet/internal/agent"
 	"github.com/ElcanoTek/fleet/internal/agentcore"
 	"github.com/ElcanoTek/fleet/internal/mcp"
+	"github.com/ElcanoTek/fleet/internal/pgtext"
 	"github.com/ElcanoTek/fleet/internal/playwrightrunner"
 	"github.com/ElcanoTek/fleet/internal/store"
 	"github.com/ElcanoTek/fleet/internal/tools"
@@ -25,14 +26,19 @@ import (
 //
 // "Certain" means decided by the call's arguments, the server's configuration,
 // and the user's saved connectors as they are when the call is made, unless a
-// card that survives this staging would change that connector. Every refusal
-// here is one the handler gives itself, with the same check, so the handler
-// stays the authority and re-checks on execution: this only moves the answer
-// earlier, and a call that passes here is staged exactly as before. A saved
-// connector can still change elsewhere while a card would wait (another chat,
-// a shared connector's owner, Settings); the refusal then reflects the tool
-// as it was when the model called, which is what an immediate run would have
-// seen, and the model can call again.
+// card that survives this staging would change that connector. One case is
+// less than certain, and the refusal says so: the user's own change card from
+// an earlier turn. Staging the test would supersede it, so the test would run
+// against today's tool and fail after approval, which is the case this file
+// exists to avoid; the refusal leaves that card pending and tells the model
+// it is not reflected, so the user can approve it and the model can test
+// again. Every refusal here is one the handler gives itself, with the same
+// check, so the handler stays the authority and re-checks on execution:
+// this only moves the answer earlier, and a call that passes here is staged
+// exactly as before. A saved connector can still change elsewhere while a
+// card would wait (another chat, a shared connector's owner, Settings); the
+// refusal then reflects the tool as it was when the model called, which is
+// what an immediate run would have seen, and the model can call again.
 //
 // Left to the handler, because they can change between staging and approval:
 // a vaulted secret and its confirmed origins (a form the user submits while
@@ -54,6 +60,13 @@ var (
 // the tool itself, which goes through its own approval check.
 func customToolTestRefusal(tool, why, fullToolName string) error {
 	return fmt.Errorf("test_custom_tool only runs read-only tools, and %q %s, so it will not run here. Do not call test_custom_tool for it again: call %s directly; that call goes through its own approval check", tool, why, fullToolName)
+}
+
+// customToolTestRefusalBeforeChange is the same answer while the user's own
+// change card for the connector, from an earlier turn, still waits: the
+// answer reads the tool as saved now, so it names both ways forward.
+func customToolTestRefusalBeforeChange(tool, why, fullToolName, connector string) error {
+	return fmt.Errorf("test_custom_tool only runs read-only tools, and as connector %q is saved now, %q %s, so it will not run here. An earlier change to connector %q is still waiting for the user's approval, and this answer does not include it: if that change makes the tool read-only, ask the user to approve that change first, then call test_custom_tool again; otherwise call %s directly; that call goes through its own approval check", connector, tool, why, connector, fullToolName)
 }
 
 // customConnectorTransport is create_custom_connector's transport: the one
@@ -138,7 +151,8 @@ func (s *Server) customToolTestStageRefusal(ctx context.Context, user, convID st
 		return errTestCustomToolArgs
 	}
 	wantAcct := strings.TrimSpace(params.Account)
-	if s.connectorChangeAwaitsApproval(ctx, user, convID, wantName, keptCards) {
+	awaits, earlierOwnChange := s.connectorChangeAwaitsApproval(ctx, user, convID, wantName, keptCards)
+	if awaits {
 		return nil
 	}
 	conns, err := s.remoteMCP.ConnectedServersForUser(ctx, user)
@@ -165,6 +179,9 @@ func (s *Server) customToolTestStageRefusal(ctx context.Context, user, convID st
 		seat = unpinnedSeat(critical)
 	}
 	why, tool, full := customToolCriticalReason(seat, wantName, wantTool)
+	if earlierOwnChange {
+		return customToolTestRefusalBeforeChange(tool, why, full, wantName)
+	}
 	return customToolTestRefusal(tool, why, full)
 }
 
@@ -222,38 +239,48 @@ func customToolCriticalReason(c agent.RemoteMCPConn, wantName, wantTool string) 
 
 // connectorChangeAwaitsApproval reports whether a connector_studio card that
 // stays pending after this call is staged would create or change the
-// connector name: approved first, it can make a refusal read from today's
-// saved tools wrong. Staging supersedes the user's own earlier cards except
-// keptCards (this turn's batch), so only those count, plus every other
+// connector name (awaits): approved first, it can make a refusal read from
+// today's saved tools wrong. Staging supersedes the user's own earlier cards
+// except keptCards (this turn's batch), so only those count, plus every other
 // participant's cards (a shared connector's owner may be updating it). A
 // store that cannot answer counts as yes, so the call is staged.
-func (s *Server) connectorChangeAwaitsApproval(ctx context.Context, user, convID, name string, keptCards map[string]bool) bool {
+//
+// earlierOwnChange reports a change card of the user's own that staging would
+// supersede. It does not keep the call on a card (the test could then only
+// fail), but a refusal leaves that card pending, so the refusal says the
+// answer does not include it.
+func (s *Server) connectorChangeAwaitsApproval(ctx context.Context, user, convID, name string, keptCards map[string]bool) (awaits, earlierOwnChange bool) {
 	if s.store == nil || strings.TrimSpace(convID) == "" {
-		return false // no store, no cards (tests)
+		return false, false // no store, no cards (tests)
 	}
 	pending, err := s.store.ListPendingApprovals(ctx, "", convID)
 	if err != nil {
-		return true
+		return true, false
 	}
 	for _, ap := range pending {
 		if ap.ToolName != tools.ConnectorStudioToolName {
 			continue
 		}
-		if strings.EqualFold(strings.TrimSpace(ap.UserEmail), strings.TrimSpace(user)) && !keptCards[ap.ID] {
-			continue // superseded by this staging
-		}
+		superseded := pgtext.SameEmail(ap.UserEmail, user) && !keptCards[ap.ID]
 		var p tools.ConnectorStudioParams
 		if json.Unmarshal([]byte(ap.ArgsJSON), &p) != nil {
-			return true
+			if superseded {
+				continue
+			}
+			return true, false
 		}
 		switch tools.NormalizeConnectorStudioAction(p.Action) {
 		case tools.ConnectorStudioActionCreateCustom, tools.ConnectorStudioActionConnectMCP:
-			if strings.EqualFold(strings.TrimSpace(p.Name), name) {
-				return true
+			if !strings.EqualFold(strings.TrimSpace(p.Name), name) {
+				continue
 			}
+			if !superseded {
+				return true, false
+			}
+			earlierOwnChange = true
 		}
 	}
-	return false
+	return false, earlierOwnChange
 }
 
 // prevalidateConnectorStudio refuses, before a card exists, a connector_studio

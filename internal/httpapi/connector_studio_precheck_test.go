@@ -159,7 +159,10 @@ func TestStageStagesTestCustomToolItCannotRuleOut(t *testing.T) {
 
 // An update card the user left waiting in an earlier turn does not keep the
 // test on a card: staging the test would supersede it, so the test could only
-// fail. The refusal leaves that card as it was.
+// fail. The refusal leaves that card as it was, so it says the answer reads
+// the tool as saved now and names both ways forward: approve that update and
+// test again, or call the tool directly. It does not tell the model never to
+// test the tool again, since the update may make it read-only.
 func TestStageRefusesTestCustomToolDespiteAnEarlierTurnUpdate(t *testing.T) {
 	t.Parallel()
 
@@ -170,6 +173,29 @@ func TestStageRefusesTestCustomToolDespiteAnEarlierTurnUpdate(t *testing.T) {
 	var refused *agentcore.StageRefusedError
 	if !errors.As(err, &refused) || st.created != nil {
 		t.Fatalf("Stage err = %v (card staged: %v); want a refusal", err, st.created != nil)
+	}
+	for _, want := range []string{
+		`as connector "acme_portal" is saved now`,
+		`An earlier change to connector "acme_portal" is still waiting for the user's approval`,
+		"ask the user to approve that change first, then call test_custom_tool again",
+		"otherwise call mcp_acme_portal_login directly",
+		"Nothing was staged for approval and nothing ran",
+	} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("refusal %q lacks %q", err, want)
+		}
+	}
+	if strings.Contains(err.Error(), "Do not call test_custom_tool for it again") {
+		t.Fatalf("refusal %q forbids a test the waiting update may make possible", err)
+	}
+
+	// The same user's earlier card for another connector changes nothing here.
+	a, st, _ = newPrecheckStager(t)
+	st.pending = []store.Approval{{ID: "ap-old", UserEmail: precheckUser, ToolName: tools.ConnectorStudioToolName, Status: "pending",
+		ArgsJSON: `{"action":"update_connector","name":"acme_api","custom_tools":[{"name":"list_items"}]}`}}
+	_, err = a.Stage(tools.ConnectorStudioToolName, "call-1", `{"action":"test_custom_tool","name":"acme_portal","tool_name":"login"}`)
+	if err == nil || !strings.Contains(err.Error(), "Do not call test_custom_tool for it again") || strings.Contains(err.Error(), "An earlier change") {
+		t.Fatalf("refusal %v; want the plain refusal", err)
 	}
 }
 

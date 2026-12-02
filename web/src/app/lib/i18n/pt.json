@@ -5135,8 +5135,6 @@
   "teammates": "colegas de equipa",
   "template render error": "Erro ao renderizar o modelo",
   "tenant_id must be a valid Microsoft Entra Directory (tenant) ID, domain, or 'organizations'/'common'": "tenant_id deve ser um identificador ou domínio válido de diretório (inquilino) do Microsoft Entra, ou 'organizations'/'common'",
-  "test_custom_tool only executes read-only GET tools directly; {0} uses HTTP {1} — invoke {2} directly so it routes through the approval gate": "test_custom_tool só executa diretamente ferramentas GET de leitura; {0} usa HTTP {1}: invoque {2} diretamente para passar pelo controlo de aprovação",
-  "test_custom_tool only executes read-only tools directly; {0} is a mutating/critical tool — invoke {1} directly so it routes through the approval gate": "test_custom_tool só executa diretamente ferramentas de leitura; {0} altera dados ou é crítica: invoque {1} diretamente para passar pelo controlo de aprovação",
   "that decides the way you do in": "que decida como você em",
   "that team already exists — ask an admin to add you to it": "Essa equipa já existe; peça a um administrador que o adicione",
   "the Stop was sent, but the turn has not confirmed it yet": "A ordem de parar foi enviada, mas o turno ainda não a confirmou",
@@ -6504,5 +6502,7 @@
   "private cannot be combined with a narrowed approval": "private não pode ser combinado com uma aprovação restrita",
   "private goes with an approval; to decline, send approved false without it": "private acompanha uma aprovação; para recusar, envie approved false sem ele",
   "private values must be true or false": "os valores de private devem ser true ou false",
-  "private names approval {0}, which is not approved": "private nomeia a aprovação {0}, que não está aprovada"
+  "private names approval {0}, which is not approved": "private nomeia a aprovação {0}, que não está aprovada",
+  "test_custom_tool only runs read-only tools, and {0} {1}, so it will not run here. Do not call test_custom_tool for it again: call {2} directly; that call goes through its own approval check": "test_custom_tool só executa ferramentas de leitura, e {0} {1}, por isso não será executada aqui. Não volte a chamar test_custom_tool para ela: chame {2} diretamente; essa chamada passa pela sua própria verificação de aprovação",
+  "test_custom_tool only runs read-only tools, and as connector {0} is saved now, {1} {2}, so it will not run here. An earlier change to connector {3} is still waiting for the user's approval, and this answer does not include it: if that change makes the tool read-only, ask the user to approve that change first, then call test_custom_tool again; otherwise call {4} directly; that call goes through its own approval check": "test_custom_tool só executa ferramentas de leitura, e tal como o conector {0} está guardado agora, {1} {2}, por isso não será executada aqui. Uma alteração anterior ao conector {3} ainda está à espera da aprovação do utilizador, e esta resposta não a inclui: se essa alteração tornar a ferramenta só de leitura, peça ao utilizador que aprove primeiro essa alteração e depois chame test_custom_tool novamente; caso contrário, chame {4} diretamente; essa chamada passa pela sua própria verificação de aprovação"
 }
