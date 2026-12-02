@@ -91,17 +91,19 @@ Now every compaction, reactive or proactive, chat or scheduled
 
 - **Appends each skill file's full text to its summary**, for every
   `skills/<name>/SKILL.md` or `user-skills/<name>/SKILL.md` that the
-  summarized-away messages read, fenced by `BEGIN/END SKILL FILE <path>`
-  lines under a `[skill instructions kept through compaction]` marker that
-  tells the model the skill wins where the summary differs. A file the kept
-  messages still show in full is not copied.
+  summarized-away messages read, under a `[skill instructions kept through
+  compaction]` marker that tells the model the skill wins where the summary
+  differs. The framing is length-delimited (each copy's header gives its
+  length in bytes, and the block ends with a trailer giving its own), so a
+  skill that quotes the marker or a fence line cannot end or hide a copy. A
+  file the kept messages still show in full is not copied.
 - **Copies only whole files**: a `view_file` of the path from offset 0 that
   the tool did not cut, or a bash command that is only `cat <path>` and
   succeeded. Any other read (a compound command, `run_python`, a paged read,
   a result the output limit or an elision shortened) is kept as a line telling
   the model to read the file again, never as a partial copy. Caps: 64 KB a
-  file, 128 KB and 8 files a summary, newest first; past them, the same
-  re-read line.
+  file, 128 KB and 8 copies a summary, newest first; every skill file past
+  them still gets the same re-read line, so none drops out of the summary.
 - **Carries copies forward.** The text rides in the summary message, so the
   persisted `CompactionRecord` replays it (a resumed turn and later turns see
   what the model saw), and a later compaction recovers it from the summary it

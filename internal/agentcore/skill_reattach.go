@@ -30,6 +30,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"charm.land/fantasy"
@@ -38,10 +39,9 @@ import (
 const (
 	// skillReattachMarker opens the block appended to a compaction summary.
 	skillReattachMarker = "[skill instructions kept through compaction]"
-	// skillCopyBegin / skillCopyEnd fence one skill file's text inside the
-	// block. Lines of their own with the path, so a later compaction can
-	// recover each copy, and text inside a skill cannot close a fence by
-	// accident.
+	// skillCopyBegin / skillCopyEnd frame one skill file's text inside the
+	// block: a header line with the path and the text's length in bytes, and
+	// an end line the model reads (see renderSkillReattachBlock).
 	skillCopyBegin = "----- BEGIN SKILL FILE "
 	skillCopyEnd   = "----- END SKILL FILE "
 	skillCopyTail  = " -----"
@@ -56,8 +56,8 @@ const (
 	// maxReattachedSkillsBytes caps the kept text of all skill files in one
 	// summary, newest first; the rest are kept as re-read notes.
 	maxReattachedSkillsBytes = 128 << 10
-	// maxReattachedSkills caps how many skill files one summary names at all,
-	// newest first.
+	// maxReattachedSkills caps how many skill files one summary keeps the text
+	// of, newest first; older ones are named as re-read notes.
 	maxReattachedSkills = 8
 )
 
@@ -271,7 +271,9 @@ func skillFileCopiesIn(messages []fantasy.Message) []skillFileCopy {
 
 // skillFilesToReattach picks what a compaction summary keeps: the skill files
 // the dropped messages read or carried, newest copy of each, minus files the
-// kept messages still show in full, bounded by the caps (newest first).
+// kept messages still show in full. Within the caps (newest first) a file
+// keeps its text; every file past them is still named, as a re-read note, so
+// no skill the run was following drops out of the summary.
 func skillFilesToReattach(dropped, kept []fantasy.Message) []skillFileCopy {
 	all := skillFileCopiesIn(dropped)
 	if len(all) == 0 {
@@ -302,14 +304,11 @@ func skillFilesToReattach(dropped, kept []fantasy.Message) []skillFileCopy {
 			byPath[c.path] = c
 		}
 	}
-	if len(order) > maxReattachedSkills {
-		order = order[:maxReattachedSkills]
-	}
 	out := make([]skillFileCopy, 0, len(order))
 	budget := maxReattachedSkillsBytes
-	for _, p := range order {
+	for i, p := range order {
 		c := byPath[p]
-		if len(c.text) > maxReattachedSkillBytes || len(c.text) > budget {
+		if i >= maxReattachedSkills || len(c.text) > maxReattachedSkillBytes || len(c.text) > budget {
 			c.text = ""
 		}
 		budget -= len(c.text)
@@ -322,6 +321,28 @@ func skillFilesToReattach(dropped, kept []fantasy.Message) []skillFileCopy {
 	return out
 }
 
+// The block's framing is length-delimited, never sentinel-delimited, because
+// a skill file is arbitrary text: it may quote the block's own marker or a
+// fence line. The block ends with a trailer giving its own length in bytes,
+// so a parser finds its start from the end of the text (a marker the summary
+// or a skill quotes is never mistaken for it), and each copy's header gives
+// the copy's length, so its body is read by count, not by searching for an
+// end line. The END line after each body is a cue for the model; the parser
+// only checks it is where the count says.
+const (
+	skillReattachIntro = " Earlier in this conversation you read the skill files below, and the messages that showed them were summarized away. " +
+		"Their instructions still apply to the work they cover. Follow them as written: where the summary above differs from them, the skill file wins. " +
+		"Do not say you followed a skill unless you are following the text below.\n"
+	skillRereadIntro = "\nThe full text of these skill files could not be kept here. Read each one again with view_file before you continue the work it governs:\n"
+	skillTrailerOpen = "\n[end of kept skill instructions: "
+	skillTrailerTail = " bytes]"
+)
+
+// skillCopyHeader is the line before a copy: its path and its length.
+func skillCopyHeader(path string, n int) string {
+	return fmt.Sprintf("%s%s (%d bytes)%s", skillCopyBegin, path, n, skillCopyTail)
+}
+
 // renderSkillReattachBlock is the block appended to a compaction summary; ""
 // when there is nothing to keep.
 func renderSkillReattachBlock(copies []skillFileCopy) string {
@@ -331,83 +352,110 @@ func renderSkillReattachBlock(copies []skillFileCopy) string {
 	var b strings.Builder
 	b.WriteString("\n\n")
 	b.WriteString(skillReattachMarker)
-	b.WriteString(" Earlier in this conversation you read the skill files below, and the messages that showed them were summarized away. " +
-		"Their instructions still apply to the work they cover. Follow them as written: where the summary above differs from them, the skill file wins. " +
-		"Do not say you followed a skill unless you are following the text below.\n")
+	b.WriteString(skillReattachIntro)
 	var reread []string
 	for _, c := range copies {
 		if c.text == "" {
 			reread = append(reread, c.path)
 			continue
 		}
-		fmt.Fprintf(&b, "\n%s%s%s\n%s\n%s%s%s\n", skillCopyBegin, c.path, skillCopyTail, strings.TrimRight(c.text, "\n"), skillCopyEnd, c.path, skillCopyTail)
+		fmt.Fprintf(&b, "\n%s\n%s\n%s%s%s\n", skillCopyHeader(c.path, len(c.text)), c.text, skillCopyEnd, c.path, skillCopyTail)
 	}
 	if len(reread) > 0 {
-		b.WriteString("\nThe full text of these skill files could not be kept here. Read each one again with view_file before you continue the work it governs:\n")
+		b.WriteString(skillRereadIntro)
 		for _, p := range reread {
 			b.WriteString(skillRereadPrefix)
 			b.WriteString(p)
 			b.WriteString("\n")
 		}
 	}
+	fmt.Fprintf(&b, "%s%d%s", skillTrailerOpen, b.Len(), skillTrailerTail)
 	return b.String()
 }
 
+// findSkillReattachBlock locates the block at the end of text: start is where
+// its "\n\n"+marker begins and end where its trailer begins. ok is false when
+// text does not end with a well-formed block.
+func findSkillReattachBlock(text string) (start, end int, ok bool) {
+	body := strings.TrimRight(text, " \t\r\n")
+	if !strings.HasSuffix(body, skillTrailerTail) {
+		return 0, 0, false
+	}
+	open := strings.LastIndex(body, skillTrailerOpen)
+	if open < 0 {
+		return 0, 0, false
+	}
+	n, err := strconv.Atoi(body[open+len(skillTrailerOpen) : len(body)-len(skillTrailerTail)])
+	if err != nil || n <= 0 || n > open {
+		return 0, 0, false
+	}
+	start = open - n
+	if !strings.HasPrefix(body[start:], "\n\n"+skillReattachMarker+skillReattachIntro) {
+		return 0, 0, false
+	}
+	return start, open, true
+}
+
 // parseSkillReattachBlock recovers the copies and re-read notes of the block
-// in an earlier summary's text, oldest first; nil when text has no block.
-// The block is the last marker in the text: it is always appended at the end,
-// so a marker a summarizer echoed earlier in its own text is not mistaken for
-// it.
+// at the end of an earlier summary's text, oldest first; nil when text has no
+// well-formed block. Bodies are read by their header's byte count, so nothing
+// inside a skill file can end or hide a copy.
 func parseSkillReattachBlock(text string) []skillFileCopy {
-	i := strings.LastIndex(text, skillReattachMarker)
-	if i < 0 {
+	start, end, ok := findSkillReattachBlock(text)
+	if !ok {
 		return nil
 	}
-	rest := text[i:]
+	region := text[start+len("\n\n"+skillReattachMarker+skillReattachIntro) : end]
 	var out []skillFileCopy
-	for {
-		b := strings.Index(rest, "\n"+skillCopyBegin)
-		if b < 0 {
-			break
+	for strings.HasPrefix(region, "\n"+skillCopyBegin) {
+		nl := strings.IndexByte(region[1:], '\n')
+		if nl < 0 {
+			return out
 		}
-		lineEnd := strings.IndexByte(rest[b+1:], '\n')
-		if lineEnd < 0 {
-			break
+		header := region[1 : 1+nl]
+		rest := strings.TrimSuffix(strings.TrimPrefix(header, skillCopyBegin), skillCopyTail)
+		sp := strings.LastIndex(rest, " (")
+		if sp < 0 || !strings.HasSuffix(rest, " bytes)") {
+			return out
 		}
-		header := rest[b+1 : b+1+lineEnd]
-		path := strings.TrimSuffix(strings.TrimPrefix(header, skillCopyBegin), skillCopyTail)
-		body := rest[b+1+lineEnd+1:]
-		end := strings.Index(body, "\n"+skillCopyEnd+path+skillCopyTail)
-		if end < 0 {
-			break
+		path := rest[:sp]
+		n, err := strconv.Atoi(rest[sp+2 : len(rest)-len(" bytes)")])
+		bodyStart := 1 + nl + 1
+		if err != nil || n <= 0 || bodyStart+n > len(region) || len(skillFilePaths(path)) != 1 {
+			return out
 		}
-		if len(skillFilePaths(path)) == 1 {
-			out = append(out, skillFileCopy{path: path, text: body[:end]})
+		endLine := "\n" + skillCopyEnd + path + skillCopyTail + "\n"
+		if !strings.HasPrefix(region[bodyStart+n:], endLine) {
+			return out
 		}
-		rest = body[end+1:]
+		out = append(out, skillFileCopy{path: path, text: region[bodyStart : bodyStart+n]})
+		region = region[bodyStart+n+len(endLine):]
 	}
-	for _, line := range strings.Split(rest, "\n") {
-		if p, ok := strings.CutPrefix(line, skillRereadPrefix); ok && len(skillFilePaths(p)) == 1 {
-			out = append(out, skillFileCopy{path: p})
+	if rest, ok := strings.CutPrefix(region, skillRereadIntro); ok {
+		for _, line := range strings.Split(rest, "\n") {
+			if p, ok := strings.CutPrefix(line, skillRereadPrefix); ok && len(skillFilePaths(p)) == 1 {
+				out = append(out, skillFileCopy{path: p})
+			}
 		}
 	}
 	return out
 }
 
-// stripSkillReattachBlock removes the block from a summary's text, leaving a
-// line that names the files, so the summarizer neither pays for nor restates
-// text that is attached again after its summary.
+// stripSkillReattachBlock replaces the block at the end of a summary's text
+// with a line that names the files, so the summarizer neither pays for nor
+// restates text that is attached again after its summary. Text without a
+// well-formed block is returned as it is.
 func stripSkillReattachBlock(text string) string {
-	i := strings.LastIndex(text, skillReattachMarker)
-	if i < 0 {
+	start, _, ok := findSkillReattachBlock(text)
+	if !ok {
 		return text
 	}
-	copies := parseSkillReattachBlock(text[i:])
+	copies := parseSkillReattachBlock(text)
 	paths := make([]string, 0, len(copies))
 	for _, c := range copies {
 		paths = append(paths, c.path)
 	}
-	return strings.TrimRight(text[:i], "\n") + "\n\n" + skillReattachMarker + " (attached again after the new summary: " + strings.Join(paths, ", ") + ")"
+	return strings.TrimRight(text[:start], "\n") + "\n\n(Skill files attached again after the new summary: " + strings.Join(paths, ", ") + ")"
 }
 
 // keptSkillPaths names the skill files a summary's block carries in full; the
@@ -444,14 +492,18 @@ func withoutSkillReattachBlocks(messages []fantasy.Message) []fantasy.Message {
 		}
 		for pi, part := range m.Content {
 			tp, ok := fantasy.AsMessagePart[fantasy.TextPart](part)
-			if !ok || !strings.Contains(tp.Text, skillReattachMarker) {
+			if !ok {
+				continue
+			}
+			stripped := stripSkillReattachBlock(tp.Text)
+			if stripped == tp.Text {
 				continue
 			}
 			if out == nil {
 				out = append([]fantasy.Message(nil), messages...)
 			}
 			parts := append([]fantasy.MessagePart(nil), out[i].Content...)
-			tp.Text = stripSkillReattachBlock(tp.Text)
+			tp.Text = stripped
 			parts[pi] = tp
 			out[i].Content = parts
 		}
@@ -471,8 +523,8 @@ func skillReattachTokens(messages []fantasy.Message) int {
 			continue
 		}
 		text := messageText(m)
-		if i := strings.LastIndex(text, skillReattachMarker); i >= 0 {
-			n += estimateMessageTokens(fantasy.NewUserMessage(text[i:]))
+		if start, _, ok := findSkillReattachBlock(text); ok {
+			n += estimateMessageTokens(fantasy.NewUserMessage(text[start:]))
 		}
 	}
 	return n

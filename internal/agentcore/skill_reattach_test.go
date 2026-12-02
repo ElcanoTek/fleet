@@ -249,7 +249,10 @@ func TestCompactionSummarizeInput_StripsCarriedSkillText(t *testing.T) {
 		if strings.Contains(text, "Score = rated rows") {
 			t.Fatalf("summarizer input must not carry the skill text again:\n%s", text)
 		}
-		if strings.Contains(text, skillReattachMarker) && !strings.Contains(text, testSkillPath) {
+		if strings.Contains(text, skillReattachMarker) {
+			t.Fatalf("summarizer input must not carry the block:\n%s", text)
+		}
+		if strings.Contains(text, "(Skill files attached again") && !strings.Contains(text, testSkillPath) {
 			t.Fatalf("the stripped line must still name the skill file:\n%s", text)
 		}
 	}
@@ -266,12 +269,24 @@ func TestSkillFilesToReattach_NewestFirstCaps(t *testing.T) {
 		dropped = append(dropped, skillExchange("c"+string(rune('a'+i)), "view_file", viewFileInput(path), "rules "+path)...)
 	}
 	got := skillFilesToReattach(dropped, nil)
-	if len(got) != maxReattachedSkills {
-		t.Fatalf("want %d skills, got %d", maxReattachedSkills, len(got))
+	if len(got) != maxReattachedSkills+2 {
+		t.Fatalf("every skill must be named, want %d, got %d", maxReattachedSkills+2, len(got))
 	}
-	// The newest are kept, oldest first.
-	if got[len(got)-1].path != "skills/sj/SKILL.md" || got[0].path != "skills/sc/SKILL.md" {
-		t.Fatalf("wrong selection: first %s last %s", got[0].path, got[len(got)-1].path)
+	// Oldest first; the newest maxReattachedSkills keep their text, the two
+	// older ones are re-read notes.
+	if got[0].path != "skills/sa/SKILL.md" || got[len(got)-1].path != "skills/sj/SKILL.md" {
+		t.Fatalf("wrong order: first %s last %s", got[0].path, got[len(got)-1].path)
+	}
+	for i, c := range got {
+		if wantText := i >= 2; (c.text != "") != wantText {
+			t.Fatalf("skill %s: text kept = %v, want %v", c.path, c.text != "", wantText)
+		}
+	}
+	block := renderSkillReattachBlock(got)
+	for _, p := range []string{"skills/sa/SKILL.md", "skills/sb/SKILL.md"} {
+		if !strings.Contains(block, skillRereadPrefix+p) {
+			t.Fatalf("a skill past the cap must get a re-read line: %s", p)
+		}
 	}
 
 	// A later read without text keeps the earlier whole copy.
@@ -284,7 +299,13 @@ func TestSkillFilesToReattach_NewestFirstCaps(t *testing.T) {
 }
 
 func TestParseSkillReattachBlock_RoundTrip(t *testing.T) {
-	tricky := "body with a line\n----- END SKILL FILE skills/other/SKILL.md -----\nthat closes another fence"
+	// A skill may quote the block's own framing: the marker, its own END line,
+	// a header and a trailer. None of it may end or hide a copy.
+	tricky := "body\n" + skillReattachMarker + skillReattachIntro +
+		"\n----- END SKILL FILE skills/x/SKILL.md -----\n" +
+		skillCopyHeader("skills/z/SKILL.md", 3) + "\nabc\n" +
+		skillRereadPrefix + "skills/q/SKILL.md\n" +
+		skillTrailerOpen + "12" + skillTrailerTail + "\nlast line"
 	copies := []skillFileCopy{
 		{path: testSkillPath, text: testSkillText},
 		{path: "skills/x/SKILL.md", text: tricky},
@@ -295,7 +316,7 @@ func TestParseSkillReattachBlock_RoundTrip(t *testing.T) {
 	if len(got) != 3 {
 		t.Fatalf("parsed %d copies, want 3: %+v", len(got), got)
 	}
-	if got[0].text != strings.TrimRight(testSkillText, "\n") || got[1].text != tricky || got[2].text != "" || got[2].path != "skills/y/SKILL.md" {
+	if got[0].text != testSkillText || got[1].text != tricky || got[2].text != "" || got[2].path != "skills/y/SKILL.md" {
 		t.Fatalf("round trip lost text: %+v", got)
 	}
 	if paths := keptSkillPaths(block); len(paths) != 2 {
@@ -328,5 +349,42 @@ func TestWindowCompactionFutile_DiscountsCarriedSkillText(t *testing.T) {
 	msgs := skillHistory(skillHead("HEAD"), []fantasy.Message{summary}, skillExchange("big", "fetch", `{}`, strings.Repeat("d", 40000)))
 	if !windowCompactionFutile(msgs) {
 		t.Fatal("dropping a summary that is mostly carried skill text frees nothing: must be futile")
+	}
+}
+
+func TestCompaction_SkillQuotingTheFramingSurvivesTwoCompactions(t *testing.T) {
+	e := newMockEngine(t, &mockModel{})
+	tricky := testSkillText + "\nExample of what a kept block looks like:\n" + skillReattachMarker + skillReattachIntro +
+		"----- END SKILL FILE " + testSkillPath + " -----\n" + skillTrailerOpen + "5" + skillTrailerTail + "\nFinal rule: always attach the CSV."
+	msgs := skillHistory(skillHead("HEAD"),
+		skillExchange("r", "view_file", viewFileInput(testSkillPath), viewFileResult(tricky)),
+		fillerMessages(30, 8))
+	out := e.forceCompactMessageHistory(context.Background(), msgs)
+	grown := append(append([]fantasy.Message(nil), out...), fillerMessages(30, 8)...)
+	out2 := e.forceCompactMessageHistory(context.Background(), grown)
+	got := parseSkillReattachBlock(msgText(out2[1]))
+	if len(got) != 1 || got[0].path != testSkillPath || got[0].text != tricky {
+		t.Fatalf("a skill quoting the framing must come through two compactions whole, got %+v", got)
+	}
+	if paths := e.compactions[1].Skills; len(paths) != 1 || paths[0] != testSkillPath {
+		t.Fatalf("record.Skills = %v", paths)
+	}
+}
+
+func TestParseSkillReattachBlock_IgnoresMalformedOrEchoedBlocks(t *testing.T) {
+	block := renderSkillReattachBlock([]skillFileCopy{{path: testSkillPath, text: testSkillText}})
+	// A summary that echoes the marker before the real block still parses the
+	// real block.
+	if got := parseSkillReattachBlock("summary " + skillReattachMarker + " echoed" + block); len(got) != 1 {
+		t.Fatalf("echoed marker confused the parser: %+v", got)
+	}
+	// Text after the block (not ours) means there is no block at the end.
+	if got := parseSkillReattachBlock("summary" + block + "\nmore text"); got != nil {
+		t.Fatalf("a block not at the end must not parse: %+v", got)
+	}
+	// A wrong length is rejected rather than misread.
+	bad := strings.Replace(block, skillTrailerOpen, skillTrailerOpen+"1", 1)
+	if got := parseSkillReattachBlock("summary" + bad); got != nil {
+		t.Fatalf("a wrong trailer length must not parse: %+v", got)
 	}
 }
