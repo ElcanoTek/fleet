@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
@@ -210,6 +211,14 @@ func (st *uiSecretStash) allowOrigin(userEmail, convID, rawURLOrHost string) {
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	b := st.ensureBucketLocked(userEmail, convID, now)
+	b.addOrigin(host)
+	b.updatedAt = now
+}
+
+// addOrigin is allowOrigin's change to b, for a host normalizeOriginHost
+// returned: the host joins the conversation's confirmed hosts and becomes the
+// one origin of every vaulted field not yet bound to any.
+func (b *uiSecretBucket) addOrigin(host string) {
 	b.allowedHosts[host] = true
 	for fid, origins := range b.fieldOrigins {
 		if len(origins) == 0 {
@@ -220,7 +229,6 @@ func (st *uiSecretStash) allowOrigin(userEmail, convID, rawURLOrHost string) {
 			origins[host] = true
 		}
 	}
-	b.updatedAt = now
 }
 
 // nextShareGenLocked records a new share decision on b. Callers must hold
@@ -313,6 +321,55 @@ func (st *uiSecretStash) isFieldOriginAllowed(userEmail, convID, fieldID, target
 	if !ok || now.Sub(b.updatedAt) > uiSecretTTL {
 		return false, false
 	}
+	return b.fieldOriginAllowed(fieldID, targetHost)
+}
+
+// isFieldOriginAllowedAfter is isFieldOriginAllowed as it would answer once
+// allowOrigin had recorded each of rawURLs, in order, without recording them:
+// the approval stager asks it what a run would decide, and asking must not
+// confirm a host for the conversation (the run records them when it checks).
+// It applies the same change (addOrigin) to a copy of the field's state.
+func (st *uiSecretStash) isFieldOriginAllowedAfter(userEmail, convID, fieldID, targetURLOrHost string, rawURLs []string) (allowed bool, hasExplicitBinding bool) {
+	targetHost := normalizeOriginHost(targetURLOrHost)
+	if targetHost == "" {
+		return false, false
+	}
+	now := time.Now()
+	key := uiSecretKey(userEmail, convID)
+	fieldID = strings.TrimSpace(fieldID)
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if st.buckets == nil {
+		return false, false
+	}
+	b, ok := st.buckets[key]
+	if !ok || now.Sub(b.updatedAt) > uiSecretTTL {
+		return false, false
+	}
+	// Only the field's own entries and the conversation's hosts decide the
+	// answer (fieldOriginAllowed), so only they are copied.
+	sim := &uiSecretBucket{fieldOrigins: map[string]map[string]bool{}, allowedHosts: maps.Clone(b.allowedHosts)}
+	if sim.allowedHosts == nil {
+		sim.allowedHosts = map[string]bool{}
+	}
+	for _, id := range []string{fieldID, strings.ToLower(fieldID)} {
+		if origins, has := b.fieldOrigins[id]; has {
+			sim.fieldOrigins[id] = maps.Clone(origins)
+		}
+	}
+	for _, raw := range rawURLs {
+		if host := normalizeOriginHost(raw); host != "" {
+			sim.addOrigin(host)
+		}
+	}
+	return sim.fieldOriginAllowed(fieldID, targetHost)
+}
+
+// fieldOriginAllowed reports whether b lets the vaulted secret from fieldID
+// go to targetHost (normalized), and whether the field is bound to origins of
+// its own (hasExplicitBinding): a field bound to none falls back to the
+// conversation's confirmed hosts.
+func (b *uiSecretBucket) fieldOriginAllowed(fieldID, targetHost string) (allowed bool, hasExplicitBinding bool) {
 	if fieldID != "" && b.fieldOrigins != nil {
 		if origins, has := b.fieldOrigins[fieldID]; has {
 			for allowedOrigin := range origins {
@@ -903,41 +960,109 @@ func (s *Server) resolveSecretForConnectorURL(ctx context.Context, userEmail, co
 	if strings.Contains(refOrValue, redact.MarkerPrefix) {
 		return "", errors.New(`a credential argument contains "[REDACTED]", the placeholder the conversation shows in place of a secret, not a credential; ask the user to submit the credential again with show_ui and pass the reference that submission gives you`)
 	}
-	val, isVaulted := s.uiSecrets.lookupSecret(userEmail, convID, refOrValue)
+	val, isVaulted, err := s.vaultedSecretForHost(ctx, userEmail, convID, connectorName, refOrValue, targetURL, true, nil)
+	if err != nil || !isVaulted {
+		return val, err
+	}
+	registerUISecretLiteral("ui_secret:"+uiSecretKey(userEmail, convID)+":"+secretFieldID(refOrValue), val)
+	return val, nil
+}
+
+// secretUseRefusal is the refusal resolveSecretForConnectorURL gives for
+// refOrValue at targetURL, or nil when it would resolve it (or refOrValue is
+// not a vaulted reference). It is the same check, run without resolving: it
+// records no confirmed host, registers nothing with the redactor, and returns
+// nothing but the refusal, which names the field and the host and never the
+// value. The approval stager uses it to refuse, before a card exists, a call
+// whose credential the handler would refuse (connector_studio_precheck.go).
+// chat carries the conversation's chat-confirmed URLs across the checks of
+// one call, so its history is read once (nil reads it for this check alone).
+func (s *Server) secretUseRefusal(ctx context.Context, userEmail, convID, connectorName, refOrValue, targetURL string, chat *chatOriginsOnce) error {
+	_, _, err := s.vaultedSecretForHost(ctx, userEmail, convID, connectorName, refOrValue, targetURL, false, chat)
+	return err
+}
+
+// chatOriginsOnce holds the URLs postSubmissionChatOrigins read, once loaded.
+type chatOriginsOnce struct {
+	loaded  bool
+	origins []string
+}
+
+// postSubmissionChatOrigins is the URLs the user's latest chat message after
+// their last form submission names (postSubmissionConfirmedOriginsFromHistory),
+// read from the stored history, or from once when it already holds them.
+func (s *Server) postSubmissionChatOrigins(ctx context.Context, userEmail, convID string, once *chatOriginsOnce) []string {
+	if once != nil && once.loaded {
+		return once.origins
+	}
+	var origins []string
+	if s.store != nil && convID != "" {
+		if history, err := s.store.LoadHistory(ctx, convID); err == nil {
+			ownerEmail := s.conversationOwnerEmail(ctx, userEmail, convID)
+			origins = postSubmissionConfirmedOriginsFromHistory(history, userEmail, ownerEmail)
+		}
+	}
+	if once != nil {
+		once.loaded, once.origins = true, origins
+	}
+	return origins
+}
+
+// vaultedSecretForHost is the one rule for where a vaulted secret may go.
+// refOrValue names a vaulted secret when it is a "$secret:<field_id>"
+// reference or a bare field ID the vault holds (isVaulted); anything else is
+// a plain value, returned as given. A vaulted secret goes only to a valid
+// HTTPS targetURL whose host the user confirmed for it: a URL submitted in
+// the same show_ui form (bindSubmissionOrigins), the URL in their latest chat
+// message after their last form submission when the form bound the field to
+// none (postSubmissionConfirmedOriginsFromHistory), or the operator catalog's
+// URL for connectorName.
+//
+// record says whether that chat message's URLs are recorded as confirmed for
+// the conversation (allowOrigin), as a run does; secretUseRefusal passes
+// false and gets the same answer (isFieldOriginAllowedAfter). chat, when not
+// nil, shares that message's URLs across one call's checks.
+func (s *Server) vaultedSecretForHost(ctx context.Context, userEmail, convID, connectorName, refOrValue, targetURL string, record bool, chat *chatOriginsOnce) (val string, isVaulted bool, err error) {
+	val, isVaulted = s.uiSecrets.lookupSecret(userEmail, convID, refOrValue)
 	if !isVaulted {
-		return val, nil
+		return val, false, nil
 	}
 	fieldID := secretFieldID(refOrValue)
 	if fieldID == "" {
-		return "", errors.New("no vaulted secret from a reference that names no field: ask the user to submit the credential again via show_ui")
+		return "", true, errors.New("no vaulted secret from a reference that names no field: ask the user to submit the credential again via show_ui")
 	}
 	if val == "" {
-		return "", fmt.Errorf("no vaulted secret from the %q field: it was never submitted or has expired; ask the user to submit the credential again via show_ui", fieldID)
+		return "", true, fmt.Errorf("no vaulted secret from the %q field: it was never submitted or has expired; ask the user to submit the credential again via show_ui", fieldID)
 	}
 	if _, err := mcpoauth.ValidateServerURL(targetURL, s.allowInsecureHTTP()); err != nil {
-		return "", fmt.Errorf("the vaulted secret from the %q field needs a valid HTTPS target URL: %w", fieldID, err)
+		return "", true, fmt.Errorf("the vaulted secret from the %q field needs a valid HTTPS target URL: %w", fieldID, err)
 	}
 	targetHost := normalizeOriginHost(targetURL)
 	if targetHost == "" {
-		return "", fmt.Errorf("the vaulted secret from the %q field needs a valid target URL", fieldID)
+		return "", true, fmt.Errorf("the vaulted secret from the %q field needs a valid target URL", fieldID)
 	}
+	catalogApproved := s.isCatalogApprovedHost(connectorName, targetHost)
 	allowed, hasExplicitBinding := s.uiSecrets.isFieldOriginAllowed(userEmail, convID, fieldID, targetHost)
-	if !allowed && !hasExplicitBinding && !s.isCatalogApprovedHost(connectorName, targetHost) {
-		if s.store != nil && convID != "" {
-			if history, err := s.store.LoadHistory(ctx, convID); err == nil {
-				ownerEmail := s.conversationOwnerEmail(ctx, userEmail, convID)
-				for _, u := range postSubmissionConfirmedOriginsFromHistory(history, userEmail, ownerEmail) {
-					s.uiSecrets.allowOrigin(userEmail, convID, u)
-				}
+	if !allowed && !hasExplicitBinding && !catalogApproved {
+		chatOrigins := s.postSubmissionChatOrigins(ctx, userEmail, convID, chat)
+		if record {
+			for _, u := range chatOrigins {
+				s.uiSecrets.allowOrigin(userEmail, convID, u)
 			}
+			allowed, hasExplicitBinding = s.uiSecrets.isFieldOriginAllowed(userEmail, convID, fieldID, targetHost)
+		} else {
+			allowed, hasExplicitBinding = s.uiSecrets.isFieldOriginAllowedAfter(userEmail, convID, fieldID, targetHost, chatOrigins)
 		}
-		allowed, _ = s.uiSecrets.isFieldOriginAllowed(userEmail, convID, fieldID, targetHost)
 	}
-	if !allowed && !s.isCatalogApprovedHost(connectorName, targetHost) {
-		return "", fmt.Errorf("the vaulted secret from the %q field is not authorized for host %q; ask the user to confirm the target URL in a show_ui form alongside the credential or in their chat message", fieldID, targetHost)
+	if !allowed && !catalogApproved {
+		if hasExplicitBinding {
+			// Bound to another site: only a new form submission rebinds the
+			// field (a chat message counts only for a field bound to none).
+			return "", true, fmt.Errorf("the vaulted secret from the %q field is not authorized for host %q: the user confirmed it for another site. Show a new show_ui form with the credential field and a URL field (for example portal_url, format url) prefilled with %s, so the user enters the credential for that site, then call again with the reference that submission gives you", fieldID, targetHost, targetHost)
+		}
+		return "", true, fmt.Errorf("the vaulted secret from the %q field is not authorized for host %q: a credential goes only to a site the user named in the same show_ui form or in a chat message after submitting it. Show a show_ui form with the credential field and a URL field (for example portal_url, format url) prefilled with %s, or ask the user to send that full https:// URL in a chat message, then call again", fieldID, targetHost, targetHost)
 	}
-	registerUISecretLiteral("ui_secret:"+uiSecretKey(userEmail, convID)+":"+fieldID, val)
-	return val, nil
+	return val, true, nil
 }
 
 // newPlaywrightBrowserContext builds the per-turn PlaywrightBrowserContext that
@@ -1257,34 +1382,65 @@ func appendQueryParam(rawURL, key, val string) string {
 	return rawURL + "?" + encoded
 }
 
-func (s *Server) resolvePlaywrightCredentials(ctx context.Context, user, convID, targetURL string, params tools.ConnectorStudioParams) (playwrightrunner.Credentials, error) {
-	checkURLs := []string{strings.TrimSpace(targetURL)}
+// credentialCheckURLs is every URL a credential reference in params must be
+// authorized for: targetURL and the URL of each goto step, in the call's own
+// steps and in its custom tools'. With none set it is targetURL alone, so a
+// vaulted secret with nowhere confirmed to go is refused, not skipped.
+func credentialCheckURLs(targetURL string, params tools.ConnectorStudioParams) []string {
+	var urls []string
+	if u := strings.TrimSpace(targetURL); u != "" {
+		urls = append(urls, u)
+	}
 	for _, st := range params.Steps {
 		if strings.EqualFold(strings.TrimSpace(st.Action), "goto") && strings.TrimSpace(st.Value) != "" {
-			checkURLs = append(checkURLs, strings.TrimSpace(st.Value))
+			urls = append(urls, strings.TrimSpace(st.Value))
 		}
 	}
 	for _, spec := range params.CustomTools {
 		for _, st := range spec.Steps {
 			if strings.EqualFold(strings.TrimSpace(st.Action), "goto") && strings.TrimSpace(st.Value) != "" {
-				checkURLs = append(checkURLs, strings.TrimSpace(st.Value))
+				urls = append(urls, strings.TrimSpace(st.Value))
 			}
 		}
 	}
+	if len(urls) == 0 {
+		return []string{targetURL}
+	}
+	return urls
+}
+
+// credentialRefs are the credential references a connector_studio call
+// resolves, in the order resolvePlaywrightCredentials resolves them.
+func credentialRefs(params tools.ConnectorStudioParams) []string {
+	return []string{params.UsernameRef, params.PasswordRef, params.SecretRef}
+}
+
+// playwrightCredentialRefusal is the refusal resolvePlaywrightCredentials
+// gives for params at targetURL, or nil (secretUseRefusal for each reference
+// at each URL, in the same order, so the first refusal is the same one).
+func (s *Server) playwrightCredentialRefusal(ctx context.Context, user, convID, targetURL string, params tools.ConnectorStudioParams) error {
+	urls := credentialCheckURLs(targetURL, params)
+	var chat chatOriginsOnce
+	for _, ref := range credentialRefs(params) {
+		for _, u := range urls {
+			if err := s.secretUseRefusal(ctx, user, convID, "", ref, u, &chat); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func (s *Server) resolvePlaywrightCredentials(ctx context.Context, user, convID, targetURL string, params tools.ConnectorStudioParams) (playwrightrunner.Credentials, error) {
+	checkURLs := credentialCheckURLs(targetURL, params)
 	resolveAll := func(ref string) (string, error) {
 		var resolved string
 		for _, u := range checkURLs {
-			if u == "" {
-				continue
-			}
 			v, err := s.resolveSecretForURL(ctx, user, convID, ref, u)
 			if err != nil {
 				return "", err
 			}
 			resolved = v
-		}
-		if resolved == "" && strings.TrimSpace(ref) != "" {
-			return s.resolveSecretForURL(ctx, user, convID, ref, targetURL)
 		}
 		return resolved, nil
 	}

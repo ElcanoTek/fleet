@@ -1964,10 +1964,19 @@
       ]
     },
     {
-      "message": "the vaulted secret from the {0} field is not authorized for host {1}; ask the user to confirm the target URL in a show_ui form alongside the credential or in their chat message",
+      "message": "the vaulted secret from the {0} field is not authorized for host {1}: a credential goes only to a site the user named in the same show_ui form or in a chat message after submitting it. Show a show_ui form with the credential field and a URL field (for example portal_url, format url) prefilled with {2}, or ask the user to send that full https:// URL in a chat message, then call again",
       "fields": [
         "%q",
-        "%q"
+        "%q",
+        "%s"
+      ]
+    },
+    {
+      "message": "the vaulted secret from the {0} field is not authorized for host {1}: the user confirmed it for another site. Show a new show_ui form with the credential field and a URL field (for example portal_url, format url) prefilled with {2}, so the user enters the credential for that site, then call again with the reference that submission gives you",
+      "fields": [
+        "%q",
+        "%q",
+        "%s"
       ]
     },
     {

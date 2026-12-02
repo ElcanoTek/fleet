@@ -133,21 +133,13 @@ func executePlaywrightBrowserTool(ctx context.Context, params PlaywrightBrowserP
 	if pctx.ResolveSecret == nil && ArgsCarryVaultReference(params) {
 		return nil, ErrNoVaultForSecretReference
 	}
-	targetURL := strings.TrimSpace(params.URL)
-	if (targetURL == "" || action == "steps") && strings.TrimSpace(params.SessionID) != "" {
-		// On a live session (action "steps") credentials are resolved for the
-		// origin the session started on, the only origin the worker will use
-		// them on, never for params.URL: otherwise a secret confirmed for one
-		// site could be bound to a session started on another.
-		if sess, serr := playwrightrunner.DefaultSessionManager().GetSession(params.SessionID, pctx.UserEmail, ""); serr == nil && sess != nil {
-			targetURL = sess.BaseURL()
+	targetURL, _ := PlaywrightCredentialTarget(params, func(sessionID string) (string, bool) {
+		sess, serr := playwrightrunner.DefaultSessionManager().GetSession(sessionID, pctx.UserEmail, "")
+		if serr != nil || sess == nil {
+			return "", false
 		}
-	}
-	for _, st := range params.Steps {
-		if targetURL == "" && strings.EqualFold(strings.TrimSpace(st.Action), "goto") {
-			targetURL = strings.TrimSpace(st.Value)
-		}
-	}
+		return sess.BaseURL(), true
+	})
 	resolve := func(val string) (string, error) { return resolvePlaywrightCredential(ctx, pctx, val, targetURL) }
 	username, err := resolve(params.UsernameRef)
 	if err != nil {
@@ -277,6 +269,32 @@ func ArgsCarryRedactionMarker(params any) bool {
 		return false
 	}
 	return redact.ContainsMarker(v)
+}
+
+// PlaywrightCredentialTarget is the URL playwright_browser resolves its
+// username_ref and password_ref for: the call's url, else the first goto
+// step's. On a live session (action "steps", or a call without a url) it is
+// the origin the session started on, the only origin the worker will use
+// them on, never params.URL: otherwise a secret confirmed for one site could
+// be bound to a session started on another. sessionOrigin returns that
+// session's start URL, or false when the session is gone; usesSession
+// reports that it was asked. The executor and the approval stager both read
+// the target from here.
+func PlaywrightCredentialTarget(params PlaywrightBrowserParams, sessionOrigin func(sessionID string) (string, bool)) (targetURL string, usesSession bool) {
+	action := NormalizePlaywrightBrowserAction(params.Action)
+	targetURL = strings.TrimSpace(params.URL)
+	if (targetURL == "" || action == "steps") && strings.TrimSpace(params.SessionID) != "" {
+		usesSession = true
+		if origin, ok := sessionOrigin(params.SessionID); ok {
+			targetURL = origin
+		}
+	}
+	for _, st := range params.Steps {
+		if targetURL == "" && strings.EqualFold(strings.TrimSpace(st.Action), "goto") {
+			targetURL = strings.TrimSpace(st.Value)
+		}
+	}
+	return targetURL, usesSession
 }
 
 // ArgsCarryVaultReference reports whether any string or map key in params

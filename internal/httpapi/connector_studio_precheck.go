@@ -40,13 +40,30 @@ import (
 // refusal then reflects the tool as it was when the model called, which is
 // what an immediate run would have seen, and the model can call again.
 //
+// A vaulted credential is checked here with the handler's own rule
+// (secretUseRefusal runs vaultedSecretForHost without resolving): a
+// "$secret:" reference to a field the vault does not hold (never submitted,
+// or expired), and a field the user has not confirmed for the host the call
+// sends it to. Found in the same QA round: the credentials form had no URL
+// field, the user approved the save card, and the save failed because the
+// password was not confirmed for the site; a second form and a second card
+// followed. Between staging and approval only the user can turn either
+// answer into a yes, and only with a new message: a form submission that
+// vaults the field with a URL field naming the host, or, for a field no form
+// bound to a site, a chat message after their last submission that names
+// it. Nothing would tell them to send it while a card waits, so the card
+// would fail; the refusal instead tells the model to ask for exactly that
+// message and call again. Expiry and a later submission binding the field to
+// another site only turn a yes into a no, which the handler still refuses on
+// execution.
+//
 // Left to the handler, because they can change between staging and approval:
-// a vaulted secret and its confirmed origins (a form the user submits while
-// the card waits), the share_scope="everyone" confirmation (used up on
-// execution), a live browser session (it expires), whether the connector
-// mounts and whether a remote MCP server marks the tool destructive (the
-// server's own answer), and a connector or tool that does not exist yet (a
-// create card still waiting may add it).
+// the share_scope="everyone" confirmation (used up on execution), a live
+// browser session (it expires; while it lives its origin is fixed, so a
+// credential is checked against it), whether the connector mounts and whether
+// a remote MCP server marks the tool destructive (the server's own answer),
+// and a connector or tool that does not exist yet (a create card still
+// waiting may add it).
 
 var (
 	errRemoteMCPNotConfigured = errors.New("remote MCP connections are not configured on this server")
@@ -103,21 +120,24 @@ func (s *Server) connectorStudioCertainRefusal(ctx context.Context, user, convID
 	}
 	switch tools.NormalizeConnectorStudioAction(params.Action) {
 	case tools.ConnectorStudioActionProbeHTTP:
-		_, _, err := probeHTTPTarget(params, s.allowInsecureHTTP())
-		return err
-	case tools.ConnectorStudioActionProbeBrowser:
-		// Without a url, a call in a live session goes where the session is.
-		if strings.TrimSpace(params.URL) != "" || strings.TrimSpace(params.SessionID) == "" {
-			_, err := playwrightrunner.ValidateTargetURL(params.URL, s.allowInsecureHTTP())
+		_, targetURL, err := probeHTTPTarget(params, s.allowInsecureHTTP())
+		if err != nil {
 			return err
 		}
+		return s.secretUseRefusal(ctx, user, convID, "", params.SecretRef, targetURL, nil)
+	case tools.ConnectorStudioActionProbeBrowser:
+		return s.probeBrowserStageRefusal(ctx, user, convID, params)
 	case tools.ConnectorStudioActionStartCopilotSession:
-		_, err := playwrightrunner.ValidateTargetURL(params.URL, s.allowInsecureHTTP())
-		return err
+		cleanURL, err := playwrightrunner.ValidateTargetURL(params.URL, s.allowInsecureHTTP())
+		if err != nil {
+			return err
+		}
+		return s.playwrightCredentialRefusal(ctx, user, convID, cleanURL, params)
 	case tools.ConnectorStudioActionConnectMCP:
 		if !s.remoteMCPEnabled() {
 			return errRemoteMCPNotConfigured
 		}
+		return s.secretUseRefusal(ctx, user, convID, params.Name, params.SecretRef, params.URL, nil)
 	case tools.ConnectorStudioActionCreateCustom:
 		if !s.remoteMCPEnabled() {
 			return errCustomConnectorsOff
@@ -125,8 +145,13 @@ func (s *Server) connectorStudioCertainRefusal(ctx context.Context, user, convID
 		if len(params.CustomTools) == 0 {
 			return errNoCustomTools
 		}
-		_, err := customConnectorTransport(params)
-		return err
+		if _, err := customConnectorTransport(params); err != nil {
+			return err
+		}
+		// The save resolves its credentials against its url and every goto
+		// step of its tools (resolvePlaywrightCredentials); a test_call runs
+		// on what the save stored, so this covers it too.
+		return s.playwrightCredentialRefusal(ctx, user, convID, params.URL, params)
 	case tools.ConnectorStudioActionTestCustomTool:
 		return s.customToolTestStageRefusal(ctx, user, convID, params, keptCards)
 	}
@@ -183,6 +208,33 @@ func (s *Server) customToolTestStageRefusal(ctx context.Context, user, convID st
 		return customToolTestRefusalBeforeChange(tool, why, full, wantName)
 	}
 	return customToolTestRefusal(tool, why, full)
+}
+
+// probeBrowserStageRefusal is probe_browser's certain refusal: an unusable
+// url, or a credential the handler would refuse for where the call goes (the
+// url, or a live session's own origin; connectorStudioProbeBrowser). A live
+// session that is gone or not the user's is left to the handler, which
+// refuses it in its own words.
+func (s *Server) probeBrowserStageRefusal(ctx context.Context, user, convID string, params tools.ConnectorStudioParams) error {
+	sessionID := strings.TrimSpace(params.SessionID)
+	credTargetURL := ""
+	// Without a url, a call in a live session goes where the session is.
+	if strings.TrimSpace(params.URL) != "" || sessionID == "" {
+		cleanURL, err := playwrightrunner.ValidateTargetURL(params.URL, s.allowInsecureHTTP())
+		if err != nil {
+			return err
+		}
+		credTargetURL = cleanURL
+	}
+	if sessionID != "" {
+		// PeekSession, not GetSession: looking does not count as activity.
+		startURL, _, ok := playwrightrunner.DefaultSessionManager().PeekSession(sessionID, user)
+		if !ok {
+			return nil
+		}
+		credTargetURL = startURL
+	}
+	return s.playwrightCredentialRefusal(ctx, user, convID, credTargetURL, params)
 }
 
 // unpinnedSeat is the seat a run mounts for a name nothing pins: the default
@@ -311,4 +363,59 @@ func (a *approvalStager) turnStagedIDs(toolName string) map[string]bool {
 		ids[c.id] = true
 	}
 	return ids
+}
+
+// playwrightBrowserCertainRefusal returns the refusal playwright_browser's
+// executor is certain to give a call about its credentials, or nil: a
+// username_ref or password_ref the vault would not resolve for the URL the
+// executor resolves it for (tools.PlaywrightCredentialTarget), by the rule
+// and with the words connector_studio's refusal uses (secretUseRefusal; see
+// the file comment for why the answer is certain). A call whose target
+// depends on a live session is checked only for steps in a session that is
+// still there: the executor runs nothing else without a url.
+func (s *Server) playwrightBrowserCertainRefusal(ctx context.Context, user, convID string, params tools.PlaywrightBrowserParams) error {
+	// The executor refuses a redaction marker first; so does this, so the
+	// model hears the refusals in the order a run would give them.
+	if tools.ArgsCarryRedactionMarker(params) {
+		return tools.ErrRedactionMarkerArgument
+	}
+	sessionFound := false
+	targetURL, usesSession := tools.PlaywrightCredentialTarget(params, func(sessionID string) (string, bool) {
+		// PeekSession, not GetSession: looking does not count as activity.
+		startURL, _, ok := playwrightrunner.DefaultSessionManager().PeekSession(sessionID, user)
+		sessionFound = ok
+		return startURL, ok
+	})
+	if usesSession && (!sessionFound || tools.NormalizePlaywrightBrowserAction(params.Action) != "steps") {
+		return nil
+	}
+	var chat chatOriginsOnce
+	for _, ref := range []string{params.UsernameRef, params.PasswordRef} {
+		if ref = strings.TrimSpace(ref); ref == "" {
+			continue
+		}
+		if err := s.secretUseRefusal(ctx, user, convID, "", ref, targetURL, &chat); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// prevalidatePlaywrightBrowser refuses, before a card exists, a
+// playwright_browser call its executor is certain to refuse
+// (Server.playwrightBrowserCertainRefusal). Args that do not parse are left
+// to the card and the executor.
+func (a *approvalStager) prevalidatePlaywrightBrowser(toolName, rawInput string) error {
+	if toolName != tools.PlaywrightBrowserToolName || a.playwrightBrowserRefusal == nil {
+		return nil
+	}
+	var params tools.PlaywrightBrowserParams
+	if err := json.Unmarshal([]byte(rawInput), &params); err != nil {
+		return nil //nolint:nilerr // intentional: unparseable JSON is handled by the card and executor
+	}
+	err := a.playwrightBrowserRefusal(a.ctx, params)
+	if err == nil {
+		return nil
+	}
+	return &agentcore.StageRefusedError{Reason: strings.TrimRight(strings.TrimSpace(err.Error()), ".") + ". Nothing was staged for approval and nothing ran."}
 }

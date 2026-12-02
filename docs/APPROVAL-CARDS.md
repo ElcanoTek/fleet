@@ -363,8 +363,10 @@ then fails.
 `connector_studio` does the same for the refusals its own handler is certain
 to give, such as `test_custom_tool` for a saved tool that types, clicks or
 writes (`CONNECTOR_STUDIO_REFUSED`, which tells the model to call the tool
-directly); [CONNECTOR-BUILDER.md](CONNECTOR-BUILDER.md) lists which checks
-moved and which did not.
+directly), or a vaulted credential the user has not confirmed for the site the
+call sends it to (also for a `playwright_browser` run,
+`PLAYWRIGHT_BROWSER_REFUSED`); [CONNECTOR-BUILDER.md](CONNECTOR-BUILDER.md)
+lists which checks moved and which did not.
 
 ## Honest scope / deliberately not done
 
