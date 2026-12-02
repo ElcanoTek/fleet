@@ -484,6 +484,10 @@ type AdminTranscriptOptions struct {
 	// BeforeID returns the entries older than this entry id (0 = the latest),
 	// so a reader pages back through a long chat.
 	BeforeID int64
+	// TurnID returns only the entries that turn wrote (its user message and
+	// what it committed, by messages.turn_id), so a reader can find one
+	// turn's reply however many turns have run in the chat since.
+	TurnID string
 }
 
 // AdminChatTranscript returns the latest entries of a chat's history in
@@ -510,9 +514,10 @@ func (s *Store) AdminChatTranscript(ctx context.Context, convID string, o AdminT
 		`SELECT id, created_at, role, type, content FROM (
 		   SELECT id, created_at, role, type, content FROM chat.messages
 		    WHERE conversation_id = $1 AND type = ANY($2) AND ($4 = 0 OR id < $4)
+		      AND ($5 = '' OR turn_id = $5)
 		    ORDER BY id DESC LIMIT $3) m
 		  ORDER BY id`,
-		convID, types, tail, o.BeforeID)
+		convID, types, tail, o.BeforeID, o.TurnID)
 	if err != nil {
 		return nil, err
 	}
