@@ -171,6 +171,9 @@ func (o *orchestrationState) checkBrowserSafety(toolName, toolCallID, rawInput s
 	if refused := connectorStudioStageRefusal(toolName, err); refused != "" {
 		return true, refused
 	}
+	if refused := playwrightBrowserStageRefusal(toolName, err); refused != "" {
+		return true, refused
+	}
 	if err != nil {
 		o.log().Error("approval stage failed", "tool", toolName, "err", err)
 		return true, fmt.Sprintf("APPROVAL_REQUIRED: %s. Could not stage for user approval (%v).%s", reason, err, supersededNote(o.approvalSink, toolCallID))
@@ -234,6 +237,18 @@ func connectorStudioStageRefusal(toolName string, err error) string {
 		return ""
 	}
 	return refused.label("CONNECTOR_STUDIO_REFUSED") + ": " + refused.Reason
+}
+
+// playwrightBrowserStageRefusal is connectorStudioStageRefusal for
+// playwright_browser: a run the stager refused before any card existed (a
+// credential the executor would not resolve for the run's site), reported as
+// PLAYWRIGHT_BROWSER_REFUSED rather than APPROVAL_REQUIRED.
+func playwrightBrowserStageRefusal(toolName string, err error) string {
+	var refused *StageRefusedError
+	if toolName != toolNamePlaywrightBrowser || !errors.As(err, &refused) {
+		return ""
+	}
+	return refused.label("PLAYWRIGHT_BROWSER_REFUSED") + ": " + refused.Reason
 }
 
 // checkChatPatrolSafety stages chat_patrol 'create' and 'update' calls for

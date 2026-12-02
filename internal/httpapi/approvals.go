@@ -121,6 +121,9 @@ type approvalStager struct {
 	// the cards this turn staged for it, so it is refused before a card
 	// exists. nil checks nothing (promote_task's stager, tests).
 	connectorStudioRefusal func(ctx context.Context, params tools.ConnectorStudioParams, keptCards map[string]bool) error
+	// playwrightBrowserRefusal is the same for playwright_browser
+	// (Server.playwrightBrowserCertainRefusal). nil checks nothing.
+	playwrightBrowserRefusal func(ctx context.Context, params tools.PlaywrightBrowserParams) error
 	// groupID is the approval group a card joins when its tool is listed in
 	// agent_policy.critical_tool_group_approval (approval_group.go): the
 	// staging turn's id, so the cards one turn stages share it. "" (promote
@@ -1149,6 +1152,10 @@ func (a *approvalStager) stage(toolName, toolCallID, rawInput string, critical b
 	}
 	// A connector save's test_call that could not run as its card would say.
 	if err := a.prevalidateConnectorStudioTestCall(toolName, rawInput); err != nil {
+		return "", err
+	}
+	// And a browser run whose credential the executor would refuse.
+	if err := a.prevalidatePlaywrightBrowser(toolName, rawInput); err != nil {
 		return "", err
 	}
 	if sentinel, ok := a.tryPreResolveBeforeMaterialize(toolName, rawInput); ok {

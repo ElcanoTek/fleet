@@ -1190,6 +1190,14 @@ If an earlier change to that connection is still waiting on its card, the
 assistant is told the test read the tool as it is saved now, and may ask you to
 approve that change first.
 
+A call that would use a password or key you entered on a form is turned down
+the same way when you have not confirmed the site it goes to: a credential is
+used only at a site you named on that same form or in a chat message after you
+sent it (or, for a connection your administrator lists, at that connection's
+own address). The assistant is told to ask you for that address (a form with
+an address field next to the credential or, when the form named no site, a
+chat message with the full address, starting `https://`), and then tries again.
+
 Every connector call shows up in the execution trail as a chip. If a figure looks
 wrong, open the chip and read what the connector actually returned before
 questioning the arithmetic.

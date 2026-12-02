@@ -293,6 +293,27 @@ func TestConnectorStudioGatesReportAStageRefusalAsARefusal(t *testing.T) {
 	}
 }
 
+// And for playwright_browser, whose run the stager refuses when the executor
+// would not resolve its credential for the run's site: a refusal that says
+// what to do, under the tool's own label, never a card to wait on.
+func TestPlaywrightBrowserGateReportsAStageRefusalAsARefusal(t *testing.T) {
+	reason := `the vaulted secret from the "password" field is not authorized for host "https://x.example": a credential goes only to a site the user named in the same show_ui form or in a chat message after submitting it. Nothing was staged for approval and nothing ran.`
+	raw := `{"url":"https://x.example/login","password_ref":"$secret:password","steps":[{"action":"fill","selector":"#pw","value":"{{PASSWORD}}"}]}`
+	sink := &stagerFake{err: fmt.Errorf("stage: %w", &StageRefusedError{Reason: reason})}
+	p := NewInteractivePolicy(0, 0, sink, nil)
+	blocked, msg := p.BeforeToolCall("playwright_browser", "tc-1", raw)
+	if !blocked || msg != "PLAYWRIGHT_BROWSER_REFUSED: "+reason {
+		t.Fatalf("blocked=%v msg=%q, want the PLAYWRIGHT_BROWSER_REFUSED refusal", blocked, msg)
+	}
+	sink.err = nil
+	if blocked, msg := p.BeforeToolCall("playwright_browser", "tc-2", raw); !blocked || !strings.HasPrefix(msg, "APPROVAL_REQUIRED") {
+		t.Fatalf("an accepted run did not stage: blocked=%v msg=%q", blocked, msg)
+	}
+	if got := playwrightBrowserStageRefusal("connector_studio", &StageRefusedError{Reason: "x"}); got != "" {
+		t.Fatalf("a connector_studio refusal was worded as playwright_browser's: %q", got)
+	}
+}
+
 // And for an outbound email tool, which the email gate owns.
 func TestEmailGateReportsAStageRefusalAsARefusal(t *testing.T) {
 	o := newOrchestrationState(nil)
