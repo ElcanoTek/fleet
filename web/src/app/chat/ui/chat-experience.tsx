@@ -5557,6 +5557,12 @@ export function ChatExperience({
     ],
   );
 
+  // Chats archived while this tab followed a turn in them. The archive's
+  // notice is in the database, but the stream never carries it and a normal
+  // turn end keeps the streamed copy, so the chat is re-read once the turn
+  // has settled (the effect beside loadConversationRef). The server commits
+  // a turn's history before its terminal event, so the reply is not lost.
+  const rereadWhenSettledRef = useRef<Set<string>>(new Set());
   // toggleArchive moves a conversation between the active and archived lists
   // (#282). Optimistic: the row hops sections immediately; on a backend error
   // or a dropped connection both lists snap back to the pre-hop snapshot and
@@ -5626,11 +5632,18 @@ export function ChatExperience({
       // flight, so re-read the chat from the source of truth while it is
       // still the open one; otherwise the Patrol bar shows them armed until
       // the next slot or a reload. Background: no spinner, no scroll jump.
+      // A chat following a turn gets the paused bar from that event, but
+      // loadConversation leaves an attached chat alone, so its notice waits
+      // for the turn to settle (rereadWhenSettledRef).
       if (archived && activeConversationIdRef.current === conversation.id) {
-        void loadConversation(conversation.id, {
-          preserveScroll: true,
-          background: true,
-        });
+        if (attachedConvIdsRef.current.has(conversation.id)) {
+          rereadWhenSettledRef.current.add(conversation.id);
+        } else {
+          void loadConversation(conversation.id, {
+            preserveScroll: true,
+            background: true,
+          });
+        }
       }
     } catch (err) {
       console.error(`${verb} error:`, err);
@@ -7078,6 +7091,20 @@ export function ChatExperience({
     refreshConversationsRef.current = refreshConversations;
     loadMcpServerCatalogPreviewRef.current = loadMcpServerCatalogPreview;
   });
+  // Re-reads a chat archived mid-turn (rereadWhenSettledRef) once its turn
+  // has settled. A chat still attached (a queued turn picked up straight
+  // after) waits for that one; one the person has left is re-read when they
+  // come back to it.
+  useEffect(() => {
+    const id = activeConversationId;
+    if (!id || isStreaming || !rereadWhenSettledRef.current.has(id)) return;
+    if (attachedConvIdsRef.current.has(id)) return;
+    rereadWhenSettledRef.current.delete(id);
+    void loadConversationRef.current(id, {
+      preserveScroll: true,
+      background: true,
+    });
+  }, [activeConversationId, isStreaming, attachedConvIdsRef]);
   // The rail's search looks in every list (docs/SIDEBAR-SEARCH.md), and the
   // archived one is not read with the boot: the first search reads it (the
   // same refresh re-reads the team lists, so one that failed gets another
