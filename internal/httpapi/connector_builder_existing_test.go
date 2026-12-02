@@ -140,18 +140,31 @@ func TestConnectorBuilderOffersTheExistingConnection(t *testing.T) {
 		if !slices.Equal(seats, []string{srv.ID}) {
 			t.Errorf("alice's chats mount herokuapp_portal as %v, want only her own %s", seats, srv.ID)
 		}
-		// ...and search_catalog says so on bob's row.
-		res, err := s.newConnectorStudioHandler(conv, alice)(context.Background(), tools.ConnectorStudioParams{
-			Action: tools.ConnectorStudioActionSearchCatalog,
-			Query:  "herokuapp_portal",
-		})
-		if err != nil {
-			t.Fatalf("search_catalog: %v", err)
-		}
-		for _, e := range res.(map[string]any)["existing_connections"].([]map[string]any) {
-			if e["scope"] == "shared" && e["hidden_by_own"] != true {
-				t.Errorf("bob's herokuapp_portal, hidden by alice's own, is not marked hidden_by_own: %#v", e)
+		// ...and search_catalog says so on bob's row, only while alice's own
+		// is the one mounted.
+		bobsHidden := func(t *testing.T) any {
+			t.Helper()
+			res, err := s.newConnectorStudioHandler(conv, alice)(context.Background(), tools.ConnectorStudioParams{
+				Action: tools.ConnectorStudioActionSearchCatalog,
+				Query:  "herokuapp_portal",
+			})
+			if err != nil {
+				t.Fatalf("search_catalog: %v", err)
 			}
+			for _, e := range res.(map[string]any)["existing_connections"].([]map[string]any) {
+				if e["scope"] == "shared" {
+					return e["hidden_by_own"]
+				}
+			}
+			t.Fatal("search_catalog lost bob's herokuapp_portal")
+			return nil
+		}
+		if got := bobsHidden(t); got != true {
+			t.Errorf("bob's herokuapp_portal, hidden by alice's own, has hidden_by_own %v", got)
+		}
+		memStore.servers[srv.ID].Status = store.RemoteMCPStatusError
+		if got := bobsHidden(t); got != nil {
+			t.Errorf("bob's herokuapp_portal is mounted while alice's own is in error, but has hidden_by_own %v", got)
 		}
 	})
 
@@ -218,9 +231,9 @@ func checkExistingConnectionGuidance(t *testing.T) {
 	for _, want := range []string{
 		"the site's host", "`personal`", "`people`", "`everyone`", "`shared`", "`owner`", "`shared_with_people`",
 		"do not build another one silently", "`name` and `scope`",
-		"**Use it as it is.**", "No new connector and no credentials form", "**Tools** menu",
+		"**Use it as it is**", "No new connector and no credentials form", "**Tools** menu",
 		"**Update it**", "same `name` and `account`", "in place", "whole `custom_tools` list",
-		"transport stays the same", "same scheme, host and port", "changes the transport", "`session_id`", "`hidden_by_own: true`", "replaces all the stored credentials",
+		"transport stays the same", "same scheme, host and port", "when its `status` is `connected`", "`needs_reauth`", "changes the transport", "`session_id`", "`hidden_by_own: true`", "replaces all the stored credentials",
 		`share_scope="everyone"`, "or none, makes it personal", "removes every share", "**Settings → Connections**",
 		"**Create a separate one**", "new `name`", "can only be changed by its owner", "takes the shared one's place", "none of the owner's credentials", "drops them",
 	} {
@@ -232,7 +245,7 @@ func checkExistingConnectionGuidance(t *testing.T) {
 	desc := tools.NewConnectorStudioTool().Info().Description
 	for _, want := range []string{
 		"existing_connections", "do not build another one silently", "use it as is",
-		"same 'name' and 'account'", "in place", "share_scope='everyone' keeps or makes it shared", "none of the owner's credentials", "a change of transport, scheme, host or port drops them", "hidden_by_own=true",
+		"same 'name' and 'account'", "in place", "share_scope='everyone' keeps or makes it shared", "none of the owner's credentials", "a change of transport, scheme, host or port drops them", "hidden_by_own=true", "when its status is 'connected'", "'needs_reauth'",
 		"or none, makes it personal", "'people'", "Settings → Connections",
 		"new 'name'", "only be changed by its owner", "takes its place",
 	} {
@@ -247,7 +260,7 @@ func checkExistingConnectionGuidance(t *testing.T) {
 func checkExistingConnectionsResult(t *testing.T, out map[string]any, bob string) {
 	t.Helper()
 	g, _ := out["tier_guidance"].(string)
-	for _, want := range []string{"do not build another one silently", "'people'", "same name and account", "or none, removes every share", "none of the owner's credentials", "takes its place", "hidden_by_own"} {
+	for _, want := range []string{"do not build another one silently", "'people'", "same name and account", "or none, removes every share", "none of the owner's credentials", "takes its place", "hidden_by_own", "only when its status is 'connected'"} {
 		if !strings.Contains(g, want) {
 			t.Errorf("tier_guidance does not say %q", want)
 		}
