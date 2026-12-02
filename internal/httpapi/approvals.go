@@ -534,6 +534,11 @@ func (a *approvalStager) expiryUnixFor(toolName string) int64 {
 // when this fails, because the entire justification for running without asking
 // is that the user still finds out.
 func (a *approvalStager) RecordAction(toolName, toolCallID, rawInput, undoHint string) error {
+	// A call this conversation requires to be asked is left to Stage, which
+	// applies that rule (agentcore.ErrRecordDeclined).
+	if a.mustStageNotifyCall(toolName, rawInput) {
+		return agentcore.ErrRecordDeclined
+	}
 	// A notify-mode call never reaches Stage, so the same refusal applies
 	// here: a call the server is certain to reject is not recorded as an
 	// action that ran.
@@ -576,6 +581,29 @@ func (a *approvalStager) RecordAction(toolName, toolCallID, rawInput, undoHint s
 		"mcp_account": approval.MCPAccount,
 	})
 	return nil
+}
+
+// mustStageNotifyCall reports whether a notify-mode call must be staged
+// instead of recorded. The bundle's `notify` is a judgment about its own
+// tool; each case here is a rule Stage applies to every critical call, which
+// recording the call would skip:
+//
+//   - An administrator's message (ADR-0115) stages a card for the owner for
+//     every critical action, whatever mode would otherwise apply.
+//   - A tool on a server the user connected (the remote MCP overlay) only
+//     shares the bundle's suffix. The bundle's undo claim and undo hint are
+//     about its own server, so they do not cover it; Stage treats it as the
+//     untrusted server it is, as Autonomous mode already does.
+//   - The user's own session deny wins over every mode (Stage pre-denies).
+func (a *approvalStager) mustStageNotifyCall(toolName, rawInput string) bool {
+	if a.inputKind == agent.InputKindAdminMessage || a.isDynamicRemoteServerTool(toolName) {
+		return true
+	}
+	if a.sessionRegistry == nil {
+		return false
+	}
+	p, ok := a.sessionRegistry.MatchForUser(a.conversationID, a.userEmail, toolName, rawInput)
+	return ok && p.Mode == "deny"
 }
 
 func (a *approvalStager) effectiveApprovalMode() string {

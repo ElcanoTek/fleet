@@ -3,6 +3,7 @@ package agentcore
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"regexp"
@@ -414,9 +415,21 @@ func (e *StageRefusedError) label(def string) string {
 // so a deployment that cannot tell them must not skip the question.
 type ActionRecorder interface {
 	// RecordAction posts the record card. undoHint is the bundle-authored line
-	// describing how to reverse this action; it may be empty.
+	// describing how to reverse this action; it may be empty. It returns
+	// ErrRecordDeclined (errors.Is), and records nothing, when this call must
+	// be asked even though its tool is notify-mode.
 	RecordAction(toolName, toolCallID, rawInput, undoHint string) error
 }
+
+// ErrRecordDeclined is the error an ActionRecorder returns when a notify-mode
+// call must be asked rather than recorded. `notify` is the bundle's judgment
+// about a TOOL; the conversation can still require a card for this CALL (an
+// administrator's message, a tool on a server the user connected, the user's
+// own session deny), and the stager is what knows those rules. The gate then
+// stages the call like any other critical tool, so the rule is applied where
+// it is applied for every other critical call. It is a decision, not a
+// failure, so the gate does not log it as one.
+var ErrRecordDeclined = errors.New("notify-mode record declined: this call must be staged")
 
 // ActionResultRecorder is the OPTIONAL half of ActionRecorder for a notify-mode
 // tool the bundle lists in critical_tool_result_cards
