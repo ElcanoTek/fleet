@@ -162,6 +162,7 @@ func TestConnectorBuilderOffersTheExistingConnection(t *testing.T) {
 		if got := bobsHidden(t); got != "own" {
 			t.Errorf("bob's herokuapp_portal, hidden by alice's own, has hidden_by %v", got)
 		}
+		checkHiddenSharedRowHasNoHint(t, s, conv, memStore, alice)
 		memStore.servers[srv.ID].Status = store.RemoteMCPStatusError
 		if got := bobsHidden(t); got != nil {
 			t.Errorf("bob's herokuapp_portal is mounted while alice's own is in error, but has hidden_by %v", got)
@@ -328,4 +329,29 @@ func checkUnreadableShares(t *testing.T, chatSt *fakeChatStore, conv *store.Conv
 	if scope, ok := existing[0]["scope"]; ok {
 		t.Errorf("scope %v reported for a connection whose shares could not be read", scope)
 	}
+}
+
+// checkHiddenSharedRowHasNoHint puts bob's hidden herokuapp_portal into
+// login_required: it is not the one alice's chats use, so search_catalog gives
+// it no reauth hint.
+func checkHiddenSharedRowHasNoHint(t *testing.T, s *Server, conv *store.Conversation, memStore *memRemoteMCPStore, alice string) {
+	t.Helper()
+	// A hidden row's sign-in state is not alice's to act on: no hint.
+	memStore.servers["srv-bob-1"].Status = store.RemoteMCPStatusLoginRequired
+	res, err := s.newConnectorStudioHandler(conv, alice)(context.Background(), tools.ConnectorStudioParams{
+		Action: tools.ConnectorStudioActionSearchCatalog,
+		Query:  "herokuapp_portal",
+	})
+	if err != nil {
+		t.Fatalf("search_catalog: %v", err)
+	}
+	if top, ok := res.(map[string]any)["reauth_required_hint"]; ok {
+		t.Errorf("a hidden shared row raised a reauth hint: %v", top)
+	}
+	for _, e := range res.(map[string]any)["existing_connections"].([]map[string]any) {
+		if e["scope"] == "shared" && (e["hidden_by"] != "own" || e["hint"] != nil) {
+			t.Errorf("hidden shared row that needs a sign-in: hidden_by %v, hint %v", e["hidden_by"], e["hint"])
+		}
+	}
+	memStore.servers["srv-bob-1"].Status = store.RemoteMCPStatusConnected
 }

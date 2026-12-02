@@ -1282,10 +1282,14 @@ func (s *Server) connectorStudioSearchCatalog(ctx context.Context, user, query s
 						"scope":             "shared",
 						"owner":             srv.UserEmail,
 					}
-					if inUse, ok := mounted[agentcore.RegisteredMCPName(srv.Name, srv.Account)]; ok && inUse.ID != srv.ID {
+					// A hidden row is not the one the caller's chats use, so its
+					// sign-in state is not theirs to act on: no reauth hint.
+					inUse, ok := mounted[agentcore.RegisteredMCPName(srv.Name, srv.Account)]
+					hidden := ok && inUse.ID != srv.ID
+					if hidden {
 						entry["hidden_by"] = cmp.Or(inUse.Owner, "own")
 					}
-					if strings.EqualFold(strings.TrimSpace(srv.Status), "login_required") {
+					if !hidden && strings.EqualFold(strings.TrimSpace(srv.Status), "login_required") {
 						hint := sharedConnectorReauthHint(srv.Name, srv.UserEmail)
 						entry["hint"] = hint
 						reauthHints = append(reauthHints, hint)
