@@ -64,7 +64,7 @@ Actions:
 - 'close_session': Close 'session_id' when the task is complete.
 
 Credentials:
-- Collect passwords/tokens via show_ui with format='password' (which vaults the value host-side as '$secret:<field_id>') and pass that reference in 'password_ref', using '{{USERNAME}}' and '{{PASSWORD}}' inside step values.`
+- Collect passwords/tokens via show_ui with format='password' (which vaults the value host-side as '$secret:<field_id>'), with the site's URL in the same form (a text_input with id 'portal_url', format='url', prefilled with the target): the reference is used only at a site named in that submission, and a URL in the card's text does not count. Pass that reference in 'password_ref', using '{{USERNAME}}' and '{{PASSWORD}}' inside step values.`
 
 // NewPlaywrightBrowserTool constructs the built-in playwright_browser tool.
 func NewPlaywrightBrowserTool() fantasy.AgentTool {

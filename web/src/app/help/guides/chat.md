@@ -1156,6 +1156,11 @@ the assistant closes it, after 10 minutes without activity, when Fleet restarts,
 or when Fleet needs its place for a newer session; its link then opens a page
 saying the session is no longer available, and the assistant can open a new one.
 
+The form that asks for a password or key normally also asks for the site's
+address, which the assistant fills in for you. A credential from that form is
+used only at the site the form names, so if the address is wrong, correct it on
+the form before you submit.
+
 The card that saves a connector can also try it once. It then reads **Save
 connector "…" and test-run "…" once** and shows that test's arguments under
 **Details**. Approving saves the connector and, only if the save worked, runs
