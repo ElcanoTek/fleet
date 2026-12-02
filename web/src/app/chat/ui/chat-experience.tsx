@@ -5618,6 +5618,19 @@ export function ChatExperience({
         showRailError(tr(archived ? "Couldn't archive the chat (HTTP {0})." : "Couldn't unarchive the chat (HTTP {0}).", [response.status]));
         setConversations(prev);
         setArchivedConversations(prevArchived);
+        return;
+      }
+      // Archiving also paused the chat's patrols and timers and wrote a
+      // notice saying so (store.SetArchived). The 204 carries neither, and
+      // the server's patrol.updated reaches only a tab following a turn in
+      // flight, so re-read the chat from the source of truth while it is
+      // still the open one; otherwise the Patrol bar shows them armed until
+      // the next slot or a reload. Background: no spinner, no scroll jump.
+      if (archived && activeConversationIdRef.current === conversation.id) {
+        void loadConversation(conversation.id, {
+          preserveScroll: true,
+          background: true,
+        });
       }
     } catch (err) {
       console.error(`${verb} error:`, err);
