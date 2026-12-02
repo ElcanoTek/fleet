@@ -110,8 +110,10 @@ func archivePausedNotice(n int) string {
 	return fmt.Sprintf("Archiving this chat paused its %d patrols and timers. Resume them from the Patrol bar after unarchiving.", n)
 }
 
-// errScheduleInArchivedChat refuses starting a schedule in an archived chat.
-var errScheduleInArchivedChat = fmt.Errorf("%w: this chat is archived; unarchive it before starting a patrol or timer", ErrInvalidChatSchedule)
+// ErrScheduleInArchivedChat refuses starting a schedule in an archived chat.
+// It wraps ErrInvalidChatSchedule; the HTTP layer answers it with a sentence
+// of its own so the browser's error catalog can translate it.
+var ErrScheduleInArchivedChat = fmt.Errorf("%w: this chat is archived; unarchive it before starting a patrol or timer", ErrInvalidChatSchedule)
 
 // conversationArchivedTx reports whether the chat is archived.
 func conversationArchivedTx(ctx context.Context, tx *sql.Tx, convID string) (bool, error) {
@@ -414,7 +416,7 @@ func (s *Store) CreateChatSchedule(ctx context.Context, in ChatScheduleInput) (*
 	if archived, err := conversationArchivedTx(ctx, tx, in.ConversationID); err != nil {
 		return nil, err
 	} else if archived {
-		return nil, errScheduleInArchivedChat
+		return nil, ErrScheduleInArchivedChat
 	}
 
 	// If creating a recurring patrol and AllowMultiple is false, update the
@@ -850,7 +852,7 @@ func updateLockedChatScheduleTx(ctx context.Context, tx *sql.Tx, cur ChatSchedul
 		if archived, err := conversationArchivedTx(ctx, tx, cur.ConversationID); err != nil {
 			return ChatSchedule{}, err
 		} else if archived {
-			return ChatSchedule{}, errScheduleInArchivedChat
+			return ChatSchedule{}, ErrScheduleInArchivedChat
 		}
 	}
 

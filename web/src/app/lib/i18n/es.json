@@ -6202,6 +6202,7 @@
   "The server is carrying it out…": "El servidor lo está llevando a cabo…",
   "Auto-approve (owner’s choice)": "Aprobación automática (decisión del propietario)",
   "this chat is archived; unarchive it before running a patrol or timer": "este chat está archivado; desarchívalo antes de ejecutar una patrulla o un temporizador",
+  "this chat is archived; unarchive it before starting a patrol or timer": "este chat está archivado; desarchívalo antes de iniciar una patrulla o un temporizador",
   "kind must be message, stop, transfer, delete, restore or purge (archive through PATCH)": "kind debe ser message, stop, transfer, delete, restore o purge (archive se hace con PATCH)",
   "deleted for good on {0}": "se elimina definitivamente el {0}",
   "deleted · gone {0}": "eliminado · se borra el {0}",
