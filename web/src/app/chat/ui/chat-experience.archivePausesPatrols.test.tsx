@@ -31,7 +31,8 @@ vi.mock("@tanstack/react-virtual", () => ({
 // reload. The page now re-reads the open chat once the archive lands, and a
 // chat archived mid-turn (whose bar the event does pause) once its turn has
 // settled, so the notice shows there too. A re-read dropped because a turn
-// attached while it was in flight is retried once that turn settles.
+// attached while it was in flight is retried once that turn settles, and one
+// that fails is retried after a short wait.
 
 const CONV: ConversationSummary = {
   id: "conv-a",
@@ -105,11 +106,13 @@ function patrol(status: ChatSchedule["status"]): ChatSchedule {
 // whose user entry is committed at once and whose reply is committed when
 // the test calls turnDone (before the stream's turn.completed, as the server
 // does). holdNextRead keeps the next read of the chat in flight, answered
-// with what the chat held when it was asked, until its release is called.
+// with what the chat held when it was asked, until its release is called;
+// failNextRead answers the next read with a 500.
 function mockBackend(stream?: ReturnType<typeof controlledStream>) {
   const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
   let archived = false;
   let held: Promise<void> | null = null;
+  let failRead = false;
   const history: HistoryEntry[] = [
     { id: 1, type: "text", role: "user", content: { text: "Watch the deals." } },
     { id: 2, type: "text", role: "assistant", content: { text: "Watching them." } },
@@ -136,6 +139,10 @@ function mockBackend(stream?: ReturnType<typeof controlledStream>) {
     }
     if (url === "/api/personas") return json({ personas: ["assistant"], default: "assistant" });
     if (url === "/api/conversations/conv-a") {
+      if (failRead) {
+        failRead = false;
+        return json({ error: "database is restarting" }, 500);
+      }
       const body = {
         conversation: archived ? { ...CONV, archived_at: 1767225700 } : CONV,
         history: [...history],
@@ -161,7 +168,10 @@ function mockBackend(stream?: ReturnType<typeof controlledStream>) {
     });
     return release;
   };
-  return { fetchMock, turnDone, holdNextRead };
+  const failNextRead = () => {
+    failRead = true;
+  };
+  return { fetchMock, turnDone, holdNextRead, failNextRead };
 }
 
 async function sendMessage() {
@@ -292,5 +302,28 @@ describe("archiving the open chat", () => {
     await waitFor(() => expect(barShows("Resume")).toBeInTheDocument(), { timeout: 4000 });
     expect(await screen.findByText(NOTICE)).toBeInTheDocument();
     expect(screen.getByText(ANSWER)).toBeInTheDocument();
+  });
+
+  it("retries a re-read that fails", async () => {
+    const { fetchMock, failNextRead } = mockBackend();
+    render(<ChatExperience initialUserEmail="user@example.com" />);
+    await waitFor(() => expect(barShows("Pause")).toBeInTheDocument(), { timeout: 4000 });
+    expect(await screen.findByText("Watching them.")).toBeInTheDocument();
+    const reads = () =>
+      fetchMock.mock.calls.filter(([u, init]) => {
+        const url = withoutHistoryWindow(String(u));
+        return url === "/api/conversations/conv-a" && (init?.method ?? "GET") === "GET";
+      }).length;
+    const readsBefore = reads();
+
+    failNextRead();
+    await archiveFromRail();
+    await waitFor(() => expect(reads()).toBe(readsBefore + 1));
+    expect(barShows("Pause")).toBeInTheDocument();
+
+    // The first retry is due 2 s after the failure.
+    await waitFor(() => expect(barShows("Resume")).toBeInTheDocument(), { timeout: 5000 });
+    expect(await screen.findByText(NOTICE)).toBeInTheDocument();
+    expect(reads()).toBe(readsBefore + 2);
   });
 });
