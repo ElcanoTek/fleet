@@ -130,14 +130,23 @@ func conversationArchivedTx(ctx context.Context, tx *sql.Tx, convID string) (boo
 func pauseConversationSchedulesTx(ctx context.Context, tx *sql.Tx, convID string, nowUnix int64) (int, error) {
 	res, err := tx.ExecContext(ctx,
 		`UPDATE `+chatSchedulesTable+`
-		    SET status = 'paused', updated_at = $2,
-		        lease_owner = NULL, lease_expires_at = NULL, fire_id = NULL,
-		        fire_trigger = NULL, fire_run_number = NULL, fire_failures = 0
+		    SET status = 'paused', updated_at = $2
 		  WHERE conversation_id = $1 AND status = 'active'`, convID, nowUnix)
 	if err != nil {
 		return 0, err
 	}
 	n, _ := res.RowsAffected()
+	// Fires are revoked on every schedule in the chat, not only the ones just
+	// paused: a Run now on an already-paused patrol holds a fire too, and its
+	// delivery, or its retry after a deferral or a failure, would otherwise
+	// queue a turn in the archived chat.
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE `+chatSchedulesTable+`
+		    SET lease_owner = NULL, lease_expires_at = NULL, fire_id = NULL,
+		        fire_trigger = NULL, fire_run_number = NULL, fire_failures = 0
+		  WHERE conversation_id = $1 AND lease_owner IS NOT NULL`, convID); err != nil {
+		return 0, err
+	}
 	// Queued patrol turns are cancelled even when nothing was active: a Run
 	// now on a paused patrol, or a timer that completed after queueing its
 	// turn, leaves one behind.
@@ -1095,7 +1104,8 @@ func ChatScheduleInputKey(fire models.ChatScheduleFire) string {
 //   - gone: the conversation was deleted, or the schedule's owner can no
 //     longer use it. The scheduler cancels the schedule.
 //   - stale: the schedule left the state the fire was claimed in (paused or
-//     cancelled since, or re-claimed after this claim's lease expired).
+//     cancelled since, or re-claimed after this claim's lease expired), or
+//     a Run now found its chat archived.
 //   - queued: the turn was enqueued, or had already been by an earlier
 //     delivery of this same fire (InputID either way).
 //   - coalesced (Run now): a patrol turn of the owner's is already queued or
@@ -1122,6 +1132,10 @@ func (s *Store) DeliverChatScheduleFire(ctx context.Context, fire models.ChatSch
 		}
 		return models.ChatScheduleDelivery{}, err
 	}
+	archived, err := conversationArchivedTx(ctx, tx, fire.ConversationID)
+	if err != nil {
+		return models.ChatScheduleDelivery{}, err
+	}
 
 	var (
 		status     string
@@ -1144,6 +1158,14 @@ func (s *Store) DeliverChatScheduleFire(ctx context.Context, fire models.ChatSch
 	}
 	manual := fire.Trigger == models.ChatScheduleTriggerManual
 	if status != ChatScheduleStatusActive && (!manual || status != ChatScheduleStatusPaused) {
+		return stale, nil
+	}
+	// No Run now in an archived chat. The Run now handler refuses one, but
+	// it reads the chat before the claim, so an archive can commit in
+	// between; the archive revokes only the fires it finds. Under the
+	// conversation lock taken above, this is the check the archive cannot
+	// slip past.
+	if manual && archived {
 		return stale, nil
 	}
 	if defVersion != fire.DefVersion {
