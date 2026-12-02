@@ -698,7 +698,7 @@ func (s *Service) AddCustomConnector(ctx context.Context, in AddCustomConnectorI
 		return nil, errors.New("at least one custom tool definition is required")
 	}
 
-	in = s.inheritExistingCustomAuth(ctx, name, account, canonURL, in)
+	in = s.inheritExistingCustomAuth(ctx, name, account, canonURL, transport, in)
 	authKind, header, query, prefix, err := s.resolveCustomConnectorAuth(in)
 	if err != nil {
 		return nil, err
@@ -737,7 +737,7 @@ func sameCustomOrigin(a, b string) bool {
 	return strings.EqualFold(ua.Scheme, ub.Scheme) && strings.EqualFold(ua.Host, ub.Host)
 }
 
-func (s *Service) inheritExistingCustomAuth(ctx context.Context, name, account, canonURL string, in AddCustomConnectorInput) AddCustomConnectorInput {
+func (s *Service) inheritExistingCustomAuth(ctx context.Context, name, account, canonURL, transport string, in AddCustomConnectorInput) AddCustomConnectorInput {
 	if strings.TrimSpace(in.AuthMode) != "" || strings.TrimSpace(in.APIKey) != "" {
 		return in
 	}
@@ -746,8 +746,11 @@ func (s *Service) inheritExistingCustomAuth(ctx context.Context, name, account, 
 		return in
 	}
 	for _, ex := range existingList {
+		// Only on the same transport: a playwright connector stores a JSON
+		// bundle (username, password, storage state) where an http_tools one
+		// stores the key itself, so neither can use the other's credential.
 		if strings.EqualFold(ex.Name, name) && ex.Account == account &&
-			(ex.Transport == store.RemoteMCPTransportHTTPTools || ex.Transport == store.RemoteMCPTransportPlaywright) &&
+			ex.Transport == transport &&
 			ex.AuthKind == store.RemoteMCPAuthAPIKey &&
 			sameCustomOrigin(ex.URL, canonURL) {
 			if key, kerr := s.store.GetRemoteMCPAPIKey(ctx, &ex); kerr == nil && strings.TrimSpace(key) != "" {

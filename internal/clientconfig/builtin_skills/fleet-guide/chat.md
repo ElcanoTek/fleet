@@ -1151,10 +1151,14 @@ Chromium automation connector (badged **Browser automation**, with an optional
 live Co-Pilot browser view when you need to complete SSO, 2FA, or a CAPTCHA
 yourself), collects any API key or password through a masked password field so
 the secret stays on the host, and saves the connection for you alone or for the
-whole workspace. A live browser view ends when you click **End Session**, when
-the assistant closes it, after 10 minutes without activity, when Fleet restarts,
-or when Fleet needs its place for a newer session; its link then opens a page
-saying the session is no longer available, and the assistant can open a new one.
+whole workspace. If you can already use a connection for that site, your own or
+one shared with you, the assistant tells you and asks whether to use it as it
+is, update it, or add a separate one, instead of adding a second connection on
+its own. Only the person who owns a connection can update it. A live browser
+view ends when you click **End Session**, when the assistant closes it, after
+10 minutes without activity, when Fleet restarts, or when Fleet needs its place
+for a newer session; its link then opens a page saying the session is no longer
+available, and the assistant can open a new one.
 
 The form that asks for a password or key normally also asks for the site's
 address, which the assistant fills in for you. A credential from that form is
