@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   applyContextCompacted,
+  contextCompactedFromRecords,
   applyContextPressure,
   applyModelRequired,
   applyRetryNotice,
@@ -847,6 +848,54 @@ describe("applyContextCompacted", () => {
   it("defaults missing fields to zero", () => {
     const out = applyContextCompacted(assistantMessage(), {});
     expect(out.contextCompacted).toEqual({ removedTurns: 0, summaryTokens: 0 });
+  });
+  it("names the skills the summary kept, across compactions", () => {
+    const once = applyContextCompacted(assistantMessage(), {
+      removed_turns: 110,
+      kept_skills: ["user-skills/deal-quality-check/SKILL.md"],
+    });
+    expect(once.contextCompacted?.keptSkills).toEqual(["deal-quality-check"]);
+    const twice = applyContextCompacted(once, {
+      removed_turns: 76,
+      kept_skills: ["skills/lens-classification/SKILL.md", "user-skills/deal-quality-check/SKILL.md"],
+    });
+    expect(twice.contextCompacted).toEqual({
+      removedTurns: 76,
+      summaryTokens: 0,
+      keptSkills: ["deal-quality-check", "lens-classification"],
+    });
+  });
+});
+
+describe("contextCompactedFromRecords", () => {
+  it("rebuilds the notice from a turn's persisted compactions", () => {
+    expect(
+      contextCompactedFromRecords([
+        { head: 1, removed: 110, summary: "s1", skills: ["user-skills/deal-quality-check/SKILL.md"] },
+        { head: 1, removed: 76, summary: "s2" },
+      ]),
+    ).toEqual({ removedTurns: 186, summaryTokens: 0, keptSkills: ["deal-quality-check"] });
+  });
+
+  it("is undefined for a turn that did not compact", () => {
+    expect(contextCompactedFromRecords(undefined)).toBeUndefined();
+    expect(contextCompactedFromRecords([])).toBeUndefined();
+  });
+
+  it("survives a reload through historyToMessages", () => {
+    const msgs = historyToMessages([
+      { id: 1, role: "user", type: "text", content: { text: "/deal-quality-check" }, created_at: 1 },
+      { id: 2, role: "assistant", type: "text", content: { text: "Done." }, created_at: 2 },
+      {
+        id: 3,
+        role: "assistant",
+        type: "turn_summary",
+        content: { compactions: [{ head: 1, removed: 12, summary: "s", skills: ["skills/x/SKILL.md"] }] },
+        created_at: 3,
+      },
+    ] as HistoryEntry[]);
+    const assistant = msgs.find((m) => m.role === "assistant");
+    expect(assistant?.contextCompacted).toEqual({ removedTurns: 12, summaryTokens: 0, keptSkills: ["x"] });
   });
 });
 

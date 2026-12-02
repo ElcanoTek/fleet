@@ -1273,6 +1273,9 @@ export function ChatTranscript({
                                   {message.contextCompacted.removedTurns > 0
                                     ? tr(message.contextCompacted.removedTurns === 1 ? " ({0} earlier message)." : " ({0} earlier messages).", [message.contextCompacted.removedTurns])
                                     : "."}
+                                  {message.contextCompacted.keptSkills?.length
+                                    ? " " + tr("Skill instructions kept in full: {0}.", [message.contextCompacted.keptSkills.join(", ")])
+                                    : null}
                                 </div>
                               ) : null}
 

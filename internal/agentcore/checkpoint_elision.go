@@ -57,6 +57,19 @@ const (
 // they are not listed: their stubs say to repeat only a call that read data.
 var elisionKeptTools = map[string]bool{toolNameTaskTracker: true}
 
+// keepsSkillFileRead reports whether elision leaves a result whole because its
+// call read a skill file (isSkillFileRead): the skill's instructions are what
+// the run is following, and a preview of them reads as the whole skill. A
+// result over maxReattachedSkillBytes (a command that printed much more than
+// the skill) is elided like any other.
+func keepsSkillFileRead(call fantasy.ToolCallPart, output fantasy.ToolResultOutputContent) bool {
+	if !isSkillFileRead(call) {
+		return false
+	}
+	text, ok := toolResultOutputText(output)
+	return ok && len(text) <= maxReattachedSkillBytes
+}
+
 // elisionResult is what elideStaleToolResults did.
 type elisionResult struct {
 	messages    []fantasy.Message // the history with the stubs, or the input when none
@@ -92,7 +105,7 @@ func elideStaleToolResults(messages []fantasy.Message, recentTokens int) elision
 				continue
 			}
 			call, found := callBefore(messages, mi, pi, p.ToolCallID)
-			if elisionKeptTools[call.ToolName] {
+			if elisionKeptTools[call.ToolName] || (found && keepsSkillFileRead(call, p.Output)) {
 				continue
 			}
 			stub, text, ok := elisionStub(p.Output, call.ToolName)

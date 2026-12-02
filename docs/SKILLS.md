@@ -75,6 +75,53 @@ autocomplete popover over the bundle roster and the caller's active personal ski
 complete to `/name `, Esc to dismiss). The popover is a typing aid only — the
 server is the authority on what matches.
 
+## Skills through compaction
+
+A skill's instructions reach the model as the result of the call that read
+its `SKILL.md` (level 2 above), so they sit in the middle of the history.
+Compaction keeps only the pinned first message and the recent tail verbatim;
+before this, a long turn that compacted after its read kept a summary that only
+named the skill and carried on from the model's own idea of the task. A
+Choozle deal-quality-check turn (2026-12-01) compacted twice after its last
+read of `user-skills/deal-quality-check/SKILL.md`, built its files with the
+wrong labels, layout and scoring, and still said it had followed the skill.
+
+Now every compaction, reactive or proactive, chat or scheduled
+(`internal/agentcore/skill_reattach.go`):
+
+- **Appends each skill file's full text to its summary**, for every
+  `skills/<name>/SKILL.md` or `user-skills/<name>/SKILL.md` that the
+  summarized-away messages read, fenced by `BEGIN/END SKILL FILE <path>`
+  lines under a `[skill instructions kept through compaction]` marker that
+  tells the model the skill wins where the summary differs. A file the kept
+  messages still show in full is not copied.
+- **Copies only whole files**: a `view_file` of the path from offset 0 that
+  the tool did not cut, or a bash command that is only `cat <path>` and
+  succeeded. Any other read (a compound command, `run_python`, a paged read,
+  a result the output limit or an elision shortened) is kept as a line telling
+  the model to read the file again, never as a partial copy. Caps: 64 KB a
+  file, 128 KB and 8 files a summary, newest first; past them, the same
+  re-read line.
+- **Carries copies forward.** The text rides in the summary message, so the
+  persisted `CompactionRecord` replays it (a resumed turn and later turns see
+  what the model saw), and a later compaction recovers it from the summary it
+  drops. The summarizer sees only a line naming the files, not their text,
+  and its prompt tells it not to restate a skill's rules. Window-compaction
+  thrash protection (`windowCompactionFutile`) does not count carried skill
+  text as gain.
+- **Keeps skill reads out of elision.** Stale-result elision leaves a call
+  that read a skill file whole (up to 64 KB), since a preview of a skill reads
+  as the whole skill.
+- **Says so in the chat.** The `fleet.context_compacted` event carries
+  `kept_skills` (paths) and `CompactionRecord.Skills` persists them; the
+  chat's "Older context was summarized to make room" note names the kept
+  skills and is rebuilt from the turn's records on reload.
+
+Not covered: **Summarize earlier messages** (the manual, between-turns summary
+in `internal/agent/summarize.go`) does not copy skills; the next turn starts
+with the skill roster in its system prompt and reads the skill again. A skill's
+level-3 reference files are not copied either.
+
 ## Security posture (unchanged)
 
 A skill can ship code that executes in the sandbox; the bundle is a

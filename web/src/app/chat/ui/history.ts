@@ -928,6 +928,12 @@ export type ContextPressureNotice = {
 export type ContextCompactedNotice = {
   removedTurns: number;
   summaryTokens: number;
+  /**
+   * Skills whose full instructions the summary kept (`kept_skills` on the
+   * event, `skills` on a persisted compaction record), by name. Absent when
+   * the summarized part read no skill.
+   */
+  keptSkills?: string[];
 };
 
 /** JSON shape of a `fleet.context_pressure` SSE event. */
@@ -941,7 +947,49 @@ export type ContextPressureEventPayload = {
 export type ContextCompactedEventPayload = {
   removed_turns?: number;
   summary_tokens?: number;
+  /** Workspace paths of the skill files whose text the summary kept. */
+  kept_skills?: string[];
 };
+
+/** One persisted compaction record on a `turn_summary` entry (agentcore.CompactionRecord). */
+type PersistedCompaction = {
+  removed?: number;
+  skills?: string[];
+};
+
+/**
+ * skillNamesFromPaths turns kept skill file paths
+ * (`user-skills/deal-quality-check/SKILL.md`) into skill names
+ * (`deal-quality-check`), each once, in order.
+ */
+export function skillNamesFromPaths(paths: readonly unknown[] | undefined): string[] {
+  const names: string[] = [];
+  for (const p of paths ?? []) {
+    if (typeof p !== "string") continue;
+    const parts = p.split("/");
+    const name = parts.length >= 2 ? parts[parts.length - 2] : "";
+    if (name && !names.includes(name)) names.push(name);
+  }
+  return names;
+}
+
+/**
+ * contextCompactedFromRecords rebuilds the compaction notice a turn showed
+ * live from the compaction records its `turn_summary` persisted, so the note
+ * is still there after a reload. Undefined when the turn did not compact.
+ */
+export function contextCompactedFromRecords(records: unknown): ContextCompactedNotice | undefined {
+  if (!Array.isArray(records) || records.length === 0) return undefined;
+  let removedTurns = 0;
+  const paths: string[] = [];
+  for (const r of records as PersistedCompaction[]) {
+    if (!r || typeof r !== "object") continue;
+    if (typeof r.removed === "number" && r.removed > 0) removedTurns += r.removed;
+    if (Array.isArray(r.skills)) paths.push(...r.skills);
+  }
+  const keptSkills = skillNamesFromPaths(paths);
+  return { removedTurns, summaryTokens: 0, ...(keptSkills.length > 0 ? { keptSkills } : {}) };
+}
 
 /** NoticeContent.kind when an operator rolls out a model upgrade to existing chats. */
 export const MODEL_UPGRADED_NOTICE_KIND = "model_upgraded";
@@ -1152,11 +1200,18 @@ export function applyContextCompacted(
   payload: ContextCompactedEventPayload,
 ): Message {
   const { contextPressure: _cleared, ...rest } = message;
+  // A turn can compact more than once: the skills an earlier compaction kept
+  // stay named.
+  const keptSkills = skillNamesFromPaths([
+    ...(message.contextCompacted?.keptSkills ?? []).map((name) => `skills/${name}/SKILL.md`),
+    ...(Array.isArray(payload.kept_skills) ? payload.kept_skills : []),
+  ]);
   return {
     ...rest,
     contextCompacted: {
       removedTurns: typeof payload.removed_turns === "number" ? payload.removed_turns : 0,
       summaryTokens: typeof payload.summary_tokens === "number" ? payload.summary_tokens : 0,
+      ...(keptSkills.length > 0 ? { keptSkills } : {}),
     },
   };
 }
@@ -1620,6 +1675,7 @@ export function historyToMessages(entries: HistoryEntry[]): Message[] {
         cancelled?: boolean;
         failure?: ModelRequiredEventPayload;
         model?: string;
+        compactions?: unknown;
       };
       current.summary = {
         costUsd: c.cost_usd ?? 0,
@@ -1646,6 +1702,11 @@ export function historyToMessages(entries: HistoryEntry[]): Message[] {
       // interrupted (recorded server-side as an error): it reads as stopped
       // here, and its "interrupted" note above says why.
       if (c.cancelled === true) current.cancelled = true;
+      // The live "Older context was summarized" note comes from an event that
+      // is not part of history; the turn's compaction records are, so the note
+      // (and the skills it kept) survive a reload.
+      const compacted = contextCompactedFromRecords(c.compactions);
+      if (compacted) current.contextCompacted = compacted;
       // A turn whose provider failed after a tool ran keeps those tool records
       // and closes with the turn.model_required card it showed live. Without
       // this the reload read as a finished turn with no reply.

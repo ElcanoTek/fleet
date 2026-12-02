@@ -1,0 +1,479 @@
+package agentcore
+
+// Skill instructions kept through compaction.
+//
+// A skill reaches the model the moment it reads skills/<name>/SKILL.md (or a
+// user's user-skills/<name>/SKILL.md): the instructions are a tool result in
+// the middle of the history (docs/SKILLS.md, level 2). Compaction keeps only
+// the pinned head and the recent tail verbatim, so a long turn that compacts
+// after the read used to drop the skill's text and keep a summary that only
+// named the skill. The run then carried on from the model's own idea of the
+// task: a Choozle deal-quality-check turn (chat 68c1a6fe, 2026-12-01) compacted
+// twice after its last read of the skill, wrote its files with the wrong
+// labels, layout and scoring, and still told the user it had followed the
+// skill.
+//
+// So every compaction appends to its summary the full text of each skill file
+// the summarized-away messages read, and carries forward the copies an earlier
+// summary held. The copies ride in the summary message itself, so the persisted
+// CompactionRecord replays them (a resumed turn and later turns see what the
+// model saw) and a later compaction finds them in the summary it drops.
+//
+// A copy is taken only from text that is the whole file: a view_file of the
+// path from offset 0 that the tool did not cut, or a bash command that is only
+// `cat <path>` and succeeded. Any other read of a skill file (a compound bash
+// command, run_python, a paged view_file, a result the output limit or an
+// elision shortened) is kept as a note naming the file and telling the model
+// to read it again, never as a partial copy that would look complete.
+
+import (
+	"encoding/json"
+	"fmt"
+	"regexp"
+	"strings"
+
+	"charm.land/fantasy"
+)
+
+const (
+	// skillReattachMarker opens the block appended to a compaction summary.
+	skillReattachMarker = "[skill instructions kept through compaction]"
+	// skillCopyBegin / skillCopyEnd fence one skill file's text inside the
+	// block. Lines of their own with the path, so a later compaction can
+	// recover each copy, and text inside a skill cannot close a fence by
+	// accident.
+	skillCopyBegin = "----- BEGIN SKILL FILE "
+	skillCopyEnd   = "----- END SKILL FILE "
+	skillCopyTail  = " -----"
+	// skillRereadPrefix opens the line for a skill file whose text could not
+	// be kept.
+	skillRereadPrefix = "- Read again before you continue: "
+
+	// maxReattachedSkillBytes caps one skill file's kept text; a longer file
+	// is kept as a re-read note. A SKILL.md is meant to be a page or two
+	// (docs/SKILLS.md); the largest on the estate is under 30 KB.
+	maxReattachedSkillBytes = 64 << 10
+	// maxReattachedSkillsBytes caps the kept text of all skill files in one
+	// summary, newest first; the rest are kept as re-read notes.
+	maxReattachedSkillsBytes = 128 << 10
+	// maxReattachedSkills caps how many skill files one summary names at all,
+	// newest first.
+	maxReattachedSkills = 8
+)
+
+// skillFilePattern finds a skill file path: skills/<name>/SKILL.md or
+// user-skills/<name>/SKILL.md, absolute or workspace-relative. The character
+// before it must not continue a word, so my-skills/x/SKILL.md is not a skill.
+// The character after it must not continue the path either (SKILL.md.bak);
+// that check is in skillFilePaths, because RE2 has no lookahead and a
+// consumed trailing character would hide the next path's leading one.
+var skillFilePattern = regexp.MustCompile(`(?:^|[^A-Za-z0-9_.-])((?:user-)?skills/[A-Za-z0-9][A-Za-z0-9._-]*/SKILL\.md)`)
+
+// plainCatPattern matches a bash command that only prints one file.
+var plainCatPattern = regexp.MustCompile(`^\s*cat\s+(?:'([^']+)'|"([^"]+)"|(\S+))\s*;?\s*$`)
+
+// truncationMarkers are the texts the tool layer puts in a result it cut,
+// paged or replaced with a preview (tool_output_limit.go, checkpoint_elision.go,
+// tools/fs.go view_file). A result carrying one is never kept as a full copy.
+var truncationMarkers = []string{
+	"[tool output truncated]",
+	`"_fleet_envelope"`,
+	"…[omitted]…",
+	"... (reading limit of ",
+	"This earlier result was shortened to save context",
+}
+
+// skillFileCopy is one skill file a run read: its path and, when the read
+// returned the whole file, its text.
+type skillFileCopy struct {
+	path string
+	text string // empty: the text could not be kept; the model must re-read
+}
+
+// skillFilePaths returns the skill file paths s mentions, in order, each once.
+func skillFilePaths(s string) []string {
+	if !strings.Contains(s, "SKILL.md") {
+		return nil
+	}
+	var out []string
+	seen := map[string]bool{}
+	for _, m := range skillFilePattern.FindAllStringSubmatchIndex(s, -1) {
+		if end := m[3]; end < len(s) && isPathByte(s[end]) {
+			continue
+		}
+		p := s[m[2]:m[3]]
+		if !seen[p] {
+			seen[p] = true
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// isPathByte reports whether c can continue a file path.
+func isPathByte(c byte) bool {
+	return c == '.' || c == '_' || c == '-' || c == '/' ||
+		(c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')
+}
+
+// skillFileReads returns the skill files a tool call reads, with the text when
+// result is the whole file. Only file reads count: view_file, bash and
+// run_python. Other tools that name a skill file (propose_skill drafting an
+// edit, say) do not put its instructions in front of the model.
+func skillFileReads(call fantasy.ToolCallPart, result fantasy.ToolResultOutputContent) []skillFileCopy {
+	switch call.ToolName {
+	case "view_file":
+		var in struct {
+			Path   string `json:"path"`
+			Offset int64  `json:"offset"`
+		}
+		if json.Unmarshal([]byte(call.Input), &in) != nil {
+			return nil
+		}
+		paths := skillFilePaths(in.Path)
+		if len(paths) != 1 {
+			return nil
+		}
+		c := skillFileCopy{path: paths[0]}
+		if in.Offset == 0 {
+			if text, ok := wholeResultText(result); ok {
+				if i := strings.LastIndex(text, "\n\n(file metadata: sha256="); i >= 0 {
+					text = text[:i]
+				}
+				c.text = text
+			}
+		}
+		return []skillFileCopy{c}
+	case toolNameBash:
+		var in struct {
+			Command string `json:"command"`
+		}
+		if json.Unmarshal([]byte(call.Input), &in) != nil {
+			return nil
+		}
+		paths := skillFilePaths(in.Command)
+		if len(paths) == 0 {
+			return nil
+		}
+		out := make([]skillFileCopy, len(paths))
+		for i, p := range paths {
+			out[i] = skillFileCopy{path: p}
+		}
+		if len(paths) == 1 && isPlainCatOf(in.Command, paths[0]) {
+			out[0].text = bashStdoutOf(result)
+		}
+		return out
+	case toolNameRunPython:
+		var in struct {
+			Code string `json:"code"`
+		}
+		if json.Unmarshal([]byte(call.Input), &in) != nil {
+			return nil
+		}
+		paths := skillFilePaths(in.Code)
+		out := make([]skillFileCopy, len(paths))
+		for i, p := range paths {
+			out[i] = skillFileCopy{path: p}
+		}
+		return out
+	}
+	return nil
+}
+
+// isSkillFileRead reports whether a call reads a skill file (see
+// skillFileReads). Elision keeps such results whole: a skill's instructions
+// are what the run is following, not data it can fetch again unprompted.
+func isSkillFileRead(call fantasy.ToolCallPart) bool {
+	switch call.ToolName {
+	case "view_file", toolNameBash, toolNameRunPython:
+		return strings.Contains(call.Input, "SKILL.md") && len(skillFilePaths(call.Input)) > 0
+	}
+	return false
+}
+
+// isPlainCatOf reports whether command is exactly `cat <path>`, where the
+// argument is path or ends in /path.
+func isPlainCatOf(command, path string) bool {
+	m := plainCatPattern.FindStringSubmatch(command)
+	if m == nil {
+		return false
+	}
+	arg := m[1] + m[2] + m[3]
+	return arg == path || strings.HasSuffix(arg, "/"+path)
+}
+
+// wholeResultText is a tool result's text when it is a successful, uncut text
+// result.
+func wholeResultText(output fantasy.ToolResultOutputContent) (string, bool) {
+	if output == nil {
+		return "", false
+	}
+	if _, isErr := fantasy.AsToolResultOutputType[fantasy.ToolResultOutputContentError](output); isErr {
+		return "", false
+	}
+	text, ok := toolResultOutputText(output)
+	if !ok || strings.TrimSpace(text) == "" {
+		return "", false
+	}
+	for _, m := range truncationMarkers {
+		if strings.Contains(text, m) {
+			return "", false
+		}
+	}
+	return text, true
+}
+
+// bashStdoutOf is a bash result's stdout when the command succeeded and the
+// result was not cut; "" otherwise.
+func bashStdoutOf(output fantasy.ToolResultOutputContent) string {
+	text, ok := wholeResultText(output)
+	if !ok {
+		return ""
+	}
+	var res struct {
+		ExitCode *int   `json:"exit_code"`
+		Stdout   string `json:"stdout"`
+		Error    string `json:"error"`
+	}
+	if json.Unmarshal([]byte(text), &res) != nil || res.ExitCode == nil || *res.ExitCode != 0 || res.Error != "" {
+		return ""
+	}
+	if strings.TrimSpace(res.Stdout) == "" {
+		return ""
+	}
+	return res.Stdout
+}
+
+// skillFileCopiesIn returns the skill files messages read or carried, oldest
+// first: each tool call that read one (with its result), and each copy or
+// re-read note in an earlier compaction summary's block.
+func skillFileCopiesIn(messages []fantasy.Message) []skillFileCopy {
+	var out []skillFileCopy
+	for mi, m := range messages {
+		for pi, part := range m.Content {
+			if tp, ok := fantasy.AsMessagePart[fantasy.TextPart](part); ok && m.Role == fantasy.MessageRoleUser {
+				out = append(out, parseSkillReattachBlock(tp.Text)...)
+				continue
+			}
+			p, ok := fantasy.AsMessagePart[fantasy.ToolResultPart](part)
+			if !ok {
+				continue
+			}
+			call, found := callBefore(messages, mi, pi, p.ToolCallID)
+			if !found {
+				continue
+			}
+			out = append(out, skillFileReads(call, p.Output)...)
+		}
+	}
+	return out
+}
+
+// skillFilesToReattach picks what a compaction summary keeps: the skill files
+// the dropped messages read or carried, newest copy of each, minus files the
+// kept messages still show in full, bounded by the caps (newest first).
+func skillFilesToReattach(dropped, kept []fantasy.Message) []skillFileCopy {
+	all := skillFileCopiesIn(dropped)
+	if len(all) == 0 {
+		return nil
+	}
+	shown := map[string]bool{}
+	for _, c := range skillFileCopiesIn(kept) {
+		if c.text != "" {
+			shown[c.path] = true
+		}
+	}
+	// Newest first, one entry per path. A newer read without text does not
+	// erase an older full copy: the copy is still the file as last seen whole.
+	var order []string
+	byPath := map[string]skillFileCopy{}
+	for i := len(all) - 1; i >= 0; i-- {
+		c := all[i]
+		if shown[c.path] {
+			continue
+		}
+		prev, seen := byPath[c.path]
+		if !seen {
+			order = append(order, c.path)
+			byPath[c.path] = c
+			continue
+		}
+		if prev.text == "" && c.text != "" {
+			byPath[c.path] = c
+		}
+	}
+	if len(order) > maxReattachedSkills {
+		order = order[:maxReattachedSkills]
+	}
+	out := make([]skillFileCopy, 0, len(order))
+	budget := maxReattachedSkillsBytes
+	for _, p := range order {
+		c := byPath[p]
+		if len(c.text) > maxReattachedSkillBytes || len(c.text) > budget {
+			c.text = ""
+		}
+		budget -= len(c.text)
+		out = append(out, c)
+	}
+	// Oldest first in the block, as the model read them.
+	for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
+		out[i], out[j] = out[j], out[i]
+	}
+	return out
+}
+
+// renderSkillReattachBlock is the block appended to a compaction summary; ""
+// when there is nothing to keep.
+func renderSkillReattachBlock(copies []skillFileCopy) string {
+	if len(copies) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("\n\n")
+	b.WriteString(skillReattachMarker)
+	b.WriteString(" Earlier in this conversation you read the skill files below, and the messages that showed them were summarized away. " +
+		"Their instructions still apply to the work they cover. Follow them as written: where the summary above differs from them, the skill file wins. " +
+		"Do not say you followed a skill unless you are following the text below.\n")
+	var reread []string
+	for _, c := range copies {
+		if c.text == "" {
+			reread = append(reread, c.path)
+			continue
+		}
+		fmt.Fprintf(&b, "\n%s%s%s\n%s\n%s%s%s\n", skillCopyBegin, c.path, skillCopyTail, strings.TrimRight(c.text, "\n"), skillCopyEnd, c.path, skillCopyTail)
+	}
+	if len(reread) > 0 {
+		b.WriteString("\nThe full text of these skill files could not be kept here. Read each one again with view_file before you continue the work it governs:\n")
+		for _, p := range reread {
+			b.WriteString(skillRereadPrefix)
+			b.WriteString(p)
+			b.WriteString("\n")
+		}
+	}
+	return b.String()
+}
+
+// parseSkillReattachBlock recovers the copies and re-read notes of the block
+// in an earlier summary's text, oldest first; nil when text has no block.
+// The block is the last marker in the text: it is always appended at the end,
+// so a marker a summarizer echoed earlier in its own text is not mistaken for
+// it.
+func parseSkillReattachBlock(text string) []skillFileCopy {
+	i := strings.LastIndex(text, skillReattachMarker)
+	if i < 0 {
+		return nil
+	}
+	rest := text[i:]
+	var out []skillFileCopy
+	for {
+		b := strings.Index(rest, "\n"+skillCopyBegin)
+		if b < 0 {
+			break
+		}
+		lineEnd := strings.IndexByte(rest[b+1:], '\n')
+		if lineEnd < 0 {
+			break
+		}
+		header := rest[b+1 : b+1+lineEnd]
+		path := strings.TrimSuffix(strings.TrimPrefix(header, skillCopyBegin), skillCopyTail)
+		body := rest[b+1+lineEnd+1:]
+		end := strings.Index(body, "\n"+skillCopyEnd+path+skillCopyTail)
+		if end < 0 {
+			break
+		}
+		if len(skillFilePaths(path)) == 1 {
+			out = append(out, skillFileCopy{path: path, text: body[:end]})
+		}
+		rest = body[end+1:]
+	}
+	for _, line := range strings.Split(rest, "\n") {
+		if p, ok := strings.CutPrefix(line, skillRereadPrefix); ok && len(skillFilePaths(p)) == 1 {
+			out = append(out, skillFileCopy{path: p})
+		}
+	}
+	return out
+}
+
+// stripSkillReattachBlock removes the block from a summary's text, leaving a
+// line that names the files, so the summarizer neither pays for nor restates
+// text that is attached again after its summary.
+func stripSkillReattachBlock(text string) string {
+	i := strings.LastIndex(text, skillReattachMarker)
+	if i < 0 {
+		return text
+	}
+	copies := parseSkillReattachBlock(text[i:])
+	paths := make([]string, 0, len(copies))
+	for _, c := range copies {
+		paths = append(paths, c.path)
+	}
+	return strings.TrimRight(text[:i], "\n") + "\n\n" + skillReattachMarker + " (attached again after the new summary: " + strings.Join(paths, ", ") + ")"
+}
+
+// keptSkillPaths names the skill files a summary's block carries in full; the
+// CompactionRecord and the fleet.context_compacted event report them so the
+// chat can say which skills survived.
+func keptSkillPaths(summaryText string) []string {
+	var out []string
+	for _, c := range parseSkillReattachBlock(summaryText) {
+		if c.text != "" {
+			out = append(out, c.path)
+		}
+	}
+	return out
+}
+
+// withSkillsReattached appends the block for dropped (minus what kept still
+// shows) to summary. The summary stays one user text message.
+func withSkillsReattached(summary fantasy.Message, dropped, kept []fantasy.Message) fantasy.Message {
+	block := renderSkillReattachBlock(skillFilesToReattach(dropped, kept))
+	if block == "" {
+		return summary
+	}
+	return fantasy.NewUserMessage(strings.TrimRight(messageText(summary), "\n") + block)
+}
+
+// withoutSkillReattachBlocks is messages with each earlier summary's block
+// replaced by stripSkillReattachBlock's one line, for the summarizer's input.
+// Copies only the messages it changes.
+func withoutSkillReattachBlocks(messages []fantasy.Message) []fantasy.Message {
+	var out []fantasy.Message
+	for i, m := range messages {
+		if m.Role != fantasy.MessageRoleUser {
+			continue
+		}
+		for pi, part := range m.Content {
+			tp, ok := fantasy.AsMessagePart[fantasy.TextPart](part)
+			if !ok || !strings.Contains(tp.Text, skillReattachMarker) {
+				continue
+			}
+			if out == nil {
+				out = append([]fantasy.Message(nil), messages...)
+			}
+			parts := append([]fantasy.MessagePart(nil), out[i].Content...)
+			tp.Text = stripSkillReattachBlock(tp.Text)
+			parts[pi] = tp
+			out[i].Content = parts
+		}
+	}
+	if out == nil {
+		return messages
+	}
+	return out
+}
+
+// skillReattachTokens estimates the tokens of the skill blocks in messages:
+// text a compaction of them attaches again, so it frees nothing.
+func skillReattachTokens(messages []fantasy.Message) int {
+	n := 0
+	for _, m := range messages {
+		if m.Role != fantasy.MessageRoleUser {
+			continue
+		}
+		text := messageText(m)
+		if i := strings.LastIndex(text, skillReattachMarker); i >= 0 {
+			n += estimateMessageTokens(fantasy.NewUserMessage(text[i:]))
+		}
+	}
+	return n
+}
