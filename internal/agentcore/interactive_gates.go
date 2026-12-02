@@ -168,6 +168,12 @@ func (o *orchestrationState) checkBrowserSafety(toolName, toolCallID, rawInput s
 		return false, ""
 	}
 	id, err := o.approvalSink.Stage(toolName, toolCallID, rawInput)
+	if refused := connectorStudioStageRefusal(toolName, err); refused != "" {
+		return true, refused
+	}
+	if refused := playwrightBrowserStageRefusal(toolName, err); refused != "" {
+		return true, refused
+	}
 	if err != nil {
 		o.log().Error("approval stage failed", "tool", toolName, "err", err)
 		return true, fmt.Sprintf("APPROVAL_REQUIRED: %s. Could not stage for user approval (%v).%s", reason, err, supersededNote(o.approvalSink, toolCallID))
@@ -202,6 +208,9 @@ func (o *orchestrationState) checkConnectorStudioSafety(toolName, toolCallID, ra
 		return false, ""
 	}
 	id, err := o.approvalSink.Stage(toolName, toolCallID, rawInput)
+	if refused := connectorStudioStageRefusal(toolName, err); refused != "" {
+		return true, refused
+	}
 	if err != nil {
 		o.log().Error("approval stage failed (connector_studio)", "err", err)
 		return true, fmt.Sprintf("APPROVAL_REQUIRED: connector_studio requires user approval. Could not stage (%v).%s", err, supersededNote(o.approvalSink, toolCallID))
@@ -213,6 +222,33 @@ func (o *orchestrationState) checkConnectorStudioSafety(toolName, toolCallID, ra
 		return true, "APPROVAL_DENIED: the user pre-denied connector_studio for this conversation (session policy). Do NOT retry."
 	}
 	return true, fmt.Sprintf("APPROVAL_REQUIRED: connector_studio action has been staged for explicit user approval (approval_id=%s). Do NOT retry. Summarize the connector action and wait for the user to click Approve.%s", id, supersededNote(o.approvalSink, toolCallID))
+}
+
+// connectorStudioStageRefusal is the tool result for a connector_studio call
+// the stager refused before any card existed (StageRefusedError: a call the
+// handler is certain to refuse, such as test_custom_tool for a tool that
+// types or clicks), or "" for any other outcome and any other tool. Nothing
+// waits on the user, so it must not read as APPROVAL_REQUIRED: the reason says
+// what to do instead. A refusal that names its own Label (a save's test_call
+// the stager refused, ADR-0124: ARGUMENTS_REFUSED) keeps it.
+func connectorStudioStageRefusal(toolName string, err error) string {
+	var refused *StageRefusedError
+	if toolName != toolNameConnectorStudio || !errors.As(err, &refused) {
+		return ""
+	}
+	return refused.label("CONNECTOR_STUDIO_REFUSED") + ": " + refused.Reason
+}
+
+// playwrightBrowserStageRefusal is connectorStudioStageRefusal for
+// playwright_browser: a run the stager refused before any card existed (a
+// credential the executor would not resolve for the run's site), reported as
+// PLAYWRIGHT_BROWSER_REFUSED rather than APPROVAL_REQUIRED.
+func playwrightBrowserStageRefusal(toolName string, err error) string {
+	var refused *StageRefusedError
+	if toolName != toolNamePlaywrightBrowser || !errors.As(err, &refused) {
+		return ""
+	}
+	return refused.label("PLAYWRIGHT_BROWSER_REFUSED") + ": " + refused.Reason
 }
 
 // checkChatPatrolSafety stages chat_patrol 'create' and 'update' calls for

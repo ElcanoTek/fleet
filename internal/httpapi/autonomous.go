@@ -260,7 +260,7 @@ func cardHasInteractiveAction(specJSON []byte) bool {
 // replacement or interactive cards supersede earlier active/queued countdowns,
 // and eligible prefilled cards in owner-initiated non-patrol Autonomous turns
 // arm a 10-second server-owned countdown row (up to maxAutoSubmitChain
-// consecutive auto=1 turns).
+// consecutive auto=1 turns) once that supersede is confirmed.
 func (s *Server) newShowUIDisplayedHandler(
 	conv *store.Conversation,
 	user, inputKind, currentUserInput string,
@@ -278,7 +278,13 @@ func (s *Server) newShowUIDisplayedHandler(
 		}
 		_ = json.Unmarshal(specJSON, &meta)
 		if rep := strings.TrimSpace(meta.Replaces); rep != "" {
-			if cancelled, cancelledQueued, cerr := s.store.CancelActiveUIAutoSubmits(ctx, conv.ID, rep); cerr == nil {
+			// A failure here does not by itself block arming: an eligible
+			// card always runs the conversation-wide cancel below, which
+			// also covers rep.
+			cancelled, cancelledQueued, cerr := s.store.CancelActiveUIAutoSubmits(ctx, conv.ID, rep)
+			if cerr != nil {
+				logging.From(ctx).Warn("autosubmit supersede failed", "conv_id", safe.LogSafe(conv.ID), "call_id", safe.LogSafe(callID), "replaces", safe.LogSafe(rep), "err", cerr)
+			} else {
 				for _, r := range cancelled {
 					s.emitUIAutoSubmit(buf, conv.ID, r)
 				}
@@ -296,15 +302,21 @@ func (s *Server) newShowUIDisplayedHandler(
 			// cards (e.g. a metrics summary without submit actions and
 			// replaces == "") leave an earlier interactive card's pending
 			// countdown untouched.
-			if cancelled, cancelledQueued, cerr := s.store.CancelActiveUIAutoSubmits(ctx, conv.ID, ""); cerr == nil {
-				for _, r := range cancelled {
-					if r.CallID != callID {
-						s.emitUIAutoSubmit(buf, conv.ID, r)
-					}
+			cancelled, cancelledQueued, cerr := s.store.CancelActiveUIAutoSubmits(ctx, conv.ID, "")
+			if cerr != nil {
+				// An earlier card's countdown or queued auto-submit may
+				// still be live; arming this card beside it would let both
+				// submit, so this card waits for a manual submit instead.
+				logging.From(ctx).Warn("autosubmit supersede failed", "conv_id", safe.LogSafe(conv.ID), "call_id", safe.LogSafe(callID), "err", cerr)
+				return
+			}
+			for _, r := range cancelled {
+				if r.CallID != callID {
+					s.emitUIAutoSubmit(buf, conv.ID, r)
 				}
-				if cancelledQueued > 0 {
-					s.emitQueueUpdate(ctx, ownerEmail, conv.ID)
-				}
+			}
+			if cancelledQueued > 0 {
+				s.emitQueueUpdate(ctx, ownerEmail, conv.ID)
 			}
 		}
 

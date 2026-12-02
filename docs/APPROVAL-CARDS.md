@@ -237,6 +237,18 @@ time** (the individual cards) and **Cancel all**. Each call is still decided by
 the same code as its own card, with its own claim and execution. See
 [GROUPED-APPROVALS.md](GROUPED-APPROVALS.md).
 
+## A connector save may carry one test run
+
+A `connector_studio` `create_custom_connector` call may carry a `test_call`
+naming one tool of the connector it saves. Its card says "Save connector
+`<name>` and test-run `<tool>` once" and shows the test's arguments under
+Details; approving runs the save and, only if it succeeded, that one call with
+those arguments, through the same path an approved direct call of the tool
+takes. Both results are the card's outcome. The card approves only that
+one run: later calls of the connector's tools are gated as they would be
+without it. See [CONNECTOR-BUILDER.md](CONNECTOR-BUILDER.md)
+§1.4 and ADR-0124.
+
 ## Leave records out of one call
 
 For tools a bundle lists in `agent_policy.critical_tool_narrowable_args` (with
@@ -347,6 +359,14 @@ Everything else stays the server's to judge: wrong types, missing required
 arguments, open strings, `$ref`/`allOf` declarations. A false refusal would
 block a legitimate call outright, which is worse than a card for a call that
 then fails.
+
+`connector_studio` does the same for the refusals its own handler is certain
+to give, such as `test_custom_tool` for a saved tool that types, clicks or
+writes (`CONNECTOR_STUDIO_REFUSED`, which tells the model to call the tool
+directly), or a vaulted credential the user has not confirmed for the site the
+call sends it to (also for a `playwright_browser` run,
+`PLAYWRIGHT_BROWSER_REFUSED`); [CONNECTOR-BUILDER.md](CONNECTOR-BUILDER.md)
+lists which checks moved and which did not.
 
 ## Honest scope / deliberately not done
 

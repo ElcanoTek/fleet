@@ -1215,6 +1215,12 @@
       ]
     },
     {
+      "message": "encode test_call.tool_args: {0}",
+      "fields": [
+        "%w"
+      ]
+    },
+    {
       "message": "export browser session storage state: {0}",
       "fields": [
         "%w"
@@ -1853,7 +1859,31 @@
       ]
     },
     {
-      "message": "test_custom_tool only executes read-only GET tools directly; {0} uses HTTP {1} — invoke {2} directly so it routes through the approval gate",
+      "message": "test_call names {0}, which a pre_tool_use hook checks before each call; save without test_call and call the tool directly",
+      "fields": [
+        "%s"
+      ]
+    },
+    {
+      "message": "test_call names {0}, which has a card of its own under this deployment's policy; save without test_call and call the tool directly",
+      "fields": [
+        "%s"
+      ]
+    },
+    {
+      "message": "test_call names {0}, which this chat's persona does not offer",
+      "fields": [
+        "%s"
+      ]
+    },
+    {
+      "message": "test_call names {0}, which this deployment hides from chat",
+      "fields": [
+        "%s"
+      ]
+    },
+    {
+      "message": "test_custom_tool only runs read-only tools, and {0} {1}, so it will not run here. Do not call test_custom_tool for it again: call {2} directly; that call goes through its own approval check",
       "fields": [
         "%q",
         "%s",
@@ -1861,8 +1891,11 @@
       ]
     },
     {
-      "message": "test_custom_tool only executes read-only tools directly; {0} is a mutating/critical tool — invoke {1} directly so it routes through the approval gate",
+      "message": "test_custom_tool only runs read-only tools, and as connector {0} is saved now, {1} {2}, so it will not run here. An earlier change to connector {3} is still waiting for the user's approval, and this answer does not include it: if that change makes the tool read-only, ask the user to approve that change first, then call test_custom_tool again; otherwise call {4} directly; that call goes through its own approval check",
       "fields": [
+        "%q",
+        "%q",
+        "%s",
         "%q",
         "%s"
       ]
@@ -1899,10 +1932,51 @@
       ]
     },
     {
-      "message": "the vaulted secret from the {0} field is not authorized for host {1}; ask the user to confirm the target URL in a show_ui form alongside the credential or in their chat message",
+      "message": "the connector name {0} is already a built-in connector's, so a test under it would not reach the saved connector; save it under another name",
+      "fields": [
+        "%q"
+      ]
+    },
+    {
+      "message": "the connector was saved, but its test run failed.\nTest run: {0}\nError: {1}\nSave result:\n{2}",
+      "fields": [
+        "%s",
+        "%w",
+        "%s"
+      ]
+    },
+    {
+      "message": "the saved connector {0} could not be found among this account's connections, so its test did not run",
+      "fields": [
+        "%q"
+      ]
+    },
+    {
+      "message": "the saved connector {0} has the name of a built-in connector, so its tools cannot run under it; save it under another name",
+      "fields": [
+        "%q"
+      ]
+    },
+    {
+      "message": "the saved connector has no tool {0} to test",
+      "fields": [
+        "%q"
+      ]
+    },
+    {
+      "message": "the vaulted secret from the {0} field is not authorized for host {1}: a credential goes only to a site the user named in the same show_ui form or in a chat message after submitting it. Show a show_ui form with the credential field and a URL field (for example portal_url, format url) prefilled with {2}, or ask the user to send that full https:// URL in a chat message, then call again",
       "fields": [
         "%q",
-        "%q"
+        "%q",
+        "%s"
+      ]
+    },
+    {
+      "message": "the vaulted secret from the {0} field is not authorized for host {1}: the user confirmed it for another site. Show a new show_ui form with the credential field and a URL field (for example portal_url, format url) prefilled with {2}, so the user enters the credential for that site, then call again with the reference that submission gives you",
+      "fields": [
+        "%q",
+        "%q",
+        "%s"
       ]
     },
     {

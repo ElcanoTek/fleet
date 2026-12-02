@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 
@@ -52,6 +53,7 @@ func (c *Client) AddHTTPToolsOnServer(serverName string, specs []HTTPToolSpec, h
 		if name == "" {
 			continue
 		}
+		critical := HTTPToolMethodCritical(spec.Method)
 		if spec.Method == "" {
 			spec.Method = "GET"
 		} else {
@@ -66,7 +68,7 @@ func (c *Client) AddHTTPToolsOnServer(serverName string, specs []HTTPToolSpec, h
 			Name:        name,
 			Description: spec.Description,
 			InputSchema: schema,
-			Critical:    spec.Method != "GET",
+			Critical:    critical,
 		})
 	}
 	if len(server.tools) == 0 {
@@ -124,7 +126,7 @@ func (c *Client) AddPlaywrightToolsOnServer(serverName string, specs []Playwrigh
 			Name:        name,
 			Description: spec.Description,
 			InputSchema: schema,
-			Critical:    isPlaywrightToolSpecCritical(spec),
+			Critical:    IsPlaywrightToolSpecCritical(spec),
 		})
 	}
 	if len(server.tools) == 0 {
@@ -134,15 +136,39 @@ func (c *Client) AddPlaywrightToolsOnServer(serverName string, specs []Playwrigh
 	return nil
 }
 
-func isPlaywrightToolSpecCritical(spec PlaywrightToolSpec) bool {
+// playwrightMutatingSteps and playwrightWriteVerbs decide which saved
+// playwright tools are critical: a step that changes the page, or a name that
+// starts or ends with a write verb. connector_studio's test_custom_tool refuses
+// a critical tool, and the connector-builder skill lists both sets so the
+// model calls such a tool directly instead of staging a test that cannot run
+// (TestConnectorBuilderSkillNamesCriticalPlaywrightRules keeps them in step).
+var (
+	playwrightMutatingSteps = []string{"fill", "click", "press", "select"}
+	playwrightWriteVerbs    = []string{"create", "update", "delete", "remove", "destroy", "submit", "write"}
+)
+
+// HTTPToolMethodCritical reports whether a custom HTTP tool with this method
+// is registered as critical: anything but GET, in any case and spacing. An
+// empty method is GET; a blank one is not. connector_studio's test_custom_tool
+// reads it to refuse such a tool before an approval card is staged, so both
+// agree on which tools are read-only.
+func HTTPToolMethodCritical(method string) bool {
+	return method != "" && !strings.EqualFold(strings.TrimSpace(method), "GET")
+}
+
+// IsPlaywrightToolSpecCritical reports whether a custom Playwright tool is
+// registered as critical: a step that types, clicks, presses or selects, or a
+// name that starts or ends with a write verb. Only Name and Steps are read:
+// connector_studio's stager reads it from a saved tool to refuse
+// test_custom_tool before an approval card is staged.
+func IsPlaywrightToolSpecCritical(spec PlaywrightToolSpec) bool {
 	for _, st := range spec.Steps {
-		switch strings.ToLower(strings.TrimSpace(st.Action)) {
-		case "fill", "click", "press", "select":
+		if slices.Contains(playwrightMutatingSteps, strings.ToLower(strings.TrimSpace(st.Action))) {
 			return true
 		}
 	}
 	lower := strings.ToLower(strings.TrimSpace(spec.Name))
-	for _, verb := range []string{"create", "update", "delete", "remove", "destroy", "submit", "write"} {
+	for _, verb := range playwrightWriteVerbs {
 		if lower == verb || strings.HasPrefix(lower, verb+"_") || strings.HasSuffix(lower, "_"+verb) {
 			return true
 		}

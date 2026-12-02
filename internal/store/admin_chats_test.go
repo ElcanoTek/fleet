@@ -528,6 +528,71 @@ func TestAdminChatTranscriptAndNotice(t *testing.T) {
 	}
 }
 
+// Two admin messages sent to one chat in the same second run one after the
+// other. Reading by TurnID returns each turn's own entries, so the first
+// message's reply is found even after the second turn has finished.
+func TestAdminChatTranscript_OneTurn(t *testing.T) {
+	t.Parallel()
+	s := newTestStore(t)
+	seedAccount(t, s, "owner@client.example")
+	ctx := context.Background()
+	c, err := s.CreateConversation(ctx, "owner@client.example", "T", "victoria", "m1", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.AppendHistory(ctx, c.ID, []agent.HistoryEntry{
+		entry(t, "user", "text", agent.TextContent{Text: "hi"}),
+		entry(t, "assistant", "text", agent.TextContent{Text: "hello"}),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().Unix()
+	runTurn := func(turnID, admin, reply string) {
+		t.Helper()
+		if err := s.CreateTurn(ctx, turnID, c.ID, now); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.CommitUserMessage(ctx, c.ID, turnID, entry(t, "user", "text", agent.TextContent{
+			Text: "[Message from an administrator: " + admin + "]\ngo", Kind: agent.InputKindAdminMessage, AdminEmail: admin,
+		})); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.CommitTurnHistory(ctx, c.ID, turnID, []agent.HistoryEntry{
+			entry(t, "assistant", "tool_call", agent.ToolCallContent{ID: turnID, Name: "run_python", Input: `{"code":"1"}`}),
+			entry(t, "tool", "tool_result", agent.ToolResultContent{ID: turnID, Name: "run_python", Text: "ok"}),
+			entry(t, "assistant", "text", agent.TextContent{Text: reply}),
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	runTurn("turn-a", "robbie@ops", "Published 23 rows.")
+	runTurn("turn-b", "dana@ops", "Deleted the draft.")
+
+	for _, tc := range []struct{ turn, admin, reply string }{
+		{"turn-a", "robbie@ops", "Published 23 rows."},
+		{"turn-b", "dana@ops", "Deleted the draft."},
+	} {
+		got, err := s.AdminChatTranscript(ctx, c.ID, AdminTranscriptOptions{TurnID: tc.turn})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(got) != 2 || got[0].Kind != agent.InputKindAdminMessage || got[0].Sender != tc.admin ||
+			got[1].Role != "assistant" || got[1].Text != tc.reply {
+			t.Fatalf("%s transcript = %+v", tc.turn, got)
+		}
+		withTools, _ := s.AdminChatTranscript(ctx, c.ID, AdminTranscriptOptions{TurnID: tc.turn, IncludeTools: true})
+		if len(withTools) != 4 {
+			t.Fatalf("%s transcript with tools = %+v", tc.turn, withTools)
+		}
+	}
+	if none, _ := s.AdminChatTranscript(ctx, c.ID, AdminTranscriptOptions{TurnID: "no-such-turn"}); len(none) != 0 {
+		t.Fatalf("an unknown turn returned %+v", none)
+	}
+	if all, _ := s.AdminChatTranscript(ctx, c.ID, AdminTranscriptOptions{}); len(all) != 6 {
+		t.Fatalf("without TurnID the whole chat is read: %+v", all)
+	}
+}
+
 func TestAdminSetChatScheduleStatus(t *testing.T) {
 	t.Parallel()
 	s := newTestStore(t)

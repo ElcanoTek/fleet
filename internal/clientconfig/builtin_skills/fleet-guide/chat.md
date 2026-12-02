@@ -1156,6 +1156,19 @@ the assistant closes it, after 10 minutes without activity, when Fleet restarts,
 or when Fleet needs its place for a newer session; its link then opens a page
 saying the session is no longer available, and the assistant can open a new one.
 
+The form that asks for a password or key normally also asks for the site's
+address, which the assistant fills in for you. A credential from that form is
+used only at the site the form names, so if the address is wrong, correct it on
+the form before you submit.
+
+The card that saves a connector can also try it once. It then reads **Save
+connector "…" and test-run "…" once** and shows that test's arguments under
+**Details**. Approving saves the connector and, only if the save worked, runs
+that one tool with exactly those arguments; the card's result shows both. The
+card approves only that one run: later uses of the connector's tools ask or
+not as they would without it (by default, one that changes something, such as
+a login, asks every time).
+
 When the live browser view can't do something you ask, a short note at its top
 says so, and for an address it won't open (one that isn't a web page, say), why.
 
@@ -1166,6 +1179,24 @@ scheduled task or saved custom connector (which use the connection's own stored
 credentials instead), Fleet refuses the call rather than sending the
 placeholder or reference text — submit the credential again on a fresh form or
 update the saved connection in **Settings → Connections**.
+
+Some connector calls cannot run whatever you decide, so Fleet turns them down
+at once instead of showing you a card that would only fail after you approve
+it: a test of a saved tool that types, clicks or otherwise changes something
+(the test runs only tools that just read), or a call Fleet would refuse anyway,
+such as one to an address it won't open. The assistant is told why. To try such
+a tool, it calls the tool itself, and that call shows its own card by default.
+If an earlier change to that connection is still waiting on its card, the
+assistant is told the test read the tool as it is saved now, and may ask you to
+approve that change first.
+
+A call that would use a password or key you entered on a form is turned down
+the same way when you have not confirmed the site it goes to: a credential is
+used only at a site you named on that same form or in a chat message after you
+sent it (or, for a connection your administrator lists, at that connection's
+own address). The assistant is told to ask you for that address (a form with
+an address field next to the credential or, when the form named no site, a
+chat message with the full address, starting `https://`), and then tries again.
 
 Every connector call shows up in the execution trail as a chip. If a figure looks
 wrong, open the chip and read what the connector actually returned before

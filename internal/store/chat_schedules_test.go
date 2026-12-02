@@ -1028,6 +1028,72 @@ func TestArchivePausesChatSchedules(t *testing.T) {
 	}
 }
 
+// A Run now on a paused patrol claims a fire on a row the archive does not
+// pause, so archiving must still stop it: a fire claimed before the archive
+// is revoked (it stays dead after unarchive), and one claimed after it, by a
+// Run now whose archived check read the chat a moment too early, is refused
+// at delivery. Either way no turn is queued in the archived chat.
+func TestArchiveStopsRunNowOnPausedSchedule(t *testing.T) {
+	t.Parallel()
+	s, dsn := newTestStoreDSN(t)
+	seedAccount(t, s, "runnow@elcanotek.com")
+	ctx := context.Background()
+	const owner = "runnow@elcanotek.com"
+	sd := openSchedOn(t, dsn)
+	paused := ChatScheduleStatusPaused
+
+	setup := func(name string) (*Conversation, *ChatSchedule) {
+		t.Helper()
+		conv, err := s.CreateConversation(ctx, owner, name, "victoria", "", false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sc, err := s.CreateChatSchedule(ctx, ChatScheduleInput{ConversationID: conv.ID, UserEmail: owner, Prompt: "check", CronExpr: "0 9 * * *"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.UpdateChatSchedule(ctx, owner, conv.ID, sc.ID, ChatSchedulePatch{Status: &paused}); err != nil {
+			t.Fatal(err)
+		}
+		return conv, sc
+	}
+	runNow := func(sc *ChatSchedule) models.ChatScheduleFire {
+		t.Helper()
+		f, err := sd.ClaimChatScheduleNow(ctx, sc.ID, time.Now(), time.Minute)
+		if err != nil {
+			t.Fatalf("Run now claim: %v", err)
+		}
+		return f
+	}
+	wantNoTurn := func(name, convID string, f models.ChatScheduleFire) {
+		t.Helper()
+		d, err := s.DeliverChatScheduleFire(ctx, f, 20)
+		if err != nil || d.Outcome != models.ChatScheduleStale {
+			t.Fatalf("%s: deliver = %+v, %v; want stale", name, d, err)
+		}
+		if queued, _ := s.ListQueuedInputs(ctx, "", convID); len(queued) != 0 {
+			t.Fatalf("%s: a Run now queued a turn: %+v", name, queued)
+		}
+	}
+
+	conv, sc := setup("Claimed before archive")
+	early := runNow(sc)
+	if err := s.SetArchived(ctx, owner, conv.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	wantNoTurn("claimed before archive", conv.ID, early)
+	if err := s.SetArchived(ctx, owner, conv.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	wantNoTurn("claimed before archive, after unarchive", conv.ID, early)
+
+	conv, sc = setup("Claimed after archive")
+	if err := s.SetArchived(ctx, owner, conv.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	wantNoTurn("claimed after archive", conv.ID, runNow(sc))
+}
+
 func chatNoticesOf(t *testing.T, s *Store, convID string) []string {
 	t.Helper()
 	hist, err := s.LoadHistory(context.Background(), convID)

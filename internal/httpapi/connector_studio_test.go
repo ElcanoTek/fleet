@@ -459,7 +459,7 @@ func TestConnectorStudioCreateAndTestCustomHTTPConnector(t *testing.T) {
 		Name:     "acme_ads",
 		ToolName: "archive_item",
 	})
-	if err == nil || !strings.Contains(err.Error(), "approval gate") {
+	if err == nil || !strings.Contains(err.Error(), "call mcp_acme_ads_archive_item directly") {
 		t.Fatalf("expected test_custom_tool to refuse mutating POST tool archive_item, got %v", err)
 	}
 	ov, _ := agent.BuildRemoteMCPOverlay(context.Background(), rmcp, "admin@example.com", nil, agent.RemoteMCPAllConnected)

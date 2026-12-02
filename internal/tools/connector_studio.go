@@ -1,8 +1,11 @@
 package tools
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"maps"
 	"strings"
 
@@ -75,9 +78,106 @@ type ConnectorStudioParams struct {
 	Transport      string                    `json:"transport,omitempty" description:"'create_custom_connector': 'http_tools' (preferred whenever a REST/JSON/GraphQL API is available or discovered) or 'playwright' (headless Chromium browser automation fallback)."`
 	CustomTools    []ConnectorStudioToolSpec `json:"custom_tools,omitempty" description:"'create_custom_connector': list of tools to register on this custom connector."`
 
+	// create_custom_connector: one test run under the same approval
+	TestCall *ConnectorStudioTestCall `json:"test_call,omitempty" description:"'create_custom_connector' (and its update aliases) only: one test run of a tool this same call defines. The approval card says that approving saves the connector AND runs this tool once with exactly these arguments; the test runs right after the save, only if the save succeeded, and the result of both comes back together. The approval covers only this one run: later calls of the connector's tools are approved as they would be without it (by default, a tool that changes something asks each time)."`
+
 	// test_custom_tool
 	ToolName string         `json:"tool_name,omitempty" description:"'test_custom_tool': name of the custom tool to invoke (without the mcp_<connector>_ prefix)."`
 	ToolArgs map[string]any `json:"tool_args,omitempty" description:"'test_custom_tool': arguments object to pass to the custom tool."`
+}
+
+// ConnectorStudioTestCall is create_custom_connector's optional test run: one
+// call of one tool defined in the same create call, approved on the same card
+// as the save (docs/CONNECTOR-BUILDER.md, ADR-0124).
+type ConnectorStudioTestCall struct {
+	ToolName string         `json:"tool_name" description:"Name of one of the tools in custom_tools of this same call (without the mcp_<connector>_ prefix)."`
+	ToolArgs map[string]any `json:"tool_args,omitempty" description:"Arguments object for that one test run; omit for none. Shown on the approval card and run exactly as given."`
+}
+
+// MaxConnectorStudioTestArgsBytes bounds a test call's encoded tool_args: the
+// card shows them whole, so they must fit on it.
+const MaxConnectorStudioTestArgsBytes = 2048
+
+// CheckTestCall refuses a test_call that could not run as the card would
+// describe it: on an action other than create_custom_connector, without a
+// tool name, naming a tool this call does not define, or with arguments too
+// long to show whole. nil when there is no test_call.
+func (p ConnectorStudioParams) CheckTestCall() error {
+	tc := p.TestCall
+	if tc == nil {
+		return nil
+	}
+	if NormalizeConnectorStudioAction(p.Action) != ConnectorStudioActionCreateCustom {
+		return fmt.Errorf("test_call is only accepted with action %q", ConnectorStudioActionCreateCustom)
+	}
+	name := strings.TrimSpace(tc.ToolName)
+	defined := make([]string, 0, len(p.CustomTools))
+	found := false
+	for _, t := range p.CustomTools {
+		n := strings.TrimSpace(t.Name)
+		defined = append(defined, n)
+		found = found || (name != "" && n == name)
+	}
+	switch {
+	case name == "":
+		return errors.New("test_call.tool_name is required: name one of the tools in custom_tools")
+	case !found:
+		return fmt.Errorf("test_call.tool_name %q is not one of the tools this call defines in custom_tools (%s)", name, strings.Join(defined, ", "))
+	}
+	// A saved connector's tools take their credentials from the connection;
+	// the transports refuse a vault reference in an argument, and would only
+	// do so after the save.
+	if ArgsCarryVaultReference(tc.ToolArgs) {
+		return errors.New("test_call.tool_args carries a $secret: reference: a saved connector's tools take their credentials from the connection itself (password_ref, secret_ref), not from tool arguments")
+	}
+	if b, err := json.Marshal(tc.ToolArgs); err != nil {
+		return fmt.Errorf("test_call.tool_args: %w", err)
+	} else if len(b) > MaxConnectorStudioTestArgsBytes {
+		return fmt.Errorf("test_call.tool_args is %d bytes encoded; the approval card shows them whole, so they may be at most %d", len(b), MaxConnectorStudioTestArgsBytes)
+	}
+	return nil
+}
+
+// CheckConnectorStudioTestCall is CheckTestCall for a call's raw arguments, as
+// the approval gate sees them before a card exists. It also refuses a
+// test_call whose shape the tool could not decode (a tool_name that is not a
+// string, tool_args that are not a JSON object), naming what is wrong instead
+// of the decoder's error. nil when the arguments carry no test_call, or are not
+// a JSON object at all (the tool reports that itself).
+func CheckConnectorStudioTestCall(rawInput string) error {
+	// Decoded the way the tool decodes its parameters, so a differently cased
+	// or repeated key resolves to the same test_call the call would run.
+	var outer struct {
+		TestCall json.RawMessage `json:"test_call"`
+	}
+	if err := json.Unmarshal([]byte(rawInput), &outer); err != nil {
+		return nil //nolint:nilerr // not a JSON object: the tool reports that itself
+	}
+	if raw := bytes.TrimSpace(outer.TestCall); len(raw) == 0 || bytes.Equal(raw, []byte("null")) {
+		return nil
+	}
+	var shape struct {
+		ToolName json.RawMessage `json:"tool_name"`
+		ToolArgs json.RawMessage `json:"tool_args"`
+	}
+	if json.Unmarshal(outer.TestCall, &shape) != nil {
+		return errors.New(`test_call must be an object: {"tool_name": "<one of custom_tools>", "tool_args": {...}}`)
+	}
+	if n := bytes.TrimSpace(shape.ToolName); len(n) > 0 && n[0] != '"' {
+		return errors.New("test_call.tool_name must be a string")
+	}
+	if a := bytes.TrimSpace(shape.ToolArgs); len(a) > 0 && a[0] != '{' && !bytes.Equal(a, []byte("null")) {
+		return errors.New("test_call.tool_args must be a JSON object")
+	}
+	// Numbers kept as written, as the card and the executor decode them, so
+	// the size bound measures the arguments that will be shown and sent.
+	var p ConnectorStudioParams
+	dec := json.NewDecoder(strings.NewReader(rawInput))
+	dec.UseNumber()
+	if err := dec.Decode(&p); err != nil {
+		return fmt.Errorf("the arguments do not decode, so the test call could not be shown or run: %w", err)
+	}
+	return p.CheckTestCall()
 }
 
 // ConnectorStudioHandler executes connector_studio actions for the turn's user.
@@ -108,13 +208,16 @@ Always follow the 3-tier hierarchy:
 1. Tier 1 — Official / Catalog MCP ('search_catalog' → 'connect_mcp'):
    Call 'search_catalog' first! If an official MCP server exists in Fleet's catalog (or at the vendor's /mcp endpoint), connect it via 'connect_mcp' (or give the user the OAuth button in Settings → Connections).
 2. Tier 2 — Custom HTTP API Connector ('probe_http' → 'create_custom_connector' with transport='http_tools'):
-   If there is no MCP server, check for a REST, GraphQL, or JSON API (or use 'probe_browser' with capture_network=true to discover the JSON/XHR endpoints the web app calls). Verify the endpoint with 'probe_http', then call 'create_custom_connector' with transport='http_tools' and test it with 'test_custom_tool'.
+   If there is no MCP server, check for a REST, GraphQL, or JSON API (or discover the JSON/XHR endpoints the web app calls with a read-only playwright_browser run with capture_network=true, which needs no approval card by default, or with 'probe_browser' when they only start after login steps). Verify the endpoint with 'probe_http', then call 'create_custom_connector' with transport='http_tools' and test it with 'test_custom_tool'.
 3. Tier 3 — Local Playwright + Chromium Browser Connector ('probe_browser' / 'start_copilot_session' → 'create_custom_connector' with transport='playwright'):
-   When a site has no usable API and requires browser interaction, use 'probe_browser' (with inspect_dom=true and capture_network=true) to test login and extraction steps. If the site blocks login with a CAPTCHA, 2FA, or SSO wall, call 'start_copilot_session' to get a 'live_view_url', hand that link to the user so they can log in live in their browser, and END YOUR TURN. Once they reply, pass that 'session_id' into 'create_custom_connector' (transport='playwright') to seal the authenticated session cookies (storage_state) + credentials into the connector, and verify with 'test_custom_tool'!
+   When a site has no usable API and requires browser interaction, learn its fields and selectors with a read-only playwright_browser run (action='run', inspect_dom=true, capture_network=true, no 'fill'/'click'/'press'/'select' steps), which needs no approval card by default; use 'probe_browser' only when you must see the page after login steps. Inspect a Co-Pilot session with playwright_browser(action='snapshot', session_id, inspect_dom=true), which needs no approval card by default. If the site blocks login with a CAPTCHA, 2FA, or SSO wall, call 'start_copilot_session' to get a 'live_view_url', hand that link to the user so they can log in live in their browser, and END YOUR TURN. Once they reply, pass that 'session_id' into 'create_custom_connector' (transport='playwright') to seal the authenticated session cookies (storage_state) + credentials into the connector, and verify it with a 'test_call' on that same save (or 'test_custom_tool' for a read-only tool)!
+
+Approval cards: every action except 'search_catalog' stages an approval card for the user, so stage as few as the task needs. 'test_custom_tool' runs read-only tools only (an http_tools GET, or a playwright tool without 'fill'/'click'/'press'/'select' steps whose name does not start or end with a write verb such as create, update, delete or submit); to test any other tool, such as a login, attach it as 'test_call' to the 'create_custom_connector' that saves it (one card for both), or call mcp_<name>_<tool> directly for a connector already saved.
 
 Credential & Scope Rules:
-- Always collect passwords, API keys, and tokens using 'show_ui' with format='password' (which vaults the secret host-side as '$secret:<field_id>' so it never enters chat history or logs) and ask in the same form whether the connector should be 'personal' (Just for me) or 'everyone' (Fleet-wide: shared with Everyone on this box).
-- Every connector created by 'connector_studio' is saved in Settings → Connections, enabled for the current chat immediately, and works in Chat and Scheduled Tasks.`
+- Always collect passwords, API keys, and tokens using 'show_ui' with format='password' (which vaults the secret host-side as '$secret:<field_id>' so it never enters chat history or logs) and ask in the same form whether the connector should be 'personal' (Just for me) or 'everyone' (Fleet-wide: shared with Everyone on this box). Always put the site's URL in that same form, next to the secret fields: a text_input with id 'portal_url' (or another id ending in '_url'), format='url', and its value prefilled with the address the connector will use. A '$secret:<field_id>' is used only at the site (scheme, host and port) named in the same form submission (only when that form named no URL does a full https:// URL the user types in chat after it count instead); a URL in the card's title or description, or in the user's messages before the form, does not count, and without the URL field the save is refused before its card and the user has to fill in a second form. In the turn that shows that form, call nothing else that stages an approval card (any connector_studio action but 'search_catalog', or a browser step that fills, clicks, presses or selects): end the turn and wait for the submission.
+- Every connector created by 'connector_studio' is saved in Settings → Connections, enabled for the current chat immediately, and works in Chat and Scheduled Tasks.
+- To verify a connector as you save it, give 'create_custom_connector' a 'test_call' ({tool_name, tool_args}) naming one of the tools it defines, a login included: the one approval card then covers the save and that single test run, and both results come back together. That approval covers only this one run; later calls of the connector's tools are approved as they would be without it (by default, a tool that changes something asks each time).`
 
 // NewConnectorStudioTool constructs the interactive connector_studio tool.
 func NewConnectorStudioTool() fantasy.AgentTool {
