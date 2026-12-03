@@ -264,6 +264,11 @@ describe("AnalyticsPage", () => {
     expect(within(banner).getByTestId("monthly-included-share").textContent).toBe("83.3%");
     expect(within(banner).getByTestId("monthly-billed-spend").textContent).toBe("42.50 credits");
     expect(within(banner).getByText(/of 100\.00 credits soft spend limit \(42\.5%\)/)).toBeTruthy();
+    // Every bucket is included or billed here, so no third tier is named;
+    // the title has the exact counts behind the rounded figures.
+    const split = within(banner).getByTestId("monthly-tier-split");
+    expect(split.textContent).toBe("10M included · 2M billed");
+    expect(split.getAttribute("title")).toBe("10,000,000 included · 2,000,000 billed");
 
     const table = await screen.findByTestId("model-breakdown-table");
     const rows = within(table).getAllByTestId("model-breakdown-row");
@@ -272,6 +277,7 @@ describe("AnalyticsPage", () => {
     expect(rows[0].textContent).toContain("Included (0 credits)");
     expect(rows[1].textContent).toContain("anthropic/claude-opus-4-6");
     expect(rows[1].textContent).toContain("Billed");
+    expect(screen.queryByTestId("tier-unpriced-note")).toBeNull();
     expect(screen.getByTestId("model-attribution-note").textContent).toContain(
       "(deleted chats & default-model turns)",
     );
@@ -331,6 +337,14 @@ describe("AnalyticsPage", () => {
     });
     expect(within(banner).getByTestId("monthly-included-share").textContent).toBe("80.0%");
     expect(within(banner).getByText(/of 100\.00 credits soft spend limit \(0\.0%\)/)).toBeTruthy();
+    // The default-model bucket has no price data: named, so the parts add up
+    // to the 10M total.
+    expect(within(banner).getByTestId("monthly-tier-split").textContent).toBe(
+      "8M included · 0 billed · 2M no price data",
+    );
+    expect((await screen.findByTestId("tier-unpriced-note")).textContent).toBe(
+      "2M tokens (20.0% of workspace volume) ran on models marked No price data in the table below, so neither card counts them.",
+    );
 
     const table = await screen.findByTestId("model-breakdown-table");
     const rows = within(table).getAllByTestId("model-breakdown-row");
@@ -338,6 +352,61 @@ describe("AnalyticsPage", () => {
     expect(rows[0].textContent).toContain("Included (0 credits)");
     expect(rows[0].textContent).toContain("0.00 credits");
     expect(rows[1].textContent).toContain("(deleted chats & default-model turns)");
+    expect(rows[1].textContent).toContain("No price data");
+  });
+
+  // #2105 QA: the month summary read "0 included · 390 billed" under a
+  // 405-token total. Tokens on a model with no price data are neither
+  // included nor billed; the summary names them, and so does a note under
+  // the Models & Cost cards, so the parts add up.
+  it("names the tokens with no price data so the included and billed split adds up to the total", async () => {
+    const bucket = {
+      label: "",
+      task_cost_usd: 0,
+      cached_tokens: 0,
+      uncached_tokens: 0,
+      cache_hit_rate_pct: 0,
+      task_iterations: 0,
+    };
+    usageMock.mockResolvedValue({
+      ...SAMPLE_MODEL_REPORT,
+      buckets: [
+        { ...bucket, key: "anthropic/claude-opus-4-6", cost_usd: 0.01, chat_cost_usd: 0.01, prompt_tokens: 300, completion_tokens: 90, chat_turns: 1 },
+        { ...bucket, key: "acme/unlisted-model", cost_usd: 0, chat_cost_usd: 0, prompt_tokens: 10, completion_tokens: 5, chat_turns: 1 },
+      ],
+      totals: {
+        ...SAMPLE_MODEL_REPORT.totals,
+        cost_usd: 0.01,
+        task_cost_usd: 0,
+        chat_cost_usd: 0.01,
+        prompt_tokens: 310,
+        completion_tokens: 95,
+      },
+    });
+
+    render(<AnalyticsPage />);
+
+    const banner = await screen.findByTestId("analytics-monthly-banner");
+    await waitFor(() => {
+      expect(within(banner).getByTestId("monthly-total-tokens").textContent).toBe("405");
+    });
+    const split = within(banner).getByTestId("monthly-tier-split");
+    expect(split.textContent).toBe("0 included · 390 billed · 15 no price data");
+    expect(split.getAttribute("title")).toBe("0 included · 390 billed · 15 no price data");
+
+    const note = await screen.findByTestId("tier-unpriced-note");
+    expect(note.textContent).toBe(
+      "15 tokens (3.7% of workspace volume) ran on models marked No price data in the table below, so neither card counts them.",
+    );
+    // The two cards and the note cover the whole volume: 0% + 96.3% + 3.7%.
+    const includedCard = screen.getByTestId("tier-card-included");
+    expect(within(includedCard).getByText("0 tokens")).toBeTruthy();
+    expect(includedCard.textContent).toContain("(0.0% of workspace volume)");
+    const billedCard = screen.getByTestId("tier-card-billed");
+    expect(within(billedCard).getByText("390 tokens")).toBeTruthy();
+    expect(billedCard.textContent).toContain("(96.3% of workspace volume)");
+    const rows = within(await screen.findByTestId("model-breakdown-table")).getAllByTestId("model-breakdown-row");
+    expect(rows[1].textContent).toContain("acme/unlisted-model");
     expect(rows[1].textContent).toContain("No price data");
   });
 
