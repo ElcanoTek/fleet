@@ -201,13 +201,22 @@ token usage, the share used on included (zero-cost) models, billed spend, the pr
 cache hit rate, and an advisory monthly spend limit you can set with **Set
 monthly spend limit** (**Edit monthly spend limit** once one is set). The
 limit is measured against billed spend, so included models count 0 credits, and it
-only colours this summary: nothing is refused when spend passes it.
+only colours this summary: nothing is refused when spend passes it. The line
+under the included share splits the month's tokens into included and billed;
+tokens on models with no price data are neither, so when there are any the line
+names them too, and its parts add up to the month's total. The figures are
+rounded; hover the line for the exact counts.
 
 The tabs are **Models & Cost** (which models the spend went to), **Problem
 Chats & Friction** (the costliest and most troubled chats and tasks, and signs
 of people struggling), **Spend & Budgets**, **Team Adoption** (who is active,
 how often, against the previous period) and **Server & Live Agents** (agents
 running now and the host's resources).
+
+On **Models & Cost**, two cards compare included (zero-cost) models with billed
+ones for the range you pick. Tokens on models marked **No price data** in the
+table count toward neither card, so when there are any a line under the cards
+says how many and what share of the volume they are.
 
 **Spend & Budgets** reports usage from chats and background tasks together.
 A chat turn or task run that is stopped, reaches a limit or ends in an error
