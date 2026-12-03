@@ -23,6 +23,7 @@ import {
   cacheNotRecordedHint,
   cacheNotRecordedTitle,
 } from "./usageCache";
+import { principalName } from "./principalName";
 import { downloadFile } from "@/app/shared/lib/downloadFile";
 import { plural } from "@/app/shared/lib/format";
 import { GRID_LABEL_GAP, gridLabelGutter } from "./chartAxis";
@@ -93,6 +94,8 @@ function bucketDisplayName(b: UsageBucket, groupBy: UsageGroupBy): string {
     }
   }
   if (groupBy === "project" && b.label) return b.label;
+  if (groupBy === "key") return principalName(b.key, "key", b.label, b.principal_deleted);
+  if (groupBy === "user") return principalName(b.key, "account", b.label, b.principal_deleted);
   return b.key;
 }
 
@@ -340,7 +343,7 @@ function BudgetsSection() {
               <TableRow key={b.id} data-testid="budget-row">
                 <TableCell>{budgetScopeLabel(b.scope)}</TableCell>
                 <TableCell className="prompt-cell whitespace-normal" title={b.principal_id}>
-                  {b.principal_id}
+                  {budgetPrincipalName(b)}
                 </TableCell>
                 <TableCell>{budgetWindowLabel(b.window)}</TableCell>
                 <TableCell>
@@ -475,6 +478,15 @@ function BudgetsSection() {
       </p>
     </div>
   );
+}
+
+// budgetPrincipalName names a budget's principal (#2105 QA): a key budget's
+// key name beside its key_id, and a key or account that no longer exists
+// marked as deleted. A live account's principal is its email, shown as is.
+function budgetPrincipalName(b: BudgetStatus): string {
+  if (b.scope === "key") return principalName(b.principal_id, "key", b.principal_label, b.principal_deleted);
+  if (b.scope === "user") return principalName(b.principal_id, "account", b.principal_label, b.principal_deleted);
+  return b.principal_id;
 }
 
 // budgetBound renders "soft / hard" with unset bounds as an em dash, and shows

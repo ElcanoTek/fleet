@@ -180,6 +180,34 @@ describe("AdoptionPanel", () => {
     expect(screen.getByText("Not yet active (2)")).toBeTruthy();
   });
 
+  // #2105 QA: a deleted account's task spend showed as a bare UUID and its
+  // chat spend under its email, both like live accounts. The server flags
+  // them (principal_deleted); the row says so, the id or email beside it.
+  it("marks the rows of a deleted account", async () => {
+    const goneID = "b663d474-d587-4cb2-8c16-5898aa0a3e26";
+    mockReport(
+      report({
+        users: [
+          user({ user: "alice@example.com", prompt_tokens: 300, daily_tokens: [300, 0, 0], active_days: 1 }),
+          user({ user: goneID, label: "(deleted account)", principal_deleted: true, prompt_tokens: 200, daily_tokens: [200, 0, 0], active_days: 1 }),
+          user({ user: "dave@example.com", label: "(deleted account)", principal_deleted: true, prompt_tokens: 100, daily_tokens: [100, 0, 0], active_days: 1 }),
+          user({ user: "", prompt_tokens: 50, daily_tokens: [50, 0, 0], active_days: 1 }),
+        ],
+      }),
+    );
+    render(<AdoptionPanel />);
+    const rows = await screen.findAllByTestId("adoption-row");
+    const names = rows.map((r) => r.querySelectorAll("td")[1].textContent);
+    expect(names).toEqual([
+      "alice@example.com",
+      `(deleted account) · ${goneID}`,
+      "(deleted account) · dave@example.com",
+      "(unattributed)",
+    ]);
+    // The sparkline's accessible name carries the same name.
+    expect(screen.getByRole("img", { name: /Daily tokens for \(deleted account\) · dave@example\.com/ })).toBeTruthy();
+  });
+
   it("hides the seat roster when the accounts source is not wired", async () => {
     mockReport(report({ sources: ["tasks", "chat"] }));
     render(<AdoptionPanel />);

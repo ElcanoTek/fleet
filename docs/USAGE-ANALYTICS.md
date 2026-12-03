@@ -193,6 +193,20 @@ log's counters for a scheduled run.
   is global across principals so a non-admin member gets 403.
 - The empty bucket key is meaningful, not an error: tasks have no project
   dimension, chat turns have no API-key dimension, some rows have no creator.
+- `label` names a bucket whose key does not say who it is (#2105): the
+  project's name (`group_by=project`) and the API key's name
+  (`group_by=key`). A key or account that no longer exists is labelled
+  `(deleted key)` (the key store has no such `key_id`: deleting a key removes
+  it from the store outright) or `(deleted account)` (`group_by=user`: the
+  account id a deleted account's task spend falls back to, or the email its
+  chat spend stays under, since chat meters by email). A user bucket is
+  marked when its key is no account's email; if the account list cannot be
+  read, only the account-id fallback is marked. Such buckets also carry
+  `principal_deleted: true`, from which the tab shows its own translation of
+  the mark (`internal/sched/handlers/principal_labels.go`). `key` stays the
+  raw id: the tab shows `name · id`, and the CSV's `label` column carries the
+  same label (the marks in English). An account deleted with both task and
+  chat spend in the window shows as two marked rows, its id and its email.
 
 ### The Spend & Budgets tab
 
@@ -271,8 +285,9 @@ label's character count, not measured; the mocked e2e
   latest iteration's owner and model).
 - **Account deletion is keyed differently on the two sides.** Chat spend is
   keyed by email, so an account deleted and re-created under the same email
-  counts the deleted account's chat spend in its window. Task spend is keyed
-  by account id (shown under that id once the account is gone), so a
+  counts the deleted account's chat spend in its window (and the email's row
+  is no longer marked deleted). Task spend is keyed by account id (shown under
+  that id, marked `(deleted account)`, once the account is gone), so a
   re-created account, with its new id, does not count the deleted one's task
   spend.
 - **A task deleted while its last run is still finishing** keeps that run's
@@ -323,8 +338,8 @@ label's character count, not measured; the mocked e2e
 attachment named for its window, `fleet-usage-<group_by>-<first>-<last>.csv`
 (the first and last UTC day the report covers, `YYYYMMDD`; `to` is
 exclusive, so a midnight `to` ends on the day before): one row per bucket with
-the group key, cost columns, and token/iteration/turn counts, plus a trailing
-`TOTAL` row. Same admin gate + `group_by`/`from`/`to` params as the JSON form
+the group key and its `label`, cost columns, and token/iteration/turn counts,
+plus a trailing `TOTAL` row. Same admin gate + `group_by`/`from`/`to` params as the JSON form
 (`?format=json` is the default). The Spend & Budgets tab has a
 **Download CSV** button that hits it with the panel's current filters.
 
@@ -427,7 +442,11 @@ mirroring the `priorityCapError` shared-helper discipline:
 
 - `GET /admin/budgets` — every budget with its live evaluation (current window
   `[start, end)`, spend in both measures, the effective clamped hard bounds,
-  whether this window's soft alert fired).
+  whether this window's soft alert fired), and `principal_label`: a key
+  budget's key name, or `(deleted key)` / `(deleted account)` with
+  `principal_deleted: true` when the key or account no longer exists (#2105).
+  A live account's budget has none (its email is the principal); the tab shows
+  `name · id` like the usage table.
 - `POST /admin/budgets` — upsert on `(scope, principal_id, window)`. The
   principal must be one a budget can bind to: a user budget names an
   existing account by email (matched case-insensitively and saved as the
@@ -444,7 +463,9 @@ mirroring the `priorityCapError` shared-helper discipline:
   reported as such rather than as an unknown key. Budgets saved before the
   check are not re-validated: one whose account or key no longer exists, or
   a user budget saved with a mixed-case email, still lists and can be
-  deleted.
+  deleted. One whose `principal_id` never named a key or an account email
+  gets the same deleted mark: no key has that `key_id`, or no account that
+  email, now.
 - `DELETE /admin/budgets/{budget_id}`.
 - All documented in `docs/openapi.yaml` (schemas `Budget`, `BudgetCreate`,
   `BudgetStatus`; bound in the route/schema parity tests), registered like
@@ -526,12 +547,11 @@ The same two meters as part 1, aggregated on **(user, UTC day)** at once:
 - `internal/store/usage.go` — `Store.UsageByUserDay(ctx, from, to)` over
   `turn_metrics` alone (user + day live on the metric row, so chat-side
   attribution here never degrades on conversation deletion).
-- Two new seams mirror `SetChatUsageProvider`:
-  `SetChatUserDayUsageProvider` (per-user-per-day chat metering) and
-  `SetChatAccountsProvider` (the provisioned-account roster from the chat
-  store's `users` table — emails and created-at only, never credentials).
-  Wired in `cmd/fleet/main.go`; when nil the report covers tasks only /
-  omits the seat denominator, and `sources` says so.
+- `SetChatUserDayUsageProvider` (per-user-per-day chat metering) mirrors
+  `SetChatUsageProvider`, wired in `cmd/fleet/main.go`; when nil the report
+  covers tasks only, and `sources` says so. The seat roster is every account
+  of the one identity table (`core.users`; emails and created-at only, never
+  credentials).
 
 The handler (`internal/sched/handlers/adoption.go`) queries **both windows** —
 [from, to) and the equal-length window immediately before — and merges into
@@ -554,7 +574,13 @@ The handler (`internal/sched/handlers/adoption.go`) queries **both windows** —
   and current-vs-previous cost/token totals.
 
 The unattributed (empty) user is listed and totaled — spend never disappears
-— but never counts toward the adoption headcounts.
+— but never counts toward the adoption headcounts. A user that is not among
+the seats (every account) is a deleted account — its task spend under the
+account id, its chat spend under its email — and its row carries `label`
+`(deleted account)` and `principal_deleted: true`, shown translated in the tab
+and as the CSV's last column, `label` (#2105). Its rows still count toward
+the active users, as before: one per row, so an account deleted with both
+task and chat spend in the window counts twice.
 
 ### The endpoint
 
@@ -594,10 +620,9 @@ persisted, and trivially retuned.
 - A user active in the previous window but not the current one appears in
   `inactive_users` (if provisioned) and in the `prev_*` totals, but has no
   per-user row — per-user churn detail beyond that is deferred.
-- The seat denominator is the chat store's provisioned users. Sched-only
-  principals (API keys, sched users with no chat account) still appear as
-  active users when they spend, but are not seats — the adoption rate is
-  "active users / provisioned chat accounts".
+- The seat denominator is every account. A deleted account still appears as
+  an active user when it spent in the window (marked `(deleted account)`),
+  but is not a seat — the adoption rate is "active users / accounts".
 - Settings → Admin keeps **all-time, chat-only** account administration
   numbers fed by `GET /api/admin/stats` (the overview's "Chat spend
   (all-time)"; conversations and tasks per account on the Users page, which

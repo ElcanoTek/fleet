@@ -668,7 +668,8 @@ components:
         persist a cached-token count).
       properties:
         key: { type: string }
-        label: { type: string, description: "Human-friendly name when one exists (project name)." }
+        label: { type: string, description: "Human-friendly name when one exists: the project name (group_by=project) or the API key's name (group_by=key). For a principal that no longer exists it is \"(deleted key)\" (group_by=key: the key store has no such key_id) or \"(deleted account)\" (group_by=user: the account id a deleted account's task spend falls back to, or the email its chat spend stays under), with principal_deleted set. key stays the raw id." }
+        principal_deleted: { type: boolean, description: "True when the bucket's API key (group_by=key) or account (group_by=user) no longer exists. Omitted otherwise." }
         cost_usd: { type: number }
         prompt_tokens: { type: integer }
         completion_tokens: { type: integer }
@@ -723,10 +724,15 @@ components:
         One user's adoption-report row: merged task+chat spend and activity
         over the window, previous-window comparators, and `daily_tokens`
         (prompt+completion per day, index-aligned to the report's `days`).
-        The empty `user` collects unattributed spend (deleted-user task rows)
-        — listed so no spend disappears, never counted as an active user.
+        The empty `user` collects spend with no account, such as a task
+        created with an API key — listed so no spend disappears,
+        never counted as an active user. A user whose account no longer
+        exists (its task spend under the account id, its chat spend under its
+        email) carries `label` "(deleted account)" and `principal_deleted`.
       properties:
         user: { type: string }
+        label: { type: string, description: "\"(deleted account)\" when the account no longer exists; omitted otherwise." }
+        principal_deleted: { type: boolean, description: "True when no account has this email or id any more. Omitted otherwise." }
         cost_usd: { type: number }
         task_cost_usd: { type: number }
         chat_cost_usd: { type: number }
@@ -861,6 +867,8 @@ components:
         effective_hard_usd: { type: number }
         effective_hard_tokens: { type: integer }
         soft_alerted: { type: boolean }
+        principal_label: { type: string, description: "Names principal_id when the id alone does not: a key budget's key name, or \"(deleted key)\" / \"(deleted account)\" when the key or account no longer exists (with principal_deleted set). Omitted for a live account (its email is the principal) and when the lookup could not run." }
+        principal_deleted: { type: boolean, description: "True when the budget's key or account no longer exists. Omitted otherwise." }
       required: [id, scope, principal_id, window, created_at, updated_at, window_start, window_end, spend_usd, spend_tokens, soft_alerted]
 
   responses:

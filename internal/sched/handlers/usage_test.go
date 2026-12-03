@@ -343,3 +343,175 @@ func TestCSVWindowStamp(t *testing.T) {
 		}
 	}
 }
+
+// TestUsageReportNamesKeysAndDeletedPrincipals pins the #2105 QA finding:
+// grouped by API key the report showed only opaque key_ids, a deleted key
+// looked like a live one, and a deleted account's task spend showed as a bare
+// UUID (its chat spend under its email, like a live account's). The report
+// now names them in label — the key's name, "(deleted key)", "(deleted
+// account)" — with principal_deleted set for the UI, key stays the raw id,
+// and the CSV carries the same label.
+func TestUsageReportNamesKeysAndDeletedPrincipals(t *testing.T) {
+	t.Parallel()
+
+	h, store := setupTest(t)
+	ctx := context.Background()
+
+	live, _, err := h.apiKeys.CreateKey(ctx, "ci", []models.Permission{models.PermissionCreateTask}, nil, 0, nil, "")
+	if err != nil {
+		t.Fatalf("CreateKey: %v", err)
+	}
+	gone, _, err := h.apiKeys.CreateKey(ctx, "old-ci", []models.Permission{models.PermissionCreateTask}, nil, 0, nil, "")
+	if err != nil {
+		t.Fatalf("CreateKey: %v", err)
+	}
+	// A revoked key is still in the key store: named, not marked deleted.
+	revoked, _, err := h.apiKeys.CreateKey(ctx, "retired-ci", []models.Permission{models.PermissionCreateTask}, nil, 0, nil, "")
+	if err != nil {
+		t.Fatalf("CreateKey: %v", err)
+	}
+	if err := h.apiKeys.RevokeKey(ctx, revoked.KeyID); err != nil {
+		t.Fatalf("RevokeKey: %v", err)
+	}
+	// dave's account is deleted; erin's is deleted and re-created under the
+	// same email, so her old task spend stays under the old id (marked) while
+	// her email belongs to a live account again (unmarked).
+	alice, dave, erinOld := uuid.New(), uuid.New(), uuid.New()
+	seedOpsUser(t, store, alice, "alice@example.com", "client", "")
+	seedOpsUser(t, store, dave, "dave@example.com", "client", "")
+	seedOpsUser(t, store, erinOld, "erin@example.com", "client", "")
+
+	for _, tc := range []struct {
+		createdBy *uuid.UUID
+		keyID     *string
+	}{
+		{keyID: &live.KeyID},
+		{keyID: &gone.KeyID},
+		{keyID: &revoked.KeyID},
+		{createdBy: &alice},
+		{createdBy: &dave},
+		{createdBy: &erinOld},
+	} {
+		task := &models.Task{ID: uuid.New(), Prompt: "t", Status: models.TaskStatusSuccess, CreatedAt: time.Now().UTC(),
+			CreatedBy: tc.createdBy, CreatedByKeyID: tc.keyID}
+		if err := store.DB().AddTask(ctx, task); err != nil {
+			t.Fatalf("AddTask: %v", err)
+		}
+		if err := store.DB().AddTaskIteration(ctx, &models.TaskIteration{ID: uuid.New(), TaskID: task.ID, IterationNumber: 1,
+			StartedAt: time.Now().UTC().Add(-time.Hour), CostUSD: 1, PromptTokens: 10, CompletionTokens: 5, Status: "completed"}); err != nil {
+			t.Fatalf("AddTaskIteration: %v", err)
+		}
+	}
+	// Chat meters by email: dave's chat spend stays under it after the
+	// account goes.
+	h.SetChatUsageProvider(func(_ context.Context, _, _ time.Time, groupBy string) ([]models.UsageBucket, error) {
+		if groupBy != "user" {
+			return nil, nil
+		}
+		return []models.UsageBucket{
+			{Key: "alice@example.com", ChatCostUSD: 1, PromptTokens: 10, ChatTurns: 1},
+			{Key: "dave@example.com", ChatCostUSD: 1, PromptTokens: 10, ChatTurns: 1},
+			{Key: "erin@example.com", ChatCostUSD: 1, PromptTokens: 10, ChatTurns: 1},
+		}, nil
+	})
+
+	// Delete the key and the account the way production does: the key leaves
+	// the key store, the account row leaves core.users, the spend stays.
+	if err := h.apiKeys.DeleteKey(ctx, gone.KeyID); err != nil {
+		t.Fatalf("DeleteKey: %v", err)
+	}
+	for _, id := range []uuid.UUID{dave, erinOld} {
+		if _, err := store.DB().Conn().ExecContext(ctx, `DELETE FROM core.users WHERE id = $1`, id); err != nil {
+			t.Fatalf("delete account: %v", err)
+		}
+	}
+	seedOpsUser(t, store, uuid.New(), "erin@example.com", "client", "")
+
+	type named struct {
+		label   string
+		deleted bool
+	}
+	report := func(groupBy string) map[string]named {
+		t.Helper()
+		req := httptest.NewRequest("GET", "/admin/usage?group_by="+groupBy, nil)
+		req.Header.Set("X-API-Key", "admin-key")
+		w := httptest.NewRecorder()
+		h.GetUsageReport(w, req)
+		if w.Code != http.StatusOK {
+			t.Fatalf("group_by=%s: got %d (%s)", groupBy, w.Code, w.Body.String())
+		}
+		var rep models.UsageReport
+		if err := json.Unmarshal(w.Body.Bytes(), &rep); err != nil {
+			t.Fatalf("decode: %v", err)
+		}
+		out := map[string]named{}
+		for _, b := range rep.Buckets {
+			out[b.Key] = named{b.Label, b.PrincipalDeleted}
+		}
+		return out
+	}
+
+	byKey := report("key")
+	for key, want := range map[string]named{
+		live.KeyID:    {"ci", false},
+		gone.KeyID:    {"(deleted key)", true},
+		revoked.KeyID: {"retired-ci", false},
+		"":            {"", false}, // tasks with no key, and every chat turn
+	} {
+		if got, ok := byKey[key]; !ok || got != want {
+			t.Errorf("group_by=key bucket %q = %+v (present %v), want %+v", key, got, ok, want)
+		}
+	}
+	byUser := report("user")
+	for key, want := range map[string]named{
+		"alice@example.com": {"", false},
+		dave.String():       {"(deleted account)", true},
+		"dave@example.com":  {"(deleted account)", true},
+		erinOld.String():    {"(deleted account)", true},
+		"erin@example.com":  {"", false},
+		"":                  {"", false}, // the key-created tasks: no account at all
+	} {
+		if got, ok := byUser[key]; !ok || got != want {
+			t.Errorf("group_by=user bucket %q = %+v (present %v), want %+v", key, got, ok, want)
+		}
+	}
+
+	req := httptest.NewRequest("GET", "/admin/usage?group_by=key&format=csv", nil)
+	req.Header.Set("X-API-Key", "admin-key")
+	w := httptest.NewRecorder()
+	h.GetUsageReport(w, req)
+	body := w.Body.String()
+	for _, want := range []string{"\n" + live.KeyID + ",ci,", "\n" + gone.KeyID + ",(deleted key),"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("csv should carry the label (%q):\n%s", want, body)
+		}
+	}
+}
+
+// TestUserPrincipalDeleted pins the rule a user bucket is marked by: with the
+// account roster, any key that is not an account's email (in any case); when
+// the roster could not be read, only the account-id fallback, which a live
+// account's bucket never uses.
+func TestUserPrincipalDeleted(t *testing.T) {
+	t.Parallel()
+	roster := map[string]bool{"alice@example.com": true}
+	id := uuid.NewString()
+	for _, tc := range []struct {
+		key      string
+		accounts map[string]bool
+		want     bool
+	}{
+		{"alice@example.com", roster, false},
+		{"Alice@Example.com", roster, false},
+		{"dave@example.com", roster, true},
+		{id, roster, true},
+		{"", roster, false},
+		{"dave@example.com", nil, false},
+		{id, nil, true},
+		{"", nil, false},
+	} {
+		if got := userPrincipalDeleted(tc.key, tc.accounts); got != tc.want {
+			t.Errorf("userPrincipalDeleted(%q, roster=%v) = %v, want %v", tc.key, tc.accounts != nil, got, tc.want)
+		}
+	}
+}

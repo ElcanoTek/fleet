@@ -1443,6 +1443,20 @@ func (m *Manager) GetKey(keyID string) *APIKey {
 	return m.keys[keyID]
 }
 
+// KeyNames maps every key's key_id to its name, read under the lock: a sync
+// from disk overwrites the stored keys in place, so a caller that only needs
+// the names should not read them off the shared pointers ListKeys returns.
+func (m *Manager) KeyNames() map[string]string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.syncLocked()
+	names := make(map[string]string, len(m.keys))
+	for id, key := range m.keys {
+		names[id] = key.Name
+	}
+	return names
+}
+
 // ListKeys lists all API keys.
 func (m *Manager) ListKeys() []*APIKey {
 	m.mu.Lock()

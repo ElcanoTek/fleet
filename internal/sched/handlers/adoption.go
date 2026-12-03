@@ -11,8 +11,9 @@ package handlers
 //
 // Like usage.go this is STRICTLY a read model over the metering the governed
 // core already persists — task-side from task_iterations (sched DB, deleted
-// tasks' spend included), chat-side and the account roster through seams into
-// the chat store. No new accounting path is introduced anywhere in this file.
+// tasks' spend included), chat-side through a seam into the chat store, and
+// the account roster from the one identity table. No new accounting path is
+// introduced anywhere in this file.
 
 import (
 	"context"
@@ -24,6 +25,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ElcanoTek/fleet/internal/identity"
 	"github.com/ElcanoTek/fleet/internal/sched/models"
 )
 
@@ -238,6 +240,17 @@ func buildAdoptionReport(
 	}
 
 	totals := models.AdoptionTotals{RegisteredUsers: int64(len(seats))}
+	// The seats are every account, so a user that is not among them is one
+	// whose account was deleted (its task spend under the account's id, its
+	// chat spend under its email): marked so it does not read as a live
+	// account (#2105 QA). nil seats (no roster) leave only the id fallback.
+	var accounts map[string]bool
+	if seats != nil {
+		accounts = make(map[string]bool, len(seats))
+		for _, seat := range seats {
+			accounts[identity.NormalizeEmail(seat.Email)] = true
+		}
+	}
 	daily := make([]models.AdoptionDay, len(days))
 	for i, d := range days {
 		daily[i].Day = d
@@ -253,6 +266,9 @@ func buildAdoptionReport(
 			daily[i].ActiveUsers++
 		}
 		a.row.CostUSD = a.row.TaskCostUSD + a.row.ChatCostUSD
+		if userPrincipalDeleted(user, accounts) {
+			a.row.Label, a.row.PrincipalDeleted = deletedAccountLabel, true
+		}
 		p := prev[user]
 		a.row.PrevCostUSD = p.cost
 		a.row.PrevTokens = p.tokens
@@ -264,9 +280,10 @@ func buildAdoptionReport(
 		totals.CachedTokens += a.row.CachedTokens
 		totals.ChatTurns += a.row.ChatTurns
 		totals.TaskIterations += a.row.TaskIterations
-		// The empty user is unattributed spend (deleted-user task rows): it is
-		// listed and totaled so no spend disappears, but it isn't a person, so
-		// it never counts toward the adoption headcounts.
+		// The empty user is spend with no account, such as a task created
+		// with an API key: it is listed and totaled so no spend disappears,
+		// but it isn't a person, so it never counts toward the adoption
+		// headcounts.
 		if user != "" {
 			totals.ActiveUsers++
 			if _, was := prev[user]; !was {
@@ -337,8 +354,9 @@ func buildAdoptionReport(
 
 // writeAdoptionCSV streams the per-user leaderboard as a CSV attachment — the
 // exec view's Download CSV button. One row per user plus a trailing TOTAL row;
-// the daily series stay JSON-only (a per-day matrix doesn't belong in a
-// per-user CSV).
+// the last column carries the user's label (the deleted-account mark), added
+// at the end so existing columns keep their positions. The daily series stay
+// JSON-only (a per-day matrix doesn't belong in a per-user CSV).
 func writeAdoptionCSV(w http.ResponseWriter, out *models.AdoptionReport) {
 	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
 	w.Header().Set("Content-Disposition",
@@ -347,7 +365,7 @@ func writeAdoptionCSV(w http.ResponseWriter, out *models.AdoptionReport) {
 	_ = cw.Write([]string{
 		"user", "tokens", "prompt_tokens", "completion_tokens", "cached_tokens",
 		"cost_usd", "task_cost_usd", "chat_cost_usd", "task_iterations", "chat_turns",
-		"active_days", "last_active", "prev_tokens", "prev_cost_usd",
+		"active_days", "last_active", "prev_tokens", "prev_cost_usd", "label",
 	})
 	for _, u := range out.Users {
 		_ = cw.Write([]string{
@@ -365,6 +383,7 @@ func writeAdoptionCSV(w http.ResponseWriter, out *models.AdoptionReport) {
 			u.LastActive,
 			strconv.FormatInt(u.PrevTokens, 10),
 			strconv.FormatFloat(u.PrevCostUSD, 'f', 4, 64),
+			u.Label,
 		})
 	}
 	t := out.Totals
@@ -378,6 +397,7 @@ func writeAdoptionCSV(w http.ResponseWriter, out *models.AdoptionReport) {
 		"", "",
 		strconv.FormatInt(t.PrevTokens, 10),
 		strconv.FormatFloat(t.PrevCostUSD, 'f', 4, 64),
+		"",
 	})
 	cw.Flush()
 }
