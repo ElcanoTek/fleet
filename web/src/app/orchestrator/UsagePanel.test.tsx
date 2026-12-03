@@ -171,9 +171,18 @@ describe("UsagePanel (#601)", () => {
       report({
         group_by: "user",
         buckets: [
-          bucket({ key: "alice@example.com", cost_usd: 1 }),
-          bucket({ key: goneID, label: "(deleted account)", principal_deleted: true, cost_usd: 0.5 }),
-          bucket({ key: "dave@example.com", label: "(deleted account)", principal_deleted: true, cost_usd: 0.25 }),
+          bucket({
+            key: "alice@example.com",
+            cost_usd: 1,
+            prompt_tokens: 100,
+            chat_prompt_tokens: 100,
+            cached_tokens: 40,
+            uncached_tokens: 60,
+            cache_hit_rate_pct: 40,
+            chat_turns: 1,
+          }),
+          bucket({ key: goneID, label: "(deleted account)", principal_deleted: true, cost_usd: 0.5, task_iterations: 1 }),
+          bucket({ key: "dave@example.com", label: "(deleted account)", principal_deleted: true, cost_usd: 0.25, task_iterations: 1 }),
         ],
       }),
     );
@@ -184,6 +193,15 @@ describe("UsagePanel (#601)", () => {
       "alice@example.com",
       `(deleted account) · ${goneID}`,
       "(deleted account) · dave@example.com",
+    ]);
+    // The cache measure names its bars the same way, including the rows whose
+    // cache was not recorded (task-only spend).
+    fireEvent.change(screen.getByLabelText("Chart measure"), { target: { value: "cache" } });
+    const bars = await screen.findByTestId("usage-bars");
+    expect(within(bars).getAllByRole("img").map((img) => img.getAttribute("aria-label"))).toEqual([
+      "alice@example.com: 40.0%",
+      `(deleted account) · ${goneID}: cache not recorded`,
+      "(deleted account) · dave@example.com: cache not recorded",
     ]);
   });
 
