@@ -178,6 +178,16 @@ func (s *Server) runStagedTool(ctx context.Context, approval *store.Approval) (t
 	if err != nil {
 		return "", err
 	}
+	// Everything below reads the conversation's workspace as the approver's
+	// turn saw it: the attachment copies, the workspace-file references, and
+	// the connector, which is handed the workspace as ${FLEET_WORKSPACE}. The
+	// view is held until the scope has closed (deferred calls run last-in
+	// first-out).
+	restoreWorkspace, err := s.isolateApprovalWorkspace(ctx, approval)
+	if err != nil {
+		return "", err
+	}
+	defer restoreWorkspace()
 	// Email attachment paths were checked when the card was staged, but the
 	// workspace stays writable while the card waits. Resolve them again now,
 	// through the conversation's workspace, and send private copies of the
@@ -477,7 +487,8 @@ func catalogInputSchema(catalog []mcp.ServerTool, server, tool string) map[strin
 // tools.WorkspaceFileReader: confinement, the whole-file hash check, the caps
 // and the memory budget are the agent loop's
 // (agentcore.ResolveWorkspaceFileReferences). The sandbox is released once
-// the windows are read. A call with no reference takes no sandbox.
+// the windows are read. A call with no reference takes no sandbox. The
+// caller holds the approver's workspace (isolateApprovalWorkspace).
 func (s *Server) resolveStagedFileReferences(ctx context.Context, approval *store.Approval, schema, args map[string]any) (func(), error) {
 	if !agentcore.HasWorkspaceFileReferences(schema, args) {
 		return func() {}, nil
@@ -518,6 +529,13 @@ func (s *Server) runStagedBash(ctx context.Context, approval *store.Approval) (s
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
 
+	// Deferred before the sandbox's cleanup, so the sandbox is closed before
+	// the owner's private files come back.
+	restoreWorkspace, err := s.isolateApprovalWorkspace(ctx, approval)
+	if err != nil {
+		return "", err
+	}
+	defer restoreWorkspace()
 	sb, cleanup, err := s.takeApprovalSandbox(ctx, approval)
 	if err != nil {
 		return "", err
@@ -598,9 +616,49 @@ func (s *Server) runStagedChatPatrol(ctx context.Context, approval *store.Approv
 	return string(out), nil
 }
 
+// isolateApprovalWorkspace gives an approved action the workspace its
+// approver's turn had (activateTurnPrivateWorkspace): in a Multiplayer
+// conversation a participant's approval sees their own attachments/ and none
+// of the owner's attachments/ or user skills, and the owner's sees the
+// owner's. An approval is a deferred tool call of that turn, and the turn
+// that staged it has long since put the owner's files back, so the view is
+// set up again here. It holds the conversation's workspace lock, as a turn
+// does, until the returned restore runs: no turn swaps the private
+// directories while the action reads the workspace. An approval with no
+// conversation has no workspace to isolate.
+func (s *Server) isolateApprovalWorkspace(ctx context.Context, approval *store.Approval) (restore func(), err error) {
+	if s.store == nil || approval == nil || approval.ConversationID == "" {
+		return func() {}, nil
+	}
+	// The workspace is the one directory the id names: an id that is not
+	// exactly one path element names none (the shared root, or a nested
+	// directory).
+	if id := approval.ConversationID; id == "." || !filepath.IsLocal(id) || filepath.Base(id) != id {
+		return nil, errors.New("the approval has no conversation workspace")
+	}
+	conv, err := s.getOwnedOrMultiplayerConversation(ctx, approval.UserEmail, approval.ConversationID)
+	if err != nil {
+		return nil, fmt.Errorf("resolve conversation for approval workspace: %w", err)
+	}
+	if conv == nil {
+		return nil, fmt.Errorf("resolve conversation for approval workspace: conversation %s not found", approval.ConversationID)
+	}
+	if err := s.activateTurnPrivateWorkspace(conv, approval.UserEmail); err != nil {
+		// The detail can name host paths: log it (a link refusal is
+		// already logged by the opener), return a fixed message.
+		if !errors.Is(err, tools.ErrWorkspaceDirLink) {
+			logging.From(ctx).Error("approval: isolate participant workspace failed", "conv_id", safe.LogSafe(conv.ID), "err", safe.LogSafe(err.Error()))
+		}
+		return nil, fmt.Errorf("isolate participant workspace for approval: %w", errWorkspaceUnavailable)
+	}
+	return func() { s.restoreTurnPrivateWorkspace(conv, approval.UserEmail) }, nil
+}
+
 // takeApprovalSandbox acquires the sandbox an approved action runs in: the
 // command of an approved bash call, or the read of an approved MCP call's
-// workspace-file references.
+// workspace-file references. The caller holds the approver's workspace
+// (isolateApprovalWorkspace) and runs the returned cleanup before its
+// restore, so the sandbox is closed before the owner's files come back.
 func (s *Server) takeApprovalSandbox(ctx context.Context, approval *store.Approval) (*sandbox.Sandbox, func(), error) {
 	// Honor the conversation's lockdown seal (#562). An approval is a
 	// deferred tool call from a specific conversation, so it must run under
@@ -630,46 +688,23 @@ func (s *Server) takeApprovalSandbox(ctx context.Context, approval *store.Approv
 	if pool == nil {
 		return nil, func() {}, fmt.Errorf("approval handler: no sandbox pool wired (chat-server boot misconfigured?)")
 	}
-	var isolatedConv *store.Conversation
+	// The approver's own skills, as their turn had them, for a command or a
+	// reference that reads one.
 	if s.store != nil && approval != nil && approval.ConversationID != "" {
-		conv, cerr := s.getOwnedOrMultiplayerConversation(ctx, approval.UserEmail, approval.ConversationID)
-		if cerr != nil {
-			return nil, func() {}, fmt.Errorf("resolve conversation for approval workspace: %w", cerr)
-		}
-		if conv == nil {
-			return nil, func() {}, fmt.Errorf("resolve conversation for approval workspace: conversation %s not found", approval.ConversationID)
-		}
-		if err := s.activateTurnPrivateWorkspace(conv, approval.UserEmail); err != nil {
-			// The detail can name host paths: log it (a link refusal is
-			// already logged by the opener), return a fixed message.
-			if !errors.Is(err, tools.ErrWorkspaceDirLink) {
-				logging.From(ctx).Error("approval: isolate participant workspace failed", "conv_id", safe.LogSafe(conv.ID), "err", safe.LogSafe(err.Error()))
-			}
-			return nil, func() {}, fmt.Errorf("isolate participant workspace for approval: %w", errWorkspaceUnavailable)
-		}
 		s.materializeUserSkills(ctx, approval.UserEmail, approval.ConversationID)
-		isolatedConv = conv
 	}
 	sb, cleanup, err := takeStagedBashSandbox(ctx, pool, lockdown)
 	if err != nil {
-		if isolatedConv != nil {
-			s.restoreTurnPrivateWorkspace(isolatedConv, approval.UserEmail)
-		}
 		return nil, func() {}, err
 	}
-	if isolatedConv != nil {
-		origCleanup := cleanup
-		cleanup = func() {
-			if sb != nil {
-				sb.Close()
-			}
-			if origCleanup != nil {
-				origCleanup()
-			}
-			s.restoreTurnPrivateWorkspace(isolatedConv, approval.UserEmail)
+	return sb, func() {
+		if sb != nil {
+			sb.Close()
 		}
-	}
-	return sb, cleanup, nil
+		if cleanup != nil {
+			cleanup()
+		}
+	}, nil
 }
 
 // stagedBashLockdown resolves whether an approved bash command must run

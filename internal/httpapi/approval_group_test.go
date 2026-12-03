@@ -73,6 +73,24 @@ func (g *groupStore) GetApproval(_ context.Context, user, id string) (*store.App
 	return &cp, nil
 }
 
+// Get answers for the conversation of a row the caller staged, owned by
+// them: an approved call runs in its approver's view of that conversation's
+// workspace (isolateApprovalWorkspace).
+func (g *groupStore) Get(_ context.Context, user, convID string) (*store.Conversation, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	for _, a := range g.approvals {
+		if a.ConversationID == convID && a.UserEmail == user {
+			return &store.Conversation{ID: convID, UserEmail: user}, nil
+		}
+	}
+	return nil, nil
+}
+
+func (g *groupStore) GetMultiplayerConversation(context.Context, string, string) (*store.Conversation, error) {
+	return nil, nil
+}
+
 func (g *groupStore) ClaimApproval(_ context.Context, user, id, status, text string) (bool, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()

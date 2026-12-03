@@ -5344,6 +5344,7 @@
   "workspace file reference: bind conversation workspace: {0}": "Referência a ficheiro do espaço de trabalho: associar espaço de trabalho da conversa: {0}",
   "workspace file reference: no sandbox to read it from": "Referência a ficheiro do espaço de trabalho: não há um ambiente isolado a partir do qual o ler",
   "workspace file reference: the approval has no conversation workspace": "Referência a ficheiro do espaço de trabalho: a aprovação não tem um espaço de trabalho de conversa",
+  "the approval has no conversation workspace": "A aprovação não tem um espaço de trabalho de conversa",
   "workspace file reference: {0}": "Referência a ficheiro do espaço de trabalho: {0}",
   "workspace filesystem is not responding; try again shortly": "O sistema de ficheiros do espaço de trabalho não responde; tente novamente dentro de momentos",
   "workspace settings store unavailable": "O armazenamento das definições do espaço de trabalho não está disponível",

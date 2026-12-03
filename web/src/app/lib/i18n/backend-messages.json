@@ -409,6 +409,7 @@
     "the account changed while it was being deleted; nothing was deleted",
     "the account's files could not be moved aside before the deletion, so nothing was deleted; the server log has the reason",
     "the account's user API keys could not be updated before the deletion; nothing was deleted",
+    "the approval has no conversation workspace",
     "the assistant could not draft this patrol; try again or edit the draft yourself",
     "the chat made with this client_request_id was deleted; retry with a new one",
     "the deletion did not complete and the account could not be read back; its files are held until that is confirmed, and the next maintenance pass puts them back or removes them",
