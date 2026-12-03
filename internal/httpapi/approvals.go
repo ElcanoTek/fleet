@@ -1193,7 +1193,7 @@ func (a *approvalStager) stage(toolName, toolCallID, rawInput string, critical b
 	// validation BEFORE self-addressed owner email checks so both staged cards
 	// and un-carded Autonomous/patrol self-emails validate the real body and
 	// resolved workspace paths.
-	if tools.IsEmailToolName(toolName) {
+	if agentcore.HasEmailFileArguments(toolName) {
 		inlined, err := tools.MaterializeContentFile(a.conversationID, rawInput)
 		if err != nil {
 			return "", err
@@ -1204,25 +1204,13 @@ func (a *approvalStager) stage(toolName, toolCallID, rawInput string, critical b
 			return "", err
 		}
 		rawInput = rewritten
-		if err := validateEmailHasContent(toolName, rawInput); err != nil {
-			return "", err
-		}
-		if broker, _, _ := a.mcpScope(); broker != nil {
-			if err := a.prevalidateEmail(toolName, rawInput); err != nil {
+		// A send_template_email body comes from its template, so only the
+		// send_email-shaped tools must carry one.
+		if tools.IsEmailToolName(toolName) {
+			if err := validateEmailHasContent(toolName, rawInput); err != nil {
 				return "", err
 			}
 		}
-	} else if agentcore.IsOutboundEmailTool(toolName) {
-		inlined, err := tools.MaterializeContentFile(a.conversationID, rawInput)
-		if err != nil {
-			return "", err
-		}
-		rawInput = inlined
-		rewritten, err := tools.MaterializeAttachmentPaths(a.conversationID, rawInput)
-		if err != nil {
-			return "", err
-		}
-		rawInput = rewritten
 		if broker, _, _ := a.mcpScope(); broker != nil {
 			if err := a.prevalidateEmail(toolName, rawInput); err != nil {
 				return "", err

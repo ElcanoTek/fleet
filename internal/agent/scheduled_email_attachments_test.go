@@ -15,8 +15,9 @@ import (
 	"github.com/ElcanoTek/fleet/internal/tools"
 )
 
-// mailBroker records each send_email dispatch's attachment path and reads
-// the file there during the call, the way a connector would.
+// mailBroker records each email dispatch's (send_email, send_template_email)
+// attachment path and reads the file there during the call, the way a
+// connector would.
 type mailBroker struct {
 	mu       sync.Mutex
 	sends    int
@@ -26,7 +27,7 @@ type mailBroker struct {
 }
 
 func (b *mailBroker) CallMCP(_ context.Context, _, tool string, args map[string]any) (string, bool, error) {
-	if tool != "send_email" {
+	if tool != "send_email" && tool != "send_template_email" {
 		return "ok", false, nil
 	}
 	b.mu.Lock()
@@ -44,14 +45,18 @@ func (b *mailBroker) CallMCP(_ context.Context, _, tool string, args map[string]
 }
 
 // runScheduledEmail drives one scheduled Execute whose model sends an email
-// with the given attachment path, with the run's attachment step bound to
-// jobDir under wsRoot.
-func runScheduledEmail(t *testing.T, wsRoot, jobDir, staging, attachment string) *mailBroker {
+// through the mail server's tool (send_email or send_template_email) with the
+// given attachment path, with the run's attachment step bound to jobDir under
+// wsRoot.
+func runScheduledEmail(t *testing.T, tool, wsRoot, jobDir, staging, attachment string) *mailBroker {
 	t.Helper()
 	input := `{"to_email":"ops@example.com","subject":"report","content":"see attached","attachments":[{"path":"` + attachment + `"}]}`
+	if tool == "send_template_email" {
+		input = `{"to":["ops@example.com"],"template_id":"weekly","attachments":[{"path":"` + attachment + `"}]}`
+	}
 	steps := []struct{ tool, input string }{
-		{"confirm_audit", `{"success":true,"critical_actions":[{"tool":"mcp_mail_send_email"}],"reasoning":"Checked the report","artifacts_checked":["report.csv"],"workflow_sections_checked":["completion"],"send_contract_checked":true,"attachments_checked":["report.csv"],"remaining_risks":[]}`},
-		{"mcp_mail_send_email", input},
+		{"confirm_audit", `{"success":true,"critical_actions":[{"tool":"mcp_mail_` + tool + `"}],"reasoning":"Checked the report","artifacts_checked":["report.csv"],"workflow_sections_checked":["completion"],"send_contract_checked":true,"attachments_checked":["report.csv"],"remaining_risks":[]}`},
+		{"mcp_mail_" + tool, input},
 	}
 	calls := 0
 	model := &itMockModel{streamFunc: func(_ context.Context, _ fantasy.Call) (fantasy.StreamResponse, error) {
@@ -70,7 +75,7 @@ func runScheduledEmail(t *testing.T, wsRoot, jobDir, staging, attachment string)
 	a := newTestScheduledAgent(t, model)
 	broker := &mailBroker{}
 	a.mcpBroker = broker
-	a.mcpCatalog = []mcp.ServerTool{{ServerName: "mail", Tool: mcp.Tool{Name: "send_email", Description: "Send an email", InputSchema: map[string]any{"type": "object"}}}}
+	a.mcpCatalog = []mcp.ServerTool{{ServerName: "mail", Tool: mcp.Tool{Name: tool, Description: "Send an email", InputSchema: map[string]any{"type": "object"}}}}
 	a.prepareEmailAttachments = func(args map[string]any) (func(), error) {
 		cleanup, err := tools.SnapshotEmailAttachmentsInDir(wsRoot, jobDir, args, staging)
 		if err != nil {
@@ -87,8 +92,15 @@ func runScheduledEmail(t *testing.T, wsRoot, jobDir, staging, attachment string)
 // A scheduled run's email attachments resolve through its own job directory:
 // one there is copied, sent and removed afterwards; one in another job's
 // directory, or reached through a link out of the job directory, is refused
-// before the connector is called.
+// before the connector is called. A templated email (send_template_email)
+// takes attachments too and is held to the same rule.
 func TestScheduledRun_EmailAttachmentsFromTheJobDirectory(t *testing.T) {
+	for _, tool := range []string{"send_email", "send_template_email"} {
+		t.Run(tool, func(t *testing.T) { testScheduledEmailAttachments(t, tool) })
+	}
+}
+
+func testScheduledEmailAttachments(t *testing.T, tool string) {
 	wsRoot := t.TempDir()
 	jobDir := filepath.Join(wsRoot, "tasks", "job-a")
 	otherJob := filepath.Join(wsRoot, "tasks", "job-b")
@@ -109,12 +121,12 @@ func TestScheduledRun_EmailAttachmentsFromTheJobDirectory(t *testing.T) {
 	staging := filepath.Join(t.TempDir(), "outbound")
 
 	for _, path := range []string{filepath.Join(otherJob, "data.csv"), "../job-b/data.csv", "link.csv"} {
-		if b := runScheduledEmail(t, wsRoot, jobDir, staging, path); b.sends != 0 || b.refused == 0 {
+		if b := runScheduledEmail(t, tool, wsRoot, jobDir, staging, path); b.sends != 0 || b.refused == 0 {
 			t.Fatalf("%s: sends=%d refused=%d, want the attachment step to refuse it", path, b.sends, b.refused)
 		}
 	}
 
-	b := runScheduledEmail(t, wsRoot, jobDir, staging, "report.csv")
+	b := runScheduledEmail(t, tool, wsRoot, jobDir, staging, "report.csv")
 	if b.sends != 1 || len(b.contents) != 1 || b.contents[0] != "a,b\n" {
 		t.Fatalf("job-dir attachment: sends=%d contents=%q", b.sends, b.contents)
 	}

@@ -186,7 +186,7 @@ func (s *Server) runStagedTool(ctx context.Context, approval *store.Approval) (t
 	// removes them); until the hold takes them over, any early return removes
 	// them here.
 	releaseAttachments := func() {}
-	if tools.IsEmailToolName(approval.ToolName) {
+	if agentcore.HasEmailFileArguments(approval.ToolName) {
 		cleanup, err := tools.SnapshotEmailAttachments(approval.ConversationID, args, s.outboundAttachmentStagingDir())
 		if err != nil {
 			return "", err

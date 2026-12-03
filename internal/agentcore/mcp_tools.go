@@ -814,10 +814,11 @@ func (m *mcpTool) Run(ctx context.Context, params fantasy.ToolCall) (fantasy.Too
 }
 
 // prepareEmailArguments applies the run's PrepareEmailAttachments to an
-// email tool's arguments. The returned release is never nil.
+// email tool's arguments (HasEmailFileArguments). The returned release is
+// never nil.
 func (m *mcpTool) prepareEmailArguments(toolName string, args map[string]any) (func(), error) {
 	noop := func() {}
-	if m.prepareEmail == nil || args == nil || !tools.IsEmailToolName(toolName) {
+	if m.prepareEmail == nil || args == nil || !HasEmailFileArguments(toolName) {
 		return noop, nil
 	}
 	cleanup, err := m.prepareEmail(args)
