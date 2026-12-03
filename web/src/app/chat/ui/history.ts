@@ -1204,13 +1204,14 @@ export function applyContextCompacted(
   payload: ContextCompactedEventPayload,
 ): Message {
   const { contextPressure: _cleared, ...rest } = message;
+  // An elision writes no summary: after a summary, the note stays the one that
+  // summary showed (what a reload rebuilds from its record).
+  if (payload.trigger === "elision" && message.contextCompacted) {
+    return { ...rest, contextCompacted: message.contextCompacted };
+  }
   // Each summary carries the skills it keeps, so the latest summary is the
-  // current state: a later one may have had to drop a copy. An elision writes
-  // no summary, so it leaves the latest summary's list as it is.
-  const keptSkills =
-    payload.trigger === "elision"
-      ? (message.contextCompacted?.keptSkills ?? [])
-      : skillNamesFromPaths(Array.isArray(payload.kept_skills) ? payload.kept_skills : []);
+  // current state: a later one may have had to drop a copy.
+  const keptSkills = skillNamesFromPaths(Array.isArray(payload.kept_skills) ? payload.kept_skills : []);
   return {
     ...rest,
     contextCompacted: {

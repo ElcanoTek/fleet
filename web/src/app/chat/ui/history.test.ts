@@ -861,9 +861,14 @@ describe("applyContextCompacted", () => {
       kept_skills: ["user-skills/deal-quality-check/SKILL.md"],
     });
     expect(twice.contextCompacted).toEqual({ removedTurns: 76, summaryTokens: 0, keptSkills: ["deal-quality-check"] });
-    // An elision writes no summary and leaves the list alone.
+    // An elision writes no summary and leaves the whole note alone.
     const elided = applyContextCompacted(twice, { trigger: "elision" });
-    expect(elided.contextCompacted?.keptSkills).toEqual(["deal-quality-check"]);
+    expect(elided.contextCompacted).toEqual(twice.contextCompacted);
+    // An elision with no summary before it still shows the plain note.
+    expect(applyContextCompacted(assistantMessage(), { trigger: "elision" }).contextCompacted).toEqual({
+      removedTurns: 0,
+      summaryTokens: 0,
+    });
   });
 });
 
