@@ -79,6 +79,23 @@ view and pinned notes are [ADR-0117](adr/0117-helping-a-chats-people.md)). Opera
     sees the turn's full work, as for their own turns.
   - Stop is the owner's Stop. Transfer is the owner's transfer: one function,
     `transferConversation`, which both paths call.
+  - A stop, transfer, archive, delete, restore or purge is claimed
+    (`running`) by the server that carries it out, which holds a lease on it
+    for as long as it works: it renews the request's `updated_at` every
+    minute (`adminRequestLeaseRenew`). The scheduler pass settles a
+    `running` request as failed ("interrupted: the server stopped while
+    carrying it out") only once its lease has gone five minutes unrenewed
+    (`adminRequestLeaseTTL`), which means the server carrying it out has
+    stopped. How long a request has run counts for nothing, so a transfer
+    that takes an hour moving attachments across volumes stays `running`,
+    and the chat's next request waits behind it (expiring after 15 minutes
+    like any other pending request). A request a stopped server
+    left is settled within minutes, and the chat's requests behind it then
+    run. A server that could not renew its lease for five minutes (the
+    database unreachable that long) while its work went on loses it the
+    same way: its request is settled as interrupted, and the outcome it
+    could not record is logged ("already settled; this outcome was not
+    recorded").
   - Deleting the administrator's account cancels their work no server has
     picked up: a request still `pending` fails with "cancelled: the
     requesting administrator's account was deleted", and an admin-mode
@@ -192,12 +209,6 @@ view and pinned notes are [ADR-0117](adr/0117-helping-a-chats-people.md)). Opera
   with the owner on purpose (ADR-0115).
 - No bulk delete; the storage clean-up on Settings → Admin → Server covers
   old unused chats in bulk.
-- A request still running an hour after it was claimed is settled as
-  interrupted by the scheduler pass (`adminRequestStaleAfter`), which judges
-  by age alone, so one a server is still carrying out (a long transfer) is
-  settled too, and the chat's next request can then start alongside it.
-  Settling only requests no server is carrying out (a lease the executing
-  server renews) is not built yet.
 - An open chat tab does not refresh live when an administrator posts a notice
   or changes a setting; the change shows on the next load or turn.
 - No bulk actions (the same message, note or patrol edit across many chats).

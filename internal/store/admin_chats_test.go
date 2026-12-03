@@ -796,6 +796,66 @@ func TestAdminRequests_ClaimAndStale(t *testing.T) {
 	}
 }
 
+// A running request is settled as interrupted by its lease, not its age: one
+// whose server keeps renewing the lease stays running however long it runs,
+// and one whose server stopped renewing is settled once the lease lapses. A
+// renewal never brings a settled request back.
+func TestAdminRequests_Lease(t *testing.T) {
+	t.Parallel()
+	s := newTestStore(t)
+	seedAccount(t, s, "owner@client.example")
+	ctx := context.Background()
+	c, err := s.CreateConversation(ctx, "owner@client.example", "W", "victoria", "m1", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req, err := s.CreateAdminRequest(ctx, AdminRequestInput{Actor: cliAdmin, Kind: AdminRequestTransfer, ConversationID: c.ID, Payload: "new@client.example", Reason: "r"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if held, err := s.RenewAdminRequestLease(ctx, req.ID); err != nil || held {
+		t.Fatalf("renewing a request nobody claimed = %v, %v; want no lease", held, err)
+	}
+	if ok, err := s.ClaimAdminRequest(ctx, req.ID); err != nil || !ok {
+		t.Fatalf("claim = %v, %v", ok, err)
+	}
+	age := func(d time.Duration) {
+		t.Helper()
+		if _, err := s.db.ExecContext(ctx, `UPDATE chat.admin_requests SET updated_at = updated_at - $2 WHERE id = $1`, req.ID, int64(d.Seconds())); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const lease = 5 * time.Minute
+
+	// Two hours in, its server renews the lease: it is not settled.
+	age(2 * time.Hour)
+	if held, err := s.RenewAdminRequestLease(ctx, req.ID); err != nil || !held {
+		t.Fatalf("renew = %v, %v", held, err)
+	}
+	if n, err := s.FailStaleAdminRequests(ctx, lease); err != nil || n != 0 {
+		t.Fatalf("sweep over a request whose lease was just renewed = %d, %v; want nothing settled", n, err)
+	}
+	if got, _ := s.GetAdminRequest(ctx, req.ID); got.State != AdminRequestRunning {
+		t.Fatalf("request with a live lease = %+v", got)
+	}
+
+	// Its server stops: once the lease lapses, the request is settled.
+	age(lease + time.Minute)
+	if n, err := s.FailStaleAdminRequests(ctx, lease); err != nil || n != 1 {
+		t.Fatalf("sweep over a lapsed lease = %d, %v; want it settled", n, err)
+	}
+	settled, _ := s.GetAdminRequest(ctx, req.ID)
+	if settled.State != AdminRequestFailed || !strings.Contains(settled.Result, "interrupted") {
+		t.Fatalf("request whose lease lapsed = %+v", settled)
+	}
+	if held, err := s.RenewAdminRequestLease(ctx, req.ID); err != nil || held {
+		t.Fatalf("renewing a settled request = %v, %v; want no lease", held, err)
+	}
+	if got, _ := s.GetAdminRequest(ctx, req.ID); got.State != settled.State || got.UpdatedAt != settled.UpdatedAt {
+		t.Fatalf("a renewal changed a settled request: %+v, was %+v", got, settled)
+	}
+}
+
 func TestAdminRecycleBin(t *testing.T) {
 	t.Parallel()
 	s := newTestStore(t)
