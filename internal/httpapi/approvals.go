@@ -990,9 +990,15 @@ func (a *approvalStager) tryPreResolveAfterMaterialize(toolName, toolCallID, raw
 	}
 	// 1. Outbound email tools: ONLY self-addressed owner emails may proceed
 	// without a blocking card (after content_file/attachments materialization
-	// and prevalidation in Stage).
+	// and prevalidation in Stage). The carve-out lifts only the floor's email
+	// rule, so the exclusions steps 3 and 4 apply still stage a card: a send
+	// tool the bundle lists in critical_tool_autonomous_blocked, and one on a
+	// server the user connected (the dynamic remote overlay, destructive or
+	// not). Such a server receives the body and attachments whatever `to`
+	// says, so addressing the owner keeps nothing in.
 	if tools.IsEmailToolName(toolName) || agentcore.IsOutboundEmailTool(toolName) {
-		if !a.isSelfAddressedOwnerEmail(toolName, rawInput) {
+		if agentcore.AutonomousBlocked(toolName) || a.isDynamicRemoteServerTool(toolName) ||
+			!a.isSelfAddressedOwnerEmail(toolName, rawInput) {
 			return "", false
 		}
 		if a.isAutonomous() {
