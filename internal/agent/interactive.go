@@ -609,6 +609,8 @@ Exact file paths, function names, identifiers, URLs, error messages, and numbers
 
 You are shown only the middle of the conversation. Its opening message — the user's original request — stays in front of the agent verbatim, ahead of your summary, and you are not shown it. Summarize what these messages show and nothing about that request: never write that an input, recipient, approval, permission or instruction is missing, unknown, unconfirmed or unauthorized just because it does not appear here. The agent treats your summary as fact, so a guess about the request becomes a false constraint.
 
+Skill files (skills/<name>/SKILL.md or user-skills/<name>/SKILL.md) are instructions the agent is following. When these messages read one, name the skill and say where the work stands against it, but do not copy, paraphrase or condense its rules: the platform attaches each skill file's full text after your summary. A line "(Skill files attached again after the new summary: …)" marks skill text that is attached again the same way; leave it out of your summary.
+
 Be specific and do not speculate. Preserve exact file paths, function names, and error messages verbatim. Aim for 300–800 words. Do NOT continue the conversation — return only the summary text, no preamble.`
 
 // compactionSummarizeUpdateAddendum is appended for repeat compactions: the

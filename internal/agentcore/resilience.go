@@ -968,11 +968,11 @@ func (e *engine) noteForcedCompaction(sink *streamSink) {
 	}
 	e.windowCompactionStalled = false
 	if sink != nil {
-		sink.emit(evtContextCompacted, map[string]any{
+		sink.emit(evtContextCompacted, withKeptSkills(map[string]any{
 			evtFieldRemovedTurns:  st.removed,
 			evtFieldSummaryTokens: st.summaryTokens,
 			evtFieldTrigger:       "overflow",
-		})
+		}, st.keptSkills))
 	}
 }
 

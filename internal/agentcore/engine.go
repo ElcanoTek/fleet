@@ -325,7 +325,11 @@ func (e *engine) bindRunUsage(orch *orchestrationState) { e.runOrch = orch }
 func (e *engine) compactionSummarizeInput(droppable []fantasy.Message) CompactionSummarizeInput {
 	// The summary is asked for in a user message of its own, so no Gemini
 	// signature is needed, and the summarizer may be another model.
-	in := CompactionSummarizeInput{Droppable: withoutGeminiSignatures(droppable), Model: e.currentModel()}
+	//
+	// Skill text an earlier summary carried is attached again after this one
+	// (withSkillsReattached), so the summarizer sees only a line naming it:
+	// it neither pays for the text nor restates it.
+	in := CompactionSummarizeInput{Droppable: withoutSkillReattachBlocks(withoutGeminiSignatures(droppable)), Model: e.currentModel()}
 	orch := e.runOrch
 	if orch == nil {
 		return in
@@ -413,13 +417,13 @@ func (e *engine) forceCompactMessageHistory(ctx context.Context, messages []fant
 		return messages
 	}
 
-	summary := e.compactionSummary(ctx, middle,
+	summary := e.compactionSummary(ctx, middle, tail,
 		"were dropped to fit the model's context window after the provider rejected the prompt size.")
 
 	e.logCompactionSummary(summary)
 	out, record := e.spliceCompaction(head, middle, tail, summary)
 	e.consecutiveCompactions++
-	e.lastForcedCompaction = forcedCompactionStats{removed: len(middle), summaryTokens: estimateMessageTokens(summary)}
+	e.lastForcedCompaction = forcedCompactionStats{removed: len(middle), summaryTokens: estimateMessageTokens(summary), keptSkills: record.Skills}
 	e.compactions = append(e.compactions, record)
 	// The next step re-measures the resend-checkpoint floor (#1600).
 	e.resendFloorStale = true
@@ -429,13 +433,19 @@ func (e *engine) forceCompactMessageHistory(ctx context.Context, messages []fant
 // compactionSummary is the message that stands in for dropped: the engine's
 // compactionSummarizer when set, else a deterministic placeholder tagged with
 // compactionSummaryPrefix that counts the dropped messages and gives reason
-// (the rest of the sentence after "N earlier messages").
-func (e *engine) compactionSummary(ctx context.Context, dropped []fantasy.Message, reason string) fantasy.Message {
+// (the rest of the sentence after "N earlier messages"). Either way it ends
+// with the full text of the skill files dropped read or carried and kept no
+// longer shows (skill_reattach.go), so a skill's instructions outlive the
+// messages that read them.
+func (e *engine) compactionSummary(ctx context.Context, dropped, kept []fantasy.Message, reason string) fantasy.Message {
+	var summary fantasy.Message
 	if e.compactionSummarizer != nil {
-		return e.compactionSummarizer(ctx, e.compactionSummarizeInput(dropped))
+		summary = e.compactionSummarizer(ctx, e.compactionSummarizeInput(dropped))
+	} else {
+		summary = fantasy.NewUserMessage(fmt.Sprintf("%s] %d earlier messages %s",
+			compactionSummaryPrefix, len(dropped), reason))
 	}
-	return fantasy.NewUserMessage(fmt.Sprintf("%s] %d earlier messages %s",
-		compactionSummaryPrefix, len(dropped), reason))
+	return withSkillsReattached(summary, dropped, kept, skillReattachBudget(e.currentModel()))
 }
 
 // spliceCompaction is the head + summary + kept splice both compaction paths
@@ -470,6 +480,7 @@ func (e *engine) spliceCompaction(head, dropped, kept []fantasy.Message, summary
 		Removed:             len(e.dropRunLocalMessages(dropped)),
 		FirstKeptToolCallID: firstKeptCallID,
 		Summary:             messageText(summary),
+		Skills:              keptSkillPaths(messageText(summary)),
 	}
 }
 
@@ -484,6 +495,10 @@ type CompactionRecord struct {
 	Removed             int    `json:"removed"`
 	FirstKeptToolCallID string `json:"first_kept_tool_call_id,omitempty"`
 	Summary             string `json:"summary"`
+	// Skills names the skill files whose full text Summary carries
+	// (skill_reattach.go). Informational: the replay uses Summary alone; the
+	// chat reads Skills to say which skills a compaction kept.
+	Skills []string `json:"skills,omitempty"`
 }
 
 func (e *engine) compactionsSnapshot() []CompactionRecord {
@@ -563,6 +578,7 @@ func applyCompactionRecord(messages []fantasy.Message, c CompactionRecord) []fan
 type forcedCompactionStats struct {
 	removed       int
 	summaryTokens int
+	keptSkills    []string
 }
 
 // planReannouncePrefix tags the post-compaction plan-state message so a later
@@ -666,6 +682,7 @@ type proactiveCompactResult struct {
 	messages      []fantasy.Message
 	removedTurns  int               // how many old messages were summarized away
 	summaryTokens int               // estimated token size of the inserted summary
+	keptSkills    []string          // skill files whose text the summary carries
 	summary       fantasy.Message   // the inserted summary, for the session log
 	compacted     bool              // false when there was nothing worth compacting
 	dropped       []fantasy.Message // the messages summarized away
@@ -700,7 +717,7 @@ func (e *engine) proactiveCompactKeeping(ctx context.Context, source, kept []fan
 	droppable := source[head : head+midpoint]
 	keep := messages[head+midpoint:]
 
-	summary := e.compactionSummary(ctx, droppable,
+	summary := e.compactionSummary(ctx, droppable, keep,
 		"were summarized to relieve context-window pressure before the prompt overflowed.")
 
 	out, record := e.spliceCompaction(messages[:head], droppable, keep, summary)
@@ -717,6 +734,7 @@ func (e *engine) proactiveCompactKeeping(ctx context.Context, source, kept []fan
 		messages:      out,
 		removedTurns:  len(droppable),
 		summaryTokens: estimateMessageTokens(summary),
+		keptSkills:    record.Skills,
 		summary:       summary,
 		compacted:     true,
 		dropped:       droppable,
@@ -757,7 +775,10 @@ const windowCompactionMinGainFraction = 0.05
 // summaries of that summary in twelve minutes, each pause dropping one message
 // and none relieving the pressure, before a later cut reached the turn's own
 // work. Such a compaction is not bought; the caller treats it as stalled.
-func windowCompactionFutile(messages []fantasy.Message) bool {
+//
+// skillBudget is the bytes of skill text the summary may carry
+// (skillReattachBudget for the run's model).
+func windowCompactionFutile(messages []fantasy.Message, skillBudget int) bool {
 	head, midpoint, ok := proactiveSplit(messages)
 	if !ok {
 		return false
@@ -771,7 +792,12 @@ func windowCompactionFutile(messages []fantasy.Message) bool {
 	if total <= 0 {
 		return false
 	}
-	gain := estimateModelMessagesTokens(sent[:midpoint])
+	// The skill text the new summary would carry (skill_reattach.go) comes
+	// straight back, so dropping it frees nothing: without this, a summary
+	// carrying a long skill would look worth compacting forever. Only the text
+	// it would really carry counts, so a copy the kept part makes redundant
+	// still counts as gain.
+	gain := estimateModelMessagesTokens(sent[:midpoint]) - skillReattachTokens(sent[:midpoint], sent[midpoint:], skillBudget)
 	return float64(gain) < windowCompactionMinGainFraction*float64(total)
 }
 
@@ -918,13 +944,13 @@ func (e *engine) checkContextPressure(ctx context.Context, messages []fantasy.Me
 					"[context_compacted] trigger=resend_budget used=%d budget=%d%s removed_turns=%d — the resent prompt exceeded %s; the oldest half of the history was summarized to cut per-call cost",
 					used, budget, e.resendFloorCrumb(budget), res.removedTurns, e.resendBudgetName()), nil, nil)
 				e.logCompactionSummary(res.summary)
-				sink.emit(evtContextCompacted, e.withResendFloorFields(map[string]any{
+				sink.emit(evtContextCompacted, withKeptSkills(e.withResendFloorFields(map[string]any{
 					evtFieldRemovedTurns:  res.removedTurns,
 					evtFieldSummaryTokens: res.summaryTokens,
 					evtFieldTrigger:       "resend_budget",
 					evtFieldUsedTokens:    used,
 					evtFieldResendBudget:  budget,
-				}, budget))
+				}, budget), res.keptSkills))
 				return out
 			} else if !out.warned {
 				sink.emit(evtContextPressure, pressure)
@@ -978,7 +1004,7 @@ func (e *engine) checkContextPressure(ctx context.Context, messages []fantasy.Me
 			}
 		}
 		res := proactiveCompactResult{messages: messages}
-		if !windowCompactionFutile(messages) {
+		if !windowCompactionFutile(messages, skillReattachBudget(e.currentModel())) {
 			res = e.proactiveCompactKeeping(ctx, summarize, messages)
 		}
 		if res.compacted {
@@ -986,11 +1012,11 @@ func (e *engine) checkContextPressure(ctx context.Context, messages []fantasy.Me
 			out.warned = false
 			e.windowCompactionStalled = false
 			e.logCompactionSummary(res.summary)
-			sink.emit(evtContextCompacted, map[string]any{
+			sink.emit(evtContextCompacted, withKeptSkills(map[string]any{
 				evtFieldRemovedTurns:  res.removedTurns,
 				evtFieldSummaryTokens: res.summaryTokens,
 				evtFieldTrigger:       "window",
-			})
+			}, res.keptSkills))
 		} else {
 			// Nothing compactible (e.g. one enormous message: head + a single
 			// active turn — proactiveCompactKeeping's documented no-op), or

@@ -2527,6 +2527,7 @@
   "Official remote MCP server for the Outreach sales engagement platform, exposing ~32 tools (prospect search, sequence management, pipeline context) over Streamable HTTP with OAuth 2.1 + Dynamic Client Registration; requires an active licensed seat with the Amplify add-on.": "Servidor MCP remoto oficial para a plataforma de interação comercial Outreach, que expõe cerca de 32 ferramentas (pesquisa de potenciais clientes, gestão de sequências e contexto do processo comercial) através de Streamable HTTP com OAuth 2.1 e registo dinâmico de clientes; requer uma licença de utilizador ativa com o suplemento Amplify.",
   "Officially hosted Smartsheet MCP server for querying and modifying sheets, rows, and columns. Regional endpoints exist for EU (mcp.smartsheet.eu) and Australia (mcp.smartsheet.au).": "Servidor MCP do Smartsheet alojado oficialmente para consultar e alterar folhas, linhas e colunas. Existem endpoints regionais para a UE (mcp.smartsheet.eu) e a Austrália (mcp.smartsheet.au).",
   "Older context was summarized to make room": "O contexto anterior foi resumido para libertar espaço",
+  "Skill instructions kept in full: {0}.": "Instruções de competência mantidas na íntegra: {0}.",
   "Older tool results trimmed": "Resultados antigos de ferramentas reduzidos",
   "Ollama (local)": "Ollama (local)",
   "Omni": "Omni",
