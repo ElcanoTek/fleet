@@ -389,7 +389,7 @@ func (s *Server) finishAdminRequest(ctx context.Context, st adminChatStore, r st
 		// unrenewed, though the work ran on. This line is then the only
 		// record of how the work ended.
 		logging.From(ctx).Warn("admin requests: already settled; this outcome was not recorded",
-			"admin_request", r.ID, "kind", r.Kind, "conv_id", safe.LogSafe(r.ConversationID), "state", state)
+			"admin_request", safe.LogSafe(r.ID), "kind", safe.LogSafe(r.Kind), "conv_id", safe.LogSafe(r.ConversationID), "state", state)
 		return
 	}
 	if notice != "" {
