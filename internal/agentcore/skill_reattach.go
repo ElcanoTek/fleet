@@ -57,7 +57,8 @@ const (
 	// summary, newest first; the rest are kept as re-read notes.
 	maxReattachedSkillsBytes = 128 << 10
 	// maxReattachedSkills caps how many skill files one summary keeps the text
-	// of, newest first; older ones are named as re-read notes.
+	// of, newest first; the rest are named as re-read notes, which do not
+	// count toward it.
 	maxReattachedSkills = 8
 )
 
@@ -304,14 +305,19 @@ func skillFilesToReattach(dropped, kept []fantasy.Message) []skillFileCopy {
 			byPath[c.path] = c
 		}
 	}
+	// Only full copies count toward the caps: a re-read note costs one line,
+	// and letting notes take copy slots would demote newer full copies.
 	out := make([]skillFileCopy, 0, len(order))
-	budget := maxReattachedSkillsBytes
-	for i, p := range order {
+	budget, full := maxReattachedSkillsBytes, 0
+	for _, p := range order {
 		c := byPath[p]
-		if i >= maxReattachedSkills || len(c.text) > maxReattachedSkillBytes || len(c.text) > budget {
+		if full >= maxReattachedSkills || len(c.text) > maxReattachedSkillBytes || len(c.text) > budget {
 			c.text = ""
 		}
-		budget -= len(c.text)
+		if c.text != "" {
+			full++
+			budget -= len(c.text)
+		}
 		out = append(out, c)
 	}
 	// Oldest first in the block, as the model read them.
@@ -332,8 +338,8 @@ func skillFilesToReattach(dropped, kept []fantasy.Message) []skillFileCopy {
 const (
 	skillReattachIntro = " Earlier in this conversation you read the skill files below, and the messages that showed them were summarized away. " +
 		"Their instructions still apply to the work they cover. Follow them as written: where the summary above differs from them, the skill file wins. " +
-		"Do not say you followed a skill unless you are following the text below.\n"
-	skillRereadIntro = "\nThe full text of these skill files could not be kept here. Read each one again with view_file before you continue the work it governs:\n"
+		"Do not say you followed a skill unless you are following the text below. " +
+		"Where a file's text could not be kept here, a line says so: read that file again with view_file before you continue the work it governs.\n"
 	skillTrailerOpen = "\n[end of kept skill instructions: "
 	skillTrailerTail = " bytes]"
 )
@@ -353,21 +359,15 @@ func renderSkillReattachBlock(copies []skillFileCopy) string {
 	b.WriteString("\n\n")
 	b.WriteString(skillReattachMarker)
 	b.WriteString(skillReattachIntro)
-	var reread []string
+	// One entry per file, in the order read: a copy or a re-read line. The
+	// order is what the next compaction reads recency from, so re-read lines
+	// stay in sequence rather than trailing the copies.
 	for _, c := range copies {
 		if c.text == "" {
-			reread = append(reread, c.path)
+			fmt.Fprintf(&b, "\n%s%s\n", skillRereadPrefix, c.path)
 			continue
 		}
 		fmt.Fprintf(&b, "\n%s\n%s\n%s%s%s\n", skillCopyHeader(c.path, len(c.text)), c.text, skillCopyEnd, c.path, skillCopyTail)
-	}
-	if len(reread) > 0 {
-		b.WriteString(skillRereadIntro)
-		for _, p := range reread {
-			b.WriteString(skillRereadPrefix)
-			b.WriteString(p)
-			b.WriteString("\n")
-		}
 	}
 	fmt.Fprintf(&b, "%s%d%s", skillTrailerOpen, b.Len(), skillTrailerTail)
 	return b.String()
@@ -407,7 +407,19 @@ func parseSkillReattachBlock(text string) []skillFileCopy {
 	}
 	region := text[start+len("\n\n"+skillReattachMarker+skillReattachIntro) : end]
 	var out []skillFileCopy
-	for strings.HasPrefix(region, "\n"+skillCopyBegin) {
+	for {
+		if line, ok := strings.CutPrefix(region, "\n"+skillRereadPrefix); ok {
+			nl := strings.IndexByte(line, '\n')
+			if nl < 0 || len(skillFilePaths(line[:nl])) != 1 {
+				return out
+			}
+			out = append(out, skillFileCopy{path: line[:nl]})
+			region = line[nl+1:]
+			continue
+		}
+		if !strings.HasPrefix(region, "\n"+skillCopyBegin) {
+			return out
+		}
 		nl := strings.IndexByte(region[1:], '\n')
 		if nl < 0 {
 			return out
@@ -431,14 +443,6 @@ func parseSkillReattachBlock(text string) []skillFileCopy {
 		out = append(out, skillFileCopy{path: path, text: region[bodyStart : bodyStart+n]})
 		region = region[bodyStart+n+len(endLine):]
 	}
-	if rest, ok := strings.CutPrefix(region, skillRereadIntro); ok {
-		for _, line := range strings.Split(rest, "\n") {
-			if p, ok := strings.CutPrefix(line, skillRereadPrefix); ok && len(skillFilePaths(p)) == 1 {
-				out = append(out, skillFileCopy{path: p})
-			}
-		}
-	}
-	return out
 }
 
 // stripSkillReattachBlock replaces the block at the end of a summary's text

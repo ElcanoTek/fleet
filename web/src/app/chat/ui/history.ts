@@ -949,6 +949,8 @@ export type ContextCompactedEventPayload = {
   summary_tokens?: number;
   /** Workspace paths of the skill files whose text the summary kept. */
   kept_skills?: string[];
+  /** Why it fired; "elision" trims old tool results and writes no summary. */
+  trigger?: string;
 };
 
 /** One persisted compaction record on a `turn_summary` entry (agentcore.CompactionRecord). */
@@ -981,11 +983,12 @@ export function skillNamesFromPaths(paths: readonly unknown[] | undefined): stri
 export function contextCompactedFromRecords(records: unknown): ContextCompactedNotice | undefined {
   if (!Array.isArray(records) || records.length === 0) return undefined;
   let removedTurns = 0;
-  const paths: string[] = [];
+  let paths: unknown[] = [];
   for (const r of records as PersistedCompaction[]) {
     if (!r || typeof r !== "object") continue;
     if (typeof r.removed === "number" && r.removed > 0) removedTurns += r.removed;
-    if (Array.isArray(r.skills)) paths.push(...r.skills);
+    // The latest summary's list is the current state (see applyContextCompacted).
+    paths = Array.isArray(r.skills) ? r.skills : [];
   }
   const keptSkills = skillNamesFromPaths(paths);
   return { removedTurns, summaryTokens: 0, ...(keptSkills.length > 0 ? { keptSkills } : {}) };
@@ -1200,12 +1203,13 @@ export function applyContextCompacted(
   payload: ContextCompactedEventPayload,
 ): Message {
   const { contextPressure: _cleared, ...rest } = message;
-  // A turn can compact more than once: the skills an earlier compaction kept
-  // stay named.
-  const keptSkills = skillNamesFromPaths([
-    ...(message.contextCompacted?.keptSkills ?? []).map((name) => `skills/${name}/SKILL.md`),
-    ...(Array.isArray(payload.kept_skills) ? payload.kept_skills : []),
-  ]);
+  // Each summary carries the skills it keeps, so the latest summary is the
+  // current state: a later one may have had to drop a copy. An elision writes
+  // no summary, so it leaves the latest summary's list as it is.
+  const keptSkills =
+    payload.trigger === "elision"
+      ? (message.contextCompacted?.keptSkills ?? [])
+      : skillNamesFromPaths(Array.isArray(payload.kept_skills) ? payload.kept_skills : []);
   return {
     ...rest,
     contextCompacted: {

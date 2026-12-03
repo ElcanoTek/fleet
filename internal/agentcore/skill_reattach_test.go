@@ -388,3 +388,38 @@ func TestParseSkillReattachBlock_IgnoresMalformedOrEchoedBlocks(t *testing.T) {
 		t.Fatalf("a wrong trailer length must not parse: %+v", got)
 	}
 }
+
+func TestCompaction_RereadNotesKeepTheirPlaceAcrossCompactions(t *testing.T) {
+	// Ten skills read in order: the two oldest become re-read notes. Repeated
+	// compactions must keep eight full copies and the notes in read order,
+	// not shrink the copies as notes drift to the newest position.
+	e := newMockEngine(t, &mockModel{})
+	parts := make([][]fantasy.Message, 0, maxReattachedSkills+4)
+	parts = append(parts, skillHead("HEAD"))
+	for i := range maxReattachedSkills + 2 {
+		path := "skills/s" + string(rune('a'+i)) + "/SKILL.md"
+		parts = append(parts, skillExchange("c"+string(rune('a'+i)), "view_file", viewFileInput(path), "rules "+path))
+	}
+	parts = append(parts, fillerMessages(30, 8))
+	out := e.forceCompactMessageHistory(context.Background(), skillHistory(parts...))
+	for round := range 3 {
+		got := parseSkillReattachBlock(msgText(out[1]))
+		if len(got) != maxReattachedSkills+2 {
+			t.Fatalf("round %d: want %d entries, got %d", round, maxReattachedSkills+2, len(got))
+		}
+		full := 0
+		for i, c := range got {
+			if want := "skills/s" + string(rune('a'+i)) + "/SKILL.md"; c.path != want {
+				t.Fatalf("round %d: entry %d is %s, want %s (read order lost)", round, i, c.path, want)
+			}
+			if c.text != "" {
+				full++
+			}
+		}
+		if full != maxReattachedSkills {
+			t.Fatalf("round %d: %d full copies, want %d", round, full, maxReattachedSkills)
+		}
+		grown := append(append([]fantasy.Message(nil), out...), fillerMessages(30, 8)...)
+		out = e.forceCompactMessageHistory(context.Background(), grown)
+	}
+}

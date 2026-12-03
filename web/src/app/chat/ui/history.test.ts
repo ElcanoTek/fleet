@@ -849,21 +849,21 @@ describe("applyContextCompacted", () => {
     const out = applyContextCompacted(assistantMessage(), {});
     expect(out.contextCompacted).toEqual({ removedTurns: 0, summaryTokens: 0 });
   });
-  it("names the skills the summary kept, across compactions", () => {
+  it("names the skills the latest summary kept", () => {
     const once = applyContextCompacted(assistantMessage(), {
       removed_turns: 110,
-      kept_skills: ["user-skills/deal-quality-check/SKILL.md"],
+      kept_skills: ["user-skills/deal-quality-check/SKILL.md", "skills/lens-classification/SKILL.md"],
     });
-    expect(once.contextCompacted?.keptSkills).toEqual(["deal-quality-check"]);
+    expect(once.contextCompacted?.keptSkills).toEqual(["deal-quality-check", "lens-classification"]);
+    // A later summary that could keep only one copy is the current state.
     const twice = applyContextCompacted(once, {
       removed_turns: 76,
-      kept_skills: ["skills/lens-classification/SKILL.md", "user-skills/deal-quality-check/SKILL.md"],
+      kept_skills: ["user-skills/deal-quality-check/SKILL.md"],
     });
-    expect(twice.contextCompacted).toEqual({
-      removedTurns: 76,
-      summaryTokens: 0,
-      keptSkills: ["deal-quality-check", "lens-classification"],
-    });
+    expect(twice.contextCompacted).toEqual({ removedTurns: 76, summaryTokens: 0, keptSkills: ["deal-quality-check"] });
+    // An elision writes no summary and leaves the list alone.
+    const elided = applyContextCompacted(twice, { trigger: "elision" });
+    expect(elided.contextCompacted?.keptSkills).toEqual(["deal-quality-check"]);
   });
 });
 
@@ -871,10 +871,17 @@ describe("contextCompactedFromRecords", () => {
   it("rebuilds the notice from a turn's persisted compactions", () => {
     expect(
       contextCompactedFromRecords([
-        { head: 1, removed: 110, summary: "s1", skills: ["user-skills/deal-quality-check/SKILL.md"] },
-        { head: 1, removed: 76, summary: "s2" },
+        { head: 1, removed: 110, summary: "s1", skills: ["skills/old/SKILL.md"] },
+        { head: 1, removed: 76, summary: "s2", skills: ["user-skills/deal-quality-check/SKILL.md"] },
       ]),
     ).toEqual({ removedTurns: 186, summaryTokens: 0, keptSkills: ["deal-quality-check"] });
+    // The latest record keeping no copy means none is kept now.
+    expect(
+      contextCompactedFromRecords([
+        { removed: 10, skills: ["skills/old/SKILL.md"] },
+        { removed: 5 },
+      ]),
+    ).toEqual({ removedTurns: 15, summaryTokens: 0 });
   });
 
   it("is undefined for a turn that did not compact", () => {
