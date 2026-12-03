@@ -46,13 +46,6 @@ type stopStore struct {
 	resulted chan struct{}
 }
 
-// Get answers that every conversation is the caller's own: an approved call
-// runs in its approver's view of the conversation's workspace
-// (isolateApprovalWorkspace).
-func (*stopStore) Get(_ context.Context, user, convID string) (*store.Conversation, error) {
-	return &store.Conversation{ID: convID, UserEmail: user}, nil
-}
-
 func (s *stopStore) GetApproval(_ context.Context, user, id string) (*store.Approval, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

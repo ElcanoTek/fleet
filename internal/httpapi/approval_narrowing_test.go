@@ -61,13 +61,6 @@ type narrowStore struct {
 	result         string
 }
 
-// Get answers that every conversation is the caller's own: an approved call
-// runs in its approver's view of the conversation's workspace
-// (isolateApprovalWorkspace).
-func (*narrowStore) Get(_ context.Context, user, convID string) (*store.Conversation, error) {
-	return &store.Conversation{ID: convID, UserEmail: user}, nil
-}
-
 func (n *narrowStore) GetApproval(context.Context, string, string) (*store.Approval, error) {
 	n.mu.Lock()
 	defer n.mu.Unlock()

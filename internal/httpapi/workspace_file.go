@@ -550,6 +550,34 @@ func (s *Server) isParticipantWorkspaceActive(convID, ownerEmail string) bool {
 	return false
 }
 
+// joinHeldPrivateWorkspace lets user read the conversation workspace as a
+// turn (or approval) that holds it already sees it, when that view is the one
+// activateTurnPrivateWorkspace would give user: the owner's, for the owner,
+// or user's own, for a participant. It holds the swap lock until the returned
+// unlock: every swap, and the release of a held workspace
+// (restoreTurnPrivateWorkspace), happens under that lock, so the view cannot
+// change while user reads it. ok is false when the workspace is not held or
+// is held with someone else's view; the caller then activates its own.
+func (s *Server) joinHeldPrivateWorkspace(conv *store.Conversation, user string) (unlock func(), ok bool) {
+	swapUnlock := s.workspaceSwapLocks.lock(conv.ID)
+	s.inflightMu.Lock()
+	_, held := s.activeWorkspaceUnlocks[conv.ID]
+	participant := s.activeParticipantWorkspaces[conv.ID]
+	s.inflightMu.Unlock()
+	if held {
+		if conv.UserEmail == "" || pgtext.SameEmail(conv.UserEmail, user) {
+			ok = participant == ""
+		} else {
+			ok = participant != "" && pgtext.SameEmail(participant, user)
+		}
+	}
+	if !ok {
+		swapUnlock()
+		return nil, false
+	}
+	return swapUnlock, true
+}
+
 // activateTurnPrivateWorkspace isolates privateWorkspaceDirs (attachments/ and
 // user-skills/) for the active turn's sender before attachments or user skills
 // are staged into the conversation workspace. When a non-owner participant
