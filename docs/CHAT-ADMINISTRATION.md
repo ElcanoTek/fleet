@@ -192,6 +192,12 @@ view and pinned notes are [ADR-0117](adr/0117-helping-a-chats-people.md)). Opera
   with the owner on purpose (ADR-0115).
 - No bulk delete; the storage clean-up on Settings → Admin → Server covers
   old unused chats in bulk.
+- A request still running an hour after it was claimed is settled as
+  interrupted by the scheduler pass (`adminRequestStaleAfter`), which judges
+  by age alone, so one a server is still carrying out (a long transfer) is
+  settled too, and the chat's next request can then start alongside it.
+  Settling only requests no server is carrying out (a lease the executing
+  server renews) is not built yet.
 - An open chat tab does not refresh live when an administrator posts a notice
   or changes a setting; the change shows on the next load or turn.
 - No bulk actions (the same message, note or patrol edit across many chats).
