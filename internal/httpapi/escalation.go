@@ -134,18 +134,33 @@ func isControlResult(text string) bool {
 	return agentcore.IsStagedResult(text)
 }
 
+type modelContextWindowResolver interface {
+	CachedContextWindowForRoute(slug string) int
+}
+
 // compactionAddsHeadroom reports whether switching from currentModel to
 // fallbackModel actually increases the context window. When both tiers share
 // the same window (e.g. Gemini 4 Hydrogen and Gemini 4 Neon at 1M tokens),
 // escalating on compaction adds cost without preventing future compactions.
-func compactionAddsHeadroom(currentModel, fallbackModel string) bool {
+// Uses only cached/static window metadata so stream close never blocks on
+// network refreshes, and resolves explicit provider-prefixed routes when the
+// engine exposes a ModelResolver.
+func (s *Server) compactionAddsHeadroom(currentModel, fallbackModel string) bool {
 	if strings.TrimSpace(currentModel) == "" {
 		currentModel = agentcore.CurrentDefaultModel()
 	}
 	if strings.TrimSpace(fallbackModel) == "" {
 		return false
 	}
-	return agentcore.ContextWindowForModel(fallbackModel) > agentcore.ContextWindowForModel(currentModel)
+	window := func(slug string) int {
+		if s != nil {
+			if r, ok := s.agent.(modelContextWindowResolver); ok {
+				return r.CachedContextWindowForRoute(slug)
+			}
+		}
+		return agentcore.ContextWindowForModelCached(slug)
+	}
+	return window(fallbackModel) > window(currentModel)
 }
 
 // strongest names the most telling signal that fired, with the reason the
@@ -279,9 +294,14 @@ func (s *Server) escalateAfterTurn(ctx context.Context, buf *turnBuffer, conv *s
 		}
 	}
 
-	// Signals first: they describe this turn, and are free.
+	// Signals first: they describe this turn, and are free. Only evaluate
+	// compaction headroom when compaction actually occurred and no higher-
+	// priority signal already fired.
 	if s.cfg != nil && s.cfg.LiveEscalationSignalsEnabled() {
-		allowCompaction := compactionAddsHeadroom(res.Model, agentcore.CurrentAdvancedModel())
+		allowCompaction := struggle.compactions > 0 &&
+			struggle.loopGuardBlocks == 0 &&
+			struggle.toolErrorStreak < escalationToolErrorStreak &&
+			s.compactionAddsHeadroom(res.Model, agentcore.CurrentAdvancedModel())
 		if signal, reason := struggle.strongest(allowCompaction); signal != "" {
 			record(suggestionSourceSignal, signal, nil, stage(suggestionSourceSignal, reason))
 		}
