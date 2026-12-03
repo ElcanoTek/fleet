@@ -771,10 +771,10 @@ func TestAdminRequests_ClaimAndStale(t *testing.T) {
 	if pending, _ := s.ListPendingAdminRequests(ctx, 10); len(pending) != 0 {
 		t.Fatalf("a claimed request is still pending: %+v", pending)
 	}
-	if n, err := s.FailStaleAdminRequests(ctx, time.Hour); err != nil || n != 0 {
+	if n, err := s.FailStaleAdminRequests(ctx, time.Now(), time.Hour, nil); err != nil || n != 0 {
 		t.Fatalf("fresh claim settled as stale: %d, %v", n, err)
 	}
-	if n, err := s.FailStaleAdminRequests(ctx, -time.Second); err != nil || n != 1 {
+	if n, err := s.FailStaleAdminRequests(ctx, time.Now(), -time.Second, nil); err != nil || n != 1 {
 		t.Fatalf("stale sweep = %d, %v", n, err)
 	}
 	// A request nobody picks up expires instead of acting hours later.
@@ -785,7 +785,7 @@ func TestAdminRequests_ClaimAndStale(t *testing.T) {
 	if _, err := s.db.ExecContext(ctx, `UPDATE chat.admin_requests SET created_at = created_at - 3600 WHERE id = $1`, late.ID); err != nil {
 		t.Fatal(err)
 	}
-	if n, err := s.FailStaleAdminRequests(ctx, time.Hour); err != nil || n != 1 {
+	if n, err := s.FailStaleAdminRequests(ctx, time.Now(), time.Hour, nil); err != nil || n != 1 {
 		t.Fatalf("expiry sweep = %d, %v", n, err)
 	}
 	if got, _ := s.GetAdminRequest(ctx, late.ID); got.State != AdminRequestFailed || !strings.Contains(got.Result, "expired") {
@@ -798,8 +798,9 @@ func TestAdminRequests_ClaimAndStale(t *testing.T) {
 
 // A running request is settled as interrupted by its lease, not its age: one
 // whose server keeps renewing the lease stays running however long it runs,
-// and one whose server stopped renewing is settled once the lease lapses. A
-// renewal never brings a settled request back.
+// one the sweeping process is carrying out itself stays running whatever its
+// lease, and one whose server stopped renewing is settled once the lease
+// lapses. A renewal never brings a settled request back.
 func TestAdminRequests_Lease(t *testing.T) {
 	t.Parallel()
 	s := newTestStore(t)
@@ -819,9 +820,11 @@ func TestAdminRequests_Lease(t *testing.T) {
 	if ok, err := s.ClaimAdminRequest(ctx, req.ID); err != nil || !ok {
 		t.Fatalf("claim = %v, %v", ok, err)
 	}
+	// age moves the request's times back, as d passing would: its lease
+	// (updated_at) and its creation alike, so neither alone decides.
 	age := func(d time.Duration) {
 		t.Helper()
-		if _, err := s.db.ExecContext(ctx, `UPDATE chat.admin_requests SET updated_at = updated_at - $2 WHERE id = $1`, req.ID, int64(d.Seconds())); err != nil {
+		if _, err := s.db.ExecContext(ctx, `UPDATE chat.admin_requests SET updated_at = updated_at - $2, created_at = created_at - $2 WHERE id = $1`, req.ID, int64(d.Seconds())); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -832,22 +835,32 @@ func TestAdminRequests_Lease(t *testing.T) {
 	if held, err := s.RenewAdminRequestLease(ctx, req.ID); err != nil || !held {
 		t.Fatalf("renew = %v, %v", held, err)
 	}
-	if n, err := s.FailStaleAdminRequests(ctx, lease); err != nil || n != 0 {
+	if n, err := s.FailStaleAdminRequests(ctx, time.Now(), lease, nil); err != nil || n != 0 {
 		t.Fatalf("sweep over a request whose lease was just renewed = %d, %v; want nothing settled", n, err)
 	}
 	if got, _ := s.GetAdminRequest(ctx, req.ID); got.State != AdminRequestRunning {
 		t.Fatalf("request with a live lease = %+v", got)
 	}
 
-	// Its server stops: once the lease lapses, the request is settled.
+	// Its lease lapses: the process carrying it out still leaves it alone,
+	// while any other process's sweep settles it.
 	age(lease + time.Minute)
-	if n, err := s.FailStaleAdminRequests(ctx, lease); err != nil || n != 1 {
+	if n, err := s.FailStaleAdminRequests(ctx, time.Now(), lease, []string{"another-request", req.ID}); err != nil || n != 0 {
+		t.Fatalf("sweep by the process carrying the request out = %d, %v; want nothing settled", n, err)
+	}
+	if got, _ := s.GetAdminRequest(ctx, req.ID); got.State != AdminRequestRunning {
+		t.Fatalf("request its sweeping process holds = %+v", got)
+	}
+	if n, err := s.FailStaleAdminRequests(ctx, time.Now(), lease, []string{"another-request"}); err != nil || n != 1 {
 		t.Fatalf("sweep over a lapsed lease = %d, %v; want it settled", n, err)
 	}
 	settled, _ := s.GetAdminRequest(ctx, req.ID)
 	if settled.State != AdminRequestFailed || !strings.Contains(settled.Result, "interrupted") {
 		t.Fatalf("request whose lease lapsed = %+v", settled)
 	}
+	// Moved back first, so a renewal that wrote anything would show.
+	age(time.Hour)
+	settled, _ = s.GetAdminRequest(ctx, req.ID)
 	if held, err := s.RenewAdminRequestLease(ctx, req.ID); err != nil || held {
 		t.Fatalf("renewing a settled request = %v, %v; want no lease", held, err)
 	}

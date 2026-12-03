@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/ElcanoTek/fleet/internal/agent"
@@ -44,7 +45,7 @@ type adminChatStore interface {
 	FinishAdminRequest(ctx context.Context, id, state, result string) (bool, error)
 	ClaimAdminRequest(ctx context.Context, id string) (bool, error)
 	RenewAdminRequestLease(ctx context.Context, id string) (bool, error)
-	FailStaleAdminRequests(ctx context.Context, leaseTTL time.Duration) (int, error)
+	FailStaleAdminRequests(ctx context.Context, now time.Time, leaseTTL time.Duration, held []string) (int, error)
 	AppendAdminRequestNotice(ctx context.Context, convID, text string) error
 	QueueAdminMessage(ctx context.Context, requestID string) (store.InputQueueRow, bool, error)
 	AdminListChatSchedules(ctx context.Context, f store.AdminChatScheduleFilter) ([]store.AdminChatSchedule, error)
@@ -106,21 +107,71 @@ func adminEmailForTurn(ctx context.Context, inputKind string) string {
 const adminRequestBatch = 20
 
 // The server carrying out a claimed stop, transfer, archive, delete, restore
-// or purge holds a lease on it (holdAdminRequestLease): it renews the lease
-// every adminRequestLeaseRenew while it works, and the sweep settles a
-// running request as interrupted only once its lease has gone unrenewed for
-// adminRequestLeaseTTL, which means the server carrying it out stopped. How
-// long a request has run counts for nothing: a transfer that moves a
-// participant's attachments across volumes can take many minutes, and
-// settling a live one would free the chat's next request to run alongside
-// it, and could leave the transfer, finishing last, undoing it. The TTL
-// spans several renewals, so a slow write or a brief database outage does
-// not lose a live lease, and is short enough that a request a stopped server
-// left is settled, and its chat's next request carried out, within minutes.
-// The renewal interval is a var so tests can shorten it.
+// or purge holds a lease on it, in two halves. In the database it renews the
+// lease every adminRequestLeaseRenew while it works (holdAdminRequestLease),
+// and a sweep settles a running request as interrupted only once its lease
+// has gone unrenewed for adminRequestLeaseTTL, which means the server
+// carrying it out stopped. In the process it keeps the request in
+// adminRequestsHeld (executeAdminRequest), and its own sweep never settles
+// one of those, however
+// lapsed the lease: one server owns the database at a time (ADR-0122), so
+// that sweep is the one that would otherwise settle a live request whose
+// renewals a database outage held up, or whose lease a wall-clock jump
+// made look old. How long a request has run counts for nothing: a transfer
+// that moves a participant's attachments across volumes can take many
+// minutes, and settling a live one would free the chat's next request to
+// run alongside it, and could leave the transfer, finishing last, undoing
+// it. The TTL spans several renewals, so a slow write does not lose a live
+// lease, and is short enough that a request a stopped server left is
+// settled, and its chat's next request carried out, within minutes. The
+// renewal interval is a var so tests can shorten it.
 var adminRequestLeaseRenew = time.Minute
 
-const adminRequestLeaseTTL = 5 * time.Minute
+const (
+	adminRequestLeaseTTL = 5 * time.Minute
+	// adminRequestLeaseWriteTimeout bounds one renewal write.
+	adminRequestLeaseWriteTimeout = 15 * time.Second
+)
+
+// heldAdminRequests is the set of admin requests this process is carrying
+// out, or about to claim. It counts holds: the browser path and the
+// scheduler pass may both try to claim one request, and the one that loses
+// the claim must not take the winner's hold away. The zero value is ready to
+// use. Safe from any goroutine.
+type heldAdminRequests struct {
+	mu  sync.Mutex
+	ids map[string]int
+}
+
+func (h *heldAdminRequests) add(id string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.ids == nil {
+		h.ids = make(map[string]int)
+	}
+	h.ids[id]++
+}
+
+func (h *heldAdminRequests) remove(id string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.ids[id]--; h.ids[id] <= 0 {
+		delete(h.ids, id)
+	}
+}
+
+// list returns the requests held now. One added after the call is claimed
+// after it too (executeAdminRequest holds before it claims), so its lease is
+// no older than a clock read before the call (ExecuteAdminRequests).
+func (h *heldAdminRequests) list() []string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	out := make([]string, 0, len(h.ids))
+	for id := range h.ids {
+		out = append(out, id)
+	}
+	return out
+}
 
 // ExecuteAdminRequests carries out pending admin requests. The scheduler's
 // chat pass calls it (through KickQueuedChatScheduleTurns) every tick, which
@@ -131,7 +182,10 @@ func (s *Server) ExecuteAdminRequests(ctx context.Context) {
 	if !ok || s.shuttingDown.Load() || UpdateDrainActive() {
 		return
 	}
-	if n, err := st.FailStaleAdminRequests(ctx, adminRequestLeaseTTL); err != nil {
+	// The clock is read before the held requests are listed, so a request
+	// missing from the list, claimed after it, has a lease no older than now.
+	now := time.Now()
+	if n, err := st.FailStaleAdminRequests(ctx, now, adminRequestLeaseTTL, s.adminRequestsHeld.list()); err != nil {
 		logging.From(ctx).Error("admin requests: settle stale failed", "err", safe.LogSafe(err.Error()))
 	} else if n > 0 {
 		logging.From(ctx).Warn("admin requests: settled interrupted requests as failed", "count", n)
@@ -180,7 +234,11 @@ func (s *Server) executeAdminRequest(ctx context.Context, st adminChatStore, r s
 	case store.AdminRequestStop, store.AdminRequestTransfer, store.AdminRequestArchive,
 		store.AdminRequestDelete, store.AdminRequestRestore, store.AdminRequestPurge:
 		// Claimed first: the browser path and the scheduler sweep can both
-		// reach a pending request, and these act exactly once.
+		// reach a pending request, and these act exactly once. Held before
+		// the claim, so this process's sweep can never see the claim
+		// without the hold (heldAdminRequests.list).
+		s.adminRequestsHeld.add(r.ID)
+		defer s.adminRequestsHeld.remove(r.ID)
 		ok, err := st.ClaimAdminRequest(ctx, r.ID)
 		if err != nil {
 			log.Error("admin requests: claim failed", "err", safe.LogSafe(err.Error()))
@@ -199,15 +257,14 @@ func (s *Server) executeAdminRequest(ctx context.Context, st adminChatStore, r s
 	}
 }
 
-// holdAdminRequestLease renews this process's lease on a request it claimed
-// every adminRequestLeaseRenew until the returned release is called, which
-// stops the renewals and waits for the last one to end, so none outlives the
-// work. Renewals run on a context detached from the caller's: the work may
-// outlive it (finishAdminRequest), and the lease must last exactly as long
-// as the work does.
+// holdAdminRequestLease renews this process's database lease on a request it
+// claimed every adminRequestLeaseRenew until the returned release is called,
+// which cancels a renewal in flight and waits for it, so none outlives the
+// work. Renewals run on a context
+// detached from the caller's: the work may outlive it (finishAdminRequest),
+// and the lease must last exactly as long as the work does.
 func (s *Server) holdAdminRequestLease(ctx context.Context, st adminChatStore, r store.AdminRequest) (release func()) {
-	ctx = context.WithoutCancel(ctx)
-	stop := make(chan struct{})
+	ctx, stop := context.WithCancel(context.WithoutCancel(ctx))
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -216,28 +273,32 @@ func (s *Server) holdAdminRequestLease(ctx context.Context, st adminChatStore, r
 		defer tick.Stop()
 		for {
 			select {
-			case <-stop:
+			case <-ctx.Done():
 				return
 			case <-tick.C:
 			}
-			rctx, cancel := context.WithTimeout(ctx, adminRequestLeaseRenew)
+			rctx, cancel := context.WithTimeout(ctx, adminRequestLeaseWriteTimeout)
 			held, err := st.RenewAdminRequestLease(rctx, r.ID)
 			cancel()
+			if ctx.Err() != nil {
+				return // released while the write was in flight
+			}
 			if err != nil {
 				// The next tick tries again; the lease lasts several.
 				logging.From(ctx).Warn("admin requests: lease renewal failed", "admin_request", r.ID, "err", safe.LogSafe(err.Error()))
 				continue
 			}
 			if !held {
-				// Settled: by this process as the work ended, or by a
-				// sweep after the lease lapsed (finishAdminRequest then
-				// logs the outcome it could not record).
+				// Settled: by this process as the work ended, or by
+				// another server's sweep after the lease lapsed (one that
+				// took the database over; finishAdminRequest then logs
+				// the outcome it could not record).
 				return
 			}
 		}
 	}()
 	return func() {
-		close(stop)
+		stop()
 		<-done
 	}
 }
@@ -384,10 +445,10 @@ func (s *Server) finishAdminRequest(ctx context.Context, st adminChatStore, r st
 		return
 	}
 	if !ok {
-		// Settled already: another server process got there first, or a
-		// sweep settled it as interrupted after this process's lease went
-		// unrenewed, though the work ran on. This line is then the only
-		// record of how the work ended.
+		// Settled already: another server process got there first, or one
+		// that took the database over settled it as interrupted after this
+		// process's lease went unrenewed, though the work ran on. This line
+		// is then the only record of how the work ended.
 		logging.From(ctx).Warn("admin requests: already settled; this outcome was not recorded",
 			"admin_request", safe.LogSafe(r.ID), "kind", safe.LogSafe(r.Kind), "conv_id", safe.LogSafe(r.ConversationID), "state", state)
 		return

@@ -65,10 +65,11 @@ view and pinned notes are [ADR-0117](adr/0117-helping-a-chats-people.md)). Opera
   racing the scheduler sweep, cannot overtake one that is under way. One
   that waits stays pending for a later pass (and expires after 15 minutes
   like any other); a browser archive that waits answers 202 with the
-  request, and the page follows it. Requests for different chats do not
-  wait for each other: the pass lists only each chat's next request, so a
-  chat with a backlog cannot fill its batch, and lists again after carrying
-  requests out. A pass carries out at most 20 requests (`adminRequestBatch`),
+  request, and the page follows it. Requests for different chats are not
+  ordered behind each other (though a long one holds up the pass that
+  carries it out; see Deferred): the pass lists only each chat's next
+  request, so a chat with a backlog cannot fill its batch, and lists again
+  after carrying requests out. A pass carries out at most 20 requests (`adminRequestBatch`),
   so a longer backlog takes more than one pass. Two requests for one chat
   made at the same moment are written one after the other (a per-chat lock
   held until each commits), so the later one is never carried out while the
@@ -82,20 +83,28 @@ view and pinned notes are [ADR-0117](adr/0117-helping-a-chats-people.md)). Opera
   - A stop, transfer, archive, delete, restore or purge is claimed
     (`running`) by the server that carries it out, which holds a lease on it
     for as long as it works: it renews the request's `updated_at` every
-    minute (`adminRequestLeaseRenew`). The scheduler pass settles a
-    `running` request as failed ("interrupted: the server stopped while
-    carrying it out") only once its lease has gone five minutes unrenewed
-    (`adminRequestLeaseTTL`), which means the server carrying it out has
-    stopped. How long a request has run counts for nothing, so a transfer
-    that takes an hour moving attachments across volumes stays `running`,
-    and the chat's next request waits behind it (expiring after 15 minutes
-    like any other pending request). A request a stopped server
-    left is settled within minutes, and the chat's requests behind it then
-    run. A server that could not renew its lease for five minutes (the
-    database unreachable that long) while its work went on loses it the
-    same way: its request is settled as interrupted, and the outcome it
-    could not record is logged ("already settled; this outcome was not
-    recorded").
+    minute (`adminRequestLeaseRenew`), and keeps the request in its own list
+    of requests under way. The scheduler pass settles a `running` request as
+    failed ("interrupted: the server stopped while carrying it out") only
+    once its lease has gone five minutes unrenewed (`adminRequestLeaseTTL`)
+    and the server sweeping is not carrying it out itself, which means the
+    server that was has stopped. How long a request has run counts for
+    nothing, so a transfer that takes an hour moving attachments across
+    volumes stays `running`, and the chat's next request waits behind it
+    (expiring after 15 minutes like any other pending request). A server
+    never settles a request it is carrying out, also when a database outage
+    held up its renewals past the five minutes or its wall clock jumped
+    ahead. A request a stopped server left is settled within minutes of the
+    next server's start, and the chat's requests behind it then run. One
+    case still settles a request whose work goes on: a server that loses
+    the database to a new owner (ADR-0122) while its request runs, and
+    cannot renew the lease for five minutes; the new owner settles it as
+    interrupted, and the old server logs the outcome it could not record
+    ("already settled; this outcome was not recorded"). And when the
+    outcome itself cannot be written as the work ends (the database out of
+    reach for longer than the 30 seconds the server tries), the request
+    stays `running`, the server logs "settle failed", and the request is
+    settled as interrupted once its lease lapses.
   - Deleting the administrator's account cancels their work no server has
     picked up: a request still `pending` fails with "cancelled: the
     requesting administrator's account was deleted", and an admin-mode
@@ -209,6 +218,14 @@ view and pinned notes are [ADR-0117](adr/0117-helping-a-chats-people.md)). Opera
   with the owner on purpose (ADR-0115).
 - No bulk delete; the storage clean-up on Settings → Admin → Server covers
   old unused chats in bulk.
+- The scheduler pass carries out each request it takes (one `fleet chats`
+  recorded, or a browser request that had to wait behind another) before
+  it goes on, and the rest of the pass shares one minute's deadline. A
+  request that runs longer (a large transfer) holds up that server's next
+  patrol and timer claims and other chats' requests until it ends; other
+  chats' requests left waiting more than 15 minutes then expire, and what
+  the pass had left to do fails on the spent deadline and is retried on
+  the next pass.
 - An open chat tab does not refresh live when an administrator posts a notice
   or changes a setting; the change shows on the next load or turn.
 - No bulk actions (the same message, note or patrol edit across many chats).
