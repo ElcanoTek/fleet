@@ -6,7 +6,7 @@
 // testable without jsdom (which does no layout, so a virtualized transcript
 // renders nothing there).
 
-import type { Message } from "./history";
+import { isResendablePrompt, type Message } from "./history";
 import { isRenderableCardCall } from "./genui/transcript";
 
 export type TranscriptRow =
@@ -94,13 +94,24 @@ export function showsEmptyReplyNotice(message: Message): boolean {
  * where it does what it says: on the latest assistant turn, and not while a
  * turn is streaming. An older turn keeps its label ("Turn stopped.", "Turn
  * failed.") without the button.
+ *
+ * `lastUser` is the conversation's last user message, the one the retry
+ * re-sends. When it is a turn fleet started itself or an administrator's
+ * message (isResendablePrompt), retryLastUserMessage refuses it, so no turn
+ * offers the button.
  */
 export function canRetryTurn(
   message: Message,
   lastAssistantMessageId: number | null,
   isStreaming: boolean,
+  lastUser: Message | undefined,
 ): boolean {
-  return message.id === lastAssistantMessageId && !isStreaming;
+  return (
+    message.id === lastAssistantMessageId &&
+    !isStreaming &&
+    lastUser !== undefined &&
+    isResendablePrompt(lastUser)
+  );
 }
 
 /**

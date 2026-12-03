@@ -1,0 +1,102 @@
+import { act, renderHook } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { useTurnStream } from "./useTurnStream";
+import type { Message } from "./history";
+import { createTurnStreamHarness } from "./turnStreamTestHarness";
+
+// Retry, Regenerate, "Retry with <model>" and Switch & retry all run
+// retryLastUserMessage, and Edit runs resendUserMessage. Both delete the last
+// turn (locally and with /truncate?mode=edit_last) and post its text to
+// /api/chat as an ordinary turn from the chat's owner.
+//
+// A turn fleet started itself (an approval resume, an in-chat patrol) or a
+// message an administrator sent (ADR-0115) is not the owner's prompt. Re-sent
+// that way it would come back as the owner's own bubble holding fleet's
+// wrapper text, the administrator's provenance would be deleted with the row,
+// and the turn would run without the limits the server keys on its kind (an
+// admin message always runs in Manual approval mode). So both refuse those
+// turns before anything is deleted.
+
+const CONV = "conv-1";
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+const reply: Message = { id: 2, role: "assistant", content: "Done.", state: "done" };
+
+// Records every request; /api/chat answers 500 so a re-send that does go out
+// ends without a stream to follow.
+function recordFetches(): string[] {
+  const calls: string[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      calls.push(url);
+      if (url === "/api/chat") return new Response("boom", { status: 500 });
+      if (url.includes("/truncate")) return new Response(null, { status: 204 });
+      return new Response("{}", { status: 404 });
+    }),
+  );
+  return calls;
+}
+
+const resends = (calls: string[]) =>
+  calls.filter((url) => url.includes("/truncate") || url === "/api/chat");
+
+describe("retrying a turn that is not the owner's prompt", () => {
+  it.each([
+    ["admin_message", "[Message from an administrator: robbie@ops]\nPublish the log."],
+    ["chat_patrol", "[Scheduled patrol: Pacing (run #3)]\ncheck pacing"],
+    ["approval_resume", "The approval card was settled. Continue."],
+  ] as const)("leaves a %s turn and its reply in place and sends nothing", async (kind, content) => {
+    const turn: Message[] = [{ id: 1, role: "user", kind, content, state: "done" }, reply];
+    const h = createTurnStreamHarness({ conversationId: CONV, initial: turn });
+    const calls = recordFetches();
+    const { result } = renderHook(() => useTurnStream(h.deps));
+
+    await act(async () => {
+      await result.current.retryLastUserMessage();
+    });
+    await act(async () => {
+      await result.current.retryLastUserMessage({ model: "advanced/model" });
+    });
+    await act(async () => {
+      await result.current.regenerateLastAssistant();
+    });
+
+    expect(resends(calls)).toEqual([]);
+    expect(h.store.get(CONV)).toEqual(turn);
+  });
+
+  it("does not edit and re-send an administrator's message", async () => {
+    const turn: Message[] = [
+      { id: 1, role: "user", kind: "admin_message", content: "[Message from an administrator: robbie@ops]\nPublish the log.", state: "done" },
+      reply,
+    ];
+    const h = createTurnStreamHarness({ conversationId: CONV, initial: turn });
+    const calls = recordFetches();
+    const { result } = renderHook(() => useTurnStream(h.deps));
+
+    await act(async () => {
+      await result.current.resendUserMessage(1, "Publish the log now.");
+    });
+
+    expect(resends(calls)).toEqual([]);
+    expect(h.store.get(CONV)).toEqual(turn);
+  });
+
+  it("still retries the owner's own prompt", async () => {
+    const turn: Message[] = [{ id: 1, role: "user", content: "Summarize the report", state: "done" }, reply];
+    const h = createTurnStreamHarness({ conversationId: CONV, initial: turn });
+    const calls = recordFetches();
+    const { result } = renderHook(() => useTurnStream(h.deps));
+
+    await act(async () => {
+      await result.current.retryLastUserMessage();
+    });
+
+    expect(resends(calls)).toEqual([`/api/conversations/${CONV}/truncate?mode=edit_last`, "/api/chat"]);
+  });
+});

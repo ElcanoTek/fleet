@@ -17,7 +17,7 @@ function renderCard(approval: Partial<Approval> & Pick<Approval, "tool">, onReso
     summary: {},
     ...approval,
   } as Approval;
-  render(<ApprovalCard approval={full} conversationId="conv_1" onResolved={onResolved} />);
+  render(<ApprovalCard approval={full} conversationId="conv_1" onResolved={onResolved} onSwitchAndRetry={vi.fn()} />);
   return onResolved;
 }
 
@@ -309,5 +309,16 @@ describe("Switch & retry", () => {
     await waitFor(() => expect(onSwitchAndRetry).toHaveBeenCalledTimes(1));
     expect(onModelSwitched).toHaveBeenCalledWith("google/gemini-4-argon");
     expect(onSwitchAndRetry).toHaveBeenCalledWith("google/gemini-4-argon");
+  });
+
+  // The transcript passes no retry when the last turn is fleet's own or an
+  // administrator's message: there is no prompt of the owner's to re-send, so
+  // the card offers only the switch.
+  it("is not offered when there is no retry to run", () => {
+    const approval = { id: "ap_1", tool: "suggest_advanced_model", status: "pending", summary: {} } as Approval;
+    render(<ApprovalCard approval={approval} conversationId="conv_1" onResolved={vi.fn()} />);
+    expect(screen.queryByRole("button", { name: /Switch & retry/ })).toBeNull();
+    expect(screen.getByRole("button", { name: "Just switch" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Dismiss" })).toBeEnabled();
   });
 });

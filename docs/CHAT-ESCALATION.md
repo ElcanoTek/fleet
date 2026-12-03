@@ -142,6 +142,12 @@ comes from the signal ("3 tool calls in a row failed on this request…").
   card's own **Switch & retry** does the same and answers the card; the footer
   retry would remove the reply and leave the card pending, which blocks later
   suggestions.
+- **No retry when the last turn is not the owner's prompt.** Both retries
+  re-send the chat's last user turn as an ordinary owner turn. When that turn
+  is fleet's own (a patrol run, an automatic continue) or an administrator's
+  message (ADR-0115), the re-send would lose its kind and with it the limits
+  the server keys on that kind, so **Retry with** is hidden and the card offers
+  only **Just switch** and **Dismiss** (`isResendablePrompt`).
 - **Testing.** The fake LLM (`internal/fakellm`) answers the Decisions API:
   0.95 when the latest user message carries `[[pushback]]`, else 0.05. So the
   live E2E stack, which runs the default `suggest` mode, gets a real answer on
