@@ -124,30 +124,47 @@ func (s *Server) ExecuteAdminRequests(ctx context.Context) {
 	} else if n > 0 {
 		logging.From(ctx).Warn("admin requests: settled interrupted requests as failed", "count", n)
 	}
-	reqs, err := st.ListPendingAdminRequests(ctx, adminRequestBatch)
-	if err != nil {
-		logging.From(ctx).Error("admin requests: list failed", "err", safe.LogSafe(err.Error()))
-		return
-	}
-	for _, r := range reqs {
-		s.executeAdminRequest(ctx, st, r)
+	// A listing holds each chat's next request only, so carrying one out
+	// makes the one after it in that chat the next: the pass lists again
+	// until a listing carries nothing out, within one batch of attempts.
+	for budget := adminRequestBatch; budget > 0; {
+		reqs, err := st.ListPendingAdminRequests(ctx, budget)
+		if err != nil {
+			logging.From(ctx).Error("admin requests: list failed", "err", safe.LogSafe(err.Error()))
+			return
+		}
+		carried := 0
+		for _, r := range reqs {
+			if s.executeAdminRequest(ctx, st, r) {
+				carried++
+			}
+		}
+		if carried == 0 {
+			return
+		}
+		budget -= len(reqs)
 	}
 }
 
-func (s *Server) executeAdminRequest(ctx context.Context, st adminChatStore, r store.AdminRequest) {
+// executeAdminRequest carries out or settles one pending request. It reports
+// false when it left the request pending: another server process got there
+// first, it waits behind an earlier request for its chat, or the store
+// failed (the next pass retries).
+func (s *Server) executeAdminRequest(ctx context.Context, st adminChatStore, r store.AdminRequest) bool {
 	log := logging.From(ctx).With("admin_request", r.ID, "kind", r.Kind, "conv_id", safe.LogSafe(r.ConversationID), "actor", safe.LogSafe(r.Actor))
 	switch r.Kind {
 	case store.AdminRequestMessage:
 		row, ok, err := st.QueueAdminMessage(ctx, r.ID)
 		if err != nil {
 			log.Error("admin requests: queue message failed", "err", safe.LogSafe(err.Error()))
-			return // stays pending; the next pass retries
+			return false // stays pending; the next pass retries
 		}
 		if ok && row.ID != "" {
 			s.emitQueueUpdate(ctx, "", r.ConversationID)
 			s.maybeDrainQueue(r.ConversationID)
 			log.Info("admin requests: message queued", "input_id", row.ID)
 		}
+		return ok
 	case store.AdminRequestStop, store.AdminRequestTransfer, store.AdminRequestArchive,
 		store.AdminRequestDelete, store.AdminRequestRestore, store.AdminRequestPurge:
 		// Claimed first: the browser path and the scheduler sweep can both
@@ -155,14 +172,16 @@ func (s *Server) executeAdminRequest(ctx context.Context, st adminChatStore, r s
 		ok, err := st.ClaimAdminRequest(ctx, r.ID)
 		if err != nil {
 			log.Error("admin requests: claim failed", "err", safe.LogSafe(err.Error()))
-			return
+			return false
 		}
 		if !ok {
-			return
+			return false
 		}
 		s.executeClaimedAdminRequest(ctx, st, r)
+		return true
 	default:
 		s.finishAdminRequest(ctx, st, r, store.AdminRequestFailed, "unknown request kind", "")
+		return true
 	}
 }
 
@@ -718,12 +737,21 @@ func (s *Server) adminChatPatch(w http.ResponseWriter, r *http.Request, st admin
 		}
 		ctx := context.WithoutCancel(r.Context())
 		s.executeAdminRequest(ctx, st, req)
-		if got, gerr := st.GetAdminRequest(ctx, req.ID); gerr == nil && got.State == store.AdminRequestFailed {
+		got, gerr := st.GetAdminRequest(ctx, req.ID)
+		if gerr == nil && got.State == store.AdminRequestFailed {
 			http.Error(w, "archive failed: "+got.Result, http.StatusConflict)
 			return
 		}
 		if fresh, gerr := st.AdminGetChat(ctx, chat.ID); gerr == nil {
 			after = fresh
+		}
+		if gerr == nil && (got.State == store.AdminRequestPending || got.State == store.AdminRequestRunning) {
+			// Not carried out yet: it waits behind an earlier request for
+			// this chat (the next scheduler pass carries it out after that
+			// one), or another server process is carrying it out. The page
+			// follows the request, as for a stop or a transfer.
+			writeJSONStatus(w, r, http.StatusAccepted, map[string]any{"chat": after, "request": got})
+			return
 		}
 	}
 	writeJSON(w, r, map[string]any{"chat": after})

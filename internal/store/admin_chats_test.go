@@ -2,13 +2,16 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/ElcanoTek/fleet/internal/agent"
+	"github.com/ElcanoTek/fleet/internal/migrations"
 )
 
 func entry(t *testing.T, role, typ string, content any) agent.HistoryEntry {
@@ -191,6 +194,322 @@ func TestAdminRequests_MessageQueuesAsOwnerWithSender(t *testing.T) {
 	actions, _ := s.ListAdminActions(ctx, c.ID, 10)
 	if len(actions) != 1 || actions[0].Action != "request_message" {
 		t.Fatalf("actions = %+v", actions)
+	}
+}
+
+// Requests made in the same second (a script running `fleet chats send`
+// twice) are carried out in the order they were made: created_at holds whole
+// seconds and the id is a random UUID, so neither can order them.
+func TestAdminRequests_PendingInCreationOrder(t *testing.T) {
+	t.Parallel()
+	s := newTestStore(t)
+	seedAccount(t, s, "owner@client.example")
+	ctx := context.Background()
+	c, err := s.CreateConversation(ctx, "owner@client.example", "W", "victoria", "m1", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inputs := make([]AdminRequestInput, 0, 12)
+	for i := range 10 {
+		inputs = append(inputs, AdminRequestInput{Actor: cliAdmin, Kind: AdminRequestMessage, ConversationID: c.ID, Payload: fmt.Sprintf("step %d", i), Reason: "r"})
+	}
+	// Archive, then restore: carried out the other way round, the chat would
+	// end up archived.
+	for _, p := range []string{"archive", "unarchive"} {
+		inputs = append(inputs, AdminRequestInput{Actor: cliAdmin, Kind: AdminRequestArchive, ConversationID: c.ID, Payload: p, Reason: "r"})
+	}
+	made := make([]string, 0, len(inputs))
+	for _, in := range inputs {
+		r, err := s.CreateAdminRequest(ctx, in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		made = append(made, r.ID)
+	}
+	if _, err := s.db.ExecContext(ctx, `UPDATE chat.admin_requests SET created_at = $1`, time.Now().Unix()); err != nil {
+		t.Fatal(err)
+	}
+	// The chat's requests are offered one at a time, each once the one
+	// before it has settled, in the order they were made.
+	for i, id := range made {
+		pending, err := s.ListPendingAdminRequests(ctx, len(made))
+		if err != nil || len(pending) != 1 || pending[0].ID != id {
+			t.Fatalf("pending with %d settled = %+v, %v; want only %s (creation order %v)", i, pending, err, id, made)
+		}
+		if ok, err := s.FinishAdminRequest(ctx, id, AdminRequestDone, "done"); err != nil || !ok {
+			t.Fatalf("settle %s = %v, %v", id, ok, err)
+		}
+	}
+}
+
+// Requests still pending when a server upgrades to the release that orders
+// them by seq keep the order the previous release carried them out in
+// (created_at, then id), whatever order their rows sit in on disk, and a
+// request made after the upgrade comes after all of them.
+func TestAdminRequests_UpgradeKeepsTheOrderOfPendingRequests(t *testing.T) {
+	t.Parallel()
+	dsn := emptyTestDSN(t)
+	ctx := context.Background()
+	raw, err := sql.Open("pgx", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = raw.Close() })
+	if err := migrations.UpTo(ctx, raw, versionBeforeAdminRequestOrder(t)); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().Unix()
+	if _, err := raw.Exec(`INSERT INTO core.users (email, password_hash, created_at, updated_at) VALUES ('owner@client.example', 'x', $1, $1)`, now); err != nil {
+		t.Fatal(err)
+	}
+	const chatID = "0c4a7d2e-5b1f-4e8a-9c3d-2f6b8a1e7d40"
+	if _, err := raw.Exec(`INSERT INTO chat.conversations (id, user_email, title, created_at, updated_at) VALUES ($2, 'owner@client.example', 't', $1, $1)`, now, chatID); err != nil {
+		t.Fatal(err)
+	}
+	// An archive, then (in one later second) an unarchive and a message,
+	// inserted last to first so the rows' order on disk is the reverse.
+	older := []struct{ id, kind, payload string }{
+		{"req-c", "archive", "archive"},
+		{"req-a", "archive", "unarchive"},
+		{"req-b", "message", "after the restore"},
+	}
+	for i := len(older) - 1; i >= 0; i-- {
+		r, at := older[i], now-1
+		if i == 0 {
+			at = now - 3
+		}
+		if _, err := raw.Exec(`INSERT INTO chat.admin_requests (id, created_at, updated_at, actor, via, kind, conversation_id, payload, reason)
+			VALUES ($1, $2, $2, $3, 'cli', $4, $5, $6, 'r')`, r.id, at, cliAdmin.Email, r.kind, chatID, r.payload); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	s, err := Open(dsn, testPool()) // runs the migration that adds seq
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	later, err := s.CreateAdminRequest(ctx, AdminRequestInput{Actor: cliAdmin, Kind: AdminRequestStop, ConversationID: chatID, Reason: "r"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"req-c", "req-a", "req-b", later.ID} {
+		pending, err := s.ListPendingAdminRequests(ctx, 10)
+		if err != nil || len(pending) != 1 || pending[0].ID != id {
+			t.Fatalf("pending = %+v, %v; want only %s", pending, err, id)
+		}
+		if ok, err := s.FinishAdminRequest(ctx, id, AdminRequestDone, "done"); err != nil || !ok {
+			t.Fatalf("settle %s = %v, %v", id, ok, err)
+		}
+	}
+}
+
+// Two requests for one chat written at the same moment: the second waits for
+// the first to commit, so it is never listed (and carried out) while the
+// first is still being written, and the two run in order.
+func TestAdminRequests_CreatorsOfOneChatTakeTurns(t *testing.T) {
+	t.Parallel()
+	s := newTestStore(t)
+	seedAccount(t, s, "owner@client.example")
+	ctx := context.Background()
+	c, err := s.CreateConversation(ctx, "owner@client.example", "W", "victoria", "m1", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A creator part way through: its row is written, and numbered, but not
+	// committed yet.
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, adminRequestCreateLockSQL, c.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO chat.admin_requests (id, created_at, updated_at, actor, via, kind, conversation_id, payload, reason)
+		VALUES ('req-first', $1, $1, $2, 'cli', 'archive', $3, 'archive', 'r')`, time.Now().Unix(), cliAdmin.Email, c.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	type created struct {
+		r   AdminRequest
+		err error
+	}
+	second := make(chan created, 1)
+	go func() {
+		r, err := s.CreateAdminRequest(ctx, AdminRequestInput{Actor: cliAdmin, Kind: AdminRequestArchive, ConversationID: c.ID, Payload: "unarchive", Reason: "r"})
+		second <- created{r, err}
+	}()
+	// Until the second creator has either finished or is waiting for the lock.
+	for deadline := time.Now().Add(10 * time.Second); ; {
+		var waiting bool
+		if err := s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+			WHERE datname = current_database() AND wait_event_type = 'Lock' AND wait_event = 'advisory')`).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		if waiting || len(second) > 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the second creator neither finished nor waited for the first")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if pending, err := s.ListPendingAdminRequests(ctx, 10); err != nil || len(pending) != 0 {
+		t.Fatalf("pending while the first request is still being written = %+v, %v; want none", pending, err)
+	}
+
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	got := <-second
+	if got.err != nil {
+		t.Fatal(got.err)
+	}
+	for _, id := range []string{"req-first", got.r.ID} {
+		pending, err := s.ListPendingAdminRequests(ctx, 10)
+		if err != nil || len(pending) != 1 || pending[0].ID != id {
+			t.Fatalf("pending = %+v, %v; want only %s", pending, err, id)
+		}
+		if ok, err := s.FinishAdminRequest(ctx, id, AdminRequestDone, "done"); err != nil || !ok {
+			t.Fatalf("settle %s = %v, %v", id, ok, err)
+		}
+	}
+}
+
+// versionBeforeAdminRequestOrder is the migration just before the one that
+// adds chat.admin_requests.seq, found by name so a renumbering at rebase needs
+// no edit.
+func versionBeforeAdminRequestOrder(t *testing.T) int {
+	t.Helper()
+	set, err := migrations.Embedded()
+	if err != nil {
+		t.Fatal(err)
+	}
+	prev := 0
+	for _, m := range set.All() {
+		if strings.HasSuffix(m.Name, "_admin_request_order") {
+			if prev == 0 {
+				t.Fatal("the admin_request_order migration has no predecessor")
+			}
+			return prev
+		}
+		prev = m.Version
+	}
+	t.Fatal("no admin_request_order migration in the embedded set")
+	return 0
+}
+
+// A chat whose requests wait behind one that is still running (a long
+// transfer, or a claim a stopped server left) does not fill the batch: the
+// requests other chats can carry out now are listed first.
+func TestAdminRequests_WaitingRequestsLeaveTheBatchToOtherChats(t *testing.T) {
+	t.Parallel()
+	s := newTestStore(t)
+	seedAccount(t, s, "owner@client.example")
+	ctx := context.Background()
+	busy, err := s.CreateConversation(ctx, "owner@client.example", "Busy", "victoria", "m1", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	quiet, err := s.CreateConversation(ctx, "owner@client.example", "Quiet", "victoria", "m1", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stop := func(conv string) AdminRequest {
+		t.Helper()
+		r, err := s.CreateAdminRequest(ctx, AdminRequestInput{Actor: cliAdmin, Kind: AdminRequestStop, ConversationID: conv, Reason: "r"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	running := stop(busy.ID)
+	if ok, err := s.ClaimAdminRequest(ctx, running.ID); err != nil || !ok {
+		t.Fatalf("claim = %v, %v", ok, err)
+	}
+	for range 25 {
+		stop(busy.ID)
+	}
+	ready := stop(quiet.ID)
+	pending, err := s.ListPendingAdminRequests(ctx, 20)
+	if err != nil || len(pending) != 1 || pending[0].ID != ready.ID {
+		ids := make([]string, 0, len(pending))
+		for _, r := range pending {
+			ids = append(ids, r.ConversationID)
+		}
+		t.Fatalf("batch = %d requests for chats %v, %v; want only the quiet chat's %s", len(pending), ids, err, ready.ID)
+	}
+}
+
+// Two server processes (or the browser path and the scheduler sweep) can
+// drain the same batch at once. One that finds an earlier request claimed by
+// the other must not go on to carry out a later one for the same chat while
+// the earlier one is still running.
+func TestAdminRequests_NoneOvertakesAnEarlierOneForItsChat(t *testing.T) {
+	t.Parallel()
+	s := newTestStore(t)
+	seedAccount(t, s, "owner@client.example")
+	ctx := context.Background()
+	c, err := s.CreateConversation(ctx, "owner@client.example", "W", "victoria", "m1", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := s.CreateConversation(ctx, "owner@client.example", "Other", "victoria", "m1", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mk := func(conv, kind, payload string) AdminRequest {
+		t.Helper()
+		r, err := s.CreateAdminRequest(ctx, AdminRequestInput{Actor: cliAdmin, Kind: kind, ConversationID: conv, Payload: payload, Reason: "r"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	archive := mk(c.ID, AdminRequestArchive, "archive")
+	unarchive := mk(c.ID, AdminRequestArchive, "unarchive")
+	msg := mk(c.ID, AdminRequestMessage, "after the restore")
+	elsewhere := mk(other.ID, AdminRequestStop, "")
+
+	// Process A claims the archive and is still carrying it out.
+	if ok, err := s.ClaimAdminRequest(ctx, archive.ID); err != nil || !ok {
+		t.Fatalf("claim archive = %v, %v", ok, err)
+	}
+	// Process B loses that claim and moves on down the batch: nothing later
+	// for this chat may start, and nothing is settled by trying.
+	if ok, err := s.ClaimAdminRequest(ctx, unarchive.ID); err != nil || ok {
+		t.Fatalf("claim unarchive while the archive runs = %v, %v; want it to wait", ok, err)
+	}
+	if _, ok, err := s.QueueAdminMessage(ctx, msg.ID); err != nil || ok {
+		t.Fatalf("queue message while the archive runs = %v, %v; want it to wait", ok, err)
+	}
+	for _, id := range []string{unarchive.ID, msg.ID} {
+		if r, err := s.GetAdminRequest(ctx, id); err != nil || r.State != AdminRequestPending {
+			t.Fatalf("request %s = %+v, %v; want it still pending", id, r, err)
+		}
+	}
+	// Another chat's request does not wait.
+	if ok, err := s.ClaimAdminRequest(ctx, elsewhere.ID); err != nil || !ok {
+		t.Fatalf("claim on another chat = %v, %v", ok, err)
+	}
+
+	// Once the archive settles, the unarchive is next; the message still
+	// waits for it, and a failed request releases the queue like a done one.
+	if ok, err := s.FinishAdminRequest(ctx, archive.ID, AdminRequestDone, "archived the chat"); err != nil || !ok {
+		t.Fatalf("finish archive = %v, %v", ok, err)
+	}
+	if ok, err := s.ClaimAdminRequest(ctx, unarchive.ID); err != nil || !ok {
+		t.Fatalf("claim unarchive after the archive = %v, %v", ok, err)
+	}
+	if _, ok, err := s.QueueAdminMessage(ctx, msg.ID); err != nil || ok {
+		t.Fatalf("queue message while the unarchive runs = %v, %v; want it to wait", ok, err)
+	}
+	if ok, err := s.FinishAdminRequest(ctx, unarchive.ID, AdminRequestFailed, "archive failed"); err != nil || !ok {
+		t.Fatalf("finish unarchive = %v, %v", ok, err)
+	}
+	if row, ok, err := s.QueueAdminMessage(ctx, msg.ID); err != nil || !ok || row.ID == "" {
+		t.Fatalf("queue message after both = %+v, %v, %v", row, ok, err)
 	}
 }
 

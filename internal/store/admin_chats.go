@@ -797,6 +797,18 @@ type AdminRequestInput struct {
 	Reason  string
 }
 
+// adminRequestCreateLockSQL takes the per-chat lock request creation holds
+// until it commits ($1 is the chat's id). seq is assigned when the row is
+// inserted, not when it commits, so without it two requests for one chat
+// written at the same moment could commit in the other order: while the
+// earlier one is still uncommitted, a consumer would not see it, take the
+// later one for the chat's next, and the earlier one, once committed, would
+// have nothing before it pending or running and run alongside. Holding the
+// lock from before the insert to the commit means a chat's requests are
+// numbered and committed one after another, so every request with a lower
+// seq is visible wherever a later one is.
+const adminRequestCreateLockSQL = `SELECT pg_advisory_xact_lock(hashtext('admin_requests'), hashtext($1))`
+
 // CreateAdminRequest validates and records a request for the server to carry
 // out. The chat must exist; a message also needs a chat that is not archived
 // or Lockdown.
@@ -862,6 +874,9 @@ func (s *Store) CreateAdminRequest(ctx context.Context, in AdminRequestInput) (A
 		return AdminRequest{}, err
 	}
 	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, adminRequestCreateLockSQL, r.ConversationID); err != nil {
+		return AdminRequest{}, err
+	}
 	if _, err := tx.ExecContext(ctx,
 		`INSERT INTO chat.admin_requests (id, created_at, updated_at, actor, via, kind, conversation_id, payload, reason, state)
 		 VALUES ($1, $2, $2, $3, $4, $5, $6, $7, $8, 'pending')`,
@@ -906,12 +921,35 @@ func (s *Store) GetAdminRequest(ctx context.Context, id string) (AdminRequest, e
 	return r, err
 }
 
-// ListPendingAdminRequests returns pending requests, oldest first.
+// adminRequestWaitsSQL is true while an earlier request for the same chat
+// (lower seq) is still pending or running. A request is claimed or queued
+// only once it is false, so the requests for one chat are carried out one at
+// a time, in the order they were made, however many consumers drain them: a
+// server process that loses the claim on an earlier request (another process
+// is carrying it out) cannot go on to a later one for that chat. Settled
+// states are final, so once this is false for a request it stays false.
+// Requests for one chat are committed in seq order (adminRequestCreateLockSQL),
+// so an earlier one is never hidden from this check by a transaction still
+// in flight. Requests for different chats do not wait for each other. The
+// column refs name the request being checked "r".
+const adminRequestWaitsSQL = `EXISTS (SELECT 1 FROM chat.admin_requests e
+	WHERE e.conversation_id = r.conversation_id AND e.seq < r.seq AND e.state IN ('pending', 'running'))`
+
+// ListPendingAdminRequests returns the pending requests that can be carried
+// out now: each chat's next one, the earliest still pending with nothing
+// before it pending or running (adminRequestWaitsSQL). The ones behind it
+// are left out before the limit applies, so a chat with a long backlog, or
+// one waiting behind a running transfer, cannot fill the batch and hold up
+// other chats; they are listed in turn as the ones before them settle
+// (ExecuteAdminRequests lists again within its pass). The order is seq,
+// which the database assigns on insert (migration 0216): created_at holds
+// whole seconds and the id is random, so requests made in the same second
+// would otherwise be carried out in any order.
 func (s *Store) ListPendingAdminRequests(ctx context.Context, limit int) ([]AdminRequest, error) {
 	if limit <= 0 {
 		limit = 20
 	}
-	rows, err := s.db.QueryContext(ctx, adminRequestSelect+` WHERE r.state = 'pending' ORDER BY r.created_at, r.id LIMIT $1`, limit)
+	rows, err := s.db.QueryContext(ctx, adminRequestSelect+` WHERE r.state = 'pending' AND NOT `+adminRequestWaitsSQL+` ORDER BY r.seq LIMIT $1`, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -930,10 +968,13 @@ func (s *Store) ListPendingAdminRequests(ctx context.Context, limit int) ([]Admi
 // ClaimAdminRequest marks a pending request running for the caller, so a stop,
 // transfer or archive is carried out by exactly one server process (the
 // browser path and the scheduler sweep may both reach it). It reports false
-// when the request was no longer pending.
+// when the request was no longer pending, or when it waits behind an earlier
+// request for its chat (adminRequestWaitsSQL); that one stays pending for a
+// later pass.
 func (s *Store) ClaimAdminRequest(ctx context.Context, id string) (bool, error) {
 	res, err := s.db.ExecContext(ctx,
-		`UPDATE chat.admin_requests SET state = 'running', updated_at = $2 WHERE id = $1 AND state = 'pending'`,
+		`UPDATE chat.admin_requests r SET state = 'running', updated_at = $2
+		  WHERE r.id = $1 AND r.state = 'pending' AND NOT `+adminRequestWaitsSQL,
 		id, time.Now().Unix())
 	if err != nil {
 		return false, err
@@ -1028,7 +1069,9 @@ func AdminMessageInputText(adminEmail, ownerEmail, text string) string {
 // request's row lock, so a request is queued exactly once however many
 // server processes deliver it. The caller (the running server, which owns
 // the acceptance counter) then drains the chat's queue. It returns the row,
-// or ok=false when the request was no longer pending.
+// or ok=false when the request was no longer pending or waits behind an
+// earlier request for its chat (adminRequestWaitsSQL: a stop recorded first
+// must not cancel it, an archive recorded first must refuse it).
 func (s *Store) QueueAdminMessage(ctx context.Context, requestID string) (row InputQueueRow, ok bool, err error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -1036,10 +1079,12 @@ func (s *Store) QueueAdminMessage(ctx context.Context, requestID string) (row In
 	}
 	defer func() { _ = tx.Rollback() }()
 	var r AdminRequest
+	var waits bool
 	err = tx.QueryRowContext(ctx,
-		`SELECT id, actor, kind, conversation_id, payload, state FROM chat.admin_requests WHERE id = $1 FOR UPDATE`, requestID).
-		Scan(&r.ID, &r.Actor, &r.Kind, &r.ConversationID, &r.Payload, &r.State)
-	if errors.Is(err, sql.ErrNoRows) || (err == nil && r.State != AdminRequestPending) {
+		`SELECT r.id, r.actor, r.kind, r.conversation_id, r.payload, r.state, `+adminRequestWaitsSQL+`
+		   FROM chat.admin_requests r WHERE r.id = $1 FOR UPDATE OF r`, requestID).
+		Scan(&r.ID, &r.Actor, &r.Kind, &r.ConversationID, &r.Payload, &r.State, &waits)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && (r.State != AdminRequestPending || waits)) {
 		return InputQueueRow{}, false, nil
 	}
 	if err != nil {

@@ -53,7 +53,26 @@ view and pinned notes are [ADR-0117](adr/0117-helping-a-chats-people.md)). Opera
   include tool calls.
 - **Message, stop, transfer.** These are recorded in `chat.admin_requests` and
   carried out by the running server: on the scheduler pass for the CLI, at once
-  for the browser.
+  for the browser. A chat's requests are carried out one at a time, in the
+  order they were made: by a sequence number the database assigns on insert
+  (`seq`, migration 0216; `created_at` holds whole seconds and the id is
+  random, so neither orders two requests made in the same second). The
+  migration numbers the requests already recorded in the order the previous
+  release carried them out (`created_at`, then id), so requests still pending
+  at the upgrade keep their order. A request
+  is claimed or queued only when no earlier request for its chat is still
+  pending or running, so a second server process, or the browser path
+  racing the scheduler sweep, cannot overtake one that is under way. One
+  that waits stays pending for a later pass (and expires after 15 minutes
+  like any other); a browser archive that waits answers 202 with the
+  request, and the page follows it. Requests for different chats do not
+  wait for each other: the pass lists only each chat's next request, so a
+  chat with a backlog cannot fill its batch, and lists again after carrying
+  requests out. A pass carries out at most 20 requests (`adminRequestBatch`),
+  so a longer backlog takes more than one pass. Two requests for one chat
+  made at the same moment are written one after the other (a per-chat lock
+  held until each commits), so the later one is never carried out while the
+  earlier one is still being written.
   - A message becomes a queue row of mode `admin`. It runs as the owner, in
     Manual approvals whatever the chat's mode, with the administrator
     recorded on the entry (`admin_email`), kind `admin_message`. The owner
@@ -173,6 +192,12 @@ view and pinned notes are [ADR-0117](adr/0117-helping-a-chats-people.md)). Opera
   with the owner on purpose (ADR-0115).
 - No bulk delete; the storage clean-up on Settings → Admin → Server covers
   old unused chats in bulk.
+- A request still running an hour after it was claimed is settled as
+  interrupted by the scheduler pass (`adminRequestStaleAfter`), which judges
+  by age alone, so one a server is still carrying out (a long transfer) is
+  settled too, and the chat's next request can then start alongside it.
+  Settling only requests no server is carrying out (a lease the executing
+  server renews) is not built yet.
 - An open chat tab does not refresh live when an administrator posts a notice
   or changes a setting; the change shows on the next load or turn.
 - No bulk actions (the same message, note or patrol edit across many chats).
