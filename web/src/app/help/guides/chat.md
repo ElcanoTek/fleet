@@ -1764,7 +1764,10 @@ and are paused, because a patrol runs with its owner's connectors: the new
 owner presses **Resume** in the Patrol bar to start them again. The chat
 becomes private to the new owner (team sharing, Multiplayer mode and any
 public link are turned off, and approval mode goes back to **Manual**), and
-you lose access to it unless they share it with you. An archived or Lockdown
+you lose access to it unless they share it with you. Nothing in it continues
+by itself for the new owner: queued messages are cancelled, and deciding an
+approval card that was waiting no longer makes the assistant carry on by
+itself, so they send a message to continue. An archived or Lockdown
 chat can't be transferred, and a chat with a turn running has to finish or be
 stopped first. An admin can also transfer a teammate's shared chat from
 its `⋮` menu.

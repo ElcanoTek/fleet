@@ -156,6 +156,83 @@ func assertTransferredPatrols(ctx context.Context, t *testing.T, s *Store, convI
 	}
 }
 
+// An armed approval card is a turn fleet would start on its own once the card
+// is settled (docs/RESUME-AFTER-APPROVAL.md). A transfer drops every one in the
+// chat, as it cancels every queued input: the new owner's earlier cards from
+// taking part in the chat included, so a card that times out after the
+// transfer, or one settled just before it, starts no turn the new owner did
+// not ask for.
+func TestTransferConversationDropsArmedApprovalResumes(t *testing.T) {
+	t.Parallel()
+
+	s := newTestStore(t)
+	ctx := context.Background()
+	const from, to = "owner@x.com", "next@x.com"
+	seedAccount(t, s, from, to)
+	conv, err := s.CreateConversation(ctx, from, "Deals", "victoria", "", false)
+	if err != nil {
+		t.Fatalf("CreateConversation: %v", err)
+	}
+	if _, err := s.SetConversationMultiplayer(ctx, from, conv.ID, true, []string{to}, nil); err != nil {
+		t.Fatalf("SetConversationMultiplayer: %v", err)
+	}
+	stage := func(user, tool string) *Approval {
+		t.Helper()
+		a, err := s.CreateApproval(ctx, conv.ID, user, tool, "call_"+tool, `{}`, 0, ApprovalSeat{})
+		if err != nil {
+			t.Fatalf("CreateApproval: %v", err)
+		}
+		if ok, err := s.ArmApprovalResume(ctx, user, a.ID, false); err != nil || !ok {
+			t.Fatalf("ArmApprovalResume = %t, %v", ok, err)
+		}
+		return a
+	}
+	// The new owner's cards from taking part: one still waiting, one they
+	// declined a moment before the transfer (its resume not yet decided).
+	waiting := stage(to, "mcp_deals_update_deal")
+	declined := stage(to, "mcp_deals_pause_deal")
+	if ok, err := s.ClaimApproval(ctx, to, declined.ID, "rejected", "User declined this action."); err != nil || !ok {
+		t.Fatalf("decline = %t, %v", ok, err)
+	}
+	// The previous owner's card, approved and done.
+	approved := stage(from, "mcp_deals_create_deal")
+	if ok, err := s.ClaimApproval(ctx, from, approved.ID, "approved", ApprovalExecutingSentinel); err != nil || !ok {
+		t.Fatalf("approve = %t, %v", ok, err)
+	}
+	if err := s.SetApprovalResult(ctx, from, approved.ID, "deal created", false); err != nil {
+		t.Fatalf("SetApprovalResult: %v", err)
+	}
+
+	if _, err := s.TransferConversation(ctx, from, conv.ID, to); err != nil {
+		t.Fatalf("TransferConversation: %v", err)
+	}
+	claim := func(when string) {
+		t.Helper()
+		res, err := s.ClaimApprovalResume(ctx, ApprovalResumeRequest{ConversationID: conv.ID, MaxPerHour: 10, MaxPending: 20})
+		if err != nil {
+			t.Fatalf("ClaimApprovalResume %s: %v", when, err)
+		}
+		if res.Input != nil || len(res.Claimed) != 0 {
+			t.Fatalf("ClaimApprovalResume %s = %+v (input %+v); want no turn started in the transferred chat", when, res, res.Input)
+		}
+	}
+	claim("after the transfer")
+	// The waiting card is still the new owner's to decide; it just times out.
+	if ok, err := s.ClaimApproval(ctx, to, waiting.ID, "rejected", "Approval timed out, auto-denied."); err != nil || !ok {
+		t.Fatalf("time out = %t, %v", ok, err)
+	}
+	claim("after the waiting card timed out")
+
+	if rows := resumeRows(t, s, conv.ID); len(rows) != 0 {
+		t.Errorf("resume rows = %+v; want none", rows)
+	}
+	for _, c := range []struct{ user, id string }{{to, waiting.ID}, {to, declined.ID}, {from, approved.ID}} {
+		if a, err := s.GetApproval(ctx, c.user, c.id); err != nil || a == nil || a.ResumeState != ApprovalResumeDropped {
+			t.Errorf("card %s = %+v (err %v); want its resume dropped", c.id, a, err)
+		}
+	}
+}
+
 func TestTransferConversationRefusals(t *testing.T) {
 	t.Parallel()
 
