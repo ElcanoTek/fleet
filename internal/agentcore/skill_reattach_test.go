@@ -96,6 +96,12 @@ func TestSkillFileReads(t *testing.T) {
 		{"bash compound command keeps no text", call("bash", bashInput("ls user-skills; wc -c "+testSkillPath+"; cat "+testSkillPath)), text(bashOutput(0, "listing\n"+testSkillText)), []string{testSkillPath}, ""},
 		{"bash two skills", call("bash", bashInput("cat skills/a/SKILL.md skills/b/SKILL.md")), text(bashOutput(0, "both")), []string{"skills/a/SKILL.md", "skills/b/SKILL.md"}, ""},
 		{"run_python read keeps no text", call("run_python", `{"code":"print(open('`+testSkillPath+`').read())"}`), text(`{"status":"success","output":"..."}`), []string{testSkillPath}, ""},
+		{"view_file of an unusually named bundle skill", call("view_file", viewFileInput("skills/_audit/SKILL.md")), text("rules"), []string{"skills/_audit/SKILL.md"}, "rules"},
+		{"view_file of a skill named with a space", call("view_file", viewFileInput("skills/deal check/SKILL.md")), text("rules"), []string{"skills/deal check/SKILL.md"}, "rules"},
+		{"view_file of a non-ASCII skill name", call("view_file", viewFileInput("skills/évaluation/SKILL.md")), text("rules"), []string{"skills/évaluation/SKILL.md"}, "rules"},
+		{"bash plain cat of a quoted name with a space", call("bash", bashInput(`cat "skills/deal check/SKILL.md"`)), text(bashOutput(0, "rules")), []string{"skills/deal check/SKILL.md"}, "rules"},
+		{"run_python of a quoted name with a space", call("run_python", `{"code":"open('skills/deal check/SKILL.md').read()"}`), text("ok"), []string{"skills/deal check/SKILL.md"}, ""},
+		{"a parent directory is not a skill name", call("view_file", viewFileInput("skills/../SKILL.md")), text("x"), nil, ""},
 		{"other tools do not count", call("propose_skill", `{"path":"`+testSkillPath+`"}`), text("staged"), nil, ""},
 	}
 	for _, tc := range cases {
@@ -272,7 +278,7 @@ func TestSkillFilesToReattach_NewestFirstCaps(t *testing.T) {
 		path := "skills/s" + string(rune('a'+i)) + "/SKILL.md"
 		dropped = append(dropped, skillExchange("c"+string(rune('a'+i)), "view_file", viewFileInput(path), "rules "+path)...)
 	}
-	got := skillFilesToReattach(dropped, nil)
+	got := skillFilesToReattach(dropped, nil, maxReattachedSkillsBytes)
 	if len(got) != maxReattachedSkills+2 {
 		t.Fatalf("every skill must be named, want %d, got %d", maxReattachedSkills+2, len(got))
 	}
@@ -296,7 +302,7 @@ func TestSkillFilesToReattach_NewestFirstCaps(t *testing.T) {
 	// A later read without text keeps the earlier whole copy.
 	mixed := append(skillExchange("a", "view_file", viewFileInput(testSkillPath), testSkillText),
 		skillExchange("b", "run_python", `{"code":"open('`+testSkillPath+`')"}`, "ok")...)
-	got = skillFilesToReattach(mixed, nil)
+	got = skillFilesToReattach(mixed, nil, maxReattachedSkillsBytes)
 	if len(got) != 1 || got[0].text != testSkillText {
 		t.Fatalf("a whole copy must survive a later partial read: %+v", got)
 	}
@@ -351,7 +357,7 @@ func TestWindowCompactionFutile_DiscountsCarriedSkillText(t *testing.T) {
 	summary := fantasy.NewUserMessage(compactionSummaryPrefix + "] short" +
 		renderSkillReattachBlock([]skillFileCopy{{path: testSkillPath, text: strings.Repeat("s", 40000)}}))
 	msgs := skillHistory(skillHead("HEAD"), []fantasy.Message{summary}, skillExchange("big", "fetch", `{}`, strings.Repeat("d", 40000)))
-	if !windowCompactionFutile(msgs) {
+	if !windowCompactionFutile(msgs, maxReattachedSkillsBytes) {
 		t.Fatal("dropping a summary that is mostly carried skill text frees nothing: must be futile")
 	}
 }
@@ -437,7 +443,34 @@ func TestWindowCompactionFutile_CountsCopiesTheKeptPartMakesRedundant(t *testing
 		renderSkillReattachBlock([]skillFileCopy{{path: testSkillPath, text: big}}))
 	msgs := skillHistory(skillHead("HEAD"), []fantasy.Message{summary},
 		skillExchange("re", "view_file", viewFileInput(testSkillPath), big))
-	if windowCompactionFutile(msgs) {
+	if windowCompactionFutile(msgs, maxReattachedSkillsBytes) {
 		t.Fatal("a copy the kept part makes redundant is gain: must not be futile")
+	}
+}
+
+func TestSkillReattachBudget_FollowsTheModelWindow(t *testing.T) {
+	window := 65536
+	small := skillReattachBudget(windowModel(window))
+	if small >= maxReattachedSkillsBytes || small > int(float64(window)*skillReattachWindowShare)*skillReattachBytesPerToken {
+		t.Fatalf("a 64K window must get a smaller budget, got %d", small)
+	}
+	if got := skillReattachBudget(windowModel(1_000_000)); got != maxReattachedSkillsBytes {
+		t.Fatalf("a large window keeps the fixed cap, got %d", got)
+	}
+	// Over the budget, a skill is a re-read note, not a copy.
+	text := strings.Repeat("r", small+1)
+	got := skillFilesToReattach(skillExchange("a", "view_file", viewFileInput(testSkillPath), text), nil, small)
+	if len(got) != 1 || got[0].text != "" {
+		t.Fatalf("a skill over the window budget must be a re-read note: %+v", got)
+	}
+}
+
+// windowModel is a model whose context window is declared as tokens.
+func windowModel(tokens int) fantasy.LanguageModel {
+	return &providerNamedModel{
+		LanguageModel:       &mockModel{},
+		providerName:        "local",
+		providerType:        ProviderTypeAnthropic,
+		contextWindowTokens: tokens,
 	}
 }

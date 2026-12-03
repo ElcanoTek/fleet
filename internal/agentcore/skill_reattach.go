@@ -54,8 +54,16 @@ const (
 	// (docs/SKILLS.md); the largest on the estate is under 30 KB.
 	maxReattachedSkillBytes = 64 << 10
 	// maxReattachedSkillsBytes caps the kept text of all skill files in one
-	// summary, newest first; the rest are kept as re-read notes.
+	// summary, newest first; the rest are kept as re-read notes. A smaller
+	// model gets less (skillReattachBudget).
 	maxReattachedSkillsBytes = 128 << 10
+	// skillReattachWindowShare is the share of the active model's context
+	// window the kept skill text may take, so a compaction meant to relieve
+	// pressure never refills the window with skill text.
+	skillReattachWindowShare = 0.10
+	// skillReattachBytesPerToken sizes that share in bytes, low on purpose:
+	// text that is not English costs more tokens per byte.
+	skillReattachBytesPerToken = 3
 	// maxReattachedSkills caps how many skill files one summary keeps the text
 	// of, newest first; the rest are named as re-read notes, which do not
 	// count toward it.
@@ -63,16 +71,35 @@ const (
 )
 
 // skillFilePattern finds a skill file path as the roster names it, relative to
-// the conversation workspace: skills/<name>/SKILL.md (the bundle's skills,
-// linked into the workspace) or user-skills/<name>/SKILL.md, optionally after
-// "./". Only the workspace's own skill roots count: the character before the
-// path must not continue a path, so repo/skills/x/SKILL.md (some other file
-// that happens to be named like a skill), ../skills/x/SKILL.md and
+// the conversation workspace: skills/<dir>/SKILL.md (the bundle's skills,
+// linked into the workspace) or user-skills/<dir>/SKILL.md, optionally after
+// "./". <dir> is any one path segment without whitespace or quotes: the bundle
+// loader admits any directory name (an unusual one only draws a warning), so
+// this matches what the roster can advertise rather than the naming standard.
+// A name with whitespace is found when quoted (quotedSkillPaths) or given to
+// view_file. Only the workspace's own skill roots count: the character before
+// the path must not continue a path, so repo/skills/x/SKILL.md (some other
+// file that happens to be named like a skill), ../skills/x/SKILL.md and
 // my-skills/x/SKILL.md are not skills, and neither is an absolute path. The
 // character after it must not continue the path either (SKILL.md.bak); that
 // check is in skillFilePaths, because RE2 has no lookahead and a consumed
 // trailing character would hide the next path's leading one.
-var skillFilePattern = regexp.MustCompile(`(?:^|[^A-Za-z0-9_./-])(?:\./)?((?:user-)?skills/[A-Za-z0-9][A-Za-z0-9._-]*/SKILL\.md)`)
+var skillFilePattern = regexp.MustCompile(`(?:^|[^A-Za-z0-9_./-])(?:\./)?((?:user-)?skills/[^/\s"'` + "`" + `\\]+/SKILL\.md)`)
+
+// exactSkillPathPattern is a whole string that is one workspace skill path.
+var exactSkillPathPattern = regexp.MustCompile(`^(?:\./)?((?:user-)?skills/([^/]+)/SKILL\.md)$`)
+
+// quotedStringPattern finds single- or double-quoted strings on one line.
+var quotedStringPattern = regexp.MustCompile(`'([^'\n]*)'|"([^"\n]*)"`)
+
+// exactSkillPath is s as a workspace skill path when the whole of s is one.
+func exactSkillPath(s string) (string, bool) {
+	m := exactSkillPathPattern.FindStringSubmatch(s)
+	if m == nil || m[2] == "." || m[2] == ".." {
+		return "", false
+	}
+	return m[1], true
+}
 
 // plainCatPattern matches a bash command that only prints one file.
 var plainCatPattern = regexp.MustCompile(`^\s*cat\s+(?:'([^']+)'|"([^"]+)"|(\S+))\s*;?\s*$`)
@@ -102,14 +129,24 @@ func skillFilePaths(s string) []string {
 	}
 	var out []string
 	seen := map[string]bool{}
+	add := func(p string) {
+		if !seen[p] {
+			seen[p] = true
+			out = append(out, p)
+		}
+	}
 	for _, m := range skillFilePattern.FindAllStringSubmatchIndex(s, -1) {
 		if end := m[3]; end < len(s) && isPathByte(s[end]) {
 			continue
 		}
-		p := s[m[2]:m[3]]
-		if !seen[p] {
-			seen[p] = true
-			out = append(out, p)
+		if p, ok := exactSkillPath(s[m[2]:m[3]]); ok {
+			add(p)
+		}
+	}
+	// A quoted argument may hold a name with whitespace the pattern cannot.
+	for _, m := range quotedStringPattern.FindAllStringSubmatch(s, -1) {
+		if p, ok := exactSkillPath(m[1] + m[2]); ok {
+			add(p)
 		}
 	}
 	return out
@@ -135,11 +172,11 @@ func skillFileReads(call fantasy.ToolCallPart, result fantasy.ToolResultOutputCo
 		if json.Unmarshal([]byte(call.Input), &in) != nil {
 			return nil
 		}
-		paths := skillFilePaths(in.Path)
-		if len(paths) != 1 || (in.Path != paths[0] && in.Path != "./"+paths[0]) {
+		path, ok := exactSkillPath(in.Path)
+		if !ok {
 			return nil
 		}
-		c := skillFileCopy{path: paths[0]}
+		c := skillFileCopy{path: path}
 		if in.Offset == 0 {
 			if text, ok := wholeResultText(result); ok {
 				if i := strings.LastIndex(text, "\n\n(file metadata: sha256="); i >= 0 {
@@ -185,13 +222,23 @@ func skillFileReads(call fantasy.ToolCallPart, result fantasy.ToolResultOutputCo
 	return nil
 }
 
+// skillFileReadPaths is the skill files a call reads, from its decoded input.
+func skillFileReadPaths(call fantasy.ToolCallPart) []string {
+	reads := skillFileReads(call, nil)
+	out := make([]string, 0, len(reads))
+	for _, c := range reads {
+		out = append(out, c.path)
+	}
+	return out
+}
+
 // isSkillFileRead reports whether a call reads a skill file (see
 // skillFileReads). Elision keeps such results whole: a skill's instructions
 // are what the run is following, not data it can fetch again unprompted.
 func isSkillFileRead(call fantasy.ToolCallPart) bool {
 	switch call.ToolName {
 	case "view_file", toolNameBash, toolNameRunPython:
-		return strings.Contains(call.Input, "SKILL.md") && len(skillFilePaths(call.Input)) > 0
+		return len(skillFileReadPaths(call)) > 0
 	}
 	return false
 }
@@ -203,8 +250,8 @@ func isPlainCatOf(command, path string) bool {
 	if m == nil {
 		return false
 	}
-	arg := m[1] + m[2] + m[3]
-	return arg == path || arg == "./"+path
+	arg, ok := exactSkillPath(m[1] + m[2] + m[3])
+	return ok && arg == path
 }
 
 // wholeResultText is a tool result's text when it is a successful, uncut text
@@ -274,12 +321,21 @@ func skillFileCopiesIn(messages []fantasy.Message) []skillFileCopy {
 	return out
 }
 
+// skillReattachBudget is how many bytes of skill text one summary may carry
+// for a run on model: skillReattachWindowShare of its context window, at most
+// maxReattachedSkillsBytes. On a 64K-token window that is about 19 KB; from
+// a 450K-token window up, the fixed cap.
+func skillReattachBudget(model fantasy.LanguageModel) int {
+	window := contextWindowForActiveModel(model)
+	return min(maxReattachedSkillsBytes, int(float64(window)*skillReattachWindowShare)*skillReattachBytesPerToken)
+}
+
 // skillFilesToReattach picks what a compaction summary keeps: the skill files
 // the dropped messages read or carried, newest copy of each, minus files the
 // kept messages still show in full. Within the caps (newest first) a file
 // keeps its text; every file past them is still named, as a re-read note, so
 // no skill the run was following drops out of the summary.
-func skillFilesToReattach(dropped, kept []fantasy.Message) []skillFileCopy {
+func skillFilesToReattach(dropped, kept []fantasy.Message, budget int) []skillFileCopy {
 	all := skillFileCopiesIn(dropped)
 	if len(all) == 0 {
 		return nil
@@ -312,7 +368,7 @@ func skillFilesToReattach(dropped, kept []fantasy.Message) []skillFileCopy {
 	// Only full copies count toward the caps: a re-read note costs one line,
 	// and letting notes take copy slots would demote newer full copies.
 	out := make([]skillFileCopy, 0, len(order))
-	budget, full := maxReattachedSkillsBytes, 0
+	full := 0
 	for _, p := range order {
 		c := byPath[p]
 		if full >= maxReattachedSkills || len(c.text) > maxReattachedSkillBytes || len(c.text) > budget {
@@ -480,9 +536,9 @@ func keptSkillPaths(summaryText string) []string {
 }
 
 // withSkillsReattached appends the block for dropped (minus what kept still
-// shows) to summary. The summary stays one user text message.
-func withSkillsReattached(summary fantasy.Message, dropped, kept []fantasy.Message) fantasy.Message {
-	block := renderSkillReattachBlock(skillFilesToReattach(dropped, kept))
+// shows), within budget bytes of skill text, to summary. The summary stays one user text message.
+func withSkillsReattached(summary fantasy.Message, dropped, kept []fantasy.Message, budget int) fantasy.Message {
+	block := renderSkillReattachBlock(skillFilesToReattach(dropped, kept, budget))
 	if block == "" {
 		return summary
 	}
@@ -526,8 +582,8 @@ func withoutSkillReattachBlocks(messages []fantasy.Message) []fantasy.Message {
 // dropped would attach to its summary, given kept: the block it would
 // actually render, so a copy kept no longer needs (the kept part shows a newer
 // read) is not counted. That text comes straight back, so it frees nothing.
-func skillReattachTokens(dropped, kept []fantasy.Message) int {
-	block := renderSkillReattachBlock(skillFilesToReattach(dropped, kept))
+func skillReattachTokens(dropped, kept []fantasy.Message, budget int) int {
+	block := renderSkillReattachBlock(skillFilesToReattach(dropped, kept, budget))
 	if block == "" {
 		return 0
 	}

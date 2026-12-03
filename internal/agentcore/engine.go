@@ -445,7 +445,7 @@ func (e *engine) compactionSummary(ctx context.Context, dropped, kept []fantasy.
 		summary = fantasy.NewUserMessage(fmt.Sprintf("%s] %d earlier messages %s",
 			compactionSummaryPrefix, len(dropped), reason))
 	}
-	return withSkillsReattached(summary, dropped, kept)
+	return withSkillsReattached(summary, dropped, kept, skillReattachBudget(e.currentModel()))
 }
 
 // spliceCompaction is the head + summary + kept splice both compaction paths
@@ -775,7 +775,10 @@ const windowCompactionMinGainFraction = 0.05
 // summaries of that summary in twelve minutes, each pause dropping one message
 // and none relieving the pressure, before a later cut reached the turn's own
 // work. Such a compaction is not bought; the caller treats it as stalled.
-func windowCompactionFutile(messages []fantasy.Message) bool {
+//
+// skillBudget is the bytes of skill text the summary may carry
+// (skillReattachBudget for the run's model).
+func windowCompactionFutile(messages []fantasy.Message, skillBudget int) bool {
 	head, midpoint, ok := proactiveSplit(messages)
 	if !ok {
 		return false
@@ -794,7 +797,7 @@ func windowCompactionFutile(messages []fantasy.Message) bool {
 	// carrying a long skill would look worth compacting forever. Only the text
 	// it would really carry counts, so a copy the kept part makes redundant
 	// still counts as gain.
-	gain := estimateModelMessagesTokens(sent[:midpoint]) - skillReattachTokens(sent[:midpoint], sent[midpoint:])
+	gain := estimateModelMessagesTokens(sent[:midpoint]) - skillReattachTokens(sent[:midpoint], sent[midpoint:], skillBudget)
 	return float64(gain) < windowCompactionMinGainFraction*float64(total)
 }
 
@@ -1001,7 +1004,7 @@ func (e *engine) checkContextPressure(ctx context.Context, messages []fantasy.Me
 			}
 		}
 		res := proactiveCompactResult{messages: messages}
-		if !windowCompactionFutile(messages) {
+		if !windowCompactionFutile(messages, skillReattachBudget(e.currentModel())) {
 			res = e.proactiveCompactKeeping(ctx, summarize, messages)
 		}
 		if res.compacted {

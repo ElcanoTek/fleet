@@ -92,8 +92,9 @@ Now every compaction, reactive or proactive, chat or scheduled
 - **Appends each skill file's full text to its summary**, for every
   `skills/<name>/SKILL.md` or `user-skills/<name>/SKILL.md` that the
   summarized-away messages read by its workspace-relative path, as the roster
-  names it (a file elsewhere that is merely named like one, such as
-  `repo/skills/x/SKILL.md`, is not a skill), under a `[skill instructions kept through
+  names it, with any directory name the bundle loader admits (a file
+  elsewhere that is merely named like one, such as `repo/skills/x/SKILL.md`,
+  is not a skill), under a `[skill instructions kept through
   compaction]` marker that tells the model the skill wins where the summary
   differs. The framing is length-delimited (each copy's header gives its
   length in bytes, and the block ends with a trailer giving its own), so a
@@ -104,7 +105,8 @@ Now every compaction, reactive or proactive, chat or scheduled
   succeeded. Any other read (a compound command, `run_python`, a paged read,
   a result the output limit or an elision shortened) is kept as a line telling
   the model to read the file again, never as a partial copy. Caps: 64 KB a
-  file, 128 KB and 8 copies a summary, newest first; every skill file past
+  file, 8 copies a summary, and 128 KB a summary or 10% of the active
+  model's context window (at about 3 bytes a token) if smaller, newest first; every skill file past
   them still gets the same re-read line, so none drops out of the summary.
   Re-read lines sit among the copies in the order the files were read and do
   not count toward the caps, so repeated compactions keep the same copies.
