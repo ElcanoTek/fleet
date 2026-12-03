@@ -8,6 +8,7 @@ import { orchestratorApi, type AdoptionReport, type AdoptionUser } from "@/app/s
 import { useCancellableFetch } from "@/app/shared/hooks/useCancellableFetch";
 import { downloadFile } from "@/app/shared/lib/downloadFile";
 import { errorMessage } from "@/app/shared/lib/errorMessage";
+import { GRID_LABEL_GAP, gridLabelGutter } from "./chartAxis";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
@@ -238,39 +239,46 @@ function AdoptionTotalsTiles({ report }: { report: AdoptionReport }) {
 
 // AdoptionTrends — two small multiples over the shared day axis: daily token
 // volume and daily active users. Two measures of different scale, so two
-// charts (one hue each), never a dual-axis overlay.
+// charts (one hue each), never a dual-axis overlay. Both take the gutter of
+// the wider gridline values, so a day sits at the same place in each.
 function AdoptionTrends({ report }: { report: AdoptionReport }) {
+  const tokens = report.daily.map((d) => d.tokens);
+  const users = report.daily.map((d) => d.active_users);
+  const fmtTokens = (v: number) => compact.format(v);
+  const fmtUsers = (v: number) => plain.format(v);
+  const padLeft = gridLabelGutter([...trendGridValues(tokens).map(fmtTokens), ...trendGridValues(users).map(fmtUsers)]);
   return (
     <div className="adoption-trends">
-      <TrendColumns
-        title={tr("Tokens per day")}
-        days={report.days}
-        values={report.daily.map((d) => d.tokens)}
-        fmt={(v) => compact.format(v)}
-      />
-      <TrendColumns
-        title={tr("Active users per day")}
-        days={report.days}
-        values={report.daily.map((d) => d.active_users)}
-        fmt={(v) => plain.format(v)}
-      />
+      <TrendColumns title={tr("Tokens per day")} days={report.days} values={tokens} fmt={fmtTokens} padLeft={padLeft} />
+      <TrendColumns title={tr("Active users per day")} days={report.days} values={users} fmt={fmtUsers} padLeft={padLeft} />
     </div>
   );
 }
 
+// trendGridValues — a trend chart's gridlines: its peak and half of it.
+// Integer measures (active users) get an integer mid gridline — "1.5 users"
+// is not a value this chart can show. Dedupe when rounding collapses them.
+function trendGridValues(values: number[]): number[] {
+  const max = Math.max(...values, 0) || 1;
+  return [...new Set([max, Math.round(max / 2)])].filter((v) => v > 0);
+}
+
 // TrendColumns — one daily magnitude series as thin columns from a zero
 // baseline (the UsagePanel column recipe at small-multiple size): two
-// gridlines, first/last date labels, native tooltips per column.
+// gridlines with their values in a left gutter padLeft wide, first/last date
+// labels, native tooltips per column.
 function TrendColumns({
   title,
   days,
   values,
   fmt,
+  padLeft,
 }: {
   title: string;
   days: string[];
   values: number[];
   fmt: (v: number) => string;
+  padLeft: number;
 }) {
   const W = 360;
   const H = 128;
@@ -280,12 +288,10 @@ function TrendColumns({
   const padBottom = 18;
   const plotH = H - padTop - padBottom;
   const max = Math.max(...values, 0) || 1;
-  const band = W / Math.max(days.length, 1);
-  const barW = Math.min(Math.max(band - 2, 1), 18);
   const y = (v: number) => padTop + plotH - (v / max) * plotH;
-  // Integer measures (active users) get an integer mid gridline — "1.5 users"
-  // is not a value this chart can show. Dedupe when rounding collapses them.
-  const gridValues = [...new Set([max, Math.round(max / 2)])].filter((v) => v > 0);
+  const gridValues = trendGridValues(values);
+  const band = (W - padLeft) / Math.max(days.length, 1);
+  const barW = Math.min(Math.max(band - 2, 1), 18);
   return (
     <div className="adoption-trend">
       <h3 className="usage-subheading">{title}</h3>
@@ -295,21 +301,30 @@ function TrendColumns({
         aria-label={tr("{0}, {1} days, peak {2}", [title, days.length, fmt(max)])}
         viewBox={`0 0 ${W} ${H}`}
       >
+        {/* Gridline values sit in the gutter left of the plot: drawn at the
+            right edge they covered the newest columns. */}
         {gridValues.map((v) => (
           <g key={v}>
-            <line x1={0} y1={y(v)} x2={W} y2={y(v)} className="usage-grid" />
-            <text x={W - 2} y={y(v) - 3} textAnchor="end" className="usage-axis-text">
+            <line x1={padLeft} y1={y(v)} x2={W} y2={y(v)} className="usage-grid" />
+            <text
+              x={padLeft - GRID_LABEL_GAP}
+              y={y(v)}
+              textAnchor="end"
+              dominantBaseline="middle"
+              className="usage-axis-text"
+              data-testid="usage-grid-label"
+            >
               {fmt(v)}
             </text>
           </g>
         ))}
-        <line x1={0} y1={y(0)} x2={W} y2={y(0)} className="usage-grid usage-grid-baseline" />
+        <line x1={padLeft} y1={y(0)} x2={W} y2={y(0)} className="usage-grid usage-grid-baseline" />
         {values.map((v, i) => {
           const h = Math.max((v / max) * plotH, v > 0 ? 1 : 0);
           return (
             <rect
               key={days[i]}
-              x={i * band + (band - barW) / 2}
+              x={padLeft + i * band + (band - barW) / 2}
               y={y(0) - h}
               width={barW}
               height={h}
@@ -320,7 +335,7 @@ function TrendColumns({
             </rect>
           );
         })}
-        <text x={2} y={H - 4} className="usage-axis-text">
+        <text x={padLeft} y={H - 4} className="usage-axis-text">
           {days[0]}
         </text>
         {days.length > 1 ? (

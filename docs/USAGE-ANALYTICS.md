@@ -214,6 +214,19 @@ contrast checked with the palette validator for light AND dark), text in text
 tokens, hairline solid gridlines, refetches hold the previous render at
 reduced opacity.
 
+The time series is laid out on a continuous axis (`usageTimeAxis` in
+`UsagePanel.tsx`): one slot per UTC day, or per Monday-started week as the
+server's `date_trunc('week')` buckets it, from the slot holding `from` to the
+one holding the last instant before the exclusive `to`. The API returns only
+buckets with usage, so a day or week without any is an empty slot; drawn side
+by side, six days spread over a month read as six days in a row (#2105). The
+axis labels are the first and last slots. Gridline values sit in a gutter
+left of the columns (`chartAxis.ts`, shared with the adoption trends, whose
+two charts take one gutter so their days line up), so none covers a column or
+is clipped at the top. The gutter's width is estimated from the longest
+label's character count, not measured; the mocked e2e
+`usage-chart-axis.spec.ts` checks the rendered labels fit in en, es and pt.
+
 ## Honest scope
 
 - **Dollar coverage depends on pricing configuration (#289).** Native-provider

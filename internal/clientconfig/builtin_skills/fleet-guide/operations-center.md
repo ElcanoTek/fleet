@@ -223,8 +223,10 @@ A chat turn or task run that is stopped, reaches a limit or ends in an error
 partway still counts what it spent up to that point.
 Pick a **Range** (last 7, 30 or 90 days), **Group by** (user, API key,
 project, model, day or week) and **Measure** (what the chart shows: cost,
-tokens or cache hit %). The tiles show total cost split between tasks and
-chat, prompt and completion tokens, **Cache efficiency** (cached against
+tokens or cache hit %). Grouped by day or week, the chart spaces the whole
+range evenly, so a day or week with no usage shows as a gap. The tiles show
+total cost split between tasks and chat, prompt and completion tokens,
+**Cache efficiency** (cached against
 uncached chat prompt tokens) and work units (task iterations plus chat
 turns). The table lists every group with the same numbers, including
 **Cached (chat)**, **Cache miss** and **Cache hit %**. Cost figures, shown in credits, cover
