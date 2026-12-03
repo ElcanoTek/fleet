@@ -686,7 +686,7 @@ your eye lands on the answer and then on anything that needs you:
 | Interactive cards | A form, picker, checklist, comparison, chart or small calculator the assistant built for this answer. Fill it in and press its button; your answers go back as your next message. See [Interactive cards](#interactive-cards). |
 | Status | Banners for anything unusual about the turn: retrying, cancelled, failed. See [When a turn goes wrong](#11-when-a-turn-goes-wrong). |
 | Cards | Anything asking for your decision: an approval, a proposed memory, a suggested model switch. See [Cards that ask for a decision](#6-cards-that-ask-for-a-decision). |
-| Footer | The actions on a finished reply: **Copy**, **Regenerate** and **Retry with** the stronger model (both under the latest reply only; **Retry with** when the chat is not already on it and no switch card is waiting, since the card offers the same), **Branch**, **Save as workflow**, and **Save to memory** (the answer, as a memory). On a phone, or in a window too narrow to show them all on one line, **Copy** and **Regenerate** stay in view and the rest open from the **•••** (more actions) button beside them, each with a line saying what it does. Each is covered where it belongs later in the guide. |
+| Footer | The actions on a finished reply: **Copy**, **Regenerate** and **Retry with** the stronger model (both under the latest reply only, and not when it answers a patrol run, an automatic continue or a message from an administrator, which are not your words to resend; **Retry with** when the chat is not already on it and no switch card is waiting, since the card offers the same), **Branch**, **Save as workflow**, and **Save to memory** (the answer, as a memory). On a phone, or in a window too narrow to show them all on one line, **Copy** and **Regenerate** stay in view and the rest open from the **•••** (more actions) button beside them, each with a line saying what it does. Each is covered where it belongs later in the guide. |
 
 Every message has a small time underneath it: when you sent it, when a patrol
 or timer turn started, and when a reply was finished. A message from today shows
@@ -1393,8 +1393,8 @@ you or your work, it proposes a memory rather than saving one: **Save** or
 preselected and you can flip it. See [Memory and projects](#7-memory-and-projects).
 
 **Model suggestions.** When a question is heavier than the current model handles
-well, or a reply clearly struggled, a card offers **Switch & retry**, **Just
-switch**, or **Dismiss** (unless the reply is already waiting on an action
+well, or a reply clearly struggled, a card offers **Switch & retry** (when the latest turn was your own
+message), **Just switch**, or **Dismiss** (unless the reply is already waiting on an action
 approval card). Declining costs nothing, and after you dismiss one you
 won't see another for a few messages. If you switch and later move back to the
 fast model, a suggestion can appear again.
@@ -1662,7 +1662,8 @@ give one a place of its own, pin it or move it into a project.
 that point. On any reply, the footer offers **copy** and **branch**; under the
 latest reply it also offers **regenerate** (ask again, optionally on a different
 model) and **Retry with** the stronger model (ask again on it, and keep it for
-the rest of the chat). **Branch** starts a new, independent conversation
+the rest of the chat), unless that reply answers a patrol run, an automatic
+continue or a message from an administrator. **Branch** starts a new, independent conversation
 that begins with everything up to that reply, so you can explore an alternative
 without disturbing the original. Branch when you want to keep both paths; edit
 when the earlier version was simply wrong. The footer's two save actions, **Save
@@ -1793,7 +1794,9 @@ ask a patrol to publish a log it keeps. It appears in the transcript as
 **Message from an administrator** with their email, never as your words, and
 a short note in the chat says what was changed and why. The reply runs with
 your connections, and always asks you before anything that needs approval,
-even if the chat is set to approve automatically. An administrator can also
+even if the chat is set to approve automatically. Its reply offers no
+**Retry** or **Regenerate**: those resend your own last message, and this one
+is not yours, so send a message of your own to ask again. An administrator can also
 change one of your patrols' instructions or its schedule (how often and at
 what time it runs), or pause or resume it; each change leaves the same kind
 of note in the chat. An administrator can also archive or delete a chat; a
@@ -2051,7 +2054,7 @@ row below.
 | --- | --- |
 | **Retrying** | A connection or a service hiccupped, and the turn is retrying by itself with a short countdown. Wait. It usually clears on its own. |
 | Nothing at all for a while | A model that reasons before it writes can be silent for a minute or more, and that is not a fault. By default the platform gives a model about a minute and a quarter to start. If it still has not started, you will see **Retrying** while the platform tries again by itself, and your deployment may try a backup model after that — which usually just answers, with nothing more for you to do. If the last attempt also never starts, a card says the model did not start responding. Retry from the card, or pick a different model. |
-| **Turn failed** | The turn did not complete. The reply or the banner says why when it can. On the latest turn, **Retry** resends your last message. If it fails the same way twice, change something: the model, the ask, or the attachment. |
+| **Turn failed** | The turn did not complete. The reply or the banner says why when it can. On the latest turn, **Retry** resends your last message; it is not offered when that turn was a patrol run, an automatic continue or a message from an administrator, so send a new message instead. If it fails the same way twice, change something: the model, the ask, or the attachment. |
 | **Out of credits** | The deployment's API key has run out of credits or reached its spend limit. Top up the API key, or use **Contact licensing@elcanotek.com** on the card to add credits, then press **Retry**. |
 | Reply seems to stop | On a phone that locked, or a laptop that slept, the screen can lose the connection while the assistant keeps working. Wait a few seconds after the connection is back: the page re-checks by itself and either resumes the live stream or drops in the finished reply. If the turn had already failed while you were away, the page says what went wrong and offers **Retry** — or **Pick a different model**, when that is what the turn needed. After a long outage those checks space themselves out, so clicking back into the tab prompts one straight away. Refresh only if it is still stuck after that. The work was never lost either way. |
 | A notice at the top: **… was updated** | A newer version of the app has been released since this page loaded. Press **Reload** when it suits you, or dismiss the notice with **×**. It never reloads the page by itself. The same notice appears on every page of the app, and also when the app is added to an iPhone or iPad Home Screen, where there is no reload button of its own. |

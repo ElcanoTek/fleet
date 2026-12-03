@@ -2258,7 +2258,9 @@ function SuggestAdvancedModelCard({
   onModelSwitched?: (model: string) => void;
   // Receives the model the conversation was just pinned to: the retry must
   // send it explicitly, because the caller's selected-model state has not
-  // re-rendered yet and would resend (and re-pin) the old model.
+  // re-rendered yet and would resend (and re-pin) the old model. Absent when
+  // there is no prompt to retry (the last turn is fleet's own or an
+  // administrator's message), and then the card offers no Switch & retry.
   onSwitchAndRetry?: (model: string) => void | Promise<void>;
 }) {
   const [pending, setPending] = useState<SuggestAction | null>(null);
@@ -2361,14 +2363,16 @@ function SuggestAdvancedModelCard({
 
       {approval.status === "pending" ? (
         <div className="mt-3 flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            className="rounded-[var(--radius-md)] bg-[var(--color-primary-fill)] px-3 py-1.5 text-[0.75rem] font-medium text-[var(--color-on-primary-fill)] transition enabled:hover:bg-[var(--color-primary-fill-hover)] disabled:opacity-50"
-            disabled={pending !== null}
-            onClick={() => void submit("switch_and_retry")}
-          >
-            {pending === "switch_and_retry" ? tr("Switching…") : tr("Switch & retry")}
-          </button>
+          {onSwitchAndRetry ? (
+            <button
+              type="button"
+              className="rounded-[var(--radius-md)] bg-[var(--color-primary-fill)] px-3 py-1.5 text-[0.75rem] font-medium text-[var(--color-on-primary-fill)] transition enabled:hover:bg-[var(--color-primary-fill-hover)] disabled:opacity-50"
+              disabled={pending !== null}
+              onClick={() => void submit("switch_and_retry")}
+            >
+              {pending === "switch_and_retry" ? tr("Switching…") : tr("Switch & retry")}
+            </button>
+          ) : null}
           <button
             type="button"
             className="rounded-[var(--radius-md)] border border-[var(--color-border-strong)] px-3 py-1.5 text-[0.75rem] text-[var(--color-text-secondary)] transition hover:text-[var(--color-text-primary)] disabled:opacity-50"

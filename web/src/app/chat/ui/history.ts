@@ -1453,6 +1453,26 @@ export function adminMessageBody(text: string): string {
   if (footer >= 0) body = body.slice(0, footer);
   return body.trim();
 }
+
+/**
+ * isResendablePrompt answers: may Retry or Edit re-send this user-role row as
+ * a new prompt from the chat's owner?
+ *
+ * Both delete the turn (`/truncate?mode=edit_last`) and post the row's text to
+ * /api/chat as an ordinary turn, which carries no kind. That is honest only
+ * for words a person typed or sent from a card. A turn fleet started itself
+ * (approval_resume, chat_patrol) or a message an administrator sent
+ * (admin_message, ADR-0115) would lose its kind on the way: fleet's wrapper
+ * text would come back as the owner's own bubble, the administrator's
+ * provenance would be deleted with the row, and the turn would run without the
+ * limits the server keys on its kind (an admin message's Manual approvals and
+ * no session pre-approvals; no optional connectors on an unattended turn).
+ * So only a plain turn qualifies, and a kind added later is refused until it
+ * is listed here.
+ */
+export function isResendablePrompt(message: Message): boolean {
+  return message.role === "user" && (message.kind === undefined || message.kind === "text");
+}
 /** agent.EntryTypeNotice: a UI-only note fleet wrote into the conversation. */
 export const NOTICE_ENTRY_TYPE = "notice";
 

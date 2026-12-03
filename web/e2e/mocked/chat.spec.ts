@@ -324,6 +324,74 @@ test("only the latest turn offers Retry; an older stopped turn keeps its label",
   await expect(page.getByText("The assistant finished without a written reply.")).toHaveCount(0);
 });
 
+// Every retry re-sends the last user turn as the owner's own prompt. When
+// that turn is fleet's (an automatic continue, a patrol run) or an
+// administrator's message, the re-send would post fleet's wrapper text as the
+// owner's words, delete the administrator's provenance and drop the limits
+// the turn's kind carries (an admin message always asks before acting). So
+// none of the retries is offered under its reply.
+for (const [kind, text, notice] of [
+  [
+    "admin_message",
+    "[Message from an administrator: robbie@ops]\nPublish the log.\n\n(Sent by a Fleet administrator of this workspace.)",
+    "admin-message-notice",
+  ],
+  ["chat_patrol", "[Scheduled patrol: Pacing (run #3)]\ncheck pacing", "patrol-turn-notice"],
+  ["approval_resume", "The approval card was settled. Continue.", "auto-continue-notice"],
+] as const) {
+  test(`a ${kind} turn offers no Retry or Regenerate under its reply`, async ({ page }) => {
+    const conversation = { id: `conv-${kind}`, title: `Latest turn is ${kind}` };
+    await mockChatBoot(page, { conversations: [conversation] });
+    const truncates: string[] = [];
+    await page.route(/\/api\/conversations\/[^/]+\/truncate/, (r: Route) => {
+      truncates.push(r.request().url());
+      return r.fulfill({ status: 204 });
+    });
+    const history = (last: Array<Record<string, unknown>>) => [
+      { id: 1, role: "user", type: "text", content: { text: "Set up the pacing check" } },
+      { id: 2, role: "assistant", type: "text", content: { text: "Set up." } },
+      { id: 3, role: "assistant", type: "turn_summary", content: { cost_usd: 0.001 } },
+      { id: 4, role: "user", type: "text", content: { text, kind, ...(kind === "admin_message" ? { admin_email: "robbie@ops" } : {}) } },
+      ...last,
+    ];
+    let reply: Array<Record<string, unknown>> = [
+      { id: 5, role: "assistant", type: "text", content: { text: "Published the log." } },
+      { id: 6, role: "assistant", type: "turn_summary", content: { cost_usd: 0.001 } },
+    ];
+    await page.route(new RegExp(`/api/conversations/${conversation.id}(?:\\?|$)`), (r: Route) => {
+      if (r.request().method() !== "GET") return r.fulfill({ json: {} });
+      return r.fulfill({
+        json: {
+          conversation: { ...conversation, persona: "default", model: "test-model", pinned: false },
+          history: history(reply),
+          pending_approvals: [],
+          resolved_approvals: [],
+          pending_memory_proposals: [],
+        },
+      });
+    });
+
+    // A finished reply: Copy, but no Regenerate or Retry with.
+    await page.goto("/chat");
+    await expect(page.getByText("Published the log.")).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByTestId(notice)).toBeVisible();
+    await expect(page.locator(".reply-actions").last().getByRole("button", { name: "Copy" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Regenerate", exact: true })).toHaveCount(0);
+    await expect(page.getByTestId("retry-with-advanced")).toHaveCount(0);
+
+    // A stopped reply: the label, but no Retry.
+    reply = [
+      { id: 5, role: "assistant", type: "tool_call", content: { id: "call-5", name: "run_python", input: "{}" } },
+      { id: 6, role: "tool", type: "tool_result", content: { id: "call-5", name: "run_python", text: "python execution cancelled", is_err: true } },
+      { id: 7, role: "assistant", type: "turn_summary", content: { cost_usd: 0.001, cancelled: true } },
+    ];
+    await page.reload();
+    await expect(page.getByText("Turn stopped.")).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByRole("button", { name: "Retry" })).toHaveCount(0);
+    expect(truncates).toEqual([]);
+  });
+}
+
 test("config-driven empty-state cards render from a stubbed /api/client-config", async ({ page }) => {
   // The protocol-pill empty-state cards render whenever the client config
   // supplies any (persona-AGNOSTIC — regression guard for #80, where the gate
