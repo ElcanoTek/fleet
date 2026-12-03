@@ -789,10 +789,12 @@ func windowCompactionFutile(messages []fantasy.Message) bool {
 	if total <= 0 {
 		return false
 	}
-	// Skill text in an earlier summary is attached again after the new one
-	// (skill_reattach.go), so dropping it frees nothing: without this, a
-	// summary carrying a long skill would look worth compacting forever.
-	gain := estimateModelMessagesTokens(sent[:midpoint]) - skillReattachTokens(sent[:midpoint])
+	// The skill text the new summary would carry (skill_reattach.go) comes
+	// straight back, so dropping it frees nothing: without this, a summary
+	// carrying a long skill would look worth compacting forever. Only the text
+	// it would really carry counts, so a copy the kept part makes redundant
+	// still counts as gain.
+	gain := estimateModelMessagesTokens(sent[:midpoint]) - skillReattachTokens(sent[:midpoint], sent[midpoint:])
 	return float64(gain) < windowCompactionMinGainFraction*float64(total)
 }
 

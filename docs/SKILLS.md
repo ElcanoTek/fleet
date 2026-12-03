@@ -91,7 +91,9 @@ Now every compaction, reactive or proactive, chat or scheduled
 
 - **Appends each skill file's full text to its summary**, for every
   `skills/<name>/SKILL.md` or `user-skills/<name>/SKILL.md` that the
-  summarized-away messages read, under a `[skill instructions kept through
+  summarized-away messages read by its workspace-relative path, as the roster
+  names it (a file elsewhere that is merely named like one, such as
+  `repo/skills/x/SKILL.md`, is not a skill), under a `[skill instructions kept through
   compaction]` marker that tells the model the skill wins where the summary
   differs. The framing is length-delimited (each copy's header gives its
   length in bytes, and the block ends with a trailer giving its own), so a

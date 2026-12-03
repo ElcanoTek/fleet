@@ -79,7 +79,11 @@ func TestSkillFileReads(t *testing.T) {
 		wantText string
 	}{
 		{"view_file whole file, trailer stripped", call("view_file", viewFileInput(testSkillPath)), text(viewFileResult(testSkillText)), []string{testSkillPath}, testSkillText},
-		{"view_file absolute path", call("view_file", viewFileInput("/workspace/skills/lens-classification/SKILL.md")), text("rules"), []string{"skills/lens-classification/SKILL.md"}, "rules"},
+		{"view_file dot-relative path", call("view_file", viewFileInput("./skills/lens-classification/SKILL.md")), text("rules"), []string{"skills/lens-classification/SKILL.md"}, "rules"},
+		{"view_file absolute path is not a workspace skill", call("view_file", viewFileInput("/opt/other/skills/x/SKILL.md")), text("rules"), nil, ""},
+		{"view_file nested repo file is not a skill", call("view_file", viewFileInput("repo/skills/foo/SKILL.md")), text("other"), nil, ""},
+		{"bash cat of a nested repo file is not a skill", call("bash", bashInput("cat repo/skills/foo/SKILL.md")), text(bashOutput(0, "other")), nil, ""},
+		{"bash cat of a parent-dir file is not a skill", call("bash", bashInput("cat ../skills/foo/SKILL.md")), text(bashOutput(0, "other")), nil, ""},
 		{"view_file paged read keeps no text", call("view_file", `{"path":"`+testSkillPath+`","offset":100}`), text("tail of file"), []string{testSkillPath}, ""},
 		{"view_file cut by the read limit keeps no text", call("view_file", viewFileInput(testSkillPath)), text("partial\n... (reading limit of 10 bytes reached. Total size: 99 bytes. Use offset=10 to read more)"), []string{testSkillPath}, ""},
 		{"view_file elided keeps no text", call("view_file", viewFileInput(testSkillPath)), text("[tool output truncated]\ntool: view_file\n"), []string{testSkillPath}, ""},
@@ -87,7 +91,7 @@ func TestSkillFileReads(t *testing.T) {
 		{"view_file of a non-skill file", call("view_file", viewFileInput("notes/SKILL.md.bak")), text("x"), nil, ""},
 		{"view_file of a lookalike directory", call("view_file", viewFileInput("my-skills/x/SKILL.md")), text("x"), nil, ""},
 		{"bash plain cat", call("bash", bashInput("cat "+testSkillPath)), text(bashOutput(0, testSkillText)), []string{testSkillPath}, testSkillText},
-		{"bash plain cat, quoted absolute", call("bash", bashInput(`cat "/workspace/`+testSkillPath+`"`)), text(bashOutput(0, testSkillText)), []string{testSkillPath}, testSkillText},
+		{"bash plain cat, quoted dot-relative", call("bash", bashInput(`cat "./`+testSkillPath+`"`)), text(bashOutput(0, testSkillText)), []string{testSkillPath}, testSkillText},
 		{"bash failed cat keeps no text", call("bash", bashInput("cat "+testSkillPath)), text(bashOutput(1, "")), []string{testSkillPath}, ""},
 		{"bash compound command keeps no text", call("bash", bashInput("ls user-skills; wc -c "+testSkillPath+"; cat "+testSkillPath)), text(bashOutput(0, "listing\n"+testSkillText)), []string{testSkillPath}, ""},
 		{"bash two skills", call("bash", bashInput("cat skills/a/SKILL.md skills/b/SKILL.md")), text(bashOutput(0, "both")), []string{"skills/a/SKILL.md", "skills/b/SKILL.md"}, ""},
@@ -421,5 +425,19 @@ func TestCompaction_RereadNotesKeepTheirPlaceAcrossCompactions(t *testing.T) {
 		}
 		grown := append(append([]fantasy.Message(nil), out...), fillerMessages(30, 8)...)
 		out = e.forceCompactMessageHistory(context.Background(), grown)
+	}
+}
+
+func TestWindowCompactionFutile_CountsCopiesTheKeptPartMakesRedundant(t *testing.T) {
+	// The droppable summary carries a large copy, but the kept part shows a
+	// newer full read of the same skill: the new summary will not carry the
+	// copy, so dropping it is real gain.
+	big := strings.Repeat("s", 40000)
+	summary := fantasy.NewUserMessage(compactionSummaryPrefix + "] short" +
+		renderSkillReattachBlock([]skillFileCopy{{path: testSkillPath, text: big}}))
+	msgs := skillHistory(skillHead("HEAD"), []fantasy.Message{summary},
+		skillExchange("re", "view_file", viewFileInput(testSkillPath), big))
+	if windowCompactionFutile(msgs) {
+		t.Fatal("a copy the kept part makes redundant is gain: must not be futile")
 	}
 }

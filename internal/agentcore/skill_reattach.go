@@ -62,13 +62,17 @@ const (
 	maxReattachedSkills = 8
 )
 
-// skillFilePattern finds a skill file path: skills/<name>/SKILL.md or
-// user-skills/<name>/SKILL.md, absolute or workspace-relative. The character
-// before it must not continue a word, so my-skills/x/SKILL.md is not a skill.
-// The character after it must not continue the path either (SKILL.md.bak);
-// that check is in skillFilePaths, because RE2 has no lookahead and a
-// consumed trailing character would hide the next path's leading one.
-var skillFilePattern = regexp.MustCompile(`(?:^|[^A-Za-z0-9_.-])((?:user-)?skills/[A-Za-z0-9][A-Za-z0-9._-]*/SKILL\.md)`)
+// skillFilePattern finds a skill file path as the roster names it, relative to
+// the conversation workspace: skills/<name>/SKILL.md (the bundle's skills,
+// linked into the workspace) or user-skills/<name>/SKILL.md, optionally after
+// "./". Only the workspace's own skill roots count: the character before the
+// path must not continue a path, so repo/skills/x/SKILL.md (some other file
+// that happens to be named like a skill), ../skills/x/SKILL.md and
+// my-skills/x/SKILL.md are not skills, and neither is an absolute path. The
+// character after it must not continue the path either (SKILL.md.bak); that
+// check is in skillFilePaths, because RE2 has no lookahead and a consumed
+// trailing character would hide the next path's leading one.
+var skillFilePattern = regexp.MustCompile(`(?:^|[^A-Za-z0-9_./-])(?:\./)?((?:user-)?skills/[A-Za-z0-9][A-Za-z0-9._-]*/SKILL\.md)`)
 
 // plainCatPattern matches a bash command that only prints one file.
 var plainCatPattern = regexp.MustCompile(`^\s*cat\s+(?:'([^']+)'|"([^"]+)"|(\S+))\s*;?\s*$`)
@@ -132,7 +136,7 @@ func skillFileReads(call fantasy.ToolCallPart, result fantasy.ToolResultOutputCo
 			return nil
 		}
 		paths := skillFilePaths(in.Path)
-		if len(paths) != 1 {
+		if len(paths) != 1 || (in.Path != paths[0] && in.Path != "./"+paths[0]) {
 			return nil
 		}
 		c := skillFileCopy{path: paths[0]}
@@ -192,15 +196,15 @@ func isSkillFileRead(call fantasy.ToolCallPart) bool {
 	return false
 }
 
-// isPlainCatOf reports whether command is exactly `cat <path>`, where the
-// argument is path or ends in /path.
+// isPlainCatOf reports whether command is exactly `cat <path>` (or
+// `cat ./<path>`), path being workspace-relative.
 func isPlainCatOf(command, path string) bool {
 	m := plainCatPattern.FindStringSubmatch(command)
 	if m == nil {
 		return false
 	}
 	arg := m[1] + m[2] + m[3]
-	return arg == path || strings.HasSuffix(arg, "/"+path)
+	return arg == path || arg == "./"+path
 }
 
 // wholeResultText is a tool result's text when it is a successful, uncut text
@@ -518,18 +522,14 @@ func withoutSkillReattachBlocks(messages []fantasy.Message) []fantasy.Message {
 	return out
 }
 
-// skillReattachTokens estimates the tokens of the skill blocks in messages:
-// text a compaction of them attaches again, so it frees nothing.
-func skillReattachTokens(messages []fantasy.Message) int {
-	n := 0
-	for _, m := range messages {
-		if m.Role != fantasy.MessageRoleUser {
-			continue
-		}
-		text := messageText(m)
-		if start, _, ok := findSkillReattachBlock(text); ok {
-			n += estimateMessageTokens(fantasy.NewUserMessage(text[start:]))
-		}
+// skillReattachTokens estimates the tokens of the skill text a compaction of
+// dropped would attach to its summary, given kept: the block it would
+// actually render, so a copy kept no longer needs (the kept part shows a newer
+// read) is not counted. That text comes straight back, so it frees nothing.
+func skillReattachTokens(dropped, kept []fantasy.Message) int {
+	block := renderSkillReattachBlock(skillFilesToReattach(dropped, kept))
+	if block == "" {
+		return 0
 	}
-	return n
+	return estimateMessageTokens(fantasy.NewUserMessage(block))
 }
