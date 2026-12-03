@@ -123,6 +123,10 @@ type skillFileCopy struct {
 	// omitted: past the budget even as a re-read line; the block counts it in
 	// one aggregate line instead of naming it.
 	omitted bool
+	// carriedOmitted, on an entry with no path, is the count an earlier
+	// block's aggregate line gave: files no block names any more, which every
+	// later block keeps counting.
+	carriedOmitted int
 }
 
 // skillFilePaths returns the skill file paths s mentions, in order, each once.
@@ -353,8 +357,13 @@ func skillFilesToReattach(dropped, kept []fantasy.Message, budget int) []skillFi
 	// erase an older full copy: the copy is still the file as last seen whole.
 	var order []string
 	byPath := map[string]skillFileCopy{}
+	carried := 0
 	for i := len(all) - 1; i >= 0; i-- {
 		c := all[i]
+		if c.path == "" {
+			carried += c.carriedOmitted
+			continue
+		}
 		if shown[c.path] {
 			continue
 		}
@@ -395,6 +404,9 @@ func skillFilesToReattach(dropped, kept []fantasy.Message, budget int) []skillFi
 	// Oldest first in the block, as the model read them.
 	for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
 		out[i], out[j] = out[j], out[i]
+	}
+	if carried > 0 {
+		out = append(out, skillFileCopy{carriedOmitted: carried})
 	}
 	return out
 }
@@ -454,6 +466,10 @@ func renderSkillReattachBlock(copies []skillFileCopy) string {
 	// are only counted, in one line after the entries (the parser stops there).
 	omitted := 0
 	for _, c := range copies {
+		if c.path == "" {
+			omitted += c.carriedOmitted
+			continue
+		}
 		if c.omitted {
 			omitted++
 			continue
@@ -519,6 +535,11 @@ func parseSkillReattachBlock(text string) []skillFileCopy {
 			continue
 		}
 		if !strings.HasPrefix(region, "\n"+skillCopyBegin) {
+			var n int
+			if _, err := fmt.Sscanf(region, "\n- %d more skill files", &n); err == nil && n > 0 &&
+				strings.HasPrefix(region, "\n"+skillOmittedLine(n)+"\n") {
+				out = append(out, skillFileCopy{carriedOmitted: n})
+			}
 			return out
 		}
 		nl := strings.IndexByte(region[1:], '\n')
@@ -556,8 +577,12 @@ func stripSkillReattachBlock(text string) string {
 		return text
 	}
 	copies := parseSkillReattachBlock(text)
-	paths := make([]string, 0, len(copies))
+	paths := make([]string, 0, len(copies)+1)
 	for _, c := range copies {
+		if c.path == "" {
+			paths = append(paths, fmt.Sprintf("%d more not named", c.carriedOmitted))
+			continue
+		}
 		paths = append(paths, c.path)
 	}
 	return strings.TrimRight(text[:start], "\n") + "\n\n(Skill files attached again after the new summary: " + strings.Join(paths, ", ") + ")"

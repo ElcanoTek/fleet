@@ -509,7 +509,48 @@ func TestSkillReattachBlock_StaysWithinBudgetWithManyRereads(t *testing.T) {
 	}
 	// The newest are the ones named, and the block still parses.
 	got := parseSkillReattachBlock("summary" + block)
-	if len(got) == 0 || got[len(got)-1].path != paths[len(paths)-1] {
+	if len(got) < 2 || got[len(got)-2].path != paths[len(paths)-1] {
 		t.Fatalf("newest re-read lines must be kept: %d parsed", len(got))
+	}
+	if last := got[len(got)-1]; last.path != "" || last.carriedOmitted != len(paths)-(len(got)-1) {
+		t.Fatalf("the aggregate line must count every file not named: %+v", last)
+	}
+}
+
+func TestCompaction_OmittedSkillCountCarriesForward(t *testing.T) {
+	// So many skills read by one compound command that most only fit in the
+	// aggregate line: the count must survive the next compaction.
+	paths := make([]string, 0, 3000)
+	for i := range 3000 {
+		paths = append(paths, "skills/skill-"+strings.Repeat("x", 20)+"-"+string(rune('a'+i%26))+string(rune('a'+(i/26)%26))+string(rune('a'+i/676))+"/SKILL.md")
+	}
+	e := newMockEngine(t, windowModel(65536))
+	msgs := skillHistory(skillHead("HEAD"),
+		skillExchange("many", "bash", bashInput("wc -c "+strings.Join(paths, " ")), bashOutput(0, "counts")),
+		fillerMessages(30, 8))
+	out := e.forceCompactMessageHistory(context.Background(), msgs)
+	first := msgText(out[1])
+	if !strings.Contains(first, "more skill files read earlier did not fit here") {
+		t.Fatal("expected an aggregate line on the first compaction")
+	}
+	grown := append(append([]fantasy.Message(nil), out...), fillerMessages(30, 8)...)
+	out2 := e.forceCompactMessageHistory(context.Background(), grown)
+	second := msgText(out2[1])
+	if !strings.Contains(second, "more skill files read earlier did not fit here") {
+		t.Fatalf("the aggregate line was lost on the second compaction")
+	}
+	total := func(text string) int {
+		n := 0
+		for _, c := range parseSkillReattachBlock(text) {
+			if c.path == "" {
+				n += c.carriedOmitted
+			} else {
+				n++
+			}
+		}
+		return n
+	}
+	if total(first) != len(paths) || total(second) != len(paths) {
+		t.Fatalf("every file must stay named or counted: first %d, second %d, want %d", total(first), total(second), len(paths))
 	}
 }

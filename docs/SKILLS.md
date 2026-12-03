@@ -110,7 +110,7 @@ Now every compaction, reactive or proactive, chat or scheduled
   The budget covers the whole block, framing and re-read lines included:
   a file past it gets a re-read line while those fit, and any further files
   are counted in one closing line that tells the model to check its skill
-  list.
+  list. That count carries into every later summary.
   Re-read lines sit among the copies in the order the files were read and do
   not count toward the caps, so repeated compactions keep the same copies.
 - **Carries copies forward.** The text rides in the summary message, so the
