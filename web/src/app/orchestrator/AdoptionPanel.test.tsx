@@ -146,6 +146,23 @@ describe("AdoptionPanel", () => {
     // Two small multiples, never a dual-axis chart.
     expect(screen.getByRole("img", { name: /Tokens per day, 3 days/ })).toBeTruthy();
     expect(screen.getByRole("img", { name: /Active users per day, 3 days/ })).toBeTruthy();
+    // #2105 QA: the gridline values sit in a gutter left of every column (at
+    // the right edge they covered the newest days).
+    const charts = screen.getAllByRole("img", { name: /per day, 3 days/ });
+    // One gutter for both small multiples, so each day lines up across them.
+    const firstColumns = charts.map((c) => c.querySelector("rect.usage-bar-fill")?.getAttribute("x"));
+    expect(firstColumns[0]).toBe(firstColumns[1]);
+    for (const chart of charts) {
+      const labels = [...chart.querySelectorAll("[data-testid='usage-grid-label']")];
+      expect(labels.length).toBeGreaterThan(0);
+      const firstColumn = Math.min(
+        ...[...chart.querySelectorAll("rect.usage-bar-fill")].map((r) => Number(r.getAttribute("x"))),
+      );
+      for (const l of labels) {
+        expect(l.getAttribute("text-anchor")).toBe("end");
+        expect(Number(l.getAttribute("x"))).toBeLessThan(firstColumn);
+      }
+    }
 
     // Leaderboard: token order, active-day ratio, engagement tiers.
     const rows = screen.getAllByTestId("adoption-row");

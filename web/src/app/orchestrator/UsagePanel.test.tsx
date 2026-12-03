@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { render, screen, waitFor, cleanup, fireEvent } from "@testing-library/react";
-import { UsagePanel } from "./UsagePanel";
+import { UsagePanel, usageTimeAxis } from "./UsagePanel";
 import type { BudgetStatus, UsageBucket, UsageReport } from "@/app/shared/lib/orchestratorApi";
 
 // UsagePanel renders the GET /admin/usage read model (#601 part 1): KPI tiles,
@@ -151,9 +151,91 @@ describe("UsagePanel (#601)", () => {
     render(<UsagePanel />);
     await screen.findByTestId("usage-table");
     expect(screen.queryByTestId("usage-bars")).toBeNull();
-    expect(screen.getByRole("img", { name: /Cost per day, 2 buckets/ })).toBeTruthy();
-    // The x-axis is labeled with the first/last bucket dates.
+    // The axis spans the report window [2026-06-01, 2026-07-01): 30 days.
+    expect(
+      screen.getByRole("img", { name: "Cost per day from 2026-06-01 to 2026-06-30; days with usage: 2 of 30" }),
+    ).toBeTruthy();
+    // The x-axis is labeled with the window's first and last days.
     expect(screen.getAllByText("2026-06-01").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("2026-06-30").length).toBeGreaterThan(0);
+  });
+
+  // #2105 QA: the server returns only the days with usage, and the chart drew
+  // them side by side, so three days spread over a month looked consecutive.
+  it("places sparse days at their real position on the time axis", async () => {
+    mockReport(
+      report({
+        group_by: "day",
+        buckets: [
+          bucket({ key: "2026-06-01", cost_usd: 1 }),
+          bucket({ key: "2026-06-02", cost_usd: 1 }),
+          bucket({ key: "2026-06-30", cost_usd: 1 }),
+        ],
+      }),
+    );
+    const { container } = render(<UsagePanel />);
+    await screen.findByTestId("usage-table");
+    const xs = [...container.querySelectorAll("svg.usage-columns rect.usage-bar-fill")].map((r) =>
+      Number(r.getAttribute("x")),
+    );
+    expect(xs).toHaveLength(3);
+    // Day 1 and day 2 are one slot apart; day 30 is 28 slots after day 2.
+    const slot = xs[1] - xs[0];
+    expect(xs[2] - xs[1]).toBeCloseTo(28 * slot, 5);
+    // 30 slots fill the plot right of the gridline-value gutter.
+    const gutter = Number(container.querySelector("svg.usage-columns line.usage-grid")?.getAttribute("x1"));
+    expect(slot).toBeCloseTo((720 - gutter) / 30, 5);
+  });
+
+  it("draws the weekly chart with an empty slot for a week without usage", async () => {
+    mockReport(
+      report({
+        group_by: "week",
+        from: "2026-10-28T00:00:00Z",
+        to: "2026-11-11T13:00:00Z",
+        buckets: [bucket({ key: "2026-10-26", cost_usd: 2 }), bucket({ key: "2026-11-09", cost_usd: 1 })],
+      }),
+    );
+    const { container } = render(<UsagePanel />);
+    await screen.findByTestId("usage-table");
+    expect(
+      screen.getByRole("img", { name: "Cost per week from 2026-10-26 to 2026-11-09; weeks with usage: 2 of 3" }),
+    ).toBeTruthy();
+    const xs = [...container.querySelectorAll("svg.usage-columns rect.usage-bar-fill")].map((r) =>
+      Number(r.getAttribute("x")),
+    );
+    const gutter = Number(container.querySelector("svg.usage-columns line.usage-grid")?.getAttribute("x1"));
+    expect(xs[1] - xs[0]).toBeCloseTo((2 * (720 - gutter)) / 3, 5);
+  });
+
+  // #2105 QA: the gridline values sat on the newest columns at the right edge,
+  // and the top one was clipped by the chart's top edge.
+  it("keeps the gridline values in a gutter left of every column, inside the chart", async () => {
+    mockReport(
+      report({
+        group_by: "day",
+        buckets: [
+          bucket({ key: "2026-06-01", cost_usd: 1234.5 }),
+          bucket({ key: "2026-06-30", cost_usd: 1234.5 }),
+        ],
+      }),
+    );
+    const { container } = render(<UsagePanel />);
+    await screen.findByTestId("usage-table");
+    const labels = [...container.querySelectorAll("svg.usage-columns [data-testid='usage-grid-label']")];
+    expect(labels.map((l) => l.textContent)).toEqual(["1,234.50 credits", "617.25 credits"]);
+    const firstColumn = Math.min(
+      ...[...container.querySelectorAll("svg.usage-columns rect.usage-bar-fill")].map((r) => Number(r.getAttribute("x"))),
+    );
+    for (const l of labels) {
+      expect(l.getAttribute("text-anchor")).toBe("end");
+      expect(l.getAttribute("dominant-baseline")).toBe("middle");
+      // Right-aligned before the first column, with room for its text.
+      expect(Number(l.getAttribute("x"))).toBeLessThan(firstColumn);
+      expect(Number(l.getAttribute("x"))).toBeGreaterThanOrEqual((l.textContent ?? "").length * 5.5);
+      // Centered on its gridline, at least 10px (the label's height) below the top.
+      expect(Number(l.getAttribute("y"))).toBeGreaterThanOrEqual(10);
+    }
   });
 
   it("surfaces a fetch failure", async () => {
@@ -330,5 +412,91 @@ describe("UsagePanel CSV download", () => {
       expect.anything(),
     );
     fetchSpy.mockRestore();
+  });
+});
+
+describe("usageTimeAxis", () => {
+  const keys = (r: UsageReport) => usageTimeAxis(r).map((slot) => `${slot.key}${slot.bucket ? "*" : ""}`);
+
+  it("fills every UTC day from the one holding from to the one before the exclusive to", () => {
+    expect(
+      keys(
+        report({
+          group_by: "day",
+          from: "2026-11-08T21:14:00Z",
+          to: "2026-11-11T00:00:00Z",
+          buckets: [bucket({ key: "2026-11-10" })],
+        }),
+      ),
+    ).toEqual(["2026-11-08", "2026-11-09", "2026-11-10*"]);
+    // The panel's own request: from= a date (midnight UTC), to= now, which the
+    // server returns with nanoseconds. Today is the last slot.
+    expect(
+      keys(
+        report({
+          group_by: "day",
+          from: "2026-11-30T00:00:00Z",
+          to: "2026-12-03T14:22:01.123456789Z",
+          buckets: [bucket({ key: "2026-12-03" })],
+        }),
+      ),
+    ).toEqual(["2026-11-30", "2026-12-01", "2026-12-02", "2026-12-03*"]);
+  });
+
+  it("aligns weeks to Monday 00:00 UTC, like the server's date_trunc('week')", () => {
+    expect(
+      keys(
+        report({
+          group_by: "week",
+          // A Wednesday to a Tuesday: three Monday-started weeks.
+          from: "2026-10-28T12:00:00Z",
+          to: "2026-11-10T21:00:00Z",
+          buckets: [bucket({ key: "2026-10-26" }), bucket({ key: "2026-11-09" })],
+        }),
+      ),
+    ).toEqual(["2026-10-26*", "2026-11-02", "2026-11-09*"]);
+    // A Sunday belongs to the week that began the Monday before; a to of
+    // Monday 00:00 ends the axis on the week before it.
+    expect(
+      keys(report({ group_by: "week", from: "2026-11-08T23:59:59Z", to: "2026-11-16T00:00:00Z", buckets: [] })),
+    ).toEqual(["2026-11-02", "2026-11-09"]);
+  });
+
+  it("spans the server's longest window, 366 days back from a mid-day to", () => {
+    const axis = usageTimeAxis(
+      report({ group_by: "day", from: "2025-12-02T14:00:00Z", to: "2026-12-03T14:00:00Z", buckets: [] }),
+    );
+    expect(axis).toHaveLength(367);
+    expect(axis[0].key).toBe("2025-12-02");
+    expect(axis[366].key).toBe("2026-12-03");
+  });
+
+  it("widens the axis for a bucket outside the window instead of dropping it", () => {
+    expect(
+      keys(
+        report({
+          group_by: "day",
+          from: "2026-06-02T00:00:00Z",
+          to: "2026-06-03T00:00:00Z",
+          buckets: [bucket({ key: "2026-06-01" })],
+        }),
+      ),
+    ).toEqual(["2026-06-01*", "2026-06-02"]);
+  });
+
+  it("keeps the buckets side by side when a key is not a slot start", () => {
+    // A Tuesday week key, or a key that is no date, has no slot to go in.
+    for (const key of ["2026-11-03", "not-a-date"]) {
+      expect(
+        keys(
+          report({
+            group_by: "week",
+            from: "2026-10-26T00:00:00Z",
+            to: "2026-11-16T00:00:00Z",
+            buckets: [bucket({ key: "2026-10-26" }), bucket({ key })],
+          }),
+        ),
+      ).toEqual(["2026-10-26*", `${key}*`]);
+    }
   });
 });
