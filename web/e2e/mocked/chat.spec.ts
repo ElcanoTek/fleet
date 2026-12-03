@@ -358,13 +358,14 @@ for (const [kind, text, notice] of [
       { id: 5, role: "assistant", type: "text", content: { text: "Published the log." } },
       { id: 6, role: "assistant", type: "turn_summary", content: { cost_usd: 0.001 } },
     ];
+    let pending: Array<Record<string, unknown>> = [];
     await page.route(new RegExp(`/api/conversations/${conversation.id}(?:\\?|$)`), (r: Route) => {
       if (r.request().method() !== "GET") return r.fulfill({ json: {} });
       return r.fulfill({
         json: {
           conversation: { ...conversation, persona: "default", model: "test-model", pinned: false },
           history: history(reply),
-          pending_approvals: [],
+          pending_approvals: pending,
           resolved_approvals: [],
           pending_memory_proposals: [],
         },
@@ -388,6 +389,28 @@ for (const [kind, text, notice] of [
     await page.reload();
     await expect(page.getByText("Turn stopped.")).toBeVisible({ timeout: 15_000 });
     await expect(page.getByRole("button", { name: "Retry" })).toHaveCount(0);
+
+    // A reply the model failed, with a switch card waiting: the banner keeps
+    // its model picker and the card its Just switch, but neither retries.
+    reply = [
+      { id: 5, role: "assistant", type: "text", content: { text: "Working on it" } },
+      {
+        id: 6,
+        role: "assistant",
+        type: "turn_summary",
+        content: { cost_usd: 0.001, failure: { reason: "fatal", message: "The model stopped responding.", failed_model: "test-model" } },
+      },
+    ];
+    pending = [
+      { approval_id: "ap-switch", tool: "suggest_advanced_model", summary: { reason: "This needs a stronger model." } },
+    ];
+    await page.reload();
+    await expect(page.getByText("The model stopped responding.")).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByRole("button", { name: "Open model picker" })).toBeVisible();
+    await expect(page.getByRole("button", { name: /Retry with/ })).toHaveCount(0);
+    const card = page.locator('[data-approval-id="ap-switch"]');
+    await expect(card.getByRole("button", { name: "Just switch" })).toBeVisible();
+    await expect(card.getByRole("button", { name: /Switch & retry/ })).toHaveCount(0);
     expect(truncates).toEqual([]);
   });
 }
