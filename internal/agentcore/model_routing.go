@@ -52,3 +52,22 @@ func (r *ModelResolver) CatalogModelSlug(slug string) string {
 	}
 	return slug
 }
+
+// CachedContextWindowForRoute resolves any explicit provider prefix (such as
+// "openrouter/google/gemini-4-neon" or a native provider with a configured
+// ContextWindowTokens) and returns its effective context window without
+// triggering a synchronous catalog refresh.
+func (r *ModelResolver) CachedContextWindowForRoute(slug string) int {
+	trimmed := strings.TrimSpace(slug)
+	if trimmed == "" {
+		return defaultModelContextWindow
+	}
+	p, model, err := selectProvider(r.providers, trimmed)
+	if err != nil {
+		return ContextWindowForModelCached(trimmed)
+	}
+	if w := resolvedProviderContextWindow(p); w > 0 {
+		return w
+	}
+	return ContextWindowForModelCached(model)
+}
