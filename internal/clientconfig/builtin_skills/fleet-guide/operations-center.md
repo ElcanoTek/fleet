@@ -240,7 +240,13 @@ the summary for the **Prompt Cache Hit Rate** of a month with no chat. Cost figu
 only models with a price; token totals are always complete, which the note
 under the tiles repeats. Rows such as **(unattributed)**, **(no API key)** and
 **(no project)** are real spend with nothing to group it by: for example, a
-task created with an API key has no user. **Settings → Admin** also has a
+task created with an API key has no user. Grouped by API key, a row shows the
+key's name before its key ID. A row whose API key or account has since been
+deleted starts with **(deleted key)** or **(deleted account)**, followed by
+the key ID, the account's ID or its email: what it spent still counts. A
+deleted account can show twice, once for its tasks (under its ID) and once for
+its chats (under its email). **Team Adoption** marks a deleted account's rows
+the same way. **Settings → Admin** also has a
 **Prompt cache efficiency** panel by date and by user.
 
 **Download CSV** saves the table for the range and grouping on screen, with a
@@ -258,7 +264,10 @@ because chat turns are not recorded against an API key. Spend keeps counting
 after the task or chat that incurred it is deleted, including by the routine
 cleanup of old runs and chats. Saving is refused,
 with a message saying why, when no account has that email, or when the key
-does not exist, is revoked or expired, or cannot create tasks. There is no edit button: saving a budget for
+does not exist, is revoked or expired, or cannot create tasks. The table shows
+a key budget's key name before its key ID, and marks a budget whose key or
+account has since been deleted with **(deleted key)** or **(deleted account)**.
+There is no edit button: saving a budget for
 the same person or key and window replaces the old one and re-arms its alert.
 
 - **Soft** bound: the first time a task is created, or one is attempted, for

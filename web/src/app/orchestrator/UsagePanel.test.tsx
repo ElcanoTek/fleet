@@ -142,6 +142,55 @@ describe("UsagePanel (#601)", () => {
     );
   });
 
+  // #2105 QA: key buckets showed bare key_ids, a deleted key looked like a
+  // live one, and a deleted account's task spend showed as a bare UUID. The
+  // server names them (label) and flags the gone ones (principal_deleted);
+  // the id stays beside the name.
+  it("names API keys and deleted principals beside their ids", async () => {
+    mockReport(
+      report({
+        group_by: "key",
+        buckets: [
+          bucket({ key: "", cost_usd: 1 }),
+          bucket({ key: "key_live", label: "ci", cost_usd: 0.5 }),
+          bucket({ key: "key_gone", label: "(deleted key)", principal_deleted: true, cost_usd: 0.25 }),
+        ],
+      }),
+    );
+    render(<UsagePanel />);
+    const table = await screen.findByTestId("usage-table");
+    expect(table.textContent).toContain("(no API key)");
+    expect(table.textContent).toContain("ci · key_live");
+    expect(table.textContent).toContain("(deleted key) · key_gone");
+    // The chart labels its bars the same way.
+    expect(screen.getByTestId("usage-bars").textContent).toContain("ci · key_live");
+
+    cleanup();
+    mockReport(
+      report({
+        group_by: "user",
+        buckets: [
+          bucket({ key: "alice@example.com", cost_usd: 1 }),
+          bucket({
+            key: "b663d474-d587-4cb2-8c16-5898aa0a3e26",
+            label: "(deleted account)",
+            principal_deleted: true,
+            cost_usd: 0.5,
+          }),
+          bucket({ key: "dave@example.com", label: "(deleted account)", principal_deleted: true, cost_usd: 0.25 }),
+        ],
+      }),
+    );
+    render(<UsagePanel />);
+    const userTable = await screen.findByTestId("usage-table");
+    const names = Array.from(userTable.querySelectorAll("[data-testid=usage-row] td:first-child")).map((c) => c.textContent);
+    expect(names).toEqual([
+      "alice@example.com",
+      "(deleted account) · b663d474-d587-4cb2-8c16-5898aa0a3e26",
+      "(deleted account) · dave@example.com",
+    ]);
+  });
+
   // #2105 QA: the usage report counts cached tokens for chat turns only (task
   // iterations keep no cached-token count), so a row with no chat prompt
   // tokens showed "0" cached, "0" miss and "0.0%" hit, and a 0.0% bar: a
@@ -438,11 +487,32 @@ describe("UsagePanel (#601)", () => {
       created_at: "2026-08-01T00:00:00Z",
       updated_at: "2026-08-01T00:00:00Z",
     };
-    budgets.mockResolvedValue({ budgets: [row] });
+    // A key budget names its key, and a budget whose key or account was
+    // deleted says so, the id beside it (#2105 QA).
+    const keyRow: BudgetStatus = { ...row, id: "budget-2", scope: "key", principal_id: "key_live", principal_label: "ci" };
+    const goneKeyRow: BudgetStatus = {
+      ...row,
+      id: "budget-3",
+      scope: "key",
+      principal_id: "key_gone",
+      principal_label: "(deleted key)",
+      principal_deleted: true,
+    };
+    const goneUserRow: BudgetStatus = {
+      ...row,
+      id: "budget-4",
+      principal_id: "dave@example.com",
+      principal_label: "(deleted account)",
+      principal_deleted: true,
+    };
+    budgets.mockResolvedValue({ budgets: [row, keyRow, goneKeyRow, goneUserRow] });
     render(<UsagePanel />);
     await screen.findByTestId("budgets-table");
     expect(screen.getByText("alice@example.com")).toBeTruthy();
-    fireEvent.click(screen.getByTestId("budget-delete"));
+    expect(screen.getByText("ci · key_live")).toBeTruthy();
+    expect(screen.getByText("(deleted key) · key_gone")).toBeTruthy();
+    expect(screen.getByText("(deleted account) · dave@example.com")).toBeTruthy();
+    fireEvent.click(screen.getAllByTestId("budget-delete")[0]);
     await waitFor(() => expect(deleteBudget).toHaveBeenCalledWith("budget-1"));
   });
 

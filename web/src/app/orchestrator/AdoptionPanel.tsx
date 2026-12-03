@@ -6,6 +6,7 @@ import { t as tr } from "@/app/lib/i18n";
 import { useCallback, useState } from "react";
 import { orchestratorApi, type AdoptionReport, type AdoptionUser } from "@/app/shared/lib/orchestratorApi";
 import { useCancellableFetch } from "@/app/shared/hooks/useCancellableFetch";
+import { principalName } from "./principalName";
 import { downloadFile } from "@/app/shared/lib/downloadFile";
 import { errorMessage } from "@/app/shared/lib/errorMessage";
 import { GRID_LABEL_GAP, gridLabelGutter } from "./chartAxis";
@@ -348,6 +349,14 @@ function TrendColumns({
   );
 }
 
+// adoptionUserName names a leaderboard row: the empty user is spend with no
+// account, and a user whose account was deleted is marked as such beside its
+// email or account id (#2105 QA).
+function adoptionUserName(u: AdoptionUser): string {
+  if (!u.user) return tr("(unattributed)");
+  return principalName(u.user, "account", u.label, u.principal_deleted);
+}
+
 // Sparkline — one user's daily token series at glanceable size. Decorative
 // trend only: the row's numeric columns carry every real value, and the
 // aria-label summarizes it for screen readers.
@@ -361,7 +370,7 @@ function Sparkline({ user, days }: { user: AdoptionUser; days: string[] }) {
     <svg
       className="adoption-spark"
       role="img"
-      aria-label={tr("Daily tokens for {0}: active {1} of {2} days", [user.user || tr("(unattributed)"), user.active_days, days.length])}
+      aria-label={tr("Daily tokens for {0}: active {1} of {2} days", [adoptionUserName(user), user.active_days, days.length])}
       viewBox={`0 0 ${W} ${H}`}
       preserveAspectRatio="none"
     >
@@ -410,8 +419,8 @@ function AdoptionLeaderboard({ report }: { report: AdoptionReport }) {
             return (
               <TableRow key={u.user || "(unattributed)"} data-testid="adoption-row">
                 <TableCell className="usage-num">{i + 1}</TableCell>
-                <TableCell className="prompt-cell whitespace-normal" title={u.user || tr("(unattributed)")}>
-                  {u.user || tr("(unattributed)")}
+                <TableCell className="prompt-cell whitespace-normal" title={adoptionUserName(u)}>
+                  {adoptionUserName(u)}
                 </TableCell>
                 <TableCell>
                   <Sparkline user={u} days={report.days} />

@@ -133,6 +133,13 @@ type BudgetStatus struct {
 	EffectiveHardUSD    *float64  `json:"effective_hard_usd,omitempty"`
 	EffectiveHardTokens *int64    `json:"effective_hard_tokens,omitempty"`
 	SoftAlerted         bool      `json:"soft_alerted"`
+	// PrincipalLabel names PrincipalID when the id alone does not say who it
+	// is (#2105 QA): a key budget's key name, or the English mark "(deleted
+	// key)" / "(deleted account)" when the key or account no longer exists,
+	// with PrincipalDeleted set. Empty for a live account (its email is the
+	// principal) and when the lookup could not run.
+	PrincipalLabel   string `json:"principal_label,omitempty"`
+	PrincipalDeleted bool   `json:"principal_deleted,omitempty"`
 }
 
 // BudgetPrincipals names the principals one task-create carries, so the budget

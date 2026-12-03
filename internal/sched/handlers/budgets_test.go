@@ -21,6 +21,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -268,6 +269,84 @@ func TestBudgetCRUDEndpoints(t *testing.T) {
 	}
 	if w := env.do(t, "DELETE", "/admin/budgets/"+b.ID.String(), "", "test-admin-key"); w.Code != http.StatusNotFound {
 		t.Errorf("delete missing: got %d, want 404", w.Code)
+	}
+}
+
+// TestBudgetListNamesPrincipals pins the #2105 QA finding: the budgets table
+// showed a key budget's bare key_id, and a budget whose key or account had
+// been deleted looked like a live limit. GET /admin/budgets now names them in
+// principal_label, with principal_deleted set for a principal that is gone.
+func TestBudgetListNamesPrincipals(t *testing.T) {
+	t.Parallel()
+
+	env, cleanup := setupBudgetEnv(t)
+	defer cleanup()
+	ctx := context.Background()
+	keyID, _ := env.createKey(t) // named "budgeted"
+	seedOpsUser(t, env.store, uuid.New(), "erin@example.com", "client", "")
+	seedOpsUser(t, env.store, uuid.New(), "gone@example.com", "client", "")
+	env.putBudget(t, `{"scope":"key","principal_id":"`+keyID+`","window":"day","hard_usd":10}`)
+	env.putBudget(t, `{"scope":"user","principal_id":"erin@example.com","window":"day","hard_usd":10}`)
+	env.putBudget(t, `{"scope":"user","principal_id":"gone@example.com","window":"day","hard_usd":10}`)
+
+	type named struct {
+		label   string
+		deleted bool
+	}
+	list := func() map[string]named {
+		t.Helper()
+		w := env.do(t, "GET", "/admin/budgets", "", "test-admin-key")
+		if w.Code != http.StatusOK {
+			t.Fatalf("GET /admin/budgets: %d (%s)", w.Code, w.Body.String())
+		}
+		var resp struct {
+			Budgets []models.BudgetStatus `json:"budgets"`
+		}
+		if err := json.NewDecoder(w.Body).Decode(&resp); err != nil {
+			t.Fatalf("decode: %v", err)
+		}
+		out := map[string]named{}
+		for _, b := range resp.Budgets {
+			out[b.PrincipalID] = named{b.PrincipalLabel, b.PrincipalDeleted}
+		}
+		return out
+	}
+
+	want := map[string]named{
+		keyID:              {"budgeted", false},
+		"erin@example.com": {"", false},
+		"gone@example.com": {"", false},
+	}
+	if got := list(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("labels = %+v, want %+v (the key named, live accounts unlabeled)", got, want)
+	}
+
+	// Delete the key and the account: their budgets stay listed, now marked.
+	if err := env.keyMgr.DeleteKey(ctx, keyID); err != nil {
+		t.Fatalf("DeleteKey: %v", err)
+	}
+	if _, err := env.store.DB().Conn().ExecContext(ctx, `DELETE FROM core.users WHERE email = $1`, "gone@example.com"); err != nil {
+		t.Fatalf("delete account: %v", err)
+	}
+	want = map[string]named{
+		keyID:              {"(deleted key)", true},
+		"erin@example.com": {"", false},
+		"gone@example.com": {"(deleted account)", true},
+	}
+	if got := list(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("labels after deletion = %+v, want %+v", got, want)
+	}
+}
+
+// TestBudgetPrincipalLabelsWithoutKeyStore: with no key store wired there is
+// nothing to name a key budget from, so its label is left empty rather than
+// every key budget being called deleted.
+func TestBudgetPrincipalLabelsWithoutKeyStore(t *testing.T) {
+	t.Parallel()
+	statuses := []models.BudgetStatus{{Budget: models.Budget{Scope: models.BudgetScopeKey, PrincipalID: "key_abc"}}}
+	(&Handlers{}).labelBudgetPrincipals(context.Background(), statuses)
+	if s := statuses[0]; s.PrincipalLabel != "" || s.PrincipalDeleted {
+		t.Fatalf("key budget without a key store labelled %q (deleted %v), want unlabelled", s.PrincipalLabel, s.PrincipalDeleted)
 	}
 }
 

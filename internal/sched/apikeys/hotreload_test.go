@@ -72,3 +72,42 @@ func TestCLIMintedKeyVisibleWithoutRestart(t *testing.T) {
 		t.Fatal("garbage validated after refresh")
 	}
 }
+
+// TestKeyNamesSeesOtherProcessWrites pins KeyNames, the id → name snapshot the
+// usage report and budgets table label key rows with (#2105 QA): it syncs
+// from disk like every other read, so a key minted or deleted by another
+// process (the CLI) is named or gone without a restart.
+func TestKeyNamesSeesOtherProcessWrites(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "api_keys.json")
+	server, err := NewManager(path, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cli, err := NewManager(path, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, _, err := cli.CreateTypedKey(context.Background(), "ci-bot", KeyTypeTask, nil, 0, nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bump := func(d time.Duration) {
+		t.Helper()
+		future := time.Now().Add(d)
+		if err := os.Chtimes(path, future, future); err != nil {
+			t.Fatal(err)
+		}
+	}
+	bump(2 * time.Second)
+	if got := server.KeyNames(); got[key.KeyID] != "ci-bot" || len(got) != 1 {
+		t.Fatalf("KeyNames after a CLI create = %v, want only %s → ci-bot", got, key.KeyID)
+	}
+	if err := cli.DeleteKey(context.Background(), key.KeyID); err != nil {
+		t.Fatal(err)
+	}
+	bump(4 * time.Second)
+	if got := server.KeyNames(); len(got) != 0 {
+		t.Fatalf("KeyNames after a CLI delete = %v, want empty", got)
+	}
+}

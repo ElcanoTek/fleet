@@ -3798,8 +3798,10 @@ export interface components {
         /** @description One aggregated usage row (#601 part 1). `key` is the grouping value (user email/username, API key id, project id, model slug, or the YYYY-MM-DD bucket start for day/week); the empty key collects rows without that dimension (tasks have no project; chat turns have no API key). Per-source splits (task_* / chat_*) are kept alongside the combined totals; cached_tokens is chat-only (task iterations do not persist a cached-token count). */
         UsageBucket: {
             key: string;
-            /** @description Human-friendly name when one exists (project name). */
+            /** @description Human-friendly name when one exists: the project name (group_by=project) or the API key's name (group_by=key). For a principal that no longer exists it is "(deleted key)" (group_by=key: the key store has no such key_id) or "(deleted account)" (group_by=user: the account id a deleted account's task spend falls back to, or the email its chat spend stays under), with principal_deleted set. key stays the raw id. */
             label?: string;
+            /** @description True when the bucket's API key (group_by=key) or account (group_by=user) no longer exists. Omitted otherwise. */
+            principal_deleted?: boolean;
             cost_usd: number;
             prompt_tokens: number;
             completion_tokens: number;
@@ -3831,9 +3833,13 @@ export interface components {
             sources: string[];
             note: string;
         };
-        /** @description One user's adoption-report row: merged task+chat spend and activity over the window, previous-window comparators, and `daily_tokens` (prompt+completion per day, index-aligned to the report's `days`). The empty `user` collects unattributed spend (deleted-user task rows) — listed so no spend disappears, never counted as an active user. */
+        /** @description One user's adoption-report row: merged task+chat spend and activity over the window, previous-window comparators, and `daily_tokens` (prompt+completion per day, index-aligned to the report's `days`). The empty `user` collects spend with no account, such as a task created with an API key — listed so no spend disappears, never counted as an active user. A user whose account no longer exists (its task spend under the account id, its chat spend under its email) carries `label` "(deleted account)" and `principal_deleted`. */
         AdoptionUser: {
             user: string;
+            /** @description "(deleted account)" when the account no longer exists; omitted otherwise. */
+            label?: string;
+            /** @description True when no account has this email or id any more. Omitted otherwise. */
+            principal_deleted?: boolean;
             cost_usd: number;
             task_cost_usd: number;
             chat_cost_usd: number;
@@ -3951,6 +3957,10 @@ export interface components {
             effective_hard_usd?: number;
             effective_hard_tokens?: number;
             soft_alerted: boolean;
+            /** @description Names principal_id when the id alone does not: a key budget's key name, or "(deleted key)" / "(deleted account)" when the key or account no longer exists (with principal_deleted set). Omitted for a live account (its email is the principal) and when the lookup could not run. */
+            principal_label?: string;
+            /** @description True when the budget's key or account no longer exists. Omitted otherwise. */
+            principal_deleted?: boolean;
         };
     };
     responses: {

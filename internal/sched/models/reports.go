@@ -33,8 +33,10 @@ type SLAReport struct {
 // Key is the grouping value (a user email/username, an API key id, a project
 // id, a model slug, or a YYYY-MM-DD bucket start for day/week grouping); the
 // empty key collects rows without that dimension (e.g. tasks have no project,
-// chat turns have no API key). Label is a human-friendly name when one exists
-// (today: the project name for group_by=project).
+// chat turns have no API key). Label is a human-friendly name when one exists:
+// the project name (group_by=project), the API key's name (group_by=key), and
+// for a bucket whose account or key no longer exists the English mark
+// "(deleted account)" / "(deleted key)" with PrincipalDeleted set (#2105 QA).
 //
 // The per-source splits (Task*/Chat*) are kept alongside the combined totals
 // on purpose: the two sources meter different surfaces (scheduled-task
@@ -44,6 +46,7 @@ type SLAReport struct {
 type UsageBucket struct {
 	Key              string  `json:"key"`
 	Label            string  `json:"label,omitempty"`
+	PrincipalDeleted bool    `json:"principal_deleted,omitempty"`
 	CostUSD          float64 `json:"cost_usd"`
 	PromptTokens     int64   `json:"prompt_tokens"`
 	CompletionTokens int64   `json:"completion_tokens"`
@@ -95,10 +98,15 @@ type UserDayUsage struct {
 // AdoptionUser is one user's row of the adoption report: their merged spend
 // and activity over the window, the previous-window comparators, and a
 // per-day token series aligned to AdoptionReport.Days (the sparkline). The
-// empty User collects unattributed spend (deleted-user task rows) — it is
-// listed so no spend disappears, but never counted as an active user.
+// empty User collects spend with no account, such as a task created with an
+// API key — it is listed so no spend disappears, but never counted
+// as an active user. A user whose account no longer exists (its task spend
+// under the account's id, its chat spend under its email) is marked with
+// PrincipalDeleted and the English Label "(deleted account)" (#2105 QA).
 type AdoptionUser struct {
 	User             string  `json:"user"`
+	Label            string  `json:"label,omitempty"`
+	PrincipalDeleted bool    `json:"principal_deleted,omitempty"`
 	CostUSD          float64 `json:"cost_usd"`
 	TaskCostUSD      float64 `json:"task_cost_usd"`
 	ChatCostUSD      float64 `json:"chat_cost_usd"`
@@ -121,8 +129,8 @@ type AdoptionUser struct {
 }
 
 // AdoptionSeat is one provisioned account in the adoption report's roster —
-// the denominator side. Seats come from the chat store's user table via the
-// ChatAccountsProvider seam; seats with no metered activity in the window are
+// the denominator side. Seats are every account of the one identity table
+// (core.users); seats with no metered activity in the window are
 // listed under InactiveUsers so "who hasn't adopted yet" is a first-class
 // answer, not an inference.
 type AdoptionSeat struct {
