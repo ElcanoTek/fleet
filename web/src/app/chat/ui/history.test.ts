@@ -868,20 +868,20 @@ describe("applyContextCompacted", () => {
 });
 
 describe("contextCompactedFromRecords", () => {
-  it("rebuilds the notice from a turn's persisted compactions", () => {
+  it("rebuilds the notice the latest compaction showed live", () => {
     expect(
       contextCompactedFromRecords([
         { head: 1, removed: 110, summary: "s1", skills: ["skills/old/SKILL.md"] },
         { head: 1, removed: 76, summary: "s2", skills: ["user-skills/deal-quality-check/SKILL.md"] },
       ]),
-    ).toEqual({ removedTurns: 186, summaryTokens: 0, keptSkills: ["deal-quality-check"] });
+    ).toEqual({ removedTurns: 76, summaryTokens: 0, keptSkills: ["deal-quality-check"] });
     // The latest record keeping no copy means none is kept now.
     expect(
       contextCompactedFromRecords([
         { removed: 10, skills: ["skills/old/SKILL.md"] },
         { removed: 5 },
       ]),
-    ).toEqual({ removedTurns: 15, summaryTokens: 0 });
+    ).toEqual({ removedTurns: 5, summaryTokens: 0 });
   });
 
   it("is undefined for a turn that did not compact", () => {

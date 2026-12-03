@@ -474,3 +474,42 @@ func windowModel(tokens int) fantasy.LanguageModel {
 		contextWindowTokens: tokens,
 	}
 }
+
+func TestCompaction_SpacedSkillNameSurvivesTwoCompactions(t *testing.T) {
+	e := newMockEngine(t, &mockModel{})
+	spaced := "skills/deal check/SKILL.md"
+	msgs := skillHistory(skillHead("HEAD"),
+		skillExchange("r", "view_file", viewFileInput(spaced), "spaced rules"),
+		skillExchange("p", "run_python", `{"code":"open('skills/other one/SKILL.md')"}`, "ok"),
+		fillerMessages(30, 8))
+	out := e.forceCompactMessageHistory(context.Background(), msgs)
+	grown := append(append([]fantasy.Message(nil), out...), fillerMessages(30, 8)...)
+	out2 := e.forceCompactMessageHistory(context.Background(), grown)
+	got := parseSkillReattachBlock(msgText(out2[1]))
+	if len(got) != 2 || got[0].path != spaced || got[0].text != "spaced rules" || got[1].path != "skills/other one/SKILL.md" || got[1].text != "" {
+		t.Fatalf("spaced skill names must survive two compactions: %+v", got)
+	}
+}
+
+func TestSkillReattachBlock_StaysWithinBudgetWithManyRereads(t *testing.T) {
+	// Many skills read only by compound commands: each is a re-read line, and
+	// the block as a whole must stay within the budget, counting the rest.
+	paths := make([]string, 0, 400)
+	for i := range 400 {
+		paths = append(paths, "skills/skill-"+strings.Repeat("x", 20)+"-"+string(rune('a'+i%26))+string(rune('a'+i/26))+"/SKILL.md")
+	}
+	msgs := skillExchange("many", "bash", bashInput("wc -c "+strings.Join(paths, " ")), bashOutput(0, "counts"))
+	budget := 4096
+	block := renderSkillReattachBlock(skillFilesToReattach(msgs, nil, budget))
+	if len(block) > budget {
+		t.Fatalf("block is %d bytes, budget %d", len(block), budget)
+	}
+	if !strings.Contains(block, "more skill files read earlier did not fit here") {
+		t.Fatal("files past the budget must be counted in the aggregate line")
+	}
+	// The newest are the ones named, and the block still parses.
+	got := parseSkillReattachBlock("summary" + block)
+	if len(got) == 0 || got[len(got)-1].path != paths[len(paths)-1] {
+		t.Fatalf("newest re-read lines must be kept: %d parsed", len(got))
+	}
+}

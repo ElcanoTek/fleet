@@ -120,6 +120,9 @@ var truncationMarkers = []string{
 type skillFileCopy struct {
 	path string
 	text string // empty: the text could not be kept; the model must re-read
+	// omitted: past the budget even as a re-read line; the block counts it in
+	// one aggregate line instead of naming it.
+	omitted bool
 }
 
 // skillFilePaths returns the skill file paths s mentions, in order, each once.
@@ -365,18 +368,27 @@ func skillFilesToReattach(dropped, kept []fantasy.Message, budget int) []skillFi
 			byPath[c.path] = c
 		}
 	}
-	// Only full copies count toward the caps: a re-read note costs one line,
-	// and letting notes take copy slots would demote newer full copies.
+	// Everything the block writes is paid from budget, framing included, so
+	// the block as a whole stays within it: newest first, a full copy when it
+	// fits (only copies count toward maxReattachedSkills, so notes never take
+	// a copy's slot), else a re-read line when that fits, else the file is
+	// only counted in the block's one aggregate line.
+	budget -= skillBlockOverhead
 	out := make([]skillFileCopy, 0, len(order))
 	full := 0
 	for _, p := range order {
 		c := byPath[p]
-		if full >= maxReattachedSkills || len(c.text) > maxReattachedSkillBytes || len(c.text) > budget {
+		if c.text != "" && (full >= maxReattachedSkills || len(c.text) > maxReattachedSkillBytes || skillCopyCost(c.path, len(c.text)) > budget) {
 			c.text = ""
 		}
-		if c.text != "" {
+		switch {
+		case c.text != "":
 			full++
-			budget -= len(c.text)
+			budget -= skillCopyCost(c.path, len(c.text))
+		case skillRereadCost(c.path) <= budget:
+			budget -= skillRereadCost(c.path)
+		default:
+			c.omitted = true
 		}
 		out = append(out, c)
 	}
@@ -404,6 +416,23 @@ const (
 	skillTrailerTail = " bytes]"
 )
 
+// skillOmittedLine is the aggregate line for n files past the budget.
+func skillOmittedLine(n int) string {
+	return fmt.Sprintf("- %d more skill files read earlier did not fit here. Check the skill list in your instructions and read again any you are still following.", n)
+}
+
+// skillBlockOverhead is the block's fixed text, paid before any entry: the
+// marker, the intro, an aggregate line and the trailer.
+var skillBlockOverhead = len("\n\n"+skillReattachMarker+skillReattachIntro) + len(skillOmittedLine(1_000_000)) + 2 + len(skillTrailerOpen) + 12 + len(skillTrailerTail)
+
+// skillCopyCost is the bytes a copy of n bytes of path's text adds to the block.
+func skillCopyCost(path string, n int) int {
+	return len(skillCopyHeader(path, n)) + n + len(skillCopyEnd) + len(path) + len(skillCopyTail) + 3
+}
+
+// skillRereadCost is the bytes a re-read line for path adds to the block.
+func skillRereadCost(path string) int { return len(skillRereadPrefix) + len(path) + 2 }
+
 // skillCopyHeader is the line before a copy: its path and its length.
 func skillCopyHeader(path string, n int) string {
 	return fmt.Sprintf("%s%s (%d bytes)%s", skillCopyBegin, path, n, skillCopyTail)
@@ -421,13 +450,22 @@ func renderSkillReattachBlock(copies []skillFileCopy) string {
 	b.WriteString(skillReattachIntro)
 	// One entry per file, in the order read: a copy or a re-read line. The
 	// order is what the next compaction reads recency from, so re-read lines
-	// stay in sequence rather than trailing the copies.
+	// stay in sequence rather than trailing the copies. Files past the budget
+	// are only counted, in one line after the entries (the parser stops there).
+	omitted := 0
 	for _, c := range copies {
+		if c.omitted {
+			omitted++
+			continue
+		}
 		if c.text == "" {
 			fmt.Fprintf(&b, "\n%s%s\n", skillRereadPrefix, c.path)
 			continue
 		}
 		fmt.Fprintf(&b, "\n%s\n%s\n%s%s%s\n", skillCopyHeader(c.path, len(c.text)), c.text, skillCopyEnd, c.path, skillCopyTail)
+	}
+	if omitted > 0 {
+		fmt.Fprintf(&b, "\n%s\n", skillOmittedLine(omitted))
 	}
 	fmt.Fprintf(&b, "%s%d%s", skillTrailerOpen, b.Len(), skillTrailerTail)
 	return b.String()
@@ -470,7 +508,10 @@ func parseSkillReattachBlock(text string) []skillFileCopy {
 	for {
 		if line, ok := strings.CutPrefix(region, "\n"+skillRereadPrefix); ok {
 			nl := strings.IndexByte(line, '\n')
-			if nl < 0 || len(skillFilePaths(line[:nl])) != 1 {
+			if nl < 0 {
+				return out
+			}
+			if _, ok := exactSkillPath(line[:nl]); !ok {
 				return out
 			}
 			out = append(out, skillFileCopy{path: line[:nl]})
@@ -493,7 +534,7 @@ func parseSkillReattachBlock(text string) []skillFileCopy {
 		path := rest[:sp]
 		n, err := strconv.Atoi(rest[sp+2 : len(rest)-len(" bytes)")])
 		bodyStart := 1 + nl + 1
-		if err != nil || n <= 0 || bodyStart+n > len(region) || len(skillFilePaths(path)) != 1 {
+		if _, ok := exactSkillPath(path); err != nil || n <= 0 || bodyStart+n > len(region) || !ok {
 			return out
 		}
 		endLine := "\n" + skillCopyEnd + path + skillCopyTail + "\n"

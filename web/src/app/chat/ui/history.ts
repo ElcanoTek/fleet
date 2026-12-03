@@ -986,8 +986,9 @@ export function contextCompactedFromRecords(records: unknown): ContextCompactedN
   let paths: unknown[] = [];
   for (const r of records as PersistedCompaction[]) {
     if (!r || typeof r !== "object") continue;
-    if (typeof r.removed === "number" && r.removed > 0) removedTurns += r.removed;
-    // The latest summary's list is the current state (see applyContextCompacted).
+    // The latest summary is what the live note showed (applyContextCompacted
+    // replaces the note on each compaction), so reload shows the same.
+    removedTurns = typeof r.removed === "number" && r.removed > 0 ? r.removed : 0;
     paths = Array.isArray(r.skills) ? r.skills : [];
   }
   const keptSkills = skillNamesFromPaths(paths);

@@ -1834,8 +1834,11 @@ You do not have to watch for it: by default, once a request reaches about 90% of
 the model's limit, the platform summarizes the oldest part of that working view
 by itself — between turns, or in the middle of a long turn that keeps pulling in
 data — and a note in the reply says so (it is still there when you reload the
-chat). If the assistant had read a skill before that point, the skill's full
-instructions are kept through the summary, and the note names the skill. If a model still rejects a request as
+chat). If the assistant had read a skill before that point, the summary keeps
+the skill's full instructions where it can, and the note names the skills it
+kept in full. A skill it cannot keep in full (a very long one, one past the
+summary's room for skills, or one the assistant read only in part) is listed
+for the assistant to read again before it carries on. If a model still rejects a request as
 too long, the platform summarizes and retries on its own instead of failing the
 turn. When a topic changes entirely, a new conversation is cheaper and clearer
 than compacting an old one.

@@ -106,8 +106,11 @@ Now every compaction, reactive or proactive, chat or scheduled
   a result the output limit or an elision shortened) is kept as a line telling
   the model to read the file again, never as a partial copy. Caps: 64 KB a
   file, 8 copies a summary, and 128 KB a summary or 10% of the active
-  model's context window (at about 3 bytes a token) if smaller, newest first; every skill file past
-  them still gets the same re-read line, so none drops out of the summary.
+  model's context window (at about 3 bytes a token) if smaller, newest first.
+  The budget covers the whole block, framing and re-read lines included:
+  a file past it gets a re-read line while those fit, and any further files
+  are counted in one closing line that tells the model to check its skill
+  list.
   Re-read lines sit among the copies in the order the files were read and do
   not count toward the caps, so repeated compactions keep the same copies.
 - **Carries copies forward.** The text rides in the summary message, so the
@@ -122,9 +125,9 @@ Now every compaction, reactive or proactive, chat or scheduled
   as the whole skill.
 - **Says so in the chat.** The `fleet.context_compacted` event carries
   `kept_skills` (paths) and `CompactionRecord.Skills` persists them; the
-  chat's "Older context was summarized to make room" note names the skills
-  the latest summary kept (an elision leaves the list as it is) and is
-  rebuilt from the turn's records on reload.
+  chat's "Older context was summarized to make room" note shows the latest
+  summary's count and the skills it kept in full (an elision leaves the list
+  as it is), and is rebuilt the same way from the turn's records on reload.
 
 Not covered: **Summarize earlier messages** (the manual, between-turns summary
 in `internal/agent/summarize.go`) does not copy skills; the next turn starts
