@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor, cleanup, fireEvent } from "@testing-library/react";
+import { render, screen, waitFor, cleanup, fireEvent, within } from "@testing-library/react";
 import { UsagePanel, usageTimeAxis } from "./UsagePanel";
 import type { BudgetStatus, UsageBucket, UsageReport } from "@/app/shared/lib/orchestratorApi";
 
@@ -72,6 +72,11 @@ describe("UsagePanel (#601)", () => {
     });
     // The honest-scope note renders even with no buckets.
     expect(screen.getByTestId("usage-note").textContent).toMatch(/pricing/);
+    // Nothing ran, so there is no hit rate and no reason to give.
+    const tile = screen.getByTestId("usage-cache-tile");
+    expect(tile.textContent).toBe("Cache efficiency—Not recorded");
+    expect(tile.querySelector("[title]")).toBeNull();
+    expect(screen.queryByTestId("usage-cache-note")).toBeNull();
   });
 
   it("renders totals tiles, per-bucket bars, and the table twin", async () => {
@@ -135,6 +140,121 @@ describe("UsagePanel (#601)", () => {
         expect.any(AbortSignal),
       ),
     );
+  });
+
+  // #2105 QA: the usage report counts cached tokens for chat turns only (task
+  // iterations keep no cached-token count), so a row with no chat prompt
+  // tokens showed "0" cached, "0" miss and "0.0%" hit, and a 0.0% bar: a
+  // measured miss that was never measured.
+  it("shows the cache figures of a row with no chat prompt tokens as not recorded", async () => {
+    mockReport(
+      report({
+        group_by: "user",
+        buckets: [
+          // Tasks only.
+          bucket({ key: "ci@example.com", cost_usd: 3, prompt_tokens: 300, task_iterations: 3 }),
+          // Tasks and chat: the chat part is measured.
+          bucket({
+            key: "alice@example.com",
+            cost_usd: 2,
+            prompt_tokens: 400,
+            chat_prompt_tokens: 100,
+            cached_tokens: 40,
+            uncached_tokens: 60,
+            cache_hit_rate_pct: 40,
+            task_iterations: 2,
+            chat_turns: 2,
+          }),
+          // Tasks and a chat turn stopped before its first completion: the
+          // server omits chat_prompt_tokens (zero), the row has chat turns.
+          bucket({ key: "bob@example.com", cost_usd: 1, prompt_tokens: 200, task_iterations: 2, chat_turns: 1 }),
+        ],
+        totals: bucket({
+          prompt_tokens: 900,
+          chat_prompt_tokens: 100,
+          cached_tokens: 40,
+          uncached_tokens: 60,
+          cache_hit_rate_pct: 40,
+          task_iterations: 7,
+          chat_turns: 3,
+        }),
+      }),
+    );
+    render(<UsagePanel />);
+    const rows = await screen.findAllByTestId("usage-row");
+    const row = (name: string) => {
+      const found = rows.find((r) => r.textContent?.includes(name));
+      if (!found) throw new Error(`no row for ${name}`);
+      return found;
+    };
+    // Columns: name, cost, task cost, chat cost, prompt, completion, cached, miss, hit %, iterations, turns.
+    const cacheCells = (r: HTMLElement) => [...r.querySelectorAll("td")].slice(6, 9);
+    for (const name of ["ci@example.com", "bob@example.com"]) {
+      for (const td of cacheCells(row(name))) {
+        expect(td.textContent).toBe("—Not recorded");
+        expect(td.getAttribute("title")).toMatch(/counts cached tokens for chat turns only/);
+      }
+    }
+    expect(cacheCells(row("alice@example.com")).map((td) => td.textContent)).toEqual(["40", "60", "40.0%"]);
+    // The reason is also visible under the table, for readers who cannot hover.
+    expect(screen.getByTestId("usage-cache-note").textContent).toMatch(/counts cached tokens for chat turns only/);
+    expect(screen.getByTestId("usage-cache-tile").textContent).toContain("40.0%");
+
+    fireEvent.change(screen.getByLabelText("Chart measure"), { target: { value: "cache" } });
+    const bars = await screen.findByTestId("usage-bars");
+    // The measured row comes first; the others are not 0.0% bars.
+    expect(within(bars).getAllByRole("img").map((img) => img.getAttribute("aria-label"))).toEqual([
+      "alice@example.com: 40.0%",
+      "ci@example.com: cache not recorded",
+      "bob@example.com: cache not recorded",
+    ]);
+    const values = [...bars.querySelectorAll(".usage-bar-value")].map((v) => v.textContent);
+    expect(values).toEqual(["40.0%", "—Not recorded", "—Not recorded"]);
+  });
+
+  it("folds rows with no cache data into a not-recorded Other (N) bar", async () => {
+    const chatRows = Array.from({ length: 11 }, (_, i) =>
+      bucket({
+        key: `user${i + 1}@example.com`,
+        cost_usd: 1,
+        prompt_tokens: 1_000,
+        chat_prompt_tokens: 1_000,
+        cached_tokens: 500,
+        uncached_tokens: 500,
+        cache_hit_rate_pct: 50,
+        chat_turns: 2,
+      }),
+    );
+    const taskRows = Array.from({ length: 3 }, (_, i) =>
+      bucket({ key: `bot${i + 1}@example.com`, cost_usd: 5, prompt_tokens: 50_000, task_iterations: 4 }),
+    );
+    mockReport(report({ buckets: [...taskRows, ...chatRows] }));
+    render(<UsagePanel />);
+    await screen.findByTestId("usage-bars");
+    fireEvent.change(screen.getByLabelText("Chart measure"), { target: { value: "cache" } });
+    expect(await screen.findByRole("img", { name: "Other (3): cache not recorded" })).toBeTruthy();
+    expect(screen.getAllByRole("img", { name: /: 50\.0%$/ })).toHaveLength(11);
+  });
+
+  it("shows cache efficiency as not recorded when the window has no chat", async () => {
+    mockReport(
+      report({
+        group_by: "day",
+        buckets: [bucket({ key: "2026-06-01", cost_usd: 1, prompt_tokens: 100, task_iterations: 1 })],
+        totals: bucket({ cost_usd: 1, prompt_tokens: 100, task_iterations: 1 }),
+      }),
+    );
+    render(<UsagePanel />);
+    const tile = await screen.findByTestId("usage-cache-tile");
+    // No "0 hit · 0 miss" under the dash: a short visible reason instead.
+    expect(tile.textContent).toBe("Cache efficiency—Not recordedCounted for chat turns only");
+    expect(tile.querySelector("[title]")?.getAttribute("title")).toMatch(/counts cached tokens for chat turns only/);
+    const [day] = screen.getAllByTestId("usage-row");
+    expect([...day.querySelectorAll("td")].slice(6, 9).map((td) => td.textContent)).toEqual([
+      "—Not recorded",
+      "—Not recorded",
+      "—Not recorded",
+    ]);
   });
 
   it("renders day buckets as a time-series column chart", async () => {

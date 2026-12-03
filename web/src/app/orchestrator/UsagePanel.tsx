@@ -15,6 +15,14 @@ import {
   type UsageReport,
 } from "@/app/shared/lib/orchestratorApi";
 import { useCancellableFetch } from "@/app/shared/hooks/useCancellableFetch";
+import {
+  CacheNotRecorded,
+  CacheNotRecordedNote,
+  bucketChatPromptTokens,
+  bucketHasCacheData,
+  cacheNotRecordedHint,
+  cacheNotRecordedTitle,
+} from "./usageCache";
 import { downloadFile } from "@/app/shared/lib/downloadFile";
 import { plural } from "@/app/shared/lib/format";
 import { GRID_LABEL_GAP, gridLabelGutter } from "./chartAxis";
@@ -208,6 +216,7 @@ export function UsagePanel() {
             <>
               <UsageChart report={report} measure={measure} />
               <UsageTable report={report} />
+              <CacheNotRecordedNote buckets={report.buckets} />
             </>
           )}
           <p className="refresh-note">
@@ -500,16 +509,6 @@ function budgetStateLabel(b: BudgetStatus): string {
 
 type UsageMeasure = "cost" | "tokens" | "cache";
 
-function bucketChatPromptTokens(b: UsageBucket): number {
-  if (typeof b.chat_prompt_tokens === "number") {
-    return b.chat_prompt_tokens;
-  }
-  if (b.chat_turns === 0 && b.task_iterations > 0) {
-    return 0;
-  }
-  return b.prompt_tokens;
-}
-
 function bucketUncachedTokens(b: UsageBucket): number {
   if (typeof b.uncached_tokens === "number") {
     return b.uncached_tokens;
@@ -550,10 +549,23 @@ function UsageTotals({ report }: { report: UsageReport }) {
       </Card>
       <Card className="usage-tile" data-testid="usage-cache-tile">
         <span className="usage-tile-label">{tr("Cache efficiency")}</span>
-        <span className="usage-tile-value">{formatFixed(hitPct, 1)}%</span>
-        <span className="usage-tile-sub">
-        {rich("{0} hit · {1} miss", compact.format(t.cached_tokens), compact.format(uncached))}
-      </span>
+        {bucketHasCacheData(t) ? (
+          <>
+            <span className="usage-tile-value">{formatFixed(hitPct, 1)}%</span>
+            <span className="usage-tile-sub">
+              {rich("{0} hit · {1} miss", compact.format(t.cached_tokens), compact.format(uncached))}
+            </span>
+          </>
+        ) : (
+          <>
+            <span className="usage-tile-value" title={cacheNotRecordedTitle(t)}>
+              <CacheNotRecorded />
+            </span>
+            {cacheNotRecordedHint(t) !== undefined ? (
+              <span className="usage-tile-sub">{cacheNotRecordedHint(t)}</span>
+            ) : null}
+          </>
+        )}
       </Card>
       <Card className="usage-tile">
         <span className="usage-tile-label">{tr("Completion tokens")}</span>
@@ -596,12 +608,18 @@ function UsageChart({ report, measure }: { report: UsageReport; measure: UsageMe
 // value is direct-labeled at the bar tip. Buckets past MAX_BARS fold into
 // "Other" (the table below still lists every bucket).
 function UsageBars({ report, measure }: { report: UsageReport; measure: UsageMeasure }) {
-  const sorted = [...report.buckets].sort((a, b) => measureOf(b, measure) - measureOf(a, measure));
+  // On the cache measure a row with no cache data is not a 0.0% bar: it sorts
+  // after every measured row and shows CacheNotRecorded.
+  const notRecorded = (b: UsageBucket) => measure === "cache" && !bucketHasCacheData(b);
+  const rank = (b: UsageBucket) => (notRecorded(b) ? -1 : measureOf(b, measure));
+  const sorted = [...report.buckets].sort((a, b) => rank(b) - rank(a));
   const shown = sorted.slice(0, MAX_BARS);
   const tail = sorted.slice(MAX_BARS);
   const rows = shown.map((b) => ({
     name: bucketDisplayName(b, report.group_by),
     value: measureOf(b, measure),
+    notRecorded: notRecorded(b),
+    reason: cacheNotRecordedTitle(b),
   }));
   if (tail.length > 0) {
     let otherValue = 0;
@@ -615,6 +633,8 @@ function UsageBars({ report, measure }: { report: UsageReport; measure: UsageMea
     rows.push({
       name: tr("Other ({0})", [tail.length]),
       value: otherValue,
+      notRecorded: tail.every(notRecorded),
+      reason: tail.map(cacheNotRecordedTitle).find((r) => r !== undefined),
     });
   }
   const max = measure === "cache" ? 100 : Math.max(...rows.map((r) => r.value), 0) || 1;
@@ -624,7 +644,7 @@ function UsageBars({ report, measure }: { report: UsageReport; measure: UsageMea
         <div
           key={r.name}
           className="usage-bar-row"
-          title={`${r.name}: ${fmtMeasure(r.value, measure)}`}
+          title={`${r.name}: ${r.notRecorded ? (r.reason ?? tr("Not recorded")) : fmtMeasure(r.value, measure)}`}
         >
           <span className="usage-bar-name" title={r.name}>
             {r.name}
@@ -632,7 +652,9 @@ function UsageBars({ report, measure }: { report: UsageReport; measure: UsageMea
           <svg
             className="usage-bar-svg"
             role="img"
-            aria-label={`${r.name}: ${fmtMeasure(r.value, measure)}`}
+            aria-label={
+              r.notRecorded ? tr("{0}: cache not recorded", [r.name]) : `${r.name}: ${fmtMeasure(r.value, measure)}`
+            }
             viewBox="0 0 100 16"
             preserveAspectRatio="none"
           >
@@ -647,7 +669,9 @@ function UsageBars({ report, measure }: { report: UsageReport; measure: UsageMea
               className="usage-bar-fill"
             />
           </svg>
-          <span className="usage-bar-value">{fmtMeasure(r.value, measure)}</span>
+          <span className="usage-bar-value">
+            {r.notRecorded ? <CacheNotRecorded /> : fmtMeasure(r.value, measure)}
+          </span>
         </div>
       ))}
     </div>
@@ -823,9 +847,19 @@ function UsageTable({ report }: { report: UsageReport }) {
             <TableCell>{formatCredits(b.chat_cost_usd)}</TableCell>
             <TableCell className="usage-num">{plain.format(b.prompt_tokens)}</TableCell>
             <TableCell className="usage-num">{plain.format(b.completion_tokens)}</TableCell>
-            <TableCell className="usage-num">{plain.format(b.cached_tokens)}</TableCell>
-            <TableCell className="usage-num">{plain.format(bucketUncachedTokens(b))}</TableCell>
-            <TableCell className="usage-num">{formatFixed(bucketCacheHitPct(b), 1)}%</TableCell>
+            {bucketHasCacheData(b) ? (
+              <>
+                <TableCell className="usage-num">{plain.format(b.cached_tokens)}</TableCell>
+                <TableCell className="usage-num">{plain.format(bucketUncachedTokens(b))}</TableCell>
+                <TableCell className="usage-num">{formatFixed(bucketCacheHitPct(b), 1)}%</TableCell>
+              </>
+            ) : (
+              <>
+                <TableCell className="usage-num" title={cacheNotRecordedTitle(b)}><CacheNotRecorded /></TableCell>
+                <TableCell className="usage-num" title={cacheNotRecordedTitle(b)}><CacheNotRecorded /></TableCell>
+                <TableCell className="usage-num" title={cacheNotRecordedTitle(b)}><CacheNotRecorded /></TableCell>
+              </>
+            )}
             <TableCell className="usage-num">{plain.format(b.task_iterations)}</TableCell>
             <TableCell className="usage-num">{plain.format(b.chat_turns)}</TableCell>
           </TableRow>

@@ -229,7 +229,14 @@ total cost split between tasks and chat, prompt and completion tokens,
 **Cache efficiency** (cached against
 uncached chat prompt tokens) and work units (task iterations plus chat
 turns). The table lists every group with the same numbers, including
-**Cached (chat)**, **Cache miss** and **Cache hit %**. Cost figures, shown in credits, cover
+**Cached (chat)**, **Cache miss** and **Cache hit %**. This report counts
+cached tokens for chat turns only, not for background task runs (a task's
+record shows its own), so where there is no chat to measure (a group only
+tasks used, such as an API key, or a range with no chat at all) the cache
+figures show **—** instead of 0 and the cache chart draws no 0.0% bar for
+them; a note under the table and a tooltip on each **—** say why. **Models &
+Cost** does the same for the **Cache Hit %** of a model only tasks used, and
+the summary for the **Prompt Cache Hit Rate** of a month with no chat. Cost figures, shown in credits, cover
 only models with a price; token totals are always complete, which the note
 under the tiles repeats. Rows such as **(unattributed)**, **(no API key)** and
 **(no project)** are real spend with nothing to group it by: for example, a

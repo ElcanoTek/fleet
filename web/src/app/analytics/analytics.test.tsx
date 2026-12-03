@@ -410,6 +410,82 @@ describe("AnalyticsPage", () => {
     expect(rows[1].textContent).toContain("No price data");
   });
 
+  // #2105 QA: the usage report counts cached tokens for chat turns only (task
+  // iterations keep no cached-token count), so a model only tasks used showed
+  // a 0.0% cache hit rate it never measured.
+  const TASK_ONLY_MODEL = {
+    key: "anthropic/claude-opus-4-6",
+    label: "",
+    cost_usd: 5,
+    task_cost_usd: 5,
+    chat_cost_usd: 0,
+    prompt_tokens: 5_000,
+    completion_tokens: 1_000,
+    cached_tokens: 0,
+    uncached_tokens: 0,
+    cache_hit_rate_pct: 0,
+    task_iterations: 5,
+    chat_turns: 0,
+  };
+
+  it("shows the cache hit rate of a model only background tasks used as not recorded", async () => {
+    usageMock.mockResolvedValue({
+      ...SAMPLE_MODEL_REPORT,
+      buckets: [
+        {
+          key: "openrouter/z-ai/glm-5.1",
+          label: "",
+          cost_usd: 0,
+          task_cost_usd: 0,
+          chat_cost_usd: 0,
+          prompt_tokens: 1_000,
+          chat_prompt_tokens: 1_000,
+          completion_tokens: 200,
+          cached_tokens: 750,
+          uncached_tokens: 250,
+          cache_hit_rate_pct: 75,
+          task_iterations: 0,
+          chat_turns: 10,
+        },
+        TASK_ONLY_MODEL,
+      ],
+    });
+
+    render(<AnalyticsPage />);
+
+    const table = await screen.findByTestId("model-breakdown-table");
+    const rows = within(table).getAllByTestId("model-breakdown-row");
+    // Columns: model, tier, token share, total tokens, cache hit %, …
+    const cacheCell = (model: string) => {
+      const row = rows.find((r) => r.textContent?.includes(model));
+      return row?.querySelectorAll("td")[4];
+    };
+    expect(cacheCell("openrouter/z-ai/glm-5.1")?.textContent).toBe("75.0%");
+    expect(cacheCell("anthropic/claude-opus-4-6")?.textContent).toBe("—Not recorded");
+    expect(cacheCell("anthropic/claude-opus-4-6")?.getAttribute("title")).toMatch(
+      /counts cached tokens for chat turns only/,
+    );
+    expect(screen.getByTestId("usage-cache-note").textContent).toMatch(/counts cached tokens for chat turns only/);
+  });
+
+  it("shows the month's prompt cache hit rate as not recorded when it had no chat", async () => {
+    usageMock.mockResolvedValue({
+      ...SAMPLE_MODEL_REPORT,
+      buckets: [TASK_ONLY_MODEL],
+      totals: { ...TASK_ONLY_MODEL, key: "TOTAL" },
+    });
+
+    render(<AnalyticsPage />);
+
+    const banner = await screen.findByTestId("analytics-monthly-banner");
+    await waitFor(() => {
+      expect(within(banner).getByTestId("monthly-cache-hit-rate").textContent).toBe("—Not recorded");
+    });
+    // No "0 cached · 0 uncached" under the dash: a short visible reason instead.
+    expect(banner.textContent).not.toMatch(/cached ·/);
+    expect(banner.textContent).toContain("Counted for chat turns only");
+  });
+
   it("allows editing the monthly soft spend limit inline", async () => {
     render(<AnalyticsPage />);
     const editBtn = await screen.findByTestId("edit-monthly-soft-limit");
