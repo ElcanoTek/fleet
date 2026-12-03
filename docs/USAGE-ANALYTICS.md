@@ -243,7 +243,18 @@ label's character count, not measured; the mocked e2e
   puts all task spend under the empty key (tasks have no project);
   `group_by=key` puts all chat spend under the empty key (chat has no API-key
   dimension); `cached_tokens` is chat-only (`task_iterations` does not persist
-  a cached-token count).
+  a cached-token count; a run's own session log does). A row, a day/week
+  bucket or a window with no chat prompt tokens therefore has no cache data
+  in this report, so the panel shows `—` in its cache cells, its Cache hit %
+  bar and the **Cache efficiency** tile instead of a `0` / `0.0%` that reads
+  as a measured miss (#2105 QA), with a tooltip and a note under the table
+  saying why. A day/week column chart draws no column for such a bucket, the
+  same as for a measured 0% or a day without usage; the table row below it
+  shows the `—`. **Models & Cost**
+  does the same for a model's **Cache Hit %** and the month's **Prompt Cache
+  Hit Rate**. `web/src/app/orchestrator/usageCache.tsx` holds the one check,
+  `bucketHasCacheData` (an absent `chat_prompt_tokens` is 0: the server omits
+  it when zero). The JSON report and the CSV keep the numeric zeros.
 - **Attribution is the task's at the time the iteration was first written.**
   An admin owner reassignment (`PUT /tasks/{id}/owner`, `fleet sched task
   set-owner`, with `--lineage` for unowned history) moves the reassigned

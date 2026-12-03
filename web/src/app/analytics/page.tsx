@@ -20,6 +20,13 @@ import { AppSidebar } from "@/app/shared/sidebar/AppSidebar";
 import { PageTopBar } from "@/app/shared/ui/PageTopBar";
 import { ToastProvider } from "@/app/shared/ui/Toast";
 import { UsagePanel } from "@/app/orchestrator/UsagePanel";
+import {
+  CacheNotRecorded,
+  CacheNotRecordedNote,
+  bucketHasCacheData,
+  cacheNotRecordedHint,
+  cacheNotRecordedTitle,
+} from "@/app/orchestrator/usageCache";
 import { AdoptionPanel } from "@/app/orchestrator/AdoptionPanel";
 import { ServerStatsView } from "@/app/settings/admin/server/page";
 import { errorMessage } from "@/app/shared/lib/errorMessage";
@@ -280,6 +287,9 @@ function MonthlyAllowanceBanner() {
     (monthUsage?.totals?.completion_tokens ?? 0);
   const totalCostUSD = monthUsage?.totals?.cost_usd ?? 0;
   const cacheHitPct = monthUsage?.totals?.cache_hit_rate_pct ?? 0;
+  const monthTotals = monthUsage?.totals;
+  const monthCacheNotRecorded = monthTotals !== undefined && !bucketHasCacheData(monthTotals);
+  const monthCacheHint = monthTotals && monthCacheNotRecorded ? cacheNotRecordedHint(monthTotals) : undefined;
 
   let includedTokens = 0;
   let billedTokens = 0;
@@ -513,11 +523,25 @@ function MonthlyAllowanceBanner() {
             className="mt-1 font-[family-name:var(--font-code)] text-[1.35rem] font-bold text-[var(--color-text-primary)]"
             data-testid="monthly-cache-hit-rate"
           >
-            {usageLoading && !monthUsage ? "…" : `${formatFixed(cacheHitPct, 1)}%`}
+            {usageLoading && !monthUsage ? (
+              "…"
+            ) : monthTotals && monthCacheNotRecorded ? (
+              <span title={cacheNotRecordedTitle(monthTotals)}>
+                <CacheNotRecorded />
+              </span>
+            ) : (
+              `${formatFixed(cacheHitPct, 1)}%`
+            )}
           </div>
-          <div className="mt-1 text-[0.76rem] text-[var(--color-text-secondary)]">
-        {rich("{0} cached · {1} uncached", fmtTokens(monthUsage?.totals?.cached_tokens ?? 0), fmtTokens(monthUsage?.totals?.uncached_tokens ?? 0))}
-      </div>
+          {monthCacheNotRecorded ? (
+            monthCacheHint ? (
+              <div className="mt-1 text-[0.76rem] text-[var(--color-text-secondary)]">{monthCacheHint}</div>
+            ) : null
+          ) : (
+            <div className="mt-1 text-[0.76rem] text-[var(--color-text-secondary)]">
+              {rich("{0} cached · {1} uncached", fmtTokens(monthTotals?.cached_tokens ?? 0), fmtTokens(monthTotals?.uncached_tokens ?? 0))}
+            </div>
+          )}
         </Card>
       </div>
     </Card>
@@ -822,14 +846,18 @@ function ModelUsageTab() {
                   <TableCell className="num text-right tabular-nums" title={plain.format(tok)}>
                     {fmtTokens(tok)}
                   </TableCell>
-                  <TableCell
-                    className="num text-right tabular-nums"
-                    title={tr("{0} cached / {1} uncached", [plain.format(b.cached_tokens), plain.format(b.uncached_tokens)])}
-                  >
-                    {b.prompt_tokens > 0 || b.cached_tokens > 0
-                      ? `${formatFixed(b.cache_hit_rate_pct, 1)}%`
-                      : "—"}
-                  </TableCell>
+                  {bucketHasCacheData(b) ? (
+                    <TableCell
+                      className="num text-right tabular-nums"
+                      title={tr("{0} cached / {1} uncached", [plain.format(b.cached_tokens), plain.format(b.uncached_tokens)])}
+                    >
+                      {`${formatFixed(b.cache_hit_rate_pct, 1)}%`}
+                    </TableCell>
+                  ) : (
+                    <TableCell className="num text-right tabular-nums" title={cacheNotRecordedTitle(b)}>
+                      <CacheNotRecorded />
+                    </TableCell>
+                  )}
                   <TableCell className="num text-right tabular-nums">{plain.format(b.chat_turns)}</TableCell>
                   <TableCell className="num text-right tabular-nums">{plain.format(b.task_iterations)}</TableCell>
                   <TableCell className="num text-right tabular-nums">
@@ -844,6 +872,7 @@ function ModelUsageTab() {
           </TableBody>
         </Table>
       )}
+      <CacheNotRecordedNote buckets={buckets} />
     </div>
   );
 }

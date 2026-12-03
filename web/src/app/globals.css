@@ -3108,6 +3108,10 @@ tr.sla-row-fail {
   margin: 0 0 0.75rem;
   max-width: 72ch;
 }
+/* The "— Not recorded" reason under a usage table (#2105 QA). */
+.usage-cache-note {
+  margin-top: 0.5rem;
+}
 /* Budgets sub-section inside the Usage panel (#601 part 2). */
 .usage-subheading {
   font-size: 0.95rem;
