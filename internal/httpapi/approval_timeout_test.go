@@ -8,6 +8,7 @@ import (
 
 	"github.com/ElcanoTek/fleet/internal/agent"
 	"github.com/ElcanoTek/fleet/internal/agentcore"
+	"github.com/ElcanoTek/fleet/internal/config"
 	"github.com/ElcanoTek/fleet/internal/store"
 )
 
@@ -334,6 +335,56 @@ func TestStage_ConversationAutoApprove(t *testing.T) {
 	}
 	if got := a.resolveTimeoutSeconds("mcp_sendgrid_send_email"); got < defaultApprovalTimeoutSeconds {
 		t.Errorf("patrol resolveTimeoutSeconds = %d, want >= %d", got, defaultApprovalTimeoutSeconds)
+	}
+}
+
+// A patrol or timer runs as the person who created it. In a Multiplayer chat
+// that can be a participant, whose turns are always Manual: the owner's
+// approval mode, and the unattended self-email above, are the owner's own
+// consent. So a participant's timer emailing the participant (or the owner)
+// stages a card, while the owner's timer in the same Manual chat still emails
+// the owner without one.
+func TestStage_PatrolSelfEmailIsTheConversationOwners(t *testing.T) {
+	t.Parallel()
+
+	const owner, participant = "alice@example.com", "bob@example.com"
+	st := newScheduleFakeStore()
+	ctx := context.Background()
+	conv, err := st.CreateConversation(ctx, owner, "Shared", "default", "m", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := newDefaultChatServer(t, &fakeEngine{}, st)
+	srv.cfg = &config.Config{}
+	defer srv.StopBackground()
+
+	patrolStager := func(user string) (*approvalStager, *patrolRecordStageStore) {
+		buf := newTurnBuffer(conv.ID, "turn-patrol")
+		buf.inputKind = agent.InputKindChatPatrol
+		a := srv.newTurnStager(ctx, conv, user, buf)
+		cards := &patrolRecordStageStore{}
+		a.store = cards
+		return a, cards
+	}
+	email := func(to string) string {
+		return `{"to_email":"` + to + `","subject":"Check-in","content":"<p>Status</p>"}`
+	}
+
+	for _, to := range []string{participant, owner} {
+		a, cards := patrolStager(participant)
+		id, err := a.Stage("mcp_sendgrid_send_email", "call_participant_to_"+to, email(to))
+		if err != nil {
+			t.Fatalf("participant's patrol email to %s: %v", to, err)
+		}
+		if id == agentcore.PreApprovedSentinel || cards.created == nil || cards.created.Status != "pending" {
+			t.Errorf("participant's patrol email to %s = %q (card %+v), want a pending card", to, id, cards.created)
+		}
+	}
+
+	a, cards := patrolStager(owner)
+	id, err := a.Stage("mcp_sendgrid_send_email", "call_owner_self", email(owner))
+	if err != nil || id != agentcore.PreApprovedSentinel || cards.created != nil {
+		t.Fatalf("owner's patrol self-email = (%q, %v, card %+v), want PreApprovedSentinel and no card", id, err, cards.created)
 	}
 }
 

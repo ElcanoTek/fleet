@@ -807,13 +807,21 @@ func isEmptyEmailHeaderValue(raw any, allowEmptySlice bool) bool {
 // is addressed exclusively to the signed-in conversation owner a.userEmail,
 // with no cc, bcc, reply_to, custom from, or unexpected recipient keys.
 //
+// The turn must be the owner's own. A patrol or timer runs as the person who
+// created it, which in a Multiplayer chat can be a participant; their turns
+// are always Manual, and this exception is the owner's consent to their own
+// unattended digests, not a participant's to theirs.
+//
 // In Stage(), this runs AFTER MaterializeContentFile, MaterializeAttachmentPaths,
 // validateEmailHasContent, and prevalidateEmail so workspace content_file and
 // attachment paths are validated and materialized before any self-email is
 // allowed to proceed.
 func (a *approvalStager) isSelfAddressedOwnerEmail(toolName, rawInput string) bool {
 	owner := strings.TrimSpace(a.userEmail)
-	if owner == "" || (!a.isAutonomous() && !a.isPatrolOrPatrolResume()) {
+	if owner == "" || !pgtext.SameEmail(owner, a.convOwnerEmail()) {
+		return false
+	}
+	if !a.isAutonomous() && !a.isPatrolOrPatrolResume() {
 		return false
 	}
 	if !tools.IsEmailToolName(toolName) && !agentcore.IsOutboundEmailTool(toolName) {
