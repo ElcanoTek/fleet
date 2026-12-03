@@ -803,9 +803,9 @@ func (s *Server) stageEnableMCPConnectorsApproval(
 	}
 
 	if turnStager != nil {
-		turnStager.emitUserScoped("tool.approval_required", approvalRequiredEvent(approval, approval.ArgsJSON, conv.ID))
+		turnStager.emitUserScoped("tool.approval_required", approvalRequiredEvent(approval, approval.ArgsJSON, conv.ID, true))
 	} else if buf != nil {
-		ev := approvalRequiredEvent(approval, approval.ArgsJSON, conv.ID)
+		ev := approvalRequiredEvent(approval, approval.ArgsJSON, conv.ID, true)
 		if user != "" {
 			ev["user_email"] = user
 		}

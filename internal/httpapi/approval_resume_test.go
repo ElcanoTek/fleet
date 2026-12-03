@@ -606,7 +606,7 @@ func TestApprovalResume_NotOptedInChangesNothing(t *testing.T) {
 	if scheduled != 0 {
 		t.Fatal("a resume decision was scheduled with no tool opted in")
 	}
-	if fields := approvalClientFields(resumeToolA, `{}`, conv.ID); fields["resume_after_approval"] != nil {
+	if fields := approvalClientFields(resumeToolA, `{}`, conv.ID, true); fields["resume_after_approval"] != nil {
 		t.Fatalf("card payload gained resume_after_approval without the key: %v", fields)
 	}
 
@@ -640,7 +640,7 @@ func TestApprovalResume_BrowserCardOptsInByName(t *testing.T) {
 	if a.ResumeState != store.ApprovalResumeArmed {
 		t.Fatalf("staged browser card resume_state = %q, want armed", a.ResumeState)
 	}
-	if fields := approvalClientFields(tool, `{"action":"run","url":"https://example.com"}`, conv.ID); fields["resume_after_approval"] != true {
+	if fields := approvalClientFields(tool, `{"action":"run","url":"https://example.com"}`, conv.ID, true); fields["resume_after_approval"] != true {
 		t.Fatalf("browser card payload lacks resume_after_approval: %v", fields)
 	}
 	if out := h.resolve(conv.ID, a.ID, false); out["status"] != "rejected" || out["resume"] != true {

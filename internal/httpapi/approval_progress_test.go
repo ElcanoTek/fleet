@@ -228,10 +228,10 @@ func TestWithApprovalProgress(t *testing.T) {
 	if got := s.withApprovalProgress(map[string]any{"executing": true}, bad); got["progress"] != nil || got["progress_updates"] != true {
 		t.Fatalf("malformed stored progress must not be served: %+v", got)
 	}
-	if approvalClientFields("mcp_deals_create_deal", `{}`, "c1")["progress_updates"] != true {
+	if approvalClientFields("mcp_deals_create_deal", `{}`, "c1", true)["progress_updates"] != true {
 		t.Fatal("the pending card of an opted-in tool must carry progress_updates")
 	}
-	if _, ok := approvalClientFields("mcp_pages_deploy_page", `{}`, "c1")["progress_updates"]; ok {
+	if _, ok := approvalClientFields("mcp_pages_deploy_page", `{}`, "c1", true)["progress_updates"]; ok {
 		t.Fatal("other cards must carry no progress_updates key")
 	}
 }

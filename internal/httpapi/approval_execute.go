@@ -337,13 +337,14 @@ func (s *Server) snapshotApprovalEmailAttachments(ctx context.Context, approval 
 }
 
 // isolateApprovalWorkspace gives an approved action the approver's view of
-// its conversation's workspace until the returned restore runs. A turn (or
-// another approval) that holds the workspace with that same view is shared,
-// not waited for: an approval decided while the approver's own turn runs
-// executes then (docs/RESUME-AFTER-APPROVAL.md). Otherwise the view is
+// its conversation's workspace until the returned restore runs, their own
+// user skills included (a participant's are removed when their turn ends). A
+// turn (or another approval) that holds the workspace with that same view is
+// shared, not waited for: an approval decided while the approver's own turn
+// runs executes then (docs/RESUME-AFTER-APPROVAL.md). Otherwise the view is
 // activated as a turn's is, waiting for a turn that holds the workspace with
-// someone else's. An approval with no conversation has no workspace to
-// isolate.
+// someone else's until ctx ends. An approval with no conversation has no
+// workspace to isolate.
 func (s *Server) isolateApprovalWorkspace(ctx context.Context, approval *store.Approval) (restore func(), err error) {
 	if s.store == nil || approval.ConversationID == "" {
 		return func() {}, nil
@@ -356,9 +357,13 @@ func (s *Server) isolateApprovalWorkspace(ctx context.Context, approval *store.A
 		return nil, fmt.Errorf("resolve conversation for approval workspace: conversation %s not found", approval.ConversationID)
 	}
 	if unlock, ok := s.joinHeldPrivateWorkspace(conv, approval.UserEmail); ok {
+		s.materializeUserSkills(ctx, approval.UserEmail, approval.ConversationID)
 		return unlock, nil
 	}
-	if err := s.activateTurnPrivateWorkspace(conv, approval.UserEmail); err != nil {
+	if err := s.activateApprovalPrivateWorkspace(ctx, conv, approval.UserEmail); err != nil {
+		if ctx.Err() != nil {
+			return nil, err
+		}
 		// The detail can name host paths: log it (a link refusal is
 		// already logged by the opener), return a fixed message.
 		if !errors.Is(err, tools.ErrWorkspaceDirLink) {
@@ -366,6 +371,7 @@ func (s *Server) isolateApprovalWorkspace(ctx context.Context, approval *store.A
 		}
 		return nil, fmt.Errorf("isolate participant workspace for approval: %w", errWorkspaceUnavailable)
 	}
+	s.materializeUserSkills(ctx, approval.UserEmail, approval.ConversationID)
 	return func() { s.restoreTurnPrivateWorkspace(conv, approval.UserEmail) }, nil
 }
 

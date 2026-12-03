@@ -430,7 +430,7 @@ func TestExpandCidImagesToDataURLs_SubstitutesWorkspaceFile(t *testing.T) {
 			map[string]any{"cid": "spend_trend", "path": "trend.png"},
 		},
 	}
-	out := expandCidImagesToDataURLs(html, args, convID)
+	out := expandCidImagesToDataURLs(html, args, convID, true)
 	if strings.Contains(out, "cid:spend_trend") {
 		t.Errorf("cid: ref still present: %q", out)
 	}
@@ -471,7 +471,7 @@ func TestExpandCidImagesToDataURLs_MultipleRefsSinglePass(t *testing.T) {
 			map[string]any{"cid": "banner", "path": "two.gif"},
 		},
 	}
-	out := expandCidImagesToDataURLs(html, args, convID)
+	out := expandCidImagesToDataURLs(html, args, convID, true)
 
 	if n := strings.Count(out, "data:image/png;base64,"); n != 2 {
 		t.Errorf("png data URL count = %d, want 2 (both case variants of cid:logo): %q", n, out)
@@ -495,7 +495,7 @@ func TestExpandCidImagesToDataURLs_LeavesUnmatchedCidsAlone(t *testing.T) {
 	t.Parallel()
 
 	html := `<img src="cid:does_not_exist">`
-	out := expandCidImagesToDataURLs(html, map[string]any{}, "conv-x")
+	out := expandCidImagesToDataURLs(html, map[string]any{}, "conv-x", true)
 	if out != html {
 		t.Errorf("unmatched cid was modified: %q -> %q", html, out)
 	}
@@ -528,7 +528,7 @@ func TestExpandCidImagesToDataURLs_RejectsPathTraversal(t *testing.T) {
 			map[string]any{"cid": "x", "path": "../" + filepath.Base(t.TempDir()) + "/host.png"},
 		},
 	}
-	out := expandCidImagesToDataURLs(html, args, convID)
+	out := expandCidImagesToDataURLs(html, args, convID, true)
 	if strings.Contains(out, "PNGSECRET") || strings.Contains(out, "data:image/png") {
 		t.Errorf("traversal succeeded — host file inlined: %q", out)
 	}
@@ -539,7 +539,7 @@ func TestExpandCidImagesToDataURLs_RejectsPathTraversal(t *testing.T) {
 			map[string]any{"cid": "x", "path": hostFile},
 		},
 	}
-	out = expandCidImagesToDataURLs(html, args, convID)
+	out = expandCidImagesToDataURLs(html, args, convID, true)
 	if strings.Contains(out, "PNGSECRET") {
 		t.Errorf("absolute outside-workspace path inlined: %q", out)
 	}

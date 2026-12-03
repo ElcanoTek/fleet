@@ -113,14 +113,14 @@ func TestSummarizeGenericToolInput(t *testing.T) {
 func TestSummarizeApprovalInput_RoutesNonEmailToolsGeneric(t *testing.T) {
 	t.Parallel()
 
-	generic := summarizeApprovalInput("mcp_pages_deploy_page", `{"slug":"x"}`, "")
+	generic := summarizeApprovalInput("mcp_pages_deploy_page", `{"slug":"x"}`, "", true)
 	if _, hasSubject := generic["subject"]; hasSubject {
 		t.Error("generic tool summary must not carry email fields")
 	}
 	if _, hasArgs := generic["args"]; !hasArgs {
 		t.Error("generic tool summary must carry args rows")
 	}
-	email := summarizeApprovalInput("mcp_sendgrid_send_email", `{"to_email":"a@b.c","subject":"s","content":"hi"}`, "")
+	email := summarizeApprovalInput("mcp_sendgrid_send_email", `{"to_email":"a@b.c","subject":"s","content":"hi"}`, "", true)
 	if email["subject"] != "s" {
 		t.Errorf("email summary lost its shape: %v", email)
 	}
@@ -242,14 +242,14 @@ func TestCardPreviewsTruncateOnRuneBoundaries(t *testing.T) {
 		t.Errorf("bash preview cut mid-rune or at the wrong length: runes=%d", utf8.RuneCountInString(p))
 	}
 
-	email := summarizeSendEmailInput("send_email", `{"content":"`+long+`","content_type":"text/plain"}`, "")
+	email := summarizeSendEmailInput("send_email", `{"content":"`+long+`","content_type":"text/plain"}`, "", true)
 	if p := email["preview"].(string); !utf8.ValidString(p) || !strings.HasPrefix(p, strings.Repeat("é", 600)+"…") {
 		t.Errorf("email preview cut mid-rune or at the wrong length: runes=%d", utf8.RuneCountInString(p))
 	}
 
 	// Content over 1 MiB: cut at a rune boundary, flagged as overflowed.
 	huge := strings.Repeat("é", (1<<20)/2+5) // 2-byte runes, over the byte cap by an odd margin
-	email = summarizeSendEmailInput("send_email", `{"content":"`+huge+`","content_type":"text/plain"}`, "")
+	email = summarizeSendEmailInput("send_email", `{"content":"`+huge+`","content_type":"text/plain"}`, "", true)
 	content := email["content"].(string)
 	if !utf8.ValidString(content) || len(content) > 1<<20 {
 		t.Errorf("email content cap: valid=%v len=%d", utf8.ValidString(content), len(content))
@@ -265,7 +265,7 @@ func TestSummarizeSendEmailInputIncludesFrozenAttachments(t *testing.T) {
 	t.Parallel()
 
 	raw := `{"to_email":"primary@example.com","cc_emails":["copy@example.com"],"bcc_emails":["hidden@example.com"],"subject":"Q","content":"hello","content_type":"text/plain","attachments":[{"path":"report.csv"}],"inline_attachments":[{"path":"chart.png","cid":"logo"}]}`
-	got := summarizeSendEmailInput("mcp_sendgrid_send_email", raw, "")
+	got := summarizeSendEmailInput("mcp_sendgrid_send_email", raw, "", true)
 	if got["to"] != "primary@example.com" {
 		t.Errorf("to = %v", got["to"])
 	}
@@ -277,7 +277,7 @@ func TestSummarizeSendEmailInputIncludesFrozenAttachments(t *testing.T) {
 	if !strings.Contains(string(inline), "chart.png") || !strings.Contains(string(inline), "logo") {
 		t.Errorf("inline_attachments missing chart/cid: %s", inline)
 	}
-	bare := summarizeSendEmailInput("send_email", `{"to_email":"a@b.com","content":"hi"}`, "")
+	bare := summarizeSendEmailInput("send_email", `{"to_email":"a@b.com","content":"hi"}`, "", true)
 	if _, ok := bare["attachments"]; ok {
 		t.Error("absent attachments key should stay absent")
 	}
@@ -325,7 +325,7 @@ func TestFrozenApprovalArgsExposesWhatSummarizersTruncate(t *testing.T) {
 	}
 
 	emailRaw := `{"to_email":"primary@example.com","cc_emails":["copy@example.com"],"bcc_emails":["hidden@example.com"],"content":"hello","attachments":[{"path":"report.csv"}]}`
-	emailFields := approvalClientFields("mcp_sendgrid_send_email", emailRaw, "")
+	emailFields := approvalClientFields("mcp_sendgrid_send_email", emailRaw, "", true)
 	emailFrozen, _ := emailFields["frozen_args"].(map[string]any)
 	if emailFrozen["complete"] != true {
 		t.Fatalf("email frozen_args: %v", emailFrozen)
@@ -388,7 +388,7 @@ func TestApprovalRequiredEventCarriesFrozenArgs(t *testing.T) {
 	t.Parallel()
 
 	raw := `{"command":"echo secret-suffix"}`
-	ev := approvalRequiredEvent(&store.Approval{ID: "a", ToolName: "bash", ArgsJSON: raw}, raw, "")
+	ev := approvalRequiredEvent(&store.Approval{ID: "a", ToolName: "bash", ArgsJSON: raw}, raw, "", true)
 	frozen, _ := ev["frozen_args"].(map[string]any)
 	if frozen["complete"] != true {
 		t.Fatalf("event frozen_args: %v", ev["frozen_args"])

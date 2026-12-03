@@ -121,19 +121,19 @@ func TestHandleApproval_RefusesAPrivateChoiceOffAnEmailCard(t *testing.T) {
 // The card offers the box on outbound email tools only, ticked when the
 // model passed private.
 func TestApprovalClientFields_PrivateOption(t *testing.T) {
-	email := approvalClientFields("mcp_ses_outbound_send_email", privateStagedArgs, "")
+	email := approvalClientFields("mcp_ses_outbound_send_email", privateStagedArgs, "", true)
 	if email["private_option"] != true {
 		t.Fatalf("email card private_option = %v", email["private_option"])
 	}
 	if summary, _ := email["summary"].(map[string]any); summary["private"] != true {
 		t.Fatalf("email summary private = %v", summary["private"])
 	}
-	plain := approvalClientFields("mcp_ses_outbound_send_email", `{"to_email":"a@b.example","subject":"s","content":"c"}`, "")
+	plain := approvalClientFields("mcp_ses_outbound_send_email", `{"to_email":"a@b.example","subject":"s","content":"c"}`, "", true)
 	if summary, _ := plain["summary"].(map[string]any); summary["private"] != nil {
 		t.Fatalf("unprivate email summary private = %v", summary["private"])
 	}
 	for _, tool := range []string{"mcp_ix_deploy_page", "mcp_ses_outbound_send_template_email", "preview_email"} {
-		if other := approvalClientFields(tool, `{}`, ""); other["private_option"] != nil {
+		if other := approvalClientFields(tool, `{}`, "", true); other["private_option"] != nil {
 			t.Fatalf("%s card private_option = %v, want none: it renders no Private box", tool, other["private_option"])
 		}
 	}

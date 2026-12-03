@@ -96,7 +96,7 @@ func TestBrowserApprovalSummaryReadsInWords(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			expectRows(t, summaryRows(t, summarizeApprovalInput(tc.tool, tc.raw, "")), tc.want)
+			expectRows(t, summaryRows(t, summarizeApprovalInput(tc.tool, tc.raw, "", true)), tc.want)
 		})
 	}
 }
@@ -111,7 +111,7 @@ func TestBrowserApprovalSummaryHidesCredentialValues(t *testing.T) {
 		`{"action":"fill","selector":"input[type=password]","value":"other-literal-1928"},` +
 		`{"action":"fill","selector":"#otp","value":"123456"},` +
 		`{"action":"type","selector":"#x","value":"raw-value-1928"}]}`
-	summary := summarizeApprovalInput(tools.PlaywrightBrowserToolName, raw, "")
+	summary := summarizeApprovalInput(tools.PlaywrightBrowserToolName, raw, "", true)
 	b, _ := json.Marshal(summary)
 	for _, secret := range []string{"hunter2-plain-1928", "other-literal-1928", "123456", "raw-value-1928"} {
 		if strings.Contains(string(b), secret) {
@@ -131,7 +131,7 @@ func TestBrowserApprovalSummaryHidesCredentialValues(t *testing.T) {
 // actions get the browser summary.
 func TestNonBrowserConnectorStudioCallsKeepTheGenericCard(t *testing.T) {
 	t.Parallel()
-	got := summaryRows(t, summarizeApprovalInput(tools.ConnectorStudioToolName, `{"action":"create_custom_connector","name":"x"}`, ""))
+	got := summaryRows(t, summarizeApprovalInput(tools.ConnectorStudioToolName, `{"action":"create_custom_connector","name":"x"}`, "", true))
 	if got[0] != [2]string{"action", "create_custom_connector"} {
 		t.Errorf("rows = %q, want the generic argument rows", got)
 	}
@@ -155,7 +155,7 @@ func TestBrowserApprovalCardShowsTheLiveSessionSite(t *testing.T) {
 		return s[0], s[1], ok
 	}
 	card := func(tool, raw string) [][2]string {
-		ev := approvalRequiredEvent(&store.Approval{ID: "a", ToolName: tool, UserEmail: "alice@example.com", ArgsJSON: raw}, raw, "c1")
+		ev := approvalRequiredEvent(&store.Approval{ID: "a", ToolName: tool, UserEmail: "alice@example.com", ArgsJSON: raw}, raw, "c1", true)
 		return summaryRows(t, ev["summary"].(map[string]any))
 	}
 	steps := func(id string) string {
@@ -212,19 +212,17 @@ func TestSelectorLooksSecretMatchesWholeWords(t *testing.T) {
 // when the first step is itself a goto); steps without a session say so.
 func TestBrowserApprovalSummaryEdgeCases(t *testing.T) {
 	t.Parallel()
-	rows := summaryRows(t, summarizeApprovalInput(tools.ConnectorStudioToolName,
-		`{"action":"probe_browser","session_id":"s1","url":"https://a.example.com/?pw=hunter2x","password_ref":"hunter2x","steps":[{"action":"click","selector":"#go"}]}`, ""))
+	rows := summaryRows(t, summarizeApprovalInput(tools.ConnectorStudioToolName, `{"action":"probe_browser","session_id":"s1","url":"https://a.example.com/?pw=hunter2x","password_ref":"hunter2x","steps":[{"action":"click","selector":"#go"}]}`, "", true))
 	if rows[2] != [2]string{"Goes to", "an address hidden here (it contains a credential)"} {
 		t.Errorf("rows = %q, want the address hidden", rows)
 	}
-	rows = summaryRows(t, summarizeApprovalInput(tools.ConnectorStudioToolName,
-		`{"action":"probe_browser","session_id":"s1","url":"https://a.example.com/","steps":[{"action":"goto","value":"https://a.example.com/x"}]}`, ""))
+	rows = summaryRows(t, summarizeApprovalInput(tools.ConnectorStudioToolName, `{"action":"probe_browser","session_id":"s1","url":"https://a.example.com/","steps":[{"action":"goto","value":"https://a.example.com/x"}]}`, "", true))
 	for _, r := range rows {
 		if r[0] == "Goes to" {
 			t.Errorf("rows = %q, want no Goes to when the first step is a goto", rows)
 		}
 	}
-	rows = summaryRows(t, summarizeApprovalInput(tools.PlaywrightBrowserToolName, `{"action":"steps","steps":[{"action":"click","selector":"#go"}]}`, ""))
+	rows = summaryRows(t, summarizeApprovalInput(tools.PlaywrightBrowserToolName, `{"action":"steps","steps":[{"action":"click","selector":"#go"}]}`, "", true))
 	if rows[1] != [2]string{"Live session", "none given: this call will fail"} {
 		t.Errorf("rows = %q, want the missing session named", rows)
 	}
@@ -237,7 +235,7 @@ func TestBrowserApprovalSummaryWaitsMatchTheRunner(t *testing.T) {
 	t.Parallel()
 	rows := summaryRows(t, summarizeApprovalInput(tools.PlaywrightBrowserToolName, `{"action":"run","url":"https://a.example.com/","steps":[`+
 		`{"action":"sleep"},{"action":"sleep","timeout_ms":100},{"action":"sleep","timeout_ms":25000},{"action":"wait_for","timeout_ms":3000},`+
-		`{"action":"wait_for","value":"networkidle"},{"action":"wait_for","value":"https://a.example.com/done"},{"action":"click","selector":"#go"}]}`, ""))
+		`{"action":"wait_for","value":"networkidle"},{"action":"wait_for","value":"https://a.example.com/done"},{"action":"click","selector":"#go"}]}`, "", true))
 	want := []string{"Wait 10000 ms", "Wait 500 ms", "Wait 10000 ms", "Wait 3000 ms", "Wait until the page stops loading", "Wait until the address is https://a.example.com/done"}
 	for i, w := range want {
 		if got := rows[2+i][1]; got != w {
@@ -253,8 +251,7 @@ func TestBrowserApprovalSummaryWaitsMatchTheRunner(t *testing.T) {
 // falls back to, however the JSON spells or escapes it and however long it is.
 func TestBrowserApprovalPressAndFallbackHideCredentials(t *testing.T) {
 	t.Parallel()
-	rows := summaryRows(t, summarizeApprovalInput(tools.PlaywrightBrowserToolName,
-		`{"action":"run","url":"https://a.example.com/","password_ref":"hunter3-press","steps":[{"action":"press","selector":"#q","value":"hunter3-press"},{"action":"press","selector":"#password","value":"Enter"}]}`, "")) // gitleaks:allow (made-up test value)
+	rows := summaryRows(t, summarizeApprovalInput(tools.PlaywrightBrowserToolName, `{"action":"run","url":"https://a.example.com/","password_ref":"hunter3-press","steps":[{"action":"press","selector":"#q","value":"hunter3-press"},{"action":"press","selector":"#password","value":"Enter"}]}`, "", true)) // gitleaks:allow (made-up test value)
 	if rows[2][1] != "Press a value hidden here in #q" || rows[3][1] != "Press Enter in #password" {
 		t.Errorf("press rows = %q", rows)
 	}
@@ -273,7 +270,7 @@ func TestBrowserApprovalPressAndFallbackHideCredentials(t *testing.T) {
 		`{"action":"run","password_ref":31337313373,"steps":[{"action":"fill","selector":"#pw","value":"31337313373"}]}`,
 		`{"action":"run","password_ref":["hunter3-array"],"steps":[{"action":"fill","selector":"#pw","value":"hunter3-array"}]}`, // gitleaks:allow (made-up test value)
 	} {
-		b, _ := json.Marshal(summarizeApprovalInput(tools.PlaywrightBrowserToolName, raw, ""))
+		b, _ := json.Marshal(summarizeApprovalInput(tools.PlaywrightBrowserToolName, raw, "", true))
 		for _, leak := range []string{"hunter3", "wrongtype", "wrong\\u0074ype", "31337313373"} {
 			if strings.Contains(string(b), leak) {
 				t.Errorf("fallback card for %.80s… shows %q: %s", raw, leak, b)
@@ -284,10 +281,10 @@ func TestBrowserApprovalPressAndFallbackHideCredentials(t *testing.T) {
 		}
 	}
 	// connector_studio's other actions take the same fallback.
-	if b, _ := json.Marshal(summarizeApprovalInput(tools.ConnectorStudioToolName, `{"action":"probe_http","url":"https://a.example.com/","secret_ref":"hunter3-http","headers":{"X-Key":"hunter3-http"}}`, "")); strings.Contains(string(b), "hunter3-http") { // gitleaks:allow (made-up test value)
+	if b, _ := json.Marshal(summarizeApprovalInput(tools.ConnectorStudioToolName, `{"action":"probe_http","url":"https://a.example.com/","secret_ref":"hunter3-http","headers":{"X-Key":"hunter3-http"}}`, "", true)); strings.Contains(string(b), "hunter3-http") { // gitleaks:allow (made-up test value)
 		t.Errorf("probe_http card shows the credential: %s", b)
 	}
-	if b, _ := json.Marshal(summarizeApprovalInput(tools.PlaywrightBrowserToolName, `{"action":"run","password_ref":"$secret:password","steps":[{"action":"sleep","timeout_ms":"x"}]}`, "")); !strings.Contains(string(b), "$secret:password") {
+	if b, _ := json.Marshal(summarizeApprovalInput(tools.PlaywrightBrowserToolName, `{"action":"run","password_ref":"$secret:password","steps":[{"action":"sleep","timeout_ms":"x"}]}`, "", true)); !strings.Contains(string(b), "$secret:password") {
 		t.Errorf("a vaulted reference is hidden on the fallback card: %s", b)
 	}
 }
@@ -299,7 +296,7 @@ func TestBrowserApprovalRawArgsHideWhatTheRowsHide(t *testing.T) {
 	raw := `{"action":"run","url":"https://a.example.com/?k=plain-key-1928","password_ref":"plain-key-1928","username_ref":"alice","steps":[` + // gitleaks:allow (made-up test value)
 		`{"action":"fill","selector":"#user","value":"{{USERNAME}}"},{"action":"fill","selector":"#apiKey","value":"literal-1928"},` +
 		`{"action":"goto","value":"https://a.example.com/x?k=plain-key-1928"},{"action":"fill","selector":"#q","value":"hello"}]}`
-	summary := summarizeApprovalInput(tools.PlaywrightBrowserToolName, raw, "")
+	summary := summarizeApprovalInput(tools.PlaywrightBrowserToolName, raw, "", true)
 	rows, ok := summary["raw_args"].([]map[string]string)
 	if !ok || len(rows) == 0 {
 		t.Fatalf("no raw_args in %#v", summary)
@@ -315,7 +312,7 @@ func TestBrowserApprovalRawArgsHideWhatTheRowsHide(t *testing.T) {
 			t.Errorf("raw_args = %s, want %s", b, keep)
 		}
 	}
-	vaulted := summarizeApprovalInput(tools.ConnectorStudioToolName, `{"action":"probe_browser","url":"https://a.example.com/","password_ref":"$secret:password"}`, "")
+	vaulted := summarizeApprovalInput(tools.ConnectorStudioToolName, `{"action":"probe_browser","url":"https://a.example.com/","password_ref":"$secret:password"}`, "", true)
 	if b, _ := json.Marshal(vaulted["raw_args"]); !strings.Contains(string(b), `"value":"$secret:password"`) {
 		t.Errorf("a vaulted reference is not shown as itself: %s", b)
 	}
@@ -352,7 +349,7 @@ func TestBrowserApprovalDetailsNeverShowMoreThanTheRows(t *testing.T) {
 			if strings.Contains(raw, "probe_browser") {
 				tool = tools.ConnectorStudioToolName
 			}
-			summary := summarizeApprovalInput(tool, raw, "")
+			summary := summarizeApprovalInput(tool, raw, "", true)
 			rows, _ := json.Marshal(summary["args"])
 			details, _ := json.Marshal(summary["raw_args"])
 			if !strings.Contains(string(rows), pw) && strings.Contains(string(details), pw[:7]) {
@@ -367,8 +364,7 @@ func TestBrowserApprovalDetailsNeverShowMoreThanTheRows(t *testing.T) {
 // Details still reads as the call's arguments.
 func TestBrowserApprovalDetailsKeepParameterNames(t *testing.T) {
 	t.Parallel()
-	rows, _ := summarizeApprovalInput(tools.PlaywrightBrowserToolName,
-		`{"action":"run","url":"https://a.example.com/","password_ref":"a","steps":[{"action":"fill","selector":"#q","value":"a"}]}`, "")["raw_args"].([]map[string]string)
+	rows, _ := summarizeApprovalInput(tools.PlaywrightBrowserToolName, `{"action":"run","url":"https://a.example.com/","password_ref":"a","steps":[{"action":"fill","selector":"#q","value":"a"}]}`, "", true)["raw_args"].([]map[string]string)
 	keys := make([]string, 0, len(rows))
 	for _, r := range rows {
 		keys = append(keys, r["key"])
@@ -391,7 +387,7 @@ func TestBrowserApprovalDetailsListStepsAndKeepSelectors(t *testing.T) {
 		steps = append(steps, `{"action":"extract","selector":"form > input[name=f`+string(rune('a'+i))+`]","mode":"attribute","attribute":"value","optional":true}`)
 	}
 	raw := `{"action":"run","url":"https://a.example.com/?a=1&b=2","steps":[` + strings.Join(steps, ",") + `]}`
-	rows, _ := summarizeApprovalInput(tools.PlaywrightBrowserToolName, raw, "")["raw_args"].([]map[string]string)
+	rows, _ := summarizeApprovalInput(tools.PlaywrightBrowserToolName, raw, "", true)["raw_args"].([]map[string]string)
 	var stepRows int
 	for _, r := range rows {
 		if strings.HasPrefix(r["key"], "steps[") {

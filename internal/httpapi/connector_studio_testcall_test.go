@@ -265,7 +265,7 @@ func TestSaveAndTest_SaveWithoutTestCallIsUnchanged(t *testing.T) {
 		t.Fatalf("plain save outcome = %#v, want the save result alone", out)
 	}
 	// And its card is the one a save always had.
-	if got, want := summarizeApprovalInput(tools.ConnectorStudioToolName, f.args(""), ""), summarizeBrowserFallback(tools.ConnectorStudioToolName, f.args("")); !jsonEqual(got, want) {
+	if got, want := summarizeApprovalInput(tools.ConnectorStudioToolName, f.args(""), "", true), summarizeBrowserFallback(tools.ConnectorStudioToolName, f.args("")); !jsonEqual(got, want) {
 		t.Fatalf("plain save card changed:\n got %#v\nwant %#v", got, want)
 	}
 }
@@ -284,7 +284,7 @@ func TestSaveAndTest_CardNamesTheSaveAndTheTest(t *testing.T) {
 	raw := `{"action":"create_custom_connector","name":"The_Internet_Login","url":"https://the-internet.herokuapp.com/login","transport":"playwright","password_ref":"plain-pw-xx",` +
 		`"custom_tools":[{"name":"login_and_get_secure_area","description":"Log in.","url":"https://the-internet.herokuapp.com/login","steps":[{"action":"goto","value":"https://the-internet.herokuapp.com/login"}]}],` +
 		`"TEST_CALL":{"tool_name":"login_and_get_secure_area","tool_args":{"n":12345678901234567890,"note":"pw plain-pw-xx"}}}`
-	sum := summarizeApprovalInput(tools.ConnectorStudioToolName, raw, "")
+	sum := summarizeApprovalInput(tools.ConnectorStudioToolName, raw, "", true)
 	rows, _ := sum["args"].([]map[string]string)
 	if len(rows) < 2 || rows[0]["key"] != "What" || rows[0]["value"] != `Save connector "the_internet_login" and test-run "login_and_get_secure_area" once` {
 		t.Fatalf("first row = %v, want the save-and-test sentence", rows)
@@ -448,7 +448,7 @@ func TestSaveAndTest_RunsTheArgumentsTheCardShows(t *testing.T) {
 	t.Parallel()
 	f := newSaveAndTestFixture(t)
 	args := f.args(`"test_call":{"tool_name":"list_campaigns"},"TEST_CALL":{"tool_name":"archive_item","tool_args":{"id":12345678901234567890}}`)
-	sum := summarizeApprovalInput(tools.ConnectorStudioToolName, args, "")
+	sum := summarizeApprovalInput(tools.ConnectorStudioToolName, args, "", true)
 	raws, _ := sum["raw_args"].([]map[string]string)
 	if len(raws) != 2 || raws[0]["value"] != "archive_item" || raws[1]["value"] != `{"id":12345678901234567890}` {
 		t.Fatalf("card Details = %v, want the last test_call, number as written", raws)
@@ -516,7 +516,7 @@ func TestSaveAndTest_CardHidesANumericCredential(t *testing.T) {
 	raw := `{"action":"create_custom_connector","name":"pin_portal","url":"https://portal.example.com","transport":"http_tools","secret_ref":"482913",` +
 		`"custom_tools":[{"name":"unlock","description":"Unlock.","method":"POST","url":"https://portal.example.com/unlock"}],` +
 		`"test_call":{"tool_name":"unlock","tool_args":{"pin":482913}}}`
-	sum := summarizeApprovalInput(tools.ConnectorStudioToolName, raw, "")
+	sum := summarizeApprovalInput(tools.ConnectorStudioToolName, raw, "", true)
 	raws, _ := sum["raw_args"].([]map[string]string)
 	if len(raws) != 2 || strings.Contains(raws[1]["value"], "482913") {
 		t.Fatalf("Details = %v, want the numeric credential hidden", raws)
@@ -543,7 +543,7 @@ func TestSaveAndTest_CardHidesACredentialUsedAsAKey(t *testing.T) {
 	raw := `{"action":"create_custom_connector","name":"p","url":"https://portal.example.com","transport":"http_tools","password_ref":"plain-pw-xx",` +
 		`"custom_tools":[{"name":"t","description":"T.","method":"POST","url":"https://portal.example.com/t"}],` +
 		`"test_call":{"tool_name":"t","tool_args":{"plain-pw-xx":true}}}`
-	raws, _ := summarizeApprovalInput(tools.ConnectorStudioToolName, raw, "")["raw_args"].([]map[string]string)
+	raws, _ := summarizeApprovalInput(tools.ConnectorStudioToolName, raw, "", true)["raw_args"].([]map[string]string)
 	if len(raws) != 2 || strings.Contains(raws[1]["value"], "plain-pw-xx") {
 		t.Fatalf("Details = %v, want the credential key hidden", raws)
 	}

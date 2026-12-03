@@ -164,7 +164,7 @@ func TestConversationDirSymlinkIsNeverFollowed(t *testing.T) {
 			// check below cannot see: require the document unchanged.
 			const doc = `<img src="cid:m">`
 			args := map[string]any{"inline_attachments": []any{map[string]any{"cid": "m", "path": "marker.txt"}}}
-			out := expandCidImagesToDataURLs(doc, args, c.convID)
+			out := expandCidImagesToDataURLs(doc, args, c.convID, true)
 			if out != doc {
 				c.t.Errorf("preview inlined something through the link: %.120q", out)
 			}
@@ -232,7 +232,7 @@ func TestConversationDirSymlinkIsNeverFollowed(t *testing.T) {
 	// Positive control for the cid sub-case: a real directory's file is
 	// inlined as a data: URL.
 	args := map[string]any{"inline_attachments": []any{map[string]any{"cid": "m", "path": "mine.txt"}}}
-	if out := expandCidImagesToDataURLs(`<img src="cid:m">`, args, convID); !strings.Contains(out, "data:") {
+	if out := expandCidImagesToDataURLs(`<img src="cid:m">`, args, convID, true); !strings.Contains(out, "data:") {
 		t.Fatalf("a real conversation directory's cid image was not inlined: %q", out)
 	}
 }
