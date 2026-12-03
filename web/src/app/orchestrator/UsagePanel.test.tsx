@@ -166,17 +166,13 @@ describe("UsagePanel (#601)", () => {
     expect(screen.getByTestId("usage-bars").textContent).toContain("ci · key_live");
 
     cleanup();
+    const goneID = "b663d474-d587-4cb2-8c16-5898aa0a3e26";
     mockReport(
       report({
         group_by: "user",
         buckets: [
           bucket({ key: "alice@example.com", cost_usd: 1 }),
-          bucket({
-            key: "b663d474-d587-4cb2-8c16-5898aa0a3e26",
-            label: "(deleted account)",
-            principal_deleted: true,
-            cost_usd: 0.5,
-          }),
+          bucket({ key: goneID, label: "(deleted account)", principal_deleted: true, cost_usd: 0.5 }),
           bucket({ key: "dave@example.com", label: "(deleted account)", principal_deleted: true, cost_usd: 0.25 }),
         ],
       }),
@@ -186,7 +182,7 @@ describe("UsagePanel (#601)", () => {
     const names = Array.from(userTable.querySelectorAll("[data-testid=usage-row] td:first-child")).map((c) => c.textContent);
     expect(names).toEqual([
       "alice@example.com",
-      "(deleted account) · b663d474-d587-4cb2-8c16-5898aa0a3e26",
+      `(deleted account) · ${goneID}`,
       "(deleted account) · dave@example.com",
     ]);
   });
