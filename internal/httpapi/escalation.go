@@ -41,8 +41,9 @@ const (
 	// path, a retry); three in a row means the model is not finding its way.
 	escalationToolErrorStreak = 3
 	// escalationLongTurnToolCalls is the number of tool calls in one turn
-	// that counts as struggling: well past what a routine answer takes.
-	escalationLongTurnToolCalls = 25
+	// that counts as struggling: well past routine multi-deal workflows
+	// (25–35 calls were routinely dismissed in production).
+	escalationLongTurnToolCalls = 45
 
 	escalationSignalFrustration = "frustration"
 	escalationSignalToolErrors  = "tool_errors"
@@ -133,15 +134,31 @@ func isControlResult(text string) bool {
 	return agentcore.IsStagedResult(text)
 }
 
+// compactionAddsHeadroom reports whether switching from currentModel to
+// fallbackModel actually increases the context window. When both tiers share
+// the same window (e.g. Gemini 4 Hydrogen and Gemini 4 Neon at 1M tokens),
+// escalating on compaction adds cost without preventing future compactions.
+func compactionAddsHeadroom(currentModel, fallbackModel string) bool {
+	if strings.TrimSpace(currentModel) == "" {
+		currentModel = agentcore.CurrentDefaultModel()
+	}
+	if strings.TrimSpace(fallbackModel) == "" {
+		return false
+	}
+	return agentcore.ContextWindowForModel(fallbackModel) > agentcore.ContextWindowForModel(currentModel)
+}
+
 // strongest names the most telling signal that fired, with the reason the
-// card shows, or "" when the turn went fine.
-func (t turnStruggle) strongest() (signal, reason string) {
+// card shows, or "" when the turn went fine. allowCompaction should be true
+// only when the fallback model offers a larger context window than the
+// conversation's current model.
+func (t turnStruggle) strongest(allowCompaction bool) (signal, reason string) {
 	switch {
 	case t.loopGuardBlocks > 0:
 		return escalationSignalLoopGuard, "I kept repeating the same step without making progress. Switching to the fallback model may find a better approach."
 	case t.toolErrorStreak >= escalationToolErrorStreak:
 		return escalationSignalToolErrors, fmt.Sprintf("%d tool calls in a row failed on this request. Switching to the fallback model may get further.", t.toolErrorStreak)
-	case t.compactions > 0:
+	case allowCompaction && t.compactions > 0:
 		return escalationSignalCompaction, "This conversation outgrew my working memory and had to be summarized. Switching to the fallback model may handle long, detailed work better."
 	case t.toolCalls >= escalationLongTurnToolCalls:
 		return escalationSignalLongTurn, fmt.Sprintf("This request took %d tool steps. Switching to the fallback model may reach the answer more directly.", t.toolCalls)
@@ -264,7 +281,8 @@ func (s *Server) escalateAfterTurn(ctx context.Context, buf *turnBuffer, conv *s
 
 	// Signals first: they describe this turn, and are free.
 	if s.cfg != nil && s.cfg.LiveEscalationSignalsEnabled() {
-		if signal, reason := struggle.strongest(); signal != "" {
+		allowCompaction := compactionAddsHeadroom(res.Model, agentcore.CurrentAdvancedModel())
+		if signal, reason := struggle.strongest(allowCompaction); signal != "" {
 			record(suggestionSourceSignal, signal, nil, stage(suggestionSourceSignal, reason))
 		}
 	}

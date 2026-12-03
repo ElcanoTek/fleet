@@ -224,6 +224,13 @@ func contextWindowForModel(slug string) int {
 	return staticContextWindow(slug)
 }
 
+// ContextWindowForModel returns the upstream context window (tokens) for a
+// model slug using OpenRouter's live catalog when populated and the static
+// prefix table otherwise.
+func ContextWindowForModel(slug string) int {
+	return contextWindowForModel(slug)
+}
+
 // staticContextWindow is the compiled-in fallback alone: the first matching
 // modelContextWindows prefix, else defaultModelContextWindow. It is what a cold
 // boot with no OpenRouter catalog sees.
