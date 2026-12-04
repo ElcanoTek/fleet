@@ -6877,7 +6877,10 @@ export function ChatExperience({
     const convId = activeConversationId;
     if (!convId || isPendingKey(convId)) {
       const key = convId ?? draftKeyRef.current;
-      if (requestedMode !== "manual") {
+      // The form's mode is what the first turn creates the chat in, Manual
+      // included: the draft may still hold an earlier Auto-approve or
+      // Autonomous from the composer, which the first turn would send.
+      if (setsMode) {
         setPendingApprovalModeForKey(key, requestedMode);
       }
       const cadenceDesc = input.cron

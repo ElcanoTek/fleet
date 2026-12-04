@@ -823,7 +823,8 @@ func isEmptyEmailHeaderValue(raw any, allowEmptySlice bool) bool {
 // isSelfAddressedOwnerEmail reports whether an outbound email call in an
 // owner-authorized Autonomous turn/patrol (or an unattended patrol/timer turn)
 // is addressed exclusively to the signed-in conversation owner a.userEmail,
-// with no cc, bcc, reply_to, custom from, or unexpected recipient keys.
+// with no cc, bcc, reply_to, custom from, or unexpected recipient keys, and
+// every argument named exactly as allowedSelfOwnerEmailKeys spells it.
 //
 // In Stage(), this runs AFTER MaterializeContentFile, MaterializeAttachmentPaths,
 // validateEmailHasContent, and prevalidateEmail so workspace content_file and
@@ -844,13 +845,19 @@ func (a *approvalStager) isSelfAddressedOwnerEmail(toolName, rawInput string) bo
 	if !in.object {
 		return false
 	}
+	// Every argument must be spelled exactly as allowedSelfOwnerEmailKeys
+	// names it, once. The checks below read each field by that exact name,
+	// while a connector that decodes arguments ignoring case (Go's
+	// encoding/json) reads "CC" or "Attachments" as cc or attachments, so any
+	// other spelling would reach it unchecked. The allowlisted names differ
+	// from one another under case folding, so such a connector then reads
+	// exactly the values checked here.
 	seenKeys := make(map[string]bool, len(in.args))
 	for _, arg := range in.args {
-		folded := strings.ToLower(strings.TrimSpace(arg.name))
-		if seenKeys[folded] || !allowedSelfOwnerEmailKeys[folded] {
+		if seenKeys[arg.name] || !allowedSelfOwnerEmailKeys[arg.name] {
 			return false
 		}
-		seenKeys[folded] = true
+		seenKeys[arg.name] = true
 	}
 	var payload map[string]any
 	if err := json.Unmarshal([]byte(rawInput), &payload); err != nil {

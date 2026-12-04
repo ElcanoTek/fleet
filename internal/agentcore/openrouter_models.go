@@ -210,6 +210,18 @@ func contextLengthFromOpenRouterLive(slug string) int {
 	return sharedModelsCache.contextMap[strings.ToLower(strings.TrimSpace(slug))]
 }
 
+// contextLengthFromOpenRouterCached reads the already-populated in-memory
+// OpenRouter context_length map without triggering a network refresh. Safe on
+// latency-sensitive hot paths (such as end-of-turn stream close).
+func contextLengthFromOpenRouterCached(slug string) int {
+	if strings.TrimSpace(slug) == "" || modelsCacheDisabled() {
+		return 0
+	}
+	sharedModelsCache.mu.RLock()
+	defer sharedModelsCache.mu.RUnlock()
+	return sharedModelsCache.contextMap[strings.ToLower(strings.TrimSpace(slug))]
+}
+
 // AllEntries returns the full live catalog as presentation-ready ModelInfo
 // values, refreshing the cache first if it is empty or stale. The returned
 // slice is a fresh copy the caller may sort/filter freely. On a fetch failure

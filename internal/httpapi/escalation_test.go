@@ -75,7 +75,7 @@ func TestStruggleSignals(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			signal, reason := struggleFromHistory(c.history, c.compactions).strongest()
+			signal, reason := struggleFromHistory(c.history, c.compactions).strongest(true)
 			if signal != c.want {
 				t.Fatalf("signal = %q, want %q", signal, c.want)
 			}
@@ -83,6 +83,47 @@ func TestStruggleSignals(t *testing.T) {
 				t.Errorf("reason %q does not match signal %q", reason, signal)
 			}
 		})
+	}
+
+	t.Run("compaction suppressed when fallback adds no headroom", func(t *testing.T) {
+		if signal, reason := struggleFromHistory([]agent.HistoryEntry{ok}, 1).strongest(false); signal != "" || reason != "" {
+			t.Fatalf("got (%q, %q), want empty", signal, reason)
+		}
+		if signal, _ := struggleFromHistory(repeat(ok, escalationLongTurnToolCalls), 1).strongest(false); signal != escalationSignalLongTurn {
+			t.Fatalf("signal = %q, want %q", signal, escalationSignalLongTurn)
+		}
+	})
+}
+
+func TestCompactionAddsHeadroom(t *testing.T) {
+	t.Parallel()
+
+	var nilServer *Server
+	// Both default frontier tiers have a 1M context window: compaction should not escalate.
+	if nilServer.compactionAddsHeadroom(agentcore.DefaultCoreModel, agentcore.DefaultFallbackModel) {
+		t.Fatalf("expected no headroom gain between %s and %s", agentcore.DefaultCoreModel, agentcore.DefaultFallbackModel)
+	}
+	// A smaller-window default escalating to a 1M fallback still gains headroom.
+	if !nilServer.compactionAddsHeadroom("acme/unknown-200k-model", agentcore.DefaultFallbackModel) {
+		t.Fatalf("expected headroom gain from 200k default to %s", agentcore.DefaultFallbackModel)
+	}
+	if nilServer.compactionAddsHeadroom(agentcore.DefaultCoreModel, "") {
+		t.Fatal("empty fallback model must not report headroom gain")
+	}
+
+	// Explicit provider-prefixed routes (e.g. openrouter/google/gemini-4-neon)
+	// must resolve through the active ModelResolver before comparing windows.
+	base := agentcore.ProviderConfig{Name: "openrouter", Type: agentcore.ProviderTypeOpenRouter, APIKey: "sk-or-test"}
+	resolver, err := agentcore.NewModelResolverWithProviders([]agentcore.ProviderConfig{base})
+	if err != nil {
+		t.Fatalf("NewModelResolverWithProviders: %v", err)
+	}
+	s := &Server{agent: &routingTestEngine{ModelResolver: resolver}}
+	if !s.compactionAddsHeadroom("acme/unknown-200k-model", "openrouter/"+agentcore.DefaultFallbackModel) {
+		t.Fatalf("expected headroom gain for provider-prefixed route openrouter/%s", agentcore.DefaultFallbackModel)
+	}
+	if s.compactionAddsHeadroom("openrouter/"+agentcore.DefaultCoreModel, "openrouter/"+agentcore.DefaultFallbackModel) {
+		t.Fatalf("expected no headroom gain for equal-window provider-prefixed routes")
 	}
 }
 

@@ -967,7 +967,8 @@ func (s *Store) ListPendingAdminRequests(ctx context.Context, limit int) ([]Admi
 
 // ClaimAdminRequest marks a pending request running for the caller, so a stop,
 // transfer or archive is carried out by exactly one server process (the
-// browser path and the scheduler sweep may both reach it). It reports false
+// browser path and the scheduler sweep may both reach it), and starts the
+// caller's lease on it (RenewAdminRequestLease). It reports false
 // when the request was no longer pending, or when it waits behind an earlier
 // request for its chat (adminRequestWaitsSQL); that one stays pending for a
 // later pass.
@@ -983,17 +984,50 @@ func (s *Store) ClaimAdminRequest(ctx context.Context, id string) (bool, error) 
 	return n == 1, err
 }
 
-// FailStaleAdminRequests settles requests a server process claimed and never
-// finished (it stopped part-way) as failed, rather than carrying a transfer or
-// archive out a second time blind, and expires pending requests older than
-// AdminRequestPendingTTL. It returns how many it settled.
-func (s *Store) FailStaleAdminRequests(ctx context.Context, olderThan time.Duration) (int, error) {
-	now := time.Now()
+// RenewAdminRequestLease renews the lease the server carrying out a claimed
+// request holds on it. A running request's updated_at is that lease: the
+// claim sets it, the server renews it while it works, and
+// FailStaleAdminRequests settles the request only once it has gone unrenewed
+// for the lease's length. It reports false when the request is no longer
+// running (it was settled), and then changes nothing: a renewal never brings
+// a settled request back.
+func (s *Store) RenewAdminRequestLease(ctx context.Context, id string) (bool, error) {
+	res, err := s.db.ExecContext(ctx,
+		`UPDATE chat.admin_requests SET updated_at = $2 WHERE id = $1 AND state = 'running'`,
+		id, time.Now().Unix())
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n == 1, err
+}
+
+// FailStaleAdminRequests settles requests a server process claimed and is no
+// longer carrying out (it stopped part-way: its lease, renewed through
+// RenewAdminRequestLease, has gone unrenewed for leaseTTL) as failed, rather
+// than carrying a transfer or archive out a second time blind, and expires
+// pending requests older than AdminRequestPendingTTL. How long a request has
+// run counts for nothing: one whose server still renews its lease is left
+// running.
+//
+// held lists the requests the calling process is carrying out itself: none
+// of them is settled, however lapsed its lease. Such a request is alive; its
+// renewals stopped only because the database was out of reach for longer
+// than the lease, or the wall clock jumped ahead of it, and settling it would
+// let its chat's next request run alongside it. Requests held by no live
+// process (a server that stopped, or one that lost the database to a new
+// owner) are settled as before; nil or empty excludes nothing. It returns how
+// many it settled. now is the caller's clock, read before it listed held:
+// a request claimed after that list has a lease no older than now.
+func (s *Store) FailStaleAdminRequests(ctx context.Context, now time.Time, leaseTTL time.Duration, held []string) (int, error) {
+	if held == nil {
+		held = []string{}
+	}
 	res, err := s.db.ExecContext(ctx,
 		`UPDATE chat.admin_requests
 		    SET state = 'failed', result = 'interrupted: the server stopped while carrying it out; check the chat and ask again if needed', updated_at = $1
-		  WHERE state = 'running' AND updated_at < $2`,
-		now.Unix(), now.Add(-olderThan).Unix())
+		  WHERE state = 'running' AND updated_at < $2 AND NOT (id = ANY($3::text[]))`,
+		now.Unix(), now.Add(-leaseTTL).Unix(), held)
 	if err != nil {
 		return 0, err
 	}
