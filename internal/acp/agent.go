@@ -1345,6 +1345,7 @@ func (s *session) retainKey(message, key, target, convID string, keep bool, stop
 	s.settle(key, target, keep || stopErr != nil)
 	if queued != nil && convID != "" && (queued.State == "running" || queued.State == "queued" || queued.State == "injected") {
 		s.settle(key, convID, true)
+		s.setUnsettled(message, key)
 	}
 }
 

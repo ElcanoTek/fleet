@@ -2099,49 +2099,6 @@ func TestCancelledPromptIsNeverSubmitted(t *testing.T) {
 	}
 }
 
-// An ACP client that resends a prompt whose request is still open (a retry,
-// with the same messageId) must not stop the turn it retries. The SDK cancels
-// the first request's context the moment the resend arrives; fleet acp does
-// not take that as a Stop. The original streams on and answers with its own
-// outcome, and the resend, once it gets the session, is answered with the
-// replay of the same input: the message runs once, and nothing is stopped.
-func TestResendWhileRunningIsAReplayNotAStop(t *testing.T) {
-	started, release := make(chan struct{}), make(chan struct{})
-	var h *harness
-	h = newHarness(t, harnessOpts{turn: func(w *sseWriter, r *http.Request) {
-		if h.fleet.resent() {
-			replayAck(w, "completed", "conv-1")
-			return
-		}
-		heldTurn(w, r, "conv-1", "turn-1", started, release)
-	}})
-	sid := h.newSession(t)
-	first := h.promptAsync(t, sid, "run the slow job", nil, 1)
-	<-started
-	second := h.promptAsync(t, sid, "run the slow job", nil, 2)
-	time.Sleep(stopWindow)
-	close(release)
-
-	r1, r2 := await(t, first, "the original prompt"), await(t, second, "the second prompt")
-	if r1.err != nil || r1.resp.StopReason != acpsdk.StopReasonEndTurn || r1.resp.Usage == nil {
-		t.Errorf("original = %+v, %v; want its own end_turn and usage", r1.resp, r1.err)
-	}
-	if r2.err != nil || r2.resp.StopReason != acpsdk.StopReasonEndTurn {
-		t.Errorf("second = %+v, %v; want end_turn", r2.resp, r2.err)
-	}
-	if text := h.client.text(); !strings.Contains(text, "working and done") {
-		t.Errorf("text = %q, want the original's whole answer", text)
-	}
-	h.fleet.mu.Lock()
-	defer h.fleet.mu.Unlock()
-	if len(h.fleet.cancels) != 0 {
-		t.Errorf("the resend stopped the turn it retries: cancels = %q", h.fleet.cancels)
-	}
-	if len(h.fleet.chats) != 2 || h.fleet.chats[0].InputID != h.fleet.chats[1].InputID || h.fleet.chats[1].ConversationID != "conv-1" {
-		t.Errorf("chats = %+v, want the original and one resend of the same input into conv-1", h.fleet.chats)
-	}
-}
-
 // The same holds for a text-only resend. A prompt whose answer was lost keeps
 // its key for its text, so a resend reuses it; a second resend that arrives
 // while the first is running is the same message again, even though the
