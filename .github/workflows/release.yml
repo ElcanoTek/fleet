@@ -364,7 +364,7 @@ jobs:
           node-version-file: web/.nvmrc
 
       - name: Set up Go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           check-latest: true
@@ -438,7 +438,7 @@ jobs:
       # signed SHA256SUMS, and the image ones are also attached to the image
       # digests as signed cosign attestations by the publish job.
       - name: SBOM — binary
-        uses: anchore/sbom-action@66cbf4bc1f1c0d2edc94016e65bc221b6bb0ad6c # v0.24.3
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
         with:
           file: dist/fleet-linux-${{ matrix.arch }}
           format: spdx-json
@@ -446,7 +446,7 @@ jobs:
           upload-artifact: false
           upload-release-assets: false
       - name: SBOM — sandbox image
-        uses: anchore/sbom-action@66cbf4bc1f1c0d2edc94016e65bc221b6bb0ad6c # v0.24.3
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
         with:
           image: oci-archive:dist/fleet-sandbox-image-linux-${{ matrix.arch }}.oci.tar
           format: spdx-json
@@ -454,7 +454,7 @@ jobs:
           upload-artifact: false
           upload-release-assets: false
       - name: SBOM — control-plane image
-        uses: anchore/sbom-action@66cbf4bc1f1c0d2edc94016e65bc221b6bb0ad6c # v0.24.3
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
         with:
           image: oci-archive:dist/fleet-image-linux-${{ matrix.arch }}.oci.tar
           format: spdx-json
