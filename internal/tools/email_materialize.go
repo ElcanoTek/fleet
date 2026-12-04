@@ -515,6 +515,13 @@ func SnapshotEmailAttachmentsInDir(workspaceRoot, workDir string, args map[strin
 	return snapshotAttachments(bases, args, stagingParent)
 }
 
+// HasEmailAttachments reports whether an email call's arguments carry an
+// attachments or inline_attachments list, the files SnapshotEmailAttachments
+// reads.
+func HasEmailAttachments(args map[string]any) bool {
+	return hasAttachmentLists(args)
+}
+
 func hasAttachmentLists(args map[string]any) bool {
 	_, hasA := args["attachments"].([]any)
 	_, hasI := args["inline_attachments"].([]any)

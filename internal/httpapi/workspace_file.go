@@ -550,6 +550,56 @@ func (s *Server) isParticipantWorkspaceActive(convID, ownerEmail string) bool {
 	return false
 }
 
+// workspaceShowsOwnPrivateFiles reports whether the conversation directory
+// holds viewer's own attachments/ and user-skills/ right now, by the rule
+// handleWorkspaceFile serves them from it: the owner's while no participant's
+// turn has swapped them out, a participant's only during their own turn. The
+// caller holds the swap lock while it reads them, so no swap changes that.
+func (s *Server) workspaceShowsOwnPrivateFiles(conv *store.Conversation, viewer string) bool {
+	if conv.UserEmail == "" || pgtext.SameEmail(conv.UserEmail, viewer) {
+		return !s.isParticipantWorkspaceActive(conv.ID, conv.UserEmail)
+	}
+	return s.isActiveParticipantUser(conv.ID, viewer)
+}
+
+// withCardPreviewFiles runs build under the conversation's swap lock, telling
+// it whether the conversation directory holds viewer's own private files
+// (workspaceShowsOwnPrivateFiles): a card shown after the turn that staged it
+// inlines images from attachments/ and user-skills/ into its email preview
+// only for the person whose files they are (summarizeApprovalInput).
+func (s *Server) withCardPreviewFiles(conv *store.Conversation, viewer string, build func(ownPrivate bool)) {
+	defer s.workspaceSwapLocks.lock(conv.ID)()
+	build(s.workspaceShowsOwnPrivateFiles(conv, viewer))
+}
+
+// joinHeldPrivateWorkspace lets user read the conversation workspace as a
+// turn (or approval) that holds it already sees it, when that view is the one
+// activateTurnPrivateWorkspace would give user: the owner's, for the owner,
+// or user's own, for a participant. It holds the swap lock until the returned
+// unlock: every swap, and the release of a held workspace
+// (restoreTurnPrivateWorkspace), happens under that lock, so the view cannot
+// change while user reads it. ok is false when the workspace is not held or
+// is held with someone else's view; the caller then activates its own.
+func (s *Server) joinHeldPrivateWorkspace(conv *store.Conversation, user string) (unlock func(), ok bool) {
+	swapUnlock := s.workspaceSwapLocks.lock(conv.ID)
+	s.inflightMu.Lock()
+	_, held := s.activeWorkspaceUnlocks[conv.ID]
+	participant := s.activeParticipantWorkspaces[conv.ID]
+	s.inflightMu.Unlock()
+	if held {
+		if conv.UserEmail == "" || pgtext.SameEmail(conv.UserEmail, user) {
+			ok = participant == ""
+		} else {
+			ok = participant != "" && pgtext.SameEmail(participant, user)
+		}
+	}
+	if !ok {
+		swapUnlock()
+		return nil, false
+	}
+	return swapUnlock, true
+}
+
 // activateTurnPrivateWorkspace isolates privateWorkspaceDirs (attachments/ and
 // user-skills/) for the active turn's sender before attachments or user skills
 // are staged into the conversation workspace. When a non-owner participant
@@ -559,10 +609,42 @@ func (s *Server) isParticipantWorkspaceActive(convID, ownerEmail string) bool {
 // Returns a non-nil error if isolation cannot be confirmed so the turn aborts
 // rather than launching with another user's private workspace files present.
 func (s *Server) activateTurnPrivateWorkspace(conv *store.Conversation, user string) error {
-	if conv == nil || conv.ID == "" || !filepath.IsLocal(conv.ID) || strings.ContainsAny(conv.ID, `/\`) {
+	if !validPrivateWorkspaceConv(conv) {
 		return errors.New("invalid conversation id")
 	}
-	unlock := s.workspaceLocks.lock(conv.ID)
+	return s.activateLockedPrivateWorkspace(conv, user, s.workspaceLocks.lock(conv.ID))
+}
+
+// activateApprovalPrivateWorkspace is activateTurnPrivateWorkspace for an
+// approved action: the wait for a turn that holds the workspace ends when ctx
+// does (a Stop, or the approver losing access to the chat), and nothing is
+// swapped once it has.
+func (s *Server) activateApprovalPrivateWorkspace(ctx context.Context, conv *store.Conversation, user string) error {
+	if !validPrivateWorkspaceConv(conv) {
+		return errors.New("invalid conversation id")
+	}
+	got := make(chan func(), 1)
+	go func() { got <- s.workspaceLocks.lock(conv.ID) }()
+	select {
+	case unlock := <-got:
+		if err := ctx.Err(); err != nil {
+			unlock()
+			return err
+		}
+		return s.activateLockedPrivateWorkspace(conv, user, unlock)
+	case <-ctx.Done():
+		go func() { (<-got)() }()
+		return ctx.Err()
+	}
+}
+
+func validPrivateWorkspaceConv(conv *store.Conversation) bool {
+	return conv != nil && conv.ID != "" && filepath.IsLocal(conv.ID) && !strings.ContainsAny(conv.ID, `/\`)
+}
+
+// activateLockedPrivateWorkspace is activateTurnPrivateWorkspace once the
+// conversation's workspace lock is held; unlock releases it.
+func (s *Server) activateLockedPrivateWorkspace(conv *store.Conversation, user string, unlock func()) error {
 	swapUnlock := s.workspaceSwapLocks.lock(conv.ID)
 	defer swapUnlock()
 	stashRoot, err := s.privateWorkspaceStashDir(conv.ID)

@@ -47,7 +47,7 @@ func TestSuggestionFreezesConfiguredTargetAtStaging(t *testing.T) {
 		t.Fatal(err)
 	}
 	agentcore.SetAdvancedModel("model/changed")
-	fields := approvalClientFields(st.approval.ToolName, st.approval.ArgsJSON, "c")
+	fields := approvalClientFields(st.approval.ToolName, st.approval.ArgsJSON, "c", true)
 	summary := fields["summary"].(map[string]any)
 	frozen := fields["frozen_args"].(map[string]any)
 	if summary["recommend_model"] != "model/approved" || frozen["args"].(map[string]any)["recommend_model"] != "model/approved" {
@@ -65,7 +65,7 @@ func TestLegacySuggestionWithoutTargetFailsClosed(t *testing.T) {
 	t.Parallel()
 
 	const raw = `{"reason":"legacy"}`
-	fields := approvalClientFields("suggest_advanced_model", raw, "c")
+	fields := approvalClientFields("suggest_advanced_model", raw, "c", true)
 	if fields["frozen_args"].(map[string]any)["complete"] != false {
 		t.Fatal("legacy card claimed complete review")
 	}

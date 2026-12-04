@@ -590,7 +590,7 @@ func (a *approvalStager) RecordAction(toolName, toolCallID, rawInput, undoHint s
 	a.emitUserScoped("tool.action_recorded", map[string]any{
 		"approval_id": approval.ID,
 		"tool":        toolName,
-		"summary":     summarizeApprovalInput(toolName, rawInput, a.conversationID),
+		"summary":     summarizeApprovalInput(toolName, rawInput, a.conversationID, true),
 		"undo_hint":   strings.TrimSpace(undoHint),
 		// The exact persisted record text, so the live card and the reloaded
 		// card read identically (the client used to synthesize its own).
@@ -732,7 +732,7 @@ func (a *approvalStager) recordAutonomousAction(toolName, toolCallID, rawInput s
 	payload := withApprovalCard(map[string]any{
 		"approval_id": approval.ID,
 		"tool":        toolName,
-		"summary":     summarizeApprovalInput(toolName, rawInput, a.conversationID),
+		"summary":     summarizeApprovalInput(toolName, rawInput, a.conversationID, true),
 		"undo_hint":   strings.TrimSpace(undoHint),
 		"result_text": result,
 		"mcp_server":  approval.MCPServer,
@@ -1356,7 +1356,7 @@ func (a *approvalStager) stage(toolName, toolCallID, rawInput string, critical b
 		})
 	}
 
-	reqEv := approvalRequiredEvent(approval, rawInput, a.conversationID)
+	reqEv := approvalRequiredEvent(approval, rawInput, a.conversationID, true)
 	if !sessionApprovalAllowedForCall(toolName, rawInput, a.isAutonomous()) {
 		reqEv["no_session_approval"] = true
 	}
@@ -1625,7 +1625,7 @@ func (a *approvalStager) stageSuggestionGated(reason, source string) (string, st
 		return "", "", err
 	}
 
-	a.emitUserScoped("tool.approval_required", approvalRequiredEvent(approval, string(rawInput), a.conversationID))
+	a.emitUserScoped("tool.approval_required", approvalRequiredEvent(approval, string(rawInput), a.conversationID, true))
 
 	msg := fmt.Sprintf(
 		"SUGGESTION_DISPLAYED: the user is now seeing your model-switch suggestion (suggestion_id=%s). The card has three actions — Switch & retry (default), Just switch, Dismiss — and the user picks. Do NOT call suggest_advanced_model again. Briefly summarize what you've done so far and stop iterating; the user's choice will arrive on the next turn.",

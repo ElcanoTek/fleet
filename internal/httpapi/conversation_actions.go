@@ -117,7 +117,7 @@ func (s *Server) loadConversationHistoryForGet(ctx context.Context, id, user, ow
 	return historyForParticipant(history, user, owner), nil, nil
 }
 
-func (s *Server) formatPendingApprovalCards(pending []store.Approval, id string, approvalIndex, isAutonomousConv bool) []map[string]any {
+func (s *Server) formatPendingApprovalCards(pending []store.Approval, id string, approvalIndex, isAutonomousConv, ownPrivate bool) []map[string]any {
 	// Shape pending approvals the same way tool.approval_required
 	// events do, so the frontend reuses its render path.
 	approvals := make([]map[string]any, 0, len(pending))
@@ -126,7 +126,7 @@ func (s *Server) formatPendingApprovalCards(pending []store.Approval, id string,
 			approvals = append(approvals, map[string]any{"approval_id": a.ID})
 			continue
 		}
-		card := approvalClientFields(a.ToolName, a.ArgsJSON, id)
+		card := approvalClientFields(a.ToolName, a.ArgsJSON, id, ownPrivate)
 		applyCallNoSessionFlag(card, a.ToolName, a.ArgsJSON, isAutonomousConv)
 		if summary, ok := card["summary"].(map[string]any); ok {
 			card["summary"] = withBrowserSessionSite(summary, a.ToolName, a.ArgsJSON, a.UserEmail)
@@ -157,7 +157,7 @@ func (s *Server) formatPendingApprovalCards(pending []store.Approval, id string,
 func (s *Server) handleConversationGet(w http.ResponseWriter, r *http.Request, user, id string, conv *store.Conversation) {
 	isAutonomousConv := s.isAcceptedAutonomousConversation(r.Context(), conv)
 	if approvalID := r.URL.Query().Get("approval_id"); approvalID != "" {
-		s.handleConversationApprovalGetWithMode(w, r, user, id, approvalID, isAutonomousConv)
+		s.handleConversationApprovalGetWithMode(w, r, user, id, approvalID, conv, isAutonomousConv)
 		return
 	}
 	omitHistory := r.URL.Query().Get("omit_history") == "1"
@@ -179,7 +179,10 @@ func (s *Server) handleConversationGet(w http.ResponseWriter, r *http.Request, u
 		writeInternalError(w, r, err)
 		return
 	}
-	approvals := s.formatPendingApprovalCards(pending, id, r.URL.Query().Get("approval_index") == "1", isAutonomousConv)
+	var approvals []map[string]any
+	s.withCardPreviewFiles(conv, user, func(ownPrivate bool) {
+		approvals = s.formatPendingApprovalCards(pending, id, r.URL.Query().Get("approval_index") == "1", isAutonomousConv, ownPrivate)
+	})
 	// Resolved approvals re-hydrate too, so the transcript keeps the shape
 	// it had live: the "Email sent ✓" outcome card, a timed-out card, and —
 	// load-bearing for notify mode (#1153) — the "ran without asking" record
@@ -199,48 +202,10 @@ func (s *Server) handleConversationGet(w http.ResponseWriter, r *http.Request, u
 		writeInternalError(w, r, err)
 		return
 	}
-	resolvedCards := make([]map[string]any, 0, len(resolved))
-	for _, a := range resolved {
-		if settlementOnly {
-			if s.approvalOutcomeFlags(&a)["executing"] == true {
-				resolvedCards = append(resolvedCards, map[string]any{
-					"approval_id": a.ID, "tool": a.ToolName, "executing": true,
-				})
-			}
-			continue
-		}
-		card := map[string]any{
-			"approval_id":  a.ID,
-			"tool":         a.ToolName,
-			"summary":      summarizeApprovalInput(a.ToolName, a.ArgsJSON, id),
-			"status":       a.Status,
-			"result_text":  a.ResultText,
-			"mcp_server":   a.MCPServer,
-			"mcp_account":  a.MCPAccount,
-			"tool_call_id": a.ToolCallID,
-			// True for a notify-mode record (#1153): the card says the tool
-			// already ran without asking, not that the user approved it.
-			"recorded": isNotifyRecordResult(a.ResultText),
-		}
-		withApprovalCard(card, &a)
-		withApprovalGroup(card, &a)
-		// Same executing / is_err / execution_unknown keys as the approval
-		// POST so a reload (and the TUI's resolved_approvals ingest) cannot
-		// green-stamp an in-flight sentinel or a failed run.
-		for k, v := range s.approvalClientState(&a) {
-			card[k] = v
-		}
-		// An executing call of a tool in critical_tool_progress: its latest
-		// progress, and the flag that makes a reloaded card keep polling.
-		s.withApprovalProgress(card, &a)
-		if card["executing"] == true && resumesAfterApproval(a.ToolName) {
-			// Still running, and fleet will continue the task when it lands
-			// (docs/RESUME-AFTER-APPROVAL.md): a reloaded client keeps
-			// following the conversation for that turn.
-			card["resume_after_approval"] = true
-		}
-		resolvedCards = append(resolvedCards, card)
-	}
+	var resolvedCards []map[string]any
+	s.withCardPreviewFiles(conv, user, func(ownPrivate bool) {
+		resolvedCards = s.formatResolvedApprovalCards(resolved, id, settlementOnly, ownPrivate)
+	})
 	if r.URL.Query().Get("approval_index") == "1" {
 		writeJSON(w, r, map[string]any{"pending_approvals": approvals, "resolved_approvals": resolvedCards})
 		return
@@ -344,13 +309,64 @@ func (s *Server) handleConversationGet(w http.ResponseWriter, r *http.Request, u
 	writeJSON(w, r, body)
 }
 
+// formatResolvedApprovalCards shapes settled approvals for a reload, with the
+// same outcome keys as the approval POST. ownPrivate is
+// summarizeApprovalInput's.
+func (s *Server) formatResolvedApprovalCards(resolved []store.Approval, id string, settlementOnly, ownPrivate bool) []map[string]any {
+	resolvedCards := make([]map[string]any, 0, len(resolved))
+	for _, a := range resolved {
+		if settlementOnly {
+			if s.approvalOutcomeFlags(&a)["executing"] == true {
+				resolvedCards = append(resolvedCards, map[string]any{
+					"approval_id": a.ID, "tool": a.ToolName, "executing": true,
+				})
+			}
+			continue
+		}
+		card := map[string]any{
+			"approval_id":  a.ID,
+			"tool":         a.ToolName,
+			"summary":      summarizeApprovalInput(a.ToolName, a.ArgsJSON, id, ownPrivate),
+			"status":       a.Status,
+			"result_text":  a.ResultText,
+			"mcp_server":   a.MCPServer,
+			"mcp_account":  a.MCPAccount,
+			"tool_call_id": a.ToolCallID,
+			// True for a notify-mode record (#1153): the card says the tool
+			// already ran without asking, not that the user approved it.
+			"recorded": isNotifyRecordResult(a.ResultText),
+		}
+		withApprovalCard(card, &a)
+		withApprovalGroup(card, &a)
+		// Same executing / is_err / execution_unknown keys as the approval
+		// POST so a reload (and the TUI's resolved_approvals ingest) cannot
+		// green-stamp an in-flight sentinel or a failed run.
+		for k, v := range s.approvalClientState(&a) {
+			card[k] = v
+		}
+		// An executing call of a tool in critical_tool_progress: its latest
+		// progress, and the flag that makes a reloaded card keep polling.
+		s.withApprovalProgress(card, &a)
+		if card["executing"] == true && resumesAfterApproval(a.ToolName) {
+			// Still running, and fleet will continue the task when it lands
+			// (docs/RESUME-AFTER-APPROVAL.md): a reloaded client keeps
+			// following the conversation for that turn.
+			card["resume_after_approval"] = true
+		}
+		resolvedCards = append(resolvedCards, card)
+	}
+	return resolvedCards
+}
+
 // handleConversationApprovalGet bounds one-shot review to the requested card;
 // unrelated pending email bodies must not block a small action's settlement.
 func (s *Server) handleConversationApprovalGet(w http.ResponseWriter, r *http.Request, user, convID, approvalID string) {
-	s.handleConversationApprovalGetWithMode(w, r, user, convID, approvalID, false)
+	s.handleConversationApprovalGetWithMode(w, r, user, convID, approvalID, nil, false)
 }
 
-func (s *Server) handleConversationApprovalGetWithMode(w http.ResponseWriter, r *http.Request, user, convID, approvalID string, isAutonomousConv bool) {
+// conv, when known, decides what the card's email preview may inline
+// (withCardPreviewFiles); without it no private image is.
+func (s *Server) handleConversationApprovalGetWithMode(w http.ResponseWriter, r *http.Request, user, convID, approvalID string, conv *store.Conversation, isAutonomousConv bool) {
 	a, err := s.store.GetApproval(r.Context(), user, approvalID)
 	if err != nil {
 		http.Error(w, "could not load approval", http.StatusInternalServerError)
@@ -362,7 +378,14 @@ func (s *Server) handleConversationApprovalGetWithMode(w http.ResponseWriter, r 
 	}
 	pending, resolved := []map[string]any{}, []map[string]any{}
 	if a.Status == "pending" {
-		card := approvalRequiredEvent(a, a.ArgsJSON, convID)
+		var card map[string]any
+		if conv != nil {
+			s.withCardPreviewFiles(conv, user, func(ownPrivate bool) {
+				card = approvalRequiredEvent(a, a.ArgsJSON, convID, ownPrivate)
+			})
+		} else {
+			card = approvalRequiredEvent(a, a.ArgsJSON, convID, false)
+		}
 		applyCallNoSessionFlag(card, a.ToolName, a.ArgsJSON, isAutonomousConv)
 		pending = append(pending, card)
 	} else {

@@ -22,15 +22,16 @@ import (
 
 // approvalClientFields is the review payload shared by live SSE events and
 // GET /conversations/{id} pending cards so a terminal cannot see a truncated
-// summary for one tool class and a full snapshot for another.
-func approvalClientFields(toolName, rawInput, convID string) map[string]any {
+// summary for one tool class and a full snapshot for another. ownPrivate is
+// summarizeApprovalInput's.
+func approvalClientFields(toolName, rawInput, convID string, ownPrivate bool) map[string]any {
 	frozen := frozenApprovalArgs(rawInput)
 	if toolName == tools.SuggestAdvancedModelToolName && suggestedModel(rawInput) == "" {
 		// Legacy suggestions did not freeze their target: require a new card.
 		frozen = map[string]any{"complete": false}
 	}
 	out := map[string]any{
-		"summary":      summarizeApprovalInput(toolName, rawInput, convID),
+		"summary":      summarizeApprovalInput(toolName, rawInput, convID, ownPrivate),
 		"pattern_args": handlerApprovalPatternArgs(toolName, rawInput),
 		"frozen_args":  frozen,
 		// True when the bundle lists the tool in
@@ -78,8 +79,8 @@ func resumesAfterApproval(toolName string) bool {
 	return agentcore.ResumeAfterApproval(toolName) && !handlerOnlyApproval(toolName)
 }
 
-func approvalRequiredEvent(approval *store.Approval, rawInput, convID string) map[string]any {
-	ev := approvalClientFields(approval.ToolName, rawInput, convID)
+func approvalRequiredEvent(approval *store.Approval, rawInput, convID string, ownPrivate bool) map[string]any {
+	ev := approvalClientFields(approval.ToolName, rawInput, convID, ownPrivate)
 	if summary, ok := ev["summary"].(map[string]any); ok {
 		ev["summary"] = withBrowserSessionSite(summary, approval.ToolName, rawInput, approval.UserEmail)
 	}
@@ -96,8 +97,13 @@ func approvalRequiredEvent(approval *store.Approval, rawInput, convID string) ma
 // summarizer to resolve workspace-relative inline attachment paths
 // when expanding `cid:` image references to data: URLs for the
 // preview iframe — pass "" when no per-conversation context is
-// available (the substitution becomes a no-op).
-func summarizeApprovalInput(toolName, rawInput, convID string) map[string]any {
+// available (the substitution becomes a no-op). ownPrivate says whether the
+// conversation directory holds the private attachments/ and user-skills/ of
+// the person the card is for: true while their own turn stages it, and for a
+// card shown later only when workspaceShowsOwnPrivateFiles says so under the
+// swap lock. Otherwise no image is inlined from those directories, which may
+// then hold another person's files.
+func summarizeApprovalInput(toolName, rawInput, convID string, ownPrivate bool) map[string]any {
 	if toolName == "bash" {
 		return summarizeBashInput(toolName, rawInput)
 	}
@@ -118,7 +124,7 @@ func summarizeApprovalInput(toolName, rawInput, convID string) map[string]any {
 	// the only difference is the `tool` field, which drives the UI
 	// branch that swaps Send for Dismiss.
 	if tools.IsEmailToolName(toolName) {
-		return summarizeSendEmailInput(toolName, rawInput, convID)
+		return summarizeSendEmailInput(toolName, rawInput, convID, ownPrivate)
 	}
 	// Everything else — bundle-declared critical tools like a pages deploy or
 	// a deal write — gets a tool-shaped summary. These used to fall through to
@@ -451,7 +457,7 @@ func summarizeBashInput(toolName, rawInput string) map[string]any {
 // anything beyond that in an approval payload is almost certainly a bug
 // and blowing up a browser state blob to multi-megabytes is a bigger UX
 // regression than hiding the preview behind a "too large" notice.
-func summarizeSendEmailInput(toolName, rawInput, convID string) map[string]any {
+func summarizeSendEmailInput(toolName, rawInput, convID string, ownPrivate bool) map[string]any {
 	var args map[string]any
 	if err := json.Unmarshal([]byte(rawInput), &args); err != nil {
 		return map[string]any{"tool": toolName, "raw": rawInput}
@@ -468,7 +474,7 @@ func summarizeSendEmailInput(toolName, rawInput, convID string) map[string]any {
 	// SendGrid call still attaches the images and the recipient's
 	// inbox renders them via the normal MIME path.
 	if convID != "" {
-		full = expandCidImagesToDataURLs(full, args, convID)
+		full = expandCidImagesToDataURLs(full, args, convID, ownPrivate)
 	}
 	// Rune-counted like the other previews so a non-ASCII email body isn't
 	// cut mid-character; the 1 MiB content cap is a BYTE budget, so it is
@@ -539,7 +545,7 @@ var cidPattern = regexp.MustCompile(`(?i)cid:([^\s"'<>]+)\b`)
 // refuse to read anything larger than 4 MiB (the same per-attachment cap the email pipeline
 // enforces elsewhere) so a misbehaving agent can't blow up the
 // approval row's summary payload.
-func expandCidImagesToDataURLs(html string, args map[string]any, convID string) string {
+func expandCidImagesToDataURLs(html string, args map[string]any, convID string, ownPrivate bool) string {
 	atts, ok := args["inline_attachments"].([]any)
 	if !ok || len(atts) == 0 || html == "" {
 		return html
@@ -582,6 +588,15 @@ func expandCidImagesToDataURLs(html string, args map[string]any, convID string) 
 		}
 		f, info, canon, err := wsDir.OpenResolved(rel)
 		if err != nil {
+			continue
+		}
+		// A private directory holds the files of whoever's turn swapped
+		// them in, or the owner's at rest: inline from it only for the
+		// person whose files they are (summarizeApprovalInput). Both the
+		// name given and the file it resolved to are checked, so a link
+		// cannot lead there from outside.
+		if !ownPrivate && (isPrivateWorkspacePath(filepath.ToSlash(filepath.Clean(rel))) || isPrivateWorkspacePath(filepath.ToSlash(canon))) {
+			_ = f.Close()
 			continue
 		}
 		if info.Size() > maxAttachmentBytes {

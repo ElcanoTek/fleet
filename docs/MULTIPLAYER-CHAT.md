@@ -62,6 +62,25 @@ When an allowed participant submits `POST /chat` on a multiplayer conversation:
     participant's `user-skills/` directory is removed, their `attachments/` are
     moved back to their per-participant stash, and the owner's `attachments/`
     and `user-skills/` are restored.
+  - Approved actions read the workspace under the same isolation, for the
+    person who approved it: an approved bash command and the reads of an
+    approved call's workspace-file references (`takeApprovalSandbox`), and the
+    copies of an approved email's attachments (`isolateApprovalWorkspace`,
+    which puts the approver's own user skills back too). A participant's
+    approved email therefore attaches their own uploads and skills and never
+    the owner's. The copy shares a turn of the approver's that is running
+    (`joinHeldPrivateWorkspace`), so a card approved mid-turn still sends at
+    once, and waits for a turn running with someone else's view until the
+    approval is stopped or its approver loses access. The connector itself
+    still receives the conversation directory as `${FLEET_WORKSPACE}` without
+    that isolation, so a connector that reads files there by path during a
+    participant's approved call sees the owner's.
+  - A card's email preview, built again whenever the chat is loaded, inlines
+    images from `attachments/` and `user-skills/` only while those directories
+    hold the files of the person the card is for
+    (`workspaceShowsOwnPrivateFiles`, the rule the workspace file download
+    uses); otherwise that image is left as a `cid:` reference. Images the agent
+    wrote elsewhere in the workspace are inlined for everyone.
   - Approval cards (`newTurnStager`), memory proposals, and input-queue rows are
     scoped to the sender.
 - **Steer isolation:** Mid-turn `mode: "steer"` submissions are injected into a

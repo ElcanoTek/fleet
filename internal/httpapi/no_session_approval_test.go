@@ -154,10 +154,10 @@ func TestStage_IgnoresSessionPolicyForNoSessionTool(t *testing.T) {
 // carry the flag: true only for a matching tool.
 func TestApprovalClientFields_NoSessionApproval(t *testing.T) {
 	noSessionPolicy(t)
-	if got := approvalClientFields("mcp_deals_create_deal", `{}`, "c1")["no_session_approval"]; got != true {
+	if got := approvalClientFields("mcp_deals_create_deal", `{}`, "c1", true)["no_session_approval"]; got != true {
 		t.Errorf("create_deal no_session_approval = %v, want true", got)
 	}
-	if got := approvalClientFields("mcp_pages_deploy_page", `{}`, "c1")["no_session_approval"]; got != false {
+	if got := approvalClientFields("mcp_pages_deploy_page", `{}`, "c1", true)["no_session_approval"]; got != false {
 		t.Errorf("deploy_page no_session_approval = %v, want false", got)
 	}
 }

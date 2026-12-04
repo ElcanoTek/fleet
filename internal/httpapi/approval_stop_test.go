@@ -300,10 +300,10 @@ func TestHandleApprovalStop_Refusals(t *testing.T) {
 // The pending card offers Stop only for an opted-in tool.
 func TestApprovalStopPayloads(t *testing.T) {
 	stopPolicy(t)
-	if approvalClientFields("mcp_ix_execute_plan", `{}`, "c1")["stoppable"] != true {
+	if approvalClientFields("mcp_ix_execute_plan", `{}`, "c1", true)["stoppable"] != true {
 		t.Fatal("an opted-in tool's pending card must say it can be stopped")
 	}
-	if _, ok := approvalClientFields("mcp_pages_deploy_page", `{}`, "c1")["stoppable"]; ok {
+	if _, ok := approvalClientFields("mcp_pages_deploy_page", `{}`, "c1", true)["stoppable"]; ok {
 		t.Fatal("another tool's card carries no stoppable key")
 	}
 }
@@ -320,7 +320,7 @@ func TestApprovalStop_NeverASyntheticTransportTool(t *testing.T) {
 		if approvalStoppable(tool) {
 			t.Errorf("%s: a synthetic-transport tool must never be stoppable", tool)
 		}
-		if _, ok := approvalClientFields(tool, `{}`, "c1")["stoppable"]; ok {
+		if _, ok := approvalClientFields(tool, `{}`, "c1", true)["stoppable"]; ok {
 			t.Errorf("%s: its card must carry no stoppable key", tool)
 		}
 		a := stopRow()
