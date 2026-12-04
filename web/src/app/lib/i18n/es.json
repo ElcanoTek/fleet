@@ -6569,5 +6569,10 @@
   "Pin a polite credits/usage-limits note on each paused patrol's chat": "Fijar una nota amable sobre créditos y límites de uso en el chat de cada patrulla pausada",
   "Pinned note text": "Texto de la nota fijada",
   "Pausing…": "Pausando…",
-  "Pause {0} selected": "Pausar {0} seleccionado(s)"
+  "Pause {0} selected": "Pausar {0} seleccionado(s)",
+  "dead-task sweep is not available": "el barrido de tareas inactivas no está disponible",
+  "items must contain at least one patrol or task": "items debe contener al menos una patrulla o tarea",
+  "kind must be patrol or task": "kind debe ser patrol o task",
+  "reason is required": "se requiere un motivo",
+  "too many items in one sweep pause request": "demasiados elementos en una sola solicitud de pausa"
 }
