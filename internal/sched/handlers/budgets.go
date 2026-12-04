@@ -85,7 +85,8 @@ func writeBudgetRefusal(w http.ResponseWriter, err error) {
 
 // ListBudgets handles GET /admin/budgets: every configured budget with its
 // live current-window evaluation (spend from the persisted metering, effective
-// hard bounds after the global-ceiling clamp, soft-alert state).
+// hard bounds after the global-ceiling clamp, soft-alert state), and a label
+// naming each principal whose id alone does not (labelBudgetPrincipals).
 func (h *Handlers) ListBudgets(w http.ResponseWriter, r *http.Request) {
 	if !h.principalFromRequest(r).hasPermission(models.PermissionAdmin) {
 		writeError(w, http.StatusForbidden, "Admin access required")
@@ -113,6 +114,7 @@ func (h *Handlers) ListBudgets(w http.ResponseWriter, r *http.Request) {
 	if statuses == nil {
 		statuses = []models.BudgetStatus{}
 	}
+	h.labelBudgetPrincipals(r.Context(), statuses)
 	writeJSON(w, r, http.StatusOK, map[string]any{"budgets": statuses})
 }
 

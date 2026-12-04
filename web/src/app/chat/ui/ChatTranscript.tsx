@@ -73,6 +73,7 @@ import {
   CHAT_PATROL_KIND,
   ADMIN_MESSAGE_KIND,
   humanToolLabel,
+  isResendablePrompt,
   shortModelName,
   truncateUserPreview,
   USER_BUBBLE_COLLAPSE_CHARS,
@@ -420,6 +421,16 @@ export function ChatTranscript({
   // card's Switch & retry answers it, and the server offers no new card
   // while one is pending.
   const switchSuggestionPending = anySwitchSuggestionPending(messages);
+  // Every retry re-sends the conversation's last user turn. A turn fleet
+  // started itself (a patrol run, an automatic continue) or an
+  // administrator's message is not the owner's prompt to re-send
+  // (isResendablePrompt), so then no Retry, Regenerate or Switch & retry is
+  // offered: the button would do nothing.
+  const lastUserMessage = useMemo(
+    () => (lastUserMessageId === null ? undefined : messages.find((m) => m.id === lastUserMessageId)),
+    [messages, lastUserMessageId],
+  );
+  const lastPromptResendable = lastUserMessage !== undefined && isResendablePrompt(lastUserMessage);
 
   const animatedIdsRef = useRef<Set<number>>(new Set());
   useEffect(() => {
@@ -940,11 +951,12 @@ export function ChatTranscript({
                     // since its numbers don't exist until then.
                     const showExecutionTrail = showStats && hasExecutionTrail;
                     // Retry and Regenerate both re-run the conversation's LAST
-                    // turn, so they are offered only under it (canRetryTurn) and
-                    // only to the conversation owner (truncation is owner-scoped).
+                    // turn, so they are offered only under it, only when that
+                    // turn is the owner's own prompt (canRetryTurn), and only
+                    // to the conversation owner (truncation is owner-scoped).
                     const canRetry =
                       isConversationOwner &&
-                      canRetryTurn(message, lastAssistantMessageId, isStreaming);
+                      canRetryTurn(message, lastAssistantMessageId, isStreaming, lastUserMessage);
                     // Two signals feed the thinking indicator:
                     //
                     //   activeToolName — the most recent tool call's
@@ -1273,6 +1285,9 @@ export function ChatTranscript({
                                   {message.contextCompacted.removedTurns > 0
                                     ? tr(message.contextCompacted.removedTurns === 1 ? " ({0} earlier message)." : " ({0} earlier messages).", [message.contextCompacted.removedTurns])
                                     : "."}
+                                  {message.contextCompacted.keptSkills?.length
+                                    ? " " + tr("Skill instructions kept in full: {0}.", [message.contextCompacted.keptSkills.join(", ")])
+                                    : null}
                                 </div>
                               ) : null}
 
@@ -1334,6 +1349,7 @@ export function ChatTranscript({
                                         >
                                           {tr("Contact licensing@elcanotek.com")}
                                         </a>
+                                        {canRetry ? (
                                         <button
                                           type="button"
                                           className="underline hover:text-[var(--color-text-primary)]"
@@ -1341,6 +1357,7 @@ export function ChatTranscript({
                                         >
         {rich("Retry with {0}", shortModelName(selectedModel))}
       </button>
+                                        ) : null}
                                       </>
                                     ) : mustSwap ? (
                                       <>
@@ -1356,6 +1373,7 @@ export function ChatTranscript({
                                         >
                                           {tr("Open model picker")}
                                         </button>
+                                        {canRetry ? (
                                         <button
                                           type="button"
                                           className="underline hover:text-[var(--color-text-primary)]"
@@ -1363,9 +1381,11 @@ export function ChatTranscript({
                                         >
         {rich("Retry with {0}", shortModelName(selectedModel))}
       </button>
+                                        ) : null}
                                       </>
                                     ) : (
                                       <>
+                                        {canRetry ? (
                                         <button
                                           type="button"
                                           className="font-medium text-[var(--color-text-primary)] underline hover:text-[var(--color-accent)]"
@@ -1373,6 +1393,7 @@ export function ChatTranscript({
                                         >
         {rich("Retry with {0}", shortModelName(selectedModel))}
       </button>
+                                        ) : null}
                                         <button
                                           type="button"
                                           className="underline hover:text-[var(--color-text-primary)]"
@@ -1383,7 +1404,7 @@ export function ChatTranscript({
                                             void loadCatalogModels();
                                           }}
                                         >
-                                          {tr("or pick a different model")}
+                                          {canRetry ? tr("or pick a different model") : tr("Open model picker")}
                                         </button>
                                       </>
                                     )}
@@ -1498,7 +1519,7 @@ export function ChatTranscript({
                                         onModelSwitched={(model) => setSelectedModel(model)}
                                         onMcpServersUpdated={onMcpServersUpdated}
                                         onResumeExpected={onResumeExpected}
-                                        onSwitchAndRetry={switchAndRetry}
+                                        onSwitchAndRetry={lastPromptResendable ? switchAndRetry : undefined}
                                         onAskAgain={(timedOut) => void submitPrompt(askAgainPrompt(timedOut, connectorNameMap))}
                                         onRetryFailed={(settled, keys) =>
                                           // A card's own request: it neither takes nor clears

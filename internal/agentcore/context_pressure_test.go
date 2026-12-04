@@ -756,7 +756,7 @@ func TestCheckContextPressure_FutileWindowCompactionIsNotBought(t *testing.T) {
 	)
 	msgs = append(msgs, toolStep("c1")...)
 	msgs = append(msgs, toolStep("c2")...)
-	if !windowCompactionFutile(msgs) {
+	if !windowCompactionFutile(msgs, maxReattachedSkillsBytes) {
 		t.Fatal("a cut that drops only the earlier summary and the instruction must be futile")
 	}
 
@@ -785,7 +785,7 @@ func TestCheckContextPressure_FutileWindowCompactionIsNotBought(t *testing.T) {
 		toolResult("old", 4*HardMaxToolOutputBytes),
 	)
 	oversized = append(oversized, msgs[2:]...)
-	if !windowCompactionFutile(oversized) {
+	if !windowCompactionFutile(oversized, maxReattachedSkillsBytes) {
 		t.Fatal("a cut that drops only an oversized stored result, sent as an envelope, must be futile")
 	}
 
@@ -793,7 +793,7 @@ func TestCheckContextPressure_FutileWindowCompactionIsNotBought(t *testing.T) {
 	e.windowCompactionStalled = false
 	older := append([]fantasy.Message{msgs[0]}, fillerMessages(12, 100_000)...)
 	older = append(older, msgs[1:]...)
-	if windowCompactionFutile(older) {
+	if windowCompactionFutile(older, maxReattachedSkillsBytes) {
 		t.Fatal("a cut that drops real history must not be futile")
 	}
 	obs = &captureObserver{}

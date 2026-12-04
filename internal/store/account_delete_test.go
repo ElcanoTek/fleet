@@ -736,7 +736,8 @@ func TestDeleteUserCancelsPendingAdminWork(t *testing.T) {
 		}
 		return r
 	}
-	pending := request(AdminRequestMessage, "still waiting")
+	// Made in the order a server takes one chat's requests (each only after
+	// the earlier ones have settled), the pending one last.
 	queued := request(AdminRequestMessage, "queued for the owner")
 	row, ok, err := s.QueueAdminMessage(ctx, queued.ID)
 	if err != nil || !ok {
@@ -750,6 +751,7 @@ func TestDeleteUserCancelsPendingAdminWork(t *testing.T) {
 	if ok, err := s.ClaimAdminRequest(ctx, running.ID); err != nil || !ok {
 		t.Fatalf("ClaimAdminRequest = %v, %v", ok, err)
 	}
+	pending := request(AdminRequestMessage, "still waiting")
 	if _, err := s.AdminSetNote(ctx, actor, conv.ID, "check on this chat"); err != nil {
 		t.Fatalf("AdminSetNote: %v", err)
 	}

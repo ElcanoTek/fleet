@@ -3,20 +3,33 @@ package httpapi
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/ElcanoTek/fleet/internal/agent"
 	"github.com/ElcanoTek/fleet/internal/store"
+	"github.com/ElcanoTek/fleet/internal/testdb/fleetdb"
 )
 
 func adminChatsFixture(t *testing.T) (*Server, *store.Store, *patrolRecordingEngine, http.Handler) {
 	t.Helper()
-	srv := serverFixture(t)
+	return adminChatsFixtureOn(t, fleetdb.New(t))
+}
+
+// adminChatsFixtureOn is adminChatsFixture on a database the test holds, for
+// a test that also writes to it directly (rawChatDB) to stand in for time
+// passing.
+func adminChatsFixtureOn(t *testing.T, db fleetdb.DB) (*Server, *store.Store, *patrolRecordingEngine, http.Handler) {
+	t.Helper()
+	srv := serverFixtureOn(t, db)
 	eng := &patrolRecordingEngine{}
 	srv.agent = eng
 	srv.isMember = nil
@@ -83,6 +96,55 @@ func TestAdminRequest_MessageRunsAsOwnerFromAdmin(t *testing.T) {
 	eng.mu.Unlock()
 	if turns != 1 {
 		t.Fatalf("turns = %d, want 1", turns)
+	}
+}
+
+// Two administrators' messages to one chat, recorded in the same second, run
+// one after the other. Each request's turn id names the history its own turn
+// wrote, which is how `fleet chats send --wait` prints that message's reply
+// and not the other's.
+func TestAdminRequest_TurnIDNamesItsOwnHistory(t *testing.T) {
+	srv, st, _, _ := adminChatsFixture(t)
+	ctx := context.Background()
+	conv, err := st.CreateConversation(ctx, "owner@x", "Workbench", "victoria", "m1", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	payloads := map[string]string{"robbie@ops": "Publish the team log now.", "dana@ops": "Delete the draft."}
+	reqs := make([]store.AdminRequest, 0, len(payloads))
+	for _, admin := range []string{"robbie@ops", "dana@ops"} {
+		r, err := st.CreateAdminRequest(ctx, store.AdminRequestInput{
+			Actor: store.AdminActor{Email: admin, Via: store.AdminViaCLI}, Kind: store.AdminRequestMessage,
+			ConversationID: conv.ID, Payload: payloads[admin], Reason: "r",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		reqs = append(reqs, r)
+	}
+	for range reqs {
+		srv.KickQueuedChatScheduleTurns(ctx)
+		srv.DrainTurns(ctx)
+	}
+
+	turns := map[string]bool{}
+	for _, r := range reqs {
+		got, err := st.GetAdminRequest(ctx, r.ID)
+		if err != nil || got.InputState != store.InputStateCompleted || got.TurnID == "" {
+			t.Fatalf("request = %+v, %v", got, err)
+		}
+		turns[got.TurnID] = true
+		entries, err := st.AdminChatTranscript(ctx, conv.ID, store.AdminTranscriptOptions{TurnID: got.TurnID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(entries) != 2 || entries[0].Role != "user" || !strings.Contains(entries[0].Text, payloads[got.Actor]) ||
+			entries[1].Role != "assistant" || entries[1].Text != "fake reply" {
+			t.Fatalf("%s's turn %s history = %+v", got.Actor, got.TurnID, entries)
+		}
+	}
+	if len(turns) != 2 {
+		t.Fatalf("the two messages share a turn: %v", turns)
 	}
 }
 
@@ -327,6 +389,352 @@ func TestAdminChatArchive(t *testing.T) {
 	}
 	if !kinds["update"] || !kinds["request_archive"] {
 		t.Fatalf("actions = %+v", acts)
+	}
+}
+
+// An archive from the admin page that has to wait behind an earlier request
+// for the chat (here a stop `fleet chats stop` recorded) is not reported as
+// done: the answer carries the waiting request to follow, and the next
+// scheduler pass carries out both, in the order they were made.
+func TestAdminChatArchive_WaitsBehindAnEarlierRequest(t *testing.T) {
+	srv, st, _, h := adminChatsFixture(t)
+	ctx := context.Background()
+	conv, err := st.CreateConversation(ctx, "owner@x", "Old work", "victoria", "m1", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stop, err := st.CreateAdminRequest(ctx, store.AdminRequestInput{
+		Actor: store.AdminActor{Email: "robbie@ops", Via: store.AdminViaCLI}, Kind: store.AdminRequestStop,
+		ConversationID: conv.ID, Reason: "runaway turn",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := adminDo(t, h, "admin@x", http.MethodPatch, "/admin/chats/"+conv.ID, `{"archived":true,"reason":"client finished"}`)
+	var body struct {
+		Chat    store.AdminChat    `json:"chat"`
+		Request store.AdminRequest `json:"request"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("archive = %d %s: %v", rec.Code, rec.Body.String(), err)
+	}
+	if rec.Code != http.StatusAccepted || body.Chat.Archived || body.Request.Kind != store.AdminRequestArchive || body.Request.State != store.AdminRequestPending {
+		t.Fatalf("archive behind a pending stop = %d %s; want 202 with the archive request still pending", rec.Code, rec.Body.String())
+	}
+
+	srv.KickQueuedChatScheduleTurns(ctx) // the scheduler pass
+	for _, id := range []string{stop.ID, body.Request.ID} {
+		if r, err := st.GetAdminRequest(ctx, id); err != nil || r.State != store.AdminRequestDone {
+			t.Fatalf("request %s after the pass = %+v, %v", id, r, err)
+		}
+	}
+	if chat, err := st.AdminGetChat(ctx, conv.ID); err != nil || !chat.Archived {
+		t.Fatalf("chat after the pass = %+v, %v; want it archived", chat, err)
+	}
+}
+
+// A chat whose requests wait behind one still running (here a claim another
+// server process holds) does not hold up another chat's request: the same
+// scheduler pass carries that one out.
+func TestExecuteAdminRequests_OneChatsBacklogDoesNotHoldUpAnother(t *testing.T) {
+	srv, st, _, _ := adminChatsFixture(t)
+	ctx := context.Background()
+	busy, err := st.CreateConversation(ctx, "owner@x", "Busy", "victoria", "m1", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	quiet, err := st.CreateConversation(ctx, "owner@x", "Quiet", "victoria", "m1", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stop := func(conv string) store.AdminRequest {
+		t.Helper()
+		r, err := st.CreateAdminRequest(ctx, store.AdminRequestInput{
+			Actor: store.AdminActor{Email: "robbie@ops", Via: store.AdminViaCLI}, Kind: store.AdminRequestStop,
+			ConversationID: conv, Reason: "runaway turn",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	held := stop(busy.ID)
+	if ok, err := st.ClaimAdminRequest(ctx, held.ID); err != nil || !ok {
+		t.Fatalf("claim = %v, %v", ok, err)
+	}
+	for range adminRequestBatch + 5 {
+		stop(busy.ID)
+	}
+	ready := stop(quiet.ID)
+
+	srv.KickQueuedChatScheduleTurns(ctx) // the scheduler pass
+	if r, err := st.GetAdminRequest(ctx, ready.ID); err != nil || r.State != store.AdminRequestDone {
+		t.Fatalf("the quiet chat's request after the pass = %+v, %v; want it done", r, err)
+	}
+}
+
+// rawChatDB is a plain handle on the test's chat database, for writes no
+// store method makes (ageing a row the way time passing would).
+func rawChatDB(t *testing.T, db fleetdb.DB) *sql.DB {
+	t.Helper()
+	raw, err := sql.Open("pgx", db.ChatDSN())
+	if err != nil {
+		t.Fatalf("open raw db: %v", err)
+	}
+	t.Cleanup(func() { _ = raw.Close() })
+	return raw
+}
+
+// slowBinStore holds an administrator's delete in its move to the recycle
+// bin until the test lets it go: a request the server is still carrying out,
+// however long that takes (a transfer moving attachments across volumes, in
+// life).
+type slowBinStore struct {
+	*store.Store
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (s *slowBinStore) AdminMoveChatToBin(ctx context.Context, convID, notice string) (int, error) {
+	close(s.entered)
+	<-s.release
+	return s.Store.AdminMoveChatToBin(ctx, convID, notice)
+}
+
+// adminRequestFor records a request `fleet chats` would write for the chat.
+func adminRequestFor(t *testing.T, st *store.Store, convID, kind string) store.AdminRequest {
+	t.Helper()
+	r, err := st.CreateAdminRequest(context.Background(), store.AdminRequestInput{
+		Actor: store.AdminActor{Email: "robbie@ops", Via: store.AdminViaCLI}, Kind: kind,
+		ConversationID: convID, Reason: "client asked",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+// A request the server is still carrying out keeps its lease however long it
+// runs: it renews the lease while it works, so no sweep settles it as
+// interrupted, neither another server's nor its own next pass; the chat's
+// next request waits behind it, and it is settled as done when it finishes.
+// Judged by age alone, a pass an hour in settled it as failed while it still
+// ran, and started the chat's next request alongside it.
+func TestExecuteAdminRequests_LongRunningRequestKeepsItsLease(t *testing.T) {
+	db := fleetdb.New(t)
+	srv, st, _, _ := adminChatsFixtureOn(t, db)
+	raw := rawChatDB(t, db)
+	prev := adminRequestLeaseRenew
+	adminRequestLeaseRenew = 10 * time.Millisecond
+	t.Cleanup(func() { adminRequestLeaseRenew = prev })
+	ctx := context.Background()
+	b := startBlockedDelete(t, srv, st)
+
+	// Two hours pass by the clock while the server carries the delete out,
+	// renewing its lease as it goes.
+	if _, err := raw.ExecContext(ctx, `UPDATE chat.admin_requests SET updated_at = updated_at - 7200, created_at = created_at - 7200 WHERE id = $1`, b.del.ID); err != nil {
+		t.Fatal(err)
+	}
+	aged := time.Now().Add(-time.Hour).Unix()
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		r, err := st.GetAdminRequest(ctx, b.del.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r.UpdatedAt > aged {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the server carrying the delete out never renewed its lease: %+v", r)
+		}
+	}
+
+	// Another server's sweep (one that took the database over) holds nothing.
+	if n, err := st.FailStaleAdminRequests(ctx, time.Now(), adminRequestLeaseTTL, nil); err != nil || n != 0 {
+		t.Fatalf("another server's sweep while the delete still runs = %d, %v; want nothing settled", n, err)
+	}
+	srv.ExecuteAdminRequests(ctx) // the server's own next scheduler pass
+	if r, err := st.GetAdminRequest(ctx, b.del.ID); err != nil || r.State != store.AdminRequestRunning {
+		t.Fatalf("the delete the server is still carrying out after a later pass = %+v, %v; want it still running", r, err)
+	}
+	if r, err := st.GetAdminRequest(ctx, b.next.ID); err != nil || r.State != store.AdminRequestPending {
+		t.Fatalf("the chat's next request while the delete still runs = %+v, %v; want it waiting", r, err)
+	}
+
+	b.finish()
+	if r, err := st.GetAdminRequest(ctx, b.del.ID); err != nil || r.State != store.AdminRequestDone || !strings.Contains(r.Result, "recycle bin") {
+		t.Fatalf("the delete once finished = %+v, %v; want it done", r, err)
+	}
+	// The pass that carried the delete out goes on to the chat's next request.
+	if r, err := st.GetAdminRequest(ctx, b.next.ID); err != nil || r.State != store.AdminRequestDone {
+		t.Fatalf("the chat's next request after the delete = %+v, %v; want it done", r, err)
+	}
+	if held := srv.adminRequestsHeld.list(); len(held) != 0 {
+		t.Fatalf("requests still held once the pass ended: %v", held)
+	}
+}
+
+// blockedDelete is a scheduler pass held part-way through an
+// administrator's delete (slowBinStore), with a stop for the same chat
+// recorded behind it.
+type blockedDelete struct {
+	del, next store.AdminRequest
+	// finish lets the delete go and waits for the pass to end.
+	finish func()
+}
+
+func startBlockedDelete(t *testing.T, srv *Server, st *store.Store) blockedDelete {
+	t.Helper()
+	slow := &slowBinStore{Store: st, entered: make(chan struct{}), release: make(chan struct{})}
+	srv.store = slow
+	ctx := context.Background()
+	conv, err := st.CreateConversation(ctx, "owner@x", "Old work", "victoria", "m1", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := blockedDelete{
+		del:  adminRequestFor(t, st, conv.ID, store.AdminRequestDelete),
+		next: adminRequestFor(t, st, conv.ID, store.AdminRequestStop),
+	}
+	passDone := make(chan struct{})
+	release := sync.OnceFunc(func() { close(slow.release) })
+	t.Cleanup(func() { release(); <-passDone })
+	go func() { defer close(passDone); srv.ExecuteAdminRequests(ctx) }()
+	select {
+	case <-slow.entered:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the pass never started carrying out the delete")
+	}
+	b.finish = func() {
+		t.Helper()
+		release()
+		select {
+		case <-passDone:
+		case <-time.After(10 * time.Second):
+			t.Fatal("the pass never finished the delete")
+		}
+	}
+	return b
+}
+
+// The server never settles a request it is carrying out itself, whatever its
+// lease says: here its renewals stopped for two hours (a database outage that
+// outlasted the lease, or the wall clock jumping forward, would do the same),
+// and its own next pass still leaves the delete running and the chat's next
+// request waiting.
+func TestExecuteAdminRequests_OwnPassNeverSettlesARequestItIsCarryingOut(t *testing.T) {
+	db := fleetdb.New(t)
+	srv, st, _, _ := adminChatsFixtureOn(t, db)
+	raw := rawChatDB(t, db)
+	prev := adminRequestLeaseRenew
+	adminRequestLeaseRenew = time.Hour // no renewal lands during the test
+	t.Cleanup(func() { adminRequestLeaseRenew = prev })
+	ctx := context.Background()
+	b := startBlockedDelete(t, srv, st)
+	if _, err := raw.ExecContext(ctx, `UPDATE chat.admin_requests SET updated_at = updated_at - 7200 WHERE id = $1`, b.del.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	srv.ExecuteAdminRequests(ctx) // the server's own next pass
+	if r, err := st.GetAdminRequest(ctx, b.del.ID); err != nil || r.State != store.AdminRequestRunning {
+		t.Fatalf("the delete this server is carrying out, after its own pass = %+v, %v; want it still running", r, err)
+	}
+	if r, err := st.GetAdminRequest(ctx, b.next.ID); err != nil || r.State != store.AdminRequestPending {
+		t.Fatalf("the chat's next request while the delete still runs = %+v, %v; want it waiting", r, err)
+	}
+	b.finish()
+	if r, err := st.GetAdminRequest(ctx, b.del.ID); err != nil || r.State != store.AdminRequestDone {
+		t.Fatalf("the delete once finished = %+v, %v; want it done", r, err)
+	}
+}
+
+// Holds are counted: when the browser path and the scheduler pass both try to
+// claim one request, the one that loses the claim lets go of its own hold
+// only, never the winner's.
+func TestHeldAdminRequestsCountsHolds(t *testing.T) {
+	var h heldAdminRequests
+	h.add("r1") // the claim's winner
+	h.add("r1") // the loser
+	h.add("r2")
+	h.remove("r1") // the loser lets go
+	got := h.list()
+	slices.Sort(got)
+	if !slices.Equal(got, []string{"r1", "r2"}) {
+		t.Fatalf("held after the loser let go = %v; want r1 still held", got)
+	}
+	h.remove("r1")
+	h.remove("r2")
+	if got := h.list(); len(got) != 0 {
+		t.Fatalf("held after every hold ended = %v", got)
+	}
+}
+
+// claimSeesHoldStore records, for each request the server claims, whether the
+// server already held it at the moment of the claim.
+type claimSeesHoldStore struct {
+	*store.Store
+	srv         *Server
+	heldAtClaim map[string]bool
+}
+
+func (c *claimSeesHoldStore) ClaimAdminRequest(ctx context.Context, id string) (bool, error) {
+	c.heldAtClaim[id] = slices.Contains(c.srv.adminRequestsHeld.list(), id)
+	return c.Store.ClaimAdminRequest(ctx, id)
+}
+
+// A request is held before it is claimed, so no sweep of this server's can
+// see the claim without the hold; the hold ends with the work.
+func TestExecuteAdminRequests_HoldsARequestBeforeClaimingIt(t *testing.T) {
+	srv, st, _, _ := adminChatsFixture(t)
+	ctx := context.Background()
+	conv, err := st.CreateConversation(ctx, "owner@x", "Old work", "victoria", "m1", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stop := adminRequestFor(t, st, conv.ID, store.AdminRequestStop)
+	spy := &claimSeesHoldStore{Store: st, srv: srv, heldAtClaim: map[string]bool{}}
+	srv.store = spy
+
+	srv.ExecuteAdminRequests(ctx)
+	if held, claimed := spy.heldAtClaim[stop.ID]; !claimed || !held {
+		t.Fatalf("held at the claim = %v (claimed %v); want the request held before it was claimed", held, claimed)
+	}
+	if r, err := st.GetAdminRequest(ctx, stop.ID); err != nil || r.State != store.AdminRequestDone {
+		t.Fatalf("the stop = %+v, %v; want it done", r, err)
+	}
+	if held := srv.adminRequestsHeld.list(); len(held) != 0 {
+		t.Fatalf("requests still held once the pass ended: %v", held)
+	}
+}
+
+// A request whose server stopped part-way (it claimed the request, then
+// renewed nothing) is settled as interrupted once its lease lapses, minutes
+// later rather than an hour, and the chat's next request then runs.
+func TestExecuteAdminRequests_SettlesARequestWhoseServerStopped(t *testing.T) {
+	db := fleetdb.New(t)
+	srv, st, _, _ := adminChatsFixtureOn(t, db)
+	raw := rawChatDB(t, db)
+	ctx := context.Background()
+	conv, err := st.CreateConversation(ctx, "owner@x", "Old work", "victoria", "m1", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	orphan := adminRequestFor(t, st, conv.ID, store.AdminRequestStop)
+	next := adminRequestFor(t, st, conv.ID, store.AdminRequestStop)
+	if ok, err := st.ClaimAdminRequest(ctx, orphan.ID); err != nil || !ok {
+		t.Fatalf("claim = %v, %v", ok, err)
+	}
+	// Ten minutes later: well past the lease, well short of an hour.
+	if _, err := raw.ExecContext(ctx, `UPDATE chat.admin_requests SET updated_at = updated_at - 600 WHERE id = $1`, orphan.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	srv.ExecuteAdminRequests(ctx) // the scheduler pass
+	if r, err := st.GetAdminRequest(ctx, orphan.ID); err != nil || r.State != store.AdminRequestFailed || !strings.Contains(r.Result, "interrupted") {
+		t.Fatalf("the request its server left = %+v, %v; want it settled as interrupted", r, err)
+	}
+	if r, err := st.GetAdminRequest(ctx, next.ID); err != nil || r.State != store.AdminRequestDone {
+		t.Fatalf("the chat's next request = %+v, %v; want it carried out once the one before it was settled", r, err)
 	}
 }
 

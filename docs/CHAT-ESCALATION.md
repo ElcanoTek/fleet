@@ -16,7 +16,7 @@ except **Retry with** use the same card (**Switch & retry**, **Just switch**,
 | Source | What triggers it | Cost |
 |---|---|---|
 | The assistant | It calls `suggest_advanced_model` (unchanged; the tool description now also names repeated failures, and the generic chat prompt says when to hand up) | none |
-| Struggle signals | End of turn: 3+ tool calls failed in a row (a call held for the user's approval, or a staged memory, note or skill proposal or email preview card, is not a failure), the loop guard blocked a repeated call, the context was compacted, or 25+ tool calls in the turn (schema lookups, `tool_describe` / `tool_search`, are not counted) | none: read from the turn's own history and stream |
+| Struggle signals | End of turn: 3+ tool calls failed in a row (a call held for the user's approval, or a staged memory, note or skill proposal or email preview card, is not a failure), the loop guard blocked a repeated call, the context was compacted (only when the fallback model has a larger context window than the current model), or 45+ tool calls in the turn (schema lookups, `tool_describe` / `tool_search`, are not counted) | none: read from the turn's own history and stream |
 | Frustration check | A decision model (Jev by default) scores the user's latest message as pushback on a wrong or incomplete answer | ~$0.00002 per message (measured: ~460 input tokens on Jev 1.14) |
 | **Retry with** | The user presses it under a reply (hidden in a lockdown chat whose allow-list does not name the advanced model) | none: it is a normal retry on the advanced model |
 
@@ -142,6 +142,12 @@ comes from the signal ("3 tool calls in a row failed on this request…").
   card's own **Switch & retry** does the same and answers the card; the footer
   retry would remove the reply and leave the card pending, which blocks later
   suggestions.
+- **No retry when the last turn is not the owner's prompt.** Both retries
+  re-send the chat's last user turn as an ordinary owner turn. When that turn
+  is fleet's own (a patrol run, an automatic continue) or an administrator's
+  message (ADR-0115), the re-send would lose its kind and with it the limits
+  the server keys on that kind, so **Retry with** is hidden and the card offers
+  only **Just switch** and **Dismiss** (`isResendablePrompt`).
 - **Testing.** The fake LLM (`internal/fakellm`) answers the Decisions API:
   0.95 when the latest user message carries `[[pushback]]`, else 0.05. So the
   live E2E stack, which runs the default `suggest` mode, gets a real answer on

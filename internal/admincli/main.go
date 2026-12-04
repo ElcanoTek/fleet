@@ -67,6 +67,44 @@ import (
 	"github.com/ElcanoTek/fleet/internal/version"
 )
 
+var runDispatch = map[string]func([]string) int{
+	"bootstrap":      cmdBootstrap,
+	"update":         cmdUpdate,
+	"release":        cmdRelease,
+	"cleanup":        cmdCleanup,
+	"status":         cmdStatus,
+	"cache-stats":    cmdCacheStats,
+	"usage":          cmdCacheStats,
+	"doctor":         cmdDoctor,
+	"diagnose":       cmdDiagnose,
+	"start":          cmdStart,
+	"restart":        cmdRestart,
+	"stop":           cmdStop,
+	"logs":           cmdLogs,
+	"tail":           cmdLogs,
+	"timers":         cmdTimers,
+	"motd":           cmdMOTD,
+	"chat":           cmdChat,
+	"model":          cmdModel,
+	"acp":            acp.Run,
+	"sched":          cmdSched,
+	"patrol":         cmdPatrol,
+	"patrols":        cmdPatrol,
+	"sweep":          cmdSweep,
+	"chats":          cmdChats,
+	"admin":          cmdAdmin,
+	"account-events": cmdAccountEvents,
+	"config":         cmdConfig,
+	"env":            cmdEnv,
+	"task":           cmdTask,
+	"mcp":            cmdMCP,
+	"worktree":       cmdWorktree,
+	"migrate":        cmdMigrate,
+	"backup":         cmdBackup,
+	"restore":        cmdRestore,
+	"import":         cmdImport,
+}
+
 // Run dispatches one admin/operator subcommand (argv[0] is the verb) and returns
 // the process exit code. It is the single entry point the `fleet` binary calls
 // for every non-`serve` verb.
@@ -76,74 +114,6 @@ func Run(argv []string) int {
 		return 1
 	}
 	switch argv[0] {
-	case "bootstrap":
-		return cmdBootstrap(argv[1:])
-	case "update":
-		return cmdUpdate(argv[1:])
-	case "release":
-		return cmdRelease(argv[1:])
-	case "cleanup":
-		return cmdCleanup(argv[1:])
-	case "status":
-		return cmdStatus(argv[1:])
-	case "cache-stats", "usage":
-		return cmdCacheStats(argv[1:])
-	case "doctor":
-		// Formerly an alias for status; now the box-level diagnose-and-REPAIR
-		// pass (wraps scripts/doctor.sh — see cmdDoctor). `doctor --check`
-		// keeps the old read-only contract, just deeper than status.
-		return cmdDoctor(argv[1:])
-	case "diagnose":
-		return cmdDiagnose(argv[1:])
-	case "start":
-		// `fleet start` starts the systemd unit (#722) — the counterpart to
-		// stop/restart. Distinct from `fleet serve`, which runs the daemon in
-		// the foreground of THIS process.
-		return cmdStart(argv[1:])
-	case "restart":
-		return cmdRestart(argv[1:])
-	case "stop":
-		return cmdStop(argv[1:])
-	case "logs", "tail":
-		return cmdLogs(argv[1:])
-	case "timers":
-		return cmdTimers(argv[1:])
-	case "motd":
-		return cmdMOTD(argv[1:])
-	case "chat":
-		return cmdChat(argv[1:])
-	case "model":
-		return cmdModel(argv[1:])
-	case "acp":
-		return acp.Run(argv[1:])
-	case "sched":
-		return cmdSched(argv[1:])
-	case "patrol", "patrols":
-		return cmdPatrol(argv[1:])
-	case "chats":
-		return cmdChats(argv[1:])
-	case "admin":
-		return cmdAdmin(argv[1:])
-	case "account-events":
-		return cmdAccountEvents(argv[1:])
-	case "config":
-		return cmdConfig(argv[1:])
-	case "env":
-		return cmdEnv(argv[1:])
-	case "task":
-		return cmdTask(argv[1:])
-	case "mcp":
-		return cmdMCP(argv[1:])
-	case "worktree":
-		return cmdWorktree(argv[1:])
-	case "migrate":
-		return cmdMigrate(argv[1:])
-	case "backup":
-		return cmdBackup(argv[1:])
-	case "restore":
-		return cmdRestore(argv[1:])
-	case "import":
-		return cmdImport(argv[1:])
 	case "version", "--version", "-v":
 		// Build identity: the date-based release stamped by scripts/version.sh
 		// at build time (there is no VERSION file — ADR-0059), plus the VCS
@@ -154,11 +124,13 @@ func Run(argv []string) int {
 	case "-h", "--help", "help":
 		Usage()
 		return 0
-	default:
-		fmt.Fprintf(os.Stderr, "unknown command %q\n\n", argv[0])
-		Usage()
-		return 1
 	}
+	if fn, ok := runDispatch[argv[0]]; ok {
+		return fn(argv[1:])
+	}
+	fmt.Fprintf(os.Stderr, "unknown command %q\n\n", argv[0])
+	Usage()
+	return 1
 }
 
 // Usage prints the top-level help to stderr.
@@ -282,6 +254,7 @@ Users, credentials, notes:
   fleet sched apikey delete <key-id>
   fleet chats list|people|show|history|note|send|stop|transfer|delete|restore|notice|set|actions|request   (administer any chat: ADR-0115; fleet chats --help)
   fleet patrol list [--user EMAIL] [--conversation ID] [--timers] [--all] [--json]   (chat patrols across every user)
+  fleet sweep [scan|pause] [--days N] [--kind patrol|task] [--all] [--json]   (dead-task & patrol sweep / cost-overrun protector; fleet sweep --help)
   fleet patrol show <schedule_id> [--json | --prompt-only]   (one patrol: owner, schedule, prompt + its sha256)
   fleet patrol set-prompt <schedule_id> --file <path|-> --expect-sha256 <hex> --reason <text> [--title T] [--notify=false] [--dry-run] [--yes]
                                                       (operator prompt edit: prints the diff, refuses a stale edit, backs the old prompt

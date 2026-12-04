@@ -928,6 +928,12 @@ export type ContextPressureNotice = {
 export type ContextCompactedNotice = {
   removedTurns: number;
   summaryTokens: number;
+  /**
+   * Skills whose full instructions the summary kept (`kept_skills` on the
+   * event, `skills` on a persisted compaction record), by name. Absent when
+   * the summarized part read no skill.
+   */
+  keptSkills?: string[];
 };
 
 /** JSON shape of a `fleet.context_pressure` SSE event. */
@@ -941,7 +947,53 @@ export type ContextPressureEventPayload = {
 export type ContextCompactedEventPayload = {
   removed_turns?: number;
   summary_tokens?: number;
+  /** Workspace paths of the skill files whose text the summary kept. */
+  kept_skills?: string[];
+  /** Why it fired; "elision" trims old tool results and writes no summary. */
+  trigger?: string;
 };
+
+/** One persisted compaction record on a `turn_summary` entry (agentcore.CompactionRecord). */
+type PersistedCompaction = {
+  removed?: number;
+  skills?: string[];
+};
+
+/**
+ * skillNamesFromPaths turns kept skill file paths
+ * (`user-skills/deal-quality-check/SKILL.md`) into skill names
+ * (`deal-quality-check`), each once, in order.
+ */
+export function skillNamesFromPaths(paths: readonly unknown[] | undefined): string[] {
+  const names: string[] = [];
+  for (const p of paths ?? []) {
+    if (typeof p !== "string") continue;
+    const parts = p.split("/");
+    const name = parts.length >= 2 ? parts[parts.length - 2] : "";
+    if (name && !names.includes(name)) names.push(name);
+  }
+  return names;
+}
+
+/**
+ * contextCompactedFromRecords rebuilds the compaction notice a turn showed
+ * live from the compaction records its `turn_summary` persisted, so the note
+ * is still there after a reload. Undefined when the turn did not compact.
+ */
+export function contextCompactedFromRecords(records: unknown): ContextCompactedNotice | undefined {
+  if (!Array.isArray(records) || records.length === 0) return undefined;
+  let removedTurns = 0;
+  let paths: unknown[] = [];
+  for (const r of records as PersistedCompaction[]) {
+    if (!r || typeof r !== "object") continue;
+    // The latest summary is what the live note showed (applyContextCompacted
+    // replaces the note on each compaction), so reload shows the same.
+    removedTurns = typeof r.removed === "number" && r.removed > 0 ? r.removed : 0;
+    paths = Array.isArray(r.skills) ? r.skills : [];
+  }
+  const keptSkills = skillNamesFromPaths(paths);
+  return { removedTurns, summaryTokens: 0, ...(keptSkills.length > 0 ? { keptSkills } : {}) };
+}
 
 /** NoticeContent.kind when an operator rolls out a model upgrade to existing chats. */
 export const MODEL_UPGRADED_NOTICE_KIND = "model_upgraded";
@@ -1152,11 +1204,20 @@ export function applyContextCompacted(
   payload: ContextCompactedEventPayload,
 ): Message {
   const { contextPressure: _cleared, ...rest } = message;
+  // An elision writes no summary: after a summary, the note stays the one that
+  // summary showed (what a reload rebuilds from its record).
+  if (payload.trigger === "elision" && message.contextCompacted) {
+    return { ...rest, contextCompacted: message.contextCompacted };
+  }
+  // Each summary carries the skills it keeps, so the latest summary is the
+  // current state: a later one may have had to drop a copy.
+  const keptSkills = skillNamesFromPaths(Array.isArray(payload.kept_skills) ? payload.kept_skills : []);
   return {
     ...rest,
     contextCompacted: {
       removedTurns: typeof payload.removed_turns === "number" ? payload.removed_turns : 0,
       summaryTokens: typeof payload.summary_tokens === "number" ? payload.summary_tokens : 0,
+      ...(keptSkills.length > 0 ? { keptSkills } : {}),
     },
   };
 }
@@ -1392,6 +1453,26 @@ export function adminMessageBody(text: string): string {
   if (footer >= 0) body = body.slice(0, footer);
   return body.trim();
 }
+
+/**
+ * isResendablePrompt answers: may Retry or Edit re-send this user-role row as
+ * a new prompt from the chat's owner?
+ *
+ * Both delete the turn (`/truncate?mode=edit_last`) and post the row's text to
+ * /api/chat as an ordinary turn, which carries no kind. That is honest only
+ * for words a person typed or sent from a card. A turn fleet started itself
+ * (approval_resume, chat_patrol) or a message an administrator sent
+ * (admin_message, ADR-0115) would lose its kind on the way: fleet's wrapper
+ * text would come back as the owner's own bubble, the administrator's
+ * provenance would be deleted with the row, and the turn would run without the
+ * limits the server keys on its kind (an admin message's Manual approvals and
+ * no session pre-approvals; no optional connectors on an unattended turn).
+ * So only a plain turn qualifies, and a kind added later is refused until it
+ * is listed here.
+ */
+export function isResendablePrompt(message: Message): boolean {
+  return message.role === "user" && (message.kind === undefined || message.kind === "text");
+}
 /** agent.EntryTypeNotice: a UI-only note fleet wrote into the conversation. */
 export const NOTICE_ENTRY_TYPE = "notice";
 
@@ -1620,6 +1701,7 @@ export function historyToMessages(entries: HistoryEntry[]): Message[] {
         cancelled?: boolean;
         failure?: ModelRequiredEventPayload;
         model?: string;
+        compactions?: unknown;
       };
       current.summary = {
         costUsd: c.cost_usd ?? 0,
@@ -1646,6 +1728,11 @@ export function historyToMessages(entries: HistoryEntry[]): Message[] {
       // interrupted (recorded server-side as an error): it reads as stopped
       // here, and its "interrupted" note above says why.
       if (c.cancelled === true) current.cancelled = true;
+      // The live "Older context was summarized" note comes from an event that
+      // is not part of history; the turn's compaction records are, so the note
+      // (and the skills it kept) survive a reload.
+      const compacted = contextCompactedFromRecords(c.compactions);
+      if (compacted) current.contextCompacted = compacted;
       // A turn whose provider failed after a tool ran keeps those tool records
       // and closes with the turn.model_required card it showed live. Without
       // this the reload read as a finished turn with no reply.

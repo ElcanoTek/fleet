@@ -171,7 +171,7 @@ type Deps struct {
 	// ReadWorkspaceFile binds MCP binary argument references to the active sandbox.
 	ReadWorkspaceFile tools.WorkspaceFileReadFunc
 	// PrepareEmailAttachments, when set, runs before every email-tool MCP
-	// dispatch (tools.IsEmailToolName) on that call's arguments: it checks the
+	// dispatch (HasEmailFileArguments) on that call's arguments: it checks the
 	// attachment paths and rewrites them to private copies, returning a cleanup
 	// that runs once the dispatch has let go of the arguments. An error refuses
 	// the call. The interactive driver binds it to the conversation's

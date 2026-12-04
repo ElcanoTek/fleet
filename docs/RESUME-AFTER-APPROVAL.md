@@ -100,6 +100,16 @@ agent_policy:
    - It locks the conversation row (`deleted_at IS NULL`). A deleted
      conversation is never resumed; its settled armed cards are marked
      `dropped`.
+   - A resume runs as the person who staged its cards. The settled armed
+     cards of anyone other than the owner who can no longer take part in the
+     conversation (removed from it, Multiplayer turned off, their account
+     disabled or made a viewer) are marked `dropped`
+     (`dropUnreachableApprovalResumesTx`). The launch would refuse their turn
+     anyway, but a claim would first count against the hourly cap, supersede
+     the chat's model suggestions and notify them of a skip. The check is
+     made here, where the turn is decided, so it holds however access was
+     lost. Transferring the chat drops every armed card in it
+     ([CHAT-TRANSFER.md](CHAT-TRANSFER.md)).
    - If any other card of the conversation is still pending (display-only
      `preview_email` cards excepted: they never expire) or still executing,
      nothing changes. That card's own settlement kicks again. This is the

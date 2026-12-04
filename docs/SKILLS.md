@@ -75,6 +75,65 @@ autocomplete popover over the bundle roster and the caller's active personal ski
 complete to `/name `, Esc to dismiss). The popover is a typing aid only — the
 server is the authority on what matches.
 
+## Skills through compaction
+
+A skill's instructions reach the model as the result of the call that read
+its `SKILL.md` (level 2 above), so they sit in the middle of the history.
+Compaction keeps only the pinned first message and the recent tail verbatim;
+before this, a long turn that compacted after its read kept a summary that only
+named the skill and carried on from the model's own idea of the task. A
+Choozle deal-quality-check turn (2026-12-01) compacted twice after its last
+read of `user-skills/deal-quality-check/SKILL.md`, built its files with the
+wrong labels, layout and scoring, and still said it had followed the skill.
+
+Now every compaction, reactive or proactive, chat or scheduled
+(`internal/agentcore/skill_reattach.go`):
+
+- **Appends each skill file's full text to its summary**, for every
+  `skills/<name>/SKILL.md` or `user-skills/<name>/SKILL.md` that the
+  summarized-away messages read by its workspace-relative path, as the roster
+  names it, with any directory name the bundle loader admits (a file
+  elsewhere that is merely named like one, such as `repo/skills/x/SKILL.md`,
+  is not a skill), under a `[skill instructions kept through
+  compaction]` marker that tells the model the skill wins where the summary
+  differs. The framing is length-delimited (each copy's header gives its
+  length in bytes, and the block ends with a trailer giving its own), so a
+  skill that quotes the marker or a fence line cannot end or hide a copy. A
+  file the kept messages still show in full is not copied.
+- **Copies only whole files**: a `view_file` of the path from offset 0 that
+  the tool did not cut, or a bash command that is only `cat <path>` and
+  succeeded. Any other read (a compound command, `run_python`, a paged read,
+  a result the output limit or an elision shortened) is kept as a line telling
+  the model to read the file again, never as a partial copy. Caps: 64 KB a
+  file, 8 copies a summary, and 128 KB a summary or 10% of the active
+  model's context window (at about 3 bytes a token) if smaller, newest first.
+  The budget covers the whole block, framing and re-read lines included:
+  a file past it gets a re-read line while those fit, and any further files
+  are counted in one closing line that tells the model to check its skill
+  list. That count carries into every later summary.
+  Re-read lines sit among the copies in the order the files were read and do
+  not count toward the caps, so repeated compactions keep the same copies.
+- **Carries copies forward.** The text rides in the summary message, so the
+  persisted `CompactionRecord` replays it (a resumed turn and later turns see
+  what the model saw), and a later compaction recovers it from the summary it
+  drops. The summarizer sees only a line naming the files, not their text,
+  and its prompt tells it not to restate a skill's rules. Window-compaction
+  thrash protection (`windowCompactionFutile`) does not count carried skill
+  text as gain.
+- **Keeps skill reads out of elision.** Stale-result elision leaves a call
+  that read a skill file whole (up to 64 KB), since a preview of a skill reads
+  as the whole skill.
+- **Says so in the chat.** The `fleet.context_compacted` event carries
+  `kept_skills` (paths) and `CompactionRecord.Skills` persists them; the
+  chat's "Older context was summarized to make room" note shows the latest
+  summary's count and the skills it kept in full (an elision leaves the list
+  as it is), and is rebuilt the same way from the turn's records on reload.
+
+Not covered: **Summarize earlier messages** (the manual, between-turns summary
+in `internal/agent/summarize.go`) does not copy skills; the next turn starts
+with the skill roster in its system prompt and reads the skill again. A skill's
+level-3 reference files are not copied either.
+
 ## Security posture (unchanged)
 
 A skill can ship code that executes in the sandbox; the bundle is a

@@ -139,6 +139,7 @@ func (h *Handlers) GetUsageReport(w http.ResponseWriter, r *http.Request) {
 	}
 
 	report := mergeUsage(taskRows, chatRows)
+	h.labelUsageBuckets(ctx, groupBy, report)
 	sortUsageBuckets(report, groupBy)
 
 	out := &models.UsageReport{

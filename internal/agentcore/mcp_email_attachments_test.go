@@ -40,7 +40,14 @@ func (b *attachmentReadingBroker) CallMCP(_ context.Context, _, _ string, args m
 // conversation auto-approve, a patrol email) gets the same attachment rule
 // as an approved card: the path is resolved through the conversation's
 // workspace, and the connector reads a private copy that is removed after.
+// send_template_email takes attachments too, so it gets the same rule.
 func TestMCPTool_EmailAttachmentsPreparedBeforeDispatch(t *testing.T) {
+	for _, name := range []string{"send_email", "send_template_email"} {
+		t.Run(name, func(t *testing.T) { testEmailAttachmentsPreparedBeforeDispatch(t, name) })
+	}
+}
+
+func testEmailAttachmentsPreparedBeforeDispatch(t *testing.T, toolName string) {
 	wsRoot := t.TempDir()
 	t.Setenv("FLEET_WORKSPACE_ROOT", wsRoot)
 	conv := "conv-a"
@@ -66,7 +73,7 @@ func TestMCPTool_EmailAttachmentsPreparedBeforeDispatch(t *testing.T) {
 	newEmailTool := func(b MCPBroker) *mcpTool {
 		return &mcpTool{
 			serverName: "sendgrid",
-			tool:       mcp.Tool{Name: "send_email", Description: "d"},
+			tool:       mcp.Tool{Name: toolName, Description: "d"},
 			broker:     b,
 			prepareEmail: func(args map[string]any) (func(), error) {
 				return tools.SnapshotEmailAttachments(conv, args, staging)

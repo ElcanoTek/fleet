@@ -2,6 +2,7 @@ package agentcore
 
 import (
 	"encoding/json"
+	"os/exec"
 	"strings"
 	"testing"
 )
@@ -727,6 +728,123 @@ func TestGitPushFloorBareAssignment(t *testing.T) {
 	} {
 		if !bashCommandRunsGitPush(cmd) {
 			t.Errorf("bashCommandRunsGitPush(%q) = false, want true", cmd)
+		}
+	}
+}
+
+// TestGitPushFloorUnresolvedSubcommand pins the Codex finding on #2165:
+// `git config alias.p push && git p origin main` pushed in Autonomous mode
+// without a card once the alias came from anywhere but an inline
+// `git -c alias.p=push`, because the floor read every git subcommand it did
+// not recognise as safe. git looks such a name up in configuration the floor
+// cannot see (repository and global config, include files, the
+// GIT_CONFIG_COUNT environment, `-c`), so only names git runs as its own
+// command, which no alias can replace, are judged from the command line.
+func TestGitPushFloorUnresolvedSubcommand(t *testing.T) {
+	for _, cmd := range []string{
+		// The alias already exists, or is written by a step the floor
+		// cannot read (a file tool, a redirect, an include file).
+		`git p origin main`,
+		`printf '[alias]\n\tp = push\n' >> .git/config && git p origin main`,
+		`git config include.path /tmp/a.cfg && git p origin main`,
+		`git config --rename-section alias.x alias && git p origin main`,
+		// Config from the environment.
+		`GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.p GIT_CONFIG_VALUE_0=push git p origin main`,
+		`env GIT_CONFIG_PARAMETERS="'alias.p=push'" git p origin main`,
+		// git matches its own commands case-sensitively but alias names
+		// case-insensitively, so with alias.status=push `git STATUS` pushes.
+		`git STATUS origin main`,
+		`git -c alias.status=push Status origin main`,
+		// Inline aliases stay gated, whatever they expand to: a `git-st`
+		// program on PATH runs before git looks at alias.st.
+		`git -c alias.st=status st`,
+		// Reached through a wrapper or a nested shell.
+		`sudo git p origin main`,
+		`flock /tmp/repo.lock git p origin main`,
+		`find . -maxdepth 0 -exec git p origin main \;`,
+		`rg --pre git p .`,
+		`bash -c 'git p origin main'`,
+		// git's own commands that push are not on the list either.
+		`git send-pack origin main`,
+		`git receive-pack /tmp/r.git`,
+		`git remote-ext origin 'ext::sh -c touch% /tmp/x'`,
+		`git for-each-repo --config=maintenance.repo push origin main`,
+		// Built-ins newer than git 2.23 (an older git looks them up as an
+		// alias), and one Git 3.0 removes.
+		`git maintenance run`,
+		`git sparse-checkout list`,
+		`git bisect start`,
+		`git whatchanged -1`,
+		// A `git-<name>` program the floor cannot read.
+		`git lfs push origin main`,
+	} {
+		if !bashCommandRunsGitPush(cmd) {
+			t.Errorf("bashCommandRunsGitPush(%q) = false, want true", cmd)
+		}
+		raw, err := json.Marshal(map[string]string{"command": cmd})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !IsAutonomousHardBlocked("bash", string(raw)) {
+			t.Errorf("bash %q must be hard-blocked", cmd)
+		}
+		if risky, _ := classifyRiskyBash(string(raw)); !risky {
+			t.Errorf("classifyRiskyBash(%q) = false, want true", cmd)
+		}
+	}
+
+	for _, cmd := range []string{
+		`git status --short`,
+		`git -C /workspace/repo rev-parse --abbrev-ref HEAD`,
+		`git branch -a && git remote -v`,
+		`git fetch origin && git pull --rebase origin main`,
+		`git switch -c feat && git add -A && git commit -m wip`,
+		`git stash list; git worktree list; git ls-files`,
+		`git show HEAD:README.md | head`,
+		`git merge-base HEAD origin/main`,
+		`git help push`,
+		`git config user.email bot@example.com`,
+		`git fast-export --all > /tmp/repo.fi`,
+		`printf 'protocol=https\nhost=github.com\n\n' | git credential fill`,
+		`git stage a.go`,
+		`git --version`,
+		// git runs its own `status`, never alias.status.
+		`git -c alias.status=push status`,
+		// A `git` word that a reader only treats as a pattern or a path.
+		`grep -rn git .`,
+		`rg -n git docs/`,
+		`which git python3`,
+		`ls git docs`,
+	} {
+		if bashCommandRunsGitPush(cmd) {
+			t.Errorf("bashCommandRunsGitPush(%q) = true, want false", cmd)
+		}
+	}
+}
+
+// TestGitOwnCommandsAreBuiltins checks gitOwnCommands against the git on
+// this host: a name that stops being a built-in is looked up as an alias
+// again, so it must leave the list.
+func TestGitOwnCommandsAreBuiltins(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not on PATH")
+	}
+	out, err := exec.Command("git", "--list-cmds=builtins").Output()
+	if err != nil {
+		t.Fatalf("git --list-cmds=builtins: %v", err)
+	}
+	builtins := make(map[string]bool)
+	for _, name := range strings.Fields(string(out)) {
+		builtins[name] = true
+	}
+	for name := range gitOwnCommands {
+		if !builtins[name] {
+			t.Errorf("gitOwnCommands has %q, which this git does not build in", name)
+		}
+	}
+	for _, name := range []string{"push", "send-pack", "receive-pack", "remote-ext", "remote-fd", "submodule--helper", "for-each-repo"} {
+		if gitOwnCommands[name] {
+			t.Errorf("gitOwnCommands must not trust %q, which pushes or runs a remote helper", name)
 		}
 	}
 }

@@ -324,6 +324,87 @@ func TestClaimApprovalResume_CapAndQueueFullSkipWithANote(t *testing.T) {
 	}
 }
 
+// A resume runs as the person who staged the card, so someone who can no
+// longer reach the chat gets none: their settled armed cards are dropped by the
+// claim, however they lost access, and never count against the chat's hourly
+// cap or hold up the owner's resume.
+func TestClaimApprovalResume_DropsCardsOfSomeoneWhoLostAccess(t *testing.T) {
+	t.Parallel()
+
+	s := newTestStore(t)
+	seedAccount(t, s, resumeUser)
+	ctx := context.Background()
+	for name, revoke := range map[string]func(t *testing.T, convID, mate string){
+		"removed from the chat": func(t *testing.T, convID, mate string) {
+			if _, err := s.UpdateConversationMultiplayerAccess(ctx, resumeUser, convID, nil, []string{mate}); err != nil {
+				t.Fatalf("remove participant: %v", err)
+			}
+		},
+		"Multiplayer turned off": func(t *testing.T, convID, _ string) {
+			if _, err := s.SetConversationMultiplayer(ctx, resumeUser, convID, false, nil, nil); err != nil {
+				t.Fatalf("Multiplayer off: %v", err)
+			}
+		},
+		"account disabled": func(t *testing.T, _, mate string) {
+			if _, err := s.db.ExecContext(ctx, `UPDATE core.users SET enabled = FALSE WHERE email = $1`, mate); err != nil {
+				t.Fatalf("disable: %v", err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			mate := strings.ReplaceAll(strings.ToLower(name), " ", "-") + "@example.com"
+			seedAccount(t, s, mate)
+			conv := resumeConv(t, s)
+			if _, err := s.SetConversationMultiplayer(ctx, resumeUser, conv.ID, true, []string{mate}, nil); err != nil {
+				t.Fatalf("SetConversationMultiplayer: %v", err)
+			}
+			stageAs := func(user, tool string) *Approval {
+				t.Helper()
+				a, err := s.CreateApproval(ctx, conv.ID, user, tool, "call_"+tool, `{}`, 0, ApprovalSeat{})
+				if err != nil {
+					t.Fatalf("CreateApproval: %v", err)
+				}
+				if ok, err := s.ArmApprovalResume(ctx, user, a.ID, false); err != nil || !ok {
+					t.Fatalf("ArmApprovalResume = %t, %v", ok, err)
+				}
+				return a
+			}
+			// The participant's cards: one they declined (its resume not yet
+			// decided), one still waiting.
+			declined := stageAs(mate, "mcp_deals_pause_deal")
+			if ok, err := s.ClaimApproval(ctx, mate, declined.ID, "rejected", "User declined this action."); err != nil || !ok {
+				t.Fatalf("decline = %t, %v", ok, err)
+			}
+			waiting := stageAs(mate, "mcp_deals_update_deal")
+			owners := stageResume(t, s, conv.ID, "mcp_deals_create_deal", true)
+			approveWithResult(t, s, owners.ID, false)
+
+			revoke(t, conv.ID, mate)
+			// The chat server's reconciliation rejects the waiting card of
+			// someone who lost access (revokeMultiplayerStoreItems).
+			if ok, err := s.ClaimApproval(ctx, mate, waiting.ID, "rejected", "Multiplayer access to this conversation was revoked."); err != nil || !ok {
+				t.Fatalf("reject on revocation = %t, %v", ok, err)
+			}
+
+			res := claimResume(t, s, conv.ID)
+			if res.Input == nil || res.Input.UserEmail != resumeUser || len(res.Claimed) != 1 || res.Claimed[0].ID != owners.ID {
+				t.Fatalf("claim = %+v (input %+v); want the owner's card alone, resumed as the owner", res, res.Input)
+			}
+			if again := claimResume(t, s, conv.ID); again.Input != nil || len(again.Claimed) != 0 {
+				t.Fatalf("second claim = %+v (input %+v); want nothing left for someone without access", again, again.Input)
+			}
+			if rows := resumeRows(t, s, conv.ID); len(rows) != 1 {
+				t.Fatalf("resume rows = %+v; want only the owner's", rows)
+			}
+			for _, id := range []string{declined.ID, waiting.ID} {
+				if a, err := s.GetApproval(ctx, mate, id); err != nil || a == nil || a.ResumeState != ApprovalResumeDropped {
+					t.Errorf("card %s = %+v (err %v); want its resume dropped", id, a, err)
+				}
+			}
+		})
+	}
+}
+
 // A deleted conversation is never resumed: its settled armed cards are
 // dropped, no row is inserted.
 func TestClaimApprovalResume_DeletedConversation(t *testing.T) {

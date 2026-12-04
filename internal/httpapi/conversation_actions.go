@@ -497,7 +497,9 @@ func (s *Server) handleConversationArchive(w http.ResponseWriter, r *http.Reques
 	if req.Archived {
 		s.enforceMultiplayerRevocation(r.Context(), id, &store.Conversation{UserEmail: user}, nil)
 		// Archiving paused the chat's patrols and timers (store.SetArchived);
-		// tell its open tabs so the Patrol bar shows them paused.
+		// tell a tab following a turn in flight so its Patrol bar shows them
+		// paused. An idle tab has no stream to hear this on: the archiving
+		// page re-reads the chat once this 204 lands (toggleArchive).
 		if conv, err := s.store.Get(r.Context(), user, id); err == nil && conv != nil {
 			s.emitPatrolUpdate(r.Context(), user, id, nil, conv.AutoApprove, conv.EffectiveApprovalMode())
 		}

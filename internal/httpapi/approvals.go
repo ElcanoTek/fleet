@@ -116,6 +116,14 @@ type approvalStager struct {
 	// the connectors chat was running with. nil stages the card without a
 	// snapshot (tests, legacy construction).
 	taskConnectors func(context.Context) (chatTaskConnectors, error)
+	// connectorStudioRefusal returns the refusal connector_studio's handler
+	// is certain to give a call (Server.connectorStudioCertainRefusal), given
+	// the cards this turn staged for it, so it is refused before a card
+	// exists. nil checks nothing (promote_task's stager, tests).
+	connectorStudioRefusal func(ctx context.Context, params tools.ConnectorStudioParams, keptCards map[string]bool) error
+	// playwrightBrowserRefusal is the same for playwright_browser
+	// (Server.playwrightBrowserCertainRefusal). nil checks nothing.
+	playwrightBrowserRefusal func(ctx context.Context, params tools.PlaywrightBrowserParams) error
 	// groupID is the approval group a card joins when its tool is listed in
 	// agent_policy.critical_tool_group_approval (approval_group.go): the
 	// staging turn's id, so the cards one turn stages share it. "" (promote
@@ -526,6 +534,11 @@ func (a *approvalStager) expiryUnixFor(toolName string) int64 {
 // when this fails, because the entire justification for running without asking
 // is that the user still finds out.
 func (a *approvalStager) RecordAction(toolName, toolCallID, rawInput, undoHint string) error {
+	// A call this conversation requires to be asked is left to Stage, which
+	// applies that rule (agentcore.ErrRecordDeclined).
+	if a.mustStageNotifyCall(toolName, rawInput) {
+		return agentcore.ErrRecordDeclined
+	}
 	// A notify-mode call never reaches Stage, so the same refusal applies
 	// here: a call the server is certain to reject is not recorded as an
 	// action that ran.
@@ -568,6 +581,29 @@ func (a *approvalStager) RecordAction(toolName, toolCallID, rawInput, undoHint s
 		"mcp_account": approval.MCPAccount,
 	})
 	return nil
+}
+
+// mustStageNotifyCall reports whether a notify-mode call must be staged
+// instead of recorded. The bundle's `notify` is a judgment about its own
+// tool; each case here is a rule Stage applies to every critical call, which
+// recording the call would skip:
+//
+//   - An administrator's message (ADR-0115) stages a card for the owner for
+//     every critical action, whatever mode would otherwise apply.
+//   - A tool on a server the user connected (the remote MCP overlay) only
+//     shares the bundle's suffix. The bundle's undo claim and undo hint are
+//     about its own server, so they do not cover it; Stage treats it as the
+//     untrusted server it is, as Autonomous mode already does.
+//   - The user's own session deny wins over every mode (Stage pre-denies).
+func (a *approvalStager) mustStageNotifyCall(toolName, rawInput string) bool {
+	if a.inputKind == agent.InputKindAdminMessage || a.isDynamicRemoteServerTool(toolName) {
+		return true
+	}
+	if a.sessionRegistry == nil {
+		return false
+	}
+	p, ok := a.sessionRegistry.MatchForUser(a.conversationID, a.userEmail, toolName, rawInput)
+	return ok && p.Mode == "deny"
 }
 
 func (a *approvalStager) effectiveApprovalMode() string {
@@ -769,7 +805,8 @@ func isEmptyEmailHeaderValue(raw any, allowEmptySlice bool) bool {
 // isSelfAddressedOwnerEmail reports whether an outbound email call in an
 // owner-authorized Autonomous turn/patrol (or an unattended patrol/timer turn)
 // is addressed exclusively to the signed-in conversation owner a.userEmail,
-// with no cc, bcc, reply_to, custom from, or unexpected recipient keys.
+// with no cc, bcc, reply_to, custom from, or unexpected recipient keys, and
+// every argument named exactly as allowedSelfOwnerEmailKeys spells it.
 //
 // In Stage(), this runs AFTER MaterializeContentFile, MaterializeAttachmentPaths,
 // validateEmailHasContent, and prevalidateEmail so workspace content_file and
@@ -790,13 +827,19 @@ func (a *approvalStager) isSelfAddressedOwnerEmail(toolName, rawInput string) bo
 	if !in.object {
 		return false
 	}
+	// Every argument must be spelled exactly as allowedSelfOwnerEmailKeys
+	// names it, once. The checks below read each field by that exact name,
+	// while a connector that decodes arguments ignoring case (Go's
+	// encoding/json) reads "CC" or "Attachments" as cc or attachments, so any
+	// other spelling would reach it unchecked. The allowlisted names differ
+	// from one another under case folding, so such a connector then reads
+	// exactly the values checked here.
 	seenKeys := make(map[string]bool, len(in.args))
 	for _, arg := range in.args {
-		folded := strings.ToLower(strings.TrimSpace(arg.name))
-		if seenKeys[folded] || !allowedSelfOwnerEmailKeys[folded] {
+		if seenKeys[arg.name] || !allowedSelfOwnerEmailKeys[arg.name] {
 			return false
 		}
-		seenKeys[folded] = true
+		seenKeys[arg.name] = true
 	}
 	var payload map[string]any
 	if err := json.Unmarshal([]byte(rawInput), &payload); err != nil {
@@ -1137,6 +1180,19 @@ func (a *approvalStager) stage(toolName, toolCallID, rawInput string, critical b
 	if err := a.prevalidateMCPArguments(toolName, rawInput); err != nil {
 		return "", err
 	}
+	// And a connector_studio call its handler is certain to refuse, such as
+	// test_custom_tool for a tool that types or clicks.
+	if err := a.prevalidateConnectorStudio(toolName, rawInput); err != nil {
+		return "", err
+	}
+	// A connector save's test_call that could not run as its card would say.
+	if err := a.prevalidateConnectorStudioTestCall(toolName, rawInput); err != nil {
+		return "", err
+	}
+	// And a browser run whose credential the executor would refuse.
+	if err := a.prevalidatePlaywrightBrowser(toolName, rawInput); err != nil {
+		return "", err
+	}
 	if sentinel, ok := a.tryPreResolveBeforeMaterialize(toolName, rawInput); ok {
 		return sentinel, nil
 	}
@@ -1144,7 +1200,7 @@ func (a *approvalStager) stage(toolName, toolCallID, rawInput string, critical b
 	// validation BEFORE self-addressed owner email checks so both staged cards
 	// and un-carded Autonomous/patrol self-emails validate the real body and
 	// resolved workspace paths.
-	if tools.IsEmailToolName(toolName) {
+	if agentcore.HasEmailFileArguments(toolName) {
 		inlined, err := tools.MaterializeContentFile(a.conversationID, rawInput)
 		if err != nil {
 			return "", err
@@ -1155,25 +1211,13 @@ func (a *approvalStager) stage(toolName, toolCallID, rawInput string, critical b
 			return "", err
 		}
 		rawInput = rewritten
-		if err := validateEmailHasContent(toolName, rawInput); err != nil {
-			return "", err
-		}
-		if broker, _, _ := a.mcpScope(); broker != nil {
-			if err := a.prevalidateEmail(toolName, rawInput); err != nil {
+		// A send_template_email body comes from its template, so only the
+		// send_email-shaped tools must carry one.
+		if tools.IsEmailToolName(toolName) {
+			if err := validateEmailHasContent(toolName, rawInput); err != nil {
 				return "", err
 			}
 		}
-	} else if agentcore.IsOutboundEmailTool(toolName) {
-		inlined, err := tools.MaterializeContentFile(a.conversationID, rawInput)
-		if err != nil {
-			return "", err
-		}
-		rawInput = inlined
-		rewritten, err := tools.MaterializeAttachmentPaths(a.conversationID, rawInput)
-		if err != nil {
-			return "", err
-		}
-		rawInput = rewritten
 		if broker, _, _ := a.mcpScope(); broker != nil {
 			if err := a.prevalidateEmail(toolName, rawInput); err != nil {
 				return "", err

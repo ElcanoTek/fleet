@@ -154,6 +154,9 @@ type ApprovalResumeResult struct {
 //   - the conversation row is locked first (the same lock the queue's
 //     position allocation takes), so concurrent callers serialize; a deleted
 //     conversation gets no turn, and its settled armed cards are dropped;
+//   - the settled armed cards of anyone who can no longer take part in the
+//     conversation are dropped (dropUnreachableApprovalResumesTx): a resume
+//     runs as the person who staged its cards;
 //   - if any other approval of the conversation is still pending (preview
 //     cards excepted: they are display-only and never expire) or still
 //     executing, nothing changes and Outstanding names them;
@@ -193,13 +196,16 @@ func (s *Store) ClaimApprovalResume(ctx context.Context, req ApprovalResumeReque
 	}
 	out.Owner = owner
 
+	if err := s.dropUnreachableApprovalResumesTx(ctx, tx, req.ConversationID, owner); err != nil {
+		return out, err
+	}
 	resumeUser, outstanding, err := selectApprovalResumeUserTx(ctx, tx, req, owner)
 	if err != nil {
 		return out, err
 	}
 	if resumeUser == "" {
 		out.Outstanding = outstanding
-		return out, nil // rolled back: nothing changed
+		return out, tx.Commit() // nothing claimed; only the drops above, if any
 	}
 	out.Owner = resumeUser
 
@@ -239,7 +245,7 @@ func (s *Store) ClaimApprovalResume(ctx context.Context, req ApprovalResumeReque
 	}
 	_ = rows.Close()
 	if len(claimed) == 0 {
-		return out, nil // nothing armed was settled: no-op
+		return out, tx.Commit() // nothing armed was settled; only the drops above, if any
 	}
 	sort.Slice(claimed, func(i, j int) bool {
 		if claimed[i].resolvedAt != claimed[j].resolvedAt {
@@ -403,6 +409,81 @@ func selectApprovalResumeUserTx(ctx context.Context, tx *sql.Tx, req ApprovalRes
 		return "", blockedOut, nil
 	}
 	return "", allOutstanding, nil
+}
+
+// dropUnreachableApprovalResumesTx drops the settled armed cards of everyone
+// who can no longer take part in the conversation, under the conversation row
+// lock ClaimApprovalResume holds. A resume runs as the person who staged its
+// cards, and someone removed from the chat, cut off by Multiplayer being
+// turned off, or disabled is refused that turn at launch anyway; claiming
+// their cards first would still count against the chat's hourly cap,
+// supersede its model suggestions and notify them of a skip. Checking here,
+// where the turn is decided, covers every way access is lost, not only the
+// ones the chat server reconciles. The owner always may; a card with no user
+// is the owner's, as the claim reads it. A card still pending keeps its
+// arming: it is decided once it settles.
+func (s *Store) dropUnreachableApprovalResumesTx(ctx context.Context, tx *sql.Tx, convID, owner string) error {
+	rows, err := tx.QueryContext(ctx,
+		`SELECT DISTINCT user_email FROM approvals
+		  WHERE conversation_id = $1 AND resume_state = 'armed' AND status <> 'pending'
+		    AND TRIM(user_email) <> ''`, convID)
+	if err != nil {
+		return err
+	}
+	var others []string
+	for rows.Next() {
+		var email string
+		if err := rows.Scan(&email); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		if normalizeEmail(email) != normalizeEmail(owner) {
+			others = append(others, email)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return err
+	}
+	_ = rows.Close()
+	if len(others) == 0 {
+		return nil
+	}
+
+	var (
+		c                = Conversation{ID: convID, UserEmail: owner}
+		partRaw, exclRaw string
+		sharedTeam       sql.NullString
+		sharedTeamID     sql.NullInt64
+		archivedAt       sql.NullInt64
+	)
+	if err := tx.QueryRowContext(ctx,
+		`SELECT COALESCE(multiplayer, FALSE), COALESCE(multiplayer_participants, '[]'), COALESCE(multiplayer_excluded, '[]'),
+		        team_shared_with, team_shared_with_id, archived_at, COALESCE(lockdown, FALSE)
+		   FROM conversations WHERE id = $1`, convID,
+	).Scan(&c.Multiplayer, &partRaw, &exclRaw, &sharedTeam, &sharedTeamID, &archivedAt, &c.Lockdown); err != nil {
+		return err
+	}
+	c.MultiplayerParticipants = scanEmailJSONArray(partRaw)
+	c.MultiplayerExcluded = scanEmailJSONArray(exclRaw)
+	if archivedAt.Valid {
+		c.ArchivedAt = &archivedAt.Int64
+	}
+	for _, email := range others {
+		// A lookup that fails in there reads as "cannot take part", but it
+		// also aborts the transaction, so the drop below fails and nothing
+		// commits.
+		if s.canParticipateInMultiplayer(ctx, tx, email, &c, strings.TrimSpace(sharedTeam.String), sharedTeamID) {
+			continue
+		}
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE approvals SET resume_state = 'dropped'
+			  WHERE conversation_id = $1 AND resume_state = 'armed' AND status <> 'pending' AND user_email = $2`,
+			convID, email); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // timedOutResumeSkippedTx decides whether cards that all timed out start no

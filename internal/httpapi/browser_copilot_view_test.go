@@ -51,3 +51,30 @@ func TestBrowserSessionViewReportsRefusedInput(t *testing.T) {
 		t.Error("the view script writes HTML; use textContent")
 	}
 }
+
+// TestBrowserSessionViewLimitsPointerInFlight pins the live view's pointer
+// pacing: mouse moves and wheel ticks go through sendPointer, which keeps one
+// request in flight between them and holds the rest in order (a move
+// replacing the move waiting right before it, wheel deltas summed), so a slow
+// page cannot build a queue that a click then waits behind. Clicks still go
+// straight to sendInput, dropping the moves still waiting. The script's
+// behaviour was checked by hand; this guards the wiring.
+func TestBrowserSessionViewLimitsPointerInFlight(t *testing.T) {
+	t.Parallel()
+	for _, want := range []string{
+		`function sendPointer(payload) {`,
+		`sendPointer({ type: "mousemove", x, y });`,
+		`sendPointer({ type: "wheel", delta_x: ev.deltaX, delta_y: ev.deltaY });`,
+		"dropWaitingMoves();\n    sendInput({ type: \"click\", x, y, button: \"left\", click_count: ev.detail || 1 });",
+		"dropWaitingMoves();\n    sendInput({ type: \"click\", x, y, button: \"right\", click_count: 1 });",
+	} {
+		if !strings.Contains(browserCopilotScript, want) {
+			t.Errorf("the view script no longer paces pointer input (missing %q)", want)
+		}
+	}
+	for _, unwanted := range []string{`sendInput({ type: "mousemove"`, `sendInput({ type: "wheel"`} {
+		if strings.Contains(browserCopilotScript, unwanted) {
+			t.Errorf("the view script sends pointer input without waiting for the previous reply (%q)", unwanted)
+		}
+	}
+}

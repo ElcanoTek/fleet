@@ -3,6 +3,7 @@ package agentcore
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"regexp"
@@ -383,9 +384,25 @@ type ApprovalStager interface {
 // EXECUTION REQUIREMENTS line is malformed). It is not a staging failure: there
 // is nothing for the user to approve, and the model can fix the arguments and
 // call again, so the gates report it as a refusal rather than APPROVAL_REQUIRED.
-type StageRefusedError struct{ Reason string }
+//
+// Label, when set, is the word the model's tool result starts with in place of
+// the gate's own (connectorStudioStageRefusal): a connector save whose
+// test_call was refused reads ARGUMENTS_REFUSED, as any refused argument
+// does, not the gate's CONNECTOR_STUDIO_REFUSED.
+type StageRefusedError struct {
+	Reason string
+	Label  string
+}
 
 func (e *StageRefusedError) Error() string { return e.Reason }
+
+// label is e.Label, or def when it names none.
+func (e *StageRefusedError) label(def string) string {
+	if e.Label != "" {
+		return e.Label
+	}
+	return def
+}
 
 // ActionRecorder is the OPTIONAL half of ApprovalStager that a `notify`-mode
 // critical tool needs (#1153): post a card recording that an action ran, rather
@@ -398,9 +415,21 @@ func (e *StageRefusedError) Error() string { return e.Reason }
 // so a deployment that cannot tell them must not skip the question.
 type ActionRecorder interface {
 	// RecordAction posts the record card. undoHint is the bundle-authored line
-	// describing how to reverse this action; it may be empty.
+	// describing how to reverse this action; it may be empty. It returns
+	// ErrRecordDeclined (errors.Is), and records nothing, when this call must
+	// be asked even though its tool is notify-mode.
 	RecordAction(toolName, toolCallID, rawInput, undoHint string) error
 }
+
+// ErrRecordDeclined is the error an ActionRecorder returns when a notify-mode
+// call must be asked rather than recorded. `notify` is the bundle's judgment
+// about a TOOL; the conversation can still require a card for this CALL (an
+// administrator's message, a tool on a server the user connected, the user's
+// own session deny), and the stager is what knows those rules. The gate then
+// stages the call like any other critical tool, so the rule is applied where
+// it is applied for every other critical call. It is a decision, not a
+// failure, so the gate does not log it as one.
+var ErrRecordDeclined = errors.New("notify-mode record declined: this call must be staged")
 
 // ActionResultRecorder is the OPTIONAL half of ActionRecorder for a notify-mode
 // tool the bundle lists in critical_tool_result_cards

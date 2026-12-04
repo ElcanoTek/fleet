@@ -164,6 +164,10 @@ import { useVisibleInterval } from "@/app/shared/hooks/useVisibleInterval";
 
 // How often an open chat re-reads the note an administrator may have pinned.
 const ADMIN_NOTE_POLL_MS = 60_000;
+// How long to wait before each retry of a failed re-read of a chat this tab
+// just archived (the request errored or the server answered non-2xx). Past
+// the last one it is left to the chat's next open or reload.
+const ARCHIVE_REREAD_RETRY_MS = [2_000, 5_000, 15_000];
 import { expiresInDays, retentionPolicy, useNowSeconds } from "./chatRetention";
 import { WithheldFilesContext } from "./LockedFiles";
 import { DownloadChatDialog, type DownloadOptions } from "./DownloadChatDialog";
@@ -2901,6 +2905,11 @@ export function ChatExperience({
       // to the read-only TeamChatViewer if the owner has since turned off
       // multiplayer or excluded this viewer (HTTP 403/404 on the live chat).
       fallbackToTeamChatView?: boolean;
+      // Called once this load has put its transcript on screen. A load can
+      // end without doing so (a stream attached while it was in flight, a
+      // failed request), and a caller that must see fresh history keeps its
+      // own retry until this fires.
+      onApplied?: () => void;
     } = {},
   ) => {
     // Opening a conversation dismisses a project home overlaying the chat
@@ -3357,6 +3366,7 @@ export function ChatExperience({
             }
           : undefined,
       );
+      options.onApplied?.();
       // A boot restore or background revalidation must not close navigation
       // the reader opened while that request was in flight.
       if (!options.background && !options.restore) setSidebarOpen(false);
@@ -5557,6 +5567,18 @@ export function ChatExperience({
     ],
   );
 
+  // Open chats this tab archived whose re-read has not put the archive's
+  // paused schedules and notice on screen yet, each with how many of its
+  // reads have failed. A re-read is dropped while a stream is attached to the
+  // chat (it was attached already, or one attached while the read was in
+  // flight), and a normal turn end keeps the streamed copy, so the mark stays
+  // until a re-read applies (onApplied); the effect beside loadConversationRef
+  // reads again once the turn has settled. The server commits a turn's
+  // history before its terminal event, so the reply is not lost.
+  const pendingArchiveRereadsRef = useRef<Map<string, number>>(new Map());
+  // Bumped to make that effect look again: when a chat is archived, and when
+  // a failed re-read's retry falls due.
+  const [archiveRereadTick, setArchiveRereadTick] = useState(0);
   // toggleArchive moves a conversation between the active and archived lists
   // (#282). Optimistic: the row hops sections immediately; on a backend error
   // or a dropped connection both lists snap back to the pre-hop snapshot and
@@ -5618,6 +5640,20 @@ export function ChatExperience({
         showRailError(tr(archived ? "Couldn't archive the chat (HTTP {0})." : "Couldn't unarchive the chat (HTTP {0}).", [response.status]));
         setConversations(prev);
         setArchivedConversations(prevArchived);
+        return;
+      }
+      // Archiving also paused the chat's patrols and timers and wrote a
+      // notice saying so (store.SetArchived). The 204 carries neither, and
+      // the server's patrol.updated reaches only a tab following a turn in
+      // flight, so re-read the chat from the source of truth while it is
+      // still the open one; otherwise the Patrol bar shows them armed until
+      // the next slot or a reload. Background: no spinner, no scroll jump.
+      // A chat following a turn gets the paused bar from that event, but
+      // loadConversation leaves an attached chat alone, so its notice waits
+      // for the turn to settle (pendingArchiveRereadsRef).
+      if (archived && activeConversationIdRef.current === conversation.id) {
+        pendingArchiveRereadsRef.current.set(conversation.id, 0);
+        setArchiveRereadTick((n) => n + 1);
       }
     } catch (err) {
       console.error(`${verb} error:`, err);
@@ -6841,7 +6877,10 @@ export function ChatExperience({
     const convId = activeConversationId;
     if (!convId || isPendingKey(convId)) {
       const key = convId ?? draftKeyRef.current;
-      if (requestedMode !== "manual") {
+      // The form's mode is what the first turn creates the chat in, Manual
+      // included: the draft may still hold an earlier Auto-approve or
+      // Autonomous from the composer, which the first turn would send.
+      if (setsMode) {
         setPendingApprovalModeForKey(key, requestedMode);
       }
       const cadenceDesc = input.cron
@@ -7065,6 +7104,34 @@ export function ChatExperience({
     refreshConversationsRef.current = refreshConversations;
     loadMcpServerCatalogPreviewRef.current = loadMcpServerCatalogPreview;
   });
+  // Re-reads an open chat this tab archived (pendingArchiveRereadsRef) once
+  // no turn is streaming in it. A chat still attached (a queued turn picked
+  // up straight after) waits for that one; one the person has left is
+  // re-read when they come back to it. The mark clears only when a re-read
+  // applies; a read that fails is retried after ARCHIVE_REREAD_RETRY_MS.
+  useEffect(() => {
+    const id = activeConversationId;
+    const pending = pendingArchiveRereadsRef.current;
+    if (!id || isStreaming || !pending.has(id)) return;
+    if (attachedConvIdsRef.current.has(id)) return;
+    loadConversationRef
+      .current(id, {
+        preserveScroll: true,
+        background: true,
+        onApplied: () => pending.delete(id),
+      })
+      .catch(() => {
+        if (!pending.has(id)) return;
+        const failures = (pending.get(id) ?? 0) + 1;
+        const wait = ARCHIVE_REREAD_RETRY_MS[failures - 1];
+        if (wait === undefined) {
+          pending.delete(id);
+          return;
+        }
+        pending.set(id, failures);
+        window.setTimeout(() => setArchiveRereadTick((n) => n + 1), wait);
+      });
+  }, [activeConversationId, isStreaming, attachedConvIdsRef, archiveRereadTick]);
   // The rail's search looks in every list (docs/SIDEBAR-SEARCH.md), and the
   // archived one is not read with the boot: the first search reads it (the
   // same refresh re-reads the team lists, so one that failed gets another

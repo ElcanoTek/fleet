@@ -201,7 +201,11 @@ token usage, the share used on included (zero-cost) models, billed spend, the pr
 cache hit rate, and an advisory monthly spend limit you can set with **Set
 monthly spend limit** (**Edit monthly spend limit** once one is set). The
 limit is measured against billed spend, so included models count 0 credits, and it
-only colours this summary: nothing is refused when spend passes it.
+only colours this summary: nothing is refused when spend passes it. The line
+under the included share splits the month's tokens into included and billed;
+tokens on models with no price data are neither, so when there are any the line
+names them too, and its parts add up to the month's total. The figures are
+rounded; hover the line for the exact counts.
 
 The tabs are **Models & Cost** (which models the spend went to), **Problem
 Chats & Friction** (the costliest and most troubled chats and tasks, and signs
@@ -209,21 +213,49 @@ of people struggling), **Spend & Budgets**, **Team Adoption** (who is active,
 how often, against the previous period) and **Server & Live Agents** (agents
 running now and the host's resources).
 
+On **Models & Cost**, two cards compare included (zero-cost) models with billed
+ones for the range you pick. Tokens on models marked **No price data** in the
+table count toward neither card, so when there are any a line under the cards
+says how many and what share of the volume they are.
+
 **Spend & Budgets** reports usage from chats and background tasks together.
 A chat turn or task run that is stopped, reaches a limit or ends in an error
 partway still counts what it spent up to that point.
 Pick a **Range** (last 7, 30 or 90 days), **Group by** (user, API key,
 project, model, day or week) and **Measure** (what the chart shows: cost,
-tokens or cache hit %). The tiles show total cost split between tasks and
-chat, prompt and completion tokens, **Cache efficiency** (cached against
+tokens or cache hit %). Grouped by day or week, the chart spaces the whole
+range evenly, so a day or week with no usage shows as a gap. The tiles show
+total cost split between tasks and chat, prompt and completion tokens,
+**Cache efficiency** (cached against
 uncached chat prompt tokens) and work units (task iterations plus chat
 turns). The table lists every group with the same numbers, including
-**Cached (chat)**, **Cache miss** and **Cache hit %**. Cost figures, shown in credits, cover
+**Cached (chat)**, **Cache miss** and **Cache hit %**. This report counts
+cached tokens for chat turns only, not for background task runs (a task's
+record shows its own), so where there is no chat to measure (a group only
+tasks used, such as an API key, or a range with no chat at all) the cache
+figures show **—** instead of 0 and the cache chart draws no 0.0% bar for
+them; a note under the table and a tooltip on each **—** say why. **Models &
+Cost** does the same for the **Cache Hit %** of a model only tasks used, and
+the summary for the **Prompt Cache Hit Rate** of a month with no chat. Cost figures, shown in credits, cover
 only models with a price; token totals are always complete, which the note
 under the tiles repeats. Rows such as **(unattributed)**, **(no API key)** and
 **(no project)** are real spend with nothing to group it by: for example, a
-task created with an API key has no user. **Settings → Admin** also has a
-**Prompt cache efficiency** panel by date and by user.
+task created with an API key has no user. Grouped by API key, a row shows the
+key's name before its key ID. A row whose API key or account has since been
+deleted starts with **(deleted key)** or **(deleted account)**, followed by
+the key ID, the account's ID or its email: what it spent still counts. A
+deleted account can show twice, once for its tasks (under its ID) and once for
+its chats (under its email). **Team Adoption** marks a deleted account's rows
+the same way. **Settings → Admin** also has a
+**Prompt cache efficiency** panel by date and by user, and a **Task sweep**
+page (**Settings → Admin → Task sweep**) that runs a read-only 14-day scan of
+active chat patrols and recurring scheduled tasks to flag failing,
+approval-blocked, duplicate, simulation/test, or high-burn unattended work.
+From **Task sweep**, an administrator can pause one item or a selected batch
+with an audit reason; pausing a recurring task cancels its future scheduled
+runs and parks the lineage, and pausing a patrol can pin a polite
+credits/usage-limits note above the user's chat (preserving any existing
+pinned note unless replacement is requested).
 
 **Download CSV** saves the table for the range and grouping on screen, with a
 TOTAL row, in a file named for the grouping and the first and last UTC day it
@@ -240,7 +272,10 @@ because chat turns are not recorded against an API key. Spend keeps counting
 after the task or chat that incurred it is deleted, including by the routine
 cleanup of old runs and chats. Saving is refused,
 with a message saying why, when no account has that email, or when the key
-does not exist, is revoked or expired, or cannot create tasks. There is no edit button: saving a budget for
+does not exist, is revoked or expired, or cannot create tasks. The table shows
+a key budget's key name before its key ID, and marks a budget whose key or
+account has since been deleted with **(deleted key)** or **(deleted account)**.
+There is no edit button: saving a budget for
 the same person or key and window replaces the old one and re-arms its alert.
 
 - **Soft** bound: the first time a task is created, or one is attempted, for

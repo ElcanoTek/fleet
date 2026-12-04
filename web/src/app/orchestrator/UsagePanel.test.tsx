@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor, cleanup, fireEvent } from "@testing-library/react";
-import { UsagePanel } from "./UsagePanel";
+import { render, screen, waitFor, cleanup, fireEvent, within } from "@testing-library/react";
+import { UsagePanel, usageTimeAxis } from "./UsagePanel";
 import type { BudgetStatus, UsageBucket, UsageReport } from "@/app/shared/lib/orchestratorApi";
 
 // UsagePanel renders the GET /admin/usage read model (#601 part 1): KPI tiles,
@@ -72,6 +72,11 @@ describe("UsagePanel (#601)", () => {
     });
     // The honest-scope note renders even with no buckets.
     expect(screen.getByTestId("usage-note").textContent).toMatch(/pricing/);
+    // Nothing ran, so there is no hit rate and no reason to give.
+    const tile = screen.getByTestId("usage-cache-tile");
+    expect(tile.textContent).toBe("Cache efficiency—Not recorded");
+    expect(tile.querySelector("[title]")).toBeNull();
+    expect(screen.queryByTestId("usage-cache-note")).toBeNull();
   });
 
   it("renders totals tiles, per-bucket bars, and the table twin", async () => {
@@ -137,6 +142,184 @@ describe("UsagePanel (#601)", () => {
     );
   });
 
+  // #2105 QA: key buckets showed bare key_ids, a deleted key looked like a
+  // live one, and a deleted account's task spend showed as a bare UUID. The
+  // server names them (label) and flags the gone ones (principal_deleted);
+  // the id stays beside the name.
+  it("names API keys and deleted principals beside their ids", async () => {
+    mockReport(
+      report({
+        group_by: "key",
+        buckets: [
+          bucket({ key: "", cost_usd: 1 }),
+          bucket({ key: "key_live", label: "ci", cost_usd: 0.5 }),
+          bucket({ key: "key_gone", label: "(deleted key)", principal_deleted: true, cost_usd: 0.25 }),
+        ],
+      }),
+    );
+    render(<UsagePanel />);
+    const table = await screen.findByTestId("usage-table");
+    expect(table.textContent).toContain("(no API key)");
+    expect(table.textContent).toContain("ci · key_live");
+    expect(table.textContent).toContain("(deleted key) · key_gone");
+    // The chart labels its bars the same way.
+    expect(screen.getByTestId("usage-bars").textContent).toContain("ci · key_live");
+
+    cleanup();
+    const goneID = "b663d474-d587-4cb2-8c16-5898aa0a3e26";
+    mockReport(
+      report({
+        group_by: "user",
+        buckets: [
+          bucket({
+            key: "alice@example.com",
+            cost_usd: 1,
+            prompt_tokens: 100,
+            chat_prompt_tokens: 100,
+            cached_tokens: 40,
+            uncached_tokens: 60,
+            cache_hit_rate_pct: 40,
+            chat_turns: 1,
+          }),
+          bucket({ key: goneID, label: "(deleted account)", principal_deleted: true, cost_usd: 0.5, task_iterations: 1 }),
+          bucket({ key: "dave@example.com", label: "(deleted account)", principal_deleted: true, cost_usd: 0.25, task_iterations: 1 }),
+        ],
+      }),
+    );
+    render(<UsagePanel />);
+    const userTable = await screen.findByTestId("usage-table");
+    const names = Array.from(userTable.querySelectorAll("[data-testid=usage-row] td:first-child")).map((c) => c.textContent);
+    expect(names).toEqual([
+      "alice@example.com",
+      `(deleted account) · ${goneID}`,
+      "(deleted account) · dave@example.com",
+    ]);
+    // The cache measure names its bars the same way, including the rows whose
+    // cache was not recorded (task-only spend).
+    fireEvent.change(screen.getByLabelText("Chart measure"), { target: { value: "cache" } });
+    const bars = await screen.findByTestId("usage-bars");
+    expect(within(bars).getAllByRole("img").map((img) => img.getAttribute("aria-label"))).toEqual([
+      "alice@example.com: 40.0%",
+      `(deleted account) · ${goneID}: cache not recorded`,
+      "(deleted account) · dave@example.com: cache not recorded",
+    ]);
+  });
+
+  // #2105 QA: the usage report counts cached tokens for chat turns only (task
+  // iterations keep no cached-token count), so a row with no chat prompt
+  // tokens showed "0" cached, "0" miss and "0.0%" hit, and a 0.0% bar: a
+  // measured miss that was never measured.
+  it("shows the cache figures of a row with no chat prompt tokens as not recorded", async () => {
+    mockReport(
+      report({
+        group_by: "user",
+        buckets: [
+          // Tasks only.
+          bucket({ key: "ci@example.com", cost_usd: 3, prompt_tokens: 300, task_iterations: 3 }),
+          // Tasks and chat: the chat part is measured.
+          bucket({
+            key: "alice@example.com",
+            cost_usd: 2,
+            prompt_tokens: 400,
+            chat_prompt_tokens: 100,
+            cached_tokens: 40,
+            uncached_tokens: 60,
+            cache_hit_rate_pct: 40,
+            task_iterations: 2,
+            chat_turns: 2,
+          }),
+          // Tasks and a chat turn stopped before its first completion: the
+          // server omits chat_prompt_tokens (zero), the row has chat turns.
+          bucket({ key: "bob@example.com", cost_usd: 1, prompt_tokens: 200, task_iterations: 2, chat_turns: 1 }),
+        ],
+        totals: bucket({
+          prompt_tokens: 900,
+          chat_prompt_tokens: 100,
+          cached_tokens: 40,
+          uncached_tokens: 60,
+          cache_hit_rate_pct: 40,
+          task_iterations: 7,
+          chat_turns: 3,
+        }),
+      }),
+    );
+    render(<UsagePanel />);
+    const rows = await screen.findAllByTestId("usage-row");
+    const row = (name: string) => {
+      const found = rows.find((r) => r.textContent?.includes(name));
+      if (!found) throw new Error(`no row for ${name}`);
+      return found;
+    };
+    // Columns: name, cost, task cost, chat cost, prompt, completion, cached, miss, hit %, iterations, turns.
+    const cacheCells = (r: HTMLElement) => [...r.querySelectorAll("td")].slice(6, 9);
+    for (const name of ["ci@example.com", "bob@example.com"]) {
+      for (const td of cacheCells(row(name))) {
+        expect(td.textContent).toBe("—Not recorded");
+        expect(td.getAttribute("title")).toMatch(/counts cached tokens for chat turns only/);
+      }
+    }
+    expect(cacheCells(row("alice@example.com")).map((td) => td.textContent)).toEqual(["40", "60", "40.0%"]);
+    // The reason is also visible under the table, for readers who cannot hover.
+    expect(screen.getByTestId("usage-cache-note").textContent).toMatch(/counts cached tokens for chat turns only/);
+    expect(screen.getByTestId("usage-cache-tile").textContent).toContain("40.0%");
+
+    fireEvent.change(screen.getByLabelText("Chart measure"), { target: { value: "cache" } });
+    const bars = await screen.findByTestId("usage-bars");
+    // The measured row comes first; the others are not 0.0% bars.
+    expect(within(bars).getAllByRole("img").map((img) => img.getAttribute("aria-label"))).toEqual([
+      "alice@example.com: 40.0%",
+      "ci@example.com: cache not recorded",
+      "bob@example.com: cache not recorded",
+    ]);
+    const values = [...bars.querySelectorAll(".usage-bar-value")].map((v) => v.textContent);
+    expect(values).toEqual(["40.0%", "—Not recorded", "—Not recorded"]);
+  });
+
+  it("folds rows with no cache data into a not-recorded Other (N) bar", async () => {
+    const chatRows = Array.from({ length: 11 }, (_, i) =>
+      bucket({
+        key: `user${i + 1}@example.com`,
+        cost_usd: 1,
+        prompt_tokens: 1_000,
+        chat_prompt_tokens: 1_000,
+        cached_tokens: 500,
+        uncached_tokens: 500,
+        cache_hit_rate_pct: 50,
+        chat_turns: 2,
+      }),
+    );
+    const taskRows = Array.from({ length: 3 }, (_, i) =>
+      bucket({ key: `bot${i + 1}@example.com`, cost_usd: 5, prompt_tokens: 50_000, task_iterations: 4 }),
+    );
+    mockReport(report({ buckets: [...taskRows, ...chatRows] }));
+    render(<UsagePanel />);
+    await screen.findByTestId("usage-bars");
+    fireEvent.change(screen.getByLabelText("Chart measure"), { target: { value: "cache" } });
+    expect(await screen.findByRole("img", { name: "Other (3): cache not recorded" })).toBeTruthy();
+    expect(screen.getAllByRole("img", { name: /: 50\.0%$/ })).toHaveLength(11);
+  });
+
+  it("shows cache efficiency as not recorded when the window has no chat", async () => {
+    mockReport(
+      report({
+        group_by: "day",
+        buckets: [bucket({ key: "2026-06-01", cost_usd: 1, prompt_tokens: 100, task_iterations: 1 })],
+        totals: bucket({ cost_usd: 1, prompt_tokens: 100, task_iterations: 1 }),
+      }),
+    );
+    render(<UsagePanel />);
+    const tile = await screen.findByTestId("usage-cache-tile");
+    // No "0 hit · 0 miss" under the dash: a short visible reason instead.
+    expect(tile.textContent).toBe("Cache efficiency—Not recordedCounted for chat turns only");
+    expect(tile.querySelector("[title]")?.getAttribute("title")).toMatch(/counts cached tokens for chat turns only/);
+    const [day] = screen.getAllByTestId("usage-row");
+    expect([...day.querySelectorAll("td")].slice(6, 9).map((td) => td.textContent)).toEqual([
+      "—Not recorded",
+      "—Not recorded",
+      "—Not recorded",
+    ]);
+  });
+
   it("renders day buckets as a time-series column chart", async () => {
     mockReport(
       report({
@@ -151,9 +334,91 @@ describe("UsagePanel (#601)", () => {
     render(<UsagePanel />);
     await screen.findByTestId("usage-table");
     expect(screen.queryByTestId("usage-bars")).toBeNull();
-    expect(screen.getByRole("img", { name: /Cost per day, 2 buckets/ })).toBeTruthy();
-    // The x-axis is labeled with the first/last bucket dates.
+    // The axis spans the report window [2026-06-01, 2026-07-01): 30 days.
+    expect(
+      screen.getByRole("img", { name: "Cost per day from 2026-06-01 to 2026-06-30; days with usage: 2 of 30" }),
+    ).toBeTruthy();
+    // The x-axis is labeled with the window's first and last days.
     expect(screen.getAllByText("2026-06-01").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("2026-06-30").length).toBeGreaterThan(0);
+  });
+
+  // #2105 QA: the server returns only the days with usage, and the chart drew
+  // them side by side, so three days spread over a month looked consecutive.
+  it("places sparse days at their real position on the time axis", async () => {
+    mockReport(
+      report({
+        group_by: "day",
+        buckets: [
+          bucket({ key: "2026-06-01", cost_usd: 1 }),
+          bucket({ key: "2026-06-02", cost_usd: 1 }),
+          bucket({ key: "2026-06-30", cost_usd: 1 }),
+        ],
+      }),
+    );
+    const { container } = render(<UsagePanel />);
+    await screen.findByTestId("usage-table");
+    const xs = [...container.querySelectorAll("svg.usage-columns rect.usage-bar-fill")].map((r) =>
+      Number(r.getAttribute("x")),
+    );
+    expect(xs).toHaveLength(3);
+    // Day 1 and day 2 are one slot apart; day 30 is 28 slots after day 2.
+    const slot = xs[1] - xs[0];
+    expect(xs[2] - xs[1]).toBeCloseTo(28 * slot, 5);
+    // 30 slots fill the plot right of the gridline-value gutter.
+    const gutter = Number(container.querySelector("svg.usage-columns line.usage-grid")?.getAttribute("x1"));
+    expect(slot).toBeCloseTo((720 - gutter) / 30, 5);
+  });
+
+  it("draws the weekly chart with an empty slot for a week without usage", async () => {
+    mockReport(
+      report({
+        group_by: "week",
+        from: "2026-10-28T00:00:00Z",
+        to: "2026-11-11T13:00:00Z",
+        buckets: [bucket({ key: "2026-10-26", cost_usd: 2 }), bucket({ key: "2026-11-09", cost_usd: 1 })],
+      }),
+    );
+    const { container } = render(<UsagePanel />);
+    await screen.findByTestId("usage-table");
+    expect(
+      screen.getByRole("img", { name: "Cost per week from 2026-10-26 to 2026-11-09; weeks with usage: 2 of 3" }),
+    ).toBeTruthy();
+    const xs = [...container.querySelectorAll("svg.usage-columns rect.usage-bar-fill")].map((r) =>
+      Number(r.getAttribute("x")),
+    );
+    const gutter = Number(container.querySelector("svg.usage-columns line.usage-grid")?.getAttribute("x1"));
+    expect(xs[1] - xs[0]).toBeCloseTo((2 * (720 - gutter)) / 3, 5);
+  });
+
+  // #2105 QA: the gridline values sat on the newest columns at the right edge,
+  // and the top one was clipped by the chart's top edge.
+  it("keeps the gridline values in a gutter left of every column, inside the chart", async () => {
+    mockReport(
+      report({
+        group_by: "day",
+        buckets: [
+          bucket({ key: "2026-06-01", cost_usd: 1234.5 }),
+          bucket({ key: "2026-06-30", cost_usd: 1234.5 }),
+        ],
+      }),
+    );
+    const { container } = render(<UsagePanel />);
+    await screen.findByTestId("usage-table");
+    const labels = [...container.querySelectorAll("svg.usage-columns [data-testid='usage-grid-label']")];
+    expect(labels.map((l) => l.textContent)).toEqual(["1,234.50 credits", "617.25 credits"]);
+    const firstColumn = Math.min(
+      ...[...container.querySelectorAll("svg.usage-columns rect.usage-bar-fill")].map((r) => Number(r.getAttribute("x"))),
+    );
+    for (const l of labels) {
+      expect(l.getAttribute("text-anchor")).toBe("end");
+      expect(l.getAttribute("dominant-baseline")).toBe("middle");
+      // Right-aligned before the first column, with room for its text.
+      expect(Number(l.getAttribute("x"))).toBeLessThan(firstColumn);
+      expect(Number(l.getAttribute("x"))).toBeGreaterThanOrEqual((l.textContent ?? "").length * 5.5);
+      // Centered on its gridline, at least 10px (the label's height) below the top.
+      expect(Number(l.getAttribute("y"))).toBeGreaterThanOrEqual(10);
+    }
   });
 
   it("surfaces a fetch failure", async () => {
@@ -236,11 +501,32 @@ describe("UsagePanel (#601)", () => {
       created_at: "2026-08-01T00:00:00Z",
       updated_at: "2026-08-01T00:00:00Z",
     };
-    budgets.mockResolvedValue({ budgets: [row] });
+    // A key budget names its key, and a budget whose key or account was
+    // deleted says so, the id beside it (#2105 QA).
+    const keyRow: BudgetStatus = { ...row, id: "budget-2", scope: "key", principal_id: "key_live", principal_label: "ci" };
+    const goneKeyRow: BudgetStatus = {
+      ...row,
+      id: "budget-3",
+      scope: "key",
+      principal_id: "key_gone",
+      principal_label: "(deleted key)",
+      principal_deleted: true,
+    };
+    const goneUserRow: BudgetStatus = {
+      ...row,
+      id: "budget-4",
+      principal_id: "dave@example.com",
+      principal_label: "(deleted account)",
+      principal_deleted: true,
+    };
+    budgets.mockResolvedValue({ budgets: [row, keyRow, goneKeyRow, goneUserRow] });
     render(<UsagePanel />);
     await screen.findByTestId("budgets-table");
     expect(screen.getByText("alice@example.com")).toBeTruthy();
-    fireEvent.click(screen.getByTestId("budget-delete"));
+    expect(screen.getByText("ci · key_live")).toBeTruthy();
+    expect(screen.getByText("(deleted key) · key_gone")).toBeTruthy();
+    expect(screen.getByText("(deleted account) · dave@example.com")).toBeTruthy();
+    fireEvent.click(screen.getAllByTestId("budget-delete")[0]);
     await waitFor(() => expect(deleteBudget).toHaveBeenCalledWith("budget-1"));
   });
 
@@ -330,5 +616,91 @@ describe("UsagePanel CSV download", () => {
       expect.anything(),
     );
     fetchSpy.mockRestore();
+  });
+});
+
+describe("usageTimeAxis", () => {
+  const keys = (r: UsageReport) => usageTimeAxis(r).map((slot) => `${slot.key}${slot.bucket ? "*" : ""}`);
+
+  it("fills every UTC day from the one holding from to the one before the exclusive to", () => {
+    expect(
+      keys(
+        report({
+          group_by: "day",
+          from: "2026-11-08T21:14:00Z",
+          to: "2026-11-11T00:00:00Z",
+          buckets: [bucket({ key: "2026-11-10" })],
+        }),
+      ),
+    ).toEqual(["2026-11-08", "2026-11-09", "2026-11-10*"]);
+    // The panel's own request: from= a date (midnight UTC), to= now, which the
+    // server returns with nanoseconds. Today is the last slot.
+    expect(
+      keys(
+        report({
+          group_by: "day",
+          from: "2026-11-30T00:00:00Z",
+          to: "2026-12-03T14:22:01.123456789Z",
+          buckets: [bucket({ key: "2026-12-03" })],
+        }),
+      ),
+    ).toEqual(["2026-11-30", "2026-12-01", "2026-12-02", "2026-12-03*"]);
+  });
+
+  it("aligns weeks to Monday 00:00 UTC, like the server's date_trunc('week')", () => {
+    expect(
+      keys(
+        report({
+          group_by: "week",
+          // A Wednesday to a Tuesday: three Monday-started weeks.
+          from: "2026-10-28T12:00:00Z",
+          to: "2026-11-10T21:00:00Z",
+          buckets: [bucket({ key: "2026-10-26" }), bucket({ key: "2026-11-09" })],
+        }),
+      ),
+    ).toEqual(["2026-10-26*", "2026-11-02", "2026-11-09*"]);
+    // A Sunday belongs to the week that began the Monday before; a to of
+    // Monday 00:00 ends the axis on the week before it.
+    expect(
+      keys(report({ group_by: "week", from: "2026-11-08T23:59:59Z", to: "2026-11-16T00:00:00Z", buckets: [] })),
+    ).toEqual(["2026-11-02", "2026-11-09"]);
+  });
+
+  it("spans the server's longest window, 366 days back from a mid-day to", () => {
+    const axis = usageTimeAxis(
+      report({ group_by: "day", from: "2025-12-02T14:00:00Z", to: "2026-12-03T14:00:00Z", buckets: [] }),
+    );
+    expect(axis).toHaveLength(367);
+    expect(axis[0].key).toBe("2025-12-02");
+    expect(axis[366].key).toBe("2026-12-03");
+  });
+
+  it("widens the axis for a bucket outside the window instead of dropping it", () => {
+    expect(
+      keys(
+        report({
+          group_by: "day",
+          from: "2026-06-02T00:00:00Z",
+          to: "2026-06-03T00:00:00Z",
+          buckets: [bucket({ key: "2026-06-01" })],
+        }),
+      ),
+    ).toEqual(["2026-06-01*", "2026-06-02"]);
+  });
+
+  it("keeps the buckets side by side when a key is not a slot start", () => {
+    // A Tuesday week key, or a key that is no date, has no slot to go in.
+    for (const key of ["2026-11-03", "not-a-date"]) {
+      expect(
+        keys(
+          report({
+            group_by: "week",
+            from: "2026-10-26T00:00:00Z",
+            to: "2026-11-16T00:00:00Z",
+            buckets: [bucket({ key: "2026-10-26" }), bucket({ key })],
+          }),
+        ),
+      ).toEqual(["2026-10-26*", `${key}*`]);
+    }
   });
 });

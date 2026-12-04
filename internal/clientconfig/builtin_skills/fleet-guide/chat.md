@@ -686,7 +686,7 @@ your eye lands on the answer and then on anything that needs you:
 | Interactive cards | A form, picker, checklist, comparison, chart or small calculator the assistant built for this answer. Fill it in and press its button; your answers go back as your next message. See [Interactive cards](#interactive-cards). |
 | Status | Banners for anything unusual about the turn: retrying, cancelled, failed. See [When a turn goes wrong](#11-when-a-turn-goes-wrong). |
 | Cards | Anything asking for your decision: an approval, a proposed memory, a suggested model switch. See [Cards that ask for a decision](#6-cards-that-ask-for-a-decision). |
-| Footer | The actions on a finished reply: **Copy**, **Regenerate** and **Retry with** the stronger model (both under the latest reply only; **Retry with** when the chat is not already on it and no switch card is waiting, since the card offers the same), **Branch**, **Save as workflow**, and **Save to memory** (the answer, as a memory). On a phone, or in a window too narrow to show them all on one line, **Copy** and **Regenerate** stay in view and the rest open from the **•••** (more actions) button beside them, each with a line saying what it does. Each is covered where it belongs later in the guide. |
+| Footer | The actions on a finished reply: **Copy**, **Regenerate** and **Retry with** the stronger model (both under the latest reply only, and not when it answers a patrol run, an automatic continue or a message from an administrator, which are not your words to resend; **Retry with** when the chat is not already on it and no switch card is waiting, since the card offers the same), **Branch**, **Save as workflow**, and **Save to memory** (the answer, as a memory). On a phone, or in a window too narrow to show them all on one line, **Copy** and **Regenerate** stay in view and the rest open from the **•••** (more actions) button beside them, each with a line saying what it does. Each is covered where it belongs later in the guide. |
 
 Every message has a small time underneath it: when you sent it, when a patrol
 or timer turn started, and when a reply was finished. A message from today shows
@@ -1151,10 +1151,27 @@ Chromium automation connector (badged **Browser automation**, with an optional
 live Co-Pilot browser view when you need to complete SSO, 2FA, or a CAPTCHA
 yourself), collects any API key or password through a masked password field so
 the secret stays on the host, and saves the connection for you alone or for the
-whole workspace. A live browser view ends when you click **End Session**, when
-the assistant closes it, after 10 minutes without activity, when Fleet restarts,
-or when Fleet needs its place for a newer session; its link then opens a page
-saying the session is no longer available, and the assistant can open a new one.
+whole workspace. If you can already use a connection for that site, your own or
+one shared with you, the assistant tells you and asks whether to use it as it
+is, update it, or add a separate one, instead of adding a second connection on
+its own. Only the person who owns a connection can update it. A live browser
+view ends when you click **End Session**, when the assistant closes it, after
+10 minutes without activity, when Fleet restarts, or when Fleet needs its place
+for a newer session; its link then opens a page saying the session is no longer
+available, and the assistant can open a new one.
+
+The form that asks for a password or key normally also asks for the site's
+address, which the assistant fills in for you. A credential from that form is
+used only at the site the form names, so if the address is wrong, correct it on
+the form before you submit.
+
+The card that saves a connector can also try it once. It then reads **Save
+connector "…" and test-run "…" once** and shows that test's arguments under
+**Details**. Approving saves the connector and, only if the save worked, runs
+that one tool with exactly those arguments; the card's result shows both. The
+card approves only that one run: later uses of the connector's tools ask or
+not as they would without it (by default, one that changes something, such as
+a login, asks every time).
 
 When the live browser view can't do something you ask, a short note at its top
 says so, and for an address it won't open (one that isn't a web page, say), why.
@@ -1166,6 +1183,24 @@ scheduled task or saved custom connector (which use the connection's own stored
 credentials instead), Fleet refuses the call rather than sending the
 placeholder or reference text — submit the credential again on a fresh form or
 update the saved connection in **Settings → Connections**.
+
+Some connector calls cannot run whatever you decide, so Fleet turns them down
+at once instead of showing you a card that would only fail after you approve
+it: a test of a saved tool that types, clicks or otherwise changes something
+(the test runs only tools that just read), or a call Fleet would refuse anyway,
+such as one to an address it won't open. The assistant is told why. To try such
+a tool, it calls the tool itself, and that call shows its own card by default.
+If an earlier change to that connection is still waiting on its card, the
+assistant is told the test read the tool as it is saved now, and may ask you to
+approve that change first.
+
+A call that would use a password or key you entered on a form is turned down
+the same way when you have not confirmed the site it goes to: a credential is
+used only at a site you named on that same form or in a chat message after you
+sent it (or, for a connection your administrator lists, at that connection's
+own address). The assistant is told to ask you for that address (a form with
+an address field next to the credential or, when the form named no site, a
+chat message with the full address, starting `https://`), and then tries again.
 
 Every connector call shows up in the execution trail as a chip. If a figure looks
 wrong, open the chip and read what the connector actually returned before
@@ -1186,8 +1221,11 @@ That is how cards behave by default. A deployment can also put an individual
 tool into **notify** mode, where the call runs first and its card is the record
 of what was done rather than a gate before it — so read the card's buttons, not
 just its presence: a card offering you a decision is holding the action, and one
-that only offers to be dismissed is telling you about it. The rules below are
-about the first kind.
+that only offers to be dismissed is telling you about it. Notify mode never
+covers a message an administrator sends into your chat, a tool on a connection
+you added yourself, or a tool you declined for every later call in the chat:
+those calls are handled like any other action that needs your decision. The
+rules below are about the first kind.
 
 | Card | When it appears | Your choices |
 | --- | --- | --- |
@@ -1355,8 +1393,8 @@ you or your work, it proposes a memory rather than saving one: **Save** or
 preselected and you can flip it. See [Memory and projects](#7-memory-and-projects).
 
 **Model suggestions.** When a question is heavier than the current model handles
-well, or a reply clearly struggled, a card offers **Switch & retry**, **Just
-switch**, or **Dismiss** (unless the reply is already waiting on an action
+well, or a reply clearly struggled, a card offers **Switch & retry** (when the latest turn was your own
+message), **Just switch**, or **Dismiss** (unless the reply is already waiting on an action
 approval card). Declining costs nothing, and after you dismiss one you
 won't see another for a few messages. If you switch and later move back to the
 fast model, a suggestion can appear again.
@@ -1624,7 +1662,8 @@ give one a place of its own, pin it or move it into a project.
 that point. On any reply, the footer offers **copy** and **branch**; under the
 latest reply it also offers **regenerate** (ask again, optionally on a different
 model) and **Retry with** the stronger model (ask again on it, and keep it for
-the rest of the chat). **Branch** starts a new, independent conversation
+the rest of the chat), unless that reply answers a patrol run, an automatic
+continue or a message from an administrator. **Branch** starts a new, independent conversation
 that begins with everything up to that reply, so you can explore an alternative
 without disturbing the original. Branch when you want to keep both paths; edit
 when the earlier version was simply wrong. The footer's two save actions, **Save
@@ -1726,7 +1765,10 @@ and are paused, because a patrol runs with its owner's connectors: the new
 owner presses **Resume** in the Patrol bar to start them again. The chat
 becomes private to the new owner (team sharing, Multiplayer mode and any
 public link are turned off, and approval mode goes back to **Manual**), and
-you lose access to it unless they share it with you. An archived or Lockdown
+you lose access to it unless they share it with you. Nothing in it continues
+by itself for the new owner: queued messages are cancelled, and deciding an
+approval card that was waiting no longer makes the assistant carry on by
+itself, so they send a message to continue. An archived or Lockdown
 chat can't be transferred, and a chat with a turn running has to finish or be
 stopped first. An admin can also transfer a teammate's shared chat from
 its `⋮` menu.
@@ -1752,7 +1794,9 @@ ask a patrol to publish a log it keeps. It appears in the transcript as
 **Message from an administrator** with their email, never as your words, and
 a short note in the chat says what was changed and why. The reply runs with
 your connections, and always asks you before anything that needs approval,
-even if the chat is set to approve automatically. An administrator can also
+even if the chat is set to approve automatically. Its reply offers no
+**Retry** or **Regenerate**: those resend your own last message, and this one
+is not yours, so send a message of your own to ask again. An administrator can also
 change one of your patrols' instructions or its schedule (how often and at
 what time it runs), or pause or resume it; each change leaves the same kind
 of note in the chat. An administrator can also archive or delete a chat; a
@@ -1795,7 +1839,12 @@ conversation as it is now.
 You do not have to watch for it: by default, once a request reaches about 90% of
 the model's limit, the platform summarizes the oldest part of that working view
 by itself — between turns, or in the middle of a long turn that keeps pulling in
-data — and a note in the reply says so. If a model still rejects a request as
+data — and a note in the reply says so (it is still there when you reload the
+chat). If the assistant had read a skill before that point, the summary keeps
+the skill's full instructions where it can, and the note names the skills it
+kept in full. A skill it cannot keep in full (a very long one, one past the
+summary's room for skills, or one the assistant read only in part) is listed
+for the assistant to read again before it carries on. If a model still rejects a request as
 too long, the platform summarizes and retries on its own instead of failing the
 turn. When a topic changes entirely, a new conversation is cheaper and clearer
 than compacting an old one.
@@ -2005,7 +2054,7 @@ row below.
 | --- | --- |
 | **Retrying** | A connection or a service hiccupped, and the turn is retrying by itself with a short countdown. Wait. It usually clears on its own. |
 | Nothing at all for a while | A model that reasons before it writes can be silent for a minute or more, and that is not a fault. By default the platform gives a model about a minute and a quarter to start. If it still has not started, you will see **Retrying** while the platform tries again by itself, and your deployment may try a backup model after that — which usually just answers, with nothing more for you to do. If the last attempt also never starts, a card says the model did not start responding. Retry from the card, or pick a different model. |
-| **Turn failed** | The turn did not complete. The reply or the banner says why when it can. On the latest turn, **Retry** resends your last message. If it fails the same way twice, change something: the model, the ask, or the attachment. |
+| **Turn failed** | The turn did not complete. The reply or the banner says why when it can. On the latest turn, **Retry** resends your last message; it is not offered when that turn was a patrol run, an automatic continue or a message from an administrator, so send a new message instead. If it fails the same way twice, change something: the model, the ask, or the attachment. |
 | **Out of credits** | The deployment's API key has run out of credits or reached its spend limit. Top up the API key, or use **Contact licensing@elcanotek.com** on the card to add credits, then press **Retry**. |
 | Reply seems to stop | On a phone that locked, or a laptop that slept, the screen can lose the connection while the assistant keeps working. Wait a few seconds after the connection is back: the page re-checks by itself and either resumes the live stream or drops in the finished reply. If the turn had already failed while you were away, the page says what went wrong and offers **Retry** — or **Pick a different model**, when that is what the turn needed. After a long outage those checks space themselves out, so clicking back into the tab prompts one straight away. Refresh only if it is still stuck after that. The work was never lost either way. |
 | A notice at the top: **… was updated** | A newer version of the app has been released since this page loaded. Press **Reload** when it suits you, or dismiss the notice with **×**. It never reloads the page by itself. The same notice appears on every page of the app, and also when the app is added to an iPhone or iPad Home Screen, where there is no reload button of its own. |

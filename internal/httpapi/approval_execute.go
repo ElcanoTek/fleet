@@ -186,7 +186,7 @@ func (s *Server) runStagedTool(ctx context.Context, approval *store.Approval) (t
 	// removes them); until the hold takes them over, any early return removes
 	// them here.
 	releaseAttachments := func() {}
-	if tools.IsEmailToolName(approval.ToolName) {
+	if agentcore.HasEmailFileArguments(approval.ToolName) {
 		cleanup, err := tools.SnapshotEmailAttachments(approval.ConversationID, args, s.outboundAttachmentStagingDir())
 		if err != nil {
 			return "", err
@@ -549,6 +549,16 @@ func (s *Server) runStagedConnectorStudio(ctx context.Context, approval *store.A
 		conv, _ = s.getOwnedOrMultiplayerConversation(ctx, approval.UserEmail, approval.ConversationID)
 	}
 	handler := s.newConnectorStudioHandler(conv, approval.UserEmail)
+	if params.TestCall != nil {
+		// A save that carries its one test run (connector_studio_testcall.go).
+		// Re-decoded keeping numbers as written: the test's arguments run
+		// exactly as the card showed them.
+		exact, err := decodeConnectorStudioParams(approval.ArgsJSON)
+		if err != nil {
+			return "", fmt.Errorf("parse connector_studio args: %w", err)
+		}
+		return s.runStagedConnectorSaveAndTest(ctx, approval, exact, handler)
+	}
 	res, err := handler(ctx, params)
 	if err != nil {
 		return "", err

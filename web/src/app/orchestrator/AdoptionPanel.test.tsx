@@ -146,6 +146,23 @@ describe("AdoptionPanel", () => {
     // Two small multiples, never a dual-axis chart.
     expect(screen.getByRole("img", { name: /Tokens per day, 3 days/ })).toBeTruthy();
     expect(screen.getByRole("img", { name: /Active users per day, 3 days/ })).toBeTruthy();
+    // #2105 QA: the gridline values sit in a gutter left of every column (at
+    // the right edge they covered the newest days).
+    const charts = screen.getAllByRole("img", { name: /per day, 3 days/ });
+    // One gutter for both small multiples, so each day lines up across them.
+    const firstColumns = charts.map((c) => c.querySelector("rect.usage-bar-fill")?.getAttribute("x"));
+    expect(firstColumns[0]).toBe(firstColumns[1]);
+    for (const chart of charts) {
+      const labels = [...chart.querySelectorAll("[data-testid='usage-grid-label']")];
+      expect(labels.length).toBeGreaterThan(0);
+      const firstColumn = Math.min(
+        ...[...chart.querySelectorAll("rect.usage-bar-fill")].map((r) => Number(r.getAttribute("x"))),
+      );
+      for (const l of labels) {
+        expect(l.getAttribute("text-anchor")).toBe("end");
+        expect(Number(l.getAttribute("x"))).toBeLessThan(firstColumn);
+      }
+    }
 
     // Leaderboard: token order, active-day ratio, engagement tiers.
     const rows = screen.getAllByTestId("adoption-row");
@@ -161,6 +178,34 @@ describe("AdoptionPanel", () => {
     // Inactive seats listed by email.
     expect(screen.getByTestId("adoption-inactive").textContent).toContain("carol@example.com");
     expect(screen.getByText("Not yet active (2)")).toBeTruthy();
+  });
+
+  // #2105 QA: a deleted account's task spend showed as a bare UUID and its
+  // chat spend under its email, both like live accounts. The server flags
+  // them (principal_deleted); the row says so, the id or email beside it.
+  it("marks the rows of a deleted account", async () => {
+    const goneID = "b663d474-d587-4cb2-8c16-5898aa0a3e26";
+    mockReport(
+      report({
+        users: [
+          user({ user: "alice@example.com", prompt_tokens: 300, daily_tokens: [300, 0, 0], active_days: 1 }),
+          user({ user: goneID, label: "(deleted account)", principal_deleted: true, prompt_tokens: 200, daily_tokens: [200, 0, 0], active_days: 1 }),
+          user({ user: "dave@example.com", label: "(deleted account)", principal_deleted: true, prompt_tokens: 100, daily_tokens: [100, 0, 0], active_days: 1 }),
+          user({ user: "", prompt_tokens: 50, daily_tokens: [50, 0, 0], active_days: 1 }),
+        ],
+      }),
+    );
+    render(<AdoptionPanel />);
+    const rows = await screen.findAllByTestId("adoption-row");
+    const names = rows.map((r) => r.querySelectorAll("td")[1].textContent);
+    expect(names).toEqual([
+      "alice@example.com",
+      `(deleted account) · ${goneID}`,
+      "(deleted account) · dave@example.com",
+      "(unattributed)",
+    ]);
+    // The sparkline's accessible name carries the same name.
+    expect(screen.getByRole("img", { name: /Daily tokens for \(deleted account\) · dave@example\.com/ })).toBeTruthy();
   });
 
   it("hides the seat roster when the accounts source is not wired", async () => {

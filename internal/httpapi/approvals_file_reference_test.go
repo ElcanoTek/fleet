@@ -289,6 +289,68 @@ func TestRunStagedToolKeepsAttachmentCopiesWhileArgumentsRetained(t *testing.T) 
 	}
 }
 
+// The workspace stays writable while a card waits, so an approved email's
+// attachments are resolved again at send time: a path that was a workspace
+// file when the card was staged and has since become a link out of the
+// workspace is refused before the connector is called, and a regular file is
+// sent as a private copy. send_template_email takes attachments too and is
+// held to the same check.
+func TestRunStagedToolRechecksAttachmentsOfEveryEmailSend(t *testing.T) {
+	for _, tool := range []string{"send_email", "send_template_email"} {
+		t.Run(tool, func(t *testing.T) {
+			root := t.TempDir()
+			t.Setenv("FLEET_WORKSPACE_ROOT", root)
+			st := newFakeChatStore()
+			conv, err := st.CreateConversation(context.Background(), "u@x.com", "t", "p", "", false)
+			if err != nil {
+				t.Fatalf("CreateConversation: %v", err)
+			}
+			dir := filepath.Join(root, conv.ID)
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			secret := filepath.Join(t.TempDir(), "secret.txt")
+			if err := os.WriteFile(secret, []byte("host secret"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(secret, filepath.Join(dir, "out.pdf")); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, "report.csv"), []byte("a,b\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			broker := &snapshotBroker{text: `{"ok":true}`}
+			catalog := []mcp.ServerTool{{ServerName: "sendgrid", Tool: mcp.Tool{Name: tool}}}
+			srv := New(&config.Config{EmailAttachmentDir: t.TempDir()}, &approvalEngine{fakeEngine: &fakeEngine{}, broker: broker, catalog: catalog}, st)
+			approval := func(path string) *store.Approval {
+				return &store.Approval{
+					UserEmail:      "u@x.com",
+					ConversationID: conv.ID,
+					ToolName:       "mcp_sendgrid_" + tool,
+					// Staging writes attachment paths absolute (MaterializeAttachmentPaths).
+					ArgsJSON: `{"to":["a@b.com"],"subject":"s","template_id":"t","attachments":[{"path":"` + filepath.Join(dir, path) + `"}]}`,
+				}
+			}
+
+			if _, err := srv.runStagedTool(context.Background(), approval("out.pdf")); err == nil || broker.tool != "" {
+				t.Fatalf("a link out of the workspace: err = %v, dispatched to %q with %#v; want a refusal before the connector", err, broker.tool, broker.args)
+			}
+
+			if _, err := srv.runStagedTool(context.Background(), approval("report.csv")); err != nil {
+				t.Fatalf("workspace attachment: %v", err)
+			}
+			attachments, _ := broker.args["attachments"].([]any)
+			if len(attachments) != 1 {
+				t.Fatalf("attachments sent = %#v", broker.args["attachments"])
+			}
+			copyPath, _ := attachments[0].(map[string]any)["path"].(string)
+			if strings.HasPrefix(copyPath, root) || filepath.Base(copyPath) != "report.csv" {
+				t.Fatalf("attachment path %q should name a private copy of report.csv outside the workspace", copyPath)
+			}
+		})
+	}
+}
+
 // A call with no reference never takes a sandbox: the fake engine has no
 // pool, so a take would fail the call.
 func TestRunStagedToolWithoutReferenceTakesNoSandbox(t *testing.T) {

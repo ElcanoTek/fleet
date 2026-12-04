@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -397,5 +398,66 @@ func TestAdoptionReportCSVExport(t *testing.T) {
 	}
 	if cd := ww.Header().Get("Content-Disposition"); !strings.Contains(cd, `filename="fleet-adoption-20261001-20261031.csv"`) {
 		t.Errorf("Content-Disposition = %q, want the window 20261001-20261031", cd)
+	}
+}
+
+// TestAdoptionMarksDeletedAccounts pins the #2105 QA finding on the adoption
+// leaderboard: a deleted account's task spend showed as a bare UUID and its
+// chat spend under its email, both looking like live accounts. A user that is
+// not among the seats (every account) is now marked "(deleted account)" with
+// principal_deleted, in the JSON and in the CSV's trailing label column.
+func TestAdoptionMarksDeletedAccounts(t *testing.T) {
+	t.Parallel()
+
+	from := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
+	to := time.Date(2026, 6, 8, 0, 0, 0, 0, time.UTC)
+	daveID := uuid.NewString()
+	seats := []models.AdoptionSeat{{Email: "alice@example.com", CreatedAt: from.AddDate(0, -1, 0)}}
+	rep := buildAdoptionReport(from, to, from.AddDate(0, 0, -7),
+		[]models.UserDayUsage{
+			{User: "", Day: "2026-06-02", PromptTokens: 50, Units: 1},
+			{User: "alice@example.com", Day: "2026-06-02", PromptTokens: 100, Units: 1},
+			{User: daveID, Day: "2026-06-03", PromptTokens: 200, Units: 1},
+		},
+		[]models.UserDayUsage{{User: "dave@example.com", Day: "2026-06-03", PromptTokens: 300, Units: 1}},
+		nil, nil, seats, []string{"tasks", "chat", "accounts"})
+
+	type named struct {
+		label   string
+		deleted bool
+	}
+	got := map[string]named{}
+	for _, u := range rep.Users {
+		got[u.User] = named{u.Label, u.PrincipalDeleted}
+	}
+	want := map[string]named{
+		"":                  {"", false},
+		"alice@example.com": {"", false},
+		daveID:              {"(deleted account)", true},
+		"dave@example.com":  {"(deleted account)", true},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("labels = %+v, want %+v", got, want)
+	}
+
+	w := httptest.NewRecorder()
+	writeAdoptionCSV(w, rep)
+	lines := strings.Split(strings.TrimSpace(w.Body.String()), "\n")
+	if !strings.HasSuffix(lines[0], ",prev_cost_usd,label") {
+		t.Errorf("csv header = %q, want the label column last", lines[0])
+	}
+	for _, prefix := range []string{daveID + ",", "dave@example.com,"} {
+		found := false
+		for _, l := range lines[1:] {
+			if strings.HasPrefix(l, prefix) {
+				found = true
+				if !strings.HasSuffix(l, ",(deleted account)") {
+					t.Errorf("csv row %q should end with the deleted-account label", l)
+				}
+			}
+		}
+		if !found {
+			t.Errorf("csv has no row for %q:\n%s", prefix, w.Body.String())
+		}
 	}
 }

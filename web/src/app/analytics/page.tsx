@@ -20,6 +20,13 @@ import { AppSidebar } from "@/app/shared/sidebar/AppSidebar";
 import { PageTopBar } from "@/app/shared/ui/PageTopBar";
 import { ToastProvider } from "@/app/shared/ui/Toast";
 import { UsagePanel } from "@/app/orchestrator/UsagePanel";
+import {
+  CacheNotRecorded,
+  CacheNotRecordedNote,
+  bucketHasCacheData,
+  cacheNotRecordedHint,
+  cacheNotRecordedTitle,
+} from "@/app/orchestrator/usageCache";
 import { AdoptionPanel } from "@/app/orchestrator/AdoptionPanel";
 import { ServerStatsView } from "@/app/settings/admin/server/page";
 import { errorMessage } from "@/app/shared/lib/errorMessage";
@@ -280,9 +287,16 @@ function MonthlyAllowanceBanner() {
     (monthUsage?.totals?.completion_tokens ?? 0);
   const totalCostUSD = monthUsage?.totals?.cost_usd ?? 0;
   const cacheHitPct = monthUsage?.totals?.cache_hit_rate_pct ?? 0;
+  const monthTotals = monthUsage?.totals;
+  const monthCacheNotRecorded = monthTotals !== undefined && !bucketHasCacheData(monthTotals);
+  const monthCacheHint = monthTotals && monthCacheNotRecorded ? cacheNotRecordedHint(monthTotals) : undefined;
 
   let includedTokens = 0;
   let billedTokens = 0;
+  // Tokens on models with no price data are neither included nor billed.
+  // Left out, the "included · billed" line did not add up to the month's
+  // total (#2105 QA: "0 included · 390 billed" under 405 tokens).
+  let unpricedTokens = 0;
   let includedCostUSD = 0;
   let includedChatCostUSD = 0;
   let includedTaskCostUSD = 0;
@@ -296,6 +310,8 @@ function MonthlyAllowanceBanner() {
       includedTaskCostUSD += b.task_cost_usd;
     } else if (tier === "billed") {
       billedTokens += t;
+    } else {
+      unpricedTokens += t;
     }
   }
   const billedCostUSD = Math.max(0, totalCostUSD - includedCostUSD);
@@ -433,9 +449,26 @@ function MonthlyAllowanceBanner() {
           >
             {usageLoading && !monthUsage ? "…" : `${formatFixed(includedSharePct, 1)}%`}
           </div>
-          <div className="mt-1 text-[0.76rem] text-[var(--color-text-secondary)]">
-        {rich("{0} included · {1} billed", fmtTokens(includedTokens), fmtTokens(billedTokens))}
-      </div>
+          {/* Each compact figure is rounded on its own, so the title carries
+              the exact counts that add up to the total (whose own title is
+              exact too). */}
+          <div
+            className="mt-1 text-[0.76rem] text-[var(--color-text-secondary)]"
+            data-testid="monthly-tier-split"
+            title={
+              usageLoading && !monthUsage
+                ? undefined
+                : unpricedTokens > 0
+                  ? tr("{0} included · {1} billed · {2} no price data", [plain.format(includedTokens), plain.format(billedTokens), plain.format(unpricedTokens)])
+                  : tr("{0} included · {1} billed", [plain.format(includedTokens), plain.format(billedTokens)])
+            }
+          >
+            {usageLoading && !monthUsage
+              ? "…"
+              : unpricedTokens > 0
+                ? rich("{0} included · {1} billed · {2} no price data", fmtTokens(includedTokens), fmtTokens(billedTokens), fmtTokens(unpricedTokens))
+                : rich("{0} included · {1} billed", fmtTokens(includedTokens), fmtTokens(billedTokens))}
+          </div>
         </Card>
 
         <Card className="gap-0 rounded-[var(--radius-md)] border border-[var(--color-border-subtle)] bg-[var(--color-surface-2)] p-3.5">
@@ -490,11 +523,25 @@ function MonthlyAllowanceBanner() {
             className="mt-1 font-[family-name:var(--font-code)] text-[1.35rem] font-bold text-[var(--color-text-primary)]"
             data-testid="monthly-cache-hit-rate"
           >
-            {usageLoading && !monthUsage ? "…" : `${formatFixed(cacheHitPct, 1)}%`}
+            {usageLoading && !monthUsage ? (
+              "…"
+            ) : monthTotals && monthCacheNotRecorded ? (
+              <span title={cacheNotRecordedTitle(monthTotals)}>
+                <CacheNotRecorded />
+              </span>
+            ) : (
+              `${formatFixed(cacheHitPct, 1)}%`
+            )}
           </div>
-          <div className="mt-1 text-[0.76rem] text-[var(--color-text-secondary)]">
-        {rich("{0} cached · {1} uncached", fmtTokens(monthUsage?.totals?.cached_tokens ?? 0), fmtTokens(monthUsage?.totals?.uncached_tokens ?? 0))}
-      </div>
+          {monthCacheNotRecorded ? (
+            monthCacheHint ? (
+              <div className="mt-1 text-[0.76rem] text-[var(--color-text-secondary)]">{monthCacheHint}</div>
+            ) : null
+          ) : (
+            <div className="mt-1 text-[0.76rem] text-[var(--color-text-secondary)]">
+              {rich("{0} cached · {1} uncached", fmtTokens(monthTotals?.cached_tokens ?? 0), fmtTokens(monthTotals?.uncached_tokens ?? 0))}
+            </div>
+          )}
         </Card>
       </div>
     </Card>
@@ -577,6 +624,11 @@ function ModelUsageTab() {
 
   const includedPct = totalTokens > 0 ? (includedTokens / totalTokens) * 100 : 0;
   const billedPct = totalTokens > 0 ? (billedTokens / totalTokens) * 100 : 0;
+  // The third tier, which neither card counts (see MonthlyAllowanceBanner).
+  const unpricedTokens = buckets
+    .filter((b) => classifyModelBucket(b, pinnedModels) === "unpriced")
+    .reduce((acc, b) => acc + b.prompt_tokens + b.completion_tokens, 0);
+  const unpricedPct = totalTokens > 0 ? (unpricedTokens / totalTokens) * 100 : 0;
 
   return (
     <div
@@ -664,6 +716,15 @@ function ModelUsageTab() {
       </p>
         </Card>
       </div>
+
+      {unpricedTokens > 0 ? (
+        <p
+          className="-mt-2 mb-4 text-[0.78rem] text-[var(--color-text-secondary)]"
+          data-testid="tier-unpriced-note"
+        >
+          {rich("{0} tokens ({1}% of workspace volume) ran on models marked {2} in the table below, so neither card counts them.", fmtTokens(unpricedTokens), formatFixed(unpricedPct, 1), <strong>{tr("No price data")}</strong>)}
+        </p>
+      ) : null}
 
       {/* Reference reading, not data: closed by default so the breakdown table
           starts on the first screen, and the reader's choice is remembered.
@@ -785,14 +846,18 @@ function ModelUsageTab() {
                   <TableCell className="num text-right tabular-nums" title={plain.format(tok)}>
                     {fmtTokens(tok)}
                   </TableCell>
-                  <TableCell
-                    className="num text-right tabular-nums"
-                    title={tr("{0} cached / {1} uncached", [plain.format(b.cached_tokens), plain.format(b.uncached_tokens)])}
-                  >
-                    {b.prompt_tokens > 0 || b.cached_tokens > 0
-                      ? `${formatFixed(b.cache_hit_rate_pct, 1)}%`
-                      : "—"}
-                  </TableCell>
+                  {bucketHasCacheData(b) ? (
+                    <TableCell
+                      className="num text-right tabular-nums"
+                      title={tr("{0} cached / {1} uncached", [plain.format(b.cached_tokens), plain.format(b.uncached_tokens)])}
+                    >
+                      {`${formatFixed(b.cache_hit_rate_pct, 1)}%`}
+                    </TableCell>
+                  ) : (
+                    <TableCell className="num text-right tabular-nums" title={cacheNotRecordedTitle(b)}>
+                      <CacheNotRecorded />
+                    </TableCell>
+                  )}
                   <TableCell className="num text-right tabular-nums">{plain.format(b.chat_turns)}</TableCell>
                   <TableCell className="num text-right tabular-nums">{plain.format(b.task_iterations)}</TableCell>
                   <TableCell className="num text-right tabular-nums">
@@ -807,6 +872,7 @@ function ModelUsageTab() {
           </TableBody>
         </Table>
       )}
+      <CacheNotRecordedNote buckets={buckets} />
     </div>
   );
 }

@@ -100,7 +100,20 @@ const (
 	evtFieldElidedResults    = "elided_results"
 	evtFieldElidedBytes      = "elided_bytes"
 	evtFieldEstimatedAfter   = "estimated_tokens_after"
+	// evtFieldKeptSkills rides a summarizing fleet.context_compacted event when
+	// the summary carries the full text of skill files (skill_reattach.go):
+	// their workspace paths, so the chat can say which skills were kept.
+	evtFieldKeptSkills = "kept_skills"
 )
+
+// withKeptSkills adds evtFieldKeptSkills to a compaction event's payload when
+// the summary kept any skill files; the payload is unchanged otherwise.
+func withKeptSkills(payload map[string]any, skills []string) map[string]any {
+	if len(skills) > 0 {
+		payload[evtFieldKeptSkills] = skills
+	}
+	return payload
+}
 
 // Context-window pressure SSE event names (#209). Emitted from the enforcement
 // loop before a round's stream — a warning as the prompt nears the model's

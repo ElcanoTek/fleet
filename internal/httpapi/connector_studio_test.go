@@ -195,12 +195,13 @@ func (m *memRemoteMCPStore) UnshareRemoteMCPServer(_ context.Context, _, serverI
 func (m *memRemoteMCPStore) ListRemoteMCPSharesByOwner(_ context.Context, _ string) (map[string][]string, error) {
 	return m.shares, nil
 }
-func (m *memRemoteMCPStore) ListRemoteMCPServersSharedWith(_ context.Context, _ string) ([]store.RemoteMCPServer, error) {
+func (m *memRemoteMCPStore) ListRemoteMCPServersSharedWith(_ context.Context, email string) ([]store.RemoteMCPServer, error) {
 	var out []store.RemoteMCPServer
 	for id, grantees := range m.shares {
 		for _, g := range grantees {
 			if g == "*" {
-				if r, ok := m.servers[id]; ok {
+				// Like the real store, never the caller's own servers.
+				if r, ok := m.servers[id]; ok && !pgtext.SameEmail(r.UserEmail, email) {
 					out = append(out, *r)
 				}
 			}
@@ -459,7 +460,7 @@ func TestConnectorStudioCreateAndTestCustomHTTPConnector(t *testing.T) {
 		Name:     "acme_ads",
 		ToolName: "archive_item",
 	})
-	if err == nil || !strings.Contains(err.Error(), "approval gate") {
+	if err == nil || !strings.Contains(err.Error(), "call mcp_acme_ads_archive_item directly") {
 		t.Fatalf("expected test_custom_tool to refuse mutating POST tool archive_item, got %v", err)
 	}
 	ov, _ := agent.BuildRemoteMCPOverlay(context.Background(), rmcp, "admin@example.com", nil, agent.RemoteMCPAllConnected)

@@ -224,6 +224,16 @@ func contextWindowForModel(slug string) int {
 	return staticContextWindow(slug)
 }
 
+// ContextWindowForModelCached returns the upstream context window (tokens) for
+// a model slug using only the already-cached OpenRouter catalog and the static
+// prefix table, without performing any synchronous network refresh.
+func ContextWindowForModelCached(slug string) int {
+	if n := contextLengthFromOpenRouterCached(slug); n > 0 {
+		return n
+	}
+	return staticContextWindow(slug)
+}
+
 // staticContextWindow is the compiled-in fallback alone: the first matching
 // modelContextWindows prefix, else defaultModelContextWindow. It is what a cold
 // boot with no OpenRouter catalog sees.

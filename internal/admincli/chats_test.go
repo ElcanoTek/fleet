@@ -21,6 +21,9 @@ type fakeChatsStore struct {
 	polls []store.AdminRequest
 	pollN int
 	reply string
+	// later is what the chat wrote after the admin message's turn (turn-1),
+	// each entry tagged with the turn that wrote it.
+	later []fakeTurnEntry
 	// filters and transcripts record what the listing, the overview and the
 	// history were asked for.
 	filters     []store.AdminChatFilter
@@ -72,13 +75,28 @@ func (f *fakeChatsStore) AdminGetChat(_ context.Context, id string) (store.Admin
 	return f.chat, nil
 }
 
+// fakeTurnEntry is a transcript entry and the turn that wrote it ("" for
+// none), as messages.turn_id records it, so the fake answers a TurnID read
+// the way the store does.
+type fakeTurnEntry struct {
+	turn  string
+	entry store.AdminTranscriptEntry
+}
+
 func (f *fakeChatsStore) AdminChatTranscript(_ context.Context, _ string, o store.AdminTranscriptOptions) ([]store.AdminTranscriptEntry, error) {
 	f.transcripts = append(f.transcripts, o)
-	return []store.AdminTranscriptEntry{
-		{ID: 41, Role: "user", Type: "text", Text: "hi"},
-		{ID: 42, Role: "user", Type: "text", Kind: "admin_message", Sender: "robbie@ops", Text: "[Message from an administrator: robbie@ops]\npublish", CreatedAt: 100},
-		{ID: 43, Role: "assistant", Type: "text", Text: f.reply, CreatedAt: 101},
-	}, nil
+	all := append([]fakeTurnEntry{
+		{"", store.AdminTranscriptEntry{ID: 41, Role: "user", Type: "text", Text: "hi"}},
+		{"turn-1", store.AdminTranscriptEntry{ID: 42, Role: "user", Type: "text", Kind: "admin_message", Sender: "robbie@ops", Text: "[Message from an administrator: robbie@ops]\npublish", CreatedAt: 100}},
+		{"turn-1", store.AdminTranscriptEntry{ID: 43, Role: "assistant", Type: "text", Text: f.reply, CreatedAt: 101}},
+	}, f.later...)
+	out := []store.AdminTranscriptEntry{}
+	for _, e := range all {
+		if o.TurnID == "" || e.turn == o.TurnID {
+			out = append(out, e.entry)
+		}
+	}
+	return out, nil
 }
 
 func (f *fakeChatsStore) AdminAppendNotice(_ context.Context, a store.AdminActor, _ string, text string) error {
@@ -135,6 +153,7 @@ func TestChatsSend_WaitsAndPrintsReply(t *testing.T) {
 	queued.State, queued.InputState = store.AdminRequestDone, store.InputStateQueued
 	running.State, running.InputState = store.AdminRequestDone, store.InputStateRunning
 	done.State, done.InputState = store.AdminRequestDone, store.InputStateCompleted
+	done.InputID, done.TurnID = "input-1", "turn-1"
 	f.polls = []store.AdminRequest{pending, queued, running, done}
 
 	var out, errW bytes.Buffer
@@ -156,6 +175,43 @@ func TestChatsSend_WaitsAndPrintsReply(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "reply:\nPublished 23 rows.") {
 		t.Fatalf("output:\n%s", out.String())
+	}
+}
+
+// A second administrator's message to the same chat can run and finish
+// before this command's next poll (both created in the same second). The
+// reply printed is still the one this message's own turn wrote.
+func TestChatsSend_PrintsItsOwnTurnsReply(t *testing.T) {
+	f := withFakeChatsStore(t)
+	f.reply = "Published 23 rows."
+	f.later = []fakeTurnEntry{
+		{"turn-2", store.AdminTranscriptEntry{ID: 44, Role: "user", Type: "text", Kind: "admin_message", Sender: "dana@ops", Text: "[Message from an administrator: dana@ops]\ndelete the draft", CreatedAt: 100}},
+		{"turn-2", store.AdminTranscriptEntry{ID: 45, Role: "assistant", Type: "text", Text: "Deleted the draft.", CreatedAt: 102}},
+	}
+	f.polls = []store.AdminRequest{{
+		ID: "req-1", Kind: store.AdminRequestMessage, ConversationID: f.chat.ID, CreatedAt: 100,
+		State: store.AdminRequestDone, InputID: "input-1", InputState: store.InputStateCompleted, TurnID: "turn-1",
+	}}
+
+	var out, errW bytes.Buffer
+	if code := chatsRequest(store.AdminRequestMessage, []string{"dfe4adc7", "--message", "publish", "--reason", "seed", "--wait"}, strings.NewReader(""), &out, &errW); code != 0 {
+		t.Fatalf("code %d: %s %s", code, out.String(), errW.String())
+	}
+	if !strings.Contains(out.String(), "reply:\nPublished 23 rows.") || strings.Contains(out.String(), "Deleted the draft.") {
+		t.Fatalf("printed another turn's reply:\n%s", out.String())
+	}
+
+	// A message whose turn never started (cancelled while queued) has no
+	// reply of its own, so none is printed.
+	f.later = nil
+	f.pollN = 0
+	f.polls[0].InputState, f.polls[0].TurnID = store.InputStateCancelled, ""
+	out.Reset()
+	if code := chatsRequest(store.AdminRequestMessage, []string{"dfe4adc7", "--message", "publish", "--reason", "seed", "--wait"}, strings.NewReader(""), &out, &errW); code != 0 {
+		t.Fatalf("code %d: %s", code, out.String())
+	}
+	if strings.Contains(out.String(), "reply:") {
+		t.Fatalf("a message whose turn never ran printed a reply:\n%s", out.String())
 	}
 }
 

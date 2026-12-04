@@ -15,8 +15,18 @@ import {
   type UsageReport,
 } from "@/app/shared/lib/orchestratorApi";
 import { useCancellableFetch } from "@/app/shared/hooks/useCancellableFetch";
+import {
+  CacheNotRecorded,
+  CacheNotRecordedNote,
+  bucketChatPromptTokens,
+  bucketHasCacheData,
+  cacheNotRecordedHint,
+  cacheNotRecordedTitle,
+} from "./usageCache";
+import { principalName } from "./principalName";
 import { downloadFile } from "@/app/shared/lib/downloadFile";
 import { plural } from "@/app/shared/lib/format";
+import { GRID_LABEL_GAP, gridLabelGutter } from "./chartAxis";
 import { errorMessage } from "@/app/shared/lib/errorMessage";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -84,6 +94,8 @@ function bucketDisplayName(b: UsageBucket, groupBy: UsageGroupBy): string {
     }
   }
   if (groupBy === "project" && b.label) return b.label;
+  if (groupBy === "key") return principalName(b.key, "key", b.label, b.principal_deleted);
+  if (groupBy === "user") return principalName(b.key, "account", b.label, b.principal_deleted);
   return b.key;
 }
 
@@ -207,6 +219,7 @@ export function UsagePanel() {
             <>
               <UsageChart report={report} measure={measure} />
               <UsageTable report={report} />
+              <CacheNotRecordedNote buckets={report.buckets} />
             </>
           )}
           <p className="refresh-note">
@@ -330,7 +343,7 @@ function BudgetsSection() {
               <TableRow key={b.id} data-testid="budget-row">
                 <TableCell>{budgetScopeLabel(b.scope)}</TableCell>
                 <TableCell className="prompt-cell whitespace-normal" title={b.principal_id}>
-                  {b.principal_id}
+                  {budgetPrincipalName(b)}
                 </TableCell>
                 <TableCell>{budgetWindowLabel(b.window)}</TableCell>
                 <TableCell>
@@ -467,6 +480,15 @@ function BudgetsSection() {
   );
 }
 
+// budgetPrincipalName names a budget's principal (#2105 QA): a key budget's
+// key name beside its key_id, and a key or account that no longer exists
+// marked as deleted. A live account's principal is its email, shown as is.
+function budgetPrincipalName(b: BudgetStatus): string {
+  if (b.scope === "key") return principalName(b.principal_id, "key", b.principal_label, b.principal_deleted);
+  if (b.scope === "user") return principalName(b.principal_id, "account", b.principal_label, b.principal_deleted);
+  return b.principal_id;
+}
+
 // budgetBound renders "soft / hard" with unset bounds as an em dash, and shows
 // the effective (globally-clamped) hard value when it differs from the row's.
 function budgetBound(
@@ -498,16 +520,6 @@ function budgetStateLabel(b: BudgetStatus): string {
 }
 
 type UsageMeasure = "cost" | "tokens" | "cache";
-
-function bucketChatPromptTokens(b: UsageBucket): number {
-  if (typeof b.chat_prompt_tokens === "number") {
-    return b.chat_prompt_tokens;
-  }
-  if (b.chat_turns === 0 && b.task_iterations > 0) {
-    return 0;
-  }
-  return b.prompt_tokens;
-}
 
 function bucketUncachedTokens(b: UsageBucket): number {
   if (typeof b.uncached_tokens === "number") {
@@ -549,10 +561,23 @@ function UsageTotals({ report }: { report: UsageReport }) {
       </Card>
       <Card className="usage-tile" data-testid="usage-cache-tile">
         <span className="usage-tile-label">{tr("Cache efficiency")}</span>
-        <span className="usage-tile-value">{formatFixed(hitPct, 1)}%</span>
-        <span className="usage-tile-sub">
-        {rich("{0} hit · {1} miss", compact.format(t.cached_tokens), compact.format(uncached))}
-      </span>
+        {bucketHasCacheData(t) ? (
+          <>
+            <span className="usage-tile-value">{formatFixed(hitPct, 1)}%</span>
+            <span className="usage-tile-sub">
+              {rich("{0} hit · {1} miss", compact.format(t.cached_tokens), compact.format(uncached))}
+            </span>
+          </>
+        ) : (
+          <>
+            <span className="usage-tile-value" title={cacheNotRecordedTitle(t)}>
+              <CacheNotRecorded />
+            </span>
+            {cacheNotRecordedHint(t) !== undefined ? (
+              <span className="usage-tile-sub">{cacheNotRecordedHint(t)}</span>
+            ) : null}
+          </>
+        )}
       </Card>
       <Card className="usage-tile">
         <span className="usage-tile-label">{tr("Completion tokens")}</span>
@@ -595,12 +620,18 @@ function UsageChart({ report, measure }: { report: UsageReport; measure: UsageMe
 // value is direct-labeled at the bar tip. Buckets past MAX_BARS fold into
 // "Other" (the table below still lists every bucket).
 function UsageBars({ report, measure }: { report: UsageReport; measure: UsageMeasure }) {
-  const sorted = [...report.buckets].sort((a, b) => measureOf(b, measure) - measureOf(a, measure));
+  // On the cache measure a row with no cache data is not a 0.0% bar: it sorts
+  // after every measured row and shows CacheNotRecorded.
+  const notRecorded = (b: UsageBucket) => measure === "cache" && !bucketHasCacheData(b);
+  const rank = (b: UsageBucket) => (notRecorded(b) ? -1 : measureOf(b, measure));
+  const sorted = [...report.buckets].sort((a, b) => rank(b) - rank(a));
   const shown = sorted.slice(0, MAX_BARS);
   const tail = sorted.slice(MAX_BARS);
   const rows = shown.map((b) => ({
     name: bucketDisplayName(b, report.group_by),
     value: measureOf(b, measure),
+    notRecorded: notRecorded(b),
+    reason: cacheNotRecordedTitle(b),
   }));
   if (tail.length > 0) {
     let otherValue = 0;
@@ -614,6 +645,8 @@ function UsageBars({ report, measure }: { report: UsageReport; measure: UsageMea
     rows.push({
       name: tr("Other ({0})", [tail.length]),
       value: otherValue,
+      notRecorded: tail.every(notRecorded),
+      reason: tail.map(cacheNotRecordedTitle).find((r) => r !== undefined),
     });
   }
   const max = measure === "cache" ? 100 : Math.max(...rows.map((r) => r.value), 0) || 1;
@@ -623,7 +656,7 @@ function UsageBars({ report, measure }: { report: UsageReport; measure: UsageMea
         <div
           key={r.name}
           className="usage-bar-row"
-          title={`${r.name}: ${fmtMeasure(r.value, measure)}`}
+          title={`${r.name}: ${r.notRecorded ? (r.reason ?? tr("Not recorded")) : fmtMeasure(r.value, measure)}`}
         >
           <span className="usage-bar-name" title={r.name}>
             {r.name}
@@ -631,7 +664,9 @@ function UsageBars({ report, measure }: { report: UsageReport; measure: UsageMea
           <svg
             className="usage-bar-svg"
             role="img"
-            aria-label={`${r.name}: ${fmtMeasure(r.value, measure)}`}
+            aria-label={
+              r.notRecorded ? tr("{0}: cache not recorded", [r.name]) : `${r.name}: ${fmtMeasure(r.value, measure)}`
+            }
             viewBox="0 0 100 16"
             preserveAspectRatio="none"
           >
@@ -646,69 +681,145 @@ function UsageBars({ report, measure }: { report: UsageReport; measure: UsageMea
               className="usage-bar-fill"
             />
           </svg>
-          <span className="usage-bar-value">{fmtMeasure(r.value, measure)}</span>
+          <span className="usage-bar-value">
+            {r.notRecorded ? <CacheNotRecorded /> : fmtMeasure(r.value, measure)}
+          </span>
         </div>
       ))}
     </div>
   );
 }
 
+const DAY_MS = 86_400_000;
+
+// utcDayStart / utcWeekStart floor an instant to its UTC day, or to Monday
+// 00:00 UTC (the server's date_trunc('week'), an ISO week), so the axis keys
+// match the bucket keys the server returns.
+function utcDayStart(ms: number): number {
+  return Math.floor(ms / DAY_MS) * DAY_MS;
+}
+function utcWeekStart(ms: number): number {
+  const day = utcDayStart(ms);
+  return day - ((new Date(day).getUTCDay() + 6) % 7) * DAY_MS;
+}
+
+export type UsageAxisSlot = { key: string; bucket?: UsageBucket };
+
+// usageTimeAxis lays a day/week report out on a continuous axis: one slot per
+// UTC day (or Monday-started week) from the one holding the window's `from`
+// to the one holding the last instant before its exclusive `to`, with each
+// bucket the server returned in its slot and the other slots empty. The
+// server returns only buckets with usage, so drawing them side by side made
+// six days spread over a month look like six days in a row (#2105 QA); here
+// equal spacing means equal time. A bucket outside the window (none is
+// expected) widens the axis; one whose key is not a slot start, or a window
+// past the server's one-year clamp, keeps the buckets side by side, so no
+// bucket ever drops out of the chart.
+export function usageTimeAxis(report: UsageReport): UsageAxisSlot[] {
+  const sideBySide = () => report.buckets.map((b) => ({ key: b.key, bucket: b }));
+  const week = report.group_by === "week";
+  const floor = week ? utcWeekStart : utcDayStart;
+  const step = week ? 7 * DAY_MS : DAY_MS;
+  const fromMs = Date.parse(report.from);
+  const toMs = Date.parse(report.to);
+  let start = Number.isFinite(fromMs) ? floor(fromMs) : Infinity;
+  let end = Number.isFinite(toMs) && toMs > fromMs ? floor(toMs - 1) : -Infinity;
+  const keyTimes: number[] = [];
+  for (const b of report.buckets) {
+    const t = Date.parse(`${b.key}T00:00:00Z`);
+    if (!Number.isFinite(t) || floor(t) !== t) return sideBySide();
+    keyTimes.push(t);
+    start = Math.min(start, t);
+    end = Math.max(end, t);
+  }
+  // 400 slots covers the server's 366-day clamp (367 calendar days).
+  if (!Number.isFinite(start) || !Number.isFinite(end) || (end - start) / step >= 400) {
+    return sideBySide();
+  }
+  const axis: UsageAxisSlot[] = [];
+  for (let t = start; t <= end; t += step) axis.push({ key: new Date(t).toISOString().slice(0, 10) });
+  for (const [i, b] of report.buckets.entries()) {
+    const slot = axis[(keyTimes[i] - start) / step];
+    if (slot.bucket) return sideBySide(); // a repeated key; the server merges them
+    slot.bucket = b;
+  }
+  return axis;
+}
+
 // UsageColumns — the day/week time series as thin columns from a zero
-// baseline, with three clean-ish y gridlines and first/last date labels. Every
+// baseline on a continuous time axis (usageTimeAxis), with two y gridlines
+// whose values sit in a left gutter, and the axis's first/last dates. Every
 // column carries a native tooltip; the table below carries every value.
 function UsageColumns({ report, measure }: { report: UsageReport; measure: UsageMeasure }) {
-  const buckets = report.buckets; // already sorted chronologically server-side
+  const axis = usageTimeAxis(report);
+  const withUsage = axis.filter((slot) => slot.bucket).length;
+  const values = axis.map((slot) => (slot.bucket ? measureOf(slot.bucket, measure) : 0));
   const W = 720;
   const H = 160;
-  const padTop = 8;
+  // The top gridline's value is centered on it, so the plot starts low
+  // enough for the label's upper half (an above-the-line label at 8 clipped).
+  const padTop = 12;
   const padBottom = 20;
   const plotH = H - padTop - padBottom;
-  const max = measure === "cache" ? 100 : Math.max(...buckets.map((b) => measureOf(b, measure)), 0) || 1;
-  const band = W / buckets.length;
+  const max = measure === "cache" ? 100 : Math.max(...values, 0) || 1;
+  const gridValues = [max, max / 2];
+  const gridLabels = gridValues.map((v) => fmtMeasure(v, measure));
+  const padLeft = gridLabelGutter(gridLabels);
+  const band = (W - padLeft) / axis.length;
   const barW = Math.min(Math.max(band - 2, 1), 24); // 2px surface gap, ≤24px thick
   const y = (v: number) => padTop + plotH - (v / max) * plotH;
-  const gridValues = [max, max / 2];
   const measureLabel = measure === "cost" ? tr("Cost") : measure === "cache" ? tr("Cache hit %") : tr("Tokens");
+  const first = axis[0].key;
+  const last = axis[axis.length - 1].key;
+  const label =
+    report.group_by === "week"
+      ? tr("{0} per week from {1} to {2}; weeks with usage: {3} of {4}", [measureLabel, first, last, withUsage, axis.length])
+      : tr("{0} per day from {1} to {2}; days with usage: {3} of {4}", [measureLabel, first, last, withUsage, axis.length]);
   return (
     <div className="usage-columns-wrap">
-      <svg
-        className="usage-columns"
-        role="img"
-        aria-label={tr("{0} per {1}, {2} buckets", [measureLabel, report.group_by, buckets.length])}
-        viewBox={`0 0 ${W} ${H}`}
-      >
-        {gridValues.map((v) => (
+      <svg className="usage-columns" role="img" aria-label={label} viewBox={`0 0 ${W} ${H}`}>
+        {/* Gridline values sit in the gutter left of the plot: drawn at the
+            right edge they covered the newest columns. */}
+        {gridValues.map((v, i) => (
           <g key={v}>
-            <line x1={0} y1={y(v)} x2={W} y2={y(v)} className="usage-grid" />
-            <text x={W - 2} y={y(v) - 3} textAnchor="end" className="usage-axis-text">
-              {fmtMeasure(v, measure)}
+            <line x1={padLeft} y1={y(v)} x2={W} y2={y(v)} className="usage-grid" />
+            <text
+              x={padLeft - GRID_LABEL_GAP}
+              y={y(v)}
+              textAnchor="end"
+              dominantBaseline="middle"
+              className="usage-axis-text"
+              data-testid="usage-grid-label"
+            >
+              {gridLabels[i]}
             </text>
           </g>
         ))}
-        <line x1={0} y1={y(0)} x2={W} y2={y(0)} className="usage-grid usage-grid-baseline" />
-        {buckets.map((b, i) => {
-          const v = measureOf(b, measure);
-          const h = Math.max(((v / max) * plotH), v > 0 ? 1 : 0);
+        <line x1={padLeft} y1={y(0)} x2={W} y2={y(0)} className="usage-grid usage-grid-baseline" />
+        {axis.map((slot, i) => {
+          if (!slot.bucket) return null;
+          const v = values[i];
+          const h = Math.max((v / max) * plotH, v > 0 ? 1 : 0);
           return (
             <rect
-              key={b.key}
-              x={i * band + (band - barW) / 2}
+              key={slot.key}
+              x={padLeft + i * band + (band - barW) / 2}
               y={y(0) - h}
               width={barW}
               height={h}
               rx={Math.min(4, barW / 2, h)}
               className="usage-bar-fill"
             >
-              <title>{`${b.key}: ${fmtMeasure(v, measure)}`}</title>
+              <title>{`${slot.key}: ${fmtMeasure(v, measure)}`}</title>
             </rect>
           );
         })}
-        <text x={2} y={H - 6} className="usage-axis-text">
-          {buckets[0].key}
+        <text x={padLeft} y={H - 6} className="usage-axis-text">
+          {first}
         </text>
-        {buckets.length > 1 ? (
+        {axis.length > 1 ? (
           <text x={W - 2} y={H - 6} textAnchor="end" className="usage-axis-text">
-            {buckets[buckets.length - 1].key}
+            {last}
           </text>
         ) : null}
       </svg>
@@ -748,9 +859,19 @@ function UsageTable({ report }: { report: UsageReport }) {
             <TableCell>{formatCredits(b.chat_cost_usd)}</TableCell>
             <TableCell className="usage-num">{plain.format(b.prompt_tokens)}</TableCell>
             <TableCell className="usage-num">{plain.format(b.completion_tokens)}</TableCell>
-            <TableCell className="usage-num">{plain.format(b.cached_tokens)}</TableCell>
-            <TableCell className="usage-num">{plain.format(bucketUncachedTokens(b))}</TableCell>
-            <TableCell className="usage-num">{formatFixed(bucketCacheHitPct(b), 1)}%</TableCell>
+            {bucketHasCacheData(b) ? (
+              <>
+                <TableCell className="usage-num">{plain.format(b.cached_tokens)}</TableCell>
+                <TableCell className="usage-num">{plain.format(bucketUncachedTokens(b))}</TableCell>
+                <TableCell className="usage-num">{formatFixed(bucketCacheHitPct(b), 1)}%</TableCell>
+              </>
+            ) : (
+              <>
+                <TableCell className="usage-num" title={cacheNotRecordedTitle(b)}><CacheNotRecorded /></TableCell>
+                <TableCell className="usage-num" title={cacheNotRecordedTitle(b)}><CacheNotRecorded /></TableCell>
+                <TableCell className="usage-num" title={cacheNotRecordedTitle(b)}><CacheNotRecorded /></TableCell>
+              </>
+            )}
             <TableCell className="usage-num">{plain.format(b.task_iterations)}</TableCell>
             <TableCell className="usage-num">{plain.format(b.chat_turns)}</TableCell>
           </TableRow>

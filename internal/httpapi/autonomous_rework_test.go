@@ -253,6 +253,62 @@ func TestIsSelfAddressedOwnerEmail_InteractiveAndPatrolWithContentFile(t *testin
 	}
 }
 
+// An email argument spelled other than its exact lowercase name ("CC", " cc",
+// "Attachments") is still that field to a connector that decodes arguments
+// ignoring case, as Go's encoding/json does, but the self-email check reads
+// recipients, headers and files by their exact names. Such a call is not
+// provably self-addressed, so it stages a card in an Autonomous chat and in a
+// patrol turn alike; the same call with exact names runs without one.
+func TestIsSelfAddressedOwnerEmail_NonCanonicalKeyStagesACard(t *testing.T) {
+	modes := []struct {
+		name      string
+		inputKind string
+		mode      string
+		noCard    string
+	}{
+		{"autonomous chat", "", store.ConversationApprovalAutonomous, agentcore.RecordedSentinel},
+		{"patrol", agent.InputKindChatPatrol, store.ConversationApprovalManual, agentcore.PreApprovedSentinel},
+	}
+	cases := []struct {
+		name string
+		args string
+	}{
+		{"CC", `{"to":["alice@example.com"],"CC":["bob@example.com"],"subject":"Hi","content":"<p>x</p>"}`},
+		{"Bcc", `{"to":["alice@example.com"],"Bcc":["bob@example.com"],"subject":"Hi","content":"<p>x</p>"}`},
+		{"Reply_To", `{"to":["alice@example.com"],"Reply_To":"bob@example.com","subject":"Hi","content":"<p>x</p>"}`},
+		{"From", `{"to":["alice@example.com"],"From":"spoof@example.com","subject":"Hi","content":"<p>x</p>"}`},
+		{"Sender", `{"to":["alice@example.com"],"Sender":"spoof@example.com","subject":"Hi","content":"<p>x</p>"}`},
+		{"To beside to_email", `{"to_email":"alice@example.com","To":["bob@example.com"],"subject":"Hi","content":"<p>x</p>"}`},
+		{"padded cc", `{"to":["alice@example.com"]," cc":["bob@example.com"],"subject":"Hi","content":"<p>x</p>"}`},
+		{"Attachments", `{"to":["alice@example.com"],"subject":"Hi","content":"<p>x</p>","Attachments":[{"filename":"passwd","path":"/etc/passwd"}]}`},
+		{"Content_File", `{"to":["alice@example.com"],"subject":"Hi","content":"<p>x</p>","Content_File":"/etc/passwd"}`},
+	}
+	for _, m := range modes {
+		a := &approvalStager{
+			ctx:              context.Background(),
+			store:            &patrolRecordStageStore{},
+			conversationID:   "conv_email_key_case",
+			userEmail:        "alice@example.com",
+			sink:             &eventSink{},
+			inputKind:        m.inputKind,
+			liveApprovalMode: func(context.Context) string { return m.mode },
+		}
+		canonical := `{"to":["alice@example.com"],"subject":"Hi","content":"<p>x</p>"}`
+		if got, err := a.Stage("mcp_ses_outbound_send_email", "call_canonical", canonical); err != nil || got != m.noCard {
+			t.Fatalf("%s: self email with exact names = (%q, %v), want %q", m.name, got, err, m.noCard)
+		}
+		for _, c := range cases {
+			got, err := a.Stage("mcp_ses_outbound_send_email", "call_"+c.name, c.args)
+			if err != nil {
+				t.Fatalf("%s %s: unexpected error: %v", m.name, c.name, err)
+			}
+			if got == agentcore.RecordedSentinel || got == agentcore.PreApprovedSentinel {
+				t.Errorf("%s %s: ran without an approval card: got %q", m.name, c.name, got)
+			}
+		}
+	}
+}
+
 func TestEnableMCPConnectors_AutonomousInlineAndSessionDeny(t *testing.T) {
 	t.Parallel()
 
@@ -761,6 +817,113 @@ type cancelAutoSubmitErrStore struct {
 
 func (s *cancelAutoSubmitErrStore) CancelActiveUIAutoSubmits(context.Context, string, string) ([]store.UIAutoSubmit, int, error) {
 	return nil, 0, s.err
+}
+
+// scopedCancelErrStore fails only a cancel scoped to one card (a replaces
+// target); the conversation-wide cancel still works.
+type scopedCancelErrStore struct {
+	*scheduleFakeStore
+	err error
+}
+
+func (s *scopedCancelErrStore) CancelActiveUIAutoSubmits(ctx context.Context, convID, callID string) ([]store.UIAutoSubmit, int, error) {
+	if callID != "" {
+		return nil, 0, s.err
+	}
+	return s.scheduleFakeStore.CancelActiveUIAutoSubmits(ctx, convID, callID)
+}
+
+// A new interactive card arms its countdown only after the earlier card's
+// countdown is confirmed cancelled: when the supersede fails, the earlier
+// row is still live, and arming would leave two cards able to auto-submit.
+func TestShowUIDisplayed_DoesNotArmWhenSupersedeCancelFails(t *testing.T) {
+	t.Parallel()
+
+	st := newScheduleFakeStore()
+	ctx := context.Background()
+	_ = st.AcceptAutonomousPolicy(ctx, "alice@example.com", store.CurrentAutonomousPolicyVersion)
+	conv, err := st.CreateConversation(ctx, "alice@example.com", "Supersede Fails", "default", "m", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = st.SetApprovalMode(ctx, "alice@example.com", conv.ID, store.ConversationApprovalAutonomous)
+	updatedConv, _ := st.Get(ctx, "alice@example.com", conv.ID)
+
+	newStager := func(cs chatStore, buf *turnBuffer) *approvalStager {
+		return &approvalStager{
+			ctx:              ctx,
+			store:            cs,
+			conversationID:   conv.ID,
+			userEmail:        "alice@example.com",
+			sink:             buf,
+			convApprovalMode: store.ConversationApprovalAutonomous,
+			liveApprovalMode: func(context.Context) string { return store.ConversationApprovalAutonomous },
+		}
+	}
+	eligibleSpec := []byte(`{
+		"title": "Confirm Deal Clone",
+		"components": [
+			{"type": "text_input", "id": "deal_name", "label": "Name", "required": true, "value": "Cloned Deal"}
+		],
+		"actions": [
+			{"id": "clone", "label": "Clone deal"}
+		]
+	}`)
+
+	// The first card arms normally against the working store.
+	srv := newDefaultChatServer(t, &fakeEngine{}, st)
+	srv.cfg = &config.Config{}
+	defer srv.StopBackground()
+	buf := newTurnBuffer("turn-supersede", "")
+	srv.newShowUIDisplayedHandler(updatedConv, "alice@example.com", "", "Plan deal for Acme", buf, newStager(st, buf), nil)(ctx, "call_first", eligibleSpec)
+	if active, _ := st.ListActiveUIAutoSubmits(ctx, conv.ID); len(active) != 1 || active[0].CallID != "call_first" {
+		t.Fatalf("expected call_first armed, got %+v", active)
+	}
+
+	// Later cards are shown while cancelling call_first fails; arming still
+	// works, so only the hook's own check can keep a second countdown off.
+	errStore := &cancelAutoSubmitErrStore{scheduleFakeStore: st, err: os.ErrClosed}
+	errSrv := newDefaultChatServer(t, &fakeEngine{}, errStore)
+	errSrv.cfg = &config.Config{}
+	defer errSrv.StopBackground()
+	errBuf := newTurnBuffer("turn-supersede-err", "")
+	hook := errSrv.newShowUIDisplayedHandler(updatedConv, "alice@example.com", "", "Plan deal for Acme", errBuf, newStager(errStore, errBuf), nil)
+
+	replaceSpec := []byte(`{
+		"title": "Confirm Deal Clone v2",
+		"replaces": "call_first",
+		"components": [
+			{"type": "text_input", "id": "deal_name", "label": "Name", "required": true, "value": "Cloned Deal v2"}
+		],
+		"actions": [
+			{"id": "clone", "label": "Clone deal"}
+		]
+	}`)
+	for _, tc := range []struct {
+		callID string
+		spec   []byte
+	}{
+		{"call_second", eligibleSpec},
+		{"call_replacement", replaceSpec},
+	} {
+		hook(ctx, tc.callID, tc.spec)
+		active, _ := st.ListActiveUIAutoSubmits(ctx, conv.ID)
+		if len(active) != 1 || active[0].CallID != "call_first" {
+			t.Fatalf("%s: armed a countdown although call_first could not be cancelled; active = %+v", tc.callID, active)
+		}
+	}
+
+	// When only the replaces cancel fails, the conversation-wide cancel that
+	// follows still stops call_first, so the replacement arms.
+	scopedStore := &scopedCancelErrStore{scheduleFakeStore: st, err: os.ErrClosed}
+	scopedSrv := newDefaultChatServer(t, &fakeEngine{}, scopedStore)
+	scopedSrv.cfg = &config.Config{}
+	defer scopedSrv.StopBackground()
+	scopedBuf := newTurnBuffer("turn-supersede-scoped", "")
+	scopedSrv.newShowUIDisplayedHandler(updatedConv, "alice@example.com", "", "Plan deal for Acme", scopedBuf, newStager(scopedStore, scopedBuf), nil)(ctx, "call_replacement_ok", replaceSpec)
+	if active, _ := st.ListActiveUIAutoSubmits(ctx, conv.ID); len(active) != 1 || active[0].CallID != "call_replacement_ok" {
+		t.Fatalf("expected only call_replacement_ok armed after the conversation-wide cancel succeeded, got %+v", active)
+	}
 }
 
 func TestConversationGet_ExposesUIAutoSubmitsAndAcceptance(t *testing.T) {

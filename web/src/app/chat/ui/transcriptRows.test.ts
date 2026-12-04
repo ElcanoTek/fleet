@@ -217,25 +217,50 @@ describe("showsEmptyReplyNotice", () => {
 // assistant turn may offer it (the gate Regenerate always had).
 describe("canRetryTurn", () => {
   const stopped = (id: number): Message => ({ ...assistantMsg(id, ""), cancelled: true });
+  const prompt = userMsg(3, "Summarize the report");
 
   it("offers Retry on the latest assistant turn when nothing is streaming", () => {
-    expect(canRetryTurn(stopped(4), 4, false)).toBe(true);
-    expect(canRetryTurn({ ...assistantMsg(4, ""), failed: true }, 4, false)).toBe(true);
-    expect(canRetryTurn(assistantMsg(4, ""), 4, false)).toBe(true);
+    expect(canRetryTurn(stopped(4), 4, false, prompt)).toBe(true);
+    expect(canRetryTurn({ ...assistantMsg(4, ""), failed: true }, 4, false, prompt)).toBe(true);
+    expect(canRetryTurn(assistantMsg(4, ""), 4, false, prompt)).toBe(true);
   });
 
   it("withholds it from an older turn, whatever state that turn ended in", () => {
-    expect(canRetryTurn(stopped(2), 4, false)).toBe(false);
-    expect(canRetryTurn({ ...assistantMsg(2, ""), failed: true }, 4, false)).toBe(false);
-    expect(canRetryTurn(assistantMsg(2, ""), 4, false)).toBe(false);
+    expect(canRetryTurn(stopped(2), 4, false, prompt)).toBe(false);
+    expect(canRetryTurn({ ...assistantMsg(2, ""), failed: true }, 4, false, prompt)).toBe(false);
+    expect(canRetryTurn(assistantMsg(2, ""), 4, false, prompt)).toBe(false);
   });
 
   it("withholds it while a turn is streaming, even on the latest turn", () => {
-    expect(canRetryTurn(stopped(4), 4, true)).toBe(false);
+    expect(canRetryTurn(stopped(4), 4, true, prompt)).toBe(false);
   });
 
   it("withholds it when the transcript has no assistant turn to point at", () => {
-    expect(canRetryTurn(stopped(4), null, false)).toBe(false);
+    expect(canRetryTurn(stopped(4), null, false, prompt)).toBe(false);
+  });
+
+  it("withholds it when there is no user turn to re-send", () => {
+    expect(canRetryTurn(stopped(4), 4, false, undefined)).toBe(false);
+  });
+
+  // Retry re-posts the last user turn as the owner's own prompt. A turn fleet
+  // started itself or an administrator's message is not that: re-posting it
+  // would show fleet's wrapper text as the owner's bubble, delete the
+  // administrator's provenance, and run it without the limits its kind
+  // carries (an admin message's Manual approvals).
+  it.each([
+    ["admin_message", "[Message from an administrator: robbie@ops]\nPublish the log."],
+    ["chat_patrol", "[Scheduled patrol: Pacing (run #3)]\ncheck pacing"],
+    ["approval_resume", "The approval card was settled. Continue."],
+  ] as const)("withholds it when the last user turn is a %s turn", (kind, content) => {
+    const last: Message = { id: 3, role: "user", kind, content, state: "done" };
+    expect(canRetryTurn(stopped(4), 4, false, last)).toBe(false);
+    expect(canRetryTurn({ ...assistantMsg(4, ""), failed: true }, 4, false, last)).toBe(false);
+    expect(canRetryTurn(assistantMsg(4, "done"), 4, false, last)).toBe(false);
+  });
+
+  it("offers it on an explicit plain-text user turn", () => {
+    expect(canRetryTurn(stopped(4), 4, false, { ...prompt, kind: "text" })).toBe(true);
   });
 });
 

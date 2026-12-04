@@ -284,6 +284,12 @@ type Server struct {
 	// pointer: tests build Server as a struct literal and a nil field would panic.
 	background backgroundTracker
 
+	// adminRequestsHeld is the set of admin requests this process is
+	// carrying out, which its own stale sweep never settles
+	// (holdAdminRequestLease). Value, not pointer, for the same reason as
+	// background.
+	adminRequestsHeld heldAdminRequests
+
 	// Health-summary inputs (#301). startTime backs uptime; version is the build
 	// label; workerStats (optional) returns scheduler worker/task counts from the
 	// sched store — injected so httpapi stays sched-agnostic. nil → that section

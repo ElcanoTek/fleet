@@ -412,6 +412,10 @@ func writeScheduleError(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.Is(err, store.ErrChatScheduleNotFound), errors.Is(err, store.ErrConversationNotFound),
 		errors.Is(err, models.ErrChatScheduleNotFound):
 		http.Error(w, err.Error(), http.StatusNotFound)
+	case errors.Is(err, store.ErrScheduleInArchivedChat):
+		// Written here, not passed through from the store, so the browser's
+		// error catalog (built from this package) knows it and translates it.
+		http.Error(w, "this chat is archived; unarchive it before starting a patrol or timer", http.StatusBadRequest)
 	case errors.Is(err, store.ErrInvalidChatSchedule), errors.Is(err, models.ErrChatScheduleNotRunnable):
 		http.Error(w, err.Error(), http.StatusBadRequest)
 	case errors.Is(err, models.ErrChatScheduleFiring):
