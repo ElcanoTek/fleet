@@ -2,8 +2,6 @@ package acp
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -162,6 +160,12 @@ func (c *recordingClient) text() string {
 	return b.String()
 }
 
+func (c *recordingClient) CompleteElicitation(context.Context, acpsdk.CompleteElicitationNotification) error {
+	return errors.New("unexpected elicitation")
+}
+func (c *recordingClient) CreateElicitation(context.Context, acpsdk.CreateElicitationRequest) (acpsdk.CreateElicitationResponse, error) {
+	return acpsdk.CreateElicitationResponse{}, errors.New("unexpected elicitation")
+}
 func (c *recordingClient) RequestPermission(context.Context, acpsdk.RequestPermissionRequest) (acpsdk.RequestPermissionResponse, error) {
 	return acpsdk.RequestPermissionResponse{}, errors.New("fleet acp must not request permission")
 }
@@ -272,11 +276,11 @@ func newHarness(t *testing.T, o harnessOpts) *harness {
 // has superseded the prompt before it, it has its arrival key, and a
 // session/cancel reaches it). Answered prompts leave the count, so inFlight
 // counts only those still running or waiting.
-func (h *harness) promptAsync(t *testing.T, sid acpsdk.SessionId, text string, messageID *string, inFlight int) <-chan promptResult {
+func (h *harness) promptAsync(t *testing.T, sid acpsdk.SessionId, text string, _ *string, inFlight int) <-chan promptResult {
 	t.Helper()
 	done := make(chan promptResult, 1)
 	go func() {
-		r, err := h.conn.Prompt(context.Background(), acpsdk.PromptRequest{SessionId: sid, MessageId: messageID, Prompt: []acpsdk.ContentBlock{acpsdk.TextBlock(text)}})
+		r, err := h.conn.Prompt(context.Background(), acpsdk.PromptRequest{SessionId: sid, Prompt: []acpsdk.ContentBlock{acpsdk.TextBlock(text)}})
 		done <- promptResult{r, err}
 	}()
 	h.waitTracked(t, sid, inFlight)
@@ -387,8 +391,9 @@ func TestPromptRunsOneTurnAndStreamsIt(t *testing.T) {
 	if resp.StopReason != acpsdk.StopReasonEndTurn {
 		t.Errorf("stopReason = %q", resp.StopReason)
 	}
-	if got := resp.Meta["fleet.conversationId"]; got != "conv-1" {
-		t.Errorf("conversation id meta = %v", got)
+	var convMeta string
+	if err := resp.Meta.Get("fleet.conversationId", &convMeta); err != nil || convMeta != "conv-1" {
+		t.Errorf("conversation id meta = %q, err = %v", convMeta, err)
 	}
 	if resp.Usage == nil || resp.Usage.InputTokens != 10 || resp.Usage.OutputTokens != 4 || resp.Usage.TotalTokens != 14 {
 		t.Errorf("usage = %+v", resp.Usage)
@@ -408,7 +413,8 @@ func TestPromptRunsOneTurnAndStreamsIt(t *testing.T) {
 				t.Error("tool input must stay in fleet's run log, not be forwarded")
 			}
 		case u.ToolCallUpdate != nil:
-			toolDone = u.ToolCallUpdate.ToolCallId == "call-1" && u.ToolCallUpdate.Status != nil && *u.ToolCallUpdate.Status == acpsdk.ToolCallStatusCompleted
+			st, ok := u.ToolCallUpdate.Status.Value()
+			toolDone = u.ToolCallUpdate.ToolCallId == "call-1" && ok && st == acpsdk.ToolCallStatusCompleted
 		}
 	}
 	if !thought || !toolStart || !toolDone {
@@ -1015,7 +1021,10 @@ func TestErrorMessagesCarryTheReason(t *testing.T) {
 				t.Errorf("code = %d, want %d", re.Code, tc.code)
 			}
 			cut := tc.data != "" || tc.dataPrefix != ""
-			data, _ := re.Data.(map[string]any)
+			var data map[string]any
+			if len(re.Data) > 0 {
+				_ = json.Unmarshal(re.Data, &data)
+			}
 			got, _ := data["error"].(string)
 			switch {
 			case !cut && re.Data != nil:
@@ -1067,7 +1076,8 @@ func TestErrorMessagesCarryTheReason(t *testing.T) {
 		// session whole, as for any other reason.
 		long := strings.Repeat("x", 2*maxErrorMessage)
 		re = wireError(t, func() error { _, err := h.prompt(acpsdk.SessionId(long), "x"); return err }())
-		data, _ := re.Data.(map[string]any)
+		var data map[string]any
+		_ = json.Unmarshal(re.Data, &data)
 		if got, _ := data["error"].(string); re.Code != -32002 || len(data) != 1 || !strings.Contains(got, `"`+long+`"`) || !strings.HasSuffix(re.Message, "…") {
 			t.Errorf("code = %d, data = %v, message = %q; want resource not found, cut, naming the session whole in data.error", re.Code, re.Data, re.Message)
 		}
@@ -1172,7 +1182,8 @@ func TestReasonErrorKeepsDataOnlyWhenCut(t *testing.T) {
 				}
 				return
 			}
-			data, ok := e.Data.(map[string]any)
+			var data map[string]any
+			ok := json.Unmarshal(e.Data, &data) == nil
 			if !strings.HasSuffix(e.Message, "…") || !ok || len(data) != 1 || data["error"] != tc.reason {
 				t.Errorf("message = %q, data = %#v; want a cut message and data {\"error\": the whole reason}", e.Message, e.Data)
 			}
@@ -1702,8 +1713,10 @@ func TestStagedToolIsPendingNotFailed(t *testing.T) {
 	}
 	status := map[acpsdk.ToolCallId]acpsdk.ToolCallStatus{}
 	for _, u := range h.client.updates {
-		if u.ToolCallUpdate != nil && u.ToolCallUpdate.Status != nil {
-			status[u.ToolCallUpdate.ToolCallId] = *u.ToolCallUpdate.Status
+		if u.ToolCallUpdate != nil {
+			if st, ok := u.ToolCallUpdate.Status.Value(); ok {
+				status[u.ToolCallUpdate.ToolCallId] = st
+			}
 		}
 	}
 	if status["call-s"] != acpsdk.ToolCallStatusPending || status["call-f"] != acpsdk.ToolCallStatusFailed {
@@ -1724,8 +1737,10 @@ func TestStagingFailureIsNotPending(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, u := range h.client.updates {
-		if u.ToolCallUpdate != nil && u.ToolCallUpdate.Status != nil && *u.ToolCallUpdate.Status != acpsdk.ToolCallStatusFailed {
-			t.Errorf("status = %q, want failed", *u.ToolCallUpdate.Status)
+		if u.ToolCallUpdate != nil {
+			if st, ok := u.ToolCallUpdate.Status.Value(); ok && st != acpsdk.ToolCallStatusFailed {
+				t.Errorf("status = %q, want failed", st)
+			}
 		}
 	}
 	if strings.Contains(h.client.text(), "Approval needed") {
@@ -1885,8 +1900,10 @@ func TestPreviewCardIsNotAnApproval(t *testing.T) {
 		t.Errorf("no preview pointer: %q", got)
 	}
 	for _, u := range h.client.updates {
-		if u.ToolCallUpdate != nil && u.ToolCallUpdate.Status != nil && *u.ToolCallUpdate.Status != acpsdk.ToolCallStatusCompleted {
-			t.Errorf("preview status = %q, want completed", *u.ToolCallUpdate.Status)
+		if u.ToolCallUpdate != nil {
+			if st, ok := u.ToolCallUpdate.Status.Value(); ok && st != acpsdk.ToolCallStatusCompleted {
+				t.Errorf("preview status = %q, want completed", st)
+			}
 		}
 	}
 }
@@ -2079,50 +2096,6 @@ func TestCancelledPromptIsNeverSubmitted(t *testing.T) {
 	}
 	if len(h.fleet.cancels) != 1 || h.fleet.cancels[0] != `conv-w {"scope":"turn","turn_id":"turn-w"}` {
 		t.Errorf("cancels = %q, want the running turn stopped", h.fleet.cancels)
-	}
-}
-
-// An ACP client that resends a prompt whose request is still open (a retry,
-// with the same messageId) must not stop the turn it retries. The SDK cancels
-// the first request's context the moment the resend arrives; fleet acp does
-// not take that as a Stop. The original streams on and answers with its own
-// outcome, and the resend, once it gets the session, is answered with the
-// replay of the same input: the message runs once, and nothing is stopped.
-func TestResendWhileRunningIsAReplayNotAStop(t *testing.T) {
-	started, release := make(chan struct{}), make(chan struct{})
-	var h *harness
-	h = newHarness(t, harnessOpts{turn: func(w *sseWriter, r *http.Request) {
-		if h.fleet.resent() {
-			replayAck(w, "completed", "conv-1")
-			return
-		}
-		heldTurn(w, r, "conv-1", "turn-1", started, release)
-	}})
-	sid := h.newSession(t)
-	mid := "res-B"
-	first := h.promptAsync(t, sid, "run the slow job", &mid, 1)
-	<-started
-	second := h.promptAsync(t, sid, "run the slow job", &mid, 2) // the client's retry
-	time.Sleep(stopWindow)
-	close(release)
-
-	r1, r2 := await(t, first, "the original prompt"), await(t, second, "the resend")
-	if r1.err != nil || r1.resp.StopReason != acpsdk.StopReasonEndTurn || r1.resp.UserMessageId == nil || *r1.resp.UserMessageId != mid || r1.resp.Usage == nil {
-		t.Errorf("original = %+v, %v; want its own end_turn, userMessageId %q and usage", r1.resp, r1.err, mid)
-	}
-	if r2.err != nil || r2.resp.StopReason != acpsdk.StopReasonEndTurn || r2.resp.UserMessageId == nil || *r2.resp.UserMessageId != mid {
-		t.Errorf("resend = %+v, %v; want end_turn echoing userMessageId %q", r2.resp, r2.err, mid)
-	}
-	if text := h.client.text(); !strings.Contains(text, "working and done") || !strings.Contains(text, "fleet already took this message from an earlier attempt (it is not run twice)") {
-		t.Errorf("text = %q, want the original's whole answer and the resend's replay note", text)
-	}
-	h.fleet.mu.Lock()
-	defer h.fleet.mu.Unlock()
-	if len(h.fleet.cancels) != 0 {
-		t.Errorf("the resend stopped the turn it retries: cancels = %q", h.fleet.cancels)
-	}
-	if len(h.fleet.chats) != 2 || h.fleet.chats[0].InputID != h.fleet.chats[1].InputID || h.fleet.chats[1].ConversationID != "conv-1" {
-		t.Errorf("chats = %+v, want the original and one resend of the same input into conv-1", h.fleet.chats)
 	}
 }
 
@@ -2740,14 +2713,6 @@ func TestRetryReusesTheIdempotencyKey(t *testing.T) {
 	if _, err := h.prompt(sid, "something else"); err != nil {
 		t.Fatal(err)
 	}
-	mid := "3f0c7a52-8a4e-4a57-9d0a-3c1f5b9e2d11"
-	resp, err := h.conn.Prompt(context.Background(), acpsdk.PromptRequest{SessionId: sid, MessageId: &mid, Prompt: []acpsdk.ContentBlock{acpsdk.TextBlock("y")}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if resp.UserMessageId == nil || *resp.UserMessageId != mid {
-		t.Errorf("userMessageId = %v, want the echoed messageId", resp.UserMessageId)
-	}
 	h.fleet.mu.Lock()
 	defer h.fleet.mu.Unlock()
 	k := func(i int) string { return h.fleet.chats[i].InputID }
@@ -2756,9 +2721,6 @@ func TestRetryReusesTheIdempotencyKey(t *testing.T) {
 	}
 	if k(2) == k(1) {
 		t.Error("a different prompt reused the retried prompt's key")
-	}
-	if !strings.HasPrefix(k(3), "acp-msg-") || !strings.HasSuffix(k(3), "-"+msgHash(mid)) {
-		t.Errorf("messageId key = %q", k(3))
 	}
 }
 
@@ -2832,12 +2794,20 @@ func TestAcceptedNoteForAReplay(t *testing.T) {
 // stopped it.
 func TestCancelWithdrawsAQueuedPrompt(t *testing.T) {
 	requested := make(chan struct{})
+	var calls int
 	h := newHarness(t, harnessOpts{turn: func(w *sseWriter, _ *http.Request) {
-		close(requested)
-		time.Sleep(100 * time.Millisecond) // the ack is slow to arrive
-		w.w.Header().Set("Content-Type", "application/json; charset=utf-8")
-		w.w.WriteHeader(http.StatusAccepted)
-		_, _ = io.WriteString(w.w, `{"queued":true,"input":{"id":"row-5","position":1},"conversation_id":"conv-b"}`)
+		calls++
+		if calls == 1 {
+			close(requested)
+			time.Sleep(100 * time.Millisecond) // the ack is slow to arrive
+			w.w.Header().Set("Content-Type", "application/json; charset=utf-8")
+			w.w.WriteHeader(http.StatusAccepted)
+			_, _ = io.WriteString(w.w, `{"queued":true,"input":{"id":"row-5","position":1,"state":"queued"},"conversation_id":"conv-b"}`)
+			return
+		}
+		w.emit("conversation.created", map[string]any{"conversation_id": "conv-b"})
+		w.emit("text.delta", map[string]any{"delta": "ran fresh"})
+		w.emit("turn.completed", map[string]any{})
 	}})
 	sid := h.newSession(t)
 	done := make(chan acpsdk.PromptResponse, 1)
@@ -2858,10 +2828,22 @@ func TestCancelWithdrawsAQueuedPrompt(t *testing.T) {
 		t.Fatal("prompt did not return")
 	}
 	h.fleet.mu.Lock()
-	defer h.fleet.mu.Unlock()
 	key := h.fleet.chats[0].InputID
-	if want := `conv-b {"input_id":"` + key + `","scope":"turn"}`; len(h.fleet.cancels) != 1 || h.fleet.cancels[0] != want {
-		t.Errorf("cancels = %q, want the queued input stopped by its key (%s)", h.fleet.cancels, want)
+	cancels := append([]string(nil), h.fleet.cancels...)
+	h.fleet.mu.Unlock()
+	if want := `conv-b {"input_id":"` + key + `","scope":"turn"}`; len(cancels) != 1 || cancels[0] != want {
+		t.Errorf("cancels = %q, want the queued input stopped by its key (%s)", cancels, want)
+	}
+	// After a confirmed Stop, sending the same text again must start a new
+	// turn under a fresh key rather than reusing the stopped input's key.
+	r2, err := h.prompt(sid, "do the risky thing")
+	if err != nil || r2.StopReason != acpsdk.StopReasonEndTurn {
+		t.Fatalf("resend after confirmed Stop = %+v, %v; want end_turn", r2, err)
+	}
+	h.fleet.mu.Lock()
+	defer h.fleet.mu.Unlock()
+	if len(h.fleet.chats) != 2 || h.fleet.chats[1].InputID == key {
+		t.Errorf("chats = %+v, want a fresh key after confirmed Stop (not %q)", h.fleet.chats, key)
 	}
 }
 
@@ -3014,25 +2996,14 @@ func TestUnresolvedKeysAreKeptPerPrompt(t *testing.T) {
 	}
 }
 
-// A client may number messageIds per session. fleet looks a first prompt's key
-// up per user, so the same messageId in two sessions must not share a key, or
-// the second session's prompt would be answered with the first one's replay.
-func TestMessageIdKeysAreScopedPerSession(t *testing.T) {
-	h := newHarness(t, harnessOpts{turn: func(w *sseWriter, _ *http.Request) {
-		w.emit("conversation", map[string]any{"id": "conv-" + randomID()})
-		w.emit("turn.completed", map[string]any{})
-	}})
-	mid := "1"
-	for range 2 {
-		sid := h.newSession(t)
-		if _, err := h.conn.Prompt(context.Background(), acpsdk.PromptRequest{SessionId: sid, MessageId: &mid, Prompt: []acpsdk.ContentBlock{acpsdk.TextBlock("hi")}}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	h.fleet.mu.Lock()
-	defer h.fleet.mu.Unlock()
-	if len(h.fleet.chats) != 2 || h.fleet.chats[0].InputID == h.fleet.chats[1].InputID {
-		t.Fatalf("the same messageId in two sessions shared a key: %+v", h.fleet.chats)
+// DeleteSession is not advertised in AgentCapabilities and answers method-not-found.
+func TestDeleteSessionIsMethodNotFound(t *testing.T) {
+	h := newHarness(t, harnessOpts{})
+	sid := h.newSession(t)
+	_, err := h.conn.DeleteSession(context.Background(), acpsdk.DeleteSessionRequest{SessionId: sid})
+	re := wireError(t, err)
+	if re.Code != -32601 {
+		t.Errorf("DeleteSession code = %d, want -32601 (method not found)", re.Code)
 	}
 }
 
@@ -3122,12 +3093,20 @@ func TestUnresolvedFirstPromptRetriesWithoutTheNewerConversation(t *testing.T) {
 // message they sent, whichever attempt fleet is running it under.
 func TestCancelStopsARunningReplayByKey(t *testing.T) {
 	requested := make(chan struct{})
+	var calls int
 	h := newHarness(t, harnessOpts{turn: func(w *sseWriter, _ *http.Request) {
-		close(requested)
-		time.Sleep(100 * time.Millisecond) // the ack is slow to arrive
-		w.w.Header().Set("Content-Type", "application/json; charset=utf-8")
-		w.w.WriteHeader(http.StatusOK)
-		_, _ = io.WriteString(w.w, `{"queued":true,"input":{"id":"row-1","position":1,"mode":"direct","state":"running"},"conversation_id":"conv-r"}`)
+		calls++
+		if calls == 1 {
+			close(requested)
+			time.Sleep(100 * time.Millisecond) // the ack is slow to arrive
+			w.w.Header().Set("Content-Type", "application/json; charset=utf-8")
+			w.w.WriteHeader(http.StatusOK)
+			_, _ = io.WriteString(w.w, `{"queued":true,"input":{"id":"row-1","position":1,"mode":"direct","state":"running"},"conversation_id":"conv-r"}`)
+			return
+		}
+		w.emit("conversation.created", map[string]any{"conversation_id": "conv-r"})
+		w.emit("text.delta", map[string]any{"delta": "ran fresh"})
+		w.emit("turn.completed", map[string]any{})
 	}})
 	sid := h.newSession(t)
 	done := make(chan acpsdk.PromptResponse, 1)
@@ -3148,13 +3127,25 @@ func TestCancelStopsARunningReplayByKey(t *testing.T) {
 		t.Fatal("prompt did not return")
 	}
 	h.fleet.mu.Lock()
-	defer h.fleet.mu.Unlock()
 	key := h.fleet.chats[0].InputID
-	if want := `conv-r {"input_id":"` + key + `","scope":"turn"}`; len(h.fleet.cancels) != 1 || h.fleet.cancels[0] != want {
-		t.Errorf("cancels = %q, want the running replay stopped by its key (%s)", h.fleet.cancels, want)
+	cancels := append([]string(nil), h.fleet.cancels...)
+	h.fleet.mu.Unlock()
+	if want := `conv-r {"input_id":"` + key + `","scope":"turn"}`; len(cancels) != 1 || cancels[0] != want {
+		t.Errorf("cancels = %q, want the running replay stopped by its key (%s)", cancels, want)
 	}
 	if strings.Contains(h.client.text(), "could not confirm") {
 		t.Errorf("an accepted Stop was reported unconfirmed: %q", h.client.text())
+	}
+	// After a confirmed Stop, sending the same text again must start a new
+	// turn under a fresh key rather than reusing the stopped input's key.
+	r2, err := h.prompt(sid, "send it")
+	if err != nil || r2.StopReason != acpsdk.StopReasonEndTurn {
+		t.Fatalf("resend after confirmed Stop = %+v, %v; want end_turn", r2, err)
+	}
+	h.fleet.mu.Lock()
+	defer h.fleet.mu.Unlock()
+	if len(h.fleet.chats) != 2 || h.fleet.chats[1].InputID == key {
+		t.Errorf("chats = %+v, want a fresh key after confirmed Stop (not %q)", h.fleet.chats, key)
 	}
 }
 
@@ -3282,11 +3273,6 @@ func TestCancelThenLostFirstAnswerIsUnconfirmed(t *testing.T) {
 	}
 }
 
-func msgHash(mid string) string {
-	sum := sha256.Sum256([]byte(mid))
-	return hex.EncodeToString(sum[:])
-}
-
 // A messageId of any length becomes a bounded key (it lands in a btree index
 // with a size limit), and the same messageId always maps to the same key.
 func TestLongMessageIdIsBoundedAndStable(t *testing.T) {
@@ -3342,36 +3328,6 @@ func TestPreLaunchStopFromAnotherSurfaceIsCancelled(t *testing.T) {
 	r, err := h.prompt(sid, "do it")
 	if err != nil || r.StopReason != acpsdk.StopReasonCancelled {
 		t.Fatalf("got %+v, %v; want stopReason cancelled", r, err)
-	}
-}
-
-// A prompt with a messageId that shares its text with an earlier, unresolved
-// text-only prompt must not wipe that prompt's retained key: the earlier
-// prompt's retry still reuses its own key, so fleet does not run it twice.
-func TestSameTextUnderAMessageIdKeepsTheOtherPromptsKey(t *testing.T) {
-	calls := 0
-	h := newHarness(t, harnessOpts{turn: func(w *sseWriter, _ *http.Request) {
-		calls++
-		if calls == 1 {
-			w.w.WriteHeader(http.StatusOK) // accepted, then the stream is lost
-			return
-		}
-		w.emit("conversation", map[string]any{"id": "c"})
-		w.emit("turn.completed", map[string]any{})
-	}})
-	sid := h.newSession(t)
-	_, _ = h.prompt(sid, "same text")
-	mid := "msg-B"
-	if _, err := h.conn.Prompt(context.Background(), acpsdk.PromptRequest{SessionId: sid, MessageId: &mid, Prompt: []acpsdk.ContentBlock{acpsdk.TextBlock("same text")}}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := h.prompt(sid, "same text"); err != nil {
-		t.Fatal(err)
-	}
-	h.fleet.mu.Lock()
-	defer h.fleet.mu.Unlock()
-	if a, retry := h.fleet.chats[0].InputID, h.fleet.chats[2].InputID; a != retry {
-		t.Fatalf("retry key = %q, want the lost prompt's own key %q", retry, a)
 	}
 }
 
@@ -3506,14 +3462,13 @@ func TestLiveReplayKeepsItsConversation(t *testing.T) {
 		}
 	}})
 	sid := h.newSession(t)
-	mid := "msg-A"
-	send := func(text string, id *string) {
-		_, _ = h.conn.Prompt(context.Background(), acpsdk.PromptRequest{SessionId: sid, MessageId: id, Prompt: []acpsdk.ContentBlock{acpsdk.TextBlock(text)}})
+	send := func(text string) {
+		_, _ = h.conn.Prompt(context.Background(), acpsdk.PromptRequest{SessionId: sid, Prompt: []acpsdk.ContentBlock{acpsdk.TextBlock(text)}})
 	}
-	send("prompt A", &mid)
-	send("prompt B", nil)
-	send("prompt A", &mid) // answered: running in conv-A
-	send("prompt A", &mid) // a later resend
+	send("prompt A")
+	send("prompt B")
+	send("prompt A") // answered: running in conv-A
+	send("prompt A") // a later resend
 	h.fleet.mu.Lock()
 	defer h.fleet.mu.Unlock()
 	if len(h.fleet.chats) != 4 {
@@ -3566,8 +3521,7 @@ func TestCancelledReplayIsNotResubmitted(t *testing.T) {
 		_, _ = io.WriteString(w.w, `{"queued":true,"input":{"id":"row-1","mode":"direct","state":"cancelled"},"conversation_id":"conv-c"}`)
 	}})
 	sid := h.newSession(t)
-	mid := "msg-c"
-	r, err := h.conn.Prompt(context.Background(), acpsdk.PromptRequest{SessionId: sid, MessageId: &mid, Prompt: []acpsdk.ContentBlock{acpsdk.TextBlock("send it")}})
+	r, err := h.conn.Prompt(context.Background(), acpsdk.PromptRequest{SessionId: sid, Prompt: []acpsdk.ContentBlock{acpsdk.TextBlock("send it")}})
 	if err != nil || r.StopReason != acpsdk.StopReasonEndTurn || !strings.Contains(h.client.text(), "send it again as a new message") {
 		t.Fatalf("got %+v, %v, text %q; want the not-run note", r, err, h.client.text())
 	}
@@ -3653,33 +3607,6 @@ func TestAcceptedStopOfATurnThatCompletedAnywaySaysSo(t *testing.T) {
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("prompt did not return")
-	}
-}
-
-// A prompt with a messageId whose outcome is unknown is not filed under its
-// text: a later, different text-only prompt with the same words gets its own
-// key and runs, rather than being answered with the messageId prompt's replay.
-func TestMessageIdKeyIsNotReusedForTheSameText(t *testing.T) {
-	calls := 0
-	h := newHarness(t, harnessOpts{turn: func(w *sseWriter, _ *http.Request) {
-		calls++
-		if calls == 1 {
-			w.w.WriteHeader(http.StatusOK) // accepted, then the stream is lost
-			return
-		}
-		w.emit("conversation", map[string]any{"id": "c"})
-		w.emit("turn.completed", map[string]any{})
-	}})
-	sid := h.newSession(t)
-	mid := "msg-1"
-	_, _ = h.conn.Prompt(context.Background(), acpsdk.PromptRequest{SessionId: sid, MessageId: &mid, Prompt: []acpsdk.ContentBlock{acpsdk.TextBlock("same words")}})
-	if _, err := h.prompt(sid, "same words"); err != nil {
-		t.Fatal(err)
-	}
-	h.fleet.mu.Lock()
-	defer h.fleet.mu.Unlock()
-	if k0, k1 := h.fleet.chats[0].InputID, h.fleet.chats[1].InputID; k0 == k1 {
-		t.Fatalf("the text-only prompt reused the messageId prompt's key %q", k0)
 	}
 }
 

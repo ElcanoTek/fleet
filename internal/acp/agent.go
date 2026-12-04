@@ -24,6 +24,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -806,7 +807,7 @@ func (a *Agent) Prompt(ctx context.Context, p acpsdk.PromptRequest) (acpsdk.Prom
 	if stopped() {
 		return acpsdk.PromptResponse{StopReason: acpsdk.StopReasonCancelled}, nil
 	}
-	key := idempotencyKey(p.MessageId, sess, message, earlier)
+	key := idempotencyKey(nil, sess, message, earlier)
 	return a.promptOnce(ctx, cancelCtx, p, sess, message, submitted, key)
 }
 
@@ -951,20 +952,13 @@ func (a *Agent) promptOnce(ctx, cancelCtx context.Context, p acpsdk.PromptReques
 	// refusal is definite only for this attempt, not the earlier one. A 409
 	// is the exception: it is fleet's answer about this very input.
 	keep := keepKey(streamErr, wasUnresolved)
-	// Only a prompt whose key came from its text is remembered by its text:
-	// a messageId prompt recovers through its own deterministic key, and
-	// filing it under the text would hand that key to a later, different
-	// text-only prompt with the same words (answering it as a replay).
 	textMsg := message
-	if p.MessageId != nil && strings.TrimSpace(*p.MessageId) != "" {
-		textMsg = ""
-	}
 	sess.clearUnsettled(textMsg, key)
 	if keep {
 		sess.setUnsettled(textMsg, key)
 	}
 
-	meta := map[string]any{"fleet.conversationId": convID}
+	meta, _ := acpsdk.NewMeta(map[string]any{"fleet.conversationId": convID})
 	var queued *chattui.QueuedError
 	isQueued := errors.As(streamErr, &queued)
 	if isQueued && (cancelCtx.Err() != nil || stopCtx.Err() != nil) {
@@ -987,8 +981,9 @@ func (a *Agent) promptOnce(ctx, cancelCtx context.Context, p acpsdk.PromptReques
 		// stopped, and it is not an unconfirmed stop either.
 		stopErr, stop.alreadyEnded = nil, true
 	}
-	sess.recordStop(key, textUnresolved, stoppedForGood(stop, stopErr))
-	sess.retainKey(textMsg, key, target, convID, keep && !stoppedForGood(stop, stopErr), stopErr, queued)
+	stoppedDefinite := stoppedForGood(stop, stopErr)
+	sess.recordStop(key, textUnresolved, stoppedDefinite)
+	sess.retainKey(textMsg, key, target, convID, keep && !stoppedDefinite, stoppedDefinite, stopErr, queued)
 	// A staged approval stays pending in fleet whatever ended the turn —
 	// cancelled, timed out or errored included — so its pointer goes out
 	// before any outcome.
@@ -1033,7 +1028,7 @@ func (a *Agent) promptOnce(ctx, cancelCtx context.Context, p acpsdk.PromptReques
 		// not run again). Say which, and where to follow it, instead of
 		// inviting a retry.
 		tr.send(acpsdk.UpdateAgentMessageText(acceptedNote(queued, a.conversationPointer(convID))))
-		return acpsdk.PromptResponse{StopReason: acpsdk.StopReasonEndTurn, Meta: meta, UserMessageId: p.MessageId}, nil
+		return acpsdk.PromptResponse{StopReason: acpsdk.StopReasonEndTurn, Meta: meta}, nil
 	}
 	if errors.Is(streamErr, context.Canceled) {
 		// Stopped from another fleet surface (the web chat's Stop, where these
@@ -1051,7 +1046,7 @@ func (a *Agent) promptOnce(ctx, cancelCtx context.Context, p acpsdk.PromptReques
 	if streamErr != nil {
 		return acpsdk.PromptResponse{}, requestError(streamErr)
 	}
-	resp := acpsdk.PromptResponse{StopReason: acpsdk.StopReasonEndTurn, Meta: meta, UserMessageId: p.MessageId}
+	resp := acpsdk.PromptResponse{StopReason: acpsdk.StopReasonEndTurn, Meta: meta}
 	if tr.usage != nil {
 		resp.Usage = tr.usage
 	}
@@ -1337,7 +1332,7 @@ func outcomeUnknown(err error) bool {
 // conversation that holds it — a replay may name one other than the
 // session's — so a later resend or a Stop by key goes where fleet can find
 // the input.
-func (s *session) retainKey(message, key, target, convID string, keep bool, stopErr error, queued *chattui.QueuedError) {
+func (s *session) retainKey(message, key, target, convID string, keep, stopped bool, stopErr error, queued *chattui.QueuedError) {
 	if !keep {
 		// Settled — including a lost answer whose Stop fleet confirmed:
 		// the text key goes, or a later prompt with the same text (as the
@@ -1349,8 +1344,9 @@ func (s *session) retainKey(message, key, target, convID string, keep bool, stop
 		s.setUnsettled(message, key)
 	}
 	s.settle(key, target, keep || stopErr != nil)
-	if queued != nil && convID != "" && (queued.State == "running" || queued.State == "queued" || queued.State == "injected") {
+	if !stopped && queued != nil && convID != "" && (queued.State == "running" || queued.State == "queued" || queued.State == "injected") {
 		s.settle(key, convID, true)
+		s.setUnsettled(message, key)
 	}
 }
 
@@ -1469,6 +1465,10 @@ func (a *Agent) approvalPointer(convID, approvalID, tool string) string {
 // Unsupported methods. Initialize does not advertise them, so a conforming
 // client never calls them; if one does, it gets a clear method-not-found.
 
+func (a *Agent) DeleteSession(context.Context, acpsdk.DeleteSessionRequest) (acpsdk.DeleteSessionResponse, error) {
+	return acpsdk.DeleteSessionResponse{}, acpsdk.NewMethodNotFound(acpsdk.AgentMethodSessionDelete)
+}
+
 func (a *Agent) Logout(context.Context, acpsdk.LogoutRequest) (acpsdk.LogoutResponse, error) {
 	return acpsdk.LogoutResponse{}, acpsdk.NewMethodNotFound(acpsdk.AgentMethodLogout)
 }
@@ -1546,7 +1546,11 @@ func reasonError(kind func(data any) *acpsdk.RequestError, reason string) *acpsd
 // resourceNotFound is ACP's resource_not_found (-32002), shaped like
 // acp-go-sdk's constructors, which have none for it.
 func resourceNotFound(data any) *acpsdk.RequestError {
-	return &acpsdk.RequestError{Code: -32002, Message: "Resource not found", Data: data}
+	var raw json.RawMessage
+	if data != nil {
+		raw, _ = json.Marshal(data)
+	}
+	return &acpsdk.RequestError{Code: -32002, Message: "Resource not found", Data: raw}
 }
 
 // maxErrorMessage bounds an error's message, in runes. fleet acp's own fix-it

@@ -2,6 +2,7 @@ package acp
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
@@ -146,7 +147,7 @@ func (a *Agent) readLinked(ctx context.Context, sid acpsdk.SessionId, l *acpsdk.
 	if ctx.Err() != nil {
 		return "", stoppedNote(ctx), false
 	}
-	size := -1 // unknown
+	var size int64 = -1 // unknown
 	if fi, err := os.Stat(path); err == nil {
 		switch {
 		case fi.IsDir():
@@ -154,23 +155,23 @@ func (a *Agent) readLinked(ctx context.Context, sid acpsdk.SessionId, l *acpsdk.
 		case !fi.Mode().IsRegular():
 			return "", "it is not a regular file", false
 		}
-		size = int(fi.Size())
+		size = fi.Size()
 	} else if l.Size != nil && *l.Size > 0 {
 		// Not on this machine (a buffer never saved, say): the client may
 		// hold it, and its link may say how large it is. A size of 0 is
 		// taken as unknown: a client may send it for a buffer it never sized.
 		size = *l.Size
 	}
-	if size > linkedFileReadMax {
-		return "", fmt.Sprintf("it is %s, and fleet acp reads linked files of up to %s", sizeText(size), sizeText(linkedFileReadMax)), false
+	if size > int64(linkedFileReadMax) {
+		return "", fmt.Sprintf("it is %s, and fleet acp reads linked files of up to %s", sizeText(size), sizeText(int64(linkedFileReadMax))), false
 	}
-	if size > budget && budget < linkedFilesFloor {
+	if size > int64(budget) && budget < linkedFilesFloor {
 		return "", budgetNote(), false
 	}
 	// Every read is bounded in lines, a file's size on disk included: the
 	// client answers with its buffer, unsaved edits and all, which can be far
 	// larger than the disk's copy, and the text is cut to limit below anyway.
-	lines := linkedFileLines
+	lines := int64(linkedFileLines)
 	req := acpsdk.ReadTextFileRequest{SessionId: sid, Path: path, Limit: &lines}
 	resp, err := a.files.ReadTextFile(ctx, req)
 	if err != nil {
@@ -191,17 +192,17 @@ func (a *Agent) readLinked(ctx context.Context, sid acpsdk.SessionId, l *acpsdk.
 	if limit < linkedFilesFloor {
 		return "", budgetNote(), false
 	}
-	of := "of " + sizeText(len(text))
+	of := "of " + sizeText(int64(len(text)))
 	if strings.Count(text, "\n") >= linkedFileLines-1 {
 		of = "of a longer file" // the answer may stop short of the file's end
 	}
 	cut := cutAt(text, limit)
 	if limit == linkedFileCut {
 		return cut, fmt.Sprintf("the first %s %s: fleet acp includes up to %s of a linked file",
-			sizeText(len(cut)), of, sizeText(linkedFileCut)), true
+			sizeText(int64(len(cut))), of, sizeText(int64(linkedFileCut))), true
 	}
 	return cut, fmt.Sprintf("the first %s %s: fleet acp includes up to %s of linked files in one message",
-		sizeText(len(cut)), of, sizeText(linkedFilesBudget)), true
+		sizeText(int64(len(cut))), of, sizeText(int64(linkedFilesBudget))), true
 }
 
 // stoppedNote is why a file is not included once ctx has ended: the wait ran
@@ -222,14 +223,17 @@ func clientError(err error) string {
 		return err.Error()
 	}
 	detail := ""
-	switch d := re.Data.(type) {
-	case string:
-		detail = d
-	case map[string]any:
-		for _, k := range []string{"error", "message", "details"} {
-			if v, ok := d[k].(string); ok && v != "" {
-				detail = v
-				break
+	if len(re.Data) > 0 {
+		var s string
+		var m map[string]any
+		if json.Unmarshal(re.Data, &s) == nil {
+			detail = s
+		} else if json.Unmarshal(re.Data, &m) == nil {
+			for _, k := range []string{"error", "message", "details"} {
+				if v, ok := m[k].(string); ok && v != "" {
+					detail = v
+					break
+				}
 			}
 		}
 	}
@@ -240,7 +244,7 @@ func clientError(err error) string {
 }
 
 func budgetNote() string {
-	return fmt.Sprintf("this message already carries %s of linked files, the most fleet acp sends", sizeText(linkedFilesBudget))
+	return fmt.Sprintf("this message already carries %s of linked files, the most fleet acp sends", sizeText(int64(linkedFilesBudget)))
 }
 
 // linksLocalFile reports whether any block is a link to a local file.
@@ -301,7 +305,7 @@ func cutAt(text string, limit int) string {
 // sizeText is n bytes as a person reads a size: "512 bytes", "100 KB",
 // "1.5 MB". KB and MB are 1024 and 1024² bytes, and both round up, so a
 // size over a limit never reads as the limit.
-func sizeText(n int) string {
+func sizeText(n int64) string {
 	switch {
 	case n < 1<<10:
 		return fmt.Sprintf("%d bytes", n)

@@ -55,8 +55,8 @@ func TestTranslatorReplaysRecordedContract(t *testing.T) {
 					text.WriteString(u.AgentMessageChunk.Content.Text.Text)
 				case u.ToolCall != nil:
 					started[string(u.ToolCall.ToolCallId)] = u.ToolCall.Title
-				case u.ToolCallUpdate != nil && u.ToolCallUpdate.Status != nil:
-					final[string(u.ToolCallUpdate.ToolCallId)] = *u.ToolCallUpdate.Status
+				case u.ToolCallUpdate != nil && u.ToolCallUpdate.Status.Ptr() != nil:
+					final[string(u.ToolCallUpdate.ToolCallId)] = *u.ToolCallUpdate.Status.Ptr()
 				}
 			}
 
