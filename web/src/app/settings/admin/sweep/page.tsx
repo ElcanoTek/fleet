@@ -226,24 +226,33 @@ export default function AdminSweepPage() {
     setPausing(true);
     setPauseFeedback(null);
     try {
-      const res = await sendJSON<SweepPauseResult>("/api/admin/sweep/pause", "POST", {
-        items: items.map((c) => ({ kind: c.kind, id: c.id })),
-        reason: useReason,
-        pin_note: pinNote,
-        note_text: pinNote ? (customNote ?? noteText).trim() : "",
-      });
-      if (res) {
-        const pinned = res.results.filter((r) => r.note_pinned).length;
-        const msg =
-          res.failed_count > 0
-            ? tr("Paused {0} item(s) ({1} failed, {2} note(s) pinned).", [
-                res.paused_count,
-                res.failed_count,
-                pinned,
-              ])
-            : tr("Paused {0} item(s) ({1} note(s) pinned).", [res.paused_count, pinned]);
-        setPauseFeedback({ text: msg, error: res.failed_count > 0 });
+      const BATCH_SIZE = 100;
+      let totalPaused = 0;
+      let totalFailed = 0;
+      let totalPinned = 0;
+      for (let i = 0; i < items.length; i += BATCH_SIZE) {
+        const chunk = items.slice(i, i + BATCH_SIZE);
+        const res = await sendJSON<SweepPauseResult>("/api/admin/sweep/pause", "POST", {
+          items: chunk.map((c) => ({ kind: c.kind, id: c.id })),
+          reason: useReason,
+          pin_note: pinNote,
+          note_text: pinNote ? (customNote ?? noteText).trim() : "",
+        });
+        if (res) {
+          totalPaused += res.paused_count;
+          totalFailed += res.failed_count;
+          totalPinned += res.results.filter((r) => r.note_pinned).length;
+        }
       }
+      const msg =
+        totalFailed > 0
+          ? tr("Paused {0} item(s) ({1} failed, {2} note(s) pinned).", [
+              totalPaused,
+              totalFailed,
+              totalPinned,
+            ])
+          : tr("Paused {0} item(s) ({1} note(s) pinned).", [totalPaused, totalPinned]);
+      setPauseFeedback({ text: msg, error: totalFailed > 0 });
       setSelected(new Set());
       reloadSweep();
     } catch (e) {

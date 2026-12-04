@@ -74,10 +74,11 @@ func (s *Server) handleAdminSweepPause(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		Items    []store.SweepPauseItem `json:"items"`
-		Reason   string                 `json:"reason"`
-		PinNote  *bool                  `json:"pin_note"`
-		NoteText string                 `json:"note_text"`
+		Items               []store.SweepPauseItem `json:"items"`
+		Reason              string                 `json:"reason"`
+		PinNote             *bool                  `json:"pin_note"`
+		NoteText            string                 `json:"note_text"`
+		ReplaceExistingNote bool                   `json:"replace_existing_note"`
 	}
 	if !decodeJSONBody(w, r, &body) {
 		return
@@ -99,10 +100,11 @@ func (s *Server) handleAdminSweepPause(w http.ResponseWriter, r *http.Request) {
 		pinNote = *body.PinNote
 	}
 	res, err := st.AdminSweepPause(r.Context(), s.adminActor(r), store.AdminSweepPauseRequest{
-		Items:    body.Items,
-		Reason:   body.Reason,
-		PinNote:  pinNote,
-		NoteText: body.NoteText,
+		Items:               body.Items,
+		Reason:              body.Reason,
+		PinNote:             pinNote,
+		NoteText:            body.NoteText,
+		ReplaceExistingNote: body.ReplaceExistingNote,
 	})
 	if err != nil {
 		adminChatError(w, r, err)

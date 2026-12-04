@@ -247,7 +247,15 @@ the key ID, the account's ID or its email: what it spent still counts. A
 deleted account can show twice, once for its tasks (under its ID) and once for
 its chats (under its email). **Team Adoption** marks a deleted account's rows
 the same way. **Settings → Admin** also has a
-**Prompt cache efficiency** panel by date and by user.
+**Prompt cache efficiency** panel by date and by user, and a **Task sweep**
+page (**Settings → Admin → Task sweep**) that runs a read-only 14-day scan of
+active chat patrols and recurring scheduled tasks to flag failing,
+approval-blocked, duplicate, simulation/test, or high-burn unattended work.
+From **Task sweep**, an administrator can pause one item or a selected batch
+with an audit reason; pausing a recurring task cancels its future scheduled
+runs and parks the lineage, and pausing a patrol can pin a polite
+credits/usage-limits note above the user's chat (preserving any existing
+pinned note unless replacement is requested).
 
 **Download CSV** saves the table for the range and grouping on screen, with a
 TOTAL row, in a file named for the grouping and the first and last UTC day it

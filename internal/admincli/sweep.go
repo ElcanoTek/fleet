@@ -165,6 +165,7 @@ func sweepPause(argv []string, out, errOut io.Writer) int {
 	reason := fs.String("reason", "", "operator reason (required; recorded in audit log and chat notice)")
 	note := fs.String("note", "", "custom pinned note for paused patrol chats (default: polite credits/usage-limits note)")
 	noNote := fs.Bool("no-note", false, "do not pin a chat note on paused patrols")
+	replaceNote := fs.Bool("replace-note", false, "replace an existing pinned note on paused patrol chats (default preserves existing notes)")
 	as := fs.String("as", "", "operator name/email recorded in chat.admin_actions")
 	dryRun := fs.Bool("dry-run", false, "preview without making changes")
 	yes := fs.Bool("yes", false, "execute the pause (without --yes, prints a preview)")
@@ -258,16 +259,23 @@ func sweepPause(argv []string, out, errOut io.Writer) int {
 	}
 
 	res, err := st.AdminSweepPause(context.Background(), cliAdminActor(*as), store.AdminSweepPauseRequest{
-		Items:    items,
-		Reason:   *reason,
-		PinNote:  pinNote,
-		NoteText: strings.TrimSpace(*note),
+		Items:               items,
+		Reason:              *reason,
+		PinNote:             pinNote,
+		NoteText:            strings.TrimSpace(*note),
+		ReplaceExistingNote: *replaceNote,
 	})
 	if err != nil {
 		return errf(1, "sweep pause: %v", err)
 	}
 	if *asJSON {
-		return writeJSONOut(out, res)
+		if code := writeJSONOut(out, res); code != 0 {
+			return code
+		}
+		if res.FailedCount > 0 {
+			return 1
+		}
+		return 0
 	}
 	fmt.Fprintf(out, "Paused %d item(s) (%d failed):\n", res.PausedCount, res.FailedCount)
 	for _, r := range res.Results {
@@ -280,6 +288,8 @@ func sweepPause(argv []string, out, errOut io.Writer) int {
 		extra := ""
 		if r.NotePinned {
 			extra += " · note pinned"
+		} else if r.NoteSkippedExisting {
+			extra += " · existing note preserved"
 		}
 		if r.CancelledRuns > 0 {
 			extra += fmt.Sprintf(" · %d scheduled run(s) cancelled", r.CancelledRuns)

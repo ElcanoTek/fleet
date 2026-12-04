@@ -114,23 +114,25 @@ type SweepPauseItem struct {
 // AdminSweepPauseRequest pauses one or more patrols / recurring tasks politely
 // and optionally pins a note on each paused patrol's chat.
 type AdminSweepPauseRequest struct {
-	Items    []SweepPauseItem `json:"items"`
-	Reason   string           `json:"reason"`
-	PinNote  bool             `json:"pin_note"`
-	NoteText string           `json:"note_text,omitempty"`
+	Items               []SweepPauseItem `json:"items"`
+	Reason              string           `json:"reason"`
+	PinNote             bool             `json:"pin_note"`
+	NoteText            string           `json:"note_text,omitempty"`
+	ReplaceExistingNote bool             `json:"replace_existing_note,omitempty"`
 }
 
 // SweepPauseItemResult is the per-item outcome of AdminSweepPause.
 type SweepPauseItemResult struct {
-	Kind          string `json:"kind"`
-	ID            string `json:"id"`
-	Title         string `json:"title,omitempty"`
-	OwnerEmail    string `json:"owner_email,omitempty"`
-	Paused        bool   `json:"paused"`
-	AlreadyPaused bool   `json:"already_paused,omitempty"`
-	NotePinned    bool   `json:"note_pinned,omitempty"`
-	CancelledRuns int    `json:"cancelled_runs,omitempty"`
-	Error         string `json:"error,omitempty"`
+	Kind                string `json:"kind"`
+	ID                  string `json:"id"`
+	Title               string `json:"title,omitempty"`
+	OwnerEmail          string `json:"owner_email,omitempty"`
+	Paused              bool   `json:"paused"`
+	AlreadyPaused       bool   `json:"already_paused,omitempty"`
+	NotePinned          bool   `json:"note_pinned,omitempty"`
+	NoteSkippedExisting bool   `json:"note_skipped_existing,omitempty"`
+	CancelledRuns       int    `json:"cancelled_runs,omitempty"`
+	Error               string `json:"error,omitempty"`
 }
 
 // AdminSweepPauseResult summarizes a batch pause.
@@ -293,10 +295,18 @@ func (s *Store) AdminSweepDeadWork(ctx context.Context, opts SweepOptions) (Swee
 		return rep.Candidates[i].ID < rep.Candidates[j].ID
 	})
 
+	seenSpendConv := make(map[string]bool)
 	for _, c := range rep.Candidates {
 		if len(c.Signals) > 0 {
 			rep.FlaggedCount++
-			rep.FlaggedSpendUSD += c.SpendUSD
+			if c.ConversationID != "" {
+				if !seenSpendConv[c.ConversationID] {
+					seenSpendConv[c.ConversationID] = true
+					rep.FlaggedSpendUSD += c.SpendUSD
+				}
+			} else {
+				rep.FlaggedSpendUSD += c.SpendUSD
+			}
 		}
 	}
 	rep.FlaggedSpendUSD = math.Round(rep.FlaggedSpendUSD*100) / 100
@@ -613,38 +623,105 @@ func (s *Store) AdminPauseRecurringTask(ctx context.Context, a AdminActor, idOrL
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	// Resolve the matching lineage.
+	// Resolve the matching lineage: exact match first, otherwise require an
+	// unambiguous 8+ char prefix matching exactly one distinct lineage.
 	ownerJoin := ""
 	ownerExpr := "''"
 	if hasCoreUsers {
 		ownerJoin = "LEFT JOIN core.users u ON u.id = t.created_by"
 		ownerExpr = "COALESCE(LOWER(BTRIM(u.email)), '')"
 	}
-	var lineage, title, ownerEmail string
-	var latestID string
+	var lineage string
+	err = tx.QueryRowContext(ctx, `
+		SELECT COALESCE(NULLIF(lineage_id, ''), NULLIF(name, ''), id::text) AS grp
+		  FROM sched.tasks
+		 WHERE recurrence IS NOT NULL AND BTRIM(recurrence) <> ''
+		   AND (lineage_id = $1 OR name = $1 OR id::text = $1)
+		 LIMIT 1
+	`, key).Scan(&lineage)
+	if errors.Is(err, sql.ErrNoRows) {
+		if len(key) < MinChatScheduleIDPrefix {
+			return AdminPauseTaskResult{}, fmt.Errorf("recurring task %q not found", key)
+		}
+		pRows, qErr := tx.QueryContext(ctx, `
+			SELECT DISTINCT COALESCE(NULLIF(lineage_id, ''), NULLIF(name, ''), id::text) AS grp
+			  FROM sched.tasks
+			 WHERE recurrence IS NOT NULL AND BTRIM(recurrence) <> ''
+			   AND (lineage_id LIKE $1 || '%' OR id::text LIKE $1 || '%')
+			 LIMIT 2
+		`, key)
+		if qErr != nil {
+			return AdminPauseTaskResult{}, fmt.Errorf("resolve recurring task prefix %q: %w", key, qErr)
+		}
+		var matches []string
+		for pRows.Next() {
+			var g string
+			if sErr := pRows.Scan(&g); sErr != nil {
+				_ = pRows.Close()
+				return AdminPauseTaskResult{}, sErr
+			}
+			matches = append(matches, g)
+		}
+		if rErr := pRows.Err(); rErr != nil {
+			_ = pRows.Close()
+			return AdminPauseTaskResult{}, rErr
+		}
+		_ = pRows.Close()
+		switch len(matches) {
+		case 0:
+			return AdminPauseTaskResult{}, fmt.Errorf("recurring task %q not found", key)
+		case 1:
+			lineage = matches[0]
+		default:
+			return AdminPauseTaskResult{}, fmt.Errorf("recurring task prefix %q is ambiguous (matches multiple lineages); pass a longer ID", key)
+		}
+	} else if err != nil {
+		return AdminPauseTaskResult{}, fmt.Errorf("resolve recurring task %q: %w", key, err)
+	}
+
+	// Lock every row in this lineage first so a finishing occurrence cannot
+	// spawn a successor between our cancellation and park updates.
+	lockRows, err := tx.QueryContext(ctx, `
+		SELECT id::text
+		  FROM sched.tasks
+		 WHERE COALESCE(NULLIF(lineage_id, ''), NULLIF(name, ''), id::text) = $1
+		 ORDER BY id
+		 FOR UPDATE
+	`, lineage)
+	if err != nil {
+		return AdminPauseTaskResult{}, fmt.Errorf("lock recurring task lineage %q: %w", lineage, err)
+	}
+	for lockRows.Next() {
+		var _id string
+		if err := lockRows.Scan(&_id); err != nil {
+			_ = lockRows.Close()
+			return AdminPauseTaskResult{}, err
+		}
+	}
+	if err := lockRows.Err(); err != nil {
+		_ = lockRows.Close()
+		return AdminPauseTaskResult{}, err
+	}
+	_ = lockRows.Close()
+
+	var latestID, title, ownerEmail string
 	var wasParked bool
-	resolveQ := fmt.Sprintf(`
-		SELECT COALESCE(NULLIF(t.lineage_id, ''), NULLIF(t.name, ''), t.id::text) AS grp,
-		       t.id::text,
+	metaQ := fmt.Sprintf(`
+		SELECT t.id::text,
 		       COALESCE(NULLIF(BTRIM(t.title), ''), NULLIF(BTRIM(t.name), ''), LEFT(t.prompt, 60)),
 		       %s,
 		       t.recurrence_parked_at IS NOT NULL
 		  FROM sched.tasks t
 		  %s
-		 WHERE t.recurrence IS NOT NULL AND BTRIM(t.recurrence) <> ''
-		   AND (t.lineage_id = $1 OR t.name = $1 OR t.id::text = $1
-		        OR (LENGTH($1) >= 8 AND (t.lineage_id LIKE $1 || '%%' OR t.id::text LIKE $1 || '%%')))
+		 WHERE COALESCE(NULLIF(t.lineage_id, ''), NULLIF(t.name, ''), t.id::text) = $1
 		 ORDER BY t.created_at DESC
 		 LIMIT 1
 	`, ownerExpr, ownerJoin)
-	if err := tx.QueryRowContext(ctx, resolveQ, key).Scan(&lineage, &latestID, &title, &ownerEmail, &wasParked); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return AdminPauseTaskResult{}, fmt.Errorf("recurring task %q not found", key)
-		}
-		return AdminPauseTaskResult{}, fmt.Errorf("resolve recurring task %q: %w", key, err)
+	if err := tx.QueryRowContext(ctx, metaQ, lineage).Scan(&latestID, &title, &ownerEmail, &wasParked); err != nil {
+		return AdminPauseTaskResult{}, fmt.Errorf("read recurring task metadata %q: %w", lineage, err)
 	}
 
-	// Cancel any future scheduled/pending occurrences in this lineage and mark them parked.
+	// Cancel any future scheduled/pending occurrences in this locked lineage.
 	res, err := tx.ExecContext(ctx, `
 		UPDATE sched.tasks
 		   SET status = 'cancelled',
@@ -660,15 +737,18 @@ func (s *Store) AdminPauseRecurringTask(ctx context.Context, a AdminActor, idOrL
 	}
 	cancelled, _ := res.RowsAffected()
 
-	// Ensure the latest row is also marked parked + spawned so recurrence reconciliation won't respawn it.
+	// Mark every unspawned row and the latest row in this locked lineage as
+	// spawned + parked so neither a finishing run nor recurrence reconciliation
+	// can spawn a successor.
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE sched.tasks
 		   SET recurrence_spawned = TRUE,
 		       recurrence_parked_at = COALESCE(recurrence_parked_at, now()),
 		       recurrence_parked_reason = $2
-		 WHERE id::text = $1
-	`, latestID, why); err != nil {
-		return AdminPauseTaskResult{}, fmt.Errorf("park latest occurrence: %w", err)
+		 WHERE COALESCE(NULLIF(lineage_id, ''), NULLIF(name, ''), id::text) = $1
+		   AND (NOT recurrence_spawned OR id::text = $3)
+	`, lineage, why, latestID); err != nil {
+		return AdminPauseTaskResult{}, fmt.Errorf("park lineage occurrences: %w", err)
 	}
 
 	if err := recordAdminAction(ctx, tx, a, "task_pause", "", lineage, why, fmt.Sprintf("cancelled %d scheduled run(s)", cancelled)); err != nil {
@@ -744,9 +824,18 @@ func (s *Store) AdminSweepPause(ctx context.Context, a AdminActor, req AdminSwee
 				if noteText == "" {
 					noteText = DefaultSweepPauseNoteGeneric(res.Title, why)
 				}
-				if _, err := s.AdminSetNote(ctx, a, before.ConversationID, noteText); err != nil {
-					res.Error = fmt.Sprintf("paused, but pinning note failed: %v", err)
-					out.FailedCount++
+				var expect *int64
+				if !req.ReplaceExistingNote {
+					zero := int64(0)
+					expect = &zero
+				}
+				if _, err := s.AdminSetNoteIfUnchanged(ctx, a, before.ConversationID, noteText, expect); err != nil {
+					if errors.Is(err, ErrAdminNoteChanged) {
+						res.NoteSkippedExisting = true
+					} else {
+						res.Error = fmt.Sprintf("paused, but pinning note failed: %v", err)
+						out.FailedCount++
+					}
 				} else {
 					res.NotePinned = true
 				}
