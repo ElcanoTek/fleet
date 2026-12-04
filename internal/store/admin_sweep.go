@@ -328,8 +328,10 @@ func (s *Store) sweepActivePatrols(ctx context.Context, opts SweepOptions, cutof
 		         WHERE r.schedule_id = cs.id AND r.fired_at >= $1 AND r.outcome = 'queued') AS queued_win,
 		       (SELECT COUNT(*) FROM sched.chat_schedule_runs r
 		         WHERE r.schedule_id = cs.id AND r.fired_at >= $1 AND r.outcome = 'busy') AS busy_win,
-		       (SELECT COUNT(*) FROM turns t
-		         WHERE t.conversation_id = cs.conversation_id AND t.started_at >= $2 AND t.status = 'error') AS err_turns_win,
+		       (SELECT COUNT(*) FROM sched.chat_schedule_runs r
+		          JOIN chat_input_queue q ON q.id = r.input_id
+		          JOIN turns t ON t.turn_id = q.turn_id
+		         WHERE r.schedule_id = cs.id AND r.fired_at >= $1 AND r.input_id <> '' AND t.status = 'error') AS err_turns_win,
 		       COALESCE((SELECT SUM(tm.cost_usd) FROM turn_metrics tm
 		         WHERE tm.conversation_id = cs.conversation_id AND tm.completed_at >= $2), 0) AS spend_win,
 		       (SELECT COUNT(*) FROM approvals a
@@ -483,7 +485,7 @@ func (s *Store) sweepRecurringTasks(ctx context.Context, opts SweepOptions, cuto
 		                          AND t.run_outcome IS NOT NULL
 		                          AND t.run_outcome NOT IN ('', 'ok')
 		                          AND COALESCE(t.completed_at, t.created_at) >= $1) AS bad_outcome_win,
-		       COALESCE(MAX(t.skip_count), 0) AS max_skips,
+		       COALESCE(MAX(t.skip_count) FILTER (WHERE t.last_skip_at >= $1), 0) AS max_skips,
 		       BOOL_OR(t.recurrence_parked_at IS NOT NULL) AS is_parked,
 		       COALESCE(FLOOR(EXTRACT(EPOCH FROM MAX(COALESCE(t.completed_at, t.started_at, t.created_at))))::bigint, 0) AS last_ts
 		  FROM sched.tasks t
@@ -679,12 +681,13 @@ func (s *Store) AdminPauseRecurringTask(ctx context.Context, a AdminActor, idOrL
 		return AdminPauseTaskResult{}, fmt.Errorf("resolve recurring task %q: %w", key, err)
 	}
 
-	// Lock every row in this lineage first so a finishing occurrence cannot
-	// spawn a successor between our cancellation and park updates.
+	// Lock every recurring row in this lineage first so a finishing occurrence
+	// cannot spawn a successor between our cancellation and park updates.
 	lockRows, err := tx.QueryContext(ctx, `
 		SELECT id::text
 		  FROM sched.tasks
 		 WHERE COALESCE(NULLIF(lineage_id, ''), NULLIF(name, ''), id::text) = $1
+		   AND recurrence IS NOT NULL AND BTRIM(recurrence) <> ''
 		 ORDER BY id
 		 FOR UPDATE
 	`, lineage)
@@ -714,6 +717,7 @@ func (s *Store) AdminPauseRecurringTask(ctx context.Context, a AdminActor, idOrL
 		  FROM sched.tasks t
 		  %s
 		 WHERE COALESCE(NULLIF(t.lineage_id, ''), NULLIF(t.name, ''), t.id::text) = $1
+		   AND t.recurrence IS NOT NULL AND BTRIM(t.recurrence) <> ''
 		 ORDER BY t.created_at DESC
 		 LIMIT 1
 	`, ownerExpr, ownerJoin)
@@ -721,7 +725,8 @@ func (s *Store) AdminPauseRecurringTask(ctx context.Context, a AdminActor, idOrL
 		return AdminPauseTaskResult{}, fmt.Errorf("read recurring task metadata %q: %w", lineage, err)
 	}
 
-	// Cancel any future scheduled/pending occurrences in this locked lineage.
+	// Cancel any future scheduled/pending recurring occurrences in this locked
+	// lineage (excluding independent one-time reruns that cleared recurrence).
 	res, err := tx.ExecContext(ctx, `
 		UPDATE sched.tasks
 		   SET status = 'cancelled',
@@ -730,6 +735,7 @@ func (s *Store) AdminPauseRecurringTask(ctx context.Context, a AdminActor, idOrL
 		       recurrence_parked_at = COALESCE(recurrence_parked_at, now()),
 		       recurrence_parked_reason = $2
 		 WHERE COALESCE(NULLIF(lineage_id, ''), NULLIF(name, ''), id::text) = $1
+		   AND recurrence IS NOT NULL AND BTRIM(recurrence) <> ''
 		   AND status IN ('scheduled', 'pending')
 	`, lineage, why)
 	if err != nil {
@@ -737,15 +743,16 @@ func (s *Store) AdminPauseRecurringTask(ctx context.Context, a AdminActor, idOrL
 	}
 	cancelled, _ := res.RowsAffected()
 
-	// Mark every unspawned row and the latest row in this locked lineage as
-	// spawned + parked so neither a finishing run nor recurrence reconciliation
-	// can spawn a successor.
+	// Mark every unspawned recurring row and the latest row in this locked
+	// lineage as spawned + parked so neither a finishing run nor recurrence
+	// reconciliation can spawn a successor.
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE sched.tasks
 		   SET recurrence_spawned = TRUE,
 		       recurrence_parked_at = COALESCE(recurrence_parked_at, now()),
 		       recurrence_parked_reason = $2
 		 WHERE COALESCE(NULLIF(lineage_id, ''), NULLIF(name, ''), id::text) = $1
+		   AND recurrence IS NOT NULL AND BTRIM(recurrence) <> ''
 		   AND (NOT recurrence_spawned OR id::text = $3)
 	`, lineage, why, latestID); err != nil {
 		return AdminPauseTaskResult{}, fmt.Errorf("park lineage occurrences: %w", err)
