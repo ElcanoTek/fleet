@@ -19,7 +19,7 @@ import { t as tr } from "@/app/lib/i18n";
 import { signOut } from "@/app/shared/signOut";
 import { getBootstrap } from "@/app/lib/bootstrap";
 import type { Dispatch, SetStateAction } from "react";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { deriveConversationTitle } from "@/app/lib/title";
 import {
   currentDefaultModel,
@@ -216,7 +216,6 @@ import {
   approvalResumeFollowSettledMs,
   useTurnStream,
   type TurnStreamDeps,
-  type UseTurnStream,
 } from "./useTurnStream";
 import { readChatSession, writeChatSession } from "./chatSessionStore";
 import { takeChatHandoff, type ChatHandoff } from "@/app/shared/sidebar/chatHandoff";
@@ -834,17 +833,6 @@ export function ChatExperience({
   const [selectedPersona, setSelectedPersona] = useState<string>(
     () => restoredSession?.selectedPersona ?? "",
   );
-  // Seeded from the rehydrated snapshot so closure reads on the very first
-  // render (streamTurn callbacks, the visibility-refresh listener) see the
-  // warm cache immediately, not empty values that the sync effects further down only
-  // catch up to after the first commit. Declared here, ahead of the first
-  // callback that reads them (selectPersonaExplicitly).
-  const messagesByConvRef = useRef<ReadonlyMap<string, Message[]>>(
-    new Map(restoredSession?.messagesByConv ?? []),
-  );
-  const activeConversationIdRef = useRef<string | null>(
-    restoredSession?.activeConversationId ?? null,
-  );
   // Per-conversation persona choice made while a materialized conversation still
   // has 0 messages (e.g. after Project "New chat" or opening Share on an empty
   // draft), so navigating away and returning before the first turn preserves the
@@ -870,7 +858,7 @@ export function ChatExperience({
         return next;
       });
     },
-    [setConversations],
+    [],
   );
   // The user's own personas for the composer picker (Settings → Personas).
   // Refetched on every mount with the bundle roster, so not snapshotted.
@@ -1048,7 +1036,7 @@ export function ChatExperience({
   const requireAutonomousAccept = useCallback((onAccepted: () => void) => {
     pendingAutonomousConfirmRef.current = onAccepted;
     setAutonomousRiskOpen(true);
-  }, [setAutonomousRiskOpen]);
+  }, []);
   useEffect(() => {
     const onAccepted = () => applyLocalAutonomousAccepted(true);
     window.addEventListener(AUTONOMOUS_ACCEPTED_EVENT, onAccepted);
@@ -1189,15 +1177,7 @@ export function ChatExperience({
   // refreshServerConfig); re-read it whenever a tier payload lands.
   useEffect(() => {
     if (!workspaceModelTiers) return;
-    // queueMicrotask pushes the fetch (and its setState) out of the effect's
-    // synchronous phase, like the other mount-time reads here.
-    let cancelled = false;
-    queueMicrotask(() => {
-      if (!cancelled) void refreshServerConfig();
-    });
-    return () => {
-      cancelled = true;
-    };
+    void refreshServerConfig();
   }, [workspaceModelTiers, refreshServerConfig]);
   // pendingLockdown is set when the user clicks "New lockdown chat"
   // and cleared once the conversation is actually created. The flag
@@ -1408,11 +1388,7 @@ export function ChatExperience({
   // mode was rolled back). Most callers fire and forget; a patrol edit's
   // Save waits so a refused mode isn't reported as saved.
   const changeApprovalMode = useCallback(
-    // Named so the 409 path below can ask again through this same callback
-    // without reading the const while it is still being initialized.
-    function changeApprovalModeTo(
-      next: ConversationApprovalMode,
-    ): Promise<"ok" | "prompted" | "failed"> {
+    (next: ConversationApprovalMode): Promise<"ok" | "prompted" | "failed"> => {
       if (!activeConversationId || isPendingKey(activeConversationId)) {
         const key = activeConversationId ?? draftKeyRef.current;
         setPendingApprovalModeForKey(key, next);
@@ -1477,7 +1453,7 @@ export function ChatExperience({
           });
           if (res.status === 409) {
             applyLocalAutonomousAccepted(false);
-            requireAutonomousAccept(() => void changeApprovalModeTo("autonomous"));
+            requireAutonomousAccept(() => void changeApprovalMode("autonomous"));
             outcome = "prompted";
             throw new Error(tr("HTTP {0}", [res.status]));
           }
@@ -1531,8 +1507,6 @@ export function ChatExperience({
       cancelLocalPendingAutoSubmits,
       requireAutonomousAccept,
       setPendingApprovalModeForKey,
-      setConversations,
-      setArchivedConversations,
     ],
   );
   const requestApprovalModeChange = useCallback(
@@ -1736,6 +1710,16 @@ export function ChatExperience({
   const personaPickerRef = useRef<HTMLDivElement | null>(null);
   const mcpPickerRef = useRef<HTMLDivElement | null>(null);
   const fadeTimeoutsRef = useRef<number[]>([]);
+  // Seeded from the rehydrated snapshot so closure reads on the very first
+  // render (streamTurn callbacks, the visibility-refresh listener) see the
+  // warm cache immediately, not empty values that the sync effects below only
+  // catch up to after the first commit.
+  const messagesByConvRef = useRef<ReadonlyMap<string, Message[]>>(
+    new Map(restoredSession?.messagesByConv ?? []),
+  );
+  const activeConversationIdRef = useRef<string | null>(
+    restoredSession?.activeConversationId ?? null,
+  );
   useEffect(() => {
     messagesByConvRef.current = messagesByConv;
   }, [messagesByConv]);
@@ -2814,12 +2798,6 @@ export function ChatExperience({
       { summary: ConversationSummary; seq: number; deleteAllSeq: number }
     >
   >(new Map());
-  // The conversation Share just created from the blank slot, for the
-  // dashboard view's switch out of that slot. State rather than a read of
-  // shareCreatedSummariesRef, because it is read during render; it is set in
-  // the same batch that opens the conversation and dropped once the open chat
-  // moves off it (a later visit is ordinary navigation).
-  const [shareCreatedConvId, setShareCreatedConvId] = useState<string | null>(null);
   const mountedRef = useRef(true);
   useEffect(() => {
     mountedRef.current = true;
@@ -2827,97 +2805,6 @@ export function ChatExperience({
       mountedRef.current = false;
     };
   }, []);
-
-  // Per-project counts of chats teammates shared into it — what the rail's
-  // per-project empty state quotes so it stops telling a teammate a project
-  // is empty while its home lists two shared chats (QA #7).
-  //
-  // ONE read for every project, not one per project: `?scope=team` already
-  // returns every team-visible chat the caller may read, carrying project_id
-  // and user_email, gated on `team_visible AND team_shared_with = my team`
-  // (store.ListTeamConversations). Reducing that list is exactly the
-  // population each project home's Team section shows, minus the caller's own
-  // chats — which that section also excludes, because they already render in
-  // "your chats" with the team badge.
-  //
-  // `undefined` means NOT KNOWN (unread, or the read failed) and the rail then
-  // asserts no number. A loaded map omits projects with none, so a missing key
-  // there is a real zero — the two cases must stay distinguishable.
-  const [teamSharedChatCounts, setTeamSharedChatCounts] = useState<
-    Record<string, number> | undefined
-  >(undefined);
-  // The rail's "Team chats" never lists the user's own chats. The fetch
-  // below filters them, but it can resolve before the session email has (a
-  // reload), when it cannot tell whose a chat is: so the rail filters again
-  // at render against the email as it is now, and shows none until known.
-  const railTeamSharedConversations = useMemo(() => {
-    const mine = userEmail.trim().toLowerCase();
-    if (!mine) return [];
-    return teamSharedConversations.filter(
-      (c) => (c.user_email ?? "").trim().toLowerCase() !== mine,
-    );
-  }, [teamSharedConversations, userEmail]);
-  // Bumped around every pin of a teammate's chat (togglePin): a shared-list
-  // read that overlapped one is stale and is read again instead of applied.
-  const teamSharedGenRef = useRef(0);
-  // Declared ahead of refreshConversations, which reads it; named so a stale
-  // read can start over through this same callback.
-  const loadTeamSharedChatCounts = useCallback(async function loadTeamSharedChatCountsNow(): Promise<void> {
-    const gen = teamSharedGenRef.current;
-    try {
-      // Each read settles on its own: a failed team-count read must not
-      // throw away the shared list that did arrive (the sidebar's shortcuts
-      // depend on it).
-      const [teamRes, sharedRes] = await Promise.all([
-        fetch("/api/conversations?scope=team", { cache: "no-store" }).catch(
-          () => null,
-        ),
-        fetch("/api/conversations?scope=shared", { cache: "no-store" }).catch(
-          () => null,
-        ),
-      ]);
-      let sharedList: ConversationSummary[] = [];
-      // The body is read before the generation is checked: a pin made while
-      // it was still arriving makes this answer stale too.
-      const sharedData =
-        sharedRes && sharedRes.ok
-          ? ((await sharedRes.json()) as { conversations?: ConversationSummary[] })
-          : null;
-      if (gen !== teamSharedGenRef.current) {
-        await loadTeamSharedChatCountsNow();
-        return;
-      }
-      if (sharedData) {
-        sharedList = sharedData.conversations ?? [];
-        const mine = userEmail.trim().toLowerCase();
-        setTeamSharedConversations(
-          sharedList.filter(
-            (c) => !mine || (c.user_email ?? "").trim().toLowerCase() !== mine,
-          ),
-        );
-        setTeamSharedLoaded(true);
-      }
-      if (!teamRes || !teamRes.ok) {
-        // 400 is "you have no team": a KNOWN empty, not an unknown.
-        if (teamRes?.status === 400) setTeamSharedChatCounts({});
-        return;
-      }
-      const data = (await teamRes.json()) as {
-        conversations?: { project_id?: string; user_email?: string }[];
-      };
-      const mine = userEmail.trim().toLowerCase();
-      const counts: Record<string, number> = {};
-      for (const c of data.conversations ?? []) {
-        if (!c.project_id) continue;
-        if (mine && (c.user_email ?? "").trim().toLowerCase() === mine)
-          continue;
-        counts[c.project_id] = (counts[c.project_id] ?? 0) + 1;
-      }
-      setTeamSharedChatCounts(counts);
-    } catch {
-      // Leave it unknown rather than claiming zero.
-    }
-  }, [userEmail, setTeamSharedConversations]);
 
   const refreshConversations = async () => {
     conversationsRefreshSeqRef.current += 1;
@@ -2998,13 +2885,6 @@ export function ChatExperience({
     }
   };
 
-  // loadConversation hands on to the turn loop (useTurnStream, further down),
-  // which itself takes loadConversation; so it calls the loop through these
-  // refs, synced once the hook has run, instead of reading the hook's results
-  // before they are declared.
-  const reattachToConvRef = useRef<UseTurnStream["reattachToConv"]>(async () => false);
-  const refreshQueueRef = useRef<UseTurnStream["refreshQueue"]>(async () => null);
-  const followApprovalResumeRef = useRef<UseTurnStream["followApprovalResume"]>(async () => {});
   const loadConversation = async (
     conversationId: string,
     options: {
@@ -3503,7 +3383,7 @@ export function ChatExperience({
     // rows "are visible in the queue UI and run on send-now"
     // (docs/INPUT-QUEUE.md) had no UI to be visible in. A stale strip failed
     // the same way in reverse: chips for rows that had long since drained.
-    void refreshQueueRef.current(conversationId);
+    void refreshQueue(conversationId);
 
     // After the DB-backed history is rendered, check whether a turn
     // is currently in-flight for this conv and, if so, attach a live
@@ -3518,9 +3398,9 @@ export function ChatExperience({
     // and this call would be attached here, unbound, and its replay rendered
     // under the previous turn's prompt (#1584). The recovery caller attaches
     // itself, with the id it means.
-    if (!options.adopt) void reattachToConvRef.current(conversationId);
+    if (!options.adopt) void reattachToConv(conversationId);
     if (!options.adopt && followResume) {
-      void followApprovalResumeRef.current(conversationId, approvalResumeFollowExecutingMs);
+      void followApprovalResume(conversationId, approvalResumeFollowExecutingMs);
     }
   };
 
@@ -4355,6 +4235,94 @@ export function ChatExperience({
     };
   }, [loadMyTeam]);
 
+  // Per-project counts of chats teammates shared into it — what the rail's
+  // per-project empty state quotes so it stops telling a teammate a project
+  // is empty while its home lists two shared chats (QA #7).
+  //
+  // ONE read for every project, not one per project: `?scope=team` already
+  // returns every team-visible chat the caller may read, carrying project_id
+  // and user_email, gated on `team_visible AND team_shared_with = my team`
+  // (store.ListTeamConversations). Reducing that list is exactly the
+  // population each project home's Team section shows, minus the caller's own
+  // chats — which that section also excludes, because they already render in
+  // "your chats" with the team badge.
+  //
+  // `undefined` means NOT KNOWN (unread, or the read failed) and the rail then
+  // asserts no number. A loaded map omits projects with none, so a missing key
+  // there is a real zero — the two cases must stay distinguishable.
+  const [teamSharedChatCounts, setTeamSharedChatCounts] = useState<
+    Record<string, number> | undefined
+  >(undefined);
+  // The rail's "Team chats" never lists the user's own chats. The fetch
+  // below filters them, but it can resolve before the session email has (a
+  // reload), when it cannot tell whose a chat is: so the rail filters again
+  // at render against the email as it is now, and shows none until known.
+  const railTeamSharedConversations = useMemo(() => {
+    const mine = userEmail.trim().toLowerCase();
+    if (!mine) return [];
+    return teamSharedConversations.filter(
+      (c) => (c.user_email ?? "").trim().toLowerCase() !== mine,
+    );
+  }, [teamSharedConversations, userEmail]);
+  // Bumped around every pin of a teammate's chat (togglePin): a shared-list
+  // read that overlapped one is stale and is read again instead of applied.
+  const teamSharedGenRef = useRef(0);
+  const loadTeamSharedChatCounts = useCallback(async (): Promise<void> => {
+    const gen = teamSharedGenRef.current;
+    try {
+      // Each read settles on its own: a failed team-count read must not
+      // throw away the shared list that did arrive (the sidebar's shortcuts
+      // depend on it).
+      const [teamRes, sharedRes] = await Promise.all([
+        fetch("/api/conversations?scope=team", { cache: "no-store" }).catch(
+          () => null,
+        ),
+        fetch("/api/conversations?scope=shared", { cache: "no-store" }).catch(
+          () => null,
+        ),
+      ]);
+      let sharedList: ConversationSummary[] = [];
+      // The body is read before the generation is checked: a pin made while
+      // it was still arriving makes this answer stale too.
+      const sharedData =
+        sharedRes && sharedRes.ok
+          ? ((await sharedRes.json()) as { conversations?: ConversationSummary[] })
+          : null;
+      if (gen !== teamSharedGenRef.current) {
+        await loadTeamSharedChatCounts();
+        return;
+      }
+      if (sharedData) {
+        sharedList = sharedData.conversations ?? [];
+        const mine = userEmail.trim().toLowerCase();
+        setTeamSharedConversations(
+          sharedList.filter(
+            (c) => !mine || (c.user_email ?? "").trim().toLowerCase() !== mine,
+          ),
+        );
+        setTeamSharedLoaded(true);
+      }
+      if (!teamRes || !teamRes.ok) {
+        // 400 is "you have no team": a KNOWN empty, not an unknown.
+        if (teamRes?.status === 400) setTeamSharedChatCounts({});
+        return;
+      }
+      const data = (await teamRes.json()) as {
+        conversations?: { project_id?: string; user_email?: string }[];
+      };
+      const mine = userEmail.trim().toLowerCase();
+      const counts: Record<string, number> = {};
+      for (const c of data.conversations ?? []) {
+        if (!c.project_id) continue;
+        if (mine && (c.user_email ?? "").trim().toLowerCase() === mine)
+          continue;
+        counts[c.project_id] = (counts[c.project_id] ?? 0) + 1;
+      }
+      setTeamSharedChatCounts(counts);
+    } catch {
+      // Leave it unknown rather than claiming zero.
+    }
+  }, [userEmail]);
   useEffect(() => {
     let cancelled = false;
     queueMicrotask(() => {
@@ -4381,11 +4349,8 @@ export function ChatExperience({
   // Share before the first message creates the conversation straight from
   // the blank slot (openShareFromComposer); that is still this draft.
   const dashboardConvId = realConvId(currentConvKey);
-  if (shareCreatedConvId !== null && dashboardConvId !== shareCreatedConvId) {
-    setShareCreatedConvId(null);
-  }
   const dashboardJustCreated =
-    dashboardConvId !== null && dashboardConvId === shareCreatedConvId;
+    dashboardConvId !== null && shareCreatedSummariesRef.current.has(dashboardConvId);
   const {
     dashboardActive,
     dashboardPane,
@@ -5157,7 +5122,7 @@ export function ChatExperience({
     creatingShareOrigin !== null &&
     activeConversationId === creatingShareOrigin.activeId &&
     draftKey === creatingShareOrigin.draftKey;
-  const openShareFromComposer = async function openShareFromComposerNow(): Promise<void> {
+  const openShareFromComposer = async () => {
     if (activeConversation) {
       openShareDialog(activeConversation);
       return;
@@ -5236,7 +5201,7 @@ export function ChatExperience({
         ) {
           applyLocalAutonomousAccepted(false);
           requireAutonomousAccept(() => {
-            void openShareFromComposerNow();
+            void openShareFromComposer();
           });
           return;
         }
@@ -5338,7 +5303,6 @@ export function ChatExperience({
         seq: conversationsRefreshSeqRef.current,
         deleteAllSeq: deleteAllUnpinnedSeqRef.current,
       });
-      setShareCreatedConvId(summary.id);
       setConversations((curr) => [
         summary,
         ...curr.filter((c) => c.id !== summary.id),
@@ -5600,8 +5564,6 @@ export function ChatExperience({
       outputShares,
       activeChatTeamAudience,
       activeSharedProjectId,
-      setTeamChatView,
-      setProjectHome,
     ],
   );
 
@@ -5967,7 +5929,7 @@ export function ChatExperience({
     // (they're mounted-while-open), so this is the catch-all for the sidebar.
     setShortcutsOpen(false);
     setSidebarOpen(false);
-  }, [setShortcutsOpen, setSidebarOpen]);
+  }, []);
 
   // ── list-navigation shortcut handlers (#306) ─────────────────────────────
   // The `focusedConv` cursor and the actions on it read `visibleOrder`, the
@@ -6013,7 +5975,7 @@ export function ChatExperience({
           : Math.min(order.length - 1, Math.max(0, idx + delta));
       setFocusedConversationId(order[next] ?? null);
     },
-    [visibleOrder, focusedConversationId, sidebarOpen, setSidebarOpen],
+    [visibleOrder, focusedConversationId, sidebarOpen],
   );
 
   // Keep the focused row in view as the cursor moves (the drawer/rail may be
@@ -6455,11 +6417,6 @@ export function ChatExperience({
     sendNowQueuedInput,
     followApprovalResume,
   } = useTurnStream(turnStreamDeps);
-  useLayoutEffect(() => {
-    reattachToConvRef.current = reattachToConv;
-    refreshQueueRef.current = refreshQueue;
-    followApprovalResumeRef.current = followApprovalResume;
-  });
 
   const activeAdminNote =
     activeConversationId && !isPendingKey(activeConversationId)
@@ -6611,13 +6568,7 @@ export function ChatExperience({
   // Never reset, so a request in the next chat can't repeat a nonce the
   // (still mounted) transcript already handled.
   const approvalJumpNonceRef = useRef(0);
-  // A request belongs to the chat it was made in: drop it as the render
-  // switches chats (adjusted during render, not in an effect afterwards).
-  const [approvalJumpConvId, setApprovalJumpConvId] = useState(activeConversationId);
-  if (approvalJumpConvId !== activeConversationId) {
-    setApprovalJumpConvId(activeConversationId);
-    setApprovalJumpRequest(null);
-  }
+  useEffect(() => setApprovalJumpRequest(null), [activeConversationId]);
   const reviewPendingApproval = () => {
     setPatrolsOpen(false);
     for (const m of messages) {
@@ -6639,17 +6590,9 @@ export function ChatExperience({
   const [patrolNowSec, setPatrolNowSec] = useState(() => Math.floor(Date.now() / 1000));
   useEffect(() => {
     if (livePatrols.length === 0) return;
-    // The first read is deferred to a microtask so no state is set
-    // synchronously inside the effect; the interval keeps it fresh.
-    let cancelled = false;
-    queueMicrotask(() => {
-      if (!cancelled) setPatrolNowSec(Math.floor(Date.now() / 1000));
-    });
+    setPatrolNowSec(Math.floor(Date.now() / 1000));
     const id = window.setInterval(() => setPatrolNowSec(Math.floor(Date.now() / 1000)), 30_000);
-    return () => {
-      cancelled = true;
-      window.clearInterval(id);
-    };
+    return () => window.clearInterval(id);
   }, [livePatrols.length]);
   const patrolChipLabel = useMemo(() => {
     if (livePatrols.length === 0) return undefined;
@@ -6714,16 +6657,16 @@ export function ChatExperience({
       // Ignore transient network errors; followApprovalResume retries reconciliation.
     }
   }, []);
-  // Plain functions, not useCallback: refreshQueue and followApprovalResume
-  // are new each render (useTurnStream does not memoize them), so a memo
-  // keyed on them never held.
-  const handleAutoSubmitDue = (_cardId: string) => {
-    const convId = realConvId(currentConvKey);
-    if (!convId) return;
-    void refreshUIAutoSubmits(convId);
-    void refreshQueue(convId);
-    void followApprovalResume(convId, approvalResumeFollowSettledMs);
-  };
+  const handleAutoSubmitDue = useCallback(
+    (_cardId: string) => {
+      const convId = realConvId(currentConvKey);
+      if (!convId) return;
+      void refreshUIAutoSubmits(convId);
+      void refreshQueue(convId);
+      void followApprovalResume(convId, approvalResumeFollowSettledMs);
+    },
+    [currentConvKey, followApprovalResume, refreshQueue, refreshUIAutoSubmits],
+  );
   // Ensure virtualized off-screen cards still follow the server-enqueued turn
   // when their 10-second server countdown expires.
   useEffect(() => {
@@ -6763,33 +6706,79 @@ export function ChatExperience({
     refreshQueue,
     refreshUIAutoSubmits,
   ]);
-  const handlePauseAutoSubmit = async (cardId: string): Promise<AutoSubmitPauseResult> => {
-    const convId = realConvId(currentConvKey);
-    const targetKey = convId ?? currentConvKey;
-    let previousRow: UIAutoSubmitState | undefined;
-    setUiAutoSubmitsByConv((prev) => {
-      const cur = prev.get(targetKey);
-      const existing = cur?.get(cardId);
-      previousRow = existing;
-      if (!cur || !existing || existing.status !== "pending") return prev;
-      const pausedItem: UIAutoSubmitState = { ...existing, status: "paused" };
-      const nextByCall = new Map(cur);
-      nextByCall.set(cardId, pausedItem);
-      const next = new Map(prev);
-      next.set(targetKey, nextByCall);
-      return next;
-    });
-    if (!convId) return "paused";
-    try {
-      const res = await fetch(
-        `/api/chat/conversations/${encodeURIComponent(convId)}/autosubmit/pause`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ call_id: cardId }),
-        },
-      );
-      if (!res.ok) {
+  const handlePauseAutoSubmit = useCallback(
+    async (cardId: string): Promise<AutoSubmitPauseResult> => {
+      const convId = realConvId(currentConvKey);
+      const targetKey = convId ?? currentConvKey;
+      let previousRow: UIAutoSubmitState | undefined;
+      setUiAutoSubmitsByConv((prev) => {
+        const cur = prev.get(targetKey);
+        const existing = cur?.get(cardId);
+        previousRow = existing;
+        if (!cur || !existing || existing.status !== "pending") return prev;
+        const pausedItem: UIAutoSubmitState = { ...existing, status: "paused" };
+        const nextByCall = new Map(cur);
+        nextByCall.set(cardId, pausedItem);
+        const next = new Map(prev);
+        next.set(targetKey, nextByCall);
+        return next;
+      });
+      if (!convId) return "paused";
+      try {
+        const res = await fetch(
+          `/api/chat/conversations/${encodeURIComponent(convId)}/autosubmit/pause`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ call_id: cardId }),
+          },
+        );
+        if (!res.ok) {
+          if (previousRow) {
+            const restore = previousRow;
+            setUiAutoSubmitsByConv((prev) => {
+              const next = new Map(prev);
+              const byCall = new Map(next.get(targetKey) ?? []);
+              byCall.set(cardId, restore);
+              next.set(targetKey, byCall);
+              return next;
+            });
+          }
+          return "error";
+        }
+        const body = (await res.json().catch(() => null)) as {
+          ui_autosubmits?: UIAutoSubmitState[];
+        } | null;
+        const rows = Array.isArray(body?.ui_autosubmits) ? body.ui_autosubmits : [];
+        const matched = rows.find((r) => r?.call_id === cardId) ?? rows[0];
+        if (!matched) {
+          return "cancelled";
+        }
+        const updatedItem: UIAutoSubmitState = {
+          ...matched,
+          client_deadline_ms:
+            typeof matched.remaining_ms === "number"
+              ? Date.now() + Math.max(0, matched.remaining_ms)
+              : matched.deadline_ms,
+        };
+        setUiAutoSubmitsByConv((prev) => {
+          const next = new Map(prev);
+          const byCall = new Map(next.get(targetKey) ?? []);
+          byCall.set(cardId, updatedItem);
+          next.set(targetKey, byCall);
+          return next;
+        });
+        broadcastAutoSubmitSync({ type: "item", convId: targetKey, item: updatedItem });
+        if (matched.status === "fired") {
+          void refreshQueue(convId);
+          void followApprovalResume(convId, approvalResumeFollowSettledMs);
+          return "fired";
+        }
+        if (matched.status === "paused") {
+          return "paused";
+        }
+        return "cancelled";
+      } catch {
         if (previousRow) {
           const restore = previousRow;
           setUiAutoSubmitsByConv((prev) => {
@@ -6802,52 +6791,9 @@ export function ChatExperience({
         }
         return "error";
       }
-      const body = (await res.json().catch(() => null)) as {
-        ui_autosubmits?: UIAutoSubmitState[];
-      } | null;
-      const rows = Array.isArray(body?.ui_autosubmits) ? body.ui_autosubmits : [];
-      const matched = rows.find((r) => r?.call_id === cardId) ?? rows[0];
-      if (!matched) {
-        return "cancelled";
-      }
-      const updatedItem: UIAutoSubmitState = {
-        ...matched,
-        client_deadline_ms:
-          typeof matched.remaining_ms === "number"
-            ? Date.now() + Math.max(0, matched.remaining_ms)
-            : matched.deadline_ms,
-      };
-      setUiAutoSubmitsByConv((prev) => {
-        const next = new Map(prev);
-        const byCall = new Map(next.get(targetKey) ?? []);
-        byCall.set(cardId, updatedItem);
-        next.set(targetKey, byCall);
-        return next;
-      });
-      broadcastAutoSubmitSync({ type: "item", convId: targetKey, item: updatedItem });
-      if (matched.status === "fired") {
-        void refreshQueue(convId);
-        void followApprovalResume(convId, approvalResumeFollowSettledMs);
-        return "fired";
-      }
-      if (matched.status === "paused") {
-        return "paused";
-      }
-      return "cancelled";
-    } catch {
-      if (previousRow) {
-        const restore = previousRow;
-        setUiAutoSubmitsByConv((prev) => {
-          const next = new Map(prev);
-          const byCall = new Map(next.get(targetKey) ?? []);
-          byCall.set(cardId, restore);
-          next.set(targetKey, byCall);
-          return next;
-        });
-      }
-      return "error";
-    }
-  };
+    },
+    [broadcastAutoSubmitSync, currentConvKey, followApprovalResume, refreshQueue],
+  );
 
   const applyScheduleResponse = (
     convId: string,
@@ -7090,13 +7036,9 @@ export function ChatExperience({
   // the next active slot has passed, so the bar's countdown moves on to the
   // slot after it instead of sticking at "due now".
   const queuePatrolCallRef = useRef(queuePatrolCall);
+  queuePatrolCallRef.current = queuePatrolCall;
   const applyScheduleResponseRef = useRef(applyScheduleResponse);
-  // Synced after commit (not written during render), before any passive
-  // effect or timer can call through them.
-  useLayoutEffect(() => {
-    queuePatrolCallRef.current = queuePatrolCall;
-    applyScheduleResponseRef.current = applyScheduleResponse;
-  });
+  applyScheduleResponseRef.current = applyScheduleResponse;
   const [scheduleRefreshTick, setScheduleRefreshTick] = useState(0);
   const refreshSchedules = useCallback((convId: string) => {
     void queuePatrolCallRef.current(convId, () => listSchedules(convId))
@@ -7137,22 +7079,18 @@ export function ChatExperience({
   // call through the refs from inside the effects. The effects then depend
   // only on these stable refs, so their dep arrays are honest with no
   // suppression. Reading a ref *inside an effect or event handler* (never
-  // during render) is the supported pattern. (reattachToConvRef is declared
-  // above loadConversation, which calls through it.)
+  // during render) is the supported pattern.
+  const reattachToConvRef = useRef(reattachToConv);
   const sweepStreamLivenessRef = useRef(sweepStreamLiveness);
   const loadConversationRef = useRef(loadConversation);
   // Read through a ref: the tab-return effect is mounted once and must see
   // the current predicate, not the one captured at mount.
   const isRecoveringConvRef = useRef(isRecoveringConv);
+  isRecoveringConvRef.current = isRecoveringConv;
   const recoveryTokenRef = useRef(recoveryToken);
+  recoveryTokenRef.current = recoveryToken;
   const nudgeRecoveryRef = useRef(nudgeRecovery);
-  // Synced after commit rather than written during render; a layout effect,
-  // so they are current before any passive effect or timer reads them.
-  useLayoutEffect(() => {
-    isRecoveringConvRef.current = isRecoveringConv;
-    recoveryTokenRef.current = recoveryToken;
-    nudgeRecoveryRef.current = nudgeRecovery;
-  });
+  nudgeRecoveryRef.current = nudgeRecovery;
   const refreshConversationsRef = useRef(refreshConversations);
   const loadMcpServerCatalogPreviewRef = useRef(loadMcpServerCatalogPreview);
   const clearConversationRef = useRef(clearConversation);
@@ -7160,6 +7098,7 @@ export function ChatExperience({
   useEffect(() => {
     clearConversationRef.current = clearConversation;
     setPromptForKeyRef.current = setPromptForKey;
+    reattachToConvRef.current = reattachToConv;
     sweepStreamLivenessRef.current = sweepStreamLiveness;
     loadConversationRef.current = loadConversation;
     refreshConversationsRef.current = refreshConversations;
@@ -7990,14 +7929,10 @@ export function ChatExperience({
       }
       // A project link followed from another page's sidebar arrives on a
       // warm session too: the same sidebar is on every page, and moving
-      // between pages keeps this one's state. Deferred to a microtask so no
-      // state is set synchronously inside the effect.
+      // between pages keeps this one's state.
       if (projectLinkId) {
-        queueMicrotask(() => {
-          if (cancelled) return;
-          setTeamChatView(null);
-          setProjectHome({ id: projectLinkId, settings: projectLinkSettings || undefined });
-        });
+        setTeamChatView(null);
+        setProjectHome({ id: projectLinkId, settings: projectLinkSettings || undefined });
       }
     } else {
       void loadInitialState();

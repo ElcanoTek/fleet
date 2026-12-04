@@ -4302,32 +4302,6 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
   ) => {
     queuedCardSendsRef.current.set(submissionId, { convId, text, onUnsent, stillHeld });
   };
-  // recheckHeldSend: a card send held as "possibly sent" that no recovery
-  // chain will settle. Re-asks the server until it answers; "no" calls
-  // onUnsent, "yes" ends quietly, and an unmount — or the card letting go of
-  // the send (stillHeld false: the user pressed Unlock) — stops it.
-  const recheckHeldSend = (
-    convId: string,
-    text: SentText,
-    submissionId: string,
-    onUnsent: () => void,
-    attempt = 0,
-    now = false,
-    onLanded?: () => void,
-    stillHeld?: () => boolean,
-  ) => {
-    const ask = async () => {
-      if (recoveryUnmountedRef.current || (stillHeld && !stillHeld())) return;
-      const landed = await submissionLanded(convId, text, submissionId);
-      if (recoveryUnmountedRef.current) return;
-      if (landed === "no") onUnsent();
-      else if (landed === "yes") onLanded?.();
-      else recheckHeldSend(convId, text, submissionId, onUnsent, attempt + 1, false, onLanded, stillHeld);
-    };
-    if (now) void ask();
-    else window.setTimeout(() => void ask(), recoveryDelayFor(attempt));
-  };
-
   useEffect(() => {
     for (const [sid, w] of queuedCardSendsRef.current) {
       // An unlocked card is no longer waiting: stop watching for it.
@@ -4371,6 +4345,32 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
       () => watchQueuedCardSend(convId, text, submissionId, onUnsent, stillHeld),
       stillHeld,
     );
+  };
+
+  // recheckHeldSend: a card send held as "possibly sent" that no recovery
+  // chain will settle. Re-asks the server until it answers; "no" calls
+  // onUnsent, "yes" ends quietly, and an unmount — or the card letting go of
+  // the send (stillHeld false: the user pressed Unlock) — stops it.
+  const recheckHeldSend = (
+    convId: string,
+    text: SentText,
+    submissionId: string,
+    onUnsent: () => void,
+    attempt = 0,
+    now = false,
+    onLanded?: () => void,
+    stillHeld?: () => boolean,
+  ) => {
+    const ask = async () => {
+      if (recoveryUnmountedRef.current || (stillHeld && !stillHeld())) return;
+      const landed = await submissionLanded(convId, text, submissionId);
+      if (recoveryUnmountedRef.current) return;
+      if (landed === "no") onUnsent();
+      else if (landed === "yes") onLanded?.();
+      else recheckHeldSend(convId, text, submissionId, onUnsent, attempt + 1, false, onLanded, stillHeld);
+    };
+    if (now) void ask();
+    else window.setTimeout(() => void ask(), recoveryDelayFor(attempt));
   };
 
   const submitPrompt = async (

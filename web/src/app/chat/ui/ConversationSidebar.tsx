@@ -502,8 +502,7 @@ export function ConversationSidebar({
   // (a chat unpinned or moved in another tab leaves fewer than two, or the
   // project disappears), the mode ends: otherwise its rows would fall back
   // to ordinary ones with no Done to clear it, and it would reappear,
-  // unasked, when the count recovered. Ended during render, so no frame
-  // shows the mode on rows that can no longer be ordered.
+  // unasked, when the count recovered.
   const reorderScopeCount =
     reorderScope === null
       ? 0
@@ -511,7 +510,11 @@ export function ConversationSidebar({
         ? pinned.length
         : (projectGroups(conversations, projects).find((g) => projectOrderScope(g.project.id) === reorderScope)?.chats
             .length ?? 0);
-  if (reorderScope !== null && !reorderable(reorderScopeCount)) setReorderScope(null);
+  useEffect(() => {
+    if (reorderScope !== null && !reorderable(reorderScopeCount)) setReorderScope(null);
+    // reorderable reads only props; the count is the trigger.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [reorderScope, reorderScopeCount]);
   const endReorder = (restore: () => void) => {
     returnFocusOnExit.current = restore;
     setReorderScope(null);

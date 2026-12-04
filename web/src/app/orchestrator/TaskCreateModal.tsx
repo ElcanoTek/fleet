@@ -724,20 +724,7 @@ export function TaskCreateModal({
     setDiscardOpen(false);
     fileHandle.current?.reset();
     setFileCount(0);
-    // Setters are stable. These are listed because oxlint's React Compiler
-    // port (react/preserve-manual-memoization) does not infer them as stable
-    // here and would otherwise report the memo as not preserved.
-  }, [
-    setMcpSelectionOverride,
-    setPendingTemplate,
-    setTemplateVarValues,
-    setErrors,
-    setForecast,
-    setEstimateKey,
-    setEstimateNote,
-    setDiscardOpen,
-    setFileCount,
-  ]);
+  }, []);
 
   // requestClose is the ONE close path (Esc via useDialogA11y, ✕, Cancel,
   // outside-click). Submitting defers; an open guard treats Esc as "Keep
@@ -756,7 +743,7 @@ export function TaskCreateModal({
       return;
     }
     onClose();
-  }, [submitting, discardOpen, dirty, onClose, setDiscardOpen]);
+  }, [submitting, discardOpen, dirty, onClose]);
 
   useDialogA11y(open, modalRef, requestClose, { initialFocusRef: promptRef });
 
@@ -770,7 +757,7 @@ export function TaskCreateModal({
     if (!el) return;
     setScrolledTop(el.scrollTop > 1);
     setScrolledBottom(el.scrollHeight - el.scrollTop - el.clientHeight > 1);
-  }, [setScrolledTop, setScrolledBottom]);
+  }, []);
 
   useEffect(() => {
     if (!open) return;
@@ -941,9 +928,6 @@ export function TaskCreateModal({
     return () => window.clearInterval(id);
   }, [open, scheduleMode]);
   const cronNext = useMemo(
-    // Reading the clock here is the point: previewTick (below) re-runs the
-    // memo once a minute, and an edit re-runs it against the time it is made.
-    // oxlint-disable-next-line react/purity
     () => (cronDescription ? nextCronOccurrence(recurrence, new Date(), timezone) : null),
     // previewTick is the clock input: it re-runs the memo once a minute.
     // eslint-disable-next-line react-hooks/exhaustive-deps
