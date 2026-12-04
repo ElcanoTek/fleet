@@ -252,6 +252,10 @@ func chatRoutes() []chatRoute {
 		}, noBody, textJSON},
 		{"GET /api/admin/patrols/{id}", func(r *http.Request) string { return "/admin/patrols/" + p(r, "id") }, noBody, textJSON},
 		{"PATCH /api/admin/patrols/{id}", func(r *http.Request) string { return "/admin/patrols/" + p(r, "id") }, jsonBodyAlways, textJSON},
+		{"GET /api/admin/sweep", func(r *http.Request) string {
+			return "/admin/sweep" + passThroughQuery(r, "days", "kind", "owner", "include_healthy", "min_bad_runs", "high_spend_usd", "idle_human_days")
+		}, noBody, textJSON},
+		{"POST /api/admin/sweep/pause", fixed("/admin/sweep/pause"), jsonBodyAlways, textJSON},
 		{"GET /api/admin/users", fixed("/admin/users"), noBody, textJSON},
 		{"POST /api/admin/users", fixed("/admin/users"), jsonBodyIfAny, textJSON},
 		{"PATCH /api/admin/users/{email}", func(r *http.Request) string { return "/admin/users/" + p(r, "email") }, jsonBodyIfAny, textJSON},

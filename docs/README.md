@@ -336,6 +336,7 @@ above fails otherwise.
 - [`DASHBOARD-VIEW.md`](DASHBOARD-VIEW.md) — Dashboard view: the chat as a live board of show_ui panels beside a chat rail (`panel` key, `view: "dashboard"`)
 - [`DATASETS.md`](DATASETS.md) — Dataset / table agent
 - [`DEAD-LETTER-RECURRENCE.md`](DEAD-LETTER-RECURRENCE.md) — A dead-lettered recurring occurrence spawns its successor (ADR-0070)
+- [`DEAD-TASK-SWEEP.md`](DEAD-TASK-SWEEP.md) — Dead-Task & Patrol Sweep (Cost-Overrun Protector)
 - [`DEEP-LINK-SIGN-IN.md`](DEEP-LINK-SIGN-IN.md) — Deep links survive sign-in
 - [`SCHEDULED-COMPACTION-CHECKPOINTS.md`](SCHEDULED-COMPACTION-CHECKPOINTS.md) — Scheduled runs pause their tool loop at the resend budget so compaction recurs, and summarize for real; when the prompt floor crowds the budget, the budget applies to the history alone (#1600); stale bulky tool results are trimmed to previews before a summary is bought (#1742)
 - [`DEPLOYMENT-KUBERNETES.md`](DEPLOYMENT-KUBERNETES.md) — Deploying fleet on Kubernetes

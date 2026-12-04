@@ -294,6 +294,8 @@ export function actionLabel(action: string): string {
       return tr("Paused a patrol");
     case "patrol_resume":
       return tr("Resumed a patrol");
+    case "task_pause":
+      return tr("Paused a recurring task");
     default:
       return action;
   }
