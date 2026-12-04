@@ -35,6 +35,7 @@ DELETE /api/admin/users/{email}
 GET /api/admin/users
 POST /api/admin/users
 POST /api/attachments
+POST /api/attachments/reuse
 POST /api/auth/backchannel-logout
 GET /api/auth/elcano-login
 POST /api/auth/login

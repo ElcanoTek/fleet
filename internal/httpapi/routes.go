@@ -36,6 +36,9 @@ func (s *Server) Routes() http.Handler {
 	mutate := s.rejectViewerWrites
 	mux.Handle("/chat", auth(member(mutate(s.rateLimitMiddleware(http.HandlerFunc(s.postChat))))))
 	mux.Handle("/attachments", auth(member(mutate(s.rateLimitMiddleware(http.HandlerFunc(s.postAttachments))))))
+	// Skip re-sending a file this user already uploaded (attachments_reuse.go):
+	// same gates and rate window as the upload it replaces.
+	mux.Handle("/attachments/reuse", auth(member(mutate(s.rateLimitMiddleware(http.HandlerFunc(s.postAttachmentReuse))))))
 	mux.Handle("/conversations", auth(member(mutate(http.HandlerFunc(s.listOrCreateConversations)))))
 	mux.Handle("/conversations/", auth(member(mutate(http.HandlerFunc(s.conversationByID)))))
 	mux.Handle("/search", auth(member(http.HandlerFunc(s.search))))
