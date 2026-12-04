@@ -123,6 +123,8 @@ latest turn ended in an error. Answering someone else's approval cards is not an
 --search matches the title, the owner's email or the id. A pinned note is shown to the chat's owner
 and Multiplayer participants above the conversation; it is not part of the chat's history, so the
 model never reads it. A chat carries one note: replacing it marks it unread.
+show, history, note (reading it) and actions also read a chat in the recycle bin, and actions
+reads a purged chat's record by its id.
 `
 
 // chatsStore is what `fleet chats` needs from the store.
@@ -134,6 +136,8 @@ type chatsStore interface {
 	AdminSetNote(ctx context.Context, a store.AdminActor, convID, text string) (store.AdminNote, error)
 	AdminClearNote(ctx context.Context, a store.AdminActor, convID string) (bool, error)
 	AdminGetChat(ctx context.Context, idOrPrefix string) (store.AdminChat, error)
+	AdminGetChatAny(ctx context.Context, idOrPrefix string) (store.AdminChat, error)
+	ResolveAdminActionsChatID(ctx context.Context, idOrPrefix string) (string, error)
 	AdminChatTranscript(ctx context.Context, convID string, o store.AdminTranscriptOptions) ([]store.AdminTranscriptEntry, error)
 	AdminAppendNotice(ctx context.Context, a store.AdminActor, convID, text string) error
 	AdminUpdateChat(ctx context.Context, a store.AdminActor, convID string, c store.AdminChatChange, reason string) (store.AdminChat, error)
@@ -326,6 +330,27 @@ func attentionText(c store.AdminChat) string {
 	return strings.Join(parts, "; ")
 }
 
+// recycleBinText says when a chat in the recycle bin was deleted and when it
+// is purged for good.
+func recycleBinText(c store.AdminChat) string {
+	if c.DeletedAt == nil {
+		return ""
+	}
+	text := "in the recycle bin since " + fmtTime(*c.DeletedAt) + " UTC"
+	if c.PurgesAt != nil {
+		text += ", purged " + fmtTime(*c.PurgesAt) + " UTC unless restored"
+	}
+	return text
+}
+
+// binnedSuffix marks a chat in the recycle bin in a one-line header.
+func binnedSuffix(c store.AdminChat) string {
+	if c.DeletedAt == nil {
+		return ""
+	}
+	return " [" + recycleBinText(c) + "]"
+}
+
 // noteSeenText says whether anyone in the chat has pressed "Got it" on the
 // note's current text.
 func noteSeenText(n store.AdminNote) string {
@@ -365,7 +390,9 @@ func chatsShow(argv []string, out io.Writer) int {
 	}
 	defer closeFn()
 	ctx := context.Background()
-	c, err := st.AdminGetChat(ctx, id)
+	// A chat in the recycle bin is read like a live one, so it can be looked
+	// at before it is restored or purged.
+	c, err := st.AdminGetChatAny(ctx, id)
 	if err != nil {
 		return errf(1, "chat %s: %v", id, err)
 	}
@@ -409,6 +436,9 @@ func chatsShow(argv []string, out io.Writer) int {
 	fmt.Fprintf(out, "waiting:     %d approval card(s), %d queued input(s)\n", c.PendingApprovals, len(queue))
 	if len(c.Attention) > 0 {
 		fmt.Fprintf(out, "attention:   %s\n", attentionText(c))
+	}
+	if c.DeletedAt != nil {
+		fmt.Fprintf(out, "deleted:     %s (fleet chats restore %s --reason ...)\n", recycleBinText(c), shortScheduleID(c.ID))
 	}
 	if note != nil {
 		fmt.Fprintln(out)
@@ -481,7 +511,7 @@ func chatsHistory(argv []string, out io.Writer) int {
 	}
 	defer closeFn()
 	ctx := context.Background()
-	c, err := st.AdminGetChat(ctx, id)
+	c, err := st.AdminGetChatAny(ctx, id)
 	if err != nil {
 		return errf(1, "chat %s: %v", id, err)
 	}
@@ -496,7 +526,7 @@ func chatsHistory(argv []string, out io.Writer) int {
 	if *before > 0 {
 		which = fmt.Sprintf("before entry %d,", *before)
 	}
-	fmt.Fprintf(out, "%s — %s (owner %s), %s %d entries\n\n", c.Title, c.ID, c.OwnerEmail, which, len(entries))
+	fmt.Fprintf(out, "%s — %s (owner %s)%s, %s %d entries\n\n", c.Title, c.ID, c.OwnerEmail, binnedSuffix(c), which, len(entries))
 	for _, e := range entries {
 		text := strings.TrimSpace(e.Text)
 		for _, img := range e.Images {
@@ -876,9 +906,13 @@ func chatsNote(argv []string, stdin io.Reader, out io.Writer) int {
 	}
 	defer closeFn()
 	ctx := context.Background()
-	c, err := st.AdminGetChat(ctx, id)
+	c, err := st.AdminGetChatAny(ctx, id)
 	if err != nil {
 		return errf(1, "chat %s: %v", id, err)
+	}
+	if c.DeletedAt != nil && (*clearNote || hasText || hasFile) {
+		// Its note can be read in the recycle bin, not changed there.
+		return errf(1, "chat %s is in the recycle bin: restore it first (fleet chats restore %s --reason ...)", id, shortScheduleID(c.ID))
 	}
 	switch {
 	case *clearNote:
@@ -917,7 +951,7 @@ func chatsNote(argv []string, stdin io.Reader, out io.Writer) int {
 		fmt.Fprintf(out, "no note is pinned to %q (%s)\n", c.Title, c.ID)
 		return 0
 	}
-	fmt.Fprintf(out, "%s — %s (owner %s)\n", c.Title, c.ID, c.OwnerEmail)
+	fmt.Fprintf(out, "%s — %s (owner %s)%s\n", c.Title, c.ID, c.OwnerEmail, binnedSuffix(c))
 	printAdminNote(out, *n)
 	return 0
 }
@@ -1022,11 +1056,13 @@ func chatsActions(argv []string, out io.Writer) int {
 	ctx := context.Background()
 	convID := ""
 	if lead != "" {
-		c, err := st.AdminGetChat(ctx, lead)
+		// The record outlives the chat: it is found for a chat in the recycle
+		// bin and for a purged one too (ADR-0116).
+		id, err := st.ResolveAdminActionsChatID(ctx, lead)
 		if err != nil {
 			return errf(1, "chat %s: %v", lead, err)
 		}
-		convID = c.ID
+		convID = id
 	}
 	actions, err := st.ListAdminActions(ctx, convID, *limit)
 	if err != nil {

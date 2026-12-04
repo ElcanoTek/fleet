@@ -208,6 +208,12 @@ view and pinned notes are [ADR-0117](adr/0117-helping-a-chats-people.md)). Opera
   their paused patrols are left as they were, so a restore gives the chat
   back whole. It is restorable for 30 days, then purged.
 - **Restore.** The chat comes back, with its patrols still paused.
+- **Reading a deleted chat.** A chat in the recycle bin can still be read:
+  its detail, history and pinned note on Settings → Chats, and
+  `fleet chats show`, `history`, `note` and `actions` in the CLI. Pinning
+  or removing its note from the CLI says to restore it first. A purged
+  chat's record of admin changes stays, and
+  `fleet chats actions <chat_id>` finds it by the chat's id or prefix.
 - **Delete permanently.** For emergencies: the chat is gone now and the
   workspace sweep reclaims its files. You type the chat's title (browser) or
   pass `--permanent --yes` (CLI).
