@@ -929,7 +929,9 @@ fi
 # ── system dependencies: the runtime + sandbox toolchain ──
 # So `git clone … && bash scripts/bootstrap.sh …` provisions a BARE box end to
 # end: podman (the execution sandbox), python3 + pip (host-side Python MCP
-# servers), chromium-headless (built-in browser automation), plus
+# servers), chromium-headless (built-in browser automation), libatomic (the
+# Node runtime inside Python Playwright >= 1.65 links libatomic.so.1; without
+# it every Playwright driver start fails on a minimal Fedora host), plus
 # git/curl/jq/rsync/gcc. No Go and no Node: the fleet binary is a signed release
 # artifact with the web UI embedded (docs/RELEASE-ARTIFACTS.md, ADR-0100).
 # Postgres-server is installed per-mode below (local only). Non-Fedora hosts:
@@ -941,7 +943,7 @@ fi
 # (fleet now preflights that at boot and fails closed — see ADR-0012). Cheap
 # to install unconditionally so the mode is available if an operator picks it.
 step "Installing system dependencies (runtime + sandbox toolchain)"
-FLEET_DEPS=(git curl jq rsync python3 python3-pip chromium-headless gcc podman slirp4netns)
+FLEET_DEPS=(git curl jq rsync python3 python3-pip chromium-headless libatomic gcc podman slirp4netns)
 if command -v dnf >/dev/null 2>&1; then
   run dnf install -y "${FLEET_DEPS[@]}" || warn "dependency install failed — install these by hand: ${FLEET_DEPS[*]}"
   [[ "$DRY_RUN" == "1" ]] || ok "system dependencies present (${FLEET_DEPS[*]})"
