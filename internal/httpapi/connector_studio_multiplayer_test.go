@@ -5,6 +5,7 @@ import (
 	"errors"
 	"maps"
 	"slices"
+	"sync"
 	"testing"
 
 	"github.com/ElcanoTek/fleet/internal/remotemcp"
@@ -139,6 +140,18 @@ func TestConnectorStudioSaveKeepsMultiplayerConnectorsAndSeats(t *testing.T) {
 		t.Fatalf("participant's view seats after the save = %v, want %v", mateView.MCPAccounts, want)
 	}
 
+	// A participant saves one the chat already has on, from a view loaded
+	// before acme_ads was turned on: only their seat is added, and their view
+	// takes the stored list.
+	staleView := c.view(mpConnMate)
+	staleView.ParticipantOptionalMCPServers = []string{"gamma", "jira"}
+	c.save(staleView, mpConnMate, "gamma", "mate_gamma")
+	seats[store.MultiplayerMCPAccountPrefix(mpConnMate)+"gamma"] = "mate_gamma"
+	c.wantStored("after a participant's save of a connector already on", []string{"acme_ads", "gamma", "jira"}, seats)
+	if want := []string{"acme_ads", "gamma", "jira"}; !slices.Equal(staleView.ParticipantOptionalMCPServers, want) {
+		t.Fatalf("participant's view after saving a connector already on = %v, want %v", staleView.ParticipantOptionalMCPServers, want)
+	}
+
 	// The owner saves one.
 	ownerView := c.view(mpConnOwner)
 	c.save(ownerView, mpConnOwner, "beta_ads", "main")
@@ -154,8 +167,8 @@ func TestConnectorStudioSaveKeepsMultiplayerConnectorsAndSeats(t *testing.T) {
 
 // A participant removed from the chat after their turn loaded it saves a
 // connector: the connector is saved to their own connections, but the chat is
-// not changed. The chat is written as the caller, from a fresh read the
-// caller is still allowed to make.
+// not changed. The chat is merged from a fresh read made as the caller, never
+// from the copy the turn started with.
 func TestConnectorStudioSaveByARemovedParticipantLeavesTheChat(t *testing.T) {
 	t.Parallel()
 	c := newMPConnectorChat(t)
@@ -166,6 +179,41 @@ func TestConnectorStudioSaveByARemovedParticipantLeavesTheChat(t *testing.T) {
 	}
 	c.save(mateView, mpConnMate, "acme_ads", "team")
 	c.wantStored("after a removed participant's save", []string{"gamma", "jira"}, mpConnStartSeats())
+	if slices.Contains(mateView.ParticipantOptionalMCPServers, "acme_ads") || mateView.MCPAccounts["acme_ads"] != "" {
+		t.Fatalf("removed participant's view = %v, %v; want it unchanged", mateView.ParticipantOptionalMCPServers, mateView.MCPAccounts)
+	}
+}
+
+// removedAfterReadStore is the real store that removes a participant from the
+// chat right after it reads the chat for them: the owner's removal lands
+// between the save's read and its writes.
+type removedAfterReadStore struct {
+	*store.Store
+	once   sync.Once
+	remove func()
+}
+
+func (s *removedAfterReadStore) GetMultiplayerConversation(ctx context.Context, callerEmail, convID string) (*store.Conversation, error) {
+	c, err := s.Store.GetMultiplayerConversation(ctx, callerEmail, convID)
+	s.once.Do(s.remove)
+	return c, err
+}
+
+// A participant removed between the save's read and its writes changes
+// nothing: the writes are authorized as the caller, whom the store now
+// refuses, not as the owner.
+func TestConnectorStudioSaveWritesAsTheCaller(t *testing.T) {
+	t.Parallel()
+	c := newMPConnectorChat(t)
+
+	mateView := c.view(mpConnMate)
+	c.s.store = &removedAfterReadStore{Store: c.st, remove: func() {
+		if _, err := c.st.UpdateConversationMultiplayerAccess(context.Background(), mpConnOwner, c.conv.ID, nil, []string{mpConnMate}); err != nil {
+			t.Errorf("remove the participant: %v", err)
+		}
+	}}
+	c.save(mateView, mpConnMate, "acme_ads", "team")
+	c.wantStored("after a save by a participant removed mid-save", []string{"gamma", "jira"}, mpConnStartSeats())
 }
 
 // failingSeatStore is the real store whose seat writes fail.
@@ -185,8 +233,8 @@ func TestConnectorStudioSaveWithAFailedSeatWriteLeavesTheConnectorOff(t *testing
 	mateView := c.view(mpConnMate)
 	c.save(mateView, mpConnMate, "acme_ads", "team")
 	c.wantStored("after a save whose seat write failed", []string{"gamma", "jira"}, mpConnStartSeats())
-	if slices.Contains(mateView.ParticipantOptionalMCPServers, "acme_ads") {
-		t.Fatalf("participant's view lists acme_ads (%v) though it was not turned on", mateView.ParticipantOptionalMCPServers)
+	if slices.Contains(mateView.ParticipantOptionalMCPServers, "acme_ads") || mateView.MCPAccounts["acme_ads"] != "" {
+		t.Fatalf("participant's view = %v, %v; want acme_ads neither on nor seated", mateView.ParticipantOptionalMCPServers, mateView.MCPAccounts)
 	}
 }
 
@@ -196,7 +244,11 @@ func TestEnableConnectorNeverWritesAnotherPersonsSeat(t *testing.T) {
 	t.Parallel()
 	c := newMPConnectorChat(t)
 
-	name := store.MultiplayerMCPAccountPrefix(mpConnMate) + "jira"
-	c.s.enableConnectorOnConversation(context.Background(), mpConnOwner, c.view(mpConnOwner), name, "work")
+	name := " MP-User:" + mpConnMate + ":jira "
+	ownerView := c.view(mpConnOwner)
+	c.s.enableConnectorOnConversation(context.Background(), mpConnOwner, ownerView, name, "work")
 	c.wantStored("after the owner enabled "+name, []string{"gamma", "jira"}, mpConnStartSeats())
+	if want := []string{"gamma", "jira"}; !slices.Equal(ownerView.OptionalMCPServersEnabled, want) || len(ownerView.MCPAccounts) != 1 {
+		t.Fatalf("owner's view = %v, %v; want it unchanged", ownerView.OptionalMCPServersEnabled, ownerView.MCPAccounts)
+	}
 }
