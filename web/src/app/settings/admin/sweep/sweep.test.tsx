@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import AdminSweepPage from "./page";
 import { jsonResponse } from "@/test/fetch";
 
@@ -83,8 +83,17 @@ describe("Settings → Admin → Task sweep", () => {
     await waitFor(() => {
       expect(screen.getByTestId("admin-sweep-table")).toBeTruthy();
     });
-    expect(screen.getByText("Recurring Patrol")).toBeTruthy();
-    expect(screen.getByText("kartik@client.example")).toBeTruthy();
+    const table = screen.getByTestId("admin-sweep-table");
+    expect(within(table).getByText("Recurring Patrol")).toBeTruthy();
+    expect(within(table).getByText("kartik@client.example")).toBeTruthy();
+    // Guard against TableCell's default whitespace-nowrap causing signal text to overflow onto buttons.
+    const signalsCell = within(table).getByTestId("admin-sweep-signals-cell");
+    expect(signalsCell.className).toContain("whitespace-normal");
+    expect(signalsCell.className).toContain("break-words");
+
+    const cards = screen.getByTestId("admin-sweep-cards");
+    expect(within(cards).getByText("Recurring Patrol")).toBeTruthy();
+    expect(within(cards).getByText("kartik@client.example")).toBeTruthy();
 
     fireEvent.click(screen.getByText("Select all flagged"));
     await waitFor(() => {
