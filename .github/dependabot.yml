@@ -129,6 +129,13 @@ updates:
         update-types:
           - minor
           - patch
+        # Out of the group, not ignored, so each still gets its own PR: their
+        # next versions held the whole refresh red (#2306). acp-go-sdk 0.20
+        # breaks internal/acp (drop it once #2308 lands); fantasy 0.48 widens
+        # its reasoning-model match (drop it once #2309 lands).
+        exclude-patterns:
+          - "github.com/coder/acp-go-sdk"
+          - "charm.land/fantasy"
 
   # Vite + React web app (web/package.json + web/package-lock.json).
   #
