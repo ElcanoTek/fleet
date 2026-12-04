@@ -52,7 +52,12 @@ high-consequence gates.
      critical tool call so changing the approval mode mid-turn takes effect
      immediately on the next tool call. Non-owner turns in shared/multiplayer
      conversations always fall back to `manual`.
-   - **Manual (`manual`)**: every critical tool stages an inline approval card.
+   - **Manual (`manual`)**: every critical tool stages an inline approval card,
+     with one exception: the owner's own patrol or timer turn may send an email
+     addressed to the owner alone (no cc, bcc, reply-to or custom sender)
+     without one, so an unattended check-in digest does not wait on a card. A
+     patrol or timer runs as whoever created it, so a participant's in a
+     Multiplayer chat stages a card even for an email to themselves.
    - **Auto-approve (`auto`)**: applies to executable critical tools eligible
      for session pre-approval (`SessionApprovalAllowed(toolName)`), emitting
      `tool.auto_resolved` (`via: "conversation_auto_approve"`).
