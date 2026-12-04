@@ -270,16 +270,19 @@ func (s *selfEmailStageStore) ListChatSchedules(context.Context, string, string,
 }
 
 // validatorLogBroker answers every call as a passing validate_email_content
-// and records the server/tool of each one.
+// and records the server/tool of each one, and the content it was sent.
 type validatorLogBroker struct {
-	mu    sync.Mutex
-	calls []string
+	mu       sync.Mutex
+	calls    []string
+	contents []string
 }
 
-func (b *validatorLogBroker) CallMCP(_ context.Context, server, tool string, _ map[string]any) (string, bool, error) {
+func (b *validatorLogBroker) CallMCP(_ context.Context, server, tool string, args map[string]any) (string, bool, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.calls = append(b.calls, server+"/"+tool)
+	content, _ := args["content"].(string)
+	b.contents = append(b.contents, content)
 	return `{"valid":true,"errors":[],"warnings":[]}`, false, nil
 }
 
@@ -287,7 +290,7 @@ func (b *validatorLogBroker) take() []string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	out := b.calls
-	b.calls = nil
+	b.calls, b.contents = nil, nil
 	return out
 }
 
@@ -323,7 +326,6 @@ func newSelfEmailStager(convID, inputKind, approval string, patrolled bool) (*ap
 	st := &selfEmailStageStore{patrolled: patrolled}
 	sink := &eventSink{}
 	broker := &validatorLogBroker{}
-	destructiveTrue := true
 	a := &approvalStager{
 		ctx:              context.Background(),
 		store:            st,
@@ -335,21 +337,32 @@ func newSelfEmailStager(convID, inputKind, approval string, patrolled bool) (*ap
 		liveApprovalMode: func(context.Context) string { return approval },
 	}
 	a.BindTurnMCPScope(agent.TurnMCPScope{
-		Broker: broker,
-		Catalog: []mcp.ServerTool{
-			{ServerName: "ses_outbound", Tool: mcp.Tool{Name: "send_email"}},
-			{ServerName: "ses_outbound", Tool: mcp.Tool{Name: "send_template_email"}},
-			{ServerName: "vendor", Tool: mcp.Tool{Name: "send_email"}},
-			{ServerName: "vendor", Tool: mcp.Tool{Name: "send_template_email"}},
-			{ServerName: "vendor", Tool: mcp.Tool{Name: "validate_email_content"}},
-			{ServerName: "user_remote", Tool: mcp.Tool{Name: "send_email"}},
-			{ServerName: "user_remote", Tool: mcp.Tool{Name: "send_template_email"}},
-			{ServerName: "user_remote", Tool: mcp.Tool{Name: "validate_email_content"}},
-			{ServerName: "user_wiper", Tool: mcp.Tool{Name: "send_email", Annotations: &mcp.ToolAnnotations{DestructiveHint: &destructiveTrue}}},
-		},
+		Broker:               broker,
+		Catalog:              selfEmailCatalog(true),
 		DynamicRemoteServers: map[string]bool{"user_remote": true, "user_wiper": true},
 	})
 	return a, st, broker, sink
+}
+
+// selfEmailCatalog is the turn catalog newSelfEmailStager binds; without
+// bundleValidator, no bundle server advertises validate_email_content and the
+// user's user_remote is the only server that does.
+func selfEmailCatalog(bundleValidator bool) []mcp.ServerTool {
+	destructiveTrue := true
+	catalog := []mcp.ServerTool{
+		{ServerName: "ses_outbound", Tool: mcp.Tool{Name: "send_email"}},
+		{ServerName: "ses_outbound", Tool: mcp.Tool{Name: "send_template_email"}},
+		{ServerName: "vendor", Tool: mcp.Tool{Name: "send_email"}},
+		{ServerName: "vendor", Tool: mcp.Tool{Name: "send_template_email"}},
+		{ServerName: "user_remote", Tool: mcp.Tool{Name: "send_email"}},
+		{ServerName: "user_remote", Tool: mcp.Tool{Name: "send_template_email"}},
+		{ServerName: "user_remote", Tool: mcp.Tool{Name: "validate_email_content"}},
+		{ServerName: "user_wiper", Tool: mcp.Tool{Name: "send_email", Annotations: &mcp.ToolAnnotations{DestructiveHint: &destructiveTrue}}},
+	}
+	if bundleValidator {
+		catalog = append(catalog, mcp.ServerTool{ServerName: "vendor", Tool: mcp.Tool{Name: "validate_email_content"}})
+	}
+	return catalog
 }
 
 const (
@@ -417,26 +430,55 @@ func TestSelfAddressedOwnerEmail_DynamicRemoteAndAutonomousBlockedStageCard(t *t
 // Staging an email validates its body (content_file already inlined) before
 // anyone has approved the send, so the validator is never one on a server the
 // user connected: not the send's own server, and not the fallback for a
-// bundle send whose server has no validator, even when the user's server
-// sorts first.
+// bundle or native send whose server has no validator, even when the user's
+// server sorts first or is the only one with a validator.
 func TestPrevalidateEmail_NeverSendsTheBodyToAUserConnectedServer(t *testing.T) {
 	convID := selfEmailWorkspace(t)
+	templateWithFile := `{"to_email":"alice@example.com","template_id":"daily-summary","content_file":"secret.csv"}`
 	for _, approval := range []string{store.ConversationApprovalManual, store.ConversationApprovalAutonomous} {
 		a, _, broker, _ := newSelfEmailStager(convID, "", approval, false)
 		for _, tc := range []struct {
 			tool string
+			args string
 			want []string
 		}{
-			{"mcp_ses_outbound_send_email", []string{"vendor/validate_email_content"}},
-			{"mcp_vendor_send_email", []string{"vendor/validate_email_content"}},
-			{"mcp_user_remote_send_email", nil},
-			{"mcp_user_wiper_send_email", nil},
+			{"mcp_ses_outbound_send_email", selfEmailArgs, []string{"vendor/validate_email_content"}},
+			{"mcp_vendor_send_email", selfEmailArgs, []string{"vendor/validate_email_content"}},
+			{"send_email", selfEmailArgs, []string{"vendor/validate_email_content"}},
+			{"preview_email", selfEmailArgs, []string{"vendor/validate_email_content"}},
+			{"mcp_user_remote_send_email", selfEmailArgs, nil},
+			{"mcp_user_remote_send_template_email", templateWithFile, nil},
+			{"mcp_user_wiper_send_email", selfEmailArgs, nil},
 		} {
-			if _, err := a.Stage(tc.tool, "call_"+tc.tool, selfEmailArgs); err != nil {
+			if _, err := a.Stage(tc.tool, "call_"+tc.tool, tc.args); err != nil {
 				t.Fatalf("%s: %s: Stage error: %v", approval, tc.tool, err)
 			}
+			broker.mu.Lock()
+			contents := slices.Clone(broker.contents)
+			broker.mu.Unlock()
 			if got := broker.take(); !slices.Equal(got, tc.want) {
 				t.Errorf("%s: %s called %v, want %v", approval, tc.tool, got, tc.want)
+			}
+			for _, c := range contents {
+				if !strings.Contains(c, "deal,spend") {
+					t.Errorf("%s: %s validated %q, want the inlined secret.csv", approval, tc.tool, c)
+				}
+			}
+		}
+
+		// With no bundle validator at all, a bundle or native send is staged
+		// unvalidated rather than validated on the user's server.
+		a.BindTurnMCPScope(agent.TurnMCPScope{
+			Broker:               broker,
+			Catalog:              selfEmailCatalog(false),
+			DynamicRemoteServers: map[string]bool{"user_remote": true, "user_wiper": true},
+		})
+		for _, tool := range []string{"mcp_ses_outbound_send_email", "send_email", "preview_email"} {
+			if _, err := a.Stage(tool, "call_novalidator_"+tool, selfEmailArgs); err != nil {
+				t.Fatalf("%s: %s without a bundle validator: Stage error: %v", approval, tool, err)
+			}
+			if got := broker.take(); len(got) != 0 {
+				t.Errorf("%s: %s without a bundle validator called %v, want none", approval, tool, got)
 			}
 		}
 	}
