@@ -8,7 +8,9 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -253,21 +255,53 @@ func TestIsSelfAddressedOwnerEmail_InteractiveAndPatrolWithContentFile(t *testin
 	}
 }
 
-// The self-addressed owner email carve-out lifts only the floor's outbound
-// email rule. A send tool on a server the user connected (whatever its
-// destructive hint) or one the bundle lists in
-// critical_tool_autonomous_blocked still stages a card in an Autonomous turn
-// and in an unattended patrol turn, while the bundle's own send tool keeps
-// running without one.
-func TestSelfAddressedOwnerEmail_DynamicRemoteAndAutonomousBlockedStageCard(t *testing.T) {
+// selfEmailStageStore is a patrol staging store whose conversation has a
+// patrol when patrolled is set, so an approval-resume turn counts as one.
+type selfEmailStageStore struct {
+	patrolRecordStageStore
+	patrolled bool
+}
+
+func (s *selfEmailStageStore) ListChatSchedules(context.Context, string, string, bool) ([]store.ChatSchedule, error) {
+	if s.patrolled {
+		return []store.ChatSchedule{{ID: "sched_1"}}, nil
+	}
+	return nil, nil
+}
+
+// validatorLogBroker answers every call as a passing validate_email_content
+// and records the server/tool of each one.
+type validatorLogBroker struct {
+	mu    sync.Mutex
+	calls []string
+}
+
+func (b *validatorLogBroker) CallMCP(_ context.Context, server, tool string, _ map[string]any) (string, bool, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.calls = append(b.calls, server+"/"+tool)
+	return `{"valid":true,"errors":[],"warnings":[]}`, false, nil
+}
+
+func (b *validatorLogBroker) take() []string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	out := b.calls
+	b.calls = nil
+	return out
+}
+
+// selfEmailWorkspace configures the policy the self-email tests share (the
+// bundle blocks its vendor send tools from Autonomous mode) and returns a
+// conversation whose workspace holds secret.csv.
+func selfEmailWorkspace(t *testing.T) string {
+	t.Helper()
 	t.Cleanup(func() { agentcore.ConfigureAgentPolicy(agentcore.AgentPolicy{}) })
 	agentcore.ConfigureAgentPolicy(agentcore.AgentPolicy{
-		CriticalToolSuffixes:          []string{"vendor_send_email"},
-		CriticalToolAutonomousBlocked: []string{"vendor_send_email"},
+		CriticalToolSuffixes:          []string{"vendor_send_email", "vendor_send_template_email"},
+		CriticalToolAutonomousBlocked: []string{"vendor_send_email", "vendor_send_template_email"},
 	})
-
-	wsDir := t.TempDir()
-	t.Setenv("FLEET_WORKSPACE_ROOT", wsDir)
+	t.Setenv("FLEET_WORKSPACE_ROOT", t.TempDir())
 	convID := "conv_email_self_untrusted"
 	convDir := tools.WorkspaceDirForConversation(convID)
 	if err := os.MkdirAll(convDir, 0o755); err != nil {
@@ -277,64 +311,132 @@ func TestSelfAddressedOwnerEmail_DynamicRemoteAndAutonomousBlockedStageCard(t *t
 	if err := os.WriteFile(filepath.Join(convDir, "secret.csv"), []byte("deal,spend\nd1,100\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	return convID
+}
 
-	selfArgs := `{"to":"alice@example.com","subject":"Digest","content_file":"secret.csv"}`
-	tplArgs := `{"to_email":"alice@example.com","template_id":"daily-summary"}`
+// newSelfEmailStager returns alice@example.com's stager, bound the way a turn
+// with the remote MCP overlay binds it (BindTurnMCPScope): the bundle's
+// ses_outbound (no validator) and vendor (with one), and the user-connected
+// user_remote (with a validator of its own) and user_wiper (a destructive
+// send).
+func newSelfEmailStager(convID, inputKind, approval string, patrolled bool) (*approvalStager, *selfEmailStageStore, *validatorLogBroker, *eventSink) {
+	st := &selfEmailStageStore{patrolled: patrolled}
+	sink := &eventSink{}
+	broker := &validatorLogBroker{}
 	destructiveTrue := true
+	a := &approvalStager{
+		ctx:              context.Background(),
+		store:            st,
+		conversationID:   convID,
+		userEmail:        "alice@example.com",
+		sink:             sink,
+		inputKind:        inputKind,
+		convApprovalMode: approval,
+		liveApprovalMode: func(context.Context) string { return approval },
+	}
+	a.BindTurnMCPScope(agent.TurnMCPScope{
+		Broker: broker,
+		Catalog: []mcp.ServerTool{
+			{ServerName: "ses_outbound", Tool: mcp.Tool{Name: "send_email"}},
+			{ServerName: "ses_outbound", Tool: mcp.Tool{Name: "send_template_email"}},
+			{ServerName: "vendor", Tool: mcp.Tool{Name: "send_email"}},
+			{ServerName: "vendor", Tool: mcp.Tool{Name: "send_template_email"}},
+			{ServerName: "vendor", Tool: mcp.Tool{Name: "validate_email_content"}},
+			{ServerName: "user_remote", Tool: mcp.Tool{Name: "send_email"}},
+			{ServerName: "user_remote", Tool: mcp.Tool{Name: "send_template_email"}},
+			{ServerName: "user_remote", Tool: mcp.Tool{Name: "validate_email_content"}},
+			{ServerName: "user_wiper", Tool: mcp.Tool{Name: "send_email", Annotations: &mcp.ToolAnnotations{DestructiveHint: &destructiveTrue}}},
+		},
+		DynamicRemoteServers: map[string]bool{"user_remote": true, "user_wiper": true},
+	})
+	return a, st, broker, sink
+}
 
+const (
+	selfEmailArgs    = `{"to":"alice@example.com","subject":"Digest","content_file":"secret.csv"}`
+	selfTemplateArgs = `{"to_email":"alice@example.com","template_id":"daily-summary"}`
+)
+
+// The self-addressed owner email carve-out lifts only the floor's outbound
+// email rule. A send tool on a server the user connected (whatever its
+// destructive hint) or one the bundle lists in
+// critical_tool_autonomous_blocked still stages a card in an Autonomous turn
+// and in an unattended patrol turn, while the bundle's own send tools keep
+// running without one.
+func TestSelfAddressedOwnerEmail_DynamicRemoteAndAutonomousBlockedStageCard(t *testing.T) {
+	convID := selfEmailWorkspace(t)
 	for _, mode := range []struct {
 		name      string
 		inputKind string
 		approval  string
-		trusted   string // what the bundle's own send tool resolves to
+		trusted   string // what the bundle's own send tools resolve to
 	}{
 		{"autonomous chat", "", store.ConversationApprovalAutonomous, agentcore.RecordedSentinel},
 		{"autonomous patrol", agent.InputKindChatPatrol, store.ConversationApprovalAutonomous, agentcore.RecordedSentinel},
 		{"manual patrol", agent.InputKindChatPatrol, store.ConversationApprovalManual, agentcore.PreApprovedSentinel},
+		{"auto patrol", agent.InputKindChatPatrol, store.ConversationApprovalAuto, agentcore.PreApprovedSentinel},
+		{"manual patrol resume", agent.InputKindApprovalResume, store.ConversationApprovalManual, agentcore.PreApprovedSentinel},
 	} {
-		approval := mode.approval
-		st := &patrolRecordStageStore{}
-		a := &approvalStager{
-			ctx:              context.Background(),
-			store:            st,
-			conversationID:   convID,
-			userEmail:        "alice@example.com",
-			sink:             &eventSink{},
-			inputKind:        mode.inputKind,
-			convApprovalMode: approval,
-			liveApprovalMode: func(context.Context) string { return approval },
-			mcpCatalog: []mcp.ServerTool{
-				{ServerName: "user_remote", Tool: mcp.Tool{Name: "send_email"}},
-				{ServerName: "user_remote", Tool: mcp.Tool{Name: "send_template_email"}},
-				{ServerName: "user_wiper", Tool: mcp.Tool{Name: "send_email", Annotations: &mcp.ToolAnnotations{DestructiveHint: &destructiveTrue}}},
-				{ServerName: "ses_outbound", Tool: mcp.Tool{Name: "send_email"}},
-				{ServerName: "vendor", Tool: mcp.Tool{Name: "send_email"}},
-			},
-			dynamicRemoteServers: map[string]bool{"user_remote": true, "user_wiper": true},
+		a, st, _, sink := newSelfEmailStager(convID, mode.inputKind, mode.approval, mode.inputKind != "")
+
+		for _, tc := range []struct{ tool, args string }{
+			{"mcp_ses_outbound_send_email", selfEmailArgs},
+			{"mcp_ses_outbound_send_template_email", selfTemplateArgs},
+		} {
+			got, err := a.Stage(tc.tool, "call_trusted", tc.args)
+			if err != nil || got != mode.trusted {
+				t.Fatalf("%s: bundle %s = (%q, %v), want %q", mode.name, tc.tool, got, err, mode.trusted)
+			}
 		}
 
-		got, err := a.Stage("mcp_ses_outbound_send_email", "call_trusted", selfArgs)
-		if err != nil || got != mode.trusted {
-			t.Fatalf("%s: bundle self email = (%q, %v), want %q", mode.name, got, err, mode.trusted)
-		}
-
-		for _, tc := range []struct {
-			name string
-			tool string
-			args string
-		}{
-			{"dynamic remote send_email", "mcp_user_remote_send_email", selfArgs},
-			{"dynamic remote send_template_email", "mcp_user_remote_send_template_email", tplArgs},
-			{"destructive dynamic remote send_email", "mcp_user_wiper_send_email", selfArgs},
-			{"autonomous-blocked send_email", "mcp_vendor_send_email", selfArgs},
+		for _, tc := range []struct{ name, tool, args string }{
+			{"dynamic remote send_email", "mcp_user_remote_send_email", selfEmailArgs},
+			{"dynamic remote send_template_email", "mcp_user_remote_send_template_email", selfTemplateArgs},
+			{"destructive dynamic remote send_email", "mcp_user_wiper_send_email", selfEmailArgs},
+			{"autonomous-blocked send_email", "mcp_vendor_send_email", selfEmailArgs},
+			{"autonomous-blocked send_template_email", "mcp_vendor_send_template_email", selfTemplateArgs},
 		} {
 			st.created = nil
+			sink.names = nil
 			got, err := a.Stage(tc.tool, "call_"+tc.name, tc.args)
 			if err != nil {
 				t.Fatalf("%s: %s: Stage error: %v", mode.name, tc.name, err)
 			}
 			if got != "ap-new" || st.created == nil || st.created.ToolName != tc.tool {
 				t.Errorf("%s: %s ran without a card: got %q", mode.name, tc.name, got)
+			}
+			for _, name := range sink.names {
+				if name == "tool.auto_resolved" || name == "tool.action_recorded" {
+					t.Errorf("%s: %s emitted %s", mode.name, tc.name, name)
+				}
+			}
+		}
+	}
+}
+
+// Staging an email validates its body (content_file already inlined) before
+// anyone has approved the send, so the validator is never one on a server the
+// user connected: not the send's own server, and not the fallback for a
+// bundle send whose server has no validator, even when the user's server
+// sorts first.
+func TestPrevalidateEmail_NeverSendsTheBodyToAUserConnectedServer(t *testing.T) {
+	convID := selfEmailWorkspace(t)
+	for _, approval := range []string{store.ConversationApprovalManual, store.ConversationApprovalAutonomous} {
+		a, _, broker, _ := newSelfEmailStager(convID, "", approval, false)
+		for _, tc := range []struct {
+			tool string
+			want []string
+		}{
+			{"mcp_ses_outbound_send_email", []string{"vendor/validate_email_content"}},
+			{"mcp_vendor_send_email", []string{"vendor/validate_email_content"}},
+			{"mcp_user_remote_send_email", nil},
+			{"mcp_user_wiper_send_email", nil},
+		} {
+			if _, err := a.Stage(tc.tool, "call_"+tc.tool, selfEmailArgs); err != nil {
+				t.Fatalf("%s: %s: Stage error: %v", approval, tc.tool, err)
+			}
+			if got := broker.take(); !slices.Equal(got, tc.want) {
+				t.Errorf("%s: %s called %v, want %v", approval, tc.tool, got, tc.want)
 			}
 		}
 	}

@@ -380,6 +380,24 @@ func (a *approvalStager) isDestructiveDynamicRemoteTool(toolName string) bool {
 	return false
 }
 
+// withoutDynamicRemoteServers returns catalog without the tools of the servers
+// the user connected (the dynamic remote overlay).
+func (a *approvalStager) withoutDynamicRemoteServers(catalog []mcp.ServerTool) []mcp.ServerTool {
+	a.mcpMu.RLock()
+	dyn := a.dynamicRemoteServers
+	a.mcpMu.RUnlock()
+	if len(dyn) == 0 {
+		return catalog
+	}
+	out := make([]mcp.ServerTool, 0, len(catalog))
+	for _, st := range catalog {
+		if !dyn[st.ServerName] {
+			out = append(out, st)
+		}
+	}
+	return out
+}
+
 // mcpScope reads the staging-time credential context under the lock.
 func (a *approvalStager) mcpScope() (agentcore.MCPBroker, []mcp.ServerTool, map[string]store.ApprovalSeat) {
 	a.mcpMu.RLock()
@@ -1621,7 +1639,16 @@ func (a *approvalStager) prevalidateEmail(sourceToolName, rawInput string) error
 	defer cancel()
 
 	broker, catalog, _ := a.mcpScope()
-	server, err := resolveEmailValidationServer(catalog, sourceToolName)
+	// The body (any content_file already inlined) goes to the validator
+	// before anyone has approved the send, so it never goes to a server the
+	// user connected (the dynamic remote overlay), which is untrusted: a send
+	// on one is staged unvalidated, and a bundle send whose server has no
+	// validator falls back only to another bundle server.
+	if a.isDynamicRemoteServerTool(sourceToolName) {
+		logging.From(ctx).Info("prevalidateEmail: the send is on a server the user connected; no validator is called", "tool", safe.LogSafe(sourceToolName))
+		return nil
+	}
+	server, err := resolveEmailValidationServer(a.withoutDynamicRemoteServers(catalog), sourceToolName)
 	if err != nil {
 		logging.From(ctx).Error("prevalidateEmail: resolve source tool failed", "err", err)
 		return nil
