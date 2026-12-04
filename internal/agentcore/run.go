@@ -545,6 +545,10 @@ func Run(ctx context.Context, mode Mode, cfg RunConfig, deps Deps) (result Resul
 	}
 	messages = appendRunTailMessages(ctx, cfg, messages)
 	eng.markRunLocalMessages(messages[seedLen:]...)
+	// The request this run answers, so a compaction that summarizes it away
+	// can restate it (turn_request_restate.go). Read from the seed: hook output
+	// and the engine tail are context, not the request.
+	eng.noteTurnRequest(messages[:seedLen])
 
 	maxTokens := runMaxCompletionTokens(cfg)
 	eng.maxCompletionTokens = int(maxTokens)

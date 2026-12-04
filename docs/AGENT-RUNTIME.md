@@ -539,6 +539,18 @@ until a later compaction (proactive or overflow) removes history. Chat compactio
 transcript keeps its history, so a later turn that starts over the threshold
 compacts again.
 
+**A compaction never loses the run's own request.** Both paths keep only the
+history's first message verbatim, and in a chat that is the conversation's
+*first* question, while this turn's question sits after it and can fall into
+the summarized half. The run notes its request at start (the last user message
+of its input that is not an engine note), and when a compaction leaves no
+verbatim copy of it, a copy tagged `[current request, restated after
+compaction]` follows the summary (and the plan re-announcement). Like the plan
+message it is run-local: never persisted, never counted in a compaction record,
+and at most one live copy survives repeated compactions. Without it, a long
+turn answered the chat's first question instead of the one just asked
+(`internal/agentcore/turn_request_restate.go`).
+
 **Reactive recovery recognizes relayed overflow errors.** When the provider
 rejects a prompt as too large, the round force-compacts and retries (resuming
 after the last completed tool step, never replaying one), emits
