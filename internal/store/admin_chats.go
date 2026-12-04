@@ -388,13 +388,32 @@ func (s *Store) ResolveAdminChatID(ctx context.Context, idOrPrefix string) (stri
 }
 
 func (s *Store) resolveAdminChatID(ctx context.Context, idOrPrefix string, includeDeleted bool) (string, error) {
+	return s.resolveChatIDPrefix(ctx, idOrPrefix,
+		`SELECT id FROM chat.conversations WHERE ($3 OR deleted_at IS NULL) AND (id = $1 OR id LIKE $2) ORDER BY (id = $1) DESC LIMIT 3`,
+		includeDeleted)
+}
+
+// ResolveAdminActionsChatID turns a chat id or a unique prefix into the id
+// the chat's record of admin changes is kept under: a chat's, live or in the
+// recycle bin, or a purged chat's, whose record outlives it (ADR-0116).
+func (s *Store) ResolveAdminActionsChatID(ctx context.Context, idOrPrefix string) (string, error) {
+	return s.resolveChatIDPrefix(ctx, idOrPrefix,
+		`SELECT id FROM (
+		   SELECT id FROM chat.conversations WHERE id = $1 OR id LIKE $2
+		   UNION
+		   SELECT conversation_id FROM chat.admin_actions WHERE conversation_id = $1 OR conversation_id LIKE $2
+		 ) ids ORDER BY (id = $1) DESC LIMIT 3`)
+}
+
+// resolveChatIDPrefix picks the chat id idOrPrefix names from what query
+// returns: at most 3 ids, the one equal to $1 first, else those starting
+// with the escaped prefix $2. args are bound from $3.
+func (s *Store) resolveChatIDPrefix(ctx context.Context, idOrPrefix, query string, args ...any) (string, error) {
 	p := strings.TrimSpace(idOrPrefix)
 	if len(p) < MinChatScheduleIDPrefix {
 		return "", fmt.Errorf("%w: give the chat id or at least its first %d characters", ErrInvalidChatSchedule, MinChatScheduleIDPrefix)
 	}
-	rows, err := s.db.QueryContext(ctx,
-		`SELECT id FROM chat.conversations WHERE ($3 OR deleted_at IS NULL) AND (id = $1 OR id LIKE $2) ORDER BY (id = $1) DESC LIMIT 3`,
-		p, likeEscape(p)+"%", includeDeleted)
+	rows, err := s.db.QueryContext(ctx, query, append([]any{p, likeEscape(p) + "%"}, args...)...)
 	if err != nil {
 		return "", err
 	}

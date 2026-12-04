@@ -68,11 +68,24 @@ func (f *fakeChatsStore) AdminClearNote(_ context.Context, a store.AdminActor, _
 	return had, nil
 }
 
-func (f *fakeChatsStore) AdminGetChat(_ context.Context, id string) (store.AdminChat, error) {
+func (f *fakeChatsStore) AdminGetChat(ctx context.Context, id string) (store.AdminChat, error) {
+	c, err := f.AdminGetChatAny(ctx, id)
+	if err == nil && c.DeletedAt != nil {
+		return store.AdminChat{}, store.ErrConversationNotFound
+	}
+	return c, err
+}
+
+func (f *fakeChatsStore) AdminGetChatAny(_ context.Context, id string) (store.AdminChat, error) {
 	if !strings.HasPrefix(f.chat.ID, id) {
 		return store.AdminChat{}, store.ErrConversationNotFound
 	}
 	return f.chat, nil
+}
+
+func (f *fakeChatsStore) ResolveAdminActionsChatID(ctx context.Context, id string) (string, error) {
+	c, err := f.AdminGetChatAny(ctx, id)
+	return c.ID, err
 }
 
 // fakeTurnEntry is a transcript entry and the turn that wrote it ("" for

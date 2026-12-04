@@ -1065,6 +1065,11 @@ above takes `--json`.
   `delete --permanent --yes` is for emergencies such as a full disk: the chat
   and its files go now and cannot be restored
   ([ADR-0116](adr/0116-admin-chat-delete-recycle-bin.md)).
+  `show`, `history`, `note` (reading it) and `actions` work on a chat in the
+  recycle bin too, so you can look before you restore or purge it; `show`
+  says when it is purged. A purged chat's record of admin changes stays:
+  `fleet chats actions <chat_id>` still finds it by the chat's id or its
+  first 8 characters.
 - Answering someone else's approval cards is not an administrator action.
 
 ### Changing a patrol's instructions
