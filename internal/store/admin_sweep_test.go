@@ -65,6 +65,7 @@ func TestAdminSweepDeadWork_PatrolSignalsAndPause(t *testing.T) {
 		Title:          "Morning Opt B",
 		Prompt:         "Run opt B",
 		CronExpr:       "0 8 * * 1-5",
+		AllowMultiple:  true,
 	}); err != nil {
 		t.Fatal(err)
 	}

@@ -9,6 +9,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/ElcanoTek/fleet/internal/pgtext"
 )
 
 // Sweep defaults and bounds.
@@ -60,7 +62,7 @@ func (o SweepOptions) normalized() SweepOptions {
 		o.IdleHumanDays = DefaultSweepIdleHumanDays
 	}
 	o.Kind = strings.ToLower(strings.TrimSpace(o.Kind))
-	o.Owner = strings.ToLower(strings.TrimSpace(o.Owner))
+	o.Owner = strings.TrimSpace(o.Owner)
 	return o
 }
 
@@ -347,9 +349,8 @@ func (s *Store) sweepActivePatrols(ctx context.Context, opts SweepOptions, cutof
 		  LEFT JOIN conversations c ON c.id = cs.conversation_id
 		 WHERE cs.status = 'active'
 		   AND cs.cron_expr <> ''
-		   AND ($3 = '' OR LOWER(BTRIM(cs.user_email)) = $3)
 		 ORDER BY cs.id
-	`, cutoffTime, cutoffUnix, opts.Owner)
+	`, cutoffTime, cutoffUnix)
 	if err != nil {
 		return nil, 0, fmt.Errorf("sweep active patrols: %w", err)
 	}
@@ -371,6 +372,9 @@ func (s *Store) sweepActivePatrols(ctx context.Context, opts SweepOptions, cutof
 			&spendWin, &pendingApprovals, &lastHumanAt, &sameConvActive,
 		); err != nil {
 			return nil, 0, fmt.Errorf("scan patrol sweep row: %w", err)
+		}
+		if opts.Owner != "" && !pgtext.SameEmail(email, opts.Owner) {
+			continue
 		}
 		total++
 		spendWin = math.Round(spendWin*100) / 100
@@ -519,7 +523,7 @@ func (s *Store) sweepRecurringTasks(ctx context.Context, opts SweepOptions, cuto
 		); err != nil {
 			return nil, 0, fmt.Errorf("scan task sweep row: %w", err)
 		}
-		if opts.Owner != "" && ownerEmail != opts.Owner {
+		if opts.Owner != "" && !pgtext.SameEmail(ownerEmail, opts.Owner) {
 			continue
 		}
 		// Skip lineages that are already stopped (no active/scheduled occurrence and not parked).
