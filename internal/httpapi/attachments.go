@@ -40,6 +40,11 @@ type uploadedAttachment struct {
 	Path string `json:"path"` // server-relative path we trust later
 	Size int64  `json:"size"`
 	MIME string `json:"mime,omitempty"`
+
+	// contentSHA256 is the SHA-256 of the bytes the browser sent (before any
+	// sanitizing rewrite), for the per-user content index
+	// (attachments_reuse.go). Never serialized.
+	contentSHA256 string
 }
 
 // userUploadsRoot is the uploads subtree belonging to one user:
@@ -96,6 +101,16 @@ func (s *Server) postAttachments(w http.ResponseWriter, r *http.Request) {
 	// (ADR-0091; the Next.js tier it replaced capped at 2 GB one hop earlier).
 	r.Body = http.MaxBytesReader(w, r.Body, maxBytes*2)
 
+	// One line per upload, success or not: a large upload over a slow or
+	// unreliable link used to fail ("Failed to fetch" in the browser) without
+	// leaving any trace on the box (Choozle, 2026-12-04). The owner is logged
+	// as its uploads digest, never the address.
+	started := time.Now()
+	uploadLog := logging.From(requestContext(r)).With(
+		"owner", accountdelete.Digest(userFromCtx(r.Context())),
+		"content_length", r.ContentLength,
+	)
+
 	// 32 MiB in-memory threshold — anything larger spills to a temp file,
 	// which we then stream into the final destination. The overall request
 	// size is capped by http.MaxBytesReader above.
@@ -105,12 +120,21 @@ func (s *Server) postAttachments(w http.ResponseWriter, r *http.Request) {
 		// an opaque 400 the composer can't explain to the user.
 		var mbe *http.MaxBytesError
 		if errors.As(err, &mbe) {
+			uploadLog.Warn("attachment upload refused: over the request limit", "elapsed_ms", time.Since(started).Milliseconds())
 			http.Error(w, fmt.Sprintf("upload is over this server's %s combined request limit — attach fewer files at once", humanSize(mbe.Limit)), http.StatusRequestEntityTooLarge)
 			return
 		}
+		// Usually the connection dropped mid-body (the browser then shows
+		// "Failed to fetch" and never sees this 400).
+		uploadLog.Warn("attachment upload failed while reading the body",
+			"elapsed_ms", time.Since(started).Milliseconds(),
+			"err", safe.LogSafe(err.Error()))
 		http.Error(w, "parse multipart: "+err.Error(), http.StatusBadRequest)
 		return
 	}
+	// The multipart temp files are this request's; remove them once the
+	// handler is done (they were already copied into place).
+	defer func() { _ = r.MultipartForm.RemoveAll() }()
 
 	files := r.MultipartForm.File["files"]
 	if len(files) == 0 {
@@ -153,9 +177,13 @@ func (s *Server) postAttachments(w http.ResponseWriter, r *http.Request) {
 			writeInternalError(w, r, err)
 			return
 		}
+		recordUploadContent(requestContext(r), baseDir, att)
 		out = append(out, att)
 	}
 
+	uploadLog.Info("attachment upload received",
+		"files", len(out),
+		"elapsed_ms", time.Since(started).Milliseconds())
 	writeJSON(w, r, map[string]any{"attachments": out})
 }
 
@@ -185,7 +213,8 @@ func saveUpload(baseDir string, fh *multipart.FileHeader) (uploadedAttachment, e
 	if err != nil {
 		return uploadedAttachment{}, fmt.Errorf("create: %w", err)
 	}
-	if _, err := io.Copy(f, src); err != nil {
+	sum := sha256.New()
+	if _, err := io.Copy(f, io.TeeReader(src, sum)); err != nil {
 		_ = f.Close()
 		_ = os.Remove(dst)
 		return uploadedAttachment{}, fmt.Errorf("copy: %w", err)
@@ -206,10 +235,11 @@ func saveUpload(baseDir string, fh *multipart.FileHeader) (uploadedAttachment, e
 	}
 
 	return uploadedAttachment{
-		Name: name,
-		Path: filepath.ToSlash(dst),
-		Size: fh.Size,
-		MIME: mime,
+		Name:          name,
+		Path:          filepath.ToSlash(dst),
+		Size:          fh.Size,
+		MIME:          mime,
+		contentSHA256: hex.EncodeToString(sum.Sum(nil)),
 	}, nil
 }
 

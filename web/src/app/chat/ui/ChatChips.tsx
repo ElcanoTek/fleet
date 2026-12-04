@@ -49,6 +49,10 @@ export type PendingAttachment = {
   name: string;
   size: number;
   mime: string;
+  // Percent of the bytes sent while "uploading" (attachmentUpload.ts);
+  // absent before the first progress event and for a file the server
+  // already held.
+  progress?: number;
   // Populated once the server accepts the upload.
   serverPath?: string;
   errorMessage?: string;
@@ -423,7 +427,9 @@ export function PendingAttachmentChip({
       )}
       <span className="max-w-[14rem] truncate">{attachment.name}</span>
       <span className="text-[0.65rem] text-[var(--color-text-muted)]">
-        {formatBytes(attachment.size)}
+        {attachment.status === "uploading" && attachment.progress !== undefined
+          ? tr("{0} · {1}% sent", [formatBytes(attachment.size), attachment.progress])
+          : formatBytes(attachment.size)}
       </span>
       <button
         type="button"

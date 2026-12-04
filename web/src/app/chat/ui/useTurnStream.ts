@@ -1,5 +1,6 @@
 import { localizeError } from "@/app/lib/i18n/errors";
 import { t as tr } from "@/app/lib/i18n";
+import { findHeldUploads, uploadFiles } from "@/app/chat/lib/attachmentUpload";
 import type { Dispatch, RefObject, SetStateAction } from "react";
 import { useEffect, useRef, useState } from "react";
 import {
@@ -4258,26 +4259,42 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
       files.map((a) => ({ ...a, status: "uploading" as const })),
     );
     try {
-      const form = new FormData();
-      for (const a of files) {
-        form.append("files", a.file, a.name);
+      // Files this user already uploaded come back from the server without
+      // being sent again; the rest go up with progress and retries
+      // (attachmentUpload.ts).
+      const held = await findHeldUploads(files.map((a) => ({ file: a.file, name: a.name })));
+      const toSend = files.filter((_, i) => !held[i]);
+      let sent: UploadedAttachmentMeta[] = [];
+      if (toSend.length > 0) {
+        let shown = -1;
+        sent = await uploadFiles(
+          toSend.map((a) => ({ file: a.file, name: a.name })),
+          (fraction) => {
+            const pct = Math.min(99, Math.floor(fraction * 100));
+            if (pct === shown) return;
+            shown = pct;
+            setPendingAttachmentsForKey(
+              composerKey,
+              files.map((a, i) => ({
+                ...a,
+                status: "uploading" as const,
+                progress: held[i] ? undefined : pct,
+              })),
+            );
+          },
+        );
+        if (sent.length !== toSend.length) {
+          throw new Error(tr("Server accepted upload but returned no attachments."));
+        }
       }
-      const res = await fetch("/api/attachments", {
-        method: "POST",
-        body: form,
-      });
-      if (!res.ok) {
-        const text = await res.text().catch(() => res.statusText);
-        throw new Error(tr("Attachment upload failed: {0}", [text || res.statusText]));
-      }
-      const data = (await res.json()) as {
-        attachments?: UploadedAttachmentMeta[];
-      };
-      const attachments = data.attachments ?? [];
-      if (attachments.length === 0) {
-        throw new Error(tr("Server accepted upload but returned no attachments."));
-      }
-      return attachments;
+      // Back in the order the files were attached.
+      let next = 0;
+      return files.map((_, i) => held[i] ?? sent[next++]);
+    } catch (err) {
+      // Put the chips back as they were (no stale percentage) so the user
+      // can send again.
+      setPendingAttachmentsForKey(composerKey, files);
+      throw err;
     } finally {
       markConvUploadDone(composerKey);
     }
