@@ -954,6 +954,9 @@ function CardBody({
     savePending(storeId, r.actionId, answerKeyRef.current, send);
     const digest = keyDigest(r.message);
     notePendingWatch(storeId, send, { conv: r.conv, sid: r.sid, digest });
+    // The hold was just taken from the chat's retry store (an external
+    // system), and the card must show it held in the same commit.
+    // oxlint-disable-next-line react/set-state-in-effect
     setAwaitingState(r.actionId);
     onResumeHeld?.(
       r.conv,
