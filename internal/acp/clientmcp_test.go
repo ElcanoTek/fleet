@@ -232,14 +232,14 @@ func TestMCPServerSecretsNeverLeak(t *testing.T) {
 	secrets := []string{
 		"SECRET-CMD-6d1e", "SECRET-ARG-77a0", "SECRET-ENVNAME-3b9f", "SECRET-ENVVALUE-c2d4",
 		"SECRET-META-8b52", "SECRET-URL-5e81", "SECRET-HDRNAME-0f6a", "SECRET-HDRVALUE-9a3c",
-		"SECRET-HDRMETA-3f19", "SECRET-SSEURL-4b27", "SECRET-SSEHDR-e8d5", "SECRET-ACPID-1c6f",
+		"SECRET-HDRMETA-3f19", "SECRET-SSEURL-4b27", "SECRET-SSEHDR-e8d5", "acp-bridge-canary",
 	}
 	servers := `[` +
 		`{"name":"dummy-mcp","command":"/bin/cat","args":[],"env":[]},` +
 		`{"name":"local-tools","command":"/opt/SECRET-CMD-6d1e/server","args":["--token","SECRET-ARG-77a0"],"env":[{"name":"SECRET-ENVNAME-3b9f","value":"SECRET-ENVVALUE-c2d4"}],"_meta":{"auth":"SECRET-META-8b52"}},` +
 		`{"type":"http","name":"remote","url":"https://mcp.example.com/mcp?api_key=SECRET-URL-5e81","headers":[{"name":"SECRET-HDRNAME-0f6a","value":"Bearer SECRET-HDRVALUE-9a3c","_meta":{"k":"SECRET-HDRMETA-3f19"}}]},` +
 		`{"type":"sse","name":"events","url":"https://sse.example.com/sse?sig=SECRET-SSEURL-4b27","headers":[{"name":"X-Api-Key","value":"SECRET-SSEHDR-e8d5"}]},` +
-		`{"type":"acp","name":"bridge","serverId":"SECRET-ACPID-1c6f"}` +
+		`{"type":"acp","name":"bridge","serverId":"acp-bridge-canary"}` +
 		`]`
 	ff := &fakeFleet{t: t}
 	out := &stdoutLog{r: startRun(t, ff)}
@@ -293,11 +293,11 @@ func TestOddMCPServerEntriesAsTheSDKDecodesThem(t *testing.T) {
 	out.upTo(t, 1)
 
 	// Planted values, which must not come back in any reply or on stderr.
-	secrets := []string{"PLANTED-ENVOBJ-2a7d", "PLANTED-ARGSTR-6c30", "PLANTED-HDROBJ-e1b4", "PLANTED-NOTOBJ-58f2", "PLANTED-WSURL-1c6f"}
+	secrets := []string{"PLANTED-ENVOBJ-2a7d", "PLANTED-ARGSTR-6c30", "PLANTED-HDROBJ-e1b4", "PLANTED-NOTOBJ-58f2", "ws-canary-url"}
 	refused := map[string]string{
 		`null`: "no matching variant for union",
 		`{}`:   "no matching variant for union",
-		`{"type":"websocket","name":"ws","url":"wss://ws.example.com/?k=PLANTED-WSURL-1c6f"}`:                                            "no matching variant for union",
+		`{"type":"websocket","name":"ws","url":"wss://ws.example.com/?k=ws-canary-url"}`:                                                 "no matching variant for union",
 		`{"name":"env-object","command":"/bin/x","args":[],"env":{"VAR_ONE":"PLANTED-ENVOBJ-2a7d"}}`:                                     "invalid variant payload",
 		`{"name":"args-string","command":"/bin/x","args":"--token PLANTED-ARGSTR-6c30","env":[]}`:                                        "invalid variant payload",
 		`{"type":"http","name":"headers-object","url":"https://x.example/mcp","headers":{"Authorization":"Bearer PLANTED-HDROBJ-e1b4"}}`: "invalid variant payload",
