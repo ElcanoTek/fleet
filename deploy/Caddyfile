@@ -42,6 +42,16 @@
 # are on loopback, and `fleet doctor` / `fleet update --adopt-units` add it to
 # an older box; a hand-installed copy of this file needs it set by hand.
 
+# Global options (bootstrap adds `email <FLEET_ACME_EMAIL>` here when set).
+# HTTP/1.1 and HTTP/2 only: Caddy otherwise advertises HTTP/3 (Alt-Svc h3) on
+# UDP 443, which bootstrap's firewall (the https service: TCP 443) never opens,
+# so every browser tries QUIC, times out and falls back on each fresh visit.
+{
+	servers {
+		protocols h1 h2
+	}
+}
+
 fleet.example.com {
 	encode zstd gzip
 

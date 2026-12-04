@@ -258,9 +258,15 @@ render_fleet_caddyfile() {
   chat="${chat:-$CADDY_DEFAULT_CHAT_ADDR}"; orch="${orch:-$CADDY_DEFAULT_ORCH_ADDR}"; web="${web:-$CADDY_DEFAULT_WEB_ADDR}"
 
   printf '%s\n' "$CADDY_MARKER"
+  # Global options. HTTP/1.1 and HTTP/2 only: Caddy otherwise advertises
+  # HTTP/3 (Alt-Svc h3) on UDP 443, which bootstrap's firewall (the https
+  # service: TCP 443) never opens, so every browser tries QUIC, times out and
+  # falls back on each fresh visit.
+  printf '{\n'
   if [[ -n "$email" ]]; then
-    printf '{\n\temail %s\n}\n\n' "$email"
+    printf '\temail %s\n' "$email"
   fi
+  printf '\tservers {\n\t\tprotocols h1 h2\n\t}\n}\n\n'
   cat <<EOF
 ${domain} {
 	encode zstd gzip
