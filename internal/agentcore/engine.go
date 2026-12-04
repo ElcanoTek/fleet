@@ -132,6 +132,11 @@ type engine struct {
 	// enforcement nudges) that is never projected into Result.Entries, so
 	// CompactionRecord offsets match the persistable message sequence.
 	runLocalParts map[*fantasy.MessagePart]bool
+	// turnRequest is the text of the request this run answers, noted at run
+	// start (noteTurnRequest) so a compaction that summarizes it away can
+	// restate it verbatim (turn_request_restate.go). Empty for engines built
+	// directly in tests.
+	turnRequest string
 	// resendFloor, resendPrefix, resendFloorStale and resendFloorNoted carry
 	// the checkpoint's floor rule (#1600, see effectiveResendBudget).
 	// resendFloor is the resent size measured at the latest floor point: the
@@ -461,18 +466,28 @@ func (e *engine) compactionSummary(ctx context.Context, dropped, kept []fantasy.
 func (e *engine) spliceCompaction(head, dropped, kept []fantasy.Message, summary fantasy.Message) ([]fantasy.Message, CompactionRecord) {
 	planText := planReannounceText(e.runOrch)
 	kept = dropPlanReannounceMessages(kept)
+	kept = dropTurnRequestRestateMessages(kept)
+	requestText := e.turnRequestRestateText(head, kept)
 	persistableKept := e.dropRunLocalMessages(kept)
 	firstKeptCallID := ""
 	if len(persistableKept) > 0 {
 		firstKeptCallID = firstToolCallID(persistableKept[0])
 	}
-	out := make([]fantasy.Message, 0, len(head)+2+len(kept))
+	out := make([]fantasy.Message, 0, len(head)+3+len(kept))
 	out = append(out, head...)
 	out = append(out, summary)
 	if planText != "" {
 		planMsg := fantasy.NewUserMessage(planText)
 		e.markRunLocalMessages(planMsg)
 		out = append(out, planMsg)
+	}
+	// The run's own request, when the summary just took its last verbatim
+	// copy: the pinned head is the conversation's first message, not this
+	// turn's (turn_request_restate.go).
+	if requestText != "" {
+		requestMsg := fantasy.NewUserMessage(requestText)
+		e.markRunLocalMessages(requestMsg)
+		out = append(out, requestMsg)
 	}
 	out = append(out, kept...)
 	return out, CompactionRecord{
@@ -648,7 +663,7 @@ func (e *engine) markRunLocalMessages(msgs ...fantasy.Message) {
 }
 
 func (e *engine) isRunLocalMessage(m fantasy.Message) bool {
-	if isPlanReannounceMessage(m) {
+	if isPlanReannounceMessage(m) || isTurnRequestRestateMessage(m) {
 		return true
 	}
 	if e == nil || len(e.runLocalParts) == 0 || len(m.Content) == 0 {
