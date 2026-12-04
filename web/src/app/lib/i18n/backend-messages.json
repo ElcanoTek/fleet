@@ -186,6 +186,7 @@
     "dead-task sweep is not available",
     "direction must be 'asc' or 'desc'",
     "dry_run previews a schedule change: send cron and/or timezone",
+    "each file needs a lowercase hex sha256 and a positive size",
     "email required",
     "email template not found",
     "empty approval id",
@@ -240,6 +241,7 @@
     "internal error",
     "internal error (nothing from this upload was saved)",
     "invalid JSON",
+    "invalid JSON body",
     "invalid JSON payload",
     "invalid access action",
     "invalid approval_mode: must be manual, auto, or autonomous",
@@ -365,6 +367,7 @@
     "remote MCP OAuth is not configured",
     "remote MCP connections are not configured on this server",
     "remote MCP server not found",
+    "request too large",
     "response writer does not support flushing",
     "retry.keys is empty; leave retry out instead",
     "run_if: a host-side pre-run gate can only be changed by an admin",
@@ -1241,6 +1244,12 @@
       ]
     },
     {
+      "message": "files must list 1 to {0} entries",
+      "fields": [
+        "%d"
+      ]
+    },
+    {
       "message": "files under {0} were left in place after the deletion: an account created under the address since holds them",
       "fields": [
         "%s"
@@ -1323,6 +1332,13 @@
       "message": "limit must be an integer between 1 and {0}",
       "fields": [
         "%d"
+      ]
+    },
+    {
+      "message": "link: {0}; copy: {1}",
+      "fields": [
+        "%w",
+        "%w"
       ]
     },
     {
@@ -1428,6 +1444,12 @@
       "message": "none of the {0} listed groups is valid",
       "fields": [
         "%d"
+      ]
+    },
+    {
+      "message": "not a sha256: {0}",
+      "fields": [
+        "%q"
       ]
     },
     {
@@ -1650,6 +1672,12 @@
       "message": "removing the account's uploads failed: {0}; the server's hourly maintenance pass tries again",
       "fields": [
         "%s"
+      ]
+    },
+    {
+      "message": "rename: {0}",
+      "fields": [
+        "%w"
       ]
     },
     {
@@ -2170,6 +2198,12 @@
       "message": "write {0}: {1}",
       "fields": [
         "%s",
+        "%w"
+      ]
+    },
+    {
+      "message": "write: {0}",
+      "fields": [
         "%w"
       ]
     }

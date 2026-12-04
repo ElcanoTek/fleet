@@ -67,6 +67,20 @@ type uploadContentEntry struct {
 	// lookup must match; a sanitized .xlsx can differ on disk).
 	Size int64  `json:"size"`
 	MIME string `json:"mime,omitempty"`
+	// Mode is how saveUpload processed the bytes (uploadMode): a stored copy
+	// is reused only under a name processed the same way, so identical bytes
+	// sent as .xlsx (sanitized) and as anything else (stored as sent) never
+	// stand in for each other.
+	Mode string `json:"mode"`
+}
+
+// uploadMode is how saveUpload processes a file of this name: "xlsx" files are
+// rewritten by sanitizeXLSX, everything else is stored as sent.
+func uploadMode(name string) string {
+	if strings.EqualFold(filepath.Ext(name), ".xlsx") {
+		return "xlsx"
+	}
+	return "raw"
 }
 
 // isSHA256Hex reports whether s is a lowercase hex SHA-256.
@@ -82,10 +96,20 @@ func isSHA256Hex(s string) bool {
 	return true
 }
 
-// uploadContentIndexPath is the index file for one hash. sum must already be
-// validated by isSHA256Hex.
-func uploadContentIndexPath(userRoot, sum string) string {
-	return filepath.Join(userRoot, uploadContentIndexDir, sum+".json")
+// uploadContentIndexPath is the index file for one hash, and false when sum
+// is not a lowercase hex SHA-256. The hex check already rules out separators
+// and dots; Base + IsLocal restate that as the barrier CodeQL's
+// go/path-injection query recognizes, so the path is provably one file inside
+// the user's index directory.
+func uploadContentIndexPath(userRoot, sum string) (string, bool) {
+	if !isSHA256Hex(sum) {
+		return "", false
+	}
+	name := filepath.Base(sum + ".json")
+	if !filepath.IsLocal(name) {
+		return "", false
+	}
+	return filepath.Join(userRoot, uploadContentIndexDir, name), true
 }
 
 // recordUploadContent writes (or replaces) the index entry for att, a file
@@ -100,7 +124,7 @@ func recordUploadContent(ctx context.Context, userRoot string, att uploadedAttac
 		return
 	}
 	if err := writeUploadContentEntry(userRoot, att.contentSHA256, uploadContentEntry{
-		Rel: filepath.ToSlash(rel), Size: att.Size, MIME: att.MIME,
+		Rel: filepath.ToSlash(rel), Size: att.Size, MIME: att.MIME, Mode: uploadMode(att.Name),
 	}); err != nil {
 		logging.From(ctx).Warn("uploads: content index write failed", "err", safe.LogSafe(err.Error()))
 	}
@@ -130,7 +154,12 @@ func writeUploadContentEntry(userRoot, sum string, e uploadContentEntry) error {
 		_ = os.Remove(tmp.Name())
 		return fmt.Errorf("close: %w", err)
 	}
-	if err := os.Rename(tmp.Name(), uploadContentIndexPath(userRoot, sum)); err != nil {
+	dst, ok := uploadContentIndexPath(userRoot, sum)
+	if !ok {
+		_ = os.Remove(tmp.Name())
+		return fmt.Errorf("not a sha256: %q", sum)
+	}
+	if err := os.Rename(tmp.Name(), dst); err != nil {
 		_ = os.Remove(tmp.Name())
 		return fmt.Errorf("rename: %w", err)
 	}
@@ -138,15 +167,20 @@ func writeUploadContentEntry(userRoot, sum string, e uploadContentEntry) error {
 }
 
 // lookupUploadContent returns the caller's stored file for sum when it is
-// still there, is a regular file inside userRoot, and arrived with the given
-// size. Anything else is a miss.
-func lookupUploadContent(userRoot, sum string, size int64) (string, uploadContentEntry, bool) {
-	b, err := os.ReadFile(uploadContentIndexPath(userRoot, sum))
+// still there, is a regular file inside userRoot, arrived with the given size,
+// and was processed the way a file called name would be (uploadMode).
+// Anything else is a miss.
+func lookupUploadContent(userRoot, sum, name string, size int64) (string, uploadContentEntry, bool) {
+	indexPath, ok := uploadContentIndexPath(userRoot, sum)
+	if !ok {
+		return "", uploadContentEntry{}, false
+	}
+	b, err := os.ReadFile(indexPath) //nolint:gosec // indexPath is uploadContentIndexPath's hex-checked, Base+IsLocal-gated file inside the caller's own tree
 	if err != nil {
 		return "", uploadContentEntry{}, false
 	}
 	var e uploadContentEntry
-	if json.Unmarshal(b, &e) != nil || e.Size != size {
+	if json.Unmarshal(b, &e) != nil || e.Size != size || e.Mode != uploadMode(sanitizeFilename(name)) {
 		return "", uploadContentEntry{}, false
 	}
 	rel := filepath.FromSlash(e.Rel)
@@ -258,7 +292,7 @@ func (s *Server) postAttachmentReuse(w http.ResponseWriter, r *http.Request) {
 	out := make([]*uploadedAttachment, len(req.Files))
 	reused := 0
 	for i, f := range req.Files {
-		src, entry, ok := lookupUploadContent(root, f.SHA256, f.Size)
+		src, entry, ok := lookupUploadContent(root, f.SHA256, f.Name, f.Size)
 		if !ok {
 			continue
 		}

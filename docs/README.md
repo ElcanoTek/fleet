@@ -461,6 +461,7 @@ above fails otherwise.
 - [`CENTRAL-AUTH-PROVISIONING.md`](CENTRAL-AUTH-PROVISIONING.md) — Signed Auth membership and Fleet role provisioning
 - [`UPDATE-IDLE-GATE.md`](UPDATE-IDLE-GATE.md) — Update and service lifecycle idle gate
 - [`UPLOADS-AND-STORAGE.md`](UPLOADS-AND-STORAGE.md) — Uploads & storage management
+- [`UPLOAD-REUSE-AND-RETRY.md`](UPLOAD-REUSE-AND-RETRY.md) — Upload reuse and retry
 - [`UPSTREAM-ROUTING-FLOOR.md`](UPSTREAM-ROUTING-FLOOR.md) — Upstream routing: precision floor + served-upstream attribution
 - [`USAGE-ANALYTICS.md`](USAGE-ANALYTICS.md) — Usage analytics & budgets (#601)
 - [`USER-GUIDES.md`](USER-GUIDES.md) — The user guides: /help and the `fleet-guide` skill

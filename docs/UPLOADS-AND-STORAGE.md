@@ -8,6 +8,10 @@ chat are the shared file library — [SHARED-FILES.md](SHARED-FILES.md) — whic
 shares `FLEET_UPLOAD_MAX_BYTES` as its per-file cap but has its own storage
 trees, TTL-less retention, and library-total cap.)
 
+Skipping a re-sent upload and retrying a dropped one (the per-user content
+index, `POST /attachments/reuse`) are in
+[UPLOAD-REUSE-AND-RETRY.md](UPLOAD-REUSE-AND-RETRY.md).
+
 Backend note: on podman the sandbox reads a non-image attachment through the
 read-only same-path bind mount of the uploads root, zero copies. On the
 kubernetes backend that mount does not exist (pods mount only the workspace

@@ -6576,5 +6576,13 @@
   "too many items in one sweep pause request": "demasiados elementos en una sola solicitud de pausa",
   "An Azure OpenAI resource, with one of its keys. Use the endpoint the Azure portal shows as the Base URL, and list your deployment names as the models. Name a reasoning deployment (GPT-5+, o-series, gpt-oss) after its model (e.g. gpt-5-prod, gpt-6-luna-pro, o4-mini), or its turns fail.": "Un recurso de Azure OpenAI con una de sus claves. Usa el punto de conexión que muestra el portal de Azure como URL base e indica los nombres de tus implementaciones como modelos. Nombra cualquier implementación de razonamiento (GPT-5+, serie o, gpt-oss) con el nombre de su modelo (por ejemplo, gpt-5-prod, gpt-6-luna-pro, o4-mini), o sus turnos fallarán.",
   "{0} · {1}% sent": "{0} · {1}% enviado",
-  "The upload was interrupted several times. Check your connection, then send again.": "La subida se ha interrumpido varias veces. Comprueba tu conexión y vuelve a enviar."
+  "The upload was interrupted several times. Check your connection, then send again.": "La subida se ha interrumpido varias veces. Comprueba tu conexión y vuelve a enviar.",
+  "each file needs a lowercase hex sha256 and a positive size": "cada archivo necesita un sha256 hexadecimal en minúsculas y un tamaño positivo",
+  "invalid JSON body": "cuerpo JSON no válido",
+  "request too large": "solicitud demasiado grande",
+  "files must list 1 to {0} entries": "files debe incluir de 1 a {0} entradas",
+  "link: {0}; copy: {1}": "Enlazar: {0}; copiar: {1}",
+  "not a sha256: {0}": "No es un sha256: {0}",
+  "rename: {0}": "Renombrar: {0}",
+  "write: {0}": "Escribir: {0}"
 }

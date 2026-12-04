@@ -147,7 +147,7 @@ func TestAttachmentReuse_IndexCannotPointOutside(t *testing.T) {
 	}
 	sum := sha256Hex([]byte("secret"))
 	for _, rel := range []string{"../../secret.txt", ".by-content/" + sum + ".json", "a/b/c"} {
-		if err := writeUploadContentEntry(root, sum, uploadContentEntry{Rel: rel, Size: 6}); err != nil {
+		if err := writeUploadContentEntry(root, sum, uploadContentEntry{Rel: rel, Size: 6, Mode: "raw"}); err != nil {
 			t.Fatal(err)
 		}
 		_, got := reuseAs(t, s, user, []reuseFileRequest{{SHA256: sum, Name: "x", Size: 6}})
@@ -181,8 +181,32 @@ func TestPostAttachments_IndexesTheBytesReceived(t *testing.T) {
 	content := []byte("hello")
 	att := uploadAs(t, s, user, "h.txt", content)
 	root := userUploadsRoot(s.cfg.EmailAttachmentDir, user)
-	src, e, ok := lookupUploadContent(root, sha256Hex(content), int64(len(content)))
+	src, e, ok := lookupUploadContent(root, sha256Hex(content), "h.txt", int64(len(content)))
 	if !ok || filepath.ToSlash(src) != att.Path || e.Size != int64(len(content)) {
 		t.Fatalf("lookup = %q %#v %v; want %q", src, e, ok, att.Path)
+	}
+}
+
+// TestAttachmentReuse_ProcessingModeMustMatch: bytes stored as sent are never
+// reused for a .xlsx name (which would skip sanitizeXLSX), and a sanitized
+// .xlsx copy is never reused for any other name (Codex review on #2316).
+func TestAttachmentReuse_ProcessingModeMustMatch(t *testing.T) {
+	t.Parallel()
+	s := attachmentServerFixture(t, 1<<20)
+	const user = "a@example.com"
+	content := []byte("PK not really a workbook")
+	uploadAs(t, s, user, "book.zip", content)
+	_, got := reuseAs(t, s, user, []reuseFileRequest{
+		{SHA256: sha256Hex(content), Name: "book.xlsx", Size: int64(len(content))},
+		{SHA256: sha256Hex(content), Name: "book.ZIP", Size: int64(len(content))},
+	})
+	if got[0] != nil {
+		t.Errorf("raw copy reused for an .xlsx name: %#v", got[0])
+	}
+	if got[1] == nil {
+		t.Error("raw copy not reused for another raw name")
+	}
+	if m := uploadMode("Report.XLSX"); m != "xlsx" {
+		t.Errorf("uploadMode(.XLSX) = %q", m)
 	}
 }
