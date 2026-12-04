@@ -200,7 +200,8 @@ import {
   isTemporaryChat,
 } from "./deleteAllUnpinnedScope";
 import { Composer } from "./Composer";
-import type { AccountGroups } from "./accountGroups";
+import { applyGroupRows, type AccountGroups } from "./accountGroups";
+import { LINK_GROUP_RETRY_MS, linkGroupOutcome, parseLinkGroup } from "./linkAccountGroup";
 import { mergeComposerSkills, type SkillInfo } from "./skillSlash";
 import { ChatTranscript } from "./ChatTranscript";
 import {
@@ -2438,6 +2439,83 @@ export function ChatExperience({
   const seedServerEnabled = (s: MCPServerInfo): boolean =>
     seededEnabledRef.current.get(s.name) ?? s.enabled_by_default ?? false;
 
+  // A new-chat link's ?group= (linkAccountGroup.ts): the account group to
+  // switch on in the fresh chat the link opened, once a catalog preview lists
+  // it. Bound to that chat's draft key, so it never reaches a conversation
+  // that exists or a later new chat, and cleared once it is applied or given
+  // up on. `tries` counts the extra catalog reads spent waiting for it.
+  const linkGroupRef = useRef<{
+    id: string | null;
+    draftKey: string;
+    tries: number;
+  } | null>(null);
+
+  // The rows a catalog preview puts in the picker, with the link's group
+  // switched on when one is waiting for this chat: the chip's own change
+  // (linkGroupOutcome → toggleAccountGroupIn) laid over the rows as a chip
+  // press is (applyGroupRows), so the first POST /api/chat carries the same
+  // enabled_optional and mcp_accounts a press before Send would have set.
+  const withLinkGroup = (
+    rows: MCPServerInfo[],
+    groups: AccountGroups | null,
+    gen: number,
+  ): MCPServerInfo[] => {
+    const pending = linkGroupRef.current;
+    if (!pending) return rows;
+    if (
+      pending.draftKey !== draftKeyRef.current ||
+      activeConversationIdRef.current !== null
+    ) {
+      // The link's chat was sent or left: never apply it anywhere else.
+      linkGroupRef.current = null;
+      return rows;
+    }
+    const outcome = linkGroupOutcome(rows, groups, pending.id);
+    if (
+      outcome.kind === "missing" &&
+      pending.id !== null &&
+      pending.tries < LINK_GROUP_RETRY_MS.length
+    ) {
+      // Not listed yet: a live group source may answer a later read. Read
+      // again only while nothing has touched the picker since this read (a
+      // local change or a newer load moves the gen), so a fresh preview never
+      // replaces a choice the user made in the meantime.
+      linkGroupRef.current = { ...pending, tries: pending.tries + 1 };
+      window.setTimeout(() => {
+        if (
+          linkGroupRef.current?.draftKey === pending.draftKey &&
+          mcpCatalogGenRef.current === gen &&
+          activeConversationIdRef.current === null
+        ) {
+          void loadMcpServerCatalogPreviewRef.current();
+        }
+      }, LINK_GROUP_RETRY_MS[pending.tries]);
+      return rows;
+    }
+    linkGroupRef.current = null;
+    switch (outcome.kind) {
+      case "apply":
+        return applyGroupRows(rows, outcome.rows) ?? rows;
+      case "on":
+        return rows;
+      case "unusable":
+        notify({
+          message: tr(
+            "{0} has nothing that can be switched on here, so this chat opened without it.",
+            [outcome.group.name],
+          ),
+        });
+        return rows;
+      case "missing":
+        notify({
+          message: tr(
+            "The account group in this link isn't available here, so this chat opened without it.",
+          ),
+        });
+        return rows;
+    }
+  };
+
   // loadMcpServerCatalogPreview fetches the catalog with no per-conversation
   // opt-in state so the Tools picker can render before a conversation row
   // exists (brand-new chat, or zero prior conversations). Called at startup
@@ -2461,7 +2539,13 @@ export function ChatExperience({
         servers.map((s) => [s.name, s.enabled]),
       );
       if (!mcpCatalogIsCurrent(gen, null)) return;
-      setMcpServers(servers.map(localizeConnector));
+      setMcpServers(
+        withLinkGroup(
+          servers.map(localizeConnector),
+          data.account_groups ?? null,
+          gen,
+        ),
+      );
       if (data.categories?.length) setMcpCategories(data.categories);
       setMcpAccountGroups(data.account_groups ?? null);
     } catch {
@@ -2566,16 +2650,10 @@ export function ChatExperience({
     rows: { name: string; enabled: boolean; account?: string; selected_accounts?: string[] }[],
   ) => {
     const prev = mcpServers;
-    // Row for row: the chips were given these very rows, in this order. Names
-    // alone would not do, since a hosted connection can share a bundled
-    // connector's name. If the catalog changed under the click, do nothing.
-    if (rows.length !== prev.length || rows.some((row, i) => row.name !== prev[i].name)) return;
-    const nextServers = prev.map((s, i) => {
-      const row = rows[i];
-      if (row.enabled === s.enabled && sameAccounts(row, s)) return s;
-      return withSelectedAccounts({ ...s, enabled: row.enabled }, selectedAccounts(row));
-    });
-    if (nextServers.every((row, i) => row === prev[i])) return;
+    // Row for row: the chips were given these very rows, in this order. If
+    // the catalog changed under the click, do nothing.
+    const nextServers = applyGroupRows(prev, rows);
+    if (!nextServers || nextServers.every((row, i) => row === prev[i])) return;
     supersedeMcpCatalogLoads();
     setMcpServers(nextServers);
     if (!conversationId) return;
@@ -7553,20 +7631,32 @@ export function ChatExperience({
       }
     }
 
-    // New-chat link (?persona=<ref>&draft=<text>): Settings → Personas opens
-    // a fresh chat on a chosen persona, optionally with a message already in
-    // the composer (the digital-twin builder). Consumed and stripped like ?c=;
-    // the draft is only placed in the composer — nothing is sent until the
-    // user presses Send.
-    let newChatLink: { persona: string | null; draft: string } | null = null;
+    // New-chat link (?persona=<ref>&draft=<text>&group=<id>): Settings →
+    // Personas opens a fresh chat on a chosen persona, optionally with a
+    // message already in the composer (the digital-twin builder); an intake
+    // app's "book in chat" link names the client's account group, which the
+    // fresh chat starts with switched on (docs/ACCOUNT-GROUPS.md). Each part
+    // is optional. Consumed and stripped like ?c=; the draft is only placed in
+    // the composer — nothing is sent until the user presses Send.
+    let newChatLink: {
+      persona: string | null;
+      draft: string;
+      group: { id: string | null } | null;
+    } | null = null;
     {
       const params = new URLSearchParams(window.location.search);
       const persona = params.get("persona");
       const draft = params.get("draft");
-      if (persona !== null || draft !== null) {
-        newChatLink = { persona: persona?.trim() || null, draft: draft ?? "" };
+      const group = params.get("group");
+      if (persona !== null || draft !== null || group !== null) {
+        newChatLink = {
+          persona: persona?.trim() || null,
+          draft: draft ?? "",
+          group: parseLinkGroup(group),
+        };
         params.delete("persona");
         params.delete("draft");
+        params.delete("group");
         const qs = params.toString();
         window.history.replaceState(
           null,
@@ -7580,6 +7670,11 @@ export function ChatExperience({
       clearConversationRef.current();
       if (newChatLink.persona) setSelectedPersona(newChatLink.persona);
       if (newChatLink.draft) setPromptForKeyRef.current(PENDING_CONV_KEY, newChatLink.draft);
+      // The group waits for the catalog preview clearConversation just
+      // started (withLinkGroup), bound to the draft key it just made.
+      linkGroupRef.current = newChatLink.group
+        ? { id: newChatLink.group.id, draftKey: draftKeyRef.current, tries: 0 }
+        : null;
     };
 
     // Team link (?team=<conversation id>, "Copy link for <team>"): consumed

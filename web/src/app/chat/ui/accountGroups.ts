@@ -7,6 +7,7 @@
 
 import {
   MAX_ACCOUNTS_PER_CONNECTOR,
+  sameAccounts,
   selectedAccounts,
   withSelectedAccounts,
   type AccountRow,
@@ -288,6 +289,27 @@ export function toggleAccountGroup<T extends GroupRow>(
   group: AccountGroup,
 ): GroupChange<T> {
   return toggleAccountGroupIn(accountGroupState(rows, groups), group);
+}
+
+/**
+ * The picker's rows with a group change laid over them: `rows` are the rows a
+ * toggleAccountGroupIn answer built from these same rows, matched row for row
+ * (names alone would not do: a hosted connection can share a bundled
+ * connector's name). Each changed row takes the change's switch and accounts;
+ * a row it left alone keeps its identity, so a change that changes nothing
+ * returns rows identical to `prev`. Null when the catalog changed under the
+ * change (a different list of rows), when it must not be applied.
+ */
+export function applyGroupRows<T extends AccountRow & { enabled: boolean }>(
+  prev: readonly T[],
+  rows: readonly (AccountRow & { enabled: boolean })[],
+): T[] | null {
+  if (rows.length !== prev.length || rows.some((row, i) => row.name !== prev[i].name)) return null;
+  return prev.map((s, i) => {
+    const row = rows[i];
+    if (row.enabled === s.enabled && sameAccounts(row, s)) return s;
+    return withSelectedAccounts({ ...s, enabled: row.enabled }, selectedAccounts(row));
+  });
 }
 
 /** Groups whose name matches a picker search; all of them without one. */

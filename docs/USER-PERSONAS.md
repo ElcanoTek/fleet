@@ -129,7 +129,9 @@ keyboard. Actions:
   display names, and links to the Personas page.
 - `/chat?persona=<ref>&draft=<text>` opens a fresh chat on the persona with the
   draft in the composer and strips both parameters. Either parameter may be
-  used alone (`/chat?draft=<text>` drafts on the default persona).
+  used alone (`/chat?draft=<text>` drafts on the default persona). A third,
+  `group=<id>`, starts the chat with an account group switched on
+  ([ACCOUNT-GROUPS.md](ACCOUNT-GROUPS.md), "Opening a chat with a group").
 - **The link survives sign-in.** Opened signed out, or with an expired or
   revoked session, the link is parked through sign-in (password, single
   sign-on or the Elcano email link) and the visitor lands on it with the draft

@@ -39,7 +39,7 @@ export function classifyBootstrapFailure(status: number): BootstrapFailure {
 //
 // returnTo is the link the page was opened with when the page has already
 // consumed and stripped its parameters (the chat's ?c=, ?persona=, ?draft=,
-// ?team=). Sign-in is then sent on to it — /login?return_to=<link>, which the
+// ?group=, ?team=). Sign-in is then sent on to it — /login?return_to=<link>, which the
 // gateway checks and parks like any signed-out link (internal/webui/
 // returnto.go) — so a link opened on a session the server has since revoked
 // still lands where it pointed.

@@ -68,7 +68,12 @@ const ACCOUNT_GROUPS = {
 
 async function boot(
   page: Page,
-  { admin, accountGroups = false, servers = SERVERS }: { admin: boolean; accountGroups?: boolean; servers?: unknown[] },
+  {
+    admin,
+    accountGroups = false,
+    servers = SERVERS,
+    path = "/chat",
+  }: { admin: boolean; accountGroups?: boolean; servers?: unknown[]; path?: string },
 ) {
   await page.route("**/api/**", (route) => route.fulfill({ json: {} }));
   await mockChatBoot(page);
@@ -87,7 +92,7 @@ async function boot(
   await page.route("**/api/client-config", (r: Route) =>
     r.fulfill({ json: { branding: { app_name: "Elcano" } } }),
   );
-  await page.goto("/chat");
+  await page.goto(path);
 }
 
 test("tools popover: badge, On section, headings, search and account menu", async ({ page, context }) => {
@@ -233,6 +238,39 @@ test("account group chips set every connector in the group to its accounts", asy
   // Search filters the chips with the rows.
   await page.getByRole("textbox", { name: "Search tools" }).fill("emea");
   await expect(chips.getByRole("button")).toHaveCount(1);
+});
+
+// A new-chat link's ?group= (docs/ACCOUNT-GROUPS.md, "Opening a chat with a
+// group"): an intake app's "book in chat" link opens a fresh chat with the
+// client's group already switched on, as if its chip had been pressed.
+test("a new-chat link with ?group= opens the chat with that group on", async ({ page, context }) => {
+  await page.setViewportSize({ width: 1280, height: 860 });
+  await loginViaCookie(context);
+  await boot(page, {
+    admin: false,
+    accountGroups: true,
+    path: "/chat?draft=Book%20intake%20ELC07451&group=omg-emea",
+  });
+  await expect(page.locator("textarea").first()).toHaveValue("Book intake ELC07451");
+  await expect.poll(() => new URL(page.url()).search).toBe("");
+  await page.getByRole("button", { name: "Tools", exact: true }).click();
+  const chips = page.getByTestId("chat-tools-popover").getByRole("group", { name: "Clients" });
+  await expect(chips.getByRole("button", { name: "OMG EMEA" })).toHaveAttribute("aria-pressed", "true");
+  await expect(chips.getByRole("button", { name: /OMG US/ })).toHaveAttribute("aria-pressed", "false");
+  await expect(page.getByTestId("mcp-seat-indexexchange")).toHaveText(/^OMG_GBP$/);
+  await expect(page.getByTestId("mcp-seat-magnite")).toHaveText(/^OMG_EMEA$/);
+  await expect(page.getByTestId("chat-toast")).toHaveCount(0);
+});
+
+test("a new-chat link with an unknown ?group= opens the chat normally with a notice", async ({ page, context }) => {
+  await page.setViewportSize({ width: 1280, height: 860 });
+  await loginViaCookie(context);
+  await boot(page, { admin: false, accountGroups: true, path: "/chat?group=%3Cb%3Ex%3C%2Fb%3E" });
+  await expect(page.getByTestId("chat-toast")).toContainText("The account group in this link isn't available here");
+  await expect.poll(() => new URL(page.url()).search).toBe("");
+  await page.getByRole("button", { name: "Tools", exact: true }).click();
+  const chips = page.getByTestId("chat-tools-popover").getByRole("group", { name: "Clients" });
+  await expect(chips.getByRole("button", { name: "OMG EMEA" })).toHaveAttribute("aria-pressed", "false");
 });
 
 test("a bundle with no account groups shows no chip row", async ({ page, context }) => {
