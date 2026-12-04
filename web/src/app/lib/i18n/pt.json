@@ -398,7 +398,6 @@
   "America/New_York or UTC": "America/New_York ou UTC",
   "Amplitude": "Amplitude",
   "An AI workspace with real tool use.": "Um espaço de trabalho de IA que usa ferramentas reais.",
-  "An Azure OpenAI resource, with one of its keys. Use the endpoint the Azure portal shows as the Base URL, and list your deployment names as the models. Name a GPT-5 or o-series deployment after its model, in lower case (e.g. gpt-5-prod, o4-mini), or its turns fail; newer reasoning models such as GPT-6 may not work yet.": "Um recurso Azure OpenAI com uma das suas chaves. Use o endpoint apresentado no portal Azure como URL base e liste os nomes das suas implementações como modelos. Dê a uma implementação GPT-5 ou da série o o nome do respetivo modelo, em minúsculas (por exemplo, gpt-5-prod, o4-mini), ou os seus turnos falharão; os modelos de raciocínio mais recentes, como o GPT-6, poderão ainda não funcionar.",
   "An OpenRouter, Anthropic, OpenAI, Vercel AI Gateway, Gemini or Amazon Bedrock key, an Azure OpenAI resource, or any OpenAI-compatible endpoint (Ollama, vLLM…). Several can run at once: a model picks its provider by explicit": "Uma chave OpenRouter, Anthropic, OpenAI, Vercel AI Gateway, Gemini ou Amazon Bedrock, um recurso Azure OpenAI ou qualquer endpoint compatível com OpenAI (Ollama, vLLM…). Vários podem funcionar em simultâneo: um modelo escolhe o seu fornecedor através de um prefixo explícito",
   "An action in one of your chats needs your approval.": "Uma ação num dos seus chats precisa da sua aprovação.",
   "An admin can add some from this page.": "Um administrador pode adicioná-los nesta página.",
@@ -6574,5 +6573,6 @@
   "items must contain at least one patrol or task": "items deve conter pelo menos uma patrulha ou tarefa",
   "kind must be patrol or task": "kind deve ser patrol ou task",
   "reason is required": "o motivo é obrigatório",
-  "too many items in one sweep pause request": "itens demais em uma única solicitação de pausa"
+  "too many items in one sweep pause request": "itens demais em uma única solicitação de pausa",
+  "An Azure OpenAI resource, with one of its keys. Use the endpoint the Azure portal shows as the Base URL, and list your deployment names as the models. Name a reasoning deployment (GPT-5+, o-series, gpt-oss) after its model (e.g. gpt-5-prod, gpt-6-luna-pro, o4-mini), or its turns fail.": "Um recurso do Azure OpenAI com uma das respetivas chaves. Use o ponto de extremidade mostrado no portal do Azure como URL base e indique os nomes das implementações como modelos. Dê a uma implementação de raciocínio (GPT-5+, série o, gpt-oss) um nome que inclua o seu modelo (por exemplo, gpt-5-prod, gpt-6-luna-pro, o4-mini), ou os turnos falharão."
 }

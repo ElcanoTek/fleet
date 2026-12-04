@@ -857,9 +857,9 @@ resource's deployment names), **Google Gemini** (it needs a Gemini API key
 from Google AI Studio) and **Amazon Bedrock** (Claude models only; it needs a
 Bedrock API key and the AWS Region the key was made in, us-east-1 by default,
 and its models are Bedrock inference profile ids such as
-`us.anthropic.claude-sonnet-4-5-20250929-v1:0`). On Azure, a GPT-5 or o-series deployment needs its
-model in its name, such as `gpt-5-prod`, or its turns fail, and a newer
-reasoning model such as GPT-6 may fail whatever its deployment is called. A
+`us.anthropic.claude-sonnet-4-5-20250929-v1:0`). On Azure, a GPT-5+, o-series or
+gpt-oss deployment needs its model in its name, such as `gpt-5-prod`,
+`gpt-6-luna-pro`, or `o4-mini`, or its turns fail. A
 Vercel model listed there takes that
 model over from OpenRouter, so it then runs through Vercel. A
 provider added there, other than OpenRouter, needs its **Context window** (in

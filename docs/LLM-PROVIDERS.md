@@ -23,9 +23,9 @@ only be configured from the client bundle's `providers:` block.
   `vercel` row's models list uses OpenRouter-shaped slugs, so listing one moves
   that slug off an OpenRouter catch-all, cost tracking included
   ([details](PROVIDERS.md#vercel-and-openrouter-slugs)). An `azure` row's models
-  are the resource's deployment names, and a GPT-5, o-series or gpt-oss
-  deployment must carry its model in its name, or every turn on it fails; a
-  newer reasoning model such as GPT-6 is not recognized under any name
+  are the resource's deployment names, and a GPT-5+, o-series or gpt-oss
+  deployment must carry its model in its name (for example `gpt-5-prod`,
+  `gpt-6-luna-pro`, or `o4-mini`), or every turn on it fails
   ([details](PROVIDERS.md#provider-types)). A `bedrock` row serves Claude
   models only, by their Bedrock ids.
 - **Context window** (chat-DB migration 082): `context_window_tokens`, the
