@@ -2794,12 +2794,20 @@ func TestAcceptedNoteForAReplay(t *testing.T) {
 // stopped it.
 func TestCancelWithdrawsAQueuedPrompt(t *testing.T) {
 	requested := make(chan struct{})
+	var calls int
 	h := newHarness(t, harnessOpts{turn: func(w *sseWriter, _ *http.Request) {
-		close(requested)
-		time.Sleep(100 * time.Millisecond) // the ack is slow to arrive
-		w.w.Header().Set("Content-Type", "application/json; charset=utf-8")
-		w.w.WriteHeader(http.StatusAccepted)
-		_, _ = io.WriteString(w.w, `{"queued":true,"input":{"id":"row-5","position":1},"conversation_id":"conv-b"}`)
+		calls++
+		if calls == 1 {
+			close(requested)
+			time.Sleep(100 * time.Millisecond) // the ack is slow to arrive
+			w.w.Header().Set("Content-Type", "application/json; charset=utf-8")
+			w.w.WriteHeader(http.StatusAccepted)
+			_, _ = io.WriteString(w.w, `{"queued":true,"input":{"id":"row-5","position":1,"state":"queued"},"conversation_id":"conv-b"}`)
+			return
+		}
+		w.emit("conversation.created", map[string]any{"conversation_id": "conv-b"})
+		w.emit("text.delta", map[string]any{"delta": "ran fresh"})
+		w.emit("turn.completed", map[string]any{})
 	}})
 	sid := h.newSession(t)
 	done := make(chan acpsdk.PromptResponse, 1)
@@ -2820,10 +2828,22 @@ func TestCancelWithdrawsAQueuedPrompt(t *testing.T) {
 		t.Fatal("prompt did not return")
 	}
 	h.fleet.mu.Lock()
-	defer h.fleet.mu.Unlock()
 	key := h.fleet.chats[0].InputID
-	if want := `conv-b {"input_id":"` + key + `","scope":"turn"}`; len(h.fleet.cancels) != 1 || h.fleet.cancels[0] != want {
-		t.Errorf("cancels = %q, want the queued input stopped by its key (%s)", h.fleet.cancels, want)
+	cancels := append([]string(nil), h.fleet.cancels...)
+	h.fleet.mu.Unlock()
+	if want := `conv-b {"input_id":"` + key + `","scope":"turn"}`; len(cancels) != 1 || cancels[0] != want {
+		t.Errorf("cancels = %q, want the queued input stopped by its key (%s)", cancels, want)
+	}
+	// After a confirmed Stop, sending the same text again must start a new
+	// turn under a fresh key rather than reusing the stopped input's key.
+	r2, err := h.prompt(sid, "do the risky thing")
+	if err != nil || r2.StopReason != acpsdk.StopReasonEndTurn {
+		t.Fatalf("resend after confirmed Stop = %+v, %v; want end_turn", r2, err)
+	}
+	h.fleet.mu.Lock()
+	defer h.fleet.mu.Unlock()
+	if len(h.fleet.chats) != 2 || h.fleet.chats[1].InputID == key {
+		t.Errorf("chats = %+v, want a fresh key after confirmed Stop (not %q)", h.fleet.chats, key)
 	}
 }
 
@@ -3073,12 +3093,20 @@ func TestUnresolvedFirstPromptRetriesWithoutTheNewerConversation(t *testing.T) {
 // message they sent, whichever attempt fleet is running it under.
 func TestCancelStopsARunningReplayByKey(t *testing.T) {
 	requested := make(chan struct{})
+	var calls int
 	h := newHarness(t, harnessOpts{turn: func(w *sseWriter, _ *http.Request) {
-		close(requested)
-		time.Sleep(100 * time.Millisecond) // the ack is slow to arrive
-		w.w.Header().Set("Content-Type", "application/json; charset=utf-8")
-		w.w.WriteHeader(http.StatusOK)
-		_, _ = io.WriteString(w.w, `{"queued":true,"input":{"id":"row-1","position":1,"mode":"direct","state":"running"},"conversation_id":"conv-r"}`)
+		calls++
+		if calls == 1 {
+			close(requested)
+			time.Sleep(100 * time.Millisecond) // the ack is slow to arrive
+			w.w.Header().Set("Content-Type", "application/json; charset=utf-8")
+			w.w.WriteHeader(http.StatusOK)
+			_, _ = io.WriteString(w.w, `{"queued":true,"input":{"id":"row-1","position":1,"mode":"direct","state":"running"},"conversation_id":"conv-r"}`)
+			return
+		}
+		w.emit("conversation.created", map[string]any{"conversation_id": "conv-r"})
+		w.emit("text.delta", map[string]any{"delta": "ran fresh"})
+		w.emit("turn.completed", map[string]any{})
 	}})
 	sid := h.newSession(t)
 	done := make(chan acpsdk.PromptResponse, 1)
@@ -3099,13 +3127,25 @@ func TestCancelStopsARunningReplayByKey(t *testing.T) {
 		t.Fatal("prompt did not return")
 	}
 	h.fleet.mu.Lock()
-	defer h.fleet.mu.Unlock()
 	key := h.fleet.chats[0].InputID
-	if want := `conv-r {"input_id":"` + key + `","scope":"turn"}`; len(h.fleet.cancels) != 1 || h.fleet.cancels[0] != want {
-		t.Errorf("cancels = %q, want the running replay stopped by its key (%s)", h.fleet.cancels, want)
+	cancels := append([]string(nil), h.fleet.cancels...)
+	h.fleet.mu.Unlock()
+	if want := `conv-r {"input_id":"` + key + `","scope":"turn"}`; len(cancels) != 1 || cancels[0] != want {
+		t.Errorf("cancels = %q, want the running replay stopped by its key (%s)", cancels, want)
 	}
 	if strings.Contains(h.client.text(), "could not confirm") {
 		t.Errorf("an accepted Stop was reported unconfirmed: %q", h.client.text())
+	}
+	// After a confirmed Stop, sending the same text again must start a new
+	// turn under a fresh key rather than reusing the stopped input's key.
+	r2, err := h.prompt(sid, "send it")
+	if err != nil || r2.StopReason != acpsdk.StopReasonEndTurn {
+		t.Fatalf("resend after confirmed Stop = %+v, %v; want end_turn", r2, err)
+	}
+	h.fleet.mu.Lock()
+	defer h.fleet.mu.Unlock()
+	if len(h.fleet.chats) != 2 || h.fleet.chats[1].InputID == key {
+		t.Errorf("chats = %+v, want a fresh key after confirmed Stop (not %q)", h.fleet.chats, key)
 	}
 }
 

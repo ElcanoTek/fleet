@@ -981,8 +981,9 @@ func (a *Agent) promptOnce(ctx, cancelCtx context.Context, p acpsdk.PromptReques
 		// stopped, and it is not an unconfirmed stop either.
 		stopErr, stop.alreadyEnded = nil, true
 	}
-	sess.recordStop(key, textUnresolved, stoppedForGood(stop, stopErr))
-	sess.retainKey(textMsg, key, target, convID, keep && !stoppedForGood(stop, stopErr), stopErr, queued)
+	stoppedDefinite := stoppedForGood(stop, stopErr)
+	sess.recordStop(key, textUnresolved, stoppedDefinite)
+	sess.retainKey(textMsg, key, target, convID, keep && !stoppedDefinite, stoppedDefinite, stopErr, queued)
 	// A staged approval stays pending in fleet whatever ended the turn —
 	// cancelled, timed out or errored included — so its pointer goes out
 	// before any outcome.
@@ -1331,7 +1332,7 @@ func outcomeUnknown(err error) bool {
 // conversation that holds it — a replay may name one other than the
 // session's — so a later resend or a Stop by key goes where fleet can find
 // the input.
-func (s *session) retainKey(message, key, target, convID string, keep bool, stopErr error, queued *chattui.QueuedError) {
+func (s *session) retainKey(message, key, target, convID string, keep, stopped bool, stopErr error, queued *chattui.QueuedError) {
 	if !keep {
 		// Settled — including a lost answer whose Stop fleet confirmed:
 		// the text key goes, or a later prompt with the same text (as the
@@ -1343,7 +1344,7 @@ func (s *session) retainKey(message, key, target, convID string, keep bool, stop
 		s.setUnsettled(message, key)
 	}
 	s.settle(key, target, keep || stopErr != nil)
-	if queued != nil && convID != "" && (queued.State == "running" || queued.State == "queued" || queued.State == "injected") {
+	if !stopped && queued != nil && convID != "" && (queued.State == "running" || queued.State == "queued" || queued.State == "injected") {
 		s.settle(key, convID, true)
 		s.setUnsettled(message, key)
 	}
