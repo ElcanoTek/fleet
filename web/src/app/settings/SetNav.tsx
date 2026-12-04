@@ -38,6 +38,7 @@ export const ADMIN_SUBS = [
   { href: "/settings/admin/doctor", label: tr("System checks") },
   { href: "/settings/admin/users", label: tr("Users") },
   { href: "/settings/admin/chats", label: tr("Chats") },
+  { href: "/settings/admin/sweep", label: tr("Task sweep") },
   { href: "/settings/admin/features", label: tr("Features") },
   { href: "/settings/admin/sidebar", label: tr("Sidebar") },
   { href: "/settings/admin/providers", label: tr("Providers") },
