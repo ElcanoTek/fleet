@@ -1623,6 +1623,17 @@ func (s *Server) connectorStudioStartCopilotSession(ctx context.Context, user, c
 	}, nil
 }
 
+// enableConnectorOnConversation turns a connector the caller just saved or
+// connected on in the chat it was built in, and makes the account it was saved
+// under the caller's seat for it. It merges into the stored row, not into the
+// caller's view of it: a multiplayer participant's view holds the enabled list
+// in ParticipantOptionalMCPServers and only their own seats, unprefixed, and
+// the owner's view has no participant's seats, so writing a view back would
+// drop what it hides. The seat goes under the caller's own key (a
+// participant's under store.MultiplayerMCPAccountPrefix) with every other key
+// kept, and both writes are authorized as the caller, as in
+// handleConversationMCPServersSet. conv, the caller's view, is updated to
+// match for the rest of the turn.
 func (s *Server) enableConnectorOnConversation(ctx context.Context, user string, conv *store.Conversation, connectorName, account string) {
 	if s.store == nil || conv == nil || strings.TrimSpace(connectorName) == "" {
 		return
@@ -1631,34 +1642,45 @@ func (s *Server) enableConnectorOnConversation(ctx context.Context, user string,
 	cleanAcct := strings.TrimSpace(account)
 	unlock := s.connectorLocks.lock(conv.ID)
 	defer unlock()
+	// No fresh row (a read error, or the caller lost access): write nothing
+	// rather than merge into a stale copy.
 	fresh, err := s.getOwnedOrMultiplayerConversation(ctx, user, conv.ID)
 	if err != nil || fresh == nil {
-		fresh = conv
+		return
 	}
-	ownerEmail := convOwnerEmail(fresh, user)
-	merged := append([]string(nil), fresh.OptionalMCPServersEnabled...)
+	isOwner := fresh.UserEmail == "" || pgtext.SameEmail(fresh.UserEmail, user)
+	rawEnabled := rawConversationOptionalMCPServers(fresh)
 	found := false
-	for _, existing := range merged {
+	for _, existing := range rawEnabled {
 		if strings.EqualFold(strings.TrimSpace(existing), norm) {
 			found = true
 			break
 		}
 	}
 	if !found {
-		merged = append(merged, norm)
+		merged := append(append([]string(nil), rawEnabled...), norm)
 		sort.Strings(merged)
-		if err := s.store.SetOptionalMCPServers(ctx, ownerEmail, fresh.ID, merged); err == nil {
-			conv.OptionalMCPServersEnabled = merged
+		if err := s.store.SetOptionalMCPServers(ctx, user, fresh.ID, merged); err == nil {
+			if isOwner {
+				conv.OptionalMCPServersEnabled = merged
+			} else {
+				conv.ParticipantOptionalMCPServers = merged
+			}
 		}
 	}
 	if cleanAcct != "" {
-		accounts := make(map[string]string, len(fresh.MCPAccounts)+1)
-		for k, v := range fresh.MCPAccounts {
-			accounts[k] = v
+		key := norm
+		if !isOwner {
+			key = store.MultiplayerMCPAccountPrefix(user) + norm
 		}
-		accounts[norm] = cleanAcct
-		if err := s.store.SetConversationMCPAccounts(ctx, ownerEmail, fresh.ID, accounts); err == nil {
-			conv.MCPAccounts = accounts
+		accounts := make(map[string]string, len(fresh.RawMCPAccounts)+1)
+		maps.Copy(accounts, fresh.RawMCPAccounts)
+		accounts[key] = cleanAcct
+		if err := s.store.SetConversationMCPAccounts(ctx, user, fresh.ID, accounts); err == nil {
+			view := make(map[string]string, len(fresh.MCPAccounts)+1)
+			maps.Copy(view, fresh.MCPAccounts)
+			view[norm] = cleanAcct
+			conv.MCPAccounts = view
 		}
 	}
 }
