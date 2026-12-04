@@ -180,53 +180,15 @@ func sweepPause(argv []string, out, errOut io.Writer) int {
 		return errf(1, "--reason is required")
 	}
 
-	var items []store.SweepPauseItem
-	for _, raw := range strings.Split(*patrolIDs, ",") {
-		if id := strings.TrimSpace(raw); id != "" {
-			items = append(items, store.SweepPauseItem{Kind: store.SweepKindPatrol, ID: id})
-		}
-	}
-	for _, raw := range strings.Split(*taskIDs, ",") {
-		if id := strings.TrimSpace(raw); id != "" {
-			items = append(items, store.SweepPauseItem{Kind: store.SweepKindTask, ID: id})
-		}
-	}
-
 	st, closeFn, code := openSweepStore(*dbURL)
 	if st == nil {
 		return code
 	}
 	defer closeFn()
 
-	if *allFlagged {
-		minRank := severityRankCLI(strings.ToLower(strings.TrimSpace(*severity)))
-		if minRank == 0 {
-			return errf(1, "--severity must be high, medium, or low")
-		}
-		rep, err := st.AdminSweepDeadWork(context.Background(), store.SweepOptions{
-			LookbackDays: *days,
-			Kind:         *kind,
-			Owner:        *owner,
-		})
-		if err != nil {
-			return errf(1, "sweep scan: %v", err)
-		}
-		for _, c := range rep.Candidates {
-			if len(c.Signals) == 0 {
-				continue
-			}
-			if severityRankCLI(c.Severity) >= minRank {
-				items = append(items, store.SweepPauseItem{Kind: c.Kind, ID: c.ID})
-			}
-		}
-	}
-
-	if len(items) == 0 {
-		if *allFlagged {
-			fmt.Fprintln(out, "No matching flagged items to pause.")
-			return 0
-		}
-		return errf(1, "specify --patrol ID, --task ID, or --all-flagged")
+	items, earlyExit, ok := collectSweepPauseItems(st, *patrolIDs, *taskIDs, *allFlagged, *severity, *days, *kind, *owner, out)
+	if !ok {
+		return earlyExit
 	}
 
 	pinNote := !*noNote
@@ -236,49 +198,106 @@ func sweepPause(argv []string, out, errOut io.Writer) int {
 	}
 
 	if *dryRun || !*yes {
-		if *asJSON {
-			return writeJSONOut(out, map[string]any{
-				"dry_run":  true,
-				"items":    items,
-				"reason":   *reason,
-				"pin_note": pinNote,
-				"note":     notePreview,
-			})
-		}
-		fmt.Fprintf(out, "Preview (no changes made; pass --yes to execute): would pause %d item(s):\n", len(items))
-		for _, it := range items {
-			fmt.Fprintf(out, "  - [%s] %s\n", it.Kind, it.ID)
-		}
-		fmt.Fprintf(out, "Reason: %s\n", *reason)
-		if pinNote {
-			fmt.Fprintf(out, "Pinned patrol note: %s\n", notePreview)
-		} else {
-			fmt.Fprintln(out, "Pinned patrol note: disabled (--no-note)")
-		}
-		return 0
+		return printSweepPausePreview(out, items, *reason, pinNote, notePreview, *asJSON)
 	}
 
+	res, err := executeSweepPauseBatches(st, cliAdminActor(*as), items, *reason, pinNote, strings.TrimSpace(*note), *replaceNote)
+	if err != nil {
+		return errf(1, "sweep pause: %v", err)
+	}
+	return printSweepPauseResult(out, errOut, res, *asJSON)
+}
+
+func collectSweepPauseItems(st sweepAdminStore, patrolCSV, taskCSV string, allFlagged bool, severity string, days int, kind, owner string, out io.Writer) ([]store.SweepPauseItem, int, bool) {
+	var items []store.SweepPauseItem
+	for _, raw := range strings.Split(patrolCSV, ",") {
+		if id := strings.TrimSpace(raw); id != "" {
+			items = append(items, store.SweepPauseItem{Kind: store.SweepKindPatrol, ID: id})
+		}
+	}
+	for _, raw := range strings.Split(taskCSV, ",") {
+		if id := strings.TrimSpace(raw); id != "" {
+			items = append(items, store.SweepPauseItem{Kind: store.SweepKindTask, ID: id})
+		}
+	}
+	if allFlagged {
+		minRank := severityRankCLI(strings.ToLower(strings.TrimSpace(severity)))
+		if minRank == 0 {
+			return nil, errf(1, "--severity must be high, medium, or low"), false
+		}
+		rep, err := st.AdminSweepDeadWork(context.Background(), store.SweepOptions{
+			LookbackDays: days,
+			Kind:         kind,
+			Owner:        owner,
+		})
+		if err != nil {
+			return nil, errf(1, "sweep scan: %v", err), false
+		}
+		for _, c := range rep.Candidates {
+			if len(c.Signals) > 0 && severityRankCLI(c.Severity) >= minRank {
+				items = append(items, store.SweepPauseItem{Kind: c.Kind, ID: c.ID})
+			}
+		}
+	}
+	if len(items) == 0 {
+		if allFlagged {
+			fmt.Fprintln(out, "No matching flagged items to pause.")
+			return nil, 0, false
+		}
+		return nil, errf(1, "specify --patrol ID, --task ID, or --all-flagged"), false
+	}
+	return items, 0, true
+}
+
+func printSweepPausePreview(out io.Writer, items []store.SweepPauseItem, reason string, pinNote bool, notePreview string, asJSON bool) int {
+	if asJSON {
+		return writeJSONOut(out, map[string]any{
+			"dry_run":  true,
+			"items":    items,
+			"reason":   reason,
+			"pin_note": pinNote,
+			"note":     notePreview,
+		})
+	}
+	fmt.Fprintf(out, "Preview (no changes made; pass --yes to execute): would pause %d item(s):\n", len(items))
+	for _, it := range items {
+		fmt.Fprintf(out, "  - [%s] %s\n", it.Kind, it.ID)
+	}
+	fmt.Fprintf(out, "Reason: %s\n", reason)
+	if pinNote {
+		fmt.Fprintf(out, "Pinned patrol note: %s\n", notePreview)
+	} else {
+		fmt.Fprintln(out, "Pinned patrol note: disabled (--no-note)")
+	}
+	return 0
+}
+
+func executeSweepPauseBatches(st sweepAdminStore, actor store.AdminActor, items []store.SweepPauseItem, reason string, pinNote bool, noteText string, replaceNote bool) (store.AdminSweepPauseResult, error) {
 	var res store.AdminSweepPauseResult
 	for i := 0; i < len(items); i += store.MaxSweepPauseBatch {
 		end := i + store.MaxSweepPauseBatch
 		if end > len(items) {
 			end = len(items)
 		}
-		batchRes, err := st.AdminSweepPause(context.Background(), cliAdminActor(*as), store.AdminSweepPauseRequest{
+		batchRes, err := st.AdminSweepPause(context.Background(), actor, store.AdminSweepPauseRequest{
 			Items:               items[i:end],
-			Reason:              *reason,
+			Reason:              reason,
 			PinNote:             pinNote,
-			NoteText:            strings.TrimSpace(*note),
-			ReplaceExistingNote: *replaceNote,
+			NoteText:            noteText,
+			ReplaceExistingNote: replaceNote,
 		})
 		if err != nil {
-			return errf(1, "sweep pause: %v", err)
+			return res, err
 		}
 		res.PausedCount += batchRes.PausedCount
 		res.FailedCount += batchRes.FailedCount
 		res.Results = append(res.Results, batchRes.Results...)
 	}
-	if *asJSON {
+	return res, nil
+}
+
+func printSweepPauseResult(out, errOut io.Writer, res store.AdminSweepPauseResult, asJSON bool) int {
+	if asJSON {
 		if code := writeJSONOut(out, res); code != 0 {
 			return code
 		}
