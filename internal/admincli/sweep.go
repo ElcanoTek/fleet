@@ -258,15 +258,25 @@ func sweepPause(argv []string, out, errOut io.Writer) int {
 		return 0
 	}
 
-	res, err := st.AdminSweepPause(context.Background(), cliAdminActor(*as), store.AdminSweepPauseRequest{
-		Items:               items,
-		Reason:              *reason,
-		PinNote:             pinNote,
-		NoteText:            strings.TrimSpace(*note),
-		ReplaceExistingNote: *replaceNote,
-	})
-	if err != nil {
-		return errf(1, "sweep pause: %v", err)
+	var res store.AdminSweepPauseResult
+	for i := 0; i < len(items); i += store.MaxSweepPauseBatch {
+		end := i + store.MaxSweepPauseBatch
+		if end > len(items) {
+			end = len(items)
+		}
+		batchRes, err := st.AdminSweepPause(context.Background(), cliAdminActor(*as), store.AdminSweepPauseRequest{
+			Items:               items[i:end],
+			Reason:              *reason,
+			PinNote:             pinNote,
+			NoteText:            strings.TrimSpace(*note),
+			ReplaceExistingNote: *replaceNote,
+		})
+		if err != nil {
+			return errf(1, "sweep pause: %v", err)
+		}
+		res.PausedCount += batchRes.PausedCount
+		res.FailedCount += batchRes.FailedCount
+		res.Results = append(res.Results, batchRes.Results...)
 	}
 	if *asJSON {
 		if code := writeJSONOut(out, res); code != 0 {

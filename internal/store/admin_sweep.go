@@ -465,7 +465,7 @@ func (s *Store) sweepRecurringTasks(ctx context.Context, opts SweepOptions, cuto
 	ownerExpr := "''"
 	if hasCoreUsers {
 		ownerJoin = "LEFT JOIN core.users u ON u.id = t.created_by"
-		ownerExpr = "COALESCE(MAX(LOWER(BTRIM(u.email))), '')"
+		ownerExpr = "COALESCE((ARRAY_AGG(LOWER(BTRIM(u.email)) ORDER BY t.created_at DESC) FILTER (WHERE u.email IS NOT NULL AND BTRIM(u.email) <> ''))[1], '')"
 	}
 	query := fmt.Sprintf(`
 		SELECT COALESCE(NULLIF(t.lineage_id, ''), NULLIF(t.name, ''), t.id::text) AS grp,
