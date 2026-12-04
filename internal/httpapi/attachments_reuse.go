@@ -252,7 +252,16 @@ type reuseFileRequest struct {
 	SHA256 string `json:"sha256"`
 	Name   string `json:"name"`
 	Size   int64  `json:"size"`
+	// MIME is the type the browser would put on this file's multipart part
+	// now (File.type, or application/octet-stream). A fresh upload takes its
+	// MIME from that header, so a reused one does too: the same bytes sent as
+	// image.bin and then image.png must come back as an image the second time
+	// (splitAttachmentsByKind reads it). Empty falls back to the stored MIME.
+	MIME string `json:"mime,omitempty"`
 }
+
+// maxReuseMIME bounds the stated MIME type (a header value in a fresh upload).
+const maxReuseMIME = 255
 
 // postAttachmentReuse answers {"files":[{sha256,name,size},…]} with
 // {"attachments":[…]}: one entry per requested file, in order, either the
@@ -285,6 +294,10 @@ func (s *Server) postAttachmentReuse(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "each file needs a lowercase hex sha256 and a positive size", http.StatusBadRequest)
 			return
 		}
+		if len(f.MIME) > maxReuseMIME || strings.ContainsAny(f.MIME, "\r\n") {
+			http.Error(w, "invalid mime", http.StatusBadRequest)
+			return
+		}
 	}
 
 	user := userFromCtx(r.Context())
@@ -300,6 +313,9 @@ func (s *Server) postAttachmentReuse(w http.ResponseWriter, r *http.Request) {
 		// deletion has begun.
 		if !s.refuseUnlessAccountFilesWritable(w, r, user) {
 			return
+		}
+		if f.MIME != "" {
+			entry.MIME = f.MIME
 		}
 		att, err := reuseStoredUpload(root, src, f.Name, entry)
 		if err != nil {

@@ -6584,5 +6584,6 @@
   "link: {0}; copy: {1}": "Enlazar: {0}; copiar: {1}",
   "not a sha256: {0}": "No es un sha256: {0}",
   "rename: {0}": "Renombrar: {0}",
-  "write: {0}": "Escribir: {0}"
+  "write: {0}": "Escribir: {0}",
+  "invalid mime": "tipo MIME no válido"
 }

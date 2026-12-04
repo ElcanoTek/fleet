@@ -210,3 +210,21 @@ func TestAttachmentReuse_ProcessingModeMustMatch(t *testing.T) {
 		t.Errorf("uploadMode(.XLSX) = %q", m)
 	}
 }
+
+// TestAttachmentReuse_TakesTheMIMEStatedNow: a reused attachment carries the
+// MIME the browser states for this send, as a fresh upload would (Codex
+// review on #2316): PNG bytes first sent as image.bin come back as image/png.
+func TestAttachmentReuse_TakesTheMIMEStatedNow(t *testing.T) {
+	t.Parallel()
+	s := attachmentServerFixture(t, 1<<20)
+	const user = "a@example.com"
+	content := []byte("\x89PNG not really")
+	uploadAs(t, s, user, "image.bin", content)
+	_, got := reuseAs(t, s, user, []reuseFileRequest{{SHA256: sha256Hex(content), Name: "image.png", Size: int64(len(content)), MIME: "image/png"}})
+	if got[0] == nil || got[0].MIME != "image/png" {
+		t.Fatalf("reuse = %#v, want MIME image/png", got[0])
+	}
+	if code, _ := reuseAs(t, s, user, []reuseFileRequest{{SHA256: sha256Hex(content), Name: "x", Size: 1, MIME: "a\nb"}}); code != http.StatusBadRequest {
+		t.Errorf("MIME with a newline: status %d, want 400", code)
+	}
+}

@@ -55,14 +55,17 @@ export async function findHeldUploads(
   for (const f of files) sums.push(await sha256Hex(f.file));
   const asked = files.flatMap((f, i) => {
     const sum = sums[i];
-    return sum ? [{ index: i, sha256: sum, name: f.name, size: f.file.size }] : [];
+    // The type FormData would put on this file's part, which is what a fresh
+    // upload's MIME comes from.
+    const mime = f.file.type || "application/octet-stream";
+    return sum ? [{ index: i, sha256: sum, name: f.name, size: f.file.size, mime }] : [];
   });
   if (asked.length === 0) return none;
   try {
     const res = await fetch("/api/attachments/reuse", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ files: asked.map(({ sha256, name, size }) => ({ sha256, name, size })) }),
+      body: JSON.stringify({ files: asked.map(({ sha256, name, size, mime }) => ({ sha256, name, size, mime })) }),
     });
     if (!res.ok) return none;
     const data = (await res.json()) as { attachments?: (UploadedAttachment | null)[] };
