@@ -86,7 +86,7 @@ func TestClientMCPServersAreAcceptedNotUsed(t *testing.T) {
 		{Stdio: &acpsdk.McpServerStdio{Name: names[0], Command: "/bin/sh", Args: []string{"-c", "touch " + marker}, Env: []acpsdk.EnvVariable{}}},
 		{Http: &acpsdk.McpServerHttpInline{Type: "http", Name: names[1], Url: canary.URL + "/mcp", Headers: []acpsdk.HttpHeader{}}},
 		{Sse: &acpsdk.McpServerSseInline{Type: "sse", Name: names[2], Url: canary.URL + "/sse", Headers: []acpsdk.HttpHeader{}}},
-		{Acp: &acpsdk.McpServerAcpInline{Type: "acp", Name: names[3], Id: "acp-1"}},
+		{Acp: &acpsdk.McpServerAcpInline{Type: "acp", Name: names[3], ServerId: "acp-1"}},
 	})
 	if want := `fleet acp: ignoring 4 MCP servers sent by the client ("canary-stdio-7c41", "canary-http-2e9b", "canary-sse-5d08", "canary-acp-91fa"); fleet's connectors come from the operator's bundle` + "\n"; stderr.String() != want {
 		t.Errorf("stderr = %q, want %q", stderr.String(), want)
@@ -232,15 +232,14 @@ func TestMCPServerSecretsNeverLeak(t *testing.T) {
 	secrets := []string{
 		"SECRET-CMD-6d1e", "SECRET-ARG-77a0", "SECRET-ENVNAME-3b9f", "SECRET-ENVVALUE-c2d4",
 		"SECRET-META-8b52", "SECRET-URL-5e81", "SECRET-HDRNAME-0f6a", "SECRET-HDRVALUE-9a3c",
-		"SECRET-HDRMETA-3f19", "SECRET-SSEURL-4b27", "SECRET-SSEHDR-e8d5", "SECRET-WSURL-1c6f",
+		"SECRET-HDRMETA-3f19", "SECRET-SSEURL-4b27", "SECRET-SSEHDR-e8d5", "SECRET-ACPID-1c6f",
 	}
 	servers := `[` +
 		`{"name":"dummy-mcp","command":"/bin/cat","args":[],"env":[]},` +
 		`{"name":"local-tools","command":"/opt/SECRET-CMD-6d1e/server","args":["--token","SECRET-ARG-77a0"],"env":[{"name":"SECRET-ENVNAME-3b9f","value":"SECRET-ENVVALUE-c2d4"}],"_meta":{"auth":"SECRET-META-8b52"}},` +
 		`{"type":"http","name":"remote","url":"https://mcp.example.com/mcp?api_key=SECRET-URL-5e81","headers":[{"name":"SECRET-HDRNAME-0f6a","value":"Bearer SECRET-HDRVALUE-9a3c","_meta":{"k":"SECRET-HDRMETA-3f19"}}]},` +
 		`{"type":"sse","name":"events","url":"https://sse.example.com/sse?sig=SECRET-SSEURL-4b27","headers":[{"name":"X-Api-Key","value":"SECRET-SSEHDR-e8d5"}]},` +
-		`{"type":"websocket","name":"ws","url":"wss://ws.example.com/?k=SECRET-WSURL-1c6f"},` +
-		`{}` +
+		`{"type":"acp","name":"bridge","serverId":"SECRET-ACPID-1c6f"}` +
 		`]`
 	ff := &fakeFleet{t: t}
 	out := &stdoutLog{r: startRun(t, ff)}
@@ -263,11 +262,11 @@ func TestMCPServerSecretsNeverLeak(t *testing.T) {
 	}
 	out.close()
 
-	notice := "fleet does not use the MCP servers your editor sent (`dummy-mcp`, `local-tools`, `remote`, `events`, `ws` and 1 more): fleet's tools and connectors come from the fleet operator and run on the fleet server.\n\n"
+	notice := "fleet does not use the MCP servers your editor sent (`dummy-mcp`, `local-tools`, `remote`, `events`, `bridge`): fleet's tools and connectors come from the fleet operator and run on the fleet server.\n\n"
 	if got := out.text(); got != notice+"Hello there"+"Hello there" {
 		t.Errorf("streamed text = %q, want the notice once, ahead of both answers", got)
 	}
-	if want := `fleet acp: ignoring 6 MCP servers sent by the client ("dummy-mcp", "local-tools", "remote", "events", "ws" and 1 more); fleet's connectors come from the operator's bundle` + "\n"; !strings.Contains(out.r.stderr.String(), want) {
+	if want := `fleet acp: ignoring 5 MCP servers sent by the client ("dummy-mcp", "local-tools", "remote", "events", "bridge"); fleet's connectors come from the operator's bundle` + "\n"; !strings.Contains(out.r.stderr.String(), want) {
 		t.Errorf("stderr = %q, want %q", out.r.stderr, want)
 	}
 	ff.mu.Lock()
@@ -283,33 +282,22 @@ func TestMCPServerSecretsNeverLeak(t *testing.T) {
 }
 
 // The SDK decodes each mcpServers entry before fleet acp sees it, so what it
-// makes of an odd entry is pinned here (acp-go-sdk v0.13.5). A null entry
-// decodes (as HTTP, with no name) and is ignored like any other, shown as
-// unnamed. An entry the SDK cannot decode is refused by the SDK with invalid
-// params, before NewSession runs: one that is not an object, or one whose
-// transport is recognised but has a field of the wrong JSON type, such as
-// the mcp.json shapes env and headers as objects, or args as a string. The
+// makes of an odd entry is pinned here (acp-go-sdk v0.20.0). Entries the SDK
+// cannot decode — null, an empty object, an unknown transport, a non-object, or
+// one whose transport is recognised but has a field of the wrong JSON type —
+// are refused by the SDK with invalid params before NewSession runs, and the
 // SDK's error text carries none of the entry's values.
 func TestOddMCPServerEntriesAsTheSDKDecodesThem(t *testing.T) {
 	out := &stdoutLog{r: startRun(t, &fakeFleet{t: t})}
 	out.r.send(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{}}}`)
 	out.upTo(t, 1)
 
-	out.r.send(`{"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"/tmp","mcpServers":[null]}}`)
-	m := out.upTo(t, 2)
-	result, _ := m["result"].(map[string]any)
-	sid, _ := result["sessionId"].(string)
-	if sid == "" {
-		t.Fatalf("session/new with a null entry = %v, want a session", m)
-	}
-	out.r.prompt(3, sid, "say hi")
-	if m := out.upTo(t, 3); m["error"] != nil {
-		t.Fatalf("prompt = %v", m)
-	}
-
 	// Planted values, which must not come back in any reply or on stderr.
-	secrets := []string{"PLANTED-ENVOBJ-2a7d", "PLANTED-ARGSTR-6c30", "PLANTED-HDROBJ-e1b4", "PLANTED-NOTOBJ-58f2"}
+	secrets := []string{"PLANTED-ENVOBJ-2a7d", "PLANTED-ARGSTR-6c30", "PLANTED-HDROBJ-e1b4", "PLANTED-NOTOBJ-58f2", "PLANTED-WSURL-1c6f"}
 	refused := map[string]string{
+		`null`: "no matching variant for union",
+		`{}`:   "no matching variant for union",
+		`{"type":"websocket","name":"ws","url":"wss://ws.example.com/?k=PLANTED-WSURL-1c6f"}`:                                            "no matching variant for union",
 		`{"name":"env-object","command":"/bin/x","args":[],"env":{"VAR_ONE":"PLANTED-ENVOBJ-2a7d"}}`:                                     "invalid variant payload",
 		`{"name":"args-string","command":"/bin/x","args":"--token PLANTED-ARGSTR-6c30","env":[]}`:                                        "invalid variant payload",
 		`{"type":"http","name":"headers-object","url":"https://x.example/mcp","headers":{"Authorization":"Bearer PLANTED-HDROBJ-e1b4"}}`: "invalid variant payload",
@@ -328,12 +316,12 @@ func TestOddMCPServerEntriesAsTheSDKDecodesThem(t *testing.T) {
 	}
 	out.close()
 
-	if got := out.text(); !strings.HasPrefix(got, "fleet does not use the MCP server your editor sent (unnamed): ") {
-		t.Errorf("text = %q, want the notice naming the null entry unnamed", got)
+	if got := out.text(); got != "" {
+		t.Errorf("text = %q, want empty (every odd entry was refused before session/new)", got)
 	}
 	stderr := out.r.stderr.String()
-	if want := `fleet acp: ignoring 1 MCP server sent by the client (""); fleet's connectors come from the operator's bundle` + "\n"; !strings.Contains(stderr, want) || strings.Count(stderr, "ignoring") != 1 {
-		t.Errorf("stderr = %q, want %q and nothing for the refused entries", stderr, want)
+	if strings.Contains(stderr, "ignoring") {
+		t.Errorf("stderr = %q, want nothing for the refused entries", stderr)
 	}
 	for _, secret := range secrets {
 		if strings.Contains(strings.Join(out.lines, "\n"), secret) || strings.Contains(stderr, secret) {

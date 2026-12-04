@@ -2,6 +2,7 @@ package acp
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -71,7 +72,7 @@ func readingAgent(r *fakeReader) *Agent {
 func fileURI(path string) string { return "file://" + path }
 
 // sizedLink is a link to uri whose client gives the file's size.
-func sizedLink(name, uri string, size int) acpsdk.ContentBlock {
+func sizedLink(name, uri string, size int64) acpsdk.ContentBlock {
 	b := acpsdk.ResourceLinkBlock(name, uri)
 	b.ResourceLink.Size = &size
 	return b
@@ -197,7 +198,7 @@ func TestLinkedFileLimits(t *testing.T) {
 		},
 		errs: map[string]error{
 			"/v/secret": &acpsdk.RequestError{Code: -32603, Message: "path is outside the project"},
-			"/v/denied": &acpsdk.RequestError{Code: -32603, Message: "Internal error", Data: map[string]any{"error": "permission denied"}},
+			"/v/denied": &acpsdk.RequestError{Code: -32603, Message: "Internal error", Data: json.RawMessage(`{"error":"permission denied"}`)},
 		},
 	}
 	a := readingAgent(r)
@@ -378,7 +379,7 @@ func TestSizeText(t *testing.T) {
 		1023 << 10: "1023 KB", 1023<<10 + 1: "1 MB", 1 << 20: "1 MB", 1<<20 + 1: "1.1 MB",
 		3 << 19: "1.5 MB", 10 << 20: "10 MB",
 	} {
-		if got := sizeText(n); got != want {
+		if got := sizeText(int64(n)); got != want {
 			t.Errorf("sizeText(%d) = %q, want %q", n, got, want)
 		}
 	}

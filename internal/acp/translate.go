@@ -345,9 +345,9 @@ func (t *translator) flushApprovals(pointer func(convID, approvalID, tool string
 }
 
 func usageFrom(d map[string]any) *acpsdk.Usage {
-	num := func(k string) int {
+	num := func(k string) int64 {
 		f, _ := d[k].(float64)
-		return int(f)
+		return int64(f)
 	}
 	in, out := num("prompt_tokens"), num("completion_tokens")
 	if in == 0 && out == 0 {
