@@ -1554,6 +1554,16 @@ else
   if command -v python3 >/dev/null 2>&1 && ! python3 -c "import playwright" >/dev/null 2>&1; then
     python3 -m pip install --break-system-packages playwright >/dev/null 2>&1 || warn "pip install playwright failed — install python3 playwright for built-in browser automation."
   fi
+  # Python Playwright >= 1.65 ships a Node 26 driver that links libatomic.so.1.
+  # A minimal Fedora host does not carry it, and then every driver start fails
+  # ("error while loading shared libraries: libatomic.so.1") while
+  # `import playwright` still succeeds: the browser tools and every
+  # Playwright-based connector break on the next pip upgrade with no other sign.
+  if command -v dnf >/dev/null 2>&1 && ! rpm -q libatomic >/dev/null 2>&1; then
+    dnf install -y libatomic >/dev/null 2>&1 || warn "dnf install libatomic failed — Python Playwright >= 1.65 cannot start its driver without libatomic.so.1."
+  elif command -v apt-get >/dev/null 2>&1 && ! dpkg -s libatomic1 >/dev/null 2>&1; then
+    apt-get install -y libatomic1 >/dev/null 2>&1 || warn "apt-get install libatomic1 failed — Python Playwright >= 1.65 cannot start its driver without libatomic.so.1."
+  fi
   info "the verified ${RELEASE_TAG} binary is swapped in at step 5, inside the drain fence, with a readiness gate and automatic rollback"
 
   # Evict the retired `fleet-admin` shim (ADR-0060). Deleting it from the repo

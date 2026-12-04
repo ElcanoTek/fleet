@@ -28,13 +28,17 @@ ARG FLEET_ARCH
 # Playwright's own browser download is never used: the browser is the
 # distribution's chromium-headless RPM (signature-checked by microdnf), which
 # fleet's browser runner launches by path — PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD
-# keeps it that way.
+# keeps it that way. libatomic is there because Playwright >= 1.65 runs a
+# Node 26 driver that links libatomic.so.1 (weak deps are off, so nothing
+# pulls it in); `playwright --version` starts that driver, so the build fails
+# here instead of every browser tool failing at runtime.
 COPY deploy/python/requirements.txt /tmp/fleet-requirements.txt
 RUN microdnf upgrade -y \
     && microdnf install -y --setopt=install_weak_deps=0 \
-        git ca-certificates tzdata python3 python3-pip chromium-headless postgresql \
+        git ca-certificates tzdata python3 python3-pip chromium-headless libatomic postgresql \
     && PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 pip3 install --no-cache-dir --require-hashes --no-deps \
         -r /tmp/fleet-requirements.txt \
+    && python3 -m playwright --version \
     && rm -f /tmp/fleet-requirements.txt \
     && microdnf clean all
 
