@@ -106,6 +106,26 @@ func TestCaddyfileRendererRoutesTheAPI(t *testing.T) {
 	}
 }
 
+// TestCaddyfileRendererServesNoHTTP3 — bootstrap opens only TCP 443 (the
+// firewalld https service), so the rendered Caddyfile must not advertise
+// HTTP/3 on UDP 443, with or without an ACME email in the global block.
+func TestCaddyfileRendererServesNoHTTP3(t *testing.T) {
+	t.Parallel()
+
+	for _, email := range []string{"", "ops@example.org"} {
+		out := renderCaddyfile(t, "render_fleet_caddyfile", "fleet.example.com", email)
+		if !strings.Contains(out, "\tservers {\n\t\tprotocols h1 h2\n\t}\n") {
+			t.Errorf("email %q: rendered Caddyfile does not limit protocols to h1 h2:\n%s", email, out)
+		}
+		if strings.Contains(out, "h3") {
+			t.Errorf("email %q: rendered Caddyfile mentions h3:\n%s", email, out)
+		}
+		if got := strings.TrimSpace(renderCaddyfile(t, "caddyfile_domain", writeTemp(t, out))); got != "fleet.example.com" {
+			t.Errorf("email %q: caddyfile_domain = %q, want fleet.example.com", email, got)
+		}
+	}
+}
+
 // TestCaddyfileRendererRoundTrip — the domain, ACME email and moved listener
 // addresses render where expected, and the read-back helpers doctor/update use
 // to re-render an installed file recover the domain + email exactly (so a
@@ -115,7 +135,7 @@ func TestCaddyfileRendererRoundTrip(t *testing.T) {
 
 	out := renderCaddyfile(t, "render_fleet_caddyfile", "ops.example.org", "ops@example.org", "127.0.0.1:9080", "127.0.0.1:9000", "127.0.0.1:4000")
 	for _, want := range []string{
-		"{\n\temail ops@example.org\n}\n",
+		"{\n\temail ops@example.org\n\tservers {\n\t\tprotocols h1 h2\n\t}\n}\n",
 		"ops.example.org {",
 		"reverse_proxy 127.0.0.1:9000 {",
 		"reverse_proxy 127.0.0.1:9080 {",
