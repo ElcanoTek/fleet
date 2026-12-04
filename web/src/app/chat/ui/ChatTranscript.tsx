@@ -484,7 +484,10 @@ export function ChatTranscript({
   // dynamically measured (variable-height markdown/code) via measureElement;
   // unmeasured rows use a running average around this estimate.
   // TanStack Virtual is intentionally isolated in this no-memo component.
-  const virtualizer = useVirtualizer<HTMLElement, HTMLDivElement>({
+  // incompatible-library only reports that the compiler skips a component
+  // using it; this one already opts out ("use no memo" above).
+  // oxlint-disable-next-line react/incompatible-library
+  const virtualizer =useVirtualizer<HTMLElement, HTMLDivElement>({
     count: rows.length,
     getScrollElement: () => conversationRef.current,
     estimateSize: (index) => {
