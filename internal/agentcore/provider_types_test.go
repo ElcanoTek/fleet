@@ -376,9 +376,11 @@ func TestAzureMatchesFantasyAzure(t *testing.T) {
 // deployment name the admin chose. Only a name that carries the model gets
 // the parameters reasoning models require (max_completion_tokens, no
 // temperature); Azure rejects max_tokens and a non-default temperature for
-// them. docs/PROVIDERS.md, the admin form and the chat guide state this naming
-// rule, and PROVIDERS.md spells out the match and that GPT-6 is outside it; if
-// fantasy gains another way to mark a reasoning model, or widens the match,
+// them. As of fantasy v0.48.2 the match is case-insensitive and covers
+// gpt-5..gpt-9, o1/o3/o4/oss (at start or after '-' or '.'), codex-, and
+// computer-use, while excluding gpt-3, gpt-4, chatgpt-, and -chat.
+// docs/PROVIDERS.md, the admin form and the chat guide state this naming rule;
+// if fantasy gains another way to mark a reasoning model, or changes the match,
 // this fails and they should change with it.
 func TestAzureReasoningDeploymentsAreToldByName(t *testing.T) {
 	for _, tc := range []struct {
@@ -386,15 +388,17 @@ func TestAzureReasoningDeploymentsAreToldByName(t *testing.T) {
 		reasoning  bool
 	}{
 		{"gpt-5-prod", true},
-		{"GPT-5-prod", true}, // "gpt-5" matches in any case
+		{"GPT-5-prod", true},
+		{"gpt-6-luna-pro", true}, // gpt-5..gpt-9 match in any case
 		{"o4-mini", true},
+		{"O4-mini", true}, // o-series match is case-insensitive
 		{"prod-o3", true},
 		{"gpt-oss-120b", true},
 		{"gpt-4o-prod", false},
-		{"prod", false},           // a GPT-5 deployment named like this fails every turn
-		{"gpt5-prod", false},      // the model's name without its hyphen
-		{"O4-mini", false},        // the o-series match is case-sensitive
-		{"gpt-6-luna-pro", false}, // a newer reasoning family: no name helps
+		{"gpt-35-turbo", false}, // single-digit generation guard excludes Azure's gpt-35
+		{"gpt-5-chat", false},   // -chat snapshots are non-reasoning
+		{"prod", false},         // a reasoning deployment named like this fails every turn
+		{"gpt5-prod", false},    // the model's name without its hyphen
 	} {
 		t.Run(tc.deployment, func(t *testing.T) {
 			rec := &recordingDoer{}

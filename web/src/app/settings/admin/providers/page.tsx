@@ -157,7 +157,7 @@ const PROVIDER_TYPES: Record<
   },
   azure: {
     label: "Azure OpenAI",
-    hint: tr("An Azure OpenAI resource, with one of its keys. Use the endpoint the Azure portal shows as the Base URL, and list your deployment names as the models. Name a GPT-5 or o-series deployment after its model, in lower case (e.g. gpt-5-prod, o4-mini), or its turns fail; newer reasoning models such as GPT-6 may not work yet."),
+    hint: tr("An Azure OpenAI resource, with one of its keys. Use the endpoint the Azure portal shows as the Base URL, and list your deployment names as the models. Name a reasoning deployment (GPT-5+, o-series, gpt-oss) after its model (e.g. gpt-5-prod, gpt-6-luna-pro, o4-mini), or its turns fail."),
     urlLabel: tr("Base URL"),
     urlPlaceholder: "https://your-resource.openai.azure.com",
     urlNeeded: true,
