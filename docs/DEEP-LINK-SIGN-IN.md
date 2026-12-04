@@ -2,8 +2,8 @@
 
 A Fleet link opened while signed out, or with an expired session, lands where
 it pointed once the visitor signs in, instead of on the start page. That
-covers the new-chat link `/chat?persona=<ref>&draft=<text>`
-([USER-PERSONAS.md](USER-PERSONAS.md)), `/chat?c=<id>`, a team link with its
+covers the new-chat link `/chat?persona=<ref>&draft=<text>&group=<id>`
+([USER-PERSONAS.md](USER-PERSONAS.md), [ACCOUNT-GROUPS.md](ACCOUNT-GROUPS.md)), `/chat?c=<id>`, a team link with its
 other parameters ([TEAM-SHARING.md](TEAM-SHARING.md)), a task link
 (`/orchestrator/tasks/<id>`, `/orchestrator?task=<id>`), the `/admin` bookmark
 aliases, and every other page the SPA renders behind sign-in. The motivating

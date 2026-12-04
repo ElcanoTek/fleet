@@ -182,6 +182,51 @@ would run as that account under this group's name. The chip says so.
 A missing member is never replaced by the default account. That would run a
 client's request on the deployment's own account under the client's name.
 
+## Opening a chat with a group
+
+A new-chat link can name a group: `/chat?group=<id>`, alone or beside the
+link's other parameters (`/chat?draft=<text>&group=<id>`, `?persona=`; see
+[USER-PERSONAS.md](USER-PERSONAS.md)). The fresh chat the link opens starts
+with that group switched on, exactly as if its chip had been pressed before
+the first message: the same rule (`toggleAccountGroupIn`) sets the rows, so
+the first `POST /api/chat` carries the group's connectors in
+`enabled_optional` and its accounts in `mcp_accounts`. The motivating case is
+an intake app's "book in chat" link: without the group, the chat ran its
+checks on the deployment's own account and could not see the client's
+segments. fleet only applies "the group with this id"; which ids an app puts
+in its links is the app's business (a deployment whose groups come from a
+live source can use that system's own ids).
+
+The code is `web/src/app/chat/ui/linkAccountGroup.ts` (parsing and the
+decision, unit-tested) and `withLinkGroup` in `chat-experience.tsx`.
+
+- **The value.** It is URL input: trimmed, lowercased, and held to the id
+  rule above (lowercase letters, digits, hyphens, underscores, at most 64).
+  It is matched against the catalog's ids and is never shown back. An empty
+  `group=` is the same as none.
+- **When.** The group is applied to the catalog the new chat reads, so a link
+  opened before the catalog has answered still gets it. A deployment whose
+  groups come from a source may answer the first read without them (the
+  source had two seconds); while the id is not listed, the chat reads the
+  catalog again after 1, 2, 4 and 8 seconds, only while nothing has changed
+  the picker since the last read.
+- **Once, and only there.** The group is bound to the fresh chat the link
+  opened. It is dropped once applied, once given up on, or when that chat is
+  sent or left; it never reaches a conversation that exists (`?c=` wins and
+  the group is ignored) or a later new chat. It is stripped from the address
+  bar with `persona` and `draft`, and kept through sign-in like the rest of
+  the link ([DEEP-LINK-SIGN-IN.md](DEEP-LINK-SIGN-IN.md)).
+- **Members not set up here** are skipped, as the chip skips them. A group
+  that is already on (the chat's defaults are its accounts) is left on, where
+  a chip press would turn it off.
+- **Not available.** A value that is not an id, an id no read listed, or a
+  deployment with no groups: the chat opens as it would without the
+  parameter, and a short notice says the link's group is not available here.
+  A group with nothing usable here gets the same kind of notice, by name.
+
+Not covered: a message sent before the catalog has answered goes without the
+group, and the group is not applied afterwards.
+
 ## Deliberately out of scope
 
 - The source is one tool with no arguments. There is no per-user source, no

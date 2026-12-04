@@ -6585,5 +6585,7 @@
   "not a sha256: {0}": "No es un sha256: {0}",
   "rename: {0}": "Renombrar: {0}",
   "write: {0}": "Escribir: {0}",
-  "invalid mime": "tipo MIME no válido"
+  "invalid mime": "tipo MIME no válido",
+  "{0} has nothing that can be switched on here, so this chat opened without it.": "{0} no tiene nada que se pueda activar aquí, así que este chat se abrió sin él.",
+  "The account group in this link isn't available here, so this chat opened without it.": "El grupo de cuentas de este enlace no está disponible aquí, así que este chat se abrió sin él."
 }

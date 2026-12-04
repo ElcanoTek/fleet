@@ -1099,7 +1099,10 @@ accounts; a connector left with no account is switched off. Connectors the
 group does not include are left alone. A chip with a warning icon includes a
 connector or account that is not set up here (hover it to see which); it still
 applies the rest, and it never falls back to the default account. Searching the
-menu filters the chips too. A connector that **Needs
+menu filters the chips too. A link from another app can open a new chat with
+one group already switched on: its chip shows pressed, and you can still change
+it before you send. If the link's group is not available here, a short notice
+says so and the chat opens without it. A connector that **Needs
 setup** has credentials your administrator adds on the server; an
 administrator's **Set up in Settings** link opens its card there. Fleet mounts at most eight third-party connections in one
 turn — the ones you signed into yourself and any shared with you together
