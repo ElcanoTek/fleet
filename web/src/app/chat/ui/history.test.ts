@@ -14,6 +14,7 @@ import {
   historyToMessages,
   hydrateResolvedApproval,
   approvalStatusFromOutcome,
+  approvalMayHaveChangedSchedules,
   humanToolLabel,
   parsePythonStream,
   prettyToolName,
@@ -1241,5 +1242,36 @@ describe("historyToMessages: when a message was stored", () => {
   it("leaves the time unset when the server sent none", () => {
     const bare = entries.map(({ created_at: _unused, ...e }) => e);
     for (const m of historyToMessages(bare)) expect(m.createdAt).toBeUndefined();
+  });
+});
+
+// An approved chat_patrol card ran its action outside any turn, so the page
+// re-reads the chat's schedules (ChatTranscript → onSchedulesChanged).
+describe("approvalMayHaveChangedSchedules", () => {
+  const card = (status: "pending" | "approved" | "rejected" | "failed" | "execution_unknown", extra = {}) => ({
+    tool: "chat_patrol",
+    status,
+    ...extra,
+  });
+
+  it("is true for every approved outcome of a chat_patrol card", () => {
+    expect(approvalMayHaveChangedSchedules(card("approved"))).toBe(true);
+    // A cancel of every schedule that stopped partway, or an outcome the
+    // server could not record, may still have changed them.
+    expect(approvalMayHaveChangedSchedules(card("failed"))).toBe(true);
+    expect(approvalMayHaveChangedSchedules(card("execution_unknown"))).toBe(true);
+  });
+
+  it("is false for a card that ran nothing, or has not finished", () => {
+    // Declined, or timed out ("Approval timed out…" is a rejection).
+    expect(approvalMayHaveChangedSchedules(card("rejected"))).toBe(false);
+    expect(approvalMayHaveChangedSchedules(card("pending"))).toBe(false);
+    expect(approvalMayHaveChangedSchedules(card("pending", { executing: true }))).toBe(false);
+  });
+
+  it("is false for any other tool's card", () => {
+    for (const tool of ["schedule_task", "manage_tasks", "bash", "mcp_pages_deploy"]) {
+      expect(approvalMayHaveChangedSchedules({ tool, status: "approved" })).toBe(false);
+    }
   });
 });

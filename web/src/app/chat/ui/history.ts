@@ -701,6 +701,23 @@ export function approvalIsExecuting(a: Pick<Approval, "status" | "executing">): 
   return a.status === "pending" && a.executing === true;
 }
 
+/**
+ * approvalMayHaveChangedSchedules: a settled chat_patrol card that was
+ * approved. Create and update stage a card (checkChatPatrolSafety; pause,
+ * resume and cancel run in the turn), and the server runs the approved
+ * action outside any turn, so the patrol.updated it publishes reaches only a
+ * tab following a turn in flight (docs/CHAT-PATROLS.md); the page re-reads
+ * the chat's schedules itself. "failed" and "execution_unknown" were approved
+ * too: the output check after the call can mark a create or update that
+ * already ran as an error, and an outcome the server could not record may
+ * have run. A declined or timed-out card ("rejected") ran nothing, and one
+ * still running has not finished.
+ */
+export function approvalMayHaveChangedSchedules(a: Pick<Approval, "tool" | "status" | "executing">): boolean {
+  if (a.tool !== "chat_patrol" || a.executing === true) return false;
+  return a.status === "approved" || a.status === "failed" || a.status === "execution_unknown";
+}
+
 /** Hydrate a GET resolved_approvals row. executing stays pending with the flag. */
 export function hydrateResolvedApproval(p: {
   approval_id: string;

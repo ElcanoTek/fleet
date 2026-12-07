@@ -72,6 +72,7 @@ import {
   APPROVAL_RESUME_KIND,
   CHAT_PATROL_KIND,
   ADMIN_MESSAGE_KIND,
+  approvalMayHaveChangedSchedules,
   humanToolLabel,
   isResendablePrompt,
   shortModelName,
@@ -196,6 +197,10 @@ export type ChatTranscriptProps = {
   // turn on its own (docs/RESUME-AFTER-APPROVAL.md). executing = the call is
   // still running, so that turn starts only when its result lands.
   followApprovalResume?: (convId: string, executing: boolean) => void;
+  // An approved chat_patrol card ran its action on the server outside any
+  // turn (approvalMayHaveChangedSchedules): re-read the chat's schedules so
+  // the Patrol bar and the composer's clock show it.
+  onSchedulesChanged?: (convId: string) => void;
   regenerateLastAssistant: () => void | Promise<void>;
   // "Save as workflow" under a finished reply — writes the whole chat up as a
   // reusable template (see chat-experience.savePromptFromMessage).
@@ -367,6 +372,7 @@ export function ChatTranscript({
   resendUserMessage,
   retryLastUserMessage,
   followApprovalResume,
+  onSchedulesChanged,
   regenerateLastAssistant,
   savePromptFromMessage,
   branchFromMessage,
@@ -1492,6 +1498,10 @@ export function ChatTranscript({
                                           a.id === next.id ? next : a,
                                         ),
                                       }));
+                                      if (approvalMayHaveChangedSchedules(next)) {
+                                        const convId = realConvId(currentConvKey);
+                                        if (convId) onSchedulesChanged?.(convId);
+                                      }
                                     };
                                     const onResumeExpected = (executing: boolean) => {
                                       const convId = realConvId(currentConvKey);

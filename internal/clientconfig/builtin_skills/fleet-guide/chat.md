@@ -239,7 +239,12 @@ Start a patrol or timer in either of two ways:
   *"patrol my deals every 2 hours and update the dashboard if pacing drops"* or
   *"check back in 30 minutes and verify the backfill"*). The assistant uses the
   `chat_patrol` tool (`create`, `list`, `update`, `pause`, `resume`, `cancel`) to
-  attach or adjust the schedule on the current conversation.
+  attach or adjust the schedule on the current conversation. Setting one up or
+  changing its schedule or instructions this way waits for you to approve a
+  card (pausing, resuming or stopping it doesn't); once you approve it, the
+  Patrol bar and the clock on the composer toolbar show the change at once.
+  Another tab or device that already has the chat open may show it only after
+  you open the chat again or reload the page.
 - **Use Patrols & timers in the composer:** open **More options** (`•••`) in
   the composer toolbar and click **Patrol & schedule** (or, once the chat has a
   patrol, click the **clock** on the toolbar). In a chat with no patrol yet,

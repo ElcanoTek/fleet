@@ -9230,6 +9230,14 @@ export function ChatExperience({
                   executing ? approvalResumeFollowExecutingMs : approvalResumeFollowSettledMs,
                 )
               }
+              onSchedulesChanged={(convId) => {
+                // The approval's answer carries no schedules, and the
+                // patrol.updated the approved action publishes reaches only
+                // a tab following a turn in flight, so re-read them, as the
+                // Patrol bar's own actions do with their answers.
+                refreshSchedules(convId);
+                patrolsChanged();
+              }}
               regenerateLastAssistant={regenerateLastAssistant}
               branchFromMessage={branchFromMessage}
               savePromptFromMessage={savePromptFromMessage}
