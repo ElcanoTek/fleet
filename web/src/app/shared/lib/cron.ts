@@ -155,12 +155,43 @@ function describeMonth(month: string): string {
   return tr("in month {0}", [month]);
 }
 
+// The values each field may name, as internal/cron (the scheduler behind
+// both patrols and tasks) bounds them: minute, hour, day of month, month,
+// day of week (0–6, Sunday first; it refuses 7).
+const FIELD_BOUNDS: ReadonlyArray<readonly [number, number, Record<string, number> | null]> = [
+  [0, 59, null],
+  [0, 23, null],
+  [1, 31, null],
+  [1, 12, CRON_MONTH_NAMES],
+  [0, 6, CRON_DAY_NAMES],
+];
+
+// fieldInRange reports whether every value a field names lies within its
+// bounds and every step is positive, so a schedule the scheduler refuses
+// ("61 * * * *") is never described as if it ran ("At minute 61 of every
+// hour"). It reads only the shapes the describer understands.
+function fieldInRange(field: string, [min, max, names]: readonly [number, number, Record<string, number> | null]): boolean {
+  for (const part of field.split(",")) {
+    const [range, step, ...extra] = part.split("/");
+    if (!range || extra.length > 0) return false;
+    if (step !== undefined && !(/^\d+$/.test(step) && Number(step) > 0)) return false;
+    if (range === "*" || range === "?") continue;
+    const ends = range.split("-");
+    if (ends.length > 2) return false;
+    const values = ends.map((e) => (/^\d+$/.test(e) ? Number(e) : names?.[e.toUpperCase()]));
+    if (values.some((v) => v === undefined || v < min || v > max)) return false;
+    if (values.length === 2 && (values[0] as number) > (values[1] as number)) return false;
+  }
+  return true;
+}
+
 export function describeCronExpression(expr: unknown): string {
   if (!expr || typeof expr !== "string") return "";
   const trimmed = expr.trim();
   if (!trimmed) return "";
   const parts = trimmed.split(/\s+/);
   if (parts.length < 5 || parts.length > 6) return "";
+  if (!FIELD_BOUNDS.every((bounds, i) => fieldInRange(parts[i], bounds))) return "";
 
   const [minute, hour, dom, month, dow] = parts;
   try {
@@ -209,6 +240,7 @@ export function describeCronExpressionShort(expr: unknown): string {
   // day-of-month schedules keep the verbose description.
   if (dom !== "*" || month !== "*") return "";
   if (!/^\d+$/.test(minute) || !/^\d+$/.test(hour)) return "";
+  if (!fieldInRange(dow, FIELD_BOUNDS[4])) return "";
   const h = parseInt(hour, 10);
   const m = parseInt(minute, 10);
   if (h > 23 || m > 59) return "";

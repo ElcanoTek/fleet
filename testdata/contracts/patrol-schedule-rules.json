@@ -1,0 +1,642 @@
+{
+  "min_interval_minutes": 5,
+  "cadence_window": 48,
+  "cases": [
+    {
+      "name": "weekdays at nine",
+      "cron": "0 9 * * 1-5",
+      "timezone": "UTC",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": true
+    },
+    {
+      "name": "every five minutes, the floor",
+      "cron": "*/5 * * * *",
+      "timezone": "UTC",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": true
+    },
+    {
+      "name": "every two hours in New York",
+      "cron": "0 */2 * * *",
+      "timezone": "America/New_York",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": true
+    },
+    {
+      "name": "two runs an hour",
+      "cron": "0,30 * * * *",
+      "timezone": "Europe/Madrid",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": true
+    },
+    {
+      "name": "weekday names",
+      "cron": "0 9 * * MON-FRI",
+      "timezone": "UTC",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": true
+    },
+    {
+      "name": "lowercase names",
+      "cron": "15 8 1 jan,jul sun",
+      "timezone": "UTC",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": true
+    },
+    {
+      "name": "question mark",
+      "cron": "0 9 ? * *",
+      "timezone": "UTC",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": true
+    },
+    {
+      "name": "a step past the range",
+      "cron": "*/90 * * * *",
+      "timezone": "UTC",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": true
+    },
+    {
+      "name": "a plus sign and leading zeros",
+      "cron": "+5 09 * * *",
+      "timezone": "UTC",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": true
+    },
+    {
+      "name": "a star with a dangling range",
+      "cron": "0 *-3 * * *",
+      "timezone": "UTC",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": true
+    },
+    {
+      "name": "empty list items",
+      "cron": "0,,30 * * * *",
+      "timezone": "UTC",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": true
+    },
+    {
+      "name": "Feb 29, more than a year out",
+      "cron": "0 0 29 2 *",
+      "timezone": "UTC",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": true
+    },
+    {
+      "name": "both day fields: either matches",
+      "cron": "0 9 31 * 1",
+      "timezone": "UTC",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": true
+    },
+    {
+      "name": "tabs between fields",
+      "cron": "0\t9 * *  *",
+      "timezone": "UTC",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": true
+    },
+    {
+      "name": "@daily",
+      "cron": "@daily",
+      "timezone": "UTC",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": true
+    },
+    {
+      "name": "@midnight",
+      "cron": "@midnight",
+      "timezone": "UTC",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": true
+    },
+    {
+      "name": "@hourly",
+      "cron": "@hourly",
+      "timezone": "Europe/Madrid",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": true
+    },
+    {
+      "name": "@weekly",
+      "cron": "@weekly",
+      "timezone": "UTC",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": true
+    },
+    {
+      "name": "@monthly",
+      "cron": "@monthly",
+      "timezone": "UTC",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": true
+    },
+    {
+      "name": "@yearly",
+      "cron": "@yearly",
+      "timezone": "UTC",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": true
+    },
+    {
+      "name": "@annually",
+      "cron": "@annually",
+      "timezone": "UTC",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": true
+    },
+    {
+      "name": "@every five minutes",
+      "cron": "@every 5m",
+      "timezone": "UTC",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": true
+    },
+    {
+      "name": "@every with a fraction",
+      "cron": "@every 1.5h",
+      "timezone": "UTC",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": true
+    },
+    {
+      "name": "@every just over five minutes",
+      "cron": "@every 5m0.5s",
+      "timezone": "UTC",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": true
+    },
+    {
+      "name": "blank zone is UTC",
+      "cron": "0 9 * * *",
+      "timezone": "",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": true
+    },
+    {
+      "name": "zone with spaces around it",
+      "cron": "0 9 * * *",
+      "timezone": "  Europe/Madrid  ",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": true
+    },
+    {
+      "name": "the server's local zone",
+      "cron": "0 9 * * *",
+      "timezone": "Local",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": true
+    },
+    {
+      "name": "a CRON_TZ prefix and a zone: the zone wins",
+      "cron": "CRON_TZ=Europe/Madrid 0 9 * * *",
+      "timezone": "UTC",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": true
+    },
+    {
+      "name": "an unknown CRON_TZ prefix under a zone is ignored",
+      "cron": "CRON_TZ=Mars/Olympus 0 9 * * *",
+      "timezone": "UTC",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": true
+    },
+    {
+      "name": "a CRON_TZ prefix and no zone",
+      "cron": "TZ=Europe/Madrid 0 9 * * *",
+      "timezone": "",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": true
+    },
+    {
+      "name": "a short gap the window never reaches (at midnight)",
+      "cron": "0,10,20,30,40,50,56 0,2,4,6,8,10,12,14,16,18,20,22,23 * * *",
+      "timezone": "UTC",
+      "now": "2026-12-07T00:00:00Z",
+      "accepted": true
+    },
+    {
+      "name": "01:00 and 01:58, far from a clock change",
+      "cron": "0,58 1 * * *",
+      "timezone": "America/New_York",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": true
+    },
+    {
+      "name": "the last second of a year",
+      "cron": "0 0 1 1 *",
+      "timezone": "UTC",
+      "now": "2026-12-31T23:59:59Z",
+      "accepted": true
+    },
+    {
+      "name": "minute 61",
+      "cron": "61 * * * *",
+      "timezone": "UTC",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": false,
+      "rule": "range",
+      "error": "invalid chat schedule: invalid cron expression \"61 * * * *\": end of range (61) above maximum (59): 61"
+    },
+    {
+      "name": "hour 24",
+      "cron": "0 24 * * *",
+      "timezone": "UTC",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": false,
+      "rule": "range",
+      "error": "invalid chat schedule: invalid cron expression \"0 24 * * *\": end of range (24) above maximum (23): 24"
+    },
+    {
+      "name": "day 32",
+      "cron": "0 9 32 * *",
+      "timezone": "UTC",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": false,
+      "rule": "range",
+      "error": "invalid chat schedule: invalid cron expression \"0 9 32 * *\": end of range (32) above maximum (31): 32"
+    },
+    {
+      "name": "day 0",
+      "cron": "0 9 0 * *",
+      "timezone": "UTC",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": false,
+      "rule": "range",
+      "error": "invalid chat schedule: invalid cron expression \"0 9 0 * *\": beginning of range (0) below minimum (1): 0"
+    },
+    {
+      "name": "month 13",
+      "cron": "0 9 * 13 *",
+      "timezone": "UTC",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": false,
+      "rule": "range",
+      "error": "invalid chat schedule: invalid cron expression \"0 9 * 13 *\": end of range (13) above maximum (12): 13"
+    },
+    {
+      "name": "weekday 7",
+      "cron": "0 9 * * 7",
+      "timezone": "UTC",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": false,
+      "rule": "range",
+      "error": "invalid chat schedule: invalid cron expression \"0 9 * * 7\": end of range (7) above maximum (6): 7"
+    },
+    {
+      "name": "four fields",
+      "cron": "0 9 * *",
+      "timezone": "UTC",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": false,
+      "rule": "fields",
+      "error": "invalid chat schedule: invalid cron expression \"0 9 * *\": expected exactly 5 fields, found 4: [0 9 * *]"
+    },
+    {
+      "name": "six fields",
+      "cron": "0 9 * * * *",
+      "timezone": "UTC",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": false,
+      "rule": "fields",
+      "error": "invalid chat schedule: invalid cron expression \"0 9 * * * *\": expected exactly 5 fields, found 6: [0 9 * * * *]"
+    },
+    {
+      "name": "an unknown name",
+      "cron": "0 9 * * FOO",
+      "timezone": "UTC",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": false,
+      "rule": "token",
+      "error": "invalid chat schedule: invalid cron expression \"0 9 * * FOO\": failed to parse int from FOO: strconv.Atoi: parsing \"FOO\": invalid syntax"
+    },
+    {
+      "name": "letters",
+      "cron": "a b c d e",
+      "timezone": "UTC",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": false,
+      "rule": "token",
+      "error": "invalid chat schedule: invalid cron expression \"a b c d e\": failed to parse int from a: strconv.Atoi: parsing \"a\": invalid syntax"
+    },
+    {
+      "name": "a backwards range",
+      "cron": "5-1 * * * *",
+      "timezone": "UTC",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": false,
+      "rule": "token",
+      "error": "invalid chat schedule: invalid cron expression \"5-1 * * * *\": beginning of range (5) beyond end of range (1): 5-1"
+    },
+    {
+      "name": "step zero",
+      "cron": "*/0 * * * *",
+      "timezone": "UTC",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": false,
+      "rule": "token",
+      "error": "invalid chat schedule: invalid cron expression \"*/0 * * * *\": step of range should be a positive number: */0"
+    },
+    {
+      "name": "a negative step",
+      "cron": "*/-5 * * * *",
+      "timezone": "UTC",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": false,
+      "rule": "token",
+      "error": "invalid chat schedule: invalid cron expression \"*/-5 * * * *\": negative number (-5) not allowed: -5"
+    },
+    {
+      "name": "a leading minus",
+      "cron": "-5 * * * *",
+      "timezone": "UTC",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": false,
+      "rule": "token",
+      "error": "invalid chat schedule: invalid cron expression \"-5 * * * *\": failed to parse int from : strconv.Atoi: parsing \"\": invalid syntax"
+    },
+    {
+      "name": "two hyphens",
+      "cron": "1-2-3 * * * *",
+      "timezone": "UTC",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": false,
+      "rule": "token",
+      "error": "invalid chat schedule: invalid cron expression \"1-2-3 * * * *\": too many hyphens: 1-2-3"
+    },
+    {
+      "name": "two slashes",
+      "cron": "*/5/2 * * * *",
+      "timezone": "UTC",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": false,
+      "rule": "token",
+      "error": "invalid chat schedule: invalid cron expression \"*/5/2 * * * *\": too many slashes: */5/2"
+    },
+    {
+      "name": "a huge number",
+      "cron": "99999999999999999999 * * * *",
+      "timezone": "UTC",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": false,
+      "rule": "token",
+      "error": "invalid chat schedule: invalid cron expression \"99999999999999999999 * * * *\": failed to parse int from 99999999999999999999: strconv.Atoi: parsing \"99999999999999999999\": value out of range"
+    },
+    {
+      "name": "every two minutes",
+      "cron": "*/2 * * * *",
+      "timezone": "UTC",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": false,
+      "rule": "cadence",
+      "error": "invalid chat schedule: patrol cadence must be at least 5m0s between runs"
+    },
+    {
+      "name": "every minute",
+      "cron": "* * * * *",
+      "timezone": "UTC",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": false,
+      "rule": "cadence",
+      "error": "invalid chat schedule: patrol cadence must be at least 5m0s between runs"
+    },
+    {
+      "name": "two minutes apart",
+      "cron": "0,2 * * * *",
+      "timezone": "UTC",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": false,
+      "rule": "cadence",
+      "error": "invalid chat schedule: patrol cadence must be at least 5m0s between runs"
+    },
+    {
+      "name": "two minutes across the hour",
+      "cron": "0,58 * * * *",
+      "timezone": "UTC",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": false,
+      "rule": "cadence",
+      "error": "invalid chat schedule: patrol cadence must be at least 5m0s between runs"
+    },
+    {
+      "name": "a short gap the window reaches (in the evening)",
+      "cron": "0,10,20,30,40,50,56 0,2,4,6,8,10,12,14,16,18,20,22,23 * * *",
+      "timezone": "UTC",
+      "now": "2026-12-07T20:00:00Z",
+      "accepted": false,
+      "rule": "cadence",
+      "error": "invalid chat schedule: patrol cadence must be at least 5m0s between runs"
+    },
+    {
+      "name": "01:58 then 01:00 again when New York falls back",
+      "cron": "0,58 1 * * *",
+      "timezone": "America/New_York",
+      "now": "2026-10-20T12:00:00Z",
+      "accepted": false,
+      "rule": "cadence",
+      "error": "invalid chat schedule: patrol cadence must be at least 5m0s between runs"
+    },
+    {
+      "name": "February 30",
+      "cron": "0 9 30 2 *",
+      "timezone": "UTC",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": false,
+      "rule": "never",
+      "error": "invalid chat schedule: cron expression \"0 9 30 2 *\" never fires"
+    },
+    {
+      "name": "day 31 of a 30-day month",
+      "cron": "0 9 31 4,6,9,11 *",
+      "timezone": "UTC",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": false,
+      "rule": "never",
+      "error": "invalid chat schedule: cron expression \"0 9 31 4,6,9,11 *\" never fires"
+    },
+    {
+      "name": "a field that lists nothing",
+      "cron": ", * * * *",
+      "timezone": "UTC",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": false,
+      "rule": "never",
+      "error": "invalid chat schedule: cron expression \", * * * *\" never fires"
+    },
+    {
+      "name": "@every four minutes",
+      "cron": "@every 4m",
+      "timezone": "UTC",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": false,
+      "rule": "cadence",
+      "error": "invalid chat schedule: patrol cadence must be at least 5m0s between runs"
+    },
+    {
+      "name": "@every with no unit",
+      "cron": "@every 5",
+      "timezone": "UTC",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": false,
+      "rule": "descriptor",
+      "error": "invalid chat schedule: invalid cron expression \"@every 5\": failed to parse duration @every 5: time: missing unit in duration \"5\""
+    },
+    {
+      "name": "@every negative",
+      "cron": "@every -10m",
+      "timezone": "UTC",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": false,
+      "rule": "cadence",
+      "error": "invalid chat schedule: patrol cadence must be at least 5m0s between runs"
+    },
+    {
+      "name": "@every with a space in it",
+      "cron": "@every 5 m",
+      "timezone": "UTC",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": false,
+      "rule": "descriptor",
+      "error": "invalid chat schedule: invalid cron expression \"@every 5 m\": failed to parse duration @every 5 m: time: unknown unit \" m\" in duration \"5 m\""
+    },
+    {
+      "name": "an unknown descriptor",
+      "cron": "@reboot",
+      "timezone": "UTC",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": false,
+      "rule": "descriptor",
+      "error": "invalid chat schedule: invalid cron expression \"@reboot\": unrecognized descriptor: @reboot"
+    },
+    {
+      "name": "descriptors are case-sensitive",
+      "cron": "@DAILY",
+      "timezone": "UTC",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": false,
+      "rule": "descriptor",
+      "error": "invalid chat schedule: invalid cron expression \"@DAILY\": unrecognized descriptor: @DAILY"
+    },
+    {
+      "name": "empty",
+      "cron": "",
+      "timezone": "UTC",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": false,
+      "rule": "empty",
+      "error": "invalid chat schedule: cron expression cannot be empty"
+    },
+    {
+      "name": "only spaces",
+      "cron": "   ",
+      "timezone": "UTC",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": false,
+      "rule": "empty",
+      "error": "invalid chat schedule: cron expression cannot be empty"
+    },
+    {
+      "name": "an unknown zone",
+      "cron": "0 9 * * *",
+      "timezone": "Mars/Olympus",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": false,
+      "rule": "timezone",
+      "error": "invalid chat schedule: invalid timezone \"Mars/Olympus\""
+    },
+    {
+      "name": "an offset is not a zone",
+      "cron": "0 9 * * *",
+      "timezone": "+05:00",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": false,
+      "rule": "timezone",
+      "error": "invalid chat schedule: invalid timezone \"+05:00\""
+    },
+    {
+      "name": "an unknown zone, checked before the cron",
+      "cron": "",
+      "timezone": "Mars/Olympus",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": false,
+      "rule": "timezone",
+      "error": "invalid chat schedule: invalid timezone \"Mars/Olympus\""
+    },
+    {
+      "name": "a CRON_TZ prefix with no zone",
+      "cron": "TZ= 0 9 * * *",
+      "timezone": "UTC",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": false,
+      "rule": "tz-prefix",
+      "error": "invalid chat schedule: invalid CRON_TZ prefix in \"TZ= 0 9 * * *\""
+    },
+    {
+      "name": "a CRON_TZ prefix with no schedule",
+      "cron": "CRON_TZ=Europe/Madrid",
+      "timezone": "UTC",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": false,
+      "rule": "tz-prefix",
+      "error": "invalid chat schedule: invalid CRON_TZ prefix in \"CRON_TZ=Europe/Madrid\""
+    },
+    {
+      "name": "an unknown CRON_TZ prefix and no zone",
+      "cron": "CRON_TZ=Mars/Olympus 0 9 * * *",
+      "timezone": "",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": false,
+      "rule": "timezone",
+      "error": "invalid chat schedule: invalid timezone \"Mars/Olympus\""
+    },
+    {
+      "name": "a second, unknown CRON_TZ prefix",
+      "cron": "TZ=UTC TZ=Mars/Olympus 0 9 * * *",
+      "timezone": "UTC",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": false,
+      "rule": "timezone",
+      "error": "invalid chat schedule: invalid cron expression \"TZ=Mars/Olympus 0 9 * * *\": provided bad location Mars/Olympus: unknown time zone Mars/Olympus"
+    },
+    {
+      "name": "constructor as a month",
+      "cron": "0 9 * constructor *",
+      "timezone": "UTC",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": false,
+      "rule": "token",
+      "error": "invalid chat schedule: invalid cron expression \"0 9 * constructor *\": failed to parse int from constructor: strconv.Atoi: parsing \"constructor\": invalid syntax"
+    },
+    {
+      "name": "__proto__ as a weekday",
+      "cron": "0 9 * * __proto__",
+      "timezone": "UTC",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": false,
+      "rule": "token",
+      "error": "invalid chat schedule: invalid cron expression \"0 9 * * __proto__\": failed to parse int from __proto__: strconv.Atoi: parsing \"__proto__\": invalid syntax"
+    },
+    {
+      "name": "@every with constructor as its unit",
+      "cron": "@every 5constructor",
+      "timezone": "UTC",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": false,
+      "rule": "descriptor",
+      "error": "invalid chat schedule: invalid cron expression \"@every 5constructor\": failed to parse duration @every 5constructor: time: unknown unit \"constructor\" in duration \"5constructor\""
+    },
+    {
+      "name": "@constructor",
+      "cron": "@constructor",
+      "timezone": "UTC",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": false,
+      "rule": "descriptor",
+      "error": "invalid chat schedule: invalid cron expression \"@constructor\": unrecognized descriptor: @constructor"
+    }
+  ]
+}

@@ -73,10 +73,125 @@ func TestBackendErrorCatalog(t *testing.T) {
 	if len(messages) < 500 {
 		t.Fatalf("only %d HTTP errors found: inspect the extractor before accepting a smaller catalog", len(messages))
 	}
+	// The chat-schedule store's refusals ("invalid chat schedule: patrol
+	// cadence must be …") reach the browser as they are: writeScheduleError
+	// answers ErrInvalidChatSchedule with err.Error(). So do the persona
+	// store's (userPersonaError answers ErrUserPersonaInvalid the same way).
+	// So they are known HTTP errors too, and the forms show them translated.
+	schedule := collectWrappedErrors(t, filepath.Join(root, "internal/store/chat_schedules.go"), "ErrInvalidChatSchedule", messages)
+	persona := collectWrappedErrors(t, filepath.Join(root, "internal/store/user_personas.go"), "ErrUserPersonaInvalid", messages)
+	// A persona's suggested patrol is checked with validateAndComputeNextCron,
+	// and its refusal goes inside the persona's, without its own prefix:
+	// "invalid persona: patrol %q: " + "patrol cadence must be …". A capture
+	// is never translated on its own, so each composed message is a template
+	// of its own.
+	const patrolWrap = ": patrol %q: %s"
+	wrapsPatrol := false
+	for _, rests := range persona.rests {
+		wrapsPatrol = wrapsPatrol || slices.Contains(rests, patrolWrap)
+	}
+	if !wrapsPatrol {
+		t.Fatalf("user_personas.go no longer wraps a patrol's schedule refusal as %q: update the composed templates", patrolWrap)
+	}
+	for _, function := range []string{"validateAndComputeNextCron", "cleanCronExpr", "normalizeTimezone"} {
+		rests := schedule.rests[function]
+		if len(rests) == 0 {
+			t.Fatalf("chat_schedules.go: %s wraps no ErrInvalidChatSchedule: update the composed templates", function)
+		}
+		for _, rest := range rests {
+			messages[persona.prefix+": patrol %q: "+strings.TrimPrefix(rest, ": ")] = true
+		}
+	}
 	checkLocalizationInventory(t, root, "backend-messages.json", messages)
 	display := map[string]bool{}
 	collectServerDisplayMessages(t, root, display)
 	checkLocalizationInventory(t, root, "server-display-messages.json", display)
+}
+
+// wrappedErrors is what collectWrappedErrors found: the sentinel's own text,
+// and what each function puts after the %w.
+type wrappedErrors struct {
+	prefix string
+	rests  map[string][]string
+}
+
+// collectWrappedErrors adds every fmt.Errorf("%w: …", <sentinel>, …) in the
+// file's functions, with the sentinel's own errors.New text in place of the
+// %w: the message exactly as err.Error() spells it.
+func collectWrappedErrors(t *testing.T, path, sentinel string, messages map[string]bool) wrappedErrors {
+	t.Helper()
+	source, err := parser.ParseFile(token.NewFileSet(), path, nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prefix := ""
+	for _, declaration := range source.Decls {
+		group, ok := declaration.(*ast.GenDecl)
+		if !ok || group.Tok != token.VAR {
+			continue
+		}
+		for _, spec := range group.Specs {
+			values, ok := spec.(*ast.ValueSpec)
+			if !ok {
+				continue
+			}
+			for index, name := range values.Names {
+				if name.Name != sentinel || index >= len(values.Values) {
+					continue
+				}
+				if call, ok := values.Values[index].(*ast.CallExpr); ok {
+					if literal := errorMessageLiteral(errorMessageArgument(call)); literal != nil {
+						if prefix, err = strconv.Unquote(literal.Value); err != nil {
+							t.Fatal(err)
+						}
+					}
+				}
+			}
+		}
+	}
+	if prefix == "" {
+		t.Fatalf("%s: no errors.New for %s: inspect the extractor", path, sentinel)
+	}
+	found := wrappedErrors{prefix: prefix, rests: map[string][]string{}}
+	for _, declaration := range source.Decls {
+		function, ok := declaration.(*ast.FuncDecl)
+		if !ok || function.Body == nil {
+			continue
+		}
+		ast.Inspect(function.Body, func(node ast.Node) bool {
+			call, ok := node.(*ast.CallExpr)
+			if !ok || len(call.Args) < 2 {
+				return true
+			}
+			if wrapped, ok := call.Args[1].(*ast.Ident); !ok || wrapped.Name != sentinel {
+				return true
+			}
+			selector, ok := call.Fun.(*ast.SelectorExpr)
+			if !ok || selector.Sel.Name != "Errorf" {
+				return true
+			}
+			if owner, ok := selector.X.(*ast.Ident); !ok || owner.Name != "fmt" {
+				return true
+			}
+			literal, ok := call.Args[0].(*ast.BasicLit)
+			if !ok || literal.Kind != token.STRING {
+				return true
+			}
+			format, err := strconv.Unquote(literal.Value)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if rest, ok := strings.CutPrefix(format, "%w"); ok {
+				messages[prefix+rest] = true
+				found.rests[function.Name.Name] = append(found.rests[function.Name.Name], rest)
+			}
+			return true
+		})
+	}
+	if len(found.rests) == 0 {
+		t.Fatalf("%s: no fmt.Errorf wraps %s: inspect the extractor", path, sentinel)
+	}
+	return found
 }
 
 func checkLocalizationInventory(t *testing.T, root, filename string, messages map[string]bool) {

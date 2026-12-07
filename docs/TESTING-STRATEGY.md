@@ -122,6 +122,22 @@ producer**, replayed by every consumer:
 consumer picks it up automatically. A recording with no scenario fails the
 producer test, so recordings cannot outlive their source.
 
+**Patrol schedule rules.** The web forms refuse a recurring patrol's
+schedule before anything is created, with a port of the server's checks
+(`web/src/app/shared/lib/patrolScheduleRules.ts`). The server's own verdicts
+are the recording: `internal/store` `TestPatrolScheduleRulesContract` runs
+each case (a cron, a zone and a fixed instant, since the cadence check looks
+ahead from now) through `validateAndComputeNextCron` and writes
+`testdata/contracts/patrol-schedule-rules.json`: accepted, or the rule it
+breaks. `patrolScheduleRules.contract.test.ts` requires the port to give the
+same verdict, for the same rule, on every case. The server's message is kept
+beside each rule for the reader and is not compared, because part of it is
+Go's own text. Regenerate with
+`go test -tags fleet_host_executor ./internal/store -run TestPatrolScheduleRulesContract -update`.
+The recording uses only zones every host has; how the browser's and the
+host's zone databases can still disagree is in
+[`CHAT-PATROLS.md`](CHAT-PATROLS.md).
+
 **Not covered yet.** The `httpapi` envelope frames (`conversation`,
 `user.message`, `history.persisted`) are emitted by the chat handler into the
 same buffer, around the recorded turn, and are not in the recordings; the

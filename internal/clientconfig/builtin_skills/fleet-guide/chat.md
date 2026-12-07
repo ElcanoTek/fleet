@@ -268,6 +268,27 @@ Start a patrol or timer in either of two ways:
   in minutes or hours), choose the approval mode, optionally give it a label,
   and press **Start patrol** (or **Set timer**).
 
+Each form that sets a recurring patrol's schedule (the Launchpad's **Custom
+schedule**, **Patrols & timers**, the **Patrols** page and the suggested
+patrols in **Settings → Personas**) checks it the way the server does, before
+anything is created. A patrol runs at most once every 5 minutes; each field of
+a cron expression must be in range (minute 0–59, hour 0–23, day of month 1–31,
+month 1–12, day of week 0–6, with Sunday as 0); the schedule must fall on a
+real date (not February 30); and a custom time zone must be an IANA name such
+as America/New_York, spelled exactly that way. When a schedule breaks one of
+these, the line under the schedule says which, and **Next**, **Launch
+patrol**, **Start patrol**, **Save changes** or **Create persona** stays greyed
+out until it is fixed. Editing a patrol checks its schedule only once you
+change the schedule, so a saved schedule never holds up an edit to the
+patrol's task or label. On a persona's card, **Start patrol** shows the reason
+at the top of the page instead of creating the chat. The browser and the
+server each keep their own copy of the time zone rules, and the two can
+differ, so rarely the server still refuses a schedule the form accepted, or
+would have taken one the form refused. If the server refuses a schedule as the
+Launchpad arms the patrol, **Back to the plan** removes what the launch set up
+and opens **Rhythm**, with the server's reason above the choices, until you
+change the schedule.
+
 When a conversation has an active or paused patrol or timer, the **Patrol bar**
 appears above the composer showing each one's name, cadence, countdown to the
 next run (or **Paused**), and run count, with an **Approval mode** dropdown,

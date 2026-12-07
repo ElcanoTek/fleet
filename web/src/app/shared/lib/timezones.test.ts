@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   browserTimeZone,
   formatTimeZoneLabel,
@@ -17,6 +17,31 @@ describe("timezones", () => {
     expect(isValidTimeZone("UTC")).toBe(true);
     expect(isValidTimeZone("Mars/Olympus_Mons")).toBe(false);
     expect(isValidTimeZone("")).toBe(false);
+  });
+
+  // The servers load a zone with Go's time.LoadLocation, which reads the zone
+  // file by its exact name: Intl's case-insensitive lookup and its offset
+  // zones would let a form send names the server refuses.
+  it("accepts a zone only as the zone database spells it", () => {
+    expect(isValidTimeZone("america/new_york")).toBe(false);
+    expect(isValidTimeZone("utc")).toBe(false);
+    expect(isValidTimeZone("+05:00")).toBe(false);
+    expect(isValidTimeZone("-0300")).toBe(false);
+    expect(isValidTimeZone("US/Eastern")).toBe(true);
+    expect(isValidTimeZone("Etc/GMT+5")).toBe(true);
+  });
+
+  describe("on a runtime without Temporal", () => {
+    afterEach(() => vi.unstubAllGlobals());
+
+    it("still refuses a wrong case and offsets, and keeps aliases", () => {
+      vi.stubGlobal("Temporal", undefined);
+      expect(isValidTimeZone("america/new_york")).toBe(false);
+      expect(isValidTimeZone("+05:00")).toBe(false);
+      expect(isValidTimeZone("America/New_York")).toBe(true);
+      expect(isValidTimeZone("US/Eastern")).toBe(true);
+      expect(isValidTimeZone("Mars/Olympus_Mons")).toBe(false);
+    });
   });
 
   it("lists UTC first and always includes the requested zones", () => {

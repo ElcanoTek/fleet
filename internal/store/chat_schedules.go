@@ -99,6 +99,12 @@ var (
 	MaxChatTimerDurationSeconds = 30 * 24 * 3600
 )
 
+// chatPatrolCadenceWindow is how many gaps after a patrol's next firing
+// validateAndComputeNextCron compares with MinChatPatrolCronInterval. The web
+// forms run the same check (web/src/app/shared/lib/patrolScheduleRules.ts);
+// TestPatrolScheduleRulesContract records this value for them.
+const chatPatrolCadenceWindow = 48
+
 // NoticeArchivePausedSchedules is the UI-only notice written into a chat whose
 // patrols were paused because it was archived.
 const NoticeArchivePausedSchedules = "archive_paused_schedules"
@@ -276,7 +282,9 @@ func normalizeTimezone(tz string) (string, *time.Location, error) {
 	}
 	loc, err := time.LoadLocation(tz)
 	if err != nil {
-		return "", nil, fmt.Errorf("%w: invalid timezone %q: %s", ErrInvalidChatSchedule, tz, err.Error())
+		// The zone name alone: LoadLocation's own error only repeats it
+		// ("unknown time zone X"), in English the browser cannot translate.
+		return "", nil, fmt.Errorf("%w: invalid timezone %q", ErrInvalidChatSchedule, tz)
 	}
 	return tz, loc, nil
 }
@@ -306,6 +314,12 @@ func cleanCronExpr(spec, tz string) (string, string, *time.Location, error) {
 // validateAndComputeNextCron parses a 5-field cron expression (or @descriptor),
 // enforces MinChatPatrolCronInterval between consecutive firings, and returns
 // the next firing Unix timestamp after now.
+//
+// The web forms run these same checks, in this order, before anything is
+// created (web/src/app/shared/lib/patrolScheduleRules.ts). A changed rule or
+// a new refusal here needs a case in TestPatrolScheduleRulesContract, a rule
+// name in its patrolScheduleRule, and the port updated: the web contract test
+// fails until it agrees.
 func validateAndComputeNextCron(cronExpr, tz string, now time.Time) (string, string, int64, error) {
 	cleanSpec, normTZ, loc, err := cleanCronExpr(cronExpr, tz)
 	if err != nil {
@@ -325,7 +339,7 @@ func validateAndComputeNextCron(cronExpr, tz string, now time.Time) (string, str
 	}
 	if MinChatPatrolCronInterval > 0 {
 		cur := next1
-		for i := 0; i < 48; i++ {
+		for i := 0; i < chatPatrolCadenceWindow; i++ {
 			nxt := sched.Next(cur)
 			if nxt.IsZero() {
 				break

@@ -313,6 +313,42 @@ describe("PatrolsDialog", () => {
     await waitFor(() => expect(screen.queryByTestId("patrol-form-edit")).toBeNull());
   });
 
+  // A stored schedule the rules refuse today (made before them, or one whose
+  // cadence verdict the clock has moved) is not re-judged by an edit that
+  // leaves it alone, and is not shown as wrong while Save stays on.
+  it("leaves a stored schedule alone until the edit touches it, then names its problem once", async () => {
+    const stored: ChatSchedule = { ...sampleSchedule, cron: "*/2 * * * *", timezone: "UTC" };
+    const props = renderDialog({ schedules: [stored] });
+    fireEvent.click(cardToggle(0));
+    fireEvent.click(screen.getByRole("button", { name: "Edit schedule & task" }));
+    const form = screen.getByTestId("patrol-form-edit");
+    expect(within(form).queryByTestId("patrol-popover-schedule-problem")).toBeNull();
+    fireEvent.change(within(form).getByRole("textbox", { name: "What to check & do each run" }), {
+      target: { value: "Check margin only." },
+    });
+    const save = within(form).getByRole("button", { name: "Save changes" });
+    expect(save).toBeEnabled();
+
+    fireEvent.change(within(form).getByTestId("patrol-popover-schedule-frequency"), { target: { value: "custom_cron" } });
+    fireEvent.change(within(form).getByTestId("patrol-popover-schedule-raw-cron"), { target: { value: "61 * * * *" } });
+    const message = "The minute field allows 0–59; 61 is out of range.";
+    expect(within(form).getAllByText(message)).toHaveLength(1);
+    expect(save).toBeDisabled();
+    expect(document.getElementById(save.getAttribute("aria-describedby") ?? "")?.textContent).toBe(message);
+    expect(within(form).getByTestId("patrol-form-summary")).toHaveTextContent("Choose when it should run");
+
+    fireEvent.change(within(form).getByTestId("patrol-popover-schedule-raw-cron"), { target: { value: "*/2 * * * *" } });
+    expect(save).toBeDisabled();
+    fireEvent.change(within(form).getByTestId("patrol-popover-schedule-raw-cron"), { target: { value: "*/10 * * * *" } });
+    fireEvent.click(save);
+    await waitFor(() => expect(props.onSave).toHaveBeenCalledTimes(1));
+    expect(props.onSave).toHaveBeenCalledWith(
+      "sched-1",
+      expect.objectContaining({ prompt: "Check margin only.", cron: "*/10 * * * *" }),
+      "auto",
+    );
+  });
+
   it("starts a new patrol from the add form", async () => {
     const props = renderDialog({ initialPrompt: "Check Deal 123 pacing." });
     fireEvent.click(screen.getByTestId("patrols-add"));

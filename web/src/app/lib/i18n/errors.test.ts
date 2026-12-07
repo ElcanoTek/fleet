@@ -53,3 +53,39 @@ it("translates the archived chat refusals of starting, resuming and running a pa
   expect(localizeError("this chat is archived; unarchive it before running a patrol or timer", "es"))
     .toBe("este chat está archivado; desarchívalo antes de ejecutar una patrulla o un temporizador");
 });
+
+// A patrol form now refuses these before sending; a refusal that still gets
+// through (a zone only the browser knows, a clock change since) is shown in
+// the person's language, after the Launchpad's "Could not arm the patrol:".
+it("translates the chat-schedule store's refusals", () => {
+  expect(localizeError("invalid chat schedule: patrol cadence must be at least 5m0s between runs", "es")).toBe(
+    "programación de chat no válida: la patrulla debe dejar al menos 5m0s entre ejecuciones",
+  );
+  expect(localizeError('invalid chat schedule: invalid timezone "Mars/Olympus"', "pt")).toBe(
+    'agendamento de chat inválido: fuso horário "Mars/Olympus" inválido',
+  );
+  expect(localizeError('invalid chat schedule: cron expression "0 9 30 2 *" never fires', "es")).toBe(
+    'programación de chat no válida: la expresión cron "0 9 30 2 *" nunca se activa',
+  );
+  expect(localizeError("invalid chat schedule: duration_seconds must be between 10 and 2592000", "pt")).toBe(
+    "agendamento de chat inválido: duration_seconds tem de estar entre 10 e 2592000",
+  );
+});
+
+// Saving a persona checks its suggested patrols with the same rules, and puts
+// the schedule's refusal inside the persona's; the persona store's own
+// refusals reach Settings → Personas as they are too.
+it("translates the persona store's refusals, a patrol's schedule included", () => {
+  expect(
+    localizeError('invalid persona: patrol "Morning sweep": patrol cadence must be at least 5m0s between runs', "es"),
+  ).toBe('perfil no válido: patrulla "Morning sweep": la patrulla debe dejar al menos 5m0s entre ejecuciones');
+  expect(localizeError('invalid persona: patrol "Desk: EU": invalid timezone "Mars/Olympus"', "pt")).toBe(
+    'perfil inválido: patrulha "Desk: EU": fuso horário "Mars/Olympus" inválido',
+  );
+  expect(localizeError("invalid persona: patrol 2 needs a title", "es")).toBe(
+    "perfil no válido: la patrulla 2 necesita un título",
+  );
+  expect(localizeError("invalid persona: you can keep at most 20 personas; delete one first", "pt")).toBe(
+    "perfil inválido: pode ter no máximo 20 perfis; elimine um primeiro",
+  );
+});

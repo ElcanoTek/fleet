@@ -185,6 +185,21 @@ const PROBE_MS = 36 * 3_600_000;
 function nextZonedOccurrence(expr: string, from: Date, timeZone: string): Date | null {
   const s = parseCronExpression(expr);
   if (!s) return null;
+  return nextZonedMatch(s, from, timeZone);
+}
+
+// nextZonedMatch is nextZonedOccurrence for an already parsed schedule (the
+// patrol rules parse with the server's own grammar, patrolScheduleRules.ts).
+// By default it looks a year ahead, as the preview does; given
+// `lastWallYear` it looks through the last day of that year on the zone's
+// calendar instead — internal/cron's horizon, which counts a match in a wall
+// year up to five past the starting one.
+export function nextZonedMatch(
+  s: CronSchedule,
+  from: Date,
+  timeZone: string,
+  lastWallYear?: number,
+): Date | null {
   const f = wallClockParts(from, timeZone);
   if (!f) return null;
 
@@ -203,7 +218,8 @@ function nextZonedOccurrence(expr: string, from: Date, timeZone: string): Date |
   // produced one before settling.
   let best: number | null = null;
   let lastDay = Number.POSITIVE_INFINITY;
-  for (let i = 0; i <= 368 && day <= lastDay; i++, day += DAY_MS) {
+  const horizon = lastWallYear === undefined ? day + 368 * DAY_MS : Date.UTC(lastWallYear, 11, 31);
+  for (; day <= horizon && day <= lastDay; day += DAY_MS) {
     const d = new Date(day);
     if (!s.months.has(d.getUTCMonth() + 1) || !dayMatches(s, d.getUTCDate(), d.getUTCDay())) continue;
     if (day + DAY_MS + MAX_BEHIND_MS < after) continue; // every instant of this day is past
