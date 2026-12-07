@@ -5047,6 +5047,7 @@
   "restart churn": "reinicios repetidos",
   "restarts: {0}": "reinicios: {0}",
   "restore participant attachments: {0}": "Restaurar adjuntos del participante: {0}",
+  "restore pending fallback rollout state: {0}": "restaurar el estado pendiente de despliegue del modelo alternativo: {0}",
   "resume": "reanudar",
   "retain completed turn metrics from deleted chats.": "conservan las métricas de los turnos completados de chats eliminados.",
   "retired web tier": "capa web retirada",

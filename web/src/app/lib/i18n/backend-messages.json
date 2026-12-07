@@ -1924,6 +1924,12 @@
       ]
     },
     {
+      "message": "restore pending fallback rollout state: {0}",
+      "fields": [
+        "%w"
+      ]
+    },
+    {
       "message": "retry has {0} keys, over the {1} limit",
       "fields": [
         "%d",

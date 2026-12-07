@@ -184,6 +184,15 @@ func (o modelRolloutOptions) hasAnyModelFlag() bool {
 	return o.model != nil || o.chatModel != nil || o.taskModel != nil || o.fallbackModel != nil
 }
 
+// reachesAllOn reports whether a rollout with these options reaches every
+// chat and task primary on model (on any model, when model is ""). Only such
+// a rollout may clear a pending fallback marker: --chats=false,
+// --tasks=false, --recurring-only or another --from-model leave some of them
+// behind for a later run.
+func (o modelRolloutOptions) reachesAllOn(model string) bool {
+	return o.chats && o.tasks && !o.recurringOnly && (o.fromModel == "" || o.fromModel == model)
+}
+
 // tierAction describes a single workspace_settings write (set==true) or delete (set==false).
 type tierAction struct {
 	key   string
@@ -419,6 +428,10 @@ func buildRolloutPlan(curDefault, curTask, curFallback, pendingFallback string, 
 		plan.tierActions = computeWorkspaceTierActions(curDefault, curTask, taskFollowedDefault, wantChat, wantTask, v.fallbackModel)
 	}
 	effDefault, _ := effectivePostTierModels(curDefault, curFallback, plan.tierActions)
+	tiers := tierShift{curDefault: curDefault, effDefault: effDefault, curTask: curTask, effTask: curTask}
+	if opts.setWorkspaceTiers && wantTask != nil {
+		tiers.effTask = *wantTask
+	}
 
 	if !opts.rollout {
 		if opts.setWorkspaceTiers && v.fallbackModel != nil {
@@ -426,8 +439,8 @@ func buildRolloutPlan(curDefault, curTask, curFallback, pendingFallback string, 
 			// fallback, so record it as a failed rollout would: a later rollout
 			// of this tier then still moves them instead of finding source and
 			// target equal.
-			fromFB := outgoingFallback(curFallback, pendingFallback, *v.fallbackModel, effDefault)
-			plan.pendingFallbackFrom = fallbackRetryFrom(fromFB, *v.fallbackModel, effDefault)
+			fromFB := outgoingFallback(curFallback, pendingFallback, *v.fallbackModel, tiers)
+			plan.pendingFallbackFrom = stagedFallbackRetryFrom(fromFB, *v.fallbackModel, tiers)
 		}
 		return plan
 	}
@@ -435,7 +448,7 @@ func buildRolloutPlan(curDefault, curTask, curFallback, pendingFallback string, 
 	if !opts.hasAnyModelFlag() {
 		if opts.chats {
 			plan.chatTarget = curDefault
-			plan.clearPendingFallback = true
+			plan.clearPendingFallback = opts.reachesAllOn(pendingFallback)
 		}
 		if opts.tasks {
 			fb := configuredTaskFallbackEnv()
@@ -458,39 +471,71 @@ func buildRolloutPlan(curDefault, curTask, curFallback, pendingFallback string, 
 		plan.runTasks = true
 	}
 	if v.fallbackModel != nil {
-		fromFB := outgoingFallback(curFallback, pendingFallback, *v.fallbackModel, effDefault)
+		fromFB := outgoingFallback(curFallback, pendingFallback, *v.fallbackModel, tiers)
 		applyFallbackToPlan(&plan, effDefault, curTask, fromFB, opts, *v.fallbackModel, errW)
 		if opts.setWorkspaceTiers {
-			if opts.fromModel == "" {
-				plan.pendingFallbackFrom = fallbackRetryFrom(fromFB, *v.fallbackModel, effDefault)
-			}
-			plan.clearPendingFallback = true
+			plan.pendingFallbackFrom = fallbackRetryFrom(fromFB, *v.fallbackModel, tiers)
+			// applyFallbackToPlan moves nothing off fromFB under --from-model.
+			plan.clearPendingFallback = opts.reachesAllOn("")
 		}
 	}
-	if plan.chatTarget != "" && (plan.chatFrom == "" || (pendingFallback != "" && plan.chatFrom == pendingFallback)) {
+	marker := plan.pendingFallbackFrom
+	if marker == "" {
+		marker = pendingFallback
+	}
+	if marker != "" && opts.reachesAllOn(marker) && plan.movesAllOff(marker, tiers) {
 		plan.clearPendingFallback = true
 	}
 	return plan
+}
+
+// movesAllOff reports whether the plan moves the chats and task primaries on
+// a pending fallback off it. Chats on the default model and task primaries on
+// the task model are theirs, not the fallback's to move (applyFallbackToPlan).
+func (p modelRolloutPlan) movesAllOff(from string, t tierShift) bool {
+	chats := from == t.effDefault || (p.chatTarget != "" && (p.chatFrom == "" || p.chatFrom == from))
+	tasks := from == t.effTask || (p.taskRollout.Model != nil && (p.taskRollout.FromModel == "" || p.taskRollout.FromModel == from))
+	return chats && tasks
+}
+
+// tierShift is the default and task tiers before and after a model change.
+type tierShift struct {
+	curDefault, effDefault string
+	curTask, effTask       string
 }
 
 // outgoingFallback is the fallback tier that chats and task primaries are
 // left pinned to when the fallback tier becomes target: the current fallback,
 // or, when that already equals target (a retry, or the rollout of a tier
 // written with --rollout=false), the pending one an earlier change recorded.
-func outgoingFallback(curFallback, pending, target, effDefault string) string {
-	if (curFallback == "" || curFallback == target) && pending != "" && pending != target && pending != effDefault {
+func outgoingFallback(curFallback, pending, target string, t tierShift) string {
+	if (curFallback == "" || curFallback == target) && fallbackRetryFrom(pending, target, t) != "" {
 		return pending
 	}
 	return curFallback
 }
 
 // fallbackRetryFrom is the pending fallback to record before the fallback
-// tier becomes target, or "" when nothing pinned to from needs to move.
-func fallbackRetryFrom(from, target, effDefault string) string {
-	if target == "" || from == target || from == effDefault {
+// tier becomes target, or "" when a rollout of target would move nothing
+// pinned to from: it moves chats on from unless from is the default model,
+// and task primaries unless it is the task model (applyFallbackToPlan).
+func fallbackRetryFrom(from, target string, t tierShift) string {
+	if from == "" || target == "" || from == target || (from == t.effDefault && t.effDefault == t.effTask) {
 		return ""
 	}
 	return from
+}
+
+// stagedFallbackRetryFrom is fallbackRetryFrom for a change that moves
+// nothing now (--rollout=false). The chats or task primaries still on a
+// default or task tier that same change moves away from wait for that tier's
+// rollout, and one marker cannot say "tasks only" or "chats only", so such a
+// tier is not recorded: a later fallback rollout must not take them.
+func stagedFallbackRetryFrom(from, target string, t tierShift) string {
+	if (from == t.curDefault && t.curDefault != t.effDefault) || (from == t.curTask && t.curTask != t.effTask) {
+		return ""
+	}
+	return fallbackRetryFrom(from, target, t)
 }
 
 func computeWorkspaceTierActions(curDefault, curTask string, taskFollowedDefault bool, wantChat, wantTask, wantFallback *string) []tierAction {
@@ -679,19 +724,22 @@ func emitRolloutJSON(outW io.Writer, jout modelRolloutJSONOutput) {
 	_ = enc.Encode(jout)
 }
 
-func applyWorkspaceTierActions(ctx context.Context, chatSt modelRolloutChatStore, errW io.Writer, actions []tierAction, serverAddr, adminKeyFlag string, offline bool) int {
+// applyWorkspaceTierActions writes the tier actions and reloads the running
+// server. On failure, restored reports whether workspace_settings holds the
+// tiers it found again (nothing written, or every write undone).
+func applyWorkspaceTierActions(ctx context.Context, chatSt modelRolloutChatStore, errW io.Writer, actions []tierAction, serverAddr, adminKeyFlag string, offline bool) (code int, restored bool) {
 	if len(actions) == 0 {
-		return 0
+		return 0, false
 	}
 	ws, ok := chatSt.(modelRolloutWorkspaceStore)
 	if !ok {
 		fmt.Fprintln(errW, "chat store does not support workspace_settings writes")
-		return 5
+		return 5, true
 	}
 	prev, err := ws.WorkspaceSettings(ctx)
 	if err != nil {
 		fmt.Fprintf(errW, "read workspace_settings: %v\n", err)
-		return 5
+		return 5, true
 	}
 	var touched []string
 	for _, a := range actions {
@@ -704,22 +752,21 @@ func applyWorkspaceTierActions(ctx context.Context, chatSt modelRolloutChatStore
 		if werr != nil {
 			if rerr := restoreWorkspaceSettings(ctx, ws, prev, touched); rerr != nil {
 				fmt.Fprintf(errW, "save workspace %s: %v (rollback also failed: %v)\n", a.key, werr, rerr)
-			} else {
-				fmt.Fprintf(errW, "save workspace %s: %v\n", a.key, werr)
+				return 5, false
 			}
-			return 5
+			fmt.Fprintf(errW, "save workspace %s: %v\n", a.key, werr)
+			return 5, true
 		}
 		touched = append(touched, a.key)
 	}
 	if offline {
-		return 0
+		return 0, false
 	}
 	adminKey := resolveAdminKey(adminKeyFlag)
 	if err := notifyRunningServerConfigReload(ctx, serverAddr, adminKey); err != nil {
-		rollbackLiveTierReload(ctx, ws, prev, touched, serverAddr, adminKey, err, errW)
-		return 5
+		return 5, rollbackLiveTierReload(ctx, ws, prev, touched, serverAddr, adminKey, err, errW)
 	}
-	return 0
+	return 0, false
 }
 
 func rollbackLiveTierReload(
@@ -730,16 +777,17 @@ func rollbackLiveTierReload(
 	serverAddr, adminKey string,
 	reloadErr error,
 	errW io.Writer,
-) {
+) (restored bool) {
 	if rerr := restoreWorkspaceSettings(ctx, ws, prev, keys); rerr != nil {
 		fmt.Fprintf(errW, "apply workspace tiers on running server failed: %v (also failed to restore workspace_settings: %v)\n", reloadErr, rerr)
-		return
+		return false
 	}
 	if reapplyErr := notifyRunningServerConfigReload(ctx, serverAddr, adminKey); reapplyErr != nil {
 		fmt.Fprintf(errW, "apply workspace tiers on running server failed: %v (rolled back workspace_settings in DB, but re-applying restored tiers on server failed: %v; pass --offline if fleet serve is stopped)\n", reloadErr, reapplyErr)
-		return
+		return true
 	}
 	fmt.Fprintf(errW, "apply workspace tiers on running server failed: %v (rolled back workspace_settings and re-applied previous tiers on server)\n", reloadErr)
+	return true
 }
 
 func restoreWorkspaceSettings(ctx context.Context, ws modelRolloutWorkspaceStore, prev map[string]store.WorkspaceSetting, keys []string) error {
@@ -938,7 +986,13 @@ func executeLockedModelRolloutPlan(
 	plan modelRolloutPlan,
 	opts modelRolloutOptions,
 ) int {
+	var prevPending string
 	if plan.pendingFallbackFrom != "" {
+		var err error
+		if prevPending, err = loadCLIPendingFallback(ctx, chatSt); err != nil {
+			fmt.Fprintf(errW, "read pending fallback rollout state: %v\n", err)
+			return 5
+		}
 		if err := saveCLIPendingFallback(ctx, chatSt, plan.pendingFallbackFrom); err != nil {
 			fmt.Fprintf(errW, "save pending fallback rollout state: %v\n", err)
 			return 5
@@ -946,7 +1000,15 @@ func executeLockedModelRolloutPlan(
 	}
 	tiersCommitted := false
 	if len(plan.tierActions) > 0 {
-		if code := applyWorkspaceTierActions(ctx, chatSt, errW, plan.tierActions, opts.serverAddr, opts.adminKey, opts.offline); code != 0 {
+		code, restored := applyWorkspaceTierActions(ctx, chatSt, errW, plan.tierActions, opts.serverAddr, opts.adminKey, opts.offline)
+		if code != 0 {
+			// The marker names the fallback this tier change replaces; once the
+			// change is undone it must name the earlier one again.
+			if restored && plan.pendingFallbackFrom != "" {
+				if err := saveCLIPendingFallback(ctx, chatSt, prevPending); err != nil {
+					fmt.Fprintf(errW, "restore pending fallback rollout state: %v\n", err)
+				}
+			}
 			return code
 		}
 		tiersCommitted = true
@@ -1140,7 +1202,7 @@ func resetKeysForTier(raw string) ([]string, error) {
 }
 
 func buildResetRolloutPlan(ctx context.Context, chatSt modelRolloutChatStore, errW io.Writer, keys []string, ropts modelRolloutOptions) (modelRolloutPlan, int) {
-	_, curTask, curFB, err := resolveEffectiveBoxTiers(ctx, chatSt)
+	curDef, curTask, curFB, err := resolveEffectiveBoxTiers(ctx, chatSt)
 	if err != nil {
 		fmt.Fprintf(errW, "read workspace_settings: %v\n", err)
 		return modelRolloutPlan{}, 5
@@ -1162,13 +1224,14 @@ func buildResetRolloutPlan(ctx context.Context, chatSt modelRolloutChatStore, er
 		return modelRolloutPlan{}, 5
 	}
 	plan := modelRolloutPlan{tierActions: actions}
+	tiers := tierShift{curDefault: curDef, effDefault: nextDef.Value, curTask: curTask, effTask: nextTask.Value}
 	if ropts.rollout {
-		populateResetRolloutPlan(&plan, ignore, curTask, curFB, pendingFB, nextDef, nextTask, nextFB)
+		populateResetRolloutPlan(&plan, ignore, tiers, curFB, pendingFB, nextDef, nextTask, nextFB)
 	} else if ignore["advanced_model"] {
 		// As with 'fleet model set --rollout=false': record the fallback that
 		// chats and task primaries stay on so a later rollout still moves them.
-		fromFB := outgoingFallback(curFB, pendingFB, nextFB.Value, nextDef.Value)
-		plan.pendingFallbackFrom = fallbackRetryFrom(fromFB, nextFB.Value, nextDef.Value)
+		fromFB := outgoingFallback(curFB, pendingFB, nextFB.Value, tiers)
+		plan.pendingFallbackFrom = stagedFallbackRetryFrom(fromFB, nextFB.Value, tiers)
 	}
 	if code := validatePlanSlugs(errW, plan); code != 0 {
 		return modelRolloutPlan{}, code
@@ -1216,7 +1279,7 @@ func runModelReset(ctx context.Context, chatSt modelRolloutChatStore, taskSt mod
 	return executeLockedModelRolloutPlan(ctx, chatSt, taskSt, outW, errW, plan, ropts)
 }
 
-func populateResetRolloutPlan(plan *modelRolloutPlan, resetKeys map[string]bool, curTask, curFB, pendingFB string, nextDef, nextTask, nextFB tierInfo) {
+func populateResetRolloutPlan(plan *modelRolloutPlan, resetKeys map[string]bool, tiers tierShift, curFB, pendingFB string, nextDef, nextTask, nextFB tierInfo) {
 	if resetKeys["default_model"] {
 		plan.chatTarget = nextDef.Value
 		plan.clearPendingFallback = true
@@ -1232,10 +1295,10 @@ func populateResetRolloutPlan(plan *modelRolloutPlan, resetKeys map[string]bool,
 		plan.runTasks = true
 	}
 	if resetKeys["advanced_model"] {
-		fromFB := outgoingFallback(curFB, pendingFB, nextFB.Value, nextDef.Value)
+		fromFB := outgoingFallback(curFB, pendingFB, nextFB.Value, tiers)
 		ropts := modelRolloutOptions{chats: true, tasks: true, setWorkspaceTiers: true}
-		applyFallbackToPlan(plan, nextDef.Value, curTask, fromFB, ropts, nextFB.Value, nil)
-		plan.pendingFallbackFrom = fallbackRetryFrom(fromFB, nextFB.Value, nextDef.Value)
+		applyFallbackToPlan(plan, nextDef.Value, tiers.curTask, fromFB, ropts, nextFB.Value, nil)
+		plan.pendingFallbackFrom = fallbackRetryFrom(fromFB, nextFB.Value, tiers)
 		plan.clearPendingFallback = true
 	}
 }

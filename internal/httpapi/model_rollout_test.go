@@ -13,6 +13,7 @@ import (
 	"github.com/ElcanoTek/fleet/internal/agent"
 	"github.com/ElcanoTek/fleet/internal/agentcore"
 	"github.com/ElcanoTek/fleet/internal/sched/models"
+	"github.com/ElcanoTek/fleet/internal/settings"
 	"github.com/ElcanoTek/fleet/internal/store"
 )
 
@@ -509,6 +510,53 @@ func TestAdminSettingFallbackSavedWithoutRolloutKeepsOldFallbackTarget(t *testin
 	}
 	if st.pending != "acme/opus-next" {
 		t.Fatalf("pending fallback marker after reset = %q, want acme/opus-next", st.pending)
+	}
+}
+
+func TestAdminSettingFallbackFailedSaveKeepsEarlierPendingFallback(t *testing.T) {
+	prevDefault := agentcore.CurrentDefaultModel()
+	prevFallback := agentcore.CurrentFallbackModel()
+	t.Cleanup(func() {
+		agentcore.SetDefaultModel(prevDefault)
+		agentcore.SetFallbackModel(prevFallback)
+	})
+	agentcore.SetDefaultModel("google/gemini-4-hydrogen")
+	agentcore.SetFallbackModel("anthropic/claude-opus-5.5")
+
+	st := &failingPendingFallbackStore{fakeChatStore: newFakeChatStore(), pending: "anthropic/claude-opus-4.5"}
+	s := newDefaultChatServer(t, nil, st)
+	s.cfg.AdminEmails = []string{"boss@x.com"}
+	svc := newFakeSettingsService()
+	svc.dflt["default_model"] = "google/gemini-4-hydrogen"
+	svc.dflt["advanced_model"] = "anthropic/claude-opus-5.5"
+	s.workspaceSettings = svc
+	h := s.Routes()
+
+	// A save that stores nothing leaves the marker naming the earlier fallback.
+	svc.SetErr = errors.New("workspace settings db down")
+	w := do(t, h, http.MethodPut, "/admin/settings/advanced_model", map[string]any{
+		"value":   "acme/opus-next",
+		"rollout": false,
+	}, "boss@x.com")
+	if w.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want 500: %s", w.Code, w.Body.String())
+	}
+	if st.pending != "anthropic/claude-opus-4.5" {
+		t.Fatalf("pending fallback marker after a failed save = %q, want anthropic/claude-opus-4.5", st.pending)
+	}
+
+	// An apply hook whose undo also failed may have left the new tier stored,
+	// so the marker keeps naming the fallback that tier replaced.
+	svc.SetErr = &settings.ApplyError{Key: "advanced_model", Err: errors.New("refused"), Compensation: "restoring the previous value failed"}
+	w = do(t, h, http.MethodPut, "/admin/settings/advanced_model", map[string]any{
+		"value":   "acme/opus-next",
+		"rollout": false,
+	}, "boss@x.com")
+	if w.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want 500: %s", w.Code, w.Body.String())
+	}
+	if st.pending != "anthropic/claude-opus-5.5" {
+		t.Fatalf("pending fallback marker after an undo failure = %q, want anthropic/claude-opus-5.5", st.pending)
 	}
 }
 
