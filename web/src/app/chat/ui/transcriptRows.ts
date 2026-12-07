@@ -96,21 +96,23 @@ export function showsEmptyReplyNotice(message: Message): boolean {
  * failed.") without the button.
  *
  * `lastUser` is the conversation's last user message, the one the retry
- * re-sends. When it is a turn fleet started itself or an administrator's
- * message (isResendablePrompt), retryLastUserMessage refuses it, so no turn
- * offers the button.
+ * re-sends. When it is a turn fleet started itself, an administrator's
+ * message, or a teammate's message in a Multiplayer chat (isResendablePrompt,
+ * against `viewerEmail`), retryLastUserMessage refuses it, so no turn offers
+ * the button.
  */
 export function canRetryTurn(
   message: Message,
   lastAssistantMessageId: number | null,
   isStreaming: boolean,
   lastUser: Message | undefined,
+  viewerEmail: string | undefined,
 ): boolean {
   return (
     message.id === lastAssistantMessageId &&
     !isStreaming &&
     lastUser !== undefined &&
-    isResendablePrompt(lastUser)
+    isResendablePrompt(lastUser, viewerEmail)
   );
 }
 

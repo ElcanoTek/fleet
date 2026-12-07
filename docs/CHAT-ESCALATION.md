@@ -146,8 +146,10 @@ comes from the signal ("3 tool calls in a row failed on this request…").
   re-send the chat's last user turn as an ordinary owner turn. When that turn
   is fleet's own (a patrol run, an automatic continue) or an administrator's
   message (ADR-0115), the re-send would lose its kind and with it the limits
-  the server keys on that kind, so **Retry with** is hidden and the card offers
-  only **Just switch** and **Dismiss** (`isResendablePrompt`).
+  the server keys on that kind; when it is a teammate's message in a
+  Multiplayer chat, it would run the teammate's words as the owner, with the
+  owner's connectors and approval mode. Either way **Retry with** is hidden
+  and the card offers only **Just switch** and **Dismiss** (`isResendablePrompt`).
 - **Testing.** The fake LLM (`internal/fakellm`) answers the Decisions API:
   0.95 when the latest user message carries `[[pushback]]`, else 0.05. So the
   live E2E stack, which runs the default `suggest` mode, gets a real answer on

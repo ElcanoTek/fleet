@@ -4135,8 +4135,9 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
     const history = getConvMessages(targetKey);
     const idx = history.findIndex((m) => m.id === userMessageId);
     // Only the owner's own prompt is theirs to edit and re-send: fleet's
-    // turns and an administrator's message keep their row (isResendablePrompt).
-    if (idx < 0 || !isResendablePrompt(history[idx])) return;
+    // turns, an administrator's message and a teammate's message keep their
+    // row (isResendablePrompt).
+    if (idx < 0 || !isResendablePrompt(history[idx], userEmail)) return;
 
     // Drop the edited user bubble and everything after it client-side;
     // submitPrompt will re-add the user bubble with the edited content.
@@ -4176,11 +4177,12 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
         break;
       }
     }
-    // A turn fleet started itself or an administrator's message is not the
-    // owner's prompt to re-send (isResendablePrompt). Refuse before anything
-    // is deleted: the re-send would post it as an ordinary owner turn,
-    // without its kind or the administrator who sent it.
-    if (!lastUser || !isResendablePrompt(lastUser)) return;
+    // A turn fleet started itself, an administrator's message or a teammate's
+    // message is not the owner's prompt to re-send (isResendablePrompt).
+    // Refuse before anything is deleted: the re-send would post it as an
+    // ordinary owner turn, without its kind or the person who sent it, and
+    // run it with the owner's connections and approval mode.
+    if (!lastUser || !isResendablePrompt(lastUser, userEmail)) return;
 
     // Drop the user bubble and everything after it client-side —
     // submitPrompt re-adds it. Keeping the bubble AND re-submitting (the

@@ -16,6 +16,7 @@ import {
   approvalStatusFromOutcome,
   approvalMayHaveChangedSchedules,
   humanToolLabel,
+  isResendablePrompt,
   parsePythonStream,
   prettyToolName,
   safePretty,
@@ -1273,5 +1274,45 @@ describe("approvalMayHaveChangedSchedules", () => {
     for (const tool of ["schedule_task", "manage_tasks", "bash", "mcp_pages_deploy"]) {
       expect(approvalMayHaveChangedSchedules({ tool, status: "approved" })).toBe(false);
     }
+  });
+});
+
+// Retry and Edit delete the chat's last user turn and post its text again as
+// a turn from the person pressing the button. In a Multiplayer chat that turn
+// may be a teammate's: re-sent, it would run as the viewer (their connections,
+// memories and approval mode) under the viewer's name. A Multiplayer chat
+// stamps every user turn with its sender, the owner's own included.
+describe("isResendablePrompt", () => {
+  const ME = "alice@example.com";
+  const prompt = (over: Partial<Message> = {}): Message => ({
+    id: 1,
+    role: "user",
+    content: "Pause the campaign",
+    state: "done",
+    ...over,
+  });
+
+  it("accepts the viewer's own prompt, with or without their email on it", () => {
+    expect(isResendablePrompt(prompt(), ME)).toBe(true);
+    expect(isResendablePrompt(prompt({ kind: "text" }), ME)).toBe(true);
+    expect(isResendablePrompt(prompt({ senderEmail: ME }), ME)).toBe(true);
+    expect(isResendablePrompt(prompt({ senderEmail: " Alice@Example.COM " }), ME)).toBe(true);
+  });
+
+  it("refuses a teammate's prompt", () => {
+    expect(isResendablePrompt(prompt({ senderEmail: "bob@example.com" }), ME)).toBe(false);
+    expect(isResendablePrompt(prompt({ senderEmail: "bob@example.com", steered: true }), ME)).toBe(false);
+  });
+
+  it("refuses a prompt someone sent when the viewer is not known", () => {
+    expect(isResendablePrompt(prompt({ senderEmail: "bob@example.com" }), "")).toBe(false);
+    expect(isResendablePrompt(prompt({ senderEmail: "bob@example.com" }), undefined)).toBe(false);
+  });
+
+  it("still refuses a turn fleet started, an administrator's message and a reply", () => {
+    for (const kind of ["admin_message", "chat_patrol", "approval_resume"] as const) {
+      expect(isResendablePrompt(prompt({ kind }), ME)).toBe(false);
+    }
+    expect(isResendablePrompt({ id: 2, role: "assistant", content: "Paused.", state: "done" }, ME)).toBe(false);
   });
 });

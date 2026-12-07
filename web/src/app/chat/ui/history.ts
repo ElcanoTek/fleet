@@ -1491,9 +1491,21 @@ export function adminMessageBody(text: string): string {
  * no session pre-approvals; no optional connectors on an unattended turn).
  * So only a plain turn qualifies, and a kind added later is refused until it
  * is listed here.
+ *
+ * It must also be the viewer's own turn. The re-send runs as whoever presses
+ * the button, so a teammate's turn in a Multiplayer chat would come back
+ * under the owner's name and run with the owner's connections, memories,
+ * session pre-approvals and approval mode, where the teammate's own turn ran
+ * with theirs and always in Manual (prepareTurnExecutionContext and
+ * newTurnStager in internal/httpapi/chat.go). A Multiplayer chat stamps every
+ * user turn with its sender, the owner's included, so the test is "no sender,
+ * or the viewer", never "no sender"; with no viewer known, a turn that names
+ * a sender is refused.
  */
-export function isResendablePrompt(message: Message): boolean {
-  return message.role === "user" && (message.kind === undefined || message.kind === "text");
+export function isResendablePrompt(message: Message, viewerEmail: string | undefined): boolean {
+  if (message.role !== "user" || (message.kind !== undefined && message.kind !== "text")) return false;
+  const sender = (message.senderEmail ?? "").trim().toLowerCase();
+  return sender === "" || sender === (viewerEmail ?? "").trim().toLowerCase();
 }
 /** agent.EntryTypeNotice: a UI-only note fleet wrote into the conversation. */
 export const NOTICE_ENTRY_TYPE = "notice";

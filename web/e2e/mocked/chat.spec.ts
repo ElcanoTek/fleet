@@ -415,6 +415,86 @@ for (const [kind, text, notice] of [
   });
 }
 
+// In a Multiplayer chat the latest message may be a teammate's. Edit, Retry
+// and Regenerate delete it and post its words again as the viewer's own turn,
+// which would then run with the owner's connections and approval mode under
+// the owner's name. So the owner is offered none of them under a teammate's
+// message, and keeps them under their own (a Multiplayer chat stamps the
+// owner's messages with their email too).
+test("in a Multiplayer chat the owner cannot Edit or Retry a teammate's message", async ({ page }) => {
+  const conversation = {
+    id: "conv-multiplayer",
+    title: "Budget review",
+    user_email: "e2e@example.com",
+    multiplayer: true,
+  };
+  await mockChatBoot(page, { conversations: [conversation] });
+  const truncates: string[] = [];
+  await page.route(/\/api\/conversations\/[^/]+\/truncate/, (r: Route) => {
+    truncates.push(r.request().url());
+    return r.fulfill({ status: 204 });
+  });
+  let sender = "bob@example.com";
+  let reply: Array<Record<string, unknown>> = [
+    { id: 5, role: "assistant", type: "text", content: { text: "Raised it." } },
+    { id: 6, role: "assistant", type: "turn_summary", content: { cost_usd: 0.001 } },
+  ];
+  await page.route(new RegExp(`/api/conversations/${conversation.id}(?:\\?|$)`), (r: Route) => {
+    if (r.request().method() !== "GET") return r.fulfill({ json: {} });
+    return r.fulfill({
+      json: {
+        conversation: { ...conversation, persona: "default", model: "test-model", pinned: false },
+        history: [
+          { id: 1, role: "user", type: "text", content: { text: "Pull the budget", sender_email: "e2e@example.com" } },
+          { id: 2, role: "assistant", type: "text", content: { text: "Here it is." } },
+          { id: 3, role: "assistant", type: "turn_summary", content: { cost_usd: 0.001 } },
+          { id: 4, role: "user", type: "text", content: { text: "Raise the budget to $50k", sender_email: sender } },
+          ...reply,
+        ],
+        pending_approvals: [],
+        resolved_approvals: [],
+        pending_memory_proposals: [],
+      },
+    });
+  });
+
+  // A finished reply to the teammate: Copy, but no Edit, Regenerate or Retry with.
+  await page.goto("/chat");
+  await expect(page.getByText("Raised it.")).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByTestId("user-message-sender").last()).toHaveText(sender);
+  await expect(page.locator(".reply-actions").last().getByRole("button", { name: "Copy" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Edit", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Regenerate", exact: true })).toHaveCount(0);
+  await expect(page.getByTestId("retry-with-advanced")).toHaveCount(0);
+  // The e shortcut (edit the last message) does not open it either.
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  await page.keyboard.press("e");
+  await expect(page.getByRole("button", { name: "Resend" })).toHaveCount(0);
+
+  // A stopped reply to the teammate: the label, but no Retry.
+  reply = [
+    { id: 5, role: "assistant", type: "tool_call", content: { id: "call-5", name: "run_python", input: "{}" } },
+    { id: 6, role: "tool", type: "tool_result", content: { id: "call-5", name: "run_python", text: "python execution cancelled", is_err: true } },
+    { id: 7, role: "assistant", type: "turn_summary", content: { cost_usd: 0.001, cancelled: true } },
+  ];
+  await page.reload();
+  await expect(page.getByText("Turn stopped.")).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByRole("button", { name: "Retry" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Edit", exact: true })).toHaveCount(0);
+  expect(truncates).toEqual([]);
+
+  // The owner's own latest message, stamped with their email in another
+  // case: Edit and Retry are offered as in any chat.
+  sender = "E2E@Example.com";
+  await page.reload();
+  await expect(page.getByText("Turn stopped.")).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByRole("button", { name: "Retry" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Edit", exact: true })).toBeVisible();
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  await page.keyboard.press("e");
+  await expect(page.getByRole("button", { name: "Resend" })).toBeVisible();
+});
+
 test("config-driven empty-state cards render from a stubbed /api/client-config", async ({ page }) => {
   // The protocol-pill empty-state cards render whenever the client config
   // supplies any (persona-AGNOSTIC — regression guard for #80, where the gate
