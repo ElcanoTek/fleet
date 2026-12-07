@@ -950,3 +950,49 @@ func TestAdminRecycleBin(t *testing.T) {
 		t.Fatal("the record of admin actions must outlive a purged chat")
 	}
 }
+
+// A chat's record of admin changes is found by the chat's id or prefix
+// whether the chat is live, in the recycle bin or purged (ADR-0116: the
+// record outlives the chat).
+func TestResolveAdminActionsChatID(t *testing.T) {
+	t.Parallel()
+	s := newTestStore(t)
+	owner := "owner@client.example"
+	seedAccount(t, s, owner)
+	ctx := context.Background()
+	live, err := s.CreateConversation(ctx, owner, "live", "victoria", "m1", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	binned, err := s.CreateConversation(ctx, owner, "binned", "victoria", "m1", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	purged, err := s.CreateConversation(ctx, owner, "purged", "victoria", "m1", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AdminAppendNotice(ctx, cliAdmin, purged.ID, "kept for the record"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.AdminMoveChatToBin(ctx, binned.ID, "moved to the bin"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AdminPurgeChat(ctx, purged.ID); err != nil {
+		t.Fatal(err)
+	}
+	// The live chat has no record yet; it still resolves by its own row.
+	for _, c := range []*Conversation{live, binned, purged} {
+		for _, p := range []string{c.ID, c.ID[:MinChatScheduleIDPrefix]} {
+			if id, err := s.ResolveAdminActionsChatID(ctx, p); err != nil || id != c.ID {
+				t.Fatalf("%s chat by %q = %q, %v", c.Title, p, id, err)
+			}
+		}
+	}
+	if _, err := s.ResolveAdminActionsChatID(ctx, "00000000-no-such-chat"); !errors.Is(err, ErrConversationNotFound) {
+		t.Fatalf("unknown chat err = %v", err)
+	}
+	if _, err := s.ResolveAdminActionsChatID(ctx, "short"); err == nil {
+		t.Fatal("a short prefix must be refused")
+	}
+}
