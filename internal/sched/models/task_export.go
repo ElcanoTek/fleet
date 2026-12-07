@@ -288,8 +288,8 @@ func TaskToExportRecord(t *Task) TaskExportRecord {
 // TaskExportRecord cannot even express it, and the caller re-derives
 // status/scheduled_for with DeriveDispatchState after the overlay.
 // Normalizations mirror NewTask exactly (priority, timezone, trigger type,
-// SLA multipliers, serialization key), so a replaced definition resolves the
-// same way a freshly created one would.
+// SLA multipliers, serialization key, the deployment max_retries default), so
+// a replaced definition resolves the same way a freshly created one would.
 func OverlayTaskDefinition(task *Task, tc TaskCreate) error {
 	// run_if is a full-definition field like the rest (replace already requires
 	// admin, matching the authoring boundary) — but a PENDING task is past the
@@ -340,7 +340,10 @@ func OverlayTaskDefinition(task *Task, tc TaskCreate) error {
 	task.Files = tc.Files
 	task.FileNames = tc.FileNames
 	task.Tags = tc.Tags
-	task.MaxRetries = derefOr(tc.MaxRetries, 0)
+	// An omitted max_retries takes the deployment default, as in NewTask: the
+	// export drops a value equal to that default, so a hard 0 here turned a
+	// task's own export, replaced back onto it, into a task with no retries.
+	task.MaxRetries = derefOr(tc.MaxRetries, DefaultMaxRetries())
 	task.RetryPolicy = tc.RetryPolicy
 	if tc.TriggerType != "" {
 		task.TriggerType = tc.TriggerType

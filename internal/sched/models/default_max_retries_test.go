@@ -63,3 +63,37 @@ func TestExportPreservesExplicitZeroRetriesUnderNonZeroDefault(t *testing.T) {
 		t.Fatalf("re-importing the pinned task must keep 0 retries, got %d", got)
 	}
 }
+
+// Import conflict=replace overlays a record onto an existing task instead of
+// minting one with NewTask, so it must resolve an omitted max_retries the same
+// way: a task at the deployment default exports the field unset, and replacing
+// it with its own export must keep the default rather than drop to 0 retries.
+func TestImportReplaceKeepsDeploymentDefaultMaxRetries(t *testing.T) {
+	prev := DefaultMaxRetries()
+	t.Cleanup(func() { SetDefaultMaxRetries(prev) })
+	SetDefaultMaxRetries(1)
+
+	zero, three := 0, 3
+	for _, tc := range []struct {
+		name       string
+		maxRetries *int
+		want       int
+	}{
+		{"omitted takes the default", nil, 1},
+		{"explicit 0 stays 0", &zero, 0},
+		{"explicit value wins", &three, 3},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			task := NewTask(TaskCreate{Name: "nightly", Prompt: "p", MaxRetries: tc.maxRetries})
+			task.Status = TaskStatusScheduled
+
+			rec := TaskToExportRecord(task)
+			if err := OverlayTaskDefinition(task, ExportRecordToTaskCreate(rec)); err != nil {
+				t.Fatalf("OverlayTaskDefinition: %v", err)
+			}
+			if task.MaxRetries != tc.want {
+				t.Fatalf("replacing a task with its own export must keep max_retries %d, got %d", tc.want, task.MaxRetries)
+			}
+		})
+	}
+}

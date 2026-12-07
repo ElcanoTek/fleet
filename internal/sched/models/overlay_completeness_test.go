@@ -85,6 +85,46 @@ func TestOverlayTaskDefinitionNeverTouchesExecutionState(t *testing.T) {
 	}
 }
 
+// TestOverlayTaskDefinitionResolvesOmittedFieldsLikeNewTask pins the overlay's
+// claim that its normalizations mirror NewTask: a field the record omits must
+// resolve to the same value a fresh import of that record would get, or an
+// export→import-replace round trip silently changes a task that a create would
+// not. The carry test above fills every field, so it cannot see a default that
+// diverges; this one overlays an EMPTY record onto a fully populated task and
+// compares the resulting definition with NewTask's. The deployment max_retries
+// default is set non-zero so its resolution is observable.
+func TestOverlayTaskDefinitionResolvesOmittedFieldsLikeNewTask(t *testing.T) {
+	prev := DefaultMaxRetries()
+	t.Cleanup(func() { SetDefaultMaxRetries(prev) })
+	SetDefaultMaxRetries(2)
+
+	tc := ExportRecordToTaskCreate(TaskExportRecord{})
+
+	var task Task
+	fillNonZero(reflect.ValueOf(&task).Elem())
+	if err := OverlayTaskDefinition(&task, tc); err != nil {
+		t.Fatalf("OverlayTaskDefinition: %v", err)
+	}
+
+	got := reflect.ValueOf(TaskToExportRecord(&task))
+	want := reflect.ValueOf(TaskToExportRecord(NewTask(tc)))
+	// Print a set pointer as its value, so a diverging *int reads as 0 vs <nil>.
+	show := func(v reflect.Value) any {
+		if v.Kind() == reflect.Pointer && !v.IsNil() {
+			return v.Elem().Interface()
+		}
+		return v.Interface()
+	}
+	rt := got.Type()
+	for i := 0; i < rt.NumField(); i++ {
+		g, w := got.Field(i), want.Field(i)
+		if !reflect.DeepEqual(g.Interface(), w.Interface()) {
+			t.Errorf("omitted field %q: overlay resolved %v, NewTask resolves %v; import conflict=replace must apply the same default as a create",
+				rt.Field(i).Name, show(g), show(w))
+		}
+	}
+}
+
 // TestOverlayTaskDefinitionRefusesGateOnPending mirrors the PUT /tasks edit
 // rule the overlay inherited: a pending task is past the scheduled→pending
 // promotion where run_if is evaluated, so attaching a NEW gate there is
