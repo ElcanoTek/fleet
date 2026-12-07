@@ -57,6 +57,9 @@ export function PatrolSchedulePicker({
 }: PatrolSchedulePickerProps) {
   const autoProblemId = useId();
   const messageId = problemId ?? autoProblemId;
+  const repeatId = useId();
+  const zoneId = useId();
+  const daysCaptionId = useId();
   // The server's own rules (patrolScheduleRules.ts): a schedule it would
   // refuse is named here, and every caller blocks its Save / Next / Launch on
   // the same verdict (passed in as `problem`, so the two cannot disagree).
@@ -126,17 +129,22 @@ export function PatrolSchedulePicker({
 
   const toggleDay = (dow: number) => {
     const has = state.days.includes(dow);
+    // The last day on stays on (its button says so); pressing it changes
+    // nothing, not even the host's "schedule edited" state.
+    if (has && state.days.length === 1) return;
     const nextDays = has
-      ? state.days.length > 1
-        ? state.days.filter((d) => d !== dow)
-        : state.days
+      ? state.days.filter((d) => d !== dow)
       : sortPatrolDays([...state.days, dow]);
     updateState({ frequency: "weekly", days: nextDays });
   };
 
   const humanSummary = describeCronExpression(cron);
+  // Every word in the picker is secondary text or stronger: the picker is an
+  // inset well that darkens the card it sits in, and muted text this small
+  // measured 4.35:1 there in light mode (the Launchpad card, the Patrols
+  // forms), under the 4.5:1 small text needs.
   const labelClass = compact
-    ? "grid gap-1 text-[0.68rem] font-medium text-[var(--color-text-muted)]"
+    ? "grid gap-1 text-[0.68rem] font-medium text-[var(--color-text-secondary)]"
     : "grid gap-1 text-[0.75rem] font-medium text-[var(--color-text-secondary)]";
   const inputClass = compact
     ? "w-full rounded-[0.45rem] border border-[var(--color-border)] bg-[var(--color-surface-1)] px-2 py-1 text-[0.75rem] text-[var(--color-text-primary)] outline-none focus:border-[var(--color-accent)]"
@@ -155,9 +163,14 @@ export function PatrolSchedulePicker({
           frequency === "custom_cron" ? "sm:grid-cols-1" : "sm:grid-cols-2"
         }`}
       >
-        <label className={labelClass}>
+        {/* A div, not a label around the row: a label there also labels the
+            mode button beside the word (naming it "Repeat Weekdays (Mon–Fri)")
+            and a click on the word presses that button. The word labels the
+            select alone, and a click on it focuses the select. The time zone
+            row below is built the same way. */}
+        <div className={labelClass}>
           <span className="flex items-center justify-between gap-2">
-            <span>{tr("Repeat")}</span>
+            <label htmlFor={repeatId}>{tr("Repeat")}</label>
             {frequency === "custom_cron" ? (
               <button
                 type="button"
@@ -168,6 +181,7 @@ export function PatrolSchedulePicker({
                       : "weekdays",
                   )
                 }
+                data-testid={`${testIdPrefix}-cron-mode`}
                 className="pill-btn h-5 px-2 text-[0.68rem]"
               >
                 {tr("Use simple schedule")}
@@ -176,6 +190,7 @@ export function PatrolSchedulePicker({
               <button
                 type="button"
                 onClick={() => handleFrequencyChange("custom_cron")}
+                data-testid={`${testIdPrefix}-cron-mode`}
                 className="pill-btn h-5 px-2 text-[0.68rem]"
               >
                 {tr("Advanced cron")}
@@ -183,8 +198,8 @@ export function PatrolSchedulePicker({
             )}
           </span>
           <NativeSelect
+            id={repeatId}
             size={compact ? "sm" : "default"}
-            aria-label={tr("Repeat")}
             data-testid={`${testIdPrefix}-frequency`}
             value={frequency}
             onChange={(e) =>
@@ -199,7 +214,7 @@ export function PatrolSchedulePicker({
             <NativeSelectOption value="weekly">{tr("Specific days of the week")}</NativeSelectOption>
             <NativeSelectOption value="custom_cron">{tr("Advanced (cron expression)")}</NativeSelectOption>
           </NativeSelect>
-        </label>
+        </div>
 
         {frequency === "hours" ? (
           <label className={labelClass}>
@@ -267,9 +282,10 @@ export function PatrolSchedulePicker({
       {frequency === "weekly" ? (
         <div className="grid gap-1">
           <span
+            id={daysCaptionId}
             className={
               compact
-                ? "text-[0.68rem] font-medium text-[var(--color-text-muted)]"
+                ? "text-[0.68rem] font-medium text-[var(--color-text-secondary)]"
                 : "text-[0.75rem] font-medium text-[var(--color-text-secondary)]"
             }
           >
@@ -277,19 +293,29 @@ export function PatrolSchedulePicker({
           </span>
           <div
             role="group"
-            aria-label={tr("Days of the week")}
+            aria-labelledby={daysCaptionId}
             className="flex flex-wrap gap-1.5"
           >
             {PATROL_WEEKDAYS.map((day) => {
               const active = state.days.includes(day.dow);
+              const onlyDay = active && state.days.length === 1;
+              // The name is the abbreviation on the button, so a person who
+              // says "Mon" to speech input reaches it; the full day name is
+              // its description and tooltip. The only day on cannot be
+              // turned off: aria-disabled, not native disabled, so it stays
+              // in the tab order and a keyboard or screen reader user can
+              // reach it and hear why (its description). It keeps the on
+              // look (the shared aria-disabled pill would fade it to read as
+              // the one day off) with the not-allowed cursor.
               return (
                 <button
                   key={day.dow}
                   type="button"
-                  aria-label={day.long}
+                  title={onlyDay ? tr("{0}. At least one day is needed.", [day.long]) : day.long}
                   aria-pressed={active}
+                  aria-disabled={onlyDay || undefined}
                   onClick={() => toggleDay(day.dow)}
-                  className="pill-btn hit-area-touch h-7 px-2.5 text-[0.72rem]"
+                  className="pill-btn hit-area-touch h-7 px-2.5 text-[0.72rem] aria-disabled:cursor-not-allowed! aria-disabled:border-[var(--color-row-active-border)] aria-disabled:text-[var(--color-text-primary)]"
                 >
                   {day.short}
                 </button>
@@ -300,11 +326,12 @@ export function PatrolSchedulePicker({
       ) : null}
 
       {frequency === "custom_cron" ? (
+        // Named by the whole label it shows, hint included, so the name holds
+        // every word a person sees beside the field.
         <label className={labelClass}>
           <span>{tr("Cron expression (5 fields: min hour day month weekday)")}</span>
           <Input
             type="text"
-            aria-label={tr("Cron expression")}
             data-testid={`${testIdPrefix}-raw-cron`}
             aria-invalid={cronInvalid || undefined}
             aria-describedby={cronInvalid ? messageId : undefined}
@@ -321,9 +348,9 @@ export function PatrolSchedulePicker({
       ) : null}
 
       {onChangeTimezone ? (
-        <label className={labelClass}>
+        <div className={labelClass}>
           <span className="flex items-center justify-between gap-2">
-            <span>{tr("Time zone")}</span>
+            <label htmlFor={zoneId}>{tr("Time zone")}</label>
             <button
               type="button"
               onClick={() => {
@@ -332,6 +359,7 @@ export function PatrolSchedulePicker({
                 }
                 setCustomTzMode((v) => !v);
               }}
+              data-testid={`${testIdPrefix}-zone-mode`}
               className="pill-btn h-5 px-2 text-[0.68rem]"
             >
               {customTzMode ? tr("Pick from list") : tr("Custom zone")}
@@ -339,8 +367,8 @@ export function PatrolSchedulePicker({
           </span>
           {customTzMode ? (
             <Input
+              id={zoneId}
               type="text"
-              aria-label={tr("Time zone")}
               data-testid={`${testIdPrefix}-timezone-custom`}
               aria-invalid={zoneInvalid || undefined}
               aria-describedby={zoneInvalid ? messageId : undefined}
@@ -356,8 +384,8 @@ export function PatrolSchedulePicker({
             />
           ) : (
             <NativeSelect
+              id={zoneId}
               size={compact ? "sm" : "default"}
-              aria-label={tr("Time zone")}
               data-testid={`${testIdPrefix}-timezone`}
               aria-invalid={zoneInvalid || undefined}
               aria-describedby={zoneInvalid ? messageId : undefined}
@@ -372,7 +400,7 @@ export function PatrolSchedulePicker({
               ))}
             </NativeSelect>
           )}
-        </label>
+        </div>
       ) : null}
 
       {/* One line: the schedule in words, or what is wrong with it. The
@@ -381,10 +409,10 @@ export function PatrolSchedulePicker({
           moving focus; the description of a usable schedule is not
           announced on every keystroke. A long pasted value wraps anywhere
           rather than widening the form. */}
-      <div className="min-w-0 text-[0.68rem] text-[var(--color-text-muted)] [overflow-wrap:anywhere]">
+      <div className="min-w-0 text-[0.68rem] text-[var(--color-text-secondary)] [overflow-wrap:anywhere]">
         {problem ? null : (
           <span>
-            <strong className="font-medium text-[var(--color-text-secondary)]">
+            <strong className="font-medium text-[var(--color-text-primary)]">
               {tr("Schedule:")}
             </strong>{" "}
             {/* A valid schedule the describer has no words for (@daily,

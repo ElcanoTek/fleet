@@ -223,7 +223,7 @@ describe("TaskCreateModal — schedule modes", () => {
     expect(screen.queryByLabelText("Schedule date")).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("radio", { name: "Repeat" }));
-    expect(screen.getByLabelText("Repeat frequency")).toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "Repeat" })).toBeInTheDocument();
     expect(screen.queryByLabelText("Cron expression")).not.toBeInTheDocument();
     expect(screen.getByText(/Next run/)).toBeInTheDocument();
     expect(screen.queryByText("Weekdays 9am")).not.toBeInTheDocument();
@@ -262,21 +262,48 @@ describe("TaskCreateModal — schedule modes", () => {
     renderModal();
     fireEvent.change(screen.getByLabelText("Prompt"), { target: { value: "Do the thing" } });
     fireEvent.click(screen.getByRole("radio", { name: "Repeat" }));
-    fireEvent.change(screen.getByLabelText("Repeat frequency"), { target: { value: "weekly" } });
-    const monday = screen.getByRole("button", { name: "Run on Monday" });
+    fireEvent.change(screen.getByRole("combobox", { name: "Repeat" }), { target: { value: "weekly" } });
+    const monday = screen.getByRole("button", { name: "Mon" });
     expect(monday).toHaveAttribute("aria-pressed", "true");
-    expect(monday).toBeDisabled();
-    fireEvent.click(screen.getByRole("button", { name: "Run on Wednesday" }));
-    expect(screen.getByRole("button", { name: "Run on Wednesday" })).toHaveAttribute(
+    // The only day on stays on, says why, and stays reachable.
+    expect(monday).toHaveAttribute("aria-disabled", "true");
+    expect(monday).toHaveAccessibleDescription("Monday. At least one day is needed.");
+    expect(monday).toBeEnabled();
+    fireEvent.click(monday);
+    expect(monday).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(screen.getByRole("button", { name: "Wed" }));
+    expect(screen.getByRole("button", { name: "Wed" })).toHaveAttribute(
       "aria-pressed",
       "true",
     );
-    expect(monday).toBeEnabled();
-    fireEvent.change(screen.getByLabelText("Repeat time"), { target: { value: "13:30" } });
+    expect(monday).not.toHaveAttribute("aria-disabled");
+    expect(monday).toHaveAccessibleDescription("Monday");
+    fireEvent.change(screen.getByLabelText("At"), { target: { value: "13:30" } });
     fireEvent.click(screen.getByRole("button", { name: "Start schedule" }));
 
     await waitFor(() => expect(createTask).toHaveBeenCalledTimes(1));
     expect(createTask.mock.calls[0][0]).toMatchObject({ recurrence: "30 13 * * 1,3" });
+  });
+
+  // WCAG 2.5.3: a control's name holds the words shown on or beside it, so
+  // speech input reaches it ("Mon", "At", "Ends on"), and the day buttons'
+  // full names are their descriptions.
+  it("names each repeat control by the words shown on or beside it", () => {
+    renderModal();
+    fireEvent.click(screen.getByRole("radio", { name: "Repeat" }));
+    fireEvent.change(screen.getByRole("combobox", { name: "Repeat" }), { target: { value: "weekly" } });
+    const days = screen.getByRole("group", { name: "On days" });
+    const buttons = within(days).getAllByRole("button");
+    expect(buttons.map((b) => b.textContent)).toEqual(["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]);
+    for (const button of buttons) expect(button).toHaveAccessibleName(button.textContent ?? "");
+    expect(within(days).getByRole("button", { name: "Tue" })).toHaveAccessibleDescription("Tuesday");
+    // getByLabelText also matches by the <label> around a field, so the
+    // names themselves are checked.
+    expect(screen.getByLabelText("At")).toHaveAccessibleName("At");
+    expect(screen.getByLabelText("At")).toHaveAttribute("type", "time");
+    fireEvent.change(screen.getByRole("combobox", { name: "End repeat" }), { target: { value: "date" } });
+    expect(screen.getByLabelText("Ends on")).toHaveAccessibleName("Ends on");
+    expect(screen.getByLabelText("Ends on")).toHaveAttribute("type", "date");
   });
 
   it("sends the author's own time zone with a repeat and names it in the echo", async () => {
@@ -326,8 +353,8 @@ describe("TaskCreateModal — schedule modes", () => {
       },
       onUpdated: vi.fn(),
     });
-    expect(screen.getByLabelText("Repeat end date")).toHaveValue("2026-07-31");
-    fireEvent.change(screen.getByLabelText("Repeat end date"), { target: { value: "2026-08-15" } });
+    expect(screen.getByLabelText("Ends on")).toHaveValue("2026-07-31");
+    fireEvent.change(screen.getByLabelText("Ends on"), { target: { value: "2026-08-15" } });
     fireEvent.click(screen.getByRole("button", { name: /^(save changes|run again with changes)$/i }));
     fireEvent.click(await screen.findByTestId("edit-scope-definition"));
     await waitFor(() => expect(updateTask).toHaveBeenCalledTimes(1));
@@ -346,17 +373,17 @@ describe("TaskCreateModal — schedule modes", () => {
     });
     fireEvent.click(screen.getByRole("tab", { name: "Simple schedule" }));
 
-    expect(screen.getByLabelText("Repeat frequency")).toHaveValue("weekly");
-    expect(screen.getByLabelText("Repeat time")).toHaveValue("09:00");
-    expect(screen.getByRole("button", { name: "Run on Monday" })).toHaveAttribute(
+    expect(screen.getByRole("combobox", { name: "Repeat" })).toHaveValue("weekly");
+    expect(screen.getByLabelText("At")).toHaveValue("09:00");
+    expect(screen.getByRole("button", { name: "Mon" })).toHaveAttribute(
       "aria-pressed",
       "true",
     );
-    expect(screen.getByRole("button", { name: "Run on Thursday" })).toHaveAttribute(
+    expect(screen.getByRole("button", { name: "Thu" })).toHaveAttribute(
       "aria-pressed",
       "true",
     );
-    expect(screen.getByRole("button", { name: "Run on Wednesday" })).toHaveAttribute(
+    expect(screen.getByRole("button", { name: "Wed" })).toHaveAttribute(
       "aria-pressed",
       "false",
     );
