@@ -1,6 +1,6 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { useState } from "react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { PatrolSchedulePicker } from "./PatrolSchedulePicker";
 
 afterEach(cleanup);
@@ -76,6 +76,92 @@ describe("PatrolSchedulePicker", () => {
     );
     expect(screen.queryByTestId("pick-problem")).toBeNull();
     expect(screen.getByTestId("pick").textContent).toContain("Schedule:");
+  });
+
+  // A label around a whole row also labelled the mode button in it: the
+  // button was named "Repeat Weekdays (Mon–Fri)" and a click on the word
+  // "Repeat" pressed it. Each word now labels its own field only.
+  it("names each mode button by its own words, and each label points at its field", () => {
+    render(<Harness cron="0 9 * * 1-5" timezone="UTC" />);
+    const repeat = screen.getByTestId("pick-frequency");
+    const zone = screen.getByTestId("pick-timezone");
+    expect(screen.getByRole("combobox", { name: "Repeat" })).toBe(repeat);
+    expect(screen.getByRole("combobox", { name: "Time zone" })).toBe(zone);
+    expect(screen.getByRole("button", { name: "Advanced cron" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Custom zone" })).toBeTruthy();
+
+    // A click on a word reaches the field it names and changes no mode.
+    const repeatWord = screen.getByText("Repeat");
+    expect((repeatWord as HTMLLabelElement).control).toBe(repeat);
+    fireEvent.click(repeatWord);
+    expect(screen.queryByTestId("pick-raw-cron")).toBeNull();
+    expect((repeat as HTMLSelectElement).value).toBe("weekdays");
+    const zoneWord = screen.getByText("Time zone");
+    expect((zoneWord as HTMLLabelElement).control).toBe(zone);
+    fireEvent.click(zoneWord);
+    expect(screen.queryByTestId("pick-timezone-custom")).toBeNull();
+
+    // The other side of each mode: the buttons keep their own names, and the
+    // word follows the field that replaced the select.
+    fireEvent.click(screen.getByRole("button", { name: "Custom zone" }));
+    expect(screen.getByRole("textbox", { name: "Time zone" })).toBe(screen.getByTestId("pick-timezone-custom"));
+    expect(screen.getByRole("button", { name: "Pick from list" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Advanced cron" }));
+    expect(screen.getByRole("textbox", { name: "Cron expression (5 fields: min hour day month weekday)" })).toBe(
+      screen.getByTestId("pick-raw-cron"),
+    );
+    expect(screen.getByRole("button", { name: "Use simple schedule" })).toBeTruthy();
+    expect(screen.getByRole("combobox", { name: "Repeat" })).toBe(screen.getByTestId("pick-frequency"));
+  });
+
+  // WCAG 2.5.3: the name of a day button holds the text on it ("Mon", not
+  // "Monday"), so speech input finds it; the full name is its description.
+  // The group is named by its visible caption.
+  it("names a day button by the text it shows and says whether it is on", () => {
+    render(<Harness cron="0 9 * * 1,3,5" timezone="UTC" />);
+    const days = screen.getByRole("group", { name: "On days" });
+    const mon = within(days).getByRole("button", { name: "Mon" });
+    expect(mon).toHaveAccessibleDescription("Monday");
+    expect(mon.getAttribute("aria-pressed")).toBe("true");
+    const tue = within(days).getByRole("button", { name: "Tue" });
+    expect(tue.getAttribute("aria-pressed")).toBe("false");
+    fireEvent.click(tue);
+    expect(within(days).getByRole("button", { name: "Tue" }).getAttribute("aria-pressed")).toBe("true");
+    for (const button of within(days).getAllByRole("button")) {
+      expect(button.textContent).not.toBe("");
+      expect(button).toHaveAccessibleName(button.textContent ?? "");
+    }
+  });
+
+  // The last day on cannot be turned off. It used to look pressable and do
+  // nothing; it is aria-disabled now (still focusable, so a keyboard or
+  // screen reader user reaches it) and its description says why.
+  it("says why the only day on cannot be turned off, and keeps it reachable", () => {
+    render(<Harness cron="0 9 * * 1,3" timezone="UTC" />);
+    const days = screen.getByRole("group", { name: "On days" });
+    const mon = within(days).getByRole("button", { name: "Mon" });
+    expect(mon.getAttribute("aria-disabled")).toBeNull();
+    fireEvent.click(within(days).getByRole("button", { name: "Wed" }));
+    expect(mon.getAttribute("aria-pressed")).toBe("true");
+    expect(mon.getAttribute("aria-disabled")).toBe("true");
+    expect(mon).toHaveAccessibleDescription("Monday. At least one day is needed.");
+    expect((mon as HTMLButtonElement).disabled).toBe(false);
+    mon.focus();
+    expect(document.activeElement).toBe(mon);
+    // A second day on makes it an ordinary toggle again.
+    fireEvent.click(within(days).getByRole("button", { name: "Fri" }));
+    expect(mon.getAttribute("aria-disabled")).toBeNull();
+    expect(mon).toHaveAccessibleDescription("Monday");
+  });
+
+  // Pressing it changes nothing, so a host never marks its schedule edited.
+  it("sends no change when the only day on is pressed", () => {
+    const onChangeCron = vi.fn();
+    render(<PatrolSchedulePicker cron="0 9 * * 1" timezone="UTC" onChangeCron={onChangeCron} testIdPrefix="pick" />);
+    fireEvent.click(screen.getByText("Mon"));
+    expect(onChangeCron).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText("Tue"));
+    expect(onChangeCron).toHaveBeenCalledWith("0 9 * * 1,2");
   });
 
   it("shows a valid schedule it has no words for as written", () => {

@@ -108,14 +108,16 @@ type RepeatEditor = "simple" | "cron";
 type RepeatEndMode = "never" | "date" | "count";
 type SimpleFrequency = "daily" | "weekdays" | "weekly";
 
+// `short` is the day's own abbreviation in each language (the same words as
+// the patrol schedule picker's day buttons), not a slice of the long name.
 const WEEKDAYS = [
-  { value: "1", label: tr("Monday") },
-  { value: "2", label: tr("Tuesday") },
-  { value: "3", label: tr("Wednesday") },
-  { value: "4", label: tr("Thursday") },
-  { value: "5", label: tr("Friday") },
-  { value: "6", label: tr("Saturday") },
-  { value: "0", label: tr("Sunday") },
+  { value: "1", short: tr("Mon"), label: tr("Monday") },
+  { value: "2", short: tr("Tue"), label: tr("Tuesday") },
+  { value: "3", short: tr("Wed"), label: tr("Wednesday") },
+  { value: "4", short: tr("Thu"), label: tr("Thursday") },
+  { value: "5", short: tr("Fri"), label: tr("Friday") },
+  { value: "6", short: tr("Sat"), label: tr("Saturday") },
+  { value: "0", short: tr("Sun"), label: tr("Sunday") },
 ];
 
 type SimpleSchedule = { frequency: SimpleFrequency; time: string; weekdays: string[] };
@@ -1841,10 +1843,14 @@ export function TaskCreateModal({
                       </TabsList>
                       <TabsContent value="simple" asChild>
                         <div className="simple-schedule-grid">
+                          {/* Each field here is named by the words shown beside
+                              it (WCAG 2.5.3): a name such as "Repeat time"
+                              under the word "At" is one that speech input
+                              cannot reach, and in es and pt "Repeat
+                              frequency" did not even contain "Repeat". */}
                           <label className="task-schedule-field">
                             <span>{tr("Repeat")}</span>
                             <NativeSelect
-                              aria-label={tr("Repeat frequency")}
                               value={simpleFrequency}
                               onChange={(e) => {
                                 const frequency = e.target.value as SimpleFrequency;
@@ -1859,20 +1865,31 @@ export function TaskCreateModal({
                             </NativeSelect>
                           </label>
                           {simpleFrequency === "weekly" ? (
+                            // Named by its visible caption, the legend. "On"
+                            // read "Activado" in es and "Ativado" in pt (the
+                            // switch sense of the word), so it says "On days",
+                            // as the patrol schedule picker does.
                             <fieldset className="weekly-days">
-                              <legend>{tr("On")}</legend>
-                              <div role="group" aria-label={tr("Repeat weekdays")}>
+                              <legend>{tr("On days")}</legend>
+                              <div>
                                 {WEEKDAYS.map((day) => {
                                   const selected = simpleWeekdays.includes(day.value);
+                                  // The only day on cannot be turned off. It
+                                  // is aria-disabled, not native disabled, so
+                                  // it stays in the tab order and says why
+                                  // (its description), as in the patrol
+                                  // schedule picker.
+                                  const onlyDay = selected && simpleWeekdays.length === 1;
                                   return (
                                     <button
                                       key={day.value}
                                       type="button"
-                                      aria-label={tr("Run on {0}", [day.label])}
+                                      title={onlyDay ? tr("{0}. At least one day is needed.", [day.label]) : day.label}
                                       aria-pressed={selected}
-                                      disabled={selected && simpleWeekdays.length === 1}
+                                      aria-disabled={onlyDay || undefined}
                                       className={selected ? "is-selected" : ""}
                                       onClick={() => {
+                                        if (onlyDay) return;
                                         const weekdays = selected
                                           ? simpleWeekdays.filter((value) => value !== day.value)
                                           : WEEKDAYS.map((item) => item.value).filter(
@@ -1883,7 +1900,7 @@ export function TaskCreateModal({
                                         setFieldError("recurrence", "");
                                       }}
                                     >
-                                      {day.label.slice(0, 3)}
+                                      {day.short}
                                     </button>
                                   );
                                 })}
@@ -1894,7 +1911,6 @@ export function TaskCreateModal({
                             <span>{tr("At")}</span>
                             <Input
                               type="time"
-                              aria-label={tr("Repeat time")}
                               value={simpleTime}
                               onChange={(e) => {
                                 setSimpleTime(e.target.value);
@@ -2021,7 +2037,6 @@ export function TaskCreateModal({
                           <span>{tr("Ends on")}</span>
                           <Input
                             type="date"
-                            aria-label={tr("Repeat end date")}
                             value={endDate}
                             onChange={(e) => {
                               setEndDate(e.target.value);
