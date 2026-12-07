@@ -14,13 +14,14 @@ import { t as tr } from "@/app/lib/i18n";
 // (that opens in a new tab, but a reload or a closed dialog must not cost them
 // their answers) and come back to the same step.
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { getBootstrap } from "@/app/lib/bootstrap";
 import { navigate } from "@/app/lib/navigation";
 import { currentDefaultModel } from "@/app/lib/modelAliases";
 import { DialogShell } from "@/app/shared/ui/DialogShell";
 import { Icon } from "@/app/shared/ui/Icon";
 import { PatrolSchedulePicker } from "@/app/shared/ui/PatrolSchedulePicker";
+import { onRadioGroupKeyDown, radioTabIndex } from "@/app/shared/ui/radioGroupKeys";
 import { describeCronExpression } from "@/app/shared/lib/cron";
 import { browserTimeZone } from "@/app/shared/lib/timezones";
 import {
@@ -60,6 +61,7 @@ import { conversationApiUrl } from "@/app/lib/conversationApiUrl";
 import { createSchedule, PatrolApiError, runScheduleNow, setScheduleAction } from "@/app/shared/lib/patrolApi";
 import { plural } from "@/app/shared/lib/format";
 import { AutonomousRiskModal } from "@/app/chat/ui/AutonomousRiskModal";
+import { openedByTouch } from "@/app/chat/ui/toolsPicker";
 
 export const LAUNCHPAD_PROGRESS_ITEM = "fleet.launchpad.v1";
 
@@ -90,6 +92,20 @@ const STEPS = [
   { id: "launch", label: tr("Launch"), icon: "zap" },
 ] as const;
 type StepId = (typeof STEPS)[number]["id"];
+
+// What takes the focus when a view comes on screen (a step's heading, the
+// launch screen's progress, Watch it work), and when the control that had it
+// goes away. One per view, except that a view may also show a message that
+// comes first (data-launchpad-focus="first": the server's refusal on Rhythm),
+// so it is read in full rather than cut off by the heading.
+const VIEW_FOCUS = "[data-launchpad-focus]";
+function viewFocus(panel: Element | null | undefined): HTMLElement | null {
+  return (
+    panel?.querySelector<HTMLElement>('[data-launchpad-focus="first"]') ??
+    panel?.querySelector<HTMLElement>(VIEW_FOCUS) ??
+    null
+  );
+}
 
 type Memory = {
   id: string;
@@ -518,9 +534,48 @@ export function PatrolLaunchpad({ onClose }: { onClose: () => void }) {
   const go = (delta: number) => {
     const next = STEPS[Math.min(STEPS.length - 1, Math.max(0, stepIndex + delta))];
     patch({ step: next.id });
-    bodyRef.current?.scrollTo?.({ top: 0 });
   };
   const bodyRef = useRef<HTMLDivElement | null>(null);
+  const headerRef = useRef<HTMLElement | null>(null);
+
+  // The focus follows the screen. A step change (Next, Back, Change the
+  // rhythm, the way back from a failed launch) and the launch screen coming
+  // or going replace what the focus was on, and Next itself turns disabled on
+  // a step that needs an answer first (Watch, with nothing picked yet): the
+  // focus fell out of the dialog onto the page behind it. It goes to the new
+  // view's VIEW_FOCUS instead: a step's heading, so a screen reader says
+  // where the person is now and Tab carries on into the step from its top;
+  // on the launch screen, its progress (or Watch it work, once it is live).
+  // Not on open: the dialog takes the focus itself then (DialogShell).
+  const view = launch ? "launching" : state.step;
+  const shownView = useRef(view);
+  useEffect(() => {
+    if (shownView.current === view) return;
+    shownView.current = view;
+    bodyRef.current?.scrollTo?.({ top: 0 });
+    viewFocus(headerRef.current?.closest('[role="dialog"]'))?.focus({ preventScroll: true });
+  }, [view]);
+  // And when anything else takes away the control that has the focus (a
+  // "Set up" link that becomes a ticked tool when the person comes back from
+  // setting it up, a notice whose button did its job), the focus goes back
+  // to the view's VIEW_FOCUS rather than to the page behind the dialog. Only
+  // when something was removed (as Radix's FocusScope does): the focus on the
+  // body for another reason is left alone. Without scrolling: a person who
+  // scrolled down a step stays where they were. Not while the Autonomous
+  // confirmation is open over the Launchpad: the focus is that dialog's.
+  const riskOpen = pendingRiskAction !== null;
+  useEffect(() => {
+    const panel = headerRef.current?.closest<HTMLElement>('[role="dialog"]');
+    if (!panel || riskOpen) return;
+    const observer = new MutationObserver((mutations) => {
+      const active = document.activeElement;
+      if (active && active !== document.body) return;
+      if (!mutations.some((m) => m.removedNodes.length > 0)) return;
+      viewFocus(panel)?.focus({ preventScroll: true });
+    });
+    observer.observe(panel, { childList: true, subtree: true });
+    return () => observer.disconnect();
+  }, [riskOpen]);
 
   const doLaunch = async (acceptedOverride = false) => {
     // Never launch over a draft in flight: it would save the template and
@@ -661,13 +716,18 @@ export function PatrolLaunchpad({ onClose }: { onClose: () => void }) {
   const [scheduleRefusal, setScheduleRefusal] = useState<{ cron: string; timezone: string; text: string } | null>(null);
   // Back to the plan: the rollback, then the step to fix. A refused schedule
   // is fixed on Rhythm; any other failure goes back to Launch, as before.
+  // The step changes in the same render that closes the launch screen, so
+  // the focus moves once, to Rhythm, not to Launch and then on to Rhythm.
   const goBackToPlan = async () => {
     const refusal = launch?.scheduleRefused ? (launch.error ?? "") : null;
-    if (!(await backToPlan())) return;
-    if (refusal !== null) {
-      setScheduleRefusal({ cron: state.cron, timezone: state.timezone, text: refusal });
-      patch({ step: "schedule" });
-    }
+    await backToPlan(
+      refusal === null
+        ? undefined
+        : () => {
+            setScheduleRefusal({ cron: state.cron, timezone: state.timezone, text: refusal });
+            patch({ step: "schedule" });
+          },
+    );
   };
 
   // rollback undoes a half-finished launch before going back to the plan, so
@@ -685,18 +745,19 @@ export function PatrolLaunchpad({ onClose }: { onClose: () => void }) {
   // as disabled but keep the focus.
   const rollingBackRef = useRef(false);
   const [rollingBack, setRollingBack] = useState(false);
-  const backToPlan = async (): Promise<boolean> => {
+  // `then` runs once the rollback is done, with the launch screen's closing.
+  const backToPlan = async (then?: () => void): Promise<boolean> => {
     if (rollingBackRef.current) return false;
     rollingBackRef.current = true;
     setRollingBack(true);
     try {
-      return await rollBack();
+      return await rollBack(then);
     } finally {
       rollingBackRef.current = false;
       setRollingBack(false);
     }
   };
-  const rollBack = async (): Promise<boolean> => {
+  const rollBack = async (then?: () => void): Promise<boolean> => {
     // An unknown create first: find the chat it may have made, or stay put.
     if (!(await resolvePendingCreate())) {
       setLaunch((cur) => ({
@@ -759,6 +820,7 @@ export function PatrolLaunchpad({ onClose }: { onClose: () => void }) {
       }
     }
     setCreated({ conversationId: "", scheduleId: "" });
+    then?.();
     setLaunch(null);
     return true;
   };
@@ -810,7 +872,7 @@ export function PatrolLaunchpad({ onClose }: { onClose: () => void }) {
       sheetOnPhone
       className="flex h-[100dvh] flex-col overflow-hidden sm:h-auto sm:max-h-[calc(100dvh-2rem)] sm:max-w-[46rem]"
     >
-      <LaunchpadHeader stepIndex={stepIndex} launching={launch !== null} closable={!inFlight} onClose={close} />
+      <LaunchpadHeader headerRef={headerRef} stepIndex={stepIndex} launching={launch !== null} closable={!inFlight} onClose={close} />
       {launch ? (
         <LaunchProgress
           launch={launch}
@@ -1058,18 +1120,20 @@ function personaName(ref: string, fallback: string, users: UserPersona[]): strin
 /* ── Chrome ─────────────────────────────────────────────────────────────── */
 
 function LaunchpadHeader({
+  headerRef,
   stepIndex,
   launching,
   closable,
   onClose,
 }: {
+  headerRef: React.RefObject<HTMLElement | null>;
   stepIndex: number;
   launching: boolean;
   closable: boolean;
   onClose: () => void;
 }) {
   return (
-    <header className="relative shrink-0 overflow-hidden border-b border-[var(--color-border)] px-5 pb-4 pt-[max(1.25rem,env(safe-area-inset-top))] sm:px-7 sm:pt-5">
+    <header ref={headerRef} className="relative shrink-0 overflow-hidden border-b border-[var(--color-border)] px-5 pb-4 pt-[max(1.25rem,env(safe-area-inset-top))] sm:px-7 sm:pt-5">
       <div
         aria-hidden="true"
         className="pointer-events-none absolute inset-0 bg-[radial-gradient(120%_140%_at_0%_0%,color-mix(in_srgb,var(--color-primary)_22%,transparent),transparent_60%),radial-gradient(90%_120%_at_100%_0%,color-mix(in_srgb,var(--color-accent)_18%,transparent),transparent_55%)]"
@@ -1130,11 +1194,15 @@ function LaunchpadHeader({
   );
 }
 
+// The step's heading is where the focus goes when the step comes on screen
+// (VIEW_FOCUS): focusable by script only, so it is not a Tab stop.
 function StepTitle({ kicker, title, children }: { kicker: string; title: string; children?: React.ReactNode }) {
   return (
     <div className="mb-4">
       <p className="text-[0.7rem] font-semibold uppercase tracking-[0.08em] text-[var(--color-link)]">{kicker}</p>
-      <h3 className="mt-0.5 text-[1.15rem] font-semibold text-[var(--color-text-primary)]">{title}</h3>
+      <h3 tabIndex={-1} data-launchpad-focus="" className="mt-0.5 text-[1.15rem] font-semibold text-[var(--color-text-primary)] outline-none">
+        {title}
+      </h3>
       {children ? <div className="mt-1 text-[0.86rem] leading-relaxed text-[var(--color-text-secondary)]">{children}</div> : null}
     </div>
   );
@@ -1631,7 +1699,16 @@ function RulesStep({
             maxLength={500}
             data-testid="launchpad-memory-input"
           />
-          <Button type="submit" variant="default" className="shrink-0" disabled={busy || !draft.trim()} data-testid="launchpad-memory-add">
+          {/* aria-disabled, not disabled: a disabled button drops the focus
+              it holds, and Save is pressed (busy) and then emptied (saved).
+              add() ignores a press while there is nothing to save. */}
+          <Button
+            type="submit"
+            variant="default"
+            className="shrink-0"
+            aria-disabled={busy || !draft.trim() || undefined}
+            data-testid="launchpad-memory-add"
+          >
             {busy ? tr("Saving…") : tr("Save")}
           </Button>
         </form>
@@ -1803,22 +1880,43 @@ function ScheduleStep({
   refusal?: string;
 }) {
   const [custom, setCustom] = useState(() => !CADENCE_PRESETS.some((p) => p.cron === cron.trim()));
+  const checked = custom ? -1 : CADENCE_PRESETS.findIndex((p) => p.cron === cron.trim());
+  // "Change time zone" swaps the line it sits in for the full picker, which
+  // would leave the focus nowhere: it goes to the picker's time zone field,
+  // the thing the person asked to change. Not to a text field when pressed
+  // by touch: that would open the on-screen keyboard unasked (the step's
+  // heading takes the focus then).
+  const pickerRef = useRef<HTMLDivElement | null>(null);
+  const zoneFocusPending = useRef(false);
+  useLayoutEffect(() => {
+    if (!custom || !zoneFocusPending.current) return;
+    zoneFocusPending.current = false;
+    const zone = pickerRef.current?.querySelector<HTMLElement>(
+      '[data-testid="launchpad-schedule-timezone"], [data-testid="launchpad-schedule-timezone-custom"]',
+    );
+    if (zone?.matches("input") && openedByTouch()) return;
+    zone?.focus();
+  }, [custom]);
   return (
     <div>
       <StepTitle kicker={tr("Rhythm")} title={tr("How often should it patrol?")}>
         {tr("The first check runs the moment you launch. After that it wakes on this rhythm and reports back in the same chat.")}
       </StepTitle>
       {refusal ? (
+        // The step opens on this refusal rather than its heading (VIEW_FOCUS
+        // "first"), so it is read in full, not cut off by the heading.
         <p
           role="alert"
+          tabIndex={-1}
+          data-launchpad-focus="first"
           data-testid="launchpad-schedule-refusal"
-          className="mb-3 rounded-[var(--radius-md)] border border-[var(--color-danger-border)] px-3 py-2 text-[0.82rem] text-[var(--color-danger)] [overflow-wrap:anywhere]"
+          className="mb-3 rounded-[var(--radius-md)] outline-none border border-[var(--color-danger-border)] px-3 py-2 text-[0.82rem] text-[var(--color-danger)] [overflow-wrap:anywhere]"
         >
           {refusal}
         </p>
       ) : null}
       <div className="grid gap-2 sm:grid-cols-3" role="radiogroup" aria-label={tr("Patrol rhythm")}>
-        {CADENCE_PRESETS.map((p) => {
+        {CADENCE_PRESETS.map((p, i) => {
           const on = !custom && cron.trim() === p.cron;
           return (
             <button
@@ -1826,6 +1924,8 @@ function ScheduleStep({
               type="button"
               role="radio"
               aria-checked={on}
+              tabIndex={radioTabIndex(i, checked)}
+              onKeyDown={onRadioGroupKeyDown}
               onClick={() => {
                 setCustom(false);
                 onCron(p.cron);
@@ -1860,7 +1960,7 @@ function ScheduleStep({
           {custom ? tr("Use a preset") : tr("Custom schedule")}
         </button>
       </div>
-      <div className={`${CARD} mt-3 px-4 py-3`}>
+      <div ref={pickerRef} className={`${CARD} mt-3 px-4 py-3`}>
         {custom ? (
           <PatrolSchedulePicker
             cron={cron}
@@ -1875,7 +1975,14 @@ function ScheduleStep({
           <p className="text-[0.82rem] text-[var(--color-text-secondary)] [overflow-wrap:anywhere]">
             <Icon name="clock" className="mr-1.5 inline size-3.5 align-[-2px] text-[var(--color-primary)]" />
             {describeCronExpression(cron) || cron} · {timezone || "UTC"}
-            <button type="button" className="ml-2 text-[var(--color-link)] underline underline-offset-2" onClick={() => setCustom(true)}>
+            <button
+              type="button"
+              className="ml-2 text-[var(--color-link)] underline underline-offset-2"
+              onClick={() => {
+                zoneFocusPending.current = true;
+                setCustom(true);
+              }}
+            >
               {tr("Change time zone")}
             </button>
             {/* A preset is always a valid schedule; a custom zone kept from
@@ -1950,10 +2057,23 @@ function LaunchStep({
   setDrafting: (v: boolean) => void;
 }) {
   const [draftError, setDraftError] = useState<string | null>(null);
+  const draftRef = useRef<HTMLButtonElement | null>(null);
+  const promptRef = useRef<HTMLTextAreaElement | null>(null);
+  // Try again under a failed memories load: once they load, its notice goes,
+  // and the focus goes on to Draft it with AI, which they were holding up.
+  const draftPaused = memoriesFailed && memoriesUnknown;
+  const retriedMemories = useRef(false);
+  useLayoutEffect(() => {
+    if (draftPaused || !retriedMemories.current) return;
+    retriedMemories.current = false;
+    const active = document.activeElement;
+    if (!active || active === document.body) draftRef.current?.focus();
+  }, [draftPaused]);
   const watching = PATROL_GOALS.filter((g) => goals.includes(g.id)).map((g) => g.title);
   if (notes.trim()) watching.push(tr("Your extra notes"));
 
   const draftWithAI = async () => {
+    if (drafting || memoriesUnknown) return;
     setDrafting(true);
     setDraftError(null);
     try {
@@ -2029,13 +2149,18 @@ function LaunchStep({
           <Button type="button" variant="ghost" size="sm" onClick={onReset} disabled={drafting}>
             {tr("Reset to template")}
           </Button>
+          {/* aria-disabled, not disabled: pressed, it is busy drafting, and a
+              disabled button would drop the focus it holds. No hover look
+              while it is (not-aria-disabled:hover, the aria twin of the
+              app's enabled:hover); still hoverable for its title. */}
           <button
+            ref={draftRef}
             type="button"
             onClick={() => void draftWithAI()}
-            disabled={drafting || memoriesUnknown}
+            aria-disabled={drafting || memoriesUnknown || undefined}
             title={memoriesUnknown ? tr("Waiting for your memories, so the draft cannot contradict them") : undefined}
             data-testid="launchpad-draft-ai"
-            className="inline-flex items-center gap-1.5 rounded-[var(--radius-md)] border border-[color-mix(in_srgb,var(--color-primary)_55%,var(--color-border))] bg-[color-mix(in_srgb,var(--color-primary)_12%,var(--color-surface-1))] px-3 py-[0.3rem] text-[0.78rem] font-medium text-[var(--color-text-primary)] transition hover:border-[var(--color-primary)] hover:bg-[color-mix(in_srgb,var(--color-primary)_20%,var(--color-surface-1))] focus-visible:outline-none focus-visible:shadow-[var(--focus-ring)] disabled:cursor-wait disabled:opacity-70"
+            className="inline-flex items-center gap-1.5 rounded-[var(--radius-md)] border border-[color-mix(in_srgb,var(--color-primary)_55%,var(--color-border))] bg-[color-mix(in_srgb,var(--color-primary)_12%,var(--color-surface-1))] px-3 py-[0.3rem] text-[0.78rem] font-medium text-[var(--color-text-primary)] transition not-aria-disabled:hover:border-[var(--color-primary)] not-aria-disabled:hover:bg-[color-mix(in_srgb,var(--color-primary)_20%,var(--color-surface-1))] focus-visible:outline-none focus-visible:shadow-[var(--focus-ring)] aria-disabled:cursor-wait aria-disabled:opacity-70"
           >
             <Icon name="sparkles" className={`size-3.5 text-[var(--color-primary)] ${drafting ? "motion-safe:animate-spin" : ""}`} />
             {drafting ? tr("Drafting…") : tr("Draft it with AI")}
@@ -2048,10 +2173,17 @@ function LaunchStep({
           {summary}
         </p>
       ) : null}
-      {memoriesFailed && memoriesUnknown ? (
+      {draftPaused ? (
         <p className="mt-2 text-[0.78rem] text-[var(--color-text-secondary)]" data-testid="launchpad-memories-failed">
           {tr("Couldn’t load your memories, so")}{" "}<strong>{tr("Draft it with AI")}</strong> {tr("is paused (it must not contradict them).")}{" "}
-          <button type="button" className="text-[var(--color-link)] underline underline-offset-2" onClick={onRetryMemories}>
+          <button
+            type="button"
+            className="text-[var(--color-link)] underline underline-offset-2"
+            onClick={() => {
+              retriedMemories.current = true;
+              onRetryMemories();
+            }}
+          >
             {tr("Try again")}
           </button>
         </p>
@@ -2064,7 +2196,17 @@ function LaunchStep({
         >
           <Icon name="alert-triangle" className="size-3.5 shrink-0 text-[var(--color-warning)]" />
           {tr("You changed the plan after these instructions were written — they may not match it any more.")}
-          <button type="button" className="text-[var(--color-link)] underline underline-offset-2" onClick={onReset}>
+          <button
+            type="button"
+            className="text-[var(--color-link)] underline underline-offset-2"
+            onClick={() => {
+              // This notice goes once the instructions are rewritten; the
+              // focus goes to them first, rather than with it. Not by touch:
+              // that would open the on-screen keyboard unasked.
+              if (!openedByTouch()) promptRef.current?.focus();
+              onReset();
+            }}
+          >
             {tr("Rewrite from the plan")}
           </button>
         </p>
@@ -2075,6 +2217,7 @@ function LaunchStep({
         </p>
       ) : null}
       <Textarea
+        ref={promptRef}
         id="launchpad-prompt"
         className={`${SETTINGS_INPUT} mt-1.5 min-h-[13rem] resize-y font-[family-name:var(--font-code-ui)] text-[0.8rem] leading-relaxed ${drafting ? "opacity-60" : ""}`}
         value={prompt}
@@ -2117,7 +2260,17 @@ function LaunchProgress({
     if (done) openRef.current?.focus();
   }, [done]);
   return (
-    <div className="flex min-h-[22rem] flex-1 flex-col items-center justify-center gap-5 px-6 py-8 text-center" data-testid="launchpad-launching" aria-live="polite">
+    // Until the patrol is live, the screen itself takes the focus: what was
+    // focused before (Launch patrol, the step) is gone, and its buttons only
+    // appear on an error, which announces itself (role="alert"). Once it is
+    // live, Watch it work does.
+    <div
+      className="flex min-h-[22rem] flex-1 flex-col items-center justify-center gap-5 px-6 py-8 text-center outline-none"
+      data-testid="launchpad-launching"
+      aria-live="polite"
+      tabIndex={-1}
+      data-launchpad-focus={done ? undefined : ""}
+    >
       {done ? (
         <>
           <div className="relative">
@@ -2151,7 +2304,7 @@ function LaunchProgress({
       </p>
             ) : null}
           </div>
-          <Button ref={openRef} type="button" variant="default" className="px-5" onClick={onOpen} data-testid="launchpad-open">
+          <Button ref={openRef} type="button" variant="default" className="px-5" onClick={onOpen} data-testid="launchpad-open" data-launchpad-focus="">
             {tr("Watch it work")}
             <Icon name="arrow-right" className="size-4" />
           </Button>

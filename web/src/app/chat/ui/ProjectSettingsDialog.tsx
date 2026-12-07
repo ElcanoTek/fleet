@@ -3,6 +3,7 @@ import { t as tr } from "@/app/lib/i18n";
 import { useEffect, useId, useRef, useState } from "react";
 import { CloseButton } from "@/app/shared/ui/CloseButton";
 import { DialogShell } from "@/app/shared/ui/DialogShell";
+import { onRadioGroupKeyDown, radioTabIndex } from "@/app/shared/ui/radioGroupKeys";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -409,12 +410,14 @@ export function ProjectSettingsDialog({
           ) : (
             <>
               <div role="radiogroup" aria-label={tr("New owner")} className="grid gap-1.5">
-                {candidates.map((m) => (
+                {candidates.map((m, i) => (
                   <button
                     key={m}
                     type="button"
                     role="radio"
                     aria-checked={pick === m}
+                    tabIndex={radioTabIndex(i, candidates.indexOf(pick))}
+                    onKeyDown={onRadioGroupKeyDown}
                     onClick={() => setPick(m)}
                     className={[
                       "flex items-center gap-2.5 rounded-[var(--radius-md)] border px-2.5 py-2 text-left text-[0.82rem] text-[var(--color-text-primary)] transition focus-visible:outline-none focus-visible:shadow-[var(--focus-ring)]",

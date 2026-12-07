@@ -1,8 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 
 const navigateMock = vi.fn();
 vi.mock("@/app/lib/navigation", () => ({ navigate: (href: string) => navigateMock(href) }));
+// Whether the last press was a finger's (a phone), for the focus moves that
+// would open the on-screen keyboard.
+const input = vi.hoisted(() => ({ touch: false }));
+vi.mock("@/app/chat/ui/toolsPicker", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/app/chat/ui/toolsPicker")>()),
+  openedByTouch: () => input.touch,
+}));
 
 import { activeMemories, LAUNCHPAD_LAUNCHED_ITEM, PatrolLaunchpad, progressItem, recoveryItem, withMemory } from "./PatrolLaunchpad";
 import { invalidateMe } from "@/app/shared/lib/account";
@@ -192,6 +199,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   navigateMock.mockReset();
+  input.touch = false;
 });
 
 async function walkToLaunch(calls: Call[], onClose: () => void = () => {}) {
@@ -605,7 +613,10 @@ describe("PatrolLaunchpad", () => {
     next();
     next();
     await screen.findByTestId("launchpad-step-launch");
-    expect((screen.getByTestId("launchpad-draft-ai") as HTMLButtonElement).disabled).toBe(true);
+    // Marked disabled, and a press does nothing.
+    const draft = screen.getByTestId("launchpad-draft-ai");
+    expect(draft.getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(draft);
     expect(screen.getByTestId("launchpad-memories-failed")).toBeTruthy();
     expect(calls.some((c) => c.url === "/api/patrol-draft")).toBe(false);
   });
@@ -1072,3 +1083,275 @@ describe("PatrolLaunchpad", () => {
   });
 });
 
+
+// Keyboard and focus (QA #2102 A5, A15c). A step change, the launch screen
+// and a control that goes away all used to leave the focus on the page behind
+// the dialog; the rhythm cards were six Tab stops with no arrow keys.
+describe("PatrolLaunchpad keyboard and focus", () => {
+  const panel = () => screen.getByTestId("patrol-launchpad");
+  const focused = () => document.activeElement as HTMLElement;
+  // The focus is inside the dialog, on the heading of the step on screen.
+  const expectOnHeading = (title: string) => {
+    expect(panel().contains(focused())).toBe(true);
+    expect(focused().tagName).toBe("H3");
+    expect(focused().textContent).toBe(title);
+  };
+  // Presses a button the way a keyboard does: it has the focus first.
+  const press = (el: HTMLElement) => {
+    el.focus();
+    fireEvent.click(el);
+  };
+
+  it("puts the focus on the new step's heading on every step change, forward and back", async () => {
+    mockApi();
+    render(<PatrolLaunchpad onClose={() => {}} />);
+    press(screen.getByTestId("launchpad-next"));
+    expectOnHeading("Five steps, about two minutes");
+    press(screen.getByTestId("launchpad-next"));
+    expectOnHeading("Hook up your tools");
+    press(screen.getByTestId("launchpad-next"));
+    expectOnHeading("Set your ground rules");
+    // Watch needs an answer first, so its Next is disabled: the focus must
+    // not have stayed on it.
+    press(screen.getByTestId("launchpad-next"));
+    expectOnHeading("What should it keep an eye on?");
+    expect((screen.getByTestId("launchpad-next") as HTMLButtonElement).disabled).toBe(true);
+    press(screen.getByTestId("launchpad-back"));
+    expectOnHeading("Set your ground rules");
+    press(screen.getByTestId("launchpad-next"));
+    fireEvent.click(screen.getByTestId("launchpad-goal-inbox"));
+    press(screen.getByTestId("launchpad-next"));
+    expectOnHeading("How often should it patrol?");
+    press(screen.getByTestId("launchpad-next"));
+    await screen.findByTestId("launchpad-step-launch");
+    expectOnHeading("Ready for launch");
+  });
+
+  it("Change the rhythm puts the focus on the Rhythm step's heading", async () => {
+    window.sessionStorage.setItem(
+      progressItem(),
+      JSON.stringify({ step: "launch", goals: ["inbox"], cron: "61 * * * *", timezone: "UTC" }),
+    );
+    mockApi();
+    render(<PatrolLaunchpad onClose={() => {}} />);
+    await screen.findByTestId("launchpad-step-launch");
+    press(screen.getByRole("button", { name: "Change the rhythm" }));
+    expectOnHeading("How often should it patrol?");
+  });
+
+  it("gives the launch screen the focus, then Watch it work once the patrol is live", async () => {
+    const calls = mockApi();
+    await walkToLaunch(calls);
+    press(screen.getByTestId("launchpad-launch"));
+    expect(focused()).toBe(screen.getByTestId("launchpad-launching"));
+    await screen.findByTestId("launchpad-done");
+    expect(focused()).toBe(screen.getByTestId("launchpad-open"));
+  });
+
+  it("keeps the focus in the dialog through a failed launch and the way back to the plan", async () => {
+    const calls = mockApi({ tools: "fail" });
+    await walkToLaunch(calls);
+    press(screen.getByTestId("launchpad-launch"));
+    await screen.findByRole("alert");
+    expect(focused()).toBe(screen.getByTestId("launchpad-launching"));
+    press(screen.getByRole("button", { name: "Back to the plan" }));
+    await screen.findByTestId("launchpad-step-launch");
+    expectOnHeading("Ready for launch");
+  });
+
+  it("opens Rhythm on the server's refusal of the schedule, moving the focus once", async () => {
+    const calls = mockApi({ scheduleRefusal: "invalid chat schedule: invalid timezone" });
+    await walkToLaunch(calls);
+    press(screen.getByTestId("launchpad-launch"));
+    await screen.findByRole("alert");
+    const back = screen.getByRole("button", { name: "Back to the plan" });
+    back.focus();
+    // Every place the focus lands from here on.
+    const landed: string[] = [];
+    const onFocus = (e: FocusEvent) => {
+      const el = e.target as HTMLElement;
+      landed.push(el.dataset.testid ?? `${el.tagName} ${el.textContent}`);
+    };
+    document.addEventListener("focusin", onFocus);
+    try {
+      fireEvent.click(back);
+      await screen.findByTestId("launchpad-step-schedule");
+      await waitFor(() => expect(focused()).toBe(screen.getByTestId("launchpad-schedule-refusal")));
+    } finally {
+      document.removeEventListener("focusin", onFocus);
+    }
+    // On the refusal, which is read in full; not via Launch's heading first.
+    expect(landed).toEqual(["launchpad-schedule-refusal"]);
+  });
+
+  it("gives the recovery screen the focus after a reload", async () => {
+    window.sessionStorage.setItem(recoveryItem(), JSON.stringify({ conversationId: "conv-9", scheduleId: "s-1" }));
+    mockApi();
+    render(<PatrolLaunchpad onClose={() => {}} />);
+    await screen.findByRole("alert");
+    expect(focused()).toBe(screen.getByTestId("launchpad-launching"));
+  });
+
+  it("makes the rhythm cards one radio group: one Tab stop, arrows, Home and End", async () => {
+    window.sessionStorage.setItem(progressItem(), JSON.stringify({ step: "schedule", goals: ["inbox"], cron: "0 8 * * 1-5" }));
+    mockApi();
+    render(<PatrolLaunchpad onClose={() => {}} />);
+    const group = await screen.findByRole("radiogroup", { name: "Patrol rhythm" });
+    const radios = () => within(group).getAllByRole("radio");
+    const checked = () => radios().findIndex((r) => r.getAttribute("aria-checked") === "true");
+    const savedCron = () => (JSON.parse(window.sessionStorage.getItem(progressItem()) ?? "{}") as { cron?: string }).cron;
+    expect(radios()).toHaveLength(6);
+    expect(radios().map((r) => r.tabIndex)).toEqual([0, -1, -1, -1, -1, -1]);
+    radios()[0].focus();
+    fireEvent.keyDown(focused(), { key: "ArrowRight" });
+    expect(focused()).toBe(radios()[1]);
+    expect(checked()).toBe(1);
+    expect(savedCron()).toBe("0 9,16 * * 1-5");
+    fireEvent.keyDown(focused(), { key: "ArrowDown" });
+    expect(checked()).toBe(2);
+    fireEvent.keyDown(focused(), { key: "End" });
+    expect(focused()).toBe(radios()[5]);
+    expect(savedCron()).toBe("0 9 * * 1");
+    fireEvent.keyDown(focused(), { key: "ArrowRight" });
+    expect(focused()).toBe(radios()[0]);
+    expect(checked()).toBe(0);
+    fireEvent.keyDown(focused(), { key: "ArrowLeft" });
+    expect(checked()).toBe(5);
+    fireEvent.keyDown(focused(), { key: "Home" });
+    expect(checked()).toBe(0);
+    expect(radios().map((r) => r.tabIndex)).toEqual([0, -1, -1, -1, -1, -1]);
+    // A custom schedule checks none; the first card is the Tab stop then.
+    fireEvent.click(screen.getByTestId("launchpad-cadence-custom"));
+    expect(checked()).toBe(-1);
+    expect(radios().map((r) => r.tabIndex)).toEqual([0, -1, -1, -1, -1, -1]);
+  });
+
+  it("Change time zone puts the focus on the time zone field it opens", async () => {
+    window.sessionStorage.setItem(progressItem(), JSON.stringify({ step: "schedule", goals: ["inbox"], cron: "0 8 * * 1-5" }));
+    mockApi();
+    render(<PatrolLaunchpad onClose={() => {}} />);
+    press(await screen.findByRole("button", { name: "Change time zone" }));
+    expect(focused()).toBe(screen.getByTestId("launchpad-schedule-timezone"));
+  });
+
+  it("keeps the focus on Save while a rule saves and after, and on Draft it with AI while it drafts", async () => {
+    let release!: () => void;
+    const calls = mockApi({ memoryPostGate: new Promise<void>((r) => (release = r)), hangDraft: true });
+    window.sessionStorage.setItem(progressItem(), JSON.stringify({ step: "rules" }));
+    render(<PatrolLaunchpad onClose={() => {}} />);
+    fireEvent.change(await screen.findByTestId("launchpad-memory-input"), { target: { value: "Ask before pausing" } });
+    const save = screen.getByTestId("launchpad-memory-add");
+    press(save);
+    // Busy: marked disabled, never natively, so it keeps the focus.
+    await waitFor(() => expect(save.getAttribute("aria-disabled")).toBe("true"));
+    expect(save.matches(":disabled")).toBe(false);
+    expect(focused()).toBe(save);
+    release();
+    await waitFor(() => expect(calls.some((c) => c.url === "/api/memories/m1" && c.method === "PATCH")).toBe(true));
+    // Saved, the box is empty: Save is still marked disabled, and still focused.
+    await waitFor(() => expect(save.textContent).toBe("Save"));
+    expect(save.getAttribute("aria-disabled")).toBe("true");
+    expect(save.matches(":disabled")).toBe(false);
+    expect(focused()).toBe(save);
+    // A press with nothing to save sends nothing.
+    fireEvent.click(save);
+    expect(calls.filter((c) => c.url === "/api/memories" && c.method === "POST")).toHaveLength(1);
+
+    next();
+    fireEvent.click(screen.getByTestId("launchpad-goal-inbox"));
+    next();
+    next();
+    await screen.findByTestId("launchpad-step-launch");
+    const draft = await screen.findByTestId("launchpad-draft-ai");
+    await waitFor(() => expect(draft.getAttribute("aria-disabled")).toBeNull());
+    press(draft);
+    expect(draft.textContent).toContain("Drafting…");
+    expect(draft.getAttribute("aria-disabled")).toBe("true");
+    expect(draft.matches(":disabled")).toBe(false);
+    expect(focused()).toBe(draft);
+    // A second press while it drafts asks for nothing more.
+    fireEvent.click(draft);
+    expect(calls.filter((c) => c.url === "/api/patrol-draft")).toHaveLength(1);
+  });
+
+  it("Rewrite from the plan puts the focus on the rewritten instructions", async () => {
+    const calls = mockApi();
+    await walkToLaunch(calls);
+    fireEvent.change(screen.getByTestId("launchpad-prompt"), { target: { value: "Just check deals." } });
+    fireEvent.click(screen.getByTestId("launchpad-back"));
+    fireEvent.click(screen.getByTestId("launchpad-back"));
+    fireEvent.click(screen.getByTestId("launchpad-goal-optimize"));
+    next();
+    next();
+    press(screen.getByRole("button", { name: "Rewrite from the plan" }));
+    expect(screen.queryByTestId("launchpad-prompt-stale")).toBeNull();
+    expect(focused()).toBe(screen.getByTestId("launchpad-prompt"));
+  });
+
+  it("Try again on a failed memories load moves on to Draft it with AI once they load", async () => {
+    const opts = { memoriesFail: true };
+    mockApi(opts);
+    window.sessionStorage.setItem(progressItem(), JSON.stringify({ step: "launch", goals: ["inbox"] }));
+    render(<PatrolLaunchpad onClose={() => {}} />);
+    const retry = within(await screen.findByTestId("launchpad-memories-failed")).getByRole("button", { name: "Try again" });
+    opts.memoriesFail = false;
+    press(retry);
+    await waitFor(() => expect(screen.queryByTestId("launchpad-memories-failed")).toBeNull());
+    expect(focused()).toBe(screen.getByTestId("launchpad-draft-ai"));
+  });
+
+  it("Rewrite from the plan by touch leaves the instructions unfocused, so no keyboard opens", async () => {
+    const calls = mockApi();
+    await walkToLaunch(calls);
+    fireEvent.change(screen.getByTestId("launchpad-prompt"), { target: { value: "Just check deals." } });
+    fireEvent.click(screen.getByTestId("launchpad-back"));
+    fireEvent.click(screen.getByTestId("launchpad-back"));
+    fireEvent.click(screen.getByTestId("launchpad-goal-optimize"));
+    next();
+    next();
+    input.touch = true;
+    press(screen.getByRole("button", { name: "Rewrite from the plan" }));
+    expect(screen.queryByTestId("launchpad-prompt-stale")).toBeNull();
+    expect(focused()).not.toBe(screen.getByTestId("launchpad-prompt"));
+    await waitFor(() => expectOnHeading("Ready for launch"));
+  });
+
+  it("puts the focus back without scrolling, and only when something was removed", async () => {
+    mockApi();
+    window.sessionStorage.setItem(progressItem(), JSON.stringify({ step: "tools" }));
+    render(<PatrolLaunchpad onClose={() => {}} />);
+    await screen.findByTestId("launchpad-step-tools");
+    const flush = () => new Promise<void>((r) => setTimeout(r, 0));
+    await flush();
+    // The focus on the page for another reason (a click on nothing in
+    // particular): something added to the dialog does not move it.
+    (document.activeElement as HTMLElement | null)?.blur();
+    const extra = document.createElement("span");
+    panel().appendChild(extra);
+    await flush();
+    expect(document.activeElement).toBe(document.body);
+    // Something removed does, without a scroll.
+    const focus = vi.spyOn(HTMLElement.prototype, "focus");
+    try {
+      extra.remove();
+      await flush();
+      expectOnHeading("Hook up your tools");
+      expect(focus).toHaveBeenLastCalledWith({ preventScroll: true });
+    } finally {
+      focus.mockRestore();
+    }
+  });
+
+  it("puts the focus back on the step when the control that had it goes away", async () => {
+    // The connector that needed setting up is set up in another tab: its
+    // "Set up" link, which had the focus, leaves the list on the refresh.
+    mockApi({ alwaysOnLater: true });
+    window.sessionStorage.setItem(progressItem(), JSON.stringify({ step: "tools" }));
+    render(<PatrolLaunchpad onClose={() => {}} />);
+    const setUp = await screen.findByRole("link", { name: /Set up/ });
+    setUp.focus();
+    fireEvent.focus(window);
+    await waitFor(() => expect(screen.queryByRole("link", { name: /Set up/ })).toBeNull());
+    await waitFor(() => expectOnHeading("Hook up your tools"));
+  });
+});

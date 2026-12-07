@@ -2,6 +2,7 @@ import { t as tr } from "@/app/lib/i18n";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { CloseButton } from "@/app/shared/ui/CloseButton";
 import { DialogShell } from "@/app/shared/ui/DialogShell";
+import { onRadioGroupKeyDown, radioTabIndex } from "@/app/shared/ui/radioGroupKeys";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -54,6 +55,7 @@ function Radio({ on }: { on: boolean }) {
 
 function Option({
   checked,
+  tabIndex,
   disabled,
   icon,
   title,
@@ -61,6 +63,8 @@ function Option({
   onPick,
 }: {
   checked: boolean;
+  // The group's one Tab stop (radioTabIndex).
+  tabIndex: 0 | -1;
   disabled?: boolean;
   icon: ReactNode;
   title: ReactNode;
@@ -74,6 +78,8 @@ function Option({
       aria-checked={checked}
       aria-disabled={disabled || undefined}
       disabled={disabled}
+      tabIndex={tabIndex}
+      onKeyDown={onRadioGroupKeyDown}
       onClick={onPick}
       className={[
         "flex min-w-0 flex-1 items-center gap-2.5 rounded-[var(--radius-md)] border px-3 py-2.5 text-left transition focus-visible:outline-none focus-visible:shadow-[var(--focus-ring)]",
@@ -130,6 +136,8 @@ export function ProjectVisibilityChoice({
 }) {
   const noTeam = team === "";
   const noteId = useId();
+  const teamChecked = teamShared && !noTeam;
+  const checked = teamChecked ? 1 : teamShared ? -1 : 0;
   return (
     <div className="grid gap-1.5">
       <span className="text-[0.75rem] font-medium text-[var(--color-text-secondary)]">
@@ -143,13 +151,15 @@ export function ProjectVisibilityChoice({
       >
         <Option
           checked={!teamShared}
+          tabIndex={radioTabIndex(0, checked)}
           icon={<LockGlyph className="size-4" />}
           title={tr("Only you")}
           sub="Private project"
           onPick={() => onChange(false)}
         />
         <Option
-          checked={teamShared && !noTeam}
+          checked={teamChecked}
+          tabIndex={radioTabIndex(1, checked)}
           disabled={noTeam}
           icon={
             noTeam ? (

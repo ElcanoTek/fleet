@@ -7,6 +7,7 @@ import { useCancellableFetch } from "@/app/shared/hooks/useCancellableFetch";
 import { describeCronExpression } from "@/app/shared/lib/cron";
 import { plural } from "@/app/shared/lib/format";
 import { StatusChip } from "@/app/shared/ui/StatusChip";
+import { onRadioGroupKeyDown, radioTabIndex } from "@/app/shared/ui/radioGroupKeys";
 import { readPref, writePref } from "@/app/shared/lib/storage";
 import { Button } from "@/components/ui/button";
 
@@ -118,13 +119,14 @@ export function UpcomingPanel() {
           {tr("Refresh")}
         </Button>
         <div className="seg seg--md" role="radiogroup" aria-label={tr("Upcoming view")}>
-          {VIEWS.map((v) => (
+          {VIEWS.map((v, i) => (
             <button
               key={v.id}
               type="button"
               role="radio"
               aria-checked={view === v.id}
-              tabIndex={view === v.id ? 0 : -1}
+              tabIndex={radioTabIndex(i, VIEWS.findIndex((x) => x.id === view))}
+              onKeyDown={onRadioGroupKeyDown}
               className="seg-option"
               data-testid={`upcoming-view-${v.id}`}
               onClick={() => changeView(v.id)}

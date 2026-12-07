@@ -420,6 +420,7 @@ function PatrolCard({
                 <span className={LABEL_CLASS}>{tr("Approval mode")}</span>
                 <ApprovalSegmented
                   label={tr("Approval mode")}
+                  activation="manual"
                   testIdPrefix="patrol-mode"
                   value={patrol.approval_mode ?? "manual"}
                   onChange={changeMode}

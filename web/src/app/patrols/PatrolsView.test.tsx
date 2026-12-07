@@ -345,6 +345,26 @@ describe("the Patrols page", () => {
     expect(modeCalls()[0].body).toMatchObject({ approval_mode: "autonomous" });
   });
 
+  it("the arrow keys move through a patrol's modes without sending one; Space or Enter picks", async () => {
+    render(<Page />);
+    await waitFor(() => expect(card("pt-2")).toBeTruthy());
+    expand("pt-2");
+    const mine = within(card("pt-2"));
+    const auto = await mine.findByTestId("patrol-mode-auto");
+    auto.focus();
+    fireEvent.keyDown(auto, { key: "ArrowRight" });
+    expect(document.activeElement).toBe(mine.getByTestId("patrol-mode-autonomous"));
+    fireEvent.keyDown(document.activeElement!, { key: "ArrowRight" });
+    expect(document.activeElement).toBe(mine.getByTestId("patrol-mode-manual"));
+    fireEvent.keyDown(document.activeElement!, { key: "End" });
+    expect(modeCalls()).toHaveLength(0);
+    expect(mine.getByTestId("patrol-mode-auto")).toHaveAttribute("aria-checked", "true");
+    // Space or Enter is the button's click.
+    fireEvent.click(document.activeElement!);
+    await waitFor(() => expect(modeCalls()).toHaveLength(1));
+    expect(modeCalls()[0].body).toMatchObject({ approval_mode: "autonomous" });
+  });
+
   it("a paused patrol alone in its chat switches without the extra ask; other modes never ask", async () => {
     render(<Page />);
     await waitFor(() => expect(card("pt-2")).toBeTruthy());
@@ -512,7 +532,7 @@ describe("starting a patrol from the page", () => {
     await waitFor(() => expect(screen.getAllByTestId("patrol-card")).toHaveLength(3));
     const form = screen.getByRole("button", { name: "Start patrol" }).closest("form") as HTMLElement;
     fireEvent.change(within(form).getAllByRole("textbox")[0], { target: { value: "Check delivery." } });
-    fireEvent.click(within(form).getByRole("button", { name: "Custom" }));
+    fireEvent.click(within(form).getByRole("radio", { name: "Custom" }));
     fireEvent.click(within(form).getByText("Advanced cron"));
     fireEvent.change(within(form).getByTestId("patrol-popover-schedule-raw-cron"), { target: { value: "*/2 * * * *" } });
     const start = within(form).getByRole("button", { name: "Start patrol" });

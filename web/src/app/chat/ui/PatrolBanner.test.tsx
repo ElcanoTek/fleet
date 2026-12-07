@@ -412,7 +412,7 @@ describe("PatrolsDialog", () => {
     const props = renderDialog({ initialPrompt: "Check Deal 123 pacing." });
     fireEvent.click(screen.getByTestId("patrols-add"));
     const form = screen.getByTestId("patrol-form-new");
-    fireEvent.click(within(form).getByRole("button", { name: "Every 1h" }));
+    fireEvent.click(within(form).getByRole("radio", { name: "Every 1h" }));
     fireEvent.click(within(form).getByRole("button", { name: "Start patrol" }));
     await waitFor(() => expect(props.onStart).toHaveBeenCalledTimes(1));
     expect(vi.mocked(props.onStart).mock.calls[0][0]).toMatchObject({
@@ -437,6 +437,27 @@ describe("PatrolsDialog", () => {
     fireEvent.click(screen.getByTestId("patrols-mode-autonomous"));
     fireEvent.click(screen.getByRole("button", { name: "Switch to Autonomous" }));
     expect(props.onChangeApprovalMode).toHaveBeenCalledWith("autonomous");
+  });
+
+  it("moves through a running patrol's modes by arrow without switching it; Space or Enter picks", () => {
+    const props = renderDialog();
+    fireEvent.click(cardToggle(0));
+    const auto = screen.getByTestId("patrols-mode-auto");
+    auto.focus();
+    fireEvent.keyDown(auto, { key: "ArrowRight" });
+    expect(document.activeElement).toBe(screen.getByTestId("patrols-mode-autonomous"));
+    fireEvent.keyDown(document.activeElement!, { key: "Home" });
+    expect(document.activeElement).toBe(screen.getByTestId("patrols-mode-manual"));
+    // From Manual, ArrowLeft wraps to Autonomous: no confirmation opens.
+    fireEvent.keyDown(document.activeElement!, { key: "ArrowLeft" });
+    expect(document.activeElement).toBe(screen.getByTestId("patrols-mode-autonomous"));
+    expect(props.onChangeApprovalMode).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("patrols-autonomous-confirm")).toBeNull();
+    expect(screen.getByTestId("patrols-mode-auto")).toHaveAttribute("aria-checked", "true");
+    // Space or Enter is the button's click.
+    fireEvent.keyDown(document.activeElement!, { key: "Home" });
+    fireEvent.click(document.activeElement!);
+    expect(props.onChangeApprovalMode).toHaveBeenCalledWith("manual");
   });
 
   it("asks before the edit form picks Autonomous while a patrol runs, then shows the risk prompt", () => {
@@ -569,7 +590,7 @@ describe("PatrolsDialog with no patrols (first patrol)", () => {
   it("builds a custom recurring schedule without typing raw cron", async () => {
     const props = renderDialog({ schedules: [], initialPrompt: "Summarize unread emails." });
     const repeats = screen.getByRole("group", { name: "Repeats" });
-    fireEvent.click(within(repeats).getByRole("button", { name: "Custom" }));
+    fireEvent.click(within(repeats).getByRole("radio", { name: "Custom" }));
     expect(screen.getByTestId("patrol-custom-builder")).toBeInTheDocument();
     fireEvent.change(screen.getByTestId("patrol-popover-schedule-frequency"), {
       target: { value: "weekdays" },
@@ -587,10 +608,41 @@ describe("PatrolsDialog with no patrols (first patrol)", () => {
     expect(vi.mocked(props.onStart).mock.calls[0][0].allowMultiple).toBeUndefined();
   });
 
+  it("makes the schedule presets one radio group: one Tab stop, the arrows move the choice through Repeats and Once", () => {
+    renderDialog({ schedules: [], initialPrompt: "Check pacing." });
+    const schedule = screen.getByRole("radiogroup", { name: "Schedule" });
+    const repeats = within(schedule).getByRole("group", { name: "Repeats" });
+    const once = within(schedule).getByRole("group", { name: "Once (timer)" });
+    const tabStops = () =>
+      within(schedule).getAllByRole("radio").filter((r) => r.tabIndex === 0).map((r) => r.textContent);
+    const start = within(repeats).getAllByRole("radio").find((r) => r.getAttribute("aria-checked") === "true")!;
+    expect(tabStops()).toEqual([start.textContent]);
+    start.focus();
+    fireEvent.keyDown(start, { key: "Home" });
+    expect(document.activeElement).toBe(within(repeats).getByRole("radio", { name: "Every 1h" }));
+    expect(within(repeats).getByRole("radio", { name: "Every 1h" })).toHaveAttribute("aria-checked", "true");
+    // The arrows carry on from Repeats into Once: one choice across both.
+    fireEvent.keyDown(document.activeElement!, { key: "ArrowLeft" });
+    expect(document.activeElement).toBe(within(once).getByRole("radio", { name: "Custom" }));
+    fireEvent.keyDown(document.activeElement!, { key: "ArrowUp" });
+    fireEvent.keyDown(document.activeElement!, { key: "ArrowUp" });
+    expect(within(once).getByRole("radio", { name: "In 30m" })).toHaveAttribute("aria-checked", "true");
+    fireEvent.keyDown(document.activeElement!, { key: "ArrowLeft" });
+    expect(within(repeats).getByRole("radio", { name: "Custom" })).toHaveAttribute("aria-checked", "true");
+    fireEvent.keyDown(document.activeElement!, { key: "End" });
+    expect(within(once).getByRole("radio", { name: "Custom" })).toHaveAttribute("aria-checked", "true");
+    expect(within(repeats).queryAllByRole("radio", { checked: true })).toHaveLength(0);
+    expect(tabStops()).toEqual(["Custom"]);
+    expect(within(once).getByRole("radio", { name: "Custom" }).tabIndex).toBe(0);
+    // The custom timer's quick picks are a group of their own.
+    const delays = screen.getByRole("radiogroup", { name: "Run once in" });
+    expect(within(delays).getAllByRole("radio").filter((r) => r.tabIndex === 0)).toHaveLength(1);
+  });
+
   it("sets a one-time timer, clamping a custom duration when the unit changes", async () => {
     const props = renderDialog({ schedules: [], initialPrompt: "Follow up once." });
     const once = screen.getByRole("group", { name: "Once (timer)" });
-    fireEvent.click(within(once).getByRole("button", { name: "Custom" }));
+    fireEvent.click(within(once).getByRole("radio", { name: "Custom" }));
     fireEvent.change(screen.getByLabelText("Timer duration"), { target: { value: "1440" } });
     fireEvent.change(screen.getByLabelText("Timer unit"), { target: { value: "hours" } });
     fireEvent.click(screen.getByRole("button", { name: "Set timer" }));
@@ -601,8 +653,8 @@ describe("PatrolsDialog with no patrols (first patrol)", () => {
   it("offers a non-owner no approval mode, and starts without one", async () => {
     const props = renderDialog({ schedules: [], approvalMode: "autonomous", canChangeApprovalMode: false });
     const form = screen.getByTestId("patrol-form-new");
-    expect(within(form).queryByRole("radiogroup")).toBeNull();
-    fireEvent.click(within(form).getByRole("button", { name: "Every 1h" }));
+    expect(within(form).queryByRole("radiogroup", { name: "Approval mode while patrolling" })).toBeNull();
+    fireEvent.click(within(form).getByRole("radio", { name: "Every 1h" }));
     fireEvent.click(within(form).getByRole("button", { name: "Start patrol" }));
     await waitFor(() => expect(props.onStart).toHaveBeenCalledTimes(1));
     const input = vi.mocked(props.onStart).mock.calls[0][0];

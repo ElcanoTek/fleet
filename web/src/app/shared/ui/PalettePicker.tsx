@@ -1,6 +1,7 @@
 import { t as tr } from "@/app/lib/i18n";
 import { useState } from "react";
 import type { PillField } from "@/app/chat/ui/protocolPills";
+import { onRadioGroupKeyDown, radioTabIndex } from "@/app/shared/ui/radioGroupKeys";
 import {
   formatCustomPalette,
   paletteColors,
@@ -56,6 +57,10 @@ export function PalettePicker({
     () => custom ?? Object.fromEntries(names.map((name) => [name, CUSTOM_START])),
   );
   const label = (option: string) => field.optionLabels?.[option] ?? option;
+  const options = field.options ?? [];
+  // The checked look's index (Custom colors comes after the options), for
+  // the group's one Tab stop.
+  const checked = custom ? options.length : options.indexOf(value);
   const customLabel = (name: string) => field.customLabels?.[name] ?? name;
   const describe = (v: string) => {
     const picked = parseCustomPalette(v, names);
@@ -75,12 +80,14 @@ export function PalettePicker({
       </span>
 
       <div role="radiogroup" aria-label={field.label} className="flex flex-wrap gap-1.5">
-        {(field.options ?? []).map((option) => (
+        {options.map((option, i) => (
           <button
             key={option}
             type="button"
             role="radio"
             aria-checked={value === option}
+            tabIndex={radioTabIndex(i, checked)}
+            onKeyDown={onRadioGroupKeyDown}
             className={`${CHOICE} ${value === option ? CHOICE_ON : CHOICE_OFF}`}
             onClick={() => onChange(option)}
           >
@@ -93,6 +100,8 @@ export function PalettePicker({
             type="button"
             role="radio"
             aria-checked={custom !== null}
+            tabIndex={radioTabIndex(options.length, checked)}
+            onKeyDown={onRadioGroupKeyDown}
             className={`${CHOICE} ${custom ? CHOICE_ON : CHOICE_OFF}`}
             onClick={() => onChange(formatCustomPalette(names, colors))}
           >
