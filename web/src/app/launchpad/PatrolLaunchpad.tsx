@@ -40,6 +40,8 @@ import { Textarea } from "@/components/ui/textarea";
 import { MindArt, type MindLevel } from "./MindArt";
 import {
   CADENCE_PRESETS,
+  cadenceInSentence,
+  cadenceSummary,
   connectorLabel,
   draftPrompt,
   draftTitle,
@@ -59,7 +61,6 @@ import { errorMessage } from "@/app/shared/lib/errorMessage";
 import { fetchMe, invalidateMe } from "@/app/shared/lib/account";
 import { conversationApiUrl } from "@/app/lib/conversationApiUrl";
 import { createSchedule, PatrolApiError, runScheduleNow, setScheduleAction } from "@/app/shared/lib/patrolApi";
-import { plural } from "@/app/shared/lib/format";
 import { AutonomousRiskModal } from "@/app/chat/ui/AutonomousRiskModal";
 import { openedByTouch } from "@/app/chat/ui/toolsPicker";
 
@@ -218,6 +219,27 @@ function stepMessage(text: string, step: string): string {
   return text.startsWith(`${step} (`) ? text : `${step}: ${text}`;
 }
 
+// draftRefusal is why the server refused "Draft it with AI", said once. Its
+// 502 is the generic "could not draft" (the model failed), which the wizard
+// words itself; any other refusal (a draft already being written, memories
+// that could not be read) is the server's own reason, translated. There is
+// no step prefix: the draft is one request, and its reason names it already.
+async function draftRefusal(res: Response): Promise<string> {
+  if (res.status === 502) return tr("The assistant could not draft this patrol.");
+  return responseErrorText(res, tr("The assistant could not draft this patrol"));
+}
+
+// asSentence starts a reason with a capital and ends it with a full stop, so
+// it reads as the first sentence of a longer message: the server's reasons
+// are lower-case phrases ("a draft is already being written; wait for it to
+// finish") in English.
+function asSentence(text: string): string {
+  const t = text.trim();
+  if (!t) return t;
+  const s = t.charAt(0).toUpperCase() + t.slice(1);
+  return /[.!?…]$/.test(s) ? s : `${s}.`;
+}
+
 // checkChat reads what a rollback must know before it removes a launch's
 // chat: whether the chat has any message in it, its name now (the person may
 // have renamed it), and whether a patrol is on in it. A chat the server no
@@ -305,7 +327,8 @@ export function PatrolLaunchpad({ onClose }: { onClose: () => void }) {
       setLoadError(null);
     } catch (e) {
       if (gen !== connectorsGen.current) return;
-      setConnectors((cur) => cur ?? []);
+      // The list stays as it was: unknown (null) if it never loaded, which
+      // every step shows as "couldn't check", never as "no tools".
       // A failed refresh leaves the catalog unknown again: the list on screen
       // may be stale (a tool connected or removed in the other tab), so launch
       // must not replace the server's connector seed with it.
@@ -402,10 +425,14 @@ export function PatrolLaunchpad({ onClose }: { onClose: () => void }) {
   // the chat may exist without its ID ever reaching us. The request carries a
   // per-launch idempotency key (client_request_id), so sending it again is
   // safe and answers with the chat it made, if it made one.
+  // `phase` is the step the launch was on, so the recovery screen after a
+  // reload marks the step that failed (an item saved without one, by an
+  // older build, falls back to the old guess).
   type Created = {
     conversationId: string;
     scheduleId: string;
     pendingCreate?: { body: Record<string, string> };
+    phase?: LaunchPhase;
   };
   const created = useRef<Created>({ conversationId: "", scheduleId: "" });
   // What a launch has created is also kept in session storage while it is
@@ -442,10 +469,11 @@ export function PatrolLaunchpad({ onClose }: { onClose: () => void }) {
     if (!saved || !(saved.conversationId || saved.pendingCreate)) return;
     const recovered = saved;
     created.current = recovered;
+    const phase = LAUNCH_PHASES.find((p) => p.id === recovered.phase)?.id ?? (recovered.pendingCreate ? "conversation" : "tools");
     queueMicrotask(() => {
       setState((cur) => ({ ...cur, step: "launch" }));
       setLaunch({
-        phase: recovered.pendingCreate ? "conversation" : "tools",
+        phase,
         error: tr("Your last launch didn’t finish. Go back to the plan to clean up what it left, then launch again."),
         conversationId: recovered.conversationId || undefined,
       });
@@ -493,11 +521,10 @@ export function PatrolLaunchpad({ onClose }: { onClose: () => void }) {
     const alwaysOn = (connectors ?? []).filter((c) => c.always_on && usable(c)).map((c) => c.name);
     return [...new Set([...base, ...alwaysOn])];
   }, [state.selected, connectors]);
-  const cadenceText = useMemo(() => {
-    const preset = CADENCE_PRESETS.find((p) => p.cron === state.cron.trim());
-    const words = preset ? `${preset.label} (${preset.hint})` : describeCronExpression(state.cron) || state.cron;
-    return `${words}, ${state.timezone || "UTC"}`;
-  }, [state.cron, state.timezone]);
+  // The schedule on its own (the plan's Rhythm row, the instructions, the
+  // draft request) and inside the success screen's sentence.
+  const cadenceText = useMemo(() => cadenceSummary(state.cron, state.timezone || "UTC"), [state.cron, state.timezone]);
+  const cadenceSentence = useMemo(() => cadenceInSentence(state.cron, state.timezone || "UTC"), [state.cron, state.timezone]);
 
   const template = useMemo(
     () =>
@@ -589,6 +616,7 @@ export function PatrolLaunchpad({ onClose }: { onClose: () => void }) {
     let scheduleRefused = false;
     const setPhase = (next: LaunchPhase) => {
       phase = next;
+      setCreated({ ...created.current, phase: next });
       setLaunch({ phase: next });
     };
     setCreated({ conversationId: "", scheduleId: "" });
@@ -783,7 +811,7 @@ export function PatrolLaunchpad({ onClose }: { onClose: () => void }) {
           ...(cur ?? { phase: "conversation" }),
           error: !check
             ? scheduleId
-              ? tr("Couldn’t stop the half-launched patrol. Try again, or open the chat and stop it from the Patrol bar.")
+              ? tr("Couldn’t stop the half-launched patrol. Try again, or open the chat and remove it in Patrols & timers (More options → Patrol & schedule).")
               : tr("Couldn’t remove the half-created patrol chat. Try again, or open it and delete it from Chat.")
             : check.patrolOn
               ? tr("“{0}” has messages in it now, so it was kept, and its patrol is still on. Open the chat to pause it from the Patrol bar.", [name])
@@ -801,12 +829,12 @@ export function PatrolLaunchpad({ onClose }: { onClose: () => void }) {
         if (!cancelled) {
           setLaunch((cur) => ({
             ...(cur ?? { phase: "schedule" }),
-            error: tr("Couldn’t stop the half-launched patrol. Try again, or open the chat and stop it from the Patrol bar."),
+            error: tr("Couldn’t stop the half-launched patrol. Try again, or open the chat and remove it in Patrols & timers (More options → Patrol & schedule)."),
             conversationId,
           }));
           return false;
         }
-        setCreated({ conversationId, scheduleId: "" });
+        setCreated({ ...created.current, scheduleId: "" });
       }
       const chatUrl = conversationApiUrl(conversationId);
       const res = chatUrl ? await fetch(chatUrl, { method: "DELETE" }).catch(() => null) : null;
@@ -877,7 +905,7 @@ export function PatrolLaunchpad({ onClose }: { onClose: () => void }) {
         <LaunchProgress
           launch={launch}
           mode={state.mode}
-          cadence={cadenceText}
+          cadence={cadenceSentence}
           title={savedTitle}
           onOpen={openPatrol}
           onBack={() => void goBackToPlan()}
@@ -890,6 +918,7 @@ export function PatrolLaunchpad({ onClose }: { onClose: () => void }) {
             {state.step === "welcome" ? (
               <WelcomeStep
                 connectors={connectors}
+                connectorsFailed={loadError !== null}
                 memories={memories}
                 memoriesFailed={memoriesFailed}
                 launchedBefore={launchedBefore()}
@@ -932,7 +961,7 @@ export function PatrolLaunchpad({ onClose }: { onClose: () => void }) {
                 goals={state.goals}
                 notes={state.notes}
                 mode={state.mode}
-                connectors={(connectors ?? []).filter((c) => selected.includes(c.name))}
+                connectors={connectors === null ? null : connectors.filter((c) => selected.includes(c.name))}
                 onGoals={(goals) => patch({ goals })}
                 onNotes={(notes) => patch({ notes })}
                 onMode={(mode) => {
@@ -984,6 +1013,7 @@ export function PatrolLaunchpad({ onClose }: { onClose: () => void }) {
                 summary={state.summary}
                 persona={personaName(state.persona, defaultPersona, userPersonas)}
                 tools={(connectors ?? []).filter((c) => selected.includes(c.name) && usable(c)).map(connectorLabel)}
+                toolsUnknown={connectors === null ? (loadError !== null ? "failed" : "loading") : undefined}
                 goals={state.goals}
                 notes={state.notes}
                 mode={state.mode}
@@ -1002,6 +1032,7 @@ export function PatrolLaunchpad({ onClose }: { onClose: () => void }) {
                 memoriesUnknown={memories === null}
                 memoriesFailed={memoriesFailed}
                 onRetryMemories={() => void loadMemories()}
+                onRetryTools={() => void loadConnectors()}
                 draftRequest={{
                   goals: PATROL_GOALS.filter((g) => state.goals.includes(g.id)).map((g) => `${g.title}: ${g.step}`),
                   notes: state.notes,
@@ -1318,11 +1349,13 @@ function WhyStep({ readOnly }: { readOnly: boolean }) {
 
 function WelcomeStep({
   connectors,
+  connectorsFailed,
   memories,
   memoriesFailed,
   launchedBefore,
 }: {
   connectors: LaunchpadConnector[] | null;
+  connectorsFailed: boolean;
   memories: Memory[] | null;
   memoriesFailed: boolean;
   launchedBefore: boolean;
@@ -1338,7 +1371,7 @@ function WelcomeStep({
   return (
     <div>
       <StepTitle kicker={launchedBefore ? tr("Another patrol") : tr("Here’s the plan")} title={tr("Five steps, about two minutes")}>
-        {tr("A")}{" "}<strong className="text-[var(--color-text-primary)]">{tr("patrol")}</strong> {tr("is a check the assistant runs on a schedule, using your connected tools. Each patrol has its own chat, and every run reports back there with what it found, what it recommends, and — if you let it — what it already fixed.")}
+        {rich("A {0} is a check the assistant runs on a schedule, using your connected tools. Each patrol has its own chat, and every run reports back there with what it found, what it recommends, and — if you let it — what it already fixed.", <strong className="text-[var(--color-text-primary)]">{tr("patrol")}</strong>)}
       </StepTitle>
       <ol className="grid gap-2">
         {flow.map((f, i) => (
@@ -1357,8 +1390,12 @@ function WelcomeStep({
         ))}
       </ol>
       <div className="mt-4 flex flex-wrap gap-2 text-[0.78rem]" data-testid="launchpad-readiness">
-        <ReadyChip ok={(ready ?? 0) > 0} loading={ready === null}>
-          {ready === null ? tr("Checking tools…") : tr("{0} ready", [plural(ready, "tool")])}
+        <ReadyChip ok={(ready ?? 0) > 0} loading={ready === null && !connectorsFailed}>
+          {ready === null
+            ? connectorsFailed
+              ? tr("Couldn’t check tools")
+              : tr("Checking tools…")
+            : tr(ready === 1 ? "{0} tool ready" : "{0} tools ready", [ready])}
         </ReadyChip>
         <ReadyChip ok={(memories?.length ?? 0) > 0} loading={memories === null && !memoriesFailed}>
           {memories === null
@@ -1376,8 +1413,20 @@ function WelcomeStep({
 // WhereItLives answers the question the Launchpad otherwise invites: "where
 // are my patrols?" Not here. This wizard only sets new ones up; each patrol is
 // an ordinary chat that wakes on its schedule, so it lives in the Chat list,
-// with the Patrol bar on top for Run now, Pause and Stop.
+// with the Patrol bar above the composer for Run now and Pause/Resume.
+// (Removing a patrol is in Patrols & timers, not on the bar.)
 function WhereItLives({ title }: { title?: string }) {
+  const heading = <strong className="text-[var(--color-text-primary)]">{tr("Where does a patrol live?")}</strong>;
+  const howItWorks = (
+    <a
+      className="text-[var(--color-link)] underline underline-offset-2"
+      href="/help/chat#in-chat-patrols-and-timers"
+      target="_blank"
+      rel="noopener"
+    >
+      {tr("How patrols work")}
+    </a>
+  );
   return (
     <p
       className={`${CARD} mt-4 flex items-start gap-2.5 px-3.5 py-2.5 text-[0.8rem] leading-relaxed text-[var(--color-text-secondary)]`}
@@ -1385,19 +1434,9 @@ function WhereItLives({ title }: { title?: string }) {
     >
       <Icon name="message" className="mt-0.5 size-4 shrink-0 text-[var(--color-primary)]" />
       <span>
-        {rich("{0} In Chat. Each patrol is a chat that wakes up on its own schedule — after launch you’ll find it in your chat list{1}, with the Patrol bar on top to run, pause or stop it. This Launchpad only sets new patrols up. {2}", <strong className="text-[var(--color-text-primary)]">{tr("Where does a patrol live?")}</strong>, title ? (
-          <>
-            {" "}
-            {tr("as")}{" "}<strong className="text-[var(--color-text-primary)]">{title}</strong>
-          </>
-        ) : null, <a
-          className="text-[var(--color-link)] underline underline-offset-2"
-          href="/help/chat#in-chat-patrols-and-timers"
-          target="_blank"
-          rel="noopener"
-        >
-          {tr("How patrols work")}
-        </a>)}
+        {title
+          ? rich("{0} In Chat. Each patrol is a chat that wakes up on its own schedule — after launch you’ll find it in your chat list as {1}, with the Patrol bar above the composer to run or pause it. This Launchpad only sets new patrols up. {2}", heading, <strong className="text-[var(--color-text-primary)]">{title}</strong>, howItWorks)
+          : rich("{0} In Chat. Each patrol is a chat that wakes up on its own schedule — after launch you’ll find it in your chat list, with the Patrol bar above the composer to run or pause it. This Launchpad only sets new patrols up. {1}", heading, howItWorks)}
       </span>
     </p>
   );
@@ -1447,7 +1486,15 @@ function ToolsStep({
       </StepTitle>
       {error ? <p className="mb-3 text-[0.82rem] text-[var(--color-danger)]">{error}</p> : null}
       {connectors === null ? (
-        <p className="py-6 text-center text-[0.85rem] text-[var(--color-text-muted)]">{tr("Loading your tools…")}</p>
+        error ? (
+          // Never read: unknown, not "no tools are connected yet".
+          <button type="button" className={btnClass({ sm: true })} onClick={onRefresh} data-testid="launchpad-tools-retry">
+            <Icon name="refresh" className="size-3.5" />
+            {tr("Try again")}
+          </button>
+        ) : (
+          <p className="py-6 text-center text-[0.85rem] text-[var(--color-text-muted)]">{tr("Loading your tools…")}</p>
+        )
       ) : (
         <>
           {ready.length === 0 ? (
@@ -1756,7 +1803,9 @@ function WatchStep({
   goals: string[];
   notes: string;
   mode: PatrolMode;
-  connectors: LaunchpadConnector[];
+  // null: the catalog has not been read (yet, or it failed), so no card can
+  // say which tool it uses or that it needs one.
+  connectors: LaunchpadConnector[] | null;
   onGoals: (g: string[]) => void;
   onNotes: (n: string) => void;
   onMode: (m: PatrolMode) => void;
@@ -1770,7 +1819,7 @@ function WatchStep({
       <ul className="grid gap-2 sm:grid-cols-2" aria-label={tr("Things to watch")}>
         {PATROL_GOALS.map((g) => {
           const on = goals.includes(g.id);
-          const using = matchingConnectors(g, connectors);
+          const using = connectors ? matchingConnectors(g, connectors) : [];
           return (
             <li key={g.id}>
               <button
@@ -1796,9 +1845,11 @@ function WatchStep({
                 <span className="min-w-0">
                   <span className="block text-[0.88rem] font-medium text-[var(--color-text-primary)]">{g.title}</span>
                   <span className="block text-[0.78rem] text-[var(--color-text-secondary)]">{g.blurb}</span>
-                  <span className="mt-1 block text-[0.72rem] text-[var(--color-text-secondary)]">
-                    {using.length > 0 ? tr("Uses {0}", [using.map(connectorLabel).slice(0, 3).join(", ")]) : tr("Needs {0}", [g.needs])}
-                  </span>
+                  {connectors ? (
+                    <span className="mt-1 block text-[0.72rem] text-[var(--color-text-secondary)]">
+                      {using.length > 0 ? tr("Uses {0}", [using.map(connectorLabel).slice(0, 3).join(", ")]) : tr("Needs {0}", [g.needs])}
+                    </span>
+                  ) : null}
                 </span>
               </button>
             </li>
@@ -2016,6 +2067,7 @@ function LaunchStep({
   summary,
   persona,
   tools,
+  toolsUnknown,
   goals,
   notes,
   mode,
@@ -2027,6 +2079,7 @@ function LaunchStep({
   memoriesUnknown,
   memoriesFailed,
   onRetryMemories,
+  onRetryTools,
   draftRequest,
   onDrafted,
   drafting,
@@ -2037,6 +2090,10 @@ function LaunchStep({
   summary: string;
   persona: string;
   tools: string[];
+  // The catalog has not been read (yet, or it failed): the patrol gets the
+  // server's default tools, which the summary must not call "built-in only",
+  // and the AI draft waits, because it is told which tools the patrol has.
+  toolsUnknown?: "loading" | "failed";
   goals: string[];
   notes: string;
   mode: PatrolMode;
@@ -2050,6 +2107,7 @@ function LaunchStep({
   memoriesUnknown: boolean;
   memoriesFailed: boolean;
   onRetryMemories: () => void;
+  onRetryTools: () => void;
   draftRequest: DraftRequest;
   onDrafted: (d: { title: string; prompt: string; summary: string }) => void;
   // Owned by the parent so Launch waits for a draft in flight.
@@ -2059,21 +2117,26 @@ function LaunchStep({
   const [draftError, setDraftError] = useState<string | null>(null);
   const draftRef = useRef<HTMLButtonElement | null>(null);
   const promptRef = useRef<HTMLTextAreaElement | null>(null);
-  // Try again under a failed memories load: once they load, its notice goes,
-  // and the focus goes on to Draft it with AI, which they were holding up.
-  const draftPaused = memoriesFailed && memoriesUnknown;
-  const retriedMemories = useRef(false);
+  // Try again under a failed memories or tools load: once they load, its
+  // notice goes, and the focus goes on to Draft it with AI, which they were
+  // holding up.
+  const memoriesPaused = memoriesFailed && memoriesUnknown;
+  const toolsPaused = toolsUnknown === "failed";
+  const draftPaused = memoriesPaused || toolsPaused;
+  const draftWaits = memoriesUnknown || toolsUnknown !== undefined;
+  const retriedLoad = useRef(false);
   useLayoutEffect(() => {
-    if (draftPaused || !retriedMemories.current) return;
-    retriedMemories.current = false;
+    if (draftPaused || !retriedLoad.current) return;
+    retriedLoad.current = false;
     const active = document.activeElement;
     if (!active || active === document.body) draftRef.current?.focus();
   }, [draftPaused]);
+  const launchLabel = <strong className="text-[var(--color-text-primary)]">{tr("Launch patrol")}</strong>;
   const watching = PATROL_GOALS.filter((g) => goals.includes(g.id)).map((g) => g.title);
   if (notes.trim()) watching.push(tr("Your extra notes"));
 
   const draftWithAI = async () => {
-    if (drafting || memoriesUnknown) return;
+    if (drafting || draftWaits) return;
     setDrafting(true);
     setDraftError(null);
     try {
@@ -2081,14 +2144,19 @@ function LaunchStep({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(draftRequest),
-      });
-      if (!res.ok) throw new Error(await stepErrorText(res, tr("The assistant could not draft this patrol")));
-      const d = (await res.json()) as { title?: string; prompt?: string; summary?: string };
+      }).catch(() => null);
+      // No answer at all: the browser's own words ("Failed to fetch") are
+      // English and say nothing to the person.
+      if (!res) throw new Error(tr("Couldn’t ask the assistant for a draft. Check your connection and try again."));
+      if (!res.ok) throw new Error(await draftRefusal(res));
+      // A reply that is not JSON would show the browser's parse error.
+      const d = (await res.json().catch(() => null)) as { title?: string; prompt?: string; summary?: string } | null;
+      if (!d) throw new Error(tr("The assistant could not draft this patrol."));
       if (!d.prompt?.trim()) throw new Error(tr("The assistant returned an empty draft."));
       onDrafted({ title: d.title?.trim() || title, prompt: d.prompt.trim(), summary: d.summary?.trim() ?? "" });
     } catch (e) {
       setDraftError(
-        tr("{0}. Your template draft is still here — it works as-is.", [errorMessage(e, tr("The assistant could not draft this patrol"))]),
+        tr("{0} Your template draft is still here — it works as-is.", [asSentence(errorMessage(e, tr("The assistant could not draft this patrol.")))]),
       );
     } finally {
       setDrafting(false);
@@ -2097,7 +2165,18 @@ function LaunchStep({
 
   const rows: { icon: string; label: string; value: string }[] = [
     { icon: "persona", label: tr("On watch"), value: persona },
-    { icon: "plug", label: tr("Tools"), value: tools.length ? tools.join(", ") : tr("Built-in tools only") },
+    {
+      icon: "plug",
+      label: tr("Tools"),
+      value:
+        toolsUnknown === "failed"
+          ? tr("Couldn’t check your tools")
+          : toolsUnknown === "loading"
+            ? tr("Checking tools…")
+            : tools.length
+              ? tools.join(", ")
+              : tr("Built-in tools only"),
+    },
     { icon: "target", label: tr("Watching"), value: watching.join(" · ") || "—" },
     { icon: "clock", label: tr("Rhythm"), value: cadence },
     { icon: "shield", label: tr("Hands-on"), value: MODE_OPTIONS.find((m) => m.id === mode)?.title ?? mode },
@@ -2106,10 +2185,11 @@ function LaunchStep({
   return (
     <div>
       <StepTitle kicker={tr("Final check")} title={tr("Ready for launch")}>
-        {tr("Check the plan, polish the instructions if you like, then launch. The patrol and its chat are only created when you press")}{" "}<strong className="text-[var(--color-text-primary)]">{tr("Launch patrol")}</strong>
-        {memoriesAdded > 0
-          ? tr(memoriesAdded === 1 ? " — the non-negotiable you saved on Ground rules is already in your memories." : " — the {0} non-negotiables you saved on Ground rules are already in your memories.", [memoriesAdded])
-          : "."}
+        {memoriesAdded === 0
+          ? rich("Check the plan, polish the instructions if you like, then launch. The patrol and its chat are only created when you press {0}.", launchLabel)
+          : memoriesAdded === 1
+            ? rich("Check the plan, polish the instructions if you like, then launch. The patrol and its chat are only created when you press {0} — the non-negotiable you saved on Ground rules is already in your memories.", launchLabel)
+            : rich("Check the plan, polish the instructions if you like, then launch. The patrol and its chat are only created when you press {0} — the {1} non-negotiables you saved on Ground rules are already in your memories.", launchLabel, memoriesAdded)}
       </StepTitle>
       <WhereItLives title={title.trim() || tr("My patrol")} />
       <div className="h-3" aria-hidden="true" />
@@ -2157,8 +2237,14 @@ function LaunchStep({
             ref={draftRef}
             type="button"
             onClick={() => void draftWithAI()}
-            aria-disabled={drafting || memoriesUnknown || undefined}
-            title={memoriesUnknown ? tr("Waiting for your memories, so the draft cannot contradict them") : undefined}
+            aria-disabled={drafting || draftWaits || undefined}
+            title={
+              memoriesUnknown
+                ? tr("Waiting for your memories, so the draft cannot contradict them")
+                : toolsUnknown
+                  ? tr("Waiting for your tools, so the draft uses the ones this patrol has")
+                  : undefined
+            }
             data-testid="launchpad-draft-ai"
             className="inline-flex items-center gap-1.5 rounded-[var(--radius-md)] border border-[color-mix(in_srgb,var(--color-primary)_55%,var(--color-border))] bg-[color-mix(in_srgb,var(--color-primary)_12%,var(--color-surface-1))] px-3 py-[0.3rem] text-[0.78rem] font-medium text-[var(--color-text-primary)] transition not-aria-disabled:hover:border-[var(--color-primary)] not-aria-disabled:hover:bg-[color-mix(in_srgb,var(--color-primary)_20%,var(--color-surface-1))] focus-visible:outline-none focus-visible:shadow-[var(--focus-ring)] aria-disabled:cursor-wait aria-disabled:opacity-70"
           >
@@ -2173,15 +2259,30 @@ function LaunchStep({
           {summary}
         </p>
       ) : null}
-      {draftPaused ? (
+      {memoriesPaused ? (
         <p className="mt-2 text-[0.78rem] text-[var(--color-text-secondary)]" data-testid="launchpad-memories-failed">
-          {tr("Couldn’t load your memories, so")}{" "}<strong>{tr("Draft it with AI")}</strong> {tr("is paused (it must not contradict them).")}{" "}
+          {rich("Couldn’t load your memories, so {0} is paused (it must not contradict them).", <strong>{tr("Draft it with AI")}</strong>)}{" "}
           <button
             type="button"
             className="text-[var(--color-link)] underline underline-offset-2"
             onClick={() => {
-              retriedMemories.current = true;
+              retriedLoad.current = true;
               onRetryMemories();
+            }}
+          >
+            {tr("Try again")}
+          </button>
+        </p>
+      ) : null}
+      {toolsPaused ? (
+        <p className="mt-2 text-[0.78rem] text-[var(--color-text-secondary)]" data-testid="launchpad-draft-tools-failed">
+          {rich("Couldn’t check your tools, so {0} is paused (it must know which tools this patrol can use).", <strong>{tr("Draft it with AI")}</strong>)}{" "}
+          <button
+            type="button"
+            className="text-[var(--color-link)] underline underline-offset-2"
+            onClick={() => {
+              retriedLoad.current = true;
+              onRetryTools();
             }}
           >
             {tr("Try again")}
@@ -2259,6 +2360,7 @@ function LaunchProgress({
   useEffect(() => {
     if (done) openRef.current?.focus();
   }, [done]);
+  const name = <strong className="text-[var(--color-text-primary)]">{title}</strong>;
   return (
     // Until the patrol is live, the screen itself takes the focus: what was
     // focused before (Launch patrol, the step) is gone, and its buttons only
@@ -2284,17 +2386,15 @@ function LaunchProgress({
               {tr("Your patrol is live")}
             </h3>
             <p className="mx-auto mt-1.5 max-w-md text-[0.88rem] leading-relaxed text-[var(--color-text-secondary)]">
-        {rich("{0} After that it reports back on schedule — {1}. Find it any time in your Chat list; pause or stop it from the Patrol bar at the top of that chat, or ask there to change it.", launch.firstRun === "running" ? (
-                <>
-                  <strong className="text-[var(--color-text-primary)]">{title}</strong> {tr("is running its first check right now.")}
-                </>
+        {rich("{0} After that it reports back {1}. You’ll find it in your Chat list: pause it from the Patrol bar above the composer, remove it in Patrols & timers (More options → Patrol & schedule), or ask in the chat to change it.", launch.firstRun === "running" ? (
+                rich("{0} is running its first check right now.", name)
               ) : launch.firstRun === "unknown" ? (
                 <span data-testid="launchpad-first-run-unknown">
-                  <strong className="text-[var(--color-text-primary)]">{title}</strong> {tr("is armed. We couldn’t confirm its first check started — open the chat to see whether it is running before you press")}{" "}<strong>{tr("Run now")}</strong>.
+                  {rich("{0} is armed. We couldn’t confirm its first check started — open the chat to see whether it is running before you press {1}.", name, <strong>{tr("Run now")}</strong>)}
                 </span>
               ) : (
                 <span data-testid="launchpad-first-run-refused">
-                  <strong className="text-[var(--color-text-primary)]">{title}</strong> {tr("is armed, but its first check could not start right now — press")}{" "}<strong>{tr("Run now")}</strong> {tr("in the Patrol bar, or it runs at its next scheduled time.")}
+                  {rich("{0} is armed, but its first check could not start right now — press {1} in the Patrol bar, or it runs at its next scheduled time.", name, <strong>{tr("Run now")}</strong>)}
                 </span>
               ), cadence)}
       </p>

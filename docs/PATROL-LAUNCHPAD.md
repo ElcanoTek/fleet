@@ -40,7 +40,7 @@ the focus to what opened it; on a phone that control is in the drawer the
 wizard closed, so the focus goes to the visible **Open sidebar** button
 instead. Closing it also reads the patrols again, so the Patrols page and
 the sidebar's row marks follow a patrol it just launched. The wizard says
-where a patrol lives (in Chat, under its name, with the Patrol bar on top) on
+where a patrol lives (in Chat, under its name, with the Patrol bar above the composer) on
 its Plan and Launch steps and on the success screen. It is portalled to
 `document.body` (the phone drawer is a transformed element) and opens on the
 sidebar's dialog layer. The pulsing "new" dot the old sidebar item carried
@@ -84,9 +84,23 @@ which the server reads itself and renders as a patrol turn receives them
 and validity window). Each memory's content is shortened to 400 characters
 before that annotation is added, so a long memory keeps it. If the memories
 cannot be read the request fails (503) rather than drafting without them. The
+wizard holds **Draft it with AI** back the same way while the memories or the
+connector catalog are unknown (a failed load says so beside the button, with
+**Try again**), so a draft is never told "no tools" for a list it could not
+read. A reply that is not JSON reads as a failed draft. The
 body is capped at 64 KiB and each list is bounded. It returns
-`{title, prompt, summary}` and persists nothing. A 502 leaves the template
-draft in place and says so.
+`{title, prompt, summary}` and persists nothing. A failed draft leaves the
+template draft in place and says why once, in the person's language: a 502
+(the model failed) in the wizard's own words, any other refusal as the
+server's reason (translated, `backend-messages.json`), and no answer at all as
+a connection problem.
+
+The template draft (`draftPrompt` in `launchpadModel.ts`) is written in the
+person's language, headings included, and in their voice ("check … and tell
+me"), as their own notes are; nothing parses it. The plan, the template and
+the success screen give the schedule in words (`cadenceSummary`,
+`cadenceInSentence`) and name its zone only where the shared rule does
+(`shared/lib/cadenceZone.ts`): a time of day names it, an interval does not.
 
 **Launch is careful about partial outcomes.** The dialog cannot be dismissed
 while launch requests are in flight. If a step fails after the chat was
@@ -100,7 +114,7 @@ close; **Open the chat** stays available.
 as it is, with any patrol the launch armed still on (the chat's Patrol bar
 shows it and pauses it), and nothing rolls that chat back afterwards: not
 Back, not a close, not the recovery screen after a reload. Keeping the patrol
-matches the error copy, which already sends the person to the Patrol bar, and
+matches the error copy, which sends the person to the chat's patrol controls, and
 matches a chat taken any other way. A patrol can be armed at that point in
 three cases: a reload landed while the first check was being started (the
 launch had in fact gone through); a rollback could not cancel it; or the arm
@@ -150,8 +164,11 @@ it back. Nothing is matched by title.
 What a launch has created (a chat, a schedule, or a create whose outcome is
 unknown) is also kept in session storage until it is settled. A reload at
 the error screen therefore brings the wizard back to it ("Your last launch
-didn't finish"), and Back or close cleans up as before, using the same key;
-**Open the chat** hands the chat over there too.
+didn't finish"), with the step the launch stopped at marked as failed (the
+step is kept with the item; an item saved without one marks **Switching on
+your tools**, or **Opening the patrol chat** for an unconfirmed create), and
+Back or close cleans up as before, using the same key; **Open the chat**
+hands the chat over there too.
 
 The message check has limits of its own. It and the delete are separate
 requests, so a message sent from another tab in the moment between them is
@@ -164,7 +181,10 @@ A non-negotiable is never saved twice: identical text (ignoring case) is
 refused before any request, and a save whose reply was lost is looked for in
 the memories before a retry is invited. If the
 connector catalog never loaded, launch leaves the connector set the server
-seeded at creation instead of replacing it with an empty one. A refused first
+seeded at creation instead of replacing it with an empty one, and the Plan,
+Tools and Launch steps say the tools could not be checked (with **Try again**
+on Tools) instead of showing none; the Watch step's cards name no tool they
+use or need until the list is read. A refused first
 run (a full queue, say) is reported on the success screen — the patrol is
 armed and runs at its next time — rather than claimed as running. A first-run
 request that got no answer at all is reported as unconfirmed, and the copy
@@ -212,7 +232,8 @@ hides the pulsing dot) and that a patrol was launched
 - **The wizard does not edit a patrol after launch.** Its schedule and
   instructions are changed with **Edit schedule & task** on the Patrols page
   (its creator only; [SIDEBAR.md](SIDEBAR.md), "Patrols is a page"), by asking
-  in the chat (`chat_patrol update`), or it is stopped from the Patrol bar.
+  in the chat (`chat_patrol update`), or it is paused from the Patrol bar or
+  removed in Patrols & timers.
 
 ## Tests
 

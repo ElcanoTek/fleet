@@ -304,7 +304,7 @@ export function NewMenu({
         </MenuItem>
         <MenuItem
           icon={<Icon name="sparkles" className="size-4" />}
-          description={tr("A chat that checks in on a schedule. Opens the patrol wizard.")}
+          description={tr("A chat that checks in on a schedule. Opens the Patrol Launchpad.")}
           testId="new-menu-patrol"
           onClick={() => {
             close();
