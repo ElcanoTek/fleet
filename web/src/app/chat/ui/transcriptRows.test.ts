@@ -218,29 +218,30 @@ describe("showsEmptyReplyNotice", () => {
 describe("canRetryTurn", () => {
   const stopped = (id: number): Message => ({ ...assistantMsg(id, ""), cancelled: true });
   const prompt = userMsg(3, "Summarize the report");
+  const ME = "alice@example.com";
 
   it("offers Retry on the latest assistant turn when nothing is streaming", () => {
-    expect(canRetryTurn(stopped(4), 4, false, prompt)).toBe(true);
-    expect(canRetryTurn({ ...assistantMsg(4, ""), failed: true }, 4, false, prompt)).toBe(true);
-    expect(canRetryTurn(assistantMsg(4, ""), 4, false, prompt)).toBe(true);
+    expect(canRetryTurn(stopped(4), 4, false, prompt, ME)).toBe(true);
+    expect(canRetryTurn({ ...assistantMsg(4, ""), failed: true }, 4, false, prompt, ME)).toBe(true);
+    expect(canRetryTurn(assistantMsg(4, ""), 4, false, prompt, ME)).toBe(true);
   });
 
   it("withholds it from an older turn, whatever state that turn ended in", () => {
-    expect(canRetryTurn(stopped(2), 4, false, prompt)).toBe(false);
-    expect(canRetryTurn({ ...assistantMsg(2, ""), failed: true }, 4, false, prompt)).toBe(false);
-    expect(canRetryTurn(assistantMsg(2, ""), 4, false, prompt)).toBe(false);
+    expect(canRetryTurn(stopped(2), 4, false, prompt, ME)).toBe(false);
+    expect(canRetryTurn({ ...assistantMsg(2, ""), failed: true }, 4, false, prompt, ME)).toBe(false);
+    expect(canRetryTurn(assistantMsg(2, ""), 4, false, prompt, ME)).toBe(false);
   });
 
   it("withholds it while a turn is streaming, even on the latest turn", () => {
-    expect(canRetryTurn(stopped(4), 4, true, prompt)).toBe(false);
+    expect(canRetryTurn(stopped(4), 4, true, prompt, ME)).toBe(false);
   });
 
   it("withholds it when the transcript has no assistant turn to point at", () => {
-    expect(canRetryTurn(stopped(4), null, false, prompt)).toBe(false);
+    expect(canRetryTurn(stopped(4), null, false, prompt, ME)).toBe(false);
   });
 
   it("withholds it when there is no user turn to re-send", () => {
-    expect(canRetryTurn(stopped(4), 4, false, undefined)).toBe(false);
+    expect(canRetryTurn(stopped(4), 4, false, undefined, ME)).toBe(false);
   });
 
   // Retry re-posts the last user turn as the owner's own prompt. A turn fleet
@@ -254,13 +255,28 @@ describe("canRetryTurn", () => {
     ["approval_resume", "The approval card was settled. Continue."],
   ] as const)("withholds it when the last user turn is a %s turn", (kind, content) => {
     const last: Message = { id: 3, role: "user", kind, content, state: "done" };
-    expect(canRetryTurn(stopped(4), 4, false, last)).toBe(false);
-    expect(canRetryTurn({ ...assistantMsg(4, ""), failed: true }, 4, false, last)).toBe(false);
-    expect(canRetryTurn(assistantMsg(4, "done"), 4, false, last)).toBe(false);
+    expect(canRetryTurn(stopped(4), 4, false, last, ME)).toBe(false);
+    expect(canRetryTurn({ ...assistantMsg(4, ""), failed: true }, 4, false, last, ME)).toBe(false);
+    expect(canRetryTurn(assistantMsg(4, "done"), 4, false, last, ME)).toBe(false);
   });
 
   it("offers it on an explicit plain-text user turn", () => {
-    expect(canRetryTurn(stopped(4), 4, false, { ...prompt, kind: "text" })).toBe(true);
+    expect(canRetryTurn(stopped(4), 4, false, { ...prompt, kind: "text" }, ME)).toBe(true);
+  });
+
+  // In a Multiplayer chat the last user turn may be a teammate's. Re-sent by
+  // the owner it would run as the owner, with the owner's connections and
+  // approval mode, under the owner's name. The owner's own turns there carry
+  // their email too.
+  it("withholds it when the last user turn is a teammate's", () => {
+    const theirs: Message = { ...prompt, senderEmail: "bob@example.com" };
+    expect(canRetryTurn(stopped(4), 4, false, theirs, ME)).toBe(false);
+    expect(canRetryTurn({ ...assistantMsg(4, ""), failed: true }, 4, false, theirs, ME)).toBe(false);
+    expect(canRetryTurn(assistantMsg(4, "done"), 4, false, theirs, ME)).toBe(false);
+  });
+
+  it("offers it on the viewer's own turn in a Multiplayer chat", () => {
+    expect(canRetryTurn(stopped(4), 4, false, { ...prompt, senderEmail: "Alice@Example.com" }, ME)).toBe(true);
   });
 });
 

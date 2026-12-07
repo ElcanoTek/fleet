@@ -427,16 +427,16 @@ export function ChatTranscript({
   // card's Switch & retry answers it, and the server offers no new card
   // while one is pending.
   const switchSuggestionPending = anySwitchSuggestionPending(messages);
-  // Every retry re-sends the conversation's last user turn. A turn fleet
-  // started itself (a patrol run, an automatic continue) or an
-  // administrator's message is not the owner's prompt to re-send
-  // (isResendablePrompt), so then no Retry, Regenerate or Switch & retry is
-  // offered: the button would do nothing.
+  // Every retry, and Edit, re-sends the conversation's last user turn. A turn
+  // fleet started itself (a patrol run, an automatic continue), an
+  // administrator's message, or a teammate's message in a Multiplayer chat is
+  // not the viewer's prompt to re-send (isResendablePrompt), so then no Retry,
+  // Regenerate, Switch & retry or Edit is offered: the button would do nothing.
   const lastUserMessage = useMemo(
     () => (lastUserMessageId === null ? undefined : messages.find((m) => m.id === lastUserMessageId)),
     [messages, lastUserMessageId],
   );
-  const lastPromptResendable = lastUserMessage !== undefined && isResendablePrompt(lastUserMessage);
+  const lastPromptResendable = lastUserMessage !== undefined && isResendablePrompt(lastUserMessage, viewerEmail);
 
   const animatedIdsRef = useRef<Set<number>>(new Set());
   useEffect(() => {
@@ -965,7 +965,7 @@ export function ChatTranscript({
                     // to the conversation owner (truncation is owner-scoped).
                     const canRetry =
                       isConversationOwner &&
-                      canRetryTurn(message, lastAssistantMessageId, isStreaming, lastUserMessage);
+                      canRetryTurn(message, lastAssistantMessageId, isStreaming, lastUserMessage, viewerEmail);
                     // Two signals feed the thinking indicator:
                     //
                     //   activeToolName — the most recent tool call's
@@ -1044,7 +1044,8 @@ export function ChatTranscript({
                               message={message}
                               isLastUser={
                                 isConversationOwner &&
-                                message.id === lastUserMessageId
+                                message.id === lastUserMessageId &&
+                                lastPromptResendable
                               }
                               isStreaming={isStreaming}
                               editRequestSignal={

@@ -100,3 +100,65 @@ describe("retrying a turn that is not the owner's prompt", () => {
     expect(resends(calls)).toEqual([`/api/conversations/${CONV}/truncate?mode=edit_last`, "/api/chat"]);
   });
 });
+
+// In a Multiplayer chat the last user turn may be a teammate's. The owner's
+// Retry or Edit would delete it and post its words as the owner's own turn,
+// which the server then runs as the owner: the owner's connections, memories,
+// session pre-approvals and approval mode (a teammate's turn always asks), and
+// the owner's name on the bubble. A Multiplayer chat stamps every user turn
+// with its sender, the owner's own included (the harness's viewer is
+// tester@example.com).
+describe("retrying a teammate's turn in a Multiplayer chat", () => {
+  const theirs: Message[] = [
+    { id: 1, role: "user", content: "Raise the budget to $50k", senderEmail: "bob@example.com", state: "done" },
+    reply,
+  ];
+
+  it("leaves the teammate's turn and its reply in place and sends nothing", async () => {
+    const h = createTurnStreamHarness({ conversationId: CONV, initial: theirs });
+    const calls = recordFetches();
+    const { result } = renderHook(() => useTurnStream(h.deps));
+
+    await act(async () => {
+      await result.current.retryLastUserMessage();
+    });
+    await act(async () => {
+      await result.current.retryLastUserMessage({ model: "advanced/model" });
+    });
+    await act(async () => {
+      await result.current.regenerateLastAssistant();
+    });
+
+    expect(resends(calls)).toEqual([]);
+    expect(h.store.get(CONV)).toEqual(theirs);
+  });
+
+  it("does not edit and re-send the teammate's message", async () => {
+    const h = createTurnStreamHarness({ conversationId: CONV, initial: theirs });
+    const calls = recordFetches();
+    const { result } = renderHook(() => useTurnStream(h.deps));
+
+    await act(async () => {
+      await result.current.resendUserMessage(1, "Raise the budget to $500k");
+    });
+
+    expect(resends(calls)).toEqual([]);
+    expect(h.store.get(CONV)).toEqual(theirs);
+  });
+
+  it("still retries the owner's own message, which carries their email", async () => {
+    const mine: Message[] = [
+      { id: 1, role: "user", content: "Summarize the report", senderEmail: "Tester@Example.com", state: "done" },
+      reply,
+    ];
+    const h = createTurnStreamHarness({ conversationId: CONV, initial: mine });
+    const calls = recordFetches();
+    const { result } = renderHook(() => useTurnStream(h.deps));
+
+    await act(async () => {
+      await result.current.retryLastUserMessage();
+    });
+
+    expect(resends(calls)).toEqual([`/api/conversations/${CONV}/truncate?mode=edit_last`, "/api/chat"]);
+  });
+});

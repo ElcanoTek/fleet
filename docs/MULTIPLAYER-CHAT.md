@@ -92,6 +92,16 @@ When an allowed participant submits `POST /chat` on a multiplayer conversation:
   `sender_email` (`TextContent.SenderEmail` and `user.message` SSE frames), and
   the model's injected turn context notes `[Multiplayer chat: message sent by <email>]`
   so the assistant knows which teammate is speaking.
+- **No re-send of a teammate's turn:** Edit, Retry, Regenerate, Retry with and
+  Switch & retry delete the last user turn (`/truncate?mode=edit_last`) and post
+  its text to `/api/chat` as the presser's own turn, so a teammate's turn re-sent
+  by the owner would run as the owner (the owner's persona layer, connector
+  accounts, session pre-approvals and approval mode) under the owner's name.
+  The web offers them only when the last user turn's `sender_email` is empty or
+  the viewer's own, compared case-insensitively (`isResendablePrompt`): a
+  Multiplayer chat stamps the owner's turns too, so an empty sender is not the
+  test. The server cannot tell a re-send from a message the owner typed, which
+  is why the gate is in the client.
 - **Participant redaction:** Non-owner participants never receive the owner's
   `optional_mcp_servers_enabled`, `mcp_accounts`, `labels`, `share_token`,
   `parent_conversation_id`, or `auto_approve` on `store.Conversation` JSON
