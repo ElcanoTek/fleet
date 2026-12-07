@@ -1273,7 +1273,9 @@ may see — Gate-4, layered on top of the server opt-in (Gate-1), the per-server
 tool allowlist (Gate-2), and the per-task credential allowlist (Gate-3).
 
 Declare it in the manifest's `personas:` block (the persona `name` matches the
-basename of its `personas/<name>.yaml` file):
+basename of its `personas/<name>.yaml` file; a chat or task that names the
+persona as `code-reviewer.yaml` or `sub/code-reviewer` gets the same entry,
+since both load that file):
 
 ```yaml
 personas:

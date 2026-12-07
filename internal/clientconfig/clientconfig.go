@@ -863,19 +863,18 @@ func (b *Bundle) AgentPolicy() AgentPolicy {
 
 // PersonaToolPolicy returns the manifest tool-permission policy for the named
 // persona (#294), defensively copied, and whether an entry exists. The name is
-// the persona basename (with any directory / .yaml extension stripped) so a
-// caller can pass either "code-reviewer" or "code-reviewer.yaml". A persona
-// with no manifest entry returns (zero, false); the caller treats that as "no
-// narrowing" (sees all permitted tools). An entry whose lists are both empty
-// returns (zero-valued-but-present, true), which is functionally identical to
-// no narrowing — the policy can only ever subtract.
+// matched by PersonaBaseName so a caller can pass either "code-reviewer" or
+// "code-reviewer.yaml". A persona with no manifest entry returns (zero, false);
+// the caller treats that as "no narrowing" (sees all permitted tools). An entry
+// whose lists are both empty returns (zero-valued-but-present, true), which is
+// functionally identical to no narrowing — the policy can only ever subtract.
 func (b *Bundle) PersonaToolPolicy(name string) (PersonaToolPermissions, bool) {
-	want := personaBaseName(name)
+	want := PersonaBaseName(name)
 	if want == "" {
 		return PersonaToolPermissions{}, false
 	}
 	for i := range b.Personas {
-		if personaBaseName(b.Personas[i].Name) != want {
+		if PersonaBaseName(b.Personas[i].Name) != want {
 			continue
 		}
 		src := b.Personas[i].ToolPermissions
@@ -887,18 +886,21 @@ func (b *Bundle) PersonaToolPolicy(name string) (PersonaToolPermissions, bool) {
 	return PersonaToolPermissions{}, false
 }
 
-// personaBaseName normalizes a persona reference to its bare basename: it
-// strips any directory and a trailing .yaml/.yml extension and trims spaces, so
+// PersonaBaseName normalizes a persona reference to its bare basename: it
+// strips any directory and a trailing .yaml/.yml extension (in any case, as the
+// chat turn's persona loader accepts) and trims spaces, so
 // "personas/code-reviewer.yaml", "code-reviewer.yaml", and "code-reviewer" all
-// resolve to the same key. The drivers identify personas by this basename when
-// matching a run's persona against the manifest entries.
-func personaBaseName(name string) string {
+// resolve to the same key. It is the one rule both sides of the persona
+// tool-policy map use: the manifest entries are keyed by it and every lookup
+// normalizes the run's persona with it, so a reference that loads a persona's
+// file cannot miss that persona's policy.
+func PersonaBaseName(name string) string {
 	base := filepath.Base(strings.TrimSpace(name))
 	if base == "." || base == string(filepath.Separator) {
 		return ""
 	}
-	if ext := filepath.Ext(base); ext == ".yaml" || ext == ".yml" {
-		base = strings.TrimSuffix(base, ext)
+	if ext := strings.ToLower(filepath.Ext(base)); ext == ".yaml" || ext == ".yml" {
+		base = base[:len(base)-len(ext)]
 	}
 	return strings.TrimSpace(base)
 }

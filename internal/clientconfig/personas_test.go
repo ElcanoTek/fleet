@@ -64,6 +64,30 @@ personas:
 	}
 }
 
+// TestPersonaBaseName pins the one key rule the persona tool-policy map is
+// built and looked up with: every way a run can name personas/<name>.yaml
+// normalizes to <name>.
+func TestPersonaBaseName(t *testing.T) {
+	for in, want := range map[string]string{
+		"code-reviewer":                   "code-reviewer",
+		"code-reviewer.yaml":              "code-reviewer",
+		"code-reviewer.yml":               "code-reviewer",
+		"code-reviewer.YAML":              "code-reviewer",
+		"code-reviewer.Yml":               "code-reviewer",
+		"  personas/code-reviewer.yaml  ": "code-reviewer",
+		"../code-reviewer":                "code-reviewer",
+		"code-reviewer.md":                "code-reviewer.md",
+		"code-reviewer.yaml.yaml":         "code-reviewer.yaml",
+		"":                                "",
+		"/":                               "",
+		".":                               "",
+	} {
+		if got := PersonaBaseName(in); got != want {
+			t.Errorf("PersonaBaseName(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
 // TestPersonasAbsentSectionIsBackwardCompatible: a bundle with no personas:
 // block loads fine and PersonaToolPolicy reports "not found" for any name, so
 // the drivers fall back to the permissive default (all tools).
