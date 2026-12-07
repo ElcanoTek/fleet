@@ -168,8 +168,6 @@ Cuando una tarea se pausa para hacer una pregunta, la pregunta queda en su regis
 
 ## 6. Cuando una ejecución falla
 
-**El resumen diario.** Está desactivado por defecto, pero cuando el administrador lo activa recibes un correo al día, a una hora fija (en UTC), con las tareas programadas que creaste y necesitan atención: una última ejecución bloqueada o fallida en las últimas 24 horas, una programación detenida o una ejecución con más de dos horas de retraso que no ha empezado. Cada línea indica el motivo y, si tu instalación tiene una dirección pública, un enlace al registro de la tarea. Las tareas cuya última ejecución funcionó se omiten, y los días en los que no hay nada que comunicar no llega ningún correo. Es una ayuda, no un sistema de supervisión: el tablero sigue siendo el lugar que siempre conoce el estado.
-
 Sigue esta lista en orden. La mayoría de los problemas se resuelven en el primer o segundo paso.
 
 **1 · Lee el informe.** Los informes bien preparados señalan lo que no han podido hacer en vez de inventar una respuesta. Si falta una fuente o se ha omitido una sección, normalmente se indica de forma clara en el propio resultado, junto con lo que hizo la ejecución en su lugar.

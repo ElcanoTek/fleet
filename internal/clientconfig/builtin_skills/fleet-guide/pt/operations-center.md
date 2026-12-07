@@ -168,8 +168,6 @@ Quando uma tarefa é pausada para fazer uma pergunta, a pergunta fica no registo
 
 ## 6. Quando uma execução falha
 
-**O resumo diário.** Está desativado por predefinição, mas quando o administrador o ativa recebe um e-mail por dia, a uma hora fixa (em UTC), com as tarefas agendadas que criou e precisam de atenção: uma última execução bloqueada ou falhada nas últimas 24 horas, um agendamento parado ou uma execução com mais de duas horas de atraso que não começou. Cada linha indica o motivo e, se a sua instalação tiver um endereço público, uma ligação para o registo da tarefa. As tarefas cuja última execução funcionou são omitidas, e nos dias em que não há nada a comunicar não chega nenhum e-mail. É uma ajuda, não um sistema de monitorização: o quadro continua a ser o local que conhece sempre o estado.
-
 Siga esta lista por ordem. A maioria dos problemas resolve-se no primeiro ou no segundo passo.
 
 **1 · Leia o relatório.** Os relatórios bem preparados assinalam o que não conseguiram fazer em vez de inventarem uma resposta. Se faltar uma fonte ou uma secção tiver sido omitida, normalmente isso é indicado de forma clara no próprio resultado, juntamente com o que a execução fez em alternativa.

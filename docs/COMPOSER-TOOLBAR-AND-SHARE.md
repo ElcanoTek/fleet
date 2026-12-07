@@ -20,7 +20,7 @@
        - **Send on Enter** — toggles `Enter` vs `Ctrl/Cmd+Enter` send behavior.
    - **Contextual status pills on the primary bar (desktop `sm:` and above; mobile accent dot):** Secondary settings stay out of the way when at their defaults. When any secondary setting is active, **More options** (`•••`) displays an accent dot on both mobile and desktop; on desktop viewports (`sm:` and wider), compact one-click status pills also surface directly on the toolbar:
      - Non-default **Persona** pill (on a new or empty chat before the first message is sent; hidden below `sm` while closed, rendered when opened from **More options**)
-     - Active **Patrol** count pill (`N` active schedule(s); hidden below `sm` while closed, rendered when opened from **More options**)
+     - Active **Patrol** count pill (`N` active schedule(s); hidden below `sm` while closed and the Patrol bar shows, rendered when opened from **More options** or once the bar is hidden)
      - Active **Share / Multiplayer** status indicator (`composer-share-button`, `hidden sm:inline-flex`) when a conversation is shared with your team, shared by public link, or in Multiplayer mode
      - Active **Auto-approve** (`⚡`) toggle badge (`hidden sm:inline-flex`)
      - **Summarize earlier messages** lives exclusively inside **More options** (`•••`) (showing the context usage percentage when available) rather than rendering a standalone icon button on the composer toolbar.
