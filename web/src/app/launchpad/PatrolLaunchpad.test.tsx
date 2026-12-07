@@ -53,6 +53,10 @@ type Opts = {
   chatReadFailures?: number;
   // Holds that read until this resolves.
   chatReadGate?: Promise<void>;
+  // The chat is already gone: that read answers 404.
+  chatGone?: boolean;
+  // Holds the schedule cancel (PATCH …/schedules/s-1) until this resolves.
+  cancelGate?: Promise<void>;
 };
 
 function mockApi(opts: Opts = {}) {
@@ -150,8 +154,12 @@ function mockApi(opts: Opts = {}) {
       return textResponse("queue full", 429);
     }
     if (url.endsWith("/schedules") && method === "POST") return json({ schedule: { id: "s-1" } });
+    if (url === "/api/conversations/conv-9/schedules/s-1" && method === "PATCH" && opts.cancelGate) {
+      await opts.cancelGate;
+    }
     if (url.startsWith("/api/conversations/conv-9?") && method === "GET") {
       if (opts.chatReadGate) await opts.chatReadGate;
+      if (opts.chatGone) return textResponse("", 404);
       if ((opts.chatReadFailures ?? 0) > 0) {
         opts.chatReadFailures = (opts.chatReadFailures ?? 0) - 1;
         return textResponse("", 500);
@@ -830,22 +838,63 @@ describe("PatrolLaunchpad", () => {
     expect(deletes(calls)).toHaveLength(1);
   });
 
-  it("stops a rollback in progress once the chat is opened, before it cancels or deletes anything", async () => {
+  it("runs one rollback at a time: while it runs, Open the chat, Back and close wait for it", async () => {
     let release: () => void = () => {};
     const gate = new Promise<void>((r) => (release = r));
     window.sessionStorage.setItem(recoveryItem(), JSON.stringify({ conversationId: "conv-9", scheduleId: "s-1" }));
-    const calls = mockApi({ chatReadGate: gate });
+    const onClose = vi.fn();
+    const calls = mockApi({ cancelGate: gate });
+    render(<PatrolLaunchpad onClose={onClose} />);
+    await screen.findByRole("alert");
+    const back = screen.getByRole("button", { name: "Back to the plan" });
+    fireEvent.click(back);
+    // The rollback has read the chat and is cancelling its patrol; the chat's
+    // DELETE comes next.
+    await waitFor(() => expect(cancels(calls)).toHaveLength(1));
+    const open = screen.getByRole("button", { name: "Open the chat" });
+    expect(back.getAttribute("aria-disabled")).toBe("true");
+    expect(open.getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(open);
+    fireEvent.click(back);
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(navigateMock).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+    release();
+    expect(await screen.findByTestId("launchpad-step-launch")).toBeTruthy();
+    // One rollback: one read, one cancel, one delete, and no handover.
+    expect(calls.filter((c) => c.url.startsWith("/api/conversations/conv-9?"))).toHaveLength(1);
+    expect(cancels(calls)).toHaveLength(1);
+    expect(deletes(calls)).toHaveLength(1);
+    expect(navigateMock).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("carries on with the rollback, and closes, when the chat is already gone", async () => {
+    window.sessionStorage.setItem(recoveryItem(), JSON.stringify({ conversationId: "conv-9", scheduleId: "" }));
+    const onClose = vi.fn();
+    mockApi({ chatGone: true });
+    render(<PatrolLaunchpad onClose={onClose} />);
+    await screen.findByRole("alert");
+    fireEvent.keyDown(document, { key: "Escape" });
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(window.sessionStorage.getItem(recoveryItem())).toBeNull();
+  });
+
+  it("does not call a one-shot timer a patrol when it keeps a chat", async () => {
+    window.sessionStorage.setItem(recoveryItem(), JSON.stringify({ conversationId: "conv-9", scheduleId: "" }));
+    mockApi({
+      chatHistory: [{ id: 1, role: "user", type: "text", content: { text: "Remind me in an hour." } }],
+      chatTitle: "Reminder chat",
+      chatSchedules: [{ id: "t-1", kind: "timer", status: "active" }],
+    });
     render(<PatrolLaunchpad onClose={() => {}} />);
     await screen.findByRole("alert");
     fireEvent.click(screen.getByRole("button", { name: "Back to the plan" }));
-    await waitFor(() => expect(calls.some((c) => c.url.startsWith("/api/conversations/conv-9?"))).toBe(true));
-    fireEvent.click(screen.getByRole("button", { name: "Open the chat" }));
-    release();
-    await new Promise((r) => setTimeout(r, 0));
-    await new Promise((r) => setTimeout(r, 0));
-    expect(navigateMock).toHaveBeenCalledWith("/chat?c=conv-9");
-    expect(cancels(calls)).toHaveLength(0);
-    expect(deletes(calls)).toHaveLength(0);
+    await waitFor(() =>
+      expect(screen.getByRole("alert").textContent).toBe(
+        "“Reminder chat” has messages in it now, so it was kept. You’ll find it in your Chat list.",
+      ),
+    );
   });
 
   it("names an unnamed patrol 'My patrol' on the success screen, as it is saved", async () => {

@@ -388,9 +388,10 @@ export function PatrolLaunchpad({ onClose }: { onClose: () => void }) {
   // unsettled (a chat made, or a create whose outcome is unknown), so a
   // reload at the error screen can still settle it and roll it back instead
   // of forgetting it. Every change goes through setCreated. A launch is
-  // settled three ways: it succeeds, it is rolled back (backToPlan), or its
-  // chat is handed to the person (openPatrol). Only the first two can reach
-  // a rollback; after a handover nothing in `created` names the chat.
+  // settled when it succeeds, when it is rolled back (backToPlan), or when its
+  // chat is handed to the person: by Open the chat (openPatrol), or by a
+  // rollback that finds messages in the chat and keeps it. A settled launch
+  // leaves nothing in `created`, so only an unsettled one can be rolled back.
   const setCreated = useCallback((next: Created) => {
     created.current = next;
     try {
@@ -640,7 +641,25 @@ export function PatrolLaunchpad({ onClose }: { onClose: () => void }) {
   // is already gone (404). Anything else keeps what is left in `created` and
   // shows an error, so Back to the plan (or closing) tries again rather than
   // forgetting a chat — or an armed patrol — it could not remove.
+  // One rollback runs at a time, and while it runs the error screen's buttons
+  // and the close do nothing (a close rolls back through here too): a second
+  // Back or close would race the first, and Open the chat (openPatrol) would
+  // hand over a chat the rollback may already be deleting. The buttons read
+  // as disabled but keep the focus.
+  const rollingBackRef = useRef(false);
+  const [rollingBack, setRollingBack] = useState(false);
   const backToPlan = async (): Promise<boolean> => {
+    if (rollingBackRef.current) return false;
+    rollingBackRef.current = true;
+    setRollingBack(true);
+    try {
+      return await rollBack();
+    } finally {
+      rollingBackRef.current = false;
+      setRollingBack(false);
+    }
+  };
+  const rollBack = async (): Promise<boolean> => {
     // An unknown create first: find the chat it may have made, or stay put.
     if (!(await resolvePendingCreate())) {
       setLaunch((cur) => ({
@@ -651,9 +670,6 @@ export function PatrolLaunchpad({ onClose }: { onClose: () => void }) {
     }
     const { conversationId, scheduleId } = created.current;
     const settled = (res: Response | null) => res !== null && (res.ok || res.status === 404);
-    // Open the chat can hand the chat over while this waits on the server.
-    // From then on it is the person's, and no further undo step is sent.
-    const stillOurs = () => created.current.conversationId === conversationId;
     if (conversationId) {
       // A chat with messages in it is never rolled back. The launch writes no
       // message before its schedule is armed, so a message means the person
@@ -662,7 +678,6 @@ export function PatrolLaunchpad({ onClose }: { onClose: () => void }) {
       // Either way the chat is theirs now and stays as it is, its patrol too,
       // and the screen says so. A chat that cannot be read is not removed.
       const check = await checkChat(conversationId);
-      if (!stillOurs()) return false;
       if (!check || check.used) {
         if (check) setCreated({ conversationId: "", scheduleId: "" });
         const name = check?.title || savedTitle;
@@ -685,7 +700,6 @@ export function PatrolLaunchpad({ onClose }: { onClose: () => void }) {
           () => true,
           (e: unknown) => e instanceof PatrolApiError && e.status === 404,
         );
-        if (!stillOurs()) return false;
         if (!cancelled) {
           setLaunch((cur) => ({
             ...(cur ?? { phase: "schedule" }),
@@ -740,6 +754,7 @@ export function PatrolLaunchpad({ onClose }: { onClose: () => void }) {
   // chat opened from the Chat list would be. Its Patrol bar shows that
   // patrol and pauses it; the error copy already points there.
   const openPatrol = () => {
+    if (rollingBackRef.current) return;
     const id = launch?.conversationId;
     if (id) setCreated({ conversationId: "", scheduleId: "" });
     onClose();
@@ -767,6 +782,7 @@ export function PatrolLaunchpad({ onClose }: { onClose: () => void }) {
           title={savedTitle}
           onOpen={openPatrol}
           onBack={() => void backToPlan()}
+          busy={rollingBack}
         />
       ) : (
         <>
@@ -1993,6 +2009,7 @@ function LaunchProgress({
   title,
   onOpen,
   onBack,
+  busy,
 }: {
   launch: LaunchState;
   mode: PatrolMode;
@@ -2000,6 +2017,8 @@ function LaunchProgress({
   title: string;
   onOpen: () => void;
   onBack: () => void;
+  // A rollback is running: Back and Open the chat wait for it.
+  busy: boolean;
 }) {
   const done = launch.phase === "done";
   const at = done ? LAUNCH_PHASES.length : LAUNCH_PHASES.findIndex((p) => p.id === launch.phase);
@@ -2084,11 +2103,11 @@ function LaunchProgress({
                 {launch.error}
               </p>
               <div className="mt-3 flex justify-center gap-2">
-                <Button type="button" variant="secondary" onClick={onBack}>
+                <Button type="button" variant="secondary" onClick={onBack} aria-disabled={busy || undefined}>
                   {tr("Back to the plan")}
                 </Button>
                 {launch.conversationId ? (
-                  <Button type="button" variant="default" onClick={onOpen}>
+                  <Button type="button" variant="default" onClick={onOpen} aria-disabled={busy || undefined}>
                     {tr("Open the chat")}
                   </Button>
                 ) : null}
