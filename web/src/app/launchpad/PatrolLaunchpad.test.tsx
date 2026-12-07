@@ -278,6 +278,8 @@ describe("PatrolLaunchpad", () => {
       "/api/conversations/conv-9/schedules/s-1/run-now",
     ]);
     expect(writes[0].body).toMatchObject({ title: "Deals & inbox patrol", persona: "trader" });
+    // The patrol's name stays the chat's name past its first run.
+    expect(writes[0].body).toMatchObject({ keep_title: true });
     expect(writes[1].body).toEqual({ enabled_optional: ["gmail", "dealdesk"], accounts: {} });
     expect(writes[2].body).toMatchObject({ cron: "0 */2 * * *", auto_approve: true, title: "Deals & inbox patrol" });
     expect((writes[2].body as { prompt: string }).prompt).toContain("You may take routine, reversible actions");
@@ -728,6 +730,8 @@ describe("PatrolLaunchpad", () => {
     await waitFor(() => expect(onClose).toHaveBeenCalled());
     const create = calls.find((c) => c.url === "/api/conversations" && c.method === "POST");
     expect((create?.body as { client_request_id?: string } | undefined)?.client_request_id).toBe("launchpad-k");
+    // A create saved before keep_title existed is sent with it too.
+    expect(create?.body).toMatchObject({ title: "P", keep_title: true });
     expect(calls.some((c) => c.url === "/api/conversations/conv-9" && c.method === "DELETE")).toBe(true);
   });
 

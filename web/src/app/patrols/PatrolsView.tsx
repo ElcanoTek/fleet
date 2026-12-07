@@ -661,7 +661,14 @@ function NewPatrolForm({
         const res = await fetch("/api/conversations", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ title: v.title, model: currentDefaultModel() }),
+          // A typed label stays the chat's name; with none, the placeholder
+          // name is a stand-in the first run replaces
+          // (docs/CONVERSATION-TITLES.md).
+          body: JSON.stringify({
+            title: v.title,
+            keep_title: v.labelled || undefined,
+            model: currentDefaultModel(),
+          }),
         });
         if (!res.ok) throw new Error(await responseErrorText(res, tr("Could not create the patrol chat")));
         conversationId = ((await res.json()) as { id?: string }).id ?? "";

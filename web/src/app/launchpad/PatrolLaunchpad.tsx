@@ -434,7 +434,8 @@ export function PatrolLaunchpad({ onClose }: { onClose: () => void }) {
     const res = await fetch("/api/conversations", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
+      // keep_title: the patrol's name stays the chat's name past its first run.
+      body: JSON.stringify({ ...body, keep_title: true }),
     }).catch(() => null);
     if (!res) return "";
     if (!res.ok) throw new Error(await stepErrorText(res, tr("Could not create the patrol chat")));

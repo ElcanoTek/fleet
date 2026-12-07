@@ -445,7 +445,7 @@ Cada conversa da barra tem um menu no botão `⋮` que aparece ao passar o curso
 | --- | --- |
 | **Fixar** | Mantê-la indefinidamente e apresentá-la em **Fixados**. Fixe qualquer conversa que não queira perder. Um chat de um projeto não tem **Fixar**: é mantido com o seu projeto. |
 | **Mover para o topo** | Mantê-la entre os itens do topo da barra, por cima das suas listas; quando lá está, diz **Remover do topo**. Consulte [Personalizar a barra lateral](#customizing-your-sidebar). |
-| **Mudar nome** | As conversas recebem um título a partir da primeira troca de mensagens. Mude o nome das que mantiver para que a barra seja uma lista de trabalhos, não de primeiras frases. |
+| **Mudar nome** | Por predefinição, as conversas recebem um título a partir da primeira troca de mensagens. Um chat criado para uma patrulha pelo painel de lançamento de patrulhas, por **Iniciar patrulha** num perfil ou por **Um novo chat** na página Patrulhas, se der uma etiqueta à patrulha, mantém, em vez disso, o nome da patrulha, e um nome que lhe der nunca é substituído por um automático. Mude o nome das que mantiver para que a barra seja uma lista de trabalhos, não de primeiras frases. |
 | **Mover para um projeto** | Guardá-la num projeto. A conversa recebe o contexto desse projeto a partir do turno seguinte. |
 | **Etiquetas** | Adicionar ou remover etiquetas. **Filtrar por etiqueta**, no menu junto ao cabeçalho **Chats**, mostra então apenas os chats que têm as etiquetas que assinalar. |
 | **Definir como página inicial** | Faz deste chat a página em que o fleet abre; quando o é, diz **Remover como página inicial**. Consulte [Personalizar a barra lateral](#customizing-your-sidebar). |

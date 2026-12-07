@@ -231,6 +231,8 @@ describe("persona new-chat link", () => {
       auto_approve: true,
       approval_mode: "autonomous",
     });
+    // The draft's words only stand in until the first exchange names the chat.
+    expect(createdPayload).not.toHaveProperty("keep_title");
     // Draft stays intact in the composer after promoting onto the materialized conversation.
     expect(screen.getByDisplayValue("Draft before sharing")).toBeInTheDocument();
 
