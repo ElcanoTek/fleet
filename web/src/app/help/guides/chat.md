@@ -311,12 +311,14 @@ the time is that zone's, which may not be yours (10:00 in Prague is 04:00 in
 New York). The countdown is always from now. An interval such as **Every 2h**
 reads the same everywhere and names no zone.
 
-Three things change when a patrol or timer runs:
+Three things affect when a patrol or timer runs:
 
-- **Daylight saving time.** A patrol keeps to its zone's clock when the clock
-  changes. On the night the clocks go forward, a run time the clock skips
-  (02:30 in New York, say) does not happen that day; on the night they go
-  back, a run time the clock passes twice (01:30) runs twice, an hour apart.
+- **Daylight saving time.** A patrol set by clock times keeps to its zone's
+  clock when the clock changes. On the night the clocks go forward, a run time
+  the clock skips (02:30 in New York, say) does not happen that day; on the
+  night they go back, a run time the clock passes twice (01:30) runs twice, an
+  hour apart. An interval preset such as **Every 2h** follows the clock too, so
+  on each of those nights one gap between runs is 3 hours instead of 2.
 - **When the server was down.** A patrol that missed one or more runs while
   the server was down runs once when the server is back, not once for each
   missed run, and then keeps its schedule. A timer that came due meanwhile
@@ -346,7 +348,9 @@ changes, bundle-blocked actions in `agent_policy.critical_tool_autonomous_blocke
 and `git push` still ask, and only turns triggered by the conversation owner use
 Auto-approve or Autonomous).
 If a patrol turn does stage an approval card, the card stays open for 24 hours
-and automatically resumes the patrol turn as soon as you approve it.
+by default (never less for a patrol, and a conversation or workspace can extend
+it up to 7 days) and automatically resumes the patrol turn as soon as you
+approve it.
 A card that is waiting for you does not hold the patrol: its next scheduled run
 goes ahead on time, and so does a timer. The waiting card is not changed by
 that. It keeps its own deadline, and you can still approve or decline it

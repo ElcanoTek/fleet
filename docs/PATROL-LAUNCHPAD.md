@@ -13,12 +13,14 @@ from" below).
 schedule and the names alone would blur, so on the collapsed rail each item's
 tooltip adds a line (`RailNav.tsx`): **Patrols** *— chats that check in on a
 schedule* and **Background tasks** *· Runs without a chat* (or how many are
-running, while any are). The expanded rail shows the names alone.
+running, while any are). The expanded rail shows the names without those
+lines, and Background tasks' running count beside its name while any are
+running.
 "Background tasks" replaced "Operations Center" everywhere a user sees it — the
 rail, the page header, the guide title and text, approval-card and tool text the
-assistant relays, the owner-digest email, the README, the default bundle's
-README and the installer's prompts (`scripts/bootstrap.sh`); the guides note
-the old name once. URLs (`/orchestrator`, `/help/operations-center`), code
+assistant relays, the owner-digest email (since removed, ADR-0111), the README,
+the default bundle's README and the installer's prompts
+(`scripts/bootstrap.sh`); the guides note the old name once. URLs (`/orchestrator`, `/help/operations-center`), code
 identifiers and comments, and the operator-only `fleet admin` CLI keep the old
 name. The user guides moved
 from the rail into the account menu, beside Settings.
