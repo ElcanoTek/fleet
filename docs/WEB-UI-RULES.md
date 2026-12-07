@@ -28,7 +28,7 @@ worth keeping. Per-screen fixes are in the pull request, not repeated here.
 
 ### Layout defaults for long values
 
-Three defaults in `@layer base` of `web/src/app/globals.css`, so they lose to
+Four defaults in `@layer base` of `web/src/app/globals.css`, so they lose to
 anything more specific:
 
 1. Tailwind's bare `grid` gets `grid-template-columns: minmax(0, 1fr)`: one
@@ -38,11 +38,26 @@ anything more specific:
 2. A badge (`[data-slot="badge"]`) is at most as wide as its container. A
    badge that shows a value from data wraps it in `<span class="truncate">`.
 3. The word-break default above.
+4. A native select (`[data-slot="native-select-wrapper"]` and
+   `[data-slot="native-select"]`) is at most as wide as its container. Flag's
+   `NativeSelect` given `w-auto` shrink-wraps to its widest option, and an
+   option never wraps, so one long option (a persona name, a translated
+   "(workspace default)") made it wider than its card. One that does not fit
+   now cuts the chosen option short in its box; the open list still shows
+   every option whole.
 
 They do not cover a flex row: there the item that holds the value still needs
 `min-w-0` plus `truncate` or a wrap. A label next to a fixed-size chip that
 must never split a word uses `min-w-min flex-[1_1_0]` in a wrapping row, so
-the chip drops to its own line instead (Connections, category tiles).
+the chip drops to its own line instead (Connections, category tiles). Nor do
+they cover a centred column (`flex-col items-center`): it sizes each block to
+its text, longest word included, so a block that holds a value gets
+`max-w-full` (or `w-full` with its `max-w-*`) and the word breaks to fit (the
+Patrol Launchpad's launch screens). And `truncate` is for values only: a word
+of ours (a label, a translated step name) is never cut short, and on a flex
+row `truncate` cuts it with no ellipsis at all. Equal columns of such words
+(`grid-cols-7`) are sized `minmax(min-content, 1fr)` instead, so a column is
+at least as wide as its word (the Launchpad's step bar).
 
 ### Forms
 
@@ -97,13 +112,23 @@ the chip drops to its own line instead (Connections, category tiles).
 
 ### Guard tests
 
-- `web/src/app/layoutDefaults.test.ts`: the three defaults exist, no grid in
+- `web/src/app/layoutDefaults.test.ts`: the four defaults exist, no grid in
   `globals.css` goes without declared columns, label titles do not break
   inside a word.
 - `web/e2e/mocked/layout-long-values.spec.ts`: System checks, Prompts and the
   chat sidebar with 100-character unbroken values at 320, 390, 768 and
   1280px; nothing past the screen, no sideways scroll, no button pushed out
-  of view.
+  of view. The Patrol Launchpad there is held to a stricter rule, because a
+  dialog's body scrolls on its own and its header and launch screens clip:
+  every step, the launched, refused, unfinished and kept screens and the
+  schedule-problem notices, at 320, 360, 390, 640 and 768px (the dialog is at
+  its widest from 768px), in English, Spanish and Portuguese, with ordinary
+  values and with the longest ones (an 80-character name with no space, long
+  instructions, a long time zone, persona, tool and memory, a long server
+  reason); every box ends inside each box that holds it and on screen, no
+  text runs out of a box that shows it, and no word of ours is cut off by a
+  box that clips (`truncate`, `overflow-hidden`) or broken across two lines.
+  A value may be cut short where its box truncates it, or broken to fit.
 - `web/src/app/radioGroups.test.ts`: every `role="radio"` has the shared
   radio-group keys and Tab stop.
 

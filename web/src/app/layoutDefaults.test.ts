@@ -41,7 +41,7 @@ describe("layout defaults for long values", () => {
     expect(offenders).toEqual([]);
   });
 
-  it("keeps the defaults for Tailwind's `grid` class, badges and long words, in @layer base", () => {
+  it("keeps the defaults for Tailwind's `grid` class, badges, long words and native selects, in @layer base", () => {
     const inBase: string[] = [];
     root.walkAtRules("layer", (layer) => {
       if (layer.params.trim() !== "base") return;
@@ -60,6 +60,11 @@ describe("layout defaults for long values", () => {
       expect(gridDefault).toContain(`[class*="${left}"]`);
     }
     expect(inBase).toContain(':where([data-slot="badge"]) { max-width: 100% }');
+    // A native select (and the box around it) no wider than its container,
+    // however long its widest option.
+    expect(inBase).toContain(
+      ':where([data-slot="native-select-wrapper"], [data-slot="native-select"]) { max-width: 100% }',
+    );
     // A word longer than its line may break; text that fits is unchanged.
     expect(inBase).toContain(":where(html) { overflow-wrap: break-word }");
   });
