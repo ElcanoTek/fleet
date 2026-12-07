@@ -70,6 +70,13 @@ Conversations and scheduled/recurring tasks persist their chosen `model` (and `f
 
   # 6. Revert workspace_settings overrides back to env/compiled defaults and sync chats + tasks:
   fleet model reset --yes
+
+  # 7. Change the fallback tier now and roll it out later: --rollout=false (like saving
+  #    with "Update existing chats & recurring tasks on save" off) writes only the tier and
+  #    remembers the fallback it replaced, so the later rollout still moves the chats and
+  #    task primary models left on it:
+  fleet model set --fallback-model google/gemini-4-neon --rollout=false --yes
+  fleet model rollout --fallback-model google/gemini-4-neon --yes
   ```
   If a recurring cron task happens to be mid-run (`leased`, `running`, or `paused`) during a rollout, its historical run record keeps the model it actually executed on, while a durable per-occurrence override is committed in PostgreSQL inside the rollout transaction so its next spawned `scheduled` occurrence automatically inherits the upgraded primary/fallback model across restarts — without overriding any subsequent operator edits to scheduled tasks.
 

@@ -422,7 +422,12 @@ func buildRolloutPlan(curDefault, curTask, curFallback, pendingFallback string, 
 
 	if !opts.rollout {
 		if opts.setWorkspaceTiers && v.fallbackModel != nil {
-			plan.clearPendingFallback = true
+			// --rollout=false leaves chats and task primaries on the outgoing
+			// fallback, so record it as a failed rollout would: a later rollout
+			// of this tier then still moves them instead of finding source and
+			// target equal.
+			fromFB := outgoingFallback(curFallback, pendingFallback, *v.fallbackModel, effDefault)
+			plan.pendingFallbackFrom = fallbackRetryFrom(fromFB, *v.fallbackModel, effDefault)
 		}
 		return plan
 	}
@@ -453,14 +458,11 @@ func buildRolloutPlan(curDefault, curTask, curFallback, pendingFallback string, 
 		plan.runTasks = true
 	}
 	if v.fallbackModel != nil {
-		fromFB := curFallback
-		if (fromFB == "" || fromFB == *v.fallbackModel) && pendingFallback != "" && pendingFallback != *v.fallbackModel && pendingFallback != effDefault {
-			fromFB = pendingFallback
-		}
+		fromFB := outgoingFallback(curFallback, pendingFallback, *v.fallbackModel, effDefault)
 		applyFallbackToPlan(&plan, effDefault, curTask, fromFB, opts, *v.fallbackModel, errW)
 		if opts.setWorkspaceTiers {
-			if *v.fallbackModel != "" && fromFB != "" && fromFB != *v.fallbackModel && fromFB != effDefault && opts.fromModel == "" {
-				plan.pendingFallbackFrom = fromFB
+			if opts.fromModel == "" {
+				plan.pendingFallbackFrom = fallbackRetryFrom(fromFB, *v.fallbackModel, effDefault)
 			}
 			plan.clearPendingFallback = true
 		}
@@ -469,6 +471,26 @@ func buildRolloutPlan(curDefault, curTask, curFallback, pendingFallback string, 
 		plan.clearPendingFallback = true
 	}
 	return plan
+}
+
+// outgoingFallback is the fallback tier that chats and task primaries are
+// left pinned to when the fallback tier becomes target: the current fallback,
+// or, when that already equals target (a retry, or the rollout of a tier
+// written with --rollout=false), the pending one an earlier change recorded.
+func outgoingFallback(curFallback, pending, target, effDefault string) string {
+	if (curFallback == "" || curFallback == target) && pending != "" && pending != target && pending != effDefault {
+		return pending
+	}
+	return curFallback
+}
+
+// fallbackRetryFrom is the pending fallback to record before the fallback
+// tier becomes target, or "" when nothing pinned to from needs to move.
+func fallbackRetryFrom(from, target, effDefault string) string {
+	if target == "" || from == target || from == effDefault {
+		return ""
+	}
+	return from
 }
 
 func computeWorkspaceTierActions(curDefault, curTask string, taskFollowedDefault bool, wantChat, wantTask, wantFallback *string) []tierAction {
@@ -1143,7 +1165,10 @@ func buildResetRolloutPlan(ctx context.Context, chatSt modelRolloutChatStore, er
 	if ropts.rollout {
 		populateResetRolloutPlan(&plan, ignore, curTask, curFB, pendingFB, nextDef, nextTask, nextFB)
 	} else if ignore["advanced_model"] {
-		plan.clearPendingFallback = true
+		// As with 'fleet model set --rollout=false': record the fallback that
+		// chats and task primaries stay on so a later rollout still moves them.
+		fromFB := outgoingFallback(curFB, pendingFB, nextFB.Value, nextDef.Value)
+		plan.pendingFallbackFrom = fallbackRetryFrom(fromFB, nextFB.Value, nextDef.Value)
 	}
 	if code := validatePlanSlugs(errW, plan); code != 0 {
 		return modelRolloutPlan{}, code
@@ -1207,15 +1232,10 @@ func populateResetRolloutPlan(plan *modelRolloutPlan, resetKeys map[string]bool,
 		plan.runTasks = true
 	}
 	if resetKeys["advanced_model"] {
-		fromFB := curFB
-		if (fromFB == "" || fromFB == nextFB.Value) && pendingFB != "" && pendingFB != nextFB.Value && pendingFB != nextDef.Value {
-			fromFB = pendingFB
-		}
+		fromFB := outgoingFallback(curFB, pendingFB, nextFB.Value, nextDef.Value)
 		ropts := modelRolloutOptions{chats: true, tasks: true, setWorkspaceTiers: true}
 		applyFallbackToPlan(plan, nextDef.Value, curTask, fromFB, ropts, nextFB.Value, nil)
-		if nextFB.Value != "" && fromFB != "" && fromFB != nextFB.Value && fromFB != nextDef.Value {
-			plan.pendingFallbackFrom = fromFB
-		}
+		plan.pendingFallbackFrom = fallbackRetryFrom(fromFB, nextFB.Value, nextDef.Value)
 		plan.clearPendingFallback = true
 	}
 }

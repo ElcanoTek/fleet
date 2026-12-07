@@ -434,6 +434,84 @@ func TestAdminSettingFallbackRolloutRetryPreservesOldFallbackTarget(t *testing.T
 	}
 }
 
+func TestAdminSettingFallbackSavedWithoutRolloutKeepsOldFallbackTarget(t *testing.T) {
+	prevDefault := agentcore.CurrentDefaultModel()
+	prevFallback := agentcore.CurrentFallbackModel()
+	prevTask := agentcore.CurrentTaskModel()
+	t.Cleanup(func() {
+		agentcore.SetDefaultModel(prevDefault)
+		agentcore.SetFallbackModel(prevFallback)
+		if prevTask == prevDefault {
+			agentcore.SetTaskModel("")
+		} else {
+			agentcore.SetTaskModel(prevTask)
+		}
+	})
+	agentcore.SetDefaultModel("google/gemini-4-hydrogen")
+	agentcore.SetFallbackModel("anthropic/claude-opus-5.5")
+	agentcore.SetTaskModel("")
+
+	st := &failingPendingFallbackStore{fakeChatStore: newFakeChatStore()}
+	s := newDefaultChatServer(t, nil, st)
+	s.cfg.AdminEmails = []string{"boss@x.com"}
+	fbConv, _ := st.CreateConversation(context.Background(), "alice@x.com", "Pinned Fallback", "victoria", "anthropic/claude-opus-5.5", false)
+
+	svc := newFakeSettingsService()
+	svc.dflt["default_model"] = "google/gemini-4-hydrogen"
+	svc.dflt["advanced_model"] = "anthropic/claude-opus-5.5"
+	svc.dflt["task_model"] = ""
+	svc.SetHook = func(key, val string) {
+		if key == "advanced_model" {
+			agentcore.SetFallbackModel(val)
+		}
+	}
+	s.workspaceSettings = svc
+	s.taskModelRollout = func(_ context.Context, _ models.TaskModelRollout, _ bool) (models.TaskModelRolloutResult, error) {
+		return models.TaskModelRolloutResult{}, nil
+	}
+	h := s.Routes()
+
+	// Saving advanced_model with rollout off leaves the pinned chat alone and
+	// records the fallback it is still on.
+	w := do(t, h, http.MethodPut, "/admin/settings/advanced_model", map[string]any{
+		"value":   "acme/opus-next",
+		"rollout": false,
+	}, "boss@x.com")
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d: %s", w.Code, w.Body.String())
+	}
+	if cur, _ := st.Get(context.Background(), "alice@x.com", fbConv.ID); cur.Model != "anthropic/claude-opus-5.5" {
+		t.Fatalf("rollout=false moved the pinned chat to %q", cur.Model)
+	}
+	if st.pending != "anthropic/claude-opus-5.5" {
+		t.Fatalf("pending fallback marker = %q, want anthropic/claude-opus-5.5", st.pending)
+	}
+
+	// Saving it again with rollout on moves the chat off the old fallback.
+	w = do(t, h, http.MethodPut, "/admin/settings/advanced_model", map[string]any{
+		"value":   "acme/opus-next",
+		"rollout": true,
+	}, "boss@x.com")
+	if w.Code != http.StatusOK {
+		t.Fatalf("rollout status = %d: %s", w.Code, w.Body.String())
+	}
+	if cur, _ := st.Get(context.Background(), "alice@x.com", fbConv.ID); cur.Model != "acme/opus-next" {
+		t.Fatalf("expected the chat pinned to the old fallback to move to acme/opus-next, got %q", cur.Model)
+	}
+	if st.pending != "" {
+		t.Fatalf("pending fallback marker = %q after the rollout, want cleared", st.pending)
+	}
+
+	// Resetting the override with rollout off records the fallback being left.
+	w = do(t, h, http.MethodDelete, "/admin/settings/advanced_model", nil, "boss@x.com")
+	if w.Code != http.StatusOK {
+		t.Fatalf("reset status = %d: %s", w.Code, w.Body.String())
+	}
+	if st.pending != "acme/opus-next" {
+		t.Fatalf("pending fallback marker after reset = %q, want acme/opus-next", st.pending)
+	}
+}
+
 type failingPendingFallbackStore struct {
 	*fakeChatStore
 	pending    string
