@@ -449,7 +449,8 @@ func (s *Server) handleConversationDelete(w http.ResponseWriter, r *http.Request
 		writeConversationMutationError(w, r, err)
 		return
 	}
-	s.enforceMultiplayerRevocation(r.Context(), id, &store.Conversation{UserEmail: user}, nil)
+	// The delete ran to its end even if the client went away; so does this.
+	s.enforceMultiplayerRevocation(context.WithoutCancel(r.Context()), id, &store.Conversation{UserEmail: user}, nil)
 	s.removeConversationPrivateStash(id)
 	// Reclaim the conversation's persistent run_python sandbox (#213), if any,
 	// and its in-memory session pre-approvals (#300).

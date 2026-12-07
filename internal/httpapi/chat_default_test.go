@@ -892,6 +892,9 @@ func (s *fakeChatStore) DeleteAllUnpinned(context.Context, string, []string) ([]
 	s.deleteAllUnpinned++
 	return nil, nil
 }
+func (s *fakeChatStore) CancelConversationsQueuedWork(context.Context, []string) ([]string, []store.UIAutoSubmit, error) {
+	return nil, nil, nil
+}
 func (s *fakeChatStore) BulkPatch(_ context.Context, _ string, ids []string, _ *bool, _ []string) (int, error) {
 	return len(ids), nil
 }

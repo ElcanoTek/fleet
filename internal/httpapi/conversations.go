@@ -184,7 +184,10 @@ func (s *Server) listOrCreateConversations(w http.ResponseWriter, r *http.Reques
 		// Every mode deletes only the caller's own chats, and stops what is
 		// running in them first (deleteOwnConversations): the set is read,
 		// or for the targeted mode its ownership checked, before anything is
-		// stopped.
+		// stopped. Once the chats are deleted, the clean-up after runs to its
+		// end on cleanupCtx even if the client has gone: the delete itself
+		// does (deleteOwnConversations), and a clean-up on a cancelled
+		// context would read every chat it looks up as failed.
 		var req struct {
 			ConversationIDs []string `json:"conversation_ids"`
 			AllMatching     bool     `json:"all_matching"`
@@ -224,8 +227,9 @@ func (s *Server) listOrCreateConversations(w http.ResponseWriter, r *http.Reques
 				writeInternalError(w, r, err)
 				return
 			}
-			s.reconcileAllMultiplayerAccess(r.Context(), priorIDs...)
-			s.sweepOrphanPrivateWorkspaceStashes(r.Context())
+			cleanupCtx := context.WithoutCancel(r.Context())
+			s.reconcileAllMultiplayerAccess(cleanupCtx, priorIDs...)
+			s.sweepOrphanPrivateWorkspaceStashes(cleanupCtx)
 			writeJSON(w, r, map[string]any{"deleted": len(deleted)})
 		case len(req.ConversationIDs) > 0:
 			// Targeted bulk delete by explicit ID list.
@@ -261,8 +265,9 @@ func (s *Server) listOrCreateConversations(w http.ResponseWriter, r *http.Reques
 			// Reclaim each deleted conversation's persistent run_python sandbox
 			// (#213). The filter-based bulk paths (DeleteAllMatching /
 			// DeleteAllUnpinned) leave theirs to the pool's idle reaper.
+			cleanupCtx := context.WithoutCancel(r.Context())
 			for _, cid := range req.ConversationIDs {
-				s.enforceMultiplayerRevocation(r.Context(), cid, &store.Conversation{UserEmail: user}, nil)
+				s.enforceMultiplayerRevocation(cleanupCtx, cid, &store.Conversation{UserEmail: user}, nil)
 				s.removeConversationPrivateStash(cid)
 				s.releasePersistentSandbox(cid)
 				s.sessionApprovals.Forget(cid)
@@ -283,8 +288,9 @@ func (s *Server) listOrCreateConversations(w http.ResponseWriter, r *http.Reques
 				writeInternalError(w, r, err)
 				return
 			}
-			s.reconcileAllMultiplayerAccess(r.Context(), priorIDs...)
-			s.sweepOrphanPrivateWorkspaceStashes(r.Context())
+			cleanupCtx := context.WithoutCancel(r.Context())
+			s.reconcileAllMultiplayerAccess(cleanupCtx, priorIDs...)
+			s.sweepOrphanPrivateWorkspaceStashes(cleanupCtx)
 			writeJSON(w, r, map[string]any{"deleted": len(deleted)})
 		}
 	case http.MethodPost:

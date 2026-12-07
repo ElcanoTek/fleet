@@ -496,6 +496,7 @@ type chatStore interface {
 	PauseUIAutoSubmits(ctx context.Context, convID, callID string) ([]store.UIAutoSubmit, error)
 	CancelPendingUIAutoSubmits(ctx context.Context, convID, callID string) ([]store.UIAutoSubmit, error)
 	CancelActiveUIAutoSubmits(ctx context.Context, convID, callID string) ([]store.UIAutoSubmit, int, error)
+	CancelConversationsQueuedWork(ctx context.Context, convIDs []string) ([]string, []store.UIAutoSubmit, error)
 	SweepAndEnqueueDueUIAutoSubmits(ctx context.Context, nowMs int64, limit, maxPending int) ([]store.SweptUIAutoSubmit, error)
 }
 

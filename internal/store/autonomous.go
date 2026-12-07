@@ -481,6 +481,95 @@ func (s *Store) CancelActiveUIAutoSubmits(ctx context.Context, convID, callID st
 	return cancelledRows, qCount, nil
 }
 
+// CancelConversationsQueuedWork cancels, in one transaction, everything still
+// waiting to run in convIDs: every queued input (a patrol or timer run among
+// them), an auto-submit's input whose launch has not started (the rows
+// cancelActiveUIAutoSubmitsTx takes), and every pending, paused or just-fired
+// auto-submit. The owner's delete calls it for the chats it is about to remove
+// (internal/httpapi conversation_removal.go). Unlike a Stop
+// (CancelQueuedInputs) it has no acceptance boundary: nothing in a chat being
+// deleted is to run. The conversations are locked in id order first, as
+// CancelActiveUIAutoSubmits locks its one, so an auto-submit sweep enqueueing
+// into one of them either committed before or waits and enqueues after; a
+// row enqueued after is not launched (the delete refuses its turn, or the
+// drain finds the chat gone). It returns the conversations whose queue changed
+// and the auto-submits it cancelled.
+func (s *Store) CancelConversationsQueuedWork(ctx context.Context, convIDs []string) (queueChanged []string, autoSubmits []UIAutoSubmit, err error) {
+	if len(convIDs) == 0 {
+		return nil, nil, nil
+	}
+	nowMs := time.Now().UnixMilli()
+	nowSec := nowMs / 1000
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if _, err := tx.ExecContext(ctx,
+		`SELECT id FROM conversations WHERE id = ANY($1) ORDER BY id FOR UPDATE`, convIDs); err != nil {
+		return nil, nil, err
+	}
+	changed := map[string]bool{}
+	cancelledAutoIDs := []string{}
+	qRows, err := tx.QueryContext(ctx,
+		`UPDATE chat.chat_input_queue
+		    SET state = 'cancelled', updated_at = $2
+		  WHERE conversation_id = ANY($1)
+		    AND (state = 'queued' OR (state = 'running' AND client_input_id LIKE $3 AND turn_id LIKE $4))
+		 RETURNING conversation_id, client_input_id`,
+		convIDs, nowSec, UIAutoSubmitClientInputPrefix+"%", ClaimTurnPrefix+"%",
+	)
+	if err != nil {
+		return nil, nil, err
+	}
+	for qRows.Next() {
+		var convID, cid string
+		if serr := qRows.Scan(&convID, &cid); serr != nil {
+			_ = qRows.Close()
+			return nil, nil, serr
+		}
+		changed[convID] = true
+		if id := strings.TrimPrefix(cid, UIAutoSubmitClientInputPrefix); id != "" && id != cid {
+			cancelledAutoIDs = append(cancelledAutoIDs, id)
+		}
+	}
+	if rerr := qRows.Err(); rerr != nil {
+		_ = qRows.Close()
+		return nil, nil, rerr
+	}
+	_ = qRows.Close()
+
+	rows, err := tx.QueryContext(ctx,
+		`UPDATE chat.ui_autosubmits
+		    SET status = 'cancelled', updated_at_ms = $1
+		  WHERE conversation_id = ANY($2)
+		    AND (status IN ('pending', 'paused') OR (status = 'fired' AND id = ANY($3::text[])))
+		 RETURNING `+uiAutoSubmitSelectCols,
+		nowMs, convIDs, cancelledAutoIDs,
+	)
+	if err != nil {
+		return nil, nil, err
+	}
+	autoSubmits, err = scanUIAutoSubmitRows(rows)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, nil, err
+	}
+	for i := range autoSubmits {
+		autoSubmits[i] = autoSubmits[i].WithRemainingMs(nowMs)
+	}
+	for _, id := range convIDs {
+		if changed[id] {
+			queueChanged = append(queueChanged, id)
+			delete(changed, id)
+		}
+	}
+	return queueChanged, autoSubmits, nil
+}
+
 func cancelActiveUIAutoSubmitsTx(ctx context.Context, tx *sql.Tx, convID, callID string, nowMs int64) ([]UIAutoSubmit, int, error) {
 	nowSec := nowMs / 1000
 	var (

@@ -464,8 +464,21 @@ func (s *Server) finishAdminRequest(ctx context.Context, st adminChatStore, r st
 // administrator: cancel the running turn, then the queued inputs and the
 // chat's auto-submits. It reports whether a turn was running.
 func (s *Server) adminStopConversation(ctx context.Context, convID string) bool {
-	_, running := s.beginOwnerStop(ctx, convID, "admin stop")
-	s.endStopSweep(convID)
+	epoch, entry, running := s.beginStopSweep(convID)
+	defer s.endStopSweep(convID)
+	if running {
+		entry.cancel()
+	}
+	qctx, qcancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer qcancel()
+	if n, err := s.store.CancelQueuedInputs(qctx, "", convID, epoch); err != nil {
+		logging.From(ctx).Error("admin stop: cancel queued inputs failed", "conv_id", safe.LogSafe(convID), "err", safe.LogSafe(err.Error()))
+	} else if n > 0 {
+		s.emitQueueUpdate(qctx, "", convID)
+	}
+	if err := s.cancelConversationAutoSubmitsErr(qctx, convID); err != nil {
+		logging.From(ctx).Error("admin stop: cancel auto-submits failed", "conv_id", safe.LogSafe(convID), "err", safe.LogSafe(err.Error()))
+	}
 	return running
 }
 

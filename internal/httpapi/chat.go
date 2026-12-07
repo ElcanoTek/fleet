@@ -1697,11 +1697,12 @@ func (s *Server) appendTurnApprovalModeContext(ctx context.Context, injectedCont
 // of the chat (docs/CHAT-TRANSFER.md), or a delete of it
 // (conversation_removal.go), that lands between the moment the conversation
 // was loaded and the moment the turn registers. It records the
-// conversation's ownership and removal epochs on the steer mailbox;
-// registerTurnGated refuses the turn if a transfer or a delete has bumped one
-// since. A chat this process has transferred or deleted before is also
-// re-read, in case that committed before the epochs were recorded. A chat
-// neither transferred nor deleted here costs two map reads.
+// conversation's ownership epoch on the steer mailbox (the delete count is
+// recorded by revalidateMultiplayerTurnAccess); registerTurnGated refuses the
+// turn if a transfer or a delete has happened since. A chat this process has
+// transferred or deleted before is also re-read, in case that committed
+// before they were recorded. A chat neither transferred nor deleted here
+// costs two map reads.
 func (s *Server) revalidateOwnerTurnAccess(
 	ctx context.Context,
 	user string,
@@ -1712,11 +1713,10 @@ func (s *Server) revalidateOwnerTurnAccess(
 	fail func(int, error),
 ) bool {
 	epoch := s.currentOwnershipEpoch(conv.ID)
-	removal := s.currentRemovalEpoch(conv.ID)
 	if steer != nil {
-		steer.ownerChecked, steer.ownerEpoch, steer.removalEpoch = true, epoch, removal
+		steer.ownerChecked, steer.ownerEpoch = true, epoch
 	}
-	if epoch == 0 && removal == 0 {
+	if epoch == 0 && !s.removedHere(conv.ID) {
 		return true
 	}
 	rechecked, err := s.getOwnedOrMultiplayerConversation(ctx, user, conv.ID)
@@ -1810,6 +1810,13 @@ func (s *Server) revalidateMultiplayerTurnAccess(
 	releaseSlot func(),
 	fail func(int, error),
 ) bool {
+	if steer != nil {
+		// Read before the chat is re-read below (or, for the owner, before
+		// revalidateOwnerTurnAccess decides whether to): a delete that ends
+		// after this refuses the registration, one that ended before is
+		// found by the re-read (conversation_removal.go).
+		steer.removalSeen = s.currentRemovalSeq()
+	}
 	if conv == nil || conv.UserEmail == "" {
 		return true
 	}

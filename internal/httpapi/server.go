@@ -183,12 +183,16 @@ type Server struct {
 	decidingApprovals map[string]int
 	transferring      map[string]bool
 	// removing counts the owner's deletes under way per conversation
-	// (beginConversationRemoval): no turn registers for one. removalEpochs
-	// counts the deletes this process has made of each conversation; an
-	// owner's submission admitted before one is refused at registration.
-	// Both guarded by inflightMu; see conversation_removal.go.
+	// (beginConversationRemoval): no turn registers for one. removalSeq
+	// counts the deletes this process has made; removedSeq holds, for each
+	// conversation deleted within removalMemory, the count at its delete
+	// (removals, oldest first, is how they are forgotten), so a submission
+	// admitted before the delete is refused at registration. All guarded by
+	// inflightMu; see conversation_removal.go.
 	removing           map[string]int
-	removalEpochs      map[string]uint64
+	removalSeq         uint64
+	removedSeq         map[string]uint64
+	removals           []removalRecord
 	workspaceLocks     keyedLocks
 	workspaceSwapLocks keyedLocks
 	// sharedFilesMu serializes shared-file-library staging (upload/rename/

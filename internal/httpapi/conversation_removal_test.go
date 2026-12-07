@@ -3,11 +3,13 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -36,7 +38,10 @@ func (o *deleteOrderStore) recorded() []string {
 	return append([]string(nil), o.events...)
 }
 
+// CommitTurnHistory takes 100ms before it writes, so a delete that did not
+// wait for the stopped turn would reliably go first.
 func (o *deleteOrderStore) CommitTurnHistory(ctx context.Context, convID, turnID string, entries []agent.HistoryEntry) ([]int64, error) {
+	time.Sleep(100 * time.Millisecond)
 	ids, err := o.chatStore.CommitTurnHistory(ctx, convID, turnID, entries)
 	if err != nil {
 		o.record("commit failed")
@@ -326,5 +331,413 @@ func TestNoTurnStartsWhileAChatIsBeingDeleted(t *testing.T) {
 	eng.mu.Unlock()
 	if turns != 0 {
 		t.Fatalf("%d turn(s) started in a chat being deleted", turns)
+	}
+}
+
+// cancelRequestOnDeleteStore ends the caller's request (cancels its context)
+// as the store delete runs: the client went away while its delete was under
+// way. It passes the multiplayer lookups through, so the clean-up after the
+// delete reads the real chats.
+type cancelRequestOnDeleteStore struct {
+	chatStore
+	st     *store.Store
+	cancel context.CancelFunc
+}
+
+func (c *cancelRequestOnDeleteStore) GetConversationOwnerAndMultiplayer(ctx context.Context, id string) (*store.Conversation, error) {
+	return c.st.GetConversationOwnerAndMultiplayer(ctx, id)
+}
+
+func (c *cancelRequestOnDeleteStore) ListActiveMultiplayerAndPendingConversationIDs(ctx context.Context) ([]string, error) {
+	return c.st.ListActiveMultiplayerAndPendingConversationIDs(ctx)
+}
+
+func (c *cancelRequestOnDeleteStore) Delete(ctx context.Context, user, id string) error {
+	c.cancel()
+	return c.chatStore.Delete(ctx, user, id)
+}
+
+func (c *cancelRequestOnDeleteStore) DeleteByIDs(ctx context.Context, user string, ids []string) (int, error) {
+	c.cancel()
+	return c.chatStore.DeleteByIDs(ctx, user, ids)
+}
+
+func (c *cancelRequestOnDeleteStore) DeleteAllUnpinned(ctx context.Context, user string, ids []string) ([]string, error) {
+	c.cancel()
+	return c.chatStore.DeleteAllUnpinned(ctx, user, ids)
+}
+
+func (c *cancelRequestOnDeleteStore) DeleteAllMatching(ctx context.Context, user, label string, ids []string) ([]string, error) {
+	c.cancel()
+	return c.chatStore.DeleteAllMatching(ctx, user, label, ids)
+}
+
+// TestADeleteWhoseRequestEndsEarlyLeavesOtherChatsAlone: a delete runs to
+// its end even if the client goes away, and so does the clean-up after it.
+// That clean-up looks at other people's chats too (the bulk deletes reconcile
+// every Multiplayer chat and every chat with queued work, approvals or a
+// patrol); run on the ended request it read each of them as gone and
+// cancelled Bob's patrol in his own chat when Alice's delete lost its client.
+func TestADeleteWhoseRequestEndsEarlyLeavesOtherChatsAlone(t *testing.T) {
+	t.Parallel()
+
+	type deleteReq struct {
+		name string
+		path string
+		body func(aliceConv string) string
+		code int
+	}
+	deletes := []deleteReq{
+		{"chat", "/conversations/", nil, http.StatusNoContent},
+		{"selected chats", "/conversations", func(id string) string {
+			return `{"conversation_ids":["` + id + `"],"confirm":true}`
+		}, http.StatusOK},
+		{"all matching", "/conversations", func(string) string { return `{"all_matching":true,"confirm":true}` }, http.StatusOK},
+		{"temporary chats", "/conversations", nil, http.StatusOK},
+	}
+	for _, d := range deletes {
+		t.Run(d.name, func(t *testing.T) {
+			t.Parallel()
+			s := serverFixture(t)
+			seedUsers(t, s, "alice@x.com", "bob@x.com")
+			st := s.concreteStore(t)
+			ctx := context.Background()
+			aliceConv, err := st.CreateConversation(ctx, "alice@x.com", "tmp", "victoria", "openrouter/auto", false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			bobConv, err := st.CreateConversation(ctx, "bob@x.com", "bob's", "victoria", "openrouter/auto", false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			sc, err := st.CreateChatSchedule(ctx, store.ChatScheduleInput{ConversationID: bobConv.ID, UserEmail: "bob@x.com", Title: "Bob patrol", Prompt: "Scan.", CronExpr: "30 6 * * 1-5"})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			path := d.path
+			if d.body == nil && d.code == http.StatusNoContent {
+				path += aliceConv.ID
+			}
+			var body string
+			if d.body != nil {
+				body = d.body(aliceConv.ID)
+			}
+			reqCtx, cancel := context.WithCancel(gatewayContext(path, "alice@x.com"))
+			defer cancel()
+			s.store = &cancelRequestOnDeleteStore{chatStore: s.store, st: st, cancel: cancel}
+			req := httptest.NewRequestWithContext(reqCtx, http.MethodDelete, path, strings.NewReader(body))
+			if body != "" {
+				req.Header.Set("Content-Type", "application/json")
+			}
+			w := httptest.NewRecorder()
+			s.Routes().ServeHTTP(w, req)
+			if w.Code != d.code {
+				t.Fatalf("Alice's delete: status %d, want %d: %s", w.Code, d.code, w.Body.String())
+			}
+			if c, _ := st.Get(ctx, "alice@x.com", aliceConv.ID); c != nil {
+				t.Fatal("Alice's chat was not deleted")
+			}
+			scheds, err := st.ListChatSchedules(ctx, "bob@x.com", bobConv.ID, true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, got := range scheds {
+				if got.ID == sc.ID && got.Status != "active" {
+					t.Fatalf("Bob's patrol in his own chat is %q after Alice's delete lost its client", got.Status)
+				}
+			}
+		})
+	}
+}
+
+// failingLookupStore fails the owner lookup (ownerErr) or the roster lookup
+// (rosterErr) of the multiplayer reconcile; with neither set it reports the
+// real chat as a Multiplayer one.
+type failingLookupStore struct {
+	chatStore
+	st        *store.Store
+	ownerErr  error
+	rosterErr error
+}
+
+func (f *failingLookupStore) GetConversationOwnerAndMultiplayer(ctx context.Context, id string) (*store.Conversation, error) {
+	if f.ownerErr != nil {
+		return nil, f.ownerErr
+	}
+	c, err := f.st.GetConversationOwnerAndMultiplayer(ctx, id)
+	if c != nil {
+		c.Multiplayer = true
+	}
+	return c, err
+}
+
+func (f *failingLookupStore) ListMultiplayerRoster(context.Context, string, string) ([]string, error) {
+	return nil, f.rosterErr
+}
+
+// TestAFailedLookupLeavesTheChatAsItIs: the Multiplayer reconcile that many
+// requests run after they change access (a delete, a team or account change)
+// treats a chat it finds gone as gone, cancelling everything in it. A failed
+// lookup — the database erring, or the request having ended — is not "gone":
+// the chat, its patrol and the participants' queued messages stay as they
+// were.
+func TestAFailedLookupLeavesTheChatAsItIs(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name  string
+		setup func(s *Server, st *store.Store) context.Context
+	}{
+		{"owner lookup fails", func(s *Server, st *store.Store) context.Context {
+			s.store = &failingLookupStore{chatStore: s.store, st: st, ownerErr: errors.New("database unavailable")}
+			return context.Background()
+		}},
+		{"request ended", func(*Server, *store.Store) context.Context {
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+			return ctx
+		}},
+		{"roster lookup fails", func(s *Server, st *store.Store) context.Context {
+			s.store = &failingLookupStore{chatStore: s.store, st: st, rosterErr: errors.New("database unavailable")}
+			return context.Background()
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			s := serverFixture(t)
+			seedUsers(t, s, "bob@x.com", "carol@x.com")
+			st := s.concreteStore(t)
+			ctx := context.Background()
+			bobConv, err := st.CreateConversation(ctx, "bob@x.com", "bob's", "victoria", "openrouter/auto", false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			sc, err := st.CreateChatSchedule(ctx, store.ChatScheduleInput{ConversationID: bobConv.ID, UserEmail: "bob@x.com", Title: "Bob patrol", Prompt: "Scan.", CronExpr: "30 6 * * 1-5"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := st.EnqueueInput(ctx, store.InputQueueRow{
+				ID: "q-carol", ConversationID: bobConv.ID, UserEmail: "carol@x.com", ClientInputID: "cli-carol",
+				Message: "carol's question", Attachments: "[]", Mode: store.InputModeQueued,
+			}); err != nil {
+				t.Fatal(err)
+			}
+
+			s.reconcileAllMultiplayerAccess(tc.setup(s, st), bobConv.ID)
+
+			scheds, err := st.ListChatSchedules(ctx, "bob@x.com", bobConv.ID, true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, got := range scheds {
+				if got.ID == sc.ID && got.Status != "active" {
+					t.Fatalf("Bob's patrol is %q after a failed lookup", got.Status)
+				}
+			}
+			items, err := st.ListQueuedInputs(ctx, "", bobConv.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(items) != 1 || items[0].State != store.InputStateQueued {
+				t.Fatalf("Carol's queued message after a failed lookup: %+v, want it still queued", items)
+			}
+		})
+	}
+}
+
+// countingCancelStore counts the calls that cancel a chat's queued work.
+type countingCancelStore struct {
+	chatStore
+	batched, perChat atomic.Int64
+}
+
+func (c *countingCancelStore) CancelConversationsQueuedWork(ctx context.Context, ids []string) ([]string, []store.UIAutoSubmit, error) {
+	c.batched.Add(1)
+	return c.chatStore.CancelConversationsQueuedWork(ctx, ids)
+}
+
+func (c *countingCancelStore) CancelQueuedInputs(ctx context.Context, user, convID string, upTo int64) (int, error) {
+	c.perChat.Add(1)
+	return c.chatStore.CancelQueuedInputs(ctx, user, convID, upTo)
+}
+
+func (c *countingCancelStore) CancelActiveUIAutoSubmits(ctx context.Context, convID, callID string) ([]store.UIAutoSubmit, int, error) {
+	c.perChat.Add(1)
+	return c.chatStore.CancelActiveUIAutoSubmits(ctx, convID, callID)
+}
+
+// TestDeletingIdleChatsIsOneCancellation: a bulk delete of chats with nothing
+// running in them cancels their queued work in one statement (which soft
+// delete still needs: the rows stay), not a Stop per chat, and leaves no Stop
+// state behind for them.
+func TestDeletingIdleChatsIsOneCancellation(t *testing.T) {
+	t.Parallel()
+
+	const user = "alice@x.com"
+	s := serverFixture(t)
+	seedUsers(t, s, user)
+	st := s.concreteStore(t)
+	st.SetSoftDelete(true)
+	var ids []string
+	for i := 0; i < 5; i++ {
+		c, err := st.CreateConversation(t.Context(), user, "tmp", "victoria", "openrouter/auto", false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, c.ID)
+	}
+	if _, _, err := st.EnqueueInput(t.Context(), store.InputQueueRow{
+		ID: "q-1", ConversationID: ids[0], UserEmail: user, ClientInputID: "cli-q-1",
+		Message: "queued work", Attachments: "[]", Mode: store.InputModeQueued,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	counting := &countingCancelStore{chatStore: s.store}
+	s.store = counting
+
+	w := do(t, s.Routes(), http.MethodDelete, "/conversations", nil, user)
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"deleted":5`) {
+		t.Fatalf("delete: %d %s, want 5 deleted", w.Code, w.Body.String())
+	}
+	if b, p := counting.batched.Load(), counting.perChat.Load(); b != 1 || p != 0 {
+		t.Fatalf("cancellations: %d batched, %d per chat; want 1 and 0", b, p)
+	}
+	items, err := st.ListQueuedInputs(t.Context(), user, ids[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, it := range items {
+		if it.State == store.InputStateQueued {
+			t.Fatalf("a queued input outlived the soft delete: %+v", it)
+		}
+	}
+	s.inflightMu.Lock()
+	defer s.inflightMu.Unlock()
+	for _, id := range ids {
+		if _, ok := s.stopEpochs[id]; ok {
+			t.Fatal("an idle chat got a Stop boundary")
+		}
+		if _, ok := s.stopSweepGens[id]; ok {
+			t.Fatal("an idle chat got a Stop generation")
+		}
+		if s.stopSweeps[id] != 0 || s.removing[id] != 0 {
+			t.Fatal("the delete left a hold on a chat")
+		}
+	}
+}
+
+// TestRemovedChatsAreForgottenAfterAnHour: what the process remembers of the
+// chats it deleted is dropped after removalMemory, oldest first, except a
+// chat deleted again since; a delete that deleted nothing leaves nothing.
+func TestRemovedChatsAreForgottenAfterAnHour(t *testing.T) {
+	t.Parallel()
+
+	s := &Server{}
+	end := func(ids, deleted []string) {
+		(&conversationRemoval{s: s, ids: ids}).end(deleted)
+	}
+	age := func(i int) {
+		s.inflightMu.Lock()
+		s.removals[i].at = time.Now().Add(-2 * removalMemory)
+		s.inflightMu.Unlock()
+	}
+
+	end([]string{"a"}, []string{"a"})
+	end([]string{"b"}, []string{"b"})
+	age(0)
+	end([]string{"c"}, nil)
+	if s.removedHere("a") || !s.removedHere("b") || s.removedHere("c") {
+		t.Fatalf("remembered a=%v b=%v c=%v, want only b", s.removedHere("a"), s.removedHere("b"), s.removedHere("c"))
+	}
+	// b is deleted again (its ID came back): forgetting its first delete
+	// keeps the second.
+	end([]string{"b"}, []string{"b"})
+	age(0)
+	end(nil, nil)
+	if !s.removedHere("b") || len(s.removals) != 1 {
+		t.Fatalf("after b's first delete was forgotten: remembered %v, %d records; want b and 1", s.removedHere("b"), len(s.removals))
+	}
+	if len(s.removing) != 0 {
+		t.Fatalf("marks left: %v", s.removing)
+	}
+}
+
+// TestADeleteThatFailsHalfwayLeavesTheChatUsable: the marks and holds a
+// delete puts on a chat are released however it ends, even by a panic in the
+// store delete, so the chat can still start a turn.
+func TestADeleteThatFailsHalfwayLeavesTheChatUsable(t *testing.T) {
+	t.Parallel()
+
+	const user = "alice@x.com"
+	s := serverFixture(t)
+	seedUsers(t, s, user)
+	conv, err := s.store.CreateConversation(t.Context(), user, "q", "victoria", "openrouter/auto", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	eng := &gatedEngine{started: make(chan struct{}, 4), release: make(chan struct{}, 4)}
+	s.agent = eng
+	t.Cleanup(func() { eng.release <- struct{}{}; eng.release <- struct{}{} })
+	go postChatJSON(t, s, user, map[string]any{"message": "long task", "conversation_id": conv.ID})
+	<-eng.started
+
+	func() {
+		defer func() { _ = recover() }()
+		_, _ = s.deleteOwnConversations(t.Context(), []string{conv.ID}, func(context.Context) ([]string, error) {
+			panic("store delete failed")
+		})
+	}()
+	if s.stopSweepPending(conv.ID) || s.removedForTurn(conv.ID, nil) {
+		t.Fatal("the failed delete left the chat held")
+	}
+	waitFor(t, "the stopped turn to finish", func() bool {
+		e, ok := s.getInflight(conv.ID)
+		return ok && !e.finishedAt.IsZero()
+	})
+	go postChatJSON(t, s, user, map[string]any{"message": "again", "conversation_id": conv.ID})
+	select {
+	case <-eng.started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("no turn started in the chat after the failed delete")
+	}
+}
+
+// TestADeleteRefusesAParticipantsTurnAdmittedBeforeIt: a participant's
+// message whose access was checked before the owner deleted the chat does not
+// start a turn after the delete, even before the delete's clean-up has moved
+// the chat's Multiplayer epoch.
+func TestADeleteRefusesAParticipantsTurnAdmittedBeforeIt(t *testing.T) {
+	t.Parallel()
+
+	st := newFakeChatStore()
+	srv := newDefaultChatServer(t, &fakeEngine{}, st)
+	conv, err := st.CreateConversation(t.Context(), "alice@reklaim.com", "q", "victoria", "openrouter/auto", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.mu.Lock()
+	st.convs[conv.ID].Multiplayer = true
+	st.mu.Unlock()
+
+	steer := &steerMailbox{user: "bob@reklaim.com", owner: conv.UserEmail}
+	if !srv.revalidateMultiplayerTurnAccess(t.Context(), "bob@reklaim.com", conv, steer, nil, nil, func(code int, err error) {
+		t.Fatalf("participant's access check: %d %v", code, err)
+	}) {
+		t.Fatal("participant's access check refused")
+	}
+	if _, err := srv.deleteOwnConversations(t.Context(), []string{conv.ID}, func(ctx context.Context) ([]string, error) {
+		return []string{conv.ID}, st.Delete(ctx, conv.UserEmail, conv.ID)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	_, _, token, ok, swept := srv.registerTurnChecked(conv.ID, conv.UserEmail, func() {}, steer, nil, "")
+	if ok {
+		srv.finishTurn(conv.ID, token)
+		t.Fatal("a participant's turn admitted before the delete registered in the deleted chat")
+	}
+	if !swept {
+		t.Fatal("the refusal was not reported as the chat going away")
 	}
 }
