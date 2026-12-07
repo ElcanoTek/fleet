@@ -21,6 +21,7 @@ type fakeSettingsService struct {
 	values  map[string]string // key → override
 	dflt    map[string]string
 	SetHook func(key, val string)
+	SetErr  error // when set, Set fails with it and stores nothing
 }
 
 func newFakeSettingsService() *fakeSettingsService {
@@ -59,6 +60,9 @@ func (f *fakeSettingsService) Set(_ context.Context, key, value, _ string) (sett
 	}
 	if value == "junk" {
 		return settings.Resolved{}, fmt.Errorf("%w: junk", settings.ErrInvalidValue)
+	}
+	if f.SetErr != nil {
+		return settings.Resolved{}, f.SetErr
 	}
 	f.values[key] = value
 	if f.SetHook != nil {

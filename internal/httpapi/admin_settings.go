@@ -109,9 +109,14 @@ func (s *Server) writeAdminSettingItem(w http.ResponseWriter, r *http.Request, k
 	}
 	prevFallback := agentcore.CurrentFallbackModel()
 	prevTask := agentcore.CurrentTaskModel()
-	if key == "advanced_model" && wantRollout {
+	// Record the outgoing fallback even when this save does not roll out:
+	// chats and task primaries stay pinned to it until a later rollout of
+	// this tier, which needs it to know what to move.
+	var undoPending func(context.Context) error
+	if key == "advanced_model" {
 		if normVal, verr := validateRolloutModelSlug(key, value); verr == nil {
-			if perr := s.preparePendingFallbackBeforeTierWriteLocked(ctx, prevFallback, normVal); perr != nil {
+			var perr error
+			if undoPending, perr = s.preparePendingFallbackBeforeTierWriteLocked(ctx, prevFallback, normVal); perr != nil {
 				writeInternalError(w, r, perr)
 				return
 			}
@@ -119,16 +124,11 @@ func (s *Server) writeAdminSettingItem(w http.ResponseWriter, r *http.Request, k
 	}
 	resolved, err := s.workspaceSettings.Set(ctx, key, value, userFromCtx(ctx))
 	if err != nil {
+		undoPendingFallbackLocked(ctx, undoPending, err)
 		httpErrorForSetting(w, r, err)
 		return
 	}
 	if !wantRollout {
-		if key == "advanced_model" {
-			if cerr := s.clearPendingFallbackFromLocked(ctx); cerr != nil {
-				writeInternalError(w, r, cerr)
-				return
-			}
-		}
 		writeJSON(w, r, resolved)
 		return
 	}
@@ -153,7 +153,10 @@ func (s *Server) resetAdminSettingItem(w http.ResponseWriter, r *http.Request, k
 	}
 	prevFallback := agentcore.CurrentFallbackModel()
 	prevTask := agentcore.CurrentTaskModel()
-	if key == "advanced_model" && wantRollout {
+	// As in writeAdminSettingItem: record the outgoing fallback with or
+	// without a rollout.
+	var undoPending func(context.Context) error
+	if key == "advanced_model" {
 		snap, serr := s.workspaceSettings.Snapshot(ctx)
 		if serr != nil {
 			writeInternalError(w, r, serr)
@@ -166,23 +169,19 @@ func (s *Server) resetAdminSettingItem(w http.ResponseWriter, r *http.Request, k
 				break
 			}
 		}
-		if perr := s.preparePendingFallbackBeforeTierWriteLocked(ctx, prevFallback, resetDefault); perr != nil {
+		var perr error
+		if undoPending, perr = s.preparePendingFallbackBeforeTierWriteLocked(ctx, prevFallback, resetDefault); perr != nil {
 			writeInternalError(w, r, perr)
 			return
 		}
 	}
 	resolved, err := s.workspaceSettings.Reset(ctx, key, userFromCtx(ctx))
 	if err != nil {
+		undoPendingFallbackLocked(ctx, undoPending, err)
 		httpErrorForSetting(w, r, err)
 		return
 	}
 	if !wantRollout {
-		if key == "advanced_model" {
-			if cerr := s.clearPendingFallbackFromLocked(ctx); cerr != nil {
-				writeInternalError(w, r, cerr)
-				return
-			}
-		}
 		writeJSON(w, r, resolved)
 		return
 	}

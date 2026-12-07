@@ -12,6 +12,7 @@ import (
 	"github.com/ElcanoTek/fleet/internal/logging"
 	"github.com/ElcanoTek/fleet/internal/safe"
 	"github.com/ElcanoTek/fleet/internal/sched/models"
+	"github.com/ElcanoTek/fleet/internal/settings"
 )
 
 type rolloutPendingFallbackStore interface {
@@ -552,22 +553,48 @@ func (s *Server) rolloutAfterSettingChangeLocked(ctx context.Context, key, prevF
 	return &res, nil, nil
 }
 
-func (s *Server) preparePendingFallbackBeforeTierWriteLocked(ctx context.Context, prevFallback, targetFallback string) error {
+// preparePendingFallbackBeforeTierWriteLocked records the fallback that
+// writing targetFallback replaces. When that changed the stored marker, undo
+// puts the earlier one back, for a tier write that then fails.
+func (s *Server) preparePendingFallbackBeforeTierWriteLocked(ctx context.Context, prevFallback, targetFallback string) (undo func(context.Context) error, err error) {
 	pending, err := s.loadPendingFallbackFromLocked(ctx)
 	if err != nil {
-		return fmt.Errorf("read pending fallback rollout state: %w", err)
+		return nil, fmt.Errorf("read pending fallback rollout state: %w", err)
 	}
 	curDefault := agentcore.CurrentDefaultModel()
 	fromFallback := prevFallback
 	if pending != "" && pending != targetFallback && pending != curDefault && (fromFallback == "" || fromFallback == targetFallback) {
 		fromFallback = pending
 	}
-	if fromFallback != "" && fromFallback != targetFallback && fromFallback != curDefault {
-		if err := s.savePendingFallbackFromLocked(ctx, fromFallback); err != nil {
-			return fmt.Errorf("save pending fallback rollout state: %w", err)
-		}
+	if fromFallback == "" || fromFallback == targetFallback || fromFallback == curDefault {
+		return nil, nil
 	}
-	return nil
+	if err := s.savePendingFallbackFromLocked(ctx, fromFallback); err != nil {
+		return nil, fmt.Errorf("save pending fallback rollout state: %w", err)
+	}
+	if fromFallback == pending {
+		return nil, nil
+	}
+	return func(ctx context.Context) error {
+		if pending == "" {
+			return s.clearPendingFallbackFromLocked(ctx)
+		}
+		return s.savePendingFallbackFromLocked(ctx, pending)
+	}, nil
+}
+
+// undoPendingFallbackLocked runs a preparePendingFallbackBeforeTierWriteLocked
+// undo after the tier write it prepared for failed, unless the failure may
+// have left the new tier stored: an apply hook whose own undo failed too
+// (a settings.ApplyError with a Compensation).
+func undoPendingFallbackLocked(ctx context.Context, undo func(context.Context) error, writeErr error) {
+	var applyErr *settings.ApplyError
+	if undo == nil || (errors.As(writeErr, &applyErr) && applyErr.Compensation != "") {
+		return
+	}
+	if err := undo(ctx); err != nil {
+		logInternalError(ctx, nil, fmt.Errorf("restore pending fallback rollout state: %w", err), 0)
+	}
 }
 
 func (s *Server) loadPendingFallbackFromLocked(ctx context.Context) (string, error) {

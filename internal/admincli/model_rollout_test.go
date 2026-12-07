@@ -719,3 +719,390 @@ func TestRunModelRollout_FallbackSetRetryPreservesPreviousFallback(t *testing.T)
 		t.Fatalf("expected pending fallback marker cleared after successful retry")
 	}
 }
+
+func TestRunModelRollout_FallbackStagedWithoutRolloutMigratesOnLaterRollout(t *testing.T) {
+	t.Setenv("FLEET_DEFAULT_MODEL", "google/gemini-4-hydrogen")
+	t.Setenv("FLEET_TASK_MODEL", "")
+	t.Setenv("FLEET_ADVANCED_MODEL", "anthropic/claude-opus-5.5")
+	t.Setenv("FLEET_TASK_FALLBACK_MODEL", "")
+	t.Setenv("FLEET_LOCKDOWN_ALLOWED_MODELS", "")
+
+	chatSt := &fakeRolloutChatStore{
+		entries: []store.ConversationModelEntry{
+			{ID: "c-fb", Model: "anthropic/claude-opus-5.5", HasMessages: true},
+			{ID: "c-def", Model: "google/gemini-4-hydrogen", HasMessages: true},
+		},
+	}
+	taskSt := &fakeRolloutTaskStore{}
+	newFB := "x-ai/grok-4"
+	stage := modelRolloutOptions{
+		fallbackModel:     &newFB,
+		setWorkspaceTiers: true,
+		rolloutSet:        true,
+		rollout:           false,
+		offline:           true,
+		notify:            true,
+		noConfirm:         true,
+	}
+	var out, errBuf bytes.Buffer
+
+	// 1. `fleet model set --fallback-model x-ai/grok-4 --rollout=false` writes the
+	// tier only, and records anthropic/claude-opus-5.5 as the fallback whose chats
+	// and tasks have not moved yet.
+	if code := runModelRollout(context.Background(), chatSt, taskSt, &out, &errBuf, stage); code != 0 {
+		t.Fatalf("stage exit=%d stderr=%s", code, errBuf.String())
+	}
+	if chatSt.rolloutCalls != 0 || taskSt.calls != 0 {
+		t.Fatalf("--rollout=false touched chats or tasks: chat calls=%d task calls=%d", chatSt.rolloutCalls, taskSt.calls)
+	}
+	if got := chatSt.settingsWritten["advanced_model"]; got != newFB {
+		t.Fatalf("advanced_model = %q, want %q", got, newFB)
+	}
+	if got := chatSt.settingsWritten["model_rollout_pending_fallback_from"]; got != "anthropic/claude-opus-5.5" {
+		t.Fatalf("pending fallback marker after staging = %q, want anthropic/claude-opus-5.5", got)
+	}
+
+	// 2. Staging the same tier again keeps that marker instead of erasing it.
+	errBuf.Reset()
+	if code := runModelRollout(context.Background(), chatSt, taskSt, &out, &errBuf, stage); code != 0 {
+		t.Fatalf("re-stage exit=%d stderr=%s", code, errBuf.String())
+	}
+	if got := chatSt.settingsWritten["model_rollout_pending_fallback_from"]; got != "anthropic/claude-opus-5.5" {
+		t.Fatalf("pending fallback marker after re-staging = %q, want anthropic/claude-opus-5.5", got)
+	}
+
+	// 3. `fleet model rollout --fallback-model x-ai/grok-4` later moves the chats
+	// and task primaries still pinned to the outgoing fallback.
+	errBuf.Reset()
+	code := runModelRollout(context.Background(), chatSt, taskSt, &out, &errBuf, modelRolloutOptions{
+		fallbackModel: &newFB,
+		notify:        true,
+		noConfirm:     true,
+	})
+	if code != 0 {
+		t.Fatalf("rollout exit=%d stderr=%s", code, errBuf.String())
+	}
+	if chatSt.lastModel != newFB || chatSt.lastFrom != "anthropic/claude-opus-5.5" {
+		t.Fatalf("chat rollout lastModel=%q lastFrom=%q, want %q from anthropic/claude-opus-5.5", chatSt.lastModel, chatSt.lastFrom, newFB)
+	}
+	if taskSt.lastOpts.Model == nil || *taskSt.lastOpts.Model != newFB || taskSt.lastOpts.FromModel != "anthropic/claude-opus-5.5" {
+		t.Fatalf("task rollout = %+v, want primary %q from anthropic/claude-opus-5.5", taskSt.lastOpts, newFB)
+	}
+	if _, stillSet := chatSt.settingsWritten["model_rollout_pending_fallback_from"]; stillSet {
+		t.Fatalf("expected pending fallback marker cleared after the rollout")
+	}
+}
+
+func TestRunModelReset_FallbackWithoutRolloutMigratesOnLaterRollout(t *testing.T) {
+	t.Setenv("FLEET_DEFAULT_MODEL", "google/gemini-4-hydrogen")
+	t.Setenv("FLEET_TASK_MODEL", "")
+	t.Setenv("FLEET_ADVANCED_MODEL", "anthropic/claude-opus-5.5")
+	t.Setenv("FLEET_TASK_FALLBACK_MODEL", "")
+	t.Setenv("FLEET_LOCKDOWN_ALLOWED_MODELS", "")
+
+	chatSt := &fakeRolloutChatStore{
+		entries: []store.ConversationModelEntry{
+			{ID: "c-fb", Model: "x-ai/grok-4", HasMessages: true},
+		},
+		settingsWritten: map[string]string{"advanced_model": "x-ai/grok-4"},
+	}
+	taskSt := &fakeRolloutTaskStore{}
+	var out, errBuf bytes.Buffer
+
+	// 1. `fleet model reset --tier fallback --rollout=false` drops the override
+	// and records x-ai/grok-4 as the fallback whose chats and tasks have not moved.
+	code := runModelReset(context.Background(), chatSt, taskSt, &out, &errBuf, modelResetOptions{
+		tier:      "fallback",
+		rollout:   false,
+		notify:    true,
+		offline:   true,
+		noConfirm: true,
+	})
+	if code != 0 {
+		t.Fatalf("reset exit=%d stderr=%s", code, errBuf.String())
+	}
+	if chatSt.rolloutCalls != 0 || taskSt.calls != 0 {
+		t.Fatalf("--rollout=false touched chats or tasks: chat calls=%d task calls=%d", chatSt.rolloutCalls, taskSt.calls)
+	}
+	if _, exists := chatSt.settingsWritten["advanced_model"]; exists {
+		t.Fatalf("expected advanced_model override removed, got %+v", chatSt.settingsWritten)
+	}
+	if got := chatSt.settingsWritten["model_rollout_pending_fallback_from"]; got != "x-ai/grok-4" {
+		t.Fatalf("pending fallback marker after reset = %q, want x-ai/grok-4", got)
+	}
+
+	// 2. A later fallback rollout of the reverted tier moves what grok-4 left behind.
+	fb := "anthropic/claude-opus-5.5"
+	errBuf.Reset()
+	code = runModelRollout(context.Background(), chatSt, taskSt, &out, &errBuf, modelRolloutOptions{
+		fallbackModel: &fb,
+		notify:        true,
+		noConfirm:     true,
+	})
+	if code != 0 {
+		t.Fatalf("rollout exit=%d stderr=%s", code, errBuf.String())
+	}
+	if chatSt.lastModel != fb || chatSt.lastFrom != "x-ai/grok-4" {
+		t.Fatalf("chat rollout lastModel=%q lastFrom=%q, want %q from x-ai/grok-4", chatSt.lastModel, chatSt.lastFrom, fb)
+	}
+	if taskSt.lastOpts.Model == nil || *taskSt.lastOpts.Model != fb || taskSt.lastOpts.FromModel != "x-ai/grok-4" {
+		t.Fatalf("task rollout = %+v, want primary %q from x-ai/grok-4", taskSt.lastOpts, fb)
+	}
+	if _, stillSet := chatSt.settingsWritten["model_rollout_pending_fallback_from"]; stillSet {
+		t.Fatalf("expected pending fallback marker cleared after the rollout")
+	}
+}
+
+func TestRunModelRollout_StagedDefaultAndFallbackLeaveDefaultChatsForTheDefault(t *testing.T) {
+	t.Setenv("FLEET_DEFAULT_MODEL", "anthropic/claude-opus-5.5")
+	t.Setenv("FLEET_TASK_MODEL", "")
+	t.Setenv("FLEET_ADVANCED_MODEL", "anthropic/claude-opus-5.5")
+	t.Setenv("FLEET_TASK_FALLBACK_MODEL", "")
+	t.Setenv("FLEET_LOCKDOWN_ALLOWED_MODELS", "")
+
+	chatSt := &fakeRolloutChatStore{
+		entries: []store.ConversationModelEntry{{ID: "c-def", Model: "anthropic/claude-opus-5.5", HasMessages: true}},
+	}
+	taskSt := &fakeRolloutTaskStore{}
+	newDefault, newFB := "google/gemini-4-hydrogen", "google/gemini-4-neon"
+	var out, errBuf bytes.Buffer
+
+	// Default and fallback are the same model, and one command stages both:
+	// chats on it are default chats, left for the default rollout.
+	code := runModelRollout(context.Background(), chatSt, taskSt, &out, &errBuf, modelRolloutOptions{
+		model:             &newDefault,
+		fallbackModel:     &newFB,
+		setWorkspaceTiers: true,
+		rolloutSet:        true,
+		rollout:           false,
+		offline:           true,
+		noConfirm:         true,
+	})
+	if code != 0 {
+		t.Fatalf("stage exit=%d stderr=%s", code, errBuf.String())
+	}
+	if got, set := chatSt.settingsWritten["model_rollout_pending_fallback_from"]; set {
+		t.Fatalf("pending fallback marker = %q, want none: the outgoing fallback is the outgoing default", got)
+	}
+
+	// So a later fallback rollout does not move them onto the fallback model.
+	errBuf.Reset()
+	code = runModelRollout(context.Background(), chatSt, taskSt, &out, &errBuf, modelRolloutOptions{
+		fallbackModel: &newFB,
+		notify:        true,
+		noConfirm:     true,
+	})
+	if code != 0 {
+		t.Fatalf("rollout exit=%d stderr=%s", code, errBuf.String())
+	}
+	if chatSt.rolloutCalls != 0 {
+		t.Fatalf("fallback rollout moved default chats: lastModel=%q lastFrom=%q", chatSt.lastModel, chatSt.lastFrom)
+	}
+	if taskSt.lastOpts.Model != nil {
+		t.Fatalf("fallback rollout moved task primaries: %+v", taskSt.lastOpts)
+	}
+}
+
+func TestRunModelRollout_StagedFallbackOnSplitTaskTierMovesTaskPrimaries(t *testing.T) {
+	t.Setenv("FLEET_DEFAULT_MODEL", "anthropic/claude-opus-5.5")
+	t.Setenv("FLEET_TASK_MODEL", "anthropic/claude-sonnet-4-6")
+	t.Setenv("FLEET_ADVANCED_MODEL", "anthropic/claude-opus-5.5")
+	t.Setenv("FLEET_TASK_FALLBACK_MODEL", "")
+	t.Setenv("FLEET_LOCKDOWN_ALLOWED_MODELS", "")
+
+	chatSt := &fakeRolloutChatStore{
+		entries: []store.ConversationModelEntry{{ID: "c-def", Model: "anthropic/claude-opus-5.5", HasMessages: true}},
+	}
+	taskSt := &fakeRolloutTaskStore{}
+	newFB := "google/gemini-4-neon"
+	var out, errBuf bytes.Buffer
+
+	// The fallback equals the default but not the task model: a rollout now
+	// would move task primaries on it (not chats), so staging records it.
+	code := runModelRollout(context.Background(), chatSt, taskSt, &out, &errBuf, modelRolloutOptions{
+		fallbackModel:     &newFB,
+		setWorkspaceTiers: true,
+		rolloutSet:        true,
+		rollout:           false,
+		offline:           true,
+		noConfirm:         true,
+	})
+	if code != 0 {
+		t.Fatalf("stage exit=%d stderr=%s", code, errBuf.String())
+	}
+	if got := chatSt.settingsWritten["model_rollout_pending_fallback_from"]; got != "anthropic/claude-opus-5.5" {
+		t.Fatalf("pending fallback marker = %q, want anthropic/claude-opus-5.5", got)
+	}
+
+	errBuf.Reset()
+	code = runModelRollout(context.Background(), chatSt, taskSt, &out, &errBuf, modelRolloutOptions{
+		fallbackModel: &newFB,
+		notify:        true,
+		noConfirm:     true,
+	})
+	if code != 0 {
+		t.Fatalf("rollout exit=%d stderr=%s", code, errBuf.String())
+	}
+	if taskSt.lastOpts.Model == nil || *taskSt.lastOpts.Model != newFB || taskSt.lastOpts.FromModel != "anthropic/claude-opus-5.5" {
+		t.Fatalf("task rollout = %+v, want primary %q from anthropic/claude-opus-5.5", taskSt.lastOpts, newFB)
+	}
+	if chatSt.rolloutCalls != 0 {
+		t.Fatalf("fallback rollout moved default chats: lastModel=%q lastFrom=%q", chatSt.lastModel, chatSt.lastFrom)
+	}
+	if _, stillSet := chatSt.settingsWritten["model_rollout_pending_fallback_from"]; stillSet {
+		t.Fatalf("expected pending fallback marker cleared after the rollout")
+	}
+}
+
+func TestRunModelRollout_PartialFallbackRolloutKeepsMarkerUntilEverythingMoved(t *testing.T) {
+	t.Setenv("FLEET_DEFAULT_MODEL", "google/gemini-4-hydrogen")
+	t.Setenv("FLEET_TASK_MODEL", "")
+	t.Setenv("FLEET_ADVANCED_MODEL", "anthropic/claude-opus-5.5")
+	t.Setenv("FLEET_TASK_FALLBACK_MODEL", "")
+	t.Setenv("FLEET_LOCKDOWN_ALLOWED_MODELS", "")
+
+	chatSt := &fakeRolloutChatStore{
+		entries: []store.ConversationModelEntry{{ID: "c-fb", Model: "anthropic/claude-opus-5.5", HasMessages: true}},
+	}
+	taskSt := &fakeRolloutTaskStore{}
+	newFB := "x-ai/grok-4"
+	var out, errBuf bytes.Buffer
+	marker := func() string { return chatSt.settingsWritten["model_rollout_pending_fallback_from"] }
+
+	// 1. `fleet model set --fallback-model x-ai/grok-4 --chats=false` moves tasks only.
+	code := runModelRollout(context.Background(), chatSt, taskSt, &out, &errBuf, modelRolloutOptions{
+		fallbackModel:     &newFB,
+		setWorkspaceTiers: true,
+		chatsSet:          true,
+		chats:             false,
+		offline:           true,
+		notify:            true,
+		noConfirm:         true,
+	})
+	if code != 0 {
+		t.Fatalf("set --chats=false exit=%d stderr=%s", code, errBuf.String())
+	}
+	if chatSt.rolloutCalls != 0 {
+		t.Fatalf("--chats=false moved chats")
+	}
+	if got := marker(); got != "anthropic/claude-opus-5.5" {
+		t.Fatalf("marker after --chats=false = %q, want anthropic/claude-opus-5.5", got)
+	}
+
+	// 2. `fleet model rollout --fallback-model x-ai/grok-4 --tasks=false` moves chats only.
+	errBuf.Reset()
+	code = runModelRollout(context.Background(), chatSt, taskSt, &out, &errBuf, modelRolloutOptions{
+		fallbackModel: &newFB,
+		tasksSet:      true,
+		tasks:         false,
+		notify:        true,
+		noConfirm:     true,
+	})
+	if code != 0 {
+		t.Fatalf("rollout --tasks=false exit=%d stderr=%s", code, errBuf.String())
+	}
+	if chatSt.lastModel != newFB || chatSt.lastFrom != "anthropic/claude-opus-5.5" {
+		t.Fatalf("chat rollout lastModel=%q lastFrom=%q, want %q from anthropic/claude-opus-5.5", chatSt.lastModel, chatSt.lastFrom, newFB)
+	}
+	if got := marker(); got != "anthropic/claude-opus-5.5" {
+		t.Fatalf("marker after --tasks=false = %q, want anthropic/claude-opus-5.5", got)
+	}
+
+	// 3. A rollout that reaches chats and tasks clears it.
+	errBuf.Reset()
+	code = runModelRollout(context.Background(), chatSt, taskSt, &out, &errBuf, modelRolloutOptions{
+		fallbackModel: &newFB,
+		notify:        true,
+		noConfirm:     true,
+	})
+	if code != 0 {
+		t.Fatalf("rollout exit=%d stderr=%s", code, errBuf.String())
+	}
+	if got := marker(); got != "" {
+		t.Fatalf("marker after the full rollout = %q, want cleared", got)
+	}
+}
+
+func TestRunModelRollout_FailedTierReloadRestoresPendingFallback(t *testing.T) {
+	t.Setenv("FLEET_DEFAULT_MODEL", "google/gemini-4-hydrogen")
+	t.Setenv("FLEET_TASK_MODEL", "")
+	t.Setenv("FLEET_ADVANCED_MODEL", "")
+	t.Setenv("FLEET_TASK_FALLBACK_MODEL", "")
+	t.Setenv("FLEET_LOCKDOWN_ALLOWED_MODELS", "")
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "fleet serve is down", http.StatusBadGateway)
+	}))
+	defer srv.Close()
+
+	chatSt := &fakeRolloutChatStore{
+		settingsWritten: map[string]string{
+			"advanced_model":                      "anthropic/claude-opus-4.6",
+			"model_rollout_pending_fallback_from": "anthropic/claude-opus-4.5",
+		},
+	}
+	taskSt := &fakeRolloutTaskStore{}
+	newFB := "anthropic/claude-opus-4.7"
+	var out, errBuf bytes.Buffer
+	code := runModelRollout(context.Background(), chatSt, taskSt, &out, &errBuf, modelRolloutOptions{
+		fallbackModel:     &newFB,
+		setWorkspaceTiers: true,
+		rolloutSet:        true,
+		rollout:           false,
+		serverAddr:        srv.URL,
+		adminKey:          "test-admin-key",
+		noConfirm:         true,
+	})
+	if code != 5 {
+		t.Fatalf("exit=%d, want 5 (stderr=%s)", code, errBuf.String())
+	}
+	if got := chatSt.settingsWritten["advanced_model"]; got != "anthropic/claude-opus-4.6" {
+		t.Fatalf("advanced_model = %q, want the rolled-back anthropic/claude-opus-4.6", got)
+	}
+	if got := chatSt.settingsWritten["model_rollout_pending_fallback_from"]; got != "anthropic/claude-opus-4.5" {
+		t.Fatalf("pending fallback marker = %q, want anthropic/claude-opus-4.5 back with the rolled-back tier", got)
+	}
+}
+
+func TestRunModelRollout_FailedTaskAndFallbackSetRetryMovesFallbackChats(t *testing.T) {
+	t.Setenv("FLEET_DEFAULT_MODEL", "google/gemini-4-hydrogen")
+	t.Setenv("FLEET_TASK_MODEL", "anthropic/claude-opus-5.5")
+	t.Setenv("FLEET_ADVANCED_MODEL", "anthropic/claude-opus-5.5")
+	t.Setenv("FLEET_TASK_FALLBACK_MODEL", "")
+	t.Setenv("FLEET_LOCKDOWN_ALLOWED_MODELS", "")
+
+	chatSt := &fakeRolloutChatStore{
+		entries:    []store.ConversationModelEntry{{ID: "c-fb", Model: "anthropic/claude-opus-5.5", HasMessages: true}},
+		rolloutErr: errors.New("chat db down"),
+	}
+	taskSt := &fakeRolloutTaskStore{}
+	newTask, newFB := "anthropic/claude-sonnet-4-6", "google/gemini-4-neon"
+	opts := modelRolloutOptions{
+		taskModel:         &newTask,
+		fallbackModel:     &newFB,
+		setWorkspaceTiers: true,
+		offline:           true,
+		notify:            true,
+		noConfirm:         true,
+	}
+	var out, errBuf bytes.Buffer
+
+	// The task tier and the fallback were the same model. Moving both now
+	// fails at the chat phase: the chats still on the old fallback need the
+	// marker for the retry.
+	if code := runModelRollout(context.Background(), chatSt, taskSt, &out, &errBuf, opts); code != 5 {
+		t.Fatalf("attempt 1 exit=%d, want 5 (stderr=%s)", code, errBuf.String())
+	}
+	if got := chatSt.settingsWritten["model_rollout_pending_fallback_from"]; got != "anthropic/claude-opus-5.5" {
+		t.Fatalf("pending fallback marker = %q, want anthropic/claude-opus-5.5", got)
+	}
+
+	chatSt.rolloutErr = nil
+	errBuf.Reset()
+	if code := runModelRollout(context.Background(), chatSt, taskSt, &out, &errBuf, opts); code != 0 {
+		t.Fatalf("retry exit=%d stderr=%s", code, errBuf.String())
+	}
+	if chatSt.lastModel != newFB || chatSt.lastFrom != "anthropic/claude-opus-5.5" {
+		t.Fatalf("retry chat rollout lastModel=%q lastFrom=%q, want %q from anthropic/claude-opus-5.5", chatSt.lastModel, chatSt.lastFrom, newFB)
+	}
+}
