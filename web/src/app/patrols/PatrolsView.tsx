@@ -744,7 +744,7 @@ function NewPatrolForm({
             />
             {where === "new" ? (
               <span className="text-[0.8rem] text-[var(--color-text-muted)]">
-                {tr("Named after the label, with the Patrol bar on top.")}
+                {tr("Named after the label, with the Patrol bar above the composer.")}
               </span>
             ) : chatsFailed ? (
               <span role="alert" className="text-[0.8rem] text-[var(--color-danger-text)]">

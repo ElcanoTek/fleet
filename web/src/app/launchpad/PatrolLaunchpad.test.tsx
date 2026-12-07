@@ -1,3 +1,5 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 
@@ -13,6 +15,9 @@ vi.mock("@/app/chat/ui/toolsPicker", async (importOriginal) => ({
 
 import { activeMemories, LAUNCHPAD_LAUNCHED_ITEM, PatrolLaunchpad, progressItem, recoveryItem, withMemory } from "./PatrolLaunchpad";
 import { invalidateMe } from "@/app/shared/lib/account";
+import { translate } from "@/app/lib/i18n";
+import es from "@/app/lib/i18n/es.json";
+import pt from "@/app/lib/i18n/pt.json";
 import { jsonResponse, textResponse } from "@/test/fetch";
 
 // The Patrol Launchpad end to end against a stubbed API
@@ -30,8 +35,14 @@ type Opts = {
   alwaysOnLater?: boolean;
   memoriesFail?: boolean;
   hangDraft?: boolean;
-  draft?: "ok" | "fail";
+  // "fail": the model failed (502); "busy": another draft is being written
+  // (429, with the server's reason); "drop": no answer at all.
+  draft?: "ok" | "fail" | "busy" | "drop" | "garbled";
   catalog?: "ok" | "fail";
+  // How many catalog reads fail before they work.
+  catalogFailures?: number;
+  // The catalog's servers, instead of the default three.
+  servers?: unknown[];
   // Results of the catalog reads after the first one (focus refreshes, the
   // launch-time re-read); beyond the list, reads succeed.
   catalogLater?: ("ok" | "fail")[];
@@ -93,6 +104,11 @@ function mockApi(opts: Opts = {}) {
         return textResponse("down", 500);
       }
       if (opts.catalog === "fail") return textResponse("down", 500);
+      if ((opts.catalogFailures ?? 0) > 0) {
+        opts.catalogFailures = (opts.catalogFailures ?? 0) - 1;
+        return textResponse("down", 500);
+      }
+      if (opts.servers) return json({ servers: opts.servers });
       return json({
         servers: [
           { name: "gmail", display_name: "Gmail", description: "Read and search mail", enabled: true },
@@ -136,7 +152,10 @@ function mockApi(opts: Opts = {}) {
     }
     if (url === "/api/patrol-draft" && opts.hangDraft) return new Promise(() => {});
     if (url === "/api/patrol-draft") {
-      if (opts.draft === "fail") return textResponse("busy", 502);
+      if (opts.draft === "fail") return textResponse("the assistant could not draft this patrol; try again or edit the draft yourself", 502);
+      if (opts.draft === "busy") return textResponse("a draft is already being written; wait for it to finish", 429);
+      if (opts.draft === "drop") throw new TypeError("Failed to fetch");
+      if (opts.draft === "garbled") return textResponse("<html>not a draft</html>");
       return json({ title: "Deal & inbox sweep", prompt: "**Mission**\nAI-written.", summary: "Every morning I check." });
     }
     if (url === "/api/conversations" && method === "POST") {
@@ -268,8 +287,8 @@ describe("PatrolLaunchpad", () => {
 
     expect((screen.getByTestId("launchpad-title") as HTMLInputElement).value).toBe("Deals & inbox patrol");
     const prompt = (screen.getByTestId("launchpad-prompt") as HTMLTextAreaElement).value;
-    expect(prompt).toMatch(/\(use Deal Desk\)/);
-    expect(prompt).toMatch(/\(use Gmail\)/);
+    expect(prompt).toMatch(/\. Use Deal Desk\./);
+    expect(prompt).toMatch(/\. Use Gmail\./);
     expect(screen.getByTestId("launchpad-summary").textContent).toContain("Gmail, Deal Desk");
     // Honest about what already exists: the non-negotiable saved earlier.
     expect(screen.getByTestId("launchpad-step-launch").textContent).toContain(
@@ -1353,5 +1372,374 @@ describe("PatrolLaunchpad keyboard and focus", () => {
     fireEvent.focus(window);
     await waitFor(() => expect(screen.queryByRole("link", { name: /Set up/ })).toBeNull());
     await waitFor(() => expectOnHeading("Hook up your tools"));
+  });
+});
+
+// ── QA #2102 (A8–A14): every Launchpad sentence is true and whole ──
+
+describe("PatrolLaunchpad copy", () => {
+  const gmailOnly = [{ name: "gmail", display_name: "Gmail", description: "Read and search mail", enabled: true }];
+  const where = () => screen.getByTestId("launchpad-where").textContent ?? "";
+  const doneText = async () => (await screen.findByTestId("launchpad-done")).parentElement?.textContent ?? "";
+  // Each launch step's mark on the progress list: its check (done), its
+  // warning sign (failed), or neither.
+  const marks = () =>
+    Object.fromEntries(
+      [...screen.getByTestId("launchpad-launching").querySelectorAll("li")].map((li) => {
+        const href = li.querySelector("use")?.getAttribute("href") ?? "";
+        return [li.textContent ?? "", href.endsWith("#alert-triangle") ? "failed" : href.endsWith("#check") ? "done" : "-"];
+      }),
+    );
+  const fromSaved = (saved: Record<string, unknown>) =>
+    window.sessionStorage.setItem(progressItem(), JSON.stringify({ step: "launch", goals: ["inbox"], ...saved }));
+
+  // A8: the Patrol bar sits above the composer, with Approval mode, Run now,
+  // Pause/Resume and Hide. Removing a patrol is in Patrols & timers.
+  it("names only what the Patrol bar has, where it is", async () => {
+    const calls = mockApi();
+    render(<PatrolLaunchpad onClose={() => {}} />);
+    next();
+    await screen.findByTestId("launchpad-step-welcome");
+    const plan = where();
+    expect(plan).toContain("in your chat list, with the Patrol bar above the composer to run or pause it.");
+    cleanup();
+    window.sessionStorage.clear();
+    await walkToLaunch(calls);
+    expect(where()).toContain("in your chat list as Deals & inbox patrol, with the Patrol bar above the composer to run or pause it.");
+    for (const text of [plan, where()]) expect(text).not.toMatch(/stop|on top/i);
+    fireEvent.click(screen.getByTestId("launchpad-launch"));
+    const done = await doneText();
+    expect(done).toContain(
+      "pause it from the Patrol bar above the composer, remove it in Patrols & timers (More options → Patrol & schedule), or ask in the chat to change it.",
+    );
+    expect(done).not.toMatch(/stop it|at the top/i);
+  });
+
+  it("says to remove a patrol it could not stop in Patrols & timers, which has that control", async () => {
+    window.sessionStorage.setItem(recoveryItem(), JSON.stringify({ conversationId: "conv-9", scheduleId: "s-1" }));
+    mockApi({ chatReadFailures: 1 });
+    render(<PatrolLaunchpad onClose={() => {}} />);
+    await screen.findByRole("alert");
+    fireEvent.click(screen.getByRole("button", { name: "Back to the plan" }));
+    await waitFor(() =>
+      expect(screen.getByRole("alert").textContent).toBe(
+        "Couldn’t stop the half-launched patrol. Try again, or open the chat and remove it in Patrols & timers (More options → Patrol & schedule).",
+      ),
+    );
+  });
+
+  // The composer's clock is hidden on a phone while the Patrol bar shows; More
+  // options → Patrol & schedule is there at every width. The success screen
+  // names it with the labels the composer shows, in each language.
+  it("points to Patrols & timers through More options, by the composer's own labels", async () => {
+    const composer = readFileSync(join(import.meta.dirname ?? __dirname, "..", "chat/ui/Composer.tsx"), "utf8");
+    expect(composer).toContain('aria-label={tr("More options")}');
+    expect(composer).toContain('{tr("Patrol & schedule")}');
+    for (const lang of ["es", "pt"] as const) {
+      window.history.replaceState(null, "", `/?lang=${lang}`);
+      vi.resetModules();
+      try {
+        const { PatrolLaunchpad: Localized } = await import("./PatrolLaunchpad");
+        mockApi();
+        fromSaved({});
+        render(<Localized onClose={() => {}} />);
+        await screen.findByTestId("launchpad-step-launch");
+        fireEvent.click(screen.getByTestId("launchpad-launch"));
+        expect(await doneText()).toContain(
+          `${translate(lang, "Patrols & timers")} (${translate(lang, "More options")} → ${translate(lang, "Patrol & schedule")})`,
+        );
+      } finally {
+        cleanup();
+        window.sessionStorage.clear();
+        window.history.replaceState(null, "", "/");
+        vi.resetModules();
+      }
+    }
+  });
+
+  // A9: whole sentences, so a translation can order and agree its words.
+  it("counts tools in a whole phrase: 1 tool ready, 2 tools ready", async () => {
+    mockApi({ servers: gmailOnly });
+    render(<PatrolLaunchpad onClose={() => {}} />);
+    next();
+    expect(await screen.findByText("1 tool ready")).toBeTruthy();
+    expect(screen.getByTestId("launchpad-step-welcome").textContent).toContain(
+      "A patrol is a check the assistant runs on a schedule, using your connected tools.",
+    );
+    cleanup();
+    window.sessionStorage.clear();
+    mockApi();
+    render(<PatrolLaunchpad onClose={() => {}} />);
+    next();
+    expect(await screen.findByText("2 tools ready")).toBeTruthy();
+  });
+
+  for (const [lang, sentence, count, close, title] of [
+    ["es", "Una patrulla es una comprobación que el asistente ejecuta", "1 herramienta disponible", "Cerrar el panel de inicio de patrullas", "Panel de inicio de patrullas"],
+    ["pt", "Uma patrulha é uma verificação que o assistente executa", "1 ferramenta disponível", "Fechar o painel de lançamento de patrulhas", "Painel de lançamento de patrulhas"],
+  ] as const) {
+    it(`${lang}: the Plan is one sentence, the count agrees, and the close button names the dialog by its title`, async () => {
+      window.history.replaceState(null, "", `/?lang=${lang}`);
+      vi.resetModules();
+      try {
+        const { PatrolLaunchpad: Localized } = await import("./PatrolLaunchpad");
+        mockApi({ servers: gmailOnly });
+        render(<Localized onClose={() => {}} />);
+        expect(screen.getByRole("heading", { level: 2 }).textContent).toBe(title);
+        // The header's X and the scrim both carry it.
+        expect(screen.getAllByRole("button", { name: close }).length).toBeGreaterThan(0);
+        fireEvent.click(screen.getByTestId("launchpad-next"));
+        expect(await screen.findByText(count)).toBeTruthy();
+        expect(screen.getByTestId("launchpad-step-welcome").textContent).toContain(sentence);
+      } finally {
+        window.history.replaceState(null, "", "/");
+        vi.resetModules();
+      }
+    });
+  }
+
+  it("says the final check, the paused draft and the first run in whole sentences", async () => {
+    const calls = mockApi({ runNow: "fail" });
+    await walkToLaunch(calls);
+    expect(screen.getByTestId("launchpad-step-launch").textContent).toContain(
+      "The patrol and its chat are only created when you press Launch patrol — the non-negotiable you saved on Ground rules is already in your memories.",
+    );
+    fireEvent.click(screen.getByTestId("launchpad-launch"));
+    expect((await screen.findByTestId("launchpad-first-run-refused")).textContent).toBe(
+      "Deals & inbox patrol is armed, but its first check could not start right now — press Run now in the Patrol bar, or it runs at its next scheduled time.",
+    );
+    cleanup();
+    window.sessionStorage.clear();
+    mockApi({ memoriesFail: true });
+    fromSaved({});
+    render(<PatrolLaunchpad onClose={() => {}} />);
+    expect((await screen.findByTestId("launchpad-memories-failed")).textContent).toContain(
+      "Couldn’t load your memories, so Draft it with AI is paused (it must not contradict them).",
+    );
+  });
+
+  // A11: once, in the person's language, and never the browser's own words.
+  for (const [draft, reason] of [
+    ["fail", "The assistant could not draft this patrol."],
+    ["busy", "A draft is already being written; wait for it to finish."],
+    ["drop", "Couldn’t ask the assistant for a draft. Check your connection and try again."],
+    // A 200 whose body is not a draft: never the browser's JSON parse error.
+    ["garbled", "The assistant could not draft this patrol."],
+  ] as const) {
+    it(`says why a draft failed once (${draft})`, async () => {
+      mockApi({ draft });
+      fromSaved({});
+      render(<PatrolLaunchpad onClose={() => {}} />);
+      await screen.findByTestId("launchpad-step-launch");
+      await waitFor(() => expect(screen.getByTestId("launchpad-draft-ai").getAttribute("aria-disabled")).toBeNull());
+      fireEvent.click(screen.getByTestId("launchpad-draft-ai"));
+      expect((await screen.findByRole("alert")).textContent).toBe(`${reason} Your template draft is still here — it works as-is.`);
+    });
+  }
+
+  // A12: the schedule reads as words in its sentence, and names its zone only
+  // when it runs at a time of day (shared/lib/cadenceZone.ts).
+  it("words a time-of-day schedule for its sentence, with the patrol's zone", async () => {
+    mockApi();
+    fromSaved({ cron: "0 8 * * 1-5", timezone: "Europe/Prague" });
+    render(<PatrolLaunchpad onClose={() => {}} />);
+    await screen.findByTestId("launchpad-step-launch");
+    expect(screen.getByTestId("launchpad-summary").textContent).toContain("At 8:00, Monday to Friday · Europe/Prague");
+    expect((screen.getByTestId("launchpad-prompt") as HTMLTextAreaElement).value).toContain(
+      "Schedule: At 8:00, Monday to Friday · Europe/Prague.",
+    );
+    fireEvent.click(screen.getByTestId("launchpad-launch"));
+    expect(await doneText()).toContain("After that it reports back at 8:00, Monday to Friday (Europe/Prague time). You’ll find it");
+  });
+
+  it("words an interval for its sentence, with no zone", async () => {
+    mockApi();
+    fromSaved({ cron: "0 * * * *", timezone: "Europe/Prague" });
+    render(<PatrolLaunchpad onClose={() => {}} />);
+    await screen.findByTestId("launchpad-step-launch");
+    const summary = screen.getByTestId("launchpad-summary").textContent ?? "";
+    expect(summary).toContain("Every hour, around the clock");
+    expect(summary).not.toContain("Europe/Prague");
+    fireEvent.click(screen.getByTestId("launchpad-launch"));
+    const done = await doneText();
+    expect(done).toContain("After that it reports back every hour, around the clock. You’ll find it");
+    expect(done).not.toContain("Europe/Prague");
+  });
+
+  // A13: a catalog that could not be read is unknown, never "no tools".
+  it("never reads a failed tools load as no tools", async () => {
+    const calls = mockApi({ catalogFailures: 1 });
+    render(<PatrolLaunchpad onClose={() => {}} />);
+    next();
+    expect(await screen.findByText("Couldn’t check tools")).toBeTruthy();
+    expect(screen.getByTestId("launchpad-readiness").textContent).not.toMatch(/0 tools/);
+    next();
+    await screen.findByTestId("launchpad-step-tools");
+    expect(screen.getByText(/Could not load your connectors/)).toBeTruthy();
+    expect(screen.queryByText(/No tools are connected yet/)).toBeNull();
+    for (let i = 0; i < 2; i++) next();
+    fireEvent.click(screen.getByTestId("launchpad-goal-inbox"));
+    next();
+    next();
+    await screen.findByTestId("launchpad-step-launch");
+    const summary = screen.getByTestId("launchpad-summary").textContent ?? "";
+    expect(summary).toContain("Couldn’t check your tools");
+    expect(summary).not.toContain("Built-in tools only");
+    // Back on Tools, Try again reads the list.
+    for (let i = 0; i < 4; i++) fireEvent.click(screen.getByTestId("launchpad-back"));
+    fireEvent.click(screen.getByTestId("launchpad-tools-retry"));
+    expect(await screen.findByTestId("launchpad-tool-gmail")).toBeTruthy();
+    expect(calls.filter((c) => c.url === "/api/mcp-servers")).toHaveLength(2);
+  });
+
+  // The draft is told which tools the patrol has; with the list unknown it
+  // would be told "none", so it waits, as it does for the memories.
+  it("pauses Draft it with AI while the tools are unknown, and its Try again reads them", async () => {
+    const calls = mockApi({ catalogFailures: 1 });
+    fromSaved({});
+    render(<PatrolLaunchpad onClose={() => {}} />);
+    await screen.findByTestId("launchpad-step-launch");
+    const notice = await screen.findByTestId("launchpad-draft-tools-failed");
+    expect(notice.textContent).toContain(
+      "Couldn’t check your tools, so Draft it with AI is paused (it must know which tools this patrol can use).",
+    );
+    const draft = screen.getByTestId("launchpad-draft-ai");
+    expect(draft.getAttribute("aria-disabled")).toBe("true");
+    expect(draft.getAttribute("title")).toBe("Waiting for your tools, so the draft uses the ones this patrol has");
+    fireEvent.click(draft);
+    expect(calls.filter((c) => c.url === "/api/patrol-draft")).toHaveLength(0);
+    const retry = within(notice).getByRole("button", { name: "Try again" });
+    retry.focus();
+    fireEvent.click(retry);
+    await waitFor(() => expect(screen.queryByTestId("launchpad-draft-tools-failed")).toBeNull());
+    await waitFor(() => expect(draft.getAttribute("aria-disabled")).toBeNull());
+    expect(document.activeElement).toBe(draft);
+    fireEvent.click(draft);
+    await waitFor(() => expect(calls.filter((c) => c.url === "/api/patrol-draft")).toHaveLength(1));
+    expect(calls.find((c) => c.url === "/api/patrol-draft")?.body).toMatchObject({
+      connectors: expect.arrayContaining([expect.objectContaining({ name: "Gmail" })]),
+    });
+  });
+
+  it("names no tool a check uses or needs while the tools are unknown", async () => {
+    const calls = mockApi({ catalogFailures: 1 });
+    fromSaved({ step: "watch" });
+    render(<PatrolLaunchpad onClose={() => {}} />);
+    await screen.findByTestId("launchpad-step-watch");
+    await waitFor(() => expect(calls.filter((c) => c.url === "/api/mcp-servers")).toHaveLength(1));
+    const cards = [...document.querySelectorAll<HTMLElement>('[data-testid^="launchpad-goal-"]')];
+    expect(cards.length).toBeGreaterThan(3);
+    await waitFor(() => {
+      for (const card of cards) expect(card.textContent, card.dataset.testid).not.toMatch(/Needs |Uses /);
+    });
+    cleanup();
+    mockApi();
+    render(<PatrolLaunchpad onClose={() => {}} />);
+    await screen.findByTestId("launchpad-step-watch");
+    await waitFor(() => expect(screen.getByTestId("launchpad-goal-inbox").textContent).toContain("Uses Gmail"));
+  });
+
+  // A14: the recovery screen after a reload marks the step that failed.
+  it("after a reload, marks the step the launch stopped at", async () => {
+    const calls = mockApi({ scheduleRefusal: "over the cap" });
+    await walkToLaunch(calls);
+    fireEvent.click(screen.getByTestId("launchpad-launch"));
+    await screen.findByRole("alert");
+    expect(marks()).toEqual({
+      "Opening the patrol chat": "done",
+      "Switching on your tools": "done",
+      "Arming the schedule": "failed",
+      "Starting the first check": "-",
+    });
+    expect(JSON.parse(window.sessionStorage.getItem(recoveryItem()) ?? "{}")).toMatchObject({ conversationId: "conv-9", phase: "schedule" });
+    cleanup(); // the reload
+    render(<PatrolLaunchpad onClose={() => {}} />);
+    expect((await screen.findByRole("alert")).textContent).toContain("Your last launch didn’t finish");
+    expect(marks()["Arming the schedule"]).toBe("failed");
+    expect(marks()["Switching on your tools"]).toBe("done");
+  });
+
+  it("after a reload, still marks a launch saved without its step by an older build", async () => {
+    window.sessionStorage.setItem(recoveryItem(), JSON.stringify({ conversationId: "conv-9", scheduleId: "" }));
+    mockApi();
+    render(<PatrolLaunchpad onClose={() => {}} />);
+    await screen.findByRole("alert");
+    expect(marks()["Switching on your tools"]).toBe("failed");
+    cleanup();
+    window.sessionStorage.setItem(
+      recoveryItem(),
+      JSON.stringify({ conversationId: "", scheduleId: "", pendingCreate: { body: { title: "P", client_request_id: "launchpad-k" } }, phase: "bogus" }),
+    );
+    render(<PatrolLaunchpad onClose={() => {}} />);
+    await screen.findByRole("alert");
+    expect(marks()["Opening the patrol chat"]).toBe("failed");
+  });
+
+  // The mechanical half: every Launchpad string, in every language, against
+  // the classes of mistake QA #2102 found.
+  describe("catalog", () => {
+    const sources = ["launchpad/PatrolLaunchpad.tsx", "launchpad/launchpadModel.ts", "patrols/PatrolsView.tsx"].map((f) =>
+      readFileSync(join(import.meta.dirname ?? __dirname, "..", f), "utf8"),
+    );
+    const launchpadKeys = sources.slice(0, 2).flatMap((src) =>
+      [...src.matchAll(/\b(?:tr|rich)\(\s*"((?:[^"\\]|\\.)*)"/g)].map((m) => JSON.parse(`"${m[1]}"`) as string),
+    );
+    const catalogs = { es: es as Record<string, string>, pt: pt as Record<string, string> };
+
+    // Every other source of the app, for the catalog entries it uses.
+    const appDir = join(import.meta.dirname ?? __dirname, "..");
+    const appSources = (readdirSync(appDir, { recursive: true }) as string[])
+      .filter((f) => /\.tsx?$/.test(f) && !/\.test\.tsx?$/.test(f))
+      .map((f) => readFileSync(join(appDir, f), "utf8"))
+      .join("\n");
+
+    it("never says the Patrol bar is on top, or that it stops a patrol", () => {
+      const bar = sources.flatMap((src) =>
+        [...src.matchAll(/\b(?:tr|rich)\(\s*"((?:[^"\\]|\\.)*Patrol bar(?:[^"\\]|\\.)*)"/g)].map((m) => m[1]),
+      );
+      expect(bar.length).toBeGreaterThan(3);
+      // The catalogs too: an entry no source uses any more is still a claim
+      // a translator reads and a later string may reuse.
+      for (const text of [...bar, ...Object.keys(es).filter((k) => k.includes("Patrol bar"))]) {
+        expect(text, text).not.toMatch(/Patrol bar (on top|at the top)|stop it from the Patrol bar|pause or stop/i);
+      }
+    });
+
+    it("keeps no catalog entry about the Patrol bar that no source uses", () => {
+      for (const [lang, catalog] of Object.entries(catalogs)) {
+        const unused = Object.keys(catalog).filter((k) => k.includes("Patrol bar") && !appSources.includes(k));
+        expect(unused, lang).toEqual([]);
+      }
+    });
+
+    it("sends no one to the composer's clock, which a phone hides while the Patrol bar shows", () => {
+      for (const src of sources) expect(src).not.toMatch(/clock on the composer toolbar/);
+      expect(Object.keys(es).filter((k) => /clock on the composer toolbar/.test(k))).toEqual([]);
+    });
+
+    it("calls the Launchpad by its name everywhere, in every language", () => {
+      expect(Object.keys(es).filter((k) => /patrol wizard/i.test(k))).toEqual([]);
+      for (const [lang, catalog] of Object.entries(catalogs)) {
+        const wrong = Object.entries(catalog).filter(([, v]) => /asistente de patrullas|assistente de patrulhas/i.test(v));
+        expect(wrong, lang).toEqual([]);
+      }
+    });
+
+    it("es/pt name the Launchpad, its launch button and the Patrol bar as the screen does", () => {
+      expect(launchpadKeys.length).toBeGreaterThan(100);
+      for (const key of launchpadKeys) {
+        for (const [lang, catalog] of Object.entries(catalogs)) {
+          const value = catalog[key] ?? "";
+          // The dialog is the "Panel de inicio" / "Painel de lançamento", not
+          // the "asistente" (in this app, the AI assistant).
+          expect(value, `${lang}: ${key}`).not.toMatch(/asistente de patrullas|assistente de patrulhas|Este (asistente|assistente) (solo|apenas)/);
+          // The bar is "barra de Patrulla" / "barra de Patrulha", as in the guide.
+          expect(value, `${lang}: ${key}`).not.toMatch(/barra d[ae] patrul/);
+          // es launches with "Iniciar patrulla", so never "lanzar".
+          if (lang === "es") expect(value, key).not.toMatch(/lanz/i);
+        }
+      }
+      expect(translate("es", "Launch patrol")).toBe("Iniciar patrulla");
+    });
   });
 });

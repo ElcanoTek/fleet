@@ -1,4 +1,6 @@
 import { t as tr } from "@/app/lib/i18n";
+import { describeCronExpression } from "@/app/shared/lib/cron";
+import { cadenceZone, withCadenceZone } from "@/app/shared/lib/cadenceZone";
 // Patrol Launchpad — the pure half (docs/PATROL-LAUNCHPAD.md).
 //
 // Everything the wizard decides without touching the network lives here, so
@@ -56,7 +58,7 @@ export const PATROL_GOALS: PatrolGoal[] = [
     keywords: ["spend", "pacing", "budget", "campaign", "dsp", "ads", "advert", "media", "deal", "analytics", "report"],
     needs: tr("a campaign, DSP or reporting connector"),
     step:
-      tr("Compare spend and pacing with the previous run and the same time yesterday; flag anything down more than 25% (a starting threshold the person can change), campaigns that stopped delivering, and budgets on track to run out early."),
+      tr("Compare spend and pacing with the previous run and the same time yesterday; flag anything down more than 25% (a starting threshold I can change), campaigns that stopped delivering, and budgets on track to run out early."),
   },
   {
     id: "reports",
@@ -66,7 +68,7 @@ export const PATROL_GOALS: PatrolGoal[] = [
     keywords: ["report", "mail", "email", "inbox", "gmail", "outlook", "drive", "sharepoint", "sheet", "storage", "s3", "file"],
     needs: tr("an email, file or reporting connector"),
     step:
-      tr("Confirm the recurring reports and data files the person depends on arrived on time and look complete; list anything missing, late or empty, with when it was last seen."),
+      tr("Confirm the recurring reports and data files I depend on arrived on time and look complete; list anything missing, late or empty, with when it was last seen."),
   },
   {
     id: "inbox",
@@ -96,7 +98,7 @@ export const PATROL_GOALS: PatrolGoal[] = [
     keywords: ["calendar", "meeting", "outlook", "gmail", "google", "microsoft", "365", "task", "project", "jira", "linear", "asana"],
     needs: tr("a calendar, email or task connector"),
     step:
-      tr("Brief the person on the day ahead: meetings and who they are with, deadlines coming due, and anything that changed since the last run that they should know before they start."),
+      tr("Brief me on the day ahead: my meetings and who they are with, deadlines coming due, and anything that changed since the last run that I should know before I start."),
   },
   {
     id: "anomalies",
@@ -106,7 +108,7 @@ export const PATROL_GOALS: PatrolGoal[] = [
     keywords: ["data", "database", "warehouse", "bigquery", "snowflake", "postgres", "sql", "analytics", "metric", "dashboard"],
     needs: tr("a database, warehouse or analytics connector"),
     step:
-      tr("Check the key metrics the person tracks for sudden jumps, drops, gaps or stale data compared with recent history, and say which look like real changes and which look like a broken feed."),
+      tr("Check the key metrics I track for sudden jumps, drops, gaps or stale data compared with recent history, and say which look like real changes and which look like a broken feed."),
   },
 ];
 
@@ -155,17 +157,61 @@ export function optionalSelection(connectors: LaunchpadConnector[], selected: st
   return connectors.filter((c) => picked.has(c.name) && usable(c) && !c.always_on).map((c) => c.name);
 }
 
-export type CadencePreset = { id: string; cron: string; label: string; hint: string };
+// `phrase` is the schedule as it reads inside a sentence ("…reports back
+// every hour, around the clock"); see cadencePhrase.
+export type CadencePreset = { id: string; cron: string; label: string; hint: string; phrase: string };
 
 // Five-minute floor is the server's (patrol schedules); none of these is near it.
 export const CADENCE_PRESETS: CadencePreset[] = [
-  { id: "weekday-morning", cron: "0 8 * * 1-5", label: tr("Weekday mornings"), hint: tr("8:00, Monday to Friday") },
-  { id: "twice-daily", cron: "0 9,16 * * 1-5", label: tr("Twice a workday"), hint: tr("9:00 and 16:00, Monday to Friday") },
-  { id: "every-2h", cron: "0 */2 * * *", label: tr("Every 2 hours"), hint: tr("Around the clock") },
-  { id: "hourly", cron: "0 * * * *", label: tr("Every hour"), hint: tr("Around the clock") },
-  { id: "daily", cron: "0 8 * * *", label: tr("Every morning"), hint: tr("8:00, every day") },
-  { id: "weekly", cron: "0 9 * * 1", label: tr("Monday kickoff"), hint: tr("9:00 every Monday") },
+  { id: "weekday-morning", cron: "0 8 * * 1-5", label: tr("Weekday mornings"), hint: tr("8:00, Monday to Friday"), phrase: tr("at 8:00, Monday to Friday") },
+  { id: "twice-daily", cron: "0 9,16 * * 1-5", label: tr("Twice a workday"), hint: tr("9:00 and 16:00, Monday to Friday"), phrase: tr("at 9:00 and 16:00, Monday to Friday") },
+  { id: "every-2h", cron: "0 */2 * * *", label: tr("Every 2 hours"), hint: tr("Around the clock"), phrase: tr("every 2 hours, around the clock") },
+  { id: "hourly", cron: "0 * * * *", label: tr("Every hour"), hint: tr("Around the clock"), phrase: tr("every hour, around the clock") },
+  { id: "daily", cron: "0 8 * * *", label: tr("Every morning"), hint: tr("8:00, every day"), phrase: tr("at 8:00 every day") },
+  { id: "weekly", cron: "0 9 * * 1", label: tr("Monday kickoff"), hint: tr("9:00 every Monday"), phrase: tr("at 9:00 every Monday") },
 ];
+
+/**
+ * cadencePhrase is a schedule in words that reads in the middle of a
+ * sentence: a preset's own phrase, or the cron described in words with its
+ * first letter lowered. That is safe because describeCronExpression always
+ * starts with the time ("At 08:00…", "Every 15 minutes…"; "A las…", "Cada…",
+ * "Às…", "No minuto…"), never with a name that keeps its capital. A cron
+ * with no description in words gives "".
+ */
+export function cadencePhrase(cron: string): string {
+  const c = cron.trim();
+  const preset = CADENCE_PRESETS.find((p) => p.cron === c);
+  if (preset) return preset.phrase;
+  const words = describeCronExpression(c);
+  return words ? words.charAt(0).toLowerCase() + words.slice(1) : "";
+}
+
+/**
+ * cadenceSummary is the schedule on a line of its own ("At 8:00, Monday to
+ * Friday · Europe/Kiev"; "Every hour, around the clock"). It names the zone
+ * by the rule every patrol surface follows (shared/lib/cadenceZone.ts): a
+ * time of day names it, an interval does not.
+ */
+export function cadenceSummary(cron: string, timezone: string): string {
+  const phrase = cadencePhrase(cron);
+  return withCadenceZone(phrase ? upperFirst(phrase) : cron.trim(), cron, timezone);
+}
+
+/**
+ * cadenceInSentence is the schedule inside a sentence, after "reports back":
+ * "every hour, around the clock", "at 8:00, Monday to Friday (Europe/Kiev
+ * time)". The zone follows the same rule as cadenceSummary.
+ */
+export function cadenceInSentence(cron: string, timezone: string): string {
+  const phrase = cadencePhrase(cron) || tr("on the schedule {0}", [cron.trim()]);
+  const zone = cadenceZone(cron, timezone);
+  return zone ? tr("{0} ({1} time)", [phrase, zone]) : phrase;
+}
+
+function upperFirst(s: string): string {
+  return s.charAt(0).toUpperCase() + s.slice(1);
+}
 
 export const MODE_OPTIONS: { id: PatrolMode; title: string; blurb: string }[] = [
   {
@@ -226,11 +272,14 @@ export function draftTitle(goalIds: string[]): string {
     day: tr("Daily brief"),
     anomalies: tr("Data"),
   };
-  const names = pickedGoals(goalIds).map((g) => short[g.id] ?? g.title);
+  // The short names go in lower case and the name gets its capital at the
+  // start, wherever the language puts them: "Deals & spend patrol", and
+  // "Patrulla de acuerdos y gasto", not "Patrulla de Acuerdos y gasto".
+  const names = pickedGoals(goalIds).map((g) => (short[g.id] ?? g.title).toLowerCase());
   if (names.length === 0) return tr("My patrol");
-  if (names.length === 1) return tr("{0} patrol", [names[0]]);
-  if (names.length === 2) return tr("{0} & {1} patrol", [names[0], names[1].toLowerCase()]);
-  return tr("{0}, {1} & more patrol", [names[0], names[1].toLowerCase()]);
+  if (names.length === 1) return upperFirst(tr("{0} patrol", [names[0]]));
+  if (names.length === 2) return upperFirst(tr("{0} & {1} patrol", [names[0], names[1]]));
+  return upperFirst(tr("{0}, {1} & more patrol", [names[0], names[1]]));
 }
 
 const MODE_RULES: Record<PatrolMode, string> = {
@@ -248,13 +297,16 @@ const MODE_RULES: Record<PatrolMode, string> = {
  * draftPrompt is the template draft of the patrol's standing instructions —
  * what the assistant reads every time the patrol wakes. It is useful as-is,
  * and it is what the wizard keeps if "Draft it with AI" is unavailable.
+ * It speaks as the person ("check … and tell me"), as their own notes do,
+ * in the person's language, headings included. Nothing parses it: the
+ * server stores and sends it as written.
  */
 export function draftPrompt(a: LaunchpadAnswers): string {
   const goals = pickedGoals(a.goals);
   const selected = new Set(a.selected);
   const active = a.connectors.filter((c) => selected.has(c.name) && usable(c));
   const lines: string[] = [];
-  lines.push("**Mission**");
+  lines.push(tr("**Mission**"));
   lines.push(
     tr("You are on patrol for me. Each time this runs, check the things below with my connected tools and tell me what needs my attention — and what to do about it."),
   );
@@ -264,8 +316,9 @@ export function draftPrompt(a: LaunchpadAnswers): string {
   for (const g of goals) {
     n += 1;
     const using = matchingConnectors(g, active).map(connectorLabel);
-    const via = using.length > 0 ? tr(" (use {0})", [joinWords(using)]) : tr(" (if no connector can do this, tell me once that it needs {0})", [g.needs]);
-    lines.push(`${n}. ${g.step}${via}`);
+    // Its own sentence: every step ends with a full stop.
+    const via = using.length > 0 ? tr("Use {0}.", [joinWords(using)]) : tr("If no connector can do this, tell me once that it needs {0}.", [g.needs]);
+    lines.push(`${n}. ${g.step} ${via}`);
   }
   const notes = a.notes.trim();
   if (notes) {
@@ -273,12 +326,12 @@ export function draftPrompt(a: LaunchpadAnswers): string {
     lines.push(`${n}. ${notes}`);
   }
   lines.push("");
-  lines.push("**Report**");
+  lines.push(tr("**Report**"));
   lines.push(
     tr("Start with one headline: “✅ All clear” or “⚠️ N items need you”. Then list the items by urgency — what you found, why it matters, and the next step. Compare with your previous report in this chat: say what is new, what is resolved and what is still open, instead of repeating unchanged findings."),
   );
   lines.push("");
-  lines.push("**Boundaries**");
+  lines.push(tr("**Boundaries**"));
   lines.push(MODE_RULES[a.mode]);
   if (active.length > 0) {
     lines.push(tr("Tools switched on for this patrol: {0}.", [joinWords(active.map(connectorLabel))]));

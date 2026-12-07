@@ -1,6 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   CADENCE_PRESETS,
+  cadenceInSentence,
+  cadencePhrase,
+  cadenceSummary,
   draftPrompt,
   draftTitle,
   initialSelection,
@@ -55,9 +58,11 @@ describe("launchpadModel", () => {
       cadenceLabel: "Weekday mornings, UTC",
     });
     expect(text).toContain("**Mission**");
-    expect(text).toMatch(/1\. Check every active deal.*\(use Deal Desk\)/);
-    expect(text).toMatch(/2\. Scan new email.*\(use Gmail\)/);
-    expect(text).toMatch(/3\. .*tell me once that it needs a database/);
+    expect(text).toMatch(/1\. Check every active deal.*how to fix it\. Use Deal Desk\./);
+    expect(text).toMatch(/2\. Scan new email.*next step\. Use Gmail\./);
+    expect(text).toMatch(/3\. .*broken feed\. If no connector can do this, tell me once that it needs a database/);
+    // No clause starts in lower case after a full stop (QA #2102 A10).
+    expect(text).not.toMatch(/\. [a-z(]/);
     expect(text).toContain("4. Watch the Acme deals closely.");
     expect(text).toContain("stage each one for my approval");
     expect(text).toContain("Tools switched on for this patrol: Gmail and Deal Desk.");
@@ -78,4 +83,64 @@ describe("launchpadModel", () => {
       expect(parsePatrolCron(p.cron).frequency, p.cron).not.toBe("minutes");
     }
   });
+
+  // QA #2102 A10: the template speaks as the person throughout, as their
+  // own notes and its other lines do.
+  it("speaks as the person in every line", () => {
+    const text = draftPrompt({
+      goals: PATROL_GOALS.map((g) => g.id),
+      notes: "",
+      connectors: [gmail],
+      selected: ["gmail"],
+      mode: "report",
+      cadenceLabel: "",
+    });
+    expect(text).not.toMatch(/the person|they should know|they start/);
+    expect(text).toContain("a starting threshold I can change");
+    expect(text).toContain("data files I depend on");
+    expect(text).toContain("Brief me on the day ahead");
+    expect(text).toContain("the key metrics I track");
+  });
+
+  // QA #2102 A12: the schedule as words, for a line of its own and for the
+  // middle of a sentence; the zone only where a time of day needs it.
+  it("words a schedule for a line of its own and for a sentence", () => {
+    expect(cadenceSummary("0 8 * * 1-5", "Europe/Kiev")).toBe("At 8:00, Monday to Friday · Europe/Kiev");
+    expect(cadenceInSentence("0 8 * * 1-5", "Europe/Kiev")).toBe("at 8:00, Monday to Friday (Europe/Kiev time)");
+    expect(cadenceSummary("0 */2 * * *", "Europe/Kiev")).toBe("Every 2 hours, around the clock");
+    expect(cadenceInSentence("0 * * * *", "Europe/Kiev")).toBe("every hour, around the clock");
+    // A custom schedule, in words.
+    expect(cadenceSummary("30 7 * * *", "UTC")).toBe("At 07:30 · UTC");
+    expect(cadenceInSentence("30 7 * * *", "UTC")).toBe("at 07:30 (UTC time)");
+    expect(cadenceInSentence("*/15 * * * *", "Europe/Kiev")).toBe("every 15 minutes");
+    // No words for it: the expression itself.
+    expect(cadenceSummary("@daily", "Europe/Kiev")).toBe("@daily · Europe/Kiev");
+    expect(cadenceInSentence("@daily", "Europe/Kiev")).toBe("on the schedule @daily (Europe/Kiev time)");
+    for (const p of CADENCE_PRESETS) {
+      expect(cadencePhrase(p.cron), p.id).toMatch(/^[a-z]/);
+    }
+  });
+
+  // QA #2102 A9/A10: es and pt get the whole template in their language, and
+  // a patrol name with its capital only at the start.
+  for (const [lang, headings, title, sentence] of [
+    ["es", ["**Misión**", "**En cada ejecución**", "**Informe**", "**Límites**"], "Patrulla de acuerdos y gasto", "a las 8:00, de lunes a viernes (hora de Europe/Madrid)"],
+    ["pt", ["**Missão**", "**Em cada execução**", "**Relatório**", "**Limites**"], "Patrulha de negócios e gastos", "às 8:00, de segunda a sexta-feira (hora de Europe/Lisbon)"],
+  ] as const) {
+    it(`${lang}: translates the template's headings, the name and the schedule`, async () => {
+      window.history.replaceState(null, "", `/?lang=${lang}`);
+      vi.resetModules();
+      try {
+        const model = await import("./launchpadModel");
+        const text = model.draftPrompt({ goals: ["deals"], notes: "", connectors: [deals], selected: ["dealdesk"], mode: "suggest", cadenceLabel: "" });
+        for (const h of headings) expect(text).toContain(h);
+        expect(text).not.toMatch(/\*\*(Mission|Report|Boundaries)\*\*/);
+        expect(model.draftTitle(["deals", "spend"])).toBe(title);
+        expect(model.cadenceInSentence("0 8 * * 1-5", lang === "es" ? "Europe/Madrid" : "Europe/Lisbon")).toBe(sentence);
+      } finally {
+        window.history.replaceState(null, "", "/");
+        vi.resetModules();
+      }
+    });
+  }
 });
