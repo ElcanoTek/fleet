@@ -310,6 +310,12 @@ func chatPatrolSummaryLine(p map[string]any) string {
 		if title != "" {
 			changes = append(changes, "title "+strconv.Quote(title))
 		}
+		// An update keeps a paused schedule paused (applyChatSchedulePatch),
+		// and a paused timer's countdown starts when it is resumed. The
+		// terminal does not read the schedule's status, so it says both.
+		if duration > 0 {
+			when = "once, " + shortDuration(int(duration)) + " after approval (after resume, if paused)"
+		}
 		if when != "" {
 			changes = append(changes, when)
 		} else if zone != "" {

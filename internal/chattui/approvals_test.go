@@ -265,6 +265,16 @@ func TestApprovalSummaryLine(t *testing.T) {
 			want: `change cs-1 — title "Pacing", cron 0 */2 * * *, no run limit, task`,
 		},
 		{
+			// An update keeps a paused schedule paused, so a timer it sets
+			// starts only when it is resumed.
+			name: "chat_patrol update to a timer says when it starts",
+			tool: "chat_patrol",
+			summary: map[string]any{"tool": "chat_patrol", "patrol": map[string]any{
+				"action": "update", "schedule_id": "cs-1", "kind": "timer", "duration_seconds": float64(1800),
+			}},
+			want: "change cs-1 — once, 30m after approval (after resume, if paused)",
+		},
+		{
 			name:    "chat_patrol without a readable patrol keeps the generic line",
 			tool:    "chat_patrol",
 			summary: map[string]any{"tool": "chat_patrol", "zeta": "last"},

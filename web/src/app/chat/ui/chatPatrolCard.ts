@@ -193,8 +193,19 @@ export function chatPatrolCard(p: ChatPatrolSummary, schedules: readonly ChatSch
   const toPatrol = !toTimer && Boolean(p.cron);
   const settings: NonNullable<ApprovalCardItem["settings"]> = [];
   if (p.title) change(tr("Name"), p.title, target?.title);
+  // An update never resumes a paused schedule (applyChatSchedulePatch sets no
+  // status), so a paused timer's countdown starts only when it is resumed.
+  // Without the target (a settled card) its status is not known, so the
+  // card says both.
+  const paused = target?.status === "paused";
   if (toTimer) {
-    change(tr("Runs once"), timerWords(p.duration_seconds ?? 0), target ? cadenceWords(target) : undefined);
+    const length = formatTimeLeft(p.duration_seconds ?? 0);
+    const after = !target
+      ? tr("{0} after approval, or after it is resumed if it was paused", [length])
+      : paused
+        ? tr("{0} after you resume it", [length])
+        : timerWords(p.duration_seconds ?? 0);
+    change(tr("Runs once"), after, target ? cadenceWords(target) : undefined);
   } else if (toPatrol) {
     change(tr("Repeats"), cadenceWords({ kind: "patrol", cron: p.cron }), target ? cadenceWords(target) : undefined);
   }
@@ -226,6 +237,8 @@ export function chatPatrolCard(p: ChatPatrolSummary, schedules: readonly ChatSch
   // (applyChatSchedulePatch), so it goes off its full length after approval.
   if (target && targetTimer && target.status === "active" && p.timezone && !toTimer && !toPatrol && target.duration_seconds) {
     card.footer = tr("This restarts the timer: it goes off {0} after you approve.", [formatTimeLeft(target.duration_seconds)]);
+  } else if (paused) {
+    card.footer = tr("It stays paused after you approve.");
   }
   return {
     card,

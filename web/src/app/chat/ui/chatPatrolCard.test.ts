@@ -186,6 +186,30 @@ describe("chatPatrolCard", () => {
     const zoneOnly = chatPatrolCard({ action: "update", schedule_id: "cs-t", timezone: "Asia/Tokyo" }, [timer]);
     expect(zoneOnly.card.items[0].changes).toEqual([{ label: "Time zone", before: "UTC", after: "Asia/Tokyo" }]);
     expect(zoneOnly.card.footer).toBe("This restarts the timer: it goes off 30m after you approve.");
-    expect(chatPatrolCard({ action: "update", schedule_id: "cs-t", timezone: "Asia/Tokyo" }, [{ ...timer, status: "paused" }]).card.footer).toBeUndefined();
+    expect(chatPatrolCard({ action: "update", schedule_id: "cs-t", timezone: "Asia/Tokyo" }, [{ ...timer, status: "paused" }]).card.footer).toBe(
+      "It stays paused after you approve.",
+    );
+  });
+
+  it("says a paused schedule stays paused, and a timer it becomes starts when it is resumed", () => {
+    // applyChatSchedulePatch keeps the status, and only an active timer's
+    // deadline is set from now: a paused one's is set when it is resumed.
+    const paused = live({ status: "paused" });
+    const toTimer = chatPatrolCard({ action: "update", kind: "timer", duration_seconds: 1800 }, [paused]);
+    expect(toTimer.card.items[0].changes).toEqual([
+      { label: "Runs once", before: "Daily at 09:00", after: "30m after you resume it" },
+    ]);
+    expect(toTimer.card.footer).toBe("It stays paused after you approve.");
+    const renamed = chatPatrolCard({ action: "update", title: "Evening deal check" }, [paused]);
+    expect(renamed.card.footer).toBe("It stays paused after you approve.");
+    // Running, the timer starts from the approval and nothing more is said.
+    const running = chatPatrolCard({ action: "update", kind: "timer", duration_seconds: 1800 }, [live({})]);
+    expect(running.card.items[0].changes?.[0].after).toBe("30m after you approve");
+    expect(running.card.footer).toBeUndefined();
+    // Settled, the target's status is no longer known.
+    const settled = chatPatrolCard({ action: "update", kind: "timer", duration_seconds: 1800 }, null);
+    expect(settled.card.items[0].changes).toEqual([
+      { label: "Runs once", after: "30m after approval, or after it is resumed if it was paused" },
+    ]);
   });
 });
