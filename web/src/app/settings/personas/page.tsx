@@ -30,6 +30,7 @@ import {
   type PersonaPatrol,
 } from "./personaTemplates";
 import { responseErrorText } from "@/app/lib/responseError";
+import { withCadenceZone } from "@/app/shared/lib/cadenceZone";
 import { errorMessage } from "@/app/shared/lib/errorMessage";
 import { createSchedule, runScheduleNow } from "@/app/shared/lib/patrolApi";
 import { checkPatrolSchedule, patrolScheduleError } from "@/app/shared/lib/patrolScheduleRules";
@@ -728,8 +729,8 @@ export default function PersonasPage() {
                         >
                           <span className="min-w-0 font-medium text-[var(--color-text-primary)] [overflow-wrap:anywhere]">{pt.title}</span>
                           <span className="text-[var(--color-text-muted)]">
-                            {cadenceLabel(pt.cron)}
-                            {pt.timezone && pt.timezone !== "UTC" ? ` · ${pt.timezone}` : pt.timezone === "UTC" ? " · UTC" : ""}
+                            {/* The zone it starts in: its own, else UTC (startPatrol). */}
+                            {withCadenceZone(cadenceLabel(pt.cron), pt.cron, pt.timezone || "UTC")}
                           </span>
                           {!proposed ? (
                             <button

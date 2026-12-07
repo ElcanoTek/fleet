@@ -202,7 +202,8 @@ timers are not listed here; they stay in their chat's **Patrols & timers**.
 
 Each row shows the patrol's name, its schedule, how many times it has run, its
 chat's approval mode and the chat it lives in, with the time until its next
-run at the right (or **paused**). On a patrol of your own the row also has
+run at the right (or **paused**). A schedule that runs at a set time of day
+names the time zone it runs in, for example **Daily 10:00 · Europe/Prague**. On a patrol of your own the row also has
 **Run now** and a pause or resume button. Every row ends with **Open chat**,
 which goes straight to the patrol's chat without opening the row, on your own
 patrols and on a teammate's alike.
@@ -298,6 +299,11 @@ the composer toolbar gets a ring, and a **Patrol bar hidden** note with **Undo**
 shows for a few seconds. This browser remembers the choice for that chat. A
 hidden bar comes back on its own while an approval card is waiting, with a
 **Review** button that takes you to the card (the clock turns amber too).
+A cadence that runs at a set time of day names the patrol's time zone, in the
+bar and in **Patrols & timers**, for example **Daily at 10:00 · Europe/Prague**:
+the time is that zone's, which may not be yours (10:00 in Prague is 04:00 in
+New York). The countdown is always from now. An interval such as **Every 2h**
+reads the same everywhere and names no zone.
 
 Click the clock to open **Patrols & timers**, which lists every patrol and timer
 in the chat with **Run now** and **Pause / Resume**. Expand one to change the

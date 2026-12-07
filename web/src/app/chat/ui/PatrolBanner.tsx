@@ -1,5 +1,5 @@
 import { t as tr } from "@/app/lib/i18n";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Icon } from "./Icon";
 import {
   type ChatSchedule,
@@ -7,6 +7,7 @@ import {
   resolveApprovalMode,
 } from "./history";
 import { StatusChip } from "@/app/shared/ui/StatusChip";
+import { cadenceZone } from "@/app/shared/lib/cadenceZone";
 import {
   describeCronExpression,
   describeCronExpressionShort,
@@ -21,15 +22,29 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { DropdownMenu as DropdownMenuPrimitive } from "radix-ui";
 
+/** A schedule's cadence in words, with its time zone when it fires at a
+ *  clock time ("Daily at 10:00 · Europe/Prague"; cadenceZone.ts): the bar,
+ *  the Patrols & timers list and the toast after one starts all read it. A
+ *  schedule given without a zone (the add form, which names the zone on its
+ *  own line) reads without one. */
 export function formatScheduleCadence(sc: ChatSchedule): string {
+  return scheduleCadenceParts(sc).join(" · ");
+}
+
+/** The cadence's words, then its zone when it names one. */
+function scheduleCadenceParts(sc: ChatSchedule): string[] {
   if (sc.kind === "timer") {
     const secs = sc.duration_seconds ?? 0;
-    if (secs >= 3600 && secs % 3600 === 0) return tr("One-shot ({0}h)", [secs / 3600]);
-    if (secs >= 60) return tr("One-shot ({0}m)", [Math.round(secs / 60)]);
-    if (secs > 0) return tr("One-shot ({0}s)", [secs]);
-    return tr("One-shot timer");
+    if (secs >= 3600 && secs % 3600 === 0) return [tr("One-shot ({0}h)", [secs / 3600])];
+    if (secs >= 60) return [tr("One-shot ({0}m)", [Math.round(secs / 60)])];
+    if (secs > 0) return [tr("One-shot ({0}s)", [secs])];
+    return [tr("One-shot timer")];
   }
   const cron = (sc.cron ?? sc.cron_expr ?? "").trim();
+  return [cronCadence(cron), cadenceZone(cron, sc.timezone)].filter(Boolean);
+}
+
+function cronCadence(cron: string): string {
   if (!cron) return tr("Recurring patrol");
   if (cron === "0 * * * *" || cron === "0 */1 * * *") return tr("Every hour");
   const stepHours = cron.match(/^0 \*\/(\d+) \* \* \*$/);
@@ -74,10 +89,15 @@ export function liveSchedules(schedules: ChatSchedule[]): ChatSchedule[] {
   return schedules.filter((s) => s.status === "active" || s.status === "paused");
 }
 
-/** One status line for a patrol: "Weekdays at 08:00 · in 19h 53m · Run #7",
- *  or "Paused · Weekdays at 08:00 · Run #7". */
+/** One status line for a patrol: "Weekdays at 08:00 · Europe/Prague · in
+ *  19h 53m · Run #7", or "Paused · Weekdays at 08:00 · Europe/Prague · Run #7". */
 export function formatScheduleMeta(sc: ChatSchedule, nowSec: number): string {
-  const cadence = formatScheduleCadence(sc);
+  return scheduleMetaParts(sc, nowSec).join(" · ");
+}
+
+/** The pieces of a patrol's status line, in order. */
+export function scheduleMetaParts(sc: ChatSchedule, nowSec: number): string[] {
+  const cadence = scheduleCadenceParts(sc);
   const runs =
     (sc.max_runs ?? 0) > 0 && sc.kind !== "timer"
       ? tr("Run {0}/{1}", [sc.run_count, sc.max_runs])
@@ -86,10 +106,50 @@ export function formatScheduleMeta(sc: ChatSchedule, nowSec: number): string {
         : "";
   const parts =
     sc.status === "paused"
-      ? [tr("Paused"), cadence]
-      : [cadence, formatCountdown(sc.next_run_at, nowSec)];
+      ? [tr("Paused"), ...cadence]
+      : [...cadence, formatCountdown(sc.next_run_at, nowSec)];
   if (runs) parts.push(runs);
-  return parts.filter(Boolean).join(" · ");
+  return parts.filter(Boolean);
+}
+
+/** A status line that wraps between its pieces rather than inside one: on a
+ *  phone "in 21h" or "Run #7" never splits across lines, and no line starts
+ *  with the "·". Only a piece wider than the whole line breaks, a zone at its
+ *  slashes ("America/Argentina/" + "Buenos_Aires"). The text reads as
+ *  formatScheduleMeta's. */
+export function ScheduleMetaLine({
+  parts,
+  className,
+  testId,
+}: {
+  parts: string[];
+  className?: string;
+  testId?: string;
+}) {
+  return (
+    <span data-testid={testId} className={className}>
+      {parts.map((part, i) => (
+        <Fragment key={i}>
+          {i > 0 ? " " : null}
+          <span className="inline-block max-w-full">
+            {/\s/.test(part)
+              ? part
+              : part.split("/").map((seg, j) => (
+                  <Fragment key={j}>
+                    {j > 0 ? (
+                      <>
+                        /<wbr />
+                      </>
+                    ) : null}
+                    {seg}
+                  </Fragment>
+                ))}
+            {i < parts.length - 1 ? "\u00a0·" : null}
+          </span>
+        </Fragment>
+      ))}
+    </span>
+  );
 }
 
 /** The schedule a pending approval most likely came from: the one that ran
@@ -384,13 +444,20 @@ export function PatrolBanner({
                   >
                     {sc.title}
                   </span>
-                  <span className="min-w-0 truncate text-[0.75rem] text-[var(--color-text-muted)]">
-                    {formatScheduleMeta(sc, nowSec)}
-                  </span>
+                  {/* The status line wraps rather than cutting off: with the
+                      zone in it, an ellipsis would hide the countdown first. */}
+                  <ScheduleMetaLine
+                    testId="patrol-bar-meta"
+                    className="min-w-0 text-[0.75rem] text-[var(--color-text-muted)]"
+                    parts={scheduleMetaParts(sc, nowSec)}
+                  />
                 </div>
               </div>
 
-              <div className="ml-auto flex shrink-0 items-center gap-1.5">
+              {/* On a phone the mode menu and the buttons do not fit on one
+                  line: the menu takes its own, so no control is pushed off
+                  the screen. */}
+              <div className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-1.5">
                 {/* The mode is the conversation's, so with several patrols
                     only the first row carries the control. */}
                 {onChangeApprovalMode && idx === 0 ? (
@@ -400,42 +467,44 @@ export function PatrolBanner({
                     onChange={onChangeApprovalMode}
                   />
                 ) : null}
-                <button
-                  type="button"
-                  disabled={runDisabled}
-                  onClick={() => runBusy(sc.id, () => onRunNow(sc.id))}
-                  className="pill-btn inline-flex h-8 items-center gap-1.5 font-medium disabled:opacity-40"
-                >
-                  <Icon name="play" className="size-3" />
-                  {tr("Run now")}
-                </button>
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => runBusy(sc.id, () => onTogglePause(sc.id, sc.status))}
-                  className="pill-btn inline-flex h-8 items-center gap-1.5 disabled:opacity-40"
-                >
-                  <Icon name={isPaused ? "play" : "pause"} className="size-3" />
-                  {isPaused ? tr("Resume") : tr("Pause")}
-                </button>
-                {/* A waiting approval keeps the bar on screen, so Hide could
-                    not fold it: offered again once the approval is settled. */}
-                {pendingApprovals > 0 ? null : (
-                  <>
-                    <span aria-hidden="true" className="mx-0.5 h-5 w-px shrink-0 bg-[var(--color-border-strong)]" />
-                    <button
-                      type="button"
-                      data-testid="patrol-bar-hide"
-                      aria-label={tr("Hide patrol bar. The patrol keeps running.")}
-                      data-tip-top={tr("Hide bar · patrol keeps running")}
-                      data-tip-align="end"
-                      onClick={onHide}
-                      className="hit-area inline-flex size-8 shrink-0 items-center justify-center rounded-[var(--radius-md)] text-[var(--color-text-secondary)] transition hover:bg-[var(--color-overlay-soft)] hover:text-[var(--color-text-primary)]"
-                    >
-                      <Icon name="collapse-down" className="size-4" />
-                    </button>
-                  </>
-                )}
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={runDisabled}
+                    onClick={() => runBusy(sc.id, () => onRunNow(sc.id))}
+                    className="pill-btn inline-flex h-8 items-center gap-1.5 font-medium disabled:opacity-40"
+                  >
+                    <Icon name="play" className="size-3" />
+                    {tr("Run now")}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => runBusy(sc.id, () => onTogglePause(sc.id, sc.status))}
+                    className="pill-btn inline-flex h-8 items-center gap-1.5 disabled:opacity-40"
+                  >
+                    <Icon name={isPaused ? "play" : "pause"} className="size-3" />
+                    {isPaused ? tr("Resume") : tr("Pause")}
+                  </button>
+                  {/* A waiting approval keeps the bar on screen, so Hide could
+                      not fold it: offered again once the approval is settled. */}
+                  {pendingApprovals > 0 ? null : (
+                    <>
+                      <span aria-hidden="true" className="mx-0.5 h-5 w-px shrink-0 bg-[var(--color-border-strong)]" />
+                      <button
+                        type="button"
+                        data-testid="patrol-bar-hide"
+                        aria-label={tr("Hide patrol bar. The patrol keeps running.")}
+                        data-tip-top={tr("Hide bar · patrol keeps running")}
+                        data-tip-align="end"
+                        onClick={onHide}
+                        className="hit-area inline-flex size-8 shrink-0 items-center justify-center rounded-[var(--radius-md)] text-[var(--color-text-secondary)] transition hover:bg-[var(--color-overlay-soft)] hover:text-[var(--color-text-primary)]"
+                      >
+                        <Icon name="collapse-down" className="size-4" />
+                      </button>
+                    </>
+                  )}
+                </div>
               </div>
             </div>
             {attention ? (

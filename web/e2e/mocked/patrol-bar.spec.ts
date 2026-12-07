@@ -39,10 +39,17 @@ const PATROL = {
 
 async function mockPatrolChat(
   page: Page,
-  opts: { pending?: boolean; padding?: number; failRunNow?: boolean; failDelayMs?: number } = {},
+  opts: {
+    pending?: boolean;
+    padding?: number;
+    failRunNow?: boolean;
+    failDelayMs?: number;
+    schedules?: (typeof PATROL & { max_runs?: number })[];
+    lang?: string;
+  } = {},
 ) {
   const calls: string[] = [];
-  let schedules = [PATROL];
+  let schedules = opts.schedules ?? [PATROL];
   await page.clock.setFixedTime(NOW);
   await mockChatBoot(page, {
     conversations: [{ id: "conv-patrol", title: "Northpeak Campaign Watch" }],
@@ -106,7 +113,7 @@ async function mockPatrolChat(
       },
     });
   });
-  await page.goto("/chat");
+  await page.goto(opts.lang ? `/chat?lang=${opts.lang}` : "/chat");
   await page.getByText("Northpeak Campaign Watch").first().click();
   return calls;
 }
@@ -396,4 +403,101 @@ test("pausing two patrols at once leaves both paused", async ({ page }) => {
   await expect(dialog.getByRole("button", { name: `Resume ${PATROL.title}` })).toBeVisible();
   await expect(dialog.getByRole("button", { name: `Resume ${second.title}` })).toBeVisible();
   expect(overlapped).toBe(false);
+});
+
+// A patrol's time is its own zone's: 10:00 in Europe/Prague is 04:00 for a
+// reader in New York. The bar and the Patrols & timers list showed "Daily at
+// 10:00" alone, which that reader takes for their own 10:00. They now name
+// the zone, as the Patrols page does, and the longer line must still fit
+// beside the bar's controls at every width and in every language: whole, not
+// cut off, and never under a control or off the screen.
+test.describe("a patrol in another time zone", () => {
+  test.use({ timezoneId: "America/New_York" });
+
+  // 2026-11-04 12:00Z: the next 10:00 in Prague (UTC+1) is tomorrow 09:00Z.
+  const PRAGUE = {
+    ...PATROL,
+    cron: "0 10 * * *",
+    timezone: "Europe/Prague",
+    next_run_at: Date.UTC(2026, 10, 5, 9, 0) / 1000,
+  };
+  // The longest line a row can carry: a long zone and a run limit.
+  const BUENOS_AIRES = {
+    ...PATROL,
+    id: "sched-ba",
+    title: "Margin Sweep for every Southern Cone advertiser",
+    cron: "30 7 * * 1-5",
+    timezone: "America/Argentina/Buenos_Aires",
+    run_count: 17,
+    max_runs: 30,
+    next_run_at: Date.UTC(2026, 10, 5, 10, 30) / 1000,
+  };
+  const WIDTHS = [320, 390, 768, 1024, 1280, 1440];
+  const LANGS = [
+    { code: "en", daily: "Daily at 10:00 · Europe/Prague", countdown: "in 21h", run: "Run #7" },
+    { code: "es", daily: "Cada día a las 10:00 · Europe/Prague", countdown: "en 21 h", run: "Ejecución n.º 7" },
+    { code: "pt", daily: "Todos os dias às 10:00 · Europe/Prague", countdown: "daqui a 21 h", run: "Execução n.º 7" },
+  ];
+
+  // What is wrong with one status line at this width: cut off, under a
+  // control of its own row, or past the window; and any of the row's
+  // controls past the window.
+  async function lineProblems(page: Page, meta: string, row: string): Promise<string[]> {
+    return page.evaluate(
+      ({ meta, row }) => {
+        const out: string[] = [];
+        const vw = document.documentElement.clientWidth;
+        if (document.documentElement.scrollWidth > vw + 1) out.push("the page scrolls sideways");
+        for (const line of Array.from(document.querySelectorAll<HTMLElement>(`[data-testid="${meta}"]`))) {
+          const text = line.textContent ?? "";
+          if (line.scrollWidth > line.clientWidth + 1) out.push(`"${text}" is cut off`);
+          const box = line.getBoundingClientRect();
+          if (box.right > vw + 1 || box.left < 0) out.push(`"${text}" is past the window`);
+          const rowEl = line.closest<HTMLElement>(row);
+          for (const b of Array.from(rowEl?.querySelectorAll<HTMLElement>("button") ?? [])) {
+            if (b.contains(line) || !b.checkVisibility()) continue;
+            const c = b.getBoundingClientRect();
+            if (c.right > vw + 1 || c.left < 0) out.push(`"${b.textContent}" is past the window`);
+            const overlaps = box.left < c.right && c.left < box.right && box.top < c.bottom && c.top < box.bottom;
+            if (overlaps) out.push(`"${text}" runs under "${b.textContent || b.getAttribute("aria-label")}"`);
+          }
+        }
+        return out;
+      },
+      { meta, row },
+    );
+  }
+
+  for (const lang of LANGS) {
+    test(`${lang.code}: the bar and the Patrols list name the zone and fit at every width`, async ({ page }) => {
+      await mockPatrolChat(page, { schedules: [PRAGUE, BUENOS_AIRES], lang: lang.code });
+      const bar = page.getByTestId("patrol-banner");
+      await expect(bar).toBeVisible({ timeout: 15_000 });
+      const lines = bar.getByTestId("patrol-bar-meta");
+      await expect(lines.first()).toHaveText(`${lang.daily} · ${lang.countdown} · ${lang.run}`);
+      await expect(lines.nth(1)).toContainText("07:30 · America/Argentina/Buenos_Aires");
+
+      const problems: string[] = [];
+      for (const width of WIDTHS) {
+        // Opened at this width, as a phone opens it (no sidebar drawer over it).
+        await page.setViewportSize({ width, height: 900 });
+        await page.goto(`/chat?c=conv-patrol&lang=${lang.code}`);
+        await expect(lines.nth(1)).toBeVisible({ timeout: 15_000 });
+        for (const p of await lineProblems(page, "patrol-bar-meta", '[role="region"]')) problems.push(`bar ${width}px: ${p}`);
+
+        // The composer's clock, or on a phone the same item under More.
+        const clock = page.getByTestId("chat-patrol-button");
+        if (await clock.isVisible()) {
+          await clock.click();
+        } else {
+          await page.getByTestId("composer-more-button").click();
+          await page.getByTestId("composer-more-popover").getByTestId("chat-patrol-button").click();
+        }
+        const list = page.getByRole("dialog").getByTestId("patrols-card-meta");
+        await expect(list.first()).toContainText(lang.daily);
+        for (const p of await lineProblems(page, "patrols-card-meta", '[data-testid="patrols-card"]')) problems.push(`list ${width}px: ${p}`);
+      }
+      expect(problems).toEqual([]);
+    });
+  }
 });

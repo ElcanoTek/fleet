@@ -13,8 +13,8 @@ import { conversationApiUrl } from "@/app/lib/conversationApiUrl";
 import { currentDefaultModel } from "@/app/lib/modelAliases";
 import { Link } from "@/app/lib/Link";
 import { responseErrorText } from "@/app/lib/responseError";
-import { cadenceWithZone } from "@/app/launchpad/cadence";
 import { openPatrolWizard, usePatrolWizardOpen } from "@/app/launchpad/patrolWizard";
+import { cadenceWithZone } from "@/app/shared/lib/cadenceZone";
 import { errorMessage } from "@/app/shared/lib/errorMessage";
 import {
   PatrolApiError,
