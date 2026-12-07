@@ -231,7 +231,7 @@ func TestDeleteAllUnpinned_SkipsArchived(t *testing.T) {
 		t.Fatalf("SetArchived: %v", err)
 	}
 
-	n, err := s.DeleteAllUnpinned(ctx, "u@x.com")
+	n, err := deleteAllUnpinned(ctx, s, "u@x.com")
 	if err != nil {
 		t.Fatalf("DeleteAllUnpinned: %v", err)
 	}

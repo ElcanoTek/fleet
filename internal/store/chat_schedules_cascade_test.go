@@ -77,7 +77,7 @@ func TestConversationHardDeleteDropsChatSchedules(t *testing.T) {
 			}
 		}},
 		{"DeleteAllUnpinned", func(t *testing.T, s *Store, _ string) {
-			if _, err := s.DeleteAllUnpinned(context.Background(), user); err != nil {
+			if _, err := deleteAllUnpinned(context.Background(), s, user); err != nil {
 				t.Fatal(err)
 			}
 		}},

@@ -871,17 +871,26 @@ func (s *fakeChatStore) Delete(_ context.Context, user, id string) error {
 	delete(s.convs, id)
 	return nil
 }
+func (s *fakeChatStore) OwnsConversations(context.Context, string, []string) (bool, error) {
+	return true, nil
+}
 func (s *fakeChatStore) DeleteByIDs(_ context.Context, _ string, ids []string) (int, error) {
 	return len(ids), nil
 }
-func (s *fakeChatStore) DeleteAllMatching(_ context.Context, _, _ string) (int, error) {
-	return 0, nil
+func (s *fakeChatStore) MatchingConversationIDs(context.Context, string, string) ([]string, error) {
+	return nil, nil
 }
-func (s *fakeChatStore) DeleteAllUnpinned(_ context.Context, _ string) (int, error) {
+func (s *fakeChatStore) DeleteAllMatching(context.Context, string, string, []string) ([]string, error) {
+	return nil, nil
+}
+func (s *fakeChatStore) TemporaryConversationIDs(context.Context, string) ([]string, error) {
+	return nil, nil
+}
+func (s *fakeChatStore) DeleteAllUnpinned(context.Context, string, []string) ([]string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.deleteAllUnpinned++
-	return 0, nil
+	return nil, nil
 }
 func (s *fakeChatStore) BulkPatch(_ context.Context, _ string, ids []string, _ *bool, _ []string) (int, error) {
 	return len(ids), nil

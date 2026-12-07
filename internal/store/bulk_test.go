@@ -3,6 +3,8 @@ package store
 import (
 	"context"
 	"errors"
+	"fmt"
+	"sort"
 	"testing"
 	"time"
 )
@@ -254,7 +256,7 @@ func TestDeleteAllMatching_Label(t *testing.T) {
 	other := mk([]string{"keep"})
 	tagged := mk([]string{"archived"})
 
-	n, err := s.DeleteAllMatching(ctx, "u@x.com", "archived")
+	n, err := deleteAllMatching(ctx, s, "u@x.com", "archived")
 	if err != nil {
 		t.Fatalf("DeleteAllMatching: %v", err)
 	}
@@ -271,6 +273,151 @@ func TestDeleteAllMatching_Label(t *testing.T) {
 	if g, _ := s.Get(ctx, "u@x.com", tagged); g != nil {
 		t.Errorf("matched conversation %s survived", tagged)
 	}
+}
+
+// deleteAllUnpinned runs "Delete temporary chats" as the HTTP layer does,
+// reading the set and then deleting it, and returns how many it deleted.
+func deleteAllUnpinned(ctx context.Context, s *Store, user string) (int, error) {
+	ids, err := s.TemporaryConversationIDs(ctx, user)
+	if err != nil {
+		return 0, err
+	}
+	deleted, err := s.DeleteAllUnpinned(ctx, user, ids)
+	return len(deleted), err
+}
+
+// deleteAllMatching is deleteAllUnpinned for the all_matching bulk delete.
+func deleteAllMatching(ctx context.Context, s *Store, user, label string) (int, error) {
+	ids, err := s.MatchingConversationIDs(ctx, user, label)
+	if err != nil {
+		return 0, err
+	}
+	deleted, err := s.DeleteAllMatching(ctx, user, label, ids)
+	return len(deleted), err
+}
+
+// TestFilteredBulkDeletesTakeOnlyTheSetTheyRead pins the two-step filter
+// deletes: the caller reads the set and stops the chats' work, then deletes.
+// The delete takes only the chats it was given that still match. A chat that
+// started to match after the set was read (made since) is not deleted, since
+// nothing stopped its work, and a chat that stopped matching (pinned since) is
+// kept. The ids it reports are exactly the rows it removed, in both modes.
+func TestFilteredBulkDeletesTakeOnlyTheSetTheyRead(t *testing.T) {
+	t.Parallel()
+
+	for _, soft := range []bool{false, true} {
+		for _, matching := range []bool{false, true} {
+			name := "temporary"
+			if matching {
+				name = "all_matching"
+			}
+			if soft {
+				name += " soft delete"
+			}
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+				s := newTestStore(t)
+				s.SetSoftDelete(soft)
+				const user = "u@x.com"
+				seedAccount(t, s, user)
+				ctx := context.Background()
+				read := func() []string {
+					var ids []string
+					var err error
+					if matching {
+						ids, err = s.MatchingConversationIDs(ctx, user, "")
+					} else {
+						ids, err = s.TemporaryConversationIDs(ctx, user)
+					}
+					if err != nil {
+						t.Fatal(err)
+					}
+					return ids
+				}
+				del := func(ids []string) []string {
+					var out []string
+					var err error
+					if matching {
+						out, err = s.DeleteAllMatching(ctx, user, "", ids)
+					} else {
+						out, err = s.DeleteAllUnpinned(ctx, user, ids)
+					}
+					if err != nil {
+						t.Fatal(err)
+					}
+					return out
+				}
+
+				ids := createNConvs(t, s, user, 3)
+				set := read()
+				if len(set) != 3 {
+					t.Fatalf("read %v, want the 3 chats", set)
+				}
+				pinned := ids[0]
+				if err := s.SetPinned(ctx, user, pinned, true); err != nil {
+					t.Fatal(err)
+				}
+				late := createNConvs(t, s, user, 1)[0]
+				deleted := del(set)
+				if got, want := fmt.Sprint(sortedCopy(deleted)), fmt.Sprint(sortedCopy(ids[1:])); got != want {
+					t.Errorf("deleted %s, want %s", got, want)
+				}
+				for _, id := range []string{pinned, late} {
+					if g, _ := s.Get(ctx, user, id); g == nil {
+						t.Errorf("conversation %s, not in the set the delete was given or pinned since, was deleted", id)
+					}
+				}
+				if out := del(nil); len(out) != 0 {
+					t.Errorf("an empty set deleted %v", out)
+				}
+				if g, _ := s.Get(ctx, user, late); g == nil {
+					t.Error("an empty set deleted a chat")
+				}
+			})
+		}
+	}
+}
+
+// TestOwnsConversations pins DeleteByIDs's ownership check on its own: true
+// only when every id is a live conversation of the caller's.
+func TestOwnsConversations(t *testing.T) {
+	t.Parallel()
+
+	s := newTestStore(t)
+	seedAccount(t, s, "owner@x.com")
+	seedAccount(t, s, "other@x.com")
+	ctx := context.Background()
+	mine := createNConvs(t, s, "owner@x.com", 2)
+	theirs := createNConvs(t, s, "other@x.com", 1)
+	gone := createNConvs(t, s, "owner@x.com", 1)[0]
+	if err := s.Delete(ctx, "owner@x.com", gone); err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		name string
+		ids  []string
+		want bool
+	}{
+		{"all mine", mine, true},
+		{"one of someone else's", []string{mine[0], theirs[0]}, false},
+		{"one deleted", []string{mine[0], gone}, false},
+		{"one unknown", []string{mine[0], "00000000-0000-0000-0000-000000000000"}, false},
+	}
+	for _, tc := range cases {
+		got, err := s.OwnsConversations(ctx, "owner@x.com", tc.ids)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got != tc.want {
+			t.Errorf("%s: OwnsConversations = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+func sortedCopy(ids []string) []string {
+	out := append([]string(nil), ids...)
+	sort.Strings(out)
+	return out
 }
 
 // TestSweepExpired_SoftDeletePurge proves the two-phase soft-delete contract:

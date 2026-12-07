@@ -1697,16 +1697,53 @@ const temporaryConversationClause = `pinned = FALSE AND archived_at IS NULL AND 
 	` AND COALESCE(multiplayer, FALSE) = FALSE AND COALESCE(team_visible, FALSE) = FALSE` +
 	` AND NOT EXISTS (SELECT 1 FROM ` + chatSchedulesTable + ` cs WHERE cs.conversation_id = conversations.id AND cs.status IN ('active', 'paused'))`
 
-// DeleteAllUnpinned removes every TEMPORARY conversation of a user
-// (temporaryConversationClause) — the sidebar's "Delete temporary chats".
-// Pinned conversations — and archived ones (#282), which the user can't see
-// when triggering this from the sidebar and which represent an intentional
-// "keep" state — are untouched, and so is every chat something else keeps: a
-// chat shared by link or with the team, a Multiplayer chat other people are
-// in, and a chat with an armed or paused patrol or timer. It used to delete
-// those too, which made "delete temporary chats" remove chats the retention
-// sweep itself would never touch. Returns the count removed. In soft-delete
-// mode it tombstones instead of hard-deleting.
+// The bulk deletes below come in two steps, so that the caller can stop what
+// is running in the chats before they go (internal/httpapi
+// conversation_removal.go): it reads the set (TemporaryConversationIDs,
+// MatchingConversationIDs, OwnsConversations), stops the chats' work, then
+// deletes. DeleteAllUnpinned and DeleteAllMatching delete only ids, the set
+// the caller read and stopped, and of those only the ones that still match:
+// a chat created since is not deleted with work nobody stopped, and a chat
+// pinned since is kept.
+
+// queryConversationIDs runs query, which returns one column of conversation
+// ids (a SELECT, or a DELETE / UPDATE ... RETURNING id).
+func (s *Store) queryConversationIDs(ctx context.Context, query string, args ...any) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
+}
+
+// TemporaryConversationIDs lists the user's temporary conversations
+// (temporaryConversationClause): what DeleteAllUnpinned deletes.
+func (s *Store) TemporaryConversationIDs(ctx context.Context, userEmail string) ([]string, error) {
+	return s.queryConversationIDs(ctx,
+		`SELECT id FROM conversations WHERE user_email = $1 AND `+temporaryConversationClause,
+		userEmail)
+}
+
+// DeleteAllUnpinned removes the user's TEMPORARY conversations
+// (temporaryConversationClause) among ids, the set TemporaryConversationIDs
+// read — the sidebar's "Delete temporary chats" — and returns the ids it
+// removed. Pinned conversations — and archived ones (#282), which the user
+// can't see when triggering this from the sidebar and which represent an
+// intentional "keep" state — are untouched, and so is every chat something
+// else keeps: a chat shared by link or with the team, a Multiplayer chat
+// other people are in, and a chat with an armed or paused patrol or timer.
+// It used to delete those too, which made "delete temporary chats" remove
+// chats the retention sweep itself would never touch. In soft-delete mode it
+// tombstones instead of hard-deleting.
 //
 // Project conversations are exempt too (#509), keying the same way the rail's
 // Temporary section and the retention sweep already do: filing a chat into a
@@ -1714,28 +1751,32 @@ const temporaryConversationClause = `pinned = FALSE AND archived_at IS NULL AND 
 // deleted a chat the user could not see in the section they were emptying —
 // and made "chats in a project don't expire" false at the one moment it
 // mattered most.
-func (s *Store) DeleteAllUnpinned(ctx context.Context, userEmail string) (int, error) {
+func (s *Store) DeleteAllUnpinned(ctx context.Context, userEmail string, ids []string) ([]string, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
 	if s.softDelete {
-		res, err := s.db.ExecContext(ctx,
+		return s.queryConversationIDs(ctx,
 			`UPDATE conversations SET deleted_at = NOW(), updated_at = $1
-			 WHERE user_email = $2 AND `+temporaryConversationClause+``,
-			time.Now().Unix(), userEmail,
-		)
-		if err != nil {
-			return 0, err
-		}
-		n, _ := res.RowsAffected()
-		return int(n), nil
+			 WHERE user_email = $2 AND id = ANY($3) AND `+temporaryConversationClause+` RETURNING id`,
+			time.Now().Unix(), userEmail, ids)
 	}
-	res, err := s.db.ExecContext(ctx,
-		`DELETE FROM conversations WHERE user_email = $1 AND `+temporaryConversationClause+``,
-		userEmail,
-	)
-	if err != nil {
-		return 0, err
+	return s.queryConversationIDs(ctx,
+		`DELETE FROM conversations WHERE user_email = $1 AND id = ANY($2) AND `+temporaryConversationClause+` RETURNING id`,
+		userEmail, ids)
+}
+
+// OwnsConversations reports whether every one of ids is a live conversation
+// of the user's: DeleteByIDs's ownership check.
+func (s *Store) OwnsConversations(ctx context.Context, userEmail string, ids []string) (bool, error) {
+	var owned int
+	if err := s.db.QueryRowContext(ctx,
+		`SELECT count(*) FROM conversations WHERE id = ANY($1) AND user_email = $2 AND deleted_at IS NULL`,
+		ids, userEmail,
+	).Scan(&owned); err != nil {
+		return false, err
 	}
-	n, _ := res.RowsAffected()
-	return int(n), nil
+	return owned == len(ids), nil
 }
 
 // DeleteByIDs removes the conversations identified by ids, scoped by ownership.
@@ -1752,14 +1793,11 @@ func (s *Store) DeleteByIDs(ctx context.Context, userEmail string, ids []string)
 	// caller. A foreign or unknown ID aborts the whole request — never a
 	// partial delete — matching the issue's "one foreign ID aborts the whole
 	// request" policy.
-	var owned int
-	if err := s.db.QueryRowContext(ctx,
-		`SELECT count(*) FROM conversations WHERE id = ANY($1) AND user_email = $2 AND deleted_at IS NULL`,
-		ids, userEmail,
-	).Scan(&owned); err != nil {
+	owned, err := s.OwnsConversations(ctx, userEmail, ids)
+	if err != nil {
 		return 0, err
 	}
-	if owned != len(ids) {
+	if !owned {
 		return 0, ErrForeignConversation
 	}
 	if s.softDelete {
@@ -1785,9 +1823,21 @@ func (s *Store) DeleteByIDs(ctx context.Context, userEmail string, ids []string)
 	return int(n), nil
 }
 
-// DeleteAllMatching removes (or, in soft-delete mode, tombstones) every unpinned
-// conversation for the user carrying the optional label. An empty label is "no
-// label filter". Returns the count affected.
+// MatchingConversationIDs lists the user's unpinned live conversations
+// outside a project that carry label ("" for any): what DeleteAllMatching
+// deletes.
+func (s *Store) MatchingConversationIDs(ctx context.Context, userEmail, label string) ([]string, error) {
+	return s.queryConversationIDs(ctx,
+		`SELECT id FROM conversations
+		 WHERE user_email = $1 AND pinned = FALSE AND deleted_at IS NULL AND project_id IS NULL
+		   AND ($2 = '' OR $2 = ANY(labels))`,
+		userEmail, label)
+}
+
+// DeleteAllMatching removes (or, in soft-delete mode, tombstones) the user's
+// unpinned conversations carrying the optional label among ids, the set
+// MatchingConversationIDs read, and returns the ids it removed. An empty
+// label is "no label filter".
 //
 // The filter is bound as a parameter with an `$n = ”` short-circuit so no SQL is
 // concatenated from the input (defense against injection-by-clause).
@@ -1796,32 +1846,24 @@ func (s *Store) DeleteByIDs(ctx context.Context, userEmail string, ids []string)
 // exempts them: filing is a "keep" state, and a project chat is not in the
 // list this action clears. Deleting a specific project chat stays possible —
 // through the targeted DeleteByIDs, which the user reaches by selecting it.
-func (s *Store) DeleteAllMatching(ctx context.Context, userEmail, label string) (int, error) {
-	now := time.Now().Unix()
+func (s *Store) DeleteAllMatching(ctx context.Context, userEmail, label string, ids []string) ([]string, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
 	if s.softDelete {
-		res, err := s.db.ExecContext(ctx,
+		return s.queryConversationIDs(ctx,
 			`UPDATE conversations SET deleted_at = NOW(), updated_at = $1
-			 WHERE user_email = $2 AND pinned = FALSE AND deleted_at IS NULL AND project_id IS NULL
-			   AND ($3 = '' OR $3 = ANY(labels))`,
-			now, userEmail, label,
-		)
-		if err != nil {
-			return 0, err
-		}
-		c, _ := res.RowsAffected()
-		return int(c), nil
+			 WHERE user_email = $2 AND id = ANY($4) AND pinned = FALSE AND deleted_at IS NULL AND project_id IS NULL
+			   AND ($3 = '' OR $3 = ANY(labels))
+			 RETURNING id`,
+			time.Now().Unix(), userEmail, label, ids)
 	}
-	res, err := s.db.ExecContext(ctx,
+	return s.queryConversationIDs(ctx,
 		`DELETE FROM conversations
-		 WHERE user_email = $1 AND pinned = FALSE AND deleted_at IS NULL AND project_id IS NULL
-		   AND ($2 = '' OR $2 = ANY(labels))`,
-		userEmail, label,
-	)
-	if err != nil {
-		return 0, err
-	}
-	c, _ := res.RowsAffected()
-	return int(c), nil
+		 WHERE user_email = $1 AND id = ANY($3) AND pinned = FALSE AND deleted_at IS NULL AND project_id IS NULL
+		   AND ($2 = '' OR $2 = ANY(labels))
+		 RETURNING id`,
+		userEmail, label, ids)
 }
 
 // BulkPatch applies the supplied mutations to the conversations identified by

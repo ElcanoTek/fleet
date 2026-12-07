@@ -45,8 +45,11 @@ type steerMailbox struct {
 	// ownerEpoch is the conversation's ownership epoch when this owner's
 	// submission was admitted (revalidateMultiplayerTurnAccess); ownerChecked
 	// says it was read. A transfer in between refuses the registration.
+	// removalEpoch is the conversation's removal epoch, read with it: a
+	// delete of the chat in between refuses the registration too.
 	ownerChecked bool
 	ownerEpoch   uint64
+	removalEpoch uint64
 	// owner is the conversation's owner when the submission was admitted:
 	// the turn is refused while a deletion of the sender's or the owner's
 	// account is under way (registerTurnGated, accountGate).

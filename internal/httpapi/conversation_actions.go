@@ -426,9 +426,26 @@ func (s *Server) includeExecutingApprovals(ctx context.Context, user, convID str
 	return resolved, nil
 }
 
-// handleConversationDelete serves DELETE /conversations/{id}.
+// handleConversationDelete serves DELETE /conversations/{id}: the owner's
+// delete. The chat's work is stopped before its rows go
+// (deleteOwnConversations), so the ownership check comes first: a delete of
+// a chat that is not the caller's is a 404 and stops nothing in it.
 func (s *Server) handleConversationDelete(w http.ResponseWriter, r *http.Request, user, id string) {
-	if err := s.store.Delete(r.Context(), user, id); err != nil {
+	conv, err := s.store.Get(r.Context(), user, id)
+	if err != nil {
+		writeConversationMutationError(w, r, err)
+		return
+	}
+	if conv == nil {
+		writeConversationMutationError(w, r, store.ErrConversationNotFound)
+		return
+	}
+	if _, err := s.deleteOwnConversations(r.Context(), []string{id}, func(ctx context.Context) ([]string, error) {
+		if err := s.store.Delete(ctx, user, id); err != nil {
+			return nil, err
+		}
+		return []string{id}, nil
+	}); err != nil {
 		writeConversationMutationError(w, r, err)
 		return
 	}

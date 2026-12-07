@@ -34,15 +34,22 @@ type chatStore interface {
 	// Labels (#258): ListFiltered backs the ?label= filter on GET /conversations.
 	ListFiltered(ctx context.Context, userEmail string, f store.ListFilter) ([]store.Conversation, error)
 	Delete(ctx context.Context, userEmail, convID string) error
-	DeleteAllUnpinned(ctx context.Context, userEmail string) (int, error)
+	// The filter-based bulk deletes read their set first (the chats' work is
+	// stopped before they go, conversation_removal.go), then delete those of
+	// it that still match, returning the ids deleted.
+	TemporaryConversationIDs(ctx context.Context, userEmail string) ([]string, error)
+	DeleteAllUnpinned(ctx context.Context, userEmail string, ids []string) ([]string, error)
 	// Bulk conversation operations (#279). DeleteByIDs hard-deletes (or, when
 	// soft-delete is enabled, tombstones) the supplied IDs scoped by ownership;
 	// a foreign or unknown ID returns store.ErrForeignConversation (→ 403) and
-	// the whole operation is a no-op. BulkPatch applies additive mutations
+	// the whole operation is a no-op. OwnsConversations is that ownership
+	// check on its own. BulkPatch applies additive mutations
 	// (nil pointer = leave the field untouched) to the supplied IDs in a single
 	// transaction with the same ownership pre-check.
+	OwnsConversations(ctx context.Context, userEmail string, ids []string) (bool, error)
 	DeleteByIDs(ctx context.Context, userEmail string, ids []string) (int, error)
-	DeleteAllMatching(ctx context.Context, userEmail, label string) (int, error)
+	MatchingConversationIDs(ctx context.Context, userEmail, label string) ([]string, error)
+	DeleteAllMatching(ctx context.Context, userEmail, label string, ids []string) ([]string, error)
 	BulkPatch(ctx context.Context, userEmail string, ids []string, pinned *bool, labels []string) (int, error)
 	SetPinned(ctx context.Context, userEmail, convID string, pinned bool) error
 	SetSharedPin(ctx context.Context, userEmail, convID string, pinned bool) error

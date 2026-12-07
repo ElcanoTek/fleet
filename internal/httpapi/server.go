@@ -180,8 +180,15 @@ type Server struct {
 	// (beginTransfer). Guarded by inflightMu: no turn registers for one.
 	// decidingApprovals counts the approval decisions under way per
 	// conversation (beginApprovalDecision); guarded by inflightMu.
-	decidingApprovals  map[string]int
-	transferring       map[string]bool
+	decidingApprovals map[string]int
+	transferring      map[string]bool
+	// removing counts the owner's deletes under way per conversation
+	// (beginConversationRemoval): no turn registers for one. removalEpochs
+	// counts the deletes this process has made of each conversation; an
+	// owner's submission admitted before one is refused at registration.
+	// Both guarded by inflightMu; see conversation_removal.go.
+	removing           map[string]int
+	removalEpochs      map[string]uint64
 	workspaceLocks     keyedLocks
 	workspaceSwapLocks keyedLocks
 	// sharedFilesMu serializes shared-file-library staging (upload/rename/
@@ -983,6 +990,10 @@ func (s *Server) registerTurnChecked(convID, owner string, cancel context.Cancel
 		return nil, "", 0, false, true
 	}
 	if s.transferring[convID] {
+		s.inflightMu.Unlock()
+		return nil, "", 0, false, true
+	}
+	if s.removedForTurnLocked(convID, steer) {
 		s.inflightMu.Unlock()
 		return nil, "", 0, false, true
 	}
