@@ -289,20 +289,46 @@ func normalizeTimezone(tz string) (string, *time.Location, error) {
 	return tz, loc, nil
 }
 
-// cleanCronExpr strips any inline CRON_TZ=/TZ= prefix if the caller passed one
-// and returns the bare cron spec and extracted timezone (if any).
-func cleanCronExpr(spec, tz string) (string, string, *time.Location, error) {
+// splitCronTZ separates an inline CRON_TZ=/TZ= prefix from a cron spec: the
+// bare spec and the zone the prefix named ("" without one). ok is false for a
+// malformed prefix.
+func splitCronTZ(spec string) (bare, zone string, ok bool) {
 	spec = strings.TrimSpace(spec)
-	if strings.HasPrefix(spec, "TZ=") || strings.HasPrefix(spec, "CRON_TZ=") {
-		i := strings.Index(spec, " ")
-		eq := strings.Index(spec, "=")
-		if i < 0 || eq < 0 || eq+1 >= i {
-			return "", "", nil, fmt.Errorf("%w: invalid CRON_TZ prefix in %q", ErrInvalidChatSchedule, spec)
-		}
-		if strings.TrimSpace(tz) == "" {
-			tz = spec[eq+1 : i]
-		}
-		spec = strings.TrimSpace(spec[i+1:])
+	if !strings.HasPrefix(spec, "TZ=") && !strings.HasPrefix(spec, "CRON_TZ=") {
+		return spec, "", true
+	}
+	i := strings.Index(spec, " ")
+	eq := strings.Index(spec, "=")
+	if i < 0 || eq < 0 || eq+1 >= i {
+		return spec, "", false
+	}
+	return strings.TrimSpace(spec[i+1:]), spec[eq+1 : i], true
+}
+
+// CronSpecWithoutZone is the cadence an edit of an existing schedule stores
+// for spec. An edit keeps the schedule's own zone (applyChatSchedulePatch:
+// cleanCronExpr is given the stored zone, which is never empty, so an inline
+// CRON_TZ=/TZ= prefix only comes off); the zone changes only through the
+// edit's own timezone. A malformed prefix is returned as written, since the
+// edit refuses it. The approval card for a chat_patrol update reads its
+// cadence through this, so it shows what the edit will store.
+func CronSpecWithoutZone(spec string) string {
+	if bare, _, ok := splitCronTZ(spec); ok {
+		return bare
+	}
+	return strings.TrimSpace(spec)
+}
+
+// cleanCronExpr strips any inline CRON_TZ=/TZ= prefix if the caller passed one
+// and returns the bare cron spec and extracted timezone (if any). The prefix's
+// zone is used only when tz is empty.
+func cleanCronExpr(spec, tz string) (string, string, *time.Location, error) {
+	spec, inline, ok := splitCronTZ(spec)
+	if !ok {
+		return "", "", nil, fmt.Errorf("%w: invalid CRON_TZ prefix in %q", ErrInvalidChatSchedule, spec)
+	}
+	if strings.TrimSpace(tz) == "" {
+		tz = inline
 	}
 	normTZ, loc, err := normalizeTimezone(tz)
 	if err != nil {
@@ -1322,10 +1348,15 @@ func (s *Store) DeliverChatScheduleFire(ctx context.Context, fire models.ChatSch
 // ChatPatrolInputText formats the synthetic input message for a scheduled
 // patrol or timer turn. The turn is persisted with InputKindChatPatrol so the
 // web UI renders it as a PatrolNotice card rather than a user speech bubble.
+//
+// The footer names the schedule once, by its kind ("this conversation's patrol
+// (schedule id=…)"): it used to lower-case the header's label and add
+// "schedule", which read "scheduled patrol schedule" (QA #2102). Its opening
+// words stay as they are: ExtractChatPatrolPrompt finds the footer by them.
 func ChatPatrolInputText(sched ChatSchedule, runNumber int) string {
-	kindLabel := "Scheduled patrol"
+	kindLabel, kind := "Scheduled patrol", "patrol"
 	if sched.DurationSeconds > 0 && sched.CronExpr == "" {
-		kindLabel = "Scheduled timer"
+		kindLabel, kind = "Scheduled timer", "timer"
 	}
 	title := strings.TrimSpace(sched.Title)
 	header := fmt.Sprintf("[%s #%d]", kindLabel, runNumber)
@@ -1333,11 +1364,12 @@ func ChatPatrolInputText(sched ChatSchedule, runNumber int) string {
 		header = fmt.Sprintf("[%s: %s (run #%d)]", kindLabel, title, runNumber)
 	}
 	return fmt.Sprintf(
-		"%s\n%s\n\n(Triggered automatically by this conversation's %s schedule id=%s. You are continuing in the same chat conversation with full access to prior messages, workspace files, enabled connectors, and conversation context. Carry out the patrol instructions thoroughly, take any needed actions or updates, and write a clear summary of what you checked and changed.)",
+		"%s\n%s\n\n(Triggered automatically by this conversation's %s (schedule id=%s). You are continuing in the same chat conversation with full access to prior messages, workspace files, enabled connectors, and conversation context. Carry out the %s instructions thoroughly, take any needed actions or updates, and write a clear summary of what you checked and changed.)",
 		header,
 		strings.TrimSpace(sched.Prompt),
-		strings.ToLower(kindLabel),
+		kind,
 		sched.ID,
+		kind,
 	)
 }
 

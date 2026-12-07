@@ -167,6 +167,15 @@ describe("PatrolSchedulePicker", () => {
   it("shows a valid schedule it has no words for as written", () => {
     render(<Harness cron="@daily" timezone="UTC" />);
     expect(screen.queryByTestId("pick-problem")).toBeNull();
-    expect(screen.getByTestId("pick").textContent).toContain("Schedule: @daily (UTC)");
+    expect(screen.getByTestId("pick").textContent).toContain("Schedule: @daily · UTC");
+  });
+
+  // QA #2102: "At 09:00 (Europe/Prague (GMT+1))". A zone's label carries its
+  // own parentheses, so the schedule line does not wrap it in a second pair.
+  it("names the zone after the schedule without nesting parentheses", () => {
+    render(<Harness cron="0 9 * * *" timezone="Europe/Prague" />);
+    const text = screen.getByTestId("pick").textContent ?? "";
+    expect(text).toMatch(/Schedule: At 09:00 · Europe\/Prague \([^()]+\)/);
+    expect(text).not.toMatch(/\([^)]*\(/);
   });
 });

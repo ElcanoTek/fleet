@@ -20,6 +20,7 @@ import type { ApprovalCardData, ApprovalCardItem } from "./history";
 import type { RowSelection } from "./approvalNarrowing";
 import { Icon } from "./Icon";
 import { StatusChip } from "@/app/shared/ui/StatusChip";
+import { formatTimeLeft } from "@/app/shared/lib/timeLeft";
 
 // Items beyond this many collapse behind "Show N more".
 export const CARD_ITEMS_VISIBLE = 10;
@@ -508,15 +509,19 @@ export function DetailsPanel({ id, open, children }: { id: string; open: boolean
   );
 }
 
-// EyebrowCountdown is the pending card's top-right countdown: minutes while
-// there is time, m:ss in the last two minutes, and the timed-out notice.
+// EyebrowCountdown is the pending card's top-right countdown: hours and
+// minutes while there is an hour or more ("23h 59m" for a card that waits a
+// day, not "1440 min"), then minutes, m:ss in the last two minutes, and the
+// timed-out notice.
 export function EyebrowCountdown({ remaining, expired }: { remaining: number | null; expired: boolean }) {
   if (remaining === null) return null;
   const text = expired
     ? tr("Timed out — the action was not taken.")
-    : remaining >= 120
-      ? tr("Auto-declines in {0} min", [Math.ceil(remaining / 60)])
-      : tr("Auto-declines in {0}:{1}", [Math.floor(remaining / 60), (remaining % 60).toString().padStart(2, "0")]);
+    : remaining >= 3600
+      ? tr("Auto-declines in {0}", [formatTimeLeft(remaining)])
+      : remaining >= 120
+        ? tr("Auto-declines in {0} min", [Math.min(59, Math.ceil(remaining / 60))])
+        : tr("Auto-declines in {0}:{1}", [Math.floor(remaining / 60), (remaining % 60).toString().padStart(2, "0")]);
   return (
     <span
       data-testid="approval-countdown"

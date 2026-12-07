@@ -333,6 +333,25 @@ describe("SharedChatLossConfirmDialog", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "Delete chat" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Delete chat" }));
     expect(onConfirm).toHaveBeenCalledTimes(1);
+    // No patrol or timer: nothing said about them.
+    expect(screen.queryByTestId("delete-chat-schedules")).toBeNull();
+  });
+
+  it("delete says the chat's patrols and timers stop (QA #2102)", async () => {
+    stubOutputs(0);
+    render(
+      <SharedChatLossConfirmDialog
+        kind="delete"
+        conversationId="c1"
+        chatTitle="Q3"
+        team="Elcano"
+        scheduleNote="This also stops its patrol."
+        onCancel={() => {}}
+        onConfirm={() => {}}
+      />,
+    );
+    const dialog = screen.getByRole("dialog", { name: "Delete “Q3”?" });
+    await waitFor(() => expect(dialog).toHaveTextContent("Teammates who branched it keep their copies. This also stops its patrol."));
   });
 
   it("B34: archive says it stops sharing and comes back as Only you", async () => {

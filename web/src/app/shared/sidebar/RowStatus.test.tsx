@@ -22,6 +22,16 @@ describe("compactUntil", () => {
     // Never "0m" or "0h": a minute and a half is a minute or two, not none.
     expect(compactUntil(NOW + 61, NOW)).toBe("1m");
   });
+
+  // QA #2102: rounded to the nearest unit, the row said "8h" beside the
+  // Patrol bar's "in 7h 53m". Rounded down, it is how the bar's countdown
+  // starts, and never a unit more than the time left.
+  it("rounds down, as the Patrol bar's countdown starts", () => {
+    expect(compactUntil(NOW + 7 * 3600 + 53 * 60, NOW)).toBe("7h");
+    expect(compactUntil(NOW + 59 * 60 + 30, NOW)).toBe("59m");
+    expect(compactUntil(NOW + 23 * 3600 + 30 * 60, NOW)).toBe("23h");
+    expect(compactUntil(NOW + 86400 + 23 * 3600, NOW)).toBe("1d");
+  });
 });
 
 describe("RowStatus", () => {

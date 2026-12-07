@@ -434,6 +434,11 @@ export type Approval = {
      */
     no_connectors?: boolean;
 
+    // chat_patrol: what a create or update sets up or changes, read as the
+    // server will run it (approval_summary.go summarizeChatPatrolInput);
+    // chatPatrolCard.ts checks its shape before the card reads it.
+    patrol?: unknown;
+
     // generic critical tools (anything without a tailored card, e.g. a
     // bundle-declared pages deploy): top-level arguments as display rows,
     // pre-truncated server-side. `raw` is the unparseable-args fallback.

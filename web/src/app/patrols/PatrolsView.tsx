@@ -5,7 +5,6 @@ import { AutonomousRiskModal } from "@/app/chat/ui/AutonomousRiskModal";
 import {
   APPROVAL_MODE_OPTIONS,
   approvalModeLabel,
-  formatCountdown,
   ScheduleMetaLine,
 } from "@/app/chat/ui/PatrolBanner";
 import { ApprovalSegmented, AutonomousConfirm, PatrolForm, editBody, type PatrolFormValues } from "@/app/chat/ui/PatrolsDialog";
@@ -18,6 +17,7 @@ import { openPatrolWizard, usePatrolWizardOpen } from "@/app/launchpad/patrolWiz
 import { cadenceZone } from "@/app/shared/lib/cadenceZone";
 import { errorMessage } from "@/app/shared/lib/errorMessage";
 import { formatCompactCronCadence } from "@/app/shared/lib/patrolSchedule";
+import { formatCountdown } from "@/app/shared/lib/timeLeft";
 import {
   PatrolApiError,
   createSchedule,
@@ -26,7 +26,7 @@ import {
   setScheduleAction,
   updateSchedule,
 } from "@/app/shared/lib/patrolApi";
-import { OwnerAvatar, compactUntil } from "@/app/shared/sidebar/RowStatus";
+import { OwnerAvatar } from "@/app/shared/sidebar/RowStatus";
 import { teamChatHref } from "@/app/shared/sidebar/chatHandoff";
 import { forgetPatrol, freshPatrols, isOwnPatrol, refreshPatrols, usePatrols, type PatrolBrief } from "@/app/shared/sidebar/targets";
 import { Icon } from "@/app/shared/ui/Icon";
@@ -275,16 +275,11 @@ function PatrolCard({
   const prompt = detail?.patrol.prompt ?? "";
   const longPrompt = prompt.length > 420 || prompt.split("\n").length > 6;
   const nowDate = new Date(now * 1000);
-  // "in 19h": to one unit, as the sidebar's row says it. The exact time is
+  // "in 7h 53m": the countdown the chat's Patrol bar shows for the same
+  // patrol (formatCountdown), so the two never disagree. The exact time is
   // the tooltip's.
   const nextAt = patrol.next_run_at ?? 0;
-  const next = paused
-    ? tr("paused")
-    : nextAt > now
-      ? tr("in {0}", [compactUntil(nextAt, now)])
-      : nextAt > 0
-        ? tr("due now")
-        : "";
+  const next = paused ? tr("paused") : formatCountdown(nextAt, now);
 
   return (
     <li
@@ -352,7 +347,7 @@ function PatrolCard({
           <div className="flex min-w-0 flex-wrap items-center gap-2 max-sm:basis-full">
           <span
             data-testid="patrol-next"
-            title={!paused && nextAt > 0 ? `${formatCountdown(nextAt, now)} · ${new Date(nextAt * 1000).toLocaleString()}` : undefined}
+            title={!paused && nextAt > 0 ? new Date(nextAt * 1000).toLocaleString() : undefined}
             className="font-[family-name:var(--font-code)] text-[0.75rem] text-[var(--color-text-secondary)] sm:min-w-[3.5rem] sm:text-right"
           >
             {next}

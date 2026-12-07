@@ -60,3 +60,21 @@ describe("the schedule card's private emails", () => {
     expect(screen.queryByTestId("schedule-private-emails")).toBeNull();
   });
 });
+
+// QA #2102: the line read the cron alone ("Recurring · cron 0 9 * * *"). It
+// says the cadence in words, with the cron Edit… changes; a time of day
+// says which zone it is read in, since a task made from chat runs in the
+// workspace's default zone, not necessarily the person's own.
+describe("the schedule card's schedule line", () => {
+  it("reads a cron in words, naming the zone a time of day is read in", () => {
+    renderSchedule({ cron: "0 9 * * *" });
+    expect(screen.getByTestId("schedule-line").textContent).toBe(
+      "Recurring · At 09:00 in the workspace's default time zone (cron 0 9 * * *)",
+    );
+  });
+
+  it("names no zone for an interval, which reads the same everywhere", () => {
+    renderSchedule({ cron: "*/30 * * * *" });
+    expect(screen.getByTestId("schedule-line").textContent).toBe("Recurring · Every 30 minutes (cron */30 * * * *)");
+  });
+});

@@ -126,9 +126,9 @@ import { QueuedInputs } from "./QueuedInputs";
 import {
   PatrolBanner,
   formatScheduleCadence,
-  formatCountdown,
   liveSchedules,
 } from "./PatrolBanner";
+import { formatCountdown } from "@/app/shared/lib/timeLeft";
 import { PatrolsDialog, type CreatePatrolInput } from "./PatrolsDialog";
 import { readPatrolBarHidden, writePatrolBarHidden } from "./patrolBarPrefs";
 import { ProjectsModal, type Project } from "./ProjectsModal";
@@ -182,6 +182,8 @@ import {
 } from "@/app/shared/lib/modelRouting";
 import { PageTopBar } from "@/app/shared/ui/PageTopBar";
 import { BulkDeleteConfirmModal, type BulkSharedLoss } from "./BulkDeleteConfirmModal";
+import { bulkDeleteStopsSchedulesText, chatScheduleCount, deleteStopsSchedulesText, type ChatScheduleCount } from "./chatDeleteSchedules";
+import { ChatSchedulesContext } from "./chatPatrolCard";
 import { DeleteProjectConfirmDialog } from "./DeleteProjectConfirmDialog";
 import {
   decideMoveConfirm,
@@ -5789,6 +5791,19 @@ export function ChatExperience({
     return c?.team_visible ? c : undefined;
   };
 
+  // What deleting a chat stops (chatDeleteSchedules.ts): its patrols and
+  // timers, as this page last read them, else the listing's has_schedule.
+  const scheduleCountFor = (id: string): ChatScheduleCount => {
+    const c =
+      conversations.find((x) => x.id === id) ??
+      archivedConversations.find((x) => x.id === id);
+    const shared = Boolean(c?.multiplayer || (c?.multiplayer_participants?.length ?? 0) > 0);
+    return chatScheduleCount(schedulesByConv.get(id), c?.has_schedule, shared);
+  };
+  const pendingDeleteScheduleNote = pendingDeleteConversation
+    ? deleteStopsSchedulesText(scheduleCountFor(pendingDeleteConversation.id))
+    : "";
+
   // bulkSharedLoss is the team-shared part of the multi-select: deleting
   // those ends each team's access just as a single delete does (B33), so the
   // bulk confirm names it. Grouped by audience (audienceForChat): a selection
@@ -6729,20 +6744,29 @@ export function ChatExperience({
       window.clearInterval(id);
     };
   }, [livePatrols.length]);
+  // The clock's name (and tooltip) is always the dialog it opens, "Patrols &
+  // timers", then what is in it: the one patrol or timer by name and when it
+  // runs next, or how many there are, and whether an approval waits (QA
+  // #2102: one patrol read "<title> · in 4h 52m · Click to manage", several
+  // "Patrols and timers: 2 in this chat").
   const patrolChipLabel = useMemo(() => {
     if (livePatrols.length === 0) return undefined;
-    if (pendingApprovalCount > 0) {
-      return tr("Patrols and timers: {0} in this chat, an approval is waiting", [livePatrols.length]);
-    }
+    const waiting = pendingApprovalCount > 0;
     if (livePatrols.length === 1) {
       const sc = livePatrols[0];
-      const when =
-        sc.status === "paused"
-          ? tr("paused")
-          : formatCountdown(sc.next_run_at, patrolNowSec);
-      return when ? tr("{0} · {1} · Click to manage", [sc.title, when]) : tr("{0} · Click to manage", [sc.title]);
+      const when = sc.status === "paused" ? tr("paused") : formatCountdown(sc.next_run_at, patrolNowSec);
+      if (when) {
+        return waiting
+          ? tr("Patrols & timers: {0}, {1}, an approval is waiting", [sc.title, when])
+          : tr("Patrols & timers: {0}, {1}", [sc.title, when]);
+      }
+      return waiting
+        ? tr("Patrols & timers: {0}, an approval is waiting", [sc.title])
+        : tr("Patrols & timers: {0}", [sc.title]);
     }
-    return tr("Patrols and timers: {0} in this chat", [livePatrols.length]);
+    return waiting
+      ? tr("Patrols & timers: {0} in this chat, an approval is waiting", [livePatrols.length])
+      : tr("Patrols & timers: {0} in this chat", [livePatrols.length]);
   }, [livePatrols, pendingApprovalCount, patrolNowSec]);
   const activeUIAutoSubmits = useMemo(
     () => uiAutoSubmitsByConv.get(currentConvKey),
@@ -8400,6 +8424,7 @@ export function ChatExperience({
           <BulkDeleteConfirmModal
             count={selectedIds.size}
             sharedLoss={bulkSharedLoss()}
+            scheduleNote={bulkDeleteStopsSchedulesText([...selectedIds].map(scheduleCountFor))}
             onCancel={() => setBulkDeleteConfirm(false)}
             onConfirm={() => {
               setBulkDeleteConfirm(false);
@@ -8750,6 +8775,7 @@ export function ChatExperience({
             conversationId={pendingDeleteConversation.id}
             chatTitle={pendingDeleteConversation.title}
             team={audienceForChat(sharedChatById(pendingDeleteConversation.id))}
+            scheduleNote={pendingDeleteScheduleNote}
             busy={isDeletingConversation}
             onCancel={() => setPendingDeleteConversation(null)}
             onConfirm={() => void confirmDeleteConversation()}
@@ -8784,6 +8810,11 @@ export function ChatExperience({
               <p className="text-[0.875rem] leading-[1.6] text-[var(--color-text-secondary)]">
         {rich("Are you sure you want to delete {0}?", <strong>&quot;{pendingDeleteConversation.title}&quot;</strong>)}
       </p>
+              {pendingDeleteScheduleNote ? (
+                <p data-testid="delete-chat-schedules" className="text-[0.875rem] leading-[1.6] text-[var(--color-text-secondary)]">
+                  {pendingDeleteScheduleNote}
+                </p>
+              ) : null}
             </div>
 
             <div className="flex items-center justify-end gap-2">
@@ -9161,6 +9192,7 @@ export function ChatExperience({
             <WithheldFilesContext.Provider value={withheldFiles}>
             <ConnectorNamesContext.Provider value={connectorNameMap}>
             <DefaultAccountLabelsContext.Provider value={defaultAccountLabelMap}>
+            <ChatSchedulesContext.Provider value={activeSchedules}>
             <ChatTranscript
               conversationRef={conversationRef}
               streamEndRef={streamEndRef}
@@ -9257,6 +9289,7 @@ export function ChatExperience({
               onPauseAutoSubmit={handlePauseAutoSubmit}
               onAutoSubmitDue={handleAutoSubmitDue}
             />
+            </ChatSchedulesContext.Provider>
             </DefaultAccountLabelsContext.Provider>
             </ConnectorNamesContext.Provider>
             </WithheldFilesContext.Provider>

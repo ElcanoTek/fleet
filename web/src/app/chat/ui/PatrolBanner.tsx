@@ -6,6 +6,7 @@ import {
   type ConversationApprovalMode,
   resolveApprovalMode,
 } from "./history";
+import { formatCountdown } from "@/app/shared/lib/timeLeft";
 import { StatusChip } from "@/app/shared/ui/StatusChip";
 import { cadenceZone } from "@/app/shared/lib/cadenceZone";
 import {
@@ -68,20 +69,6 @@ function cronCadence(cron: string): string {
     describeCronExpression(cron) ||
     cron
   );
-}
-
-export function formatCountdown(nextRunAt: number, nowSec: number): string {
-  if (!nextRunAt || nextRunAt <= 0) return "";
-  const diff = nextRunAt - nowSec;
-  if (diff <= 0) return tr("due now");
-  if (diff < 60) return tr("in {0}s", [diff]);
-  const mins = Math.floor(diff / 60);
-  if (mins < 60) return tr("in {0}m", [mins]);
-  const hours = Math.floor(mins / 60);
-  const remMins = mins % 60;
-  if (hours < 24) return remMins > 0 ? tr("in {0}h {1}m", [hours, remMins]) : tr("in {0}h", [hours]);
-  const days = Math.floor(hours / 24);
-  return tr("in {0}d {1}h", [days, hours % 24]);
 }
 
 /** The patrols the bar and the Patrols dialog show: armed or paused. */

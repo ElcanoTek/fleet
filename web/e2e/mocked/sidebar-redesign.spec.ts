@@ -140,8 +140,9 @@ const patrolsAt = (NOW: number) => [
     cron: "0 */2 * * *",
     timezone: "America/Detroit",
     status: "active",
-    // Half an hour, and a little: it reads "30m" for the test's first minute.
-    next_run_at: NOW + 1820,
+    // Half an hour, and a little: countdowns round down, so it reads "30m"
+    // for the test's first 50 seconds.
+    next_run_at: NOW + 1850,
     run_count: 44,
     approval_mode: "auto",
     mine: true,
@@ -154,7 +155,9 @@ const patrolsAt = (NOW: number) => [
     cron: "0 8 * * 1-5",
     timezone: "America/New_York",
     status: "active",
-    next_run_at: NOW + 19 * 3600,
+    // Countdowns round down: 50 seconds of slack keep it "19h" while the
+    // test runs.
+    next_run_at: NOW + 19 * 3600 + 50,
     run_count: 12,
     approval_mode: "auto",
     mine: true,

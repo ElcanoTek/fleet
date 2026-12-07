@@ -416,8 +416,11 @@ export function PatrolSchedulePicker({
               {tr("Schedule:")}
             </strong>{" "}
             {/* A valid schedule the describer has no words for (@daily,
-                names, lists of ranges) is shown as written. */}
-            {humanSummary || <code className="font-mono">{cron.trim()}</code>} ({formatTimeZoneLabel(effectiveTz)})
+                names, lists of ranges) is shown as written. The zone
+                follows a middle dot, as in the task form: its label can
+                carry parentheses of its own ("Europe/Prague (GMT+1)"),
+                which read as nested ones inside a second pair (QA #2102). */}
+            {humanSummary || <code className="font-mono">{cron.trim()}</code>} · {formatTimeZoneLabel(effectiveTz)}
           </span>
         )}
         <span aria-live="polite">
