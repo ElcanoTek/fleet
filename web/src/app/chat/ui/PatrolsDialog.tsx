@@ -8,8 +8,9 @@ import {
   approvalModeLabel,
   attentionScheduleId,
   formatScheduleCadence,
-  formatScheduleMeta,
   pendingApprovalText,
+  ScheduleMetaLine,
+  scheduleMetaParts,
 } from "./PatrolBanner";
 import { CloseButton } from "@/app/shared/ui/CloseButton";
 import { StatusChip } from "@/app/shared/ui/StatusChip";
@@ -805,7 +806,7 @@ export function PatrolsDialog({
                   const attention = sc.id === attentionId;
                   const isConfirm = confirmRemoveId === sc.id;
                   const busy = busyIds.has(sc.id) || Boolean(isStreaming);
-                  const meta = [formatScheduleMeta(sc, nowSec), approvalModeLabel(approvalMode)].join(" · ");
+                  const meta = [...scheduleMetaParts(sc, nowSec), approvalModeLabel(approvalMode)];
                   return (
                     <li
                       key={sc.id}
@@ -857,9 +858,11 @@ export function PatrolsDialog({
                                 {sc.title}
                               </span>
                             </span>
-                            <span className="min-w-0 truncate text-[0.78rem] text-[var(--color-text-muted)]">
-                              {meta}
-                            </span>
+                            <ScheduleMetaLine
+                              testId="patrols-card-meta"
+                              className="min-w-0 text-[0.78rem] text-[var(--color-text-muted)]"
+                              parts={meta}
+                            />
                           </span>
                         </button>
                         <div className="ml-auto flex shrink-0 items-center gap-2 pb-1 pl-8 sm:pb-0 sm:pl-0">

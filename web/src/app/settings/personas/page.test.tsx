@@ -64,6 +64,28 @@ describe("PersonasPage", () => {
     expect(within(row).getByText(/Weekdays at 9:00/)).toBeInTheDocument();
   });
 
+  it("names the zone a suggested patrol runs in beside a clock time, UTC when it has none", async () => {
+    mockApi([
+      {
+        ...twin,
+        patrols: [
+          { title: "Prague open", cron: "0 10 * * *", timezone: "Europe/Prague", prompt: "Check." },
+          { title: "No zone", cron: "0 8 * * *", prompt: "Check." },
+          { title: "Interval", cron: "0 */4 * * *", timezone: "Europe/Prague", prompt: "Check." },
+        ],
+      },
+    ]);
+    render(<PersonasPage />);
+    const list = await screen.findByRole("list", { name: "Suggested patrols for My Twin" });
+    const rows = within(list).getAllByRole("listitem");
+    expect(rows[0]).toHaveTextContent("10:00 AM · Daily · Europe/Prague");
+    // Start patrol sends UTC for a patrol without a zone (startPatrol).
+    expect(rows[1]).toHaveTextContent("Daily at 8:00 · UTC");
+    // An interval reads the same in every zone, so it names none.
+    expect(rows[2]).toHaveTextContent("Every 4 hours");
+    expect(rows[2]).not.toHaveTextContent("Europe/Prague");
+  });
+
   it("starts a patrol: new chat on the persona, schedule with auto-approve for an acting persona, first run, then opens it", async () => {
     const calls = mockApi([twin]);
     render(<PersonasPage />);

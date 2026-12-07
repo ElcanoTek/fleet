@@ -3,8 +3,8 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import {
   formatScheduleCadence,
-  formatScheduleMeta,
   PatrolBanner,
+  scheduleMetaParts,
 } from "./PatrolBanner";
 import { editBody, PatrolsDialog } from "./PatrolsDialog";
 import type { ChatSchedule } from "./history";
@@ -60,11 +60,33 @@ describe("formatScheduleCadence", () => {
         created_at: 1000,
         updated_at: 1000,
       }),
-    ).toBe("Weekdays at 09:00");
+    ).toBe("Weekdays at 09:00 · America/New_York");
+  });
+
+  // 10:00 in Prague is 04:00 in New York: a clock time names its zone, so a
+  // reader elsewhere does not take it for their own 10:00. An interval reads
+  // the same everywhere and names none.
+  it("names the patrol's zone beside a clock time, not beside an interval", () => {
+    const at = (cron: string, timezone?: string) =>
+      formatScheduleCadence({ ...sampleSchedule, cron, timezone });
+    expect(at("0 10 * * *", "Europe/Prague")).toBe("Daily at 10:00 · Europe/Prague");
+    expect(at("30 7 * * 1-5", "America/Argentina/Buenos_Aires")).toBe(
+      "Weekdays at 07:30 · America/Argentina/Buenos_Aires",
+    );
+    expect(at("0 10 * * *", "UTC")).toBe("Daily at 10:00 · UTC");
+    expect(at("0 */2 * * *", "Europe/Prague")).toBe("Every 2h");
+    expect(at("*/30 * * * *", "Europe/Prague")).toBe("Every 30m");
+    // The add form passes no zone: it names the zone on its own line.
+    expect(at("0 10 * * *")).toBe("Daily at 10:00");
+    // A timer counts down from when it was set: no clock time, no zone.
+    expect(formatScheduleCadence({ ...timerSchedule, timezone: "Europe/Prague" })).toBe("One-shot (2h)");
   });
 });
 
 const nowSec = () => Math.floor(Date.now() / 1000);
+
+// The status line as ScheduleMetaLine reads it.
+const metaText = (sc: ChatSchedule, now: number) => scheduleMetaParts(sc, now).join(" · ");
 
 const sampleSchedule: ChatSchedule = {
   id: "sched-1",
@@ -93,14 +115,23 @@ const timerSchedule: ChatSchedule = {
   max_runs: 1,
 };
 
-describe("formatScheduleMeta", () => {
+describe("scheduleMetaParts", () => {
   it("leads with Paused for a paused patrol and drops the countdown", () => {
     const now = nowSec();
-    expect(formatScheduleMeta({ ...sampleSchedule, next_run_at: now + 3600 }, now)).toBe(
+    expect(metaText({ ...sampleSchedule, next_run_at: now + 3600 }, now)).toBe(
       "Every 2h · in 1h · Run #3",
     );
-    expect(formatScheduleMeta({ ...sampleSchedule, status: "paused" }, now)).toBe(
+    expect(metaText({ ...sampleSchedule, status: "paused" }, now)).toBe(
       "Paused · Every 2h · Run #3",
+    );
+  });
+
+  it("names the zone after a clock time, before the countdown", () => {
+    const now = nowSec();
+    const prague = { ...sampleSchedule, cron: "0 10 * * *", timezone: "Europe/Prague", next_run_at: now + 3600 };
+    expect(metaText(prague, now)).toBe("Daily at 10:00 · Europe/Prague · in 1h · Run #3");
+    expect(metaText({ ...prague, status: "paused" }, now)).toBe(
+      "Paused · Daily at 10:00 · Europe/Prague · Run #3",
     );
   });
 });
@@ -138,6 +169,25 @@ describe("PatrolBanner", () => {
     const hide = screen.getByRole("button", { name: "Hide patrol bar. The patrol keeps running." });
     fireEvent.click(hide);
     expect(props.onHide).toHaveBeenCalledTimes(1);
+  });
+
+  it("names a clock-time patrol's zone, in a line that wraps between its pieces", () => {
+    renderBar({
+      schedules: [{ ...sampleSchedule, cron: "0 10 * * *", timezone: "Europe/Prague", next_run_at: nowSec() + 3630 }],
+    });
+    const line = screen.getByTestId("patrol-bar-meta");
+    expect(line).toHaveTextContent("Daily at 10:00 · Europe/Prague · in 1h · Run #3");
+    // Cut off with an ellipsis, the zone would push the countdown out of
+    // sight; each piece wraps whole instead, the "·" ending its line.
+    expect(line).not.toHaveClass("truncate");
+    expect(Array.from(line.children, (c) => c.textContent)).toEqual([
+      "Daily at 10:00\u00a0·",
+      "Europe/Prague\u00a0·",
+      "in 1h\u00a0·",
+      "Run #3",
+    ]);
+    // A zone wider than the line breaks at its slashes, not mid-word.
+    expect(line.children[1].querySelectorAll("wbr")).toHaveLength(1);
   });
 
   it("keeps Run now for a paused patrol (the server runs it once) and offers Resume", () => {
@@ -268,6 +318,15 @@ describe("PatrolsDialog", () => {
     // With patrols listed, the new-patrol form waits behind its button.
     expect(screen.queryByTestId("patrol-form-new")).toBeNull();
     expect(screen.getByTestId("patrols-add")).toBeInTheDocument();
+  });
+
+  it("names a clock-time patrol's zone in its card, beside the approval mode", () => {
+    renderDialog({
+      schedules: [{ ...sampleSchedule, cron: "0 10 * * *", timezone: "Europe/Prague", next_run_at: nowSec() + 3630 }],
+    });
+    const line = screen.getByTestId("patrols-card-meta");
+    expect(line).toHaveTextContent("Daily at 10:00 · Europe/Prague · in 1h · Run #3 · Auto-approve");
+    expect(line).not.toHaveClass("truncate");
   });
 
   it("removes a patrol only on a second, confirming click", async () => {

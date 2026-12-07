@@ -141,6 +141,18 @@ describe("the Patrols page", () => {
     expect(within(card("pt-2")).getByTestId("patrol-next")).toHaveTextContent("paused");
   });
 
+  it("names a clock-time patrol's zone in a line that wraps instead of cutting off", async () => {
+    list = [patrol({ cron: "30 7 * * 1-5", timezone: "America/Argentina/Buenos_Aires" })];
+    render(<Page />);
+    await waitFor(() => expect(screen.getAllByTestId("patrol-card")).toHaveLength(1));
+    const line = within(card("pt-1")).getByTestId("patrol-meta");
+    expect(line).toHaveTextContent("Weekdays 07:30 · America/Argentina/Buenos_Aires · Run #44 · Auto-approve");
+    // Cut off, the zone pushed the run count and the approval mode out of
+    // sight; the line wraps between its pieces instead.
+    expect(line).not.toHaveClass("sm:truncate");
+    expect(line.children).toHaveLength(4);
+  });
+
   it("every row has the same way into its chat, without opening the row", async () => {
     render(<Page />);
     await waitFor(() => expect(screen.getAllByTestId("patrol-card")).toHaveLength(3));
