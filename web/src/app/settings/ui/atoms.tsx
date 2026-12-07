@@ -344,32 +344,41 @@ export function ClampText({
 // full line under the button, so it cannot move the button at any width.
 // `align` puts it under the button it explains: "left" where the button
 // follows the fields at the start of the row, "right" under a right-hand
-// footer.
+// footer. `invalid` names fields that are filled in but wrong (a schedule the
+// server would refuse): they are listed as ones to fix, not to fill in.
 export function MissingFieldsHint({
   id,
   missing,
+  invalid = [],
   block = false,
   align = "right",
 }: {
   id: string;
   missing: string[];
+  invalid?: string[];
   block?: boolean;
   align?: "left" | "right";
 }) {
-  if (missing.length === 0) return null;
+  if (missing.length === 0 && invalid.length === 0) return null;
+  const text =
+    invalid.length === 0
+      ? tr("To continue, fill in: {0}", [missing.join(", ")])
+      : missing.length === 0
+        ? tr("To continue, fix: {0}", [invalid.join(", ")])
+        : tr("To continue, fill in: {0}; fix: {1}", [missing.join(", "), invalid.join(", ")]);
   if (block) {
     return (
       <p
         id={id}
         className={`m-0 w-full basis-full text-[0.72rem] text-[var(--color-text-muted)] ${align === "left" ? "text-left" : "text-right"}`}
       >
-        {tr("To continue, fill in: {0}", [missing.join(", ")])}
+        {text}
       </p>
     );
   }
   return (
     <span id={id} className="min-w-0 flex-[1_1_auto] text-right text-[0.72rem] text-[var(--color-text-muted)]">
-      {tr("To continue, fill in: {0}", [missing.join(", ")])}
+      {text}
     </span>
   );
 }

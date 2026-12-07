@@ -245,6 +245,10 @@
     "invalid JSON payload",
     "invalid access action",
     "invalid approval_mode: must be manual, auto, or autonomous",
+    "invalid chat schedule: cron expression cannot be empty",
+    "invalid chat schedule: prompt cannot be empty",
+    "invalid chat schedule: prompt is required",
+    "invalid chat schedule: specify either cron (for a recurring patrol) or duration_seconds (for a one-shot timer), not both",
     "invalid chat_patrol action",
     "invalid conversation id",
     "invalid email payload",
@@ -258,6 +262,12 @@
     "invalid ops_role (want none|readonly|client|admin, or none|view|run)",
     "invalid ops_scope (want none|view|run)",
     "invalid path",
+    "invalid persona: a display name is required",
+    "invalid persona: base persona must be a workspace persona name",
+    "invalid persona: description must be a single line",
+    "invalid persona: display name must be a single line",
+    "invalid persona: instructions are required (they are what the persona does)",
+    "invalid persona: this persona is not awaiting approval",
     "invalid prompt id",
     "invalid request",
     "invalid request body",
@@ -1294,9 +1304,203 @@
       ]
     },
     {
+      "message": "invalid chat schedule: cannot modify a {0} schedule",
+      "fields": [
+        "%s"
+      ]
+    },
+    {
+      "message": "invalid chat schedule: conversation already has {0} active/paused schedules (max {1})",
+      "fields": [
+        "%d",
+        "%d"
+      ]
+    },
+    {
+      "message": "invalid chat schedule: cron expression {0} never fires",
+      "fields": [
+        "%q"
+      ]
+    },
+    {
+      "message": "invalid chat schedule: duration_seconds must be between {0} and {1}",
+      "fields": [
+        "%d",
+        "%d"
+      ]
+    },
+    {
+      "message": "invalid chat schedule: invalid CRON_TZ prefix in {0}",
+      "fields": [
+        "%q"
+      ]
+    },
+    {
+      "message": "invalid chat schedule: invalid cron expression {0}: {1}",
+      "fields": [
+        "%q",
+        "%s"
+      ]
+    },
+    {
+      "message": "invalid chat schedule: invalid timezone {0}",
+      "fields": [
+        "%q"
+      ]
+    },
+    {
+      "message": "invalid chat schedule: patrol cadence must be at least {0} between runs",
+      "fields": [
+        "%s"
+      ]
+    },
+    {
+      "message": "invalid chat schedule: unsupported status {0}",
+      "fields": [
+        "%q"
+      ]
+    },
+    {
       "message": "invalid enable_mcp_connectors payload: {0}",
       "fields": [
         "%w"
+      ]
+    },
+    {
+      "message": "invalid persona: a persona named {0} already exists; pick another name",
+      "fields": [
+        "%q"
+      ]
+    },
+    {
+      "message": "invalid persona: at most {0} suggested patrols",
+      "fields": [
+        "%d"
+      ]
+    },
+    {
+      "message": "invalid persona: autonomy must be {0} or {1}",
+      "fields": [
+        "%q",
+        "%q"
+      ]
+    },
+    {
+      "message": "invalid persona: description exceeds {0} characters",
+      "fields": [
+        "%d"
+      ]
+    },
+    {
+      "message": "invalid persona: display name exceeds {0} characters",
+      "fields": [
+        "%d"
+      ]
+    },
+    {
+      "message": "invalid persona: instructions exceed {0} bytes",
+      "fields": [
+        "%d"
+      ]
+    },
+    {
+      "message": "invalid persona: kind must be {0} or {1}",
+      "fields": [
+        "%q",
+        "%q"
+      ]
+    },
+    {
+      "message": "invalid persona: name must be lowercase kebab-case (a-z, 0-9, hyphens), max {0} chars",
+      "fields": [
+        "%d"
+      ]
+    },
+    {
+      "message": "invalid persona: patrol {0} needs a title",
+      "fields": [
+        "%d"
+      ]
+    },
+    {
+      "message": "invalid persona: patrol {0} title must be one line of at most {1} characters",
+      "fields": [
+        "%d",
+        "%d"
+      ]
+    },
+    {
+      "message": "invalid persona: patrol {0} instructions exceed {1} bytes",
+      "fields": [
+        "%q",
+        "%d"
+      ]
+    },
+    {
+      "message": "invalid persona: patrol {0} needs instructions",
+      "fields": [
+        "%q"
+      ]
+    },
+    {
+      "message": "invalid persona: patrol {0}: {1}",
+      "fields": [
+        "%q",
+        "%s"
+      ]
+    },
+    {
+      "message": "invalid persona: patrol {0}: cron expression {1} never fires",
+      "fields": [
+        "%q",
+        "%q"
+      ]
+    },
+    {
+      "message": "invalid persona: patrol {0}: cron expression cannot be empty",
+      "fields": [
+        "%q"
+      ]
+    },
+    {
+      "message": "invalid persona: patrol {0}: invalid CRON_TZ prefix in {1}",
+      "fields": [
+        "%q",
+        "%q"
+      ]
+    },
+    {
+      "message": "invalid persona: patrol {0}: invalid cron expression {1}: {2}",
+      "fields": [
+        "%q",
+        "%q",
+        "%s"
+      ]
+    },
+    {
+      "message": "invalid persona: patrol {0}: invalid timezone {1}",
+      "fields": [
+        "%q",
+        "%q"
+      ]
+    },
+    {
+      "message": "invalid persona: patrol {0}: patrol cadence must be at least {1} between runs",
+      "fields": [
+        "%q",
+        "%s"
+      ]
+    },
+    {
+      "message": "invalid persona: you already have a persona named {0}",
+      "fields": [
+        "%q"
+      ]
+    },
+    {
+      "message": "invalid persona: you can keep at most {0} personas; delete one first",
+      "fields": [
+        "%d"
       ]
     },
     {

@@ -12,6 +12,23 @@ describe("describeCronExpression", () => {
     expect(describeCronExpression("0 9 * * * * *")).toBe(""); // too many fields
   });
 
+  // A schedule the scheduler refuses must not read as one that runs.
+  it("does not describe a field outside the scheduler's range", () => {
+    expect(describeCronExpression("61 * * * *")).toBe("");
+    expect(describeCronExpression("0 24 * * *")).toBe("");
+    expect(describeCronExpression("0 9 32 * *")).toBe("");
+    expect(describeCronExpression("0 9 * 13 *")).toBe("");
+    expect(describeCronExpression("0 9 * * 7")).toBe("");
+    expect(describeCronExpression("*/0 * * * *")).toBe("");
+    expect(describeCronExpression("5-1 * * * *")).toBe("");
+    expect(describeCronExpressionShort("0 9 * * 7")).toBe("");
+    expect(describeCronExpressionShort("0 9 * * 9")).toBe("");
+    // In range, names included, it still describes.
+    expect(describeCronExpression("59 23 31 12 6")).not.toBe("");
+    expect(describeCronExpression("0 9 * * MON-FRI")).not.toBe("");
+    expect(describeCronExpression("0 9 1 JAN *")).not.toBe("");
+  });
+
   it("describes a fixed daily time", () => {
     expect(describeCronExpression("0 9 * * *")).toBe("At 09:00");
   });

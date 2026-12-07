@@ -17,12 +17,30 @@ export function browserTimeZone(): string {
   return "UTC";
 }
 
-// isValidTimeZone reports whether the runtime recognizes an IANA zone name.
+type TemporalZones = { ZonedDateTime: new (epochNanoseconds: bigint, timeZone: string) => { timeZoneId: string } };
+
+// isValidTimeZone reports whether `zone` is an IANA zone name the runtime
+// knows, spelled exactly as the zone database spells it. The servers load
+// zones with Go's time.LoadLocation, which reads a zone file by name: it
+// refuses "america/new_york" and offsets such as "+05:00", both of which
+// Intl accepts. Temporal keeps a name as written (case-normalized, aliases
+// such as US/Eastern kept), so the exact spelling is checked there. Without
+// Temporal, Intl names the zone's canonical form instead; a name that only
+// differs from it in letter case is refused, and an alias is taken on trust.
 export function isValidTimeZone(zone: string): boolean {
   if (!zone.trim()) return false;
+  if (/^[+\-−]/.test(zone)) return false;
+  const temporal = (globalThis as unknown as { Temporal?: TemporalZones }).Temporal;
+  if (temporal?.ZonedDateTime) {
+    try {
+      return new temporal.ZonedDateTime(0n, zone).timeZoneId === zone;
+    } catch {
+      return false;
+    }
+  }
   try {
-    new Intl.DateTimeFormat("en-US", { timeZone: zone });
-    return true;
+    const resolved = new Intl.DateTimeFormat("en-US", { timeZone: zone }).resolvedOptions().timeZone;
+    return resolved === zone || resolved.toLowerCase() !== zone.toLowerCase();
   } catch {
     return false;
   }

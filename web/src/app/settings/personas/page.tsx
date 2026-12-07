@@ -1,7 +1,7 @@
 import { formatBundlePersona } from "@/app/chat/ui/userPersonas";
 import { rich } from "@/app/lib/i18n/rich";
 import { t as tr } from "@/app/lib/i18n";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { navigate } from "@/app/lib/navigation";
 import { currentDefaultModel } from "@/app/lib/modelAliases";
@@ -32,6 +32,7 @@ import {
 import { responseErrorText } from "@/app/lib/responseError";
 import { errorMessage } from "@/app/shared/lib/errorMessage";
 import { createSchedule, runScheduleNow } from "@/app/shared/lib/patrolApi";
+import { checkPatrolSchedule, patrolScheduleError } from "@/app/shared/lib/patrolScheduleRules";
 
 // Personas (Settings → Personas, docs/USER-PERSONAS.md). A persona is how the
 // assistant thinks, writes and patrols in chats you start with it. Three
@@ -107,6 +108,12 @@ export default function PersonasPage() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [draft, setDraft] = useState<PersonaDraft | null>(null);
+  // Each suggested patrol's schedule against the server's rules: a save with
+  // one the server would refuse is blocked here, with the reason under it.
+  const patrolProblems = useMemo(
+    () => (draft?.patrols ?? []).map((pt) => checkPatrolSchedule(pt.cron, (pt.timezone ?? "").trim() || "UTC")),
+    [draft?.patrols],
+  );
   const firstFieldRef = useFocusOnOpen<HTMLInputElement>(draft !== null, draft?.id ?? null);
   // The slug follows the display name until the user edits it by hand.
   const [slugTouched, setSlugTouched] = useState(false);
@@ -222,6 +229,10 @@ export default function PersonasPage() {
   // advises leaves approval cards in place.
   const startPatrol = (p: UserPersona, patrol: PersonaPatrol) =>
     run(tr("Start patrol"), async () => {
+      // A saved suggestion passed the server's rules when it was saved; check
+      // again before the chat is made, so a refusal never leaves one behind.
+      const problem = patrolScheduleError(patrol.cron, patrol.timezone || "UTC");
+      if (problem) throw new Error(problem);
       const convRes = await fetch("/api/conversations", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -530,6 +541,7 @@ export default function PersonasPage() {
                       onChangeCron={(nextCron) => setPatrol(i, { cron: nextCron })}
                       onChangeTimezone={(nextTz) => setPatrol(i, { timezone: nextTz })}
                       testIdPrefix={`persona-patrol-schedule-${i}`}
+                      problem={patrolProblems[i] ?? null}
                     />
                     <ConnField label={tr("What to do each time")}>
                       <textarea
@@ -583,6 +595,7 @@ export default function PersonasPage() {
                       ...(draft.name.trim() ? [] : [tr("Short name")]),
                       ...(draft.instructions.trim() ? [] : [tr("Instructions")]),
                     ]}
+                    invalid={patrolProblems.flatMap((problem, i) => (problem ? [tr("Patrol {0} schedule", [i + 1])] : []))}
                   />
               }
             >
@@ -596,8 +609,10 @@ export default function PersonasPage() {
               <button
                 type="button"
                 className={btnClass({ variant: "primary" })}
-                disabled={busy || !draft.name.trim() || !draft.instructions.trim()}
-                aria-describedby={draft.name.trim() && draft.instructions.trim() ? undefined : "personaMissing"}
+                disabled={busy || !draft.name.trim() || !draft.instructions.trim() || patrolProblems.some(Boolean)}
+                aria-describedby={
+                  draft.name.trim() && draft.instructions.trim() && !patrolProblems.some(Boolean) ? undefined : "personaMissing"
+                }
                 onClick={() => void save()}
               >
                 {draft.id === "" ? tr("Create persona") : tr("Save changes")}

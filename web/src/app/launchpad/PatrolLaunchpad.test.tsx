@@ -57,6 +57,8 @@ type Opts = {
   chatGone?: boolean;
   // Holds the schedule cancel (PATCH …/schedules/s-1) until this resolves.
   cancelGate?: Promise<void>;
+  // The server refuses to arm the patrol with this 400 body.
+  scheduleRefusal?: string;
 };
 
 function mockApi(opts: Opts = {}) {
@@ -152,6 +154,9 @@ function mockApi(opts: Opts = {}) {
     }
     if (url.endsWith("/run-now") && opts.runNow === "fail") {
       return textResponse("queue full", 429);
+    }
+    if (url.endsWith("/schedules") && method === "POST" && opts.scheduleRefusal) {
+      return textResponse(opts.scheduleRefusal, 400);
     }
     if (url.endsWith("/schedules") && method === "POST") return json({ schedule: { id: "s-1" } });
     if (url === "/api/conversations/conv-9/schedules/s-1" && method === "PATCH" && opts.cancelGate) {
@@ -435,6 +440,24 @@ describe("PatrolLaunchpad", () => {
     expect(calls.some((c) => c.url.endsWith("/schedules") && c.method === "POST")).toBe(false);
   });
 
+  // The browser judges zones with its own database, so the server can still
+  // refuse a schedule the Rhythm step let through: the way back then leads to
+  // Rhythm, with the server's reason, after the same rollback.
+  it("goes back to Rhythm with the server's reason when the server refuses the schedule", async () => {
+    const calls = mockApi({ scheduleRefusal: 'invalid chat schedule: invalid timezone "America/Ciudad_Juarez"' });
+    await walkToLaunch(calls);
+    fireEvent.click(screen.getByTestId("launchpad-launch"));
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      'Could not arm the patrol: invalid chat schedule: invalid timezone "America/Ciudad_Juarez"',
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Back to the plan" }));
+    await screen.findByTestId("launchpad-step-schedule");
+    expect(calls.some((c) => c.url === "/api/conversations/conv-9" && c.method === "DELETE")).toBe(true);
+    expect(screen.getByTestId("launchpad-schedule-refusal").textContent).toContain('invalid timezone "America/Ciudad_Juarez"');
+    fireEvent.click(screen.getByTestId("launchpad-cadence-hourly"));
+    expect(screen.queryByTestId("launchpad-schedule-refusal")).toBeNull();
+  });
+
   it("cannot be dismissed while a launch is in flight", async () => {
     const onClose = vi.fn();
     const calls = mockApi({ hangConversation: true });
@@ -510,6 +533,65 @@ describe("PatrolLaunchpad", () => {
     expect(screen.getByTestId("launchpad-cadence-custom").textContent).toContain("Custom schedule");
     const checked = screen.getAllByRole("radio").filter((r) => r.getAttribute("aria-checked") === "true");
     expect(checked).toHaveLength(1);
+  });
+
+  // The launch creates the chat before it arms the patrol, so a schedule the
+  // server refuses must be stopped before Launch, in the person's words, not
+  // after the chat exists (QA #2102 A3).
+  it("holds Next on Rhythm while the schedule breaks the server's rules", async () => {
+    window.sessionStorage.setItem(
+      progressItem(),
+      JSON.stringify({ step: "schedule", goals: ["inbox"], cron: "*/2 * * * *", timezone: "UTC" }),
+    );
+    mockApi();
+    render(<PatrolLaunchpad onClose={() => {}} />);
+    await screen.findByTestId("launchpad-step-schedule");
+    const nextButton = screen.getByTestId("launchpad-next") as HTMLButtonElement;
+    expect(nextButton.disabled).toBe(true);
+    expect(nextButton.getAttribute("aria-describedby")).toBe("launchpad-schedule-problem");
+    expect(document.getElementById("launchpad-schedule-problem")?.textContent).toContain(
+      "at most once every 5 minutes",
+    );
+
+    const cron = screen.getByTestId("launchpad-schedule-raw-cron");
+    fireEvent.change(cron, { target: { value: "61 * * * *" } });
+    expect(screen.getByTestId("launchpad-schedule-problem").textContent).toBe(
+      "The minute field allows 0–59; 61 is out of range.",
+    );
+    expect(nextButton.disabled).toBe(true);
+    fireEvent.change(cron, { target: { value: "*/15 * * * *" } });
+    expect(nextButton.disabled).toBe(false);
+    expect(nextButton.getAttribute("aria-describedby")).toBeNull();
+
+    // A custom zone the server does not know holds it too, even after going
+    // back to a preset (the zone stays).
+    fireEvent.click(screen.getByText("Custom zone"));
+    fireEvent.change(screen.getByTestId("launchpad-schedule-timezone-custom"), { target: { value: "Mars/Olympus" } });
+    expect(nextButton.disabled).toBe(true);
+    fireEvent.click(screen.getByTestId("launchpad-cadence-custom"));
+    expect(document.getElementById("launchpad-schedule-problem")?.textContent).toContain("“Mars/Olympus”");
+    expect(nextButton.disabled).toBe(true);
+  });
+
+  it("never launches a saved schedule the server would refuse", async () => {
+    window.sessionStorage.setItem(
+      progressItem(),
+      JSON.stringify({ step: "launch", goals: ["inbox"], cron: "61 * * * *", timezone: "UTC" }),
+    );
+    const calls = mockApi();
+    render(<PatrolLaunchpad onClose={() => {}} />);
+    await screen.findByTestId("launchpad-step-launch");
+    const launch = screen.getByTestId("launchpad-launch") as HTMLButtonElement;
+    expect(launch.disabled).toBe(true);
+    expect(screen.getByRole("alert").textContent).toContain("61 is out of range");
+    const describedBy = launch.getAttribute("aria-describedby");
+    expect(describedBy && document.getElementById(describedBy)?.textContent).toBe(
+      "The minute field allows 0–59; 61 is out of range.",
+    );
+    fireEvent.click(launch);
+    expect(calls.some((c) => c.url === "/api/conversations" && c.method === "POST")).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "Change the rhythm" }));
+    expect(await screen.findByTestId("launchpad-step-schedule")).toBeTruthy();
   });
 
   it("never reads a failed memories load as zero memories, and pauses the AI draft", async () => {

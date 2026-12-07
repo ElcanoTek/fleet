@@ -153,4 +153,49 @@ describe("PersonasPage", () => {
       ],
     });
   });
+
+  // The server refuses a suggestion it could not start; the editor says so
+  // first, under the schedule, and names it beside the greyed-out Save.
+  it("holds Save while a suggested patrol's schedule breaks the server's rules", async () => {
+    const calls = mockApi([twin]);
+    render(<PersonasPage />);
+    const row = await screen.findByTestId("persona-row-my-twin");
+    fireEvent.click(within(row).getByRole("button", { name: "Edit" }));
+    const editor = await screen.findByTestId("persona-editor");
+    fireEvent.change(within(editor).getByTestId("persona-patrol-schedule-0-frequency"), {
+      target: { value: "custom_cron" },
+    });
+    fireEvent.change(within(editor).getByTestId("persona-patrol-schedule-0-raw-cron"), {
+      target: { value: "0,2 * * * *" },
+    });
+    expect(within(editor).getByTestId("persona-patrol-schedule-0-problem")).toHaveTextContent(
+      "at most once every 5 minutes",
+    );
+    const save = within(editor).getByRole("button", { name: "Save changes" });
+    expect(save).toBeDisabled();
+    expect(save.getAttribute("aria-describedby")).toBe("personaMissing");
+    expect(document.getElementById("personaMissing")?.textContent).toBe("To continue, fix: Patrol 1 schedule");
+    fireEvent.change(within(editor).getByLabelText(/Instructions/), { target: { value: "" } });
+    expect(document.getElementById("personaMissing")?.textContent).toBe(
+      "To continue, fill in: Instructions; fix: Patrol 1 schedule",
+    );
+    fireEvent.change(within(editor).getByLabelText(/Instructions/), { target: { value: "Keep it short." } });
+    fireEvent.click(save);
+    expect(calls.some((c) => c.method === "PUT")).toBe(false);
+
+    fireEvent.change(within(editor).getByTestId("persona-patrol-schedule-0-raw-cron"), {
+      target: { value: "0,30 * * * *" },
+    });
+    expect(save).toBeEnabled();
+  });
+
+  it("Start patrol checks the schedule before it makes the chat", async () => {
+    const calls = mockApi([{ ...twin, patrols: [{ ...twin.patrols[0], timezone: "Mars/Olympus" }] }]);
+    render(<PersonasPage />);
+    const row = await screen.findByTestId("persona-row-my-twin");
+    fireEvent.click(within(row).getByRole("button", { name: "Start patrol" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("“Mars/Olympus”");
+    expect(calls.some((c) => c.url === "/api/conversations" && c.method === "POST")).toBe(false);
+    expect(navigateMock).not.toHaveBeenCalled();
+  });
 });

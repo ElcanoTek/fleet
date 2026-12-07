@@ -224,6 +224,11 @@ var standardParser = NewParser(
 //   - Standard crontab specs, e.g. "* * * * ?"
 //   - Descriptors, e.g. "@midnight", "@every 1h30m"
 //   - A leading "CRON_TZ=<zone> " (or "TZ=<zone> ") naming the schedule's zone
+//
+// The web patrol forms port this grammar to judge a schedule before it is
+// sent (web/src/app/shared/lib/patrolScheduleRules.ts). Syntax added or
+// changed here needs a case in internal/store TestPatrolScheduleRulesContract
+// and the port updated; a new error message needs a rule there too.
 func ParseStandard(standardSpec string) (Schedule, error) {
 	return standardParser.Parse(standardSpec)
 }

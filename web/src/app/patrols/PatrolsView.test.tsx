@@ -493,6 +493,33 @@ describe("starting a patrol from the page", () => {
     expect(made?.body).toMatchObject({ title: "Delivery watch", keep_title: true });
   });
 
+  // The page makes the chat before it arms the patrol, so a schedule the
+  // server would refuse is held at the form, with the reason beside Start.
+  it("a custom schedule the server would refuse holds Start, and no chat is made", async () => {
+    render(<Page startAdding />);
+    await waitFor(() => expect(screen.getAllByTestId("patrol-card")).toHaveLength(3));
+    const form = screen.getByRole("button", { name: "Start patrol" }).closest("form") as HTMLElement;
+    fireEvent.change(within(form).getAllByRole("textbox")[0], { target: { value: "Check delivery." } });
+    fireEvent.click(within(form).getByRole("button", { name: "Custom" }));
+    fireEvent.click(within(form).getByText("Advanced cron"));
+    fireEvent.change(within(form).getByTestId("patrol-popover-schedule-raw-cron"), { target: { value: "*/2 * * * *" } });
+    const start = within(form).getByRole("button", { name: "Start patrol" });
+    expect(start).toBeDisabled();
+    // Said once, under the schedule, and that line describes Start.
+    const problem = within(form).getByTestId("patrol-popover-schedule-problem");
+    expect(problem).toHaveTextContent("A patrol can run at most once every 5 minutes, and this schedule runs more often.");
+    expect(within(form).getAllByText(/at most once every 5 minutes/)).toHaveLength(1);
+    expect(start.getAttribute("aria-describedby")).toBe(problem.id);
+    fireEvent.submit(form);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(calls.some((c) => c.method === "POST" && c.url === "/api/conversations")).toBe(false);
+    expect(api.createSchedule).not.toHaveBeenCalled();
+
+    fireEvent.change(within(form).getByTestId("patrol-popover-schedule-raw-cron"), { target: { value: "*/10 * * * *" } });
+    expect(start).toBeEnabled();
+    expect(within(form).getByTestId("patrol-form-summary")).toHaveTextContent("Every 10m");
+  });
+
   it("a chat made for a patrol that could not be armed is taken back out", async () => {
     api.createSchedule.mockRejectedValueOnce(new Error("Schedules are full."));
     render(<Page startAdding />);

@@ -23,6 +23,11 @@ import { Icon } from "@/app/shared/ui/Icon";
 import { PatrolSchedulePicker } from "@/app/shared/ui/PatrolSchedulePicker";
 import { describeCronExpression } from "@/app/shared/lib/cron";
 import { browserTimeZone } from "@/app/shared/lib/timezones";
+import {
+  checkPatrolSchedule,
+  describePatrolScheduleProblem,
+  type PatrolScheduleProblem,
+} from "@/app/shared/lib/patrolScheduleRules";
 import { btnClass, SETTINGS_INPUT } from "@/app/settings/ui/atoms";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -230,6 +235,9 @@ type LaunchState = {
   // "unknown": the run-now request got no answer at all, so it may or may
   // not have started — the copy must not invite a second, duplicate run.
   firstRun?: "running" | "refused" | "skipped" | "unknown";
+  // The server refused the schedule itself (400 on arming), so Back to the
+  // plan goes to Rhythm, where it is changed, with the server's reason.
+  scheduleRefused?: boolean;
 };
 const LAUNCH_PHASES: { id: LaunchPhase; label: string }[] = [
   { id: "conversation", label: tr("Opening the patrol chat") },
@@ -497,8 +505,16 @@ export function PatrolLaunchpad({ onClose }: { onClose: () => void }) {
   const prompt = state.promptEdited ? state.prompt : template;
   const promptStale = state.promptEdited && state.promptBasis !== template;
 
+  // The server's schedule rules (patrolScheduleRules.ts), with the zone the
+  // launch sends. A schedule it would refuse never gets past Rhythm, and never
+  // launches: the chat is created before the patrol is armed.
+  const scheduleProblem = useMemo(
+    () => checkPatrolSchedule(state.cron, state.timezone || "UTC"),
+    [state.cron, state.timezone],
+  );
   const canNext =
-    state.step !== "watch" || state.goals.length > 0 || state.notes.trim().length > 0;
+    (state.step !== "watch" || state.goals.length > 0 || state.notes.trim().length > 0) &&
+    (state.step !== "schedule" || scheduleProblem === null);
   const go = (delta: number) => {
     const next = STEPS[Math.min(STEPS.length - 1, Math.max(0, stepIndex + delta))];
     patch({ step: next.id });
@@ -515,6 +531,7 @@ export function PatrolLaunchpad({ onClose }: { onClose: () => void }) {
       return;
     }
     let phase: LaunchPhase = "conversation";
+    let scheduleRefused = false;
     const setPhase = (next: LaunchPhase) => {
       phase = next;
       setLaunch({ phase: next });
@@ -604,6 +621,10 @@ export function PatrolLaunchpad({ onClose }: { onClose: () => void }) {
           }
           return;
         }
+        // 400 is the store refusing the schedule (ErrInvalidChatSchedule):
+        // the browser judged it with its own zone database, which can differ
+        // from the server's (patrolScheduleRules.ts).
+        scheduleRefused = e instanceof PatrolApiError && e.status === 400;
         throw e instanceof PatrolApiError ? new Error(stepMessage(e.message, armStep)) : e;
       }
       const scheduleId = sched.schedule?.id ?? "";
@@ -630,7 +651,22 @@ export function PatrolLaunchpad({ onClose }: { onClose: () => void }) {
         phase,
         error: errorMessage(e, tr("Launch failed.")),
         conversationId: created.current.conversationId || undefined,
+        scheduleRefused: scheduleRefused || undefined,
       });
+    }
+  };
+
+  // The server's reason for refusing a schedule, shown on Rhythm while that
+  // schedule is still the one chosen.
+  const [scheduleRefusal, setScheduleRefusal] = useState<{ cron: string; timezone: string; text: string } | null>(null);
+  // Back to the plan: the rollback, then the step to fix. A refused schedule
+  // is fixed on Rhythm; any other failure goes back to Launch, as before.
+  const goBackToPlan = async () => {
+    const refusal = launch?.scheduleRefused ? (launch.error ?? "") : null;
+    if (!(await backToPlan())) return;
+    if (refusal !== null) {
+      setScheduleRefusal({ cron: state.cron, timezone: state.timezone, text: refusal });
+      patch({ step: "schedule" });
     }
   };
 
@@ -782,7 +818,7 @@ export function PatrolLaunchpad({ onClose }: { onClose: () => void }) {
           cadence={cadenceText}
           title={savedTitle}
           onOpen={openPatrol}
-          onBack={() => void backToPlan()}
+          onBack={() => void goBackToPlan()}
           busy={rollingBack}
         />
       ) : (
@@ -853,7 +889,31 @@ export function PatrolLaunchpad({ onClose }: { onClose: () => void }) {
                 timezone={state.timezone}
                 onCron={(cron) => patch({ cron })}
                 onTimezone={(timezone) => patch({ timezone })}
+                problem={scheduleProblem}
+                refusal={
+                  scheduleRefusal && scheduleRefusal.cron === state.cron && scheduleRefusal.timezone === state.timezone
+                    ? scheduleRefusal.text
+                    : undefined
+                }
               />
+            ) : null}
+            {state.step === "launch" && scheduleProblem ? (
+              // Rhythm lets no unusable schedule through, so this is progress
+              // saved before these rules, or a verdict the clock has changed
+              // since (the cadence check looks ahead from now).
+              <p
+                role="alert"
+                className="mb-4 rounded-[var(--radius-md)] border border-[var(--color-danger-border)] px-3 py-2 text-[0.82rem] text-[var(--color-danger)] [overflow-wrap:anywhere]"
+              >
+                <span id={SCHEDULE_PROBLEM_ID}>{describePatrolScheduleProblem(scheduleProblem)}</span>{" "}
+                <button
+                  type="button"
+                  className="text-[var(--color-link)] underline underline-offset-2"
+                  onClick={() => patch({ step: "schedule" })}
+                >
+                  {tr("Change the rhythm")}
+                </button>
+              </p>
             ) : null}
             {state.step === "launch" ? (
               <LaunchStep
@@ -943,7 +1003,8 @@ export function PatrolLaunchpad({ onClose }: { onClose: () => void }) {
                 variant="default"
                 className="px-5"
                 onClick={() => void doLaunch()}
-                disabled={drafting || !prompt.trim() || !state.cron.trim()}
+                disabled={drafting || !prompt.trim() || !state.cron.trim() || scheduleProblem !== null}
+                aria-describedby={scheduleProblem ? SCHEDULE_PROBLEM_ID : undefined}
                 title={drafting ? tr("Waiting for the assistant's draft") : undefined}
                 data-testid="launchpad-launch"
               >
@@ -957,6 +1018,7 @@ export function PatrolLaunchpad({ onClose }: { onClose: () => void }) {
                 className="px-5"
                 onClick={() => go(1)}
                 disabled={!canNext}
+                aria-describedby={state.step === "schedule" && scheduleProblem ? SCHEDULE_PROBLEM_ID : undefined}
                 data-testid="launchpad-next"
               >
                 {state.step === "why" ? tr("Show me the plan") : state.step === "welcome" ? tr("Let’s go") : tr("Next")}
@@ -1720,16 +1782,25 @@ function WatchStep({
 
 /* ── 5 · Schedule ───────────────────────────────────────────────────────── */
 
+// The line naming what is wrong with the schedule, which a blocked Next or
+// Launch points its aria-describedby at.
+const SCHEDULE_PROBLEM_ID = "launchpad-schedule-problem";
+
 function ScheduleStep({
   cron,
   timezone,
   onCron,
   onTimezone,
+  problem,
+  refusal,
 }: {
   cron: string;
   timezone: string;
   onCron: (c: string) => void;
   onTimezone: (t: string) => void;
+  problem: PatrolScheduleProblem | null;
+  /** Why the server refused this schedule at the last launch, if it did. */
+  refusal?: string;
 }) {
   const [custom, setCustom] = useState(() => !CADENCE_PRESETS.some((p) => p.cron === cron.trim()));
   return (
@@ -1737,6 +1808,15 @@ function ScheduleStep({
       <StepTitle kicker={tr("Rhythm")} title={tr("How often should it patrol?")}>
         {tr("The first check runs the moment you launch. After that it wakes on this rhythm and reports back in the same chat.")}
       </StepTitle>
+      {refusal ? (
+        <p
+          role="alert"
+          data-testid="launchpad-schedule-refusal"
+          className="mb-3 rounded-[var(--radius-md)] border border-[var(--color-danger-border)] px-3 py-2 text-[0.82rem] text-[var(--color-danger)] [overflow-wrap:anywhere]"
+        >
+          {refusal}
+        </p>
+      ) : null}
       <div className="grid gap-2 sm:grid-cols-3" role="radiogroup" aria-label={tr("Patrol rhythm")}>
         {CADENCE_PRESETS.map((p) => {
           const on = !custom && cron.trim() === p.cron;
@@ -1788,14 +1868,23 @@ function ScheduleStep({
             onChangeCron={onCron}
             onChangeTimezone={onTimezone}
             testIdPrefix="launchpad-schedule"
+            problemId={SCHEDULE_PROBLEM_ID}
+            problem={problem}
           />
         ) : (
-          <p className="text-[0.82rem] text-[var(--color-text-secondary)]">
+          <p className="text-[0.82rem] text-[var(--color-text-secondary)] [overflow-wrap:anywhere]">
             <Icon name="clock" className="mr-1.5 inline size-3.5 align-[-2px] text-[var(--color-primary)]" />
             {describeCronExpression(cron) || cron} · {timezone || "UTC"}
             <button type="button" className="ml-2 text-[var(--color-link)] underline underline-offset-2" onClick={() => setCustom(true)}>
               {tr("Change time zone")}
             </button>
+            {/* A preset is always a valid schedule; a custom zone kept from
+                before is not always a valid zone. */}
+            {problem ? (
+              <span id={SCHEDULE_PROBLEM_ID} className="mt-1 block text-[var(--color-danger)]">
+                {describePatrolScheduleProblem(problem)}
+              </span>
+            ) : null}
           </p>
         )}
       </div>

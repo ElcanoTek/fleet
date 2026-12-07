@@ -1,5 +1,5 @@
 import { t as tr } from "@/app/lib/i18n";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Icon } from "./Icon";
 import type { ChatSchedule, ConversationApprovalMode } from "./history";
@@ -16,6 +16,7 @@ import { StatusChip } from "@/app/shared/ui/StatusChip";
 import { useDialogA11y } from "@/app/shared/ui/useDialogA11y";
 import { describeCronExpression } from "@/app/shared/lib/cron";
 import { browserTimeZone, formatTimeZoneLabel } from "@/app/shared/lib/timezones";
+import { checkPatrolSchedule, describePatrolScheduleProblem } from "@/app/shared/lib/patrolScheduleRules";
 import { PatrolSchedulePicker } from "@/app/shared/ui/PatrolSchedulePicker";
 import type { UpdateScheduleBody } from "@/app/shared/lib/patrolApi";
 import { Button } from "@/components/ui/button";
@@ -262,12 +263,28 @@ export function PatrolForm({
     : undefined;
   const cron = repeat ? (repeat.id === "custom" ? customCron.trim() : repeat.cron) : undefined;
   const timezone = repeat?.id === "custom" ? customTz.trim() || "UTC" : browserTimeZone();
+  // The server's rules for a recurring patrol (patrolScheduleRules.ts),
+  // checked whenever the request will carry a schedule: a new patrol, or an
+  // edit that touched the schedule controls (editBody sends none otherwise,
+  // so a stored schedule an edit leaves alone is neither re-judged nor shown
+  // as wrong). The custom builder shows the problem under its fields; the
+  // summary repeats it only when the builder is not on screen.
+  const scheduleProblem = useMemo(
+    () =>
+      kind === "patrol" && cron !== undefined && (!isEdit || scheduleChanged)
+        ? checkPatrolSchedule(cron, timezone)
+        : null,
+    [kind, cron, timezone, isEdit, scheduleChanged],
+  );
+  const scheduleProblemId = `${idPrefix}-schedule-problem`;
+  const problemInBuilder = scheduleProblem !== null && presetId === "custom";
   const labelPlaceholder = isEdit
     ? schedule?.title || tr("Recurring Patrol")
     : kind === "timer"
       ? tr("Reminder")
       : tr("Recurring Patrol");
-  const canSubmit = ready && task.trim().length > 0 && (kind === "timer" || Boolean(cron)) && !submitting;
+  const canSubmit =
+    ready && task.trim().length > 0 && (kind === "timer" || Boolean(cron)) && !scheduleProblem && !submitting;
   // A paused timer has no clock time to show: resuming starts its delay
   // over from then, so it reads as the bar does (Paused · One-shot (2h)).
   const pausedTimer = isEdit && schedule?.status === "paused";
@@ -283,10 +300,14 @@ export function PatrolForm({
             durationSeconds ?? 0,
             isEdit && !scheduleChanged && schedule?.kind === "timer" ? schedule.next_run_at : undefined,
           )
-      : cron
-        ? formatScheduleCadence({ kind: "patrol", cron } as ChatSchedule) ||
-          describeCronExpression(cron)
-        : tr("Choose when it should run");
+      : scheduleProblem
+        ? problemInBuilder
+          ? tr("Choose when it should run")
+          : describePatrolScheduleProblem(scheduleProblem)
+        : cron
+          ? formatScheduleCadence({ kind: "patrol", cron } as ChatSchedule) ||
+            describeCronExpression(cron)
+          : tr("Choose when it should run");
   const approvalDesc = APPROVAL_MODE_OPTIONS.find((o) => o.id === approval)?.desc ?? "";
 
   const chip = (id: PresetId, text: string) => {
@@ -389,6 +410,8 @@ export function PatrolForm({
                 setCustomTz(z);
               }}
               testIdPrefix="patrol-popover-schedule"
+              problem={scheduleProblem}
+              problemId={scheduleProblemId}
             />
           </div>
         ) : null}
@@ -512,7 +535,11 @@ export function PatrolForm({
         <div className="flex min-w-[12.5rem] flex-1 items-start gap-2">
           <Icon name="clock" className="mt-px size-4 shrink-0 text-[var(--color-accent)]" />
           <div className="grid gap-0.5">
-            <span data-testid="patrol-form-summary" className="text-[0.8125rem] text-[var(--color-text-primary)]">
+            <span
+              data-testid="patrol-form-summary"
+              id={scheduleProblem && !problemInBuilder ? scheduleProblemId : undefined}
+              className={`text-[0.8125rem] [overflow-wrap:anywhere] ${scheduleProblem && !problemInBuilder ? "text-[var(--color-danger)]" : "text-[var(--color-text-primary)]"}`}
+            >
               {summary}
             </span>
             {kind === "patrol" ? (
@@ -527,7 +554,11 @@ export function PatrolForm({
             {tr("Cancel")}
           </Button>
         ) : null}
-        <Button type="submit" disabled={!canSubmit}>
+        <Button
+          type="submit"
+          disabled={!canSubmit}
+          aria-describedby={scheduleProblem ? scheduleProblemId : undefined}
+        >
           {submitting
             ? isEdit
               ? tr("Saving…")

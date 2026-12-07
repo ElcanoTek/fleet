@@ -1,6 +1,12 @@
 import { t as tr } from "@/app/lib/i18n";
-import { useMemo, useState } from "react";
+import { useId, useMemo, useState } from "react";
 import { describeCronExpression } from "@/app/shared/lib/cron";
+import {
+  checkPatrolSchedule,
+  describePatrolScheduleProblem,
+  patrolScheduleProblemTarget,
+  type PatrolScheduleProblem,
+} from "@/app/shared/lib/patrolScheduleRules";
 import {
   buildPatrolCron,
   HOUR_INTERVAL_OPTIONS,
@@ -29,6 +35,14 @@ type PatrolSchedulePickerProps = {
   onChangeTimezone?: (nextTimezone: string) => void;
   compact?: boolean;
   testIdPrefix?: string;
+  /** The id of the line that says what is wrong with the schedule, for a
+   *  caller's blocked button to point its aria-describedby at. */
+  problemId?: string;
+  /** The caller's own verdict on the schedule, when it has one: the problem
+   *  its button is blocked on, or null when it is not blocking (a stored
+   *  schedule an edit leaves alone is not re-judged). Left out, the picker
+   *  checks the schedule itself. */
+  problem?: PatrolScheduleProblem | null;
 };
 
 export function PatrolSchedulePicker({
@@ -38,7 +52,21 @@ export function PatrolSchedulePicker({
   onChangeTimezone,
   compact = false,
   testIdPrefix = "patrol-schedule",
+  problemId,
+  problem: callerProblem,
 }: PatrolSchedulePickerProps) {
+  const autoProblemId = useId();
+  const messageId = problemId ?? autoProblemId;
+  // The server's own rules (patrolScheduleRules.ts): a schedule it would
+  // refuse is named here, and every caller blocks its Save / Next / Launch on
+  // the same verdict (passed in as `problem`, so the two cannot disagree).
+  const ownProblem = useMemo(
+    () => (callerProblem === undefined ? checkPatrolSchedule(cron, timezone) : null),
+    [callerProblem, cron, timezone],
+  );
+  const problem = callerProblem === undefined ? ownProblem : callerProblem;
+  const cronInvalid = problem !== null && patrolScheduleProblemTarget(problem) === "cron";
+  const zoneInvalid = problem !== null && patrolScheduleProblemTarget(problem) === "timezone";
   const parsed = useMemo(() => parsePatrolCron(cron), [cron]);
   const [overrideForCron, setOverrideForCron] = useState<{
     cron: string;
@@ -278,6 +306,8 @@ export function PatrolSchedulePicker({
             type="text"
             aria-label={tr("Cron expression")}
             data-testid={`${testIdPrefix}-raw-cron`}
+            aria-invalid={cronInvalid || undefined}
+            aria-describedby={cronInvalid ? messageId : undefined}
             value={cron}
             onChange={(e) => {
               const val = e.target.value;
@@ -312,6 +342,8 @@ export function PatrolSchedulePicker({
               type="text"
               aria-label={tr("Time zone")}
               data-testid={`${testIdPrefix}-timezone-custom`}
+              aria-invalid={zoneInvalid || undefined}
+              aria-describedby={zoneInvalid ? messageId : undefined}
               value={timezone}
               onChange={(e) => onChangeTimezone(e.target.value)}
               onBlur={() => {
@@ -327,6 +359,8 @@ export function PatrolSchedulePicker({
               size={compact ? "sm" : "default"}
               aria-label={tr("Time zone")}
               data-testid={`${testIdPrefix}-timezone`}
+              aria-invalid={zoneInvalid || undefined}
+              aria-describedby={zoneInvalid ? messageId : undefined}
               value={effectiveTz}
               onChange={(e) => onChangeTimezone(e.target.value)}
               className={selectClass}
@@ -341,18 +375,29 @@ export function PatrolSchedulePicker({
         </label>
       ) : null}
 
-      <div className="flex flex-wrap items-center justify-between gap-2 text-[0.68rem] text-[var(--color-text-muted)]">
-        <span>
-          {humanSummary ? (
-            <>
-              <strong className="font-medium text-[var(--color-text-secondary)]">
-                {tr("Schedule:")}
-              </strong>{" "}
-              {humanSummary} ({formatTimeZoneLabel(effectiveTz)})
-            </>
-          ) : (
-            tr("Enter a valid 5-field cron expression.")
-          )}
+      {/* One line: the schedule in words, or what is wrong with it. The
+          problem sits in a live region that is always present, so a screen
+          reader announces it when it appears as the person types, without
+          moving focus; the description of a usable schedule is not
+          announced on every keystroke. A long pasted value wraps anywhere
+          rather than widening the form. */}
+      <div className="min-w-0 text-[0.68rem] text-[var(--color-text-muted)] [overflow-wrap:anywhere]">
+        {problem ? null : (
+          <span>
+            <strong className="font-medium text-[var(--color-text-secondary)]">
+              {tr("Schedule:")}
+            </strong>{" "}
+            {/* A valid schedule the describer has no words for (@daily,
+                names, lists of ranges) is shown as written. */}
+            {humanSummary || <code className="font-mono">{cron.trim()}</code>} ({formatTimeZoneLabel(effectiveTz)})
+          </span>
+        )}
+        <span aria-live="polite">
+          {problem ? (
+            <span id={messageId} data-testid={`${testIdPrefix}-problem`} className="text-[var(--color-danger)]">
+              {describePatrolScheduleProblem(problem)}
+            </span>
+          ) : null}
         </span>
       </div>
     </div>
