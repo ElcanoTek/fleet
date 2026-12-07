@@ -1278,8 +1278,9 @@ rules below are about the first kind.
 | Email preview | The assistant wants to show you a draft without sending it (with the same **Light** / **Dark** inbox toggle, **Mobile** / **Desktop** size toggle on wide screens, **Show source**, and **Expand full email** / **Collapse email preview** controls). | **Dismiss** — display-only by design |
 | Run this shell command? | A command the platform treats as risky. | **Approve & run** · **Cancel** |
 | Run "Connector studio"? · Run "Playwright browser"? | The assistant wants its built-in browser to type, click, press a key or choose an option on a page, usually while building a connection. The card lists each step in words, names where a password comes from (the form field you filled in) instead of showing it, and when the steps run in a live browser session shows the site the session started on and the site its page is on now, with a note when they differ. The call's own arguments, with the same values hidden, are under **Details**. | **Approve & run** · **Cancel** |
-| Schedule a task | The assistant proposes a scheduled task, usually because you chose **Make a background task…**. See [From chat to a task](#10-from-chat-to-a-task). | **Approve & schedule** · **Edit** · **Cancel** |
+| Schedule a task | The assistant proposes a scheduled task, usually because you chose **Make a background task…**. See [From chat to a task](#10-from-chat-to-a-task). The card says the schedule in words with its cron; a task made from chat runs in the workspace's default time zone, and a schedule at a time of day says so. | **Approve & schedule** · **Edit** · **Cancel** |
 | Change a task | The assistant wants to stop or update an existing scheduled task. A prompt change shows each edit as the text it replaces and the text it becomes, or text added at the end; the rest of the prompt is kept. A full rewrite shows the new prompt (a very long one is shortened on the card, and says so) under a warning that it replaces everything. (The assistant can read a task's current prompt without a card.) | **Approve & stop** or **Approve & update** · **Cancel** |
+| Start a patrol · Set a timer · Change a patrol | The assistant wants to set up a patrol or timer in this chat, or change one (see [In-chat patrols and timers](#in-chat-patrols-and-timers)). The card says it in words: the patrol or timer by name, how often it repeats and in which time zone (for a timer, how long after you approve it goes off), its run limit, and the instructions each run is given. A change names the patrol or timer and shows each setting it changes as before → after. A change does not resume a paused patrol or timer, and the card says so. Unless the assistant asks for a second patrol, a new one takes the place of your patrol in this chat if you have one: approving gives it the new name, instructions, schedule, time zone and run limit, and resumes it if it is paused, so the card shows it as a change of that patrol. The call's own arguments are under **Details**. | **Approve** · **Cancel** |
 | Enable MCP connector? | The assistant needs one or more connected bundled optional MCP connectors that are not yet turned on in this conversation. Approving turns them on for this conversation and continues the reply with their tools mounted (unless the conversation's hourly auto-resume cap or input queue limit has been reached, in which case a notice is posted and the newly enabled tools take effect on your next message); when **Auto-approve** is active in the conversation, the assistant enables connected bundled optional connectors without stopping on a card and continues automatically when within those limits. | **Approve & continue** · **Decline** |
 | Run an action | Any other connector action that changes something, such as updating a record in an external system. The card names the action, the system it runs against, and the arguments it was called with. A deployment can make it read in plain words instead: **APPROVAL NEEDED** with the countdown, a title, the record with its id and a link (**Open in …**), each change as before → after, and warnings such as "Deal is Active" as badges, with the raw arguments under **Details**. Long lists show the first 10 with **Show N more**, and a search box when there are more than 25. | **Approve & run** (**Approve** on a plain-words card) · **Cancel** |
 
@@ -1288,7 +1289,8 @@ button: the card exists to tell you. **Cancel is free**: the assistant continues
 without doing the thing, and you can ask it to try a different way. **Cards
 expire**: a card left unanswered times out to no, and the transcript records that
 it did. By default an action card waits a day (24 hours), and a conversation or
-workspace can extend that up to 7 days.
+workspace can extend that up to 7 days. The countdown on the card shows the time
+left, for example **23h 59m**.
 
 After you approve, the card shows what actually happened: it ran, it failed, it
 is still running, or — for an older card whose run finished before outcomes were
@@ -1643,7 +1645,7 @@ in place. Here is everything in it, in order.
 | **Download chat…** | Export the conversation in one of three formats: **Web page**, which opens in any browser, looks like the chat, and prints to PDF; **Text document**, for pasting into email, Word, or Docs; or **Raw data**, the complete record for developers. **Include the agent's work** adds the tool calls, results, and reasoning; it is off by default so a long chat downloads as the conversation, not its machinery. |
 | **Transfer ownership…** | Hand the chat to someone else; see **Transferring a chat** under [Sharing with your team](#sharing-with-your-team). Not offered on a sealed chat. |
 | **Archive** | Put it away without deleting it. Archived conversations never expire and can be unarchived from **Archived**, at the foot of the **Chats** list. Archiving pauses the chat's patrols and timers, so a chat nobody is reading stops running; they stay paused when you unarchive it, until you resume them from the Patrol bar. Archiving a chat shared with your team stops sharing it (it asks first, with the number of shared files); unarchived, it comes back as **Only you**. An archived chat can't be shared with your team; unarchive it first. |
-| **Delete…** | Remove the conversation and everything it produced. There is a confirmation, and no undo. For a chat shared with your team, the confirmation says what the team loses; teammates who branched it keep their copies. |
+| **Delete…** | Remove the conversation and everything it produced. There is a confirmation, and no undo. For a chat shared with your team, the confirmation says what the team loses; teammates who branched it keep their copies. If the chat has a patrol or timer, the confirmation says that it stops too. |
 
 To pin, label or delete several conversations at once, choose **Select
 chats…** in the menu beside the **Chats** heading. Tick the chats you mean,
@@ -1651,7 +1653,8 @@ then use the bar at the foot of the rail: **Pin selected**, **Add label**,
 **Delete selected**, and **Exit selection** to finish. If the selection
 includes chats shared with your team, the delete confirmation says how many,
 and that the team loses them and their shared files; teammates who branched
-them keep their copies.
+them keep their copies. If any of them has a patrol or timer, the confirmation
+says that it stops too.
 
 > **What expires, and when.** An unpinned conversation that is not in a project,
 > not archived, not shared, and has no patrol or timer is temporary: it is

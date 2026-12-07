@@ -38,7 +38,21 @@ describe("BulkDeleteConfirmModal", () => {
     const dialog = screen.getByRole("dialog", { name: "Delete 3 conversations?" });
     expect(dialog).toHaveTextContent("3 conversations will be removed. This cannot be undone.");
     expect(screen.queryByTestId("bulk-delete-shared-loss")).toBeNull();
+    expect(screen.queryByTestId("bulk-delete-schedules")).toBeNull();
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("says the selection's patrols and timers stop (QA #2102)", () => {
+    stubOutputs({});
+    render(
+      <BulkDeleteConfirmModal
+        count={3}
+        scheduleNote="2 of these have patrols or timers, which stop too."
+        onCancel={() => {}}
+        onConfirm={() => {}}
+      />,
+    );
+    expect(screen.getByTestId("bulk-delete-schedules")).toHaveTextContent("2 of these have patrols or timers, which stop too.");
   });
 
   it("names the team and the summed shared files of the shared chats", async () => {

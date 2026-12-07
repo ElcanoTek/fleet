@@ -248,6 +248,7 @@ export function SharedChatLossConfirmDialog({
   conversationId,
   chatTitle,
   team,
+  scheduleNote,
   busy,
   onCancel,
   onConfirm,
@@ -256,6 +257,9 @@ export function SharedChatLossConfirmDialog({
   conversationId: string;
   chatTitle: string;
   team?: string;
+  // A delete's line saying the chat's patrols and timers stop
+  // (deleteStopsSchedulesText); empty when it has none.
+  scheduleNote?: string;
   busy?: boolean;
   onCancel: () => void;
   onConfirm: () => void;
@@ -284,6 +288,12 @@ export function SharedChatLossConfirmDialog({
               ? tr(" and its {0}", [sharedFilesLabel(count)])
               : tr(" and its shared files")}
           {tr(". Teammates who branched it keep their copies.")}
+          {scheduleNote ? (
+            <>
+              {" "}
+              <span data-testid="delete-chat-schedules">{scheduleNote}</span>
+            </>
+          ) : null}
         </p>
       ) : (
         <p className="m-0">

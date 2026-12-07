@@ -375,7 +375,8 @@ build chose differently, and why.
   options as well as pins and the start page.
 - **"Fleet opens to" is a list in the gear's panel and a dropdown in the full
   panel**, where the list of chats can be long.
-- **A patrol's countdown is one unit** ("in 19h"), with the exact time in its
+- **A patrol's countdown is one unit** ("in 19h"), rounded down so it reads
+  as the start of the Patrol bar's "in 19h 40m", with the exact time in its
   tooltip.
 - **Background tasks keeps its page as it was**: the task list and everything
   under the header are untouched. **New task** is one button in the page

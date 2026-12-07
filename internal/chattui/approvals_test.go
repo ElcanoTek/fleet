@@ -235,6 +235,52 @@ func TestApprovalSummaryLine(t *testing.T) {
 			want:    "switch to acme/frontier-1-pro",
 		},
 		{
+			name: "chat_patrol create says what it sets up, not its arguments",
+			tool: "chat_patrol",
+			summary: map[string]any{"tool": "chat_patrol", "args": []any{map[string]any{"key": "cron", "value": "0 9 * * *"}}, "patrol": map[string]any{
+				"action": "create", "kind": "patrol", "title": "Morning pacing", "cron": "0 9 * * *", "timezone": "Europe/Prague", "prompt": "Check pacing.",
+			}},
+			want: `start patrol "Morning pacing" (replaces your patrol in this chat, if any) — cron 0 9 * * * (Europe/Prague) — Check pacing.`,
+		},
+		{
+			name: "chat_patrol create with allow_multiple adds one",
+			tool: "chat_patrol",
+			summary: map[string]any{"tool": "chat_patrol", "patrol": map[string]any{
+				"action": "create", "kind": "patrol", "cron": "0 9 * * *", "timezone": "UTC", "allow_multiple": true,
+			}},
+			want: `start patrol — cron 0 9 * * * (UTC)`,
+		},
+		{
+			name:    "chat_patrol timer",
+			tool:    "chat_patrol",
+			summary: map[string]any{"tool": "chat_patrol", "patrol": map[string]any{"action": "create", "kind": "timer", "duration_seconds": float64(1800)}},
+			want:    "set timer — once, 30m after approval",
+		},
+		{
+			name: "chat_patrol update lists its changes",
+			tool: "chat_patrol",
+			summary: map[string]any{"tool": "chat_patrol", "patrol": map[string]any{
+				"action": "update", "schedule_id": "cs-1", "title": "Pacing", "cron": "0 */2 * * *", "max_runs": float64(0), "prompt": "New task.",
+			}},
+			want: `change cs-1 — title "Pacing", cron 0 */2 * * *, no run limit, task`,
+		},
+		{
+			// An update keeps a paused schedule paused, so a timer it sets
+			// starts only when it is resumed.
+			name: "chat_patrol update to a timer says when it starts",
+			tool: "chat_patrol",
+			summary: map[string]any{"tool": "chat_patrol", "patrol": map[string]any{
+				"action": "update", "schedule_id": "cs-1", "kind": "timer", "duration_seconds": float64(1800),
+			}},
+			want: "change cs-1 — once, 30m after approval (after resume, if paused)",
+		},
+		{
+			name:    "chat_patrol without a readable patrol keeps the generic line",
+			tool:    "chat_patrol",
+			summary: map[string]any{"tool": "chat_patrol", "zeta": "last"},
+			want:    "tool=chat_patrol zeta=last",
+		},
+		{
 			name:    "generic sorted kv",
 			tool:    "mcp_pages_deploy",
 			summary: map[string]any{"tool": "mcp_pages_deploy", "zeta": "last", "alpha": "first"},

@@ -57,6 +57,11 @@ import { conversationApiPath, conversationApprovalApiUrl } from "@/app/lib/conve
 import { Segmented } from "@/app/shared/ui/Segmented";
 import { StatusChip } from "@/app/shared/ui/StatusChip";
 import { errorMessage } from "@/app/shared/lib/errorMessage";
+import { formatTimeLeft } from "@/app/shared/lib/timeLeft";
+import { cadenceZone } from "@/app/shared/lib/cadenceZone";
+import { cardText } from "./cardText";
+import { describeCronExpression } from "@/app/shared/lib/cron";
+import { ChatSchedulesContext, chatPatrolCard, parseChatPatrolSummary } from "./chatPatrolCard";
 import { redirectToLogin } from "@/app/settings/lib/getGated";
 import { cn } from "@/lib/utils";
 
@@ -110,7 +115,12 @@ export function useApprovalCountdown(
   return { remaining: active, expired: active !== null && active <= 0 };
 }
 
-function formatCountdown(totalSeconds: number): string {
+// approvalTimeLeft is the inline countdown's figure: m:ss inside the last
+// hour, hours and minutes above it ("23h 59m" for a card that waits a day,
+// not "1439:28"), days and hours past a day (a chat can let a card wait up to
+// a week).
+function approvalTimeLeft(totalSeconds: number): string {
+  if (totalSeconds >= 3600) return formatTimeLeft(totalSeconds);
   const m = Math.floor(totalSeconds / 60);
   const s = totalSeconds % 60;
   return `${m}:${s.toString().padStart(2, "0")}`;
@@ -245,7 +255,8 @@ export function ApprovalRawCallArgs({ rows }: { rows: { key: string; value: stri
   );
 }
 
-// ApprovalCountdown renders the inline "Auto-denying in m:ss" line (or the
+// ApprovalCountdown renders the inline "Auto-denying in 23h 59m" / "in m:ss"
+// line (approvalTimeLeft) (or the
 // timed-out notice once the deadline passes). Renders nothing when the approval
 // has no deadline (remaining === null), preserving the prior no-timeout UI.
 export function ApprovalCountdown({
@@ -266,7 +277,7 @@ export function ApprovalCountdown({
         <span>{tr("⏱ Timed out — the action was not taken.")}</span>
       ) : (
         <span>
-          {tr("⏱ Auto-denying in")}{" "}<span className="font-mono">{formatCountdown(remaining)}</span>
+          {tr("⏱ Auto-denying in")}{" "}<span className="font-mono">{approvalTimeLeft(remaining)}</span>
         </span>
       )}
     </div>
@@ -556,6 +567,8 @@ export function ApprovalCard({
   // runs its own countdown, and the suggest_advanced_model nudge intentionally
   // shows none.
   const countdown = useApprovalCountdown(approval.expiresAt, approval.status, executing);
+  // The open chat's schedules: a chat_patrol card that changes one names it.
+  const chatSchedules = useContext(ChatSchedulesContext);
   // A running call of a tool in critical_tool_progress: poll the card for
   // its progress and outcome (docs/APPROVAL-PROGRESS.md). Called before the
   // per-kind early returns to satisfy the rules of hooks.
@@ -791,9 +804,22 @@ export function ApprovalCard({
   // a pages deploy fell through to the email chrome below and resolved as
   // "Email sent ✓".
   if (!isEmailApprovalTool(approval.tool)) {
+    // A chat_patrol create or update reads in plain words (chatPatrolCard.ts):
+    // what it sets up or changes, as a readable card of its own making. The
+    // schedules it compares against are the chat's while the card waits;
+    // once it is settled they already show the change.
+    const patrol = approval.tool === "chat_patrol" && !card.card ? parseChatPatrolSummary(card.summary.patrol) : null;
+    const patrolView = patrol
+      ? chatPatrolCard(patrol, card.status === "pending" && !executing ? chatSchedules : null)
+      : null;
     return (
       <GenericActionCard
-        approval={card}
+        approval={patrolView ? { ...card, card: patrolView.card } : card}
+        body={
+          patrolView?.instructions ? (
+            <ApprovalInstructions label={patrolView.instructions.label} text={cardText(patrolView.instructions.text)} />
+          ) : undefined
+        }
         submitting={submitting}
         submitError={submitError}
         onResolve={(approved, approvedValues) =>
@@ -1123,6 +1149,21 @@ function readableTitle(
   }
 }
 
+// ApprovalInstructions is the text an approved call will hand the assistant
+// (a patrol's instructions for each run), as written and in full: it is what
+// the person approves, so it is not cut to a preview or hidden in a scroll
+// box (the server bounds it, and says so when it had to).
+function ApprovalInstructions({ label, text }: { label: string; text: string }) {
+  return (
+    <div data-testid="approval-card-instructions" className="mt-2 min-w-0">
+      <div className="text-[0.8rem] text-[var(--color-text-secondary)]">{label}</div>
+      <div className="mt-1 min-w-0 whitespace-pre-wrap break-words rounded-md bg-[var(--color-surface-inset)] p-2 text-[0.78rem] text-[var(--color-text-primary)]">
+        {text}
+      </div>
+    </div>
+  );
+}
+
 // GenericActionCard renders any critical tool fleet has no tailored card for —
 // bundle-declared suffixes like a pages deploy or a deal write. Two jobs:
 // say honestly what is about to happen (the humanized action, its server, its
@@ -1132,6 +1173,7 @@ function readableTitle(
 // so, and the result carries the bundle-authored undo hint.
 function GenericActionCard({
   approval,
+  body,
   submitting,
   submitError,
   onResolve,
@@ -1142,6 +1184,10 @@ function GenericActionCard({
   onRetryFailed,
 }: {
   approval: Approval;
+  // More of a readable card than its records hold, after them: a chat_patrol
+  // card's instructions (chatPatrolCard.ts). Shown with the records, and
+  // under Details once the card is settled.
+  body?: ReactNode;
   submitting: "send" | "cancel" | null;
   submitError: string | null;
   // approvedValues narrows the approval (docs/APPROVAL-NARROWING.md).
@@ -1334,6 +1380,7 @@ function GenericActionCard({
             </p>
           ) : null}
           <ReadablePendingRecords items={readable.items} selection={narrowing.selection} />
+          {body}
           {readable.footer ? (
             <p className="mt-2 min-w-0 break-words text-[0.72rem] text-[var(--color-card-text-muted)]">{readable.footer}</p>
           ) : null}
@@ -1429,9 +1476,15 @@ function GenericActionCard({
         <>
           {/* Pending: the records in plain words. Resolved: the one-line
               outcome above is the card; the records move into Details. */}
-          {approval.status === "pending" ? <ApprovalReadableBody card={readable} leftOut={leftOut} /> : null}
+          {approval.status === "pending" ? (
+            <>
+              <ApprovalReadableBody card={readable} leftOut={leftOut} />
+              {body}
+            </>
+          ) : null}
           <ApprovalCardDetails>
             {approval.status !== "pending" ? <ApprovalCardItems items={readable.items} leftOut={leftOut} /> : null}
+            {approval.status !== "pending" ? body : null}
             {toolHeader}
             {argsBlock}
           </ApprovalCardDetails>
@@ -1661,9 +1714,20 @@ function ScheduleTaskCard({
     return Object.keys(edits).length > 0 ? edits : undefined;
   };
 
-  // Render the schedule as a single human-readable line.
+  // Render the schedule as a single human-readable line: the cadence in
+  // words, with the cron it was read from (the value Edit… changes). A task
+  // made from chat names no zone, so it runs in the workspace's default
+  // (FLEET_DEFAULT_TIMEZONE, else UTC), which this page does not know: a
+  // cadence read at a clock time says so rather than look like the
+  // person's own time (cadenceZone: an interval reads the same everywhere).
+  const cron = (s.cron ?? "").trim();
+  const cronWords = s.recurring ? describeCronExpression(cron) : "";
   const scheduleLine = s.recurring
-    ? tr("Recurring · cron {0}", [s.cron ?? ""])
+    ? cronWords
+      ? cadenceZone(cron, "UTC")
+        ? tr("Recurring · {0} in the workspace's default time zone (cron {1})", [cronWords, cron])
+        : tr("Recurring · {0} (cron {1})", [cronWords, cron])
+      : tr("Recurring · cron {0}", [s.cron ?? ""])
     : s.run_at
       ? tr("One-time · {0}", [formatRunAt(s.run_at)])
       : tr("Runs as soon as a worker is free");
@@ -1732,7 +1796,7 @@ function ScheduleTaskCard({
         ) : null}
         <div>
           <span className="text-[var(--color-card-text-muted)]">{tr("Schedule:")}{" "}</span>
-          {scheduleLine}
+          <span data-testid="schedule-line">{scheduleLine}</span>
         </div>
         {frequencyLine ? (
           <div>
@@ -2015,13 +2079,13 @@ function ManageTasksCard({
               <div>
                 <span className="text-[var(--color-card-text-muted)]">{tr("Replace:")}</span>
                 <div className={promptBlock}>
-                  <del>{edit.old ?? ""}</del>
+                  <del>{cardText(edit.old ?? "")}</del>
                 </div>
               </div>
               <div>
                 <span className="text-[var(--color-card-text-muted)]">{tr("With:")}</span>
                 <div className={promptBlock}>
-                  {edit.new ? <ins className="no-underline">{edit.new}</ins> : <em>{tr("(removed)")}</em>}
+                  {edit.new ? <ins className="no-underline">{cardText(edit.new)}</ins> : <em>{tr("(removed)")}</em>}
                 </div>
               </div>
             </div>
@@ -2034,7 +2098,7 @@ function ManageTasksCard({
           <span className="text-[var(--color-text-secondary)]">
             {tr("Added to the end of each task's prompt (everything else is kept):")}
           </span>
-          <div className={promptBlock}>{s.prompt_append}</div>
+          <div className={promptBlock}>{cardText(s.prompt_append)}</div>
         </div>
       ) : null}
 
@@ -2043,7 +2107,7 @@ function ManageTasksCard({
           <span className="font-medium text-[var(--color-danger,#b3261e)]">
             {tr("New prompt — replaces each task's whole current prompt; anything not in this text is removed:")}
           </span>
-          <div className={promptBlock}>{s.prompt_replacement}</div>
+          <div className={promptBlock}>{cardText(s.prompt_replacement)}</div>
         </div>
       ) : null}
 

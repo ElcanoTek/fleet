@@ -34,6 +34,9 @@ vi.mock("@/app/launchpad/patrolWizard", async (original) => ({
   openPatrolWizard,
 }));
 
+// The page reads the clock while it renders; every test pins Date.now() to
+// NOW (beforeEach), so a countdown here is exact rather than a few seconds
+// short on a slow run. Only Date is faked: waitFor's timers stay real.
 const NOW = Math.floor(Date.now() / 1000);
 
 const patrol = (over: Partial<PatrolBrief>): PatrolBrief => ({
@@ -70,6 +73,8 @@ let detail: Record<string, unknown> = {};
 let createChat: () => Response = () => new Response(JSON.stringify({ id: "new-chat" }), { status: 200 });
 
 beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(NOW * 1000);
   calls = [];
   list = [MINE, PAUSED, THEIRS];
   detail = {
@@ -110,6 +115,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
 
 function Page({ startAdding = false, canWrite }: { startAdding?: boolean; canWrite?: boolean }) {
@@ -151,6 +157,14 @@ describe("the Patrols page", () => {
     // sight; the line wraps between its pieces instead.
     expect(line).not.toHaveClass("sm:truncate");
     expect(line.children).toHaveLength(4);
+  });
+
+  it("counts down to the next run as the chat's Patrol bar does, not rounded to the hour", async () => {
+    // QA #2102: the page said "in 8h" where the bar said "in 7h 53m".
+    list = [patrol({ next_run_at: NOW + 7 * 3600 + 53 * 60 + 59 })];
+    render(<Page />);
+    await waitFor(() => expect(screen.getAllByTestId("patrol-card")).toHaveLength(1));
+    expect(within(card("pt-1")).getByTestId("patrol-next").textContent).toBe("in 7h 53m");
   });
 
   it("every row has the same way into its chat, without opening the row", async () => {

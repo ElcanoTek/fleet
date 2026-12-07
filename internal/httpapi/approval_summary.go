@@ -119,6 +119,9 @@ func summarizeApprovalInput(toolName, rawInput, convID string, ownPrivate bool) 
 	if toolName == tools.EnableMCPConnectorsToolName {
 		return summarizeEnableMCPConnectorsInput(toolName, rawInput)
 	}
+	if toolName == tools.ChatPatrolToolName {
+		return summarizeChatPatrolInput(toolName, rawInput)
+	}
 	// preview_email uses the exact same summary shape as send_email
 	// so ApprovalCard's existing email-preview render path just works;
 	// the only difference is the `tool` field, which drives the UI
@@ -173,6 +176,108 @@ func summarizeGenericToolInput(toolName, rawInput string) map[string]any {
 		"tool": toolName,
 		"args": rows,
 	}
+}
+
+// summarizeChatPatrolInput is the chat_patrol card's payload (QA #2102). The
+// card used to be the generic one, "Run "Chat patrol"?" over the raw
+// arguments (`cron: 0 9 * * *`), which left the person to read cron to know
+// what they were approving. It keeps the generic rows (the call's own
+// arguments, which the card shows under Details) and adds `patrol`: what the
+// call sets up or changes, for the card to say in words.
+//
+// `patrol` is read the way the server will run the call: the arguments are
+// decoded into the tool's own parameters as runStagedChatPatrol decodes them
+// (so key case and a repeated key resolve as they will at execution); a
+// create's cadence and zone are the ones the store will save
+// (PreviewChatScheduleCron: an inline CRON_TZ= prefix becomes the zone, no
+// zone is UTC); an update carries exactly the changes
+// buildChatPatrolUpdatePatch makes, and when it gives a timer length that
+// wins over a cadence and a run limit, as applyChatSchedulePatch applies it.
+// A call that is neither a create nor an update, or that a create refuses
+// (both a cadence and a timer, or neither), carries no `patrol`: the card
+// then stays the generic one and the server's answer says what was wrong.
+func summarizeChatPatrolInput(toolName, rawInput string) map[string]any {
+	out := summarizeGenericToolInput(toolName, rawInput)
+	var p tools.ChatPatrolParams
+	if json.Unmarshal([]byte(rawInput), &p) != nil {
+		return out
+	}
+	prompt := func(s string) string {
+		return truncate.Runes(strings.TrimSpace(s), manageTasksCardPromptRunes, cardTruncatedMarker)
+	}
+	// A name is the card's title and a row label: a long one is cut there
+	// (the call's own arguments keep it whole, under Details).
+	title := func(s string) string {
+		return truncate.Runes(strings.TrimSpace(s), chatPatrolCardTitleRunes, "…")
+	}
+	patrol := map[string]any{}
+	switch tools.NormalizeChatPatrolAction(p.Action) {
+	case tools.ChatPatrolActionCreate:
+		patrol["action"] = tools.ChatPatrolActionCreate
+		cron := strings.TrimSpace(p.Cron)
+		switch {
+		case cron != "" && p.DurationSeconds <= 0:
+			patrol["kind"] = "patrol"
+			zone := strings.TrimSpace(p.Timezone)
+			if spec, z, _, err := store.PreviewChatScheduleCron(cron, zone, time.Now(), 1); err == nil {
+				cron, zone = spec, z
+			} else if zone == "" {
+				zone = "UTC"
+			}
+			patrol["cron"] = cron
+			patrol["timezone"] = zone
+			if p.MaxRuns != nil && *p.MaxRuns > 0 {
+				patrol["max_runs"] = *p.MaxRuns
+			}
+			if p.AllowMultiple {
+				patrol["allow_multiple"] = true
+			}
+		case cron == "" && p.DurationSeconds > 0:
+			patrol["kind"] = "timer"
+			patrol["duration_seconds"] = p.DurationSeconds
+		default:
+			return out
+		}
+		if t := title(p.Title); t != "" {
+			patrol["title"] = t
+		}
+		if v := prompt(p.Prompt); v != "" {
+			patrol["prompt"] = v
+		}
+	case tools.ChatPatrolActionUpdate:
+		patrol["action"] = tools.ChatPatrolActionUpdate
+		if id := strings.TrimSpace(p.ScheduleID); id != "" {
+			patrol["schedule_id"] = id
+		}
+		patch := buildChatPatrolUpdatePatch(p)
+		if patch.Title != nil {
+			patrol["title"] = title(*patch.Title)
+		}
+		if patch.Prompt != nil {
+			patrol["prompt"] = prompt(*patch.Prompt)
+		}
+		if patch.Timezone != nil {
+			patrol["timezone"] = *patch.Timezone
+		}
+		if patch.DurationSeconds != nil {
+			patrol["kind"] = "timer"
+			patrol["duration_seconds"] = *patch.DurationSeconds
+		} else {
+			if patch.CronExpr != nil {
+				patrol["kind"] = "patrol"
+				// An edit keeps the schedule's zone: an inline CRON_TZ=
+				// prefix comes off and names no zone (store.CronSpecWithoutZone).
+				patrol["cron"] = store.CronSpecWithoutZone(*patch.CronExpr)
+			}
+			if patch.MaxRuns != nil {
+				patrol["max_runs"] = *patch.MaxRuns
+			}
+		}
+	default:
+		return out
+	}
+	out["patrol"] = patrol
+	return out
 }
 
 // displayArgValue renders one argument value for the generic card: scalars as
@@ -376,6 +481,10 @@ func summarizeManageTasksInput(toolName, rawInput string) map[string]any {
 // card. Generous on purpose — the text IS what is being approved — and only
 // there so one enormous argument cannot make the card unusable.
 const manageTasksCardPromptRunes = 6000
+
+// chatPatrolCardTitleRunes bounds a patrol's or timer's name on its card, where
+// it is the title.
+const chatPatrolCardTitleRunes = 120
 
 // cardTruncatedMarker ends a prompt block the card had to shorten, so the
 // approver knows the card is not showing all of it.

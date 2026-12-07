@@ -41,13 +41,18 @@ export type RowStatusInput = {
   owner?: string;
 };
 
-/** "19h", "45m", "2d": how long until a unix-seconds moment, to one unit. */
+/**
+ * "19h", "45m", "2d": how long until a unix-seconds moment, to one unit,
+ * rounded down, so the row's "7h" is how the Patrol bar's "in 7h 53m" and the
+ * Patrols page's countdown start (QA #2102: rounding to the nearest unit
+ * said "8h" beside them, "60m" at 59m30s and "24h" at 23h30m).
+ */
 export function compactUntil(at: number, now: number): string {
   const s = Math.max(0, at - now);
   if (s < 60) return tr("now");
-  if (s < 3600) return tr("{0}m", [Math.max(1, Math.round(s / 60))]);
-  if (s < 86400) return tr("{0}h", [Math.max(1, Math.round(s / 3600))]);
-  return tr("{0}d", [Math.max(1, Math.round(s / 86400))]);
+  if (s < 3600) return tr("{0}m", [Math.floor(s / 60)]);
+  if (s < 86400) return tr("{0}h", [Math.floor(s / 3600)]);
+  return tr("{0}d", [Math.floor(s / 86400)]);
 }
 
 type Shown = { key: string; node: ReactNode; text: string };

@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"io"
 	"sort"
+	"strconv"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/ElcanoTek/fleet/internal/croncount"
@@ -243,8 +245,111 @@ func formatApprovalSummary(tool string, summary any) string {
 		if slug := strField(m, "recommend_model"); slug != "" {
 			return "switch to " + slug
 		}
+	case "chat_patrol":
+		if p, ok := m["patrol"].(map[string]any); ok {
+			if line := chatPatrolSummaryLine(p); line != "" {
+				return line
+			}
+		}
 	}
 	return genericSummaryLine(m)
+}
+
+// chatPatrolSummaryLine is a chat_patrol card's line (the server's
+// summary.patrol, httpapi.summarizeChatPatrolInput): what the call sets up or
+// changes, not its arguments as key=value. A create reads
+// `start patrol "Morning pacing" (replaces your patrol in this chat, if any) —
+// cron 0 9 * * * (Europe/Prague) — <task>`,
+// a timer `set timer "Backfill" — once, 30m after approval`, an update
+// `change cs-1 — title "New", cron 0 */2 * * *, task`.
+func chatPatrolSummaryLine(p map[string]any) string {
+	title := strField(p, "title")
+	cron := strField(p, "cron")
+	zone := strField(p, "timezone")
+	duration, _ := p["duration_seconds"].(float64)
+	var when string
+	switch {
+	case duration > 0:
+		when = "once, " + shortDuration(int(duration)) + " after approval"
+	case cron != "":
+		when = "cron " + cron
+		if zone != "" {
+			when += " (" + zone + ")"
+		}
+	}
+	switch strField(p, "action") {
+	case "create":
+		what := "start patrol"
+		if p["kind"] == "timer" {
+			what = "set timer"
+		}
+		if title != "" {
+			what += " " + strconv.Quote(title)
+		}
+		// Without allow_multiple the server changes the person's newest
+		// patrol in this chat in place, if there is one (CreateChatSchedule).
+		// The terminal does not read the chat's schedules, so it says so
+		// rather than guess which.
+		if p["kind"] != "timer" && p["allow_multiple"] != true {
+			what += " (replaces your patrol in this chat, if any)"
+		}
+		parts := []string{what}
+		if when != "" {
+			parts = append(parts, when)
+		}
+		if task := strField(p, "prompt"); task != "" {
+			parts = append(parts, truncate.Runes(task, 80, "…"))
+		}
+		return truncate.Runes(strings.Join(parts, " — "), 160, "…")
+	case "update":
+		target := strField(p, "schedule_id")
+		if target == "" {
+			target = "this chat's patrol or timer"
+		}
+		var changes []string
+		if title != "" {
+			changes = append(changes, "title "+strconv.Quote(title))
+		}
+		// An update keeps a paused schedule paused (applyChatSchedulePatch),
+		// and a paused timer's countdown starts when it is resumed. The
+		// terminal does not read the schedule's status, so it says both.
+		if duration > 0 {
+			when = "once, " + shortDuration(int(duration)) + " after approval (after resume, if paused)"
+		}
+		if when != "" {
+			changes = append(changes, when)
+		} else if zone != "" {
+			changes = append(changes, "zone "+zone)
+		}
+		if n, ok := p["max_runs"].(float64); ok {
+			if n > 0 {
+				changes = append(changes, fmt.Sprintf("stops after %d runs", int(n)))
+			} else {
+				changes = append(changes, "no run limit")
+			}
+		}
+		if strField(p, "prompt") != "" {
+			changes = append(changes, "task")
+		}
+		if len(changes) == 0 {
+			return "change " + target
+		}
+		return truncate.Runes("change "+target+" — "+strings.Join(changes, ", "), 160, "…")
+	}
+	return ""
+}
+
+// shortDuration is a timer's length without trailing zero units: "30m",
+// "2h", "1h30m", "45s".
+func shortDuration(secs int) string {
+	s := (time.Duration(secs) * time.Second).String()
+	if strings.HasSuffix(s, "m0s") {
+		s = strings.TrimSuffix(s, "0s")
+	}
+	if strings.HasSuffix(s, "h0m") {
+		s = strings.TrimSuffix(s, "0m")
+	}
+	return s
 }
 
 // runsPerMonth reads the cadence count from a summary map that TWO producers
