@@ -93,7 +93,8 @@ func taskManagerProvider(schedStorage *storage.Storage) func(context.Context, ht
 
 // resolveManagedTasks turns a mutation request's selector into concrete tasks.
 // An explicit id list is fetched one by one so a bad id is reported as a bad id;
-// a match runs through the same filter the task list uses, bounded so a mistyped
+// a match runs through the same filter the task list uses, narrowed to tasks
+// that have not finished (managedTaskMatchStatuses) and bounded so a mistyped
 // filter is refused with its own match count rather than executed.
 //
 // No context parameter: both reads it makes are the non-context storage
@@ -118,7 +119,7 @@ func resolveManagedTasks(schedStorage *storage.Storage, req httpapi.TaskMutation
 	if req.Match == nil {
 		return nil, fmt.Errorf("no tasks selected")
 	}
-	filter := scheddb.TaskFilter{VisibleToUserID: owner}
+	filter := scheddb.TaskFilter{VisibleToUserID: owner, StatusIn: managedTaskMatchStatuses}
 	if q := strings.TrimSpace(req.Match.Query); q != "" {
 		filter.Query = &q
 	}
@@ -167,6 +168,24 @@ func resolveManagedTasks(schedStorage *storage.Storage, req httpapi.TaskMutation
 // managedTasksScanPage is the page size resolveManagedTasks reads with while
 // applying the in-memory model predicate.
 const managedTasksScanPage = 200
+
+// managedTaskMatchStatuses are the statuses a match selector resolves: every
+// status but the terminal ones. Each run of a recurring job is its own row, and
+// the finished ones stay behind with the job's title, prompt, tags and model,
+// so a match over every status resolved the job's whole history next to its
+// one live occurrence: a day-old hourly job was refused as over the cap with
+// nothing left to narrow, show read every past run's prompt, and a tag edit
+// rewrote them. A finished run is reached by its explicit id. Derived from the
+// lifecycle's own list so a new status is classified by IsTerminal, not here.
+var managedTaskMatchStatuses = func() []string {
+	var out []string
+	for _, s := range schedmodels.AllTaskStatuses {
+		if !s.IsTerminal() {
+			out = append(out, string(s))
+		}
+	}
+	return out
+}()
 
 // applyTaskMutation writes one task's field changes and returns a short
 // description of what actually changed, for the chat-visible report.

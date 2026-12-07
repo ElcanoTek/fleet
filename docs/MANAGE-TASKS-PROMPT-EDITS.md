@@ -20,7 +20,12 @@ the user could not see what would be lost before clicking Approve.
   ownership rule are the update's own. A `match.model` selector, applied in
   memory, now pages through every task the storage filter returns instead of
   only the first page, so a match past the first page is not silently dropped
-  (this fixes `update` too). The model sees the prompts of exactly
+  (this fixes `update` too). A `match` resolves only tasks that have not
+  finished: every run of a recurring job is its own row, and the finished
+  ones keep the job's title, prompt, tags and model, so matching them put a
+  day-old hourly job over the cap, showed every past run's prompt and let a
+  tag edit rewrite the history. A finished run is reached by its explicit
+  id. The model sees the prompts of exactly
   the tasks the same selector could change. A task the person did not create
   is listed under `not_shown` by id with the reason and nothing of its content (no prompt, no title; this also applies to the `update` and `stop` reports). Each
   prompt is bounded at 20,000 characters (runes); a longer one is cut and

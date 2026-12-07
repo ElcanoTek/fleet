@@ -220,6 +220,101 @@ func TestResolveManagedTasksModelPagesThroughAllRows(t *testing.T) {
 	}
 }
 
+// A recurring job leaves one finished row per run behind it, each carrying the
+// job's title, prompt, tags and model, so a match used to resolve the job's
+// whole history alongside its one live occurrence: an hourly job a day old was
+// refused as "26 tasks, above the 25-task limit" with nothing left to narrow,
+// show read every past run's prompt, and a tag edit rewrote the history. A
+// match now resolves only tasks that have not finished; an explicit id still
+// reaches any task.
+func TestResolveManagedTasksMatchSkipsFinishedOccurrences(t *testing.T) {
+	t.Parallel()
+
+	store := storage.New()
+	store.SetDatabase(fleetdb.SchedDB(t))
+	ctx := context.Background()
+	now := time.Now().UTC()
+	owner, err := store.Identity().CreateAccount(ctx, identity.NewAccount{Email: "hourly@example.com", Role: identity.RoleMember})
+	if err != nil {
+		t.Fatalf("CreateAccount: %v", err)
+	}
+	model := "test/triage"
+	occurrence := func(title string, lineage uuid.UUID, status schedmodels.TaskStatus, at time.Time) *schedmodels.Task {
+		m := model
+		task := &schedmodels.Task{ID: uuid.New(), LineageID: lineage, Title: title, Prompt: title + ": sort the inbox",
+			Status: status, Recurrence: "0 * * * *", Timezone: "UTC", Tags: []string{"inbox"}, Model: &m,
+			Priority: schedmodels.PriorityNormal, CreatedAt: at, CreatedBy: &owner.ID}
+		switch {
+		case status.IsTerminal():
+			task.CompletedAt = &at
+		case status == schedmodels.TaskStatusScheduled:
+			next := now.Add(time.Hour)
+			task.ScheduledFor = &next
+		}
+		if _, err := store.AddTask(task); err != nil {
+			t.Fatalf("AddTask: %v", err)
+		}
+		return task
+	}
+
+	// One more finished run than the cap, every terminal status among them,
+	// then the occurrence the scheduler is waiting to fire.
+	hourly := uuid.New()
+	var finished []*schedmodels.Task
+	for i := 0; i <= tools.MaxManagedTasks; i++ {
+		status := schedmodels.TerminalTaskStatuses[i%len(schedmodels.TerminalTaskStatuses)]
+		finished = append(finished, occurrence("Hourly Inbox Triage", hourly, status, now.Add(time.Duration(i-30)*time.Hour)))
+	}
+	live := occurrence("Hourly Inbox Triage", hourly, schedmodels.TaskStatusScheduled, now)
+
+	for name, match := range map[string]httpapi.TaskMutationMatch{
+		"query": {Query: "Hourly Inbox Triage"},
+		"tag":   {Query: "Hourly Inbox Triage", Tag: "inbox"},
+		"model": {Query: "Hourly Inbox Triage", Model: model},
+	} {
+		got, err := resolveManagedTasks(store, httpapi.TaskMutationRequest{Match: &match}, &owner.ID)
+		if err != nil {
+			t.Fatalf("match by %s: %v, want only the live occurrence", name, err)
+		}
+		if len(got) != 1 || got[0].ID != live.ID {
+			t.Fatalf("match by %s resolved %d tasks, want only the live occurrence %s", name, len(got), live.ID)
+		}
+	}
+
+	// The line is finished or not, not editable or not: a run in progress is
+	// the job's only live row until it finishes, so it is still matched.
+	nightly := uuid.New()
+	occurrence("Nightly Digest", nightly, schedmodels.TaskStatusSuccess, now.Add(-24*time.Hour))
+	running := occurrence("Nightly Digest", nightly, schedmodels.TaskStatusRunning, now)
+	got, err := resolveManagedTasks(store, httpapi.TaskMutationRequest{Match: &httpapi.TaskMutationMatch{Query: "Nightly Digest"}}, &owner.ID)
+	if err != nil || len(got) != 1 || got[0].ID != running.ID {
+		t.Fatalf("match on a running job = %d tasks, err %v; want only the running occurrence", len(got), err)
+	}
+
+	// An explicit id names exactly one task, finished or not.
+	got, err = resolveManagedTasks(store, httpapi.TaskMutationRequest{TaskIDs: []string{finished[0].ID.String()}}, &owner.ID)
+	if err != nil || len(got) != 1 || got[0].ID != finished[0].ID {
+		t.Fatalf("explicit id of a finished run = %d tasks, err %v; want that run", len(got), err)
+	}
+
+	// Through the provider, a tag edit by match changes the live occurrence
+	// and leaves every finished run's tags as they were.
+	manage := taskManagerProvider(store)
+	res, err := manage(ctx, httpapi.TaskMutationRequest{Action: tools.ManageTasksActionUpdate,
+		Match: &httpapi.TaskMutationMatch{Query: "Hourly Inbox Triage"}, AddTags: []string{"triage"}, RequestedBy: "hourly@example.com"})
+	if err != nil {
+		t.Fatalf("update by match: %v", err)
+	}
+	if res.Matched != 1 || len(res.Changed) != 1 || res.Changed[0].ID != live.ID.String() || len(res.Skipped) != 0 {
+		t.Fatalf("update by match = %#v, want only the live occurrence changed", res)
+	}
+	for _, task := range finished {
+		if again, _ := store.GetTask(task.ID); again == nil || len(again.Tags) != 1 || again.Tags[0] != "inbox" {
+			t.Fatalf("a finished run's tags changed: %+v", again)
+		}
+	}
+}
+
 func TestTaskSnapshot(t *testing.T) {
 	t.Parallel()
 	m := "x-ai/grok-4.6"
