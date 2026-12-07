@@ -96,6 +96,24 @@ patrol) behind. Each undo step counts only when the server confirms it (or
 says the thing is already gone). If one fails, the dialog stays open on an
 error saying what is left, keeps it, and tries again on the next Back or
 close; **Open the chat** stays available.
+**Open the chat** settles the launch the other way: it hands the chat over
+as it is, with any patrol the launch armed still on (the chat's Patrol bar
+shows it and pauses it), and nothing rolls that chat back afterwards: not
+Back, not a close, not the recovery screen after a reload. Keeping the patrol
+matches the error copy, which already sends the person to the Patrol bar, and
+matches a chat taken any other way. A patrol is only armed at that point
+when a reload landed while the first check was being started (the launch had
+in fact gone through) or when a rollback could not cancel it.
+A rollback also never removes a chat that has messages in it. Before it
+cancels or deletes anything it reads the chat
+(`GET /api/conversations/{id}?limit=1`). The launch writes no message before
+its schedule is armed, so a message means the person has used the chat (from
+the Chat list or another tab while the launch sat unsettled) or the patrol's
+first check ran. The chat is then kept as it is, patrol and all, and the
+error screen says so, naming any patrol still on. A chat that cannot be read
+is not removed; the next Back or close reads it again. A rollback that is
+still waiting on the server when **Open the chat** is pressed sends no
+further step.
 A create whose reply is lost (the request failed in transit, or the reply
 could not be read) may still have made the chat, so every launch sends its
 create with a fresh idempotency key (`client_request_id` on
@@ -124,7 +142,14 @@ it back. Nothing is matched by title.
 What a launch has created (a chat, a schedule, or a create whose outcome is
 unknown) is also kept in session storage until it is settled. A reload at
 the error screen therefore brings the wizard back to it ("Your last launch
-didn't finish"), and Back or close cleans up as before, using the same key.
+didn't finish"), and Back or close cleans up as before, using the same key;
+**Open the chat** hands the chat over there too.
+
+The message check has limits of its own. It and the delete are separate
+requests, so a message sent from another tab in the moment between them is
+not seen, and a chat used without a message (renamed or pinned, say) still
+counts as untouched. A server-side conditional delete would close both; it
+was not built.
 
 A non-negotiable is never saved twice: identical text (ignoring case) is
 refused before any request, and a save whose reply was lost is looked for in

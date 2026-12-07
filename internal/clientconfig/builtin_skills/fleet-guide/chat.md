@@ -182,6 +182,16 @@ answers are kept for the rest of the browser session. A read-only account sees
 the **Why patrol?** page with a note that it cannot save memories or start a
 patrol, and a **Got it** button instead of the rest of the wizard.
 
+If a launch stops partway, the Launchpad shows which step failed.
+**Back to the plan**, or closing the Launchpad, removes what the launch had
+already set up (the new chat, and its patrol if one was armed) so you can try
+again. **Open the chat** keeps the chat instead: once you have opened it, it is
+yours as it is, with anything the launch had already set up in it, and the
+Launchpad never removes it. Nor does it remove a chat that has messages in it,
+for example one you opened from your Chat list in the meantime; it keeps that
+chat and says so. If the page reloads before you choose, the Launchpad brings
+that screen back the next time you open it in the same tab.
+
 ### The Patrols page
 
 **Patrols**, by default the first item in the sidebar on every page, opens a

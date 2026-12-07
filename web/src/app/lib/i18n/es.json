@@ -1103,6 +1103,8 @@
   "Couldn’t stop sharing “{0}”.": "No se pudo dejar de compartir «{0}».",
   "Couldn’t stop sharing “{0}”. {1}": "No se pudo dejar de compartir «{0}». {1}",
   "Couldn’t stop the half-launched patrol. Try again, or open the chat and stop it from the Patrol bar.": "No se ha podido detener la patrulla iniciada parcialmente. Vuelve a intentarlo o abre el chat y detenla desde la barra de Patrulla.",
+  "“{0}” has messages in it now, so it was kept, and its patrol is still on. Open the chat to pause it from the Patrol bar.": "«{0}» ya tiene mensajes, así que se ha conservado y su patrulla sigue activa. Abre el chat para pausarla desde la barra de Patrulla.",
+  "“{0}” has messages in it now, so it was kept. You’ll find it in your Chat list.": "«{0}» ya tiene mensajes, así que se ha conservado. Lo encontrarás en tu lista de chats.",
   "Couldn’t update that learning": "No se pudo actualizar ese aprendizaje",
   "Couldn’t update that learning.": "No se pudo actualizar ese aprendizaje.",
   "Counting its shared files…": "Contando sus archivos compartidos…",
