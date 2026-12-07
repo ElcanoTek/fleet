@@ -182,13 +182,16 @@ type Server struct {
 	// conversation (beginApprovalDecision); guarded by inflightMu.
 	decidingApprovals map[string]int
 	transferring      map[string]bool
-	// removing counts the owner's deletes under way per conversation
-	// (beginConversationRemoval): no turn registers for one. removalSeq
+	// removalClaims counts the owner's deletes under way per conversation
+	// (beginConversationRemoval): no transfer of one begins. removing counts
+	// those of them that have confirmed the chat is still the caller's
+	// (conversationRemoval.confirm): no turn registers for one. removalSeq
 	// counts the deletes this process has made; removedSeq holds, for each
 	// conversation deleted within removalMemory, the count at its delete
 	// (removals, oldest first, is how they are forgotten), so a submission
 	// admitted before the delete is refused at registration. All guarded by
 	// inflightMu; see conversation_removal.go.
+	removalClaims      map[string]int
 	removing           map[string]int
 	removalSeq         uint64
 	removedSeq         map[string]uint64

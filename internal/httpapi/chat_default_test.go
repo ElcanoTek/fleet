@@ -874,6 +874,9 @@ func (s *fakeChatStore) Delete(_ context.Context, user, id string) error {
 func (s *fakeChatStore) OwnsConversations(context.Context, string, []string) (bool, error) {
 	return true, nil
 }
+func (s *fakeChatStore) OwnedConversationIDs(_ context.Context, _ string, ids []string) ([]string, error) {
+	return ids, nil
+}
 func (s *fakeChatStore) DeleteByIDs(_ context.Context, _ string, ids []string) (int, error) {
 	return len(ids), nil
 }

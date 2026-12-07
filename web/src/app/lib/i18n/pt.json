@@ -6228,6 +6228,8 @@
   "Auto-approve (owner’s choice)": "Aprovação automática (escolha do proprietário)",
   "this chat is archived; unarchive it before running a patrol or timer": "este chat está arquivado; desarquive-o antes de executar uma patrulha ou um temporizador",
   "this chat is archived; unarchive it before starting a patrol or timer": "este chat está arquivado; desarquive-o antes de iniciar uma patrulha ou um temporizador",
+  "this chat is being deleted": "este chat está a ser eliminado",
+  "this chat is changing owner; try again in a moment": "este chat está a mudar de proprietário; tente novamente dentro de instantes",
   "invalid chat schedule: cron expression cannot be empty": "agendamento de chat inválido: a expressão cron não pode estar vazia",
   "invalid chat schedule: prompt cannot be empty": "agendamento de chat inválido: o prompt não pode estar vazio",
   "invalid chat schedule: prompt is required": "agendamento de chat inválido: é necessário o prompt",

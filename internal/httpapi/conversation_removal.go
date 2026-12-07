@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"time"
 
@@ -21,14 +22,25 @@ import (
 //
 // The order is:
 //
-//  1. The caller checks the chats are its own. A delete of a chat that is not
-//     the caller's must stop nothing in it.
-//  2. beginConversationRemoval marks the chats, in one inflightMu section: no
-//     turn registers in them from here on (registerTurnChecked reads the mark
-//     under the same lock), so a drained queue row, a message or a patrol run
-//     whose turn is being prepared is refused. The chats with a turn running
-//     are noted in that section too; nothing can start one afterwards.
-//  3. stopWork: each running turn gets the owner's Stop (beginStopSweep, which
+//  1. The caller checks the chats are its own (a first read), so a delete of
+//     a chat that is not the caller's claims and stops nothing in it.
+//  2. beginConversationRemoval waits out a transfer of any of the chats that
+//     is under way, then claims them, in one inflightMu section: from here no
+//     transfer of them begins (beginTransfer reads the claim under the same
+//     lock), so the owner each chat has now is the one it keeps until the
+//     delete ends. A claim alone refuses nothing else.
+//  3. The set is read again (store.OwnedConversationIDs). A chat that changed
+//     owner since the first read is dropped and its claim released: nothing
+//     in it was refused or stopped, its new owner's reply, queue and
+//     auto-submits included. The chat's own delete and the delete by ids then
+//     fail whole, as the store delete would (404, 403); the filtered deletes
+//     go on without it. confirm marks the rest as being deleted and notes the
+//     ones with a turn running, in one inflightMu section: no turn registers
+//     in them from here on (registerTurnChecked reads the mark under the same
+//     lock), so a drained queue row, a message or a patrol run whose turn is
+//     being prepared is refused. A turn that registered before the mark is
+//     among those noted.
+//  4. stopWork: each running turn gets the owner's Stop (beginStopSweep, which
 //     also holds off the queue drain its end would trigger, then the cancel);
 //     everything still queued in the chats (a patrol or timer run waiting its
 //     turn among it) and their auto-submits are cancelled in one statement
@@ -36,13 +48,13 @@ import (
 //     conversationRemovalWait, for each stopped turn to finish: a stopped turn
 //     still commits its partial history, journal and spend, and those writes
 //     must land before the rows are deleted, not fail against them.
-//  4. The store deletes the chats.
-//  5. end (deferred, so a panic cannot leave a chat unable to start a turn):
+//  5. The store deletes the chats.
+//  6. end (deferred, so a panic cannot leave a chat unable to start a turn):
 //     the deleted chats are remembered (removedSeq), so a submission admitted
 //     before the delete — it read the chat while it still existed — is
 //     refused when its turn would register, and one admitted after re-reads
 //     the chat and finds it gone (revalidateMultiplayerTurnAccess). Then the
-//     marks and the drain holds are released.
+//     marks, the claims and the drain holds are released.
 //
 // A patrol or timer that fires after the delete finds no chat to deliver to,
 // and the scheduler cancels it (store.DeliverChatScheduleFire: "gone").
@@ -75,9 +87,31 @@ import (
 var conversationRemovalWait = 10 * time.Second
 
 // conversationDeleteTimeout bounds the whole delete once it has begun:
-// stopping the chats' work (the cancellation is one statement on this
-// context), the wait (which also ends with it), and the store delete.
+// waiting out a transfer, the ownership re-read, stopping the chats' work
+// (the cancellation is one statement on this context), the wait for the
+// stopped turns (which also ends with it), and the store delete.
 const conversationDeleteTimeout = 2 * time.Minute
+
+// conversationRemovalTransferWait bounds how long a delete waits for a
+// transfer of one of its chats that is under way (a transfer holds its mark
+// for at most transferWorkspaceWait plus its store write). Past it the delete
+// is refused with errDeleteTransferring and nothing is stopped. A var so
+// tests can shorten it.
+var conversationRemovalTransferWait = 30 * time.Second
+
+// errDeleteTransferring refuses a delete of a chat that has been changing
+// owner for longer than conversationRemovalTransferWait (409).
+var errDeleteTransferring = errors.New("this chat is changing owner; try again in a moment")
+
+// writeDeleteError answers a failed owner's delete: 409 for
+// errDeleteTransferring, anything else through fallback.
+func writeDeleteError(w http.ResponseWriter, r *http.Request, err error, fallback func(http.ResponseWriter, *http.Request, error)) {
+	if errors.Is(err, errDeleteTransferring) {
+		http.Error(w, errDeleteTransferring.Error(), http.StatusConflict)
+		return
+	}
+	fallback(w, r, err)
+}
 
 // removalMemory is how long this process remembers that it deleted a chat
 // (removedSeq). A submission takes far less between reading the chat and
@@ -93,38 +127,57 @@ type removalRecord struct {
 	at     time.Time
 }
 
-// deleteOwnConversations deletes ids, conversations the caller has checked
-// are its own, through remove, which reports the ones it deleted; their work
-// is stopped first (see the order above). Once that has begun, the delete
-// runs to its end even if the request goes away: an abandoned delete would
-// leave the chats stopped but not deleted.
-func (s *Server) deleteOwnConversations(ctx context.Context, ids []string, remove func(context.Context) ([]string, error)) (deleted []string, err error) {
+// deleteOwnConversations deletes ids, conversations user has checked are its
+// own, through remove, which is handed the ones that still are once no
+// transfer of them can begin and reports the ones it deleted; their work is
+// stopped first (see the order above). notAllOwned, when not nil, makes the
+// delete all or nothing: if any of ids is no longer user's by then, nothing
+// is stopped or deleted and notAllOwned is returned. Once the delete has
+// begun, it runs to its end even if the request goes away: an abandoned
+// delete would leave the chats stopped but not deleted.
+func (s *Server) deleteOwnConversations(ctx context.Context, user string, ids []string, notAllOwned error, remove func(ctx context.Context, owned []string) ([]string, error)) (deleted []string, err error) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), conversationDeleteTimeout)
 	defer cancel()
-	removal := s.beginConversationRemoval(ids)
+	removal, err := s.beginConversationRemoval(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
 	defer func() { removal.end(deleted) }()
+	owned, err := s.store.OwnedConversationIDs(ctx, user, removal.ids)
+	if err != nil {
+		return nil, err
+	}
+	if notAllOwned != nil && len(owned) != len(removal.ids) {
+		return nil, notAllOwned
+	}
+	removal.confirm(owned)
 	removal.stopWork(ctx)
-	return remove(ctx)
+	return remove(ctx, removal.ids)
 }
 
 // conversationRemoval is a delete under way, from beginConversationRemoval to
 // end.
 type conversationRemoval struct {
 	s *Server
-	// ids is the set being deleted, each once.
+	// ids is the set being deleted, each once: the chats claimed, and once
+	// confirmed, the ones still the caller's.
 	ids []string
-	// running names the chats that had a turn running when the delete began.
+	// confirmed is set once the chats are marked as being deleted (confirm).
+	confirmed bool
+	// running names the chats that had a turn running when they were marked.
 	running []string
 	// swept names the chats whose Stop sweep began (stopWork); end releases
 	// their drain hold.
 	swept []string
 }
 
-// beginConversationRemoval marks ids, the caller's own conversations, as being
-// deleted, so that no turn registers in them, and notes the ones with a turn
-// running. The caller must call end once the delete is done, whether or not it
-// succeeded.
-func (s *Server) beginConversationRemoval(ids []string) *conversationRemoval {
+// beginConversationRemoval claims ids, the caller's own conversations as it
+// last read them, for a delete, so that no transfer of them begins. A transfer
+// of one of them that is under way is waited out first, up to
+// conversationRemovalTransferWait (errDeleteTransferring past it, with
+// nothing claimed). The caller must call end once the delete is done, whether
+// or not it succeeded.
+func (s *Server) beginConversationRemoval(ctx context.Context, ids []string) (*conversationRemoval, error) {
 	r := &conversationRemoval{s: s}
 	seen := make(map[string]bool, len(ids))
 	for _, id := range ids {
@@ -133,22 +186,91 @@ func (s *Server) beginConversationRemoval(ids []string) *conversationRemoval {
 			r.ids = append(r.ids, id)
 		}
 	}
+	deadline := time.NewTimer(conversationRemovalTransferWait)
+	defer deadline.Stop()
+	tick := time.NewTicker(25 * time.Millisecond)
+	defer tick.Stop()
+	for !r.claimUnlessTransferring() {
+		select {
+		case <-tick.C:
+		case <-deadline.C:
+			return nil, errDeleteTransferring
+		case <-ctx.Done():
+			return nil, errDeleteTransferring
+		}
+	}
+	return r, nil
+}
+
+// claimUnlessTransferring claims r's chats, all in one inflightMu section,
+// unless one of them is changing owner; it reports whether it claimed them.
+func (r *conversationRemoval) claimUnlessTransferring() bool {
+	s := r.s
+	s.inflightMu.Lock()
+	defer s.inflightMu.Unlock()
+	for _, id := range r.ids {
+		if s.transferring[id] {
+			return false
+		}
+	}
+	if s.removalClaims == nil {
+		s.removalClaims = make(map[string]int)
+	}
+	for _, id := range r.ids {
+		s.removalClaims[id]++
+	}
+	return true
+}
+
+// confirm narrows the delete to owned, the claimed chats still the caller's,
+// releasing the others' claims, and marks the rest as being deleted, noting
+// the ones with a turn running, all in one inflightMu section.
+func (r *conversationRemoval) confirm(owned []string) {
+	keep := make(map[string]bool, len(owned))
+	for _, id := range owned {
+		keep[id] = true
+	}
+	s := r.s
 	s.inflightMu.Lock()
 	defer s.inflightMu.Unlock()
 	if s.removing == nil {
 		s.removing = make(map[string]int)
 	}
+	ids := r.ids[:0:0]
 	for _, id := range r.ids {
+		if !keep[id] {
+			releaseCountLocked(s.removalClaims, id)
+			continue
+		}
+		ids = append(ids, id)
 		s.removing[id]++
 		if entry, ok := s.inflight[id]; ok && entry.IsRunning() {
 			r.running = append(r.running, id)
 		}
 	}
-	return r
+	r.ids, r.confirmed = ids, true
+}
+
+// releaseCountLocked takes one off m[convID], dropping the entry at zero. The
+// caller holds inflightMu.
+func releaseCountLocked(m map[string]int, convID string) {
+	if m[convID] <= 1 {
+		delete(m, convID)
+	} else {
+		m[convID]--
+	}
+}
+
+// removalInProgress reports whether the owner is deleting convID right now
+// (it is claimed, and perhaps marked).
+func (s *Server) removalInProgress(convID string) bool {
+	s.inflightMu.Lock()
+	defer s.inflightMu.Unlock()
+	return s.removalClaims[convID] > 0
 }
 
 // stopWork stops the turns running in the chats, cancels what is queued in
-// them, and waits for the stopped turns to finish (step 3 above).
+// them, and waits for the stopped turns to finish (step 4 above).
 func (r *conversationRemoval) stopWork(ctx context.Context) {
 	s := r.s
 	type stoppedTurn struct {
@@ -206,9 +328,10 @@ func (s *Server) cancelRemovedConversationsWork(ctx context.Context, ids []strin
 }
 
 // end finishes the delete: deleted names the conversations the store deleted
-// (none when it failed). They are remembered before the marks are released,
-// in the same inflightMu section, so no submission admitted before the delete
-// registers a turn in one of them afterwards. Then the drain holds end.
+// (none when it failed). They are remembered before the marks and claims are
+// released, in the same inflightMu section, so no submission admitted before
+// the delete registers a turn in one of them afterwards. Then the drain holds
+// end.
 func (r *conversationRemoval) end(deleted []string) {
 	s := r.s
 	now := time.Now()
@@ -225,11 +348,10 @@ func (r *conversationRemoval) end(deleted []string) {
 	}
 	s.pruneRemovalsLocked(now)
 	for _, id := range r.ids {
-		if s.removing[id] <= 1 {
-			delete(s.removing, id)
-		} else {
-			s.removing[id]--
+		if r.confirmed {
+			releaseCountLocked(s.removing, id)
 		}
+		releaseCountLocked(s.removalClaims, id)
 	}
 	s.inflightMu.Unlock()
 	for _, id := range r.swept {

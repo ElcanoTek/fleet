@@ -1779,6 +1779,20 @@ func (s *Store) OwnsConversations(ctx context.Context, userEmail string, ids []s
 	return owned == len(ids), nil
 }
 
+// OwnedConversationIDs returns those of ids that are live conversations of
+// the user's, in no particular order. The owner's delete re-reads its set
+// with it once no transfer of those chats can begin (internal/httpapi
+// conversation_removal.go), so a chat that changed owner since it was first
+// read is left alone.
+func (s *Store) OwnedConversationIDs(ctx context.Context, userEmail string, ids []string) ([]string, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	return s.queryConversationIDs(ctx,
+		`SELECT id FROM conversations WHERE id = ANY($1) AND user_email = $2 AND deleted_at IS NULL`,
+		ids, userEmail)
+}
+
 // DeleteByIDs removes the conversations identified by ids, scoped by ownership.
 // Returns ErrForeignConversation (mapped to 403 by the HTTP layer) if any
 // supplied ID is not owned by the caller or does not exist — in that case the

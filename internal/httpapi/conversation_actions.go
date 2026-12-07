@@ -440,13 +440,13 @@ func (s *Server) handleConversationDelete(w http.ResponseWriter, r *http.Request
 		writeConversationMutationError(w, r, store.ErrConversationNotFound)
 		return
 	}
-	if _, err := s.deleteOwnConversations(r.Context(), []string{id}, func(ctx context.Context) ([]string, error) {
+	if _, err := s.deleteOwnConversations(r.Context(), user, []string{id}, store.ErrConversationNotFound, func(ctx context.Context, _ []string) ([]string, error) {
 		if err := s.store.Delete(ctx, user, id); err != nil {
 			return nil, err
 		}
 		return []string{id}, nil
 	}); err != nil {
-		writeConversationMutationError(w, r, err)
+		writeDeleteError(w, r, err, writeConversationMutationError)
 		return
 	}
 	// The delete ran to its end even if the client went away; so does this.

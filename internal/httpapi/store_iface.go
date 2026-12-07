@@ -47,6 +47,7 @@ type chatStore interface {
 	// (nil pointer = leave the field untouched) to the supplied IDs in a single
 	// transaction with the same ownership pre-check.
 	OwnsConversations(ctx context.Context, userEmail string, ids []string) (bool, error)
+	OwnedConversationIDs(ctx context.Context, userEmail string, ids []string) ([]string, error)
 	DeleteByIDs(ctx context.Context, userEmail string, ids []string) (int, error)
 	MatchingConversationIDs(ctx context.Context, userEmail, label string) ([]string, error)
 	DeleteAllMatching(ctx context.Context, userEmail, label string, ids []string) ([]string, error)

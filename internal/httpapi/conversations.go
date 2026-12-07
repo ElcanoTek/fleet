@@ -220,11 +220,11 @@ func (s *Server) listOrCreateConversations(w http.ResponseWriter, r *http.Reques
 				writeInternalError(w, r, err)
 				return
 			}
-			deleted, err := s.deleteOwnConversations(r.Context(), ids, func(ctx context.Context) ([]string, error) {
-				return s.store.DeleteAllMatching(ctx, user, label, ids)
+			deleted, err := s.deleteOwnConversations(r.Context(), user, ids, nil, func(ctx context.Context, owned []string) ([]string, error) {
+				return s.store.DeleteAllMatching(ctx, user, label, owned)
 			})
 			if err != nil {
-				writeInternalError(w, r, err)
+				writeDeleteError(w, r, err, writeInternalErrorFromHelper)
 				return
 			}
 			cleanupCtx := context.WithoutCancel(r.Context())
@@ -247,7 +247,7 @@ func (s *Server) listOrCreateConversations(w http.ResponseWriter, r *http.Reques
 				return
 			}
 			n := 0
-			_, err = s.deleteOwnConversations(r.Context(), req.ConversationIDs, func(ctx context.Context) ([]string, error) {
+			_, err = s.deleteOwnConversations(r.Context(), user, req.ConversationIDs, store.ErrForeignConversation, func(ctx context.Context, _ []string) ([]string, error) {
 				var derr error
 				if n, derr = s.store.DeleteByIDs(ctx, user, req.ConversationIDs); derr != nil {
 					return nil, derr
@@ -259,7 +259,7 @@ func (s *Server) listOrCreateConversations(w http.ResponseWriter, r *http.Reques
 				return
 			}
 			if err != nil {
-				writeInternalError(w, r, err)
+				writeDeleteError(w, r, err, writeInternalErrorFromHelper)
 				return
 			}
 			// Reclaim each deleted conversation's persistent run_python sandbox
@@ -281,11 +281,11 @@ func (s *Server) listOrCreateConversations(w http.ResponseWriter, r *http.Reques
 				writeInternalError(w, r, err)
 				return
 			}
-			deleted, err := s.deleteOwnConversations(r.Context(), ids, func(ctx context.Context) ([]string, error) {
-				return s.store.DeleteAllUnpinned(ctx, user, ids)
+			deleted, err := s.deleteOwnConversations(r.Context(), user, ids, nil, func(ctx context.Context, owned []string) ([]string, error) {
+				return s.store.DeleteAllUnpinned(ctx, user, owned)
 			})
 			if err != nil {
-				writeInternalError(w, r, err)
+				writeDeleteError(w, r, err, writeInternalErrorFromHelper)
 				return
 			}
 			cleanupCtx := context.WithoutCancel(r.Context())

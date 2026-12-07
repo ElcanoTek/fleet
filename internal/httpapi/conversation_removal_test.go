@@ -622,7 +622,7 @@ func TestDeletingIdleChatsIsOneCancellation(t *testing.T) {
 		if _, ok := s.stopSweepGens[id]; ok {
 			t.Fatal("an idle chat got a Stop generation")
 		}
-		if s.stopSweeps[id] != 0 || s.removing[id] != 0 {
+		if s.stopSweeps[id] != 0 || s.removing[id] != 0 || s.removalClaims[id] != 0 {
 			t.Fatal("the delete left a hold on a chat")
 		}
 	}
@@ -659,8 +659,8 @@ func TestRemovedChatsAreForgottenAfterAnHour(t *testing.T) {
 	if !s.removedHere("b") || len(s.removals) != 1 {
 		t.Fatalf("after b's first delete was forgotten: remembered %v, %d records; want b and 1", s.removedHere("b"), len(s.removals))
 	}
-	if len(s.removing) != 0 {
-		t.Fatalf("marks left: %v", s.removing)
+	if len(s.removing) != 0 || len(s.removalClaims) != 0 {
+		t.Fatalf("marks left: %v, claims left: %v", s.removing, s.removalClaims)
 	}
 }
 
@@ -685,7 +685,7 @@ func TestADeleteThatFailsHalfwayLeavesTheChatUsable(t *testing.T) {
 
 	func() {
 		defer func() { _ = recover() }()
-		_, _ = s.deleteOwnConversations(t.Context(), []string{conv.ID}, func(context.Context) ([]string, error) {
+		_, _ = s.deleteOwnConversations(t.Context(), user, []string{conv.ID}, nil, func(context.Context, []string) ([]string, error) {
 			panic("store delete failed")
 		})
 	}()
@@ -727,7 +727,7 @@ func TestADeleteRefusesAParticipantsTurnAdmittedBeforeIt(t *testing.T) {
 	}) {
 		t.Fatal("participant's access check refused")
 	}
-	if _, err := srv.deleteOwnConversations(t.Context(), []string{conv.ID}, func(ctx context.Context) ([]string, error) {
+	if _, err := srv.deleteOwnConversations(t.Context(), conv.UserEmail, []string{conv.ID}, nil, func(ctx context.Context, _ []string) ([]string, error) {
 		return []string{conv.ID}, st.Delete(ctx, conv.UserEmail, conv.ID)
 	}); err != nil {
 		t.Fatal(err)
@@ -740,4 +740,391 @@ func TestADeleteRefusesAParticipantsTurnAdmittedBeforeIt(t *testing.T) {
 	if !swept {
 		t.Fatal("the refusal was not reported as the chat going away")
 	}
+}
+
+// ownerChangeStore runs afterFirstRead once, right after the delete's first
+// read of the caller's chats returns (Get for the chat's own delete;
+// OwnsConversations, MatchingConversationIDs or TemporaryConversationIDs for
+// the bulk ones), and beforeReread once, as the delete reads their owner
+// again (OwnedConversationIDs). Nested calls pass straight through.
+type ownerChangeStore struct {
+	chatStore
+	firstReadDone, rereadDone atomic.Bool
+	afterFirstRead            func()
+	beforeReread              func()
+}
+
+func runOnce(done *atomic.Bool, f func()) {
+	if f != nil && done.CompareAndSwap(false, true) {
+		f()
+	}
+}
+
+func (o *ownerChangeStore) Get(ctx context.Context, user, id string) (*store.Conversation, error) {
+	c, err := o.chatStore.Get(ctx, user, id)
+	runOnce(&o.firstReadDone, o.afterFirstRead)
+	return c, err
+}
+
+func (o *ownerChangeStore) OwnsConversations(ctx context.Context, user string, ids []string) (bool, error) {
+	ok, err := o.chatStore.OwnsConversations(ctx, user, ids)
+	runOnce(&o.firstReadDone, o.afterFirstRead)
+	return ok, err
+}
+
+func (o *ownerChangeStore) MatchingConversationIDs(ctx context.Context, user, label string) ([]string, error) {
+	ids, err := o.chatStore.MatchingConversationIDs(ctx, user, label)
+	runOnce(&o.firstReadDone, o.afterFirstRead)
+	return ids, err
+}
+
+func (o *ownerChangeStore) TemporaryConversationIDs(ctx context.Context, user string) ([]string, error) {
+	ids, err := o.chatStore.TemporaryConversationIDs(ctx, user)
+	runOnce(&o.firstReadDone, o.afterFirstRead)
+	return ids, err
+}
+
+func (o *ownerChangeStore) OwnedConversationIDs(ctx context.Context, user string, ids []string) ([]string, error) {
+	runOnce(&o.rereadDone, o.beforeReread)
+	return o.chatStore.OwnedConversationIDs(ctx, user, ids)
+}
+
+// TestATransferBeforeTheDeleteLeavesTheNewOwnersWorkAlone: Alice's delete
+// read her chats; before it stopped anything, one of them was transferred
+// to Bob, who started a reply in it and queued a message or has an
+// auto-submit pending. Her delete leaves all of that running and in place,
+// and answers as a delete of a chat that is not hers always has: 404 for the
+// chat's own delete, 403 for a delete by ids, nothing deleted for the
+// filtered ones.
+func TestATransferBeforeTheDeleteLeavesTheNewOwnersWorkAlone(t *testing.T) {
+	t.Parallel()
+
+	const alice, bob = "alice@x.com", "bob@x.com"
+	type deleteReq struct {
+		name string
+		do   func(t *testing.T, s *Server, convID string) *httptest.ResponseRecorder
+		code int
+	}
+	deletes := []deleteReq{
+		{"chat", func(t *testing.T, s *Server, convID string) *httptest.ResponseRecorder {
+			return do(t, s.Routes(), http.MethodDelete, "/conversations/"+convID, nil, alice)
+		}, http.StatusNotFound},
+		{"selected chats", func(t *testing.T, s *Server, convID string) *httptest.ResponseRecorder {
+			return do(t, s.Routes(), http.MethodDelete, "/conversations",
+				map[string]any{"conversation_ids": []string{convID}, "confirm": true}, alice)
+		}, http.StatusForbidden},
+		{"all matching", func(t *testing.T, s *Server, _ string) *httptest.ResponseRecorder {
+			return do(t, s.Routes(), http.MethodDelete, "/conversations",
+				map[string]any{"all_matching": true, "confirm": true}, alice)
+		}, http.StatusOK},
+		{"temporary chats", func(t *testing.T, s *Server, _ string) *httptest.ResponseRecorder {
+			return do(t, s.Routes(), http.MethodDelete, "/conversations", nil, alice)
+		}, http.StatusOK},
+	}
+	for _, d := range deletes {
+		for _, work := range []string{"queued message", "auto-submit"} {
+			t.Run(d.name+" "+work, func(t *testing.T) {
+				t.Parallel()
+				s := serverFixture(t)
+				seedUsers(t, s, alice, bob)
+				st := s.concreteStore(t)
+				ctx := context.Background()
+				conv, err := st.CreateConversation(ctx, alice, "q", "victoria", "openrouter/auto", false)
+				if err != nil {
+					t.Fatal(err)
+				}
+				eng := &gatedEngine{started: make(chan struct{}, 4), release: make(chan struct{}, 4)}
+				s.agent = eng
+				t.Cleanup(func() { eng.release <- struct{}{}; eng.release <- struct{}{} })
+				s.store = &ownerChangeStore{chatStore: s.store, afterFirstRead: func() {
+					if _, err := st.TransferConversation(ctx, alice, conv.ID, bob); err != nil {
+						t.Errorf("transfer: %v", err)
+						return
+					}
+					go postChatJSON(t, s, bob, map[string]any{"message": "bob's task", "conversation_id": conv.ID})
+					select {
+					case <-eng.started:
+					case <-time.After(10 * time.Second):
+						t.Error("Bob's reply did not start")
+						return
+					}
+					if work == "queued message" {
+						if _, _, err := st.EnqueueInput(ctx, store.InputQueueRow{
+							ID: "q-bob", ConversationID: conv.ID, UserEmail: bob, ClientInputID: "cli-q-bob",
+							Message: "bob's next", Attachments: "[]", Mode: store.InputModeQueued,
+						}); err != nil {
+							t.Errorf("EnqueueInput: %v", err)
+						}
+						return
+					}
+					nowMs := time.Now().UnixMilli()
+					if _, err := st.CreateUIAutoSubmit(ctx, store.UIAutoSubmit{
+						ConversationID: conv.ID, UserEmail: bob, CallID: "call_bob", ActionID: "submit",
+						ValuesJSON: `{}`, DeadlineMs: nowMs + 60_000, Status: store.UIAutoSubmitStatusPending, CreatedAtMs: nowMs, UpdatedAtMs: nowMs,
+					}); err != nil {
+						t.Errorf("CreateUIAutoSubmit: %v", err)
+					}
+				}}
+
+				w := d.do(t, s, conv.ID)
+				if t.Failed() {
+					t.FailNow()
+				}
+				if w.Code != d.code {
+					t.Fatalf("Alice's delete: status %d, want %d: %s", w.Code, d.code, w.Body.String())
+				}
+				if d.code == http.StatusOK {
+					var resp struct {
+						Deleted int `json:"deleted"`
+					}
+					if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil || resp.Deleted != 0 {
+						t.Fatalf("Alice's delete answered %s, want deleted 0", w.Body.String())
+					}
+				}
+				if n := eng.cancelled.Load(); n != 0 {
+					t.Fatal("Alice's delete stopped Bob's reply in his chat")
+				}
+				if e, ok := s.getInflight(conv.ID); !ok || !e.IsRunning() {
+					t.Fatal("Bob's reply is no longer running")
+				}
+				if c, _ := st.Get(ctx, bob, conv.ID); c == nil {
+					t.Fatal("Bob's chat was deleted")
+				}
+				if work == "queued message" {
+					items, err := st.ListQueuedInputs(ctx, bob, conv.ID)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if len(items) != 1 || items[0].State != store.InputStateQueued {
+						t.Fatalf("Bob's queued message after Alice's delete: %+v, want it still queued", items)
+					}
+				} else {
+					active, err := st.ListActiveUIAutoSubmits(ctx, conv.ID)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if len(active) != 1 {
+						t.Fatalf("Bob's auto-submit after Alice's delete: %+v, want it still pending", active)
+					}
+				}
+				s.inflightMu.Lock()
+				claims, marks := s.removalClaims[conv.ID], s.removing[conv.ID]
+				s.inflightMu.Unlock()
+				if claims != 0 || marks != 0 {
+					t.Fatalf("Alice's delete left a hold on Bob's chat (claims %d, marks %d)", claims, marks)
+				}
+				// Bob's queued message runs once his reply is done.
+				wantTurns := int32(1)
+				if work == "queued message" {
+					wantTurns = 2
+				}
+				for range wantTurns {
+					eng.release <- struct{}{}
+				}
+				waitFor(t, "Bob's turns to finish", func() bool {
+					e, ok := s.getInflight(conv.ID)
+					return eng.turns.Load() == wantTurns && ok && !e.IsRunning()
+				})
+				if n := eng.cancelled.Load(); n != 0 {
+					t.Fatal("Bob's work was cancelled")
+				}
+			})
+		}
+	}
+}
+
+// TestTheNewOwnersMessageStartsWhileTheDeleteChecksTheOwner: once Alice's
+// delete has begun, no transfer of her chats can, and the delete then reads
+// their owner again. A chat transferred to Bob just before that is his: a
+// message he sends while Alice's delete is reading the owner starts its turn,
+// and the delete stops nothing in it.
+func TestTheNewOwnersMessageStartsWhileTheDeleteChecksTheOwner(t *testing.T) {
+	t.Parallel()
+
+	const alice, bob = "alice@x.com", "bob@x.com"
+	s := serverFixture(t)
+	seedUsers(t, s, alice, bob)
+	st := s.concreteStore(t)
+	ctx := context.Background()
+	conv, err := st.CreateConversation(ctx, alice, "q", "victoria", "openrouter/auto", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	eng := &gatedEngine{started: make(chan struct{}, 4), release: make(chan struct{}, 4)}
+	s.agent = eng
+	t.Cleanup(func() { eng.release <- struct{}{} })
+	s.store = &ownerChangeStore{chatStore: s.store,
+		afterFirstRead: func() {
+			if _, err := st.TransferConversation(ctx, alice, conv.ID, bob); err != nil {
+				t.Errorf("transfer: %v", err)
+			}
+		},
+		beforeReread: func() {
+			go postChatJSON(t, s, bob, map[string]any{"message": "bob's task", "conversation_id": conv.ID})
+			select {
+			case <-eng.started:
+			case <-time.After(10 * time.Second):
+				t.Error("Bob's message started no turn while Alice's delete was reading the chat's owner")
+			}
+		},
+	}
+	if w := do(t, s.Routes(), http.MethodDelete, "/conversations/"+conv.ID, nil, alice); w.Code != http.StatusNotFound {
+		t.Fatalf("Alice's delete: status %d, want 404: %s", w.Code, w.Body.String())
+	}
+	if t.Failed() {
+		t.FailNow()
+	}
+	if n := eng.turns.Load(); n != 1 {
+		t.Fatalf("%d turns ran, want Bob's one", n)
+	}
+	if n := eng.cancelled.Load(); n != 0 {
+		t.Fatal("Alice's delete stopped Bob's reply")
+	}
+	if c, _ := st.Get(ctx, bob, conv.ID); c == nil {
+		t.Fatal("Bob's chat was deleted")
+	}
+}
+
+// heldOwnerRereadStore holds the delete's second read of the owner until
+// release is closed, signalling entered when it starts.
+type heldOwnerRereadStore struct {
+	chatStore
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (h *heldOwnerRereadStore) OwnedConversationIDs(ctx context.Context, user string, ids []string) ([]string, error) {
+	close(h.entered)
+	<-h.release
+	return h.chatStore.OwnedConversationIDs(ctx, user, ids)
+}
+
+// TestATransferIsRefusedWhileTheChatIsBeingDeleted: from the moment the
+// owner's delete begins (while it reads the owner again, and while the store
+// deletes the rows) until it ends, a transfer of the chat is refused with
+// 409 "this chat is being deleted"; the delete then goes through.
+func TestATransferIsRefusedWhileTheChatIsBeingDeleted(t *testing.T) {
+	t.Parallel()
+
+	const alice, bob = "alice@x.com", "bob@x.com"
+	for _, step := range []string{"owner re-read", "store delete"} {
+		t.Run(step, func(t *testing.T) {
+			t.Parallel()
+			s := serverFixture(t)
+			seedUsers(t, s, alice, bob)
+			st := s.concreteStore(t)
+			conv, err := st.CreateConversation(t.Context(), alice, "q", "victoria", "openrouter/auto", false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			entered, release := make(chan struct{}), make(chan struct{})
+			if step == "owner re-read" {
+				s.store = &heldOwnerRereadStore{chatStore: s.store, entered: entered, release: release}
+			} else {
+				s.store = &heldChatDeleteStore{chatStore: s.store, entered: entered, release: release}
+			}
+			done := make(chan int, 1)
+			go func() {
+				done <- do(t, s.Routes(), http.MethodDelete, "/conversations/"+conv.ID, nil, alice).Code
+			}()
+			select {
+			case <-entered:
+			case code := <-done:
+				t.Fatalf("the delete answered %d without reaching the %s", code, step)
+			case <-time.After(10 * time.Second):
+				t.Fatalf("the delete did not reach the %s", step)
+			}
+			w := do(t, s.Routes(), http.MethodPost, "/conversations/"+conv.ID+"/transfer", map[string]any{"to_email": bob}, alice)
+			close(release)
+			if code := <-done; code != http.StatusNoContent {
+				t.Fatalf("delete: status %d, want 204", code)
+			}
+			if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), errTransferDeleting.Error()) {
+				t.Fatalf("transfer during the delete: status %d %q, want 409 %q", w.Code, w.Body.String(), errTransferDeleting.Error())
+			}
+			if c, _ := st.Get(t.Context(), bob, conv.ID); c != nil {
+				t.Fatal("the chat being deleted was transferred")
+			}
+		})
+	}
+}
+
+// TestADeleteWaitsForATransferUnderWay: a delete that arrives while the chat
+// is changing owner waits for the transfer to end, then reads the owner
+// again: if the chat moved, the delete is refused (404) and stops nothing;
+// if the transfer did not happen, the delete goes through. A transfer that
+// takes too long gets the delete refused with 409.
+func TestADeleteWaitsForATransferUnderWay(t *testing.T) {
+	t.Parallel()
+
+	const alice, bob = "alice@x.com", "bob@x.com"
+	for _, moved := range []bool{true, false} {
+		name := "transfer happens"
+		if !moved {
+			name = "transfer refused"
+		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := serverFixture(t)
+			seedUsers(t, s, alice, bob)
+			st := s.concreteStore(t)
+			conv, err := st.CreateConversation(t.Context(), alice, "q", "victoria", "openrouter/auto", false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			endTransfer, idle := s.beginTransfer(conv.ID)
+			if !idle {
+				t.Fatal("the transfer could not begin")
+			}
+			done := make(chan int, 1)
+			go func() {
+				done <- do(t, s.Routes(), http.MethodDelete, "/conversations/"+conv.ID, nil, alice).Code
+			}()
+			select {
+			case code := <-done:
+				endTransfer()
+				t.Fatalf("the delete answered %d while the chat was changing owner", code)
+			case <-time.After(150 * time.Millisecond):
+			}
+			if moved {
+				if _, err := st.TransferConversation(t.Context(), alice, conv.ID, bob); err != nil {
+					t.Fatal(err)
+				}
+			}
+			endTransfer()
+			want := http.StatusNoContent
+			if moved {
+				want = http.StatusNotFound
+			}
+			if code := <-done; code != want {
+				t.Fatalf("delete: status %d, want %d", code, want)
+			}
+			if c, _ := st.Get(t.Context(), bob, conv.ID); (c != nil) != moved {
+				t.Fatalf("Bob has the chat: %v, want %v", c != nil, moved)
+			}
+		})
+	}
+
+	t.Run("transfer takes too long", func(t *testing.T) {
+		t.Parallel()
+		s := &Server{}
+		endTransfer, idle := s.beginTransfer("c1")
+		if !idle {
+			t.Fatal("the transfer could not begin")
+		}
+		defer endTransfer()
+		ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+		defer cancel()
+		if _, err := s.beginConversationRemoval(ctx, []string{"c1"}); !errors.Is(err, errDeleteTransferring) {
+			t.Fatalf("delete during a long transfer: %v, want errDeleteTransferring", err)
+		}
+		if s.removalInProgress("c1") {
+			t.Fatal("a refused delete left a claim on the chat")
+		}
+		w := httptest.NewRecorder()
+		writeDeleteError(w, httptest.NewRequest(http.MethodDelete, "/conversations/c1", nil), errDeleteTransferring, nil)
+		if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), errDeleteTransferring.Error()) {
+			t.Fatalf("refused delete answered %d %q, want 409", w.Code, w.Body.String())
+		}
+	})
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"testing"
 	"time"
@@ -411,6 +412,35 @@ func TestOwnsConversations(t *testing.T) {
 		if got != tc.want {
 			t.Errorf("%s: OwnsConversations = %v, want %v", tc.name, got, tc.want)
 		}
+	}
+}
+
+// TestOwnedConversationIDs pins the owner's delete's second read: of the ids
+// given, only the caller's live conversations come back.
+func TestOwnedConversationIDs(t *testing.T) {
+	t.Parallel()
+
+	s := newTestStore(t)
+	s.SetSoftDelete(true)
+	seedAccount(t, s, "owner@x.com")
+	seedAccount(t, s, "other@x.com")
+	ctx := context.Background()
+	mine := createNConvs(t, s, "owner@x.com", 2)
+	theirs := createNConvs(t, s, "other@x.com", 1)
+	gone := createNConvs(t, s, "owner@x.com", 1)[0]
+	if err := s.Delete(ctx, "owner@x.com", gone); err != nil {
+		t.Fatal(err)
+	}
+	ids := []string{mine[0], theirs[0], gone, "00000000-0000-0000-0000-000000000000", mine[1]}
+	got, err := s.OwnedConversationIDs(ctx, "owner@x.com", ids)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := sortedCopy(mine); !slices.Equal(sortedCopy(got), want) {
+		t.Fatalf("OwnedConversationIDs = %v, want %v", got, want)
+	}
+	if got, err := s.OwnedConversationIDs(ctx, "owner@x.com", nil); err != nil || got != nil {
+		t.Fatalf("OwnedConversationIDs(nil) = %v, %v; want nothing", got, err)
 	}
 }
 
