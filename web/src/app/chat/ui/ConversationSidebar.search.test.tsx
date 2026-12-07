@@ -7,7 +7,7 @@ import { DEFAULT_BRANDING } from "@/app/lib/useClientConfig";
 import type { ConversationSummary, ServerConfig } from "./chat-experience";
 import type { Project } from "./ProjectsModal";
 import { BUILTIN_LAYOUT, keepAtTop, updateSection, type SectionId } from "@/app/shared/sidebar/layout";
-import { getSidebarState, loadSidebar, resetSidebarStoreForTests } from "@/app/shared/sidebar/store";
+import { getSidebarState, loadSidebar, openSidebarCustomizer, resetSidebarStoreForTests } from "@/app/shared/sidebar/store";
 import { resetPatrolCacheForTests } from "@/app/shared/sidebar/targets";
 
 // The rail's search looks everywhere, whatever the sidebar is set to show
@@ -1243,5 +1243,75 @@ describe("ConversationSidebar — the ⋯ menus keep one order", () => {
     await renderRail(null);
     openMenu("Quarterly pacing plan");
     await waitFor(() => expect(menuItems()).toEqual(["Move to the top", "Set as start page", "Copy link"]));
+  });
+});
+
+describe("ConversationSidebar: Customize's Pinned list, with Pinned hidden", () => {
+  // Hiding the rail's Pinned list moves a pinned project back to Projects and
+  // a pinned teammate's chat back with the other teammates' chats; their pins
+  // and their places in the saved order are unchanged. Customize is where
+  // pins are managed, so it lists every one of them either way, and a
+  // reorder there saves the whole order, not the part the rail still shows
+  // under Pinned (which, hidden, is nothing).
+  const projects = [{ ...PROJECTS[0], pinned: true }, PROJECTS[1]];
+  const own = [...OWN, conv({ id: "own-5", title: "Holiday plan", pinned: true })];
+  const team = [{ ...TEAM[0], pinned: true }, TEAM[1]];
+  const order = ["own-5", "team-1", "project:p-1", "own-2"];
+
+  async function openCustomize() {
+    const onReorderChats = vi.fn();
+    await renderRail(layoutWith({ pinned: { hidden: true } }), {
+      overrides: {
+        projects,
+        conversations: own,
+        filteredConversations: own,
+        teamSharedConversations: team,
+        canPinTeamChats: true,
+        chatOrders: { pinned: order },
+        onReorderChats,
+      },
+    });
+    act(() => openSidebarCustomizer());
+    const pinned = await screen.findByTestId("sidebar-editor-pinned");
+    return { onReorderChats, pinned };
+  }
+  const pinIds = (list: HTMLElement) =>
+    Array.from(list.querySelectorAll("[data-pin-id]")).map((li) => li.getAttribute("data-pin-id"));
+
+  it("the rail lists the pinned project and teammate's chat where they were before Pinned existed", async () => {
+    await openCustomize();
+    expect(screen.queryByTestId("pinned-section")).toBeNull();
+    expect(within(screen.getByTestId("projects-section")).getByText("Pacing playbook")).toBeTruthy();
+    expect(listTitles()).toContain("Quarterly pacing plan (dana@example.com)");
+  });
+
+  it("lists every pin in the saved order and offers each as the start page", async () => {
+    const { pinned } = await openCustomize();
+    expect(pinIds(pinned)).toEqual(order);
+    const options = Array.from(
+      screen.getByTestId("sidebar-home-select").querySelectorAll("option"),
+      (o) => o.textContent,
+    );
+    expect(options).toEqual(
+      expect.arrayContaining(["Pacing playbook · Project", "Quarterly pacing plan · Chat"]),
+    );
+  });
+
+  it("a move saves the whole pinned order, the project and teammate's chat included", async () => {
+    const { onReorderChats, pinned } = await openCustomize();
+    fireEvent.click(within(pinned).getByRole("button", { name: "Move Holiday plan down" }));
+    expect(onReorderChats).toHaveBeenLastCalledWith("pinned", ["team-1", "own-5", "project:p-1", "own-2"]);
+  });
+
+  it("unpins a teammate's chat from Customize", async () => {
+    const togglePin = vi.fn(async () => {});
+    const onReorderChats = vi.fn();
+    await renderRail(layoutWith({ pinned: { hidden: true } }), {
+      overrides: { teamSharedConversations: team, canPinTeamChats: true, togglePin, onReorderChats },
+    });
+    act(() => openSidebarCustomizer());
+    const pinned = await screen.findByTestId("sidebar-editor-pinned");
+    fireEvent.click(within(pinned).getByRole("button", { name: "Unpin Quarterly pacing plan" }));
+    expect(togglePin).toHaveBeenCalledWith(team[0]);
   });
 });

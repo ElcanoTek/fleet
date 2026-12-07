@@ -469,19 +469,24 @@ export function ConversationSidebar({
   // nothing changes for the owner), in one hand-set order. A chat is listed
   // once: a teammate's row wins over a copy in the own list.
   //
-  // With Pinned hidden, a pinned project and a teammate's chat the person
-  // pinned stay where they are listed otherwise (Projects; Chats or Team
-  // chats): hiding the list must not take them out of the sidebar. A layout
-  // saved before Pinned existed starts with it hidden when Chats was, and
-  // its pinned projects were in Projects then.
-  const pinnedTeam = pinnedSec.hidden ? [] : listedTeamChats.filter((c) => c.pinned);
+  // What the section holds does not depend on whether it is shown: Customize
+  // lists, reorders and unpins it either way (sidebarPins), and a reorder
+  // saves the whole "pinned" order, so a list missing some of it would drop
+  // their places. Hiding Pinned only changes where the rail lists them.
+  const pinnedTeam = listedTeamChats.filter((c) => c.pinned);
   const pinnedTeamIds = new Set(pinnedTeam.map((c) => c.id));
   const pinnedChats = pinnedGroup(
     pinnedUnfiled(conversations, knownProjectIds).filter((c) => !pinnedTeamIds.has(c.id) && !topChatIds.has(c.id)),
     pinnedTeam,
   );
-  const pinnedProjects = pinnedSec.hidden ? [] : projects.filter((p) => p.pinned && !topProjectIds.has(p.id));
+  const pinnedProjects = projects.filter((p) => p.pinned && !topProjectIds.has(p.id));
   const pinned = pinnedEntries(pinnedChats, pinnedProjects, chatOrders?.[PINNED_ORDER_SCOPE]);
+  // With Pinned hidden, a pinned project and a teammate's chat the person
+  // pinned stay where they are listed otherwise (Projects; Chats or Team
+  // chats): hiding the list must not take them out of the sidebar. A layout
+  // saved before Pinned existed starts with it hidden when Chats was, and
+  // its pinned projects were in Projects then.
+  const teamInPinnedIds = pinnedSec.hidden ? new Set<string>() : pinnedTeamIds;
   // Reorder mode: the scope being ordered ("pinned" or "project:<id>"), whose
   // rows become a drag-and-arrow list until Done (or Escape). One at a time.
   const [reorderScope, setReorderScope] = useState<string | null>(null);
@@ -563,7 +568,7 @@ export function ConversationSidebar({
   const recentOwn = recentUnfiled(conversations, knownProjectIds).filter(
     (c) => !topChatIds.has(c.id) && !(unified && teamRowIds.has(c.id)),
   );
-  const teamInChats = unified ? listedTeamChats.filter((c) => !pinnedTeamIds.has(c.id)) : [];
+  const teamInChats = unified ? listedTeamChats.filter((c) => !teamInPinnedIds.has(c.id)) : [];
   const patrolsInChats = [...recentOwn, ...teamInChats].filter((c) => isPatrol(c.id));
   // A chip is offered only when it would change the list.
   const scopes = CHAT_SCOPES.filter((s) =>
@@ -1331,7 +1336,7 @@ export function ConversationSidebar({
   );
 
   // ── Team chats, as a list of their own ("Own list") ───────────────────────
-  const separateTeam = listedTeamChats.filter((c) => !pinnedTeamIds.has(c.id));
+  const separateTeam = listedTeamChats.filter((c) => !teamInPinnedIds.has(c.id));
   const teamSection =
     !unified && !teamSec.hidden && separateTeam.length > 0 ? (
       <section key="team" aria-label={teamSec.label || tr("Team chats")} data-testid="team-chats-section" className="mb-1">

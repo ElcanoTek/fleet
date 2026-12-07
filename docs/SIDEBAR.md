@@ -334,7 +334,9 @@ only written again when its owner next changes something.
   From then on Pinned is its own setting. While Pinned is hidden, a pinned
   project is listed under Projects and a pinned teammate's chat with the
   other teammates' chats, where they were before the section existed: hiding
-  the list never takes them out of the sidebar.
+  the list never takes them out of the sidebar. Customize's **Pinned** still
+  lists them with the person's own pinned chats, in the saved order, so a
+  move there saves the whole order and drops no pin's place.
 - **Pins** are untouched: a person's pinned chats, the teammates' chats they
   pinned, and pinned projects are the same rows in the same tables. A saved
   hand-set order of pinned chats is kept as it is; pinned projects, which that
@@ -597,8 +599,9 @@ migration.
 - `web/src/app/shared/ui/NavRail.sidebar.test.tsx`: one scroller, the brand
   row, the icon strip, and resizing by pointer and keyboard.
 - `web/src/app/chat/ui/ConversationSidebar.*.test.tsx`,
-  `chat-experience.*.test.tsx`: Pinned and its mixed order, the chips, date
-  groups, the Chats menu, the **+** menu, the row menus and search.
+  `chat-experience.*.test.tsx`: Pinned and its mixed order, Customize's
+  Pinned list with the section hidden, the chips, date groups, the Chats
+  menu, the **+** menu, the row menus and search.
 - `web/src/app/patrols/PatrolsView.test.tsx`,
   `web/src/app/launchpad/patrolWizard.test.tsx`: the Patrols page and the
   wizard's host.
