@@ -172,15 +172,18 @@ patrol, and runs the first check straight away; **Watch it work** opens that
 chat; unless you chose **Act for me** or **Autonomous**, the success screen also suggests
 turning on **⚡ Auto-approve** once its calls keep being right. From then on it
 is an ordinary in-chat patrol (below): pause it from the Patrol bar, change
-or stop it in **Patrols & timers** (the clock on the composer toolbar) or on
-the Patrols page, or ask in the chat to change it. Nothing is created until
-you press **Launch patrol** — except the non-negotiables you saved, which are
-memories as soon as you press **Save**. Close the Launchpad with **Maybe later**
-or `Esc` at any point, except while **Draft it with AI** is writing (up to
-about 45 seconds) or during the few seconds of launching; your
-answers are kept for the rest of the browser session. A read-only account sees
-the **Why patrol?** page with a note that it cannot save memories or start a
-patrol, and a **Got it** button instead of the rest of the wizard.
+or stop it in **Patrols & timers** (**More options** (`•••`) → **Patrol &
+schedule** in the composer) or on the Patrols page, or ask in the chat to
+change it. Nothing is created until you press **Launch patrol** — except the
+non-negotiables you saved, which are memories as soon as you press **Save**.
+Close the Launchpad at any point with the **×** at its top right or `Esc`,
+except while **Draft it with AI** is writing (up to about 45 seconds) or
+during the few seconds of launching. The first page also has **Maybe later**,
+which closes it too; on the pages after it, **Back** takes its place and goes
+back a page. Your answers stay in that browser tab until you launch, even if
+you close the Launchpad or reload the page; a new tab starts over. A read-only
+account sees the **Why patrol?** page with a note that it cannot save memories
+or start a patrol, and a **Got it** button instead of the rest of the wizard.
 
 If a launch stops partway, the Launchpad shows which step failed.
 **Back to the plan**, or closing the Launchpad, removes what the launch had
@@ -253,12 +256,14 @@ Start a patrol or timer in either of two ways:
   attach or adjust the schedule on the current conversation. Setting one up or
   changing its schedule or instructions this way waits for you to approve a
   card (pausing, resuming or stopping it doesn't); once you approve it, the
-  Patrol bar and the clock on the composer toolbar show the change at once.
+  Patrol bar (and the clock on the composer toolbar, where it shows) shows the
+  change at once.
   Another tab or device that already has the chat open may show it only after
   you open the chat again or reload the page.
 - **Use Patrols & timers in the composer:** open **More options** (`•••`) in
   the composer toolbar and click **Patrol & schedule** (or, once the chat has a
-  patrol, click the **clock** on the toolbar). In a chat with no patrol yet,
+  patrol, click the **clock** on the toolbar; on a phone or a narrow window the
+  clock shows only while the Patrol bar is hidden). In a chat with no patrol yet,
   **Patrols & timers** opens straight on the **New patrol or timer** form;
   otherwise press **New patrol or timer** under the list. Describe what to check
   and do each run, pick a schedule under **Repeats** (**Every 1h**, **Every
@@ -295,7 +300,8 @@ appears above the composer showing each one's name, cadence, countdown to the
 next run (or **Paused**), and run count, with an **Approval mode** dropdown,
 **Run now**, **Pause / Resume**, and a **Hide** button (the down arrow at the
 right). **Hide** only folds the bar away; the patrol keeps running. The clock on
-the composer toolbar gets a ring, and a **Patrol bar hidden** note with **Undo**
+the composer toolbar gets a ring (on a phone or a narrow window, the clock
+appears then), and a **Patrol bar hidden** note with **Undo**
 shows for a few seconds. This browser remembers the choice for that chat. A
 hidden bar comes back on its own while an approval card is waiting, with a
 **Review** button that takes you to the card (the clock turns amber too).
@@ -305,7 +311,23 @@ the time is that zone's, which may not be yours (10:00 in Prague is 04:00 in
 New York). The countdown is always from now. An interval such as **Every 2h**
 reads the same everywhere and names no zone.
 
-Click the clock to open **Patrols & timers**, which lists every patrol and timer
+Three things change when a patrol or timer runs:
+
+- **Daylight saving time.** A patrol keeps to its zone's clock when the clock
+  changes. On the night the clocks go forward, a run time the clock skips
+  (02:30 in New York, say) does not happen that day; on the night they go
+  back, a run time the clock passes twice (01:30) runs twice, an hour apart.
+- **When the server was down.** A patrol that missed one or more runs while
+  the server was down runs once when the server is back, not once for each
+  missed run, and then keeps its schedule. A timer that came due meanwhile
+  runs once too.
+- **Pause and resume.** **Resume** runs a patrol at its next scheduled time;
+  the runs it missed while paused are not made up. A timer starts its whole
+  delay again when you resume it: a 2-hour timer paused with 30 minutes left
+  runs 2 hours after you resume it.
+
+Click the clock (or open **More options** → **Patrol & schedule**, at any
+width) to open **Patrols & timers**, which lists every patrol and timer
 in the chat with **Run now** and **Pause / Resume**. Expand one to change the
 approval mode, read what it does each run, **Edit schedule & task**, or
 **Remove patrol** (**Cancel timer** for a timer); removing takes a second click

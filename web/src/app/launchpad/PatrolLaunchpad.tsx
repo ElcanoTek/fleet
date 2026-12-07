@@ -3,12 +3,14 @@ import { t as tr } from "@/app/lib/i18n";
 // Patrol Launchpad (docs/PATROL-LAUNCHPAD.md) — the guided path from "nothing
 // set up" to "an assistant on patrol, reporting back on a schedule".
 //
-// Six steps: what a patrol is → hook up tools → ground rules (who patrols,
-// and the non-negotiables saved as memories) → what to watch and how
-// hands-on → how often → review and launch. Launch goes through the same
-// endpoints Settings → Personas' "Start patrol" uses — create the chat, set
-// its connectors, arm the schedule, run the first check — so every rule about
-// patrols (the five-minute floor, auto-approve, ownership) stays the server's.
+// Seven steps (STEPS): why a patrol → the plan → hook up tools → ground rules
+// (who patrols, and the non-negotiables saved as memories) → what to watch
+// and how hands-on → how often → review and launch. The plan lists the five
+// after it, so it says "Five steps" while its counter says "Step 2 of 7".
+// Launch goes through the same endpoints Settings → Personas' "Start patrol"
+// uses — create the chat, set its connectors, arm the schedule, run the first
+// check — so every rule about patrols (the five-minute floor, auto-approve,
+// ownership) stays the server's.
 //
 // Progress lives in sessionStorage so a person can leave to connect a tool
 // (that opens in a new tab, but a reload or a closed dialog must not cost them

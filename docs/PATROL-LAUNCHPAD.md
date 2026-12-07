@@ -3,13 +3,17 @@
 The Patrol Launchpad is a guided wizard that takes a person from nothing set
 up to an assistant on patrol over their tools: connected tools, saved
 non-negotiables, a chosen watch list and rhythm, and a first check already
-running. It opens from **Patrols** (sparkles) in the navigation rail (`NavRail`), or
-from `?launchpad=1` on any page.
+running. It opens from **New patrol** in the sidebar's **+** menu, from the
+Patrols page, or from `?launchpad=1` on any page (see "Where the wizard opens
+from" below).
 
-**The rail names the three ways of working**, each with a one-line subtitle,
-because patrols and background tasks both run on a schedule and the names
-alone would blur: **Chat** (*Talk it through*), **Patrols** (*Chats that check
-in on a schedule*) and **Background tasks** (*Runs without a chat*).
+**The rail names the ways of working.** Its top items are **Patrols** and
+**Background tasks**; there is no Chat row, because the pen starts a chat
+([SIDEBAR.md](SIDEBAR.md)). Patrols and background tasks both run on a
+schedule and the names alone would blur, so on the collapsed rail each item's
+tooltip adds a line (`RailNav.tsx`): **Patrols** *— chats that check in on a
+schedule* and **Background tasks** *· Runs without a chat* (or how many are
+running, while any are). The expanded rail shows the names alone.
 "Background tasks" replaced "Operations Center" everywhere a user sees it — the
 rail, the page header, the guide title and text, approval-card and tool text the
 assistant relays, the owner-digest email, the README, the default bundle's
@@ -67,8 +71,10 @@ User-facing description: the Chat guide's "Patrol Launchpad" section
 uses, in order: `POST /api/conversations` (title, model, persona if chosen) ->
 `POST /api/conversations/{id}/mcp-servers` (`enabled_optional` = the ticked
 optional, usable connectors; always-on rows are never sent) ->
-`POST /api/conversations/{id}/schedules` (title, prompt, cron, time zone,
-`auto_approve` = mode is "act" or "autonomous", and `approval_mode: "autonomous"` when mode is "autonomous") -> `POST .../schedules/{id}/run-now`. A failed
+`POST /api/conversations/{id}/schedules` (title, prompt, cron, time zone, and
+always `approval_mode`: `manual` for report and suggest, `auto` for act,
+`autonomous` for autonomous, with `auto_approve` true for the last two) ->
+`POST .../schedules/{id}/run-now`. A failed
 run-now leaves the patrol armed. Every patrol rule (five-minute floor,
 ownership, auto-approve semantics, retention exemption) stays the server's.
 
@@ -209,11 +215,13 @@ review step says they may no longer match and offers **Rewrite from the plan**.
 
 **State**: answers live in `sessionStorage` until launch, under a key scoped to
 the signed-in account (`fleet.launchpad.v1:<email>`), so closing the dialog or
-reloading keeps progress for the browser session and a different account
-signing in on the same tab never sees or launches them.
-`localStorage` remembers that the Launchpad was opened (`fleet.launchpad.seen`,
-hides the pulsing dot) and that a patrol was launched
-(`fleet.launchpad.launched`, changes the welcome kicker).
+reloading keeps progress in that tab and a different account signing in on
+the same tab never sees or launches them. Session storage is per tab, so a
+new tab starts the wizard over.
+`localStorage` remembers only that a patrol was launched
+(`fleet.launchpad.launched`), which changes the Plan step's kicker from
+"Here's the plan" to "Another patrol". The `fleet.launchpad.seen` flag went
+with the pulsing dot it hid.
 
 ## Deliberately not done
 
@@ -221,7 +229,8 @@ hides the pulsing dot) and that a patrol was launched
   not recorded anywhere but their browser; the button stays available because
   the wizard is just as useful for a second patrol.
 - **No automatic pop-up.** The wizard opens only on a click or `?launchpad=1`;
-  first-time discovery is the pulsing dot.
+  first-time discovery is the Patrols page, which offers **Set up your first
+  patrol** while a person has none, and **New patrol** in the **+** menu.
 - **Goal ↔ connector matching is a keyword hint** over the connector's name,
   label, description and category. It never gates a choice: a goal with no
   matching connector can still be picked, and both the template and the AI
