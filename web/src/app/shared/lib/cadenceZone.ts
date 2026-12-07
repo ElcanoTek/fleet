@@ -1,5 +1,3 @@
-import { formatCompactCronCadence } from "./patrolSchedule";
-
 // A patrol's schedule is read in its own time zone: "0 10 * * *" in
 // Europe/Prague fires at 10:00 there, which is 04:00 in New York. So a
 // cadence that names a clock time ("Daily at 10:00") names the zone too,
@@ -9,15 +7,19 @@ import { formatCompactCronCadence } from "./patrolSchedule";
 // page always did, and a patrol is shared and outlives a trip): "only when it
 // differs" would make the same patrol read differently to two people.
 //
-// An interval ("Every 2h", "Every 15m") reads the same in every zone, so it
-// names none, but only when nothing else in it is tied to the clock:
-// "*/15 9-17 * * *" and "0 */2 * * 1-5" are read in the patrol's zone and
+// An interval written the way the presets and the schedule builder write it,
+// every N minutes ("*/15 * * * *") or every N hours ("0 */2 * * *"), reads
+// the same in every zone and names none; so do the server's @hourly and
+// @every descriptors. Any other cron names the zone, including an interval
+// written another way ("0,30 * * * *", "0 0-23/2 * * *"): naming a zone that
+// was not needed is the safe direction. An interval with a restricted field
+// ("*/15 9-17 * * *", "0 */2 * * 1-5") is read in the patrol's zone and must
 // name it.
 
 /**
  * cadenceZone is the zone to name beside a schedule's cadence: `timezone`
- * when the cron fires at a clock time, "" for an interval that reads the same
- * everywhere, and "" when there is no cron or no zone to name.
+ * unless the cron is one of the zone-free interval forms above, and "" when
+ * there is no cron or no zone to name.
  */
 export function cadenceZone(cron: string | undefined, timezone: string | undefined): string {
   const tz = (timezone ?? "").trim();
@@ -40,13 +42,4 @@ export function cadenceZone(cron: string | undefined, timezone: string | undefin
 export function withCadenceZone(cadence: string, cron: string | undefined, timezone: string | undefined): string {
   const zone = cadenceZone(cron, timezone);
   return zone && cadence ? `${cadence} · ${zone}` : cadence;
-}
-
-/**
- * cadenceWithZone names a patrol's rhythm in the compact form the Patrols
- * page uses, with its zone when it fires at a clock time
- * ("Weekdays 08:00 · America/New_York", but "Every 2h").
- */
-export function cadenceWithZone(cron: string, timezone: string): string {
-  return withCadenceZone(formatCompactCronCadence(cron), cron, timezone);
 }

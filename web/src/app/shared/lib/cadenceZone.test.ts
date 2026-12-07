@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cadenceWithZone, cadenceZone, withCadenceZone } from "./cadenceZone";
+import { cadenceZone, withCadenceZone } from "./cadenceZone";
 
 // A cadence that names a clock time names the patrol's zone: 10:00 in Prague
 // is 04:00 in New York. An interval reads the same everywhere and names none.
@@ -15,6 +15,10 @@ describe("cadenceZone", () => {
     ["*/15 9-17 * * *", "Europe/Prague", "Europe/Prague"],
     ["0 */2 * * 1-5", "Europe/Prague", "Europe/Prague"],
     ["15 * * * *", "Asia/Kolkata", "Asia/Kolkata"],
+    // An interval written another way than the presets and the builder
+    // write it names the zone it did not need: the safe direction.
+    ["0,30 * * * *", "Europe/Prague", "Europe/Prague"],
+    ["0 0-23/2 * * *", "Europe/Prague", "Europe/Prague"],
     // An interval: the same in every zone.
     ["*/15 * * * *", "Europe/Prague", ""],
     ["0 */2 * * *", "Europe/Prague", ""],
@@ -41,13 +45,5 @@ describe("withCadenceZone", () => {
     expect(withCadenceZone("Daily at 10:00", "0 10 * * *", "Europe/Prague")).toBe("Daily at 10:00 · Europe/Prague");
     expect(withCadenceZone("Every 2h", "0 */2 * * *", "Europe/Prague")).toBe("Every 2h");
     expect(withCadenceZone("Daily at 10:00", "0 10 * * *", undefined)).toBe("Daily at 10:00");
-  });
-});
-
-describe("cadenceWithZone (the Patrols page)", () => {
-  it("names the zone of a clock time, not of an interval", () => {
-    expect(cadenceWithZone("0 8 * * 1-5", "America/New_York")).toBe("Weekdays 08:00 · America/New_York");
-    expect(cadenceWithZone("0 10 * * *", "Europe/Prague")).toBe("Daily 10:00 · Europe/Prague");
-    expect(cadenceWithZone("0 */2 * * *", "Europe/Prague")).toBe("Every 2h");
   });
 });

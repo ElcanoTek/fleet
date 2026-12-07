@@ -89,13 +89,9 @@ export function liveSchedules(schedules: ChatSchedule[]): ChatSchedule[] {
   return schedules.filter((s) => s.status === "active" || s.status === "paused");
 }
 
-/** One status line for a patrol: "Weekdays at 08:00 · Europe/Prague · in
- *  19h 53m · Run #7", or "Paused · Weekdays at 08:00 · Europe/Prague · Run #7". */
-export function formatScheduleMeta(sc: ChatSchedule, nowSec: number): string {
-  return scheduleMetaParts(sc, nowSec).join(" · ");
-}
-
-/** The pieces of a patrol's status line, in order. */
+/** The pieces of a patrol's status line, in order: "Weekdays at 08:00",
+ *  "Europe/Prague", "in 19h 53m", "Run #7"; or "Paused", "Weekdays at 08:00",
+ *  "Europe/Prague", "Run #7". ScheduleMetaLine shows them. */
 export function scheduleMetaParts(sc: ChatSchedule, nowSec: number): string[] {
   const cadence = scheduleCadenceParts(sc);
   const runs =
@@ -112,11 +108,12 @@ export function scheduleMetaParts(sc: ChatSchedule, nowSec: number): string[] {
   return parts.filter(Boolean);
 }
 
-/** A status line that wraps between its pieces rather than inside one: on a
- *  phone "in 21h" or "Run #7" never splits across lines, and no line starts
- *  with the "·". Only a piece wider than the whole line breaks, a zone at its
- *  slashes ("America/Argentina/" + "Buenos_Aires"). The text reads as
- *  formatScheduleMeta's. */
+/** A status line made of pieces joined by " · " ("Daily at 10:00 ·
+ *  Europe/Prague · in 21h · Run #7") that wraps between its pieces rather
+ *  than inside one: on a phone "in 21h" or "Run #7" never splits across
+ *  lines, and no line starts with the "·". Only a piece wider than the whole
+ *  line breaks, a zone at its slashes ("America/Argentina/" + "Buenos_Aires").
+ *  The Patrol bar, the Patrols & timers list and the Patrols page use it. */
 export function ScheduleMetaLine({
   parts,
   className,

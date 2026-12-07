@@ -3,8 +3,8 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import {
   formatScheduleCadence,
-  formatScheduleMeta,
   PatrolBanner,
+  scheduleMetaParts,
 } from "./PatrolBanner";
 import { editBody, PatrolsDialog } from "./PatrolsDialog";
 import type { ChatSchedule } from "./history";
@@ -85,6 +85,9 @@ describe("formatScheduleCadence", () => {
 
 const nowSec = () => Math.floor(Date.now() / 1000);
 
+// The status line as ScheduleMetaLine reads it.
+const metaText = (sc: ChatSchedule, now: number) => scheduleMetaParts(sc, now).join(" · ");
+
 const sampleSchedule: ChatSchedule = {
   id: "sched-1",
   conversation_id: "conv-1",
@@ -112,13 +115,13 @@ const timerSchedule: ChatSchedule = {
   max_runs: 1,
 };
 
-describe("formatScheduleMeta", () => {
+describe("scheduleMetaParts", () => {
   it("leads with Paused for a paused patrol and drops the countdown", () => {
     const now = nowSec();
-    expect(formatScheduleMeta({ ...sampleSchedule, next_run_at: now + 3600 }, now)).toBe(
+    expect(metaText({ ...sampleSchedule, next_run_at: now + 3600 }, now)).toBe(
       "Every 2h · in 1h · Run #3",
     );
-    expect(formatScheduleMeta({ ...sampleSchedule, status: "paused" }, now)).toBe(
+    expect(metaText({ ...sampleSchedule, status: "paused" }, now)).toBe(
       "Paused · Every 2h · Run #3",
     );
   });
@@ -126,8 +129,8 @@ describe("formatScheduleMeta", () => {
   it("names the zone after a clock time, before the countdown", () => {
     const now = nowSec();
     const prague = { ...sampleSchedule, cron: "0 10 * * *", timezone: "Europe/Prague", next_run_at: now + 3600 };
-    expect(formatScheduleMeta(prague, now)).toBe("Daily at 10:00 · Europe/Prague · in 1h · Run #3");
-    expect(formatScheduleMeta({ ...prague, status: "paused" }, now)).toBe(
+    expect(metaText(prague, now)).toBe("Daily at 10:00 · Europe/Prague · in 1h · Run #3");
+    expect(metaText({ ...prague, status: "paused" }, now)).toBe(
       "Paused · Daily at 10:00 · Europe/Prague · Run #3",
     );
   });

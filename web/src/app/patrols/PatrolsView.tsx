@@ -6,6 +6,7 @@ import {
   APPROVAL_MODE_OPTIONS,
   approvalModeLabel,
   formatCountdown,
+  ScheduleMetaLine,
 } from "@/app/chat/ui/PatrolBanner";
 import { ApprovalSegmented, AutonomousConfirm, PatrolForm, editBody, type PatrolFormValues } from "@/app/chat/ui/PatrolsDialog";
 import { matchesSearch, searchTokens } from "@/app/chat/ui/conversationOrganization";
@@ -14,8 +15,9 @@ import { currentDefaultModel } from "@/app/lib/modelAliases";
 import { Link } from "@/app/lib/Link";
 import { responseErrorText } from "@/app/lib/responseError";
 import { openPatrolWizard, usePatrolWizardOpen } from "@/app/launchpad/patrolWizard";
-import { cadenceWithZone } from "@/app/shared/lib/cadenceZone";
+import { cadenceZone } from "@/app/shared/lib/cadenceZone";
 import { errorMessage } from "@/app/shared/lib/errorMessage";
+import { formatCompactCronCadence } from "@/app/shared/lib/patrolSchedule";
 import {
   PatrolApiError,
   createSchedule,
@@ -100,15 +102,17 @@ function runWhen(at: number, now: Date): string {
   return `${d.toLocaleDateString(undefined, { month: "short", day: "numeric" })} ${time}`;
 }
 
-/** One line under a patrol's name: its rhythm, how often it has run, how much it may do alone. */
-function metaLine(p: PatrolBrief): string {
+/** The pieces of the line under a patrol's name: its rhythm (with its zone
+ *  when it runs at a clock time, cadenceZone.ts), how often it has run, how
+ *  much it may do alone. */
+function metaParts(p: PatrolBrief): string[] {
+  const cron = p.cron ?? "";
   return [
-    cadenceWithZone(p.cron ?? "", p.timezone ?? ""),
+    formatCompactCronCadence(cron),
+    cadenceZone(cron, p.timezone),
     (p.run_count ?? 0) > 0 ? tr("Run #{0}", [p.run_count ?? 0]) : "",
     p.approval_mode ? approvalModeLabel(p.approval_mode) : "",
-  ]
-    .filter(Boolean)
-    .join(" · ");
+  ].filter(Boolean);
 }
 
 const openChatHref = (p: PatrolBrief) =>
@@ -325,7 +329,14 @@ function PatrolCard({
                 </>
               ) : null}
             </span>
-            <span className="min-w-0 text-[0.8rem] text-[var(--color-text-muted)] sm:truncate">{metaLine(patrol)}</span>
+            {/* Wraps between its pieces, as the Patrol bar's line does: cut
+                off, the zone would push the run count and the approval mode
+                out of sight. */}
+            <ScheduleMetaLine
+              testId="patrol-meta"
+              className="min-w-0 text-[0.8rem] text-[var(--color-text-muted)]"
+              parts={metaParts(patrol)}
+            />
             <span className="flex min-w-0 items-center gap-1.5 text-[0.78rem] text-[var(--color-text-subtle)]">
               <Icon name="message" className="size-3 shrink-0" />
               <span className="min-w-0 truncate">{patrol.conversation_title || tr("Untitled")}</span>
@@ -348,7 +359,11 @@ function PatrolCard({
           </span>
           </div>
           ) : null}
-          <div className="flex shrink-0 items-center gap-2">
+          {/* On a narrow phone in Spanish or Portuguese the three controls
+              do not fit beside the indent: Open chat drops to a line of its
+              own, still at the right edge, instead of pushing Run now off
+              the card. */}
+          <div className="flex max-w-full flex-wrap items-center justify-end gap-2">
           {mine ? (
             <>
               <button

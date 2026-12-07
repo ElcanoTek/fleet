@@ -434,9 +434,27 @@ test.describe("a patrol in another time zone", () => {
   };
   const WIDTHS = [320, 390, 768, 1024, 1280, 1440];
   const LANGS = [
-    { code: "en", daily: "Daily at 10:00 · Europe/Prague", countdown: "in 21h", run: "Run #7" },
-    { code: "es", daily: "Cada día a las 10:00 · Europe/Prague", countdown: "en 21 h", run: "Ejecución n.º 7" },
-    { code: "pt", daily: "Todos os dias às 10:00 · Europe/Prague", countdown: "daqui a 21 h", run: "Execução n.º 7" },
+    {
+      code: "en",
+      daily: "Daily at 10:00 · Europe/Prague",
+      countdown: "in 21h",
+      run: "Run #7",
+      page: "Daily 10:00 · Europe/Prague · Run #7 · Auto-approve",
+    },
+    {
+      code: "es",
+      daily: "Cada día a las 10:00 · Europe/Prague",
+      countdown: "en 21 h",
+      run: "Ejecución n.º 7",
+      page: "A diario, 10:00 · Europe/Prague · Ejecución n.º 7 · Aprobación automática",
+    },
+    {
+      code: "pt",
+      daily: "Todos os dias às 10:00 · Europe/Prague",
+      countdown: "daqui a 21 h",
+      run: "Execução n.º 7",
+      page: "Diariamente, 10:00 · Europe/Prague · Execução n.º 7 · Aprovação automática",
+    },
   ];
 
   // What is wrong with one status line at this width: cut off, under a
@@ -457,9 +475,10 @@ test.describe("a patrol in another time zone", () => {
           for (const b of Array.from(rowEl?.querySelectorAll<HTMLElement>("button") ?? [])) {
             if (b.contains(line) || !b.checkVisibility()) continue;
             const c = b.getBoundingClientRect();
-            if (c.right > vw + 1 || c.left < 0) out.push(`"${b.textContent}" is past the window`);
+            const name = b.textContent || b.getAttribute("aria-label");
+            if (c.right > vw + 1 || c.left < 0) out.push(`"${name}" is past the window`);
             const overlaps = box.left < c.right && c.left < box.right && box.top < c.bottom && c.top < box.bottom;
-            if (overlaps) out.push(`"${text}" runs under "${b.textContent || b.getAttribute("aria-label")}"`);
+            if (overlaps) out.push(`"${text}" runs under "${name}"`);
           }
         }
         return out;
@@ -496,6 +515,43 @@ test.describe("a patrol in another time zone", () => {
         const list = page.getByRole("dialog").getByTestId("patrols-card-meta");
         await expect(list.first()).toContainText(lang.daily);
         for (const p of await lineProblems(page, "patrols-card-meta", '[data-testid="patrols-card"]')) problems.push(`list ${width}px: ${p}`);
+      }
+      expect(problems).toEqual([]);
+    });
+
+    test(`${lang.code}: the Patrols page names the zone and fits at every width`, async ({ page }) => {
+      // As GET /api/patrols lists them: the same two patrols, each in its chat.
+      const brief = (sc: typeof PRAGUE & { max_runs?: number }, mode: string) => ({
+        id: sc.id,
+        conversation_id: sc.conversation_id,
+        title: sc.title,
+        conversation_title: "Northpeak Campaign Watch",
+        cron: sc.cron,
+        timezone: sc.timezone,
+        status: sc.status,
+        next_run_at: sc.next_run_at,
+        run_count: sc.run_count,
+        approval_mode: mode,
+        mine: true,
+        owns_chat: true,
+      });
+      await page.clock.setFixedTime(NOW);
+      await mockChatBoot(page, { conversations: [{ id: "conv-patrol", title: "Northpeak Campaign Watch" }] });
+      await page.route("**/api/patrols", (r: Route) =>
+        r.fulfill({ json: { patrols: [brief(PRAGUE, "auto"), brief(BUENOS_AIRES, "autonomous")] } }),
+      );
+
+      const problems: string[] = [];
+      for (const width of WIDTHS) {
+        await page.setViewportSize({ width, height: 900 });
+        await page.goto(`/patrols?lang=${lang.code}`);
+        const lines = page.getByTestId("patrol-meta");
+        await expect(lines).toHaveCount(2, { timeout: 15_000 });
+        await expect(page.locator(`[data-patrol-id="${PRAGUE.id}"]`).getByTestId("patrol-meta")).toHaveText(lang.page);
+        await expect(page.locator(`[data-patrol-id="${BUENOS_AIRES.id}"]`).getByTestId("patrol-meta")).toContainText(
+          "07:30 · America/Argentina/Buenos_Aires",
+        );
+        for (const p of await lineProblems(page, "patrol-meta", '[data-testid="patrol-card"]')) problems.push(`page ${width}px: ${p}`);
       }
       expect(problems).toEqual([]);
     });
