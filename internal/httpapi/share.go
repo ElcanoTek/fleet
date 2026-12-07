@@ -663,13 +663,29 @@ func (s *Server) reconcileAllMultiplayerAccess(ctx context.Context, extraConvIDs
 		GetConversationOwnerAndMultiplayer(context.Context, string) (*store.Conversation, error)
 	})
 	for _, convID := range convIDs {
+		// Only a chat the lookup finds gone (nil, nil) is treated as gone:
+		// enforceMultiplayerRevocation then cancels everything in it. A failed
+		// lookup (a database error, or the caller's request ended and took ctx
+		// with it) leaves the chat as it is, or a failure would cancel every
+		// patrol, approval, queued input and turn in someone else's chat.
 		var conv *store.Conversation
 		if getter != nil {
-			conv, _ = getter.GetConversationOwnerAndMultiplayer(ctx, convID)
+			var err error
+			if conv, err = getter.GetConversationOwnerAndMultiplayer(ctx, convID); err != nil {
+				logging.From(ctx).Warn("multiplayer reconcile: owner lookup failed; chat left as it is", "conv_id", safe.LogSafe(convID), "err", safe.LogSafe(err.Error()))
+				continue
+			}
 		}
 		var roster []string
 		if conv != nil && conv.Multiplayer {
-			roster, _ = s.store.ListMultiplayerRoster(ctx, conv.UserEmail, convID)
+			var err error
+			// Any error here, even "not found" (the chat went, or changed
+			// owner, between the two lookups), leaves the chat as it is: a
+			// chat that is gone is found gone by the owner lookup next time.
+			if roster, err = s.store.ListMultiplayerRoster(ctx, conv.UserEmail, convID); err != nil {
+				logging.From(ctx).Warn("multiplayer reconcile: roster lookup failed; chat left as it is", "conv_id", safe.LogSafe(convID), "err", safe.LogSafe(err.Error()))
+				continue
+			}
 		}
 		s.enforceMultiplayerRevocation(ctx, convID, conv, roster)
 	}

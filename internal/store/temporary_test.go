@@ -85,7 +85,7 @@ func TestDeleteAllUnpinned_KeepsWhatTheSweepKeeps(t *testing.T) {
 				t.Errorf("HasSchedule set on %v, want exactly the patrol and timer chats", scheduled)
 			}
 
-			n, err := f.s.DeleteAllUnpinned(f.ctx, me)
+			n, err := deleteAllUnpinned(f.ctx, f.s, me)
 			if err != nil {
 				t.Fatalf("DeleteAllUnpinned: %v", err)
 			}

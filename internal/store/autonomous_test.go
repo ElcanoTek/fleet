@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"sync"
 	"testing"
 	"time"
@@ -344,5 +345,90 @@ func TestRecoverUIAutoSubmitsAndAtomicInputCancel(t *testing.T) {
 	activeGated, err := s.ListActiveUIAutoSubmits(ctx, conv2.ID)
 	if err != nil || len(activeGated) != 1 || activeGated[0].Status != UIAutoSubmitStatusPaused {
 		t.Fatalf("expected call_boot_gated paused after deferred recovery, got (%+v, %v)", activeGated, err)
+	}
+}
+
+// TestCancelConversationsQueuedWorkTakesOnlyTheChatsGiven: the owner's
+// delete cancels, in one statement, every queued input and every pending
+// auto-submit in the chats it is about to remove, and nothing in any other
+// chat. (A chat holds one or the other here: a queued input supersedes a
+// pending auto-submit.)
+func TestCancelConversationsQueuedWorkTakesOnlyTheChatsGiven(t *testing.T) {
+	t.Parallel()
+
+	s := newTestStore(t)
+	seedAccount(t, s, "alice@example.com")
+	ctx := context.Background()
+	if err := s.AcceptAutonomousPolicy(ctx, "alice@example.com", CurrentAutonomousPolicyVersion); err != nil {
+		t.Fatalf("AcceptAutonomousPolicy: %v", err)
+	}
+	// Chats 0 and 2 hold a queued input, 1 and 3 a pending auto-submit; the
+	// delete takes 0 and 1.
+	var ids []string
+	for i := 0; i < 4; i++ {
+		c, err := s.CreateConversation(ctx, "alice@example.com", "chat", "victoria", "m", false)
+		if err != nil {
+			t.Fatalf("CreateConversation: %v", err)
+		}
+		if err := s.SetApprovalMode(ctx, "alice@example.com", c.ID, ConversationApprovalAutonomous); err != nil {
+			t.Fatalf("SetApprovalMode: %v", err)
+		}
+		if i%2 == 0 {
+			if _, _, err := s.EnqueueInput(ctx, InputQueueRow{
+				ID: fmt.Sprintf("q-%d", i), ConversationID: c.ID, UserEmail: "alice@example.com", ClientInputID: fmt.Sprintf("cli-%d", i),
+				Message: "queued", Attachments: "[]", Mode: InputModeQueued,
+			}); err != nil {
+				t.Fatalf("EnqueueInput: %v", err)
+			}
+		} else {
+			nowMs := time.Now().UnixMilli()
+			if _, err := s.CreateUIAutoSubmit(ctx, UIAutoSubmit{
+				ConversationID: c.ID, UserEmail: "alice@example.com", CallID: fmt.Sprintf("call_%d", i), ActionID: "submit",
+				ValuesJSON: `{}`, DeadlineMs: nowMs + 60_000, Status: UIAutoSubmitStatusPending, CreatedAtMs: nowMs, UpdatedAtMs: nowMs,
+			}); err != nil {
+				t.Fatalf("CreateUIAutoSubmit: %v", err)
+			}
+		}
+		ids = append(ids, c.ID)
+	}
+
+	changed, autoSubmits, err := s.CancelConversationsQueuedWork(ctx, ids[:2])
+	if err != nil {
+		t.Fatalf("CancelConversationsQueuedWork: %v", err)
+	}
+	if len(changed) != 1 || changed[0] != ids[0] {
+		t.Fatalf("queues changed %v, want only chat 0's", changed)
+	}
+	if len(autoSubmits) != 1 || autoSubmits[0].ConversationID != ids[1] || autoSubmits[0].Status != UIAutoSubmitStatusCancelled {
+		t.Fatalf("cancelled auto-submits %+v, want chat 1's", autoSubmits)
+	}
+	for i, id := range ids {
+		items, err := s.ListQueuedInputs(ctx, "", id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		queued := 0
+		for _, it := range items {
+			if it.State == InputStateQueued {
+				queued++
+			}
+		}
+		active, err := s.ListActiveUIAutoSubmits(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantQueued, wantActive := 0, 0
+		if i == 2 {
+			wantQueued = 1
+		}
+		if i == 3 {
+			wantActive = 1
+		}
+		if queued != wantQueued || len(active) != wantActive {
+			t.Fatalf("chat %d: %d queued, %d active auto-submits; want %d and %d", i, queued, len(active), wantQueued, wantActive)
+		}
+	}
+	if changed, autoSubmits, err := s.CancelConversationsQueuedWork(ctx, nil); err != nil || changed != nil || autoSubmits != nil {
+		t.Fatalf("an empty set: %v %v %v", changed, autoSubmits, err)
 	}
 }

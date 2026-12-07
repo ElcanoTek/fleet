@@ -457,6 +457,8 @@
     "this action is not running: decline it instead",
     "this chat is archived; unarchive it before running a patrol or timer",
     "this chat is archived; unarchive it before starting a patrol or timer",
+    "this chat is being deleted",
+    "this chat is changing owner; try again in a moment",
     "this connection needs to be re-authorized",
     "this conversation has no active or paused patrol/timer schedules",
     "timed out waiting for the turn's input to be saved",

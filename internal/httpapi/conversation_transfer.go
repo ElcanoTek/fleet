@@ -68,18 +68,21 @@ func (s *Server) handleConversationTransfer(w http.ResponseWriter, r *http.Reque
 var transferWorkspaceWait = 10 * time.Second
 
 // beginTransfer marks convID as changing hands, unless a turn is running in
-// it, an approved action is being executed in it, or another transfer of it
-// is under way (idle=false). While the mark is
+// it, an approved action is being executed in it, another transfer of it is
+// under way, or its owner is deleting it (idle=false). While the mark is
 // set, registerTurnGated refuses every turn for the conversation; both read
 // and write it under inflightMu, so "no turn is running" and "none can start"
-// are one decision. The returned func clears the mark.
+// are one decision. The owner's delete claims the chat under the same lock,
+// after waiting out a transfer under way (beginConversationRemoval), so a
+// chat is never changing owner and being deleted at once. The returned func
+// clears the mark.
 func (s *Server) beginTransfer(convID string) (end func(), idle bool) {
 	s.inflightMu.Lock()
 	defer s.inflightMu.Unlock()
 	if entry, ok := s.inflight[convID]; ok && entry.IsRunning() {
 		return nil, false
 	}
-	if s.transferring[convID] {
+	if s.transferring[convID] || s.removalClaims[convID] > 0 {
 		return nil, false
 	}
 	if s.transferring == nil {
@@ -328,6 +331,9 @@ func (s *Server) transferConversation(ctx context.Context, conv *store.Conversat
 	//     finished, and nothing else touches the workspace meanwhile.
 	endTransfer, idle := s.beginTransfer(convID)
 	if !idle {
+		if s.removalInProgress(convID) {
+			return nil, errTransferDeleting
+		}
 		return nil, errTransferBusy
 	}
 	defer endTransfer()
@@ -409,6 +415,7 @@ func (s *Server) transferConversation(ctx context.Context, conv *store.Conversat
 // of known server errors has them and shows them translated.
 var (
 	errTransferBusy       = errors.New("a turn is running in this chat; stop it or wait for it to finish, then transfer")
+	errTransferDeleting   = errors.New("this chat is being deleted")
 	errTransferFailed     = errors.New("transfer failed")
 	errTransferNotFound   = errors.New("not found")
 	errTransferTarget     = errors.New("that person can't take this chat: they need an active Fleet account that can chat")
@@ -418,7 +425,7 @@ var (
 // transferErrorStatus is the HTTP status of a transfer refusal.
 func transferErrorStatus(err error) int {
 	switch {
-	case errors.Is(err, errTransferBusy), errors.Is(err, errTransferNotAllowed):
+	case errors.Is(err, errTransferBusy), errors.Is(err, errTransferDeleting), errors.Is(err, errTransferNotAllowed):
 		return http.StatusConflict
 	case errors.Is(err, errTransferNotFound):
 		return http.StatusNotFound

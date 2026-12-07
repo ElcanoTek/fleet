@@ -426,13 +426,31 @@ func (s *Server) includeExecutingApprovals(ctx context.Context, user, convID str
 	return resolved, nil
 }
 
-// handleConversationDelete serves DELETE /conversations/{id}.
+// handleConversationDelete serves DELETE /conversations/{id}: the owner's
+// delete. The chat's work is stopped before its rows go
+// (deleteOwnConversations), so the ownership check comes first: a delete of
+// a chat that is not the caller's is a 404 and stops nothing in it.
 func (s *Server) handleConversationDelete(w http.ResponseWriter, r *http.Request, user, id string) {
-	if err := s.store.Delete(r.Context(), user, id); err != nil {
+	conv, err := s.store.Get(r.Context(), user, id)
+	if err != nil {
 		writeConversationMutationError(w, r, err)
 		return
 	}
-	s.enforceMultiplayerRevocation(r.Context(), id, &store.Conversation{UserEmail: user}, nil)
+	if conv == nil {
+		writeConversationMutationError(w, r, store.ErrConversationNotFound)
+		return
+	}
+	if _, err := s.deleteOwnConversations(r.Context(), user, []string{id}, store.ErrConversationNotFound, func(ctx context.Context, _ []string) ([]string, error) {
+		if err := s.store.Delete(ctx, user, id); err != nil {
+			return nil, err
+		}
+		return []string{id}, nil
+	}); err != nil {
+		writeDeleteError(w, r, err, writeConversationMutationError)
+		return
+	}
+	// The delete ran to its end even if the client went away; so does this.
+	s.enforceMultiplayerRevocation(context.WithoutCancel(r.Context()), id, &store.Conversation{UserEmail: user}, nil)
 	s.removeConversationPrivateStash(id)
 	// Reclaim the conversation's persistent run_python sandbox (#213), if any,
 	// and its in-memory session pre-approvals (#300).

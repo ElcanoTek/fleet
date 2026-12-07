@@ -180,6 +180,14 @@ func (s *Server) listOrCreateConversations(w http.ResponseWriter, r *http.Reques
 		// back to the legacy DeleteAllUnpinned path (back-compat for older
 		// clients that issued a bare DELETE /conversations), preserving the
 		// historical affordance.
+		//
+		// Every mode deletes only the caller's own chats, and stops what is
+		// running in them first (deleteOwnConversations): the set is read,
+		// or for the targeted mode its ownership checked, before anything is
+		// stopped. Once the chats are deleted, the clean-up after runs to its
+		// end on cleanupCtx even if the client has gone: the delete itself
+		// does (deleteOwnConversations), and a clean-up on a cancelled
+		// context would read every chat it looks up as failed.
 		var req struct {
 			ConversationIDs []string `json:"conversation_ids"`
 			AllMatching     bool     `json:"all_matching"`
@@ -206,35 +214,60 @@ func (s *Server) listOrCreateConversations(w http.ResponseWriter, r *http.Reques
 				return
 			}
 			priorIDs := s.activeMultiplayerAndPendingConvIDsBestEffort(r.Context())
-			n, err := s.store.DeleteAllMatching(r.Context(), user, r.URL.Query().Get("label"))
+			label := r.URL.Query().Get("label")
+			ids, err := s.store.MatchingConversationIDs(r.Context(), user, label)
 			if err != nil {
 				writeInternalError(w, r, err)
 				return
 			}
-			s.reconcileAllMultiplayerAccess(r.Context(), priorIDs...)
-			s.sweepOrphanPrivateWorkspaceStashes(r.Context())
-			writeJSON(w, r, map[string]any{"deleted": n})
+			deleted, err := s.deleteOwnConversations(r.Context(), user, ids, nil, func(ctx context.Context, owned []string) ([]string, error) {
+				return s.store.DeleteAllMatching(ctx, user, label, owned)
+			})
+			if err != nil {
+				writeDeleteError(w, r, err, writeInternalErrorFromHelper)
+				return
+			}
+			cleanupCtx := context.WithoutCancel(r.Context())
+			s.reconcileAllMultiplayerAccess(cleanupCtx, priorIDs...)
+			s.sweepOrphanPrivateWorkspaceStashes(cleanupCtx)
+			writeJSON(w, r, map[string]any{"deleted": len(deleted)})
 		case len(req.ConversationIDs) > 0:
 			// Targeted bulk delete by explicit ID list.
 			if len(req.ConversationIDs) > 100 {
 				http.Error(w, "max 100 conversation_ids per request", http.StatusBadRequest)
 				return
 			}
-			n, err := s.store.DeleteByIDs(r.Context(), user, req.ConversationIDs)
+			owned, err := s.store.OwnsConversations(r.Context(), user, req.ConversationIDs)
+			if err != nil {
+				writeInternalError(w, r, err)
+				return
+			}
+			if !owned {
+				http.Error(w, "one or more conversation IDs not owned by caller", http.StatusForbidden)
+				return
+			}
+			n := 0
+			_, err = s.deleteOwnConversations(r.Context(), user, req.ConversationIDs, store.ErrForeignConversation, func(ctx context.Context, _ []string) ([]string, error) {
+				var derr error
+				if n, derr = s.store.DeleteByIDs(ctx, user, req.ConversationIDs); derr != nil {
+					return nil, derr
+				}
+				return req.ConversationIDs, nil
+			})
 			if errors.Is(err, store.ErrForeignConversation) {
 				http.Error(w, "one or more conversation IDs not owned by caller", http.StatusForbidden)
 				return
 			}
 			if err != nil {
-				writeInternalError(w, r, err)
+				writeDeleteError(w, r, err, writeInternalErrorFromHelper)
 				return
 			}
 			// Reclaim each deleted conversation's persistent run_python sandbox
 			// (#213). The filter-based bulk paths (DeleteAllMatching /
-			// DeleteAllUnpinned) return only a count, not IDs, so those rely on
-			// the pool's idle reaper to reclaim instead.
+			// DeleteAllUnpinned) leave theirs to the pool's idle reaper.
+			cleanupCtx := context.WithoutCancel(r.Context())
 			for _, cid := range req.ConversationIDs {
-				s.enforceMultiplayerRevocation(r.Context(), cid, &store.Conversation{UserEmail: user}, nil)
+				s.enforceMultiplayerRevocation(cleanupCtx, cid, &store.Conversation{UserEmail: user}, nil)
 				s.removeConversationPrivateStash(cid)
 				s.releasePersistentSandbox(cid)
 				s.sessionApprovals.Forget(cid)
@@ -243,14 +276,22 @@ func (s *Server) listOrCreateConversations(w http.ResponseWriter, r *http.Reques
 		default:
 			// Legacy bare DELETE /conversations → DeleteAllUnpinned.
 			priorIDs := s.activeMultiplayerAndPendingConvIDsBestEffort(r.Context())
-			n, err := s.store.DeleteAllUnpinned(r.Context(), user)
+			ids, err := s.store.TemporaryConversationIDs(r.Context(), user)
 			if err != nil {
 				writeInternalError(w, r, err)
 				return
 			}
-			s.reconcileAllMultiplayerAccess(r.Context(), priorIDs...)
-			s.sweepOrphanPrivateWorkspaceStashes(r.Context())
-			writeJSON(w, r, map[string]any{"deleted": n})
+			deleted, err := s.deleteOwnConversations(r.Context(), user, ids, nil, func(ctx context.Context, owned []string) ([]string, error) {
+				return s.store.DeleteAllUnpinned(ctx, user, owned)
+			})
+			if err != nil {
+				writeDeleteError(w, r, err, writeInternalErrorFromHelper)
+				return
+			}
+			cleanupCtx := context.WithoutCancel(r.Context())
+			s.reconcileAllMultiplayerAccess(cleanupCtx, priorIDs...)
+			s.sweepOrphanPrivateWorkspaceStashes(cleanupCtx)
+			writeJSON(w, r, map[string]any{"deleted": len(deleted)})
 		}
 	case http.MethodPost:
 		s.createConversation(w, r, user)

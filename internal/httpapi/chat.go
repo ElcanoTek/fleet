@@ -769,12 +769,9 @@ func (s *Server) startTurn(w http.ResponseWriter, r *http.Request, user string, 
 	buf, turnID, turnToken, ok, swept := s.registerTurnGated(conv.ID, turnCancel, steer, gate, strings.TrimSpace(req.SubmissionID))
 	turnCtx = turnContext(turnCtx, reqCtx, conv.ID, turnID, user)
 	if swept {
-		if s.turnAccountClosed(user, conv.UserEmail) {
-			// The sender's or the chat owner's account is being deleted
-			// (registerTurnGated refused the turn): nothing starts, and
-			// the input goes with the account.
-			turnCancel()
-			s.dropTurnOfClosedAccount(w, conv.ID, queued, directInputID, releaseSlot)
+		if s.dropTurnOfGoneChat(w, user, conv, steer, queued, directInputID, releaseSlot, turnCancel) {
+			// The sender's or the chat owner's account is being deleted, or
+			// the owner is deleting the chat: nothing starts.
 			return true
 		}
 		if queued == nil {
@@ -1697,13 +1694,15 @@ func (s *Server) appendTurnApprovalModeContext(ctx context.Context, injectedCont
 }
 
 // revalidateOwnerTurnAccess guards an owner's submission against a transfer
-// of the chat (docs/CHAT-TRANSFER.md) that lands between the moment the
-// conversation was loaded and the moment the turn registers. It records the
-// conversation's ownership epoch on the steer mailbox; registerTurnGated
-// refuses the turn if a transfer has bumped it since. A chat this process
-// has transferred before is also re-read, in case the transfer committed
-// before the epoch was recorded. A chat never transferred here costs one map
-// read.
+// of the chat (docs/CHAT-TRANSFER.md), or a delete of it
+// (conversation_removal.go), that lands between the moment the conversation
+// was loaded and the moment the turn registers. It records the
+// conversation's ownership epoch on the steer mailbox (the delete count is
+// recorded by revalidateMultiplayerTurnAccess); registerTurnGated refuses the
+// turn if a transfer or a delete has happened since. A chat this process has
+// transferred or deleted before is also re-read, in case that committed
+// before they were recorded. A chat neither transferred nor deleted here
+// costs two map reads.
 func (s *Server) revalidateOwnerTurnAccess(
 	ctx context.Context,
 	user string,
@@ -1717,7 +1716,7 @@ func (s *Server) revalidateOwnerTurnAccess(
 	if steer != nil {
 		steer.ownerChecked, steer.ownerEpoch = true, epoch
 	}
-	if epoch == 0 {
+	if epoch == 0 && !s.removedHere(conv.ID) {
 		return true
 	}
 	rechecked, err := s.getOwnedOrMultiplayerConversation(ctx, user, conv.ID)
@@ -1811,6 +1810,13 @@ func (s *Server) revalidateMultiplayerTurnAccess(
 	releaseSlot func(),
 	fail func(int, error),
 ) bool {
+	if steer != nil {
+		// Read before the chat is re-read below (or, for the owner, before
+		// revalidateOwnerTurnAccess decides whether to): a delete that ends
+		// after this refuses the registration, one that ended before is
+		// found by the re-read (conversation_removal.go).
+		steer.removalSeen = s.currentRemovalSeq()
+	}
 	if conv == nil || conv.UserEmail == "" {
 		return true
 	}
