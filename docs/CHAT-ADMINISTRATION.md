@@ -78,6 +78,21 @@ view and pinned notes are [ADR-0117](adr/0117-helping-a-chats-people.md)). Opera
     Manual approvals whatever the chat's mode, with the administrator
     recorded on the entry (`admin_email`), kind `admin_message`. The owner
     sees the turn's full work, as for their own turns.
+  - The clamp follows the administrator's work, not the one turn. A card the
+    message stages records the administrator (`approvals.admin_email`,
+    migration 0217), so when the owner settles it (or it times out, or an
+    approved call fails) and fleet starts the turn that carries on
+    ([RESUME-AFTER-APPROVAL.md](RESUME-AFTER-APPROVAL.md)), that resume row
+    names the administrator (`sender_email`) and the turn runs in Manual
+    too: no Auto or Autonomous, none of the owner's "approve for the rest of
+    the chat" choices, no optional-connector offer, no show_ui countdown, and
+    no Autonomous note to the model. Its own cards record the administrator
+    again, so the clamp holds along the whole chain of resumes until the
+    owner writes. A resume that carries on both an administrator's card and
+    the owner's own is clamped whole (`store.resumeAdminEmail`): one turn
+    carries both on and cannot ask for one and not the other. The resume's
+    input stays fleet's notice; it does not name the administrator as its
+    writer.
   - Stop is the owner's Stop. Transfer is the owner's transfer: one function,
     `transferConversation`, which both paths call.
   - A stop, transfer, archive, delete, restore or purge is claimed

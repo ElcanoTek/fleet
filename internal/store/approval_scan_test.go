@@ -62,7 +62,7 @@ func TestApprovalReadersScanIdenticalStructs_Pending(t *testing.T) {
 	s, convID := scanTestConversation(t)
 	ctx := context.Background()
 	const user = scanTestUser
-	a, err := s.CreateApproval(ctx, convID, user, "send_email", "call-1",
+	a, err := s.CreateApprovalForAdmin(ctx, convID, user, "admin@example.com", "send_email", "call-1",
 		`{"to":["a@example.com","b@example.com"]}`, time.Now().Add(-time.Minute).Unix(), scanTestSeat)
 	if err != nil {
 		t.Fatal(err)
@@ -77,7 +77,7 @@ func TestApprovalReadersScanIdenticalStructs_Pending(t *testing.T) {
 	if err != nil || want == nil {
 		t.Fatalf("GetApproval: %v %v", want, err)
 	}
-	if want.CardJSON == "" || want.NarrowableArg != "to" || want.GroupID != "turn-1" || want.ResumeState != ApprovalResumeArmed || want.MCPAccount != "work" {
+	if want.CardJSON == "" || want.NarrowableArg != "to" || want.GroupID != "turn-1" || want.ResumeState != ApprovalResumeArmed || want.MCPAccount != "work" || want.AdminEmail != "admin@example.com" {
 		t.Fatalf("staging columns not read back: %+v", want)
 	}
 	list, err := s.ListPendingApprovals(ctx, user, convID)

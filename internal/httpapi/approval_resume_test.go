@@ -241,9 +241,15 @@ func (h *resumeHarness) conversation() *store.Conversation {
 // when the tool opted in).
 func (h *resumeHarness) stage(convID, tool, callID string) *store.Approval {
 	h.t.Helper()
-	ctx := context.Background()
+	return h.stageIn(context.Background(), "", agent.TextContent{Text: "Update the deal floor to 2.50."}, convID, tool, callID)
+}
+
+// stageIn is stage from a turn of inputKind, whose input was input and whose
+// context is ctx (an administrator's message carries its administrator there).
+func (h *resumeHarness) stageIn(ctx context.Context, inputKind string, input agent.TextContent, convID, tool, callID string) *store.Approval {
+	h.t.Helper()
 	entries := []agent.HistoryEntry{
-		histEntry("user", "text", agent.TextContent{Text: "Update the deal floor to 2.50."}),
+		histEntry("user", "text", input),
 		histEntry("assistant", "tool_call", agent.ToolCallContent{ID: callID, Name: tool, Input: `{"deal_id":"D1"}`}),
 		histEntry("tool", "tool_result", agent.ToolResultContent{ID: callID, Name: tool, Text: "APPROVAL_REQUIRED: waiting for the user"}),
 		histEntry("assistant", "text", agent.TextContent{Text: "I staged the change. After approval I'll verify it."}),
@@ -251,7 +257,7 @@ func (h *resumeHarness) stage(convID, tool, callID string) *store.Approval {
 	if _, err := h.s.store.AppendHistory(ctx, convID, entries); err != nil {
 		h.t.Fatal(err)
 	}
-	stager := &approvalStager{ctx: ctx, store: h.s.store, conversationID: convID, userEmail: resumeTestUser, sink: discardSink{}}
+	stager := &approvalStager{ctx: ctx, store: h.s.store, conversationID: convID, userEmail: resumeTestUser, sink: discardSink{}, inputKind: inputKind}
 	id, err := stager.Stage(tool, callID, `{"deal_id":"D1"}`)
 	if err != nil {
 		h.t.Fatalf("Stage: %v", err)
