@@ -170,8 +170,9 @@ type Conversation struct {
 	// from the default GET /conversations list but remain fully readable via
 	// ?archived=true, and are excluded from the unpinned-cap eviction.
 	ArchivedAt *int64 `json:"archived_at"`
-	// TitleLocked is set when the user manually renames a conversation (#302).
-	// While true, the background auto-titler skips it so a manual name is never
+	// TitleLocked is set when the user manually renames a conversation (#302),
+	// or when it was created with a name of its own (WithLockedTitle). While
+	// true, the background auto-titler skips it so a chosen name is never
 	// silently overwritten.
 	TitleLocked bool `json:"title_locked"`
 	// Labels is a tag set for grouping/filtering (#279). Empty = unlabeled.
@@ -279,9 +280,9 @@ var ErrSummaryStale = errors.New("the conversation changed while it was being su
 var ErrForeignConversation = errors.New("one or more conversation IDs not owned by caller")
 
 // ErrTitleLocked is returned by UpdateTitle when the conversation's title is
-// locked by a manual rename (#302) — the auto-titler treats it as "skip", not a
-// failure.
-var ErrTitleLocked = errors.New("title is locked by a manual rename")
+// locked (a manual rename, #302, or a title kept at create, WithLockedTitle) —
+// the auto-titler treats it as "skip", not a failure.
+var ErrTitleLocked = errors.New("title is locked against automatic titling")
 
 // ErrBranchPointNotFound is returned by BranchConversation when the requested
 // branch-point message id names no message in the parent conversation (#454) —
@@ -462,12 +463,13 @@ func insertConversation(ctx context.Context, db interface {
 }, id, userEmail, title, persona, model string, lockdown bool) (*Conversation, error) {
 	title = pgtext.Content(title) // a title is free-form content
 	now := time.Now().Unix()
+	titleLocked := LockedTitleFromContext(ctx)
 	// optional_mcp_servers_enabled gets the column default ('[]'::jsonb);
 	// we don't need to write it explicitly on insert.
 	_, err := db.ExecContext(ctx,
-		`INSERT INTO conversations (id, user_email, title, persona, model, pinned, lockdown, created_at, updated_at)
-		 VALUES ($1, $2, $3, $4, $5, FALSE, $6, $7, $8)`,
-		id, userEmail, title, persona, model, lockdown, now, now,
+		`INSERT INTO conversations (id, user_email, title, persona, model, pinned, lockdown, title_locked, created_at, updated_at)
+		 VALUES ($1, $2, $3, $4, $5, FALSE, $6, $7, $8, $9)`,
+		id, userEmail, title, persona, model, lockdown, titleLocked, now, now,
 	)
 	if pgUniqueViolation(err) {
 		return nil, ErrConversationIDTaken
@@ -483,6 +485,7 @@ func insertConversation(ctx context.Context, db interface {
 		Model:                     model,
 		Pinned:                    false,
 		Lockdown:                  lockdown,
+		TitleLocked:               titleLocked,
 		CreatedAt:                 now,
 		UpdatedAt:                 now,
 		OptionalMCPServersEnabled: nil,
@@ -1297,7 +1300,8 @@ func (s *Store) SetPersona(ctx context.Context, userEmail, convID, persona strin
 }
 
 // UpdateTitle sets the title from the AUTO-titler (#302). It is guarded by
-// title_locked = FALSE so a user's manual rename is never overwritten; when the
+// title_locked = FALSE so a manual rename or a title kept at create
+// (WithLockedTitle) is never overwritten; when the
 // title is locked it makes no change and returns ErrTitleLocked, which the
 // caller treats as a benign skip. A soft-deleted conversation is likewise
 // skipped (deleted_at IS NULL, #596).

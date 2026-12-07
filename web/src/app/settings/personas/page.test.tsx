@@ -72,6 +72,8 @@ describe("PersonasPage", () => {
     await waitFor(() => expect(navigateMock).toHaveBeenCalledWith("/chat?c=conv-1"));
     const create = calls.find((c) => c.url === "/api/conversations");
     expect(create?.body).toMatchObject({ persona: "user:my-twin", title: "Morning sweep" });
+    // The patrol's name stays the chat's name past its first run.
+    expect(create?.body).toMatchObject({ keep_title: true });
     const sched = calls.find((c) => c.url === "/api/conversations/conv-1/schedules");
     expect(sched?.body).toMatchObject({ cron: "0 9 * * 1-5", prompt: "Check pacing.", auto_approve: true });
     expect(calls.some((c) => c.url === "/api/conversations/conv-1/schedules/s-1/run-now" && c.method === "POST")).toBe(true);

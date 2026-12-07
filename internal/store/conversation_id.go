@@ -47,3 +47,22 @@ func ConversationIDFromContext(ctx context.Context) string {
 	id, _ := ctx.Value(newConversationIDKey{}).(string)
 	return id
 }
+
+type lockedTitleKey struct{}
+
+// WithLockedTitle makes the next conversation create on ctx lock the title it
+// is given (title_locked = TRUE, as a manual rename sets it), so the first
+// turn's automatic title never replaces a name the creator chose. Honoured by
+// CreateConversation and CreateWebhookConversation (both through
+// insertConversation) and CreateProjectConversation; BranchConversation does
+// not read it. A later manual rename still replaces the title.
+// docs/CONVERSATION-TITLES.md.
+func WithLockedTitle(ctx context.Context) context.Context {
+	return context.WithValue(ctx, lockedTitleKey{}, true)
+}
+
+// LockedTitleFromContext reports whether WithLockedTitle is set on ctx.
+func LockedTitleFromContext(ctx context.Context) bool {
+	locked, _ := ctx.Value(lockedTitleKey{}).(bool)
+	return locked
+}

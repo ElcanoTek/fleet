@@ -458,10 +458,11 @@ func (s *Store) CreateProjectConversation(ctx context.Context, userEmail, title,
 	if err := lockAccessibleProjectTx(ctx, tx, projectID, userEmail); err != nil {
 		return nil, err
 	}
+	titleLocked := LockedTitleFromContext(ctx)
 	_, err = tx.ExecContext(ctx,
-		`INSERT INTO conversations (id, user_email, title, persona, model, pinned, lockdown, project_id, optional_mcp_servers_enabled, created_at, updated_at)
-		 VALUES ($1, $2, $3, $4, $5, FALSE, $6, $7, $8, $9, $9)`,
-		id, userEmail, title, persona, model, lockdown, projectID, string(mcps), now,
+		`INSERT INTO conversations (id, user_email, title, persona, model, pinned, lockdown, title_locked, project_id, optional_mcp_servers_enabled, created_at, updated_at)
+		 VALUES ($1, $2, $3, $4, $5, FALSE, $6, $7, $8, $9, $10, $10)`,
+		id, userEmail, title, persona, model, lockdown, titleLocked, projectID, string(mcps), now,
 	)
 	if pgUniqueViolation(err) {
 		return nil, ErrConversationIDTaken
@@ -474,7 +475,7 @@ func (s *Store) CreateProjectConversation(ctx context.Context, userEmail, title,
 	}
 	return &Conversation{
 		ID: id, UserEmail: userEmail, Title: title, Persona: persona, Model: model,
-		Lockdown: lockdown, ProjectID: projectID, OptionalMCPServersEnabled: mcpServers,
+		Lockdown: lockdown, TitleLocked: titleLocked, ProjectID: projectID, OptionalMCPServersEnabled: mcpServers,
 		CreatedAt: now, UpdatedAt: now,
 	}, nil
 }

@@ -330,6 +330,7 @@ above fails otherwise.
 - [`ACCOUNT-GROUPS.md`](ACCOUNT-GROUPS.md) — Account groups: bundle-supplied sets of connector accounts ("Clients") as chips in the Tools picker; the manifest block, per-box member status, what a click does
 - [`CONTEXT-HANDLES.md`](CONTEXT-HANDLES.md) — Composer context handles (#517)
 - [`CONVERSATION-AUTO-APPROVE.md`](CONVERSATION-AUTO-APPROVE.md) — Per-conversation auto-approve and 24-hour default approval timeout
+- [`CONVERSATION-TITLES.md`](CONVERSATION-TITLES.md) — Conversation titles: the placeholder, the automatic title, and the kept names it never replaces (`keep_title`, `title_locked`)
 - [`CREDITS-EXHAUSTED-NOTICE.md`](CREDITS-EXHAUSTED-NOTICE.md) — Out-of-credits notice (`credits_exhausted`): OpenRouter 402/403 key-limit and upstream quota detection, friendly top-up / licensing card
 - [`CRITICAL-TOOL-ALIASES.md`](CRITICAL-TOOL-ALIASES.md) — Critical tool aliases: one audited action under two tool names (ADR-0071)
 - [`CUTOVER.md`](CUTOVER.md) — v1 → fleet cutover runbook (a box already running the legacy chat + moc stack)

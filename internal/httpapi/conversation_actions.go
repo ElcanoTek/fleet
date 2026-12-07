@@ -596,7 +596,7 @@ func (s *Server) handleConversationRename(w http.ResponseWriter, r *http.Request
 	// Cap by bytes at a rune boundary (capBytes), never title[:200]: a
 	// byte-slice through a multi-byte character yields invalid UTF-8, which
 	// Postgres rejects — so a long non-ASCII title used to 500 on rename.
-	title = capBytes(title, 200)
+	title = capBytes(title, titleMaxBytes)
 	// A manual rename sets the title AND locks it (#302) so the background
 	// auto-titler never overwrites the user's chosen name.
 	if err := s.store.RenameTitle(r.Context(), user, id, title); err != nil {

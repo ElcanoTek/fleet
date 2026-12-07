@@ -469,7 +469,10 @@ describe("starting a patrol from the page", () => {
     await fillAndStart();
     await waitFor(() => expect(api.createSchedule).toHaveBeenCalledTimes(1));
     const made = calls.find((c) => c.method === "POST" && c.url === "/api/conversations");
-    expect(made?.body).toMatchObject({ title: expect.any(String) });
+    // No label typed: the placeholder name only stands in until the first
+    // run names the chat.
+    expect(made?.body).toMatchObject({ title: "Recurring Patrol" });
+    expect(made?.body).not.toHaveProperty("keep_title");
     const [conversationId, body] = api.createSchedule.mock.calls[0];
     expect(conversationId).toBe("new-chat");
     expect(body).toMatchObject({ prompt: "Check delivery and flag anything under 90%.", approval_mode: "auto", auto_approve: true });
@@ -477,6 +480,17 @@ describe("starting a patrol from the page", () => {
     expect(body.allow_multiple).toBeUndefined();
     // The form closes and the list is read again.
     await waitFor(() => expect(screen.queryByRole("button", { name: "Start patrol" })).toBeNull());
+  });
+
+  it("in a new chat: a typed label is the chat's name, kept past the first run", async () => {
+    render(<Page startAdding />);
+    await waitFor(() => expect(screen.getAllByTestId("patrol-card")).toHaveLength(3));
+    const form = screen.getByRole("button", { name: "Start patrol" }).closest("form") as HTMLElement;
+    fireEvent.change(within(form).getByPlaceholderText("Recurring Patrol"), { target: { value: "Delivery watch" } });
+    await fillAndStart();
+    await waitFor(() => expect(api.createSchedule).toHaveBeenCalledTimes(1));
+    const made = calls.find((c) => c.method === "POST" && c.url === "/api/conversations");
+    expect(made?.body).toMatchObject({ title: "Delivery watch", keep_title: true });
   });
 
   it("a chat made for a patrol that could not be armed is taken back out", async () => {

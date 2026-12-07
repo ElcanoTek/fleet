@@ -136,6 +136,9 @@ function formatRunOnce(seconds: number, deadlineSec?: number): string {
 
 export type PatrolFormValues = {
   title: string;
+  /** Whether a label was typed. Without one, `title` is the form's
+   *  placeholder name, which a chat made for the patrol does not keep. */
+  labelled?: boolean;
   prompt: string;
   kind: "patrol" | "timer";
   cron?: string;
@@ -315,6 +318,7 @@ export function PatrolForm({
         try {
           await onSubmit({
             title: label.trim() || labelPlaceholder,
+            labelled: label.trim() !== "",
             prompt: task.trim(),
             kind,
             cron,

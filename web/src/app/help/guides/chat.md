@@ -1605,7 +1605,7 @@ in place. Here is everything in it, in order.
 | --- | --- |
 | **Pin** | Keep it indefinitely and show it under **Pinned**. Pin anything you would mind losing. A chat in a project has no **Pin**: it is kept with its project. |
 | **Move to the top** | Keep it among the top items of the rail, above your lists; it reads **Remove from the top** once it is there. See [Customizing your sidebar](#customizing-your-sidebar). |
-| **Rename** | Conversations take a title from their first exchange. Rename the ones you keep so the rail reads as a list of work, not a list of first sentences. |
+| **Rename** | By default, conversations take a title from their first exchange. A chat made for a patrol by the Patrol Launchpad, by a persona's **Start patrol**, or by **A new chat** on the Patrols page when you give the patrol a label keeps the patrol's name instead, and a name you give is never replaced by an automatic one. Rename the ones you keep so the rail reads as a list of work, not a list of first sentences. |
 | **Move to project** | File it under a project. The conversation picks up that project's context from its next turn. |
 | **Labels** | Add or remove labels. **Filter by label**, in the menu beside the **Chats** heading, then shows only the chats that carry the labels you tick. |
 | **Set as start page** | Make this chat the page fleet opens to; it reads **Remove as start page** when it is. See [Customizing your sidebar](#customizing-your-sidebar). |

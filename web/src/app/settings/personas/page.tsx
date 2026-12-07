@@ -225,7 +225,8 @@ export default function PersonasPage() {
       const convRes = await fetch("/api/conversations", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ persona: p.ref, title: patrol.title, model: currentDefaultModel() }),
+        // keep_title: the patrol's name stays the chat's name past its first run.
+        body: JSON.stringify({ persona: p.ref, title: patrol.title, keep_title: true, model: currentDefaultModel() }),
       });
       if (!convRes.ok) throw new Error(await responseErrorText(convRes, tr("Could not create the patrol chat")));
       const conv = (await convRes.json()) as { id: string };

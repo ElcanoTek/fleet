@@ -318,7 +318,7 @@ func (s *fakeChatStore) ListChatSchedules(context.Context, string, string, bool)
 	return nil, nil
 }
 
-func (s *fakeChatStore) CreateConversation(_ context.Context, userEmail, title, persona, model string, lockdown bool) (*store.Conversation, error) {
+func (s *fakeChatStore) CreateConversation(ctx context.Context, userEmail, title, persona, model string, lockdown bool) (*store.Conversation, error) {
 	if s.onCreate != nil {
 		s.onCreate()
 	}
@@ -329,7 +329,8 @@ func (s *fakeChatStore) CreateConversation(_ context.Context, userEmail, title, 
 	if s.created > 1 {
 		id = fmt.Sprintf("conv-%d", s.created)
 	}
-	conv := &store.Conversation{ID: id, UserEmail: userEmail, Title: title, Persona: persona, Model: model, Lockdown: lockdown}
+	conv := &store.Conversation{ID: id, UserEmail: userEmail, Title: title, Persona: persona, Model: model, Lockdown: lockdown,
+		TitleLocked: store.LockedTitleFromContext(ctx)}
 	s.convs[id] = conv
 	return conv, nil
 }

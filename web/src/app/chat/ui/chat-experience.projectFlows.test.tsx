@@ -779,3 +779,27 @@ describe("a chat's ⋯ menu keeps one order", () => {
     ]);
   });
 });
+
+// A project's "New chat" sends a translated "New conversation" as its title:
+// a stand-in, so it never asks the server to keep it, and the chat is still
+// named by its first exchange (docs/CONVERSATION-TITLES.md).
+describe("a project's New chat", () => {
+  it("does not ask the server to keep its stand-in title", async () => {
+    const fetchMock = mockBackend();
+    await mountChat();
+    fireEvent.click(screen.getByRole("button", { name: "Project options for Scratch" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "New chat" }));
+    await waitFor(() =>
+      expect(
+        fetchMock.mock.calls.some(([u, i]) => String(u) === "/api/conversations" && i?.method === "POST"),
+      ).toBe(true),
+    );
+    const [, init] = fetchMock.mock.calls.find(
+      ([u, i]) => String(u) === "/api/conversations" && i?.method === "POST",
+    )!;
+    expect(JSON.parse(String(init?.body))).toEqual({
+      title: "New conversation",
+      project_id: "p-mine",
+    });
+  });
+});

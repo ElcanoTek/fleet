@@ -39,7 +39,11 @@ type chatRequest struct {
 	ConversationID string `json:"conversation_id"` // if empty, a new one is created
 	Message        string `json:"message"`
 	Persona        string `json:"persona"`
-	Title          string `json:"title"` // only honored on first turn of a new conversation
+	// Title names a new conversation (ignored on an existing one). It is
+	// provisional: the web client sends the message's opening words, which
+	// the first-turn auto-title replaces. A name that must stay is given to
+	// POST /conversations with keep_title (docs/CONVERSATION-TITLES.md).
+	Title string `json:"title"`
 	// Model is the per-turn OpenRouter slug. On a new conversation it gets
 	// persisted; on an existing one it overrides whatever was stored. Empty
 	// = use whatever the conversation already has, or the configured default.
@@ -566,7 +570,7 @@ func (s *Server) resolveExistingChatConversation(w http.ResponseWriter, r *http.
 }
 
 func (s *Server) maybeSetPlaceholderTurnTitle(ctx context.Context, user string, conv *store.Conversation, historyLen int, message string, userWords bool) {
-	if historyLen != 0 || conv.Title != "New conversation" || conv.TitleLocked || !userWords {
+	if historyLen != 0 || conv.Title != defaultConversationTitle || conv.TitleLocked || !userWords {
 		return
 	}
 	nextTitle := agent.HeuristicTitle(message)
@@ -1520,7 +1524,10 @@ func (s *Server) runTurnAsync(
 	// First-turn auto-title: on the opening turn, summarize the exchange
 	// into a 5-7 word sidebar title. Emits via the buffer so both the
 	// initial client and any reattach see it.
-	if s.cfg.LiveAutoTitle() && len(history) == 0 && !res.Cancelled && strings.TrimSpace(res.FinalText) != "" {
+	// A chat whose title is locked (a kept title at create, a rename before
+	// the turn) is not titled at all, which saves the titling model's call;
+	// a rename during the turn is caught by UpdateTitle's guard below.
+	if s.cfg.LiveAutoTitle() && len(history) == 0 && !conv.TitleLocked && !res.Cancelled && strings.TrimSpace(res.FinalText) != "" {
 		// Independent of persistCtx (and the request — this whole goroutine
 		// is detached): titling makes its own LLM call, and sharing persistCtx's
 		// 10s budget would let it starve the post-turn sweep below. The wait

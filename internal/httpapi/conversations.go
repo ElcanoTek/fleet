@@ -28,9 +28,19 @@ type createConversationRequest struct {
 	// the same key (its reply was lost) returns the conversation the first
 	// one made instead of making another. See conversationCreateKey.
 	ClientRequestID string `json:"client_request_id,omitempty"`
-	Title           string `json:"title"`
-	Persona         string `json:"persona"`
-	Model           string `json:"model"`
+	// Title names the chat. Empty means the placeholder
+	// defaultConversationTitle. Without KeepTitle it is a stand-in that the
+	// first exchange's automatic title replaces.
+	Title string `json:"title"`
+	// KeepTitle keeps Title as the chat's name: it is locked (title_locked,
+	// as a manual rename locks it), so the first-turn automatic title never
+	// replaces it, and capped at titleMaxBytes like a rename. Ignored for an
+	// empty title or the placeholder. Opt-in, so a client that sends a
+	// stand-in title (a draft excerpt, a translated placeholder) without it
+	// keeps the old behaviour. docs/CONVERSATION-TITLES.md.
+	KeepTitle bool   `json:"keep_title,omitempty"`
+	Persona   string `json:"persona"`
+	Model     string `json:"model"`
 	// Lockdown, when true, marks this conversation as locked-down: the
 	// agent loop forces a per-turn container sandbox and the model slug
 	// is restricted to FLEET_LOCKDOWN_ALLOWED_MODELS. Frontend exposes
@@ -58,6 +68,15 @@ type createConversationRequest struct {
 	AutoApprove     *bool                       `json:"auto_approve,omitempty"`
 	ApprovalMode    *string                     `json:"approval_mode,omitempty"`
 }
+
+// defaultConversationTitle is the name of a chat created without one until its
+// first exchange names it (maybeSetPlaceholderTurnTitle, then the first-turn
+// auto-title).
+const defaultConversationTitle = "New conversation"
+
+// titleMaxBytes caps a title a person chose (a rename, a kept title at
+// create), cut at a rune boundary (capBytes).
+const titleMaxBytes = 200
 
 // seedMaxChars bounds a seeded first message so a pathological caller can't
 // preload a conversation past any sane context budget. The proactive context
@@ -280,8 +299,14 @@ func (s *Server) createConversation(w http.ResponseWriter, r *http.Request, user
 		}
 	}
 	title := strings.TrimSpace(req.Title)
+	// createReq carries the title lock to the create call only.
+	createReq := r
+	if req.KeepTitle && title != "" && title != defaultConversationTitle {
+		title = capBytes(title, titleMaxBytes)
+		createReq = r.WithContext(store.WithLockedTitle(r.Context()))
+	}
 	if title == "" {
-		title = "New conversation"
+		title = defaultConversationTitle
 	}
 	lockdown := req.Lockdown || s.cfg.LockdownOnly
 	if lockdown && !s.cfg.LockdownAvailable() {
@@ -309,7 +334,7 @@ func (s *Server) createConversation(w http.ResponseWriter, r *http.Request, user
 			return
 		}
 	}
-	conv, ok := s.createConversationForRequest(w, r, user, req.ProjectID, title, persona, model, lockdown)
+	conv, ok := s.createConversationForRequest(w, createReq, user, req.ProjectID, title, persona, model, lockdown)
 	if !ok {
 		return
 	}
