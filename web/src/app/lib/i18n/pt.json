@@ -5787,6 +5787,8 @@
   "“that's wrong”": "«isso está errado»",
   "“you didn't follow instructions”": "«não seguiste as instruções»",
   "“{0}” goes back to Only you. {1}": "«{0}» volta a ser Apenas para si. {1}",
+  "“{0}” has messages in it now, so it was kept. You’ll find it in your Chat list.": "«{0}» já tem mensagens, por isso foi mantido. Encontra-o na sua lista de chats.",
+  "“{0}” has messages in it now, so it was kept, and its patrol is still on. Open the chat to pause it from the Patrol bar.": "«{0}» já tem mensagens, por isso foi mantido e a sua patrulha continua ativa. Abra o chat para a pausar na barra de Patrulha.",
   "“{0}” is Only you again{1}": "«{0}» volta a ser Apenas para si{1}",
   "“{0}” is ready to share.": "«{0}» está pronto para partilhar.",
   "“{0}” is ready to use.": "«{0}» está pronto a utilizar.",

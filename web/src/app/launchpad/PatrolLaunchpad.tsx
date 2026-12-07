@@ -197,6 +197,30 @@ function stepMessage(text: string, step: string): string {
   return text.startsWith(`${step} (`) ? text : `${step}: ${text}`;
 }
 
+// checkChat reads what a rollback must know before it removes a launch's
+// chat: whether the chat has any message in it, its name now (the person may
+// have renamed it), and whether a patrol is on in it. A chat the server no
+// longer has (404) is empty: there is nothing left to keep. null: it could
+// not be read, and a rollback that cannot tell must not delete.
+async function checkChat(conversationId: string): Promise<{ used: boolean; title: string; patrolOn: boolean } | null> {
+  const url = conversationApiUrl(conversationId, "?limit=1");
+  if (!url) return null;
+  const res = await fetch(url, { cache: "no-store" }).catch(() => null);
+  if (res?.status === 404) return { used: false, title: "", patrolOn: false };
+  if (!res?.ok) return null;
+  const data = (await res.json().catch(() => null)) as {
+    conversation?: { title?: unknown } | null;
+    history?: unknown;
+    schedules?: { kind?: unknown; status?: unknown }[] | null;
+  } | null;
+  if (!data || !Array.isArray(data.history)) return null;
+  return {
+    used: data.history.length > 0,
+    title: typeof data.conversation?.title === "string" ? data.conversation.title.trim() : "",
+    patrolOn: Array.isArray(data.schedules) && data.schedules.some((s) => s?.kind !== "timer" && s?.status === "active"),
+  };
+}
+
 type LaunchPhase = "conversation" | "tools" | "schedule" | "first-run";
 type LaunchState = {
   phase: LaunchPhase | "done";
@@ -363,7 +387,11 @@ export function PatrolLaunchpad({ onClose }: { onClose: () => void }) {
   // What a launch has created is also kept in session storage while it is
   // unsettled (a chat made, or a create whose outcome is unknown), so a
   // reload at the error screen can still settle it and roll it back instead
-  // of forgetting it. Every change goes through setCreated.
+  // of forgetting it. Every change goes through setCreated. A launch is
+  // settled when it succeeds, when it is rolled back (backToPlan), or when its
+  // chat is handed to the person: by Open the chat (openPatrol), or by a
+  // rollback that finds messages in the chat and keeps it. A settled launch
+  // leaves nothing in `created`, so only an unsettled one can be rolled back.
   const setCreated = useCallback((next: Created) => {
     created.current = next;
     try {
@@ -377,7 +405,8 @@ export function PatrolLaunchpad({ onClose }: { onClose: () => void }) {
     }
   }, []);
   // A launch left unsettled by a reload comes back on its error screen, where
-  // Back to the plan (or closing) settles and rolls it back.
+  // Back to the plan (or closing) settles and rolls it back, and Open the
+  // chat settles it by handing the chat over.
   useEffect(() => {
     let saved: Created | null = null;
     try {
@@ -612,7 +641,25 @@ export function PatrolLaunchpad({ onClose }: { onClose: () => void }) {
   // is already gone (404). Anything else keeps what is left in `created` and
   // shows an error, so Back to the plan (or closing) tries again rather than
   // forgetting a chat — or an armed patrol — it could not remove.
+  // One rollback runs at a time, and while it runs the error screen's buttons
+  // and the close do nothing (a close rolls back through here too): a second
+  // Back or close would race the first, and Open the chat (openPatrol) would
+  // hand over a chat the rollback may already be deleting. The buttons read
+  // as disabled but keep the focus.
+  const rollingBackRef = useRef(false);
+  const [rollingBack, setRollingBack] = useState(false);
   const backToPlan = async (): Promise<boolean> => {
+    if (rollingBackRef.current) return false;
+    rollingBackRef.current = true;
+    setRollingBack(true);
+    try {
+      return await rollBack();
+    } finally {
+      rollingBackRef.current = false;
+      setRollingBack(false);
+    }
+  };
+  const rollBack = async (): Promise<boolean> => {
     // An unknown create first: find the chat it may have made, or stay put.
     if (!(await resolvePendingCreate())) {
       setLaunch((cur) => ({
@@ -624,6 +671,29 @@ export function PatrolLaunchpad({ onClose }: { onClose: () => void }) {
     const { conversationId, scheduleId } = created.current;
     const settled = (res: Response | null) => res !== null && (res.ok || res.status === 404);
     if (conversationId) {
+      // A chat with messages in it is never rolled back. The launch writes no
+      // message before its schedule is armed, so a message means the person
+      // has used the chat (opened from Chat or another tab while this launch
+      // sat unsettled, say after a reload), or the patrol's first check ran.
+      // Either way the chat is theirs now and stays as it is, its patrol too,
+      // and the screen says so. A chat that cannot be read is not removed.
+      const check = await checkChat(conversationId);
+      if (!check || check.used) {
+        if (check) setCreated({ conversationId: "", scheduleId: "" });
+        const name = check?.title || savedTitle;
+        setLaunch((cur) => ({
+          ...(cur ?? { phase: "conversation" }),
+          error: !check
+            ? scheduleId
+              ? tr("Couldn’t stop the half-launched patrol. Try again, or open the chat and stop it from the Patrol bar.")
+              : tr("Couldn’t remove the half-created patrol chat. Try again, or open it and delete it from Chat.")
+            : check.patrolOn
+              ? tr("“{0}” has messages in it now, so it was kept, and its patrol is still on. Open the chat to pause it from the Patrol bar.", [name])
+              : tr("“{0}” has messages in it now, so it was kept. You’ll find it in your Chat list.", [name]),
+          conversationId,
+        }));
+        return false;
+      }
       // An id the URL gate refuses is never sent; it counts as not settled.
       if (scheduleId) {
         const cancelled = await setScheduleAction(conversationId, scheduleId, "cancel").then(
@@ -677,8 +747,16 @@ export function PatrolLaunchpad({ onClose }: { onClose: () => void }) {
     onClose();
   };
 
+  // Open the chat (on the error screen, also after a reload) hands the chat
+  // to the person: the launch is settled, so neither Back, a close, nor the
+  // recovery screen the next time the wizard opens can roll it back. It is
+  // handed over as it is, with any patrol the launch armed still on, as a
+  // chat opened from the Chat list would be. Its Patrol bar shows that
+  // patrol and pauses it; the error copy already points there.
   const openPatrol = () => {
+    if (rollingBackRef.current) return;
     const id = launch?.conversationId;
+    if (id) setCreated({ conversationId: "", scheduleId: "" });
     onClose();
     if (id) navigate(`/chat?c=${encodeURIComponent(id)}`);
   };
@@ -704,6 +782,7 @@ export function PatrolLaunchpad({ onClose }: { onClose: () => void }) {
           title={savedTitle}
           onOpen={openPatrol}
           onBack={() => void backToPlan()}
+          busy={rollingBack}
         />
       ) : (
         <>
@@ -1930,6 +2009,7 @@ function LaunchProgress({
   title,
   onOpen,
   onBack,
+  busy,
 }: {
   launch: LaunchState;
   mode: PatrolMode;
@@ -1937,6 +2017,8 @@ function LaunchProgress({
   title: string;
   onOpen: () => void;
   onBack: () => void;
+  // A rollback is running: Back and Open the chat wait for it.
+  busy: boolean;
 }) {
   const done = launch.phase === "done";
   const at = done ? LAUNCH_PHASES.length : LAUNCH_PHASES.findIndex((p) => p.id === launch.phase);
@@ -2021,11 +2103,11 @@ function LaunchProgress({
                 {launch.error}
               </p>
               <div className="mt-3 flex justify-center gap-2">
-                <Button type="button" variant="secondary" onClick={onBack}>
+                <Button type="button" variant="secondary" onClick={onBack} aria-disabled={busy || undefined}>
                   {tr("Back to the plan")}
                 </Button>
                 {launch.conversationId ? (
-                  <Button type="button" variant="default" onClick={onOpen}>
+                  <Button type="button" variant="default" onClick={onOpen} aria-disabled={busy || undefined}>
                     {tr("Open the chat")}
                   </Button>
                 ) : null}
