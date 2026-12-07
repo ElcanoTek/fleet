@@ -323,6 +323,24 @@ describe("TaskCreateModal — schedule modes", () => {
     expect(createTask.mock.calls[0][0]).toMatchObject({ recurrence: "0 9 * * 1-5", timezone: zone });
   });
 
+  // The arrow keys check a mode through its click, so Repeat starts with the
+  // same schedule a pointer gets (they once set the mode alone, and a
+  // keyboard Repeat had no schedule to launch).
+  it("Repeat reached with the arrow keys starts with a schedule, as a click does", async () => {
+    createTask.mockResolvedValue({ id: "t-1" });
+    renderModal();
+    fireEvent.change(screen.getByLabelText("Prompt"), { target: { value: "Do the thing" } });
+    const now = screen.getByRole("radio", { name: "Run now" });
+    now.focus();
+    fireEvent.keyDown(now, { key: "End" });
+    const repeat = screen.getByRole("radio", { name: "Repeat" });
+    expect(document.activeElement).toBe(repeat);
+    expect(repeat).toHaveAttribute("aria-checked", "true");
+    fireEvent.click(screen.getByRole("button", { name: "Start schedule" }));
+    await waitFor(() => expect(createTask).toHaveBeenCalledTimes(1));
+    expect(createTask.mock.calls[0][0]).toMatchObject({ recurrence: "0 9 * * 1-5" });
+  });
+
   it("an edited task keeps its stored zone and flags a zone other than the viewer's", async () => {
     updateTask.mockResolvedValue({ id: EDIT_ID });
     const other = browserTimeZone() === "Asia/Tokyo" ? "America/New_York" : "Asia/Tokyo";

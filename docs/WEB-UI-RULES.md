@@ -67,6 +67,15 @@ the chip drops to its own line instead (Connections, category tiles).
   test (`web/src/app/shared/ui/interactiveTarget.ts`).
 - Escape closes the top layer only: a menu or dialog over the sidebar closes
   by itself.
+- A group of `role="radio"` buttons takes its keys and its one Tab stop from
+  `web/src/app/shared/ui/radioGroupKeys.ts`: the arrows move and check; in a
+  group whose choice is saved at once (`RADIO_MANUAL`) they only move the
+  focus, and Space or Enter picks. `web/src/app/radioGroups.test.ts` fails on
+  a radio without them.
+- A dialog that changes step (the Patrol Launchpad) moves the focus to the
+  new step's heading. Its busy buttons that hold the focus are
+  `aria-disabled`, not `disabled`; elsewhere in the app most still are
+  `disabled`, and `DialogShell` puts no lost focus back.
 
 ### Following the end of a chat
 
@@ -95,6 +104,8 @@ the chip drops to its own line instead (Connections, category tiles).
   chat sidebar with 100-character unbroken values at 320, 390, 768 and
   1280px; nothing past the screen, no sideways scroll, no button pushed out
   of view.
+- `web/src/app/radioGroups.test.ts`: every `role="radio"` has the shared
+  radio-group keys and Tab stop.
 
 ## Deviations
 

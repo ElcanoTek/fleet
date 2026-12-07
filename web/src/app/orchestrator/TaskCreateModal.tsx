@@ -19,6 +19,7 @@ import { RecipientsField, type RecipientsFieldHandle } from "./RecipientsField";
 import { isTerminal } from "./taskDisplay";
 import { describeCronExpression } from "@/app/shared/lib/cron";
 import { Icon } from "@/app/shared/ui/Icon";
+import { onRadioGroupKeyDown, radioTabIndex } from "@/app/shared/ui/radioGroupKeys";
 import { dateInZone, endOfDayInZone, nextCronOccurrence, formatNextRun } from "@/app/shared/lib/cronNext";
 import {
   browserTimeZone,
@@ -1344,21 +1345,6 @@ export function TaskCreateModal({
     }
   };
 
-  // Segmented-control keyboard support (roving radio group).
-  const onSegmentKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>) => {
-    const idx = SCHEDULE_MODES.findIndex((m) => m.id === scheduleMode);
-    let next = -1;
-    if (e.key === "ArrowRight" || e.key === "ArrowDown") next = (idx + 1) % SCHEDULE_MODES.length;
-    if (e.key === "ArrowLeft" || e.key === "ArrowUp")
-      next = (idx - 1 + SCHEDULE_MODES.length) % SCHEDULE_MODES.length;
-    if (e.key === "Home") next = 0;
-    if (e.key === "End") next = SCHEDULE_MODES.length - 1;
-    if (next < 0) return;
-    e.preventDefault();
-    setScheduleMode(SCHEDULE_MODES[next].id);
-    (e.currentTarget.parentElement?.children[next] as HTMLElement | undefined)?.focus();
-  };
-
   const changeScheduleMode = (mode: ScheduleMode) => {
     setScheduleMode(mode);
     if (mode === "repeat" && !recurrence.trim()) {
@@ -1748,16 +1734,16 @@ export function TaskCreateModal({
                   </span>
                 </div>
                 <div className="seg seg--md" role="radiogroup" aria-labelledby="schedule-label">
-                  {SCHEDULE_MODES.map((m) => (
+                  {SCHEDULE_MODES.map((m, i) => (
                     <button
                       key={m.id}
                       type="button"
                       role="radio"
                       aria-checked={scheduleMode === m.id}
-                      tabIndex={scheduleMode === m.id ? 0 : -1}
+                      tabIndex={radioTabIndex(i, SCHEDULE_MODES.findIndex((x) => x.id === scheduleMode))}
                       className="seg-option"
                       onClick={() => changeScheduleMode(m.id)}
-                      onKeyDown={onSegmentKeyDown}
+                      onKeyDown={onRadioGroupKeyDown}
                     >
                       {m.label}
                     </button>

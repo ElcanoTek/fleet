@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import type { Page, Route } from "@playwright/test";
+import type { Locator, Page, Route } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 import { loginViaCookie } from "./_session";
 
@@ -135,6 +135,130 @@ test("?launchpad=1 opens the Launchpad directly", async ({ page }) => {
   await page.goto("/help?launchpad=1");
   await expect(page.getByRole("dialog", { name: "Patrol Launchpad" })).toBeVisible({ timeout: 15_000 });
   await expect(page).toHaveURL(/\/help$/);
+});
+
+// The whole wizard by keyboard alone, with no mouse: after every key the
+// focus is inside the dialog (it used to fall to the page behind it, e.g.
+// with Enter on Next from Rules, where Watch's Next turns disabled), each
+// step starts with the focus on its heading, the rhythm cards are one radio
+// group, and every step passes axe.
+test("the Launchpad works by keyboard alone, and the focus never leaves it", async ({ page }) => {
+  const calls: Call[] = [];
+  await mockShell(page, calls);
+  await page.goto("/help?launchpad=1");
+  const dialog = page.getByRole("dialog", { name: "Patrol Launchpad" });
+  await expect(dialog.getByTestId("launchpad-mind")).toBeVisible({ timeout: 15_000 });
+  await expect.poll(() => dialog.evaluate((el) => getComputedStyle(el).opacity)).toBe("1");
+
+  const focusInDialog = () =>
+    page.evaluate(() => {
+      const panel = document.querySelector('[data-testid="patrol-launchpad"]');
+      const active = document.activeElement;
+      return panel !== null && active !== null && active !== document.body && panel.contains(active);
+    });
+  const press = async (key: string) => {
+    await page.keyboard.press(key);
+    expect(await focusInDialog(), `the focus left the dialog after ${key}`).toBe(true);
+  };
+  // Tab (and only Tab) until the control has the focus.
+  const tabTo = async (target: Locator) => {
+    for (let i = 0; i < 40; i++) {
+      if (await target.evaluate((el) => el === document.activeElement)) return;
+      await press("Tab");
+    }
+    throw new Error(`Tab never reached ${target}`);
+  };
+  const expectHeading = async (title: string) => {
+    await expect(dialog.getByRole("heading", { level: 3, name: title })).toBeFocused();
+    expect(await focusInDialog()).toBe(true);
+  };
+  const axe = async (step: string) => {
+    const results = await new AxeBuilder({ page })
+      .include('[data-testid="patrol-launchpad"]')
+      .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
+      .analyze();
+    const summary = results.violations.map(
+      (v) => `${step}: ${v.id} (${v.impact}): ${v.help} — ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`,
+    );
+    expect(summary, summary.join("\n")).toEqual([]);
+  };
+  const next = dialog.getByTestId("launchpad-next");
+
+  await axe("why");
+  await tabTo(next);
+  await press("Enter");
+  await expectHeading("Five steps, about two minutes");
+  await axe("welcome");
+  await tabTo(next);
+  await press("Enter");
+
+  await expectHeading("Hook up your tools");
+  await expect(dialog.getByTestId("launchpad-tool-gmail")).toBeChecked();
+  await axe("tools");
+  await tabTo(dialog.getByTestId("launchpad-tool-dealdesk"));
+  await press("Space");
+  await expect(dialog.getByTestId("launchpad-tool-dealdesk")).toBeChecked();
+  await tabTo(next);
+  await press("Enter");
+
+  await expectHeading("Set your ground rules");
+  await axe("rules");
+  await tabTo(dialog.getByRole("button", { name: /Never send an email/ }));
+  await press("Enter");
+  const save = dialog.getByTestId("launchpad-memory-add");
+  await tabTo(save);
+  await press("Enter");
+  await expect.poll(() => calls.filter((c) => c.url === "/api/memories/m1").length).toBe(1);
+  // Saved, Save is greyed out (nothing left to save) and still has the focus.
+  await expect(save).toHaveAttribute("aria-disabled", "true");
+  await expect(save).toBeFocused();
+  // The finding: Enter on Next from Rules lands on Watch, whose Next is
+  // disabled until something is picked.
+  await tabTo(next);
+  await press("Enter");
+  await expectHeading("What should it keep an eye on?");
+  await expect(next).toBeDisabled();
+  await axe("watch");
+  await tabTo(dialog.getByTestId("launchpad-goal-deals"));
+  await press("Space");
+  await expect(dialog.getByTestId("launchpad-goal-deals")).toHaveAttribute("aria-pressed", "true");
+  // Next fades in from its disabled opacity; axe on the next step must not
+  // measure it mid-fade (see the axe test below).
+  await expect.poll(() => next.evaluate((el) => getComputedStyle(el).opacity)).toBe("1");
+  await tabTo(next);
+  await press("Enter");
+
+  await expectHeading("How often should it patrol?");
+  await axe("schedule");
+  // The rhythm cards are one Tab stop, the checked card; the arrows move it.
+  const rhythm = dialog.getByRole("radiogroup", { name: "Patrol rhythm" });
+  await tabTo(rhythm.getByRole("radio", { name: /Weekday mornings/ }));
+  await press("ArrowRight");
+  const twice = rhythm.getByRole("radio", { name: /Twice a workday/ });
+  await expect(twice).toBeFocused();
+  await expect(twice).toHaveAttribute("aria-checked", "true");
+  await press("Tab");
+  await expect(dialog.getByTestId("launchpad-cadence-custom")).toBeFocused();
+  // Back and forward again: Back puts the focus on Watch's heading.
+  await tabTo(dialog.getByTestId("launchpad-back"));
+  await press("Enter");
+  await expectHeading("What should it keep an eye on?");
+  await tabTo(next);
+  await press("Enter");
+  await expectHeading("How often should it patrol?");
+  await tabTo(next);
+  await press("Enter");
+
+  await expectHeading("Ready for launch");
+  await axe("launch");
+  await tabTo(dialog.getByTestId("launchpad-launch"));
+  await press("Enter");
+  await expect(dialog.getByTestId("launchpad-done")).toBeVisible();
+  await expect(dialog.getByTestId("launchpad-open")).toBeFocused();
+  expect(await focusInDialog()).toBe(true);
+  await axe("done");
+  const sched = calls.find((c) => c.url.endsWith("/schedules"))?.body as Record<string, unknown>;
+  expect(sched).toMatchObject({ cron: "0 9,16 * * 1-5" });
 });
 
 for (const scheme of ["light", "dark"] as const) {

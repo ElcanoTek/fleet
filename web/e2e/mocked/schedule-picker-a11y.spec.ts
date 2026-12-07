@@ -114,9 +114,9 @@ async function mockPatrolShell(page: Page) {
 }
 
 // The Repeats chips of the New patrol form, whatever the language: the
-// first group in its Schedule fieldset; Custom is its last chip.
+// first group in its Schedule fieldset; Custom is its last chip (a radio).
 async function pickCustomRepeat(form: Locator) {
-  await form.locator('fieldset [role="group"]').first().getByRole("button").last().click();
+  await form.locator('fieldset [role="group"]').first().getByRole("radio").last().click();
 }
 
 const HOSTS: Record<string, (page: Page) => Promise<Locator>> = {

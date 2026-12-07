@@ -19,6 +19,7 @@ import { describeCronExpression } from "@/app/shared/lib/cron";
 import { browserTimeZone, formatTimeZoneLabel } from "@/app/shared/lib/timezones";
 import { checkPatrolSchedule, describePatrolScheduleProblem } from "@/app/shared/lib/patrolScheduleRules";
 import { PatrolSchedulePicker } from "@/app/shared/ui/PatrolSchedulePicker";
+import { RADIO_MANUAL, onRadioGroupKeyDown, radioTabIndex } from "@/app/shared/ui/radioGroupKeys";
 import type { UpdateScheduleBody } from "@/app/shared/lib/patrolApi";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -311,13 +312,21 @@ export function PatrolForm({
           : tr("Choose when it should run");
   const approvalDesc = APPROVAL_MODE_OPTIONS.find((o) => o.id === approval)?.desc ?? "";
 
-  const chip = (id: PresetId, text: string) => {
+  // Repeats and Once (timer) are one choice, so one radio group (Schedule)
+  // with the two as labelled lists inside it: one Tab stop, and the arrow keys
+  // move the choice through both. The Patrols page shows Repeats only.
+  const shownPresets: readonly { id: PresetId }[] = patrolOnly ? REPEAT_PRESETS : [...REPEAT_PRESETS, ...ONCE_PRESETS];
+  const checkedPreset = shownPresets.findIndex((p) => p.id === presetId);
+  const chip = (id: PresetId, text: string, i: number) => {
     const selected = id === presetId;
     return (
       <button
         key={id}
         type="button"
-        aria-pressed={selected}
+        role="radio"
+        aria-checked={selected}
+        tabIndex={radioTabIndex(i, checkedPreset)}
+        onKeyDown={onRadioGroupKeyDown}
         onClick={() => {
           touch();
           setPresetId(id);
@@ -379,23 +388,25 @@ export function PatrolForm({
       </label>
 
       <fieldset className="m-0 grid min-w-0 gap-3 border-0 p-0">
-        <legend className={`${LABEL_CLASS} mb-2.5 p-0`}>{tr("Schedule")}</legend>
-        <div className="grid gap-2">
-          {patrolOnly ? null : (
-            <span className="text-[0.75rem] text-[var(--color-text-muted)]">{tr("Repeats")}</span>
-          )}
-          <div className="flex flex-wrap gap-2" role="group" aria-label={tr("Repeats")}>
-            {REPEAT_PRESETS.map((p) => chip(p.id, p.label))}
-          </div>
-        </div>
-        {patrolOnly ? null : (
+        <legend id={`${idPrefix}-schedule`} className={`${LABEL_CLASS} mb-2.5 p-0`}>{tr("Schedule")}</legend>
+        <div className="grid gap-3" role="radiogroup" aria-labelledby={`${idPrefix}-schedule`}>
           <div className="grid gap-2">
-            <span className="text-[0.75rem] text-[var(--color-text-muted)]">{tr("Once (timer)")}</span>
-            <div className="flex flex-wrap gap-2" role="group" aria-label={tr("Once (timer)")}>
-              {ONCE_PRESETS.map((p) => chip(p.id, p.label))}
+            {patrolOnly ? null : (
+              <span className="text-[0.75rem] text-[var(--color-text-muted)]">{tr("Repeats")}</span>
+            )}
+            <div className="flex flex-wrap gap-2" role="group" aria-label={tr("Repeats")}>
+              {REPEAT_PRESETS.map((p, i) => chip(p.id, p.label, i))}
             </div>
           </div>
-        )}
+          {patrolOnly ? null : (
+            <div className="grid gap-2">
+              <span className="text-[0.75rem] text-[var(--color-text-muted)]">{tr("Once (timer)")}</span>
+              <div className="flex flex-wrap gap-2" role="group" aria-label={tr("Once (timer)")}>
+                {ONCE_PRESETS.map((p, i) => chip(p.id, p.label, REPEAT_PRESETS.length + i))}
+              </div>
+            </div>
+          )}
+        </div>
         {presetId === "custom" ? (
           <div data-testid="patrol-custom-builder">
             <PatrolSchedulePicker
@@ -421,12 +432,17 @@ export function PatrolForm({
             data-testid="patrol-custom-timer"
             className="grid gap-2.5 rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-surface-inset)] p-3"
           >
-            <div className="flex flex-wrap gap-1.5">
-              {CUSTOM_TIMER_PRESETS.map((tp) => (
+            {/* A radio group too: the delay is one of these, or a number of
+                the person's own below (then none is checked). */}
+            <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label={tr("Run once in")}>
+              {CUSTOM_TIMER_PRESETS.map((tp, i) => (
                 <button
                   key={tp.label}
                   type="button"
-                  aria-pressed={timerAmount === tp.value && timerUnit === tp.unit}
+                  role="radio"
+                  aria-checked={timerAmount === tp.value && timerUnit === tp.unit}
+                  tabIndex={radioTabIndex(i, CUSTOM_TIMER_PRESETS.findIndex((c) => timerAmount === c.value && timerUnit === c.unit))}
+                  onKeyDown={onRadioGroupKeyDown}
                   onClick={() => {
                     touch();
                     setTimerAmount(tp.value);
@@ -487,6 +503,7 @@ export function PatrolForm({
           </span>
           <ApprovalSegmented
             labelledBy={`${idPrefix}-approval`}
+            activation="automatic"
             value={approval}
             onChange={(next) => {
               setConfirmingAutonomous(false);
@@ -578,12 +595,18 @@ export function PatrolForm({
 export function ApprovalSegmented({
   value,
   onChange,
+  activation,
   labelledBy,
   label,
   testIdPrefix,
 }: {
   value: ConversationApprovalMode;
   onChange: (mode: ConversationApprovalMode) => void;
+  /** "manual" where a change is applied at once (a patrol's own mode): the
+   * arrow keys then only move the focus, and Space or Enter picks, so moving
+   * through the options never switches the mode or opens the Autonomous
+   * confirmation. "automatic" in a form, saved on submit. */
+  activation: "automatic" | "manual";
   labelledBy?: string;
   label?: string;
   testIdPrefix?: string;
@@ -593,9 +616,10 @@ export function ApprovalSegmented({
       role="radiogroup"
       aria-labelledby={labelledBy}
       aria-label={label}
+      {...(activation === "manual" ? RADIO_MANUAL : {})}
       className="grid grid-cols-3 gap-1 rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-surface-1)] p-1"
     >
-      {APPROVAL_MODE_OPTIONS.map((opt) => {
+      {APPROVAL_MODE_OPTIONS.map((opt, i) => {
         const selected = opt.id === value;
         return (
           <button
@@ -603,6 +627,8 @@ export function ApprovalSegmented({
             type="button"
             role="radio"
             aria-checked={selected}
+            tabIndex={radioTabIndex(i, APPROVAL_MODE_OPTIONS.findIndex((o) => o.id === value))}
+            onKeyDown={onRadioGroupKeyDown}
             data-testid={testIdPrefix ? `${testIdPrefix}-${opt.id}` : undefined}
             onClick={() => onChange(opt.id)}
             className={`h-9 rounded-[calc(var(--radius-md)-2px)] text-[0.8125rem] font-medium transition ${
@@ -913,6 +939,7 @@ export function PatrolsDialog({
                               <span className={LABEL_CLASS}>{tr("Approval mode")}</span>
                               <ApprovalSegmented
                                 label={tr("Approval mode")}
+                                activation="manual"
                                 testIdPrefix="patrols-mode"
                                 value={approvalMode}
                                 onChange={(next) => {

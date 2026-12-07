@@ -154,6 +154,24 @@ describe("UpcomingPanel week view", () => {
     const weekBtn = await screen.findByTestId("upcoming-view-week");
     expect(weekBtn.getAttribute("aria-checked")).toBe("true");
   });
+
+  // Only the chosen view is a Tab stop, so the arrow keys are the keyboard's
+  // only way to the other one.
+  it("switches the view with the arrow keys", async () => {
+    window.localStorage.removeItem("fleet-upcoming-view");
+    mockRuns([]);
+    render(<UpcomingPanel />);
+    const list = await screen.findByTestId("upcoming-view-list");
+    const week = screen.getByTestId("upcoming-view-week");
+    expect([list.tabIndex, week.tabIndex]).toEqual([0, -1]);
+    list.focus();
+    fireEvent.keyDown(list, { key: "ArrowRight" });
+    expect(document.activeElement).toBe(week);
+    expect(week.getAttribute("aria-checked")).toBe("true");
+    expect(window.localStorage.getItem("fleet-upcoming-view")).toBe("week");
+    fireEvent.keyDown(week, { key: "ArrowLeft" });
+    expect(list.getAttribute("aria-checked")).toBe("true");
+  });
 });
 
 describe("UpcomingPanel week navigation", () => {

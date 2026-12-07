@@ -6,6 +6,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { navigate } from "@/app/lib/navigation";
 import { currentDefaultModel } from "@/app/lib/modelAliases";
 import { PatrolSchedulePicker } from "@/app/shared/ui/PatrolSchedulePicker";
+import { onRadioGroupKeyDown, radioTabIndex } from "@/app/shared/ui/radioGroupKeys";
 import { btnClass, ConnBadge, InlineConfirmButton, RevealButton, SETTINGS_INPUT, FormActions, MissingFieldsHint, useFocusOnOpen } from "../ui/atoms";
 import {
   ConnEmpty,
@@ -512,17 +513,23 @@ export default function PersonasPage() {
                       />
                     </ConnField>
                     <div className="grid gap-1.5">
-                      <span className="text-[0.72rem] font-medium text-[var(--color-text-secondary)]">
+                      <span id={`persona-patrol-presets-${i}`} className="text-[0.72rem] font-medium text-[var(--color-text-secondary)]">
                         {tr("Quick presets")}
                       </span>
-                      <div className="flex flex-wrap gap-1">
-                        {CADENCE_PRESETS.map((c) => {
+                      {/* One choice, so a radio group: one Tab stop, the arrow
+                          keys move it. A schedule set in the picker below may
+                          match none of them. */}
+                      <div className="flex flex-wrap gap-1" role="radiogroup" aria-labelledby={`persona-patrol-presets-${i}`}>
+                        {CADENCE_PRESETS.map((c, k) => {
                           const active = pt.cron.trim() === c.cron;
                           return (
                             <button
                               key={c.cron}
                               type="button"
-                              aria-pressed={active}
+                              role="radio"
+                              aria-checked={active}
+                              tabIndex={radioTabIndex(k, CADENCE_PRESETS.findIndex((p) => p.cron === pt.cron.trim()))}
+                              onKeyDown={onRadioGroupKeyDown}
                               onClick={() => setPatrol(i, { cron: c.cron })}
                               className={`rounded-full border px-2.5 py-0.5 text-[0.72rem] font-medium transition ${
                                 active
