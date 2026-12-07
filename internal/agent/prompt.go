@@ -175,7 +175,8 @@ type Manager struct {
 	health *agentcore.ProviderHealthRegistry
 
 	// personaPolicies is the per-persona tool allowlist (Gate-4, #294), keyed by
-	// persona basename, resolved once from the bundle manifest's personas: block.
+	// clientconfig.PersonaBaseName (look it up only through personaPolicy),
+	// resolved once from the bundle manifest's personas: block.
 	// A persona with no entry inherits the permissive default (sees every tool the
 	// server/credential gates permit). Nil/empty when the bundle declares no
 	// personas: block — defaults unchanged.
@@ -208,11 +209,17 @@ func (m *Manager) PersonaPolicy(persona string) *agentcore.PersonaToolPermission
 // personaPolicy returns the per-persona tool allowlist for the named persona
 // (#294), or nil when the persona has no manifest entry or its policy is empty
 // (both cases mean "no narrowing"). nil-safe.
+//
+// The map is keyed by clientconfig.PersonaBaseName, and the turn's persona
+// loader accepts a ".yaml" suffix and a directory prefix (buildSystemPrompt), so
+// the lookup normalizes the same way: otherwise "restricted.yaml" or
+// "sub/restricted" would load personas/restricted.yaml and miss its policy,
+// running the persona with no Gate-4 narrowing at all.
 func (m *Manager) personaPolicy(persona string) *agentcore.PersonaToolPermissions {
 	if m == nil || len(m.personaPolicies) == 0 {
 		return nil
 	}
-	p, ok := m.personaPolicies[persona]
+	p, ok := m.personaPolicies[clientconfig.PersonaBaseName(persona)]
 	if !ok || (len(p.Allow) == 0 && len(p.Deny) == 0) {
 		return nil
 	}

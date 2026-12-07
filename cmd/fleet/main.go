@@ -1677,9 +1677,10 @@ func toAgentcorePersonaPolicies(bundle *clientconfig.Bundle) map[string]agentcor
 			continue
 		}
 		// Key by the normalized basename so a manifest "name: code-reviewer.yaml"
-		// and a run's "code-reviewer" persona resolve to the same entry. The
-		// accessor returns defensive copies, so the slices are ours to hand off.
-		out[personaKey(p.Name)] = agentcore.PersonaToolPermissions{
+		// and a run's "code-reviewer" persona resolve to the same entry; the
+		// interactive lookup normalizes with the same function. The accessor
+		// returns defensive copies, so the slices are ours to hand off.
+		out[clientconfig.PersonaBaseName(p.Name)] = agentcore.PersonaToolPermissions{
 			Allow: policy.Allow,
 			Deny:  policy.Deny,
 		}
@@ -1833,20 +1834,6 @@ func warnUndeclaredContextWindow(source, name, typ string, window int, fix strin
 		return
 	}
 	slog.Warn("WARNING: provider declares no context window, so it runs on the conservative fallback (32,000 tokens; 4,096 for Ollama), which is below what a turn reserves with the default tool set: its chat turns will fail before sending", "config_source", source, "provider", name, "type", typ, "fix", fix)
-}
-
-// personaKey normalizes a persona reference to its bare basename — stripping any
-// directory and trailing .yaml/.yml — so the manifest map keys match the basename
-// the drivers look a run's persona up by.
-func personaKey(name string) string {
-	base := filepath.Base(strings.TrimSpace(name))
-	if base == "." || base == string(filepath.Separator) {
-		return ""
-	}
-	if ext := filepath.Ext(base); ext == ".yaml" || ext == ".yml" {
-		base = strings.TrimSuffix(base, ext)
-	}
-	return strings.TrimSpace(base)
 }
 
 // warnIfNoAdminKey logs a startup warning when ADMIN_API_KEY is unset. Since
