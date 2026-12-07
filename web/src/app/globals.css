@@ -1320,7 +1320,7 @@ body:has(> .shared-page)::before {
   }
 }
 
-/* Three defaults that keep a long, unbroken value (a file name, a URL, a 64-
+/* Four defaults that keep a long, unbroken value (a file name, a URL, a 64-
    character skill name, a long e-mail address) from making its container, and
    then the page, wider than the screen. All were found the slow way: the same
    failure fixed one screen at a time (reply column, sidebar nav, skill rows,
@@ -1382,6 +1382,16 @@ body:has(> .shared-page)::before {
      blocks are untouched. */
   :where(html) {
     overflow-wrap: break-word;
+  }
+  /* 4. A native select. Flag's NativeSelect given `w-auto` (an inline picker)
+     shrink-wraps its box to its widest option, and a select never wraps an
+     option, so one long option (a persona name, a translated "(workspace
+     default)") made it wider than its card and the screen with it. It may now
+     be at most as wide as its container, and the box cuts the chosen option
+     short as a select does; the open list still shows options whole. A
+     select that fits is laid out exactly as before. */
+  :where([data-slot="native-select-wrapper"], [data-slot="native-select"]) {
+    max-width: 100%;
   }
 }
 

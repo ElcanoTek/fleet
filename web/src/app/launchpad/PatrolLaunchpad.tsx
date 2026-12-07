@@ -1192,7 +1192,13 @@ function LaunchpadHeader({
           <Icon name="close" className="size-4" />
         </button>
       </div>
-      <ol className="relative mt-4 grid grid-cols-7 gap-1.5" aria-label={tr("Launchpad steps")}>
+      {/* From sm up each step shows its name under its bar. A seventh of the
+          bar is too narrow for some translated names ("Herramientas",
+          "Monitorização"), so a column is at least as wide as its name and
+          the others share what is left, and the name is never cut off. The
+          name keeps the room it takes in semibold, the weight of the current
+          step, so the columns do not shift as the steps go by. */}
+      <ol className="relative mt-4 grid grid-cols-[repeat(7,minmax(min-content,1fr))] gap-1.5" aria-label={tr("Launchpad steps")}>
         {STEPS.map((s, i) => {
           const done = launching || i < stepIndex;
           const current = !launching && i === stepIndex;
@@ -1206,12 +1212,17 @@ function LaunchpadHeader({
                 } ${current ? "motion-safe:animate-pulse" : ""}`}
               />
               <span
-                className={`mt-1.5 hidden items-center gap-1 truncate text-[0.7rem] sm:flex ${
+                className={`mt-1.5 hidden items-center gap-1 text-[0.7rem] sm:flex ${
                   current ? "font-semibold text-[var(--color-text-primary)]" : "text-[var(--color-text-muted)]"
                 }`}
               >
                 <Icon name={done ? "check" : s.icon} className="size-3 shrink-0" />
-                {s.label}
+                <span
+                  data-label={s.label}
+                  className="after:invisible after:block after:h-0 after:overflow-hidden after:font-semibold after:content-[attr(data-label)]"
+                >
+                  {s.label}
+                </span>
               </span>
               <span className="sr-only sm:hidden">
                 {s.label}
@@ -1415,6 +1426,11 @@ function WelcomeStep({
 // an ordinary chat that wakes on its schedule, so it lives in the Chat list,
 // with the Patrol bar above the composer for Run now and Pause/Resume.
 // (Removing a patrol is in Patrols & timers, not on the bar.)
+//
+// On Launch the text names the patrol, and a name (up to 80 characters) need
+// not have a space to break at. The text is a min-w-0 box beside the icon, so
+// the card's width sets where it wraps and the name breaks to fit, instead of
+// the name setting the card's width.
 function WhereItLives({ title }: { title?: string }) {
   const heading = <strong className="text-[var(--color-text-primary)]">{tr("Where does a patrol live?")}</strong>;
   const howItWorks = (
@@ -1433,7 +1449,7 @@ function WhereItLives({ title }: { title?: string }) {
       data-testid="launchpad-where"
     >
       <Icon name="message" className="mt-0.5 size-4 shrink-0 text-[var(--color-primary)]" />
-      <span>
+      <span className="min-w-0">
         {title
           ? rich("{0} In Chat. Each patrol is a chat that wakes up on its own schedule — after launch you’ll find it in your chat list as {1}, with the Patrol bar above the composer to run or pause it. This Launchpad only sets new patrols up. {2}", heading, <strong className="text-[var(--color-text-primary)]">{title}</strong>, howItWorks)
           : rich("{0} In Chat. Each patrol is a chat that wakes up on its own schedule — after launch you’ll find it in your chat list, with the Patrol bar above the composer to run or pause it. This Launchpad only sets new patrols up. {1}", heading, howItWorks)}
@@ -2193,9 +2209,16 @@ function LaunchStep({
       </StepTitle>
       <WhereItLives title={title.trim() || tr("My patrol")} />
       <div className="h-3" aria-hidden="true" />
-      <dl className={`${CARD} grid gap-2 px-4 py-3`} data-testid="launchpad-summary">
+      {/* One label column for every row (subgrid): 5.5rem, or as wide as the
+          longest word of a label if that is wider, so a translated label
+          ("Herramientas") is never broken inside the word, and the values
+          still line up. */}
+      <dl
+        className={`${CARD} grid grid-cols-[1.25rem_minmax(5.5rem,min-content)_minmax(0,1fr)] gap-2 px-4 py-3`}
+        data-testid="launchpad-summary"
+      >
         {rows.map((r) => (
-          <div key={r.label} className="grid grid-cols-[1.25rem_5.5rem_1fr] items-start gap-2 text-[0.83rem]">
+          <div key={r.label} className="col-span-full grid grid-cols-subgrid items-start text-[0.83rem]">
             <Icon name={r.icon} className="mt-0.5 size-3.5 text-[var(--color-primary)]" />
             <dt className="text-[var(--color-text-muted)]">{r.label}</dt>
             <dd className="min-w-0 text-[var(--color-text-primary)]">{r.value}</dd>
@@ -2256,7 +2279,7 @@ function LaunchStep({
       {summary ? (
         <p className="mt-2 flex items-start gap-1.5 rounded-[var(--radius-md)] bg-[color-mix(in_srgb,var(--color-primary)_8%,transparent)] px-3 py-2 text-[0.8rem] text-[var(--color-text-primary)]" data-testid="launchpad-ai-summary">
           <Icon name="sparkles" className="mt-0.5 size-3.5 shrink-0 text-[var(--color-primary)]" />
-          {summary}
+          <span className="min-w-0">{summary}</span>
         </p>
       ) : null}
       {memoriesPaused ? (
@@ -2361,6 +2384,11 @@ function LaunchProgress({
     if (done) openRef.current?.focus();
   }, [done]);
   const name = <strong className="text-[var(--color-text-primary)]">{title}</strong>;
+  // A centred column sizes each block to its text, and a word with no space
+  // in it (the patrol's name, a server's reason) counts whole: one wider than
+  // the dialog made its block wider too, cut off on both sides. So each block
+  // of text is at most as wide as the column (max-w-full, w-full), the long
+  // word breaks to fit, and buttons that do not fit side by side wrap.
   return (
     // Until the patrol is live, the screen itself takes the focus: what was
     // focused before (Launch patrol, the step) is gone, and its buttons only
@@ -2381,7 +2409,7 @@ function LaunchProgress({
               <Icon name="check" className="size-8" />
             </span>
           </div>
-          <div>
+          <div className="max-w-full">
             <h3 className="text-xl font-semibold text-[var(--color-text-primary)]" data-testid="launchpad-done">
               {tr("Your patrol is live")}
             </h3>
@@ -2441,12 +2469,12 @@ function LaunchProgress({
             })}
           </ol>
           {launch.error ? (
-            <div className="max-w-md">
+            <div className="w-full max-w-md">
               <p role="alert" className="text-[0.85rem] text-[var(--color-danger)]">
                 {launch.error}
               </p>
-              <div className="mt-3 flex justify-center gap-2">
-                <Button type="button" variant="secondary" onClick={onBack} aria-disabled={busy || undefined}>
+              <div className="mt-3 flex flex-wrap justify-center gap-2">
+                <Button type="button" variant="secondary" onClick={onBack} aria-disabled={busy || undefined} data-testid="launchpad-back-to-plan">
                   {tr("Back to the plan")}
                 </Button>
                 {launch.conversationId ? (
