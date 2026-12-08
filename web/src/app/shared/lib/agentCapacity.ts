@@ -32,6 +32,12 @@ export const AGENT_CAPACITY_POLL_MS = 15_000;
 const FRESH_MS = 5_000;
 /** How long a reading outlives failed re-reads before it is dropped. */
 export const AGENT_CAPACITY_STALE_MS = 45_000;
+/**
+ * A read that has not answered by then fails. Without it a stalled request
+ * would be the shared in-flight read for every later poll, so the last
+ * reading would stay on screen past the stale limit and nothing would re-read.
+ */
+export const AGENT_CAPACITY_TIMEOUT_MS = 10_000;
 
 let cached: AgentCapacity | null = null;
 let cachedAt = 0;
@@ -65,7 +71,11 @@ export function fetchAgentCapacity(opts: { fresh?: boolean } = {}): Promise<Agen
 
 async function readAgentCapacity(): Promise<AgentCapacity | null> {
   try {
-    const res = await fetch("/api/agent-capacity", { cache: "no-store" });
+    // The signal also bounds reading the body below.
+    const res = await fetch("/api/agent-capacity", {
+      cache: "no-store",
+      signal: AbortSignal.timeout(AGENT_CAPACITY_TIMEOUT_MS),
+    });
     if (res.status === 501 || res.status === 404) {
       unsupported = true;
       cached = null;

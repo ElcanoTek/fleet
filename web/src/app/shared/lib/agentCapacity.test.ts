@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   AGENT_CAPACITY_STALE_MS,
+  AGENT_CAPACITY_TIMEOUT_MS,
   _resetAgentCapacityForTests,
   agentCapacitySupported,
   capacityTone,
@@ -17,7 +18,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function stubFetch(impl: () => Promise<Response>) {
+function stubFetch(impl: (url: string, init?: RequestInit) => Promise<Response>) {
   const fn = vi.fn(impl);
   vi.stubGlobal("fetch", fn);
   return fn;
@@ -35,7 +36,10 @@ describe("fetchAgentCapacity", () => {
     expect(a).toEqual(BODY);
     expect(b).toEqual(BODY);
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(fetchMock).toHaveBeenCalledWith("/api/agent-capacity", { cache: "no-store" });
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/agent-capacity",
+      expect.objectContaining({ cache: "no-store", signal: expect.any(AbortSignal) }),
+    );
   });
 
   it("reuses a reading on remount but re-reads when asked for a fresh one", async () => {
@@ -59,6 +63,31 @@ describe("fetchAgentCapacity", () => {
     });
     expect(await fetchAgentCapacity({ fresh: true })).toBeNull();
     expect(agentCapacitySupported()).toBe(true);
+  });
+
+  it("gives up on a read that never answers, so a stale reading drops and the next poll re-reads", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const timeout = new AbortController();
+    const timeoutSpy = vi.spyOn(AbortSignal, "timeout").mockReturnValue(timeout.signal);
+    const fetchMock = stubFetch(async () => Response.json(BODY));
+    await fetchAgentCapacity();
+
+    // A read that hangs until its signal fires (a stalled network).
+    fetchMock.mockImplementation(
+      (_url, init) =>
+        new Promise((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => reject(init.signal?.reason));
+        }),
+    );
+    vi.setSystemTime(Date.now() + AGENT_CAPACITY_STALE_MS + 1);
+    const stalled = fetchAgentCapacity({ fresh: true });
+    expect(timeoutSpy).toHaveBeenLastCalledWith(AGENT_CAPACITY_TIMEOUT_MS);
+    timeout.abort(new DOMException("signal timed out", "TimeoutError"));
+    expect(await stalled).toBeNull();
+
+    fetchMock.mockImplementation(async () => Response.json(BODY));
+    expect(await fetchAgentCapacity({ fresh: true })).toEqual(BODY);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
   });
 
   it.each([501, 404])("turns itself off on a %i (a server without the endpoint)", async (status) => {
