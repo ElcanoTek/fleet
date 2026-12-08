@@ -715,7 +715,21 @@ func requestFinished(r store.AdminRequest) bool {
 		if r.Kind != store.AdminRequestMessage {
 			return true
 		}
-		return r.InputState == store.InputStateCompleted || r.InputState == store.InputStateCancelled
+		return !inputActive(r.InputState)
+	}
+	return false
+}
+
+// inputActive reports whether a done message's queue row can still change:
+// it waits, runs, or was steered into a running turn (the store's own active
+// set). Any other state has ended, and so has a row that is gone (an empty
+// state): the chat was permanently deleted, its owner's account was deleted,
+// or the retention sweep purged the finished row. A gone row never comes
+// back, so waiting on it would only run out the --timeout.
+func inputActive(state string) bool {
+	switch state {
+	case store.InputStateQueued, store.InputStateRunning, store.InputStateInjected:
+		return true
 	}
 	return false
 }
@@ -730,10 +744,12 @@ func describeRequestPhase(r store.AdminRequest) string {
 		return "failed: " + r.Result
 	case r.Kind == store.AdminRequestMessage && r.InputState == store.InputStateQueued:
 		return "queued in the chat (waits for any running turn)…"
-	case r.Kind == store.AdminRequestMessage && r.InputState == store.InputStateRunning:
+	case r.Kind == store.AdminRequestMessage && (r.InputState == store.InputStateRunning || r.InputState == store.InputStateInjected):
 		return "the turn is running…"
 	case r.Kind == store.AdminRequestMessage && r.InputState != "":
 		return "the turn ended (" + r.InputState + ")"
+	case r.Kind == store.AdminRequestMessage && r.InputID != "":
+		return "the queued message is gone: its chat or its owner's account was deleted, or its finished record was purged"
 	default:
 		return "done: " + r.Result
 	}

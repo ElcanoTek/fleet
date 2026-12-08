@@ -195,6 +195,16 @@ func TestAdminRequests_MessageQueuesAsOwnerWithSender(t *testing.T) {
 	if len(actions) != 1 || actions[0].Action != "request_message" {
 		t.Fatalf("actions = %+v", actions)
 	}
+	// The request outlives its queue row: a permanently deleted chat takes
+	// the row with it, and the request reads back done, naming the row, with
+	// no input state. `fleet chats send --wait` reads that as the end.
+	if err := s.AdminPurgeChat(ctx, c.ID); err != nil {
+		t.Fatal(err)
+	}
+	got, err = s.GetAdminRequest(ctx, req.ID)
+	if err != nil || got.State != AdminRequestDone || got.InputID != row.ID || got.InputState != "" || got.TurnID != "" {
+		t.Fatalf("request after the chat was purged = %+v, %v", got, err)
+	}
 }
 
 // Requests made in the same second (a script running `fleet chats send`

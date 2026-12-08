@@ -211,7 +211,11 @@ view and pinned notes are [ADR-0117](adr/0117-helping-a-chats-people.md)). Opera
 
 - The CLI does not reach the running server, so its message, stop and transfer
   wait for the next scheduler pass (30 s by default) instead of happening at
-  once. `--wait` follows them to the end.
+  once. `--wait` follows them to the end. For a message that is the end of
+  its turn, or the queued message disappearing (its chat or its owner's
+  account was deleted, or its finished record was purged), which `--wait`
+  reports as gone and exits 0 with no reply rather than waiting out
+  `--timeout`.
 - Sharing the owner's edit path changed it in one respect: a new cron or
   timezone on a **paused** patrol is now validated when it is set. Before, it
   was stored unchecked and refused only when someone resumed the patrol.
