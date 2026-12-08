@@ -21,9 +21,10 @@ import (
 )
 
 // defaultAccountDrainTimeout bounds how long deleting an account waits for
-// the account's requests and turns to stop once cancelled. Past it the deletion
-// is refused and nothing is deleted (handleAdminUserDelete): the trees it
-// would move aside could still be written to.
+// the account's requests, turns and approved actions to stop once
+// cancelled. Past it the deletion is refused and nothing is deleted
+// (handleAdminUserDelete): the trees it would move aside could still be
+// written to.
 const defaultAccountDrainTimeout = 15 * time.Second
 
 // defaultAccountDeleteTimeout bounds an account deletion once the account's
@@ -49,35 +50,88 @@ func (s *Server) accountDrainTimeout() time.Duration {
 }
 
 // stopAccountWork stops what the account has running in this process before
-// it is deleted: its requests in flight (s.accounts, already closed by the
+// it is deleted: the approved actions it runs (its own, and anyone's in its
+// own chats), its requests in flight (s.accounts, already closed by the
 // caller, which cancelled them) and the turns it runs — in its own chats, and
-// as a participant in other people's. In that order: it waits for the
-// requests to end first, so none is still between its access check and its
-// turn's registration, then cancels the account's running turns and waits for
-// them, then looks once more. No turn can start for the account meanwhile
-// (registerTurnChecked refuses one while the gate is closed, under the lock
-// the turns are read under), so the second look is a backstop. Everything
-// shares one deadline, accountDrainTimeout; it reports whether everything
-// stopped in time. It returns early with ctx's error when ctx ends — the
-// deleting request was cancelled (its client went away, or the account
-// deleting is itself being deleted) — and the caller then deletes nothing,
-// though the requests and turns it already cancelled stay cancelled.
+// as a participant in other people's. In that order: the approved actions
+// first, because a request waiting for its action's outcome ends only once
+// the action does; then it waits for the requests to end, so none is still
+// between its access check and its turn's registration; then it cancels the
+// account's running turns and waits for them, and looks for turns and
+// actions once more. No turn or action can start for the account meanwhile
+// (registerTurnChecked and executingApprovalRegistry.admit refuse one while
+// the gate is closed, under the lock each is read under), so the second look
+// is a backstop. Everything shares one deadline, accountDrainTimeout; it
+// reports whether everything stopped in time. It returns early with ctx's
+// error when ctx ends (the deleting request was cancelled: its client went
+// away, or the account deleting is itself being deleted), and the caller
+// then deletes nothing, though the work it already cancelled stays
+// cancelled.
 func (s *Server) stopAccountWork(ctx context.Context, email string) (stopped bool, err error) {
 	email = identity.NormalizeEmail(email)
 	deadline := time.Now().Add(s.accountDrainTimeout())
+	stopped, err = s.stopAccountApprovals(ctx, email, deadline)
+	if err != nil {
+		return false, err
+	}
 	drained, err := s.accounts.wait(ctx, email, time.Until(deadline))
 	if err != nil {
 		return false, err
 	}
-	stopped = drained
+	stopped = stopped && drained
 	for range 2 {
 		ok, err := s.stopAccountTurns(ctx, email, deadline)
 		if err != nil {
 			return false, err
 		}
 		stopped = stopped && ok
+		if ok, err = s.stopAccountApprovals(ctx, email, deadline); err != nil {
+			return false, err
+		}
+		stopped = stopped && ok
 	}
 	return stopped, nil
+}
+
+// stopAccountApprovals stops the approved actions being executed that are
+// email's (already normalized): approved by it, or in its own chats, which go
+// with the account. Each is stopped as a revoked participant's is
+// (stopExecutingApprovals): its server is asked to stop the call, and its
+// context is cancelled. It then waits until deadline for each to end, which
+// is once its outcome and the session policy its approval asked for are
+// recorded (executeClaimedApproval), and reports whether they all did. A
+// deletion that went on with one still running would forget the account's
+// session policies before the action registered its own, and delete the
+// rows and files it is still writing.
+func (s *Server) stopAccountApprovals(ctx context.Context, email string, deadline time.Time) (bool, error) {
+	var mine []*executingApprovalEntry
+	for _, e := range s.executingApprovals.list() {
+		if e.userEmail == email || s.convOwnedBy(ctx, e.convID, email) {
+			mine = append(mine, e)
+		}
+	}
+	if len(mine) == 0 {
+		return true, nil
+	}
+	stopExecutingApprovals(mine, &s.approvalStops)
+	wait, cancel := context.WithDeadline(ctx, deadline)
+	defer cancel()
+	for _, e := range mine {
+		select {
+		case <-e.done:
+			continue
+		default:
+		}
+		select {
+		case <-e.done:
+		case <-wait.Done():
+			if err := ctx.Err(); err != nil {
+				return false, err
+			}
+			return false, nil
+		}
+	}
+	return true, nil
 }
 
 // stopAccountTurns cancels the running turns that are email's (turnBelongsTo)
@@ -136,7 +190,13 @@ func (s *Server) turnBelongsTo(ctx context.Context, convID, email string) bool {
 	if participant != "" && identity.NormalizeEmail(participant) == email {
 		return true
 	}
-	if s.store == nil {
+	return s.convOwnedBy(ctx, convID, email)
+}
+
+// convOwnedBy reports whether convID is email's (already normalized) own
+// chat, which goes with the account.
+func (s *Server) convOwnedBy(ctx context.Context, convID, email string) bool {
+	if s.store == nil || convID == "" {
 		return false
 	}
 	conv, err := s.store.GetConversationOwnerAndMultiplayer(ctx, convID)

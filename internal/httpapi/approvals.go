@@ -2237,6 +2237,15 @@ func (s *Server) decideAdmittedApproval(ctx context.Context, done <-chan struct{
 		return approvalBody(s.resumeReplyFlag(execCtx, map[string]any{"status": "rejected"}, approval))
 	}
 
+	// The chat's owner, for the account check below: an approved action in a
+	// chat whose owner is being deleted does not start, as no turn there does.
+	owner := ""
+	if conv, err := s.store.GetConversationOwnerAndMultiplayer(ctx, convID); err != nil {
+		return approvalInternalError(ctx, err)
+	} else if conv != nil {
+		owner = conv.UserEmail
+	}
+
 	// Admit the execution before claiming: once a shutdown drain has begun,
 	// a new approval is refused while still pending (nothing is claimed or
 	// run), so the drain can never miss an execution that started after it
@@ -2265,7 +2274,18 @@ func (s *Server) decideAdmittedApproval(ctx context.Context, done <-chan struct{
 	if stoppable {
 		s.armApprovalStop(approvalID)
 	}
-	s.executingApprovals.register(execCtx, convID, user, approvalID)
+	// Nothing is claimed while a deletion holds the approver's or the
+	// owner's account: checked under the lock the deletion lists the
+	// account's executions under once it has closed the account
+	// (stopAccountApprovals), so this one is either refused here, its card
+	// left pending, or found and stopped by the deletion.
+	accountClosed := func() bool { return s.accounts.isClosed(user) || s.accounts.isClosed(owner) }
+	if _, ok := s.executingApprovals.admit(execCtx, convID, user, approvalID, accountClosed); !ok {
+		if stoppable {
+			s.disarmApprovalStop(approvalID)
+		}
+		return approvalError(http.StatusForbidden, errApprovalAccountBeingDeleted)
+	}
 	claimed, err := s.claimApproved(ctx, user, convID, approval, narrowing, req.Private)
 	if err != nil || !claimed {
 		s.executingApprovals.unregister(approvalID)
@@ -2346,6 +2366,11 @@ func (s *Server) decideAdmittedApproval(ctx context.Context, done <-chan struct{
 // browsers allow minutes), and below the 60 s budget a server gets without a
 // declaration. Var, not const: tests shorten it.
 var approvalEarlyReplyAfter = 50 * time.Second
+
+// errApprovalAccountBeingDeleted answers an approval of an action whose
+// approver's or chat owner's account is being deleted: nothing was claimed
+// or run, and the card stays pending.
+const errApprovalAccountBeingDeleted = "the account this action is for is being deleted; nothing was run"
 
 // approvalOutcomeUnrecordedText is the reply when the action was attempted but
 // its outcome could not be durably recorded.
@@ -2448,9 +2473,12 @@ func (s *Server) attachApprovedOptionalMCPServers(execCtx context.Context, reply
 }
 
 func (s *Server) executeClaimedApproval(execCtx context.Context, user, convID, approvalID string, approval *store.Approval, req approvalRequest) map[string]any {
+	// Registered until everything below is written, the session policy
+	// included: deleting the account waits for exactly that
+	// (stopAccountApprovals), so nothing here lands after its rows are gone.
 	actionCtx := s.executingApprovals.register(execCtx, convID, user, approvalID)
+	defer s.executingApprovals.unregister(approvalID)
 	text, toolErr := s.runClaimedApprovalAction(actionCtx, user, convID, approval, req)
-	s.executingApprovals.unregister(approvalID)
 	// The call has returned, so nothing listens to its stop signal any more:
 	// close the stop window now (approval_stop.go). A Stop accepted before
 	// this point is recorded AND in the stop line below; one after it is

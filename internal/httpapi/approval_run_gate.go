@@ -18,49 +18,96 @@ func (s *Server) DrainApprovalRuns(ctx context.Context) bool {
 	return s.approvalRuns.drain(ctx)
 }
 
+// executingApprovalEntry is one approved action being executed, from just
+// before its claim until its outcome, and everything recorded after it, is
+// written. Every field but refs is set once, when it is registered.
 type executingApprovalEntry struct {
 	convID     string
 	userEmail  string
 	approvalID string
 	ctx        context.Context
 	cancel     context.CancelFunc
+	// refs counts the registrations sharing the entry (guarded by the
+	// registry's mu): the approve request that claims the card, the
+	// execution it starts, and a concurrent request that loses the claim.
+	// The entry lives until the last of them ends, so a loser ending never
+	// cancels the winner's call.
+	refs int
+	// done is closed when the last registration ends.
+	done chan struct{}
 }
 
 type executingApprovalRegistry struct {
 	mu sync.Mutex
-	m  map[string]executingApprovalEntry
+	m  map[string]*executingApprovalEntry
 }
 
+// register is admit with nothing refused.
 func (r *executingApprovalRegistry) register(parent context.Context, convID, userEmail, approvalID string) context.Context {
+	ctx, _ := r.admit(parent, convID, userEmail, approvalID, nil)
+	return ctx
+}
+
+// admit registers one execution of approvalID, or joins the one already
+// registered, and returns the context its action runs under. ok is false,
+// and nothing is registered, when refuse (if set) reports true. refuse runs
+// under the registry's lock, the lock stopAccountApprovals lists the
+// executions under once it has closed an account's gate, so an execution
+// is either refused or found, and stopped, by that listing.
+func (r *executingApprovalRegistry) admit(parent context.Context, convID, userEmail, approvalID string, refuse func() bool) (_ context.Context, ok bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.m == nil {
-		r.m = make(map[string]executingApprovalEntry)
+	if refuse != nil && refuse() {
+		return nil, false
 	}
-	if existing, ok := r.m[approvalID]; ok && existing.ctx != nil {
-		return existing.ctx
+	if r.m == nil {
+		r.m = make(map[string]*executingApprovalEntry)
+	}
+	if existing, ok := r.m[approvalID]; ok {
+		existing.refs++
+		return existing.ctx, true
 	}
 	ctx, cancel := context.WithCancel(parent)
-	r.m[approvalID] = executingApprovalEntry{
+	r.m[approvalID] = &executingApprovalEntry{
 		convID:     strings.TrimSpace(convID),
 		userEmail:  pgtext.EmailKey(userEmail),
 		approvalID: approvalID,
 		ctx:        ctx,
 		cancel:     cancel,
+		refs:       1,
+		done:       make(chan struct{}),
 	}
-	return ctx
+	return ctx, true
 }
 
+// unregister ends one registration of approvalID. The last one removes the
+// entry, cancels its context and closes done.
 func (r *executingApprovalRegistry) unregister(approvalID string) {
 	r.mu.Lock()
 	entry, ok := r.m[approvalID]
-	if ok {
-		delete(r.m, approvalID)
+	if !ok {
+		r.mu.Unlock()
+		return
 	}
+	if entry.refs--; entry.refs > 0 {
+		r.mu.Unlock()
+		return
+	}
+	delete(r.m, approvalID)
 	r.mu.Unlock()
-	if ok && entry.cancel != nil {
-		entry.cancel()
+	entry.cancel()
+	close(entry.done)
+}
+
+// list returns the executions registered now.
+func (r *executingApprovalRegistry) list() []*executingApprovalEntry {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := make([]*executingApprovalEntry, 0, len(r.m))
+	for _, e := range r.m {
+		out = append(out, e)
 	}
+	return out
 }
 
 func (r *executingApprovalRegistry) convIDs() []string {
@@ -78,7 +125,7 @@ func (r *executingApprovalRegistry) convIDs() []string {
 func (r *executingApprovalRegistry) cancelUnauthorized(convID, ownerEmail string, allowed map[string]bool, stops *approvalStopRegistry) []string {
 	ownerKey := pgtext.EmailKey(ownerEmail)
 	r.mu.Lock()
-	var toCancel []executingApprovalEntry
+	var toCancel []*executingApprovalEntry
 	for _, e := range r.m {
 		if convID != "" && e.convID != convID {
 			continue
@@ -92,6 +139,16 @@ func (r *executingApprovalRegistry) cancelUnauthorized(convID, ownerEmail string
 	senders := make([]string, 0, len(toCancel))
 	for _, e := range toCancel {
 		senders = append(senders, e.userEmail)
+	}
+	stopExecutingApprovals(toCancel, stops)
+	return senders
+}
+
+// stopExecutingApprovals stops each of entries: it closes the stop signal of
+// a call of a tool in critical_tool_stop (approval_stop.go), so its server
+// is asked to stop it, and cancels the context its action runs under.
+func stopExecutingApprovals(entries []*executingApprovalEntry, stops *approvalStopRegistry) {
+	for _, e := range entries {
 		if stops != nil {
 			stops.mu.Lock()
 			h := stops.m[e.approvalID]
@@ -100,11 +157,8 @@ func (r *executingApprovalRegistry) cancelUnauthorized(convID, ownerEmail string
 				h.stop()
 			}
 		}
-		if e.cancel != nil {
-			e.cancel()
-		}
+		e.cancel()
 	}
-	return senders
 }
 
 // approvalRunGate admits and counts approved executions for the shutdown
