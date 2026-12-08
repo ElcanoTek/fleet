@@ -762,7 +762,10 @@ components:
       type: object
       description: >-
         One day of the adoption trend: merged cost, prompt+completion tokens,
-        work units (task iterations + chat turns), and distinct active users.
+        work units (task iterations + chat turns), and active users (one per
+        user row, as the totals count them). The empty `user`, spend with no
+        account, is never an active user; its spend still counts in the
+        day's cost, tokens and actions.
       properties:
         day: { type: string }
         cost_usd: { type: number }

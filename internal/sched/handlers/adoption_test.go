@@ -332,9 +332,10 @@ func TestAdoptionReportSeamFailures(t *testing.T) {
 	})
 }
 
-// TestAdoptionUnattributedSpend: the empty user (deleted-user task rows) is
-// listed and totaled — spend never disappears — but never counts toward the
-// adoption headcounts.
+// TestAdoptionUnattributedSpend: the empty user (spend with no account, such
+// as a task created with an API key) is listed and totaled — spend never
+// disappears — but never counts toward the adoption headcounts, the window's
+// or a day's.
 func TestAdoptionUnattributedSpend(t *testing.T) {
 	t.Parallel()
 
@@ -357,6 +358,127 @@ func TestAdoptionUnattributedSpend(t *testing.T) {
 	}
 	if rep.Totals.CostUSD != 9.0 || rep.Totals.PrevCostUSD != 2.0 {
 		t.Errorf("unattributed spend must still be totaled: %+v", rep.Totals)
+	}
+	// The day's headcount follows the same rule: alice alone, while the day's
+	// tokens and cost carry both rows (#2105 QA).
+	if d := rep.Daily[1]; d.Day != "2026-06-02" || d.ActiveUsers != 1 || d.Tokens != 990 || d.CostUSD != 9.0 {
+		t.Errorf("June 2 must count alice only and total both rows: %+v", d)
+	}
+}
+
+// TestAdoptionDailyActiveUsersCountsPeopleOnly pins the #2105 QA finding on
+// Team Adoption's "Active users per day": a day whose only activity was
+// background tasks created with an API key (no user, no chat) showed 1 active
+// user, while the Active users tile rightly left that spend out. A day's
+// headcount now counts people only, like the totals, and the day's tokens,
+// cost and actions still carry the keyed tasks' spend.
+func TestAdoptionDailyActiveUsersCountsPeopleOnly(t *testing.T) {
+	t.Parallel()
+
+	h, store := setupTest(t)
+	ctx := context.Background()
+
+	// Window June 1-7 2026; the previous window is May 25-31.
+	const query = "?from=2026-06-01&to=2026-06-08"
+	alice := uuid.New()
+	seedOpsUser(t, store, alice, "alice@example.com", "client", "")
+	seedOpsUser(t, store, uuid.New(), "bob@example.com", "client", "")
+
+	keyID := "key_" + uuid.NewString()[:8]
+	iteration := func(createdBy *uuid.UUID, createdByKey *string, at time.Time, cost float64, prompt, completion int64) {
+		t.Helper()
+		task := &models.Task{ID: uuid.New(), Prompt: "t", Status: models.TaskStatusSuccess, CreatedAt: at, CreatedBy: createdBy, CreatedByKeyID: createdByKey, Timezone: "UTC"}
+		if err := store.DB().AddTask(ctx, task); err != nil {
+			t.Fatalf("AddTask: %v", err)
+		}
+		it := &models.TaskIteration{ID: uuid.New(), TaskID: task.ID, IterationNumber: 1, StartedAt: at, CostUSD: cost, PromptTokens: prompt, CompletionTokens: completion, Status: "completed"}
+		if err := store.DB().AddTaskIteration(ctx, it); err != nil {
+			t.Fatalf("AddTaskIteration: %v", err)
+		}
+	}
+	// June 2: two background tasks created with the API key, nothing else.
+	iteration(nil, &keyID, time.Date(2026, 6, 2, 9, 0, 0, 0, time.UTC), 0.25, 300, 30)
+	iteration(nil, &keyID, time.Date(2026, 6, 2, 15, 0, 0, 0, time.UTC), 0.5, 200, 20)
+	// June 3: alice's own task beside another keyed one.
+	iteration(&alice, nil, time.Date(2026, 6, 3, 10, 0, 0, 0, time.UTC), 1.0, 100, 10)
+	iteration(nil, &keyID, time.Date(2026, 6, 3, 11, 0, 0, 0, time.UTC), 0.25, 100, 10)
+	// The previous window: keyed spend only.
+	iteration(nil, &keyID, time.Date(2026, 5, 30, 10, 0, 0, 0, time.UTC), 2.0, 400, 40)
+	// Chat: alice on June 4 only.
+	h.SetChatUserDayUsageProvider(func(_ context.Context, from, _ time.Time) ([]models.UserDayUsage, error) {
+		if from.Format("2006-01-02") == "2026-06-01" {
+			return []models.UserDayUsage{{User: "alice@example.com", Day: "2026-06-04", CostUSD: 0.5, PromptTokens: 50, CompletionTokens: 5, Units: 1}}, nil
+		}
+		return nil, nil
+	})
+
+	req := httptest.NewRequest("GET", "/admin/usage/adoption"+query, nil)
+	req.Header.Set("X-API-Key", "admin-key")
+	w := httptest.NewRecorder()
+	h.GetAdoptionReport(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("got %d (body: %s)", w.Code, w.Body.String())
+	}
+	var rep models.AdoptionReport
+	if err := json.Unmarshal(w.Body.Bytes(), &rep); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if len(rep.Daily) != 7 {
+		t.Fatalf("daily trend = %d days, want 7", len(rep.Daily))
+	}
+	assertPeopleOnlyDaily(t, &rep)
+	assertPeopleOnlyTotals(t, &rep)
+}
+
+// assertPeopleOnlyDaily checks the daily trend of the API-key fixture: the
+// keyed tasks' spend counts in each day's figures, never in its headcount.
+func assertPeopleOnlyDaily(t *testing.T, rep *models.AdoptionReport) {
+	t.Helper()
+	// June 2: no person was active, but the keyed tasks' spend is the day's.
+	if d := rep.Daily[1]; d.Day != "2026-06-02" || d.ActiveUsers != 0 || d.Tokens != 550 || d.CostUSD != 0.75 || d.Actions != 2 {
+		t.Errorf("June 2 = %+v, want 0 active users with 550 tokens, 0.75 cost, 2 actions", d)
+	}
+	// June 3: alice, once, beside the keyed task; June 4: alice's chat.
+	if d := rep.Daily[2]; d.Day != "2026-06-03" || d.ActiveUsers != 1 || d.Tokens != 220 || d.Actions != 2 {
+		t.Errorf("June 3 = %+v, want 1 active user with 220 tokens, 2 actions", d)
+	}
+	if d := rep.Daily[3]; d.Day != "2026-06-04" || d.ActiveUsers != 1 {
+		t.Errorf("June 4 = %+v, want 1 active user", d)
+	}
+	// No day counts more people than the whole window does.
+	for _, d := range rep.Daily {
+		if d.ActiveUsers > rep.Totals.ActiveUsers {
+			t.Errorf("%s counts %d active users, more than the window's %d", d.Day, d.ActiveUsers, rep.Totals.ActiveUsers)
+		}
+	}
+}
+
+// assertPeopleOnlyTotals checks the roll-up of the API-key fixture: the keyed
+// spend of either window is listed and totaled but is nobody.
+func assertPeopleOnlyTotals(t *testing.T, rep *models.AdoptionReport) {
+	t.Helper()
+	// The headcounts: alice is the one active person (new: no previous
+	// activity), the keyed spend of either window is nobody; bob is the one
+	// seat not yet active.
+	tot := rep.Totals
+	if tot.ActiveUsers != 1 || tot.PrevActiveUsers != 0 || tot.NewActiveUsers != 1 || tot.RegisteredUsers != 2 {
+		t.Errorf("headcounts = %+v, want 1 active, 0 previous, 1 new of 2 seats", tot)
+	}
+	if len(rep.InactiveUsers) != 1 || rep.InactiveUsers[0].Email != "bob@example.com" {
+		t.Errorf("inactive roster = %+v, want bob only", rep.InactiveUsers)
+	}
+	// The keyed spend is still listed and totaled.
+	if tot.Tokens != 825 || tot.CostUSD != 2.5 || tot.TaskIterations != 4 || tot.PrevTokens != 440 || tot.PrevCostUSD != 2.0 {
+		t.Errorf("totals = %+v, want the keyed spend counted", tot)
+	}
+	var keyed *models.AdoptionUser
+	for i := range rep.Users {
+		if rep.Users[i].User == "" {
+			keyed = &rep.Users[i]
+		}
+	}
+	if keyed == nil || keyed.TaskIterations != 3 || keyed.PromptTokens+keyed.CompletionTokens != 660 || keyed.ActiveDays != 2 {
+		t.Errorf("the keyed spend's row = %+v, want 3 iterations, 660 tokens on 2 days", keyed)
 	}
 }
 

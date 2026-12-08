@@ -261,9 +261,12 @@ function AdoptionTrends({ report }: { report: AdoptionReport }) {
 // trendGridValues — a trend chart's gridlines: its peak and half of it.
 // Integer measures (active users) get an integer mid gridline — "1.5 users"
 // is not a value this chart can show. Dedupe when rounding collapses them.
+// An all-zero series has no gridline: a window whose only activity is spend
+// with no account (an API key's tasks) has no active users, and a "1" line
+// would say otherwise.
 function trendGridValues(values: number[]): number[] {
-  const max = Math.max(...values, 0) || 1;
-  return [...new Set([max, Math.round(max / 2)])].filter((v) => v > 0);
+  const peak = Math.max(...values, 0);
+  return [...new Set([peak, Math.round(peak / 2)])].filter((v) => v > 0);
 }
 
 // TrendColumns — one daily magnitude series as thin columns from a zero
@@ -290,7 +293,10 @@ function TrendColumns({
   const padTop = 16;
   const padBottom = 18;
   const plotH = H - padTop - padBottom;
-  const max = Math.max(...values, 0) || 1;
+  // The real peak names the chart; the scale takes 1 for an all-zero series
+  // (no division by zero), which draws nothing above the baseline.
+  const peak = Math.max(...values, 0);
+  const max = peak || 1;
   const y = (v: number) => padTop + plotH - (v / max) * plotH;
   const gridValues = trendGridValues(values);
   const band = (W - padLeft) / Math.max(days.length, 1);
@@ -301,7 +307,7 @@ function TrendColumns({
       <svg
         className="adoption-trend-svg"
         role="img"
-        aria-label={tr("{0}, {1} days, peak {2}", [title, days.length, fmt(max)])}
+        aria-label={tr("{0}, {1} days, peak {2}", [title, days.length, fmt(peak)])}
         viewBox={`0 0 ${W} ${H}`}
       >
         {/* Gridline values sit in the gutter left of the plot: drawn at the
@@ -392,6 +398,12 @@ function Sparkline({ user, days }: { user: AdoptionUser; days: string[] }) {
   );
 }
 
+// unattributedReason says why the unattributed row has no engagement tier:
+// the tooltip on its "—" and the note under the table.
+function unattributedReason(): string {
+  return tr("Spend with no account, such as a task created with an API key, is not a person and has no engagement tier");
+}
+
 // AdoptionLeaderboard — the per-user audit table, token volume first. Every
 // value the tiles/sparklines sketch is carried here in full.
 function AdoptionLeaderboard({ report }: { report: AdoptionReport }) {
@@ -417,7 +429,9 @@ function AdoptionLeaderboard({ report }: { report: AdoptionReport }) {
         </TableHeader>
         <TableBody>
           {report.users.map((u, i) => {
-            const tier = engagementTier(u.active_days, windowDays);
+            // The unattributed row is spend with no account, not a person, so
+            // it has no engagement tier (nor does it count in any headcount).
+            const tier = u.user ? engagementTier(u.active_days, windowDays) : null;
             return (
               <TableRow key={u.user || "(unattributed)"} data-testid="adoption-row">
                 <TableCell className="usage-num">{i + 1}</TableCell>
@@ -434,8 +448,15 @@ function AdoptionLeaderboard({ report }: { report: AdoptionReport }) {
                 <TableCell className="usage-num">
                   {u.active_days}/{windowDays}
                 </TableCell>
-                <TableCell>
-                  <span className={`adoption-tier adoption-tier-${tier}`}>{tier}</span>
+                <TableCell title={tier ? undefined : unattributedReason()}>
+                  {tier ? (
+                    <span className={`adoption-tier adoption-tier-${tier}`}>{tier}</span>
+                  ) : (
+                    <>
+                      <span aria-hidden="true">—</span>
+                      <span className="sr-only">{tr("No engagement tier")}</span>
+                    </>
+                  )}
                 </TableCell>
                 <TableCell>{formatCredits(u.cost_usd)}</TableCell>
                 <TableCell className="usage-num">{plain.format(u.chat_turns)}</TableCell>
@@ -449,6 +470,14 @@ function AdoptionLeaderboard({ report }: { report: AdoptionReport }) {
       <p className="usage-note">
         {tr("Engagement buckets by share of days active: power ≥ 50%, regular ≥ 20%, light below. Tokens count prompt + completion across chat and scheduled tasks.")}
       </p>
+      {/* The reason for the unattributed row's "—", visible for readers who
+          cannot hover its tooltip (keyboard, touch). */}
+      {report.users.some((u) => !u.user) ? (
+        <p className="usage-note" data-testid="adoption-unattributed-note">
+          <span aria-hidden="true">— </span>
+          {unattributedReason()}
+        </p>
+      ) : null}
     </>
   );
 }

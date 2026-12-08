@@ -3861,7 +3861,7 @@ export interface components {
             /** Format: date-time */
             created_at: string;
         };
-        /** @description One day of the adoption trend: merged cost, prompt+completion tokens, work units (task iterations + chat turns), and distinct active users. */
+        /** @description One day of the adoption trend: merged cost, prompt+completion tokens, work units (task iterations + chat turns), and active users (one per user row, as the totals count them). The empty `user`, spend with no account, is never an active user; its spend still counts in the day's cost, tokens and actions. */
         AdoptionDay: {
             day: string;
             cost_usd: number;

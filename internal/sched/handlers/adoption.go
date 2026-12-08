@@ -171,6 +171,15 @@ type adoptionAccum struct {
 	active []bool
 }
 
+// adoptionPerson reports whether a user key counts toward the adoption
+// headcounts: the active, previous and new users, and each day's active
+// users. The empty user is spend with no account, such as a task created
+// with an API key: it is listed and totaled so no spend disappears, but it
+// isn't a person, so it never counts toward a headcount. Every headcount in
+// buildAdoptionReport asks this one question, so a day can never count
+// someone the totals do not (#2105 QA).
+func adoptionPerson(user string) bool { return user != "" }
+
 // buildAdoptionReport merges the four per-user-per-day row sets (current +
 // previous window, task + chat meter) and the seat roster into the wire
 // report. Pure so the merge/trend/roster logic is unit-testable without HTTP.
@@ -257,13 +266,16 @@ func buildAdoptionReport(
 	}
 	rows := make([]models.AdoptionUser, 0, len(users))
 	for user, a := range users {
+		person := adoptionPerson(user)
 		for i, on := range a.active {
 			if !on {
 				continue
 			}
 			a.row.ActiveDays++
 			a.row.LastActive = days[i]
-			daily[i].ActiveUsers++
+			if person {
+				daily[i].ActiveUsers++
+			}
 		}
 		a.row.CostUSD = a.row.TaskCostUSD + a.row.ChatCostUSD
 		if userPrincipalDeleted(user, accounts) {
@@ -280,11 +292,8 @@ func buildAdoptionReport(
 		totals.CachedTokens += a.row.CachedTokens
 		totals.ChatTurns += a.row.ChatTurns
 		totals.TaskIterations += a.row.TaskIterations
-		// The empty user is spend with no account, such as a task created
-		// with an API key: it is listed and totaled so no spend disappears,
-		// but it isn't a person, so it never counts toward the adoption
-		// headcounts.
-		if user != "" {
+		// Listed and totaled above whoever it is; counted only if a person.
+		if person {
 			totals.ActiveUsers++
 			if _, was := prev[user]; !was {
 				totals.NewActiveUsers++
@@ -307,7 +316,7 @@ func buildAdoptionReport(
 		}
 	}
 	for user, p := range prev {
-		if user != "" {
+		if adoptionPerson(user) {
 			totals.PrevActiveUsers++
 		}
 		totals.PrevCostUSD += p.cost
