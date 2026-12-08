@@ -174,6 +174,8 @@ describe("AdoptionPanel", () => {
     expect(rows[1].textContent).toContain("regular");
     // bob has no previous-window baseline → the "new" chip.
     expect(rows[1].textContent).toContain("new");
+    // Every row is a person, so no note explains an unattributed row.
+    expect(screen.queryByTestId("adoption-unattributed-note")).toBeNull();
 
     // Inactive seats listed by email.
     expect(screen.getByTestId("adoption-inactive").textContent).toContain("carol@example.com");
@@ -206,6 +208,56 @@ describe("AdoptionPanel", () => {
     ]);
     // The sparkline's accessible name carries the same name.
     expect(screen.getByRole("img", { name: /Daily tokens for \(deleted account\) · dave@example\.com/ })).toBeTruthy();
+  });
+
+  // #2105 QA: the unattributed row is spend with no account, such as a task
+  // created with an API key. It is not a person, so it gets no engagement
+  // tier, while a person active on as many days does.
+  it("gives the unattributed row no engagement tier", async () => {
+    mockReport(
+      report({
+        users: [
+          user({ user: "", prompt_tokens: 500, daily_tokens: [200, 300, 0], active_days: 2 }),
+          user({ user: "alice@example.com", prompt_tokens: 100, daily_tokens: [50, 50, 0], active_days: 2 }),
+        ],
+      }),
+    );
+    render(<AdoptionPanel />);
+    const rows = await screen.findAllByTestId("adoption-row");
+    const engagement = rows.map((r) => r.querySelectorAll("td")[6]);
+    expect(rows[0].querySelectorAll("td")[1].textContent).toBe("(unattributed)");
+    expect(engagement[0].querySelector(".adoption-tier")).toBeNull();
+    expect(engagement[0].querySelector("[aria-hidden='true']")?.textContent).toBe("—");
+    // A screen reader reads words, not the dash; a pointer gets the reason.
+    expect(engagement[0].querySelector(".sr-only")?.textContent).toBe("No engagement tier");
+    expect(engagement[0].getAttribute("title")).toMatch(/not a person/);
+    expect(engagement[1].textContent).toBe("power");
+    expect(engagement[1].getAttribute("title")).toBeNull();
+    // The reason is also written under the table, for keyboard and touch.
+    expect(screen.getByTestId("adoption-unattributed-note").textContent).toMatch(/not a person and has no engagement tier/);
+  });
+
+  // #2105 QA: a window whose only activity is spend with no account has
+  // tokens but no active user. The active-users chart says its peak is 0 and
+  // draws no gridline, instead of a "1" line beside a 0 tile.
+  it("draws no active-user gridline for a window with only unattributed spend", async () => {
+    mockReport(
+      report({
+        users: [user({ user: "", prompt_tokens: 500, daily_tokens: [200, 300, 0], active_days: 2 })],
+        daily: [
+          { day: "2026-06-01", cost_usd: 0.2, tokens: 200, actions: 1, active_users: 0 },
+          { day: "2026-06-02", cost_usd: 0.3, tokens: 300, actions: 1, active_users: 0 },
+          { day: "2026-06-03", cost_usd: 0, tokens: 0, actions: 0, active_users: 0 },
+        ],
+      }),
+    );
+    render(<AdoptionPanel />);
+    const users = await screen.findByRole("img", { name: "Active users per day, 3 days, peak 0" });
+    expect(users.querySelectorAll("[data-testid='usage-grid-label']")).toHaveLength(0);
+    expect([...users.querySelectorAll("rect.usage-bar-fill")].every((r) => r.getAttribute("height") === "0")).toBe(true);
+    // The tokens chart still shows the day's spend.
+    const tokens = screen.getByRole("img", { name: "Tokens per day, 3 days, peak 300" });
+    expect(tokens.querySelectorAll("[data-testid='usage-grid-label']").length).toBeGreaterThan(0);
   });
 
   it("hides the seat roster when the accounts source is not wired", async () => {

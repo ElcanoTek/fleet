@@ -574,13 +574,22 @@ The handler (`internal/sched/handlers/adoption.go`) queries **both windows** —
   and current-vs-previous cost/token totals.
 
 The unattributed (empty) user is listed and totaled — spend never disappears
-— but never counts toward the adoption headcounts. A user that is not among
+— but never counts toward the adoption headcounts: the active, previous and
+new users in `totals`, and each day's `active_users` in `daily` (the "Active
+users per day" chart), whose cost, tokens and actions still include its spend.
+One predicate, `adoptionPerson`, answers "is this a person" for all of them,
+so a day cannot count someone the totals leave out: a day whose only activity
+is tasks created with an API key has tokens and cost but no active user. The
+tab gives its leaderboard row no engagement tier (a **—**, its reason in a
+tooltip and in a note under the table) for the same reason, and an
+active-users chart whose peak is 0 draws no gridline. A user that is not among
 the seats (every account) is a deleted account — its task spend under the
 account id, its chat spend under its email — and its row carries `label`
 `(deleted account)` and `principal_deleted: true`, shown translated in the tab
 and as the CSV's last column, `label` (#2105). Its rows still count toward
 the active users, as before: one per row, so an account deleted with both
-task and chat spend in the window counts twice.
+task and chat spend in the window counts twice, and so does a day on which it
+did both.
 
 ### The endpoint
 

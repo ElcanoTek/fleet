@@ -140,7 +140,10 @@ type AdoptionSeat struct {
 
 // AdoptionDay is one day of the report-level activity trend: merged cost,
 // prompt+completion tokens, work units (task iterations + chat turns), and
-// how many distinct users were active that day.
+// how many of the report's users were active that day (one per user row, as
+// the totals count them). Like the totals' headcounts, ActiveUsers never
+// counts the empty user (spend with no account), whose cost, tokens and work
+// units still count in the day's other figures.
 type AdoptionDay struct {
 	Day         string  `json:"day"`
 	CostUSD     float64 `json:"cost_usd"`
