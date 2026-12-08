@@ -1206,8 +1206,10 @@ var MaxAdminQueuedInputs = 20
 
 // AdminMoveChatToBin deletes a chat into the recycle bin, in one transaction
 // under the chat's row lock: it pauses every active patrol and timer in the
-// chat, whoever owns it (a fire in flight is revoked, their queued turns are
-// cancelled), then tombstones the chat (deleted_at = now()). Nothing can be
+// chat, whoever owns it, as archiving does (pauseConversationSchedulesTx: a
+// fire in flight on any of them is revoked, a paused one's Run now included,
+// and their runs not yet started are cancelled), cancels every other input
+// still queued, then tombstones the chat (deleted_at = now()). Nothing can be
 // created or resumed in between, because both need the same lock. The
 // tombstone purge removes it AdminRecycleBinDays later unless it is restored.
 // This tombstones whatever FLEET_CONVERSATION_SOFT_DELETE says: an
@@ -1225,16 +1227,16 @@ func (s *Store) AdminMoveChatToBin(ctx context.Context, convID, notice string) (
 		return 0, err
 	}
 	now := time.Now().Unix()
-	res, err := tx.ExecContext(ctx,
-		`UPDATE `+chatSchedulesTable+`
-		    SET status = 'paused', updated_at = $2,
-		        lease_owner = NULL, lease_expires_at = NULL, fire_id = NULL,
-		        fire_trigger = NULL, fire_run_number = NULL, fire_failures = 0
-		  WHERE conversation_id = $1 AND status = 'active'`, convID, now)
+	// The archive's pause, not a copy of it: it also revokes a Run now on an
+	// already-paused patrol or timer, whose settle would otherwise count the
+	// turn cancelled below or cancel the schedule a restore gives back, and
+	// it cancels a patrol run the queue has claimed but not launched.
+	paused, err := pauseConversationSchedulesTx(ctx, tx, convID, now)
 	if err != nil {
 		return 0, err
 	}
-	paused, _ := res.RowsAffected()
+	// Unlike an archive, the move also cancels every other input still
+	// queued in the chat, whatever its mode.
 	if _, err := tx.ExecContext(ctx,
 		`UPDATE chat_input_queue SET state = 'cancelled', updated_at = $1
 		  WHERE conversation_id = $2 AND state = 'queued'`, now, convID); err != nil {
@@ -1252,7 +1254,7 @@ func (s *Store) AdminMoveChatToBin(ctx context.Context, convID, notice string) (
 		convID, now); err != nil {
 		return 0, err
 	}
-	return int(paused), tx.Commit()
+	return paused, tx.Commit()
 }
 
 // AdminRestoreChat takes a chat out of the recycle bin. Its patrols stay

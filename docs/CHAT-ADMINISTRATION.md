@@ -219,7 +219,9 @@ view and pinned notes are [ADR-0117](adr/0117-helping-a-chats-people.md)). Opera
 ### Deleting chats ([ADR-0116](adr/0116-admin-chat-delete-recycle-bin.md))
 
 - **Delete → recycle bin.** The chat stops, every patrol and timer in it is
-  paused and it is tombstoned, in one transaction. Sharing, participants and
+  paused as an archive pauses them (a Run now in flight on one already
+  paused is stopped too, so the restore finds it paused and its run
+  uncounted) and it is tombstoned, in one transaction. Sharing, participants and
   their paused patrols are left as they were, so a restore gives the chat
   back whole. It is restorable for 30 days, then purged.
 - **Restore.** The chat comes back, with its patrols still paused.
