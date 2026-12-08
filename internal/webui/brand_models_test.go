@@ -431,9 +431,17 @@ func TestCatwalkSharedFetch(t *testing.T) {
 	for hits.Load() == 0 && time.Now().Before(deadline) {
 		time.Sleep(5 * time.Millisecond)
 	}
-	// The mutex is free while the fetch is in flight.
-	if !m.mu.TryLock() {
-		t.Fatal("catwalk cache mutex held across the fetch")
+	// The mutex is free while the fetch is in flight. A caller still joining
+	// the fetch holds it for a moment (loadCatwalk's check of the cache), so
+	// one TryLock can meet it on a busy runner; it must come free while the
+	// fetch is still held open, which it never would if it were held across
+	// the fetch.
+	deadline = time.Now().Add(5 * time.Second)
+	for !m.mu.TryLock() {
+		if time.Now().After(deadline) {
+			t.Fatal("catwalk cache mutex held across the fetch")
+		}
+		time.Sleep(time.Millisecond)
 	}
 	m.mu.Unlock()
 	// A caller that gives up returns its own context error promptly.
