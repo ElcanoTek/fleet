@@ -1096,6 +1096,87 @@ func TestArchiveStopsRunNowOnPausedSchedule(t *testing.T) {
 	wantNoTurn("claimed after archive", conv.ID, runNow(sc))
 }
 
+// Moving a chat to the recycle bin revokes a Run now on a paused patrol or
+// timer, as archiving does. The fire holds a lease on a row the move does not
+// pause; left in place, its settle would count a turn the move cancelled (run
+// count, a "queued" history row, a timer completed that never ran), or, with
+// the chat gone at delivery, cancel the schedule. A restore must give the
+// schedule back paused, as it was.
+func TestRecycleBinStopsRunNowOnPausedSchedule(t *testing.T) {
+	t.Parallel()
+	s, dsn := newTestStoreDSN(t)
+	const owner = "binrunnow@elcanotek.com"
+	seedAccount(t, s, owner)
+	ctx := context.Background()
+	sd := openSchedOn(t, dsn)
+	paused := ChatScheduleStatusPaused
+
+	cases := []struct {
+		name string
+		in   ChatScheduleInput
+		// deliverFirst queues the Run now's turn before the move, so the
+		// move cancels it; otherwise the delivery comes after the move.
+		deliverFirst bool
+	}{
+		{"timer delivered before the move", ChatScheduleInput{Prompt: "ping", DurationSeconds: 600}, true},
+		{"patrol delivered before the move", ChatScheduleInput{Prompt: "check", CronExpr: "0 9 * * *"}, true},
+		{"timer delivered after the move", ChatScheduleInput{Prompt: "ping", DurationSeconds: 600}, false},
+		{"patrol delivered after the move", ChatScheduleInput{Prompt: "check", CronExpr: "0 9 * * *"}, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			conv, err := s.CreateConversation(ctx, owner, tc.name, "victoria", "", false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			tc.in.ConversationID, tc.in.UserEmail = conv.ID, owner
+			sc, err := s.CreateChatSchedule(ctx, tc.in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.UpdateChatSchedule(ctx, owner, conv.ID, sc.ID, ChatSchedulePatch{Status: &paused}); err != nil {
+				t.Fatal(err)
+			}
+			fire, err := sd.ClaimChatScheduleNow(ctx, sc.ID, time.Now(), time.Minute)
+			if err != nil {
+				t.Fatalf("Run now claim: %v", err)
+			}
+			var d models.ChatScheduleDelivery
+			if tc.deliverFirst {
+				if d, err = s.DeliverChatScheduleFire(ctx, fire, 20); err != nil || d.Outcome != models.ChatScheduleQueued {
+					t.Fatalf("deliver = %+v, %v; want queued", d, err)
+				}
+			}
+			if _, err := s.AdminMoveChatToBin(ctx, conv.ID, ""); err != nil {
+				t.Fatal(err)
+			}
+			if tc.deliverFirst {
+				if got := inputByID(t, s, conv.ID, d.InputID); got.State != InputStateCancelled {
+					t.Fatalf("Run now turn after the move is %q, want cancelled", got.State)
+				}
+			} else if d, err = s.DeliverChatScheduleFire(ctx, fire, 20); err != nil {
+				t.Fatalf("deliver after the move: %v", err)
+			}
+			if settled, err := sd.SettleChatScheduleFire(ctx, fire, d, time.Now()); err != nil || settled {
+				t.Fatalf("settle of %s = %v, %v; want the fire revoked by the move", d.Outcome, settled, err)
+			}
+			if err := s.AdminRestoreChat(ctx, conv.ID); err != nil {
+				t.Fatal(err)
+			}
+			got, err := s.ListChatSchedules(ctx, owner, conv.ID, true)
+			if err != nil || len(got) != 1 {
+				t.Fatalf("schedules after restore = %+v, %v", got, err)
+			}
+			if got[0].Status != ChatScheduleStatusPaused || got[0].RunCount != 0 {
+				t.Fatalf("after restore the schedule is %q with %d runs; want paused with none", got[0].Status, got[0].RunCount)
+			}
+			if runs, err := sd.ListChatScheduleRuns(ctx, sc.ID, 10); err != nil || len(runs) != 0 {
+				t.Fatalf("run history = %+v, %v; want nothing recorded", runs, err)
+			}
+		})
+	}
+}
+
 // A run a drain has claimed but not launched yet is cancelled by an archive or
 // a pause, as a waiting one is. The claim moves the row off 'queued' without
 // taking the chat's or the schedule's lock, so a run claimed a moment before,
@@ -1158,6 +1239,10 @@ func TestArchiveAndPauseCancelClaimedPatrolRun(t *testing.T) {
 		}},
 		{"pause", func(conv Conversation, patrol ChatSchedule) error {
 			_, err := s.UpdateChatSchedule(ctx, owner, conv.ID, patrol.ID, ChatSchedulePatch{Status: &paused})
+			return err
+		}},
+		{"recycle bin", func(conv Conversation, _ ChatSchedule) error {
+			_, err := s.AdminMoveChatToBin(ctx, conv.ID, "")
 			return err
 		}},
 	}

@@ -157,8 +157,10 @@ func cancelUnstartedPatrolRunsTx(ctx context.Context, tx *sql.Tx, convID, runsLi
 // pauseConversationSchedulesTx pauses every active schedule in a chat, whoever
 // owns it, with the same effects as an owner's pause (UpdateChatSchedule): a
 // fire in flight is revoked and the schedules' runs not yet started are
-// cancelled (cancelUnstartedPatrolRunsTx). The caller holds the
-// conversation's row lock. It returns how many it paused.
+// cancelled (cancelUnstartedPatrolRunsTx). An archive (SetArchived) and a move
+// to the recycle bin (AdminMoveChatToBin) both stop a chat's schedules with
+// it. The caller holds the conversation's row lock. It returns how many it
+// paused.
 func pauseConversationSchedulesTx(ctx context.Context, tx *sql.Tx, convID string, nowUnix int64) (int, error) {
 	res, err := tx.ExecContext(ctx,
 		`UPDATE `+chatSchedulesTable+`
@@ -171,7 +173,8 @@ func pauseConversationSchedulesTx(ctx context.Context, tx *sql.Tx, convID string
 	// Fires are revoked on every schedule in the chat, not only the ones just
 	// paused: a Run now on an already-paused patrol holds a fire too, and its
 	// delivery, or its retry after a deferral or a failure, would otherwise
-	// queue a turn in the archived chat.
+	// queue a turn in the archived chat, and its settle would count a turn
+	// the recycle bin cancelled (or, the chat gone, cancel the schedule).
 	if _, err := tx.ExecContext(ctx,
 		`UPDATE `+chatSchedulesTable+`
 		    SET lease_owner = NULL, lease_expires_at = NULL, fire_id = NULL,
