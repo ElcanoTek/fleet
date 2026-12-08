@@ -228,6 +228,59 @@ func TestChatsSend_PrintsItsOwnTurnsReply(t *testing.T) {
 	}
 }
 
+// The queued message's queue row can disappear after the request is done:
+// the chat is permanently deleted, its owner's account is deleted, or the
+// retention sweep purges the finished row. The request then reads back with
+// an input id and no input state. That is an ending, not "still queued", so
+// --wait stops and reports it instead of polling until --timeout.
+func TestChatsSend_WaitEndsWhenTheQueuedMessageIsGone(t *testing.T) {
+	f := withFakeChatsStore(t)
+	f.reply = "Published 23 rows."
+	base := store.AdminRequest{ID: "req-1", Kind: store.AdminRequestMessage, ConversationID: f.chat.ID, CreatedAt: 99}
+	pending, queued, gone := base, base, base
+	pending.State = store.AdminRequestPending
+	queued.State, queued.Result, queued.InputID, queued.InputState = store.AdminRequestDone, "queued", "input-1", store.InputStateQueued
+	gone.State, gone.Result, gone.InputID = store.AdminRequestDone, "queued", "input-1"
+	f.polls = []store.AdminRequest{pending, queued, gone}
+
+	var out, errW bytes.Buffer
+	code := chatsRequest(store.AdminRequestMessage, []string{"dfe4adc7", "--message", "publish", "--reason", "seed", "--wait", "--timeout", "200ms"}, strings.NewReader(""), &out, &errW)
+	if code != 0 {
+		t.Fatalf("code %d: %s %s", code, out.String(), errW.String())
+	}
+	if strings.Contains(errW.String(), "timed out") {
+		t.Fatalf("--wait polled until its timeout:\n%s", errW.String())
+	}
+	if f.pollN != len(f.polls) {
+		t.Fatalf("polled %d times, want %d (stop at the first poll that shows the row gone)", f.pollN, len(f.polls))
+	}
+	if !strings.Contains(errW.String(), "the queued message is gone") || strings.Contains(errW.String(), "done: queued") {
+		t.Fatalf("progress does not say the message is gone:\n%s", errW.String())
+	}
+	if !strings.Contains(out.String(), "turn:     input input-1, gone (purged)") || strings.Contains(out.String(), "reply:") {
+		t.Fatalf("output:\n%s", out.String())
+	}
+}
+
+// A done message's wait ends once its queue row can no longer change: it
+// finished, it was cancelled, or it is gone. A row still waiting, running or
+// steered into a running turn keeps the wait going.
+func TestRequestFinished_DoneMessageEndsWhenItsRowCannotChange(t *testing.T) {
+	for state, want := range map[string]bool{
+		store.InputStateQueued:    false,
+		store.InputStateRunning:   false,
+		store.InputStateInjected:  false,
+		store.InputStateCompleted: true,
+		store.InputStateCancelled: true,
+		"":                        true,
+	} {
+		r := store.AdminRequest{Kind: store.AdminRequestMessage, State: store.AdminRequestDone, InputID: "input-1", InputState: state}
+		if got := requestFinished(r); got != want {
+			t.Errorf("input state %q: finished = %v, want %v", state, got, want)
+		}
+	}
+}
+
 func TestChatsRequest_RefusalsAndFailure(t *testing.T) {
 	f := withFakeChatsStore(t)
 	run := func(kind string, args ...string) int {
