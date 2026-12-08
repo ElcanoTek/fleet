@@ -59,6 +59,56 @@ row `truncate` cuts it with no ellipsis at all. Equal columns of such words
 (`grid-cols-7`) are sized `minmax(min-content, 1fr)` instead, so a column is
 at least as wide as its word (the Launchpad's step bar).
 
+### Wide tables
+
+Added after the November audit (#2105 QA round). A table wider than its box
+scrolls sideways inside it, and the column that names each row must not
+scroll away with the rest: on Spend & Budgets grouped by API key the names
+left the screen and only the last characters of a key stayed in view. A table
+whose rows are named by one column passes `pinnedColumn` (and a
+`scrollLabel`) to `Table`, and `pinned` to that column's `TableHead` and
+`TableCell`s (`web/src/components/ui/table.tsx`; the look is "Pinned table
+column" in `globals.css`):
+
+- The column stays at the box's start edge over an opaque surface (the box
+  takes the same surface, so the column is not a stripe on the panel's
+  gradient), and a shade along its far edge appears once rows are scrolled
+  under it. The edges are logical (`inset-inline-start`), so it sticks to the
+  right in a right-to-left box; the shade's fade flips for a right-to-left
+  language (the build compiles `:dir(rtl)` to `:lang()`).
+- Its content block is at most 40% of the box (18rem at most; with the
+  cell's padding the column is about half a phone-width box). The limits sit
+  on a block inside the cell, because a table cell does not reliably honour
+  `min-width` and `max-width`. Nothing in the column is cut short or
+  clipped, so all of a value stays readable on a touch screen, where a
+  `title` never shows, and a badge after it and a link's focus ring stay in
+  view. The cell keeps its own wrapping within the cap, so pinning never
+  makes the column wider than it was and a table that fitted still fits: in
+  a `whitespace-normal` cell (a key's "name · id", our parenthesised labels)
+  the value wraps between words as before; a value the cell keeps on one
+  line (the default: a date, an email, a chat or task title) stays on one
+  line up to the cap, however little room the table has, and wraps beyond
+  it. A date or week key is one of those: in a `whitespace-normal` cell,
+  "2026-11-30" broke at its hyphen, so grouped by day or week the usage cell
+  drops `whitespace-normal`. Past the cap, a word splits only where that word
+  alone is wider than the column.
+- While the table overflows, its box is a focusable group named by
+  `scrollLabel` ("{heading}, scrolls sideways"), so the keyboard can scroll a
+  table that has no link or button in it; a table that fits is no tab stop.
+- The column that names the rows need not be the first: the Team Adoption
+  leaderboard pins User (after the rank) and Budgets pins Principal (after the
+  scope); the columns before it scroll under it.
+
+Pinned: every table on /analytics (usage, budgets, model breakdown, top
+chats, top tasks, user signals, adoption leaderboard), the SLA report, and
+Settings → Admin's prompt-cache tables. Not pinned: Recent tasks (it turns
+into cards below 720px and shades its scrolled edges; its rows are buttons
+with tinted states), the Task sweep table (its naming column is third, after
+a selection checkbox the pinned column would cover) and Settings → Admin →
+Users' account list (it fits from 390px; at 320px in Spanish and Portuguese
+only its two count columns scroll, and its user column, with badges and a
+second line, would not fit in 40% of that box).
+
 ### Forms
 
 - `FormActions` (`web/src/app/settings/ui/atoms.tsx`) is the footer of a
@@ -131,6 +181,19 @@ at least as wide as its word (the Launchpad's step bar).
   A value may be cut short where its box truncates it, or broken to fit.
 - `web/src/app/radioGroups.test.ts`: every `role="radio"` has the shared
   radio-group keys and Tab stop.
+- `web/e2e/mocked/table-pinned-column.spec.ts`: every pinned table above at
+  390, 768, 1280 and 1920px, in English, Spanish and Portuguese, with short
+  and long names; scrolled to its end, the pinned header and cells sit at the
+  box's start edge, wholly inside it, with nothing painted over them, on an
+  opaque background, at most half the box wide, with no value cut short and
+  no link's focus ring clipped; the pinned column is never wider than
+  without the pinned cells' width rules, and a table that fits without them
+  fits with them; the usage table with long key names overflows
+  at every width; the page does not scroll sideways; a date in the first
+  column is one line; and axe finds nothing in the tables at phone width in
+  either theme. Each view is also measured in a desktop window opened at
+  1280px, where the navigation rail starts open.
+  `web/src/components/ui/table.test.tsx` pins the markup and scroll state.
 
 ## Deviations
 
@@ -138,7 +201,8 @@ at least as wide as its word (the Launchpad's step bar).
   (`web/src/components/ui/switch.tsx`: a larger touch target;
   `web/src/components/ui/tabs.tsx`: a focus ring that renders). They are not
   in `flag.lock`, so a later `npx shadcn add` would overwrite them; both
-  should go upstream to Flag.
+  should go upstream to Flag. `web/src/components/ui/table.tsx` was edited
+  the same way for the pinned column (above), and should go upstream too.
 - Dashboard view between 640 and 767px no longer shows the mark beside the
   title or the Esc keycap on Exit: that is the room the status needs to stay
   whole in Spanish and Portuguese. Escape still exits.

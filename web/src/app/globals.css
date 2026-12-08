@@ -2841,6 +2841,82 @@ button {
 .table-wrapper {
   overflow-x: auto;
 }
+/* Pinned table column (Table `pinnedColumn`, TableHead/TableCell `pinned`;
+   web/src/components/ui/table.tsx). A wide table scrolls sideways in its own
+   box; the column that names each row stays at the box's start edge so a
+   scrolled row can still be told apart. The box and the pinned cells share
+   one opaque surface, so nothing scrolled under the column shows through and
+   the column does not read as a stripe on the panel's gradient. */
+[data-slot="table-container"][data-pinned-column] {
+  /* The cap below is a share of this box (cqi), not of the screen. */
+  container-type: inline-size;
+  --table-pin-surface: var(--color-surface-1);
+  /* The same edge cue as Recent tasks' frame: a light band on the dark
+     theme, where a dark fade could not be seen, and a dark one on light. */
+  --table-pin-shade: rgb(255 255 255 / 0.16);
+  background-color: var(--table-pin-surface);
+}
+:root[data-theme="light"] [data-slot="table-container"][data-pinned-column] {
+  --table-pin-shade: rgb(18 18 44 / 0.2);
+}
+[data-slot="table-container"][data-pinned-column] [data-pinned] {
+  position: sticky;
+  inset-inline-start: 0;
+  /* Above anything positioned in the cells that scroll under it. */
+  z-index: 1;
+  background-color: var(--table-pin-surface);
+}
+/* A clickable row's hover tint, laid over the pinned cell's surface. */
+[data-slot="table-container"][data-pinned-column]
+  [data-slot="table-row"][data-interactive]:hover
+  > [data-pinned] {
+  background-image: linear-gradient(var(--color-overlay-soft), var(--color-overlay-soft));
+}
+/* The width limits sit on a block inside the cell (TableCell adds it), since
+   a table cell does not reliably honour them. The block is never wider than
+   40% of the box (18rem at most; with the cell's padding the column is about
+   half the box on a phone), so on a phone it leaves the other columns room.
+   Nothing in it is cut short or clipped: all of a value stays readable on a
+   touch screen, where a title never shows, and a badge after it and a link's
+   focus ring stay in view. The cell keeps its own wrapping within the cap,
+   so pinning never makes the column wider than it was: a value in a
+   `whitespace-normal` cell ("wrap") wraps between words as before; a value
+   the cell keeps on one line ("line": a date, an email, a title) stays on
+   one line up to the cap, however little room the table has (squeezed,
+   "2026-11-30" broke at its hyphen), and wraps beyond it. Past the cap a
+   word splits only where that word alone is wider than the column (ids and
+   emails have no spaces); a label of ours such as "(unattributed)" is
+   narrower and is never split. */
+[data-slot="table-cell-pin"] {
+  max-width: 18rem;
+  max-width: min(18rem, 40cqi);
+  overflow-wrap: break-word;
+}
+[data-pinned="line"] > [data-slot="table-cell-pin"] {
+  width: max-content;
+  white-space: normal;
+}
+/* The shade along the pinned column's far edge, shown once the table is
+   scrolled and columns are hidden under it. */
+[data-slot="table-container"][data-pinned-column] [data-pinned]::after {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 100%;
+  width: 0.75rem;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity var(--transition-fast);
+  background: linear-gradient(to right, var(--table-pin-shade), transparent);
+}
+/* The build compiles :dir(rtl) to the right-to-left languages (:lang), so
+   this flip follows the page's language. */
+[data-slot="table-container"][data-pinned-column] [data-pinned]:dir(rtl)::after {
+  background: linear-gradient(to left, var(--table-pin-shade), transparent);
+}
+[data-slot="table-container"][data-scrolled] [data-pinned]::after {
+  opacity: 1;
+}
 /* Default styling for raw markdown/GenUI tables. Kept in @layer base (and
    excluded from @flag/table primitives whose row borders live on <tr>) so
    Tailwind utilities (`text-right`, `text-center`, cell padding, last-row

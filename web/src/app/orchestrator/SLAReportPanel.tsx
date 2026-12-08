@@ -92,10 +92,15 @@ export function SLAReportPanel() {
 function SLATable({ report }: { report: SLAReport }) {
   return (
     <div className="table-wrapper">
-      <Table id="slaReportTable" data-testid="sla-report-table">
+      <Table
+        id="slaReportTable"
+        data-testid="sla-report-table"
+        pinnedColumn
+        scrollLabel={tr("{0}, scrolls sideways", [tr("SLA Report")])}
+      >
         <TableHeader>
           <TableRow>
-            <TableHead>{tr("Task")}</TableHead>
+            <TableHead pinned>{tr("Task")}</TableHead>
             <TableHead>{tr("Expected")}</TableHead>
             <TableHead>{tr("p50 actual")}</TableHead>
             <TableHead>{tr("p95 actual")}</TableHead>
@@ -110,7 +115,7 @@ function SLATable({ report }: { report: SLAReport }) {
               row.breach_rate_pct >= 50 ? "fail" : row.breach_rate_pct > 0 ? "warn" : "ok";
             return (
               <TableRow key={row.task_name} data-testid="sla-report-row">
-                <TableCell className="prompt-cell whitespace-normal" title={row.task_name}>{row.task_name}</TableCell>
+                <TableCell pinned className="prompt-cell whitespace-normal" title={row.task_name}>{row.task_name}</TableCell>
                 <TableCell>{row.expected_minutes}{tr("m")}</TableCell>
                 <TableCell>{formatFixed(row.p50_actual_minutes, 1)}{tr("m")}</TableCell>
                 <TableCell>{formatFixed(row.p95_actual_minutes, 1)}{tr("m")}</TableCell>

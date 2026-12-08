@@ -216,6 +216,9 @@ keeps what you last chose on it (its **Range**, **Group by**, **Measure** and
 **Rank by** choices, and a **New budget** you have not saved yet) when you
 switch to another tab and come back. Reloading the page, or leaving
 **Analytics** and opening it again, starts every tab from its defaults.
+A table too wide for the window scrolls sideways, and the column that names
+each row (the group, model, chat, task or user) stays at its edge, so you can
+still tell the rows apart.
 
 On **Models & Cost**, two cards compare included (zero-cost) models with billed
 ones for the range you pick. Tokens on models marked **No price data** in the

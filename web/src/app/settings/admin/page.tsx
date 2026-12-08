@@ -360,10 +360,14 @@ export default function AdminOverviewPage() {
                 <div className="mb-1.5 text-[0.68rem] font-bold uppercase tracking-[0.08em] text-[var(--color-text-muted)]">
                   {tr("By date (last 14 days, UTC)")}
                 </div>
-                <Table className="text-[0.78rem]">
+                <Table
+                  className="text-[0.78rem]"
+                  pinnedColumn
+                  scrollLabel={tr("{0}, scrolls sideways", [tr("By date (last 14 days, UTC)")])}
+                >
                   <TableHeader>
                     <TableRow className="text-[0.68rem] tracking-[0.06em]">
-                      <TableHead className="h-8 py-1.5 pr-3">{tr("Date")}</TableHead>
+                      <TableHead pinned className="h-8 py-1.5 pr-3">{tr("Date")}</TableHead>
                       <TableHead className="h-8 px-2 py-1.5 text-right">{tr("Turns")}</TableHead>
                       <TableHead className="h-8 px-2 py-1.5 text-right">{tr("Prompt tok")}</TableHead>
                       <TableHead className="h-8 px-2 py-1.5 text-right">{tr("Cached")}</TableHead>
@@ -378,7 +382,7 @@ export default function AdminOverviewPage() {
                         data-testid={`cache-day-${d.day}`}
                         className="border-[var(--color-border-subtle)] text-[var(--color-text-secondary)]"
                       >
-                        <TableCell className="py-1.5 pr-3 font-[family-name:var(--font-code)] text-[var(--color-text-primary)]">
+                        <TableCell pinned className="py-1.5 pr-3 font-[family-name:var(--font-code)] text-[var(--color-text-primary)]">
                           {d.day}
                         </TableCell>
                         <TableCell className="px-2 py-1.5 text-right tabular-nums">{d.turns}</TableCell>
@@ -406,10 +410,14 @@ export default function AdminOverviewPage() {
                 <div className="mb-1.5 text-[0.68rem] font-bold uppercase tracking-[0.08em] text-[var(--color-text-muted)]">
                   {tr("By user (all-time average)")}
                 </div>
-                <Table className="text-[0.78rem]">
+                <Table
+                  className="text-[0.78rem]"
+                  pinnedColumn
+                  scrollLabel={tr("{0}, scrolls sideways", [tr("By user (all-time average)")])}
+                >
                   <TableHeader>
                     <TableRow className="text-[0.68rem] tracking-[0.06em]">
-                      <TableHead className="h-8 py-1.5 pr-3">{tr("User")}</TableHead>
+                      <TableHead pinned className="h-8 py-1.5 pr-3">{tr("User")}</TableHead>
                       <TableHead className="h-8 px-2 py-1.5 text-right">{tr("Turns")}</TableHead>
                       <TableHead className="h-8 px-2 py-1.5 text-right">{tr("Prompt tok")}</TableHead>
                       <TableHead className="h-8 px-2 py-1.5 text-right">{tr("Cached")}</TableHead>
@@ -432,7 +440,7 @@ export default function AdminOverviewPage() {
                           data-testid={`cache-user-${u.email}`}
                           className="border-[var(--color-border-subtle)] text-[var(--color-text-secondary)]"
                         >
-                          <TableCell className="py-1.5 pr-3 text-[var(--color-text-primary)]">
+                          <TableCell pinned className="py-1.5 pr-3 text-[var(--color-text-primary)]">
                             {u.email}
                           </TableCell>
                           <TableCell className="px-2 py-1.5 text-right tabular-nums">{u.total_turns}</TableCell>

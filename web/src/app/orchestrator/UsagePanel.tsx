@@ -337,11 +337,16 @@ function BudgetsSection() {
           {tr("No budgets configured. A per-principal rolling budget (soft alert / hard refusal per day, week, or month) refuses new task creation when the window is exhausted.")}
         </p>
       ) : (
-        <Table data-testid="budgets-table" containerClassName="table-wrapper">
+        <Table
+          data-testid="budgets-table"
+          containerClassName="table-wrapper"
+          pinnedColumn
+          scrollLabel={tr("{0}, scrolls sideways", [tr("Budgets")])}
+        >
           <TableHeader>
             <TableRow>
               <TableHead>{tr("Scope")}</TableHead>
-              <TableHead>{tr("Principal")}</TableHead>
+              <TableHead pinned>{tr("Principal")}</TableHead>
               <TableHead>{tr("Window")}</TableHead>
               <TableHead>{tr("Spend")}</TableHead>
               <TableHead>{tr("Soft / hard (credits)")}</TableHead>
@@ -354,7 +359,7 @@ function BudgetsSection() {
             {budgets.map((b) => (
               <TableRow key={b.id} data-testid="budget-row">
                 <TableCell>{budgetScopeLabel(b.scope)}</TableCell>
-                <TableCell className="prompt-cell whitespace-normal" title={b.principal_id}>
+                <TableCell pinned className="prompt-cell whitespace-normal" title={b.principal_id}>
                   {budgetPrincipalName(b)}
                 </TableCell>
                 <TableCell>{budgetWindowLabel(b.window)}</TableCell>
@@ -843,11 +848,18 @@ function UsageColumns({ report, measure }: { report: UsageReport; measure: Usage
 // hover required.
 function UsageTable({ report }: { report: UsageReport }) {
   const groupLabel = GROUP_OPTIONS.find((o) => o.value === report.group_by)?.label ?? tr("Bucket");
+  // A day or week ("2026-11-30") stays on one line; a name wraps as before.
+  const dateKeys = report.group_by === "day" || report.group_by === "week";
   return (
-    <Table data-testid="usage-table" containerClassName="table-wrapper">
+    <Table
+      data-testid="usage-table"
+      containerClassName="table-wrapper"
+      pinnedColumn
+      scrollLabel={tr("{0}, scrolls sideways", [tr("Usage & Spend")])}
+    >
       <TableHeader>
         <TableRow>
-          <TableHead>{groupLabel}</TableHead>
+          <TableHead pinned>{groupLabel}</TableHead>
           <TableHead>{tr("Cost")}</TableHead>
           <TableHead>{tr("Task cost")}</TableHead>
           <TableHead>{tr("Chat cost")}</TableHead>
@@ -863,7 +875,11 @@ function UsageTable({ report }: { report: UsageReport }) {
       <TableBody>
         {report.buckets.map((b) => (
           <TableRow key={b.key} data-testid="usage-row">
-            <TableCell className="prompt-cell whitespace-normal" title={bucketDisplayName(b, report.group_by)}>
+            <TableCell
+              pinned
+              className={dateKeys ? "prompt-cell" : "prompt-cell whitespace-normal"}
+              title={bucketDisplayName(b, report.group_by)}
+            >
               {bucketDisplayName(b, report.group_by)}
             </TableCell>
             <TableCell>{formatCredits(b.cost_usd)}</TableCell>
