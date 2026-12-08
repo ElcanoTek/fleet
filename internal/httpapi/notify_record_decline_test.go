@@ -50,14 +50,23 @@ func TestRecordAction_DeclinesWhatStagingMustDecide(t *testing.T) {
 		{
 			name:      "administrator's message",
 			tool:      "mcp_pages_deploy_page",
-			setup:     func(a *approvalStager) { a.inputKind = agent.InputKindAdminMessage },
+			setup:     func(a *approvalStager) { asAdminTurn(a, agent.InputKindAdminMessage) },
 			wantStage: "card",
 		},
 		{
 			name: "administrator's message in an Autonomous chat",
 			tool: "mcp_pages_deploy_page",
 			setup: func(a *approvalStager) {
-				a.inputKind = agent.InputKindAdminMessage
+				asAdminTurn(a, agent.InputKindAdminMessage)
+				a.convApprovalMode = store.ConversationApprovalAutonomous
+			},
+			wantStage: "card",
+		},
+		{
+			name: "resume of an administrator's message in an Autonomous chat",
+			tool: "mcp_pages_deploy_page",
+			setup: func(a *approvalStager) {
+				asAdminTurn(a, agent.InputKindApprovalResume)
 				a.convApprovalMode = store.ConversationApprovalAutonomous
 			},
 			wantStage: "card",
@@ -92,7 +101,7 @@ func TestRecordAction_DeclinesWhatStagingMustDecide(t *testing.T) {
 			tool: "mcp_pages_deploy_page",
 			setup: func(a *approvalStager) {
 				a.sessionRegistry = denyAll
-				a.inputKind = agent.InputKindAdminMessage
+				asAdminTurn(a, agent.InputKindAdminMessage)
 			},
 			wantStage: agentcore.PreDeniedSentinel,
 		},
@@ -121,6 +130,9 @@ func TestRecordAction_DeclinesWhatStagingMustDecide(t *testing.T) {
 			case "card":
 				if id != "ap-new" || st.created == nil || st.created.Status != "pending" {
 					t.Fatalf("Stage = %q (row %+v), want a pending card", id, st.created)
+				}
+				if want := adminSenderFrom(a.ctx); st.created.AdminEmail != want {
+					t.Fatalf("the card records administrator %q, want %q", st.created.AdminEmail, want)
 				}
 			default:
 				if id != tc.wantStage {
@@ -163,4 +175,11 @@ func TestRecordAction_StillRecordsTheOwnersOwnTurn(t *testing.T) {
 			}
 		})
 	}
+}
+
+// asAdminTurn makes a a turn of inputKind carrying out an administrator's
+// message, with the administrator in its context as the queue drain puts it.
+func asAdminTurn(a *approvalStager, inputKind string) {
+	a.inputKind = inputKind
+	a.ctx = withAdminSender(a.ctx, "admin@example.com")
 }

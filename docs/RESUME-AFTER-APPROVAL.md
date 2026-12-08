@@ -177,6 +177,18 @@ agent_policy:
    `critical_tool_no_session_approval` cannot carry a session pre-approval at
    all; for any other tool, only a policy the user set with "apply to all"
    applies, exactly as in a turn they typed.
+7. **A resume of an administrator's message stays in Manual.** A card staged
+   while a turn carried out an administrator's message
+   ([ADR-0115](adr/0115-chat-administration.md)) records the administrator
+   (`approvals.admin_email`, migration 0217) when it is created, so it holds
+   however it is later armed (at staging, or after an approved call fails).
+   The claim copies the administrator onto the resume row (`sender_email`),
+   and the drain gives the turn the administrator, so it runs as the
+   message's own turn did: Manual approvals, no session approvals, unattended
+   (no optional connectors, no show_ui countdown, no Autonomous note). Its own
+   cards record the administrator again, so the chain stays clamped. Without
+   this the continuation ran in the owner's Auto or Autonomous mode while
+   carrying on the administrator's instructions.
 
 ### Restart: dropped with a note, never run
 

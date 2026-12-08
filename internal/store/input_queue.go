@@ -84,7 +84,9 @@ type InputQueueRow struct {
 	// from (dashboard view, migration 094); "" for none. Opaque to the store.
 	ViewContext string
 	// SenderEmail is the administrator who wrote an InputModeAdmin row
-	// (migration 0207); "" on every other row.
+	// (migration 0207), or, on an InputModeResume row, whose message the work
+	// the resume carries on began with (resumeAdminEmail, ADR-0115): the turn
+	// runs in Manual approvals like the message's own. "" on every other row.
 	SenderEmail string
 }
 

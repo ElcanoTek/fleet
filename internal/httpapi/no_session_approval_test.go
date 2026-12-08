@@ -109,6 +109,20 @@ func (s *stageStore) CreateApproval(_ context.Context, conv, user, tool, call, a
 	return s.created, nil
 }
 
+// ListChatSchedules: the chat has no patrol, so a resume turn is not a
+// patrol's (approvalStager.isPatrolOrPatrolResume).
+func (s *stageStore) ListChatSchedules(context.Context, string, string, bool) ([]store.ChatSchedule, error) {
+	return nil, nil
+}
+
+func (s *stageStore) CreateApprovalForAdmin(ctx context.Context, conv, user, admin, tool, call, args string, expiry int64, seat store.ApprovalSeat) (*store.Approval, error) {
+	a, err := s.CreateApproval(ctx, conv, user, tool, call, args, expiry, seat)
+	if a != nil {
+		a.AdminEmail = admin
+	}
+	return a, err
+}
+
 type eventSink struct {
 	names    []string
 	payloads []any

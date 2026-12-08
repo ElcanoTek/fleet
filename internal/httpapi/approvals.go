@@ -606,15 +606,16 @@ func (a *approvalStager) RecordAction(toolName, toolCallID, rawInput, undoHint s
 // tool; each case here is a rule Stage applies to every critical call, which
 // recording the call would skip:
 //
-//   - An administrator's message (ADR-0115) stages a card for the owner for
-//     every critical action, whatever mode would otherwise apply.
+//   - An administrator's message (ADR-0115), and a resume turn carrying on
+//     its work, stages a card for the owner for every critical action,
+//     whatever mode would otherwise apply.
 //   - A tool on a server the user connected (the remote MCP overlay) only
 //     shares the bundle's suffix. The bundle's undo claim and undo hint are
 //     about its own server, so they do not cover it; Stage treats it as the
 //     untrusted server it is, as Autonomous mode already does.
 //   - The user's own session deny wins over every mode (Stage pre-denies).
 func (a *approvalStager) mustStageNotifyCall(toolName, rawInput string) bool {
-	if a.inputKind == agent.InputKindAdminMessage || a.isDynamicRemoteServerTool(toolName) {
+	if a.adminTurn() || a.isDynamicRemoteServerTool(toolName) {
 		return true
 	}
 	if a.sessionRegistry == nil {
@@ -624,11 +625,18 @@ func (a *approvalStager) mustStageNotifyCall(toolName, rawInput string) bool {
 	return ok && p.Mode == "deny"
 }
 
+// adminTurn reports a turn carrying out an administrator's message: the
+// message's own turn or a resume continuing it (the package adminTurn).
+func (a *approvalStager) adminTurn() bool {
+	return adminTurn(a.ctx, a.inputKind)
+}
+
 func (a *approvalStager) effectiveApprovalMode() string {
-	// An administrator's message (ADR-0115) always runs in Manual: Auto and
-	// Autonomous are the owner's consent to their OWN instructions, not to an
-	// administrator's, so every critical action stages a card for the owner.
-	if a.inputKind == agent.InputKindAdminMessage {
+	// An administrator's message (ADR-0115), and every resume turn carrying
+	// on its work, runs in Manual: Auto and Autonomous are the owner's
+	// consent to their OWN instructions, not to an administrator's, so every
+	// critical action stages a card for the owner.
+	if a.adminTurn() {
 		return store.ConversationApprovalManual
 	}
 	if a.liveApprovalMode != nil {
@@ -675,6 +683,11 @@ func approvalModeRank(mode string) int {
 // mid-turn downgrade from Autonomous (or Auto) is reflected in the model's next
 // step context immediately.
 func (a *approvalStager) LiveApprovalModeNotice(_ context.Context) string {
+	if a.adminTurn() {
+		// Manual from its first step whatever the chat's mode
+		// (effectiveApprovalMode): nothing was downgraded during the turn.
+		return ""
+	}
 	initial, ok := store.ParseConversationApprovalMode(a.convApprovalMode)
 	if !ok {
 		if a.convAutoApprove {
@@ -1003,8 +1016,9 @@ func (a *approvalStager) tryPreResolveBeforeMaterialize(toolName, rawInput strin
 				return agentcore.PreDeniedSentinel, true
 			}
 			// The owner's "approve for the rest of the chat" covers their own
-			// turns, not an administrator's message (denies above still apply).
-			if a.inputKind != agent.InputKindAdminMessage && sessionApprovalAllowedForCall(toolName, rawInput, a.isAutonomous()) {
+			// turns, not an administrator's message or its resumes (denies
+			// above still apply).
+			if !a.adminTurn() && sessionApprovalAllowedForCall(toolName, rawInput, a.isAutonomous()) {
 				a.emitUserScoped("tool.auto_resolved", map[string]any{
 					"tool":    toolName,
 					"mode":    p.Mode,
@@ -1115,6 +1129,20 @@ func (a *approvalStager) tryPreResolveAfterMaterialize(toolName, toolCallID, raw
 		return agentcore.PreApprovedSentinel, true
 	}
 	return "", false
+}
+
+// createStagedApproval inserts the card stage is about to announce. On a turn
+// carrying out an administrator's message the card records that
+// administrator in the same insert (store.CreateApprovalForAdmin), so the
+// resume its settlement starts, however it comes to be armed, stays in Manual
+// approvals like this turn. Such a turn that cannot name its administrator
+// stages nothing (the store refuses the insert): an unmarked card would let
+// that resume run in the owner's mode.
+func (a *approvalStager) createStagedApproval(toolName, toolCallID, rawInput string, seat store.ApprovalSeat) (*store.Approval, error) {
+	if !a.adminTurn() {
+		return a.store.CreateApproval(a.ctx, a.conversationID, a.userEmail, toolName, toolCallID, rawInput, a.expiryUnixFor(toolName), seat)
+	}
+	return a.store.CreateApprovalForAdmin(a.ctx, a.conversationID, a.userEmail, adminSenderFrom(a.ctx), toolName, toolCallID, rawInput, a.expiryUnixFor(toolName), seat)
 }
 
 func (a *approvalStager) Stage(toolName, toolCallID, rawInput string) (string, error) {
@@ -1315,7 +1343,7 @@ func (a *approvalStager) stage(toolName, toolCallID, rawInput string, critical b
 	}
 
 	seat := a.seatFor(toolName)
-	approval, err := a.store.CreateApproval(a.ctx, a.conversationID, a.userEmail, toolName, toolCallID, rawInput, a.expiryUnixFor(toolName), seat)
+	approval, err := a.createStagedApproval(toolName, toolCallID, rawInput, seat)
 	if err != nil {
 		return "", err
 	}

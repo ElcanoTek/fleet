@@ -66,19 +66,30 @@ func (s *Server) adminChats() (adminChatStore, bool) {
 }
 
 // unattendedTurn reports a turn nobody is at the owner's keyboard for that
-// fleet must not treat as the owner's own: a patrol run, or a message an
-// administrator sent (ADR-0115). Such a turn arms no show_ui auto-submit
-// countdown, offers no optional connectors, and reads the Autonomous note
-// without them.
-func unattendedTurn(inputKind string) bool {
-	return inputKind == agent.InputKindChatPatrol || inputKind == agent.InputKindAdminMessage
+// fleet must not treat as the owner's own: a patrol run, or a turn carrying
+// out an administrator's message (adminTurn). Such a turn arms no show_ui
+// auto-submit countdown, offers no optional connectors, and reads the
+// Autonomous note without them.
+func unattendedTurn(ctx context.Context, inputKind string) bool {
+	return inputKind == agent.InputKindChatPatrol || adminTurn(ctx, inputKind)
 }
 
-// adminSenderKey carries the administrator who wrote an admin message from
-// the queue drain to the turn's execution context.
+// adminTurn reports a turn that carries out an administrator's message
+// (ADR-0115): the message's own turn, or a resume turn that carries on work
+// one began (its queue row names the administrator, store.resumeAdminEmail).
+// Auto and Autonomous are the owner's consent to their own instructions, not
+// an administrator's, so such a turn runs in Manual approvals and ignores the
+// owner's session approvals, however many resumes deep it is.
+func adminTurn(ctx context.Context, inputKind string) bool {
+	return inputKind == agent.InputKindAdminMessage || adminSenderFrom(ctx) != ""
+}
+
+// adminSenderKey carries the administrator whose message a turn carries out
+// from the queue drain to the turn's execution context.
 type adminSenderKey struct{}
 
-// withAdminSender returns ctx unchanged for every turn but an admin message.
+// withAdminSender returns ctx unchanged for every turn but one carrying out
+// an administrator's message.
 func withAdminSender(ctx context.Context, email string) context.Context {
 	if email == "" {
 		return ctx
@@ -86,7 +97,13 @@ func withAdminSender(ctx context.Context, email string) context.Context {
 	return context.WithValue(ctx, adminSenderKey{}, email)
 }
 
+// adminSenderFrom is the administrator whose message the turn carries out,
+// "" for every other turn and for no context at all (a stager built outside
+// a turn).
 func adminSenderFrom(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
 	v, _ := ctx.Value(adminSenderKey{}).(string)
 	return v
 }

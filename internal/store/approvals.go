@@ -194,6 +194,7 @@ func (s *Store) AutoApproveEnableMCPConnectors(
 			Attachments:    "[]",
 			Mode:           InputModeResume,
 			State:          InputStateQueued,
+			SenderEmail:    resumeAdminEmail(out.ResumeClaimed),
 		})
 		if err != nil {
 			return out, err
@@ -263,7 +264,7 @@ func claimSettledArmedApprovalsTx(ctx context.Context, tx *sql.Tx, convID, userE
 		  WHERE conversation_id = $1 AND resume_state = 'armed' AND status <> 'pending'
 		    AND ($3 = '' OR LOWER(user_email) = LOWER($3))
 		    AND NOT (status = 'approved' AND is_err IS NULL AND result_text = $2)
-		  RETURNING id, tool_name, status, COALESCE(result_text, ''), is_err, COALESCE(resolved_at, 0), created_at`,
+		  RETURNING id, tool_name, status, COALESCE(result_text, ''), is_err, COALESCE(resolved_at, 0), created_at, admin_email`,
 		convID, ApprovalExecutingSentinel, strings.TrimSpace(userEmail),
 	)
 	if err != nil {
@@ -281,7 +282,7 @@ func claimSettledArmedApprovalsTx(ctx context.Context, tx *sql.Tx, convID, userE
 			status, rt string
 			isErr      sql.NullBool
 		)
-		if err := rows.Scan(&c.item.ID, &c.item.ToolName, &status, &rt, &isErr, &c.resolvedAt, &c.createdAt); err != nil {
+		if err := rows.Scan(&c.item.ID, &c.item.ToolName, &status, &rt, &isErr, &c.resolvedAt, &c.createdAt, &c.item.AdminEmail); err != nil {
 			_ = rows.Close()
 			return nil, nil, err
 		}
@@ -483,6 +484,12 @@ type Approval struct {
 	// saves it even when the model passed private. nil = no choice was sent
 	// (the CLI, an older client): the call runs with its own argument.
 	PrivateChoice *bool
+	// AdminEmail is the administrator whose message the staging turn was
+	// carrying out (migration 0217, ADR-0115): the message's own turn, or a
+	// resume turn continuing it (CreateApprovalForAdmin). A resume turn this
+	// card's settlement starts carries them on and runs in Manual approvals.
+	// Empty for a card the owner's, or a participant's, own turn staged.
+	AdminEmail string
 }
 
 // approvalCols is the one column list the full approval readers select
@@ -497,7 +504,7 @@ const approvalCols = `id, conversation_id, user_email, tool_name, args_json, sta
 	COALESCE(mcp_server, ''), COALESCE(mcp_account, ''),
 	is_err, COALESCE(card_json, ''), resume_state, COALESCE(group_id, ''), COALESCE(progress_json, ''),
 	COALESCE(result_card_json, ''), COALESCE(narrowed_json, ''), COALESCE(stop_requested_at, 0), COALESCE(narrowable_arg, ''),
-	private_choice`
+	private_choice, admin_email`
 
 // scanApproval scans one row selected with approvalCols.
 func scanApproval(row rowScanner) (Approval, error) {
@@ -506,7 +513,7 @@ func scanApproval(row rowScanner) (Approval, error) {
 	err := row.Scan(&a.ID, &a.ConversationID, &a.UserEmail, &a.ToolName,
 		&a.ArgsJSON, &a.Status, &a.ResultText, &a.CreatedAt, &a.ResolvedAt, &a.ToolCallID, &a.ExpiresAt,
 		&a.MCPServer, &a.MCPAccount, &a.IsErr, &a.CardJSON, &a.ResumeState, &a.GroupID, &a.ProgressJSON, &a.ResultCardJSON,
-		&a.NarrowedJSON, &a.StopRequestedAt, &a.NarrowableArg, &private)
+		&a.NarrowedJSON, &a.StopRequestedAt, &a.NarrowableArg, &private, &a.AdminEmail)
 	if private.Valid {
 		a.PrivateChoice = &private.Bool
 	}
@@ -680,6 +687,23 @@ func (s *Store) RecoverStrandedApprovals(ctx context.Context) (int64, error) {
 // (#167 residual 2). A zero ApprovalSeat is a native tool or an unknown seat and
 // stores NULL, which execution reads back as "the default bundle seat".
 func (s *Store) CreateApproval(ctx context.Context, convID, userEmail, toolName, toolCallID, argsJSON string, expiresAt int64, seat ApprovalSeat) (*Approval, error) {
+	return s.createApproval(ctx, convID, userEmail, "", toolName, toolCallID, argsJSON, expiresAt, seat)
+}
+
+// CreateApprovalForAdmin is CreateApproval for a card staged while the turn
+// carries out an administrator's message (ADR-0115): the message's own turn,
+// or a resume turn continuing it. The row records that administrator
+// (approvals.admin_email, migration 0217) in the same insert, so the resume
+// turn its settlement starts carries the administrator on and stays in
+// Manual approvals (ClaimApprovalResume), whenever and however it is armed.
+func (s *Store) CreateApprovalForAdmin(ctx context.Context, convID, userEmail, adminEmail, toolName, toolCallID, argsJSON string, expiresAt int64, seat ApprovalSeat) (*Approval, error) {
+	if strings.TrimSpace(adminEmail) == "" {
+		return nil, errors.New("create approval for an administrator: no administrator named")
+	}
+	return s.createApproval(ctx, convID, userEmail, adminEmail, toolName, toolCallID, argsJSON, expiresAt, seat)
+}
+
+func (s *Store) createApproval(ctx context.Context, convID, userEmail, adminEmail, toolName, toolCallID, argsJSON string, expiresAt int64, seat ApprovalSeat) (*Approval, error) {
 	id := uuid.NewString()
 	now := time.Now().Unix()
 	var expiresArg any // NULL when there is no timeout
@@ -705,9 +729,9 @@ func (s *Store) CreateApproval(ctx context.Context, convID, userEmail, toolName,
 		return nil, err
 	}
 	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO approvals (id, conversation_id, user_email, tool_name, tool_call_id, args_json, status, created_at, expires_at, mcp_server, mcp_account)
-		 VALUES ($1, $2, $3, $4, $5, $6, 'pending', $7, $8, $9, $10)`,
-		id, convID, userEmail, toolName, toolCallID, argsJSON, now, expiresArg, serverArg, accountArg,
+		`INSERT INTO approvals (id, conversation_id, user_email, tool_name, tool_call_id, args_json, status, created_at, expires_at, mcp_server, mcp_account, admin_email)
+		 VALUES ($1, $2, $3, $4, $5, $6, 'pending', $7, $8, $9, $10, $11)`,
+		id, convID, userEmail, toolName, toolCallID, argsJSON, now, expiresArg, serverArg, accountArg, adminEmail,
 	); err != nil {
 		return nil, err
 	}
@@ -718,7 +742,7 @@ func (s *Store) CreateApproval(ctx context.Context, convID, userEmail, toolName,
 		ID: id, ConversationID: convID, UserEmail: userEmail,
 		ToolName: toolName, ToolCallID: toolCallID, ArgsJSON: argsJSON, Status: approvalStatusPending,
 		CreatedAt: now, ExpiresAt: expiresAt,
-		MCPServer: seat.Server, MCPAccount: seat.Account,
+		MCPServer: seat.Server, MCPAccount: seat.Account, AdminEmail: adminEmail,
 	}, nil
 }
 

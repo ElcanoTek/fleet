@@ -739,14 +739,26 @@ func TestExecuteAdminRequests_SettlesARequestWhoseServerStopped(t *testing.T) {
 }
 
 func TestUnattendedTurnKinds(t *testing.T) {
-	for kind, want := range map[string]bool{
-		agent.InputKindChatPatrol:     true,
-		agent.InputKindAdminMessage:   true,
-		agent.InputKindApprovalResume: false,
-		"":                            false,
+	owner, admin := context.Background(), withAdminSender(context.Background(), "admin@x")
+	for _, tc := range []struct {
+		ctx                 context.Context
+		kind                string
+		unattended, byAdmin bool
+	}{
+		{owner, agent.InputKindChatPatrol, true, false},
+		{owner, agent.InputKindAdminMessage, true, true},
+		{admin, agent.InputKindAdminMessage, true, true},
+		{owner, agent.InputKindApprovalResume, false, false},
+		// A resume carrying on an administrator's message is theirs too.
+		{admin, agent.InputKindApprovalResume, true, true},
+		{owner, "", false, false},
 	} {
-		if got := unattendedTurn(kind); got != want {
-			t.Errorf("unattendedTurn(%q) = %t, want %t", kind, got, want)
+		byAdmin := tc.ctx != owner
+		if got := unattendedTurn(tc.ctx, tc.kind); got != tc.unattended {
+			t.Errorf("unattendedTurn(admin=%t, %q) = %t, want %t", byAdmin, tc.kind, got, tc.unattended)
+		}
+		if got := adminTurn(tc.ctx, tc.kind); got != tc.byAdmin {
+			t.Errorf("adminTurn(admin=%t, %q) = %t, want %t", byAdmin, tc.kind, got, tc.byAdmin)
 		}
 	}
 }
@@ -789,6 +801,30 @@ func TestAdminMessageTurnIsManual(t *testing.T) {
 	a.liveApprovalMode = func(context.Context) string { return store.ConversationApprovalAutonomous }
 	if a.effectiveApprovalMode() != store.ConversationApprovalManual {
 		t.Fatal("the live approval mode overrode Manual on an admin-message turn")
+	}
+	// The resume turn that carries the message's work on, after a card it
+	// staged is settled, is clamped the same way; the owner's own resume is not.
+	a.inputKind = agent.InputKindApprovalResume
+	a.ctx = context.Background()
+	if a.effectiveApprovalMode() != store.ConversationApprovalAutonomous {
+		t.Fatal("fixture: the owner's own resume should be autonomous")
+	}
+	a.ctx = withAdminSender(context.Background(), "admin@x")
+	if a.effectiveApprovalMode() != store.ConversationApprovalManual || a.isAutoApprove() || a.isAutonomous() {
+		t.Fatalf("the resume of an admin message ran in %s", a.effectiveApprovalMode())
+	}
+	// Manual from its first step, so the model is not told the mode dropped
+	// during the turn; an owner's turn whose live mode did drop still is.
+	for _, kind := range []string{agent.InputKindAdminMessage, agent.InputKindApprovalResume} {
+		a.inputKind = kind
+		if n := a.LiveApprovalModeNotice(context.Background()); n != "" {
+			t.Fatalf("%s turn of an administrator's message reads %q", kind, n)
+		}
+	}
+	a.ctx = context.Background()
+	a.liveApprovalMode = func(context.Context) string { return store.ConversationApprovalManual }
+	if a.LiveApprovalModeNotice(context.Background()) == "" {
+		t.Fatal("fixture: an owner's turn downgraded mid-turn should read the notice")
 	}
 }
 

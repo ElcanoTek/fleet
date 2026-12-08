@@ -320,7 +320,7 @@ func (s *Server) newShowUIDisplayedHandler(
 			}
 		}
 
-		if unattendedTurn(inputKind) {
+		if unattendedTurn(ctx, inputKind) {
 			return
 		}
 		if !pgtext.SameEmail(ownerEmail, user) {
