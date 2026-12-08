@@ -211,7 +211,11 @@ The tabs are **Models & Cost** (which models the spend went to), **Problem
 Chats & Friction** (the costliest and most troubled chats and tasks, and signs
 of people struggling), **Spend & Budgets**, **Team Adoption** (who is active,
 how often, against the previous period) and **Server & Live Agents** (agents
-running now and the host's resources).
+running now and the host's resources). While the page stays open, each tab
+keeps what you last chose on it (its **Range**, **Group by**, **Measure** and
+**Rank by** choices, and a **New budget** you have not saved yet) when you
+switch to another tab and come back. Reloading the page, or leaving
+**Analytics** and opening it again, starts every tab from its defaults.
 
 On **Models & Cost**, two cards compare included (zero-cost) models with billed
 ones for the range you pick. Tokens on models marked **No price data** in the

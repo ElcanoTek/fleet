@@ -383,6 +383,39 @@ describe("Analytics tabs keep their choices while the page is open", () => {
     expect(select("Soft credit bound").value).toBe("");
   });
 
+  // Codex on #2343: a save that lands after the panel was closed and opened
+  // again must not wipe a new budget typed in the meantime. It clears only
+  // the fields that still hold what it sent.
+  it("keeps what was typed while a save was in flight when that save lands", async () => {
+    let finishSave: (v: { id: string }) => void = () => {};
+    createBudgetMock.mockImplementation(() => new Promise((resolve) => (finishSave = resolve)));
+
+    render(<AnalyticsPage />);
+    await openUsage();
+    change("Budget principal", "bob@example.com");
+    change("Soft credit bound", "5");
+    change("Hard token bound", "2000");
+    fireEvent.click(screen.getByRole("button", { name: "Save budget" }));
+    await waitFor(() => expect(createBudgetMock).toHaveBeenCalledTimes(1));
+
+    await openAdoption();
+    await openUsage();
+    change("Budget principal", "carol@example.com");
+    change("Hard token bound", "3000");
+
+    finishSave({ id: "budget-2" });
+    // The untouched field the save sent is cleared; the edited ones stay.
+    await waitFor(() => expect(select("Soft credit bound").value).toBe(""));
+    expect(select("Budget principal").value).toBe("carol@example.com");
+    expect(select("Hard token bound").value).toBe("3000");
+
+    await openModels();
+    await openUsage();
+    expect(select("Budget principal").value).toBe("carol@example.com");
+    expect(select("Soft credit bound").value).toBe("");
+    expect(select("Hard token bound").value).toBe("3000");
+  });
+
   it("starts every tab from its defaults on a new visit to Analytics", async () => {
     const first = render(<AnalyticsPage />);
     await screen.findByTestId("model-breakdown-table");

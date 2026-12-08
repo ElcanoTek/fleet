@@ -245,8 +245,9 @@ function BudgetsSection() {
     [],
   );
   // An unsaved budget is kept like the report's filters, so a look at another
-  // Analytics tab does not throw away what was typed; a save clears it. The
-  // saving/deleting flags and the form error start over with the panel.
+  // Analytics tab does not throw away what was typed; a save clears the fields
+  // it sent, unless they were edited since. The saving/deleting flags and the
+  // form error start over with the panel.
   const [scope, setScope] = usePageMemory<BudgetCreate["scope"]>("budgets.scope", "user");
   const [principal, setPrincipal] = usePageMemory<string>("budgets.principal", "");
   const [windowKind, setWindowKind] = usePageMemory<BudgetCreate["window"]>("budgets.window", "month");
@@ -287,14 +288,19 @@ function BudgetsSection() {
       setFormError(tr("Set at least one bound (credits or tokens, soft or hard)."));
       return;
     }
+    // What this save sent. The form can change while the request is out (and
+    // the panel can close and open again, keeping its draft), so a field is
+    // cleared afterwards only if it still holds what was sent.
+    const sent = { principal, softUsd, hardUsd, softTokens, hardTokens };
+    const clearIfSent = (was: string) => (current: string) => (current === was ? "" : current);
     setSaving(true);
     try {
       await orchestratorApi.createBudget(body);
-      setPrincipal("");
-      setSoftUsd("");
-      setHardUsd("");
-      setSoftTokens("");
-      setHardTokens("");
+      setPrincipal(clearIfSent(sent.principal));
+      setSoftUsd(clearIfSent(sent.softUsd));
+      setHardUsd(clearIfSent(sent.hardUsd));
+      setSoftTokens(clearIfSent(sent.softTokens));
+      setHardTokens(clearIfSent(sent.hardTokens));
       await reload();
     } catch (err) {
       setFormError(errorMessage(err, tr("Failed to save budget")));

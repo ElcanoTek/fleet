@@ -14,9 +14,13 @@
 // The store is the source of truth while a provider is present: the setter
 // writes it directly and every mounted reader of the key follows, so a write
 // that lands after its panel unmounted (a budget save clearing the form once
-// the request returns) is what the panel shows when it opens again. Outside a
-// provider the hook is plain component state, so a panel rendered on its own
-// (in a test, or a page that does not opt in) behaves as before.
+// the request returns) is what the panel shows when it opens again. Such a
+// late write must not overwrite what was typed since, so the setter also
+// takes an updater, which is given the store's current value (not the value
+// the closed panel last rendered): clear a field only if it still holds what
+// was sent. Outside a provider the hook is plain component state, so a panel
+// rendered on its own (in a test, or a page that does not opt in) behaves as
+// before.
 //
 // Values are primitives: the default is compared by identity on every read,
 // so an object default would read as a new value each render.
@@ -63,16 +67,20 @@ export function PageMemoryProvider({ children }: { children: ReactNode }) {
 
 const noSubscribe = () => () => {};
 
+/** A new value, or an updater given the current one (as with useState). */
+export type PageMemoryUpdate<T> = T | ((current: T) => T);
+
 /**
  * Like useState, but under a PageMemoryProvider the value outlives the
- * component: a remount reads back the last value set for `key`. The setter
- * takes the new value itself, not an updater function. Keys are per page;
- * prefix them with the panel so two panels never share one.
+ * component: a remount reads back the last value set for `key`. An updater
+ * passed to the setter is given the store's current value, even when the
+ * setter belongs to a component that has since unmounted. Keys are per
+ * page; prefix them with the panel so two panels never share one.
  */
 export function usePageMemory<T extends Remembered>(
   key: string,
   initial: T,
-): [T, (next: T) => void] {
+): [T, (next: PageMemoryUpdate<T>) => void] {
   const store = useContext(PageMemoryContext);
   const [local, setLocal] = useState<T>(initial);
   const value = useSyncExternalStore(
@@ -80,11 +88,15 @@ export function usePageMemory<T extends Remembered>(
     () => (store ? store.read(key, initial) : local),
   );
   const set = useCallback(
-    (next: T) => {
-      if (store) store.write(key, next);
-      else setLocal(next);
+    (next: PageMemoryUpdate<T>) => {
+      if (!store) {
+        setLocal(next);
+        return;
+      }
+      // T is a primitive, so a function here is always an updater.
+      store.write(key, typeof next === "function" ? next(store.read(key, initial)) : next);
     },
-    [store, key],
+    [store, key, initial],
   );
   return [value, set];
 }

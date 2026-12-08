@@ -9,7 +9,7 @@ import { PageMemoryProvider, usePageMemory } from "./usePageMemory";
 
 afterEach(() => cleanup());
 
-type Setter = (next: number) => void;
+type Setter = (next: number | ((current: number) => number)) => void;
 
 function Counter({
   memoryKey = "count",
@@ -128,5 +128,39 @@ describe("usePageMemory", () => {
     expect(count()).toBe("0");
     act(() => firstMountSetter(5));
     expect(count()).toBe("5");
+  });
+  // An updater from a closed panel's setter sees what the open panel has
+  // set since, not the value the closed panel last rendered.
+  it("gives an updater the current value, even through an unmounted component's setter", () => {
+    const setters: Setter[] = [];
+    const keep = (set: Setter) => {
+      setters.push(set);
+    };
+    render(
+      <PageMemoryProvider>
+        <Toggle>
+          <Counter onSetter={keep} />
+        </Toggle>
+      </PageMemoryProvider>,
+    );
+    const firstMountSetter = setters[0];
+    toggle();
+    toggle();
+    fireEvent.click(screen.getByRole("button", { name: "count" }));
+    fireEvent.click(screen.getByRole("button", { name: "count" }));
+    expect(count()).toBe("2");
+    act(() => firstMountSetter((current) => (current === 0 ? 10 : current + 100)));
+    expect(count()).toBe("102");
+  });
+
+  it("gives an updater the current value outside a provider", () => {
+    const setters: Setter[] = [];
+    const keep = (set: Setter) => {
+      setters.push(set);
+    };
+    render(<Counter onSetter={keep} />);
+    fireEvent.click(screen.getByRole("button", { name: "count" }));
+    act(() => setters[0]((current) => current + 10));
+    expect(count()).toBe("11");
   });
 });
