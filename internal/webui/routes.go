@@ -265,6 +265,7 @@ func chatRoutes() []chatRoute {
 		// ── workspace-wide reads ──
 		{"GET /api/client-config", fixed("/client-config"), noBody, textJSON},
 		{"GET /api/server-config", fixed("/server-config"), noBody, textJSON},
+		{"GET /api/agent-capacity", fixed("/agent-capacity"), noBody, textJSON},
 		{"GET /api/personas", fixed("/personas"), noBody, textJSON},
 		{"GET /api/mcp-servers", fixed("/mcp-servers"), noBody, textJSON},
 		{"GET /api/mcp-catalog", fixed("/mcp-catalog"), noBody, textJSON},

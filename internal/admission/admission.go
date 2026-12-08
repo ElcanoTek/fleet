@@ -102,6 +102,31 @@ func (l *Limiter) SchedulableSlots() int { return cap(l.sched) }
 // observability and tests.
 func (l *Limiter) InFlight() int { return len(l.all) }
 
+// Usage is a point-in-time reading of the pool: how many of the Total slots are
+// held, and how many of those by scheduled tasks (the rest are interactive).
+type Usage struct {
+	Total        int
+	InUse        int
+	Scheduled    int
+	ScheduledMax int
+}
+
+// Usage reads the pool for display (the web's agent-capacity indicator). The two
+// channel lengths are read separately, so a reading taken while a scheduled
+// acquire is between its two slots can count that task as scheduled before it
+// holds a shared slot; Scheduled is clamped to InUse so the interactive count
+// (InUse - Scheduled) is never negative. Good enough for a status display, never
+// for an admission decision.
+func (l *Limiter) Usage() Usage {
+	inUse := len(l.all)
+	return Usage{
+		Total:        cap(l.all),
+		InUse:        inUse,
+		Scheduled:    min(len(l.sched), inUse),
+		ScheduledMax: cap(l.sched),
+	}
+}
+
 // releaseOnce wraps a release in sync.Once so a double-call can't under-count the
 // pool by draining a slot a different holder still owns.
 func releaseOnce(fn func()) func() {
