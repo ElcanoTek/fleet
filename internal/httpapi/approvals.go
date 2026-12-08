@@ -974,47 +974,98 @@ func (s *Server) validateApprovalRequestScope(ctx context.Context, user, convID 
 	return ""
 }
 
-func (a *approvalStager) tryPreResolveBeforeMaterialize(toolName, rawInput string) (string, bool) {
-	// Auto-approve-in-test (#225): a CI/test escape hatch (FLEET_AUTO_APPROVE_IN_TEST,
-	// off by default) for pipelines that have no human present and run against a
-	// mocked backend.
-	if a.autoApproveInTest && !handlerOnlyApproval(toolName) {
+// tryAutoApproveInTest is auto-approve-in-test (#225): a CI/test escape hatch
+// (FLEET_AUTO_APPROVE_IN_TEST, off by default) for pipelines that have no
+// human present and run against a mocked backend.
+func (a *approvalStager) tryAutoApproveInTest(toolName string) (string, bool) {
+	if !a.autoApproveInTest || handlerOnlyApproval(toolName) {
+		return "", false
+	}
+	a.emitUserScoped("tool.auto_resolved", map[string]any{
+		"tool": toolName,
+		"mode": "approve",
+		"via":  "auto_approve_in_test",
+	})
+	return agentcore.PreApprovedSentinel, true
+}
+
+// sessionPolicyFor returns the user's session policy (#300) covering the
+// call, deny before approve (MatchForUser), or ok=false when none does.
+func (a *approvalStager) sessionPolicyFor(toolName, rawInput string) (SessionApprovalPolicy, bool) {
+	if a.sessionRegistry == nil || handlerOnlyApproval(toolName) {
+		return SessionApprovalPolicy{}, false
+	}
+	return a.sessionRegistry.MatchForUser(a.conversationID, a.userEmail, toolName, rawInput)
+}
+
+// preDenied resolves a call a session deny policy covers.
+func (a *approvalStager) preDenied(toolName string, p SessionApprovalPolicy) string {
+	a.emitUserScoped("tool.auto_resolved", map[string]any{
+		"tool":    toolName,
+		"mode":    "deny",
+		"pattern": p.Pattern,
+	})
+	return agentcore.PreDeniedSentinel
+}
+
+// tryPreResolveSession applies the user's session policies (#300). An
+// explicit session deny policy takes precedence over conversation-wide
+// auto-approve and autonomous modes, even on tools whose cards do not
+// normally offer session-wide approval. Approve policies, however, never
+// bypass argument-sensitive floor actions (such as `git push` after an
+// earlier `apt-get install` allow-all) or the Autonomous Hard-Block Floor /
+// bundle `critical_tool_autonomous_blocked`.
+//
+// Stage calls it after an email's arguments are materialized and checked, so
+// a policy reads the body and attachment paths the email will carry.
+func (a *approvalStager) tryPreResolveSession(toolName, rawInput string) (string, bool) {
+	p, ok := a.sessionPolicyFor(toolName, rawInput)
+	if !ok {
+		return "", false
+	}
+	if p.Mode == "deny" {
+		return a.preDenied(toolName, p), true
+	}
+	// The owner's "approve for the rest of the chat" covers their own
+	// turns, not an administrator's message (denies above still apply).
+	if a.inputKind != agent.InputKindAdminMessage && sessionApprovalAllowedForCall(toolName, rawInput, a.isAutonomous()) {
 		a.emitUserScoped("tool.auto_resolved", map[string]any{
-			"tool": toolName,
-			"mode": "approve",
-			"via":  "auto_approve_in_test",
+			"tool":    toolName,
+			"mode":    p.Mode,
+			"pattern": p.Pattern,
 		})
 		return agentcore.PreApprovedSentinel, true
 	}
-	// Session pre-approval (#300): an explicit session deny policy takes
-	// precedence over conversation-wide auto-approve and autonomous modes, even
-	// on tools whose cards do not normally offer session-wide approval.
-	// Approve policies, however, never bypass argument-sensitive floor actions
-	// (such as `git push` after an earlier `apt-get install` allow-all) or the
-	// Autonomous Hard-Block Floor / bundle `critical_tool_autonomous_blocked`.
-	if a.sessionRegistry != nil && !handlerOnlyApproval(toolName) {
-		if p, ok := a.sessionRegistry.MatchForUser(a.conversationID, a.userEmail, toolName, rawInput); ok {
-			if p.Mode == "deny" {
-				a.emitUserScoped("tool.auto_resolved", map[string]any{
-					"tool":    toolName,
-					"mode":    "deny",
-					"pattern": p.Pattern,
-				})
-				return agentcore.PreDeniedSentinel, true
-			}
-			// The owner's "approve for the rest of the chat" covers their own
-			// turns, not an administrator's message (denies above still apply).
-			if a.inputKind != agent.InputKindAdminMessage && sessionApprovalAllowedForCall(toolName, rawInput, a.isAutonomous()) {
-				a.emitUserScoped("tool.auto_resolved", map[string]any{
-					"tool":    toolName,
-					"mode":    p.Mode,
-					"pattern": p.Pattern,
-				})
-				return agentcore.PreApprovedSentinel, true
-			}
+	return "", false
+}
+
+// materializeEmailArguments is the form an email (HasEmailFileArguments) is
+// decided and staged in: content_file inlined into content, relative
+// attachment paths resolved against the conversation workspace, and the body
+// checked, so a call staging would refuse is refused before anything can let
+// it run.
+func (a *approvalStager) materializeEmailArguments(toolName, rawInput string) (string, error) {
+	inlined, err := tools.MaterializeContentFile(a.conversationID, rawInput)
+	if err != nil {
+		return "", err
+	}
+	rewritten, err := tools.MaterializeAttachmentPaths(a.conversationID, inlined)
+	if err != nil {
+		return "", err
+	}
+	// A send_template_email body comes from its template, so only the
+	// send_email-shaped tools must carry one.
+	if tools.IsEmailToolName(toolName) {
+		if err := validateEmailHasContent(toolName, rewritten); err != nil {
+			return "", err
 		}
 	}
-	return "", false
+	if broker, _, _ := a.mcpScope(); broker != nil {
+		if err := a.prevalidateEmail(toolName, rewritten); err != nil {
+			return "", err
+		}
+	}
+	return rewritten, nil
 }
 
 func (a *approvalStager) tryPreResolveAfterMaterialize(toolName, toolCallID, rawInput string) (string, bool) {
@@ -1225,36 +1276,31 @@ func (a *approvalStager) stage(toolName, toolCallID, rawInput string, critical b
 	if err := a.prevalidatePlaywrightBrowser(toolName, rawInput); err != nil {
 		return "", err
 	}
-	if sentinel, ok := a.tryPreResolveBeforeMaterialize(toolName, rawInput); ok {
+	if sentinel, ok := a.tryAutoApproveInTest(toolName); ok {
 		return sentinel, nil
 	}
-	// Materialize workspace content_file and attachment paths and run email
-	// validation BEFORE self-addressed owner email checks so both staged cards
-	// and un-carded Autonomous/patrol self-emails validate the real body and
-	// resolved workspace paths.
+	// An email is materialized and checked before anything decides it: the
+	// user's session deny or approve, and the self-addressed owner email
+	// below. Each then reads the body and attachment paths the card would
+	// show and the connector would send (a deny on `content` covers a body
+	// named by content_file), and a session approval skips the card, never
+	// the checks a staged card gets.
 	if agentcore.HasEmailFileArguments(toolName) {
-		inlined, err := tools.MaterializeContentFile(a.conversationID, rawInput)
+		// Materializing rewrites content_file into content and relative
+		// attachment paths into absolute ones, so a session deny is read on
+		// the call as the model wrote it too, and a deny naming either
+		// spelling holds. A denied call reads no file.
+		if p, ok := a.sessionPolicyFor(toolName, rawInput); ok && p.Mode == "deny" {
+			return a.preDenied(toolName, p), nil
+		}
+		materialized, err := a.materializeEmailArguments(toolName, rawInput)
 		if err != nil {
 			return "", err
 		}
-		rawInput = inlined
-		rewritten, err := tools.MaterializeAttachmentPaths(a.conversationID, rawInput)
-		if err != nil {
-			return "", err
-		}
-		rawInput = rewritten
-		// A send_template_email body comes from its template, so only the
-		// send_email-shaped tools must carry one.
-		if tools.IsEmailToolName(toolName) {
-			if err := validateEmailHasContent(toolName, rawInput); err != nil {
-				return "", err
-			}
-		}
-		if broker, _, _ := a.mcpScope(); broker != nil {
-			if err := a.prevalidateEmail(toolName, rawInput); err != nil {
-				return "", err
-			}
-		}
+		rawInput = materialized
+	}
+	if sentinel, ok := a.tryPreResolveSession(toolName, rawInput); ok {
+		return sentinel, nil
 	}
 	if sentinel, ok := a.tryPreResolveAfterMaterialize(toolName, toolCallID, rawInput); ok {
 		return sentinel, nil

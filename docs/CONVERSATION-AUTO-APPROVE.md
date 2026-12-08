@@ -107,6 +107,13 @@ high-consequence gates.
        match case-sensitively, as git's do.
    - Explicit session-level deny policies (`SessionApprovalRegistry` `mode:
      "deny"`) are evaluated before `auto_approve` and always take precedence.
+   - An email tool (`agentcore.HasEmailFileArguments`) is materialized and
+     checked before any of this decides it: `content_file` is inlined into
+     `content`, relative attachment paths are resolved, and the body check
+     and `validate_email_content` run. A session policy then reads the email
+     as it will be sent (a deny on `content` covers a body named by
+     `content_file`), a deny is also read on the call as the model wrote it,
+     and a session approval skips the card but never those checks.
 
 4. **Composer toggle UI**
    - A compact `Auto-approve` (`⚡`) button in the chat composer toolbar lets
