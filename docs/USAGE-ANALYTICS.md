@@ -233,13 +233,57 @@ The time series is laid out on a continuous axis (`usageTimeAxis` in
 server's `date_trunc('week')` buckets it, from the slot holding `from` to the
 one holding the last instant before the exclusive `to`. The API returns only
 buckets with usage, so a day or week without any is an empty slot; drawn side
-by side, six days spread over a month read as six days in a row (#2105). The
-axis labels are the first and last slots. Gridline values sit in a gutter
-left of the columns (`chartAxis.ts`, shared with the adoption trends, whose
-two charts take one gutter so their days line up), so none covers a column or
-is clipped at the top. The gutter's width is estimated from the longest
-label's character count, not measured; the mocked e2e
-`usage-chart-axis.spec.ts` checks the rendered labels fit in en, es and pt.
+by side, six days spread over a month read as six days in a row (#2105).
+
+The day/week charts here and the two Team Adoption trends are one component,
+`TimeColumns.tsx`. It measures its own width (a `ResizeObserver`) and draws at
+one viewBox unit per CSS pixel, so axis text is 11px at every width rather
+than scaling with the chart (it was about 7px on a phone, inside a chart that
+scrolled sideways, and over 20px on a wide screen). Gridline values sit in a
+gutter left of the columns (`chartAxis.ts`; the adoption trends share one
+gutter so their days line up), so none covers a column or is clipped at the
+top. The x axis carries as many date labels as fit (#2105 QA: it had only the
+first and last dates, so a column's day could not be read): `dateTicks` tries
+spacings densest first (every day, every other day, then whole weeks on
+Mondays up to a year; for weeks 1, 2, 3, 4, 6, 8 weeks, a quarter, half a year
+and a year) and keeps the first whose labels, centered under their slots and
+moved inward only to stay inside the chart, leave 8px between their width
+budgets. Labels are the slot's date in the interface language (`Intl`, UTC), a
+week by its Monday. Label widths are budgeted, not measured: a per-glyph table
+of Nebula Sans advances at 11px, each class rounded up past both the font's
+own advances and Chromium's whole-pixel ones (`estimateLabelWidth`), so a
+label never draws wider than its budget; `chartAxis.test.ts` pins the widest
+labels each language draws. The mocked e2e specs `usage-chart-axis.spec.ts`
+and `date-chart-ticks.spec.ts` check the rendered labels in en, es and pt; the
+second at 390, 768, 1280 and 1920px, for 30 and 90 days by day and by week,
+and both Adoption trends.
+
+Each slot shows its details in a Flag tooltip (`@flag/tooltip`, Radix,
+collision-padded so it stays in the viewport): the date in full (a week as its
+range, clipped to the report window), then cost with its task/chat split,
+tokens with the prompt/completion split, cache hit % (**—** where the slot had
+no chat prompt tokens, as in the table), task iterations and chat turns; on
+Adoption the day's tokens and active users (people only, as the totals count);
+a slot with nothing recorded says **No usage**. The pointer is mapped to the
+slot under it across the slot's whole band and the chart's height, however
+thin its column. The latest of a mouse moving onto or clicking a slot, a tap
+and keyboard focus decides which slot shows. Mouse hover shows it, and the
+pointer can move onto the tooltip without closing it. A tap keeps it until a
+tap elsewhere or a scroll; a sideways drag moves along the slots, and
+`touch-action: pan-y pinch-zoom` keeps vertical scrolling and pinch zoom.
+`Esc` or another chart's tooltip closes the details; a scroll closes hover
+or tap details but not those of a focused slot (focusing a slot can scroll
+the page). Closed details stay closed until the mouse moves to another slot
+or clicks a slot, a slot is tapped, or a key moves the focus. For the
+keyboard and screen readers the chart is a horizontal listbox (the APG
+pattern with a roving `tabindex`): one transparent option per slot, its
+accessible name the same details; one tab stop, the left and right arrow
+keys, `Home` and `End` move, `Esc` hides the tooltip, and `Tab` leaves the
+chart, so 90 slots never mean 90 tab stops. Picking a slot only shows its
+details. Only one chart shows details at a time. The tooltip only repeats
+what the table (Spend & Budgets) or the slot's accessible name already
+carries; the Adoption trends have no table, so there the slots' names are the
+text alternative.
 
 ## Honest scope
 

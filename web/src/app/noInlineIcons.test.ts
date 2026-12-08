@@ -28,9 +28,10 @@ const ALLOWED: Record<string, { count: number; why: string }> = {
   "chat/ui/Icon.tsx": { count: 1, why: "renders a sprite symbol with <use>" },
   "chat/ui/LoadingLogo.tsx": { count: 2, why: "the animated loading logo" },
   "chat/ui/genui/GenerativeCard.tsx": { count: 1, why: "a chart drawn from card data" },
-  "orchestrator/AdoptionPanel.tsx": { count: 2, why: "charts" },
+  "orchestrator/AdoptionPanel.tsx": { count: 1, why: "the per-user sparkline chart" },
   "orchestrator/SLAReportPanel.tsx": { count: 1, why: "a chart" },
-  "orchestrator/UsagePanel.tsx": { count: 2, why: "charts" },
+  "orchestrator/TimeColumns.tsx": { count: 1, why: "the day/week column chart" },
+  "orchestrator/UsagePanel.tsx": { count: 1, why: "the bar chart" },
   "orchestrator/TaskCreateModal.tsx": { count: 1, why: "the submit spinner (motion, not an icon)" },
 };
 

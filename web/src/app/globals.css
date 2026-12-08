@@ -3260,13 +3260,22 @@ tr.sla-row-fail {
 }
 .usage-columns-wrap {
   margin-bottom: 1rem;
-  overflow-x: auto;
 }
-.usage-columns {
+/* The day/week column charts (TimeColumns.tsx) draw at one viewBox unit per
+   CSS pixel and take their height from the height attribute, so axis text
+   is the same size at every width and a wider chart gets more date labels
+   (chartAxis.ts). */
+.usage-columns,
+.adoption-trend-svg {
   width: 100%;
-  min-width: 480px;
-  height: auto;
   display: block;
+  /* A sideways drag on a phone moves along the slots; vertical scrolling
+     still scrolls the page, and pinching still zooms it. */
+  touch-action: pan-y pinch-zoom;
+}
+.time-columns {
+  position: relative;
+  min-width: 0;
 }
 .usage-grid {
   stroke: var(--color-border);
@@ -3275,9 +3284,79 @@ tr.sla-row-fail {
 .usage-grid-baseline {
   stroke: var(--color-border-strong);
 }
+.usage-tick {
+  stroke: var(--color-border-strong);
+  stroke-width: 1;
+}
+/* 11px: AXIS_FONT_PX in chartAxis.ts, whose label width budgets assume it. */
 .usage-axis-text {
-  font-size: 10px;
+  font-size: 11px;
   fill: var(--color-text-muted);
+}
+/* The slot whose details are showing, behind its column, so an empty slot
+   is visible too. */
+.chart-slot-band {
+  fill: color-mix(in srgb, var(--usage-bar) 16%, transparent);
+}
+/* One transparent target per slot, the chart's keyboard stops. The pointer
+   is mapped to a slot on the <svg> itself, so these take no pointer events;
+   keyboard focus draws a ring around the slot. */
+.chart-slot-hit {
+  fill: transparent;
+  pointer-events: none;
+  outline: none;
+}
+.chart-slot-hit:focus-visible {
+  stroke: var(--color-accent);
+  stroke-width: 2;
+}
+.chart-tip-anchor {
+  position: absolute;
+  pointer-events: none;
+}
+.chart-tip-title {
+  margin: 0 0 0.25rem;
+  font-weight: 600;
+}
+.chart-tip-empty {
+  margin: 0;
+  color: var(--color-text-muted);
+}
+.chart-tip-figures {
+  margin: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.15rem;
+}
+.chart-tip-figure {
+  display: grid;
+  grid-template-columns: minmax(0, auto) minmax(0, 1fr);
+  column-gap: 0.75rem;
+}
+.chart-tip-figure dt {
+  color: var(--color-text-muted);
+}
+.chart-tip-value {
+  margin: 0;
+  text-align: right;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.chart-tip-sub {
+  grid-column: 1 / -1;
+  margin: 0;
+  text-align: right;
+  color: var(--color-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+@media (forced-colors: active) {
+  .chart-slot-band {
+    fill: Highlight;
+    fill-opacity: 0.3;
+  }
+  .chart-slot-hit:focus-visible {
+    stroke: Highlight;
+  }
 }
 .usage-num {
   font-variant-numeric: tabular-nums;
@@ -3301,11 +3380,6 @@ tr.sla-row-fail {
   grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr));
   gap: 0 1.25rem;
   margin-bottom: 1rem;
-}
-.adoption-trend-svg {
-  width: 100%;
-  height: auto;
-  display: block;
 }
 .adoption-spark {
   width: 110px;

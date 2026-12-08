@@ -5,7 +5,7 @@ import { formatFixed } from "@/app/lib/i18n";
 import { rich } from "@/app/lib/i18n/rich";
 import { getLanguage } from "@/app/lib/i18n";
 import { t as tr } from "@/app/lib/i18n";
-import { useCallback, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import {
   orchestratorApi,
   type BudgetCreate,
@@ -27,7 +27,8 @@ import {
 import { principalName } from "./principalName";
 import { downloadFile } from "@/app/shared/lib/downloadFile";
 import { plural } from "@/app/shared/lib/format";
-import { GRID_LABEL_GAP, gridLabelGutter } from "./chartAxis";
+import { formatSlotDate, gridLabelGutter } from "./chartAxis";
+import { TimeColumns, type SlotDetails } from "./TimeColumns";
 import { errorMessage } from "@/app/shared/lib/errorMessage";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -763,28 +764,53 @@ export function usageTimeAxis(report: UsageReport): UsageAxisSlot[] {
   return axis;
 }
 
-// UsageColumns — the day/week time series as thin columns from a zero
-// baseline on a continuous time axis (usageTimeAxis), with two y gridlines
-// whose values sit in a left gutter, and the axis's first/last dates. Every
-// column carries a native tooltip; the table below carries every value.
+// usageSlotDetails is what a day/week column's tooltip and accessible name
+// say about its slot: the date (a week as its range inside the window), then
+// cost with its task/chat split, tokens with the prompt/completion split, the
+// cache hit rate ("—", not recorded, where the slot had no chat prompt
+// tokens; see usageCache), task iterations and chat turns. A slot the server
+// returned no bucket for had no usage.
+export function usageSlotDetails(slot: UsageAxisSlot, report: UsageReport): SlotDetails {
+  const unit = report.group_by === "week" ? "week" : "day";
+  const title = formatSlotDate(slot.key, unit, report);
+  const b = slot.bucket;
+  if (!b) return { title, figures: null };
+  return {
+    title,
+    figures: [
+      {
+        label: tr("Cost"),
+        value: formatCredits(b.cost_usd),
+        sub: tr("tasks {0} · chat {1}", [formatCredits(b.task_cost_usd), formatCredits(b.chat_cost_usd)]),
+      },
+      {
+        label: tr("Tokens"),
+        value: plain.format(b.prompt_tokens + b.completion_tokens),
+        sub: tr("{0} prompt · {1} completion", [plain.format(b.prompt_tokens), plain.format(b.completion_tokens)]),
+      },
+      bucketHasCacheData(b)
+        ? { label: tr("Cache hit %"), value: `${formatFixed(bucketCacheHitPct(b), 1)}%` }
+        : { label: tr("Cache hit %"), value: "—", spoken: tr("Not recorded"), sub: cacheNotRecordedHint(b) },
+      { label: tr("Task iterations"), value: plain.format(b.task_iterations) },
+      { label: tr("Chat turns"), value: plain.format(b.chat_turns) },
+    ],
+  };
+}
+
+// UsageColumns — the day/week time series on a continuous time axis
+// (usageTimeAxis), drawn by TimeColumns: thin columns from a zero baseline,
+// two y gridlines with their values in a left gutter, as many date labels
+// as the chart's width holds, and each slot's figures on hover, tap or
+// keyboard focus. The table below carries every value.
 function UsageColumns({ report, measure }: { report: UsageReport; measure: UsageMeasure }) {
-  const axis = usageTimeAxis(report);
+  const axis = useMemo(() => usageTimeAxis(report), [report]);
+  const keys = useMemo(() => axis.map((slot) => slot.key), [axis]);
+  const details = useMemo(() => axis.map((slot) => usageSlotDetails(slot, report)), [axis, report]);
   const withUsage = axis.filter((slot) => slot.bucket).length;
-  const values = axis.map((slot) => (slot.bucket ? measureOf(slot.bucket, measure) : 0));
-  const W = 720;
-  const H = 160;
-  // The top gridline's value is centered on it, so the plot starts low
-  // enough for the label's upper half (an above-the-line label at 8 clipped).
-  const padTop = 12;
-  const padBottom = 20;
-  const plotH = H - padTop - padBottom;
-  const max = measure === "cache" ? 100 : Math.max(...values, 0) || 1;
+  const values = axis.map((slot) => (slot.bucket ? measureOf(slot.bucket, measure) : null));
+  const max = measure === "cache" ? 100 : Math.max(...values.map((v) => v ?? 0), 0) || 1;
   const gridValues = [max, max / 2];
-  const gridLabels = gridValues.map((v) => fmtMeasure(v, measure));
-  const padLeft = gridLabelGutter(gridLabels);
-  const band = (W - padLeft) / axis.length;
-  const barW = Math.min(Math.max(band - 2, 1), 24); // 2px surface gap, ≤24px thick
-  const y = (v: number) => padTop + plotH - (v / max) * plotH;
+  const gridLabel = (v: number) => fmtMeasure(v, measure);
   const measureLabel = measure === "cost" ? tr("Cost") : measure === "cache" ? tr("Cache hit %") : tr("Tokens");
   const first = axis[0].key;
   const last = axis[axis.length - 1].key;
@@ -794,52 +820,24 @@ function UsageColumns({ report, measure }: { report: UsageReport; measure: Usage
       : tr("{0} per day from {1} to {2}; days with usage: {3} of {4}", [measureLabel, first, last, withUsage, axis.length]);
   return (
     <div className="usage-columns-wrap">
-      <svg className="usage-columns" role="img" aria-label={label} viewBox={`0 0 ${W} ${H}`}>
-        {/* Gridline values sit in the gutter left of the plot: drawn at the
-            right edge they covered the newest columns. */}
-        {gridValues.map((v, i) => (
-          <g key={v}>
-            <line x1={padLeft} y1={y(v)} x2={W} y2={y(v)} className="usage-grid" />
-            <text
-              x={padLeft - GRID_LABEL_GAP}
-              y={y(v)}
-              textAnchor="end"
-              dominantBaseline="middle"
-              className="usage-axis-text"
-              data-testid="usage-grid-label"
-            >
-              {gridLabels[i]}
-            </text>
-          </g>
-        ))}
-        <line x1={padLeft} y1={y(0)} x2={W} y2={y(0)} className="usage-grid usage-grid-baseline" />
-        {axis.map((slot, i) => {
-          if (!slot.bucket) return null;
-          const v = values[i];
-          const h = Math.max((v / max) * plotH, v > 0 ? 1 : 0);
-          return (
-            <rect
-              key={slot.key}
-              x={padLeft + i * band + (band - barW) / 2}
-              y={y(0) - h}
-              width={barW}
-              height={h}
-              rx={Math.min(4, barW / 2, h)}
-              className="usage-bar-fill"
-            >
-              <title>{`${slot.key}: ${fmtMeasure(v, measure)}`}</title>
-            </rect>
-          );
-        })}
-        <text x={padLeft} y={H - 6} className="usage-axis-text">
-          {first}
-        </text>
-        {axis.length > 1 ? (
-          <text x={W - 2} y={H - 6} textAnchor="end" className="usage-axis-text">
-            {last}
-          </text>
-        ) : null}
-      </svg>
+      <TimeColumns
+        className="usage-columns"
+        label={label}
+        keys={keys}
+        unit={report.group_by === "week" ? "week" : "day"}
+        values={values}
+        details={details}
+        max={max}
+        gridValues={gridValues}
+        gridLabel={gridLabel}
+        padLeft={gridLabelGutter(gridValues.map(gridLabel))}
+        height={200}
+        // The top gridline's value is centered on it, so the plot starts
+        // low enough for the label's upper half.
+        padTop={12}
+        maxBarWidth={24}
+        fallbackWidth={720}
+      />
     </div>
   );
 }
