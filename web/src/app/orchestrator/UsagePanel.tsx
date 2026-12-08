@@ -15,6 +15,7 @@ import {
   type UsageReport,
 } from "@/app/shared/lib/orchestratorApi";
 import { useCancellableFetch } from "@/app/shared/hooks/useCancellableFetch";
+import { usePageMemory } from "@/app/shared/hooks/usePageMemory";
 import {
   CacheNotRecorded,
   CacheNotRecordedNote,
@@ -100,11 +101,13 @@ function bucketDisplayName(b: UsageBucket, groupBy: UsageGroupBy): string {
 }
 
 export function UsagePanel() {
-  const [rangeDays, setRangeDays] = useState<number>(30);
+  // The filters outlive a switch to another Analytics tab (usePageMemory);
+  // the download error below does not.
+  const [rangeDays, setRangeDays] = usePageMemory<number>("usage.rangeDays", 30);
   // A failed CSV download is shown in place (the button used to navigate).
   const [downloadError, setDownloadError] = useState<string | null>(null);
-  const [groupBy, setGroupBy] = useState<UsageGroupBy>("user");
-  const [measure, setMeasure] = useState<"cost" | "tokens" | "cache">("cost");
+  const [groupBy, setGroupBy] = usePageMemory<UsageGroupBy>("usage.groupBy", "user");
+  const [measure, setMeasure] = usePageMemory<UsageMeasure>("usage.measure", "cost");
 
   const {
     data: report,
@@ -162,7 +165,7 @@ export function UsagePanel() {
             className="w-auto"
             aria-label={tr("Chart measure")}
             value={measure}
-            onChange={(e) => setMeasure(e.target.value as "cost" | "tokens" | "cache")}
+            onChange={(e) => setMeasure(e.target.value as UsageMeasure)}
           >
             <NativeSelectOption value="cost">{tr("Cost (credits)")}</NativeSelectOption>
             <NativeSelectOption value="tokens">{tr("Tokens")}</NativeSelectOption>
@@ -241,13 +244,16 @@ function BudgetsSection() {
     useCallback((signal: AbortSignal) => orchestratorApi.budgets(signal), []),
     [],
   );
-  const [scope, setScope] = useState<BudgetCreate["scope"]>("user");
-  const [principal, setPrincipal] = useState("");
-  const [windowKind, setWindowKind] = useState<BudgetCreate["window"]>("month");
-  const [softUsd, setSoftUsd] = useState("");
-  const [hardUsd, setHardUsd] = useState("");
-  const [softTokens, setSoftTokens] = useState("");
-  const [hardTokens, setHardTokens] = useState("");
+  // An unsaved budget is kept like the report's filters, so a look at another
+  // Analytics tab does not throw away what was typed; a save clears it. The
+  // saving/deleting flags and the form error start over with the panel.
+  const [scope, setScope] = usePageMemory<BudgetCreate["scope"]>("budgets.scope", "user");
+  const [principal, setPrincipal] = usePageMemory<string>("budgets.principal", "");
+  const [windowKind, setWindowKind] = usePageMemory<BudgetCreate["window"]>("budgets.window", "month");
+  const [softUsd, setSoftUsd] = usePageMemory<string>("budgets.softUsd", "");
+  const [hardUsd, setHardUsd] = usePageMemory<string>("budgets.hardUsd", "");
+  const [softTokens, setSoftTokens] = usePageMemory<string>("budgets.softTokens", "");
+  const [hardTokens, setHardTokens] = usePageMemory<string>("budgets.hardTokens", "");
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);

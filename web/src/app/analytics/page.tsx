@@ -13,6 +13,7 @@ import {
 } from "@/app/shared/lib/orchestratorApi";
 import { useOrchestratorSession } from "@/app/shared/hooks/useOrchestratorSession";
 import { useCancellableFetch } from "@/app/shared/hooks/useCancellableFetch";
+import { PageMemoryProvider, usePageMemory } from "@/app/shared/hooks/usePageMemory";
 import { useClientConfig } from "@/app/lib/useClientConfig";
 import { Link } from "@/app/lib/Link";
 import { useRailCollapse } from "@/app/shared/ui/NavRail";
@@ -561,7 +562,7 @@ const ATTRIBUTION_NOTE_PREF = "analytics-attribution-note";
 function ModelUsageTab() {
   const { models } = useClientConfig();
   const pinnedModels = models?.pinned;
-  const [rangeDays, setRangeDays] = useState<number>(30);
+  const [rangeDays, setRangeDays] = usePageMemory<number>("models.rangeDays", 30);
   const [noteOpen, setNoteOpen] = useState(() => readPref(ATTRIBUTION_NOTE_PREF) === "open");
   const {
     data: report,
@@ -881,8 +882,8 @@ type ConvSort = "cost" | "tokens" | "turns" | "friction";
 type TaskSort = "cost" | "tokens" | "iterations" | "failures";
 
 function OutliersAndFrictionTab() {
-  const [convSort, setConvSort] = useState<ConvSort>("cost");
-  const [taskSort, setTaskSort] = useState<TaskSort>("cost");
+  const [convSort, setConvSort] = usePageMemory<ConvSort>("outliers.convSort", "cost");
+  const [taskSort, setTaskSort] = usePageMemory<TaskSort>("outliers.taskSort", "cost");
 
   const {
     data: adminStats,
@@ -1521,10 +1522,17 @@ function AnalyticsInner() {
   );
 }
 
+// Only the open tab's panel is mounted (switching tabs unmounts the others,
+// so a hidden tab never fetches or polls). What a person picked on a tab —
+// its range, grouping, sort or an unsaved budget — lives in this page's
+// memory instead (usePageMemory), so it is still there when they come back
+// to the tab; a reload or leaving Analytics starts from the defaults again.
 export function AnalyticsPage() {
   return (
     <ToastProvider>
-      <AnalyticsInner />
+      <PageMemoryProvider>
+        <AnalyticsInner />
+      </PageMemoryProvider>
     </ToastProvider>
   );
 }

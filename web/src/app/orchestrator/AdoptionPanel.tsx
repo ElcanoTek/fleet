@@ -6,6 +6,7 @@ import { t as tr } from "@/app/lib/i18n";
 import { useCallback, useState } from "react";
 import { orchestratorApi, type AdoptionReport, type AdoptionUser } from "@/app/shared/lib/orchestratorApi";
 import { useCancellableFetch } from "@/app/shared/hooks/useCancellableFetch";
+import { usePageMemory } from "@/app/shared/hooks/usePageMemory";
 import { principalName } from "./principalName";
 import { downloadFile } from "@/app/shared/lib/downloadFile";
 import { errorMessage } from "@/app/shared/lib/errorMessage";
@@ -91,7 +92,8 @@ function DeltaChip({ cur, prev, what }: { cur: number; prev: number; what: strin
 }
 
 export function AdoptionPanel() {
-  const [rangeDays, setRangeDays] = useState<number>(30);
+  // Kept across a switch to another Analytics tab (usePageMemory).
+  const [rangeDays, setRangeDays] = usePageMemory<number>("adoption.rangeDays", 30);
   // A failed CSV download is shown in place (the button used to navigate).
   const [downloadError, setDownloadError] = useState<string | null>(null);
 
