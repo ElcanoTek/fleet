@@ -112,6 +112,25 @@ type ApprovalResumeItem struct {
 	Outcome string
 	// IsErr: approved, and the call reported an error.
 	IsErr bool
+	// AdminEmail is the card's Approval.AdminEmail: the administrator whose
+	// message the turn that staged it was carrying out, "" for the owner's
+	// or a participant's own turn.
+	AdminEmail string
+}
+
+// resumeAdminEmail is the administrator whose work a resume of items carries
+// on (ADR-0115): the first card one of their messages, or a resume of one,
+// staged. The resume row records them (InputQueueRow.SenderEmail) and the turn
+// runs in Manual approvals, like the message's own turn. A batch that mixes
+// such a card with the owner's own is clamped whole: the one turn carries on
+// both, and cannot ask for one and not the other.
+func resumeAdminEmail(items []ApprovalResumeItem) string {
+	for _, it := range items {
+		if it.AdminEmail != "" {
+			return it.AdminEmail
+		}
+	}
+	return ""
 }
 
 // ApprovalResumeRequest is one ClaimApprovalResume call.
@@ -214,7 +233,7 @@ func (s *Store) ClaimApprovalResume(ctx context.Context, req ApprovalResumeReque
 		  WHERE conversation_id = $1 AND resume_state = 'armed' AND status <> 'pending'
 		    AND NOT (status = 'approved' AND is_err IS NULL AND result_text = $2)
 		    AND LOWER(COALESCE(NULLIF(TRIM(user_email), ''), $3)) = LOWER($4)
-		  RETURNING id, tool_name, status, COALESCE(result_text, ''), is_err, COALESCE(resolved_at, 0), created_at`,
+		  RETURNING id, tool_name, status, COALESCE(result_text, ''), is_err, COALESCE(resolved_at, 0), created_at, admin_email`,
 		req.ConversationID, ApprovalExecutingSentinel, owner, resumeUser)
 	if err != nil {
 		return out, err
@@ -231,7 +250,7 @@ func (s *Store) ClaimApprovalResume(ctx context.Context, req ApprovalResumeReque
 			status, rt string
 			isErr      sql.NullBool
 		)
-		if err := rows.Scan(&c.item.ID, &c.item.ToolName, &status, &rt, &isErr, &c.resolvedAt, &c.createdAt); err != nil {
+		if err := rows.Scan(&c.item.ID, &c.item.ToolName, &status, &rt, &isErr, &c.resolvedAt, &c.createdAt, &c.item.AdminEmail); err != nil {
 			_ = rows.Close()
 			return out, err
 		}
@@ -318,6 +337,7 @@ func (s *Store) ClaimApprovalResume(ctx context.Context, req ApprovalResumeReque
 		ClientInputID: "approval-resume:" + ids[0],
 		Message:       ApprovalResumeInputText(out.Claimed),
 		Attachments:   "[]", Mode: InputModeResume, State: InputStateQueued,
+		SenderEmail: resumeAdminEmail(out.Claimed),
 	})
 	if err != nil {
 		return out, err

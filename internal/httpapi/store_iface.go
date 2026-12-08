@@ -239,6 +239,10 @@ type chatStore interface {
 
 	// Approvals.
 	CreateApproval(ctx context.Context, convID, userEmail, toolName, toolCallID, argsJSON string, expiresAt int64, seat store.ApprovalSeat) (*store.Approval, error)
+	// CreateApprovalForAdmin is CreateApproval for a turn carrying out an
+	// administrator's message (ADR-0115): the card records the administrator,
+	// so the resume its settlement starts stays in Manual approvals.
+	CreateApprovalForAdmin(ctx context.Context, convID, userEmail, adminEmail, toolName, toolCallID, argsJSON string, expiresAt int64, seat store.ApprovalSeat) (*store.Approval, error)
 	// SetApprovalCard attaches a describer's readable card to a still-pending
 	// approval (docs/APPROVAL-CARD-DESCRIBERS.md); false = no pending row.
 	SetApprovalCard(ctx context.Context, userEmail, approvalID, cardJSON string) (bool, error)

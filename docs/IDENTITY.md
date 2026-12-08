@@ -338,17 +338,26 @@ advises on each demoted split admin, unknown role and duplicate username in it.
   route first refuses what the deletion would
   refuse (no such account: 404; a team-shared project still owned: 409),
   without touching anything. Then it stops the account's work in this
-  process before the rows go: its requests are cancelled and new ones
-  refused (`not_a_member`) until the deletion is over, and the turns it runs
-  — in its own chats and as a multiplayer participant — are cancelled; it
-  waits up to 15 seconds for both. If any of them is still running after
-  that, the deletion is refused with nothing deleted: 503 with Retry-After,
-  `some of the account's requests or turns are still running; nothing was
-  deleted; try again`; the account's requests are served again, and what was
-  cancelled stays cancelled, so a retry usually goes through. No turn starts
-  for the account once this begins: a request about to start one is refused
-  (`not_a_member`), and the running turns are cancelled after the account's
-  requests have ended, then looked for once more. The upload route looks
+  process before the rows go: the approved actions being executed for it
+  (approved by it, or anyone's in its own chats) are stopped (a tool in
+  `critical_tool_stop` is asked to stop, and every one's call is cancelled),
+  including one whose card already answered "executing"; its requests are
+  cancelled and new ones refused (`not_a_member`) until the deletion is
+  over; and the turns it runs, in its own chats and as a multiplayer
+  participant, are cancelled. It waits up to 15 seconds for all of them,
+  an approved action until its outcome (and any approve-for-this-chat
+  decision it asked for) is recorded, so the deletion forgets those
+  decisions after the action has written its own. If any of them is still
+  running after that, the deletion is refused with nothing deleted: 503 with
+  Retry-After, `some of the account's requests or turns are still running;
+  nothing was deleted; try again`; the account's requests are served again,
+  and what was cancelled stays cancelled, so a retry usually goes through.
+  No turn or approved action starts for the account once this begins: a
+  request about to start a turn is refused (`not_a_member`), an approval
+  whose approver's or chat owner's account is being deleted is refused (403
+  `the account this action is for is being deleted; nothing was run`, the
+  card left pending), and the running turns are cancelled after the
+  account's requests have ended, then looked for once more. The upload route looks
   again right before it writes each file: once the account's deletion has
   begun, or when no account holds the address, it writes nothing (not even
   the account's upload directory) and answers 403 `not_a_member`. A
@@ -357,8 +366,8 @@ advises on each demoted split admin, unknown role and duplicate username in it.
   swap is recovered) only while an account holds the address; otherwise
   they are removed from the chat's workspace. The deletion also answers 503
   and deletes nothing if its own request ends first (the client left, or the administrator deleting is
-  being deleted) — though by then the account's requests in flight and its
-  turns have already been cancelled. Once the work is stopped the deletion
+  being deleted), though by then the account's requests in flight, its
+  turns and its approved actions have already been cancelled. Once the work is stopped the deletion
   runs to its end even if the client leaves, within two minutes. If the
   deletion then fails (a project shared with a team after the preflight, a
   database error, the two minutes), the account's requests were already

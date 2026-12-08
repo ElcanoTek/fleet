@@ -606,15 +606,16 @@ func (a *approvalStager) RecordAction(toolName, toolCallID, rawInput, undoHint s
 // tool; each case here is a rule Stage applies to every critical call, which
 // recording the call would skip:
 //
-//   - An administrator's message (ADR-0115) stages a card for the owner for
-//     every critical action, whatever mode would otherwise apply.
+//   - An administrator's message (ADR-0115), and a resume turn carrying on
+//     its work, stages a card for the owner for every critical action,
+//     whatever mode would otherwise apply.
 //   - A tool on a server the user connected (the remote MCP overlay) only
 //     shares the bundle's suffix. The bundle's undo claim and undo hint are
 //     about its own server, so they do not cover it; Stage treats it as the
 //     untrusted server it is, as Autonomous mode already does.
 //   - The user's own session deny wins over every mode (Stage pre-denies).
 func (a *approvalStager) mustStageNotifyCall(toolName, rawInput string) bool {
-	if a.inputKind == agent.InputKindAdminMessage || a.isDynamicRemoteServerTool(toolName) {
+	if a.adminTurn() || a.isDynamicRemoteServerTool(toolName) {
 		return true
 	}
 	if a.sessionRegistry == nil {
@@ -624,11 +625,18 @@ func (a *approvalStager) mustStageNotifyCall(toolName, rawInput string) bool {
 	return ok && p.Mode == "deny"
 }
 
+// adminTurn reports a turn carrying out an administrator's message: the
+// message's own turn or a resume continuing it (the package adminTurn).
+func (a *approvalStager) adminTurn() bool {
+	return adminTurn(a.ctx, a.inputKind)
+}
+
 func (a *approvalStager) effectiveApprovalMode() string {
-	// An administrator's message (ADR-0115) always runs in Manual: Auto and
-	// Autonomous are the owner's consent to their OWN instructions, not to an
-	// administrator's, so every critical action stages a card for the owner.
-	if a.inputKind == agent.InputKindAdminMessage {
+	// An administrator's message (ADR-0115), and every resume turn carrying
+	// on its work, runs in Manual: Auto and Autonomous are the owner's
+	// consent to their OWN instructions, not to an administrator's, so every
+	// critical action stages a card for the owner.
+	if a.adminTurn() {
 		return store.ConversationApprovalManual
 	}
 	if a.liveApprovalMode != nil {
@@ -675,6 +683,11 @@ func approvalModeRank(mode string) int {
 // mid-turn downgrade from Autonomous (or Auto) is reflected in the model's next
 // step context immediately.
 func (a *approvalStager) LiveApprovalModeNotice(_ context.Context) string {
+	if a.adminTurn() {
+		// Manual from its first step whatever the chat's mode
+		// (effectiveApprovalMode): nothing was downgraded during the turn.
+		return ""
+	}
 	initial, ok := store.ParseConversationApprovalMode(a.convApprovalMode)
 	if !ok {
 		if a.convAutoApprove {
@@ -1027,8 +1040,9 @@ func (a *approvalStager) tryPreResolveSession(toolName, rawInput string) (string
 		return a.preDenied(toolName, p), true
 	}
 	// The owner's "approve for the rest of the chat" covers their own
-	// turns, not an administrator's message (denies above still apply).
-	if a.inputKind != agent.InputKindAdminMessage && sessionApprovalAllowedForCall(toolName, rawInput, a.isAutonomous()) {
+	// turns, not an administrator's message or its resumes (denies above
+	// still apply).
+	if !a.adminTurn() && sessionApprovalAllowedForCall(toolName, rawInput, a.isAutonomous()) {
 		a.emitUserScoped("tool.auto_resolved", map[string]any{
 			"tool":    toolName,
 			"mode":    p.Mode,
@@ -1166,6 +1180,20 @@ func (a *approvalStager) tryPreResolveAfterMaterialize(toolName, toolCallID, raw
 		return agentcore.PreApprovedSentinel, true
 	}
 	return "", false
+}
+
+// createStagedApproval inserts the card stage is about to announce. On a turn
+// carrying out an administrator's message the card records that
+// administrator in the same insert (store.CreateApprovalForAdmin), so the
+// resume its settlement starts, however it comes to be armed, stays in Manual
+// approvals like this turn. Such a turn that cannot name its administrator
+// stages nothing (the store refuses the insert): an unmarked card would let
+// that resume run in the owner's mode.
+func (a *approvalStager) createStagedApproval(toolName, toolCallID, rawInput string, seat store.ApprovalSeat) (*store.Approval, error) {
+	if !a.adminTurn() {
+		return a.store.CreateApproval(a.ctx, a.conversationID, a.userEmail, toolName, toolCallID, rawInput, a.expiryUnixFor(toolName), seat)
+	}
+	return a.store.CreateApprovalForAdmin(a.ctx, a.conversationID, a.userEmail, adminSenderFrom(a.ctx), toolName, toolCallID, rawInput, a.expiryUnixFor(toolName), seat)
 }
 
 func (a *approvalStager) Stage(toolName, toolCallID, rawInput string) (string, error) {
@@ -1361,7 +1389,7 @@ func (a *approvalStager) stage(toolName, toolCallID, rawInput string, critical b
 	}
 
 	seat := a.seatFor(toolName)
-	approval, err := a.store.CreateApproval(a.ctx, a.conversationID, a.userEmail, toolName, toolCallID, rawInput, a.expiryUnixFor(toolName), seat)
+	approval, err := a.createStagedApproval(toolName, toolCallID, rawInput, seat)
 	if err != nil {
 		return "", err
 	}
@@ -2255,6 +2283,15 @@ func (s *Server) decideAdmittedApproval(ctx context.Context, done <-chan struct{
 		return approvalBody(s.resumeReplyFlag(execCtx, map[string]any{"status": "rejected"}, approval))
 	}
 
+	// The chat's owner, for the account check below: an approved action in a
+	// chat whose owner is being deleted does not start, as no turn there does.
+	owner := ""
+	if conv, err := s.store.GetConversationOwnerAndMultiplayer(ctx, convID); err != nil {
+		return approvalInternalError(ctx, err)
+	} else if conv != nil {
+		owner = conv.UserEmail
+	}
+
 	// Admit the execution before claiming: once a shutdown drain has begun,
 	// a new approval is refused while still pending (nothing is claimed or
 	// run), so the drain can never miss an execution that started after it
@@ -2283,7 +2320,18 @@ func (s *Server) decideAdmittedApproval(ctx context.Context, done <-chan struct{
 	if stoppable {
 		s.armApprovalStop(approvalID)
 	}
-	s.executingApprovals.register(execCtx, convID, user, approvalID)
+	// Nothing is claimed while a deletion holds the approver's or the
+	// owner's account: checked under the lock the deletion lists the
+	// account's executions under once it has closed the account
+	// (stopAccountApprovals), so this one is either refused here, its card
+	// left pending, or found and stopped by the deletion.
+	accountClosed := func() bool { return s.accounts.isClosed(user) || s.accounts.isClosed(owner) }
+	if _, ok := s.executingApprovals.admit(execCtx, convID, user, approvalID, accountClosed); !ok {
+		if stoppable {
+			s.disarmApprovalStop(approvalID)
+		}
+		return approvalError(http.StatusForbidden, errApprovalAccountBeingDeleted)
+	}
 	claimed, err := s.claimApproved(ctx, user, convID, approval, narrowing, req.Private)
 	if err != nil || !claimed {
 		s.executingApprovals.unregister(approvalID)
@@ -2364,6 +2412,11 @@ func (s *Server) decideAdmittedApproval(ctx context.Context, done <-chan struct{
 // browsers allow minutes), and below the 60 s budget a server gets without a
 // declaration. Var, not const: tests shorten it.
 var approvalEarlyReplyAfter = 50 * time.Second
+
+// errApprovalAccountBeingDeleted answers an approval of an action whose
+// approver's or chat owner's account is being deleted: nothing was claimed
+// or run, and the card stays pending.
+const errApprovalAccountBeingDeleted = "the account this action is for is being deleted; nothing was run"
 
 // approvalOutcomeUnrecordedText is the reply when the action was attempted but
 // its outcome could not be durably recorded.
@@ -2466,9 +2519,12 @@ func (s *Server) attachApprovedOptionalMCPServers(execCtx context.Context, reply
 }
 
 func (s *Server) executeClaimedApproval(execCtx context.Context, user, convID, approvalID string, approval *store.Approval, req approvalRequest) map[string]any {
+	// Registered until everything below is written, the session policy
+	// included: deleting the account waits for exactly that
+	// (stopAccountApprovals), so nothing here lands after its rows are gone.
 	actionCtx := s.executingApprovals.register(execCtx, convID, user, approvalID)
+	defer s.executingApprovals.unregister(approvalID)
 	text, toolErr := s.runClaimedApprovalAction(actionCtx, user, convID, approval, req)
-	s.executingApprovals.unregister(approvalID)
 	// The call has returned, so nothing listens to its stop signal any more:
 	// close the stop window now (approval_stop.go). A Stop accepted before
 	// this point is recorded AND in the stop line below; one after it is

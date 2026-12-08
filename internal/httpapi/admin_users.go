@@ -157,27 +157,28 @@ func (s *Server) handleAdminUserDelete(w http.ResponseWriter, r *http.Request, e
 			return
 		}
 	}
-	// The account's requests and turns stop first, so none of them writes
-	// after its rows are gone (account_gate.go, stopAccountWork). Requests
-	// for it are refused until the deletion is over.
+	// The account's requests, turns and approved actions stop first, so none
+	// of them writes after its rows are gone (account_gate.go,
+	// stopAccountWork). Requests for it are refused until the deletion is
+	// over.
 	reopen := s.accounts.close(email)
 	defer reopen()
 	stopped, err := s.stopAccountWork(r.Context(), email)
 	if err != nil {
 		// This request ended before the work stopped: its client went away,
 		// or the administrator deleting is being deleted. Nothing is deleted,
-		// though the account's requests in flight and its turns were already
-		// cancelled.
+		// though the account's requests in flight, its turns and its
+		// approved actions were already cancelled.
 		http.Error(w, "the deletion was interrupted before it started; nothing was deleted", http.StatusServiceUnavailable)
 		return
 	}
 	if !stopped {
-		// Some of the account's requests or turns had not ended within
-		// accountDrainTimeout. The deletion waits for all of them, so nothing
-		// is deleted: the gate reopens when this returns, and nothing was set
-		// aside yet. What was cancelled stays cancelled, so a retry usually
-		// finds it ended.
-		logging.From(r.Context()).Warn("admin users: the account's requests or turns did not stop in time; nothing was deleted", "email", safe.LogSafe(email))
+		// Some of the account's requests, turns or approved actions had not
+		// ended within accountDrainTimeout. The deletion waits for all of
+		// them, so nothing is deleted: the gate reopens when this returns,
+		// and nothing was set aside yet. What was cancelled stays cancelled,
+		// so a retry usually finds it ended.
+		logging.From(r.Context()).Warn("admin users: the account's requests, turns or approved actions did not stop in time; nothing was deleted", "email", safe.LogSafe(email))
 		w.Header().Set("Retry-After", "5")
 		http.Error(w, errAccountWorkStillRunning, http.StatusServiceUnavailable)
 		return
@@ -250,7 +251,8 @@ const errAccountDeleteUnconfirmed = "the deletion did not complete and the accou
 const errAccountDeletionRunning = "a deletion of this account is already running"
 
 // errAccountWorkStillRunning answers a deletion refused because some of the
-// account's requests or turns had not ended within accountDrainTimeout.
+// account's requests, turns or approved actions had not ended within
+// accountDrainTimeout.
 const errAccountWorkStillRunning = "some of the account's requests or turns are still running; nothing was deleted; try again"
 
 // accountDeleteWarning words a step the deletion left for the admin users

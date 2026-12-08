@@ -640,7 +640,10 @@ func (s *Server) launchQueuedTurn(convID string, row *store.InputQueueRow) bool 
 	case store.InputModeResume:
 		// The turn fleet starts after a settled approval card
 		// (approval_resume.go): its input is fleet's notice, not the user's.
+		// When it carries on an administrator's message, the row names the
+		// administrator, and the turn stays in Manual approvals (adminTurn).
 		req.inputKind = agent.InputKindApprovalResume
+		req.adminSender = row.SenderEmail
 	case store.InputModePatrol:
 		// The turn fleet starts when an in-chat patrol or timer schedule fires
 		// (chat_schedules.go): its input is a patrol header, not a user bubble.
