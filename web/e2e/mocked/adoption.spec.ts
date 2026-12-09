@@ -142,8 +142,8 @@ test("admin deep-links ?tab=adoption and the exec audit renders end to end", asy
   await expect(totals).toContainText("▲ 50%"); // active users 3 vs 2
 
   // Two small multiples over the shared day axis (never a dual-axis chart).
-  await expect(page.getByRole("img", { name: /Tokens per day, 14 days/ })).toBeVisible();
-  await expect(page.getByRole("img", { name: /Active users per day, 14 days/ })).toBeVisible();
+  await expect(page.getByRole("listbox", { name: /Tokens per day, 14 days/ })).toBeVisible();
+  await expect(page.getByRole("listbox", { name: /Active users per day, 14 days/ })).toBeVisible();
 
   // Leaderboard: token order + engagement tiers + the delta column.
   const rows = page.getByTestId("adoption-row");

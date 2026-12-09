@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { render, screen, waitFor, cleanup, fireEvent } from "@testing-library/react";
-import { AdoptionPanel } from "./AdoptionPanel";
+import { AdoptionPanel, adoptionDayDetails } from "./AdoptionPanel";
 import type { AdoptionReport, AdoptionUser } from "@/app/shared/lib/orchestratorApi";
 
 // AdoptionPanel renders the GET /admin/usage/adoption read model: KPI tiles
@@ -144,11 +144,11 @@ describe("AdoptionPanel", () => {
     expect(screen.getAllByText(/▲ 62%/).length).toBeGreaterThan(0);
 
     // Two small multiples, never a dual-axis chart.
-    expect(screen.getByRole("img", { name: /Tokens per day, 3 days/ })).toBeTruthy();
-    expect(screen.getByRole("img", { name: /Active users per day, 3 days/ })).toBeTruthy();
+    expect(screen.getByRole("listbox", { name: /Tokens per day, 3 days/ })).toBeTruthy();
+    expect(screen.getByRole("listbox", { name: /Active users per day, 3 days/ })).toBeTruthy();
     // #2105 QA: the gridline values sit in a gutter left of every column (at
     // the right edge they covered the newest days).
-    const charts = screen.getAllByRole("img", { name: /per day, 3 days/ });
+    const charts = screen.getAllByRole("listbox", { name: /per day, 3 days/ });
     // One gutter for both small multiples, so each day lines up across them.
     const firstColumns = charts.map((c) => c.querySelector("rect.usage-bar-fill")?.getAttribute("x"));
     expect(firstColumns[0]).toBe(firstColumns[1]);
@@ -252,11 +252,11 @@ describe("AdoptionPanel", () => {
       }),
     );
     render(<AdoptionPanel />);
-    const users = await screen.findByRole("img", { name: "Active users per day, 3 days, peak 0" });
+    const users = await screen.findByRole("listbox", { name: "Active users per day, 3 days, peak 0" });
     expect(users.querySelectorAll("[data-testid='usage-grid-label']")).toHaveLength(0);
     expect([...users.querySelectorAll("rect.usage-bar-fill")].every((r) => r.getAttribute("height") === "0")).toBe(true);
     // The tokens chart still shows the day's spend.
-    const tokens = screen.getByRole("img", { name: "Tokens per day, 3 days, peak 300" });
+    const tokens = screen.getByRole("listbox", { name: "Tokens per day, 3 days, peak 300" });
     expect(tokens.querySelectorAll("[data-testid='usage-grid-label']").length).toBeGreaterThan(0);
   });
 
@@ -324,5 +324,66 @@ describe("AdoptionPanel", () => {
       expect(screen.getByTestId("adoption-download-error")).toHaveTextContent("forbidden"),
     );
     fetchSpy.mockRestore();
+  });
+});
+
+// #2105 QA: the daily trends had only native titles and their first and last
+// dates. Each day's tooltip and accessible name give its date, tokens and
+// active users, in both small multiples.
+describe("adoptionDayDetails", () => {
+  it("gives the day's date, tokens and active users", () => {
+    expect(
+      adoptionDayDetails("2026-11-30", { day: "2026-11-30", cost_usd: 1, tokens: 1_234_567, actions: 3, active_users: 2 }),
+    ).toEqual({
+      title: "Mon, Nov 30, 2026",
+      figures: [
+        { label: "Tokens", value: "1,234,567" },
+        { label: "Active users", value: "2" },
+      ],
+    });
+  });
+
+  it("says a day with nothing recorded had no usage", () => {
+    expect(adoptionDayDetails("2026-11-29", { day: "2026-11-29", cost_usd: 0, tokens: 0, actions: 0, active_users: 0 })).toEqual({
+      title: "Sun, Nov 29, 2026",
+      figures: null,
+    });
+    expect(adoptionDayDetails("2026-11-29", undefined).figures).toBeNull();
+  });
+
+  it("counts people only: a day of spend with no account has tokens and no active users", () => {
+    // An API key's tasks: tokens and spend, but no person (#2344).
+    expect(adoptionDayDetails("2026-11-28", { day: "2026-11-28", cost_usd: 0.2, tokens: 200, actions: 1, active_users: 0 })).toEqual({
+      title: "Sat, Nov 28, 2026",
+      figures: [
+        { label: "Tokens", value: "200" },
+        { label: "Active users", value: "0" },
+      ],
+    });
+  });
+
+  it("names each column of both trends with the day's figures", async () => {
+    mockReport(
+      report({
+        users: [user({ user: "alice@example.com", prompt_tokens: 500, active_days: 1, daily_tokens: [0, 500, 0] })],
+        daily: [
+          { day: "2026-06-01", cost_usd: 0, tokens: 0, actions: 0, active_users: 0 },
+          { day: "2026-06-02", cost_usd: 1, tokens: 500, actions: 2, active_users: 1 },
+          { day: "2026-06-03", cost_usd: 0, tokens: 0, actions: 0, active_users: 0 },
+        ],
+      }),
+    );
+    render(<AdoptionPanel />);
+    await screen.findByTestId("adoption-totals");
+    for (const name of [/^Tokens per day/, /^Active users per day/]) {
+      const chart = screen.getByRole("listbox", { name });
+      const hits = [...chart.querySelectorAll("rect.chart-slot-hit")];
+      expect(hits.map((h) => h.getAttribute("aria-label"))).toEqual([
+        "Mon, Jun 1, 2026: No usage",
+        "Tue, Jun 2, 2026: Tokens 500; Active users 1",
+        "Wed, Jun 3, 2026: No usage",
+      ]);
+      expect(hits.map((h) => h.getAttribute("tabindex"))).toEqual(["-1", "0", "-1"]);
+    }
   });
 });

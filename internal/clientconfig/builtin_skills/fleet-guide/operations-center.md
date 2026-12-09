@@ -231,7 +231,15 @@ partway still counts what it spent up to that point.
 Pick a **Range** (last 7, 30 or 90 days), **Group by** (user, API key,
 project, model, day or week) and **Measure** (what the chart shows: cost,
 tokens or cache hit %). Grouped by day or week, the chart spaces the whole
-range evenly, so a day or week with no usage shows as a gap. The tiles show
+range evenly, so a day or week with no usage shows as a gap. Dates run under
+the chart, as many as fit its width, and a week is named by its Monday.
+Point at a column or tap it to see that day or week: its date, the cost split
+between tasks and chat, prompt and completion tokens, cache hit %, task
+iterations and chat turns, or **No usage**. With the keyboard, `Tab` to the
+chart, then move from column to column with the left and right arrow keys,
+or `Home` and `End` for the first and last; `Esc` hides the details. The **Tokens per
+day** and **Active users per day** charts on **Team Adoption** work the same
+way and show each day's tokens and active users. The tiles show
 total cost split between tasks and chat, prompt and completion tokens,
 **Cache efficiency** (cached against
 uncached chat prompt tokens) and work units (task iterations plus chat

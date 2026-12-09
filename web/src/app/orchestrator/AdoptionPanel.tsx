@@ -3,14 +3,15 @@ import { formatCredits } from "@/app/shared/lib/credits";
 import { rich } from "@/app/lib/i18n/rich";
 import { getLanguage } from "@/app/lib/i18n";
 import { t as tr } from "@/app/lib/i18n";
-import { useCallback, useState } from "react";
-import { orchestratorApi, type AdoptionReport, type AdoptionUser } from "@/app/shared/lib/orchestratorApi";
+import { useCallback, useMemo, useState } from "react";
+import { orchestratorApi, type AdoptionDay, type AdoptionReport, type AdoptionUser } from "@/app/shared/lib/orchestratorApi";
 import { useCancellableFetch } from "@/app/shared/hooks/useCancellableFetch";
 import { usePageMemory } from "@/app/shared/hooks/usePageMemory";
 import { principalName } from "./principalName";
 import { downloadFile } from "@/app/shared/lib/downloadFile";
 import { errorMessage } from "@/app/shared/lib/errorMessage";
-import { GRID_LABEL_GAP, gridLabelGutter } from "./chartAxis";
+import { formatSlotDate, gridLabelGutter } from "./chartAxis";
+import { TimeColumns, type SlotDetails } from "./TimeColumns";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
@@ -243,19 +244,38 @@ function AdoptionTotalsTiles({ report }: { report: AdoptionReport }) {
 // AdoptionTrends — two small multiples over the shared day axis: daily token
 // volume and daily active users. Two measures of different scale, so two
 // charts (one hue each), never a dual-axis overlay. Both take the gutter of
-// the wider gridline values, so a day sits at the same place in each.
+// the wider gridline values, so a day sits at the same place in each, and
+// each day's tooltip gives both figures.
 function AdoptionTrends({ report }: { report: AdoptionReport }) {
   const tokens = report.daily.map((d) => d.tokens);
   const users = report.daily.map((d) => d.active_users);
   const fmtTokens = (v: number) => compact.format(v);
   const fmtUsers = (v: number) => plain.format(v);
   const padLeft = gridLabelGutter([...trendGridValues(tokens).map(fmtTokens), ...trendGridValues(users).map(fmtUsers)]);
+  const details = useMemo(() => report.days.map((day, i) => adoptionDayDetails(day, report.daily[i])), [report]);
   return (
     <div className="adoption-trends">
-      <TrendColumns title={tr("Tokens per day")} days={report.days} values={tokens} fmt={fmtTokens} padLeft={padLeft} />
-      <TrendColumns title={tr("Active users per day")} days={report.days} values={users} fmt={fmtUsers} padLeft={padLeft} />
+      <TrendColumns title={tr("Tokens per day")} days={report.days} values={tokens} details={details} fmt={fmtTokens} padLeft={padLeft} />
+      <TrendColumns title={tr("Active users per day")} days={report.days} values={users} details={details} fmt={fmtUsers} padLeft={padLeft} />
     </div>
   );
+}
+
+// adoptionDayDetails is what a trend column's tooltip and accessible name
+// say about its day: the date, then the day's tokens and active users, or
+// "No usage" for a day with nothing recorded.
+export function adoptionDayDetails(day: string, d: AdoptionDay | undefined): SlotDetails {
+  const title = formatSlotDate(day, "day");
+  if (!d || (d.tokens === 0 && d.active_users === 0 && d.actions === 0 && d.cost_usd === 0)) {
+    return { title, figures: null };
+  }
+  return {
+    title,
+    figures: [
+      { label: tr("Tokens"), value: plain.format(d.tokens) },
+      { label: tr("Active users"), value: plain.format(d.active_users) },
+    ],
+  };
 }
 
 // trendGridValues — a trend chart's gridlines: its peak and half of it.
@@ -270,89 +290,50 @@ function trendGridValues(values: number[]): number[] {
 }
 
 // TrendColumns — one daily magnitude series as thin columns from a zero
-// baseline (the UsagePanel column recipe at small-multiple size): two
-// gridlines with their values in a left gutter padLeft wide, first/last date
-// labels, native tooltips per column.
+// baseline (TimeColumns, the Spend & Budgets column chart at small-multiple
+// size): two gridlines with their values in a left gutter padLeft wide, as
+// many date labels as the chart's width holds, and each day's figures on
+// hover, tap or keyboard focus.
 function TrendColumns({
   title,
   days,
   values,
+  details,
   fmt,
   padLeft,
 }: {
   title: string;
   days: string[];
   values: number[];
+  details: readonly SlotDetails[];
   fmt: (v: number) => string;
   padLeft: number;
 }) {
-  const W = 360;
-  const H = 128;
-  // Enough headroom that the top gridline's label renders inside the viewBox
-  // instead of clipping against the chart top.
-  const padTop = 16;
-  const padBottom = 18;
-  const plotH = H - padTop - padBottom;
   // The real peak names the chart; the scale takes 1 for an all-zero series
   // (no division by zero), which draws nothing above the baseline.
   const peak = Math.max(...values, 0);
   const max = peak || 1;
-  const y = (v: number) => padTop + plotH - (v / max) * plotH;
-  const gridValues = trendGridValues(values);
-  const band = (W - padLeft) / Math.max(days.length, 1);
-  const barW = Math.min(Math.max(band - 2, 1), 18);
   return (
     <div className="adoption-trend">
       <h3 className="usage-subheading">{title}</h3>
-      <svg
+      <TimeColumns
         className="adoption-trend-svg"
-        role="img"
-        aria-label={tr("{0}, {1} days, peak {2}", [title, days.length, fmt(peak)])}
-        viewBox={`0 0 ${W} ${H}`}
-      >
-        {/* Gridline values sit in the gutter left of the plot: drawn at the
-            right edge they covered the newest columns. */}
-        {gridValues.map((v) => (
-          <g key={v}>
-            <line x1={padLeft} y1={y(v)} x2={W} y2={y(v)} className="usage-grid" />
-            <text
-              x={padLeft - GRID_LABEL_GAP}
-              y={y(v)}
-              textAnchor="end"
-              dominantBaseline="middle"
-              className="usage-axis-text"
-              data-testid="usage-grid-label"
-            >
-              {fmt(v)}
-            </text>
-          </g>
-        ))}
-        <line x1={padLeft} y1={y(0)} x2={W} y2={y(0)} className="usage-grid usage-grid-baseline" />
-        {values.map((v, i) => {
-          const h = Math.max((v / max) * plotH, v > 0 ? 1 : 0);
-          return (
-            <rect
-              key={days[i]}
-              x={padLeft + i * band + (band - barW) / 2}
-              y={y(0) - h}
-              width={barW}
-              height={h}
-              rx={Math.min(4, barW / 2, h)}
-              className="usage-bar-fill"
-            >
-              <title>{`${days[i]}: ${fmt(v)}`}</title>
-            </rect>
-          );
-        })}
-        <text x={padLeft} y={H - 4} className="usage-axis-text">
-          {days[0]}
-        </text>
-        {days.length > 1 ? (
-          <text x={W - 2} y={H - 4} textAnchor="end" className="usage-axis-text">
-            {days[days.length - 1]}
-          </text>
-        ) : null}
-      </svg>
+        label={tr("{0}, {1} days, peak {2}", [title, days.length, fmt(peak)])}
+        keys={days}
+        unit="day"
+        values={values}
+        details={details}
+        max={max}
+        gridValues={trendGridValues(values)}
+        gridLabel={fmt}
+        padLeft={padLeft}
+        height={150}
+        // Enough headroom that the top gridline's label renders inside the
+        // chart instead of clipping against its top.
+        padTop={14}
+        maxBarWidth={18}
+        fallbackWidth={360}
+      />
     </div>
   );
 }

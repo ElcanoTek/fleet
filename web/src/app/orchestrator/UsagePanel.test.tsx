@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { render, screen, waitFor, cleanup, fireEvent, within } from "@testing-library/react";
-import { UsagePanel, usageTimeAxis } from "./UsagePanel";
+import { UsagePanel, usageSlotDetails, usageTimeAxis } from "./UsagePanel";
 import type { BudgetStatus, UsageBucket, UsageReport } from "@/app/shared/lib/orchestratorApi";
 
 // UsagePanel renders the GET /admin/usage read model (#601 part 1): KPI tiles,
@@ -335,12 +335,14 @@ describe("UsagePanel (#601)", () => {
     await screen.findByTestId("usage-table");
     expect(screen.queryByTestId("usage-bars")).toBeNull();
     // The axis spans the report window [2026-06-01, 2026-07-01): 30 days.
-    expect(
-      screen.getByRole("img", { name: "Cost per day from 2026-06-01 to 2026-06-30; days with usage: 2 of 30" }),
-    ).toBeTruthy();
-    // The x-axis is labeled with the window's first and last days.
-    expect(screen.getAllByText("2026-06-01").length).toBeGreaterThan(0);
-    expect(screen.getAllByText("2026-06-30").length).toBeGreaterThan(0);
+    const chart = screen.getByRole("listbox", {
+      name: "Cost per day from 2026-06-01 to 2026-06-30; days with usage: 2 of 30",
+    });
+    // The x axis names days, starting with the first (#2105 QA: it had only
+    // the window's first and last dates).
+    const ticks = [...chart.querySelectorAll("[data-testid='chart-x-tick']")].map((t) => t.textContent);
+    expect(ticks.length).toBeGreaterThan(2);
+    expect(ticks[0]).toBe("Jun 1");
   });
 
   // #2105 QA: the server returns only the days with usage, and the chart drew
@@ -382,7 +384,7 @@ describe("UsagePanel (#601)", () => {
     const { container } = render(<UsagePanel />);
     await screen.findByTestId("usage-table");
     expect(
-      screen.getByRole("img", { name: "Cost per week from 2026-10-26 to 2026-11-09; weeks with usage: 2 of 3" }),
+      screen.getByRole("listbox", { name: "Cost per week from 2026-10-26 to 2026-11-09; weeks with usage: 2 of 3" }),
     ).toBeTruthy();
     const xs = [...container.querySelectorAll("svg.usage-columns rect.usage-bar-fill")].map((r) =>
       Number(r.getAttribute("x")),
@@ -702,5 +704,84 @@ describe("usageTimeAxis", () => {
         ),
       ).toEqual(["2026-10-26*", `${key}*`]);
     }
+  });
+});
+
+// #2105 QA: a day/week column's figures were only in a native title with the
+// charted measure. Its tooltip and accessible name now give the slot's date
+// and every figure the table has.
+describe("usageSlotDetails", () => {
+  const dayReport = report({ group_by: "day", from: "2026-11-08T14:00:00Z", to: "2026-12-08T14:00:00Z" });
+
+  it("gives a day's date, cost split, token split, cache hit rate, iterations and turns", () => {
+    const b = bucket({
+      key: "2026-11-30",
+      cost_usd: 1.2,
+      task_cost_usd: 0.84,
+      chat_cost_usd: 0.36,
+      prompt_tokens: 96_000,
+      completion_tokens: 24_000,
+      chat_prompt_tokens: 50_000,
+      cached_tokens: 20_000,
+      cache_hit_rate_pct: 40,
+      task_iterations: 3,
+      chat_turns: 4,
+    });
+    const d = usageSlotDetails({ key: b.key, bucket: b }, dayReport);
+    expect(d.title).toBe("Mon, Nov 30, 2026");
+    expect(d.figures).toEqual([
+      { label: "Cost", value: "1.20 credits", sub: "tasks 0.84 credits · chat 0.36 credits" },
+      { label: "Tokens", value: "120,000", sub: "96,000 prompt · 24,000 completion" },
+      { label: "Cache hit %", value: "40.0%" },
+      { label: "Task iterations", value: "3" },
+      { label: "Chat turns", value: "4" },
+    ]);
+  });
+
+  it("shows the cache hit rate of a slot with no chat prompt tokens as not recorded", () => {
+    const b = bucket({ key: "2026-12-01", cost_usd: 3.5, task_cost_usd: 3.5, prompt_tokens: 320_000, task_iterations: 3 });
+    const cache = usageSlotDetails({ key: b.key, bucket: b }, dayReport).figures?.find((f) => f.label === "Cache hit %");
+    expect(cache).toEqual({
+      label: "Cache hit %",
+      value: "—",
+      spoken: "Not recorded",
+      sub: "Counted for chat turns only",
+    });
+  });
+
+  it("says a slot the server returned no bucket for had no usage", () => {
+    expect(usageSlotDetails({ key: "2026-11-29" }, dayReport)).toEqual({ title: "Sun, Nov 29, 2026", figures: null });
+  });
+
+  it("names a week by its days inside the window", () => {
+    const weekReport = report({ group_by: "week", from: "2026-11-11T13:00:00Z", to: "2026-12-09T13:00:00Z" });
+    const title = usageSlotDetails({ key: "2026-11-09" }, weekReport).title.replace(/[  ]/g, " ");
+    expect(title).toBe("Nov 11 – 15, 2026");
+  });
+
+  it("shows a column's details in the chart on keyboard focus", async () => {
+    mockReport(
+      report({
+        group_by: "day",
+        buckets: [
+          bucket({ key: "2026-06-03", cost_usd: 2, task_cost_usd: 2, prompt_tokens: 1000, task_iterations: 5 }),
+          bucket({ key: "2026-06-20", cost_usd: 1, chat_cost_usd: 1, prompt_tokens: 10, chat_prompt_tokens: 10, chat_turns: 1 }),
+        ],
+      }),
+    );
+    const { container } = render(<UsagePanel />);
+    await screen.findByTestId("usage-table");
+    const chart = screen.getByRole("listbox", { name: /^Cost per day from 2026-06-01 to 2026-06-30/ });
+    const hits = [...chart.querySelectorAll<SVGRectElement>("rect.chart-slot-hit")];
+    expect(hits).toHaveLength(30);
+    // One tab stop: the first day with usage.
+    expect(hits.filter((h) => h.getAttribute("tabindex") === "0").map((h) => h.dataset.slot)).toEqual(["2026-06-03"]);
+    expect(hits[0].getAttribute("aria-label")).toBe("Mon, Jun 1, 2026: No usage");
+    hits[2].focus();
+    const body = await screen.findByTestId("chart-tip-body");
+    expect(body.textContent).toContain("Wed, Jun 3, 2026");
+    expect(body.textContent).toContain("2.00 credits");
+    expect(body.textContent).toContain("Task iterations5");
+    expect(container.querySelector("svg.usage-columns title")).toBeNull();
   });
 });
