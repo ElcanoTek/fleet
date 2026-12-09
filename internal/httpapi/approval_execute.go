@@ -582,7 +582,7 @@ func (s *Server) runStagedBash(ctx context.Context, approval *store.Approval) (s
 		return "", err
 	}
 	defer cleanup()
-	return tools.RunBashForApproval(ctx, sb, params)
+	return tools.RunBashForApproval(ctx, sb, approval.ConversationID, params)
 }
 
 func (s *Server) runStagedPlaywrightBrowser(ctx context.Context, approval *store.Approval) (string, error) {

@@ -158,6 +158,36 @@ func TestBashToolWithWorkingDir(t *testing.T) {
 	}
 }
 
+// An approved call runs outside the turn that staged it, so it must be told
+// its conversation: one staged with no working_dir runs in that conversation's
+// workspace, and one with no conversation is refused before anything runs
+// rather than falling back to the server process's working directory.
+func TestRunBashForApprovalRunsInStagingConversation(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("FLEET_WORKSPACE_ROOT", root)
+	t.Setenv("FLEET_AUDIT_DIR", t.TempDir())
+
+	raw, err := RunBashForApproval(context.Background(), sandbox.NewHost(nil), "conv-a", BashParams{Command: "pwd"})
+	if err != nil {
+		t.Fatalf("RunBashForApproval: %v", err)
+	}
+	want, err := filepath.Abs(filepath.Join(root, "conv-a"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result := parseBashResult(t, raw); result.WorkingDir != want || result.Stdout != want+"\n" {
+		t.Fatalf("ran in %q (stdout %q), want the conversation workspace %q", result.WorkingDir, result.Stdout, want)
+	}
+
+	marker := filepath.Join(t.TempDir(), "ran")
+	if _, err := RunBashForApproval(context.Background(), sandbox.NewHost(nil), "", BashParams{Command: "touch " + marker}); err == nil {
+		t.Fatal("an approval with no conversation ran; want it refused")
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatalf("the refused approval's command ran anyway (stat: %v)", err)
+	}
+}
+
 func TestBashToolWithPipes(t *testing.T) {
 	raw, err := runBash(context.Background(), BashParams{
 		Command: "echo 'line1\nline2\nline3' | grep line2",
