@@ -243,14 +243,28 @@ func checkLocalizationInventory(t *testing.T, root, filename string, messages ma
 	}
 }
 
-// These read-only API fields are rendered as administrator diagnostics or
-// forecast notes. Their machine values (paths, commands, model IDs) are slots.
+// These read-only API fields are rendered as administrator diagnostics,
+// forecast notes, the usage and adoption reports' notes, and the host
+// statistics' warnings. Their machine values (paths, commands, model IDs) are
+// slots.
 func collectServerDisplayMessages(t *testing.T, root string, messages map[string]bool) {
 	t.Helper()
-	sources := make([]*ast.File, 0, 3)
+	// Each file, with the fewest display messages it is known to hold: a file
+	// whose messages are no longer built the way this reads them (say,
+	// warnings appended by a helper) must not silently leave the inventory,
+	// and with it their translations, when it is regenerated.
+	files := []struct {
+		path     string
+		messages int
+	}{
+		{"internal/boxdoctor/boxdoctor.go", 1}, {"internal/boxdoctor/caddyfile.go", 1}, {"internal/agentcore/pricing.go", 1},
+		{"internal/sched/handlers/usage.go", 1}, {"internal/sched/handlers/adoption.go", 1},
+		{"internal/hoststats/collector.go", 6}, {"internal/httpapi/host_stats.go", 1},
+	}
+	sources := make([]*ast.File, 0, len(files))
 	constants := map[string]ast.Expr{}
-	for _, path := range []string{"internal/boxdoctor/boxdoctor.go", "internal/boxdoctor/caddyfile.go", "internal/agentcore/pricing.go"} {
-		source, err := parser.ParseFile(token.NewFileSet(), filepath.Join(root, path), nil, 0)
+	for _, file := range files {
+		source, err := parser.ParseFile(token.NewFileSet(), filepath.Join(root, file.path), nil, 0)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -271,11 +285,13 @@ func collectServerDisplayMessages(t *testing.T, root string, messages map[string
 			}
 		}
 	}
-	for _, source := range sources {
+	for fileIndex, source := range sources {
+		found := 0
 		add := func(expr ast.Expr) {
 			message := serverDisplayTemplate(expr, constants)
 			if strings.TrimSpace(strings.ReplaceAll(message, "%v", "")) != "" {
 				messages[message] = true
+				found++
 			}
 		}
 		ast.Inspect(source, func(node ast.Node) bool {
@@ -283,6 +299,14 @@ func collectServerDisplayMessages(t *testing.T, root string, messages map[string
 			case *ast.KeyValueExpr:
 				if field, ok := typed.Key.(*ast.Ident); ok && serverDisplayField(field.Name) {
 					add(typed.Value)
+				}
+				// Warnings: []string{"…"}
+				if field, ok := typed.Key.(*ast.Ident); ok && field.Name == "Warnings" {
+					if list, ok := typed.Value.(*ast.CompositeLit); ok {
+						for _, element := range list.Elts {
+							add(element)
+						}
+					}
 				}
 			case *ast.AssignStmt:
 				if len(typed.Lhs) != len(typed.Rhs) {
@@ -292,6 +316,16 @@ func collectServerDisplayMessages(t *testing.T, root string, messages map[string
 					if field, ok := lhs.(*ast.SelectorExpr); ok && serverDisplayField(field.Sel.Name) {
 						add(typed.Rhs[index])
 					}
+					// out.Warnings = append(out.Warnings, "…")
+					if field, ok := lhs.(*ast.SelectorExpr); ok && field.Sel.Name == "Warnings" {
+						if call, ok := typed.Rhs[index].(*ast.CallExpr); ok && len(call.Args) > 1 {
+							if name, ok := call.Fun.(*ast.Ident); ok && name.Name == "append" {
+								for _, element := range call.Args[1:] {
+									add(element)
+								}
+							}
+						}
+					}
 					if name, ok := lhs.(*ast.Ident); ok && name.Name == "detail" {
 						add(typed.Rhs[index])
 					}
@@ -299,6 +333,9 @@ func collectServerDisplayMessages(t *testing.T, root string, messages map[string
 			}
 			return true
 		})
+		if want := files[fileIndex]; found < want.messages {
+			t.Fatalf("%s: %d display messages found, want at least %d: update collectServerDisplayMessages", want.path, found, want.messages)
+		}
 	}
 }
 

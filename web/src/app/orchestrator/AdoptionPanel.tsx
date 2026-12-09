@@ -3,6 +3,8 @@ import { formatCredits } from "@/app/shared/lib/credits";
 import { rich } from "@/app/lib/i18n/rich";
 import { getLanguage } from "@/app/lib/i18n";
 import { t as tr } from "@/app/lib/i18n";
+import { localizeServerMessage } from "@/app/lib/i18n/errors";
+import { engagementTierLabel, usageSourceLabel, type EngagementTier } from "@/app/lib/i18n/ownedLabels";
 import { useCallback, useMemo, useState } from "react";
 import { orchestratorApi, type AdoptionDay, type AdoptionReport, type AdoptionUser } from "@/app/shared/lib/orchestratorApi";
 import { useCancellableFetch } from "@/app/shared/hooks/useCancellableFetch";
@@ -38,9 +40,10 @@ import {
 // leaderboard table is the WCAG-clean twin carrying every value the
 // sparklines only sketch.
 //
-// Honest scope: the server note (rendered verbatim) carries both caveats —
-// dollar coverage depends on pricing config, and token volume measures
-// activity, not output quality.
+// Honest scope: the server note carries both caveats — dollar coverage
+// depends on pricing config, and token volume measures activity, not output
+// quality. It shows translated (localizeServerMessage), and as the server
+// wrote it when this UI does not know its English.
 
 const RANGE_OPTIONS = [7, 30, 90] as const;
 
@@ -53,7 +56,8 @@ function tokensOf(u: AdoptionUser): number {
 
 // engagementTier buckets a user by how much of the window they were active:
 // a habit signal that raw volume can't carry (one huge batch day ≠ adoption).
-function engagementTier(activeDays: number, windowDays: number): "power" | "regular" | "light" {
+// The cell shows engagementTierLabel(tier), never the tier itself.
+function engagementTier(activeDays: number, windowDays: number): EngagementTier {
   if (windowDays <= 0) return "light";
   const share = activeDays / windowDays;
   if (share >= 0.5) return "power";
@@ -174,7 +178,7 @@ export function AdoptionPanel() {
         <div className={loading ? "usage-refetching" : undefined}>
           <AdoptionTotalsTiles report={report} />
           <p className="usage-note" data-testid="adoption-note">
-            {report.note}
+            {localizeServerMessage(report.note)}
           </p>
           {report.users.length === 0 ? (
             <div className="table-empty">{tr("No recorded activity in this window.")}</div>
@@ -186,7 +190,7 @@ export function AdoptionPanel() {
           )}
           <InactiveSeats report={report} />
           <p className="refresh-note">
-        {rich("{0} → {1} · compared with {2} → {3} · sources: {4}", report.from.slice(0, 10), report.to.slice(0, 10), report.prev_from.slice(0, 10), report.from.slice(0, 10), report.sources.join(" + "))}
+        {rich("{0} → {1} · compared with {2} → {3} · sources: {4}", report.from.slice(0, 10), report.to.slice(0, 10), report.prev_from.slice(0, 10), report.from.slice(0, 10), report.sources.map(usageSourceLabel).join(" + "))}
       </p>
         </div>
       )}
@@ -206,7 +210,7 @@ function AdoptionTotalsTiles({ report }: { report: AdoptionReport }) {
         <span className="usage-tile-label">{tr("Active users")}</span>
         <span className="usage-tile-value">
           {plain.format(t.active_users)}{" "}
-          <DeltaChip cur={t.active_users} prev={t.prev_active_users} what="active users" />
+          <DeltaChip cur={t.active_users} prev={t.prev_active_users} what={tr("active users")} />
         </span>
         <span className="usage-tile-sub">
           {seatsKnown
@@ -222,7 +226,7 @@ function AdoptionTotalsTiles({ report }: { report: AdoptionReport }) {
       <Card className="usage-tile">
         <span className="usage-tile-label">{tr("Tokens")}</span>
         <span className="usage-tile-value">
-          {compact.format(t.tokens)} <DeltaChip cur={t.tokens} prev={t.prev_tokens} what="tokens" />
+          {compact.format(t.tokens)} <DeltaChip cur={t.tokens} prev={t.prev_tokens} what={tr("tokens")} />
         </span>
         <span className="usage-tile-sub">
         {rich("{0} cached (chat)", compact.format(t.cached_tokens))}
@@ -231,7 +235,7 @@ function AdoptionTotalsTiles({ report }: { report: AdoptionReport }) {
       <Card className="usage-tile">
         <span className="usage-tile-label">{tr("Spend")}</span>
         <span className="usage-tile-value">
-          <CreditsValue value={t.cost_usd} /> <DeltaChip cur={t.cost_usd} prev={t.prev_cost_usd} what="spend" />
+          <CreditsValue value={t.cost_usd} /> <DeltaChip cur={t.cost_usd} prev={t.prev_cost_usd} what={tr("spend")} />
         </span>
         <span className="usage-tile-sub">
         {rich("{0} task iterations · {1} chat turns", compact.format(t.task_iterations), compact.format(t.chat_turns))}
@@ -429,14 +433,14 @@ function AdoptionLeaderboard({ report }: { report: AdoptionReport }) {
                 </TableCell>
                 <TableCell className="usage-num">{plain.format(tokensOf(u))}</TableCell>
                 <TableCell>
-                  <DeltaChip cur={tokensOf(u)} prev={u.prev_tokens} what="tokens" />
+                  <DeltaChip cur={tokensOf(u)} prev={u.prev_tokens} what={tr("tokens")} />
                 </TableCell>
                 <TableCell className="usage-num">
                   {u.active_days}/{windowDays}
                 </TableCell>
                 <TableCell title={tier ? undefined : unattributedReason()}>
                   {tier ? (
-                    <span className={`adoption-tier adoption-tier-${tier}`}>{tier}</span>
+                    <span className={`adoption-tier adoption-tier-${tier}`}>{engagementTierLabel(tier)}</span>
                   ) : (
                     <>
                       <span aria-hidden="true">—</span>

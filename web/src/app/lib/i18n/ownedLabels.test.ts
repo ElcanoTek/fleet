@@ -1,4 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
+import es from "./es.json";
+import pt from "./pt.json";
 
 afterEach(() => {
   window.history.replaceState({}, "", "/");
@@ -25,5 +27,42 @@ for (const language of ["es", "pt"] as const) {
     }
     // A valid word in another enum must not be translated outside its field.
     expect(budgetWindowLabel("preference")).toBe("preference");
+  });
+}
+
+// Every value of each enum the analytics panels show has a label, and in
+// es/pt that label is the catalog's translation, never the English value
+// (#2105 QA: Team Adoption showed "power", "regular" and "light"). The typed
+// maps make a missing value a typecheck error; this pins the translations.
+const BUDGET_SCOPES = ["user", "key", "project"] as const;
+const BUDGET_WINDOWS = ["day", "week", "month"] as const;
+const USAGE_SOURCES = ["tasks", "chat", "accounts"] as const;
+
+for (const language of ["es", "pt"] as const) {
+  it(`${language}: every engagement tier, budget scope, window and status and report source has a translated label`, async () => {
+    window.history.replaceState({}, "", `/?lang=${language}`);
+    vi.resetModules();
+    const labels = await import("./ownedLabels");
+    const { translate } = await import(".");
+    const catalog: Record<string, string> = language === "es" ? es : pt;
+    const vocabularies: [string, readonly string[], (value: never) => string][] = [
+      ["engagement tier", labels.ENGAGEMENT_TIERS, labels.engagementTierLabel],
+      ["budget status", labels.BUDGET_STATES, labels.budgetStateLabel],
+      ["budget scope", BUDGET_SCOPES, labels.budgetScopeLabel],
+      ["budget window", BUDGET_WINDOWS, labels.budgetWindowLabel],
+      ["report source", USAGE_SOURCES, labels.usageSourceLabel],
+    ];
+    for (const [name, values, label] of vocabularies) {
+      for (const value of values) {
+        const shown = label(value as never);
+        expect(Object.hasOwn(catalog, value), `${name} ${value} has a ${language} catalog entry`).toBe(true);
+        expect(shown, `${name} ${value}`).toBe(translate(language, value));
+        // "chat" is the same word in Spanish and Portuguese.
+        if (value !== "chat") expect(shown, `${name} ${value} is not left in English`).not.toBe(value);
+      }
+    }
+    // The tier words match the engagement note under the leaderboard.
+    const note = translate(language, "Engagement buckets by share of days active: power ≥ 50%, regular ≥ 20%, light below. Tokens count prompt + completion across chat and scheduled tasks.");
+    for (const tier of labels.ENGAGEMENT_TIERS) expect(note).toContain(labels.engagementTierLabel(tier));
   });
 }

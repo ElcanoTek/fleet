@@ -93,7 +93,7 @@ Debajo de la tabla, los **Presupuestos** limitan a una persona (por el correo de
 - Al alcanzar el límite **estricto**, se rechazan las nuevas tareas en segundo plano de esa persona o clave hasta que empiece el período siguiente: crear una, **Ejecutar ahora** en una tarea existente (crea una copia nueva) y programar una desde un chat. El chat, patrullas incluidas, no se detiene. Una tarea ya creada sigue ejecutándose, y no se comprueban las ejecuciones que empiezan sin que nadie las cree, como la siguiente ejecución de una tarea recurrente.
 - Un límite estricto nunca supera los límites por ejecución de la instalación (**Límite de coste por ejecución** y **Límite de tokens por ejecución** en **Configuración → Administración → Funciones**), aunque estos limitan una sola ejecución y un presupuesto cubre un período entero. Si lo superara, la tabla muestra ese límite y, después de **limitado desde**, el tuyo.
 
-El **Estado** de cada presupuesto es **ok**, **alerted** (ya se envió la alerta de aviso de este período) o **exhausted** (límite estricto alcanzado). **Eliminar** lo borra al momento.
+El **Estado** de cada presupuesto es **correcto**, **alerta enviada** (ya se envió la alerta de aviso de este período) o **agotado** (límite estricto alcanzado). **Eliminar** lo borra al momento.
 
 ## 3. De qué se compone una tarea
 

@@ -298,3 +298,36 @@ describe("AdminServerPage", () => {
     );
   });
 });
+
+// The Server & Live Agents tab of /analytics renders this view too (#2105 QA):
+// in Spanish and Portuguese its figures and the server's known host warnings
+// show translated, and a warning this UI does not know stays as sent.
+for (const language of ["es", "pt"] as const) {
+  it(`${language}: the DB pool, a minutes-only uptime and the known host warnings are translated`, async () => {
+    window.history.replaceState({}, "", `/?lang=${language}`);
+    vi.resetModules();
+    try {
+      const { translate } = await import("@/app/lib/i18n");
+      const t = (source: string, values: unknown[] = []) => translate(language, source, values);
+      const { ServerStatsView: Localized } = await import("./page");
+      vi.stubGlobal(
+        "fetch",
+        routedFetch({ ...STATS, uptime_seconds: 12 * 60, warnings: ["network statistics unavailable", "a warning from a newer server"] }),
+      );
+      render(<Localized allowCleanup={false} />);
+      const agents = await screen.findByTestId("server-agent-stats-panel");
+      expect(agents).toHaveTextContent(t("{0} / {1} DB conns", [2, 8]));
+      expect(agents).not.toHaveTextContent("DB conns");
+      const panel = screen.getByTestId("server-stats-panel");
+      expect(panel).toHaveTextContent(t("{0}m", [12]));
+      expect(screen.getByTestId("server-stats-warnings")).toHaveTextContent(
+        `${t("network statistics unavailable")}; a warning from a newer server.`,
+      );
+      expect(screen.getByTestId("server-stats-warnings")).not.toHaveTextContent("network statistics unavailable");
+    } finally {
+      cleanup();
+      window.history.replaceState({}, "", "/");
+      vi.resetModules();
+    }
+  });
+}

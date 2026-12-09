@@ -23,7 +23,7 @@
     "typecheck": "tsc --noEmit",
     "gen:api": "npm run --workspace tools/openapi-typescript generate",
     "check:localizations": "node tools/check-localizations.cjs",
-    "gen:localizations": "go test -tags fleet_host_executor ../scripts -run '^TestBackendErrorCatalog$' -update-localizations"
+    "gen:localizations": "cd .. && go test -tags fleet_host_executor ./scripts -run '^TestBackendErrorCatalog$' -update-localizations"
   },
   "dependencies": {
     "@tanstack/react-virtual": "^3.14.28",

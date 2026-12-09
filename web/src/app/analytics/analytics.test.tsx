@@ -567,3 +567,26 @@ describe("AnalyticsPage", () => {
     }
   });
 });
+
+// In Spanish and Portuguese the attribution note quotes the deleted-chats row
+// by the name the table gives it, not in English (#2105 QA).
+for (const language of ["es", "pt"] as const) {
+  it(`${language}: the attribution note names the deleted-chats row as the table does`, async () => {
+    window.history.replaceState(null, "", `/analytics?lang=${language}`);
+    vi.resetModules();
+    try {
+      const { translate } = await import("@/app/lib/i18n");
+      const { AnalyticsPage: Localized } = await import("./page");
+      render(<Localized />);
+      const note = await screen.findByTestId("model-attribution-note");
+      const row = translate(language, "(deleted chats & default-model turns)");
+      expect(row).not.toBe("(deleted chats & default-model turns)");
+      expect(within(note).getByText(row).tagName).toBe("CODE");
+      expect(note.textContent).not.toContain("(deleted chats & default-model turns)");
+    } finally {
+      cleanup();
+      window.history.replaceState(null, "", "/analytics");
+      vi.resetModules();
+    }
+  });
+}

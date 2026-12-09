@@ -30,7 +30,8 @@ The interface catalogs cover chat, projects, approvals, tools, background
 tasks, dashboards, settings, administrator screens, accessibility labels,
 validation messages, help guides and built-in connector/skill descriptions.
 Known HTTP error messages are localized where the browser displays them.
-System-check diagnostics and cost-forecast notes have a separate known-message
+System-check diagnostics, cost-forecast notes, the usage and adoption reports'
+notes and the server statistics' host warnings have a separate known-message
 inventory, applied only to those owned fields.
 Unknown tool errors and interpolated details remain literal. Dates and
 numbers use the selected locale at display boundaries.
@@ -77,6 +78,14 @@ complete sentence containing React elements. Pass a whole sentence, including
 its plural form, so translations can change word order. Values are
 interpolated once and React still escapes them. Do not translate arbitrary
 API strings or user records merely because their text matches a catalog key.
+
+A fixed vocabulary the interface shows, such as an API enum or a status the
+browser works out, goes through a label map rather than reaching the screen as
+its English identifier, unless the identifier is itself the name the guides
+document (task status codes such as `SCHEDULED`); shared vocabularies live in
+`web/src/app/lib/i18n/ownedLabels.ts`. When the value's type is an enum, type
+the map by it (`satisfies Record<…, string>`), so a value added to the enum
+without a label fails `npm run typecheck`.
 
 Use `bundleText(source, values)` only at a known bundle-owned display boundary:
 branding, configured fields, connectors, shipped prompt/task templates, house
