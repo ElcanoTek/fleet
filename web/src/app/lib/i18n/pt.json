@@ -205,6 +205,7 @@
   "A cleanup at {0} days would remove {1} conversation.": "Uma limpeza aos {0} dias eliminaria {1} conversa.",
   "A cleanup at {0} days would remove {1} conversations.": "Uma limpeza aos {0} dias eliminaria {1} conversas.",
   "A conversation stays private until you share it with your team from its own menu": "Uma conversa permanece privada até a partilhar com a sua equipa no respetivo menu",
+  "A deleted account is no longer a person on the team: its spend still counts, but it has no engagement tier and does not count as an active user": "Uma conta eliminada já não é uma pessoa da equipa: os seus gastos continuam a contar, mas não tem nível de participação e não conta como utilizador ativo",
   "A file library every conversation shares: the agent can read each file at": "Uma biblioteca de ficheiros partilhada por todas as conversas: o agente pode ler cada ficheiro em",
   "A guide, not a gate — fill what you know and I’ll confirm the rest.": "Um guia, sem requisitos obrigatórios — preencha o que souber e confirmarei o resto.",
   "A helper set up for one kind of work.": "Um assistente configurado para um tipo de trabalho.",

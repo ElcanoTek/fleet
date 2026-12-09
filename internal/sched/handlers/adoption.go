@@ -173,12 +173,26 @@ type adoptionAccum struct {
 
 // adoptionPerson reports whether a user key counts toward the adoption
 // headcounts: the active, previous and new users, and each day's active
-// users. The empty user is spend with no account, such as a task created
-// with an API key: it is listed and totaled so no spend disappears, but it
-// isn't a person, so it never counts toward a headcount. Every headcount in
-// buildAdoptionReport asks this one question, so a day can never count
-// someone the totals do not (#2105 QA).
-func adoptionPerson(user string) bool { return user != "" }
+// users (and so the adoption rate the tab derives from active users over
+// seats). Two kinds of row are listed and totaled so no spend disappears, but
+// are not people on the team and never count toward a headcount (#2105 QA):
+//
+//   - the empty user: spend with no account, such as a task created with an
+//     API key;
+//   - a deleted account (userPrincipalDeleted against accounts, the seat
+//     emails): its task spend falls back to the account id and its chat spend
+//     stays under its email, so counting it would count one former person
+//     twice, and as a seat it no longer holds — the rate could pass 100%.
+//
+// With the roster (accounts != nil, which the handler always has: a roster
+// failure is a 500) a person is exactly a key among the seats. Without it,
+// only the id fallback is known to be a deleted account; a deleted account's
+// chat row (an email) then still counts, as before the roster existed. Every
+// headcount in buildAdoptionReport asks this one question, so a day can never
+// count someone the totals do not.
+func adoptionPerson(user string, accounts map[string]bool) bool {
+	return user != "" && !userPrincipalDeleted(user, accounts)
+}
 
 // buildAdoptionReport merges the four per-user-per-day row sets (current +
 // previous window, task + chat meter) and the seat roster into the wire
@@ -195,6 +209,11 @@ func buildAdoptionReport(
 		dayIdx[d] = i
 	}
 
+	// Rows are merged on the account's email key (identity.NormalizeEmail): a
+	// meter can store one person's email in other capitals (a webhook
+	// trigger's notify_user is kept as the bundle writes it), and one person
+	// must be one row, one headcount and one seat. Account ids and the empty
+	// user are unchanged by it.
 	users := map[string]*adoptionAccum{}
 	get := func(user string) *adoptionAccum {
 		if a, ok := users[user]; ok {
@@ -213,7 +232,7 @@ func buildAdoptionReport(
 			if !ok {
 				continue // defensive: a row outside the axis can't misalign a series
 			}
-			a := get(r.User)
+			a := get(identity.NormalizeEmail(r.User))
 			a.row.PromptTokens += r.PromptTokens
 			a.row.CompletionTokens += r.CompletionTokens
 			a.row.DailyTokens[idx] += r.PromptTokens + r.CompletionTokens
@@ -232,8 +251,9 @@ func buildAdoptionReport(
 	add(chatCur, false)
 
 	// Previous-window comparators: totals only — the trend delta needs no
-	// daily resolution. The set of non-empty previous users feeds
-	// PrevActiveUsers/NewActiveUsers.
+	// daily resolution. The previous users who are people (adoptionPerson)
+	// feed PrevActiveUsers, and a current person with no previous activity
+	// counts as new.
 	type prevTotal struct {
 		cost   float64
 		tokens int64
@@ -241,10 +261,11 @@ func buildAdoptionReport(
 	prev := map[string]prevTotal{}
 	for _, rows := range [][]models.UserDayUsage{taskPrev, chatPrev} {
 		for _, r := range rows {
-			p := prev[r.User]
+			key := identity.NormalizeEmail(r.User)
+			p := prev[key]
 			p.cost += r.CostUSD
 			p.tokens += r.PromptTokens + r.CompletionTokens
-			prev[r.User] = p
+			prev[key] = p
 		}
 	}
 
@@ -252,7 +273,8 @@ func buildAdoptionReport(
 	// The seats are every account, so a user that is not among them is one
 	// whose account was deleted (its task spend under the account's id, its
 	// chat spend under its email): marked so it does not read as a live
-	// account (#2105 QA). nil seats (no roster) leave only the id fallback.
+	// account, and never counted as a person (adoptionPerson) (#2105 QA).
+	// nil seats (no roster) leave only the id fallback.
 	var accounts map[string]bool
 	if seats != nil {
 		accounts = make(map[string]bool, len(seats))
@@ -266,7 +288,7 @@ func buildAdoptionReport(
 	}
 	rows := make([]models.AdoptionUser, 0, len(users))
 	for user, a := range users {
-		person := adoptionPerson(user)
+		person := adoptionPerson(user, accounts)
 		for i, on := range a.active {
 			if !on {
 				continue
@@ -316,7 +338,7 @@ func buildAdoptionReport(
 		}
 	}
 	for user, p := range prev {
-		if adoptionPerson(user) {
+		if adoptionPerson(user, accounts) {
 			totals.PrevActiveUsers++
 		}
 		totals.PrevCostUSD += p.cost
@@ -341,7 +363,7 @@ func buildAdoptionReport(
 
 	inactive := []models.AdoptionSeat{}
 	for _, s := range seats {
-		if _, ok := users[s.Email]; !ok {
+		if _, ok := users[identity.NormalizeEmail(s.Email)]; !ok {
 			inactive = append(inactive, s)
 		}
 	}

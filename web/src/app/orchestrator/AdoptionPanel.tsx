@@ -383,10 +383,25 @@ function Sparkline({ user, days }: { user: AdoptionUser; days: string[] }) {
   );
 }
 
-// unattributedReason says why the unattributed row has no engagement tier:
-// the tooltip on its "—" and the note under the table.
-function unattributedReason(): string {
-  return tr("Spend with no account, such as a task created with an API key, is not a person and has no engagement tier");
+// The kinds of leaderboard row that are not a person on the team: spend with
+// no account (the empty user) and a deleted account's rows (its tasks under
+// its account id, its chats under its email). The server counts neither in
+// any headcount (the active users, per day and in total); here they get no
+// engagement tier. Each kind's reason is the tooltip on its "—" and a note
+// under the table; the map is typed by the kind, so a kind without a reason
+// fails the typecheck.
+const NOT_A_PERSON_KINDS = ["unattributed", "deleted"] as const;
+type NotAPersonKind = (typeof NOT_A_PERSON_KINDS)[number];
+const NOT_A_PERSON_REASON = {
+  unattributed: tr("Spend with no account, such as a task created with an API key, is not a person and has no engagement tier"),
+  deleted: tr("A deleted account is no longer a person on the team: its spend still counts, but it has no engagement tier and does not count as an active user"),
+} satisfies Record<NotAPersonKind, string>;
+
+// notAPerson says which kind of non-person a row is, or null for a person.
+function notAPerson(u: AdoptionUser): NotAPersonKind | null {
+  if (!u.user) return "unattributed";
+  if (u.principal_deleted) return "deleted";
+  return null;
 }
 
 // AdoptionLeaderboard — the per-user audit table, token volume first. Every
@@ -419,9 +434,10 @@ function AdoptionLeaderboard({ report }: { report: AdoptionReport }) {
         </TableHeader>
         <TableBody>
           {report.users.map((u, i) => {
-            // The unattributed row is spend with no account, not a person, so
-            // it has no engagement tier (nor does it count in any headcount).
-            const tier = u.user ? engagementTier(u.active_days, windowDays) : null;
+            // Spend with no account and a deleted account are not people, so
+            // they have no engagement tier (nor do they count in any headcount).
+            const kind = notAPerson(u);
+            const tier = kind ? null : engagementTier(u.active_days, windowDays);
             return (
               <TableRow key={u.user || "(unattributed)"} data-testid="adoption-row">
                 <TableCell className="usage-num">{i + 1}</TableCell>
@@ -438,7 +454,7 @@ function AdoptionLeaderboard({ report }: { report: AdoptionReport }) {
                 <TableCell className="usage-num">
                   {u.active_days}/{windowDays}
                 </TableCell>
-                <TableCell title={tier ? undefined : unattributedReason()}>
+                <TableCell title={kind ? NOT_A_PERSON_REASON[kind] : undefined}>
                   {tier ? (
                     <span className={`adoption-tier adoption-tier-${tier}`}>{engagementTierLabel(tier)}</span>
                   ) : (
@@ -460,14 +476,14 @@ function AdoptionLeaderboard({ report }: { report: AdoptionReport }) {
       <p className="usage-note">
         {tr("Engagement buckets by share of days active: power ≥ 50%, regular ≥ 20%, light below. Tokens count prompt + completion across chat and scheduled tasks.")}
       </p>
-      {/* The reason for the unattributed row's "—", visible for readers who
-          cannot hover its tooltip (keyboard, touch). */}
-      {report.users.some((u) => !u.user) ? (
-        <p className="usage-note" data-testid="adoption-unattributed-note">
+      {/* The reason for each kind of "—" in the table, visible for readers
+          who cannot hover its tooltip (keyboard, touch). */}
+      {NOT_A_PERSON_KINDS.filter((k) => report.users.some((u) => notAPerson(u) === k)).map((k) => (
+        <p key={k} className="usage-note" data-testid={`adoption-${k}-note`}>
           <span aria-hidden="true">— </span>
-          {unattributedReason()}
+          {NOT_A_PERSON_REASON[k]}
         </p>
-      ) : null}
+      ))}
     </>
   );
 }

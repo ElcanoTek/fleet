@@ -583,3 +583,235 @@ func TestAdoptionMarksDeletedAccounts(t *testing.T) {
 		}
 	}
 }
+
+// TestAdoptionDeletedAccountIsNotAPerson pins the #2105 QA decision on a
+// deleted account in Team Adoption: its task spend (under the account id) and
+// its chat spend (under its email) are two rows, and each counted as an
+// active user — one former person counted twice, as a seat it no longer
+// holds, so the adoption rate could pass 100%. Its rows stay listed, marked
+// and totaled, but it is never a person in any headcount: a day's, the
+// window's, the previous window's or the new users'.
+func TestAdoptionDeletedAccountIsNotAPerson(t *testing.T) {
+	t.Parallel()
+
+	h, store := setupTest(t)
+	ctx := context.Background()
+
+	// Window June 1-7 2026; the previous window is May 25-31.
+	const query = "?from=2026-06-01&to=2026-06-08"
+	alice, dave := uuid.New(), uuid.New()
+	seedOpsUser(t, store, alice, "alice@example.com", "client", "")
+	seedOpsUser(t, store, uuid.New(), "bob@example.com", "client", "")
+	seedOpsUser(t, store, dave, "dave@example.com", "client", "")
+
+	iteration := func(createdBy uuid.UUID, at time.Time, cost float64, prompt, completion int64) {
+		t.Helper()
+		task := &models.Task{ID: uuid.New(), Prompt: "t", Status: models.TaskStatusSuccess, CreatedAt: at, CreatedBy: &createdBy, Timezone: "UTC"}
+		if err := store.DB().AddTask(ctx, task); err != nil {
+			t.Fatalf("AddTask: %v", err)
+		}
+		it := &models.TaskIteration{ID: uuid.New(), TaskID: task.ID, IterationNumber: 1, StartedAt: at, CostUSD: cost, PromptTokens: prompt, CompletionTokens: completion, Status: "completed"}
+		if err := store.DB().AddTaskIteration(ctx, it); err != nil {
+			t.Fatalf("AddTaskIteration: %v", err)
+		}
+	}
+	// June 2: dave and alice each run a task.
+	iteration(dave, time.Date(2026, 6, 2, 9, 0, 0, 0, time.UTC), 1.0, 100, 10)
+	iteration(alice, time.Date(2026, 6, 2, 10, 0, 0, 0, time.UTC), 1.0, 100, 10)
+	// Chat: dave on June 2 and 3, alice on June 3, bob on June 4. In the
+	// previous window dave and alice chatted, so neither is new; dave's
+	// task row has no previous activity under the account id.
+	h.SetChatUserDayUsageProvider(func(_ context.Context, from, _ time.Time) ([]models.UserDayUsage, error) {
+		if from.Format("2006-01-02") == "2026-06-01" {
+			return []models.UserDayUsage{
+				{User: "dave@example.com", Day: "2026-06-02", CostUSD: 0.5, PromptTokens: 50, CompletionTokens: 5, Units: 1},
+				{User: "dave@example.com", Day: "2026-06-03", CostUSD: 0.5, PromptTokens: 50, CompletionTokens: 5, Units: 1},
+				{User: "alice@example.com", Day: "2026-06-03", CostUSD: 0.5, PromptTokens: 50, CompletionTokens: 5, Units: 1},
+				{User: "bob@example.com", Day: "2026-06-04", CostUSD: 0.5, PromptTokens: 50, CompletionTokens: 5, Units: 1},
+			}, nil
+		}
+		return []models.UserDayUsage{
+			{User: "dave@example.com", Day: "2026-05-29", CostUSD: 1.0, PromptTokens: 100, CompletionTokens: 10, Units: 1},
+			{User: "alice@example.com", Day: "2026-05-27", CostUSD: 1.0, PromptTokens: 100, CompletionTokens: 10, Units: 1},
+		}, nil
+	})
+	// Delete dave's account the way production does: the account row leaves
+	// core.users, the spend stays.
+	if _, err := store.DB().Conn().ExecContext(ctx, `DELETE FROM core.users WHERE id = $1`, dave); err != nil {
+		t.Fatalf("delete account: %v", err)
+	}
+
+	req := httptest.NewRequest("GET", "/admin/usage/adoption"+query, nil)
+	req.Header.Set("X-API-Key", "admin-key")
+	w := httptest.NewRecorder()
+	h.GetAdoptionReport(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("got %d (body: %s)", w.Code, w.Body.String())
+	}
+	var rep models.AdoptionReport
+	if err := json.Unmarshal(w.Body.Bytes(), &rep); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if len(rep.Daily) != 7 {
+		t.Fatalf("daily trend = %d days, want 7", len(rep.Daily))
+	}
+	assertDeletedAccountRows(t, &rep, dave.String())
+	assertDeletedAccountHeadcounts(t, &rep)
+}
+
+// assertDeletedAccountRows checks that the deleted account's two rows are
+// still listed and marked, and that its spend is in every day's figures and
+// in the totals.
+func assertDeletedAccountRows(t *testing.T, rep *models.AdoptionReport, daveID string) {
+	t.Helper()
+	got := map[string]models.AdoptionUser{}
+	for _, u := range rep.Users {
+		got[u.User] = u
+	}
+	for key, tokens := range map[string]int64{daveID: 110, "dave@example.com": 110} {
+		u, ok := got[key]
+		if !ok || !u.PrincipalDeleted || u.Label != "(deleted account)" || u.PromptTokens+u.CompletionTokens != tokens {
+			t.Errorf("deleted account row %q = %+v (listed %v), want marked with %d tokens", key, u, ok, tokens)
+		}
+	}
+	// June 2: dave's task and chat beside alice's task, all in the figures.
+	if d := rep.Daily[1]; d.Day != "2026-06-02" || d.Tokens != 275 || d.CostUSD != 2.5 || d.Actions != 3 {
+		t.Errorf("June 2 = %+v, want 275 tokens, 2.5 cost, 3 actions", d)
+	}
+	tot := rep.Totals
+	if tot.Tokens != 440 || tot.CostUSD != 4.0 || tot.TaskIterations != 2 || tot.ChatTurns != 4 || tot.PrevTokens != 220 || tot.PrevCostUSD != 2.0 {
+		t.Errorf("totals = %+v, want the deleted account's spend counted", tot)
+	}
+}
+
+// assertDeletedAccountHeadcounts checks that no headcount counts the deleted
+// account: alice and bob are the two people, both seats, both active.
+func assertDeletedAccountHeadcounts(t *testing.T, rep *models.AdoptionReport) {
+	t.Helper()
+	for i, want := range []int64{0, 1, 1, 1, 0, 0, 0} {
+		if d := rep.Daily[i]; d.ActiveUsers != want {
+			t.Errorf("%s counts %d active users, want %d (alice, alice, bob on June 2-4)", d.Day, d.ActiveUsers, want)
+		}
+	}
+	tot := rep.Totals
+	// alice was active before (chat in May) and bob is new; dave was active in
+	// both windows but is no longer anyone.
+	if tot.ActiveUsers != 2 || tot.PrevActiveUsers != 1 || tot.NewActiveUsers != 1 || tot.RegisteredUsers != 2 {
+		t.Errorf("headcounts = %+v, want 2 active, 1 previous, 1 new of 2 seats", tot)
+	}
+	// The tab's adoption rate is active users over seats: 2 of 2, never more.
+	if tot.ActiveUsers > tot.RegisteredUsers {
+		t.Errorf("%d active users of %d seats: the adoption rate passes 100%%", tot.ActiveUsers, tot.RegisteredUsers)
+	}
+	if len(rep.InactiveUsers) != 0 {
+		t.Errorf("inactive roster = %+v, want none: both seats were active", rep.InactiveUsers)
+	}
+}
+
+// TestAdoptionPerson pins the one rule every adoption headcount asks: a key
+// is a person only if it names a live account. With the roster that is
+// exactly a key among the seats (in any letter case); without it only an
+// account id is known to be a deleted account, so a deleted account's email
+// still counts.
+func TestAdoptionPerson(t *testing.T) {
+	t.Parallel()
+
+	roster := map[string]bool{"alice@example.com": true}
+	id := uuid.NewString()
+	cases := []struct {
+		name     string
+		user     string
+		accounts map[string]bool
+		want     bool
+	}{
+		{"spend with no account", "", roster, false},
+		{"spend with no account, no roster", "", nil, false},
+		{"a seat", "alice@example.com", roster, true},
+		{"a seat in another letter case", "Alice@Example.com", roster, true},
+		{"a deleted account's email", "dave@example.com", roster, false},
+		{"a deleted account's id", id, roster, false},
+		{"a deleted account's id, no roster", id, nil, false},
+		{"an email, no roster", "dave@example.com", nil, true},
+	}
+	for _, tc := range cases {
+		if got := adoptionPerson(tc.user, tc.accounts); got != tc.want {
+			t.Errorf("%s: adoptionPerson(%q) = %v, want %v", tc.name, tc.user, got, tc.want)
+		}
+	}
+}
+
+// TestAdoptionRecreatedAccount pins what the keying means for an account
+// deleted and made again with the same email: the old account's tasks stay
+// under its old id, a deleted account's row that is nobody, while its chats,
+// keyed by email, are the new account's and count as that one person.
+func TestAdoptionRecreatedAccount(t *testing.T) {
+	t.Parallel()
+
+	from := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
+	to := time.Date(2026, 6, 8, 0, 0, 0, 0, time.UTC)
+	oldID := uuid.NewString()
+	seats := []models.AdoptionSeat{{Email: "erin@example.com", CreatedAt: from.AddDate(0, 0, 3)}}
+	rep := buildAdoptionReport(from, to, from.AddDate(0, 0, -7),
+		[]models.UserDayUsage{{User: oldID, Day: "2026-06-02", PromptTokens: 100, Units: 1}},
+		[]models.UserDayUsage{
+			{User: "erin@example.com", Day: "2026-06-02", PromptTokens: 50, Units: 1},
+			{User: "erin@example.com", Day: "2026-06-05", PromptTokens: 50, Units: 1},
+		},
+		nil, nil, seats, []string{"tasks", "chat", "accounts"})
+
+	deleted := map[string]bool{}
+	for _, u := range rep.Users {
+		deleted[u.User] = u.PrincipalDeleted
+	}
+	if !reflect.DeepEqual(deleted, map[string]bool{oldID: true, "erin@example.com": false}) {
+		t.Errorf("rows = %+v, want the old id marked and the email not", deleted)
+	}
+	if d := rep.Daily[1]; d.ActiveUsers != 1 || d.Tokens != 150 {
+		t.Errorf("June 2 = %+v, want erin once with both rows' 150 tokens", d)
+	}
+	if rep.Totals.ActiveUsers != 1 || rep.Totals.RegisteredUsers != 1 || len(rep.InactiveUsers) != 0 {
+		t.Errorf("totals = %+v, inactive %+v: want erin, the one seat, active", rep.Totals, rep.InactiveUsers)
+	}
+}
+
+// TestAdoptionMergesEmailCase pins that one person is one row, one headcount
+// and one seat whatever capitals a meter stored the email in: a webhook
+// trigger's chat turns carry its notify_user as the bundle writes it, beside
+// the account's own lower-case email.
+func TestAdoptionMergesEmailCase(t *testing.T) {
+	t.Parallel()
+
+	from := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
+	to := time.Date(2026, 6, 8, 0, 0, 0, 0, time.UTC)
+	seats := []models.AdoptionSeat{
+		{Email: "alice@example.com", CreatedAt: from.AddDate(0, -1, 0)},
+		{Email: "bob@example.com", CreatedAt: from.AddDate(0, -1, 0)},
+	}
+	rep := buildAdoptionReport(from, to, from.AddDate(0, 0, -7),
+		[]models.UserDayUsage{{User: "alice@example.com", Day: "2026-06-02", PromptTokens: 100, Units: 1}},
+		[]models.UserDayUsage{
+			{User: "Alice@Example.com", Day: "2026-06-02", PromptTokens: 50, Units: 1},
+			{User: "Bob@Example.com", Day: "2026-06-03", PromptTokens: 50, Units: 1},
+		},
+		nil,
+		[]models.UserDayUsage{{User: "BOB@example.com", Day: "2026-05-30", PromptTokens: 10, Units: 1}},
+		seats, []string{"tasks", "chat", "accounts"})
+
+	if len(rep.Users) != 2 || rep.Users[0].User != "alice@example.com" || rep.Users[0].PromptTokens != 150 || rep.Users[0].PrincipalDeleted {
+		t.Fatalf("rows = %+v, want alice's two rows merged into one live account row", rep.Users)
+	}
+	// A row only a meter with capitals fed is shown under the account's email.
+	if rep.Users[1].User != "bob@example.com" || rep.Users[1].PrincipalDeleted {
+		t.Errorf("bob's row = %+v, want it under bob@example.com, a live account", rep.Users[1])
+	}
+	if d := rep.Daily[1]; d.ActiveUsers != 1 {
+		t.Errorf("June 2 = %+v, want alice once", d)
+	}
+	tot := rep.Totals
+	if tot.ActiveUsers != 2 || tot.RegisteredUsers != 2 || tot.PrevActiveUsers != 1 || tot.NewActiveUsers != 1 {
+		t.Errorf("headcounts = %+v, want 2 of 2 seats active, bob from before, alice new", tot)
+	}
+	if len(rep.InactiveUsers) != 0 {
+		t.Errorf("inactive roster = %+v, want none: both seats were active", rep.InactiveUsers)
+	}
+}

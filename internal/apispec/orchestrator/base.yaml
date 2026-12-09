@@ -728,7 +728,9 @@ components:
         created with an API key — listed so no spend disappears,
         never counted as an active user. A user whose account no longer
         exists (its task spend under the account id, its chat spend under its
-        email) carries `label` "(deleted account)" and `principal_deleted`.
+        email) carries `label` "(deleted account)" and `principal_deleted`,
+        and is likewise listed and totaled but never counted as an active
+        user.
       properties:
         user: { type: string }
         label: { type: string, description: "\"(deleted account)\" when the account no longer exists; omitted otherwise." }
@@ -762,10 +764,11 @@ components:
       type: object
       description: >-
         One day of the adoption trend: merged cost, prompt+completion tokens,
-        work units (task iterations + chat turns), and active users (one per
-        user row, as the totals count them). The empty `user`, spend with no
-        account, is never an active user; its spend still counts in the
-        day's cost, tokens and actions.
+        work units (task iterations + chat turns), and active users: people
+        with an account, as the totals count them. Neither the empty `user`
+        (spend with no account) nor a deleted account's rows are ever an
+        active user; their spend still counts in the day's cost, tokens and
+        actions.
       properties:
         day: { type: string }
         cost_usd: { type: number }
@@ -778,7 +781,10 @@ components:
       description: >-
         The adoption report's roll-up. `registered_users` is 0 when the
         accounts roster isn't wired — check `sources` for "accounts" to tell
-        that apart from an empty roster.
+        that apart from an empty roster. The headcounts (`active_users`,
+        `prev_active_users`, `new_active_users`) count people with an
+        account, never the empty user or a deleted account, so
+        `active_users` never exceeds `registered_users`.
       properties:
         active_users: { type: integer }
         prev_active_users: { type: integer }
