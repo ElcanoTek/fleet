@@ -47,7 +47,8 @@ type ConversationTransfer struct {
 //   - The previous owner's patrols and timers in the chat move to the new
 //     owner and are PAUSED, as are any the new owner already had in it. A patrol runs with its owner's connectors, so it
 //     starts again only when the new owner resumes it. A fire in flight is
-//     revoked, every queued input in the chat is cancelled, and every
+//     revoked, every input in the chat that has not started is cancelled
+//     (queued, or claimed by a drain and not launched yet), and every
 //     approval card armed to resume the task once settled is disarmed.
 //
 // The transcript, the workspace files and the chat's persona and model are
@@ -153,10 +154,14 @@ func (s *Store) TransferConversation(ctx context.Context, ownerEmail, convID, to
 	); err != nil {
 		return nil, err
 	}
-	// Nothing queued by the previous audience runs in the new owner's chat.
-	if _, err := tx.ExecContext(ctx,
-		`UPDATE chat_input_queue SET state = 'cancelled', updated_at = $1
-		  WHERE conversation_id = $2 AND state = 'queued'`, now, convID); err != nil {
+	// Nothing queued by the previous audience runs in the new owner's chat,
+	// the new owner's own inputs from taking part in it included: a waiting
+	// input, and one a drain has already claimed but not started. The chat
+	// is idle (the caller refuses a transfer while a turn runs), but a drain
+	// that claimed an input just before is not a turn yet; left 'running',
+	// its launch would find the chat its sender's own once the transfer
+	// ended and start it on their connectors.
+	if err := cancelUnstartedInputsTx(ctx, tx, convID, now); err != nil {
 		return nil, err
 	}
 	// Nor does a turn fleet would start on its own once an approval card is

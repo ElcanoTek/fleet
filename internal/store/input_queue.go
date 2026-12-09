@@ -475,6 +475,31 @@ func (s *Store) CancelStoppedSteer(ctx context.Context, id string) (bool, error)
 	return n > 0, err
 }
 
+// cancelUnstartedInputsTx cancels, inside tx, every input in convID that has
+// not started, whatever its mode or sender: each one still waiting in the
+// queue, and each one a drain has claimed (ClaimNextQueuedInput: 'running'
+// under a ClaimTurnPrefix placeholder) whose launch has not bound it to its
+// turn yet (BindInputTurn). It is the queue half of a chat-wide stop that
+// promises nothing queued in the chat runs (a transfer, a move to the recycle
+// bin). The claim takes no lock on the chat and no turn is registered for it
+// until the launch has loaded the chat, its history and memories, so a stop
+// that cancelled only 'queued' rows passed over an input claimed a moment
+// before (or one whose claim this statement waited on: it re-checks the
+// claimed row), and the drain launched it once the stop had succeeded.
+// Cancelled here, the claimed row makes the bind find it no longer running,
+// and the launch is refused, as for a Stop by key (CancelUnlaunchedInput). An
+// input bound to its turn has started and is left to it, as is a direct
+// submission's claim (mode 'direct', which never holds a placeholder): the
+// request that made it settles it.
+func cancelUnstartedInputsTx(ctx context.Context, tx *sql.Tx, convID string, nowUnix int64) error {
+	_, err := tx.ExecContext(ctx,
+		`UPDATE chat_input_queue SET state = 'cancelled', updated_at = $1
+		  WHERE conversation_id = $2
+		    AND (state = 'queued' OR (state = 'running' AND turn_id LIKE $3))`,
+		nowUnix, convID, ClaimTurnPrefix+"%")
+	return err
+}
+
 // CancelStoppedDrain cancels a drained row whose turn a Stop just confirmed
 // stopped, unless that turn committed the row's user entry — the input ran,
 // and its settlement records it completed. Left bound to the stopped turn,

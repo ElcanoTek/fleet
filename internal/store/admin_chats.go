@@ -1214,9 +1214,11 @@ var MaxAdminQueuedInputs = 20
 // chat, whoever owns it, as archiving does (pauseConversationSchedulesTx: a
 // fire in flight on any of them is revoked, a paused one's Run now included,
 // and their runs not yet started are cancelled), cancels every other input
-// still queued, then tombstones the chat (deleted_at = now()). Nothing can be
-// created or resumed in between, because both need the same lock. The
-// tombstone purge removes it AdminRecycleBinDays later unless it is restored.
+// that has not started (queued, or claimed by a drain and not launched yet:
+// cancelUnstartedInputsTx), then tombstones the chat (deleted_at = now()).
+// Nothing can be created or resumed in between, because both need the same
+// lock. The tombstone purge removes it AdminRecycleBinDays later unless it is
+// restored.
 // This tombstones whatever FLEET_CONVERSATION_SOFT_DELETE says: an
 // administrator's delete can always be undone for that window. Everything
 // else (pin, sharing, participants, their paused patrols and pending cards)
@@ -1240,11 +1242,10 @@ func (s *Store) AdminMoveChatToBin(ctx context.Context, convID, notice string) (
 	if err != nil {
 		return 0, err
 	}
-	// Unlike an archive, the move also cancels every other input still
-	// queued in the chat, whatever its mode.
-	if _, err := tx.ExecContext(ctx,
-		`UPDATE chat_input_queue SET state = 'cancelled', updated_at = $1
-		  WHERE conversation_id = $2 AND state = 'queued'`, now, convID); err != nil {
+	// Unlike an archive, the move also cancels every other input in the chat
+	// that has not started, whatever its mode: queued, or claimed by a drain
+	// and not launched yet.
+	if err := cancelUnstartedInputsTx(ctx, tx, convID, now); err != nil {
 		return 0, err
 	}
 	// The notice is written in the same transaction, so the chat never says

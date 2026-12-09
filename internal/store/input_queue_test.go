@@ -10,6 +10,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/google/uuid"
 )
 
 func enqueue(t *testing.T, s *Store, convID, clientID, msg, mode string) InputQueueRow {
@@ -783,5 +785,143 @@ func TestEnqueueInput_ViewContextRoundTrips(t *testing.T) {
 	b, err := s.ClaimNextQueuedInput(ctx, convID, "turn-b")
 	if err != nil || b == nil || b.ViewContext != "" {
 		t.Fatalf("claim 2 = %+v err=%v, want no view context", b, err)
+	}
+}
+
+// A chat-wide stop that promises nothing queued in the chat runs (a transfer
+// to another person, an administrator's move to the recycle bin) cancels an
+// input a drain has claimed but not launched, as it cancels a waiting one,
+// whatever its mode. The drain claims its input (queued -> running, under a
+// ClaimTurnPrefix placeholder) before it registers a turn, so the chat looks
+// idle in between; left running, the input's launch binds it once the stop
+// has succeeded and runs it: after a transfer, on the connectors of a sender
+// who is now the owner. Cancelled, the bind (BindInputTurn) finds it no
+// longer running and the launch is refused. An input bound to its turn has
+// started and is left to it.
+func TestChatWideStopsCancelClaimedInputs(t *testing.T) {
+	t.Parallel()
+	s := newTestStore(t)
+	ctx := context.Background()
+	const owner, next = "owner@x.com", "next@x.com"
+	seedAccount(t, s, owner, next)
+
+	// queuedInput queues one input of next's, in mode, in a Multiplayer chat
+	// of owner's in which next takes part.
+	queuedInput := func(t *testing.T, mode string) (string, InputQueueRow) {
+		t.Helper()
+		conv, err := s.CreateConversation(ctx, owner, "Deals", "victoria", "", false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.SetConversationMultiplayer(ctx, owner, conv.ID, true, []string{next}, nil); err != nil {
+			t.Fatal(err)
+		}
+		row, created, err := s.EnqueueInput(ctx, InputQueueRow{
+			ID: "iq-" + uuid.NewString(), ConversationID: conv.ID, UserEmail: next,
+			ClientInputID: "cli-" + uuid.NewString(), Message: "next's " + mode, Attachments: "[]", Mode: mode,
+		})
+		if err != nil || !created {
+			t.Fatalf("EnqueueInput = %t, %v", created, err)
+		}
+		return conv.ID, row
+	}
+	// claimedInput queues an input and claims it the way the drain does.
+	claimedInput := func(t *testing.T, mode string) (string, InputQueueRow) {
+		t.Helper()
+		convID, row := queuedInput(t, mode)
+		claimed, err := s.ClaimNextQueuedInput(ctx, convID, ClaimTurnPrefix+uuid.NewString())
+		if err != nil || claimed == nil || claimed.ID != row.ID {
+			t.Fatalf("ClaimNextQueuedInput = %+v, %v; want the input %s", claimed, err, row.ID)
+		}
+		return convID, *claimed
+	}
+	refused := func(t *testing.T, stop, convID, id string) {
+		t.Helper()
+		if bound, err := s.BindInputTurn(ctx, id, "turn-"+uuid.NewString()); err != nil || bound {
+			t.Fatalf("BindInputTurn after the %s = %v, %v; want the launch refused", stop, bound, err)
+		}
+		if got := inputByID(t, s, convID, id); got.State != InputStateCancelled {
+			t.Fatalf("claimed input after the %s is %q, want cancelled", stop, got.State)
+		}
+	}
+	stops := []struct {
+		name string
+		stop func(convID string) error
+	}{
+		{"transfer", func(convID string) error {
+			_, err := s.TransferConversation(ctx, owner, convID, next)
+			return err
+		}},
+		{"recycle bin", func(convID string) error {
+			_, err := s.AdminMoveChatToBin(ctx, convID, "")
+			return err
+		}},
+	}
+	for _, stop := range stops {
+		// A queued message, a patrol's run and the turn fleet starts after an
+		// approval card is settled all wait in, and drain from, the one queue.
+		for _, mode := range []string{InputModeQueued, InputModePatrol, InputModeResume} {
+			t.Run(stop.name+"/claimed "+mode+" input is cancelled", func(t *testing.T) {
+				convID, row := claimedInput(t, mode)
+				if err := stop.stop(convID); err != nil {
+					t.Fatal(err)
+				}
+				refused(t, stop.name, convID, row.ID)
+			})
+		}
+		t.Run(stop.name+"/claim committing meanwhile is cancelled", func(t *testing.T) {
+			convID, row := queuedInput(t, InputModeQueued)
+			// The drain's claim, written and not yet committed: the stop
+			// meets the row locked, waits, and re-checks it as claimed.
+			claim, err := s.db.BeginTx(ctx, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = claim.Rollback() }()
+			if _, err := claim.ExecContext(ctx,
+				`UPDATE chat_input_queue SET state = 'running', turn_id = $2, updated_at = $3
+				  WHERE id = $1 AND state = 'queued'`,
+				row.ID, ClaimTurnPrefix+uuid.NewString(), time.Now().Unix()); err != nil {
+				t.Fatal(err)
+			}
+			done := make(chan error, 1)
+			go func() { done <- stop.stop(convID) }()
+			deadline := time.Now().Add(10 * time.Second)
+			for waiting := 0; waiting == 0; {
+				select {
+				case err := <-done:
+					t.Fatalf("the %s finished (err %v) while the claim was still in flight, instead of waiting for it", stop.name, err)
+				default:
+				}
+				if err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM pg_stat_activity
+					WHERE datname = current_database() AND wait_event_type = 'Lock'`).Scan(&waiting); err != nil {
+					t.Fatal(err)
+				}
+				if waiting == 0 && time.Now().After(deadline) {
+					t.Fatalf("the %s never waited on the claimed input", stop.name)
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+			if err := claim.Commit(); err != nil {
+				t.Fatal(err)
+			}
+			if err := <-done; err != nil {
+				t.Fatal(err)
+			}
+			refused(t, stop.name, convID, row.ID)
+		})
+		t.Run(stop.name+"/started input is left to its turn", func(t *testing.T) {
+			convID, row := claimedInput(t, InputModeQueued)
+			turnID := "turn-" + uuid.NewString()
+			if bound, err := s.BindInputTurn(ctx, row.ID, turnID); err != nil || !bound {
+				t.Fatalf("BindInputTurn = %v, %v", bound, err)
+			}
+			if err := stop.stop(convID); err != nil {
+				t.Fatal(err)
+			}
+			if got := inputByID(t, s, convID, row.ID); got.State != InputStateRunning || got.TurnID != turnID {
+				t.Fatalf("started input after the %s = %q on %q, want running on its turn", stop.name, got.State, got.TurnID)
+			}
+		})
 	}
 }
