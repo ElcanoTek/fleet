@@ -70,7 +70,11 @@ high-consequence gates.
      `critical_tool_no_session_approval` tools (plus inline
      `enable_mcp_connectors`, self-addressed owner emails, and eligible
      prefilled `show_ui` forms after a 10-second server-owned countdown in
-     `chat.ui_autosubmits`), persisting an approved audit record in
+     `chat.ui_autosubmits`; archiving the chat cancels its countdowns and an
+     auto-submit's queued input not yet started, in the archive's own
+     transaction (`store.SetArchived`), and the sweep cancels instead of
+     firing one in an archived chat, such as one a turn still running armed
+     after the archive), persisting an approved audit record in
      `chat.approvals` (`"Ran without asking: this chat is in Autonomous mode."`),
      rendering a muted receipt card (`tool.action_recorded`), and attaching the
      tool's structured `result_card` once execution finishes.

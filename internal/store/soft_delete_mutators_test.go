@@ -44,7 +44,7 @@ func TestConversationMutators_SoftDeletedNotMutable(t *testing.T) {
 		{"UpdateTitle", func(id string) error { return s.UpdateTitle(ctx, owner, id, "auto") }},
 		{"RenameTitle", func(id string) error { return s.RenameTitle(ctx, owner, id, "manual") }},
 		{"SetPinned", func(id string) error { return s.SetPinned(ctx, owner, id, true) }},
-		{"SetArchived", func(id string) error { return s.SetArchived(ctx, owner, id, true) }},
+		{"SetArchived", func(id string) error { _, err := s.SetArchived(ctx, owner, id, true); return err }},
 		{"SetOptionalMCPServers", func(id string) error { return s.SetOptionalMCPServers(ctx, owner, id, []string{"gamma"}) }},
 		{"SetApprovalTimeout", func(id string) error { return s.SetApprovalTimeout(ctx, owner, id, &seconds) }},
 		{"SetAutoApprove", func(id string) error { return s.SetAutoApprove(ctx, owner, id, true) }},

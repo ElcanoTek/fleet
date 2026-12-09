@@ -246,7 +246,7 @@ func (s *Server) applyTurnConversationFlags(w http.ResponseWriter, r *http.Reque
 	// Sending a message to an archived conversation un-archives it (#282)
 	// mirroring how replying to an archived email brings it back to the inbox.
 	if conv.ArchivedAt != nil {
-		if err := s.store.SetArchived(r.Context(), ownerEmail, conv.ID, false); err != nil {
+		if _, err := s.store.SetArchived(r.Context(), ownerEmail, conv.ID, false); err != nil {
 			writeInternalError(w, r, err)
 			return false
 		}

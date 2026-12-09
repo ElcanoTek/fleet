@@ -292,7 +292,7 @@ func TestSearchConversations_SharedSetFollowsTheSharedList(t *testing.T) {
 	// Archived by its owner: out of the shared list, so out of search — while
 	// the owner still finds their own archived chat.
 	archived := f.sharedChat(t, "alice@x.com", f.project.ID, "Quokka archive")
-	if err := f.s.SetArchived(f.ctx, "alice@x.com", archived.ID, true); err != nil {
+	if _, err := f.s.SetArchived(f.ctx, "alice@x.com", archived.ID, true); err != nil {
 		t.Fatalf("SetArchived: %v", err)
 	}
 	if got := searchIDs(t, f.s, "bob@x.com", "quokka"); len(got) != 0 {

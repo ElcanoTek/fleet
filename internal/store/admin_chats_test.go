@@ -539,7 +539,7 @@ func TestAdminRequests_ArchivedChatAndSettling(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.SetArchived(ctx, owner, c.ID, true); err != nil {
+	if _, err := s.SetArchived(ctx, owner, c.ID, true); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.CreateAdminRequest(ctx, AdminRequestInput{Actor: cliAdmin, Kind: AdminRequestMessage, ConversationID: c.ID, Payload: "x", Reason: "r"}); !errors.Is(err, ErrAdminChatNotAllowed) {

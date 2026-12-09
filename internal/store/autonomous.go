@@ -870,14 +870,15 @@ func (s *Store) sweepOneUIAutoSubmit(ctx context.Context, id, convID string, now
 		autoApprove  bool
 		approvalMode string
 		isDeleted    bool
+		isArchived   bool
 	)
 	convErr := tx.QueryRowContext(ctx,
-		`SELECT COALESCE(user_email, ''), auto_approve, COALESCE(approval_mode, ''), (deleted_at IS NOT NULL)
+		`SELECT COALESCE(user_email, ''), auto_approve, COALESCE(approval_mode, ''), (deleted_at IS NOT NULL), (archived_at IS NOT NULL)
 		   FROM chat.conversations
 		  WHERE id = $1
 		    FOR UPDATE`,
 		convID,
-	).Scan(&convOwner, &autoApprove, &approvalMode, &isDeleted)
+	).Scan(&convOwner, &autoApprove, &approvalMode, &isDeleted, &isArchived)
 	if convErr != nil && !errors.Is(convErr, sql.ErrNoRows) {
 		return SweptUIAutoSubmit{}, false, convErr
 	}
@@ -915,6 +916,13 @@ func (s *Store) sweepOneUIAutoSubmit(ctx context.Context, id, convID string, now
 	}
 
 	if convMissing {
+		return cancelInTx()
+	}
+	// An archived chat starts no turn of its own (SetArchived). The archive
+	// cancels the countdowns it finds; this catches one armed after it (by a
+	// turn still running when the chat was archived, or in a chat the
+	// auto-archive filed away).
+	if isArchived {
 		return cancelInTx()
 	}
 	ownerEmail := convOwner

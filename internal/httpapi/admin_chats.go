@@ -367,7 +367,8 @@ func (s *Server) executeClaimedAdminRequest(ctx context.Context, st adminChatSto
 		// The owner's archive path (handleConversationArchive): archiving
 		// unshares the chat, so its participants lose their turns, queued
 		// inputs, approvals and live streams with it.
-		if err := s.store.SetArchived(ctx, conv.UserEmail, conv.ID, archive); err != nil {
+		cancelledAutoSubmits, err := s.store.SetArchived(ctx, conv.UserEmail, conv.ID, archive)
+		if err != nil {
 			log.Error("admin requests: archive failed", "err", safe.LogSafe(err.Error()))
 			s.finishAdminRequest(ctx, st, r, store.AdminRequestFailed, "archive failed", "")
 			return
@@ -375,6 +376,7 @@ func (s *Server) executeClaimedAdminRequest(ctx context.Context, st adminChatSto
 		what := "restored this chat from the archive"
 		if archive {
 			s.enforceMultiplayerRevocation(ctx, conv.ID, &store.Conversation{UserEmail: conv.UserEmail}, nil)
+			s.emitCancelledAutoSubmits(ctx, conv.UserEmail, conv.ID, cancelledAutoSubmits, len(cancelledAutoSubmits) > 0)
 			what = "archived this chat"
 		}
 		s.finishAdminRequest(ctx, st, r, store.AdminRequestDone, strings.TrimSuffix(what, " this chat")+" the chat",

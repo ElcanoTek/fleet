@@ -538,7 +538,7 @@ func TestScheduleRoutes_ArchivedChatRefusal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := st.SetArchived(ctx, owner, conv.ID, true); err != nil {
+	if _, err := st.SetArchived(ctx, owner, conv.ID, true); err != nil {
 		t.Fatal(err)
 	}
 	const want = "this chat is archived; unarchive it before starting a patrol or timer"

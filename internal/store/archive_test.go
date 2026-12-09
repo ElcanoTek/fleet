@@ -31,7 +31,7 @@ func TestSetArchived_HidesFromListAndUnpins(t *testing.T) {
 		t.Fatalf("SetPinned: %v", err)
 	}
 
-	if err := s.SetArchived(ctx, "u@x.com", c.ID, true); err != nil {
+	if _, err := s.SetArchived(ctx, "u@x.com", c.ID, true); err != nil {
 		t.Fatalf("SetArchived: %v", err)
 	}
 
@@ -51,7 +51,7 @@ func TestSetArchived_HidesFromListAndUnpins(t *testing.T) {
 	}
 
 	// Unarchive restores it to the active list with a nil ArchivedAt.
-	if err := s.SetArchived(ctx, "u@x.com", c.ID, false); err != nil {
+	if _, err := s.SetArchived(ctx, "u@x.com", c.ID, false); err != nil {
 		t.Fatalf("SetArchived(false): %v", err)
 	}
 	active, _ = s.List(ctx, "u@x.com", false)
@@ -69,7 +69,7 @@ func TestSetArchived_WrongUser(t *testing.T) {
 	ctx := context.Background()
 	c, _ := s.CreateConversation(ctx, "owner@x.com", "", "victoria", "", false)
 
-	if err := s.SetArchived(ctx, "intruder@x.com", c.ID, true); err == nil {
+	if _, err := s.SetArchived(ctx, "intruder@x.com", c.ID, true); err == nil {
 		t.Error("archiving another user's conversation should error")
 	}
 	got, _ := s.Get(ctx, "owner@x.com", c.ID)
@@ -135,7 +135,7 @@ func TestSweep_ArchivedExemptFromTTL(t *testing.T) {
 	seedAccount(t, s, "u@x.com")
 	ctx := context.Background()
 	c, _ := s.CreateConversation(ctx, "u@x.com", "", "victoria", "", false)
-	if err := s.SetArchived(ctx, "u@x.com", c.ID, true); err != nil {
+	if _, err := s.SetArchived(ctx, "u@x.com", c.ID, true); err != nil {
 		t.Fatalf("SetArchived: %v", err)
 	}
 	// Backdate AFTER archiving (SetArchived bumps updated_at).
@@ -185,7 +185,7 @@ func TestSweep_ArchivedExemptFromCap(t *testing.T) {
 	archivedIDs := make([]string, 3)
 	for i := 0; i < 3; i++ {
 		c, _ := s.CreateConversation(ctx, "u@x.com", "archived", "victoria", "", false)
-		if err := s.SetArchived(ctx, "u@x.com", c.ID, true); err != nil {
+		if _, err := s.SetArchived(ctx, "u@x.com", c.ID, true); err != nil {
 			t.Fatalf("SetArchived: %v", err)
 		}
 		archivedIDs[i] = c.ID
@@ -227,7 +227,7 @@ func TestDeleteAllUnpinned_SkipsArchived(t *testing.T) {
 
 	plain, _ := s.CreateConversation(ctx, "u@x.com", "plain unpinned", "victoria", "", false)
 	arch, _ := s.CreateConversation(ctx, "u@x.com", "archived", "victoria", "", false)
-	if err := s.SetArchived(ctx, "u@x.com", arch.ID, true); err != nil {
+	if _, err := s.SetArchived(ctx, "u@x.com", arch.ID, true); err != nil {
 		t.Fatalf("SetArchived: %v", err)
 	}
 

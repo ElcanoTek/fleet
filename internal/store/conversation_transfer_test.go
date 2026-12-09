@@ -245,7 +245,7 @@ func TestTransferConversationRefusals(t *testing.T) {
 		}
 	}
 	archived, _ := s.CreateConversation(ctx, from, "Old", "victoria", "", false)
-	if err := s.SetArchived(ctx, from, archived.ID, true); err != nil {
+	if _, err := s.SetArchived(ctx, from, archived.ID, true); err != nil {
 		t.Fatalf("SetArchived: %v", err)
 	}
 	locked, _ := s.CreateConversation(ctx, from, "Locked", "victoria", "", true)
