@@ -63,8 +63,10 @@ type DownloadRecord struct {
 // slashes.
 type DownloadLedger interface {
 	// SameContent returns the recorded files directly in relDir ("." for the
-	// folder itself) whose recorded content has this SHA-256 and size. The
-	// caller verifies a file before it trusts the answer.
+	// folder itself) whose recorded content has this SHA-256 and size, and
+	// marks them used now, so retention does not remove one while the caller
+	// is about to reuse it. The caller verifies a file before it trusts the
+	// answer.
 	SameContent(ctx context.Context, relDir, sha256Hex string, size int64) ([]string, error)
 	// Record stores (or refreshes) the record of a file just saved or just
 	// verified identical to a download.
@@ -169,11 +171,15 @@ func (l *dirDownloadLedger) reuseByContent(ctx context.Context, sb *sandbox.Sand
 		return next
 	}
 	return func(sum string, size int64) (streamTarget, error) {
+		// Asked before next looks at any file: the ledger marks the files it
+		// names as used now, which is what keeps the retention sweep from
+		// removing one of them (an earlier download of this same URL among
+		// them) between the moment it is verified here and the result.
+		names, lerr := l.ledger.SameContent(ctx, l.relDir, sum, size)
 		target, err := next(sum, size)
 		if err != nil || target.Reuse {
 			return target, err
 		}
-		names, lerr := l.ledger.SameContent(ctx, l.relDir, sum, size)
 		if lerr != nil {
 			logging.From(ctx).Warn("download_url: reading the download record failed; saving a new copy", "err", lerr)
 			return target, nil

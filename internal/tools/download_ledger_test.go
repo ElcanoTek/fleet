@@ -438,3 +438,25 @@ func TestDownloadLedgerAt(t *testing.T) {
 		t.Error("a nil ledger must not be attached")
 	}
 }
+
+// A download of the same URL again reuses the earlier file through the
+// same-URL path, which hashes the file itself. The ledger must still be asked
+// first: its answer marks the record used, and that mark is what stops the
+// retention sweep removing the file between that hash and the result.
+func TestDownloadURL_SameURLReuseMarksTheRecordUsed(t *testing.T) {
+	srv := sameBodyServer(t)
+	ctx, dir, ledger := ledgerCtx(t)
+	sb := fsTestSandbox(t)
+	first := runDownloadURL(ctx, sb, DownloadURLParams{URL: srv.URL + "/report.csv"})
+	before := ledger.lookups
+	second := runDownloadURL(ctx, sb, DownloadURLParams{URL: srv.URL + "/report.csv"})
+	if second.Status != "success" || !second.Deduplicated || second.SavedTo != first.SavedTo || second.Note != "" {
+		t.Fatalf("second %+v", second)
+	}
+	if ledger.lookups != before+1 {
+		t.Fatalf("the ledger was asked %d times for the second download, want once", ledger.lookups-before)
+	}
+	if got := regularFiles(t, dir); len(got) != 1 {
+		t.Fatalf("want 1 file, got %v", got)
+	}
+}

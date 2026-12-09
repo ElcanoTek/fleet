@@ -126,6 +126,12 @@ of these hold:
    Timestamps are not trusted: a file edited in place and touched back is
    kept.
 
+A download that is about to reuse a file marks its record used before it
+looks at the file, and the sweep removes a file only while holding that
+record with its last use still before the cutoff, so a file is never removed
+out from under a download that just returned it. The grace on a directory is
+judged once per pass, so the sweep's own removals do not hold it back.
+
 When a later run asks for an expired file, `download_url` simply downloads
 it again. Each pass that removed or dropped something logs one line,
 `maintenance: download retention sweep done removed=… freed_bytes=…

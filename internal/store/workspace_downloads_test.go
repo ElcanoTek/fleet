@@ -452,6 +452,76 @@ func TestSweepWorkspaceDownloads_AFileSwappedAfterTheHashIsNotRemoved(t *testing
 	}
 }
 
+// A download that reuses a file marks its record used before it looks at the
+// file. A sweep that had already picked the row from its scan, and hashed
+// the file, must then leave both alone: the tool's result names that file.
+func TestSweepWorkspaceDownloads_AFileReusedDuringTheSweepIsKept(t *testing.T) {
+	// Not parallel: sets the package-level test seam.
+	s := newTestStore(t)
+	root := t.TempDir()
+	f := newDownloadFixture(t, s, root, TaskDownloadScope(uuid.NewString()))
+	p := f.download("report.csv", reportBody, tools.DownloadSourceFastIO, "", longAgo)
+	missing := "gone.csv"
+	f.record(missing, "gone\n", tools.DownloadSourceFastIO, "", longAgo)
+	f.settle()
+
+	beforeDownloadRemove = func(string) {
+		names, err := s.DownloadLedger(f.scope).SameContent(context.Background(), ".", sha256Hex(reportBody), int64(len(reportBody)))
+		if err != nil || len(names) != 1 || names[0] != "report.csv" {
+			t.Errorf("SameContent = %v, %v", names, err)
+		}
+	}
+	t.Cleanup(func() { beforeDownloadRemove = nil })
+
+	res := sweepDownloads(t, s, root, fastioOnly)
+	if res.RemovedFiles != 0 || !exists(t, p) || !f.has("report.csv") {
+		t.Fatalf("a file a download just reused must stay, with its record: %+v", res)
+	}
+	// It is no longer old: the next pass has no reason to look at it.
+	beforeDownloadRemove = func(string) { t.Error("the reused file was picked up again") }
+	if res := sweepDownloads(t, s, root, fastioOnly); res.RemovedFiles != 0 || !exists(t, p) {
+		t.Fatalf("%+v", res)
+	}
+	beforeDownloadRemove = nil
+
+	// The record of a missing file is dropped only while it is still the old
+	// record: one written anew in the meantime stays.
+	f.record(missing, "gone\n", tools.DownloadSourceFastIO, "", 0)
+	if dropped, err := s.forgetExpiring(context.Background(), s.db, expiringDownload{
+		scope: f.scope, rel: missing, sha: sha256Hex("gone\n"), size: int64(len("gone\n")),
+	}, time.Now().Add(-twoWeeks).Unix()); err != nil || dropped || !f.has(missing) {
+		t.Fatalf("a fresh record must not be dropped: %v %v", dropped, err)
+	}
+}
+
+// One pass empties a directory of everything that may go: the sweep's own
+// first removal modifies the directory and must not read as a run at work.
+func TestSweepWorkspaceDownloads_ClearsADirectoryInOnePass(t *testing.T) {
+	t.Parallel()
+	s := newTestStore(t)
+	root := t.TempDir()
+	f := newDownloadFixture(t, s, root, TaskDownloadScope(uuid.NewString()))
+	names := []string{"a.csv", "b.csv", "c.csv", "d.csv"}
+	paths := make([]string, 0, 2*len(names))
+	for _, name := range names {
+		paths = append(paths, f.download("sources/"+name, name+" body\n", tools.DownloadSourceFastIO, "", longAgo))
+		paths = append(paths, f.download(name, name+" top\n", tools.DownloadSourceFastIO, "", longAgo))
+	}
+	f.settle()
+	res := sweepDownloads(t, s, root, fastioOnly)
+	if res.RemovedFiles != len(paths) {
+		t.Fatalf("removed %d of %d in one pass", res.RemovedFiles, len(paths))
+	}
+	for _, p := range paths {
+		if exists(t, p) {
+			t.Errorf("%s left behind", p)
+		}
+	}
+	if n, err := s.CountWorkspaceDownloads(context.Background()); err != nil || n != 0 {
+		t.Errorf("rows left = %d (%v)", n, err)
+	}
+}
+
 func TestSweepWorkspaceDownloads_ForgetsFoldersThatAreGone(t *testing.T) {
 	t.Parallel()
 	s := newTestStore(t)

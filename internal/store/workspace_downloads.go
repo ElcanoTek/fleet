@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -108,13 +110,16 @@ func (s *Store) DownloadLedger(scope string) tools.DownloadLedger {
 }
 
 // SameContent lists the recorded files directly in relDir whose recorded
-// content matches, most recently used first.
+// content matches, and marks them used now, in one statement. The mark is what
+// keeps the retention sweep off a file a download is about to reuse: the
+// sweep removes a file only while holding its row with the last use still
+// before the cutoff (expireDownload), so whichever of the two comes first,
+// the other sees it.
 func (l scopedDownloadLedger) SameContent(ctx context.Context, relDir, sha256Hex string, size int64) ([]string, error) {
 	rows, err := l.s.db.QueryContext(ctx, `
-		SELECT rel_path FROM workspace_downloads
+		UPDATE workspace_downloads SET last_used_at = $5
 		 WHERE scope = $1 AND dir = $2 AND sha256 = $3 AND size_bytes = $4
-		 ORDER BY last_used_at DESC, rel_path
-		 LIMIT 16`, l.scope, relDir, sha256Hex, size)
+		RETURNING rel_path`, l.scope, relDir, sha256Hex, size, time.Now().Unix())
 	if err != nil {
 		return nil, err
 	}
@@ -127,6 +132,7 @@ func (l scopedDownloadLedger) SameContent(ctx context.Context, relDir, sha256Hex
 		}
 		out = append(out, rel)
 	}
+	slices.Sort(out)
 	return out, rows.Err()
 }
 
@@ -349,6 +355,24 @@ type expiringDownload struct {
 	size                         int64
 }
 
+// forgetExpiring drops the row of d unless a download used it since the scan
+// read it (same content, last use still before the cutoff): a refreshed row
+// describes a file that is in use again and stays.
+func (s *Store) forgetExpiring(ctx context.Context, q interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}, d expiringDownload, cutoff int64,
+) (bool, error) {
+	r, err := q.ExecContext(ctx, `
+		DELETE FROM workspace_downloads
+		 WHERE scope = $1 AND rel_path = $2 AND sha256 = $3 AND size_bytes = $4 AND last_used_at < $5`,
+		d.scope, d.rel, d.sha, d.size, cutoff)
+	if err != nil {
+		return false, err
+	}
+	n, err := r.RowsAffected()
+	return n > 0, err
+}
+
 // expireWorkspaceDownloads walks the rows last used before the cutoff in
 // (scope, rel_path) order, a batch at a time, and applies expireDownload to
 // each one whose source can serve it again.
@@ -379,22 +403,23 @@ func (s *Store) expireWorkspaceDownloads(ctx context.Context, workspaceRoot stri
 			if folder.skip {
 				continue
 			}
-			outcome, freed, err := expireDownload(ctx, folder, d)
+			outcome, freed, err := s.expireDownload(ctx, folder, d, cutoff)
 			if err != nil {
 				errs = append(errs, fmt.Errorf("download %s/%s: %w", d.scope, d.rel, err))
-				continue
 			}
-			if outcome == downloadKept {
-				continue
-			}
-			if err := (scopedDownloadLedger{s: s, scope: d.scope}).Forget(ctx, d.rel); err != nil {
-				errs = append(errs, fmt.Errorf("drop download record %s/%s: %w", d.scope, d.rel, err))
-			}
-			if outcome == downloadRemoved {
+			switch outcome {
+			case downloadRemoved:
+				// Its row went in the same transaction as the file.
 				res.RemovedFiles++
 				res.FreedBytes += freed
-			} else {
-				res.ForgottenRecords++
+			case downloadStale:
+				dropped, err := s.forgetExpiring(ctx, s.db, d, cutoff)
+				if err != nil {
+					errs = append(errs, fmt.Errorf("drop download record %s/%s: %w", d.scope, d.rel, err))
+				} else if dropped {
+					res.ForgottenRecords++
+				}
+			case downloadKept:
 			}
 		}
 		if len(batch) < downloadSweepBatch {
@@ -434,6 +459,26 @@ type downloadScopeDir struct {
 	scope string
 	dir   *tools.WorkspaceDir
 	skip  bool
+	// settled remembers, per directory inside the folder, whether it was
+	// quiet when this pass first looked at it. Removing a file modifies its
+	// directory, so asking again would make the pass's own first removal
+	// look like a run at work and leave every other file there for later.
+	settled map[string]bool
+}
+
+// parentSettled reports whether the directory at rel (inside the folder) had
+// not been modified within the grace when this pass first looked at it.
+func (f *downloadScopeDir) parentSettled(rel string) bool {
+	if quiet, seen := f.settled[rel]; seen {
+		return quiet
+	}
+	info, err := f.dir.Stat(rel)
+	quiet := err == nil && info.IsDir() && reclaim.Settled(info, time.Now())
+	if f.settled == nil {
+		f.settled = map[string]bool{}
+	}
+	f.settled[rel] = quiet
+	return quiet
 }
 
 func (f *downloadScopeDir) close() {
@@ -477,7 +522,15 @@ const (
 
 // expireDownload removes one recorded download if it still is exactly what
 // was recorded. See SweepWorkspaceDownloads for the rules.
-func expireDownload(ctx context.Context, folder *downloadScopeDir, d expiringDownload) (downloadOutcome, int64, error) {
+//
+// The removal and the row's deletion are one transaction that first locks
+// the row on the condition that its last use is still before the cutoff. A
+// download_url call that is about to reuse the file marks the row used
+// before it looks at the file (scopedDownloadLedger.SameContent): if it got
+// there first the lock finds no row and the file stays; if the sweep got
+// there first the call waits for the lock, finds the row gone, and saves a
+// fresh copy.
+func (s *Store) expireDownload(ctx context.Context, folder *downloadScopeDir, d expiringDownload, cutoff int64) (downloadOutcome, int64, error) {
 	if !validDownloadRelPath(d.rel) {
 		return downloadStale, 0, nil
 	}
@@ -498,11 +551,8 @@ func expireDownload(ctx context.Context, folder *downloadScopeDir, d expiringDow
 	// The directory holding the file: a run that is writing beside it right
 	// now modified it moments ago. Left for a later pass, like a new job
 	// directory is by the workspace sweeps.
-	if parent := filepath.Dir(rel); parent != "." {
-		pinfo, err := folder.dir.Stat(parent)
-		if err != nil || !reclaim.Settled(pinfo, time.Now()) {
-			return downloadKept, 0, nil
-		}
+	if parent := filepath.Dir(rel); parent != "." && !folder.parentSettled(parent) {
+		return downloadKept, 0, nil
 	}
 	sum, err := hashOpenFile(ctx, f)
 	if err != nil {
@@ -514,11 +564,31 @@ func expireDownload(ctx context.Context, folder *downloadScopeDir, d expiringDow
 	if beforeDownloadRemove != nil {
 		beforeDownloadRemove(d.rel)
 	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return downloadKept, 0, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	var held int
+	err = tx.QueryRowContext(ctx, `
+		SELECT 1 FROM workspace_downloads
+		 WHERE scope = $1 AND rel_path = $2 AND sha256 = $3 AND size_bytes = $4 AND last_used_at < $5
+		   FOR UPDATE`, d.scope, d.rel, d.sha, d.size, cutoff).Scan(&held)
+	if errors.Is(err, sql.ErrNoRows) {
+		// Used again, or recorded anew, since the scan read it.
+		return downloadKept, 0, nil
+	}
+	if err != nil {
+		return downloadKept, 0, err
+	}
 	// The name must still be the file that was hashed: a file moved into its
 	// place since then is not removed in its stead.
 	now, err := folder.dir.Lstat(rel)
 	if err != nil || !os.SameFile(info, now) || now.Size() != info.Size() || !now.ModTime().Equal(info.ModTime()) {
 		return downloadKept, 0, nil
+	}
+	if _, err := s.forgetExpiring(ctx, tx, d, cutoff); err != nil {
+		return downloadKept, 0, err
 	}
 	if err := folder.dir.Remove(rel); err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
@@ -526,12 +596,17 @@ func expireDownload(ctx context.Context, folder *downloadScopeDir, d expiringDow
 		}
 		return downloadKept, 0, err
 	}
+	// The file is gone. Should this commit fail, the row outlives it and the
+	// next pass drops it as a record of a missing file.
+	if err := tx.Commit(); err != nil {
+		return downloadRemoved, info.Size(), err
+	}
 	return downloadRemoved, info.Size(), nil
 }
 
 // beforeDownloadRemove is a test seam run in expireDownload after the file
-// was hashed and before its name is checked again and removed; nil in
-// production.
+// was hashed and before its row is locked, its name checked again and the
+// file removed; nil in production.
 var beforeDownloadRemove func(rel string)
 
 // isTransientOpenError reports an open failure that says nothing about the

@@ -78,7 +78,11 @@ one chat change the other's file.
    directories with no symbolic link at any level; the folder and the file's
    directory were not modified within the last hour (`reclaim.Grace`); and
    the file still has the recorded size and SHA-256. A file with no row is
-   never looked at.
+   never looked at. The file and its row go in one transaction that first
+   locks the row on the condition that its last use is still before the
+   cutoff, and `download_url` marks a row used before it looks at the file
+   it is about to reuse: a file is never removed between a download
+   verifying it and that download's result.
 
 6. **"Can be fetched again" is the source class, and configuration.** A
    Fast.io handle download is (Fleet knows it resolved a handle; no host name
@@ -109,7 +113,8 @@ one chat change the other's file.
   appended, unrecorded, missing); the off switch; the grace; symbolic links
   at the leaf, on the way and at the folder; rows holding `..`, absolute
   paths or a scope that is not a chat's or job's folder remove nothing; a
-  file swapped in after the hash is not removed.
+  file swapped in after the hash is not removed; a file a download reused
+  while the sweep was on it is kept; one pass clears a whole directory.
 - `internal/httpapi/maintenance_downloads_test.go`: the hourly pass sweeps
   only when configured, the post-turn pass never, the admin cleanup reports
   it.
