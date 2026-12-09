@@ -99,15 +99,23 @@ the redesign needed.
   it is full; the read is repeated when it opens. In the icon strip it is a
   2.5rem square with the dot over "busy/total" and the sentence as its name.
   Every member may read the endpoint: it is counts only, no names or ids.
-  The client polls every 15s while the tab is visible
-  (`useVisibleInterval`), reuses the last reading across page changes, keeps
-  it through 45s of failed reads before hiding it, and stops for good on a
-  501 or 404 (a server without the endpoint). A patrol's run is a chat turn
-  and counts as one; the breakdown says "Chats and patrols" for that reason.
-  Not built: a push channel (polling is a channel read per request, which
-  costs nothing), a count of background tasks waiting for a slot (a database
-  read on every poll from every tab), and a top-bar copy for phones, where
-  the indicator is inside the drawer like the rest of the sidebar.
+  The page keeps one store (`shared/lib/agentCapacity`, read through
+  `useAgentCapacity`): the first subscriber starts one poll every 15s while
+  the tab is visible, every read reaches every subscriber, and the last to
+  leave stops it. It reuses the last reading across page changes, gives up
+  on a read after 10s, keeps a reading through 45s of failed reads before
+  hiding it, and stops for good on a 501 or 404 (a server without the
+  endpoint). A patrol's run is a chat turn and counts as one; the breakdown
+  says "Chats and patrols" for that reason. While every agent is busy, the
+  Chat composer also draws a red strip along its top edge
+  (`ComposerCapacityNotice.tsx`): the sidebar is easy to miss at the moment
+  someone sends, and on a phone it is inside the drawer. It reads the same
+  store, so the two change together, and it re-reads when a turn starts or
+  ends, so a message waiting for a slot or just turned away shows it at
+  once. Not built: a push channel (polling is a channel read per request,
+  which costs nothing), a count of background tasks waiting for a slot (a
+  database read on every poll from every tab), and a top-bar copy for
+  phones (the composer's strip covers the moment it matters).
 - **Dashboard view keeps the strip.** Dashboard view used to hide the
   sidebar. From 640px up it now keeps the icon strip beside the board, so
   there is always a way back to a chat; the strip's expand button slides the

@@ -1,17 +1,24 @@
 // agentCapacity — the box's concurrent-agent slots, GET /api/agent-capacity
-// (internal/httpapi/agent_capacity.go). The sidebar's indicator reads it so
-// "the workspace is at capacity" is never a surprise: the same limiter that
-// turns a chat message away when every slot is busy answers this read.
+// (internal/httpapi/agent_capacity.go). The sidebar's indicator and the
+// composer's warning read it so "the workspace is at capacity" is never a
+// surprise: the same limiter that turns a chat message away when every slot
+// is busy answers this read.
 //
-// Every page renders its own sidebar, so the indicator mounts again on each
-// navigation. The last reading is kept here and shown at once on the next
-// mount, and a read already in flight is shared, so moving between pages
-// costs no extra requests. A failed read keeps the last reading for a short
+// It is one store for the whole page. Components subscribe through
+// useAgentCapacity: the first subscriber starts one shared poll, every read
+// is published to all of them, and the last to leave stops it, so the
+// sidebar and the composer always agree and never poll twice. Every page
+// renders its own sidebar, so the indicator mounts again on each navigation.
+// The last reading is kept here and shown at once on the next mount, and a
+// read already in flight is shared, so moving between pages costs no extra
+// requests. A failed read keeps the last reading for a short
 // while (a blip should not make the indicator flicker) and then drops it, so
 // stale numbers are never shown as current. A 501 (a server without the
 // endpoint wired) or a 404 (one older than it) turns the indicator off for
 // the rest of the page's life: it cannot start answering without a deploy,
 // and the deploy reloads the page.
+
+import { startVisibleInterval } from "@/app/shared/lib/visibleInterval";
 
 export type AgentCapacity = {
   /** Agents that may run at once (FLEET_MAX_CONCURRENT_AGENTS). */
@@ -43,6 +50,8 @@ let cached: AgentCapacity | null = null;
 let cachedAt = 0;
 let unsupported = false;
 let inflight: Promise<AgentCapacity | null> | null = null;
+const listeners = new Set<() => void>();
+let stopPoll: (() => void) | null = null;
 
 /** The last reading, if it is still current enough to show. */
 export function cachedAgentCapacity(): AgentCapacity | null {
@@ -64,9 +73,34 @@ export function fetchAgentCapacity(opts: { fresh?: boolean } = {}): Promise<Agen
   if (inflight) return inflight;
   const p = readAgentCapacity().finally(() => {
     if (inflight === p) inflight = null;
+    if (unsupported) stopPolling();
+    for (const onChange of listeners) onChange();
   });
   inflight = p;
   return p;
+}
+
+/**
+ * Subscribes to the reading (useSyncExternalStore's subscribe). The first
+ * subscriber starts the shared poll, and every one asks for a reading at once
+ * (one already under 5s old is reused). Returns the unsubscribe; the last one
+ * out stops the poll.
+ */
+export function subscribeAgentCapacity(onChange: () => void): () => void {
+  listeners.add(onChange);
+  if (!stopPoll && !unsupported) {
+    stopPoll = startVisibleInterval(() => void fetchAgentCapacity({ fresh: true }), AGENT_CAPACITY_POLL_MS);
+  }
+  void fetchAgentCapacity();
+  return () => {
+    listeners.delete(onChange);
+    if (listeners.size === 0) stopPolling();
+  };
+}
+
+function stopPolling(): void {
+  stopPoll?.();
+  stopPoll = null;
 }
 
 async function readAgentCapacity(): Promise<AgentCapacity | null> {
@@ -134,6 +168,8 @@ export function capacityTone(c: AgentCapacity): CapacityTone {
 
 /** Test seam: forget everything between cases. */
 export function _resetAgentCapacityForTests(): void {
+  stopPolling();
+  listeners.clear();
   cached = null;
   cachedAt = 0;
   unsupported = false;

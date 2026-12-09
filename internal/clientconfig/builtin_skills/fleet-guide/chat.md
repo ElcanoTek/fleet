@@ -559,8 +559,10 @@ agents at once (8 by default), shared by everyone's chats, patrol runs and
 background tasks. The dot is green while there is room, amber when a quarter
 or less is free, and red when every agent is busy: a message sent then waits
 a few seconds for one to finish, and is otherwise turned away with *"the
-workspace is at capacity"*. Press the line to see how many agents are on
-background tasks and how many on chats and patrols. It updates every 15
+workspace is at capacity"*. While every agent is busy, a red strip along the
+top of the message box says so too, so you see it before you send. Press the
+line to see how many agents are on background tasks and how many on chats and
+patrols. It updates every 15
 seconds while the page is open. In the collapsed strip it is the dot over
 **5/8**.
 
@@ -2147,7 +2149,7 @@ row below.
 | **Retrying** | A connection or a service hiccupped, and the turn is retrying by itself with a short countdown. Wait. It usually clears on its own. |
 | Nothing at all for a while | A model that reasons before it writes can be silent for a minute or more, and that is not a fault. By default the platform gives a model about a minute and a quarter to start. If it still has not started, you will see **Retrying** while the platform tries again by itself, and your deployment may try a backup model after that — which usually just answers, with nothing more for you to do. If the last attempt also never starts, a card says the model did not start responding. Retry from the card, or pick a different model. |
 | **Turn failed** | The turn did not complete. The reply or the banner says why when it can. On the latest turn, **Retry** resends your last message; it is not offered when that turn was a patrol run, an automatic continue, a message from an administrator or a teammate's message in a Multiplayer chat, so send a new message instead. If it fails the same way twice, change something: the model, the ask, or the attachment. |
-| *"The workspace is at capacity right now"* | Every agent this workspace can run at once is busy, usually because several scheduled tasks start at the same time. The indicator above your account menu is red when this is the case. Wait a minute and send the message again. If it happens often, ask whoever owns the scheduled tasks to start them at different times. |
+| *"The workspace is at capacity right now"* | Every agent this workspace can run at once is busy, usually because several scheduled tasks start at the same time. The indicator above your account menu is red when this is the case, and a strip along the top of the message box says so. Wait a minute and send the message again. If it happens often, ask whoever owns the scheduled tasks to start them at different times. |
 | **Out of credits** | The deployment's API key has run out of credits or reached its spend limit. Top up the API key, or use **Contact licensing@elcanotek.com** on the card to add credits, then press **Retry**. |
 | Reply seems to stop | On a phone that locked, or a laptop that slept, the screen can lose the connection while the assistant keeps working. Wait a few seconds after the connection is back: the page re-checks by itself and either resumes the live stream or drops in the finished reply. If the turn had already failed while you were away, the page says what went wrong and offers **Retry** — or **Pick a different model**, when that is what the turn needed. After a long outage those checks space themselves out, so clicking back into the tab prompts one straight away. Refresh only if it is still stuck after that. The work was never lost either way. |
 | A notice at the top: **… was updated** | A newer version of the app has been released since this page loaded. Press **Reload** when it suits you, or dismiss the notice with **×**. It never reloads the page by itself. The same notice appears on every page of the app, and also when the app is added to an iPhone or iPad Home Screen, where there is no reload button of its own. |

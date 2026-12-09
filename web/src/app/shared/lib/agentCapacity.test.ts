@@ -1,12 +1,15 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  AGENT_CAPACITY_POLL_MS,
   AGENT_CAPACITY_STALE_MS,
   AGENT_CAPACITY_TIMEOUT_MS,
   _resetAgentCapacityForTests,
   agentCapacitySupported,
+  cachedAgentCapacity,
   capacityTone,
   fetchAgentCapacity,
   parseAgentCapacity,
+  subscribeAgentCapacity,
   type AgentCapacity,
 } from "./agentCapacity";
 
@@ -96,6 +99,44 @@ describe("fetchAgentCapacity", () => {
     expect(agentCapacitySupported()).toBe(false);
     expect(await fetchAgentCapacity({ fresh: true })).toBeNull();
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("subscribeAgentCapacity", () => {
+  it("runs one shared poll for every subscriber and tells each of them", async () => {
+    vi.useFakeTimers();
+    const fetchMock = stubFetch(async () => Response.json(BODY));
+    const sidebar = vi.fn();
+    const composer = vi.fn();
+    const unsubSidebar = subscribeAgentCapacity(sidebar);
+    const unsubComposer = subscribeAgentCapacity(composer);
+    await vi.advanceTimersByTimeAsync(0);
+    // Both asked for a reading at once; the one read served both.
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(cachedAgentCapacity()).toEqual(BODY);
+    expect(sidebar).toHaveBeenCalled();
+    expect(composer).toHaveBeenCalled();
+
+    await vi.advanceTimersByTimeAsync(AGENT_CAPACITY_POLL_MS);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    // The poll runs while anyone is subscribed, and stops with the last.
+    unsubSidebar();
+    await vi.advanceTimersByTimeAsync(AGENT_CAPACITY_POLL_MS);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    unsubComposer();
+    await vi.advanceTimersByTimeAsync(AGENT_CAPACITY_POLL_MS * 3);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it("stops polling a server without the endpoint", async () => {
+    vi.useFakeTimers();
+    const fetchMock = stubFetch(async () => Response.json({ error: "x" }, { status: 501 }));
+    const unsubscribe = subscribeAgentCapacity(() => {});
+    await vi.advanceTimersByTimeAsync(AGENT_CAPACITY_POLL_MS * 3);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(cachedAgentCapacity()).toBeNull();
+    unsubscribe();
   });
 });
 
