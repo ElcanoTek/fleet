@@ -22,6 +22,7 @@ import { PENDING_CONV_KEY } from "./workspaceHref";
 import { conversationApiUrl } from "@/app/lib/conversationApiUrl";
 import { menuPeekHeight, menuShiftLeft } from "./menuPeek";
 import { Icon } from "./Icon";
+import { ComposerCapacityNotice } from "./ComposerCapacityNotice";
 import { PatrolHiddenHint } from "./PatrolBanner";
 import { ShareGlyph, TeamGlyph } from "./ShareGlyphs";
 import {
@@ -685,6 +686,9 @@ export function Composer({
             </span>
           </div>
         ) : null}
+        {/* Every agent busy: a message sent now may be turned away. Drawn
+                  only then, under the sealed strip when there is one. */}
+        <ComposerCapacityNotice isStreaming={isStreaming} atTop={!sealed} />
         {/* Skill "/" autocomplete popover (#513). Anchored above the
                   composer like the persona/model dropdowns and reusing their
                   visual language. Rows complete to "/name " (via keyboard

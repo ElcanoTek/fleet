@@ -1,10 +1,7 @@
 import { t as tr } from "@/app/lib/i18n";
-import { useCallback, useEffect, useRef, useState } from "react";
-import { useVisibleInterval } from "@/app/shared/hooks/useVisibleInterval";
+import { useState } from "react";
+import { useAgentCapacity } from "@/app/shared/hooks/useAgentCapacity";
 import {
-  AGENT_CAPACITY_POLL_MS,
-  agentCapacitySupported,
-  cachedAgentCapacity,
   capacityTone,
   fetchAgentCapacity,
   type AgentCapacity,
@@ -37,27 +34,8 @@ export function capacitySummary(c: AgentCapacity): string {
 }
 
 export function AgentCapacityIndicator({ collapsed }: { collapsed: boolean }) {
-  const [reading, setReading] = useState<AgentCapacity | null>(() => cachedAgentCapacity());
-  const [supported, setSupported] = useState(agentCapacitySupported);
+  const reading = useAgentCapacity();
   const [open, setOpen] = useState(false);
-  const alive = useRef(true);
-
-  const refresh = useCallback((fresh: boolean) => {
-    void fetchAgentCapacity({ fresh }).then((next) => {
-      if (!alive.current) return;
-      setReading(next);
-      setSupported(agentCapacitySupported());
-    });
-  }, []);
-
-  useEffect(() => {
-    alive.current = true;
-    refresh(false);
-    return () => {
-      alive.current = false;
-    };
-  }, [refresh]);
-  useVisibleInterval(() => refresh(true), AGENT_CAPACITY_POLL_MS, supported);
 
   if (!reading) return null;
   const tone = capacityTone(reading);
@@ -69,7 +47,7 @@ export function AgentCapacityIndicator({ collapsed }: { collapsed: boolean }) {
       onOpenChange={(next) => {
         setOpen(next);
         // The breakdown is read when it opens, not up to 15s ago.
-        if (next) refresh(true);
+        if (next) void fetchAgentCapacity({ fresh: true });
       }}
     >
       <PopoverTrigger asChild>

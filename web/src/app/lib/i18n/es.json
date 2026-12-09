@@ -264,6 +264,7 @@
   "All busy: a new message is turned away until one finishes. Wait a minute and send it again.": "Todos ocupados: un mensaje nuevo se rechaza hasta que uno termine. Espera un minuto y vuelve a enviarlo.",
   "All {0} agents busy": "Los {0} agentes están ocupados",
   "All {0} agents free": "Los {0} agentes están libres",
+  "All {0} agents are busy, so a message sent now may be turned away. If it is, wait a minute and send it again.": "Los {0} agentes están ocupados, así que un mensaje enviado ahora puede rechazarse. Si ocurre, espera un minuto y vuelve a enviarlo.",
   "Chats and patrols": "Chats y patrullas",
   "Free now": "Libres ahora",
   "This workspace runs up to {0} agents at once, shared by chats and background tasks.": "Este espacio de trabajo ejecuta hasta {0} agentes a la vez, compartidos entre chats y tareas en segundo plano.",
