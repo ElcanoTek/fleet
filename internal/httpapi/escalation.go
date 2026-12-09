@@ -219,9 +219,9 @@ func (s *Server) startStruggleCheck(conv *store.Conversation, history []agent.Hi
 		return nil
 	}
 	mode, model, pct := s.cfg.LiveEscalationClassifier()
-	// LockdownOnly covers chats created before the operator turned it on,
-	// whose own flag is still false (the same OR stagedBashLockdown applies).
-	if mode == config.EscalationClassifierOff || inputKind != "" || conv.Lockdown || s.cfg.LockdownOnly ||
+	// lockdownApplies covers chats created before the operator turned
+	// LockdownOnly on, whose own flag is still false.
+	if mode == config.EscalationClassifierOff || inputKind != "" || s.lockdownApplies(conv.Lockdown) ||
 		strings.TrimSpace(s.cfg.OpenRouterAPIKey) == "" || strings.TrimSpace(userInput) == "" {
 		return nil
 	}

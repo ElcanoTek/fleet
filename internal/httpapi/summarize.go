@@ -117,7 +117,8 @@ func (s *Server) handleSummarize(w http.ResponseWriter, r *http.Request, user, c
 	// (startTurn), whose `conversation` event tells the client the new model;
 	// persisting from Compact would leave the browser echoing a slug the
 	// server had already replaced.
-	if conv.Lockdown && !s.cfg.LockdownAllows(model) {
+	lockdown := s.lockdownApplies(conv.Lockdown)
+	if lockdown && !s.cfg.LockdownAllows(model) {
 		// Compact deliberately diverges from a turn here. A turn REFUSES a
 		// disallowed override and names the model to use instead (#1588,
 		// applyTurnModelOverride), because the caller asked for that model and
@@ -135,7 +136,7 @@ func (s *Server) handleSummarize(w http.ResponseWriter, r *http.Request, user, c
 			}
 		}
 	}
-	if conv.Lockdown && !s.cfg.LockdownAllows(model) {
+	if lockdown && !s.cfg.LockdownAllows(model) {
 		http.Error(w, "model not allowed in lockdown mode", http.StatusBadRequest)
 		return
 	}
@@ -181,7 +182,7 @@ func (s *Server) handleSummarize(w http.ResponseWriter, r *http.Request, user, c
 	result, sumErr := s.agent.Summarize(r.Context(), SummarizeInput{
 		History:     history,
 		Model:       model,
-		Lockdown:    conv.Lockdown,
+		Lockdown:    lockdown,
 		UploadsRoot: userUploadsRoot(s.cfg.EmailAttachmentDir, user),
 		OnTextDelta: func(text string) {
 			emit("summary.delta", map[string]any{"text": text})
