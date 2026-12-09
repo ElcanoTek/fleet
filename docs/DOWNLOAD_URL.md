@@ -47,8 +47,24 @@ lands in the conversation workspace through the sandbox FileOp seam.
   only files no larger than the body, under a time limit scaled to its size.
   Only changed content gets a new name: the first free one of `_1`, `_2`, …. Completed downloads otherwise live and go with
   their conversation's workspace (conversation TTL, deletion, the admin
-  cleanup). `.fleet-download-<24 hex>.partial` is a name
+  cleanup), unless the download retention setting below is on. `.fleet-download-<24 hex>.partial` is a name
   Fleet reserves for this; nothing else should create files with it.
+- **The same content under another link is saved once per directory.** A
+  signed link is a different string on every request, and a Fast.io link
+  reaches the model as a fresh `fleet-download://` handle on every call, so
+  the name above differs although the file is the same. In a chat's folder
+  and in a scheduled job's `tasks/<lineage>/` folder, Fleet records every
+  file `download_url` saves ([the download record](#the-download-record)).
+  When a new body has the SHA-256 and size of a file recorded in the **same
+  directory**, that file is hashed again in the sandbox, and if it still
+  matches it is kept and the new copy discarded: the result names the
+  existing file with `deduplicated: true` and a `note` saying an identical
+  file was already there. A file that was edited or deleted since is not
+  reused; its record is dropped and the download is saved normally. Reuse
+  never crosses a directory, a chat or a job: no file is linked or shared
+  between folders (ADR-0058, ADR-0125). The bytes are still downloaded
+  first, since the content is only known once they arrive: this saves disk,
+  not transfer.
 - **HTML interstitials are followed to the file**, up to 3 hops: a meta refresh,
   or a page whose only link names a data or attachment file (`.csv`, `.xlsx`,
   `.zip`, `.pdf`, `.doc`, `.png`, …).
@@ -57,10 +73,75 @@ lands in the conversation workspace through the sandbox FileOp seam.
   per-call cookie jar (a gateway that sets a session cookie on the page gets
   it back on the file request), and are listed in `html_chase`. A page naming
   several files, or none, is saved as it is.
-- **Result fields:** `sha256` of the saved file (hashed while streaming), and a
+- **Result fields:** `sha256` of the saved file (hashed while streaming),
+  `deduplicated` (and, for a reuse under another name, `note`) when an
+  existing file was kept, and a
   `warning` when a link naming a data file (the requested URL, an interstitial
   target, or the final URL) returned HTML — usually a login page or an expired link.
 - **Timeout** covers the whole download: 300 s by default, 1800 s at most.
+
+## The download record
+
+`chat.workspace_downloads` (migration 0218, ADR-0125) holds one row per file
+`download_url` saved into a chat's workspace folder or a job's
+`tasks/<lineage>/` folder: the folder, the path inside it, size, SHA-256, when
+it was first saved, when it was last used (written, or matched by a later
+download), and where it came from:
+
+| Source class | Recorded when | Can be fetched again |
+| --- | --- | --- |
+| `fastio` | the URL was a `fleet-download://` handle, which Fleet itself resolved from a Fast.io connector answer. The vaulted URL is not recorded. | yes |
+| `url` | any other URL; the requested URL's host is recorded (never the URL: it may carry a token) | only when the host matches `FLEET_DOWNLOAD_REFETCHABLE_HOSTS` |
+
+The record lives in the database, not in the folder: a sandbox mounts its
+folder read-write, so a record kept there could be rewritten to name any
+file. A row is still only a claim. Before a file is reused or removed it is
+hashed again, and a row whose file is missing, edited, or behind a symbolic
+link is dropped without touching anything.
+
+Not recorded, so never reused by content and never expired: files an agent
+wrote, uploads, files a connector wrote straight into the workspace,
+downloads into a worktree run's checkout or the shared scheduled root, and
+anything downloaded before this shipped (the one exception: an old file that
+a new download of the same URL finds identical is recorded from then on).
+`fleet task run` on the host records nothing.
+
+## Download retention (off by default)
+
+Folders that never end (a recurring job's, a pinned or project chat's) keep
+every download. With `FLEET_DOWNLOAD_RETENTION_DAYS` set, the hourly
+maintenance pass (`store.SweepWorkspaceDownloads`) removes a file when **all**
+of these hold:
+
+1. a row records it, in a chat folder or a `tasks/<lineage>/` folder;
+2. it was last used more than that many days ago. "Used" means written or
+   matched by `download_url`; a script that only reads the file does not
+   count;
+3. its source can serve it again (the table above);
+4. its folder, and the directory holding it, were not modified in the last
+   hour (the grace the workspace sweeps give a live run, `reclaim.Grace`);
+5. the path leads to a regular file through real directories, with no
+   symbolic link at any level;
+6. the file still has the recorded size and SHA-256, hashed at that moment.
+   Timestamps are not trusted: a file edited in place and touched back is
+   kept.
+
+When a later run asks for an expired file, `download_url` simply downloads
+it again. Each pass that removed or dropped something logs one line,
+`maintenance: download retention sweep done removed=… freed_bytes=…
+forgotten_records=…`, and "Clean up now" (`POST /admin/storage/cleanup` with
+`sweep_files`) runs the same sweep on the same window and returns
+`removed_download_files`.
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `FLEET_DOWNLOAD_RETENTION_DAYS` | `0` (off) | Days since last use before a recorded, re-fetchable, unmodified download is removed. 14 is the suggested value. |
+| `FLEET_DOWNLOAD_REFETCHABLE_HOSTS` | empty | Comma-separated hosts whose files can be fetched again: `archive.example.com`, or `*.example.com` for every host under a domain (not the bare domain). A malformed entry refuses to boot. There is no "every host" pattern. |
+
+**Why it ships off.** A job may read a download from weeks ago with `bash`
+or Python without asking `download_url` for it again (ADR-0069 promised a
+job its previous downloads), and Fleet cannot see that read. Turn it on for
+a box once its jobs are known to fetch what they need on each run.
 
 ## Deviations
 
@@ -71,6 +152,13 @@ lands in the conversation workspace through the sandbox FileOp seam.
   bundles; the tool description speaks of "an email connector".
 
 ## Deferred
+
+- One copy shared between folders. Identical files in different chats or
+  jobs stay separate copies (ADR-0125 says why).
+- Recording files that connectors write into a workspace. Only
+  `download_url` writes records.
+- A size limit per folder, and expiring by anything other than age since
+  last use.
 
 - Resuming an interrupted download with HTTP Range requests.
 - Following JavaScript-driven interstitials (only meta refresh and plain links

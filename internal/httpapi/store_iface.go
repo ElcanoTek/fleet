@@ -10,6 +10,7 @@ import (
 	"github.com/ElcanoTek/fleet/internal/migrations"
 	"github.com/ElcanoTek/fleet/internal/sched/models"
 	"github.com/ElcanoTek/fleet/internal/store"
+	"github.com/ElcanoTek/fleet/internal/tools"
 )
 
 // chatStore is the persistence surface the HTTP layer depends on. The concrete
@@ -439,6 +440,10 @@ type chatStore interface {
 	SweepTurnEvents(ctx context.Context, ttl time.Duration) (int, error)
 	AutoArchiveOlderThan(ctx context.Context, d time.Duration) (int, error)
 	SweepOrphanWorkspaces(ctx context.Context, root string) (int, error)
+	// The download record (ADR-0125): what download_url saved into a chat's
+	// or a job's workspace folder, and the retention pass over it.
+	DownloadLedger(scope string) tools.DownloadLedger
+	SweepWorkspaceDownloads(ctx context.Context, workspaceRoot string, policy store.DownloadRetention) (store.DownloadSweepResult, error)
 	// ReferencedUploads and UploadReferenced report which uploads a message of
 	// a conversation that still exists refers to; the attachment cleanup keeps
 	// those (store.AttachmentKeeper, migration 0211).

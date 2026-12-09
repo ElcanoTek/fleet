@@ -5,6 +5,9 @@ Amended by [ADR-0097](0097-scheduled-sandbox-mounts-only-its-job-directory.md):
 as first shipped, the sandbox still mounted the whole root, so `bash` and
 `run_python` could read other jobs' directories (#1897); the sandbox now
 mounts only the job's own directory.
+Amended by [ADR-0125](0125-a-download-record-and-content-reuse-within-one-workspace-folder.md):
+with `FLEET_DOWNLOAD_RETENTION_DAYS` set, recorded downloads that can be
+fetched again are removed from a job's directory once unused for that long.
 
 ## Context
 

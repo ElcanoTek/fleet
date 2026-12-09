@@ -36,7 +36,7 @@ Two halves of one feature, split by privilege:
    System checks page) — the **read-only** sibling run from inside the fleet
    process, for admins who don't have a shell open: chat + sched DB pings,
    `OPENROUTER_API_KEY` presence (never the value), disk headroom on the data
-   dir and the podman image store (warn ≥ 85 %, fail ≥ 95 %), subuid/subgid
+   dir and the podman image store (an early "filling up" warning ≥ 75 %, warn ≥ 85 %, fail ≥ 95 %; `fleet doctor` reports the same three bands), subuid/subgid
    ranges for the *process* user, `podman info`, sandbox image presence,
    sibling unit states (`postgresql`, `caddy`), a leftover `fleet-web.service` (the retired Next.js tier — a **fail**, since it holds the web UI's port; ADR-0091), whether the
    Caddyfile routes the API (a fleet-managed one that predates the `/v1`

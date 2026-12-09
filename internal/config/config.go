@@ -318,6 +318,22 @@ type Config struct {
 	// FLEET_TURN_EVENT_RETENTION_DAYS, default 14; 0 disables the sweep.
 	// Running turns are never retention candidates.
 	TurnEventRetentionDays int
+	// DownloadRetentionDays bounds how long a file download_url saved into a
+	// chat's or a job's workspace folder is kept after its last use, when it
+	// can be fetched again: a Fast.io handle download, or a URL whose host is
+	// in DownloadRefetchableHosts. The hourly pass removes only files the
+	// download record names and only while they still hold the recorded
+	// bytes (store.SweepWorkspaceDownloads, ADR-0125).
+	// FLEET_DOWNLOAD_RETENTION_DAYS, default 0: the sweep is off, and nothing
+	// is removed until an operator sets a number of days (14 is the
+	// suggested value).
+	DownloadRetentionDays int
+	// DownloadRefetchableHosts are the URL hosts whose downloads count as
+	// fetchable again for DownloadRetentionDays: durable archives, not
+	// one-time links. FLEET_DOWNLOAD_REFETCHABLE_HOSTS, comma-separated,
+	// each "host" or "*.suffix"; empty by default, so only Fast.io handle
+	// downloads expire. A download from any other host is never removed.
+	DownloadRefetchableHosts []string
 	// UploadMaxBytes is the per-file cap for chat /attachments uploads
 	// (FLEET_UPLOAD_MAX_BYTES, default 1 GiB). Surfaced to the browser via
 	// /server-config so the composer can refuse oversize files before the
@@ -1236,6 +1252,7 @@ func Load(envFile string) (*Config, error) {
 		ScratchRetentionDays:          lp.getenvFleetInt("SCRATCH_RETENTION_DAYS", defaultScratchRetentionDays),
 		InputQueueRetentionDays:       lp.getenvFleetInt("INPUT_QUEUE_RETENTION_DAYS", 30),
 		TurnEventRetentionDays:        lp.getenvFleetInt("TURN_EVENT_RETENTION_DAYS", 14),
+		DownloadRetentionDays:         lp.getenvFleetInt("DOWNLOAD_RETENTION_DAYS", 0),
 		UploadMaxBytes:                lp.getenvFleetInt64("UPLOAD_MAX_BYTES", 1<<30),
 		SharedFilesMaxTotalMB:         lp.getenvFleetInt("SHARED_FILES_MAX_TOTAL_MB", 10240),
 		AutoArchiveAfterDays:          lp.getenvFleetInt("AUTO_ARCHIVE_AFTER_DAYS", 0),
@@ -1476,6 +1493,9 @@ func Load(envFile string) (*Config, error) {
 	if cfg.TrustedProxies, ipErr = parseIPList(getenvFleet("TRUSTED_PROXIES")); ipErr != nil {
 		return nil, fmt.Errorf("FLEET_TRUSTED_PROXIES: %w", ipErr)
 	}
+	if cfg.DownloadRefetchableHosts, ipErr = ParseDownloadHostPatterns(getenvFleet("DOWNLOAD_REFETCHABLE_HOSTS")); ipErr != nil {
+		return nil, fmt.Errorf("FLEET_DOWNLOAD_REFETCHABLE_HOSTS: %w", ipErr)
+	}
 	if cfg.PinnedModels, ipErr = parsePinnedModels(getenvFleet("PINNED_MODELS")); ipErr != nil {
 		return nil, fmt.Errorf("FLEET_PINNED_MODELS: %w", ipErr)
 	}
@@ -1633,6 +1653,64 @@ func (c *Config) ExpiryWarningDays() int {
 	return w
 }
 
+// DownloadRetention is DownloadRetentionDays as a duration; zero (the
+// default, and any non-positive value) means the download sweep removes
+// nothing.
+func (c *Config) DownloadRetention() time.Duration {
+	if c == nil || c.DownloadRetentionDays <= 0 {
+		return 0
+	}
+	return time.Duration(c.DownloadRetentionDays) * 24 * time.Hour
+}
+
+// ParseDownloadHostPatterns parses FLEET_DOWNLOAD_REFETCHABLE_HOSTS: a
+// comma-separated list of host names, each either exact ("archive.example.com")
+// or a "*.suffix" wildcard for every host under a domain. Entries are
+// lower-cased and de-duplicated. A malformed entry is an error, so boot
+// refuses it: a pattern that silently matched nothing would leave files an
+// operator expected to expire, and one that matched too much (a bare "*", a
+// URL, a host with a port or a path) would expire files that cannot be
+// fetched again. There is deliberately no "every host" pattern.
+func ParseDownloadHostPatterns(raw string) ([]string, error) {
+	var out []string
+	seen := map[string]bool{}
+	for _, p := range strings.Split(raw, ",") {
+		p = strings.ToLower(strings.TrimSpace(p))
+		if p == "" {
+			continue
+		}
+		host := strings.TrimPrefix(p, "*.")
+		if !validHostPattern(host) {
+			return nil, fmt.Errorf("invalid host pattern %q (want a host name such as archive.example.com, or *.example.com)", p)
+		}
+		if !seen[p] {
+			seen[p] = true
+			out = append(out, p)
+		}
+	}
+	return out, nil
+}
+
+// validHostPattern reports whether host is a plain DNS name of at least two
+// labels: letters, digits and hyphens, separated by single dots.
+func validHostPattern(host string) bool {
+	labels := strings.Split(host, ".")
+	if len(host) > 253 || len(labels) < 2 {
+		return false
+	}
+	for _, label := range labels {
+		if label == "" || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return false
+		}
+		for _, c := range label {
+			if (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '-' {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 // defaultScratchRetentionDays is FLEET_SCRATCH_RETENTION_DAYS's default.
 const defaultScratchRetentionDays = 14
 
@@ -1667,6 +1745,9 @@ func (c *Config) Validate() error {
 	}
 	if c.TurnEventRetentionDays < 0 {
 		return fmt.Errorf("FLEET_TURN_EVENT_RETENTION_DAYS must be non-negative")
+	}
+	if c.DownloadRetentionDays < 0 {
+		return fmt.Errorf("FLEET_DOWNLOAD_RETENTION_DAYS must be non-negative")
 	}
 	if c.UploadMaxBytes <= 0 {
 		return fmt.Errorf("FLEET_UPLOAD_MAX_BYTES must be positive")

@@ -155,6 +155,13 @@ func (s *Server) maintenancePass(ctx context.Context, hourly bool) {
 		logging.From(ctx).Info("maintenance: download partial sweep removed files", "removed", n, "freed_bytes", freed)
 	}
 
+	// Recorded downloads that can be fetched again and were not used for
+	// FLEET_DOWNLOAD_RETENTION_DAYS (off by default), and the rows of folders
+	// that are gone. Hourly only: it hashes every file it is about to remove.
+	if hourly {
+		s.sweepWorkspaceDownloads(ctx, tools.WorkspaceDirForConversation(""))
+	}
+
 	// Reconcile the shared file library's staged tree against its manifest
 	// (docs/SHARED-FILES.md): re-stage anything missing or wrong-sized, remove
 	// strays. This is what makes the mutating endpoints' staging "best-effort,
@@ -162,6 +169,31 @@ func (s *Server) maintenancePass(ctx context.Context, hourly bool) {
 	if err := s.SyncSharedFiles(ctx); err != nil {
 		logging.From(ctx).Error("maintenance: shared files sync failed", "err", err)
 	}
+}
+
+// downloadRetention is the policy the download sweep runs with: the
+// configured window and the hosts an operator declared fetchable again.
+func (s *Server) downloadRetention() store.DownloadRetention {
+	if s.cfg == nil {
+		return store.DownloadRetention{}
+	}
+	return store.DownloadRetention{MaxAge: s.cfg.DownloadRetention(), RefetchableHosts: s.cfg.DownloadRefetchableHosts}
+}
+
+// sweepWorkspaceDownloads runs the download retention pass
+// (store.SweepWorkspaceDownloads) and logs one summary line when it removed a
+// file or dropped a record; like the other reclaimers it is silent when there
+// was nothing to do. A partial failure still reports what was removed.
+func (s *Server) sweepWorkspaceDownloads(ctx context.Context, workspaceRoot string) store.DownloadSweepResult {
+	res, err := s.store.SweepWorkspaceDownloads(ctx, workspaceRoot, s.downloadRetention())
+	if err != nil {
+		logging.From(ctx).Error("maintenance: download retention sweep failed", "err", err)
+	}
+	if res.RemovedFiles > 0 || res.ForgottenRecords > 0 {
+		logging.From(ctx).Info("maintenance: download retention sweep done",
+			"removed", res.RemovedFiles, "freed_bytes", res.FreedBytes, "forgotten_records", res.ForgottenRecords)
+	}
+	return res
 }
 
 // runPostTurnMaintenance runs the pass at most once per maintenanceMinInterval,

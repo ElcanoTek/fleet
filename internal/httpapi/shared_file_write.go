@@ -53,6 +53,14 @@ func (s *Server) SharedFileWriteHandlerFor(email, origin string) tools.SharedFil
 	}
 }
 
+// TaskDownloadLedgerFor returns the download record of a job's workspace
+// folder, tasks/<lineage> (ADR-0125), for the scheduled runner: download_url
+// in a scheduled run records into, and reuses from, the same table a chat
+// turn does. Nil for a lineage that cannot name such a folder.
+func (s *Server) TaskDownloadLedgerFor(lineage string) tools.DownloadLedger {
+	return s.store.DownloadLedger(store.TaskDownloadScope(lineage))
+}
+
 func (s *Server) writeChatSharedFile(ctx context.Context, email, origin string, req tools.SharedFileWriteRequest) (*tools.SharedFileWriteResult, error) {
 	if s.cfg != nil && !s.cfg.LiveSharedFilesChatWritesEnabled() {
 		return nil, errors.New("an administrator has turned off writing shared files from chats on this server (Settings → Admin → Features)")

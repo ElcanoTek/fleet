@@ -84,6 +84,16 @@ disk usage was invisible to admins.
   download (`store.SweepStaleDownloadPartials`); `download_url` itself keeps a
   free-space reserve and reuses identical re-downloads
   ([DOWNLOAD_URL.md](DOWNLOAD_URL.md)).
+- **Recorded downloads** (hourly only): `download_url` records every file it
+  saves into a chat's or a scheduled job's folder, and keeps one copy of
+  identical content per directory whatever link it came through. With
+  `FLEET_DOWNLOAD_RETENTION_DAYS` set (it is `0`, off, by default) the pass
+  removes recorded downloads that can be fetched again, were not used for
+  that long, and still hold the downloaded bytes
+  (`store.SweepWorkspaceDownloads`,
+  [DOWNLOAD_URL.md](DOWNLOAD_URL.md#download-retention-off-by-default)).
+  Files with no record (agent-written files, uploads, connector files) are
+  never touched.
 - **Admin storage panel** (Settings → Admin → Server): byte totals for
   attachment uploads / task uploads / workspaces, host-disk headroom, the
   ten largest conversation workspaces with title/owner/pinned context, and
@@ -101,7 +111,11 @@ disk usage was invisible to admins.
   the cutoff is kept). Finished task and mcp-run workspace dirs go by the
   task-workspace sweep's rules, so a dir changed in the last hour stays even
   here ([MAINTENANCE.md](MAINTENANCE.md#what-a-sweep-checks-before-it-removes-a-directory)).
-  Returns counts + bytes freed.
+  With `sweep_files` it also runs the download retention sweep, on its own
+  window (`FLEET_DOWNLOAD_RETENTION_DAYS`), not the operator's cutoff: while
+  that setting is off, a cleanup removes no downloaded file from a kept chat
+  or job.
+  Returns counts (`removed_download_files` among them) + bytes freed.
   The panel previews how many conversations a given cutoff would remove
   before the operator commits.
 
@@ -118,6 +132,12 @@ authorization boundary.
 
 ## Deliberately deferred
 
+- **No limit on a workspace folder's total size.** A long-lived chat or a
+  recurring job can still grow without bound through files that have no
+  download record or cannot be fetched again.
+- **The Storage panel does not show the download sweep's count**: the
+  cleanup response carries `removed_download_files`, and the bytes are in
+  the freed total, but the panel's "N files" line does not add it.
 - **No per-user quotas** and no byte ledger — the GET walks the trees on
   request, which is fine at single-box scale.
 - **No S3/object-store offload** — explicitly out of scope; this is

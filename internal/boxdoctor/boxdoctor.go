@@ -219,8 +219,21 @@ func checkModelKey() Check {
 	return c
 }
 
+// Disk-use thresholds of checkDisk, in percent used. scripts/doctor.sh's
+// check_disk_headroom mirrors them.
+const (
+	// diskFillingPct is the early warning: nothing is failing yet, and at
+	// the growth a busy box shows (several GB of workspace files a day)
+	// there are still days to act in rather than hours.
+	diskFillingPct = 75
+	diskWarnPct    = 85
+	diskFailPct    = 95
+)
+
 // checkDisk fails at ≥95% used and warns at ≥85% — full disks are the top
-// cause of confusing sandbox/DB failures (image builds and WAL both die).
+// cause of confusing sandbox/DB failures (image builds and WAL both die). It
+// also warns from 75%, earlier and in different words: at 85% the remedy is
+// to reclaim space now, at 75% it is to find out what is growing.
 func checkDisk(name, path string) Check {
 	c := Check{Name: name}
 	if path == "" {
@@ -242,15 +255,32 @@ func checkDisk(name, path string) Check {
 	}
 	usedPct := 100 - float64(avail)*100/float64(total)
 	detail := fmt.Sprintf("%s: %.1f%% used, %s free", path, usedPct, humanBytes(avail))
-	switch {
-	case usedPct >= 95:
-		c.Status, c.Detail, c.Fix = StatusFail, detail, "run on the box: sudo fleet cleanup (reclaims dangling podman layers + build caches); check `systemctl status fleet-maintenance.timer` — the hourly in-process sweep and this daily timer should be keeping ahead of this"
-	case usedPct >= 85:
-		c.Status, c.Detail, c.Fix = StatusWarn, detail, "consider: sudo fleet cleanup (and confirm fleet-maintenance.timer is enabled)"
+	c.Detail = detail
+	switch diskBand(usedPct) {
+	case StatusFail:
+		c.Status, c.Fix = StatusFail, "run on the box: sudo fleet cleanup (reclaims dangling podman layers + build caches); check `systemctl status fleet-maintenance.timer` — the hourly in-process sweep and this daily timer should be keeping ahead of this"
+	case StatusWarn:
+		c.Status, c.Fix = StatusWarn, "consider: sudo fleet cleanup (and confirm fleet-maintenance.timer is enabled)"
+		if usedPct < diskWarnPct {
+			c.Fix = "filling up, nothing is failing yet: see what holds the space in Settings → Admin → Server (storage); old downloads that can be fetched again are kept until FLEET_DOWNLOAD_RETENTION_DAYS is set"
+		}
 	default:
-		c.Status, c.Detail = StatusOK, detail
+		c.Status = StatusOK
 	}
 	return c
+}
+
+// diskBand maps a filesystem's percent used to checkDisk's status: a failure
+// from diskFailPct, a warning from diskFillingPct.
+func diskBand(usedPct float64) Status {
+	switch {
+	case usedPct >= diskFailPct:
+		return StatusFail
+	case usedPct >= diskFillingPct:
+		return StatusWarn
+	default:
+		return StatusOK
+	}
 }
 
 // checkSubIDs verifies the process user has a rootless-podman ID range —
