@@ -94,7 +94,7 @@ export function formatUptime(seconds: number): string {
   const minutes = Math.floor((seconds % 3600) / 60);
   if (days > 0) return tr("{0}d {1}h", [days, hours]);
   if (hours > 0) return tr("{0}h {1}m", [hours, minutes]);
-  return `${minutes}m`;
+  return tr("{0}m", [minutes]);
 }
 
 // Pure data fetch — no React state — so callers (mount effects and refresh

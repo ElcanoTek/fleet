@@ -22,7 +22,8 @@ export function localizeError(source: string, language: Language = getLanguage()
   return localizeKnownMessage(source, language, errors);
 }
 
-/** Only use for owned doctor/forecast fields, never user text or tool errors. */
+/** Only use for owned doctor/forecast fields, the usage and adoption reports'
+ * notes and the host-statistics warnings, never user text or tool errors. */
 export function localizeServerMessage(source: string, language: Language = getLanguage()): string {
   return localizeKnownMessage(source, language, display);
 }

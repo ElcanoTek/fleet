@@ -3,6 +3,7 @@ import { formatFixed } from "@/app/lib/i18n";
 import { rich } from "@/app/lib/i18n/rich";
 import { t as tr } from "@/app/lib/i18n";
 import { getLanguage } from "@/app/lib/i18n";
+import { localizeServerMessage } from "@/app/lib/i18n/errors";
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "@/app/lib/navigation";
 
@@ -221,7 +222,7 @@ export function ServerStatsView({ allowCleanup = true }: { allowCleanup?: boolea
         },
         {
           title: tr("DB pool & runtime"),
-          value: `${ag.db_pool_in_use} / ${ag.db_pool_size} DB conns`,
+          value: tr("{0} / {1} DB conns", [ag.db_pool_in_use, ag.db_pool_size]),
           sub: tr("{0}/{1} MCP connectors · {2} goroutines · {3} MB heap", [ag.mcp_servers_enabled, ag.mcp_servers_total, ag.goroutines, formatFixed(ag.process_memory_mb, 1)]),
         },
       ]
@@ -346,7 +347,7 @@ export function ServerStatsView({ allowCleanup = true }: { allowCleanup?: boolea
             </div>
             {stats.warnings && stats.warnings.length > 0 ? (
               <NoticeBanner tone="warning" data-testid="server-stats-warnings">
-                {tr("Some host metrics are unavailable:")}{" "}{stats.warnings.join("; ")}.
+                {tr("Some host metrics are unavailable:")}{" "}{stats.warnings.map((w) => localizeServerMessage(w)).join("; ")}.
               </NoticeBanner>
             ) : null}
           </div>

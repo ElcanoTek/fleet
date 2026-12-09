@@ -1,6 +1,13 @@
 import { CreditsValue } from "@/app/shared/ui/CreditsValue";
 import { formatCreditAmount, formatCredits } from "@/app/shared/lib/credits";
-import { budgetScopeLabel, budgetWindowLabel, usageSourceLabel } from "@/app/lib/i18n/ownedLabels";
+import {
+  budgetScopeLabel,
+  budgetStateLabel,
+  budgetWindowLabel,
+  usageSourceLabel,
+  type BudgetState,
+} from "@/app/lib/i18n/ownedLabels";
+import { localizeServerMessage } from "@/app/lib/i18n/errors";
 import { formatFixed } from "@/app/lib/i18n";
 import { rich } from "@/app/lib/i18n/rich";
 import { getLanguage } from "@/app/lib/i18n";
@@ -58,7 +65,8 @@ import {
 //
 // Honest scope (#289): dollar totals depend on pricing config — native-provider
 // runs accrue $0 unless a pricing override is set — so the panel always shows
-// token totals alongside dollars and surfaces the server's note verbatim.
+// token totals alongside dollars and surfaces the server's note (translated
+// when this UI knows its English, localizeServerMessage).
 
 const RANGE_OPTIONS = [7, 30, 90] as const;
 
@@ -215,7 +223,7 @@ export function UsagePanel() {
         <div className={loading ? "usage-refetching" : undefined}>
           <UsageTotals report={report} />
           <p className="usage-note" data-testid="usage-note">
-            {report.note}
+            {localizeServerMessage(report.note)}
           </p>
           {report.buckets.length === 0 ? (
             <div className="table-empty">{tr("No recorded usage in this window.")}</div>
@@ -373,7 +381,7 @@ function BudgetsSection() {
                     compact.format(v),
                   )}
                 </TableCell>
-                <TableCell>{budgetStateLabel(b)}</TableCell>
+                <TableCell>{budgetStateLabel(budgetState(b))}</TableCell>
                 <TableCell>
                   <Button
                     type="button"
@@ -523,9 +531,10 @@ function budgetBound(
   return `${softStr} / ${hardStr}`;
 }
 
-// budgetStateLabel summarizes where the window stands: exhausted (a hard bound
-// reached), alerted (this window's soft alert fired), or ok.
-function budgetStateLabel(b: BudgetStatus): string {
+// budgetState summarizes where the window stands: exhausted (a hard bound
+// reached), alerted (this window's soft alert fired), or ok. The table shows
+// budgetStateLabel(state), never the state itself.
+function budgetState(b: BudgetStatus): BudgetState {
   const hardUSD = b.effective_hard_usd ?? b.hard_usd;
   const hardTok = b.effective_hard_tokens ?? b.hard_tokens;
   if (

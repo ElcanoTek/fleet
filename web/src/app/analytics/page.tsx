@@ -752,7 +752,7 @@ function ModelUsageTab() {
           <li>
         {rich("{0} When a user deletes a conversation, its messages are removed, but its completed turn metrics are retained for accurate monthly token and cost accounting and appear under {1}.", <strong className="text-[var(--color-text-primary)]">
               {tr("Deleted Chats Are Included in Spend & Token Totals:")}</strong>, <code className="font-[family-name:var(--font-code)] text-[0.75rem]">
-              (deleted chats &amp; default-model turns)
+              {tr("(deleted chats & default-model turns)")}
             </code>)}
       </li>
           <li>

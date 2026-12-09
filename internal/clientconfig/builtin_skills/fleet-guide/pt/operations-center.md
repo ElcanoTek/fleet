@@ -93,7 +93,7 @@ Abaixo da tabela, os **Orçamentos** limitam uma pessoa (pelo e-mail da sua cont
 - Ao atingir o limite **estrito**, as novas tarefas em segundo plano dessa pessoa ou chave são recusadas até começar o período seguinte: criar uma, **Executar agora** numa tarefa existente (cria uma cópia nova) e agendar uma a partir de um chat. O chat, patrulhas incluídas, não é interrompido. Uma tarefa já criada continua a ser executada, e as execuções que começam sem que ninguém as crie, como a execução seguinte de uma tarefa recorrente, não são verificadas.
 - Um limite estrito nunca ultrapassa os limites por execução da instalação (**Limite de custo por execução** e **Limite de tokens por execução** em **Definições → Administração → Funcionalidades**), embora estes limitem uma única execução e um orçamento abranja um período inteiro. Se o ultrapassasse, a tabela mostra esse limite e, depois de **limitado a partir de**, o seu.
 
-O **Estado** de cada orçamento é **ok**, **alerted** (o alerta de aviso deste período já foi enviado) ou **exhausted** (limite estrito atingido). **Eliminar** remove-o de imediato.
+O **Estado** de cada orçamento é **correto**, **alerta enviado** (o alerta de aviso deste período já foi enviado) ou **esgotado** (limite estrito atingido). **Eliminar** remove-o de imediato.
 
 ## 3. O que compõe uma tarefa
 
