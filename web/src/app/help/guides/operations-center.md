@@ -262,10 +262,10 @@ the key ID, the account's ID or its email: what it spent still counts. A
 deleted account can show twice, once for its tasks (under its ID) and once for
 its chats (under its email). **Team Adoption** marks a deleted account's rows
 the same way. On **Team Adoption**, spend with no account, such as a task
-created with an API key, counts in the tokens and spend but never as an active
-user, on the **Active users** tile or in **Active users per day**; its
-**(unattributed)** row shows **—** under **Engagement**, and a note under the
-table says why. **Settings → Admin** also has a
+created with an API key, and a deleted account's spend count in the tokens and
+spend but never as an active user, on the **Active users** tile (so its
+adoption percentage never passes 100%) or in **Active users per day**; their
+rows show **—** under **Engagement**, and notes under the table say why. **Settings → Admin** also has a
 **Prompt cache efficiency** panel by date and by user, and a **Task sweep**
 page (**Settings → Admin → Task sweep**) that runs a read-only 14-day scan of
 active chat patrols and recurring scheduled tasks to flag failing,

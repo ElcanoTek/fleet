@@ -617,23 +617,43 @@ The handler (`internal/sched/handlers/adoption.go`) queries **both windows** —
 - `totals`: active/prev-active/new-active headcounts, the seat denominator,
   and current-vs-previous cost/token totals.
 
-The unattributed (empty) user is listed and totaled — spend never disappears
-— but never counts toward the adoption headcounts: the active, previous and
-new users in `totals`, and each day's `active_users` in `daily` (the "Active
-users per day" chart), whose cost, tokens and actions still include its spend.
-One predicate, `adoptionPerson`, answers "is this a person" for all of them,
-so a day cannot count someone the totals leave out: a day whose only activity
-is tasks created with an API key has tokens and cost but no active user. The
-tab gives its leaderboard row no engagement tier (a **—**, its reason in a
-tooltip and in a note under the table) for the same reason, and an
-active-users chart whose peak is 0 draws no gridline. A user that is not among
-the seats (every account) is a deleted account — its task spend under the
-account id, its chat spend under its email — and its row carries `label`
-`(deleted account)` and `principal_deleted: true`, shown translated in the tab
-and as the CSV's last column, `label` (#2105). Its rows still count toward
-the active users, as before: one per row, so an account deleted with both
-task and chat spend in the window counts twice, and so does a day on which it
-did both.
+A user that is not among the seats (every account) is a deleted account —
+its task spend under the account id, its chat spend under its email — and its
+row carries `label` `(deleted account)` and `principal_deleted: true`, shown
+translated in the tab and as the CSV's last column, `label` (#2105).
+
+Two kinds of row are listed and totaled — spend never disappears — but are not
+people on the team, so they never count toward the adoption headcounts: the
+unattributed (empty) user (spend with no account, such as a task created with
+an API key) and a deleted account's rows. The headcounts are the active,
+previous and new users in `totals`, each day's `active_users` in `daily` (the
+"Active users per day" chart), and through `totals.active_users` the
+adoption rate; the rows' cost, tokens and actions still count in every day's
+figures and every total. One predicate, `adoptionPerson`, answers "is this a
+person" for all of them, so a day cannot count someone the totals leave out: a
+day whose only activity is tasks created with an API key has tokens and cost
+but no active user. With the seat roster, which the handler always reads (a
+roster failure is a 500), a person is exactly a key among the seats. Rows are
+merged on the account's normalized email (`identity.NormalizeEmail`, as the
+seats are compared), because a meter can store one person's email in other
+capitals — a webhook trigger's chat turns carry its `notify_user` as the
+bundle writes it — so one person is one row (its `user`, in the tab and the
+CSV, is that normalized email) and one headcount, `active_users` never
+exceeds `registered_users`, and the adoption rate never passes 100%. A
+deleted account's two rows cannot be joined back into one person (deleting
+the account removes the only link from its id to its email); neither counts.
+One exception follows from the keying: if an account is deleted and a new one
+is made with the same email, the old account's chats (keyed by email) land on
+the new account's row and count as that person's — the new seat is active,
+not "not yet active", and not new if the old account chatted in the previous
+window — while its tasks (under the old id) stay a deleted account's row. A
+webhook trigger whose `notify_user` names no account at all is marked and
+left out the same way as a deleted account. Without a roster
+(`buildAdoptionReport` called with no seats) only an account id is known to be
+a deleted account, and a deleted account's email row still counts. The tab
+gives each such row no engagement tier (a **—**, its reason in a tooltip and
+in a note under the table) for the same reason, and an active-users chart
+whose peak is 0 draws no gridline.
 
 ### The endpoint
 
@@ -673,9 +693,14 @@ persisted, and trivially retuned.
 - A user active in the previous window but not the current one appears in
   `inactive_users` (if provisioned) and in the `prev_*` totals, but has no
   per-user row — per-user churn detail beyond that is deferred.
-- The seat denominator is every account. A deleted account still appears as
-  an active user when it spent in the window (marked `(deleted account)`),
-  but is not a seat — the adoption rate is "active users / accounts".
+- The seat denominator is every account, and the active users are the
+  seats that were active: a deleted account's spend stays on the leaderboard
+  (marked `(deleted account)`) and in the totals, but it is not a seat and
+  not an active user, so the adoption rate is "active seats / seats".
+  Someone who used fleet in the window and was deleted before the report is
+  read is therefore not in the headcount — unless an account with the same
+  email exists again, whose row then carries the old account's chats (see
+  above).
 - Settings → Admin keeps **all-time, chat-only** account administration
   numbers fed by `GET /api/admin/stats` (the overview's "Chat spend
   (all-time)"; conversations and tasks per account on the Users page, which

@@ -3833,7 +3833,7 @@ export interface components {
             sources: string[];
             note: string;
         };
-        /** @description One user's adoption-report row: merged task+chat spend and activity over the window, previous-window comparators, and `daily_tokens` (prompt+completion per day, index-aligned to the report's `days`). The empty `user` collects spend with no account, such as a task created with an API key — listed so no spend disappears, never counted as an active user. A user whose account no longer exists (its task spend under the account id, its chat spend under its email) carries `label` "(deleted account)" and `principal_deleted`. */
+        /** @description One user's adoption-report row: merged task+chat spend and activity over the window, previous-window comparators, and `daily_tokens` (prompt+completion per day, index-aligned to the report's `days`). The empty `user` collects spend with no account, such as a task created with an API key — listed so no spend disappears, never counted as an active user. A user whose account no longer exists (its task spend under the account id, its chat spend under its email) carries `label` "(deleted account)" and `principal_deleted`, and is likewise listed and totaled but never counted as an active user. */
         AdoptionUser: {
             user: string;
             /** @description "(deleted account)" when the account no longer exists; omitted otherwise. */
@@ -3861,7 +3861,7 @@ export interface components {
             /** Format: date-time */
             created_at: string;
         };
-        /** @description One day of the adoption trend: merged cost, prompt+completion tokens, work units (task iterations + chat turns), and active users (one per user row, as the totals count them). The empty `user`, spend with no account, is never an active user; its spend still counts in the day's cost, tokens and actions. */
+        /** @description One day of the adoption trend: merged cost, prompt+completion tokens, work units (task iterations + chat turns), and active users: people with an account, as the totals count them. Neither the empty `user` (spend with no account) nor a deleted account's rows are ever an active user; their spend still counts in the day's cost, tokens and actions. */
         AdoptionDay: {
             day: string;
             cost_usd: number;
@@ -3869,7 +3869,7 @@ export interface components {
             actions: number;
             active_users: number;
         };
-        /** @description The adoption report's roll-up. `registered_users` is 0 when the accounts roster isn't wired — check `sources` for "accounts" to tell that apart from an empty roster. */
+        /** @description The adoption report's roll-up. `registered_users` is 0 when the accounts roster isn't wired — check `sources` for "accounts" to tell that apart from an empty roster. The headcounts (`active_users`, `prev_active_users`, `new_active_users`) count people with an account, never the empty user or a deleted account, so `active_users` never exceeds `registered_users`. */
         AdoptionTotals: {
             active_users: number;
             prev_active_users: number;

@@ -102,7 +102,8 @@ type UserDayUsage struct {
 // API key — it is listed so no spend disappears, but never counted
 // as an active user. A user whose account no longer exists (its task spend
 // under the account's id, its chat spend under its email) is marked with
-// PrincipalDeleted and the English Label "(deleted account)" (#2105 QA).
+// PrincipalDeleted and the English Label "(deleted account)", and is likewise
+// listed and totaled but never counted as an active user (#2105 QA).
 type AdoptionUser struct {
 	User             string  `json:"user"`
 	Label            string  `json:"label,omitempty"`
@@ -140,10 +141,10 @@ type AdoptionSeat struct {
 
 // AdoptionDay is one day of the report-level activity trend: merged cost,
 // prompt+completion tokens, work units (task iterations + chat turns), and
-// how many of the report's users were active that day (one per user row, as
-// the totals count them). Like the totals' headcounts, ActiveUsers never
-// counts the empty user (spend with no account), whose cost, tokens and work
-// units still count in the day's other figures.
+// how many people were active that day: users with an account, as the totals
+// count them. Like the totals' headcounts, ActiveUsers never counts the empty
+// user (spend with no account) or a deleted account's rows, whose cost,
+// tokens and work units still count in the day's other figures.
 type AdoptionDay struct {
 	Day         string  `json:"day"`
 	CostUSD     float64 `json:"cost_usd"`
@@ -154,7 +155,10 @@ type AdoptionDay struct {
 
 // AdoptionTotals is the adoption report's roll-up. RegisteredUsers is 0 when
 // the accounts roster isn't wired — Sources says whether "accounts"
-// contributed, so a 0 is distinguishable from "roster unavailable".
+// contributed, so a 0 is distinguishable from "roster unavailable". The
+// headcounts (ActiveUsers, PrevActiveUsers, NewActiveUsers) count people:
+// users with an account, never the empty user or a deleted account, so with
+// the roster ActiveUsers never exceeds RegisteredUsers.
 type AdoptionTotals struct {
 	ActiveUsers     int64   `json:"active_users"`
 	PrevActiveUsers int64   `json:"prev_active_users"`

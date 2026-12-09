@@ -235,6 +235,7 @@ describe("AdoptionPanel", () => {
     expect(engagement[1].getAttribute("title")).toBeNull();
     // The reason is also written under the table, for keyboard and touch.
     expect(screen.getByTestId("adoption-unattributed-note").textContent).toMatch(/not a person and has no engagement tier/);
+    expect(screen.queryByTestId("adoption-deleted-note")).toBeNull();
   });
 
   // #2105 QA: a window whose only activity is spend with no account has
@@ -258,6 +259,39 @@ describe("AdoptionPanel", () => {
     // The tokens chart still shows the day's spend.
     const tokens = screen.getByRole("listbox", { name: "Tokens per day, 3 days, peak 300" });
     expect(tokens.querySelectorAll("[data-testid='usage-grid-label']").length).toBeGreaterThan(0);
+  });
+
+  // #2105 QA: a deleted account's rows (its tasks under its account id, its
+  // chats under its email) are no longer a person on the team. Their spend
+  // stays listed, but they get no engagement tier: screen readers hear "No
+  // engagement tier", and the reason is in the tooltip and a note under the
+  // table.
+  it("gives a deleted account's rows no engagement tier", async () => {
+    const goneID = "b663d474-d587-4cb2-8c16-5898aa0a3e26";
+    mockReport(
+      report({
+        users: [
+          user({ user: goneID, label: "(deleted account)", principal_deleted: true, prompt_tokens: 300, daily_tokens: [100, 100, 100], active_days: 3 }),
+          user({ user: "dave@example.com", label: "(deleted account)", principal_deleted: true, prompt_tokens: 200, daily_tokens: [100, 100, 0], active_days: 2 }),
+          user({ user: "alice@example.com", prompt_tokens: 100, daily_tokens: [50, 50, 0], active_days: 2 }),
+        ],
+      }),
+    );
+    render(<AdoptionPanel />);
+    const rows = await screen.findAllByTestId("adoption-row");
+    const engagement = rows.map((r) => r.querySelectorAll("td")[6]);
+    for (const cell of engagement.slice(0, 2)) {
+      expect(cell.querySelector(".adoption-tier")).toBeNull();
+      expect(cell.querySelector("[aria-hidden='true']")?.textContent).toBe("—");
+      expect(cell.querySelector(".sr-only")?.textContent).toBe("No engagement tier");
+      expect(cell.getAttribute("title")).toMatch(/deleted account is no longer a person/);
+    }
+    // alice, active as many days as dave's chat row, keeps her tier.
+    expect(engagement[2].textContent).toBe("power");
+    expect(engagement[2].getAttribute("title")).toBeNull();
+    // One note for the deleted account's rows; none for unattributed spend.
+    expect(screen.getByTestId("adoption-deleted-note").textContent).toMatch(/does not count as an active user/);
+    expect(screen.queryByTestId("adoption-unattributed-note")).toBeNull();
   });
 
   it("hides the seat roster when the accounts source is not wired", async () => {
