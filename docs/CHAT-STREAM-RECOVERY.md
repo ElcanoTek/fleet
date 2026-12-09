@@ -67,6 +67,16 @@ messages (not history rows) is the comparison that survives
 `historyToMessages`' grouping — it merges an assistant's text/tool_call/
 tool_result rows into one message but never merges user rows.
 
+Only a turn's reply counts as the assistant message (`isAssistantReply` in
+`history.ts`). `historyToMessages` also draws a compaction summary and a
+message that only carries fleet's notices (an administrator's notice, a model
+switch) as assistant messages, and either can be written after a prompt that
+has no answer: a turn that failed before writing anything, or one still
+running. Both are skipped, never read as the reply, so a failed turn keeps its
+error and Retry after a dropped stream, and a running turn's recovery does not
+end early. A notice written while a turn runs is joined by that turn's
+own rows; its reasoning or turn_summary makes the message the turn's reply.
+
 ### `settleStreamedSlot` — what a lost stream becomes
 
 Called with the slot the drained stream was writing to. It acts on two shapes:
@@ -556,7 +566,7 @@ itself, because a chain must never hang on a grant that is not coming.
 ## Tests
 
 - `useTurnStream.reconcile.test.ts` — `persistedAnswersLocalTurn`, including
-  the stale-transcript refusals.
+  the stale-transcript refusals and the notice and compaction-summary skips.
 - `useTurnStream.reattachRecovery.test.ts` — drives `reattachToConv` against a
   severed stream, a truncated (clean-EOF, no terminal event) stream, and a
   healthy one; the pending-approval case; and `checkStreamLiveness` across all

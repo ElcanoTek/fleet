@@ -2008,12 +2008,20 @@ export const USER_BUBBLE_PREVIEW_CHARS = 1_200;
  * right after a compaction summary or an unanswered user turn). Such rows are
  * not assistant replies and should not steal Regenerate/Retry from the last
  * real assistant turn.
+ *
+ * A notice written while a turn runs lands between the turn's prompt (which
+ * commits when the turn starts) and the rest of its rows (which commit when it
+ * ends), so the turn's own rows join the notice's message. Its reasoning or
+ * its turn_summary (the record that the turn finished, even with no written
+ * reply) therefore make it the turn's reply, not a notice carrier.
  */
 export function isNoticeOnlyMessage(message: Message): boolean {
   return (
     message.role === "assistant" &&
     message.kind !== "summary" &&
     !message.content.trim() &&
+    !message.reasoning?.trim() &&
+    !message.summary &&
     !message.cancelled &&
     !message.failed &&
     !message.modelRequired &&
@@ -2022,6 +2030,17 @@ export function isNoticeOnlyMessage(message: Message): boolean {
     !(message.approvals && message.approvals.length > 0) &&
     Boolean(message.notices && message.notices.length > 0)
   );
+}
+
+/**
+ * isAssistantReply reports whether a Message is a turn's reply: an assistant
+ * message that is neither a compaction summary (`kind === "summary"`) nor a
+ * carrier for fleet's notices. historyToMessages draws both of those as
+ * assistant-role messages, and either can follow a prompt that has no answer,
+ * so "the last assistant message" is the turn's answer only through this test.
+ */
+export function isAssistantReply(message: Message): boolean {
+  return message.role === "assistant" && message.kind !== "summary" && !isNoticeOnlyMessage(message);
 }
 
 /**
