@@ -136,3 +136,48 @@ func TestDoubleReleaseIsSafe(t *testing.T) {
 		}
 	}
 }
+
+// TestUsageSplitsScheduledFromInteractive pins what the agent-capacity
+// indicator shows: every held slot counts toward InUse, and only the scheduled
+// ones toward Scheduled, so the interactive count is the difference.
+func TestUsageSplitsScheduledFromInteractive(t *testing.T) {
+	l := New(8, 2)
+	if got, want := l.Usage(), (Usage{Total: 8, InUse: 0, Scheduled: 0, ScheduledMax: 6}); got != want {
+		t.Fatalf("idle usage = %+v, want %+v", got, want)
+	}
+	var releases []func()
+	for i := 0; i < 3; i++ {
+		rel, ok := l.TryAcquireScheduled()
+		if !ok {
+			t.Fatalf("scheduled acquire %d should succeed", i)
+		}
+		releases = append(releases, rel)
+	}
+	rel, ok := l.AcquireInteractive(freeSlot())
+	if !ok {
+		t.Fatal("interactive acquire should succeed")
+	}
+	releases = append(releases, rel)
+	if got, want := l.Usage(), (Usage{Total: 8, InUse: 4, Scheduled: 3, ScheduledMax: 6}); got != want {
+		t.Fatalf("busy usage = %+v, want %+v", got, want)
+	}
+	for _, rel := range releases {
+		rel()
+	}
+	if got := l.Usage(); got.InUse != 0 || got.Scheduled != 0 {
+		t.Fatalf("usage after release = %+v, want nothing held", got)
+	}
+}
+
+// TestUsageNeverReportsNegativeInteractive covers the instant inside
+// TryAcquireScheduled where the scheduled slot is held but the shared one is
+// not yet: Scheduled must not exceed InUse.
+func TestUsageNeverReportsNegativeInteractive(t *testing.T) {
+	l := New(4, 1)
+	l.sched <- struct{}{} // a scheduled acquire between its two slots
+	got := l.Usage()
+	if got.Scheduled > got.InUse {
+		t.Fatalf("usage = %+v: Scheduled exceeds InUse", got)
+	}
+	<-l.sched
+}

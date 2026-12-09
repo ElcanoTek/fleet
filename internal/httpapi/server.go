@@ -17,6 +17,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/ElcanoTek/fleet/internal/admission"
 	"github.com/ElcanoTek/fleet/internal/agentcore"
 	"github.com/ElcanoTek/fleet/internal/clientconfig"
 	"github.com/ElcanoTek/fleet/internal/config"
@@ -330,6 +331,9 @@ type Server struct {
 	// admin-only Server settings page. It retains only the previous counters
 	// needed to calculate CPU/network rates.
 	hostStats *hoststats.Collector
+	// agentCapacity (optional) reads the shared admission limiter for
+	// GET /agent-capacity. nil → that endpoint answers 501.
+	agentCapacity func() admission.Usage
 	// doctorMu serializes /admin/doctor runs: the deep mode launches a
 	// throwaway sandbox container, and N admins clicking "run checks" at once
 	// must not stampede podman.

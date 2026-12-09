@@ -5,8 +5,8 @@ import { t as tr } from "@/app/lib/i18n";
 // toggle), a slot for the search / new-chat / + row, ONE scrolling body that
 // holds the top items (sidebar/RailNav.tsx) and whatever the page passes as
 // children (the Pinned, Projects and Chats lists), a footer slot, and the
-// account menu. Nothing inside the body scrolls on its own: the sidebar
-// scrolls as a whole.
+// account menu, with the agent-capacity indicator above it. Nothing inside
+// the body scrolls on its own: the sidebar scrolls as a whole.
 //
 // Responsive/collapse model:
 //   - <640px (below sm): an off-canvas drawer, toggled via sidebarOpen with a
@@ -40,6 +40,7 @@ import { useSidebar } from "@/app/shared/sidebar/store";
 import { CloseButton } from "./CloseButton";
 import { Icon } from "./Icon";
 import { AccountMenu } from "./AccountMenu";
+import { AgentCapacityIndicator } from "./AgentCapacityIndicator";
 import { isInteractiveTarget } from "./interactiveTarget";
 import { readPref, writePref } from "@/app/shared/lib/storage";
 
@@ -640,6 +641,11 @@ export function NavRail({
           ].join(" ")}
           style={{ paddingBottom: "max(0.5rem, env(safe-area-inset-bottom))" }}
         >
+          {/* How many of the box's agents are busy: outside the scroller, so
+              it shows on every page however long the lists get. */}
+          <div className="pb-1">
+            <AgentCapacityIndicator collapsed={collapsed} />
+          </div>
           <AccountMenu
             email={account.email}
             appName={brandName}

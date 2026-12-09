@@ -668,6 +668,9 @@ func run() error {
 		httpapi.WithStartTime(startTime),
 		httpapi.WithVersion(version.String()),
 		httpapi.WithWorkerStats(workerStatsProvider(schedStorage)),
+		// The sidebar's "N of M agents busy" reads the same limiter that
+		// admits every turn, so it shows exactly what a chat message will meet.
+		httpapi.WithAgentCapacity(agentLimiter.Usage),
 	}
 	if remoteMCPSvc != nil {
 		chatOpts = append(chatOpts, httpapi.WithRemoteMCP(remoteMCPSvc))

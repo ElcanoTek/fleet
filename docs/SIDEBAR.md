@@ -83,6 +83,31 @@ the redesign needed.
 - **On a phone** the sidebar is an off-canvas drawer with the full sidebar in
   it, scrolling as one, and the keyboard manners of a modal drawer (focus
   moves in, Tab stays in, Escape closes, focus returns to the button).
+- **How many agents are busy** (`AgentCapacityIndicator.tsx`, 2026-12-08).
+  Just above the account menu, outside the scroller, every page shows a dot
+  and "5 of 8 agents busy · 3 free". It reads `GET /api/agent-capacity`
+  (`internal/httpapi/agent_capacity.go`), which reports the shared admission
+  limiter (`internal/admission`, `FLEET_MAX_CONCURRENT_AGENTS`): the same
+  pool that turns a chat message away with "the workspace is at capacity", so
+  the two cannot disagree. Before this the numbers lived only on the admin
+  Server page and the Operations Center's Agent Slots card, which counts
+  background tasks alone; on 2026-12-08 a client's chats were refused for four
+  minutes while five 9:00 reports, an 8:00 report, a patrol and a chat held all
+  eight slots, and nobody could see it coming. The dot is green, amber at a
+  quarter or fewer free (at least one), red at none. Pressing it opens the
+  breakdown (background tasks, chats and patrols, free) and what to do when
+  it is full; the read is repeated when it opens. In the icon strip it is a
+  2.5rem square with the dot over "busy/total" and the sentence as its name.
+  Every member may read the endpoint: it is counts only, no names or ids.
+  The client polls every 15s while the tab is visible
+  (`useVisibleInterval`), reuses the last reading across page changes, keeps
+  it through 45s of failed reads before hiding it, and stops for good on a
+  501 or 404 (a server without the endpoint). A patrol's run is a chat turn
+  and counts as one; the breakdown says "Chats and patrols" for that reason.
+  Not built: a push channel (polling is a channel read per request, which
+  costs nothing), a count of background tasks waiting for a slot (a database
+  read on every poll from every tab), and a top-bar copy for phones, where
+  the indicator is inside the drawer like the rest of the sidebar.
 - **Dashboard view keeps the strip.** Dashboard view used to hide the
   sidebar. From 640px up it now keeps the icon strip beside the board, so
   there is always a way back to a chat; the strip's expand button slides the

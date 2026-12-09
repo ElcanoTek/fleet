@@ -103,6 +103,9 @@ func (s *Server) Routes() http.Handler {
 	mux.Handle("/push/status", auth(member(http.HandlerFunc(s.pushStatus))))
 	mux.Handle("/push/vapid-public-key", auth(member(http.HandlerFunc(s.pushVAPIDPublicKey))))
 	mux.Handle("/server-config", auth(member(http.HandlerFunc(s.serverConfig))))
+	// /agent-capacity is the sidebar's live "N of M agents busy" reading of
+	// the shared admission limiter: counts only, so every member may read it.
+	mux.Handle("/agent-capacity", auth(member(http.HandlerFunc(s.handleAgentCapacity))))
 	mux.Handle("/client-config", auth(member(http.HandlerFunc(s.clientConfigHandler))))
 	// /theme.css themes the shell (incl. the pre-auth login page) from the
 	// bundle palette, so it is token-gated but identity-less — see themeCSS.
