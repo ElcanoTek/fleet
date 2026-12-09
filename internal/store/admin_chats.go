@@ -77,6 +77,11 @@ var (
 	ErrAdminReasonRequired = errors.New("a reason is required: it is recorded and shown in the chat")
 	ErrAdminChatAmbiguous  = errors.New("chat id prefix matches more than one chat")
 	ErrAdminChatNotAllowed = errors.New("not allowed on this chat")
+	// ErrAdminLockdownKeepsModel refuses an administrator's model switch on
+	// a Lockdown chat. It is ErrAdminChatNotAllowed. The server also returns
+	// it for a chat whose own flag is false while FLEET_LOCKDOWN_ONLY is on,
+	// which this store cannot see.
+	ErrAdminLockdownKeepsModel = fmt.Errorf("%w: a Lockdown chat keeps its model", ErrAdminChatNotAllowed)
 )
 
 // AdminActor is the administrator making a change.
@@ -724,7 +729,7 @@ func (s *Store) AdminUpdateChat(ctx context.Context, a AdminActor, convID string
 		case len(m) > 200 || strings.ContainsAny(m, " \t\r\n"):
 			return AdminChat{}, errInputf("%q is not a model slug", m)
 		case cur.Lockdown && m != cur.Model:
-			return AdminChat{}, fmt.Errorf("%w: a Lockdown chat keeps its model", ErrAdminChatNotAllowed)
+			return AdminChat{}, ErrAdminLockdownKeepsModel
 		}
 		if m != cur.Model {
 			steps = append(steps, step{"switched the chat's model to " + m, func() error { return s.SetModel(ctx, owner, cur.ID, m) }})

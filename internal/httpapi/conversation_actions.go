@@ -656,7 +656,7 @@ func (s *Server) handleConversationModel(w http.ResponseWriter, r *http.Request,
 		if !ok {
 			return
 		}
-		if conv.Lockdown && !s.cfg.LockdownAllows(model) {
+		if s.lockdownApplies(conv.Lockdown) && !s.cfg.LockdownAllows(model) {
 			http.Error(w, "model not allowed in lockdown mode", http.StatusBadRequest)
 			return
 		}

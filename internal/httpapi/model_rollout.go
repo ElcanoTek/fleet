@@ -398,6 +398,12 @@ func (s *Server) runChatRolloutPhase(ctx context.Context, t resolvedRolloutTarge
 		}
 	}
 	out.LockdownIncluded = includeLockdown
+	// Under FLEET_LOCKDOWN_ONLY every chat is a Lockdown chat, including one
+	// created before the switch whose own flag (all the store filters on) is
+	// still false, so a target the allow-list refuses reaches no chat.
+	if !includeLockdown && s.lockdownApplies(false) {
+		return nil
+	}
 	if dryRun {
 		convs, err := s.store.ListConversationsForModelUpdate(ctx, t.chatFrom, includeLockdown)
 		if err != nil {

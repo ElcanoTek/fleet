@@ -859,6 +859,13 @@ func (s *Server) adminChatPatch(w http.ResponseWriter, r *http.Request, st admin
 		http.Error(w, "a reason is required: it is recorded and shown in the chat", http.StatusBadRequest)
 		return
 	}
+	// The store keeps a Lockdown chat's model by the chat's own flag, which
+	// is still false on a chat created before FLEET_LOCKDOWN_ONLY was turned
+	// on; the server-wide switch makes that chat a Lockdown chat all the same.
+	if change.Model != nil && s.lockdownApplies(chat.Lockdown) && strings.TrimSpace(*change.Model) != chat.Model {
+		adminChatError(w, r, store.ErrAdminLockdownKeepsModel)
+		return
+	}
 	after := chat
 	if change.Title != nil || change.Model != nil || change.ApprovalMode != nil {
 		var err error

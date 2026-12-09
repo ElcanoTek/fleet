@@ -146,9 +146,10 @@ type TurnInput struct {
 	// proposal is attributed to the right owner.
 	SkillProposer agentcore.SkillProposer
 
-	// Lockdown is set when the conversation row has lockdown=true. Forces a
-	// per-turn container sandbox and constrains the resolved model slug to the
-	// operator's lockdown allow-list.
+	// Lockdown is set when the conversation row has lockdown=true, or for
+	// every conversation under FLEET_LOCKDOWN_ONLY (the HTTP layer's
+	// lockdownApplies). Forces a per-turn container sandbox and constrains
+	// the resolved model slug to the operator's lockdown allow-list.
 	Lockdown bool
 
 	// ThinkingConfig, when set and Enabled, activates Claude extended thinking

@@ -174,7 +174,7 @@ func (s *Server) applyTurnModelOverride(w http.ResponseWriter, r *http.Request, 
 	if reqModel == "" {
 		return true
 	}
-	if conv.Lockdown && !s.cfg.LockdownAllows(reqModel) {
+	if s.lockdownApplies(conv.Lockdown) && !s.cfg.LockdownAllows(reqModel) {
 		// A model the operator excluded is refused, never quietly swapped for
 		// another one: a caller that asked for a specific model and got a turn
 		// on a different one was told nothing, and a deliberate API client has
@@ -332,6 +332,17 @@ func lockdownDefaultSlug(allowed []string) string {
 	return ""
 }
 
+// lockdownApplies reports whether a conversation whose persisted lockdown flag
+// is convLockdown runs under Lockdown: that flag (set at creation, immutable)
+// OR the server-wide FLEET_LOCKDOWN_ONLY switch. The switch matters for a
+// conversation created before the operator turned it on, whose own flag is
+// still false: create and POST /chat persist the OR, but nothing rewrites the
+// rows that already exist, so every decision about how a turn runs or which
+// model it may use asks here rather than reading conv.Lockdown alone.
+func (s *Server) lockdownApplies(convLockdown bool) bool {
+	return convLockdown || (s.cfg != nil && s.cfg.LockdownOnly)
+}
+
 // reconcileLockdownModelCtx moves a lockdown conversation whose PERSISTED model is
 // no longer on the allow-list onto the lockdown default — the first entry of
 // config.LockdownModels — and persists that choice. A conversation pins its
@@ -351,7 +362,7 @@ func lockdownDefaultSlug(allowed []string) string {
 // launching turn emits carries the new model to the client. Idempotent — a
 // conversation already on an allowed model is untouched.
 func (s *Server) reconcileLockdownModelCtx(ctx context.Context, user string, conv *store.Conversation) error {
-	if !conv.Lockdown || conv.Model == "" || s.cfg.LockdownAllows(conv.Model) {
+	if !s.lockdownApplies(conv.Lockdown) || conv.Model == "" || s.cfg.LockdownAllows(conv.Model) {
 		return nil
 	}
 	next := lockdownDefaultSlug(s.cfg.LockdownModels())
@@ -1409,7 +1420,7 @@ func (s *Server) runTurnAsync(
 		MCPExtraAccounts:            extraAccounts,
 		UserSkills:                  userSkills,
 		SkillProposer:               &skillProposer{ctx: turnCtx, store: s.store, user: user},
-		Lockdown:                    conv.Lockdown,
+		Lockdown:                    s.lockdownApplies(conv.Lockdown),
 		ImageAttachments:            imageAttachments,
 		UploadsRoot:                 userUploadsRoot(s.cfg.EmailAttachmentDir, user),
 		ThinkingConfig:              resolveThinkingConfig(conv.ThinkingConfig, s.cfg.DefaultThinkingBudgetTokens),
