@@ -432,3 +432,135 @@ func TestCancelConversationsQueuedWorkTakesOnlyTheChatsGiven(t *testing.T) {
 		t.Fatalf("an empty set: %v %v %v", changed, autoSubmits, err)
 	}
 }
+
+// An archived chat starts no turn of its own, so archiving cancels its
+// Autonomous auto-submits in the same transaction: a countdown still running
+// and one that already fired whose queued input has not started. Neither
+// reaches a turn once the countdown runs out, and unarchiving does not bring
+// them back.
+func TestSetArchivedCancelsUIAutoSubmits(t *testing.T) {
+	t.Parallel()
+
+	s := newTestStore(t)
+	seedAccount(t, s, "alice@example.com")
+	ctx := context.Background()
+	if err := s.AcceptAutonomousPolicy(ctx, "alice@example.com", CurrentAutonomousPolicyVersion); err != nil {
+		t.Fatalf("AcceptAutonomousPolicy: %v", err)
+	}
+	conv, err := s.CreateConversation(ctx, "alice@example.com", "Archived countdown", "victoria", "m", false)
+	if err != nil {
+		t.Fatalf("CreateConversation: %v", err)
+	}
+	if err := s.SetApprovalMode(ctx, "alice@example.com", conv.ID, ConversationApprovalAutonomous); err != nil {
+		t.Fatalf("SetApprovalMode: %v", err)
+	}
+
+	// One countdown ran out and the sweep queued its input, which no drain
+	// has started yet.
+	nowMs := time.Now().UnixMilli()
+	fired, err := s.CreateUIAutoSubmit(ctx, UIAutoSubmit{
+		ConversationID: conv.ID, UserEmail: "alice@example.com", CallID: "call_fired", ActionID: "submit",
+		ValuesJSON: `{"deal":"d1"}`, DeadlineMs: nowMs - 100, Status: UIAutoSubmitStatusPending,
+		CreatedAtMs: nowMs - 10_100, UpdatedAtMs: nowMs - 10_100,
+	})
+	if err != nil {
+		t.Fatalf("CreateUIAutoSubmit fired: %v", err)
+	}
+	if swept, err := s.SweepAndEnqueueDueUIAutoSubmits(ctx, nowMs, 10, 20); err != nil || len(swept) != 1 || !swept[0].Enqueued {
+		t.Fatalf("sweep before the archive = (%+v, %v), want 1 enqueued", swept, err)
+	}
+	// Another is still counting down.
+	pending, err := s.CreateUIAutoSubmit(ctx, UIAutoSubmit{
+		ConversationID: conv.ID, UserEmail: "alice@example.com", CallID: "call_pending", ActionID: "submit",
+		ValuesJSON: `{"deal":"d2"}`, DeadlineMs: nowMs + 10_000, Status: UIAutoSubmitStatusPending,
+		CreatedAtMs: nowMs, UpdatedAtMs: nowMs,
+	})
+	if err != nil {
+		t.Fatalf("CreateUIAutoSubmit pending: %v", err)
+	}
+
+	cancelled, err := s.SetArchived(ctx, "alice@example.com", conv.ID, true)
+	if err != nil {
+		t.Fatalf("SetArchived: %v", err)
+	}
+	got := map[string]string{}
+	for _, r := range cancelled {
+		got[r.ID] = r.Status
+	}
+	if len(cancelled) != 2 || got[fired.ID] != UIAutoSubmitStatusCancelled || got[pending.ID] != UIAutoSubmitStatusCancelled {
+		t.Fatalf("archive cancelled %+v; want both auto-submits cancelled", cancelled)
+	}
+	items, err := s.ListQueuedInputs(ctx, "alice@example.com", conv.ID)
+	if err != nil {
+		t.Fatalf("ListQueuedInputs: %v", err)
+	}
+	for _, q := range items {
+		if q.ClientInputID == UIAutoSubmitClientInputPrefix+fired.ID {
+			t.Fatalf("the fired auto-submit's input is still %q after the archive, want it cancelled", q.State)
+		}
+	}
+
+	// The countdown's deadline passes: nothing is queued.
+	swept, err := s.SweepAndEnqueueDueUIAutoSubmits(ctx, nowMs+20_000, 10, 20)
+	if err != nil {
+		t.Fatalf("sweep after the archive: %v", err)
+	}
+	for _, item := range swept {
+		if item.Enqueued {
+			t.Fatalf("sweep after the archive queued %+v", item.Row)
+		}
+	}
+
+	if _, err := s.SetArchived(ctx, "alice@example.com", conv.ID, false); err != nil {
+		t.Fatalf("unarchive: %v", err)
+	}
+	if active, err := s.ListActiveUIAutoSubmits(ctx, conv.ID); err != nil || len(active) != 0 {
+		t.Fatalf("active auto-submits after unarchive = (%+v, %v), want none", active, err)
+	}
+}
+
+// A turn still running when its chat is archived can show a card and arm a
+// countdown after the archive committed, and the auto-archive files chats
+// away without going through SetArchived. The sweep re-checks the archive
+// when the countdown runs out and cancels instead of queueing the turn.
+func TestUIAutoSubmitSweepCancelsInArchivedChat(t *testing.T) {
+	t.Parallel()
+
+	s := newTestStore(t)
+	seedAccount(t, s, "alice@example.com")
+	ctx := context.Background()
+	if err := s.AcceptAutonomousPolicy(ctx, "alice@example.com", CurrentAutonomousPolicyVersion); err != nil {
+		t.Fatalf("AcceptAutonomousPolicy: %v", err)
+	}
+	conv, err := s.CreateConversation(ctx, "alice@example.com", "Archived mid-turn", "victoria", "m", false)
+	if err != nil {
+		t.Fatalf("CreateConversation: %v", err)
+	}
+	if err := s.SetApprovalMode(ctx, "alice@example.com", conv.ID, ConversationApprovalAutonomous); err != nil {
+		t.Fatalf("SetApprovalMode: %v", err)
+	}
+	if _, err := s.SetArchived(ctx, "alice@example.com", conv.ID, true); err != nil {
+		t.Fatalf("SetArchived: %v", err)
+	}
+
+	nowMs := time.Now().UnixMilli()
+	row, err := s.CreateUIAutoSubmit(ctx, UIAutoSubmit{
+		ConversationID: conv.ID, UserEmail: "alice@example.com", CallID: "call_late", ActionID: "submit",
+		ValuesJSON: `{"deal":"d1"}`, DeadlineMs: nowMs - 100, Status: UIAutoSubmitStatusPending,
+		CreatedAtMs: nowMs - 10_100, UpdatedAtMs: nowMs - 10_100,
+	})
+	if err != nil {
+		t.Fatalf("CreateUIAutoSubmit: %v", err)
+	}
+	swept, err := s.SweepAndEnqueueDueUIAutoSubmits(ctx, nowMs, 10, 20)
+	if err != nil || len(swept) != 1 || swept[0].Row.ID != row.ID || swept[0].Enqueued || swept[0].Row.Status != UIAutoSubmitStatusCancelled {
+		t.Fatalf("sweep in an archived chat = (%+v, %v), want %s cancelled without a queued input", swept, err, row.ID)
+	}
+	items, err := s.ListQueuedInputs(ctx, "alice@example.com", conv.ID)
+	if err != nil {
+		t.Fatalf("ListQueuedInputs: %v", err)
+	}
+	if len(items) != 0 {
+		t.Fatalf("queued inputs in the archived chat = %+v, want none", items)
+	}
+}

@@ -189,7 +189,7 @@ func TestShareWithTeamCarriesFiles(t *testing.T) {
 		t.Errorf("teammate share-with-team: %d, want 404", w.Code)
 	}
 	// An archived chat cannot be shared: 409 with the sentence that says why.
-	if err := f.st.SetArchived(f.ctx, "alice@x.com", f.chat.ID, true); err != nil {
+	if _, err := f.st.SetArchived(f.ctx, "alice@x.com", f.chat.ID, true); err != nil {
 		t.Fatal(err)
 	}
 	w = convSub(t, f.srv, "POST", "alice@x.com", f.chat.ID, "share-with-team", `{"visible":true}`)
@@ -310,7 +310,7 @@ func TestTeamFilesGate(t *testing.T) {
 	if w := teamFile(t, f, "bob@x.com", "page.html"); w.Code != 200 {
 		t.Fatalf("still shared: %d", w.Code)
 	}
-	if err := f.st.SetArchived(f.ctx, "alice@x.com", f.chat.ID, true); err != nil {
+	if _, err := f.st.SetArchived(f.ctx, "alice@x.com", f.chat.ID, true); err != nil {
 		t.Fatal(err)
 	}
 	if w := teamFile(t, f, "bob@x.com", "page.html"); w.Code != 404 {

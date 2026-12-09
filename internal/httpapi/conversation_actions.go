@@ -531,19 +531,22 @@ func (s *Server) handleConversationArchive(w http.ResponseWriter, r *http.Reques
 	if !decodeJSONBody(w, r, &req) {
 		return
 	}
-	if err := s.store.SetArchived(r.Context(), user, id, req.Archived); err != nil {
+	cancelledAutoSubmits, err := s.store.SetArchived(r.Context(), user, id, req.Archived)
+	if err != nil {
 		writeConversationMutationError(w, r, err)
 		return
 	}
 	if req.Archived {
 		s.enforceMultiplayerRevocation(r.Context(), id, &store.Conversation{UserEmail: user}, nil)
-		// Archiving paused the chat's patrols and timers (store.SetArchived);
-		// tell a tab following a turn in flight so its Patrol bar shows them
-		// paused. An idle tab has no stream to hear this on: the archiving
-		// page re-reads the chat once this 204 lands (toggleArchive).
+		// Archiving paused the chat's patrols and timers and cancelled its
+		// auto-submit countdowns (store.SetArchived); tell a tab following a
+		// turn in flight so its Patrol bar shows them paused and its cards
+		// stop counting down. An idle tab has no stream to hear this on: the
+		// archiving page re-reads the chat once this 204 lands (toggleArchive).
 		if conv, err := s.store.Get(r.Context(), user, id); err == nil && conv != nil {
 			s.emitPatrolUpdate(r.Context(), user, id, nil, conv.AutoApprove, conv.EffectiveApprovalMode())
 		}
+		s.emitCancelledAutoSubmits(r.Context(), user, id, cancelledAutoSubmits, len(cancelledAutoSubmits) > 0)
 	}
 	w.WriteHeader(http.StatusNoContent)
 }

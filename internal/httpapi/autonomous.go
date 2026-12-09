@@ -154,12 +154,22 @@ func (s *Server) cancelConversationAutoSubmitsErr(ctx context.Context, convID st
 		if ownerEmail == "" && r.UserEmail != "" {
 			ownerEmail = r.UserEmail
 		}
+	}
+	s.emitCancelledAutoSubmits(ctx, ownerEmail, convID, rows, cancelledQueued > 0)
+	return nil
+}
+
+// emitCancelledAutoSubmits tells a tab following a turn in convID that rows
+// were cancelled, so their cards stop counting down, and re-sends the queue
+// when queueChanged: an auto-submit's queued input was (or, for a caller that
+// only has the rows, may have been) cancelled with them.
+func (s *Server) emitCancelledAutoSubmits(ctx context.Context, ownerEmail, convID string, rows []store.UIAutoSubmit, queueChanged bool) {
+	for _, r := range rows {
 		s.emitUIAutoSubmit(nil, convID, r)
 	}
-	if cancelledQueued > 0 {
+	if queueChanged {
 		s.emitQueueUpdate(ctx, ownerEmail, convID)
 	}
-	return nil
 }
 
 func cloneConversationSnapshot(conv *store.Conversation) *store.Conversation {

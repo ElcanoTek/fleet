@@ -558,7 +558,7 @@ func (s *fakeChatStore) SetModel(_ context.Context, _, convID, model string) err
 	}
 	return nil
 }
-func (s *fakeChatStore) SetArchived(_ context.Context, _, convID string, archived bool) error {
+func (s *fakeChatStore) SetArchived(_ context.Context, _, convID string, archived bool) ([]store.UIAutoSubmit, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if c := s.convs[convID]; c != nil {
@@ -569,7 +569,7 @@ func (s *fakeChatStore) SetArchived(_ context.Context, _, convID string, archive
 			c.ArchivedAt = nil
 		}
 	}
-	return nil
+	return nil, nil
 }
 func (s *fakeChatStore) SetRuntime(context.Context, string, string, string) error { return nil }
 func (s *fakeChatStore) SetConversationMCPAccounts(context.Context, string, string, map[string]string) error {

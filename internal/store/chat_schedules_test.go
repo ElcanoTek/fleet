@@ -979,7 +979,7 @@ func TestArchivePausesChatSchedules(t *testing.T) {
 	if fired := fireDueChatSchedules(t, s, dsn, time.Unix(patrol.NextRunAt+1, 0)); len(fired) != 1 {
 		t.Fatalf("fired = %+v", fired)
 	}
-	if err := s.SetArchived(ctx, owner, conv.ID, true); err != nil {
+	if _, err := s.SetArchived(ctx, owner, conv.ID, true); err != nil {
 		t.Fatal(err)
 	}
 	list, err := s.ListChatSchedules(ctx, owner, conv.ID, false)
@@ -1008,7 +1008,7 @@ func TestArchivePausesChatSchedules(t *testing.T) {
 		t.Fatalf("create in an archived chat err = %v", err)
 	}
 	// Unarchive: still paused, and now resumable.
-	if err := s.SetArchived(ctx, owner, conv.ID, false); err != nil {
+	if _, err := s.SetArchived(ctx, owner, conv.ID, false); err != nil {
 		t.Fatal(err)
 	}
 	if list, _ := s.ListChatSchedules(ctx, owner, conv.ID, false); list[0].Status != ChatScheduleStatusPaused || list[1].Status != ChatScheduleStatusPaused {
@@ -1019,7 +1019,7 @@ func TestArchivePausesChatSchedules(t *testing.T) {
 	}
 	// Archiving a chat with nothing active writes no notice.
 	plain, _ := s.CreateConversation(ctx, owner, "Plain", "victoria", "", false)
-	if err := s.SetArchived(ctx, owner, plain.ID, true); err != nil {
+	if _, err := s.SetArchived(ctx, owner, plain.ID, true); err != nil {
 		t.Fatal(err)
 	}
 	if notices := chatNoticesOf(t, s, plain.ID); len(notices) != 0 {
@@ -1080,17 +1080,17 @@ func TestArchiveStopsRunNowOnPausedSchedule(t *testing.T) {
 
 	conv, sc := setup("Claimed before archive")
 	early := runNow(sc)
-	if err := s.SetArchived(ctx, owner, conv.ID, true); err != nil {
+	if _, err := s.SetArchived(ctx, owner, conv.ID, true); err != nil {
 		t.Fatal(err)
 	}
 	wantNoTurn("claimed before archive", conv.ID, early)
-	if err := s.SetArchived(ctx, owner, conv.ID, false); err != nil {
+	if _, err := s.SetArchived(ctx, owner, conv.ID, false); err != nil {
 		t.Fatal(err)
 	}
 	wantNoTurn("claimed before archive, after unarchive", conv.ID, early)
 
 	conv, sc = setup("Claimed after archive")
-	if err := s.SetArchived(ctx, owner, conv.ID, true); err != nil {
+	if _, err := s.SetArchived(ctx, owner, conv.ID, true); err != nil {
 		t.Fatal(err)
 	}
 	wantNoTurn("claimed after archive", conv.ID, runNow(sc))
@@ -1235,7 +1235,8 @@ func TestArchiveAndPauseCancelClaimedPatrolRun(t *testing.T) {
 		stop func(conv Conversation, patrol ChatSchedule) error
 	}{
 		{"archive", func(conv Conversation, _ ChatSchedule) error {
-			return s.SetArchived(ctx, owner, conv.ID, true)
+			_, err := s.SetArchived(ctx, owner, conv.ID, true)
+			return err
 		}},
 		{"pause", func(conv Conversation, patrol ChatSchedule) error {
 			_, err := s.UpdateChatSchedule(ctx, owner, conv.ID, patrol.ID, ChatSchedulePatch{Status: &paused})

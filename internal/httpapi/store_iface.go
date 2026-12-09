@@ -55,7 +55,9 @@ type chatStore interface {
 	SetPinned(ctx context.Context, userEmail, convID string, pinned bool) error
 	SetSharedPin(ctx context.Context, userEmail, convID string, pinned bool) error
 	SharedPinned(ctx context.Context, userEmail, convID string) (bool, error)
-	SetArchived(ctx context.Context, userEmail, convID string, archived bool) error
+	// SetArchived archives or unarchives a chat; an archive returns the
+	// Autonomous auto-submits it cancelled (store.SetArchived).
+	SetArchived(ctx context.Context, userEmail, convID string, archived bool) ([]store.UIAutoSubmit, error)
 	// SetConversationProject re-files a conversation into a project ("" =
 	// unfile); the handler validates membership first (#509 follow-up).
 	SetConversationProject(ctx context.Context, userEmail, convID, projectID string) error

@@ -1356,8 +1356,19 @@ func (s *Store) SetPinned(ctx context.Context, userEmail, convID string, pinned 
 // Archiving also PAUSES every active patrol and timer in the chat, in the same
 // transaction: nobody reads an archived chat, so its schedules would only
 // spend. Unarchiving leaves them paused.
-func (s *Store) SetArchived(ctx context.Context, userEmail, convID string, archived bool) error {
-	now := time.Now().Unix()
+//
+// For the same reason archiving CANCELS the chat's Autonomous show_ui
+// auto-submits in that transaction (cancelActiveUIAutoSubmitsTx): a pending or
+// paused countdown, and one that already fired whose queued input has not
+// started, as a Stop cancels them. Otherwise the countdown would run out a
+// few seconds later and start an Autonomous turn in the archived chat. It
+// returns the auto-submits it cancelled (none on unarchive), so the caller can
+// tell a tab following a turn in the chat that the countdown is gone. One the
+// chat's running turn arms after the archive is refused by the sweep, which
+// re-checks the archive when the countdown runs out (sweepOneUIAutoSubmit).
+func (s *Store) SetArchived(ctx context.Context, userEmail, convID string, archived bool) ([]UIAutoSubmit, error) {
+	nowMs := time.Now().UnixMilli()
+	now := nowMs / 1000
 	var archivedAt any // NULL when unarchiving
 	pinned := false    // archiving always unpins; unarchiving leaves it unpinned
 	if archived {
@@ -1365,7 +1376,7 @@ func (s *Store) SetArchived(ctx context.Context, userEmail, convID string, archi
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer func() { _ = tx.Rollback() }()
 	res, err := tx.ExecContext(ctx,
@@ -1375,27 +1386,41 @@ func (s *Store) SetArchived(ctx context.Context, userEmail, convID string, archi
 		archivedAt, pinned, now, convID, userEmail,
 	)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	n, _ := res.RowsAffected()
 	if n == 0 {
-		return ErrConversationNotFound
+		return nil, ErrConversationNotFound
 	}
+	var cancelled []UIAutoSubmit
 	if archived {
 		// A filed-away chat must not keep spending: its patrols and timers
 		// are paused with it (pauseConversationSchedulesTx). They stay paused
 		// on unarchive; whoever brings the chat back resumes what they want.
 		paused, err := pauseConversationSchedulesTx(ctx, tx, convID, now)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if paused > 0 {
 			if err := s.appendNoticeTx(ctx, tx, convID, NoticeArchivePausedSchedules, archivePausedNotice(paused)); err != nil {
-				return err
+				return nil, err
 			}
 		}
+		// The UPDATE above holds the conversation's row lock, the lock the
+		// sweep takes before it fires a countdown, so a sweep either fired
+		// before this (its queued input is cancelled here) or finds the
+		// chat archived.
+		if cancelled, _, err = cancelActiveUIAutoSubmitsTx(ctx, tx, convID, "", nowMs); err != nil {
+			return nil, err
+		}
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	for i := range cancelled {
+		cancelled[i] = cancelled[i].WithRemainingMs(nowMs)
+	}
+	return cancelled, nil
 }
 
 // nullableSeconds converts a scanned nullable INTEGER column into the *int the

@@ -239,7 +239,8 @@ func seedAttentionChats(t *testing.T, s *Store) attentionFixture {
 	must(err)
 	_, err = s.AdminSetNote(ctx, webAdmin, f.fine.ID, "Welcome.")
 	must(err)
-	must(s.SetArchived(ctx, "li@client.example", archived.ID, true))
+	_, err = s.SetArchived(ctx, "li@client.example", archived.ID, true)
+	must(err)
 	_, err = s.AdminMoveChatToBin(ctx, binned.ID, "binned")
 	must(err)
 	return f

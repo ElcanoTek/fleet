@@ -58,13 +58,13 @@ func TestOutputExclusionsSurviveSharingChanges(t *testing.T) {
 
 	// Archive unshares (team_visible + audience cleared); unarchive comes back
 	// Only you; the file choices are untouched throughout.
-	if err := f.s.SetArchived(f.ctx, "alice@x.com", c.ID, true); err != nil {
+	if _, err := f.s.SetArchived(f.ctx, "alice@x.com", c.ID, true); err != nil {
 		t.Fatal(err)
 	}
 	if pid, shared := filingState(t, f, c.ID); shared || pid != f.project.ID {
 		t.Errorf("after archive: project=%q shared=%v, want still filed and unshared", pid, shared)
 	}
-	if err := f.s.SetArchived(f.ctx, "alice@x.com", c.ID, false); err != nil {
+	if _, err := f.s.SetArchived(f.ctx, "alice@x.com", c.ID, false); err != nil {
 		t.Fatal(err)
 	}
 	if _, shared := filingState(t, f, c.ID); shared {
@@ -287,7 +287,7 @@ func TestResolveTeamLink(t *testing.T) {
 	if _, err := f.s.SetConversationTeamVisible(f.ctx, "alice@x.com", c.ID, true); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.s.SetArchived(f.ctx, "alice@x.com", c.ID, true); err != nil {
+	if _, err := f.s.SetArchived(f.ctx, "alice@x.com", c.ID, true); err != nil {
 		t.Fatal(err)
 	}
 	check("bob@x.com", c.ID, TeamLinkNotShared, "", f.project.ID)
@@ -373,7 +373,7 @@ func TestResolveTeamLinkMultiplayer(t *testing.T) {
 	if _, err := f.s.SetConversationMultiplayer(f.ctx, "alice@x.com", c.ID, true, nil, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.s.SetArchived(f.ctx, "alice@x.com", c.ID, true); err != nil {
+	if _, err := f.s.SetArchived(f.ctx, "alice@x.com", c.ID, true); err != nil {
 		t.Fatal(err)
 	}
 	tl, err := f.s.ResolveTeamLink(f.ctx, "bob@x.com", c.ID)
@@ -653,7 +653,7 @@ func TestArchivedChatCannotBeSharedAndUnarchiveStaysPrivate(t *testing.T) {
 
 	f := newTeamFixture(t)
 	c := f.sharedChat(t, "alice@x.com", f.project.ID, "Spread study")
-	if err := f.s.SetArchived(f.ctx, "alice@x.com", c.ID, true); err != nil {
+	if _, err := f.s.SetArchived(f.ctx, "alice@x.com", c.ID, true); err != nil {
 		t.Fatal(err)
 	}
 	stored, err := f.s.SetConversationTeamVisible(f.ctx, "alice@x.com", c.ID, true)
@@ -674,7 +674,7 @@ func TestArchivedChatCannotBeSharedAndUnarchiveStaysPrivate(t *testing.T) {
 		c.ID, f.project.TeamID); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.s.SetArchived(f.ctx, "alice@x.com", c.ID, false); err != nil {
+	if _, err := f.s.SetArchived(f.ctx, "alice@x.com", c.ID, false); err != nil {
 		t.Fatal(err)
 	}
 	var visible bool
