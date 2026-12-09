@@ -777,10 +777,12 @@ function ModelUsageTab() {
           className="tasks-table usage-table"
           containerClassName="table-wrapper overflow-x-auto [-webkit-overflow-scrolling:touch]"
           data-testid="model-breakdown-table"
+          pinnedColumn
+          scrollLabel={tr("{0}, scrolls sideways", [tr("Model Mix & Cost Efficiency")])}
         >
           <TableHeader>
             <TableRow>
-              <TableHead>{tr("Model")}</TableHead>
+              <TableHead pinned>{tr("Model")}</TableHead>
               <TableHead>{tr("Tier")}</TableHead>
               <TableHead>{tr("Token Share")}</TableHead>
               <TableHead className="num text-right tabular-nums">
@@ -808,7 +810,7 @@ function ModelUsageTab() {
               const avgCost = totalSteps > 0 ? b.cost_usd / totalSteps : 0;
               return (
                 <TableRow key={b.key || "__default__"} data-testid="model-breakdown-row">
-                  <TableCell className="usage-key whitespace-normal font-[family-name:var(--font-code)] text-[0.8rem]">
+                  <TableCell pinned className="usage-key whitespace-normal font-[family-name:var(--font-code)] text-[0.8rem]">
                     {modelDisplayName(b, pinnedModels)}
                   </TableCell>
                   <TableCell>
@@ -1062,10 +1064,12 @@ function OutliersAndFrictionTab() {
             className="tasks-table usage-table"
             containerClassName="table-wrapper overflow-x-auto [-webkit-overflow-scrolling:touch]"
             data-testid="outliers-conversations-table"
+            pinnedColumn
+            scrollLabel={tr("{0}, scrolls sideways", [tr("Top High-Spend, High-Token & High-Friction Chats")])}
           >
             <TableHeader>
               <TableRow>
-                <TableHead>{tr("Conversation")}</TableHead>
+                <TableHead pinned>{tr("Conversation")}</TableHead>
                 <TableHead>{tr("User")}</TableHead>
                 <TableHead>{tr("Model")}</TableHead>
                 <TableHead className="num text-right tabular-nums">
@@ -1102,7 +1106,7 @@ function OutliersAndFrictionTab() {
                     key={c.conversation_id}
                     data-testid="outliers-conversation-row"
                   >
-                    <TableCell className="max-w-[20rem] truncate">
+                    <TableCell pinned>
                       <Link
                         href={`/chat?c=${encodeURIComponent(c.conversation_id)}`}
                         className="font-medium text-[var(--color-accent)] hover:underline"
@@ -1197,10 +1201,12 @@ function OutliersAndFrictionTab() {
             className="tasks-table usage-table"
             containerClassName="table-wrapper overflow-x-auto [-webkit-overflow-scrolling:touch]"
             data-testid="outliers-tasks-table"
+            pinnedColumn
+            scrollLabel={tr("{0}, scrolls sideways", [tr("Top Heavy, High-Iteration & Failing Background Tasks")])}
           >
             <TableHeader>
               <TableRow>
-                <TableHead>{tr("Task")}</TableHead>
+                <TableHead pinned>{tr("Task")}</TableHead>
                 <TableHead>{tr("Owner")}</TableHead>
                 <TableHead>{tr("Status")}</TableHead>
                 <TableHead>{tr("Model")}</TableHead>
@@ -1222,7 +1228,7 @@ function OutliersAndFrictionTab() {
                   t.title.trim() || tr("Task {0}", [t.task_id.slice(0, 8)]);
                 return (
                   <TableRow key={t.task_id} data-testid="outliers-task-row">
-                    <TableCell className="max-w-[20rem] truncate">
+                    <TableCell pinned>
                       <Link
                         href={`/orchestrator?task=${encodeURIComponent(t.task_id)}`}
                         className="font-medium text-[var(--color-accent)] hover:underline"
@@ -1288,10 +1294,12 @@ function OutliersAndFrictionTab() {
             className="tasks-table usage-table"
             containerClassName="table-wrapper overflow-x-auto [-webkit-overflow-scrolling:touch]"
             data-testid="outliers-user-signals-table"
+            pinnedColumn
+            scrollLabel={tr("{0}, scrolls sideways", [tr("User Struggle, Frustration & Model-Switch Signals")])}
           >
             <TableHeader>
               <TableRow>
-                <TableHead>{tr("User")}</TableHead>
+                <TableHead pinned>{tr("User")}</TableHead>
                 <TableHead
                   className="num text-right tabular-nums"
                   title={tr("User replies expressing frustration, correction, or pushback")}
@@ -1326,7 +1334,7 @@ function OutliersAndFrictionTab() {
             <TableBody>
               {userSignals.map((u) => (
                 <TableRow key={u.email} data-testid="outliers-user-signal-row">
-                  <TableCell className="font-[family-name:var(--font-code)] text-[0.8rem]">
+                  <TableCell pinned className="font-[family-name:var(--font-code)] text-[0.8rem]">
                     {u.email}
                   </TableCell>
                   <TableCell className="num text-right tabular-nums">{u.frustrated_messages}</TableCell>

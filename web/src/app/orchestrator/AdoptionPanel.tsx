@@ -411,11 +411,16 @@ function AdoptionLeaderboard({ report }: { report: AdoptionReport }) {
   return (
     <>
       <h3 className="usage-subheading">{tr("Usage by user")}</h3>
-      <Table data-testid="adoption-table" containerClassName="table-wrapper">
+      <Table
+        data-testid="adoption-table"
+        containerClassName="table-wrapper"
+        pinnedColumn
+        scrollLabel={tr("{0}, scrolls sideways", [tr("Usage by user")])}
+      >
         <TableHeader>
           <TableRow>
             <TableHead>#</TableHead>
-            <TableHead>{tr("User")}</TableHead>
+            <TableHead pinned>{tr("User")}</TableHead>
             <TableHead>{tr("Trend")}</TableHead>
             <TableHead>{tr("Tokens")}</TableHead>
             <TableHead>{tr("vs prev")}</TableHead>
@@ -435,7 +440,7 @@ function AdoptionLeaderboard({ report }: { report: AdoptionReport }) {
             return (
               <TableRow key={u.user || "(unattributed)"} data-testid="adoption-row">
                 <TableCell className="usage-num">{i + 1}</TableCell>
-                <TableCell className="prompt-cell whitespace-normal" title={adoptionUserName(u)}>
+                <TableCell pinned className="prompt-cell whitespace-normal" title={adoptionUserName(u)}>
                   {adoptionUserName(u)}
                 </TableCell>
                 <TableCell>
