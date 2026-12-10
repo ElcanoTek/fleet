@@ -404,37 +404,57 @@ func (s *Server) executeClaimedAdminRequest(ctx context.Context, st adminChatSto
 // whole; a tombstoned chat is already unreachable to everyone. Only what
 // lives in this process is released: the sandbox and session approvals.
 func (s *Server) adminDeleteToBin(ctx context.Context, st adminChatStore, r store.AdminRequest) {
-	// Nothing is stopped until the move has succeeded: a failed delete must
-	// leave the chat exactly as it was.
-	paused, err := st.AdminMoveChatToBin(ctx, r.ConversationID,
-		fmt.Sprintf("An administrator moved this chat to the recycle bin; it is deleted for good after %d days unless restored. Reason: %s", store.AdminRecycleBinDays, r.Reason))
+	paused, err := s.adminMoveToBin(ctx, st, r)
 	if err != nil {
 		s.finishAdminRequest(ctx, st, r, store.AdminRequestFailed, "delete failed: "+adminRequestFailure(ctx, err), "")
 		return
 	}
-	// The chat is in the bin: stop whatever was running in it.
-	s.adminStopConversation(ctx, r.ConversationID)
-	s.releasePersistentSandbox(r.ConversationID)
-	s.sessionApprovals.Forget(r.ConversationID)
 	s.finishAdminRequest(ctx, st, r, store.AdminRequestDone,
 		fmt.Sprintf("moved to the recycle bin (%d patrol(s) paused); deleted for good after %d days unless restored", paused, store.AdminRecycleBinDays), "")
 }
 
-// adminPurge deletes a chat permanently at once — the emergency path for a
-// full disk. The row is deleted FIRST: if that fails, nothing else has been
-// taken away. Then the owner's delete clean-up runs (handleConversationDelete:
-// participants' turns and streams, the private stash, the sandbox, session
-// approvals), and the orphan sweep reclaims the workspace right away.
-func (s *Server) adminPurge(ctx context.Context, st adminChatStore, r store.AdminRequest) {
-	owner := ""
-	if c, err := st.AdminGetChatAny(ctx, r.ConversationID); err == nil {
-		owner = c.OwnerEmail
+// adminMoveToBin carries out adminDeleteToBin's move through the delete
+// lifecycle (conversation_removal.go, "An administrator's delete"). Nothing
+// is stopped until the move has succeeded: a failed delete leaves the chat
+// as it was, but for a message refused while the move ran. The chat's rows
+// stay, so the turn stopped after the move still lands its last writes; the
+// move waits for it, then releases the sandbox it used.
+func (s *Server) adminMoveToBin(ctx context.Context, st adminChatStore, r store.AdminRequest) (paused int, err error) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), conversationDeleteTimeout)
+	defer cancel()
+	removal, err := s.beginAdminConversationRemoval(ctx, r.ConversationID)
+	if err != nil {
+		return 0, err
 	}
-	if err := st.AdminPurgeChat(ctx, r.ConversationID); err != nil {
+	var moved []string
+	defer func() { removal.end(moved) }()
+	paused, err = st.AdminMoveChatToBin(ctx, r.ConversationID,
+		fmt.Sprintf("An administrator moved this chat to the recycle bin; it is deleted for good after %d days unless restored. Reason: %s", store.AdminRecycleBinDays, r.Reason))
+	if err != nil {
+		return 0, err
+	}
+	moved = removal.ids
+	// The chat is in the bin: stop whatever was running in it.
+	removal.stopWork(ctx)
+	s.releasePersistentSandbox(r.ConversationID)
+	s.sessionApprovals.Forget(r.ConversationID)
+	return paused, nil
+}
+
+// adminPurge deletes a chat permanently at once: the emergency path for a
+// full disk. Its work is stopped first and the stopped turn waited for, so
+// its last writes land before the row goes and nothing of it still runs when
+// the chat's files are taken away (adminPurgeStopped). Then the owner's
+// delete clean-up runs (handleConversationDelete: participants' turns and
+// streams, the private stash, the sandbox, session approvals), and the orphan
+// sweep reclaims the workspace right away. A failed delete takes none of
+// that away; the chat stays stopped, as an owner's failed delete leaves it.
+func (s *Server) adminPurge(ctx context.Context, st adminChatStore, r store.AdminRequest) {
+	owner, err := s.adminPurgeStopped(ctx, st, r.ConversationID)
+	if err != nil {
 		s.finishAdminRequest(ctx, st, r, store.AdminRequestFailed, "permanent delete failed: "+adminRequestFailure(ctx, err), "")
 		return
 	}
-	s.adminStopConversation(ctx, r.ConversationID)
 	s.enforceMultiplayerRevocation(ctx, r.ConversationID, &store.Conversation{UserEmail: owner}, nil)
 	s.removeConversationPrivateStash(r.ConversationID)
 	s.releasePersistentSandbox(r.ConversationID)
@@ -449,6 +469,30 @@ func (s *Server) adminPurge(ctx context.Context, st adminChatStore, r store.Admi
 			logging.From(sctx).Info("admin purge: reclaimed workspaces", "count", n)
 		}
 	})
+}
+
+// adminPurgeStopped stops convID's work, waits for its stopped turn, and
+// deletes the chat for good, through the delete lifecycle
+// (conversation_removal.go, "An administrator's delete"). It returns the
+// owner the chat had, read once no transfer of it can begin.
+func (s *Server) adminPurgeStopped(ctx context.Context, st adminChatStore, convID string) (owner string, err error) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), conversationDeleteTimeout)
+	defer cancel()
+	removal, err := s.beginAdminConversationRemoval(ctx, convID)
+	if err != nil {
+		return "", err
+	}
+	var purged []string
+	defer func() { removal.end(purged) }()
+	if c, err := st.AdminGetChatAny(ctx, convID); err == nil {
+		owner = c.OwnerEmail
+	}
+	removal.stopWork(ctx)
+	if err := st.AdminPurgeChat(ctx, convID); err != nil {
+		return "", err
+	}
+	purged = removal.ids
+	return owner, nil
 }
 
 func (s *Server) finishAdminRequest(ctx context.Context, st adminChatStore, r store.AdminRequest, state, result, notice string) {
@@ -565,6 +609,8 @@ func adminRequestFailure(ctx context.Context, err error) string {
 	switch {
 	case errors.Is(err, store.ErrConversationNotFound):
 		return "the chat no longer exists"
+	case errors.Is(err, errDeleteTransferring):
+		return err.Error()
 	case isAdminChatRefusal(err):
 		return err.Error()
 	}

@@ -75,3 +75,43 @@ it is there if the chat is restored.
   tool.
 - The model never gets a delete tool. These are actions a person takes in the
   admin tools.
+
+## Amendment: an administrator's delete stops the chat like the owner's delete (2026-12-10)
+
+The owner's delete later learned to stop a chat's work before its rows go
+(#2324, `internal/httpapi/conversation_removal.go`). An administrator's
+`delete` and `purge` did not use it. They claimed and marked nothing, so:
+
+- a transfer of the chat could run alongside them;
+- an owner's message read just before the delete registered its turn after
+  it and ran in full, writing its messages into the recycle bin;
+- `purge` removed the row, then stopped the turn without waiting for it, and
+  took the private stash, the sandbox and the workspace away while the turn
+  was still unwinding (it restores files into the workspace as it ends).
+
+Both now run that same lifecycle, without its ownership check. A transfer
+under way is waited out (the request fails with "this chat is changing
+owner; try again in a moment" after 30 seconds). From the start of the delete
+no turn registers in the chat, and a message read before it is answered
+"conversation not found". That holds for a message sent while the chat's
+reply is still running too, for an owner's delete as well: it used to be
+queued and acknowledged (202), then went with the chat unanswered or waited
+in the recycle bin. And a chat in the recycle bin, or deleted, takes no new
+queued input or input_id claim at all (`store.EnqueueInput`,
+`ClaimDirectInput`), where a claim on a deleted chat used to fail as an
+internal error. The turn that was running is stopped and waited
+for, up to 10 seconds, before the request is done. A turn whose reply was
+already over but which was still writing its end (its last events and its
+finish) is waited for too, without being stopped. The two kinds order that
+differently, which replaces the ordering the bullets above describe:
+
+- **`delete`** moves the chat to the bin first, then stops its work. A failed
+  move leaves the running reply alone; only what tried to start a turn while
+  it ran is refused: a message sent then is answered "conversation not
+  found", and a queued message whose turn came up then is cancelled. The
+  rows stay, so the stopped turn's last writes land in the binned chat.
+- **`purge`** stops the work first, then deletes the row, so the stopped
+  turn's writes land before the row goes and nothing of it still runs when
+  the stash, the sandbox and the workspace are removed. A failed purge
+  removes nothing, but leaves the chat stopped: its reply, queued inputs and
+  form auto-submits are cancelled, as an owner's failed delete leaves them.

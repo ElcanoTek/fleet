@@ -13,6 +13,7 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -249,6 +250,11 @@ func (s *Server) writeQueueAck(w http.ResponseWriter, r *http.Request, status in
 // key (a fresh row or the one a replay found); false means the submission was
 // refused and the response says why.
 func (s *Server) handleBusySubmit(w http.ResponseWriter, r *http.Request, user string, conv *store.Conversation, req chatRequest) (held bool) {
+	// The deletes this process had made before the row is queued: a delete
+	// of the chat that is under way once the row is in, or that ended since,
+	// refuses it below (conversation_removal.go). One that ended before this
+	// read has already taken the chat, so the store refuses the row.
+	removalSeen := s.currentRemovalSeq()
 	attachments := "[]"
 	if len(req.Attachments) > 0 {
 		if raw, err := json.Marshal(req.Attachments); err == nil {
@@ -315,8 +321,28 @@ func (s *Server) handleBusySubmit(w http.ResponseWriter, r *http.Request, user s
 		Message: req.Message, Attachments: attachments, Mode: mode,
 		ViewContext: encodeQueuedViewContext(req),
 	})
+	if errors.Is(err, store.ErrConversationNotFound) {
+		// Deleted, or moved to the recycle bin, since the chat was read.
+		http.Error(w, "conversation not found", http.StatusNotFound)
+		return false
+	}
 	if err != nil {
 		writeInternalError(w, r, err)
+		return false
+	}
+	// The chat's delete (its owner's or an administrator's) began before
+	// this check, or ended after removalSeen was read. The row may have
+	// landed after the delete cancelled the chat's queue, or while it waits
+	// for the stopped turn, so it is taken back rather than acknowledged:
+	// it would otherwise wait in the recycle bin, or go with the chat
+	// unanswered. Never offered to the running turn as a steer.
+	if s.removedSince(conv.ID, removalSeen) {
+		if created {
+			if werr := s.withdrawQueuedInput(r.Context(), user, conv.ID, row.ID); werr != nil {
+				logging.From(r.Context()).Error("withdraw input to a deleted chat failed", "conv_id", safe.LogSafe(conv.ID), "err", safe.LogSafe(werr.Error()))
+			}
+		}
+		http.Error(w, "conversation not found", http.StatusNotFound)
 		return false
 	}
 	s.cancelConversationAutoSubmits(r.Context(), conv.ID)
@@ -327,17 +353,7 @@ func (s *Server) handleBusySubmit(w http.ResponseWriter, r *http.Request, user s
 	// set its mark before looking the row up, so either that lookup saw the
 	// row or this check sees the mark.
 	if created && s.inputKeyStopped(conv.ID, clientID) {
-		wctx, wcancel := context.WithTimeout(context.WithoutCancel(r.Context()), 5*time.Second)
-		defer wcancel()
-		ok, rerr := s.store.RemoveQueuedInput(wctx, user, conv.ID, row.ID)
-		if rerr == nil && !ok {
-			// A drain claimed it between the insert and here. Cancel it
-			// durably anyway: the drain's bind then finds it no longer
-			// running and does not launch it, however long its turn
-			// preparation takes (the in-memory mark alone expires).
-			rerr = s.store.MarkInputTerminal(wctx, row.ID, store.InputStateCancelled)
-		}
-		if rerr != nil {
+		if rerr := s.withdrawQueuedInput(r.Context(), user, conv.ID, row.ID); rerr != nil {
 			// The mark still refuses the launch while it lives.
 			logging.From(r.Context()).Error("withdraw stopped input failed", "conv_id", conv.ID, "err", rerr)
 		} else {
@@ -362,6 +378,20 @@ func (s *Server) handleBusySubmit(w http.ResponseWriter, r *http.Request, user s
 	}
 	s.writeQueueAck(w, r, status, conv.ID, row)
 	return true
+}
+
+// withdrawQueuedInput takes back a row this submission has just queued: it is
+// removed while still queued. If a drain claimed it in between, it is
+// cancelled durably instead: the drain's bind then finds it no longer running
+// and does not launch it, however long its turn preparation takes.
+func (s *Server) withdrawQueuedInput(ctx context.Context, user, convID, rowID string) error {
+	wctx, wcancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer wcancel()
+	ok, err := s.store.RemoveQueuedInput(wctx, user, convID, rowID)
+	if err == nil && !ok {
+		err = s.store.MarkInputTerminal(wctx, rowID, store.InputStateCancelled)
+	}
+	return err
 }
 
 // rekickDrainAfter schedules a bounded retry kick for rows that went back to

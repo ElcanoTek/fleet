@@ -545,9 +545,11 @@ acciones reenvían tu propio último mensaje, y este no es tuyo, así que envía
 mensaje propio para volver a preguntar. Un administrador también puede cambiar las instrucciones o el
 horario de una de tus patrullas (con qué frecuencia y a qué hora se ejecuta),
 o pausarla o reanudarla; cada cambio deja el mismo tipo de nota en el chat.
-Un administrador también puede archivar o eliminar un chat; un chat eliminado
+Un administrador también puede archivar o eliminar un chat. Al eliminarlo se
+detiene la respuesta que se esté escribiendo, y un mensaje enviado al chat a
+partir de entonces se rechaza, porque el chat ya no existe. Un chat eliminado
 se queda 30 días en una papelera, así que pídele que lo restaure si fue un
-error.
+error; un chat que elimine de forma definitiva no se puede restaurar.
 
 Un administrador también puede **fijar una nota** en tu chat. Aparece sobre la
 conversación, con el título **Nota de un administrador** y su correo, hasta
