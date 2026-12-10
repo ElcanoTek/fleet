@@ -10,6 +10,7 @@ import {
   isFormPrompt,
   PromptLibraryForm,
 } from "@/app/shared/ui/PromptLibraryForm";
+import { PageMemoryProvider } from "@/app/shared/hooks/usePageMemory";
 import {
   btnClass,
   ClampText,
@@ -56,7 +57,18 @@ const EMPTY_DRAFT: DraftState = {
   visibility: "private",
 };
 
+// One prompt is open at a time, and the scope filter hides a whole panel, so
+// a form prompt's fields unmount often. What was typed into them is kept in
+// this page's memory (PromptLibraryForm's keepAs) until the page is left.
 export default function PromptsPage() {
+  return (
+    <PageMemoryProvider>
+      <PromptsPageInner />
+    </PageMemoryProvider>
+  );
+}
+
+function PromptsPageInner() {
   const [items, setItems] = useState<PromptLibraryItem[] | null>(null);
   const [readOnlyViewer, setReadOnlyViewer] = useState(false);
   const [query, setQuery] = useState("");
@@ -482,6 +494,7 @@ export default function PromptsPage() {
                           <div className="mt-[0.15rem] rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-overlay-soft)] p-3">
                             <PromptLibraryForm
                               key={p.id}
+                              keepAs={p.id}
                               prompt={p}
                               note={
                                 p.path
@@ -584,6 +597,7 @@ export default function PromptsPage() {
                         <div className="mt-[0.15rem] rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-overlay-soft)] p-3">
                           <PromptLibraryForm
                             key={p.id}
+                            keepAs={p.id}
                             prompt={p}
                             note={
                               p.path

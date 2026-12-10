@@ -203,6 +203,7 @@ import {
 import { PageTopBar } from "@/app/shared/ui/PageTopBar";
 import { BulkDeleteConfirmModal, type BulkSharedLoss } from "./BulkDeleteConfirmModal";
 import { bulkDeleteStopsSchedulesText, chatScheduleCount, deleteStopsSchedulesText, type ChatScheduleCount } from "./chatDeleteSchedules";
+import { bulkDeleteStopsRepliesText, deleteStopsReplyText } from "./chatDeleteReplies";
 import { ChatSchedulesContext } from "./chatPatrolCard";
 import { DeleteProjectConfirmDialog } from "./DeleteProjectConfirmDialog";
 import {
@@ -219,6 +220,7 @@ import { useChatModelCatalog } from "./useChatModelCatalog";
 import {
   afterDeleteAllUnpinned,
   countDeletedByDeleteAllUnpinned,
+  deletedByDeleteAllUnpinned,
   isTemporaryChat,
 } from "./deleteAllUnpinnedScope";
 import { Composer } from "./Composer";
@@ -5827,6 +5829,19 @@ export function ChatExperience({
   const pendingDeleteScheduleNote = pendingDeleteConversation
     ? deleteStopsSchedulesText(scheduleCountFor(pendingDeleteConversation.id))
     : "";
+  // What deleting a chat stops of a reply still being written in it
+  // (chatDeleteReplies.ts): the chats this page follows a turn in, the same
+  // set that draws a row's pulsing dot.
+  const pendingDeleteReplyNote = pendingDeleteConversation
+    ? deleteStopsReplyText(streamingConvs.has(pendingDeleteConversation.id))
+    : "";
+  // "Delete temporary chats": the replies still being written in the chats
+  // it deletes (deleteAllUnpinnedScope.ts, the predicate its count uses).
+  const deleteTemporaryReplyNote = (() => {
+    if (!confirmBulkDelete) return "";
+    const doomed = conversations.filter((c) => deletedByDeleteAllUnpinned(c, scheduleKindByConv));
+    return bulkDeleteStopsRepliesText(doomed.length, doomed.filter((c) => streamingConvs.has(c.id)).length);
+  })();
 
   // bulkSharedLoss is the team-shared part of the multi-select: deleting
   // those ends each team's access just as a single delete does (B33), so the
@@ -8490,6 +8505,11 @@ export function ChatExperience({
                   never happens. */}
               {tr(countDeletedByDeleteAllUnpinned(conversations, scheduleKindByConv) === 1 ? "{0} temporary conversation will be deleted. Pinned chats, chats in a project, shared chats and chats with a patrol or timer are kept. This can't be undone." : "{0} temporary conversations will be deleted. Pinned chats, chats in a project, shared chats and chats with a patrol or timer are kept. This can't be undone.", [countDeletedByDeleteAllUnpinned(conversations, scheduleKindByConv)])}
             </p>
+            {deleteTemporaryReplyNote ? (
+              <p data-testid="delete-temporary-replying" className="mb-4 text-[0.875rem] leading-[1.6] text-[var(--color-text-secondary)]">
+                {deleteTemporaryReplyNote}
+              </p>
+            ) : null}
             <div className="flex items-center justify-end gap-2">
               <button
                 type="button"
@@ -8521,6 +8541,10 @@ export function ChatExperience({
           <BulkDeleteConfirmModal
             count={selectedIds.size}
             sharedLoss={bulkSharedLoss()}
+            replyNote={bulkDeleteStopsRepliesText(
+              selectedIds.size,
+              [...selectedIds].filter((id) => streamingConvs.has(id)).length,
+            )}
             scheduleNote={bulkDeleteStopsSchedulesText([...selectedIds].map(scheduleCountFor))}
             onCancel={() => setBulkDeleteConfirm(false)}
             onConfirm={() => {
@@ -8874,6 +8898,7 @@ export function ChatExperience({
             conversationId={pendingDeleteConversation.id}
             chatTitle={pendingDeleteConversation.title}
             team={audienceForChat(sharedChatById(pendingDeleteConversation.id))}
+            replyNote={pendingDeleteReplyNote}
             scheduleNote={pendingDeleteScheduleNote}
             busy={isDeletingConversation}
             onCancel={() => setPendingDeleteConversation(null)}
@@ -8909,6 +8934,11 @@ export function ChatExperience({
               <p className="text-[0.875rem] leading-[1.6] text-[var(--color-text-secondary)]">
         {rich("Are you sure you want to delete {0}?", <strong>&quot;{pendingDeleteConversation.title}&quot;</strong>)}
       </p>
+              {pendingDeleteReplyNote ? (
+                <p data-testid="delete-chat-replying" className="text-[0.875rem] leading-[1.6] text-[var(--color-text-secondary)]">
+                  {pendingDeleteReplyNote}
+                </p>
+              ) : null}
               {pendingDeleteScheduleNote ? (
                 <p data-testid="delete-chat-schedules" className="text-[0.875rem] leading-[1.6] text-[var(--color-text-secondary)]">
                   {pendingDeleteScheduleNote}

@@ -59,6 +59,25 @@ row `truncate` cuts it with no ellipsis at all. Equal columns of such words
 (`grid-cols-7`) are sized `minmax(min-content, 1fr)` instead, so a column is
 at least as wide as its word (the Launchpad's step bar).
 
+### Top bars
+
+Added in the #2102 QA round, after the Spanish "Nueva patrulla" ran past the
+edge of the window at 1024px. A page's top bar (`PageTopBar`) keeps its
+buttons at their full width and lets the title side give way: the side
+holding the buttons used to shrink with the title, so a longer translation,
+a wider sidebar or a support button pushed the buttons out. The title and
+the subtitle are ours, so they wrap between words rather than being cut
+short. When the title would take more than two lines beside the buttons
+with their words showing, or have a word broken, the bar collapses them to
+their icons (`data-compact`, measured by the bar). A page's primary action
+in the bar (New patrol, New task) is a `TopBarButton` (icon and word): its
+word stays its accessible name and becomes its tooltip while only the icon
+shows. The support button does the same with its label. A button a page
+builds itself keeps its word (Chat's Dashboard, which the guard below finds
+with room at every width it checks). The subtitle (Patrols) shows where it
+fits in two lines and is otherwise kept for screen readers only (a phone
+does not show it).
+
 ### Wide tables
 
 Added after the November audit (#2105 QA round). A table wider than its box
@@ -102,12 +121,50 @@ column" in `globals.css`):
 Pinned: every table on /analytics (usage, budgets, model breakdown, top
 chats, top tasks, user signals, adoption leaderboard), the SLA report, and
 Settings → Admin's prompt-cache tables. Not pinned: Recent tasks (it turns
-into cards below 720px and shades its scrolled edges; its rows are buttons
-with tinted states), the Task sweep table (its naming column is third, after
+into cards below 720px and shades its scrolled edges; its rows are click
+targets with tinted states), the Task sweep table (its naming column is third, after
 a selection checkbox the pinned column would cover) and Settings → Admin →
 Users' account list (it fits from 390px; at 320px in Spanish and Portuguese
 only its two count columns scroll, and its user column, with badges and a
 second line, would not fit in 40% of that box).
+
+### Clickable rows and cards
+
+Added after the #2102 QA round (follow-up FU-18). A row or a card that opens
+something is not itself a control. Background tasks' Recent Tasks made each
+row a `<tr role="button">` and each phone card a `<button>`, with the task's
+tag chips and its run, edit, stop and delete buttons inside: a control inside
+a button cannot be reached by assistive technology (axe `nested-interactive`),
+and a row named "View task …" could not hold every word the row shows (axe
+`label-content-name-mismatch`, WCAG 2.5.3: a speech-input user says the words
+they see).
+
+- The row's one control is the link or button that names it, its title, marked
+  `data-row-primary`. It is the row's Tab stop and opens with Enter or Space;
+  the row's other controls follow it in the Tab order as controls of their own.
+  Its accessible name starts with every word it shows, as WCAG's
+  Understanding 2.5.3 recommends (Recent Tasks: the name as the row shows it,
+  then the short id in brackets, "Nightly reconciliation (8f3c8ab1)"; a task
+  with neither title nor prompt shows its short id alone and is named that).
+- A table row passes `interactive` to `TableRow`
+  (`web/src/components/ui/table.tsx`): it takes the hover tint, takes the
+  same tint while its primary control has the keyboard focus, and hands a
+  pointer click anywhere else on the row to that control
+  (`web/src/lib/clickRowPrimary.ts`) unless the click is on another control
+  in the row or ends a drag that selected text. The control takes the focus
+  first, as a click on it would, so a dialog it opens returns the focus to it
+  on close; the row's own `onClick`, if it has one, runs once per click. A
+  modifier click (Ctrl or Cmd for a new tab) or a middle click is not carried
+  over to a link primary; it works on the link itself. Not a stretched pseudo-element over the row: a table row is
+  not a box an overlay can be laid over in every browser, and an overlay would
+  hide the cells' tooltips and text from the pointer.
+- A card built from a list item does the same with `clickRowPrimary` on the
+  `<li>` (Recent Tasks' phone cards), with the lint exception for a pointer
+  target whose keyboard path is its primary control, as in the tools popover's
+  rows.
+- A button's visible word is a word of its name: Recent Tasks' page buttons
+  show **Previous** and **Next** for "Previous page" and "Next page" ("Prev" is
+  not a word of "Previous page").
 
 ### Forms
 
@@ -253,6 +310,100 @@ see a class list built over several lines or an inline style;
   allows two h1s, and it is a known gap.
 - axe checks both in `web/e2e/mocked/a11y.spec.ts` (Guard tests, below).
 
+### Tabs
+
+- Flag's `<TabsContent>` mounts only the open tab's panel, so a hidden tab
+  neither fetches nor polls, and its panel's state goes when another tab
+  opens. What a person chose or typed on a tab (a filter, a window, a sort,
+  the week a board was paged to, a draft) is kept in the page's memory
+  instead: the page owns a `PageMemoryProvider` and the panel reads
+  `usePageMemory`, or `usePageMemoryObject` for fields that change together
+  (`web/src/app/shared/hooks/usePageMemory.tsx`). It is kept until a reload
+  or leaving the page, and never written to browser storage or the URL.
+  Analytics, Background tasks, an open chat under Settings → Admin → Chats
+  (its tabs, and its three ways to step in) and the Memories dialog (My
+  memory and Team learnings) do this; a dialog's memory lasts until it
+  closes. A secret typed into a form (an API key, a client secret) is not
+  kept: it stays with the part that showed it.
+- A Segmented or a row of chips that swaps which part of a page renders is a
+  tab for this rule too (Memories' My memory / Team learnings, Upcoming's
+  List / Week, the admin chats' Group by), and so is a list whose rows take
+  turns being open. A choice that must outlive such a switch, and is not
+  worth a provider, can live in the parent that stays mounted (the admin
+  chats overview keeps the person it unfolded), or its part can stay mounted
+  but hidden (an admin chat's three ways to step in, so a message being
+  followed is still followed while a note is written; an edit in progress on a /patrols row, or a card of a chat's
+  Patrols & timers, while another one, the new-patrol form or a search that
+  leaves it out is shown: none is lost, and in Patrols & timers one form
+  shows at a time; closing the row itself, Cancel or a save ends the edit,
+  and a card that goes away hides nothing; the /patrols page's new-patrol
+  form has one place, so the first patrol appearing beside it does not
+  remount it). A part of such an edit left alone shows the patrol as it is
+  now (and the chat's approval mode as it is), so a change made elsewhere
+  meanwhile shows and is not sent back; a part changed in the edit shows,
+  and saves, what was put in it.
+  A form prompt's answers are kept by its id (`PromptLibraryForm`'s
+  `keepAs`): for the page on Settings → Prompts, and while the prompt or
+  email-template picker is open; an answer the prompt's current fields no
+  longer take (a field gone, a choice no longer offered, an answer of
+  another kind such as text for a field now a number) is not used. The
+  connections directory keeps a card's **Set up…** form by connector while
+  its chips or search show other cards, apart from the API key and the
+  client secret and a URL field named like a credential (a token, key or
+  password some vendors take in the address); a card shown again with its form open
+  leaves the focus in the search box. A wizard's steps take turns too: the
+  Patrol Launchpad holds its Ground rules step's typed rule and its save,
+  and whether its Schedule step shows the custom builder, in the Launchpad
+  itself while it is open. A draft that belongs to one row is
+  keyed by that row, never shared by the rows (a project's team learning in
+  the Projects dialog), and so is what is read for a row (that project's
+  learnings: never another's while its own are read). Where a reader was in
+  a scrolling view is kept too (an open admin chat's conversation opens
+  again where it was read, or at the end if that is where the reader was,
+  with the tool rows that were open).
+- One editor that **Edit** on another entry fills is a choice, not a lost
+  view: pressing Edit on another prompt (Settings → Prompts), memory
+  (Settings → Memories), model provider or team learning replaces the open
+  edit with that entry's, as it always has. So do a connection's **Rename**,
+  **Share** and **Update key** under Settings → Connections (one of them
+  open at a time, on one connection) and its **Add another account** (on
+  one connection at a time).
+- A kept form also keeps the flag that its request is on its way (saving,
+  sending, deleting). The request clears it when it settles, even after its
+  panel unmounted, so a panel that opens again while it is out shows the
+  form busy instead of offering to send the same input twice. A list the
+  write changes is read again where it is shown when the write settles
+  (`useReadAfterWrite`): by the panel that sent it, or, if that one closed
+  meanwhile, by the panel open by then, whose own read can predate the write.
+  A result that lands late clears or closes only what still holds what it
+  sent, and only its own form: a patrol's Pause, Resume or instructions save
+  leaves its schedule editor open (and the other way round). An editor
+  typed in meanwhile stays, and moves onto what the result left when it
+  checks a version (a patrol's instructions and schedule) or is dropped
+  when the settings it was started from change (a chat's settings, though
+  not while its own save is out), so it neither warns about its own save
+  nor is dropped by it. A draft that no
+  longer applies (the chat's settings changed under it by someone else, or
+  by a save of exactly that draft) is dropped when the form sees the
+  change; a change and its undo made while the form was on another tab
+  leave the draft in place, since it applies to the settings as they are
+  again.
+- Forms that kept what they sent after a recorded request still do (a
+  transfer, a move to the recycle bin, a patrol's reason), so a request that
+  fails when it runs can be corrected and sent again.
+- A recorded request that a panel follows (`useRequestFollower`: a message,
+  a transfer, a move to the recycle bin, a stop) is kept by the open chat
+  too. Polling stops when the panel goes; the panel that opens next reads
+  the request again and follows it to the end, so its status is back and
+  the form does not look as if nothing had been sent. One poll per form: a
+  new request replaces the one followed before. The Stop form in an admin
+  chat's header keeps its request's progress, and that the stop is on its
+  way, when **Cancel** closes it and it is opened again.
+- Not kept: errors, statuses and loaded data (a tab loads again when it
+  opens; a followed request's status is read again, as above), and a title
+  typed to confirm a permanent delete, which is asked for again after a look
+  elsewhere.
+
 ### Following the end of a chat
 
 `web/src/app/chat/ui/stickToBottom.ts`:
@@ -290,8 +441,32 @@ see a class list built over several lines or an inline style;
   text runs out of a box that shows it, and no word of ours is cut off by a
   box that clips (`truncate`, `overflow-hidden`) or broken across two lines.
   A value may be cut short where its box truncates it, or broken to fit.
+- `web/e2e/mocked/layout-top-bar.spec.ts`: the top bar of Patrols,
+  Background tasks, Chat and Settings at 320, 390, 768, 1024, 1280 and
+  1440px, in English, Spanish and Portuguese, with the default sidebar and
+  with the widest one plus a support button: every control ends inside the
+  bar and on screen, the title and the subtitle take two lines at most, no
+  word of ours is cut off or split, no button's word wraps, each control's
+  name holds the words it shows, a button whose word gave way to its icon
+  has a tooltip, with room to spare every button shows its word, and no
+  "ResizeObserver loop" error is raised. Two more cases change the buttons
+  after load (New patrol goes when the account turns out read-only; a
+  label's words grow and shrink back) and check that the bar measures
+  again.
 - `web/src/app/radioGroups.test.ts`: every `role="radio"` has the shared
   radio-group keys and Tab stop.
+- `web/src/app/clickableRows.test.ts`: no element in fleet's source wears
+  `role="button"` (a `<button>` is always there to use), no table row takes a
+  `role` or a `tabIndex` (an exception is listed in its `ALLOWED` map with the
+  reason), and every `interactive` `TableRow`, and every element whose
+  `onClick` is `clickRowPrimary`, holds its `data-row-primary` control.
+  `web/e2e/mocked/a11y.spec.ts` runs axe over Background tasks' task list at
+  1280 and 390px, in both themes and in English, Spanish and Portuguese, in a
+  window tall enough to show the whole list (axe judges a name against the
+  words shown only on screen), and checks that `nested-interactive` and
+  `label-content-name-mismatch` reached every task's open button and both
+  page buttons. `table.test.tsx` and `TasksTable.test.tsx` pin the click
+  hand-off, the focus it moves, the keyboard path and the names.
 - `web/src/app/focusKeptWhileBusy.test.ts`: every hand-built modal (an
   `aria-modal` in fleet's own markup) is built on `DialogShell` or
   `useDialogA11y` (the two that install the focus rescue; Flag's Radix
@@ -332,6 +507,19 @@ see a class list built over several lines or an inline style;
   names, nothing outside a landmark, an h1, no skipped heading level) with
   the WCAG ones, on its pages and with the Launchpad and the Prompt library
   open over a page.
+- `web/src/app/tabPanels.test.ts`: every file that renders tab panels
+  (`<TabsContent>`, `role="tab"`) is listed, either with the page that owns
+  its `PageMemoryProvider` and the test that runs `expectKeptAcrossTabSwitch`
+  (`web/src/test/tabSwitch.ts`: set a tab's controls, visit each other tab,
+  come back, the controls hold their values), or with why nothing on its
+  tabs needs keeping; and a file that keeps something in page memory keeps
+  its in-flight flags there too, apart from a listed few with the reason. It
+  cannot tell a Segmented that swaps views from one that picks a value, nor a
+  list whose rows take turns being open, nor see a kept form that has no
+  in-flight flag at all, so those are checked in their own tests, named in
+  its header (/patrols, a chat's Patrols & timers, Settings → Prompts and
+  the pickers among them). `web/src/test/tabSwitch.test.tsx` checks the
+  check itself: a panel holding its choice in component state fails it.
 - `web/e2e/mocked/table-pinned-column.spec.ts`: every pinned table above at
   390, 768, 1280 and 1920px, in English, Spanish and Portuguese, with short
   and long names; scrolled to its end, the pinned header and cells sit at the

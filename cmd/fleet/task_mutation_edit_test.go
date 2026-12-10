@@ -89,6 +89,47 @@ func TestApplyTaskMutation_LockedEditPath(t *testing.T) {
 			t.Fatalf("next fire not refreshed from the new cron: status=%s scheduled_for=%v", got.Status, got.ScheduledFor)
 		}
 	})
+
+	// The task keeps its zone, so the report names the zone the new cron is
+	// read in, and the model can say "10:00 São Paulo time" rather than a
+	// bare "10:00" the user reads as their own. A CRON_TZ= prefix names its own.
+	t.Run("the report names the zone the new schedule is read in", func(t *testing.T) {
+		future := now.Add(time.Hour)
+		saoPaulo := &schedmodels.Task{ID: uuid.New(), Prompt: "the morning digest", Status: schedmodels.TaskStatusScheduled,
+			ScheduledFor: &future, Recurrence: "0 9 * * *", Timezone: "America/Sao_Paulo", Priority: schedmodels.PriorityNormal, CreatedAt: now}
+		if _, err := store.AddTask(saoPaulo); err != nil {
+			t.Fatalf("AddTask: %v", err)
+		}
+		detail, err := applyTaskMutation(ctx, store, saoPaulo, httpapi.TaskMutationRequest{Cron: "0 10 * * 1-5"})
+		if err != nil {
+			t.Fatalf("applyTaskMutation: %v", err)
+		}
+		if want := "schedule 0 10 * * 1-5 (time zone America/Sao_Paulo)"; detail != want {
+			t.Fatalf("detail = %q, want %q", detail, want)
+		}
+		got, err := store.GetTask(saoPaulo.ID)
+		if err != nil {
+			t.Fatalf("reload: %v", err)
+		}
+		detail, err = applyTaskMutation(ctx, store, got, httpapi.TaskMutationRequest{Cron: "CRON_TZ=Asia/Tokyo 0 8 * * *"})
+		if err != nil {
+			t.Fatalf("applyTaskMutation: %v", err)
+		}
+		if want := "schedule CRON_TZ=Asia/Tokyo 0 8 * * *"; detail != want {
+			t.Fatalf("detail = %q, want %q", detail, want)
+		}
+		// An interval reads the same in every zone and names none.
+		if got, err = store.GetTask(saoPaulo.ID); err != nil {
+			t.Fatalf("reload: %v", err)
+		}
+		detail, err = applyTaskMutation(ctx, store, got, httpapi.TaskMutationRequest{Cron: "*/30 * * * *"})
+		if err != nil {
+			t.Fatalf("applyTaskMutation: %v", err)
+		}
+		if want := "schedule */30 * * * *"; detail != want {
+			t.Fatalf("detail = %q, want %q", detail, want)
+		}
+	})
 }
 
 // A user asked for a small change to a scheduled email; the model, unable to

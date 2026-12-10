@@ -1,9 +1,10 @@
 import { formatFixed } from "@/app/lib/i18n";
 import { rich } from "@/app/lib/i18n/rich";
 import { t as tr } from "@/app/lib/i18n";
-import { useCallback, useState } from "react";
+import { useCallback } from "react";
 import { orchestratorApi, type SLAReport } from "@/app/shared/lib/orchestratorApi";
 import { useCancellableFetch } from "@/app/shared/hooks/useCancellableFetch";
+import { usePageMemory } from "@/app/shared/hooks/usePageMemory";
 import { plural } from "@/app/shared/lib/format";
 import { Button } from "@/components/ui/button";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
@@ -21,11 +22,13 @@ import { SlaChip } from "./taskDisplay";
 // of the actual-duration p50/p95 + breach rate over a window, plus a tiny SVG
 // sparkline per row visualizing actual vs. expected. Driven by GET /sla-report
 // (admin-only). The window defaults to 7 days; the operator can widen it to 30.
+// The chosen window outlives a switch to another tab of the page
+// (usePageMemory), until a reload or leaving the page.
 
 const WINDOW_OPTIONS = [7, 14, 30];
 
 export function SLAReportPanel() {
-  const [days, setDays] = useState(7);
+  const [days, setDays] = usePageMemory<number>("sla.days", 7);
   const {
     data: report,
     loading,

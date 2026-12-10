@@ -288,8 +288,8 @@ function cardToggle(index: number) {
   return within(card).getByRole("button", { expanded: false });
 }
 
-function renderDialog(overrides: Partial<Parameters<typeof PatrolsDialog>[0]> = {}) {
-  const props = {
+function dialogProps(overrides: Partial<Parameters<typeof PatrolsDialog>[0]> = {}) {
+  return {
     schedules: [sampleSchedule, timerSchedule],
     approvalMode: "auto" as const,
     canChangeApprovalMode: true,
@@ -306,6 +306,10 @@ function renderDialog(overrides: Partial<Parameters<typeof PatrolsDialog>[0]> = 
     onClose: vi.fn(),
     ...overrides,
   };
+}
+
+function renderDialog(overrides: Partial<Parameters<typeof PatrolsDialog>[0]> = {}) {
+  const props = dialogProps(overrides);
   render(<PatrolsDialog {...props} />);
   return props;
 }
@@ -377,6 +381,41 @@ describe("PatrolsDialog", () => {
     await waitFor(() => expect(screen.queryByTestId("patrol-form-edit")).toBeNull());
   });
 
+  // An edit can stay open, hidden, while other cards are looked at; what
+  // changed meanwhile and was left alone in the form is not put back.
+  it("shows and sends only what was changed in the form, not what changed elsewhere since it opened", async () => {
+    const props = dialogProps();
+    const { rerender } = render(<PatrolsDialog {...props} />);
+    fireEvent.click(cardToggle(0));
+    fireEvent.click(screen.getByRole("button", { name: "Edit schedule & task" }));
+    // The edit is kept, hidden, while the other card is open.
+    fireEvent.click(cardToggle(1));
+    // The task, the schedule and the chat's approval mode change elsewhere
+    // meanwhile.
+    rerender(
+      <PatrolsDialog
+        {...props}
+        approvalMode="manual"
+        schedules={[
+          { ...sampleSchedule, prompt: "Check margin, pacing and spend.", cron: "30 6 * * *", timezone: "UTC" },
+          timerSchedule,
+        ]}
+      />,
+    );
+    fireEvent.click(cardToggle(0));
+    const form = screen.getByTestId("patrol-form-edit");
+    // The form shows them as they are now.
+    expect((within(form).getByRole("textbox", { name: "What to check & do each run" }) as HTMLTextAreaElement).value).toBe(
+      "Check margin, pacing and spend.",
+    );
+    expect(within(form).getByRole("radio", { name: /^Manual/ })).toBeChecked();
+    expect(within(form).getByTestId("patrol-form-summary")).toHaveTextContent("Daily at 06:30");
+    fireEvent.change(within(form).getByLabelText(/^Label/), { target: { value: "Pacing watch" } });
+    fireEvent.click(within(form).getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(props.onSave).toHaveBeenCalledTimes(1));
+    expect(props.onSave).toHaveBeenCalledWith("sched-1", { title: "Pacing watch" }, "manual");
+  });
+
   // A stored schedule the rules refuse today (made before them, or one whose
   // cadence verdict the clock has moved) is not re-judged by an edit that
   // leaves it alone, and is not shown as wrong while Save stays on.
@@ -411,6 +450,88 @@ describe("PatrolsDialog", () => {
       expect.objectContaining({ prompt: "Check margin only.", cron: "*/10 * * * *" }),
       "auto",
     );
+  });
+
+  // #2105 QA: the cards take turns being open, and opening another card, or
+  // the new form, threw away an edit in progress.
+  it("keeps an edit in progress, and the new form's, while another card or form is shown", () => {
+    renderDialog();
+    fireEvent.click(cardToggle(0));
+    fireEvent.click(screen.getByRole("button", { name: "Edit schedule & task" }));
+    const edit = screen.getByTestId("patrol-form-edit");
+    const task = () => within(edit).getByLabelText("What to check & do each run") as HTMLTextAreaElement;
+    fireEvent.change(task(), { target: { value: "Check margin only." } });
+
+    // Another card opens: the edit is hidden, not dropped.
+    fireEvent.click(cardToggle(1));
+    expect(edit).not.toBeVisible();
+
+    // The new form opens beside it, and gets its own text.
+    fireEvent.click(screen.getByTestId("patrols-add"));
+    const fresh = screen.getByTestId("patrol-form-new");
+    const freshTask = () => within(fresh).getByLabelText("What to check & do each run") as HTMLTextAreaElement;
+    fireEvent.change(freshTask(), { target: { value: "Watch the budget." } });
+
+    // Opening the edited card shows its edit again, one form at a time.
+    fireEvent.click(cardToggle(0));
+    expect(edit).toBeVisible();
+    expect(task().value).toBe("Check margin only.");
+    expect(fresh).not.toBeVisible();
+
+    // And the new form comes back with what was typed in it.
+    fireEvent.click(screen.getByTestId("patrols-add"));
+    expect(fresh).toBeVisible();
+    expect(freshTask().value).toBe("Watch the budget.");
+    expect(edit).not.toBeVisible();
+
+    // Closing the card itself still ends its edit.
+    fireEvent.click(cardToggle(0));
+    fireEvent.click(within(screen.getAllByTestId("patrols-card")[0]).getByRole("button", { expanded: true }));
+    fireEvent.click(cardToggle(0));
+    expect(screen.queryByTestId("patrol-form-edit")).toBeNull();
+    expect(screen.getByRole("button", { name: "Edit schedule & task" })).toBeInTheDocument();
+  });
+
+  it("keeps a half-filled new patrol while another one's edit is open", () => {
+    renderDialog();
+    fireEvent.click(screen.getByTestId("patrols-add"));
+    const fresh = screen.getByTestId("patrol-form-new");
+    const freshTask = () => within(fresh).getByLabelText("What to check & do each run") as HTMLTextAreaElement;
+    fireEvent.change(freshTask(), { target: { value: "Watch the budget." } });
+
+    fireEvent.click(cardToggle(1));
+    fireEvent.click(screen.getByRole("button", { name: "Edit schedule & task" }));
+    expect(screen.getByTestId("patrol-form-edit")).toBeVisible();
+    expect(fresh).not.toBeVisible();
+
+    fireEvent.click(screen.getByTestId("patrols-add"));
+    expect(fresh).toBeVisible();
+    expect(freshTask().value).toBe("Watch the budget.");
+  });
+
+  it("shows the half-filled new patrol again when the one being edited goes away", () => {
+    const props = dialogProps();
+    const { rerender } = render(<PatrolsDialog {...props} />);
+    fireEvent.click(screen.getByTestId("patrols-add"));
+    const fresh = () => screen.getByTestId("patrol-form-new");
+    const freshTask = () => within(fresh()).getByLabelText("What to check & do each run") as HTMLTextAreaElement;
+    fireEvent.change(freshTask(), { target: { value: "Watch the budget." } });
+    fireEvent.click(cardToggle(1));
+    fireEvent.click(screen.getByRole("button", { name: "Edit schedule & task" }));
+    expect(fresh()).not.toBeVisible();
+
+    // The timer being edited ends: its card goes, and the new patrol is back.
+    rerender(<PatrolsDialog {...props} schedules={[sampleSchedule]} />);
+    expect(fresh()).toBeVisible();
+    expect(freshTask().value).toBe("Watch the budget.");
+
+    // The same when the last patrol, being edited, is removed elsewhere.
+    fireEvent.click(cardToggle(0));
+    fireEvent.click(screen.getByRole("button", { name: "Edit schedule & task" }));
+    expect(fresh()).not.toBeVisible();
+    rerender(<PatrolsDialog {...props} schedules={[]} />);
+    expect(fresh()).toBeVisible();
+    expect(freshTask().value).toBe("Watch the budget.");
   });
 
   it("starts a new patrol from the add form", async () => {
@@ -687,6 +808,7 @@ describe("editBody", () => {
         timezone: "America/New_York",
         approvalMode: "auto",
         scheduleChanged: false,
+        approvalModeChanged: false,
       }),
     ).toEqual({ title: "New name" });
   });
@@ -701,6 +823,7 @@ describe("editBody", () => {
         timezone: "UTC",
         approvalMode: "auto",
         scheduleChanged: true,
+        approvalModeChanged: false,
       }),
     ).toEqual({ cron: "0 9 * * *", timezone: "UTC" });
   });
@@ -714,6 +837,7 @@ describe("editBody", () => {
         durationSeconds: 120,
         approvalMode: "auto",
         scheduleChanged: false,
+        approvalModeChanged: false,
       }),
     ).toEqual({ title: "Renamed" });
   });

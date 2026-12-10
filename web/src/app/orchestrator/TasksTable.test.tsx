@@ -202,7 +202,7 @@ describe("TasksTable SLA badge (#274)", () => {
       />,
     );
     const cards = screen.getByTestId("task-cards");
-    fireEvent.click(within(cards).getByRole("button", { name: /view task/i }));
+    fireEvent.click(within(cards).getByTestId("task-open"));
     expect(onOpenLogs).toHaveBeenCalledWith(baseTask);
   });
 });
@@ -634,8 +634,8 @@ describe("TasksTable tags", () => {
   });
 
   it("does not open the log viewer when a chip is clicked", () => {
-    // The row is itself a button; without stopPropagation, filtering by a tag
-    // would also throw the log modal open over the board you just narrowed.
+    // A click on the row opens the task; a click on a chip must not also
+    // throw the log modal open over the board you just narrowed.
     const onOpenLogs = vi.fn();
     renderTags({ onOpenLogs });
     fireEvent.click(screen.getAllByLabelText("Filter by tag ops")[0]);
@@ -643,10 +643,9 @@ describe("TasksTable tags", () => {
   });
 
   it("does not open the log viewer when Enter or Space is pressed on a focused tag chip, and toggles the filter", async () => {
-    // The desktop row has an onKeyDown that opens logs on Enter/Space. A focused
-    // tag chip's keydown must not bubble to the row's handler; otherwise the
-    // row opens the log viewer and e.preventDefault() blocks the chip's native
-    // activation click.
+    // Enter or Space on a focused tag chip is the chip's: it must not reach
+    // anything that opens the log viewer (the row once had an onKeyDown that
+    // did, and its preventDefault blocked the chip's own activation click).
     const user = userEvent.setup();
     const onOpenLogs = vi.fn();
     const onFilters = renderTags({ onOpenLogs });
@@ -664,8 +663,8 @@ describe("TasksTable tags", () => {
     expect(onOpenLogs).not.toHaveBeenCalled();
     expect(onFilters).toHaveBeenCalledWith({ tags: ["ops"] });
 
-    // Pressing Enter on the row itself still opens logs.
-    const [row] = screen.getAllByRole("button", { name: /^View task / });
+    // Pressing Enter on the row's name still opens logs.
+    const [row] = screen.getAllByTestId("task-open");
     row.focus();
     await user.keyboard("{Enter}");
     expect(onOpenLogs).toHaveBeenCalledWith(tagged);
@@ -736,9 +735,9 @@ describe("TasksTable tags", () => {
     // A real <button>, not a span wearing role="button" — which is what this
     // originally was, to dodge the nesting rule while keeping the problem.
     expect(chip.tagName).toBe("BUTTON");
-    expect(chip.closest("button.task-card")).toBeNull();
+    expect(chip.parentElement?.closest("button")).toBeNull();
     // The card's own control is still there and still a button.
-    expect(within(cards).getByLabelText(/^View task /).tagName).toBe("BUTTON");
+    expect(within(cards).getByTestId("task-open").tagName).toBe("BUTTON");
   });
 
   it("renders no chip row for an untagged task", () => {
@@ -786,7 +785,7 @@ describe("TasksTable control accessible names", () => {
   it("names every per-row control by the task's title plus the short id", () => {
     renderControls();
     const names = [
-      /^View task qa-smoke-2026-09-20 \(8f3c8ab1\)$/,
+      /^qa-smoke-2026-09-20 \(8f3c8ab1\)$/,
       /^Run task qa-smoke-2026-09-20 \(8f3c8ab1\) now$/,
       /^Edit task qa-smoke-2026-09-20 \(8f3c8ab1\)$/,
       /^Stop task qa-smoke-2026-09-20 \(8f3c8ab1\)$/,
@@ -800,14 +799,224 @@ describe("TasksTable control accessible names", () => {
 
   it("falls back to the short id for an untitled task", () => {
     renderControls({ tasks: [{ ...titled, title: undefined, prompt: "" }] });
-    expect(screen.getAllByRole("button", { name: "View task 8f3c8ab1" }).length).toBe(2);
+    // It shows the short id alone, and is named that.
+    expect(screen.getAllByRole("button", { name: "8f3c8ab1" }).length).toBe(2);
   });
 
-  it("bounds a very long title in the accessible name", () => {
+  it("bounds a very long title in the names of the icon controls", () => {
     renderControls({ tasks: [{ ...titled, title: "x".repeat(500) }] });
-    const [view] = screen.getAllByRole("button", { name: /^View task / });
-    // 10 ("View task ") + 61 (truncate at 60 + ellipsis) + 11 (" (8f3c8ab1)")
+    const [del] = screen.getAllByRole("button", { name: /^Delete task / });
+    // 12 ("Delete task ") + 61 (truncate at 60 + ellipsis) + 11 (" (8f3c8ab1)")
     // is the worst case; anything wildly larger means the bound was lost.
-    expect(view.getAttribute("aria-label")!.length).toBeLessThan(120);
+    expect(del.getAttribute("aria-label")!.length).toBeLessThan(120);
+  });
+
+  // The control that opens the task shows the task's name, and a speech-input
+  // user says what they see: its name holds every word it shows (WCAG 2.5.3),
+  // not the 60-character cut the icon controls use. The server caps a title
+  // at 120 characters; a prompt shows up to 80 (row) or 120 (card).
+  it("names the open control with every word it shows", () => {
+    const long = Array.from({ length: 20 }, (_, i) => `word${i}`).join(" ");
+    const cases: Task[] = [
+      titled,
+      { ...titled, title: long },
+      { ...titled, title: undefined, prompt: "name: \"Weekly Health Scan\"\nsteps: …" },
+      { ...titled, title: undefined, prompt: `${long} ${long}` },
+      { ...titled, title: undefined, prompt: "" },
+    ];
+    for (const task of cases) {
+      const { unmount } = renderControls({ tasks: [task] });
+      const opens = screen.getAllByTestId("task-open");
+      // Desktop row and phone card (CSS picks one).
+      expect(opens.length).toBe(2);
+      for (const open of opens) {
+        const shown = (open.textContent ?? "").replace(/\s+/g, " ").trim();
+        expect(shown).not.toBe("");
+        // The words it shows come first (WCAG Understanding 2.5.3), then the
+        // short id, which a task with neither title nor prompt shows alone.
+        const name = open.getAttribute("aria-label") ?? "";
+        expect(name.startsWith(shown), `${name} starts with ${shown}`).toBe(true);
+        expect(name).toMatch(/ \(8f3c8ab1\)$|^8f3c8ab1$/);
+      }
+      unmount();
+    }
+  });
+});
+
+// ── The row and the card are not buttons ─────────────────────────────────
+// Each table row was a <tr role="button"> and each phone card a <button>, with
+// the row's tag chips and run, edit, stop and delete buttons inside: a control
+// inside a button cannot be reached by assistive technology (axe
+// nested-interactive), and the row's name could not hold every word the row
+// shows (label-content-name-mismatch). Now the task's name is the one control
+// that opens it, and a click anywhere else on the row or card is handed to it.
+describe("TasksTable rows and cards open from the task's name", () => {
+  const job: Task = {
+    id: "8f3c8ab1-2222-3333-4444-555555555555",
+    title: "Nightly reconciliation",
+    prompt: "Reconcile yesterday's invoices",
+    status: "scheduled",
+    recurrence: "0 2 * * *",
+    tags: ["ops"],
+    agent_session_id: "sess-1",
+  };
+
+  function renderRows(overrides: Partial<TasksTableProps> = {}) {
+    const onOpenLogs = vi.fn();
+    const onDelete = vi.fn();
+    const onFilters = vi.fn();
+    render(
+      <TasksTable
+        tasks={[job]}
+        total={1}
+        page={1}
+        pageSize={20}
+        filters={FILTERS}
+        onFilters={onFilters}
+        onPage={() => {}}
+        onPageSize={() => {}}
+        onOpenLogs={onOpenLogs}
+        onRunNow={() => {}}
+        onEdit={() => {}}
+        onStop={() => {}}
+        onDelete={onDelete}
+        {...overrides}
+      />,
+    );
+    const row = document.querySelector<HTMLElement>("tr[data-task-id]")!;
+    const card = within(screen.getByTestId("task-cards")).getByRole("listitem");
+    return { onOpenLogs, onDelete, onFilters, row, card };
+  }
+
+  const FOCUSABLE = 'button, a[href], input, select, textarea, [tabindex]:not([tabindex="-1"]), [role="button"]';
+
+  it("makes neither the row nor the card a control, and nests no control in another", () => {
+    const { row, card } = renderRows();
+    for (const box of [row, card]) {
+      expect(box.getAttribute("role")).toBeNull();
+      expect(box.hasAttribute("tabindex")).toBe(false);
+      expect(box.hasAttribute("aria-label")).toBe(false);
+      expect(box.tagName).not.toBe("BUTTON");
+    }
+    for (const control of document.querySelectorAll<HTMLElement>(FOCUSABLE)) {
+      expect(control.querySelector(FOCUSABLE), control.outerHTML.slice(0, 120)).toBeNull();
+    }
+    // The card's actions are real buttons now, not spans wearing role="button".
+    expect(document.querySelector('[role="button"]')).toBeNull();
+    for (const id of ["task-run-now-button-card", "task-edit-button-card", "task-stop-button-card", "task-delete-button-card"]) {
+      expect(screen.getByTestId(id).tagName).toBe("BUTTON");
+    }
+  });
+
+  it("opens the task from its name, a real button, in the row and in the card", () => {
+    const { onOpenLogs, row, card } = renderRows();
+    for (const box of [row, card]) {
+      const open = within(box).getByRole("button", { name: "Nightly reconciliation (8f3c8ab1)" });
+      expect(open.tagName).toBe("BUTTON");
+      expect(open).toHaveTextContent("Nightly reconciliation");
+      fireEvent.click(open);
+    }
+    expect(onOpenLogs).toHaveBeenCalledTimes(2);
+    expect(onOpenLogs).toHaveBeenCalledWith(job);
+  });
+
+  it("opens the task once when a click lands anywhere else on the row or the card", () => {
+    const { onOpenLogs, row, card } = renderRows();
+    // The prompt line, the short id, the status cell, the Logs chip.
+    fireEvent.click(within(row).getByText("Reconcile yesterday's invoices"));
+    fireEvent.click(within(row).getByText("scheduled"));
+    fireEvent.click(within(row).getByText("View"));
+    fireEvent.click(within(card).getByText("Reconcile yesterday's invoices"));
+    fireEvent.click(within(card).getByText("View logs"));
+    fireEvent.click(card);
+    expect(onOpenLogs).toHaveBeenCalledTimes(6);
+  });
+
+  // .click() alone moves no focus: the log viewer, closing, gave the focus
+  // back to whatever held it before, the tab panel around the list, and the
+  // next Tab went to the Status filter. The name takes the focus first.
+  it("puts the focus on the task's name when a click elsewhere on the row or card opens it", () => {
+    const { onOpenLogs, row, card } = renderRows();
+    for (const box of [row, card]) {
+      (document.activeElement as HTMLElement | null)?.blur();
+      fireEvent.click(within(box).getByText("Reconcile yesterday's invoices"));
+      expect(document.activeElement).toBe(within(box).getByTestId("task-open"));
+    }
+    expect(onOpenLogs).toHaveBeenCalledTimes(2);
+  });
+
+  it("leaves a click on one of the row's own controls to that control", () => {
+    const { onOpenLogs, onDelete, onFilters, row, card } = renderRows();
+    fireEvent.click(within(row).getByTestId("task-delete-button"));
+    fireEvent.click(within(card).getByTestId("task-delete-button-card"));
+    fireEvent.click(within(row).getByLabelText("Filter by tag ops"));
+    fireEvent.click(within(card).getByLabelText("Filter by tag ops"));
+    expect(onDelete).toHaveBeenCalledTimes(2);
+    expect(onFilters).toHaveBeenCalledTimes(2);
+    expect(onOpenLogs).not.toHaveBeenCalled();
+  });
+
+  it("does not open the task when a drag selected some of the row's text", () => {
+    const { onOpenLogs, row } = renderRows();
+    const text = within(row).getByText("Reconcile yesterday's invoices");
+    const range = document.createRange();
+    range.selectNodeContents(text);
+    const selection = window.getSelection()!;
+    selection.removeAllRanges();
+    selection.addRange(range);
+    fireEvent.click(text);
+    expect(onOpenLogs).not.toHaveBeenCalled();
+    selection.removeAllRanges();
+    fireEvent.click(text);
+    expect(onOpenLogs).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the keyboard path: Tab reaches the name, then the chips and actions; Enter and Space open", async () => {
+    const user = userEvent.setup();
+    const { onOpenLogs, row } = renderRows();
+    const open = within(row).getByTestId("task-open");
+    open.focus();
+    await user.keyboard("{Enter}");
+    await user.keyboard(" ");
+    expect(onOpenLogs).toHaveBeenCalledTimes(2);
+    // One stop for the row's name, then its own controls in order.
+    await user.tab();
+    expect(document.activeElement).toBe(within(row).getByLabelText("Filter by tag ops"));
+    await user.tab();
+    expect(document.activeElement).toBe(within(row).getByTestId("task-run-now-button"));
+    // The row is no Tab stop of its own: back from the name leaves the row.
+    open.focus();
+    await user.tab({ shift: true });
+    expect(row.contains(document.activeElement)).toBe(false);
+  });
+});
+
+// ── Pagination ────────────────────────────────────────────────────────────
+// "Prev" is not a word of its name, "Previous page": a speech-input user who
+// said what the button shows was not understood (WCAG 2.5.3). Each page
+// button's name holds the whole word it shows.
+describe("TasksTable pagination names", () => {
+  it("names Previous and Next with the words they show", () => {
+    render(
+      <TasksTable
+        tasks={[]}
+        total={45}
+        page={2}
+        pageSize={20}
+        filters={FILTERS}
+        onFilters={() => {}}
+        onPage={() => {}}
+        onPageSize={() => {}}
+        onOpenLogs={() => {}}
+      />,
+    );
+    const nav = screen.getByRole("navigation", { name: "Tasks pagination" });
+    const prev = within(nav).getByRole("button", { name: "Previous page" });
+    const next = within(nav).getByRole("button", { name: "Next page" });
+    for (const button of [prev, next]) {
+      const words = (button.getAttribute("aria-label") ?? "").toLowerCase().split(/\s+/);
+      const shown = (button.textContent ?? "").toLowerCase().trim().split(/\s+/);
+      expect(shown.every((word) => words.includes(word)), `${button.textContent} in ${button.getAttribute("aria-label")}`).toBe(true);
+    }
   });
 });

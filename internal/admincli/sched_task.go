@@ -16,6 +16,7 @@ import (
 
 	"github.com/ElcanoTek/fleet/internal/agentcore"
 	"github.com/ElcanoTek/fleet/internal/cron"
+	"github.com/ElcanoTek/fleet/internal/cronzone"
 	"github.com/ElcanoTek/fleet/internal/pgtext"
 	"github.com/ElcanoTek/fleet/internal/sched/db"
 	"github.com/ElcanoTek/fleet/internal/sched/models"
@@ -235,7 +236,7 @@ func excerpt(s string) string {
 // the task's, so it prints as written.
 func taskSchedule(t *models.Task) string {
 	if t.Recurrence != "" {
-		if strings.HasPrefix(t.Recurrence, "CRON_TZ=") || strings.HasPrefix(t.Recurrence, "TZ=") || t.Timezone == "" {
+		if _, _, fromPrefix := cronzone.FiresIn(t.Recurrence, t.Timezone); fromPrefix || t.Timezone == "" {
 			return t.Recurrence
 		}
 		return t.Recurrence + " " + t.Timezone

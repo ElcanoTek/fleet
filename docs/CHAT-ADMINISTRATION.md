@@ -86,7 +86,10 @@ view and pinned notes are [ADR-0117](adr/0117-helping-a-chats-people.md)). Opera
     names the administrator (`sender_email`) and the turn runs in Manual
     too: no Auto or Autonomous, none of the owner's "approve for the rest of
     the chat" choices, no optional-connector offer, no show_ui countdown, and
-    no Autonomous note to the model. Its own cards record the administrator
+    no Autonomous note to the model. In a chat with a patrol it is still not
+    the patrol's resume: an email to the owner alone stages a card, and its
+    cards do not carry on by themselves unless their tool is in
+    `critical_tool_resume`. Its own cards record the administrator
     again, so the clamp holds along the whole chain of resumes until the
     owner writes. A resume that carries on both an administrator's card and
     the owner's own is clamped whole (`store.resumeAdminEmail`): one turn

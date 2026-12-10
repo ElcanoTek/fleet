@@ -8,6 +8,7 @@ import { DialogShell } from "@/app/shared/ui/DialogShell";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { responseErrorText } from "@/app/lib/responseError";
 import { errorMessage } from "@/app/shared/lib/errorMessage";
+import { useDisabledKeepsFocus } from "@/hooks/use-disabled-keeps-focus";
 import { fetchMe, type Me } from "@/app/shared/lib/account";
 
 // Projects / Spaces modal (#509): create/edit shared team workspaces — the
@@ -79,7 +80,12 @@ export function ProjectsModal({
 }) {
   const [projects, setProjects] = useState<Project[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(initialSelectedId ?? null);
-  const [memories, setMemories] = useState<ProjectMemory[]>([]);
+  // The learnings read for each project opened here. A read lands under its
+  // own project, so one answering after another project was opened neither
+  // shows under it nor lets Remove act there; until a project's first read
+  // answers, its learnings show as loading.
+  const [memoriesBy, setMemoriesBy] = useState<Record<string, ProjectMemory[]>>({});
+  const memories = selectedId ? memoriesBy[selectedId] : undefined;
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   // null = the team read has not resolved yet. The share control renders
@@ -92,7 +98,17 @@ export function ProjectsModal({
   const [name, setName] = useState("");
   const [instructions, setInstructions] = useState("");
   const [teamShared, setTeamShared] = useState(false);
-  const [memoryDraft, setMemoryDraft] = useState("");
+  // A team learning being written, per project: the rows take turns being
+  // open, and a learning typed under one project must neither show nor be
+  // added under another (#2105 QA). Kept while the dialog is open.
+  const [memoryDrafts, setMemoryDrafts] = useState<Record<string, string>>({});
+  const memoryDraft = selectedId ? (memoryDrafts[selectedId] ?? "") : "";
+  const setMemoryDraft = (value: string) => {
+    if (selectedId) setMemoryDrafts((drafts) => ({ ...drafts, [selectedId]: value }));
+  };
+  // The projects with a learning being added: Add is not offered again for
+  // one until its answer is in.
+  const [adding, setAdding] = useState<ReadonlySet<string>>(() => new Set());
   // The two confirms this surface used to hand to window.confirm(). Copy
   // unchanged; only the dialog is now part of the app.
   const [confirmUnshare, setConfirmUnshare] = useState(false);
@@ -120,14 +136,16 @@ export function ProjectsModal({
   }, []);
 
   const loadMemories = useCallback(async (id: string) => {
+    let read: ProjectMemory[] = [];
     try {
       const res = await fetch(`/api/projects/${encodeURIComponent(id)}/memories`, { cache: "no-store" });
       if (!res.ok) throw new Error(await responseErrorText(res, tr("Unable to load memories")));
       const data = (await res.json()) as { memories?: ProjectMemory[] };
-      setMemories(data.memories ?? []);
+      read = data.memories ?? [];
     } catch {
-      setMemories([]);
+      read = [];
     }
+    setMemoriesBy((by) => ({ ...by, [id]: read }));
   }, []);
 
   useEffect(() => {
@@ -222,20 +240,39 @@ export function ProjectsModal({
 
   const addMemory = async () => {
     const content = memoryDraft.trim();
-    if (!content || !selectedId) return;
+    const projectId = selectedId;
+    if (!content || !projectId || adding.has(projectId)) return;
+    const sent = memoryDraft;
+    const done = () =>
+      setAdding((cur) => {
+        const next = new Set(cur);
+        next.delete(projectId);
+        return next;
+      });
+    setAdding((cur) => new Set(cur).add(projectId));
     try {
-      const res = await fetch(`/api/projects/${encodeURIComponent(selectedId)}/memories`, {
+      const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/memories`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ content }),
       });
       if (!res.ok) throw new Error(await responseErrorText(res, tr("Unable to add memory")));
-      setMemoryDraft("");
-      await loadMemories(selectedId);
+      // Cleared for the project it was added to, unless typed in since.
+      setMemoryDrafts((drafts) => (drafts[projectId] === sent ? { ...drafts, [projectId]: "" } : drafts));
+      done();
+      await loadMemories(projectId);
     } catch (err) {
+      done();
       setError(errorMessage(err, tr("Unable to add memory.")));
     }
   };
+
+  // Add waits for a learning being added; pressed from the keyboard, it
+  // keeps the focus meanwhile.
+  const addButton = useDisabledKeepsFocus({
+    disabled: !memoryDraft.trim() || (selectedId !== null && adding.has(selectedId)),
+    onClick: () => void addMemory(),
+  });
 
   const deleteMemory = async (memID: string) => {
     if (!selectedId) return;
@@ -386,7 +423,9 @@ export function ProjectsModal({
                       <p className="mb-1 text-[0.72rem] font-medium text-[var(--color-text-muted)]">
         {rich("Team learnings {0}", isOwner || selected?.team_id ? tr("(visible to all members)") : "")}
       </p>
-                      {memories.length === 0 ? (
+                      {memories === undefined ? (
+                        <p className="text-[0.75rem] text-[var(--color-text-muted)]">{tr("Loading…")}</p>
+                      ) : memories.length === 0 ? (
                         <p className="text-[0.75rem] text-[var(--color-text-muted)]">
                           {tr("No team learnings yet. Save one from any chat in this project.")}
                         </p>
@@ -412,7 +451,7 @@ export function ProjectsModal({
                           value={memoryDraft}
                           onChange={(e) => setMemoryDraft(e.target.value)}
                         />
-                        <button type="button" className="rounded-[var(--radius-md)] border border-[var(--color-border-strong)] px-2.5 py-1 text-[0.72rem] text-[var(--color-text-secondary)] transition hover:bg-[var(--color-overlay-soft)] disabled:opacity-40" disabled={!memoryDraft.trim()} onClick={() => void addMemory()}>
+                        <button type="button" className="rounded-[var(--radius-md)] border border-[var(--color-border-strong)] px-2.5 py-1 text-[0.72rem] text-[var(--color-text-secondary)] transition hover:bg-[var(--color-overlay-soft)] disabled:opacity-40 aria-disabled:opacity-40" {...addButton}>
                           {tr("Add")}
                         </button>
                       </div>

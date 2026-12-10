@@ -573,7 +573,11 @@ function ModelUsageTab() {
   const { models } = useClientConfig();
   const pinnedModels = models?.pinned;
   const [rangeDays, setRangeDays] = usePageMemory<number>("models.rangeDays", 30);
-  const [noteOpen, setNoteOpen] = useState(() => readPref(ATTRIBUTION_NOTE_PREF) === "open");
+  // The note's open state is remembered in the browser; page memory keeps
+  // the choice across tabs too where the browser keeps no preference.
+  const [savedNote] = useState(() => readPref(ATTRIBUTION_NOTE_PREF) === "open");
+  const [pickedNote, setPickedNote] = usePageMemory<string>("models.attributionNote", "");
+  const noteOpen = pickedNote === "open" || (pickedNote !== "closed" && savedNote);
   const {
     data: report,
     loading,
@@ -746,7 +750,7 @@ function ModelUsageTab() {
         open={noteOpen}
         onToggle={(e) => {
           const open = e.currentTarget.open;
-          setNoteOpen(open);
+          setPickedNote(open ? "open" : "closed");
           writePref(ATTRIBUTION_NOTE_PREF, open ? "open" : "closed");
         }}
       >

@@ -4,14 +4,21 @@ import { sentenceStart, t as tr } from "@/app/lib/i18n";
 // before saving), or change its schedule (compare-and-swap on def_version,
 // previewed by the server). Every change takes a reason and is noted in the
 // chat.
+//
+// The reason and the open editors, with what is typed in them, are kept in
+// the open chat's memory (usePageMemory), so a look at another tab does not
+// close them or lose the edit; so is the flag that a change is on its way, so
+// the panel does not come back offering to send it a second time.
 
 import { useEffect, useMemo, useState } from "react";
 import { errorMessage } from "@/app/shared/lib/errorMessage";
+import { usePageMemory, usePageMemoryObject } from "@/app/shared/hooks/usePageMemory";
 import { formatCompactCronCadence } from "@/app/shared/lib/patrolSchedule";
 import { timeZoneOptions } from "@/app/shared/lib/timezones";
 import { cn } from "@/lib/utils";
 
 import { ConnBadge, SETTINGS_INPUT, btnClass } from "../../ui/atoms";
+import { useDisabledKeepsFocus } from "@/hooks/use-disabled-keeps-focus";
 import { ConnPanel, ConnPanelHead, ConnPanelSub } from "../../ui/panels";
 import { formatRunTime, lineDiff, sendJSON, type AdminPatrol } from "./api";
 import { Field, Status } from "./StepIn";
@@ -19,20 +26,53 @@ import { Field, Status } from "./StepIn";
 // The most lines the instructions diff draws.
 export const DIFF_PREVIEW_LINES = 400;
 
+// The instructions editor while it is open: the text being edited and what
+// it started from. The chat is re-read every few seconds, so `patrol` may be
+// newer than the text being edited: the diff and the compare-and-swap must use
+// the text and sha256 the draft was made from, or a save would pass the check
+// and overwrite a change someone else made meanwhile. `opened` tells one
+// opening of the editor from another. `behind` is set when a save of this
+// editor's own landed while it was typed in: the base moved to what the save
+// left, and until the chat is read again `patrol` may still show the sha256
+// from before it, which is not someone else's change.
+type InstructionsEdit = { draft: string; basePrompt: string; baseSha: string; opened: number; behind?: string };
+
+// The schedule editor while it is open, and the def_version it was opened on:
+// previews and the save use that version, not a newer one a refresh brought
+// in. `behind` as above, for the def_version.
+type ScheduleEdit = { cron: string; zone: string; defVersion: number; opened: number; behind?: number };
+
+// Whether an editor still holds what was sent. `behind` is left out: a read
+// of the chat can clear it while a save is on its way, which is no edit.
+const sameEdit = (a: { behind?: unknown } | null, b: { behind?: unknown } | null) =>
+  JSON.stringify(a && { ...a, behind: undefined }) === JSON.stringify(b && { ...b, behind: undefined });
+let openings = 0;
+
 export function PatrolPanel({ patrol, onDone }: { patrol: AdminPatrol; onDone: () => void }) {
-  const [editing, setEditing] = useState(false);
-  const [editingSchedule, setEditingSchedule] = useState(false);
-  const [draft, setDraft] = useState(patrol.prompt);
-  // What the open editor started from. The chat is re-read every few seconds,
-  // so `patrol` may be newer than the text being edited: the diff and the
-  // compare-and-swap must use the text and sha256 the draft was made from, or
-  // a save would pass the check and overwrite a change someone else made
-  // meanwhile.
-  const [base, setBase] = useState({ prompt: patrol.prompt, sha: patrol.prompt_sha256 });
-  const [reason, setReason] = useState("");
+  const [edit, setEdit] = usePageMemoryObject<InstructionsEdit>(`patrol.${patrol.id}.instructions`);
+  const [schedule, setSchedule] = usePageMemoryObject<ScheduleEdit>(`patrol.${patrol.id}.schedule`);
+  const [reason, setReason] = usePageMemory<string>(`patrol.${patrol.id}.reason`, "");
+  const [busy, setBusy] = usePageMemory<boolean>(`patrol.${patrol.id}.busy`, false);
   const [status, setStatus] = useState<{ text: string; error: boolean } | null>(null);
+  const editing = edit !== null;
+  const editingSchedule = schedule !== null;
+  const draft = edit?.draft ?? "";
+  const base = { prompt: edit?.basePrompt ?? "", sha: edit?.baseSha ?? "" };
   const diff = useMemo(() => (editing ? lineDiff(base.prompt, draft.trim()) : []), [editing, base.prompt, draft]);
-  const promptMoved = editing && patrol.prompt_sha256 !== base.sha;
+  const promptMoved = editing && patrol.prompt_sha256 !== base.sha && patrol.prompt_sha256 !== edit?.behind;
+  // Once the chat is read again past a save, `behind` has done its job.
+  const editBehind = edit?.behind;
+  useEffect(() => {
+    if (editBehind !== undefined && patrol.prompt_sha256 !== editBehind) {
+      setEdit((cur) => (cur && cur.behind === editBehind ? { ...cur, behind: undefined } : cur));
+    }
+  }, [editBehind, patrol.prompt_sha256, setEdit]);
+  const scheduleBehind = schedule?.behind;
+  useEffect(() => {
+    if (scheduleBehind !== undefined && patrol.def_version !== scheduleBehind) {
+      setSchedule((cur) => (cur && cur.behind === scheduleBehind ? { ...cur, behind: undefined } : cur));
+    }
+  }, [scheduleBehind, patrol.def_version, setSchedule]);
   const changedLines = diff.filter((d) => d.kind !== " ").length;
   // What the preview draws: changed lines with two lines of context, and no
   // more than DIFF_PREVIEW_LINES of them. A prompt too large to align comes
@@ -47,17 +87,80 @@ export function PatrolPanel({ patrol, onDone }: { patrol: AdminPatrol; onDone: (
   }, [diff]);
 
   const patch = async (body: Record<string, unknown>, ok: string) => {
+    // The editors as they were when the change was sent. A save that lands
+    // closes its own editor only, and only if it still holds what was sent,
+    // so what was typed or started since (after a look at another tab, say)
+    // stays. The other editor stays open with what it holds: a Pause, a
+    // Resume or the other editor's save is not a reason to throw it away.
+    // The reason stays, as it always has, for the next change.
+    const sent = { edit, schedule, version: patrol.def_version };
+    const savesInstructions = typeof body.prompt === "string";
+    const savesSchedule = typeof body.cron === "string";
+    setBusy(true);
     try {
-      await sendJSON(`/api/admin/patrols/${encodeURIComponent(patrol.id)}`, "PATCH", { ...body, reason });
+      const res = await sendJSON<{ patrol?: AdminPatrol }>(
+        `/api/admin/patrols/${encodeURIComponent(patrol.id)}`,
+        "PATCH",
+        { ...body, reason },
+      );
+      const saved = res?.patrol;
       setStatus({ text: ok, error: false });
-      setEditing(false);
-      setEditingSchedule(false);
+      // An editor this change leaves open (typed in while it was on its way,
+      // or the other editor) now builds on what the change left, when
+      // nothing else came in between (the compare-and-swap held, or
+      // def_version moved by this change alone). Otherwise it would warn
+      // about this very change, and its next save would be refused. Only a change of the definition (instructions
+      // or schedule) moves def_version, by one; a pause or resume does not,
+      // so a newer def_version after one is someone else's change. A schedule
+      // save moves only the opening of the editor it was sent from: one
+      // opened again meanwhile shows the schedule from before that save. An
+      // instructions save changes no schedule, so a schedule editor opened
+      // while it was on its way moves too.
+      const definition = savesInstructions || savesSchedule;
+      setEdit((cur) => {
+        if (!savesInstructions) return cur;
+        if (sameEdit(cur, sent.edit)) return null;
+        if (cur && saved && sent.edit && cur.opened === sent.edit.opened) {
+          return { ...cur, basePrompt: saved.prompt, baseSha: saved.prompt_sha256, behind: sent.edit.baseSha };
+        }
+        return cur;
+      });
+      setSchedule((cur) => {
+        if (savesSchedule && sameEdit(cur, sent.schedule)) return null;
+        if (
+          cur &&
+          saved &&
+          definition &&
+          (!savesSchedule || (sent.schedule && cur.opened === sent.schedule.opened)) &&
+          cur.defVersion === sent.version &&
+          saved.def_version === sent.version + 1
+        ) {
+          return { ...cur, defVersion: saved.def_version, behind: sent.version };
+        }
+        return cur;
+      });
       onDone();
     } catch (err) {
       setStatus({ text: errorMessage(err, tr("The change failed")), error: true });
+    } finally {
+      setBusy(false);
     }
   };
   const live = patrol.status === "active" || patrol.status === "paused";
+  // Unavailable while a change is on its way; a button pressed from the
+  // keyboard keeps the focus meanwhile.
+  const toggleButton = useDisabledKeepsFocus({
+    disabled: busy || !reason.trim(),
+    onClick: () =>
+      void patch(
+        { status: patrol.status === "active" ? "paused" : "active" },
+        patrol.status === "active" ? tr("Patrol paused.") : tr("Patrol resumed."),
+      ),
+  });
+  const saveInstructionsButton = useDisabledKeepsFocus({
+    disabled: busy || changedLines === 0 || !reason.trim() || !draft.trim(),
+    onClick: () => void patch({ prompt: draft, expect_sha256: base.sha }, tr("Instructions updated and noted in the chat.")),
+  });
   return (
     <ConnPanel>
       <ConnPanelHead title={patrol.title || tr("Untitled patrol")}>
@@ -74,12 +177,7 @@ export function PatrolPanel({ patrol, onDone }: { patrol: AdminPatrol; onDone: (
       </Field>
       <div className="mt-2 flex flex-wrap gap-2">
         {live ? (
-          <button
-            type="button"
-            className={btnClass({ sm: true, reveal: true })}
-            disabled={!reason.trim()}
-            onClick={() => void patch({ status: patrol.status === "active" ? "paused" : "active" }, patrol.status === "active" ? tr("Patrol paused.") : tr("Patrol resumed."))}
-          >
+          <button type="button" className={btnClass({ sm: true, reveal: true })} {...toggleButton}>
             {patrol.status === "active" ? tr("Pause") : tr("Resume")}
           </button>
         ) : null}
@@ -87,14 +185,14 @@ export function PatrolPanel({ patrol, onDone }: { patrol: AdminPatrol; onDone: (
           <button
             type="button"
             className={btnClass({ sm: true, reveal: true })}
-            onClick={() => {
+            onClick={() =>
               // Opening starts a fresh edit of the patrol as it stands now.
-              if (!editing) {
-                setDraft(patrol.prompt);
-                setBase({ prompt: patrol.prompt, sha: patrol.prompt_sha256 });
-              }
-              setEditing((v) => !v);
-            }}
+              setEdit(
+                editing
+                  ? null
+                  : { draft: patrol.prompt, basePrompt: patrol.prompt, baseSha: patrol.prompt_sha256, opened: ++openings },
+              )
+            }
             aria-expanded={editing}
           >
             {editing ? tr("Cancel editing") : tr("Edit instructions")}
@@ -104,29 +202,44 @@ export function PatrolPanel({ patrol, onDone }: { patrol: AdminPatrol; onDone: (
           <button
             type="button"
             className={btnClass({ sm: true, reveal: true })}
-            onClick={() => setEditingSchedule((v) => !v)}
+            onClick={() =>
+              // Opening starts from the schedule as it stands now.
+              setSchedule(
+                editingSchedule
+                  ? null
+                  : { cron: patrol.cron ?? "", zone: patrol.timezone, defVersion: patrol.def_version, opened: ++openings },
+              )
+            }
             aria-expanded={editingSchedule}
           >
             {editingSchedule ? tr("Cancel schedule change") : tr("Change schedule")}
           </button>
         ) : null}
       </div>
-      {editingSchedule ? (
+      {/* The editors show while their buttons do (with Cancel): an edit kept
+          for a patrol that has since ended, or a schedule change for one
+          that no longer has a cron, is not shown. */}
+      {live && patrol.cron && schedule ? (
         <ScheduleEditor
           patrol={patrol}
-          canSave={Boolean(reason.trim())}
+          edit={schedule}
+          onEdit={(change) => setSchedule((cur) => (cur ? { ...cur, ...change } : cur))}
+          canSave={!busy && Boolean(reason.trim())}
           onSave={(cron, timezone, defVersion) =>
             void patch({ cron, timezone, expect_def_version: defVersion }, tr("Schedule changed and noted in the chat."))
           }
         />
       ) : null}
-      {editing ? (
+      {live && editing ? (
         <div className="mt-3 grid gap-2">
           {promptMoved ? <StaleEdit /> : null}
           <textarea
             className={cn(SETTINGS_INPUT, "min-h-[16rem] font-mono text-[0.75rem]")}
             value={draft}
-            onChange={(e) => setDraft(e.target.value)}
+            onChange={(e) => {
+              const value = e.target.value;
+              setEdit((cur) => (cur ? { ...cur, draft: value } : cur));
+            }}
             aria-label={tr("Patrol instructions")}
             data-testid="admin-patrol-prompt"
           />
@@ -150,12 +263,7 @@ export function PatrolPanel({ patrol, onDone }: { patrol: AdminPatrol; onDone: (
             <p className="m-0 text-[0.75rem] text-[var(--color-text-muted)]">{tr("No changes yet.")}</p>
           )}
           <div>
-            <button
-              type="button"
-              className={btnClass({ variant: "primary", sm: true })}
-              disabled={changedLines === 0 || !reason.trim() || !draft.trim()}
-              onClick={() => void patch({ prompt: draft, expect_sha256: base.sha }, tr("Instructions updated and noted in the chat."))}
-            >
+            <button type="button" className={btnClass({ variant: "primary", sm: true })} {...saveInstructionsButton}>
               {tr("Save instructions")}
             </button>
           </div>
@@ -186,18 +294,21 @@ type SchedulePreviewResponse = { changed: boolean; next_runs?: number[]; preview
 // the scheduler will do. Save is offered only for the inputs that preview is for.
 function ScheduleEditor({
   patrol,
+  edit,
+  onEdit,
   canSave,
   onSave,
 }: {
   patrol: AdminPatrol;
+  // The cron and timezone being edited, and the version this edit started
+  // from (set when the editor was opened). Previews and the save use that
+  // version, not a newer one a refresh brought in.
+  edit: ScheduleEdit;
+  onEdit: (change: Partial<ScheduleEdit>) => void;
   canSave: boolean;
   onSave: (cron: string, timezone: string, defVersion: number) => void;
 }) {
-  const [cron, setCron] = useState(patrol.cron ?? "");
-  const [zone, setZone] = useState(patrol.timezone);
-  // The version this edit started from (the editor mounts when it is opened).
-  // Previews and the save use it, not a newer one a refresh brought in.
-  const [defVersion] = useState(patrol.def_version);
+  const { cron, zone, defVersion } = edit;
   const [preview, setPreview] = useState<{ cron: string; zone: string; changed: boolean; runs: number[]; timezone: string } | null>(null);
   const [previewError, setPreviewError] = useState<{ cron: string; zone: string; text: string } | null>(null);
   const zones = useMemo(() => timeZoneOptions(patrol.timezone), [patrol.timezone]);
@@ -237,21 +348,27 @@ function ScheduleEditor({
     : previewError && previewError.cron === want && previewError.zone === zone
       ? previewError.text
       : null;
+  // Unavailable while a change is on its way (canSave); pressed from the
+  // keyboard, it keeps the focus meanwhile.
+  const saveButton = useDisabledKeepsFocus({
+    disabled: !current?.changed || Boolean(error) || !canSave,
+    onClick: () => onSave(want, zone, defVersion),
+  });
   return (
     <div className="mt-3 grid gap-2" data-testid="admin-patrol-schedule">
-      {patrol.def_version !== defVersion ? <StaleEdit /> : null}
+      {patrol.def_version !== defVersion && patrol.def_version !== edit.behind ? <StaleEdit /> : null}
       <div className="grid gap-2 sm:grid-cols-2">
         <Field label={tr("Schedule (cron: minute hour day month weekday)")}>
           <input
             className={cn(SETTINGS_INPUT, "font-mono")}
             value={cron}
-            onChange={(e) => setCron(e.target.value)}
+            onChange={(e) => onEdit({ cron: e.target.value })}
             spellCheck={false}
             data-testid="admin-patrol-cron"
           />
         </Field>
         <Field label={tr("Timezone")}>
-          <select className={SETTINGS_INPUT} value={zone} onChange={(e) => setZone(e.target.value)} data-testid="admin-patrol-timezone">
+          <select className={SETTINGS_INPUT} value={zone} onChange={(e) => onEdit({ zone: e.target.value })} data-testid="admin-patrol-timezone">
             {zones.map((z) => (
               <option key={z} value={z}>
                 {z}
@@ -286,12 +403,7 @@ function ScheduleEditor({
         <p className="m-0 text-[0.75rem] text-[var(--color-text-muted)]">{tr("Checking the schedule…")}</p>
       )}
       <div>
-        <button
-          type="button"
-          className={btnClass({ variant: "primary", sm: true })}
-          disabled={!current?.changed || Boolean(error) || !canSave}
-          onClick={() => onSave(want, zone, defVersion)}
-        >
+        <button type="button" className={btnClass({ variant: "primary", sm: true })} {...saveButton}>
           {tr("Save schedule")}
         </button>
       </div>

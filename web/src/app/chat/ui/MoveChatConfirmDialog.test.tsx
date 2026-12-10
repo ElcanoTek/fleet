@@ -335,6 +335,7 @@ describe("SharedChatLossConfirmDialog", () => {
     expect(onConfirm).toHaveBeenCalledTimes(1);
     // No patrol or timer: nothing said about them.
     expect(screen.queryByTestId("delete-chat-schedules")).toBeNull();
+    expect(screen.queryByTestId("delete-chat-replying")).toBeNull();
   });
 
   it("delete says the chat's patrols and timers stop (QA #2102)", async () => {
@@ -352,6 +353,28 @@ describe("SharedChatLossConfirmDialog", () => {
     );
     const dialog = screen.getByRole("dialog", { name: "Delete “Q3”?" });
     await waitFor(() => expect(dialog).toHaveTextContent("Teammates who branched it keep their copies. This also stops its patrol."));
+  });
+
+  it("delete says a reply still being written stops, before its patrols (QA #2102)", async () => {
+    stubOutputs(0);
+    render(
+      <SharedChatLossConfirmDialog
+        kind="delete"
+        conversationId="c1"
+        chatTitle="Q3"
+        team="Elcano"
+        replyNote="This chat is still replying; deleting it stops the reply."
+        scheduleNote="This also stops its patrol."
+        onCancel={() => {}}
+        onConfirm={() => {}}
+      />,
+    );
+    const dialog = screen.getByRole("dialog", { name: "Delete “Q3”?" });
+    await waitFor(() =>
+      expect(dialog).toHaveTextContent(
+        "Teammates who branched it keep their copies. This chat is still replying; deleting it stops the reply. This also stops its patrol.",
+      ),
+    );
   });
 
   it("B34: archive says it stops sharing and comes back as Only you", async () => {

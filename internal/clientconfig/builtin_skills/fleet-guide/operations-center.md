@@ -84,7 +84,8 @@ support message, **Copy email**, and **Send email** (`mailto:`). In the
 sidebar this page is **Background tasks**, under **Patrols**. The sidebar is
 the same one Chat has, with your pinned chats, your projects and your chats,
 so one click on a chat takes you back to it. **New task**, in the page
-header, opens the task form, and so does **New background task** in the
+header (only its **+** when the header is too narrow for the words), opens
+the task form, and so does **New background task** in the
 sidebar's **+** menu, from any page.
 Patrols are the other way to put the assistant on a schedule, and the
 difference matters: a patrol is a chat that checks in on a schedule — you can
@@ -112,6 +113,11 @@ None of the tabs beyond the first two are required for daily work. Spend,
 usage and adoption reporting is not on this page: it is on the **Analytics**
 page, described below.
 
+While the page stays open, **SLA** keeps the report window you chose, and
+**Upcoming** the week its **Week** view shows, when you switch to another tab
+and come back. Reloading the page, or leaving Background tasks and opening it
+again, starts them from their defaults: the last 7 days, and this week.
+
 Administrators assign access under **Settings → Admin → Users**, or in central
 Auth when your deployment signs in through it. Background tasks
 offers **None**, **Viewer** (read-only), and **Contributor** (can create and run
@@ -128,7 +134,8 @@ grants apply these selected roles to Fleet automatically.
 Each row in **Recent Tasks** shows the task's **title** in bold with the opening
 of its prompt in muted text and its short **ID** beneath, a **status badge**, its
 **schedule**, and **when** it was created with **who created it** underneath.
-Clicking the row opens the task's full record.
+Clicking the row opens the task's full record. With the keyboard, `Tab` to
+the task's name, the row's first line, and press `Enter`.
 
 A repeating task that runs at a set time of day names the time zone it runs in
 under its schedule — for example **🔄 9:00 AM · Mon–Fri** with

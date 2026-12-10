@@ -167,6 +167,9 @@ function PatrolCard({
   expanded,
   justAdded,
   onToggle,
+  editing,
+  onEditing,
+  searchedOut,
   onChanged,
   onError,
   requireAutonomousAccept,
@@ -184,6 +187,11 @@ function PatrolCard({
   expanded: boolean;
   justAdded: boolean;
   onToggle: () => void;
+  // An edit of this patrol is in progress. The page holds it, so a search
+  // that hides the row keeps it (searchedOut: the row stays, hidden).
+  editing: boolean;
+  onEditing: (on: boolean) => void;
+  searchedOut: boolean;
   // The patrol changed on the server: read the list again.
   onChanged: () => Promise<unknown>;
   onError: (message: string) => void;
@@ -199,10 +207,16 @@ function PatrolCard({
   const canSetMode = mine && patrol.owns_chat !== false;
   const paused = patrol.status === "paused";
   const [confirmingAutonomous, setConfirmingAutonomous] = useState(false);
-  const [detail, setDetail] = useState<Detail | null>(null);
+  const [lastDetail, setDetail] = useState<Detail | null>(null);
+  const [lastReadFailed, setLastReadFailed] = useState(false);
   const [detailState, setDetailState] = useState<"idle" | "loading" | "failed">("idle");
+  // After a failed read the row shows no detail until a read succeeds, as it
+  // always has (no task, no Edit; Loading… while it reads again), except to
+  // an edit in progress, which keeps the last good one so the form is not
+  // taken away.
+  const detail = lastReadFailed && !editing ? null : lastDetail;
   const [busy, setBusy] = useState(false);
-  const [editing, setEditing] = useState(false);
+  const setEditing = onEditing;
   const [confirmRemove, setConfirmRemove] = useState(false);
   const [showAll, setShowAll] = useState(false);
   const busyRef = useRef(false);
@@ -210,7 +224,8 @@ function PatrolCard({
   const loadDetail = useCallback(async () => {
     setDetailState("loading");
     const d = await fetchPatrolDetail(patrol.id);
-    setDetail(d);
+    if (d) setDetail(d);
+    setLastReadFailed(!d);
     setDetailState(d ? "idle" : "failed");
   }, [patrol.id]);
   // Read when the row opens, and again while it is open whenever the list
@@ -223,7 +238,8 @@ function PatrolCard({
     void (async () => {
       const d = await fetchPatrolDetail(patrol.id);
       if (!live) return;
-      setDetail(d);
+      if (d) setDetail(d);
+      setLastReadFailed(!d);
       setDetailState(d ? "idle" : "failed");
     })();
     return () => {
@@ -286,6 +302,7 @@ function PatrolCard({
 
   return (
     <li
+      hidden={searchedOut}
       data-testid="patrol-card"
       data-patrol-id={patrol.id}
       className={[
@@ -298,7 +315,10 @@ function PatrolCard({
           type="button"
           aria-expanded={expanded}
           onClick={() => {
-            setEditing(false);
+            // Closing the row ends its edit. Opening it again after another
+            // patrol was opened (which closed this one) finds the edit as it
+            // was left.
+            if (expanded) setEditing(false);
             setConfirmRemove(false);
             onToggle();
           }}
@@ -584,8 +604,11 @@ function PatrolCard({
         </div>
       ) : null}
 
-      {expanded && editing && detail ? (
-        <div className="border-t border-[var(--color-divider)] p-3">
+      {/* The rows take turns being open, so opening another patrol closes
+          this one. An edit in progress stays mounted, only hidden, while
+          another row is open: opening this row again finds what was typed. */}
+      {editing && detail ? (
+        <div hidden={!expanded} className="border-t border-[var(--color-divider)] p-3" data-testid="patrol-editor">
           <PatrolForm
             mode="edit"
             patrolOnly
@@ -603,7 +626,7 @@ function PatrolCard({
               const ok = await act(async () => {
                 const body = editBody(sc, v);
                 if (Object.keys(body).length > 0) await updateSchedule(patrol.conversation_id, patrol.id, body);
-                if (canSetMode && v.approvalMode !== (patrol.approval_mode ?? "manual")) {
+                if (canSetMode && v.approvalModeChanged && v.approvalMode !== (patrol.approval_mode ?? "manual")) {
                   const outcome = await setApprovalMode(patrol.conversation_id, v.approvalMode);
                   // The schedule is saved; the mode waits for the person's
                   // acceptance of what Autonomous does, then is applied.
@@ -836,6 +859,21 @@ export function PatrolsView({
   const [state, setState] = useState<"loading" | "ready" | "failed">("loading");
   const [query, setQuery] = useState("");
   const [expandedId, setExpandedId] = useState<string | null>(null);
+  // The patrols with an edit in progress (#2105 QA). Held here, not in each
+  // row, so neither another row opening nor a search that hides the row
+  // throws the edit away: the row stays mounted, hidden.
+  const [editingIds, setEditingIds] = useState<ReadonlySet<string>>(() => new Set());
+  const setEditingFor = useCallback(
+    (id: string, on: boolean) =>
+      setEditingIds((prev) => {
+        if (prev.has(id) === on) return prev;
+        const next = new Set(prev);
+        if (on) next.add(id);
+        else next.delete(id);
+        return next;
+      }),
+    [],
+  );
   const [justAddedId, setJustAddedId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pendingRisk, setPendingRisk] = useState<(() => void) | null>(null);
@@ -891,6 +929,9 @@ export function PatrolsView({
   );
   const mine = shown.filter(isOwnPatrol);
   const shared = shown.filter((p) => !isOwnPatrol(p));
+  // Your patrols as listed, plus any the search hides while you edit them.
+  const shownIds = new Set(shown.map((p) => p.id));
+  const mineKept = patrols.filter((p) => isOwnPatrol(p) && (shownIds.has(p.id) || editingIds.has(p.id)));
   const requireAutonomousAccept = useCallback((then: () => void) => setPendingRisk(() => then), []);
   // The chats with a running patrol, the caller's or a teammate's.
   const armedChats = useMemo(
@@ -909,6 +950,9 @@ export function PatrolsView({
         setExpandedId((cur) => (cur === p.id ? null : p.id));
         setJustAddedId(null);
       }}
+      editing={editingIds.has(p.id)}
+      onEditing={(on) => setEditingFor(p.id, on)}
+      searchedOut={!shownIds.has(p.id)}
       onChanged={reload}
       onError={setError}
       requireAutonomousAccept={requireAutonomousAccept}
@@ -963,84 +1007,90 @@ export function PatrolsView({
         <p className="m-0 py-6 text-[0.875rem] text-[var(--color-text-muted)]" data-testid="patrols-empty-readonly">
           {tr("No patrols are shared with you yet.")}
         </p>
-      ) : patrols.length === 0 ? (
-        adding ? (
-          form
-        ) : (
-          // Nothing yet: the guided setup is the way in, with the plain form
-          // a click away for someone who knows what they want.
-          <section
-            data-testid="patrols-empty"
-            className="grid justify-items-center gap-4 rounded-[var(--radius-xl)] border border-[var(--color-border)] bg-[var(--color-surface-2)] px-6 py-14 text-center"
-          >
-            <span aria-hidden="true" className="picker-icon-tile size-14">
-              <Icon name="sparkles" className="size-6" />
-            </span>
-            <h2 className="m-0 font-heading text-[1.4rem] font-bold text-[var(--color-text-primary)]">
-              {tr("Set up your first patrol")}
-            </h2>
-            <p className="m-0 max-w-[34rem] text-[0.9375rem] leading-[1.6] text-[var(--color-text-secondary)]">
-              {tr("A patrol is a chat that checks your tools on a schedule and brings you findings, not spreadsheets. The guided setup takes about two minutes.")}
-            </p>
-            <button
-              type="button"
-              data-testid="patrols-first"
-              className="inline-flex h-11 items-center gap-2 rounded-[var(--radius-md)] bg-[var(--color-primary-fill)] px-5 text-[0.9375rem] font-semibold text-[var(--color-on-primary-fill)] transition hover:bg-[var(--color-primary-fill-hover)] focus-visible:outline-none focus-visible:shadow-[var(--focus-ring)]"
-              onClick={(e) => openPatrolWizard(e.currentTarget)}
-            >
-              <Icon name="sparkles" className="size-4" />
-              {tr("Set up your first patrol")}
-            </button>
-            <button
-              type="button"
-              data-testid="patrols-write"
-              className="rounded text-[0.875rem] text-[var(--color-link)] focus-visible:outline-none focus-visible:shadow-[var(--focus-ring)]"
-              onClick={() => setAdding(true)}
-            >
-              {tr("Or write one yourself")}
-            </button>
-          </section>
-        )
-      ) : (
-        <>
-          <div className="flex flex-wrap items-center gap-3">
-            <div className="relative flex min-w-0 max-w-[30rem] flex-1 items-center">
-              <Icon
-                name="search"
-                className="pointer-events-none absolute left-3 size-[0.95rem] text-[var(--color-text-muted)]"
-              />
-              <Input
-                type="search"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder={tr("Search patrols")}
-                aria-label={tr("Search patrols")}
-                data-testid="patrols-search"
-                className="search-input-no-native-clear h-10 pl-9 text-[0.875rem]"
-              />
-            </div>
-            <span className="text-[0.8125rem] text-[var(--color-text-muted)]" data-testid="patrols-count" role="status">
-              {tokens.length > 0
-                ? tr("{0} of {1}", [shown.length, patrols.length])
-                : patrols.length === 1
-                  ? tr("1 patrol")
-                  : tr("{0} patrols", [patrols.length])}
-            </span>
+      ) : null}
+
+      {/* The new-patrol form has one place, after the search when there
+          are patrols and instead of the empty page when there are none, so
+          it stays mounted, with what was typed, when the first patrol
+          appears beside it (a shared one read on focus) or a read fails
+          (said above it). As before, with no patrols known it waits for the
+          first read. */}
+      {patrols.length > 0 ? (
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="relative flex min-w-0 max-w-[30rem] flex-1 items-center">
+            <Icon
+              name="search"
+              className="pointer-events-none absolute left-3 size-[0.95rem] text-[var(--color-text-muted)]"
+            />
+            <Input
+              type="search"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder={tr("Search patrols")}
+              aria-label={tr("Search patrols")}
+              data-testid="patrols-search"
+              className="search-input-no-native-clear h-10 pl-9 text-[0.875rem]"
+            />
           </div>
-
-          {adding && canWrite ? form : null}
-
+          <span className="text-[0.8125rem] text-[var(--color-text-muted)]" data-testid="patrols-count" role="status">
+            {tokens.length > 0
+              ? tr("{0} of {1}", [shown.length, patrols.length])
+              : patrols.length === 1
+                ? tr("1 patrol")
+                : tr("{0} patrols", [patrols.length])}
+          </span>
+        </div>
+      ) : null}
+      {adding && canWrite && (state !== "loading" || patrols.length > 0) ? form : null}
+      {patrols.length === 0 && canWrite && state === "ready" && !adding ? (
+        // Nothing yet: the guided setup is the way in, with the plain form
+        // a click away for someone who knows what they want.
+        <section
+          data-testid="patrols-empty"
+          className="grid justify-items-center gap-4 rounded-[var(--radius-xl)] border border-[var(--color-border)] bg-[var(--color-surface-2)] px-6 py-14 text-center"
+        >
+          <span aria-hidden="true" className="picker-icon-tile size-14">
+            <Icon name="sparkles" className="size-6" />
+          </span>
+          <h2 className="m-0 font-heading text-[1.4rem] font-bold text-[var(--color-text-primary)]">
+            {tr("Set up your first patrol")}
+          </h2>
+          <p className="m-0 max-w-[34rem] text-[0.9375rem] leading-[1.6] text-[var(--color-text-secondary)]">
+            {tr("A patrol is a chat that checks your tools on a schedule and brings you findings, not spreadsheets. The guided setup walks you through each step.")}
+          </p>
+          <button
+            type="button"
+            data-testid="patrols-first"
+            className="inline-flex h-11 items-center gap-2 rounded-[var(--radius-md)] bg-[var(--color-primary-fill)] px-5 text-[0.9375rem] font-semibold text-[var(--color-on-primary-fill)] transition hover:bg-[var(--color-primary-fill-hover)] focus-visible:outline-none focus-visible:shadow-[var(--focus-ring)]"
+            onClick={(e) => openPatrolWizard(e.currentTarget)}
+          >
+            <Icon name="sparkles" className="size-4" />
+            {tr("Set up your first patrol")}
+          </button>
+          <button
+            type="button"
+            data-testid="patrols-write"
+            className="rounded text-[0.875rem] text-[var(--color-link)] focus-visible:outline-none focus-visible:shadow-[var(--focus-ring)]"
+            onClick={() => setAdding(true)}
+          >
+            {tr("Or write one yourself")}
+          </button>
+        </section>
+      ) : null}
+      {patrols.length > 0 ? (
+        <>
           {shown.length === 0 ? (
             <p className="m-0 py-4 text-[0.875rem] text-[var(--color-text-muted)]">
               {tr("Nothing matches “{0}”.", [query.trim()])}
             </p>
-          ) : (
+          ) : null}
+          {mineKept.length > 0 ? (
+            <ul hidden={mine.length === 0} className="m-0 grid list-none gap-2.5 p-0" aria-label={tr("Your patrols")}>
+              {mineKept.map(card)}
+            </ul>
+          ) : null}
+          {shown.length > 0 ? (
             <>
-              {mine.length > 0 ? (
-                <ul className="m-0 grid list-none gap-2.5 p-0" aria-label={tr("Your patrols")}>
-                  {mine.map(card)}
-                </ul>
-              ) : null}
               {shared.length > 0 ? (
                 <section className="grid gap-2.5" aria-labelledby="patrols-shared">
                   <h2 id="patrols-shared" className={`${LABEL_CLASS} m-0 mt-2`}>
@@ -1050,9 +1100,9 @@ export function PatrolsView({
                 </section>
               ) : null}
             </>
-          )}
+          ) : null}
         </>
-      )}
+      ) : null}
 
       <AutonomousRiskModal
         open={pendingRisk !== null}

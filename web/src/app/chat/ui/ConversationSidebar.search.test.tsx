@@ -1033,8 +1033,13 @@ describe("ConversationSidebar — the pen and the + menu", () => {
     await renderRail(null, { overrides: { clearConversation, onNewTask, onCreateProject } });
     openNew();
     expect(newItems()).toEqual(["new-menu-chat", "new-menu-patrol", "new-menu-task", "new-menu-project"]);
-    // The shortcut for a new chat rides on its item.
+    // The shortcut for a new chat rides on its item, shown as keys and said
+    // as words (the shown keys are hidden from a screen reader).
     expect(screen.getByTestId("new-menu-chat").textContent).toContain("Ctrl+Shift+O");
+    expect(screen.getByRole("menuitem", { name: /New chat.*Control plus Shift plus O/ })).toBe(
+      screen.getByTestId("new-menu-chat"),
+    );
+    expect(screen.getByTestId("new-menu-chat")).not.toHaveAccessibleName(/Ctrl\+Shift\+O/);
 
     fireEvent.click(screen.getByTestId("new-menu-chat"));
     expect(clearConversation).toHaveBeenCalledWith(undefined);

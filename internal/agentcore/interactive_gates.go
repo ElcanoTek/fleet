@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/ElcanoTek/fleet/internal/cronzone"
 	"github.com/ElcanoTek/fleet/internal/tools"
 )
 
@@ -512,7 +513,31 @@ func (o *orchestrationState) checkScheduleTaskSafety(toolName, toolCallID, rawIn
 		o.log().Error("approval stage failed (schedule_task)", "err", err)
 		return true, fmt.Sprintf("APPROVAL_REQUIRED: could not stage schedule_task for user approval (%v). Ask the user what to do.", err)
 	}
-	return true, fmt.Sprintf("APPROVAL_REQUIRED: the scheduled task has been staged for explicit user approval (approval_id=%s). Do NOT retry. Summarize the task you would create (name, what it does, when it runs) and wait for the user to click Approve.", id)
+	return true, fmt.Sprintf("APPROVAL_REQUIRED: the scheduled task has been staged for explicit user approval (approval_id=%s). Do NOT retry. Summarize the task you would create (name, what it does, when it runs) and wait for the user to click Approve.%s", id, scheduleTaskZoneNote(o.approvalSink, rawInput))
+}
+
+// scheduleTaskZoneNote tells the model which zone a staged recurring task's
+// cron is read in (TaskZoneReporter), so its summary names it: "every day at
+// 9:00" is a different moment in every zone, and the person may not be in the
+// workspace's. It names the zone exactly when the card does (cronzone.Named):
+// nothing for a one-time or immediate task (a moment, not a clock time), for
+// an interval such as every 30 minutes (the same everywhere), for a cron with
+// an inline CRON_TZ=/TZ= prefix (which names its own zone), or for a stager
+// that does not know the zone.
+func scheduleTaskZoneNote(sink ApprovalStager, rawInput string) string {
+	reporter, ok := sink.(TaskZoneReporter)
+	if !ok {
+		return ""
+	}
+	var args struct {
+		Cron string `json:"cron"`
+	}
+	_ = json.Unmarshal([]byte(rawInput), &args)
+	zone := cronzone.Named(args.Cron, reporter.StagedTaskTimezone())
+	if zone == "" {
+		return ""
+	}
+	return fmt.Sprintf(" Its cron is read in the time zone %s, the zone the task is saved with (the card names it too): say that zone when you tell the user when it runs.", zone)
 }
 
 // checkManageTasksSafety intercepts manage_tasks (#1152), the sibling of

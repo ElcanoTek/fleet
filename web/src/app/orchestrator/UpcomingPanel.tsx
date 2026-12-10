@@ -4,6 +4,7 @@ import { getLanguage, sentenceStart } from "@/app/lib/i18n";
 import { useCallback, useEffect, useState } from "react";
 import { orchestratorApi, type UpcomingRun } from "@/app/shared/lib/orchestratorApi";
 import { useCancellableFetch } from "@/app/shared/hooks/useCancellableFetch";
+import { usePageMemory, usePageMemoryObject } from "@/app/shared/hooks/usePageMemory";
 import { describeCronExpression } from "@/app/shared/lib/cron";
 import { cadenceZone, cronInZone } from "@/app/shared/lib/cadenceZone";
 import { ZoneName } from "@/app/shared/ui/ZoneName";
@@ -122,15 +123,20 @@ export function UpcomingPanel() {
   // so a month grid can slot in as a third view later. The choice persists
   // per browser; lazy init is safe from hydration mismatch because this
   // panel only mounts on a post-hydration tab click.
-  const [view, setView] = useState<UpcomingView>(() => {
+  const [saved] = useState<UpcomingView>(() => {
     if (typeof window === "undefined") return "list";
     // readPref never throws: the accessor itself throws where site data is
     // blocked (Safari private mode, a locked-down browser), and an
     // initializer that throws unmounts the whole tab.
     return readPref(VIEW_STORAGE_KEY) === "week" ? "week" : "list";
   });
+  // The choice made on this page is also kept in its memory, so it outlives
+  // a switch to another tab where browser storage is full or blocked ("" =
+  // none made yet: the saved preference).
+  const [picked, setPicked] = usePageMemory<string>("upcoming.view", "");
+  const view: UpcomingView = picked === "week" || picked === "list" ? picked : saved;
   const changeView = (v: UpcomingView) => {
-    setView(v);
+    setPicked(v);
     // Storage full/blocked: the toggle still works for this session.
     writePref(VIEW_STORAGE_KEY, v);
   };
@@ -226,11 +232,13 @@ function UpcomingWeek({ runs, today }: { runs: UpcomingRun[]; today: Date }) {
   // reads as 0 once `today` rolls into a new week: a board paged ahead on
   // Saturday would otherwise jump a further week at midnight, past the
   // refreshed projection. Derived at render, so no effect resets it.
+  // It is kept in the page's memory, so the board is still on the week the
+  // user paged to after a switch to the list or to another tab of the page.
   const thisWeek = dayKey(
     new Date(today.getFullYear(), today.getMonth(), today.getDate() - today.getDay()),
   );
-  const [paged, setPaged] = useState({ week: thisWeek, offset: 0 });
-  const weekOffset = paged.week === thisWeek ? paged.offset : 0;
+  const [paged, setPaged] = usePageMemoryObject<{ week: string; offset: number }>("upcoming.weekPage");
+  const weekOffset = paged?.week === thisWeek ? paged.offset : 0;
   const setWeekOffset = (next: (w: number) => number) =>
     setPaged({ week: thisWeek, offset: next(weekOffset) });
   const sunday = new Date(

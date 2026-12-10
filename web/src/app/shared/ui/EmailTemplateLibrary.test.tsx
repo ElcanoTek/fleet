@@ -127,6 +127,45 @@ describe("EmailTemplateLibrary", () => {
     expect(screen.queryByRole("dialog", { name: "Email templates" })).not.toBeInTheDocument();
   });
 
+  // #2105 QA: the form takes the rules' place, and the templates take turns,
+  // so a look at the rules or another template threw away what was typed.
+  it("keeps a template form's answers while the library is open, and forgets them once closed", async () => {
+    const recap: EmailTemplate = {
+      ...weekly,
+      id: "monthly-recap",
+      name: "Monthly recap",
+      path: "email_templates/monthly-recap.yaml",
+      has_preview: false,
+      fields: [{ key: "campaign", label: "Campaign", type: "text", required: true, default: "All campaigns" }],
+      prompt_template: "Write the monthly recap for {campaign} with the email template monthly-recap.",
+    };
+    vi.mocked(orchestratorApi.emailTemplates).mockResolvedValue([weekly, recap, brief]);
+    open();
+    const dialog = await screen.findByRole("dialog", { name: "Email templates" });
+    const campaign = () => within(dialog).getByLabelText(/Campaign/) as HTMLInputElement;
+    fireEvent.click(await within(dialog).findByRole("button", { name: "Use this template" }));
+    fireEvent.change(campaign(), { target: { value: "Acme CTV" } });
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "Back to the rules" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Use this template" }));
+    expect(campaign().value).toBe("Acme CTV");
+
+    // Another template's form starts from its own defaults, not these answers.
+    fireEvent.click(within(dialog).getByRole("button", { name: /Monthly recap/ }));
+    fireEvent.click(await within(dialog).findByRole("button", { name: "Use this template" }));
+    expect(campaign().value).toBe("All campaigns");
+    fireEvent.click(within(dialog).getByRole("button", { name: /Internal brief/ }));
+    fireEvent.click(within(dialog).getByRole("button", { name: /Weekly optimization update/ }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Use this template" }));
+    expect(campaign().value).toBe("Acme CTV");
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "Close email templates" }));
+    fireEvent.click(screen.getByRole("button", { name: "open" }));
+    // It opens again on the template's form, as before, but empty.
+    const again = await screen.findByRole("dialog", { name: "Email templates" });
+    expect(((await within(again).findByLabelText(/Campaign/)) as HTMLInputElement).value).toBe("");
+  });
+
   it("uses a default prompt for a template without a form or an example", async () => {
     const onInsert = open();
     const dialog = await screen.findByRole("dialog", { name: "Email templates" });

@@ -583,6 +583,7 @@ func run() error {
 	// EnqueueTask — the create_task tool, chat schedule_task approval, and
 	// promote-to-task — localizes recurrence like the HTTP create path does.
 	schedStorage.SetDefaultTaskTimezone(defaultTaskTimezone())
+	warnUnloadableTaskTimezone(schedStorage, defaultTaskTimezone())
 	slog.Info("sched DB connected + migrated")
 
 	// Bootstrap operators (#458): provision/promote the configured emails as
@@ -712,6 +713,9 @@ func run() error {
 	// seam carries the budget gate so scheduling from chat cannot bypass a
 	// budget that would refuse the same user on POST /tasks (#601 part 2).
 	chatOpts = append(chatOpts, httpapi.WithTaskScheduler(taskSchedulerProvider(schedStorage, budgetEnforcer)))
+	// The zone such a task is saved with, as the scheduler resolves it, so the
+	// schedule_task card names the zone its cron will be read in.
+	chatOpts = append(chatOpts, httpapi.WithTaskTimezone(schedStorage.TaskTimezoneFor("")))
 	chatOpts = append(chatOpts, httpapi.WithTaskManager(taskManagerProvider(schedStorage)))
 	chatOpts = append(chatOpts, httpapi.WithTaskModelRollout(schedStorage.RolloutTaskModels))
 	chatOpts = append(chatOpts, httpapi.WithSchedPing(schedStorage.DB().Ping))
@@ -1538,6 +1542,17 @@ func defaultTaskTimezone() string {
 		return v
 	}
 	return "UTC"
+}
+
+// warnUnloadableTaskTimezone says once at boot when the configured default
+// task zone does not load, so a task created without a zone (the create_task
+// tool, chat's schedule_task, promote-to-task) is saved in UTC. Chat resolves
+// that zone up front (TaskTimezoneFor) to name it on the card, so the
+// enqueue's own warning no longer fires for a task made there.
+func warnUnloadableTaskTimezone(st *storage.Storage, configured string) {
+	if saved := st.TaskTimezoneFor(""); saved != configured {
+		slog.Warn("FLEET_DEFAULT_TIMEZONE does not load; a task created without a zone is saved in UTC", "timezone", configured, "saved_in", saved)
+	}
 }
 
 // seedBootstrapAdmins makes the configured emails Fleet admins at boot (#458):

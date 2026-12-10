@@ -355,6 +355,15 @@ type SupersedeReporter interface {
 	SupersededCount(toolCallID string) int64
 }
 
+// TaskZoneReporter is implemented by a stager that knows the time zone a task
+// staged by schedule_task will be saved with (the scheduler's default for a
+// task created without one, which the card names). The gate tells the model,
+// so the "when it runs" it tells the user names the zone the cron is really
+// read in instead of leaving it to be read as the user's own.
+type TaskZoneReporter interface {
+	StagedTaskTimezone() string
+}
+
 // TurnCardReplacer is implemented by a stager that can say which cards this
 // turn staged a call's card replaced: the same call made again in one turn
 // supersedes its earlier card. The critical gate drops those from

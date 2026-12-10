@@ -21,7 +21,7 @@ import pt from "@/app/lib/i18n/pt.json";
 import { jsonResponse, textResponse } from "@/test/fetch";
 
 // The Patrol Launchpad end to end against a stubbed API
-// (docs/PATROL-LAUNCHPAD.md): it walks the six steps, saves a non-negotiable
+// (docs/PATROL-LAUNCHPAD.md): it walks every step, saves a non-negotiable
 // as a pinned memory, launches through the same endpoints "Start patrol"
 // uses — in order, with the picked connectors and autonomy — and opens the
 // patrol chat. "Draft it with AI" replaces the template draft, and a failed
@@ -581,6 +581,42 @@ describe("PatrolLaunchpad", () => {
     expect(checked).toHaveLength(1);
   });
 
+  it("keeps the custom schedule builder open across Next and Back", async () => {
+    mockApi();
+    render(<PatrolLaunchpad onClose={() => {}} />);
+    for (let i = 0; i < 4; i++) next();
+    fireEvent.click(screen.getByTestId("launchpad-goal-inbox"));
+    next();
+    await screen.findByTestId("launchpad-step-schedule");
+    // Opened on a preset schedule, left as it is.
+    fireEvent.click(screen.getByTestId("launchpad-cadence-custom"));
+    expect(screen.getByTestId("launchpad-cadence-custom").textContent).toContain("Use a preset");
+    next();
+    fireEvent.click(await screen.findByTestId("launchpad-back"));
+    await screen.findByTestId("launchpad-step-schedule");
+    expect(screen.getByTestId("launchpad-cadence-custom").textContent).toContain("Use a preset");
+    expect(screen.getByTestId("launchpad-schedule-time")).toBeTruthy();
+  });
+
+  it("keeps the builder a saved schedule opened it on while the schedule passes through a preset, and across Next and Back", async () => {
+    window.sessionStorage.setItem(
+      progressItem(),
+      JSON.stringify({ step: "schedule", goals: ["inbox"], cron: "0 7 * * 1-5", timezone: "UTC" }),
+    );
+    mockApi();
+    render(<PatrolLaunchpad onClose={() => {}} />);
+    await screen.findByTestId("launchpad-step-schedule");
+    const time = () => screen.getByTestId("launchpad-schedule-time") as HTMLInputElement;
+    // 08:00 on weekdays is the Weekday mornings preset.
+    fireEvent.change(time(), { target: { value: "08:00" } });
+    expect(time().value).toBe("08:00");
+    expect(screen.getByTestId("launchpad-cadence-custom").textContent).toContain("Use a preset");
+    next();
+    fireEvent.click(await screen.findByTestId("launchpad-back"));
+    await screen.findByTestId("launchpad-step-schedule");
+    expect(time().value).toBe("08:00");
+  });
+
   // The launch creates the chat before it arms the patrol, so a schedule the
   // server refuses must be stopped before Launch, in the person's words, not
   // after the chat exists (QA #2102 A3).
@@ -702,6 +738,32 @@ describe("PatrolLaunchpad", () => {
     await waitFor(() => expect(screen.getByTestId("launchpad-memory-add")).toBeTruthy());
     await new Promise((r) => setTimeout(r, 0));
     expect(input.value).toBe("Rule two");
+  });
+
+  // #2105 QA: Next and Back unmount a step. A rule typed on Ground rules but
+  // not added, and a save of one still on its way, outlast a look at the
+  // next step while the Launchpad is open.
+  it("keeps a rule being typed, and a save on its way, across Next and Back", async () => {
+    let release: () => void = () => {};
+    const gate = new Promise<void>((r) => (release = r));
+    const calls = mockApi({ memoryPostGate: gate });
+    window.sessionStorage.setItem(progressItem(), JSON.stringify({ step: "rules" }));
+    render(<PatrolLaunchpad onClose={() => {}} />);
+    const input = () => screen.getByTestId("launchpad-memory-input") as HTMLInputElement;
+    const add = () => screen.getByTestId("launchpad-memory-add") as HTMLButtonElement;
+    fireEvent.change(await screen.findByTestId("launchpad-memory-input"), { target: { value: "Rule one" } });
+    fireEvent.click(add());
+    await waitFor(() => expect(calls.some((c) => c.url === "/api/memories" && c.method === "POST")).toBe(true));
+    fireEvent.change(input(), { target: { value: "Rule two" } });
+    next();
+    fireEvent.click(await screen.findByTestId("launchpad-back"));
+    expect(input().value).toBe("Rule two");
+    // Still saving: not offered again.
+    fireEvent.click(add());
+    release();
+    await waitFor(() => expect(calls.some((c) => c.url === "/api/memories/m1" && c.method === "PATCH")).toBe(true));
+    expect(calls.filter((c) => c.url === "/api/memories" && c.method === "POST")).toHaveLength(1);
+    expect(input().value).toBe("Rule two");
   });
 
   it("sends a viewer with saved progress back to the preamble", async () => {
@@ -1402,7 +1464,7 @@ describe("PatrolLaunchpad keyboard and focus", () => {
     mockApi();
     render(<PatrolLaunchpad onClose={() => {}} />);
     press(screen.getByTestId("launchpad-next"));
-    expectOnHeading("Five steps, about two minutes");
+    expectOnHeading("5 more steps");
     press(screen.getByTestId("launchpad-next"));
     expectOnHeading("Hook up your tools");
     press(screen.getByTestId("launchpad-next"));
@@ -1616,26 +1678,34 @@ describe("PatrolLaunchpad keyboard and focus", () => {
     mockApi();
     window.sessionStorage.setItem(progressItem(), JSON.stringify({ step: "tools" }));
     render(<PatrolLaunchpad onClose={() => {}} />);
-    await screen.findByTestId("launchpad-step-tools");
-    const flush = () => new Promise<void>((r) => setTimeout(r, 0));
-    await flush();
+    // The step as it stays, its tools listed: a list that lands later takes
+    // the "Loading your tools…" line away, a removal of its own.
+    await screen.findByTestId("launchpad-tool-gmail");
+    // Changes the dialog and waits on a MutationObserver of its own: the await
+    // resumes only after every observer of the change has run (DialogShell's,
+    // the Launchpad's). All of it is microtasks, so no timer or frame comes
+    // between. Never a timer: at the next frame DialogShell's own rescue
+    // (focusRescue.ts) puts a focus left on the page back on the panel, and
+    // on a busy runner that frame can come before a setTimeout(0).
+    const change = (mutate: () => void) =>
+      new Promise<void>((resolve) => {
+        const seen = new MutationObserver(() => {
+          seen.disconnect();
+          resolve();
+        });
+        seen.observe(panel(), { childList: true, subtree: true });
+        mutate();
+      });
     // The focus on the page for another reason (a click on nothing in
-    // particular): something added to the dialog does not move it. The
-    // Launchpad's MutationObserver runs as a microtask, so microtasks are
-    // all this waits for: the blur also schedules the dialog's own focus
-    // rescue a frame later (focusRescue.ts), and a timer here could let
-    // that frame run first on a slow machine and take the focus.
+    // particular): something added to the dialog does not move it.
     (document.activeElement as HTMLElement | null)?.blur();
     const extra = document.createElement("span");
-    panel().appendChild(extra);
-    await Promise.resolve();
-    await Promise.resolve();
+    await change(() => panel().appendChild(extra));
     expect(document.activeElement).toBe(document.body);
     // Something removed does, without a scroll.
     const focus = vi.spyOn(HTMLElement.prototype, "focus");
     try {
-      extra.remove();
-      await flush();
+      await change(() => extra.remove());
       expectOnHeading("Hook up your tools");
       expect(focus).toHaveBeenLastCalledWith({ preventScroll: true });
     } finally {
@@ -2024,4 +2094,82 @@ describe("PatrolLaunchpad copy", () => {
       expect(translate("es", "Launch patrol")).toBe("Iniciar patrulla");
     });
   });
+});
+
+// FU-15 (QA #2102): the plan said "Five steps, about two minutes" and
+// numbered its list 1 to 5 while the counter beside Next said "Step 2 of 7",
+// and then "Step 3 of 7" on the step the plan had called 1. The plan's
+// heading and numbers now come from the counter's own list (STEPS), so they
+// are read off the counter here rather than written down twice.
+describe("PatrolLaunchpad plan and step counter", () => {
+  // "Step 2 of 7", "Paso 2 de 7", "Passo 2 de 7": the step and the total.
+  const counter = () => {
+    const text = screen.getByTestId("launchpad-step-counter").textContent ?? "";
+    const [here, total] = (text.match(/\d+/g) ?? []).map(Number);
+    return { here, total };
+  };
+  // The plan's list as shown: each step's id and the number in front of it.
+  const listed = () =>
+    screen.getAllByTestId("launchpad-plan-step").map((li) => ({
+      id: li.getAttribute("data-step") ?? "",
+      number: Number(/^(\d+)\./.exec(li.querySelector("p")?.textContent ?? "")?.[1]),
+    }));
+  const range = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => from + i);
+  const planHeading = () => within(screen.getByTestId("launchpad-step-welcome")).getByRole("heading", { level: 3 }).textContent;
+
+  for (const launchedBefore of [false, true]) {
+    it(`${launchedBefore ? "another patrol" : "a first patrol"}: the plan counts and numbers the steps the counter counts, and each is the step it names`, async () => {
+      if (launchedBefore) window.localStorage.setItem(LAUNCHPAD_LAUNCHED_ITEM, "1");
+      mockApi();
+      render(<PatrolLaunchpad onClose={() => {}} />);
+      next();
+      await screen.findByTestId("launchpad-step-welcome");
+      const { here, total } = counter();
+      expect([here, total]).toEqual([2, 7]);
+      expect(within(screen.getByTestId("launchpad-step-welcome")).getByText(launchedBefore ? "Another patrol" : "Here’s the plan")).toBeTruthy();
+      // The heading counts what is left after this step, and promises no time.
+      expect(planHeading()).toBe(`${total - here} more steps`);
+      expect(planHeading()).toBe("5 more steps");
+      expect(screen.getByTestId("patrol-launchpad").textContent).not.toMatch(/minute/i);
+      // The list runs from the next step to the last, as the counter numbers them.
+      const plan = listed();
+      expect(plan.map((s) => s.number)).toEqual(range(here + 1, total));
+      expect(plan.map((s) => s.id)).toEqual(["tools", "rules", "watch", "schedule", "launch"]);
+      // Walking on, each step the plan named comes up under the number it gave it.
+      for (const step of plan) {
+        if (step.id === "schedule") fireEvent.click(screen.getByTestId("launchpad-goal-inbox"));
+        next();
+        await screen.findByTestId(`launchpad-step-${step.id}`);
+        expect(counter()).toEqual({ here: step.number, total });
+      }
+    });
+  }
+
+  for (const [lang, heading, step] of [
+    ["es", "5 pasos más", "Paso 2 de 7"],
+    ["pt", "Mais 5 passos", "Passo 2 de 7"],
+  ] as const) {
+    it(`${lang}: the plan's heading and numbers agree with the counter, in the language's own word order`, async () => {
+      window.history.replaceState(null, "", `/?lang=${lang}`);
+      vi.resetModules();
+      try {
+        const { PatrolLaunchpad: Localized } = await import("./PatrolLaunchpad");
+        mockApi();
+        render(<Localized onClose={() => {}} />);
+        fireEvent.click(screen.getByTestId("launchpad-next"));
+        await screen.findByTestId("launchpad-step-welcome");
+        expect(screen.getByTestId("launchpad-step-counter").textContent).toBe(step);
+        const { here, total } = counter();
+        expect(planHeading()).toBe(translate(lang, "{0} more steps", [total - here]));
+        expect(planHeading()).toBe(heading);
+        expect(listed().map((s) => s.number)).toEqual(range(here + 1, total));
+        expect(screen.getByTestId("patrol-launchpad").textContent).not.toMatch(/minut/i);
+        // One step left reads in the singular.
+        expect(translate(lang, "{0} more step", [1])).toBe(lang === "es" ? "1 paso más" : "Mais 1 passo");
+      } finally {
+        window.history.replaceState(null, "", "/");
+        vi.resetModules();
+      }
+    });
+  }
 });

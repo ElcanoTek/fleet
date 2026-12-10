@@ -25,6 +25,8 @@ import { mockChatBoot } from "./_mocks";
 // those paths by hand. A dialog's landmarks are also pinned in the source,
 // for every dialog, by src/app/landmarks.test.ts.
 
+type AxeResults = Awaited<ReturnType<AxeBuilder["analyze"]>>;
+
 const WCAG = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"];
 const STRUCTURE = [
   "landmark-one-main",
@@ -42,7 +44,7 @@ const STRUCTURE = [
   "heading-order",
 ];
 
-async function expectNoViolations(page: Page) {
+async function expectNoViolations(page: Page): Promise<AxeResults> {
   // A dialog's entrance animation fades its text in: judge contrast once it
   // has finished (a looping animation, a spinner, never does), waiting at
   // most two seconds.
@@ -67,6 +69,77 @@ async function expectNoViolations(page: Page) {
     (v) => `${v.id} (${v.impact}): ${v.help} — ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`,
   );
   expect(summary, summary.join("\n")).toEqual([]);
+  return results;
+}
+
+// passedNodes is the markup of every element a rule checked and passed: how a
+// spec shows that a rule reached the controls it is about, rather than passing
+// because it found nothing to judge.
+function passedNodes(results: AxeResults, rule: string): string[] {
+  return results.passes.filter((r) => r.id === rule).flatMap((r) => r.nodes.map((n) => n.html));
+}
+
+// Background tasks with a list of tasks: a titled repeating task with tags
+// and every row action, an untitled finished one with a log, a failed one
+// with an expected duration, and a sleeping task. 45 in all, so the list has
+// a page after this one.
+const NOW = new Date().toISOString();
+const TASKS = [
+  {
+    id: "11111111-1111-4111-8111-111111111111",
+    prompt: "Run the optimization protocol",
+    status: "success",
+    created_at: NOW,
+    agent_session_id: "sess-1",
+  },
+  {
+    id: "22222222-2222-4222-8222-222222222222",
+    title: "Daily pacing summary",
+    prompt: "Pull yesterday's numbers and email the pacing summary",
+    status: "scheduled",
+    recurrence: "0 9 * * *",
+    timezone: "America/New_York",
+    created_at: NOW,
+    created_by_username: "e2e",
+    tags: ["ops", "billing"],
+  },
+  {
+    id: "33333333-3333-4333-8333-333333333333",
+    prompt: "Reconcile the invoices",
+    status: "error",
+    created_at: NOW,
+    agent_session_id: "sess-3",
+    expected_duration_minutes: 10,
+  },
+];
+const SLEEPING = [
+  {
+    id: "44444444-4444-4444-8444-444444444444",
+    title: "Wait for the month-end close",
+    prompt: "Wait for the month-end close",
+    status: "paused_awaiting_wake",
+    created_at: NOW,
+    wake_event_key: "month-end-close",
+  },
+];
+
+async function mockTasksPage(page: Page) {
+  await mockChatBoot(page);
+  await page.route("**/api/orchestrator/**", (r: Route) => {
+    const url = new URL(r.request().url());
+    const path = url.pathname.replace("/api/orchestrator", "");
+    if (path === "/me") return r.fulfill({ json: { authenticated: true, username: "e2e" } });
+    if (path === "/stats")
+      return r.fulfill({ json: { pending_tasks: 3, running_tasks: 0, completed_tasks_today: 4, failed_tasks_today: 1 } });
+    if (path === "/config") return r.fulfill({ json: { timezone: "UTC" } });
+    if (path === "/tasks/tags")
+      return r.fulfill({ json: [{ tag: "ops", task_count: 1 }, { tag: "billing", task_count: 1 }] });
+    if (path === "/tasks") {
+      const data = url.searchParams.get("status") === "paused_awaiting_wake" ? SLEEPING : TASKS;
+      return r.fulfill({ json: { data, total: data === SLEEPING ? 1 : 45, limit: 20, offset: 0 } });
+    }
+    return r.fulfill({ json: {} });
+  });
 }
 
 // The Patrols page with one patrol of the person's own, and what the Patrol
@@ -171,5 +244,78 @@ for (const scheme of ["light", "dark"] as const) {
       await expect(page.getByRole("dialog", { name: "Prompt library" }).getByText("Weekly brief").first()).toBeVisible();
       await expectNoViolations(page);
     });
+
+    // Background tasks' task list, on a desktop (the table) and on a phone
+    // (the cards), in each language. Each row and card used to be a button
+    // holding its own tag chips and row actions (nested-interactive), named
+    // "View task …" whatever else it showed, and "Prev" was not a word of
+    // its button's name, "Previous page" (label-content-name-mismatch, WCAG
+    // 2.5.3). axe judges a name against the words shown only where they are
+    // on screen, so the window is tall enough to hold the whole list, and the
+    // spec checks that both rules reached every task's open button and both
+    // page buttons.
+    for (const [view, width] of [["desktop", 1280], ["phone", 390]] as const) {
+      test(`/orchestrator's task list (${view}) has no axe violations in en, es and pt`, async ({ page, context }) => {
+        await loginViaCookie(context);
+        await mockTasksPage(page);
+        await page.setViewportSize({ width, height: 2400 });
+        for (const lang of ["en", "es", "pt"]) {
+          await page.goto(`/orchestrator?lang=${lang}`);
+          // A row on a desktop, a card on a phone (CSS shows one of them).
+          const tasks = page.locator("[data-task-id]").filter({ visible: true });
+          await expect(tasks).toHaveCount(TASKS.length, { timeout: 15_000 });
+          await expect(page.getByTestId("sleeping-task-row")).toHaveCount(SLEEPING.length);
+          await expect(page.locator(".tasks-pagination")).toBeInViewport();
+          const results = await expectNoViolations(page);
+          for (const rule of ["nested-interactive", "label-content-name-mismatch"]) {
+            const checked = passedNodes(results, rule);
+            expect(checked.filter((html) => html.includes('data-testid="task-open"')), `${rule}, ${lang}`).toHaveLength(TASKS.length);
+          }
+          const named = passedNodes(results, "label-content-name-mismatch");
+          for (const id of ["tasks-page-prev", "tasks-page-next"]) {
+            expect(named.filter((html) => html.includes(`data-testid="${id}"`)), `${id}, ${lang}`).toHaveLength(1);
+          }
+        }
+      });
+    }
   });
 }
+
+// The keyboard shortcuts overlay ("?") over /chat. Two things went wrong
+// there that only a rendered page shows: each shortcut's key chips carried an
+// aria-label on a plain <kbd>, an element with no role, where ARIA prohibits
+// the attribute and most screen readers ignore it (axe aria-prohibited-attr);
+// and the list scrolled with nothing in it a keyboard could reach, so a
+// keyboard user could not scroll it (axe scrollable-region-focusable). Both
+// rules are in the WCAG A set this file runs. The list overflows on a desktop
+// window and on a phone, so both widths are checked, in each colour scheme
+// and each interface language (the spoken key names are translated).
+test.describe("keyboard shortcuts overlay", () => {
+  const widths = [
+    { name: "desktop", viewport: { width: 1280, height: 720 } },
+    { name: "phone", viewport: { width: 390, height: 844 } },
+  ];
+  for (const scheme of ["light", "dark"] as const) {
+    for (const width of widths) {
+      test.describe(`${scheme} theme, ${width.name}`, () => {
+        test.use({ colorScheme: scheme, viewport: width.viewport });
+
+        for (const lang of ["en", "es", "pt"]) {
+          test(`${lang}: the overlay over /chat has no axe violations`, async ({ page, context }) => {
+            await loginViaCookie(context);
+            await mockChatBoot(page);
+            await page.goto(`/chat?lang=${lang}`);
+            await expect(page.locator("html")).toHaveAttribute("lang", lang);
+            await expect(page.getByTestId("nav-to-patrols")).toBeAttached({ timeout: 15_000 });
+            await page.keyboard.press("?");
+            const list = page.getByTestId("shortcuts-list");
+            await expect(list).toBeVisible();
+            // The case this guards: a list taller than its box.
+            expect(await list.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
+            await expectNoViolations(page);
+          });
+        }
+      });
+    }
+  }
+});

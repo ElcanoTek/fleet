@@ -256,10 +256,12 @@ func TestIsSelfAddressedOwnerEmail_InteractiveAndPatrolWithContentFile(t *testin
 }
 
 // selfEmailStageStore is a patrol staging store whose conversation has a
-// patrol when patrolled is set, so an approval-resume turn counts as one.
+// patrol when patrolled is set, so an approval-resume turn counts as one. It
+// records the cards armed to resume once settled.
 type selfEmailStageStore struct {
 	patrolRecordStageStore
 	patrolled bool
+	armed     []string
 }
 
 func (s *selfEmailStageStore) ListChatSchedules(context.Context, string, string, bool) ([]store.ChatSchedule, error) {
@@ -267,6 +269,11 @@ func (s *selfEmailStageStore) ListChatSchedules(context.Context, string, string,
 		return []store.ChatSchedule{{ID: "sched_1"}}, nil
 	}
 	return nil, nil
+}
+
+func (s *selfEmailStageStore) ArmApprovalResume(_ context.Context, _, id string, _ bool) (bool, error) {
+	s.armed = append(s.armed, id)
+	return true, nil
 }
 
 // validatorLogBroker answers every call as a passing validate_email_content
@@ -424,6 +431,68 @@ func TestSelfAddressedOwnerEmail_DynamicRemoteAndAutonomousBlockedStageCard(t *t
 				}
 			}
 		}
+	}
+}
+
+// The turn that carries on an administrator's message (ADR-0115) after the
+// owner settles one of its cards is not the owner's patrol, even in a chat
+// that has one. Its email to the owner alone stages a card that names the
+// administrator, whatever the chat's mode, and a card it stages arms no
+// automatic continue its tool did not opt into. The owner's own resume in the
+// same chat still sends that email without a card and arms the card.
+func TestSelfAddressedOwnerEmail_AdminResumeInPatrolChatStagesCard(t *testing.T) {
+	convID := selfEmailWorkspace(t)
+	const admin = "admin@example.com"
+	for _, approval := range []string{
+		store.ConversationApprovalManual,
+		store.ConversationApprovalAuto,
+		store.ConversationApprovalAutonomous,
+	} {
+		for _, tc := range []struct{ tool, args string }{
+			{"mcp_ses_outbound_send_email", selfEmailArgs},
+			{"mcp_ses_outbound_send_template_email", selfTemplateArgs},
+		} {
+			owner, _, _, _ := newSelfEmailStager(convID, agent.InputKindApprovalResume, store.ConversationApprovalManual, true)
+			if got, err := owner.Stage(tc.tool, "call_owner", tc.args); err != nil || got != agentcore.PreApprovedSentinel {
+				t.Fatalf("fixture: the owner's patrol resume %s = (%q, %v), want %q", tc.tool, got, err, agentcore.PreApprovedSentinel)
+			}
+
+			a, st, _, sink := newSelfEmailStager(convID, agent.InputKindApprovalResume, approval, true)
+			a.ctx = withAdminSender(context.Background(), admin)
+			got, err := a.Stage(tc.tool, "call_admin", tc.args)
+			if err != nil {
+				t.Fatalf("%s: %s: Stage error: %v", approval, tc.tool, err)
+			}
+			if got != "ap-new" || st.created == nil || st.created.ToolName != tc.tool {
+				t.Fatalf("%s: the resume of an administrator's message sent %s without a card: got %q", approval, tc.tool, got)
+			}
+			if st.created.AdminEmail != admin {
+				t.Errorf("%s: %s card names administrator %q, want %q", approval, tc.tool, st.created.AdminEmail, admin)
+			}
+			for _, name := range sink.names {
+				if name == "tool.auto_resolved" || name == "tool.action_recorded" {
+					t.Errorf("%s: %s emitted %s", approval, tc.tool, name)
+				}
+			}
+		}
+	}
+
+	// A critical tool that did not opt into critical_tool_resume: the owner's
+	// patrol resume arms its card, the administrator's resume does not.
+	owner, ownerStore, _, _ := newSelfEmailStager(convID, agent.InputKindApprovalResume, store.ConversationApprovalManual, true)
+	if got, err := owner.Stage("mcp_vendor_send_email", "call_owner_vendor", selfEmailArgs); err != nil || got != "ap-new" {
+		t.Fatalf("fixture: the owner's patrol resume vendor send = (%q, %v), want a card", got, err)
+	}
+	if !slices.Equal(ownerStore.armed, []string{"ap-new"}) {
+		t.Fatalf("fixture: the owner's patrol resume armed %v, want [ap-new]", ownerStore.armed)
+	}
+	a, st, _, _ := newSelfEmailStager(convID, agent.InputKindApprovalResume, store.ConversationApprovalManual, true)
+	a.ctx = withAdminSender(context.Background(), admin)
+	if got, err := a.Stage("mcp_vendor_send_email", "call_admin_vendor", selfEmailArgs); err != nil || got != "ap-new" {
+		t.Fatalf("the administrator's resume vendor send = (%q, %v), want a card", got, err)
+	}
+	if len(st.armed) != 0 {
+		t.Errorf("the resume of an administrator's message armed %v to carry on by itself", st.armed)
 	}
 }
 

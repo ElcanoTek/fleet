@@ -114,7 +114,7 @@ Text fields keep spaces as you type; larger text boxes accept several lines.
 The prompt preview preserves those line breaks so you can check what will be
 sent before pressing the card's run button.
 
-### Patrol Launchpad: your first patrol in five steps
+### Patrol Launchpad: your first patrol, step by step
 
 The quickest way to put the assistant on patrol is the **Patrol Launchpad**, a
 guided wizard that takes you from nothing set up to a running patrol. Open it
@@ -125,25 +125,25 @@ first patrol** when you have no patrols yet, and **Use guided setup** in its
 **New patrol** form once you do. Patrols themselves live in Chat — each one is
 a chat that wakes on its schedule — and the Patrols page is where you see
 them all together.
-The Launchpad starts with **Why patrol?**, a four-step Expanding Brain ladder from
+The Launchpad starts with **Why patrol?** (step 1), a four-rung Expanding Brain ladder from
 chatting, to scheduled reports, to patrols that analyze and decide, to letting
 the assistant act on your behalf, plus the trust path:
 start at **Suggest & ask** and turn on **⚡ Auto-approve** in the Patrol bar once
-you trust its calls. **Show me the plan** then lists the five steps before you
-take them:
+you trust its calls. **Show me the plan** opens step 2, which lists the steps
+still ahead, numbered as the Launchpad counts its steps:
 
-1. **Hook up your tools.** Every connector you can use is listed; the ones on
+3. **Hook up your tools.** Every connector you can use is listed; the ones on
    by default for a new chat start ticked, and you tick or untick the rest for
    this patrol. A connector that still needs credentials shows **Set up**, and
    **Connect another tool** opens **Settings → Connections** — both in a new
    tab, and the list refreshes when you come back.
-2. **Set your ground rules.** Pick **Who's on watch** (the workspace default
+4. **Set your ground rules.** Pick **Who's on watch** (the workspace default
    persona unless you choose another, including your own personas), and save
    your **non-negotiables** — tap a suggestion or write your own and press
    **Save**. Each one is saved straight away as a pinned memory, so the
    assistant reads it in every chat, patrols included; edit or delete it later
    in **Settings → Memories**.
-3. **Pick what to watch.** Choose any of **Catch misconfigured deals**,
+5. **Pick what to watch.** Choose any of **Catch misconfigured deals**,
    **Alert when spend drops off**, **Make sure reports get delivered**,
    **Triage my inbox**, **Suggest optimizations**, **Prep me for my day** and
    **Watch my data for anomalies**, and add anything else in your own words.
@@ -157,11 +157,11 @@ take them:
    or permission changes, `git push`, and deployment-blocked actions still
    ask). A note under the choice suggests starting at
    **Suggest & ask** and stepping up later.
-4. **Choose a rhythm.** **Weekday mornings** (8:00, Monday–Friday; the
+6. **Choose a rhythm.** **Weekday mornings** (8:00, Monday–Friday; the
    default), **Twice a workday**, **Every 2 hours**, **Every hour**, **Every
    morning** or **Monday kickoff**, or **Custom schedule** for the full
    schedule builder and time zone (your browser's zone by default).
-5. **Launch.** Review the plan, the patrol's name and **What it does each
+7. **Launch.** Review the plan, the patrol's name and **What it does each
    run** — the instructions the assistant receives every time the patrol
    wakes, pre-written from your answers. **Draft it with AI** asks the
    assistant to write them for you instead; if it cannot, your draft stays.
@@ -181,9 +181,11 @@ except while **Draft it with AI** is writing (up to about 45 seconds) or
 during the few seconds of launching. The first page also has **Maybe later**,
 which closes it too; on the pages after it, **Back** takes its place and goes
 back a page. Your answers stay in that browser tab until you launch, even if
-you close the Launchpad or reload the page; a new tab starts over. A read-only
-account sees the **Why patrol?** page with a note that it cannot save memories
-or start a patrol, and a **Got it** button instead of the rest of the wizard.
+you close the Launchpad or reload the page; a new tab starts over. A
+non-negotiable you have typed but not saved stays while you move between
+pages, until you close the Launchpad. A read-only account sees the
+**Why patrol?** page with a note that it cannot save memories or start a
+patrol, and a **Got it** button instead of the rest of the wizard.
 
 If a launch stops partway, the Launchpad shows which step failed.
 **Back to the plan**, or closing the Launchpad, removes what the launch had
@@ -224,14 +226,19 @@ Click a row to open it:
 - **Each run** shows what the patrol is asked to do every time it wakes;
   **Show full task** expands a long one.
 - **Edit schedule & task** changes the schedule, the task and the label, and
-  **Remove patrol** stops it for good and takes a second click to confirm.
+  **Remove patrol** stops it for good and takes a second click to confirm. An
+  edit you have not saved stays while you open another patrol or search the
+  list; closing its own row discards it. What you have not changed in it
+  shows the patrol as it is now, so a change made elsewhere meanwhile is
+  not undone by your save.
 
 A teammate's patrol is there to read. Its row carries its owner's initial
 and, like every row, **Open chat**; opening the row says whose it is and
 shows its recent runs. Only the person who set a patrol up can run, pause, change or remove it,
 and what it is asked to do each run is shown only to them.
 
-**New patrol**, at the top of the page, opens a form: say what to check and
+**New patrol**, at the top of the page (only its **+** when the bar is too
+narrow for the words), opens a form: say what to check and
 do each run, pick a schedule and an approval mode, optionally give it a
 label, and press **Start patrol**. Under **Runs in**, **A new chat** makes a
 chat for the patrol, named after its label, and **An existing chat** adds the
@@ -342,8 +349,12 @@ width) to open **Patrols & timers**, which lists every patrol and timer
 in the chat with **Run now** and **Pause / Resume**. Expand one to change the
 approval mode, read what it does each run, **Edit schedule & task**, or
 **Remove patrol** (**Cancel timer** for a timer); removing takes a second click
-to confirm, so a patrol is never stopped by one click. **Show bar above
-composer** brings a hidden bar back. The approval mode belongs to the chat, so
+to confirm, so a patrol is never stopped by one click. An edit you have not
+saved stays while you open another patrol or the **New patrol or timer**
+form, until you collapse its card or close **Patrols & timers**; what you
+have not changed in it, the approval mode included, shows the patrol as it
+is now, so a change made elsewhere meanwhile is not undone by your save. **Show bar
+above composer** brings a hidden bar back. The approval mode belongs to the chat, so
 it applies to every patrol in it, and switching a running patrol to
 **Autonomous** from the bar asks you to confirm first.
 Choosing **⚡ Auto-approve** (in Patrols & timers, the Patrol bar, or **Approval
@@ -489,7 +500,7 @@ rail to a strip of icons. Under them:
   the rail at once (see **Searching the rail**, below the table).
 - The **pen** starts a new chat.
 - The **+** opens a menu: **New chat**, **New patrol** (the
-  [Patrol Launchpad](#patrol-launchpad-your-first-patrol-in-five-steps)),
+  [Patrol Launchpad](#patrol-launchpad-your-first-patrol-step-by-step)),
   **New background task**, **New project** and, where your deployment offers
   it, **New sealed chat** (a chat in Lockdown mode).
 
@@ -503,7 +514,7 @@ them are your lists:
 | --- | --- |
 | **Pinned** | What you have chosen to keep at hand: your pinned projects and pinned chats, and any teammate's chat you pinned from its menu, in one list. Your own pinned conversations never expire. With two or more entries, **Reorder** in the heading lets you put them in your own order (see [Ordering your chats](#ordering-your-chats)). |
 | **Projects** | Workspaces with standing instructions, shared learnings, and their own conversations. A project shared with your team carries a team glyph. The first eight are listed; **All N projects** shows the rest and **Show fewer** folds them again. Click a project's name to open its page; the arrow at its left (shown when you point at the row, and always on a touch screen) shows or hides the project's chats in the sidebar; `⋮` opens its menu. A pinned project is listed in **Pinned** instead. See [Memory and projects](#7-memory-and-projects). |
-| **Chats** | Your other chats and, by default, your teammates' shared chats, in one list, most recently active first, under the date headings **Today**, **Yesterday**, **This week** and **Older**. When the list holds teammates' chats or patrol chats, chips above it narrow it to **All**, **Mine**, **Shared** or **Patrols**; a chip appears only when it would change the list. The menu beside the heading holds **Sort** (**Recent activity**, **Newest first** or **Title A–Z**; an A–Z list has no date headings), **Filter by label**, **Select chats…** and **Delete temporary chats…**, which deletes all your temporary chats at once after you confirm. A chat of yours that is not pinned, in a project, shared or on patrol is temporary: it is deleted after a period without activity (90 days by default). For the last part of that period (14 days by default) its row shows the days it has left, and a line under the heading counts the chats about to be deleted; click it to go to the first. Sending a message in a chat starts its period again. Pin a chat, move it into a project or archive it to keep it. |
+| **Chats** | Your other chats and, by default, your teammates' shared chats, in one list, most recently active first, under the date headings **Today**, **Yesterday**, **This week** and **Older**. When the list holds teammates' chats or patrol chats, chips above it narrow it to **All**, **Mine**, **Shared** or **Patrols**; a chip appears only when it would change the list. The menu beside the heading holds **Sort** (**Recent activity**, **Newest first** or **Title A–Z**; an A–Z list has no date headings), **Filter by label**, **Select chats…** and **Delete temporary chats…**, which deletes all your temporary chats at once after you confirm; the confirmation counts any of them still replying (those whose row shows the pulsing dot), as deleting stops those replies. A chat of yours that is not pinned, in a project, shared or on patrol is temporary: it is deleted after a period without activity (90 days by default). For the last part of that period (14 days by default) its row shows the days it has left, and a line under the heading counts the chats about to be deleted; click it to go to the first. Sending a message in a chat starts its period again. Pin a chat, move it into a project or archive it to keep it. |
 | **Team chats** | Conversations shared with you or open in **Multiplayer mode** from teammates. By default they are in **Chats**, among your own, each with its owner's initial; [Customize](#customizing-your-sidebar) can give them a **Team chats** list of their own, or hide them. Each row's `⋮` menu holds **Pin**, **Move to the top** and **Set as start page** (none of them on a read-only **Viewer** account) and **Copy link**. **Pin** moves the chat into your **Pinned** list, for you alone: nothing changes for its owner or for anyone else, and it does not stop the owner's chat from expiring. **Copy link** copies: for a chat shared with your team, the team link, which opens it for anyone on your team; for a chat you were added to in Multiplayer, its chat link, which opens it for the people in it. A Multiplayer chat you take part in also has **Download chat…**. Renaming, filing, archiving and deleting stay with the chat's owner. |
 | **Archived** | At the foot of **Chats**, once you have archived a chat, and collapsed by default. Conversations you have put away but not deleted; open it to bring one back. |
 
@@ -1139,9 +1150,13 @@ connectors by category or view the full directory grouped by category with
 **Show more** / **Show all** pagination. Search by name or keyword to find
 connectors across the directory (or within the selected category); clearing the
 search restores the currently selected view (**Popular**, **All**, or the
-active category), and clicking **Back to Popular** returns to the popular picks. If the
-connector you want is missing, use **Contact Elcano** below the search to
-request it.
+active category), and clicking **Back to Popular** returns to the popular picks. A
+**Set up…** form you have started keeps what you typed while the pills or a
+search show other connectors, apart from an **API key**, an **OAuth client
+secret** or a token, key or password the address itself asks for, which you type
+again; leaving **Settings → Connections** clears it.
+If the connector you want is missing, use **Contact Elcano** below the search
+to request it.
 
 The Tools menu opens with its search field ready: type to filter by a
 connector's name, its description, its category, or the name of one of its
@@ -1338,7 +1353,7 @@ rules below are about the first kind.
 | Email preview | The assistant wants to show you a draft without sending it (with the same **Light** / **Dark** inbox toggle, **Mobile** / **Desktop** size toggle on wide screens, **Show source**, and **Expand full email** / **Collapse email preview** controls). | **Dismiss** — display-only by design |
 | Run this shell command? | A command the platform treats as risky. | **Approve & run** · **Cancel** |
 | Run "Connector studio"? · Run "Playwright browser"? | The assistant wants its built-in browser to type, click, press a key or choose an option on a page, usually while building a connection. The card lists each step in words, names where a password comes from (the form field you filled in) instead of showing it, and when the steps run in a live browser session shows the site the session started on and the site its page is on now, with a note when they differ. The call's own arguments, with the same values hidden, are under **Details**. | **Approve & run** · **Cancel** |
-| Schedule a task | The assistant proposes a scheduled task, usually because you chose **Make a background task…**. See [From chat to a task](#10-from-chat-to-a-task). The card says the schedule in words with its cron; a task made from chat runs in the workspace's default time zone, and a schedule at a time of day says so. | **Approve & schedule** · **Edit** · **Cancel** |
+| Schedule a task | The assistant proposes a scheduled task, usually because you chose **Make a background task…**. See [From chat to a task](#10-from-chat-to-a-task). The card says the schedule in words with its cron, and a schedule at a time of day names the time zone the task will run in: the workspace's default zone for tasks (UTC by default; the Operations Center clock's tooltip names it beside **New tasks default to** when it differs from the server's zone), or the zone a `CRON_TZ=` prefix on its cron names. | **Approve & schedule** · **Edit** · **Cancel** |
 | Change a task | The assistant wants to stop or update an existing scheduled task. A prompt change shows each edit as the text it replaces and the text it becomes, or text added at the end; the rest of the prompt is kept. A full rewrite shows the new prompt (a very long one is shortened on the card, and says so) under a warning that it replaces everything. (The assistant can read a task's current prompt without a card.) | **Approve & stop** or **Approve & update** · **Cancel** |
 | Start a patrol · Set a timer · Change a patrol | The assistant wants to set up a patrol or timer in this chat, or change one (see [In-chat patrols and timers](#in-chat-patrols-and-timers)). The card says it in words: the patrol or timer by name, how often it repeats and in which time zone (for a timer, how long after you approve it goes off), its run limit, and the instructions each run is given. A change names the patrol or timer and shows each setting it changes as before → after. Its instructions are marked unchanged when they are the ones it already has, and as new instructions when they differ. A change does not resume a paused patrol or timer, and the card says so. Unless the assistant asks for a second patrol, a new one takes the place of your patrol in this chat if you have one: approving gives it the new name, instructions, schedule, time zone and run limit, and resumes it if it is paused, so the card shows it as a change of that patrol. The call's own arguments are under **Details**. | **Approve** · **Cancel** |
 | Enable MCP connector? | The assistant needs one or more connected bundled optional MCP connectors that are not yet turned on in this conversation. Approving turns them on for this conversation and continues the reply with their tools mounted (unless the conversation's hourly auto-resume cap or input queue limit has been reached, in which case a notice is posted and the newly enabled tools take effect on your next message); when **Auto-approve** is active in the conversation, the assistant enables connected bundled optional connectors without stopping on a card and continues automatically when within those limits. | **Approve & continue** · **Decline** |
@@ -1584,7 +1599,7 @@ footer of any reply to keep what the assistant just said, without composing a
 after a turn, marked **Proposed** in the manager until you accept them. Nothing
 enters memory without your say-so except what you typed yourself.
 
-Open **Memories** from **More options** (`•••`) in the composer or under **Settings → Memories**. Inside a project chat, the manager has two tabs, **My memory** and **Team learnings**. Each memory
+Open **Memories** from **More options** (`•••`) in the composer or under **Settings → Memories**. Inside a project chat, the manager has two tabs, **My memory** and **Team learnings**; a team learning you are writing or editing stays while you look at **My memory**, until you close **Memories**. Each memory
 shows where it came from (**Manual**, **Saved from chat**, or **Auto-extracted
 from chat**) and offers these actions:
 
@@ -1704,8 +1719,8 @@ in place. Here is everything in it, in order.
 | **Share…** | Opens the share dialog: sharing with your team first, then **Share outside your team** (a public link). See [Sharing with your team](#sharing-with-your-team). |
 | **Download chat…** | Export the conversation in one of three formats: **Web page**, which opens in any browser, looks like the chat, and prints to PDF; **Text document**, for pasting into email, Word, or Docs; or **Raw data**, the complete record for developers. **Include the agent's work** adds the tool calls, results, and reasoning; it is off by default so a long chat downloads as the conversation, not its machinery. |
 | **Transfer ownership…** | Hand the chat to someone else; see **Transferring a chat** under [Sharing with your team](#sharing-with-your-team). Not offered on a sealed chat. |
-| **Archive** | Put it away without deleting it. Archived conversations never expire and can be unarchived from **Archived**, at the foot of the **Chats** list. Archiving pauses the chat's patrols and timers and cancels a prefilled form's Autonomous countdown, so a chat nobody is reading stops running; the patrols and timers stay paused when you unarchive it, until you resume them from the Patrol bar. Archiving a chat shared with your team stops sharing it (it asks first, with the number of shared files); unarchived, it comes back as **Only you**. An archived chat can't be shared with your team; unarchive it first. |
-| **Delete…** | Remove the conversation and everything it produced. There is a confirmation, and no undo. For a chat shared with your team, the confirmation says what the team loses; teammates who branched it keep their copies. If the chat has a patrol or timer, the confirmation says that it stops too. |
+| **Archive** | Put it away without deleting it. Archived conversations never expire and can be unarchived from **Archived**, at the foot of the **Chats** list. Archiving pauses the chat's patrols and timers and cancels a prefilled form's Autonomous countdown, so a chat nobody is reading stops running; the patrols and timers stay paused when you unarchive it, until you resume them from the Patrol bar. A reply still being written when you archive the chat is not stopped: it finishes in the archived chat (press **Stop** first to end it). A teammate's reply in a Multiplayer chat is the exception: archiving ends their access, and their reply stops with it. Archiving a chat shared with your team stops sharing it (it asks first, with the number of shared files); unarchived, it comes back as **Only you**. An archived chat can't be shared with your team; unarchive it first. |
+| **Delete…** | Remove the conversation and everything it produced. There is a confirmation, and no undo. For a chat shared with your team, the confirmation says what the team loses; teammates who branched it keep their copies. If the chat has a patrol or timer, the confirmation says that it stops too. Deleting also stops a reply still being written in the chat; when its row shows the pulsing dot of a reply in progress, the confirmation says so. |
 
 To pin, label or delete several conversations at once, choose **Select
 chats…** in the menu beside the **Chats** heading. Tick the chats you mean,
@@ -1714,7 +1729,8 @@ then use the bar at the foot of the rail: **Pin selected**, **Add label**,
 includes chats shared with your team, the delete confirmation says how many,
 and that the team loses them and their shared files; teammates who branched
 them keep their copies. If any of them has a patrol or timer, the confirmation
-says that it stops too.
+says that it stops too; if any are still replying (those whose row shows the
+pulsing dot), it says how many, and that those replies stop.
 
 > **What expires, and when.** An unpinned conversation that is not in a project,
 > not archived, not shared, and has no patrol or timer is temporary: it is
@@ -1995,7 +2011,8 @@ under the form shows exactly what it will insert. An optional text, number or
 date field you leave empty is left out of the prompt, so there are no
 placeholders to hunt down afterwards. The finished prompt lands in
 your draft like any other, ready to read, change or attach files to before you
-send it. **Insert raw prompt** inserts the template with its `{placeholders}`
+send it. What you type into a form stays while you look at other entries,
+until you close the library or leave **Settings → Prompts**. **Insert raw prompt** inserts the template with its `{placeholders}`
 instead, if you would rather fill it in by hand.
 
 ### Creating and editing
@@ -2053,6 +2070,9 @@ template's own questions it can ask who the email goes to and how it looks:
   form takes on the look as you pick it. **Custom colors** lets you pick a
   client's header and accent colors instead, and **Recently used** brings back
   the looks you used last, so you set a client's colors once.
+
+Your answers stay while you go **Back to the rules** or look at another
+template, until you close **Email templates**.
 
 Then choose **Use prompt**. Like a library prompt, this
 only puts a request in your draft; nothing is written or sent until you send

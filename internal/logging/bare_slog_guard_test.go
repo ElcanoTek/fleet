@@ -54,6 +54,7 @@ var bareSlogAllowed = map[string]string{
 	"cmd/fleet.warnIfNoAdminKey":                        reasonBoot,
 	"cmd/fleet.warnUncategorizedConnectors":             reasonBoot,
 	"cmd/fleet.warnUndeclaredContextWindow":             reasonBoot,
+	"cmd/fleet.warnUnloadableTaskTimezone":              reasonBoot,
 	"cmd/fleet.wireA2A":                                 reasonBoot,
 	"cmd/fleet.appendNotifySettingsOption":              reasonBoot,
 	"cmd/fleet.appendWorkspaceSettingsOption":           reasonBoot,
