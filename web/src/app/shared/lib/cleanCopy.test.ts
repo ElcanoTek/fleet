@@ -540,4 +540,38 @@ describe("cleanCopy", () => {
       '<a href="https://fleet.example/report.pdf">Report</a>',
     );
   });
+
+  it("preserves zero-based ordered-list numbering", () => {
+    const ol = document.createElement("ol");
+    ol.setAttribute("start", "0");
+    const li0 = document.createElement("li");
+    li0.textContent = "Initialize";
+    const li1 = document.createElement("li");
+    li1.textContent = "Run";
+    ol.append(li0, li1);
+    document.body.appendChild(ol);
+
+    const payload = buildCleanClipboardPayload(selectNodeContents(ol));
+    expect(payload).toEqual({
+      plain: "0. Initialize\n1. Run",
+      html: '<ol start="0"><li>Initialize</li><li>Run</li></ol>',
+    });
+  });
+
+  it("excludes collapsed <details> bodies while keeping their summary", () => {
+    const wrap = document.createElement("div");
+    const details = document.createElement("details");
+    const summary = document.createElement("summary");
+    summary.textContent = "Tool call: list_deals";
+    const body = document.createElement("pre");
+    body.textContent = '{"secret_arg": "hidden"}';
+    details.append(summary, body);
+    wrap.appendChild(details);
+    document.body.appendChild(wrap);
+
+    const payload = buildCleanClipboardPayload(selectNodeContents(wrap));
+    expect(payload?.plain).toBe("Tool call: list_deals");
+    expect(payload?.plain).not.toContain("hidden");
+    expect(payload?.html).toBeNull();
+  });
 });

@@ -162,6 +162,11 @@ function isPositiveIntAboveOne(value: string | null): value is string {
   return /^[1-9]\d*$/.test(value) && value !== "1";
 }
 
+function isOrderedListStart(value: string | null): value is string {
+  if (!value) return false;
+  return /^(0|[1-9]\d*)$/.test(value) && value !== "1";
+}
+
 function hasBlockChild(nodes: Node[]): boolean {
   for (const n of nodes) {
     if (n.nodeType === Node.ELEMENT_NODE) {
@@ -312,9 +317,16 @@ function sanitizeNode(
   const nextInsideLink =
     insideLink || (tag === "a" && resolveSafeHref(el.getAttribute("href")) !== null);
 
+  // For closed <details> (e.g. collapsed tool rows in AdminTranscript), only
+  // traverse direct <summary> children so collapsed payloads are never copied.
+  const childrenToVisit =
+    tag === "details" && !el.hasAttribute("open")
+      ? Array.from(el.children).filter((c) => c.tagName.toLowerCase() === "summary")
+      : Array.from(el.childNodes);
+
   const sanitizedChildren: Node[] = [];
   let prevWasBr = false;
-  for (const child of Array.from(el.childNodes)) {
+  for (const child of childrenToVisit) {
     const nextNodes = sanitizeNode(
       child,
       doc,
@@ -361,7 +373,7 @@ function sanitizeNode(
     const cleanEl = doc.createElement(tag);
     if (tag === "ol") {
       const start = el.getAttribute("start");
-      if (isPositiveIntAboveOne(start)) cleanEl.setAttribute("start", start);
+      if (isOrderedListStart(start)) cleanEl.setAttribute("start", start);
     }
     for (const c of sanitizedChildren) cleanEl.appendChild(c);
     return [cleanEl];
@@ -381,7 +393,7 @@ function sanitizeNode(
 
 function computePartialOrderedListStart(listAncestor: Element, range: Range | null): number {
   const baseAttr = Number.parseInt(listAncestor.getAttribute("start") ?? "1", 10);
-  const baseStart = Number.isFinite(baseAttr) && baseAttr > 0 ? baseAttr : 1;
+  const baseStart = Number.isFinite(baseAttr) && baseAttr >= 0 ? baseAttr : 1;
   if (!range) return baseStart;
 
   let firstLi: Element | null = null;
@@ -493,7 +505,7 @@ function wrapOrphanedStructure(
     const list = doc.createElement(listTag);
     if (listTag === "ol" && listAncestor) {
       const effectiveStart = computePartialOrderedListStart(listAncestor, range);
-      if (effectiveStart > 1) list.setAttribute("start", String(effectiveStart));
+      if (effectiveStart !== 1) list.setAttribute("start", String(effectiveStart));
     }
     while (container.firstChild) list.appendChild(container.firstChild);
     container.appendChild(list);
@@ -557,7 +569,7 @@ function serializePlainText(root: Node): string {
   const serializeList = (list: Element, depth: number): string => {
     const isOrdered = list.tagName.toLowerCase() === "ol";
     const startAttr = Number.parseInt(list.getAttribute("start") ?? "1", 10);
-    let idx = Number.isFinite(startAttr) && startAttr > 0 ? startAttr : 1;
+    let idx = Number.isFinite(startAttr) && startAttr >= 0 ? startAttr : 1;
     const indent = "  ".repeat(depth);
     const lines: string[] = [];
 
