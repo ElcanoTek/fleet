@@ -146,6 +146,65 @@ func TestReplyToEmailEvent_DeliversOnlyToTheSender(t *testing.T) {
 	}
 }
 
+// TestNotify_EmailDeliversToTheRecipientList: the task-event email goes over
+// SMTP to exactly the deployment-wide EmailTo list, as one multipart message
+// carrying both the plain-text and the HTML part, under a subject whose CR/LF
+// (from the task name) cannot start a header of its own.
+func TestNotify_EmailDeliversToTheRecipientList(t *testing.T) {
+	srv := newFakeSMTP(t)
+	host, port := srv.hostPort()
+	n := New(Config{
+		SMTPHost: host, SMTPPort: port, SMTPFrom: "fleet@example.com",
+		EmailTo: []string{"ops@example.com", "lead@example.com"}, On: []string{"failure"}, Retries: -1,
+	})
+	ev := sampleEvent()
+	ev.Status = StatusFailure
+	ev.Name = "nightly report\r\nBcc: x@evil"
+	if err := n.Notify(context.Background(), ev); err != nil {
+		t.Fatalf("Notify: %v", err)
+	}
+	msgs := srv.messages()
+	if len(msgs) != 1 {
+		t.Fatalf("delivered %d messages, want 1", len(msgs))
+	}
+	m := msgs[0]
+	if m.from != "fleet@example.com" || strings.Join(m.rcpt, ",") != "ops@example.com,lead@example.com" {
+		t.Fatalf("envelope from=%q rcpt=%q, want the EmailTo list", m.from, m.rcpt)
+	}
+	for _, want := range []string{
+		"To: ops@example.com, lead@example.com\r\n",
+		"Subject: Fleet task failure: nightly report  Bcc: x@evil\r\n",
+		"Content-Type: multipart/alternative;",
+		"Content-Type: text/plain; charset=\"utf-8\"",
+		"Content-Type: text/html; charset=\"utf-8\"",
+		"ID: " + ev.TaskID,
+	} {
+		if !strings.Contains(m.data, want) {
+			t.Errorf("message missing %q:\n%s", want, m.data)
+		}
+	}
+	// The body may carry the name as written; the header block may not.
+	headers, _, _ := strings.Cut(m.data, "\r\n\r\n")
+	if strings.Contains(headers, "\r\nBcc:") {
+		t.Errorf("the task name started a header line:\n%s", headers)
+	}
+}
+
+// TestReplyToEmailEvent_RefusesACRLFRecipient: a sender address carrying CR/LF
+// is refused before any connection, so it can never add an envelope command.
+func TestReplyToEmailEvent_RefusesACRLFRecipient(t *testing.T) {
+	srv := newFakeSMTP(t)
+	host, port := srv.hostPort()
+	n := New(Config{SMTPHost: host, SMTPPort: port, SMTPFrom: "fleet@example.com", Retries: -1})
+	err := n.ReplyToEmailEvent(context.Background(), "sender@example.com\r\nRCPT TO:<x@evil>", "s", "body", "")
+	if err == nil {
+		t.Fatal("a CR/LF recipient was accepted")
+	}
+	if got := srv.messages(); len(got) != 0 {
+		t.Fatalf("the server received %d messages, want none", len(got))
+	}
+}
+
 // silentSMTP listens on loopback and accepts one connection that it holds
 // open without ever sending the 220 greeting.
 func silentSMTP(t *testing.T) Config {

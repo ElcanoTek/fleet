@@ -2832,7 +2832,7 @@ export interface paths {
         put?: never;
         /**
          * Re-run a task once now (a new task copied from this one, optional overrides).
-         * @description The copy belongs to the calling user. A caller with no user behind it (the admin API key or a scoped API key) gives the copy the source's owner (created_by) instead — and, for the admin key, the source's authorizing key — so the copy resolves the same hosted connections and sends its runs' browser push notifications to the same owner as the task it was copied from. By default the copy joins the source's lineage (its per-job workspace directory); overrides.new_lineage starts a job of its own. The copy's effective mcp_selection must resolve: a server that is neither in the active bundle catalog nor among the copy owner's hosted connections is a 400 carrying the message its run would have dead-lettered with. Allowed for the task's creator (the user or API key that created it) or an admin, because a copy made by a key runs as the source's owner; view_all_logs reads a task but does not copy it (403).
+         * @description The copy belongs to the calling user. A caller with no user behind it (the admin API key or a scoped API key) gives the copy the source's owner (created_by) instead — and, for the admin key, the source's authorizing key — so the copy resolves the same hosted connections and sends its runs' browser push notifications to the same owner as the task it was copied from. By default the copy joins the source's lineage (its per-job workspace directory, and the unit an operator's `fleet sweep pause --task` parks); overrides.new_lineage starts a job of its own. The copy's effective mcp_selection must resolve: a server that is neither in the active bundle catalog nor among the copy owner's hosted connections is a 400 carrying the message its run would have dead-lettered with. Allowed for the task's creator (the user or API key that created it) or an admin, because a copy made by a key runs as the source's owner; view_all_logs reads a task but does not copy it (403).
          */
         post: {
             parameters: {
@@ -2886,7 +2886,7 @@ export interface paths {
                             carry_context?: boolean;
                             private_emails?: boolean;
                             instruction_self_improve?: boolean;
-                            /** @description true gives the copy a lineage of its own (its own per-job workspace directory) — use it when the copy is a different job. Omitted / false joins the source's lineage, which Resubmit with changes relies on. */
+                            /** @description true gives the copy a lineage of its own: its own per-job workspace directory, and an operator's `fleet sweep pause --task` on the source no longer parks it — use it when the copy is a different job. Omitted / false joins the source's lineage, which Resubmit with changes relies on. */
                             new_lineage?: boolean;
                         };
                     };

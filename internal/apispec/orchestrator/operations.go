@@ -554,7 +554,8 @@ var Operations = map[string]apispec.Operation{
 			"authorizing key — so the copy resolves the same hosted connections and" +
 			" sends its runs' browser push notifications to the same owner as the " +
 			"task it was copied from. By default the copy joins the source's lineage " +
-			"(its per-job workspace directory); overrides.new_lineage starts a job " +
+			"(its per-job workspace directory, and the unit an operator's " +
+			"`fleet sweep pause --task` parks); overrides.new_lineage starts a job " +
 			"of its own. The copy's effective mcp_selection must resolve: a server " +
 			"that is neither in the active bundle catalog nor among the copy " +
 			"owner's hosted connections is a 400 carrying the message its run would" +
@@ -636,9 +637,10 @@ var Operations = map[string]apispec.Operation{
 				apispec.Prop("instruction_self_improve", apispec.Typed("boolean")),
 				apispec.Prop("new_lineage", &apispec.Schema{
 					Type: "boolean",
-					Description: "true gives the copy a lineage of its own (its own per-job workspace " +
-						"directory) — use it when the copy is a different job. Omitted / false " +
-						"joins the source's lineage, which Resubmit with changes relies on.",
+					Description: "true gives the copy a lineage of its own: its own per-job workspace " +
+						"directory, and an operator's `fleet sweep pause --task` on the source " +
+						"no longer parks it — use it when the copy is a different job. Omitted / " +
+						"false joins the source's lineage, which Resubmit with changes relies on.",
 				}),
 			)),
 		))}},
@@ -678,9 +680,8 @@ var Operations = map[string]apispec.Operation{
 		Description: "Sets created_by — whose hosted connections the task's runs resolve, " +
 			"who receives its runs' browser push notifications, and who may read " +
 			"and edit it as its creator — on the task, on every unfinished later " +
-			"occurrence of its " +
-			"recurrence chain, and on the chain's last occurrence (the chain " +
-			"continues from it: a pending spawn or a replay of a parked " +
+			"occurrence of its recurrence chain, and on the chain's last occurrence " +
+			"(the chain continues from it: a pending spawn or a replay of a parked " +
 			"dead-letter). The chain is followed through previous_occurrence_id, " +
 			"not lineage_id, so other jobs copied from the same source keep their " +
 			"owner; occurrences spawned afterwards inherit the new owner, and " +
