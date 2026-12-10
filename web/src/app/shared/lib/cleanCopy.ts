@@ -1,0 +1,541 @@
+// cleanCopy — strip Fleet's theme/surface CSS and UI chrome when copying from
+// chat transcripts so pasting into Teams, Outlook, Word, or Docs keeps clean
+// structure (bold, lists, tables, links) without background highlights, dark/light
+// text color bleed, font overrides, or stray Copy/toolbar buttons.
+
+const SKIP_TAGS = new Set([
+  "button",
+  "svg",
+  "style",
+  "script",
+  "noscript",
+  "template",
+  "iframe",
+  "object",
+  "embed",
+  "canvas",
+  "textarea",
+  "select",
+  "img",
+]);
+
+const SKIP_CLASSES = [
+  "assistant-markdown-pre-toolbar",
+  "diff-block-toolbar",
+  "reply-actions",
+  "sr-only",
+];
+
+const BLOCK_TAGS = new Set([
+  "p",
+  "h1",
+  "h2",
+  "h3",
+  "h4",
+  "h5",
+  "h6",
+  "ul",
+  "ol",
+  "li",
+  "blockquote",
+  "pre",
+  "hr",
+  "table",
+  "thead",
+  "tbody",
+  "tfoot",
+  "tr",
+  "th",
+  "td",
+]);
+
+const INLINE_TAGS = new Set([
+  "strong",
+  "b",
+  "em",
+  "i",
+  "u",
+  "s",
+  "del",
+  "code",
+  "a",
+  "br",
+  "sub",
+  "sup",
+]);
+
+const ALLOWED_TAGS = new Set([...BLOCK_TAGS, ...INLINE_TAGS]);
+
+const UNWRAPPED_BLOCK_TAGS = new Set([
+  "div",
+  "article",
+  "section",
+  "main",
+  "header",
+  "footer",
+  "aside",
+  "figure",
+  "figcaption",
+  "dl",
+  "dt",
+  "dd",
+]);
+
+const RICH_FORMATTING_TAGS = new Set([
+  "strong",
+  "b",
+  "em",
+  "i",
+  "u",
+  "s",
+  "del",
+  "a",
+  "ul",
+  "ol",
+  "li",
+  "h1",
+  "h2",
+  "h3",
+  "h4",
+  "h5",
+  "h6",
+  "blockquote",
+  "pre",
+  "code",
+  "table",
+  "hr",
+  "sub",
+  "sup",
+  "br",
+]);
+
+const VOID_ALLOWED_TAGS = new Set(["br", "hr"]);
+
+const ALLOWED_LINK_PROTOCOLS = new Set(["http:", "https:", "mailto:"]);
+
+function shouldSkipElement(el: Element): boolean {
+  const tag = el.tagName.toLowerCase();
+  if (SKIP_TAGS.has(tag)) return true;
+  if (el.hasAttribute("hidden")) return true;
+  if (el.getAttribute("aria-hidden") === "true") return true;
+  if (el.getAttribute("role") === "button") return true;
+  for (const cls of SKIP_CLASSES) {
+    if (el.classList.contains(cls)) return true;
+  }
+  return false;
+}
+
+function resolveSafeHref(rawHref: string | null): string | null {
+  if (!rawHref) return null;
+  const trimmed = rawHref.trim();
+  if (!trimmed) return null;
+  try {
+    const base =
+      typeof window !== "undefined" &&
+      window.location &&
+      (window.location.protocol === "http:" || window.location.protocol === "https:")
+        ? window.location.href
+        : undefined;
+    const parsed = base ? new URL(trimmed, base) : new URL(trimmed);
+    if (!ALLOWED_LINK_PROTOCOLS.has(parsed.protocol)) return null;
+    return parsed.href;
+  } catch {
+    return null;
+  }
+}
+
+function isPositiveIntAboveOne(value: string | null): value is string {
+  if (!value) return false;
+  return /^[1-9]\d*$/.test(value) && value !== "1";
+}
+
+function hasBlockChild(nodes: Node[]): boolean {
+  for (const n of nodes) {
+    if (n.nodeType === Node.ELEMENT_NODE) {
+      const tag = (n as Element).tagName.toLowerCase();
+      if (BLOCK_TAGS.has(tag)) return true;
+    }
+  }
+  return false;
+}
+
+function hasNonWhitespaceContent(nodes: Node[]): boolean {
+  for (const n of nodes) {
+    if (n.nodeType === Node.TEXT_NODE) {
+      if ((n.textContent ?? "").length > 0) return true;
+    } else if (n.nodeType === Node.ELEMENT_NODE) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function sanitizeNode(node: Node, doc: Document, insideBlockText: boolean): Node[] {
+  if (node.nodeType === Node.TEXT_NODE) {
+    const text = node.textContent ?? "";
+    return text.length > 0 ? [doc.createTextNode(text)] : [];
+  }
+  if (node.nodeType !== Node.ELEMENT_NODE) {
+    return [];
+  }
+
+  const el = node as Element;
+  const tag = el.tagName.toLowerCase();
+
+  if (tag === "input") {
+    if (el.getAttribute("type")?.toLowerCase() === "checkbox") {
+      const checked = (el as HTMLInputElement).checked || el.hasAttribute("checked");
+      return [doc.createTextNode(checked ? "[x] " : "[ ] ")];
+    }
+    return [];
+  }
+
+  if (shouldSkipElement(el)) {
+    return [];
+  }
+
+  if (VOID_ALLOWED_TAGS.has(tag)) {
+    return [doc.createElement(tag)];
+  }
+
+  const nextInsideBlockText =
+    insideBlockText ||
+    tag === "p" ||
+    tag === "li" ||
+    tag === "td" ||
+    tag === "th" ||
+    tag === "pre" ||
+    /^h[1-6]$/.test(tag);
+
+  const sanitizedChildren: Node[] = [];
+  for (const child of Array.from(el.childNodes)) {
+    sanitizedChildren.push(...sanitizeNode(child, doc, nextInsideBlockText));
+  }
+
+  if (!hasNonWhitespaceContent(sanitizedChildren)) {
+    return [];
+  }
+
+  if (tag === "a") {
+    const safeHref = resolveSafeHref(el.getAttribute("href"));
+    if (!safeHref) {
+      return sanitizedChildren;
+    }
+    const cleanA = doc.createElement("a");
+    cleanA.setAttribute("href", safeHref);
+    for (const c of sanitizedChildren) cleanA.appendChild(c);
+    return [cleanA];
+  }
+
+  if (ALLOWED_TAGS.has(tag)) {
+    const cleanEl = doc.createElement(tag);
+    if (tag === "ol") {
+      const start = el.getAttribute("start");
+      if (isPositiveIntAboveOne(start)) cleanEl.setAttribute("start", start);
+    }
+    if (tag === "td" || tag === "th") {
+      const colspan = el.getAttribute("colspan");
+      const rowspan = el.getAttribute("rowspan");
+      if (isPositiveIntAboveOne(colspan)) cleanEl.setAttribute("colspan", colspan);
+      if (isPositiveIntAboveOne(rowspan)) cleanEl.setAttribute("rowspan", rowspan);
+    }
+    for (const c of sanitizedChildren) cleanEl.appendChild(c);
+    return [cleanEl];
+  }
+
+  // Unwrapped block containers (<div>, <article>, <section>, …): if they hold
+  // inline content at top level, keep them as <p> so adjacent blocks (such as
+  // two messages or a user bubble + assistant reply) do not run together.
+  if (UNWRAPPED_BLOCK_TAGS.has(tag) && !insideBlockText && !hasBlockChild(sanitizedChildren)) {
+    const p = doc.createElement("p");
+    for (const c of sanitizedChildren) p.appendChild(c);
+    return [p];
+  }
+
+  return sanitizedChildren;
+}
+
+function wrapOrphanedStructure(container: HTMLElement, ancestor: Node | null, doc: Document): void {
+  const elements = Array.from(container.children);
+  if (elements.length === 0) return;
+
+  const ancestorEl =
+    ancestor?.nodeType === Node.ELEMENT_NODE
+      ? (ancestor as Element)
+      : ancestor?.parentElement ?? null;
+
+  // Partial selection of list items (<li>...</li>) -> wrap in <ul> or <ol>.
+  if (elements.every((el) => el.tagName.toLowerCase() === "li")) {
+    const listAncestor = ancestorEl?.closest("ul, ol");
+    const listTag = listAncestor?.tagName.toLowerCase() === "ol" ? "ol" : "ul";
+    const list = doc.createElement(listTag);
+    if (listTag === "ol" && listAncestor) {
+      const start = listAncestor.getAttribute("start");
+      if (isPositiveIntAboveOne(start)) list.setAttribute("start", start);
+    }
+    while (container.firstChild) list.appendChild(container.firstChild);
+    container.appendChild(list);
+    return;
+  }
+
+  // Partial or full inner selection of table sections (<thead>/<tbody>/<tfoot>)
+  // -> wrap in <table>...</table>.
+  if (
+    elements.every((el) => {
+      const t = el.tagName.toLowerCase();
+      return t === "thead" || t === "tbody" || t === "tfoot";
+    })
+  ) {
+    const table = doc.createElement("table");
+    while (container.firstChild) table.appendChild(container.firstChild);
+    container.appendChild(table);
+    return;
+  }
+
+  // Partial selection of table rows or cells -> wrap in <table><tbody>...
+  if (elements.every((el) => el.tagName.toLowerCase() === "tr")) {
+    const table = doc.createElement("table");
+    const tbody = doc.createElement("tbody");
+    while (container.firstChild) tbody.appendChild(container.firstChild);
+    table.appendChild(tbody);
+    container.appendChild(table);
+    return;
+  }
+
+  if (elements.every((el) => el.tagName.toLowerCase() === "td" || el.tagName.toLowerCase() === "th")) {
+    const table = doc.createElement("table");
+    const tbody = doc.createElement("tbody");
+    const tr = doc.createElement("tr");
+    while (container.firstChild) tr.appendChild(container.firstChild);
+    tbody.appendChild(tr);
+    table.appendChild(tbody);
+    container.appendChild(table);
+  }
+}
+
+function hasRichFormatting(root: HTMLElement): boolean {
+  let paragraphCount = 0;
+  const walk = (node: Node): boolean => {
+    for (const child of Array.from(node.childNodes)) {
+      if (child.nodeType !== Node.ELEMENT_NODE) continue;
+      const tag = (child as Element).tagName.toLowerCase();
+      if (RICH_FORMATTING_TAGS.has(tag)) return true;
+      if (tag === "p") {
+        paragraphCount += 1;
+        if (paragraphCount > 1) return true;
+      }
+      if (walk(child)) return true;
+    }
+    return false;
+  };
+  return walk(root);
+}
+
+function serializePlainText(root: Node): string {
+  const serializeList = (list: Element, depth: number): string => {
+    const isOrdered = list.tagName.toLowerCase() === "ol";
+    const startAttr = Number.parseInt(list.getAttribute("start") ?? "1", 10);
+    let idx = Number.isFinite(startAttr) && startAttr > 0 ? startAttr : 1;
+    const indent = "  ".repeat(depth);
+    const lines: string[] = [];
+
+    for (const child of Array.from(list.children)) {
+      if (child.tagName.toLowerCase() !== "li") continue;
+      const marker = isOrdered ? `${idx}. ` : "- ";
+      idx += 1;
+
+      const inlineParts: string[] = [];
+      const nestedLists: string[] = [];
+      for (const liChild of Array.from(child.childNodes)) {
+        if (
+          liChild.nodeType === Node.ELEMENT_NODE &&
+          ((liChild as Element).tagName.toLowerCase() === "ul" ||
+            (liChild as Element).tagName.toLowerCase() === "ol")
+        ) {
+          nestedLists.push(serializeList(liChild as Element, depth + 1));
+        } else {
+          inlineParts.push(serializeInline(liChild));
+        }
+      }
+      const itemText = inlineParts.join("").trim();
+      if (itemText) lines.push(`${indent}${marker}${itemText}`);
+      for (const nested of nestedLists) {
+        if (nested) lines.push(nested);
+      }
+    }
+    return lines.join("\n");
+  };
+
+  const serializeTable = (table: Element): string => {
+    const rows: string[] = [];
+    for (const tr of Array.from(table.querySelectorAll("tr"))) {
+      const cells = Array.from(tr.children)
+        .filter((c) => {
+          const t = c.tagName.toLowerCase();
+          return t === "td" || t === "th";
+        })
+        .map((c) => serializeInline(c).replace(/\s+/g, " ").trim());
+      if (cells.length > 0) rows.push(cells.join("\t"));
+    }
+    return rows.join("\n");
+  };
+
+  const serializeInline = (node: Node): string => {
+    if (node.nodeType === Node.TEXT_NODE) return node.textContent ?? "";
+    if (node.nodeType !== Node.ELEMENT_NODE) return "";
+    const el = node as Element;
+    const tag = el.tagName.toLowerCase();
+    if (tag === "br") return "\n";
+    if (tag === "hr") return "---";
+    if (tag === "pre") return el.textContent ?? "";
+    if (tag === "ul" || tag === "ol") return serializeList(el, 0);
+    if (tag === "table") return serializeTable(el);
+    let out = "";
+    for (const child of Array.from(el.childNodes)) {
+      out += serializeInline(child);
+    }
+    return out;
+  };
+
+  const blocks: string[] = [];
+  let inlineBuffer = "";
+  const flushInline = () => {
+    if (inlineBuffer.length > 0) {
+      blocks.push(inlineBuffer);
+      inlineBuffer = "";
+    }
+  };
+
+  for (const child of Array.from(root.childNodes)) {
+    if (child.nodeType === Node.TEXT_NODE) {
+      inlineBuffer += child.textContent ?? "";
+      continue;
+    }
+    if (child.nodeType !== Node.ELEMENT_NODE) continue;
+    const el = child as Element;
+    const tag = el.tagName.toLowerCase();
+    if (BLOCK_TAGS.has(tag)) {
+      flushInline();
+      let blockText = "";
+      if (tag === "ul" || tag === "ol") {
+        blockText = serializeList(el, 0);
+      } else if (tag === "table") {
+        blockText = serializeTable(el);
+      } else if (tag === "pre") {
+        blockText = (el.textContent ?? "").replace(/\n$/, "");
+      } else if (tag === "hr") {
+        blockText = "---";
+      } else if (tag === "blockquote") {
+        blockText = serializePlainText(el);
+      } else {
+        blockText = serializeInline(el);
+      }
+      if (blockText.length > 0) blocks.push(blockText);
+    } else {
+      inlineBuffer += serializeInline(el);
+    }
+  }
+  flushInline();
+
+  // If the selection is a single inline fragment, preserve it verbatim; for
+  // multi-block selections join blocks with blank lines.
+  if (blocks.length <= 1) return blocks[0] ?? "";
+  return blocks.join("\n\n");
+}
+
+function buildSanitizedContainer(fragment: DocumentFragment, ancestor: Node | null, doc: Document): HTMLElement {
+  const container = doc.createElement("div");
+  for (const child of Array.from(fragment.childNodes)) {
+    for (const clean of sanitizeNode(child, doc, false)) {
+      container.appendChild(clean);
+    }
+  }
+  wrapOrphanedStructure(container, ancestor, doc);
+  return container;
+}
+
+/**
+ * Serialize a rendered markdown element (such as an assistant reply body) into
+ * clean, style-free semantic HTML suitable for `ClipboardItem("text/html")`.
+ * Returns `null` when the content has no rich formatting or is empty.
+ */
+export function serializeElementForClipboard(element: Element): string | null {
+  const doc = element.ownerDocument;
+  const fragment = doc.createDocumentFragment();
+  for (const child of Array.from(element.childNodes)) {
+    fragment.appendChild(child.cloneNode(true));
+  }
+  const container = buildSanitizedContainer(fragment, element, doc);
+  if (!hasRichFormatting(container)) return null;
+  const html = container.innerHTML.trim();
+  return html.length > 0 ? html : null;
+}
+
+/**
+ * Build a clean `{ plain, html }` clipboard payload from the active browser
+ * selection. `html` is `null` when the selection has no rich formatting, so
+ * plain-text selections paste with the destination app's native styling.
+ */
+export function buildCleanClipboardPayload(
+  selection: Selection,
+  doc: Document = document,
+): { plain: string; html: string | null } | null {
+  if (selection.isCollapsed || selection.rangeCount === 0) return null;
+
+  const fragment = doc.createDocumentFragment();
+  let commonAncestor: Node | null = null;
+
+  for (let i = 0; i < selection.rangeCount; i++) {
+    const range = selection.getRangeAt(i);
+    if (range.collapsed) continue;
+    if (i === 0) commonAncestor = range.commonAncestorContainer;
+    fragment.appendChild(range.cloneContents());
+  }
+
+  if (fragment.childNodes.length === 0) return null;
+
+  const container = buildSanitizedContainer(fragment, commonAncestor, doc);
+  const plain = serializePlainText(container);
+  if (!plain) return null;
+
+  const html = hasRichFormatting(container) ? container.innerHTML : null;
+  return { plain, html };
+}
+
+function isEditableNode(target: EventTarget | null): boolean {
+  if (!target || typeof Node === "undefined" || !(target instanceof Node)) return false;
+  const el = target.nodeType === Node.ELEMENT_NODE ? (target as Element) : target.parentElement;
+  if (!el) return false;
+  if (el.closest("input, textarea, [contenteditable='true'], [contenteditable='']")) {
+    return true;
+  }
+  return (el as HTMLElement).isContentEditable === true;
+}
+
+/**
+ * `onCopy` handler for chat transcript containers. Replaces the browser's
+ * inline-styled HTML copy (which carries Fleet's background color as a text
+ * highlight into Teams/Outlook/Word) with clean semantic HTML + plain text.
+ */
+export function handleCleanCopy(event: {
+  defaultPrevented: boolean;
+  clipboardData: DataTransfer | null;
+  preventDefault: () => void;
+  target: EventTarget | null;
+}): void {
+  if (event.defaultPrevented || !event.clipboardData) return;
+  if (typeof window === "undefined" || typeof document === "undefined") return;
+  if (isEditableNode(event.target) || isEditableNode(document.activeElement)) return;
+
+  const selection = window.getSelection();
+  if (!selection) return;
+
+  const payload = buildCleanClipboardPayload(selection, document);
+  if (!payload) return;
+
+  event.preventDefault();
+  event.clipboardData.setData("text/plain", payload.plain);
+  if (payload.html) {
+    event.clipboardData.setData("text/html", payload.html);
+  }
+}

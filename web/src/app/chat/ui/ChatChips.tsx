@@ -33,7 +33,7 @@ import { Icon } from "./Icon";
 import { formatBytes, formatDuration, formatTokens } from "./formatters";
 import { formatCredits } from "@/app/shared/lib/credits";
 import { StatusChip } from "@/app/shared/ui/StatusChip";
-import { copyText } from "@/app/shared/lib/clipboard";
+import { copyRichText, copyText } from "@/app/shared/lib/clipboard";
 import { plural } from "@/app/shared/lib/format";
 
 // PendingAttachment describes a file the user has picked to send with the
@@ -91,15 +91,21 @@ export function CopyButton({
   text,
   title = tr("Copy reply to clipboard"),
   variant = "default",
+  getHtml,
 }: {
   text: string;
   title?: string;
   // "action" is the reply footer's button (.reply-action), shared with the
   // Regenerate / Branch / Save actions beside it.
   variant?: "default" | "compact" | "action";
+  // Optional clean-HTML provider for rich-text targets (Teams, Outlook, Word).
+  // When provided, the clipboard gets both raw `text` (text/plain) and the
+  // returned style-free semantic HTML (text/html).
+  getHtml?: (button: HTMLButtonElement | null) => string | null;
 }) {
   const [state, setState] = useState<"idle" | "ok" | "err">("idle");
   const resetRef = useRef<number | null>(null);
+  const buttonRef = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
     return () => {
@@ -108,12 +114,16 @@ export function CopyButton({
   }, []);
 
   const onClick = async () => {
-    setState((await copyText(text)) ? "ok" : "err");
+    const ok = getHtml
+      ? await copyRichText(text, getHtml(buttonRef.current))
+      : await copyText(text);
+    setState(ok ? "ok" : "err");
     resetRef.current = window.setTimeout(() => setState("idle"), 1500);
   };
 
   return (
     <button
+      ref={buttonRef}
       type="button"
       onClick={() => void onClick()}
       className={

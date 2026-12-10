@@ -27,6 +27,7 @@ import { createPortal } from "react-dom";
 import { useNarrowScreen } from "./useNarrowScreen";
 import { PythonOutput, ToolChip, isStagedForApproval, stagedApprovalIds, taskTrackerDisplayForMessage } from "./ToolChips";
 import { CopyButton, OtherUserTurnDetailsPill, SummaryBanner, TurnSummaryChip } from "./ChatChips";
+import { handleCleanCopy, serializeElementForClipboard } from "@/app/shared/lib/cleanCopy";
 import {
   ApprovalCard,
   MemoryProposalCard,
@@ -803,6 +804,7 @@ export function ChatTranscript({
               </div>
             ) : null}
             <div
+              onCopy={handleCleanCopy}
               className={`mx-auto grid min-h-full w-full min-w-0 max-w-[53rem] content-start gap-3 pb-4 sm:gap-4 sm:pb-6${showJumpRail ? " transcript-column-railed" : ""}`}
             >
               {isLoadingHistory ? (
@@ -1154,13 +1156,19 @@ export function ChatTranscript({
                                 </div>
                               ) : null}
 
-                              <MessageMarkdown
-                                content={displayContent}
-                                isStreaming={
-                                  message.state === "streaming" || message.state === "thinking"
-                                }
-                                conversationId={realConvId(currentConvKey)}
-                              />
+                              <div
+                                className="contents"
+                                data-assistant-reply-body=""
+                                data-assistant-reply-id={message.id}
+                              >
+                                <MessageMarkdown
+                                  content={displayContent}
+                                  isStreaming={
+                                    message.state === "streaming" || message.state === "thinking"
+                                  }
+                                  conversationId={realConvId(currentConvKey)}
+                                />
+                              </div>
                               {(message.state === "streaming" ||
                                 (message.state === "thinking" && message.reasoning)) &&
                               displayContent ? (
@@ -1577,7 +1585,16 @@ export function ChatTranscript({
 
                               {message.state === "done" && message.content ? (
                                 <div className="reply-actions">
-                                  <CopyButton text={message.content} variant="action" />
+                                  <CopyButton
+                                    text={message.content}
+                                    variant="action"
+                                    getHtml={(btn) => {
+                                      const body = btn
+                                        ?.closest("article")
+                                        ?.querySelector("[data-assistant-reply-body]");
+                                      return body ? serializeElementForClipboard(body) : null;
+                                    }}
+                                  />
                                   {!message.cancelled && !message.failed && canRetry ? (
                                     <button
                                       type="button"

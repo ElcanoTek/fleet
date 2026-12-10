@@ -22,3 +22,32 @@ export async function copyText(text: string): Promise<boolean> {
     return false;
   }
 }
+
+// copyRichText writes both plain text (e.g. raw Markdown) and clean, style-free
+// semantic HTML when the browser supports ClipboardItem, falling back to
+// copyText(text) when html is null or navigator.clipboard.write is unavailable.
+export async function copyRichText(text: string, html: string | null): Promise<boolean> {
+  if (!html) return copyText(text);
+  try {
+    const clip = typeof navigator !== "undefined" ? navigator.clipboard : undefined;
+    if (!clip) return false;
+    if (typeof clip.write === "function" && typeof ClipboardItem !== "undefined") {
+      try {
+        await clip.write([
+          new ClipboardItem({
+            "text/plain": new Blob([text], { type: "text/plain" }),
+            "text/html": new Blob([html], { type: "text/html" }),
+          }),
+        ]);
+        return true;
+      } catch {
+        // Fall back to plain-text writeText below.
+      }
+    }
+    if (typeof clip.writeText !== "function") return false;
+    await clip.writeText(text);
+    return true;
+  } catch {
+    return false;
+  }
+}

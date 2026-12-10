@@ -253,7 +253,8 @@ import { DashboardBoard, DashboardHud } from "./dashboard/DashboardView";
 import { useDashboardViewState } from "./dashboard/useDashboardViewState";
 import type { UserPersonaOption } from "./userPersonas";
 import { readPref, writePref } from "@/app/shared/lib/storage";
-import { copyText } from "@/app/shared/lib/clipboard";
+import { copyRichText, copyText } from "@/app/shared/lib/clipboard";
+import { serializeElementForClipboard } from "@/app/shared/lib/cleanCopy";
 import { errorMessage } from "@/app/shared/lib/errorMessage";
 import { filenameFrom, saveBlob } from "@/app/shared/lib/downloadFile";
 import { startVisibleInterval } from "@/app/shared/lib/visibleInterval";
@@ -6166,7 +6167,13 @@ export function ChatExperience({
     const msg = messages.find((m) => m.id === lastAssistantMessageId);
     const text = msg?.content?.trim();
     if (!text) return;
-    void copyText(text);
+    const body =
+      typeof document !== "undefined"
+        ? document.querySelector(
+            `[data-assistant-reply-id="${CSS.escape(String(lastAssistantMessageId))}"]`,
+          )
+        : null;
+    void copyRichText(text, body ? serializeElementForClipboard(body) : null);
   }, [lastAssistantMessageId, messages]);
 
   // Multi-select keyboard support (#279): Escape exits select mode (clearing

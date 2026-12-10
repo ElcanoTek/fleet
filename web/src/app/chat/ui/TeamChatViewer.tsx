@@ -28,6 +28,7 @@ import { conversationApiUrl, conversationTeamFileUrl } from "@/app/lib/conversat
 import { Icon } from "./Icon";
 import { LockGlyph, TeamGlyph } from "./ShareGlyphs";
 import { CopyButton } from "./ChatChips";
+import { serializeElementForClipboard } from "@/app/shared/lib/cleanCopy";
 import { useChatToast } from "./ChatToasts";
 import {
   ReadOnlyTranscript,
@@ -346,7 +347,17 @@ export function TeamChatViewer({
               <AssistantMarkdown content={text} />
             </Suspense>
           )}
-          actions={(b) => <CopyButton text={b.text} />}
+          actions={(b) => (
+            <CopyButton
+              text={b.text}
+              getHtml={(btn) => {
+                const body = btn
+                  ?.closest(".assistant-markdown")
+                  ?.querySelector("[data-assistant-reply-body]");
+                return body ? serializeElementForClipboard(body) : null;
+              }}
+            />
+          )}
         />
 
         {snapshot && bubbles.length === 0 ? (
