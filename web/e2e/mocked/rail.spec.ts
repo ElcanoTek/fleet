@@ -132,7 +132,8 @@ test("Sign out asks first in a centred dialog, then signs out", async ({ page })
 });
 
 // The confirm must sit above the rail wherever the rail floats over the page:
-// the 640-900px overlay (scrim z-[380], rail z-[390]) and the <640px drawer.
+// the 640-900px overlay and the <640px drawer (the sidebar layer, below every
+// dialog; sidebar-overlay-dialogs.spec.ts checks the other dialogs).
 // The hit test proves a click on Sign out reaches the button, not the scrim.
 for (const layout of [
   { name: "the expanded overlay rail at 800px", width: 800, height: 900, open: "Expand sidebar", openState: "Collapse sidebar" },

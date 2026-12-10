@@ -93,8 +93,8 @@ describe("AccountMenu", () => {
     expect(dialog).not.toHaveTextContent("Fleet");
     expect(container.contains(dialog)).toBe(false);
     expect(document.body.contains(dialog)).toBe(true);
-    // Above the rail where it floats over the page (DialogShell's "rail").
-    expect(dialog.parentElement?.className).toContain("z-[420]");
+    // Above the rail where it floats over the page: the dialog layer.
+    expect(dialog.parentElement?.className).toContain("z-(--layer-dialog)");
   });
 
   it("signs out once from the confirm's Sign out button", () => {

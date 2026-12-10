@@ -61,13 +61,20 @@ export type DialogShellProps = {
   // Accessible name for the scrim's dismiss affordance, e.g. "Close projects".
   scrimLabel: string;
   onDismiss: () => void;
+  // Every layer is on the dialog layer or above it (the stacking layers in
+  // globals.css), so a dialog covers the sidebar wherever the sidebar floats
+  // over the page and wherever the dialog was opened from. The shell used to
+  // sit at z-50, under the 640–900px overlay sidebar (z-[380]/z-[390]): a
+  // dialog opened from the sidebar there was drawn behind it and the
+  // sidebar's scrim took its clicks, unless that dialog had asked for a
+  // "rail" layer of its own.
   // "stacked" paints above ordinary modal peers — for a dialog summoned from
   // inside another one, where equal z-index leaves DOM order to decide.
-  // "rail" paints above the navigation rail, for a dialog summoned from it:
-  // at 640–900px the expanded rail is a fixed overlay (scrim z-[380], panel
-  // z-[390], NavRail.tsx) and its menus portal at z-[400]/z-[410] (Menu.tsx),
-  // all of which would otherwise cover a z-50 dialog and take its clicks.
-  layer?: "modal" | "stacked" | "rail" | "topmost";
+  // "topmost" is on the popover layer, above every other dialog and the
+  // full-screen pickers: the Autonomous mode confirmation can open over the
+  // Patrol Launchpad, and it and the approval modes explainer (#2170) must
+  // clear whatever dialog is open under them.
+  layer?: "modal" | "stacked" | "topmost";
   // "top" hangs the panel below the viewport top (the shortcuts overlay)
   // instead of centring it.
   align?: "center" | "top";
@@ -176,12 +183,10 @@ export function DialogShell({
         "fixed inset-0 flex justify-center",
         sheetOnPhone ? "px-0 sm:px-4" : "px-4",
         layer === "topmost"
-          ? "z-[1300]"
-          : layer === "rail"
-            ? "z-[420]"
-            : layer === "stacked"
-              ? "z-[60]"
-              : "z-50",
+          ? "z-(--layer-popover)"
+          : layer === "stacked"
+            ? "z-(--layer-dialog-stacked)"
+            : "z-(--layer-dialog)",
         align === "top" ? "items-start pt-[10vh]" : "items-center",
       ].join(" ")}
     >

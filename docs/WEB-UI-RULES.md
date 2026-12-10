@@ -142,6 +142,60 @@ second line, would not fit in 40% of that box).
   `aria-disabled`, not `disabled`; elsewhere in the app most still are
   `disabled`, and `DialogShell` puts no lost focus back.
 
+### Layers
+
+Added after the #2102 QA round. Between 640 and 900px wide the expanded
+sidebar floats over the page above a scrim, and most of the dialogs it opens
+(Delete chat, Share, Transfer ownership, Move to project, a project's delete
+and settings, the bulk delete, New project, the shortcuts list) were drawn
+under it: `DialogShell` sat at `z-50`, the sidebar at `z-[390]`. A click on
+the dialog's button landed on the sidebar's scrim, which closed the sidebar
+and did nothing else. Only the dialogs that had asked for a `"rail"` layer
+of their own were above it.
+
+There is now one order for everything that floats, as custom properties in
+`web/src/app/globals.css` (`--layer-*`, with the order written out beside
+them), lowest to highest:
+
+1. **Page** (`z-1` to `z-50`): sticky bars, in-page menus and popovers, the
+   composer's hints, the update notice (`z-[45]`). Two in-page popovers sit
+   higher and keep their numbers: the settings user editor (`z-[400]`, with
+   the labels) and the model picker's list (`.model-picker-dropdown`, 1100,
+   on the admin Features page and in the Operations Center's task dialog).
+2. **Sidebar** (`--layer-sidebar`, its scrim `--layer-sidebar-scrim` one step
+   below): the sidebar wherever it floats over the page, the phone drawer,
+   the 640–900px overlay and the drawer over a dashboard alike. On a phone
+   the open drawer therefore also covers what floats in the page (the update
+   notice, a reply's More actions sheet, the composer's menus and Tools
+   popover at `z-30`); those menus close on a press outside them, and the
+   button that opens the drawer is one.
+3. **Labels** (400–600): tooltips and labels drawn beside the sidebar or the
+   page.
+4. **Dialog** (`--layer-dialog`, and `--layer-dialog-stacked` for a dialog
+   opened from inside another): `DialogShell`'s `"modal"` and `"stacked"`
+   layers, Flag's Dialog, AlertDialog and Sheet (`z-[1100]`), and the
+   full-screen pickers (`z-[1200]`). The Operations Center's dialogs
+   (`.modal-overlay`, 1000) sit just below this layer, above the sidebar and
+   the labels; its confirm dialog (`.confirm-overlay`, 1100) is ordered
+   against them, so they keep their numbers.
+5. **Popover** (`--layer-popover`): `Menu.tsx` and Flag's Popover, Select,
+   DropdownMenu and Tooltip (`z-[1300]`), and `DialogShell`'s `"topmost"`,
+   which the Autonomous mode confirmation and the approval modes explainer
+   use to clear the Patrol Launchpad or any other dialog they open over.
+6. **Toast** (`--layer-toast`): the chat's notices, the sidebar's error
+   notice and the Operations Center's toasts, readable over all of the above.
+
+So nothing opened from the sidebar, or while it is open, has to ask for a
+layer to be above it, and `DialogShell` no longer has a `"rail"` layer. A
+new overlay takes a token. `layers.test.ts` fails on a full-screen overlay
+below the dialog layer where it can see one: a single line of a `.tsx` file
+that carries `fixed`, `inset-0` and a `z-` class together (the sidebar's
+own scrims are the allowed exception), or a stylesheet rule with
+`position: fixed` and `inset: 0` (the Operations Center's `.modal-overlay`
+and the shared page's background are named there as known). It does not
+see a class list built over several lines or an inline style;
+`DialogShell.test.tsx` pins `DialogShell`'s own layers.
+
 ### Following the end of a chat
 
 `web/src/app/chat/ui/stickToBottom.ts`:
@@ -181,6 +235,20 @@ second line, would not fit in 40% of that box).
   A value may be cut short where its box truncates it, or broken to fit.
 - `web/src/app/radioGroups.test.ts`: every `role="radio"` has the shared
   radio-group keys and Tab stop.
+- `web/src/app/layers.test.ts`: the layers are in order, the labels sit
+  between the sidebar and the dialogs, Flag's seven overlay components that
+  portal are on the dialog or popover layer, no one-line `fixed inset-0`
+  overlay in a `.tsx` file but the sidebar's own scrims is below the dialog
+  layer, and the stylesheet's full-screen overlays below it are exactly the
+  two it names (`.modal-overlay` at 1000, the shared page's background).
+  Class lists built over several lines and inline styles are not scanned;
+  `DialogShell.test.tsx` pins `DialogShell`'s layers.
+  `web/e2e/mocked/sidebar-overlay-dialogs.spec.ts` opens each dialog the
+  sidebar opens at 640, 768 and 900px with the sidebar still open behind it
+  and checks that the element under the middle of its controls is the
+  dialog's own; it clicks Delete in "Delete chat?" (at those widths, on a
+  phone and over a dashboard) and Delete all in "Delete all temporary
+  chats?" and waits for the request.
 - `web/e2e/mocked/table-pinned-column.spec.ts`: every pinned table above at
   390, 768, 1280 and 1920px, in English, Spanish and Portuguese, with short
   and long names; scrolled to its end, the pinned header and cells sit at the
@@ -203,6 +271,12 @@ second line, would not fit in 40% of that box).
   in `flag.lock`, so a later `npx shadcn add` would overwrite them; both
   should go upstream to Flag. `web/src/components/ui/table.tsx` was edited
   the same way for the pinned column (above), and should go upstream too.
+- Flag's seven overlay components (dialog, alert-dialog, sheet, popover,
+  select, dropdown-menu, tooltip) were already edited in place to fleet's
+  values (`z-[1100]`, `z-[1300]`) when fleet moved onto them (#2146). The
+  layers keep those numbers, so the components were not edited again and
+  still name the numbers rather than the tokens; `layers.test.ts` fails if a
+  re-add resets them. A layer scale belongs upstream in Flag.
 - Dashboard view between 640 and 767px no longer shows the mark beside the
   title or the Esc keycap on Exit: that is the room the status needs to stay
   whole in Spanish and Portuguese. Escape still exits.
@@ -233,3 +307,16 @@ second line, would not fit in 40% of that box).
   status, label and path fields. A value in a flex row without `min-w-0` can
   still widen its container; two such places are known and need
   system-defined values to trigger (a connection category, a memory kind).
+- The layers order what floats; they cannot lift a dialog out of a box that
+  makes a stacking context of its own (an animated settings panel, a
+  transformed sidebar). `DialogShell` renders where it is used, so a dialog
+  rendered inside such a box is still bounded by it. Of the dialogs the
+  sidebar opens, Sign out and the Patrol Launchpad portal to `<body>` for
+  that reason (Customize is Flag's Sheet, which portals too); the row menu's,
+  the projects' and the shortcuts' dialogs render from `chat-experience.tsx`,
+  outside the sidebar. The Connections page's dialogs portal out of the
+  settings panel's entrance animation the same way.
+  The other literal values (the labels at 400–600, `.modal-overlay` at 1000,
+  the pickers at `z-[1200]`, the settings user editor at `z-[400]`, the
+  model picker's list at 1100) keep their numbers inside the documented
+  order rather than taking tokens.
