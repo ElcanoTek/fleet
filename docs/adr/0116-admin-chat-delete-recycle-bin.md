@@ -93,7 +93,13 @@ Both now run that same lifecycle, without its ownership check. A transfer
 under way is waited out (the request fails with "this chat is changing
 owner; try again in a moment" after 30 seconds). From the start of the delete
 no turn registers in the chat, and a message read before it is answered
-"conversation not found". The turn that was running is stopped and waited
+"conversation not found". That holds for a message sent while the chat's
+reply is still running too, for an owner's delete as well: it used to be
+queued and acknowledged (202), then went with the chat unanswered or waited
+in the recycle bin. And a chat in the recycle bin, or deleted, takes no new
+queued input or input_id claim at all (`store.EnqueueInput`,
+`ClaimDirectInput`), where a claim on a deleted chat used to fail as an
+internal error. The turn that was running is stopped and waited
 for, up to 10 seconds, before the request is done. The two kinds order that
 differently, which replaces the ordering the bullets above describe:
 

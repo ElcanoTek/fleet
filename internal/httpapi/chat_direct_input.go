@@ -8,6 +8,7 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 	"sync"
@@ -134,6 +135,13 @@ func (s *Server) claimDirectInput(w http.ResponseWriter, r *http.Request, user s
 		ClientInputID: clientID, SubmissionID: strings.TrimSpace(req.SubmissionID),
 		Message: req.Message, Attachments: inputAttachmentsJSON(req),
 	})
+	if errors.Is(err, store.ErrConversationNotFound) {
+		// Deleted, or moved to the recycle bin, since the chat was read: the
+		// store refused the claim, so nothing was written.
+		releaseSlot()
+		http.Error(w, "conversation not found", http.StatusNotFound)
+		return nil, true
+	}
 	if err != nil {
 		// The claim may have committed with its acknowledgement lost. No
 		// turn will run under it, so it is released (by its own id — never

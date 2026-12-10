@@ -59,6 +59,14 @@ import (
 // A patrol or timer that fires after the delete finds no chat to deliver to,
 // and the scheduler cancels it (store.DeliverChatScheduleFire: "gone").
 //
+// A message sent while the chat's reply is still running (the stopped reply
+// unwinding included) registers no turn: it is queued (handleBusySubmit). So
+// the queue path checks the same marks once its row is in (removedSince): a
+// delete under way then, or one that ended after the submission read
+// removalSeq, takes the row back and answers "conversation not found". A
+// delete that ended before has taken the chat, and the store refuses the row
+// (store.EnqueueInput, and ClaimDirectInput for an idle chat's input_id).
+//
 // An administrator's delete (admin_chats.go: an admin request of kind
 // "delete" or "purge", from Settings -> Chats or `fleet chats delete`) runs
 // the same lifecycle (beginAdminConversationRemoval) without the ownership
@@ -430,6 +438,16 @@ func (s *Server) removedForTurnLocked(convID string, steer *steerMailbox) bool {
 		return true
 	}
 	return steer != nil && s.removedSeq[convID] > steer.removalSeen
+}
+
+// removedSince reports whether convID is being deleted (by its owner or an
+// administrator), or was deleted by this process after seen, a
+// currentRemovalSeq read: an input queued to a busy chat is refused then
+// (handleBusySubmit).
+func (s *Server) removedSince(convID string, seen uint64) bool {
+	s.inflightMu.Lock()
+	defer s.inflightMu.Unlock()
+	return s.removing[convID] > 0 || s.removedSeq[convID] > seen
 }
 
 // removedForTurn is removedForTurnLocked, taking inflightMu.

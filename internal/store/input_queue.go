@@ -117,10 +117,11 @@ func (s *Store) seedAcceptedInputSeq(ctx context.Context) error {
 
 // EnqueueInput inserts a queued input. Idempotent on (conversation_id,
 // client_input_id): a replayed POST returns the existing row with
-// created=false instead of duplicating the input.
+// created=false instead of duplicating the input. A chat that is deleted, or
+// in the recycle bin, takes no input: ErrConversationNotFound.
 func (s *Store) EnqueueInput(ctx context.Context, r InputQueueRow) (InputQueueRow, bool, error) {
 	r.State = InputStateQueued
-	return s.insertInput(ctx, r)
+	return s.insertInput(ctx, r, true)
 }
 
 // ClaimDirectInput records a directly started turn's idempotency key: a row of
@@ -128,10 +129,11 @@ func (s *Store) EnqueueInput(ctx context.Context, r InputQueueRow) (InputQueueRo
 // shares the queue's unique (conversation_id, client_input_id) index, so a key
 // is accepted exactly once whichever path took it; created=false returns the
 // row that already holds the key, which the caller answers instead of running
-// the input again.
+// the input again. Like EnqueueInput it refuses a chat that is deleted, or in
+// the recycle bin, with ErrConversationNotFound.
 func (s *Store) ClaimDirectInput(ctx context.Context, r InputQueueRow) (InputQueueRow, bool, error) {
 	r.Mode, r.State = InputModeDirect, InputStateRunning
-	return s.insertInput(ctx, r)
+	return s.insertInput(ctx, r, true)
 }
 
 // CancelInputKey records a Stop naming key before any input holds it: a
@@ -146,7 +148,7 @@ func (s *Store) CancelInputKey(ctx context.Context, r InputQueueRow) (InputQueue
 	if r.Attachments == "" {
 		r.Attachments = "[]"
 	}
-	return s.insertInput(ctx, r)
+	return s.insertInput(ctx, r, false)
 }
 
 // ReleaseDirectInput resolves a direct claim whose turn never launched —
@@ -208,11 +210,14 @@ func (s *Store) SettleDirectInput(ctx context.Context, id, turnID string) error 
 	return err
 }
 
-// insertInput is the shared insert behind EnqueueInput and ClaimDirectInput.
-// It takes the sender's account row before the chat's (lockWriterAccountTx),
-// so an input for an account being deleted commits before the deletion or is
-// refused after it.
-func (s *Store) insertInput(ctx context.Context, r InputQueueRow) (InputQueueRow, bool, error) {
+// insertInput is the shared insert behind EnqueueInput, ClaimDirectInput and
+// CancelInputKey. It takes the sender's account row before the chat's
+// (lockWriterAccountTx), so an input for an account being deleted commits
+// before the deletion or is refused after it. live refuses a chat that is
+// deleted or in the recycle bin (ErrConversationNotFound) under the chat's
+// row lock: an input lands before the delete takes the chat (which then
+// cancels or removes it) or is refused after, never in a deleted chat.
+func (s *Store) insertInput(ctx context.Context, r InputQueueRow, live bool) (InputQueueRow, bool, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return InputQueueRow{}, false, err
@@ -220,6 +225,11 @@ func (s *Store) insertInput(ctx context.Context, r InputQueueRow) (InputQueueRow
 	defer func() { _ = tx.Rollback() }()
 	if err := lockWriterAccountTx(ctx, tx, r.UserEmail, r.ConversationID); err != nil {
 		return InputQueueRow{}, false, err
+	}
+	if live {
+		if err := s.lockLiveConversation(ctx, tx, r.ConversationID); err != nil {
+			return InputQueueRow{}, false, err
+		}
 	}
 	stored, created, err := s.insertInputTx(ctx, tx, r)
 	if err != nil {

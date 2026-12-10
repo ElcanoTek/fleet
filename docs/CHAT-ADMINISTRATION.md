@@ -241,7 +241,7 @@ view and pinned notes are [ADR-0117](adr/0117-helping-a-chats-people.md)). Opera
 - **What a delete does to the chat's work.** Either delete stops the reply
   being written and waits for it (up to 10 seconds) before it reports done,
   and a message sent to the chat from the moment the delete starts is
-  answered "conversation not found". A move to the bin stops the work only
+  answered "conversation not found", even while the reply is still running. A move to the bin stops the work only
   once the move has succeeded; a permanent delete stops it first, so a failed
   one leaves the chat stopped. A delete of a chat that is changing owner
   waits for the transfer, and fails after 30 seconds with "this chat is

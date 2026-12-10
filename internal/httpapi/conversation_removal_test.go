@@ -1415,3 +1415,166 @@ func TestAFailedAdminDeleteLeavesTheChatUsable(t *testing.T) {
 		})
 	}
 }
+
+// heldCallStore holds one store call, the stopped turn's history commit
+// ("commit") or the move to the recycle bin ("bin"), until release is
+// closed, signalling entered when the first such call starts.
+type heldCallStore struct {
+	*store.Store
+	hold    string
+	entered chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
+
+func (h *heldCallStore) wait(call string) {
+	if h.hold == call {
+		h.once.Do(func() { close(h.entered) })
+		<-h.release
+	}
+}
+
+func (h *heldCallStore) CommitTurnHistory(ctx context.Context, convID, turnID string, entries []agent.HistoryEntry) ([]int64, error) {
+	h.wait("commit")
+	return h.Store.CommitTurnHistory(ctx, convID, turnID, entries)
+}
+
+func (h *heldCallStore) AdminMoveChatToBin(ctx context.Context, convID, notice string) (int, error) {
+	h.wait("bin")
+	return h.Store.AdminMoveChatToBin(ctx, convID, notice)
+}
+
+// TestAMessageToABusyChatBeingDeletedIsRefused: a message sent while the
+// chat's reply is still running takes the queue path, not a turn of its own,
+// and a delete under way did not refuse it there. It was acknowledged as
+// queued (202), then went with the chat unanswered, or waited in the recycle
+// bin. Sent once a delete has begun (the owner's or an administrator's, while
+// it waits for the stopped reply or moves the chat to the bin), it is now
+// answered "conversation not found" and nothing of it waits in the chat.
+func TestAMessageToABusyChatBeingDeletedIsRefused(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name, hold string
+		del        func(t *testing.T, srv *Server, st *store.Store, convID string)
+	}{
+		{"owner's delete", "commit", func(t *testing.T, srv *Server, _ *store.Store, convID string) {
+			if w := do(t, srv.Routes(), http.MethodDelete, "/conversations/"+convID, nil, "owner@x"); w.Code != http.StatusNoContent {
+				t.Errorf("owner's delete: status %d: %s", w.Code, w.Body.String())
+			}
+		}},
+		{"administrator's delete", "bin", func(t *testing.T, srv *Server, st *store.Store, convID string) {
+			adminRequestFor(t, st, convID, store.AdminRequestDelete)
+			srv.ExecuteAdminRequests(context.Background())
+		}},
+		{"administrator's purge", "commit", func(t *testing.T, srv *Server, st *store.Store, convID string) {
+			adminRequestFor(t, st, convID, store.AdminRequestPurge)
+			srv.ExecuteAdminRequests(context.Background())
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			srv, st, _, _ := adminChatsFixture(t)
+			conv, err := st.CreateConversation(t.Context(), "owner@x", "q", "victoria", "openrouter/auto", false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			eng := &gatedEngine{started: make(chan struct{}, 4), release: make(chan struct{}, 4)}
+			srv.agent = eng
+			t.Cleanup(func() { eng.release <- struct{}{} })
+			held := &heldCallStore{Store: st, hold: tc.hold, entered: make(chan struct{}), release: make(chan struct{})}
+			release := sync.OnceFunc(func() { close(held.release) })
+			t.Cleanup(release)
+			srv.store = held
+			go postChatJSON(t, srv, "owner@x", map[string]any{"message": "long task", "conversation_id": conv.ID})
+			<-eng.started
+
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				tc.del(t, srv, st, conv.ID)
+			}()
+			select {
+			case <-held.entered:
+			case <-time.After(10 * time.Second):
+				t.Fatal("the delete never reached the held call")
+			}
+			if e, ok := srv.getInflight(conv.ID); !ok || !e.IsRunning() {
+				t.Fatal("the chat's reply is no longer running, so the message would not take the queue path")
+			}
+			w := postChatJSON(t, srv, "owner@x", map[string]any{"message": "one more", "conversation_id": conv.ID, "input_id": "late-1"})
+			release()
+			select {
+			case <-done:
+			case <-time.After(20 * time.Second):
+				t.Fatal("the delete never finished")
+			}
+			if w.Code != http.StatusNotFound || !strings.Contains(w.Body.String(), "conversation not found") {
+				t.Fatalf("message to a busy chat being deleted: status %d %q, want 404 conversation not found", w.Code, w.Body.String())
+			}
+			if row, err := st.LookupInput(t.Context(), conv.ID, "late-1"); err != nil {
+				t.Fatal(err)
+			} else if row != nil && (row.State == store.InputStateQueued || row.State == store.InputStateRunning) {
+				t.Fatalf("the refused message waits in the deleted chat: %+v", *row)
+			}
+		})
+	}
+}
+
+// deleteBeforeClaimStore carries out an administrator's delete of the chat
+// just before a direct submission's claim is written: the submission read the
+// chat while it still existed, and the chat is gone, or in the recycle bin,
+// by the time its input_id is claimed.
+type deleteBeforeClaimStore struct {
+	*store.Store
+	once sync.Once
+	del  func()
+}
+
+func (d *deleteBeforeClaimStore) ClaimDirectInput(ctx context.Context, r store.InputQueueRow) (store.InputQueueRow, bool, error) {
+	d.once.Do(d.del)
+	return d.Store.ClaimDirectInput(ctx, r)
+}
+
+// TestAMessageClaimedAfterAnAdminDeleteIsNotFound: a message to an idle chat
+// carries an input_id (every browser send does) that is claimed before its
+// turn starts. When an administrator's delete landed between the chat being
+// read and the claim, a permanent delete made the claim fail as a 500
+// "internal error", and the recycle bin took a claim row into the deleted
+// chat. The claim is now refused by the store and the sender told
+// "conversation not found", and nothing is written into the bin.
+func TestAMessageClaimedAfterAnAdminDeleteIsNotFound(t *testing.T) {
+	t.Parallel()
+
+	for _, kind := range []string{store.AdminRequestDelete, store.AdminRequestPurge} {
+		t.Run(kind, func(t *testing.T) {
+			t.Parallel()
+			srv, st, eng, _ := adminChatsFixture(t)
+			conv, err := st.CreateConversation(t.Context(), "owner@x", "q", "victoria", "openrouter/auto", false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var req store.AdminRequest
+			srv.store = &deleteBeforeClaimStore{Store: st, del: func() {
+				req = adminRequestFor(t, st, conv.ID, kind)
+				srv.ExecuteAdminRequests(context.Background())
+			}}
+			w := postChatJSON(t, srv, "owner@x", map[string]any{"message": "hello", "conversation_id": conv.ID, "input_id": "in-1"})
+			if r, err := st.GetAdminRequest(t.Context(), req.ID); err != nil || r.State != store.AdminRequestDone {
+				t.Fatalf("the administrator's %s = %+v, %v; want it done", kind, r, err)
+			}
+			if w.Code != http.StatusNotFound || !strings.Contains(w.Body.String(), "conversation not found") {
+				t.Fatalf("message claimed after the chat was deleted: status %d %q, want 404 conversation not found", w.Code, w.Body.String())
+			}
+			if row, err := st.LookupInput(t.Context(), conv.ID, "in-1"); err != nil || row != nil {
+				t.Fatalf("the message left a row in the deleted chat: %+v, %v", row, err)
+			}
+			eng.mu.Lock()
+			turns := eng.turns
+			eng.mu.Unlock()
+			if turns != 0 {
+				t.Fatalf("%d turn(s) ran in the deleted chat", turns)
+			}
+		})
+	}
+}

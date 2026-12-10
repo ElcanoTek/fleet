@@ -292,7 +292,7 @@ func TestClaimApprovalResume_CapAndQueueFullSkipWithANote(t *testing.T) {
 			conv := resumeConv(t, s)
 			for i := range tc.seedResumes {
 				if _, _, err := s.insertInput(ctx, InputQueueRow{ID: fmt.Sprintf("seed-r-%s-%d", conv.ID, i), ConversationID: conv.ID, UserEmail: resumeUser,
-					ClientInputID: fmt.Sprintf("approval-resume:seed-%d", i), Message: "x", Attachments: "[]", Mode: InputModeResume, State: InputStateCompleted}); err != nil {
+					ClientInputID: fmt.Sprintf("approval-resume:seed-%d", i), Message: "x", Attachments: "[]", Mode: InputModeResume, State: InputStateCompleted}, false); err != nil {
 					t.Fatal(err)
 				}
 			}
