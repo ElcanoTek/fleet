@@ -490,7 +490,8 @@ func (s *Store) sweepRecurringTasks(ctx context.Context, opts SweepOptions, cuto
 		                          AND t.run_outcome NOT IN ('', 'ok')
 		                          AND COALESCE(t.completed_at, t.created_at) >= $1) AS bad_outcome_win,
 		       COALESCE(MAX(t.skip_count) FILTER (WHERE t.last_skip_at >= $1), 0) AS max_skips,
-		       BOOL_OR(t.recurrence_parked_at IS NOT NULL) AS is_parked,
+		       (ARRAY_AGG(t.recurrence_parked_at IS NOT NULL ORDER BY t.created_at DESC, t.id DESC))[1] AS latest_parked,
+		       (ARRAY_AGG(t.status ORDER BY t.created_at DESC, t.id DESC))[1] AS latest_status,
 		       COALESCE(FLOOR(EXTRACT(EPOCH FROM MAX(COALESCE(t.completed_at, t.started_at, t.created_at))))::bigint, 0) AS last_ts
 		  FROM sched.tasks t
 		  %s
@@ -512,25 +513,38 @@ func (s *Store) sweepRecurringTasks(ctx context.Context, opts SweepOptions, cuto
 	for rows.Next() {
 		var (
 			grp, label, ownerEmail, cronExpr, tz    string
+			latestStatus                            string
 			activeCnt, okWin, errWin, badOutcomeWin int
 			maxSkips                                int
-			isParked                                bool
+			latestParked                            bool
 			lastTS                                  int64
 		)
 		if err := rows.Scan(
 			&grp, &label, &ownerEmail, &cronExpr, &tz,
-			&activeCnt, &okWin, &errWin, &badOutcomeWin, &maxSkips, &isParked, &lastTS,
+			&activeCnt, &okWin, &errWin, &badOutcomeWin, &maxSkips, &latestParked, &latestStatus, &lastTS,
 		); err != nil {
 			return nil, 0, fmt.Errorf("scan task sweep row: %w", err)
 		}
 		if opts.Owner != "" && !pgtext.SameEmail(ownerEmail, opts.Owner) {
 			continue
 		}
-		// Skip lineages that are already stopped (no active/scheduled occurrence and not parked).
-		if activeCnt == 0 && !isParked {
+		// Where a lineage stands is its newest occurrence, not a park stamp
+		// anywhere in its history: a chain resumed after a park keeps the old
+		// stamp on the occurrence that parked. A parked newest occurrence
+		// spawns no successor (the breaker parks a dead-letter;
+		// AdminPauseRecurringTask parks the newest row and every unspawned
+		// one), so that lineage is stopped even while a run finishes.
+		live := activeCnt > 0 && !latestParked
+		// The breaker parks a dead-lettered occurrence, and an operator replay
+		// of it resumes the chain: that stop is worth reporting on its own.
+		breakerParked := latestParked && latestStatus == "dead_lettered"
+		if !live && !breakerParked {
+			// Ended, cancelled, or already paused by an administrator: there
+			// is nothing left to pause, so it is not a candidate (as a paused
+			// patrol is not).
 			continue
 		}
-		if activeCnt > 0 {
+		if live {
 			total++
 		}
 		runsWin := okWin + errWin + badOutcomeWin
@@ -543,27 +557,30 @@ func (s *Store) sweepRecurringTasks(ctx context.Context, opts SweepOptions, cuto
 			sev = maxSeverity(sev, sLevel)
 		}
 
-		if errWin >= opts.MinBadRuns || (errWin > 0 && okWin == 0 && activeCnt > 0) {
-			addSig("failing_runs", SweepSeverityHigh,
-				fmt.Sprintf("%d error/dead-letter run(s) vs %d ok in %dd", errWin, okWin, opts.LookbackDays))
-		}
-		if badOutcomeWin >= opts.MinBadRuns || (badOutcomeWin > 0 && okWin == 0 && activeCnt > 0) {
-			addSig("blocked_or_degraded", SweepSeverityHigh,
-				fmt.Sprintf("%d blocked/degraded run(s) vs %d ok in %dd", badOutcomeWin, okWin, opts.LookbackDays))
-		}
-		if maxSkips >= opts.MinBadRuns && okWin == 0 && activeCnt > 0 {
-			addSig("repeated_skips", SweepSeverityMedium,
-				fmt.Sprintf("%d skipped run(s) with 0 healthy runs in %dd", maxSkips, opts.LookbackDays))
-		}
-		if isParked && activeCnt == 0 {
+		// The run-health signals say a schedule is still burning runs, so they
+		// apply to a live lineage only; a parked one gets the park alone.
+		if breakerParked {
 			addSig("already_parked", SweepSeverityLow, "recurrence already parked by breaker")
+		} else {
+			if errWin >= opts.MinBadRuns || (errWin > 0 && okWin == 0) {
+				addSig("failing_runs", SweepSeverityHigh,
+					fmt.Sprintf("%d error/dead-letter run(s) vs %d ok in %dd", errWin, okWin, opts.LookbackDays))
+			}
+			if badOutcomeWin >= opts.MinBadRuns || (badOutcomeWin > 0 && okWin == 0) {
+				addSig("blocked_or_degraded", SweepSeverityHigh,
+					fmt.Sprintf("%d blocked/degraded run(s) vs %d ok in %dd", badOutcomeWin, okWin, opts.LookbackDays))
+			}
+			if maxSkips >= opts.MinBadRuns && okWin == 0 {
+				addSig("repeated_skips", SweepSeverityMedium,
+					fmt.Sprintf("%d skipped run(s) with 0 healthy runs in %dd", maxSkips, opts.LookbackDays))
+			}
 		}
 
 		if len(signals) == 0 && !opts.IncludeHealthy {
 			continue
 		}
 		status := "scheduled"
-		if isParked && activeCnt == 0 {
+		if breakerParked {
 			status = "parked"
 		}
 		schedStr := cronExpr
@@ -711,21 +728,21 @@ func (s *Store) AdminPauseRecurringTask(ctx context.Context, a AdminActor, idOrL
 	}
 	_ = lockRows.Close()
 
+	// The newest row, ordered as sweepRecurringTasks orders it, so "already
+	// paused" here and "parked" in the scan describe the same occurrence.
 	var latestID, title, ownerEmail string
-	var wasParked bool
 	metaQ := fmt.Sprintf(`
 		SELECT t.id::text,
 		       COALESCE(NULLIF(BTRIM(t.title), ''), NULLIF(BTRIM(t.name), ''), LEFT(t.prompt, 60)),
-		       %s,
-		       t.recurrence_parked_at IS NOT NULL
+		       %s
 		  FROM sched.tasks t
 		  %s
 		 WHERE COALESCE(NULLIF(t.lineage_id, ''), NULLIF(t.name, ''), t.id::text) = $1
 		   AND t.recurrence IS NOT NULL AND BTRIM(t.recurrence) <> ''
-		 ORDER BY t.created_at DESC
+		 ORDER BY t.created_at DESC, t.id DESC
 		 LIMIT 1
 	`, ownerExpr, ownerJoin)
-	if err := tx.QueryRowContext(ctx, metaQ, lineage).Scan(&latestID, &title, &ownerEmail, &wasParked); err != nil {
+	if err := tx.QueryRowContext(ctx, metaQ, lineage).Scan(&latestID, &title, &ownerEmail); err != nil {
 		return AdminPauseTaskResult{}, fmt.Errorf("read recurring task metadata %q: %w", lineage, err)
 	}
 
@@ -747,19 +764,36 @@ func (s *Store) AdminPauseRecurringTask(ctx context.Context, a AdminActor, idOrL
 	}
 	cancelled, _ := res.RowsAffected()
 
-	// Mark every unspawned recurring row and the latest row in this locked
-	// lineage as spawned + parked so neither a finishing run nor recurrence
-	// reconciliation can spawn a successor.
-	if _, err := tx.ExecContext(ctx, `
+	// Mark every unspawned recurring row, and the latest row unless it is
+	// parked already, as spawned + parked so neither a finishing run nor
+	// recurrence reconciliation can spawn a successor. A row parked already
+	// keeps its stamp and its reason: that is what the owner reads for why the
+	// schedule stopped (the breaker's, or the first pause's).
+	parkRes, err := tx.ExecContext(ctx, `
 		UPDATE sched.tasks
 		   SET recurrence_spawned = TRUE,
-		       recurrence_parked_at = COALESCE(recurrence_parked_at, now()),
-		       recurrence_parked_reason = $2
+		       recurrence_parked_reason = CASE WHEN recurrence_parked_at IS NULL THEN $2 ELSE recurrence_parked_reason END,
+		       recurrence_parked_at = COALESCE(recurrence_parked_at, now())
 		 WHERE COALESCE(NULLIF(lineage_id, ''), NULLIF(name, ''), id::text) = $1
 		   AND recurrence IS NOT NULL AND BTRIM(recurrence) <> ''
-		   AND (NOT recurrence_spawned OR id::text = $3)
-	`, lineage, why, latestID); err != nil {
+		   AND (NOT recurrence_spawned OR (id::text = $3 AND recurrence_parked_at IS NULL))
+	`, lineage, why, latestID)
+	if err != nil {
 		return AdminPauseTaskResult{}, fmt.Errorf("park lineage occurrences: %w", err)
+	}
+	parked, _ := parkRes.RowsAffected()
+
+	// Nothing to cancel and nothing to park: the lineage was stopped already
+	// (an earlier pause, or the breaker). Like re-pausing a paused patrol,
+	// that changes nothing, so it records nothing either: no task_pause row
+	// for every repeat of a sweep.
+	if cancelled == 0 && parked == 0 {
+		return AdminPauseTaskResult{
+			LineageID:     lineage,
+			Title:         title,
+			OwnerEmail:    ownerEmail,
+			AlreadyPaused: true,
+		}, nil
 	}
 
 	if err := recordAdminAction(ctx, tx, a, "task_pause", "", lineage, why, fmt.Sprintf("cancelled %d scheduled run(s)", cancelled)); err != nil {
@@ -772,7 +806,6 @@ func (s *Store) AdminPauseRecurringTask(ctx context.Context, a AdminActor, idOrL
 		LineageID:     lineage,
 		Title:         title,
 		OwnerEmail:    ownerEmail,
-		AlreadyPaused: cancelled == 0 && wasParked,
 		CancelledRuns: int(cancelled),
 	}, nil
 }
