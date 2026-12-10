@@ -523,4 +523,21 @@ describe("cleanCopy", () => {
 
     expect(serializeElementForClipboard(wrap)).toBeNull();
   });
+
+  it("preserves the outer link destination when an image is wrapped inside an anchor", () => {
+    const reportUrl = "https://fleet.example/report.pdf";
+    const thumbUrl = "https://fleet.example/thumb.png";
+    const wrap = document.createElement("div");
+    const link = document.createElement("a");
+    link.setAttribute("href", reportUrl);
+    const img = document.createElement("img");
+    img.setAttribute("alt", "Report");
+    img.setAttribute("src", thumbUrl);
+    link.appendChild(img);
+    wrap.appendChild(link);
+
+    expect(serializeElementForClipboard(wrap)).toBe(
+      '<a href="https://fleet.example/report.pdf">Report</a>',
+    );
+  });
 });

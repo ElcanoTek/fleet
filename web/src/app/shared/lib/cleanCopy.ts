@@ -212,6 +212,7 @@ function sanitizeNode(
   fullElementCopy: boolean,
   preserveNewlines: boolean,
   afterBr: boolean,
+  insideLink: boolean,
 ): Node[] {
   if (node.nodeType === Node.TEXT_NODE) {
     let text = node.textContent ?? "";
@@ -262,6 +263,10 @@ function sanitizeNode(
   if (tag === "img") {
     const alt = (el.getAttribute("alt") ?? "").trim();
     const safeSrc = resolveSafeHref(el.getAttribute("src"));
+    if (insideLink) {
+      const label = alt || safeSrc;
+      return label ? [doc.createTextNode(label)] : [];
+    }
     if (safeSrc) {
       const link = doc.createElement("a");
       link.setAttribute("href", safeSrc);
@@ -304,6 +309,9 @@ function sanitizeNode(
       ? false
       : preserveNewlines || el.classList.contains("assistant-markdown-p");
 
+  const nextInsideLink =
+    insideLink || (tag === "a" && resolveSafeHref(el.getAttribute("href")) !== null);
+
   const sanitizedChildren: Node[] = [];
   let prevWasBr = false;
   for (const child of Array.from(el.childNodes)) {
@@ -314,6 +322,7 @@ function sanitizeNode(
       fullElementCopy,
       nextPreserveNewlines,
       prevWasBr,
+      nextInsideLink,
     );
     sanitizedChildren.push(...nextNodes);
     prevWasBr =
@@ -710,6 +719,9 @@ function buildSanitizedContainer(
     Boolean(ancestorEl?.closest(".assistant-markdown-p")) &&
     !ancestorEl?.closest("pre, code");
 
+  const insideAncestorLink =
+    !fullElementCopy && Boolean(ancestorEl?.closest("a[href]"));
+
   const container = doc.createElement("div");
   let prevWasBr = false;
   for (const child of Array.from(fragment.childNodes)) {
@@ -720,6 +732,7 @@ function buildSanitizedContainer(
       fullElementCopy,
       preserveTopNewlines,
       prevWasBr,
+      insideAncestorLink,
     )) {
       container.appendChild(clean);
     }
