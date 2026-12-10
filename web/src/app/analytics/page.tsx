@@ -31,6 +31,7 @@ import {
 import { AdoptionPanel } from "@/app/orchestrator/AdoptionPanel";
 import { ServerStatsView } from "@/app/settings/admin/server/page";
 import { errorMessage } from "@/app/shared/lib/errorMessage";
+import { responseErrorText } from "@/app/lib/responseError";
 import { readPref, writePref } from "@/app/shared/lib/storage";
 import { Icon } from "@/app/shared/ui/Icon";
 import { Badge } from "@/components/ui/badge";
@@ -270,8 +271,7 @@ function MonthlyAllowanceBanner() {
         body: JSON.stringify({ value: cleaned || "0" }),
       });
       if (!res.ok) {
-        const text = await res.text();
-        throw new Error(text || tr("HTTP {0}", [res.status]));
+        throw new Error(await responseErrorText(res, tr("Failed to update monthly soft spend limit")));
       }
       setSettingsNonce((n) => n + 1);
       setEditingLimit(false);

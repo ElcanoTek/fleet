@@ -130,17 +130,26 @@ type ExceededError struct {
 	RetryAfter time.Duration
 }
 
+// Error is the refusal the create paths answer, and the web UI shows it
+// translated (web/src/app/lib/i18n/backend-messages.json), so each case is one
+// whole format rather than reasons joined into another: an English phrase
+// passed in as a value would stay English there.
 func (e *ExceededError) Error() string {
-	var reasons []string
-	if e.LimitUSD != nil {
-		reasons = append(reasons, fmt.Sprintf("spent %.4f credits of the %.2f-credit hard cap", e.SpendUSD, *e.LimitUSD))
+	until := e.WindowEnd.UTC().Format(time.RFC3339)
+	switch {
+	case e.LimitUSD != nil && e.LimitTokens != nil:
+		return fmt.Sprintf("budget exceeded for %s %q (%s window): spent %.4f credits of the %.2f-credit hard cap; used %d of the %d-token hard cap; new work is refused until %s",
+			e.Budget.Scope, e.Budget.PrincipalID, e.Budget.Window, e.SpendUSD, *e.LimitUSD, e.SpendTokens, *e.LimitTokens, until)
+	case e.LimitUSD != nil:
+		return fmt.Sprintf("budget exceeded for %s %q (%s window): spent %.4f credits of the %.2f-credit hard cap; new work is refused until %s",
+			e.Budget.Scope, e.Budget.PrincipalID, e.Budget.Window, e.SpendUSD, *e.LimitUSD, until)
+	case e.LimitTokens != nil:
+		return fmt.Sprintf("budget exceeded for %s %q (%s window): used %d of the %d-token hard cap; new work is refused until %s",
+			e.Budget.Scope, e.Budget.PrincipalID, e.Budget.Window, e.SpendTokens, *e.LimitTokens, until)
+	default:
+		return fmt.Sprintf("budget exceeded for %s %q (%s window); new work is refused until %s",
+			e.Budget.Scope, e.Budget.PrincipalID, e.Budget.Window, until)
 	}
-	if e.LimitTokens != nil {
-		reasons = append(reasons, fmt.Sprintf("used %d of the %d-token hard cap", e.SpendTokens, *e.LimitTokens))
-	}
-	return fmt.Sprintf("budget exceeded for %s %q (%s window): %s; new work is refused until %s",
-		e.Budget.Scope, e.Budget.PrincipalID, e.Budget.Window,
-		strings.Join(reasons, "; "), e.WindowEnd.UTC().Format(time.RFC3339))
 }
 
 // windowStart returns the UTC start of the calendar window containing now.

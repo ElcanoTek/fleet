@@ -12,6 +12,7 @@
 //      when the connection drops or the server is briefly away (a restart
 //      answers 502/503/504) instead of failing on the first blip.
 
+import { localizeError } from "@/app/lib/i18n/errors";
 import { t as tr } from "@/app/lib/i18n";
 
 // Server-trusted attachment metadata returned by POST /api/attachments.
@@ -112,7 +113,13 @@ function uploadOnce(form: FormData, onProgress: (fraction: number) => void): Pro
         resolve({ kind: "retry" });
         return;
       }
-      resolve({ kind: "fail", message: tr("Attachment upload failed: {0}", [xhr.responseText || xhr.statusText || String(xhr.status)]) });
+      const reason = (xhr.responseText ?? "").trim();
+      resolve({
+        kind: "fail",
+        message: tr("Attachment upload failed: {0}", [
+          reason && !reason.startsWith("<") ? localizeError(reason) : xhr.statusText || String(xhr.status),
+        ]),
+      });
     };
     // The connection dropped before any answer: what fetch reports as
     // "Failed to fetch".

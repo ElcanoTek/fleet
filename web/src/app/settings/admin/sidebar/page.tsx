@@ -23,6 +23,7 @@ import {
 } from "@/app/shared/sidebar/layout";
 import { loadOwnSidebar } from "@/app/shared/sidebar/store";
 import { responseErrorText } from "@/app/lib/responseError";
+import { errorMessage } from "@/app/shared/lib/errorMessage";
 import { getGatedJson } from "@/app/settings/lib/getGated";
 import { formatDate } from "@/app/shared/lib/format";
 import { SetSection } from "../../ui/panels";
@@ -74,7 +75,7 @@ function SidebarAdmin() {
       .catch((e: unknown) => {
         if (live) {
           setLoadFailed(true);
-          setError(e instanceof Error ? e.message : tr("Couldn't load the workspace sidebar."));
+          setError(errorMessage(e, tr("Couldn't load the workspace sidebar.")));
         }
       });
     return () => {
@@ -100,7 +101,7 @@ function SidebarAdmin() {
           : tr("Reset. Everyone who hasn't customized their sidebar sees fleet's default again."),
       );
     } catch (e) {
-      setError(e instanceof Error ? e.message : tr("Couldn't save the workspace sidebar."));
+      setError(errorMessage(e, tr("Couldn't save the workspace sidebar.")));
     } finally {
       setBusy(false);
     }

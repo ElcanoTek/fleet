@@ -1,3 +1,4 @@
+import { localizeError } from "@/app/lib/i18n/errors";
 import { bundleText } from "@/app/lib/i18n";
 import { localizeConnector } from "@/app/lib/i18n/bundle";
 import { rich } from "@/app/lib/i18n/rich";
@@ -343,14 +344,14 @@ function readCallbackBanner(): { notice: string | null; error: string | null } {
   if (params.get("connected")) {
     const n = params.get("connected");
     return {
-      notice: n && n !== "1" ? tr("Connected {0}.", [n]) : "Connected.",
+      notice: n && n !== "1" ? tr("Connected {0}.", [n]) : tr("Connected."),
       error: null,
     };
   }
   if (params.get("error")) {
     return {
       notice: null,
-      error: tr("Authorization failed: {0}", [params.get("error")]),
+      error: tr("Authorization failed: {0}", [localizeError(params.get("error") ?? "")]),
     };
   }
   return { notice: null, error: null };

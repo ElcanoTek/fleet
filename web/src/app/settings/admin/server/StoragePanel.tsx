@@ -1,3 +1,4 @@
+import { responseErrorText } from "@/app/lib/responseError";
 import { t as tr } from "@/app/lib/i18n";
 // Storage panel for Settings → Admin → Server: byte accounting for the
 // fleet data trees (chat attachment uploads, orchestrator temp uploads,
@@ -120,8 +121,7 @@ export function StoragePanel({ allowCleanup = true }: { allowCleanup?: boolean }
         }),
       });
       if (!res.ok) {
-        const text = await res.text().catch(() => "");
-        throw new Error(text || tr("cleanup failed: {0}", [res.status]));
+        throw new Error(await responseErrorText(res, tr("Request failed")));
       }
       const out = (await res.json()) as CleanupResponse;
       setResult(
