@@ -299,6 +299,7 @@ above fails otherwise.
 - [`BUILDING-ON-FLEET.md`](BUILDING-ON-FLEET.md) — Building on fleet: the API as your automation substrate
 - [`BUNDLE-PREFLIGHT.md`](BUNDLE-PREFLIGHT.md) — Bundle preflight in CI — the reusable gate and the `mcp_catalog` check
 - [`BUNDLE-STAGING.md`](BUNDLE-STAGING.md) — Staging the default bundle for a bare install on an SELinux host (#1655)
+- [`CHAT-CLIPBOARD-FORMATTING.md`](CHAT-CLIPBOARD-FORMATTING.md) — Chat clipboard formatting: stripping background highlight and theme CSS on copy, rich reply Copy with plain-text fallback
 - [`CHAT-EXPORT.md`](CHAT-EXPORT.md) — Downloading a chat
 - [`CHAT-PATROLS.md`](CHAT-PATROLS.md) — In-Chat Patrols & Timers (`chat_patrol`); a waiting approval card does not hold a scheduled run, and the run is told which cards are waiting ([ADR-0120](adr/0120-a-waiting-approval-card-does-not-hold-a-scheduled-run.md))
 - [`CHAT-TRANSFER.md`](CHAT-TRANSFER.md) — Transferring a chat, with its dashboard and patrols, to another person

@@ -50,6 +50,7 @@ import {
 import { parseReplyMessage, parseSubmissionMessage, UI_REPLY_PREFIX, UI_SUBMISSION_PREFIX } from "./genui/model";
 import { ReplyBubble, SubmissionBubble } from "./genui/SubmissionBubble";
 import { ReadOnlyFilesContext } from "./LockedFiles";
+import { handleCleanCopy } from "@/app/shared/lib/cleanCopy";
 import {
   redactUnsharedFiles,
   type ReadOnlyFilePolicy,
@@ -166,7 +167,7 @@ export function ReadOnlyTranscript({
     teamLinks ? text : redactUnsharedFiles(text, imagePlaceholder);
   return (
     <ReadOnlyFilesContext.Provider value={policy}>
-      <div className="flex flex-col gap-5">
+      <div onCopy={handleCleanCopy} className="flex flex-col gap-5">
         {bubbles.map((b, i) =>
           b.role === "user" ? (
             <div key={i} className="flex justify-end">
@@ -199,7 +200,9 @@ export function ReadOnlyTranscript({
                   bubble the snapshot carried, so the team viewer's Copy hands
                   over the owner's text as written rather than a paraphrase of
                   it. The file is unreachable either way. */}
-              {renderAssistant(rewrite(b.text))}
+              <div className="contents" data-assistant-reply-body="">
+                {renderAssistant(rewrite(b.text))}
+              </div>
               {actions ? (
                 <div className="mt-2 flex items-center gap-3 text-[0.7rem]">
                   {actions(b)}

@@ -17,6 +17,7 @@ import { ReplyBubble, SubmissionBubble } from "@/app/chat/ui/genui/SubmissionBub
 import { parseReplyMessage, parseSubmissionMessage } from "@/app/chat/ui/genui/model";
 import { ADMIN_MESSAGE_KIND, APPROVAL_RESUME_KIND, CHAT_PATROL_KIND, SUMMARY_BOUNDARY } from "@/app/chat/ui/history";
 import { ReadOnlyFilesContext } from "@/app/chat/ui/LockedFiles";
+import { handleCleanCopy } from "@/app/shared/lib/cleanCopy";
 import { redactUnsharedFiles, type ReadOnlyFilePolicy } from "@/app/chat/ui/workspaceHref";
 import { usePageMemoryObject } from "@/app/shared/hooks/usePageMemory";
 import { Icon } from "@/app/shared/ui/Icon";
@@ -177,7 +178,11 @@ export function AdminTranscript({ entries, owner }: { entries: TranscriptEntry[]
     });
   return (
     <ReadOnlyFilesContext.Provider value={policy}>
-      <ol className="m-0 flex list-none flex-col gap-4 p-0" data-testid="admin-chat-transcript">
+      <ol
+        onCopy={handleCleanCopy}
+        className="m-0 flex list-none flex-col gap-4 p-0"
+        data-testid="admin-chat-transcript"
+      >
         {rows.map((row) => (
           <li key={`${row.kind}-${row.id}`} className="min-w-0">
             {row.kind === "user" ? (

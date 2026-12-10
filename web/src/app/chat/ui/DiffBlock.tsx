@@ -47,7 +47,7 @@ export function DiffBlock({ raw }: { raw: string }) {
   const lines = parseDiffLines(copyText);
 
   return (
-    <div className="diff-block-wrapper" data-testid="diff-block">
+    <div className="diff-block-wrapper" data-testid="diff-block" data-copy-diff={copyText}>
       <div className="diff-block-toolbar assistant-markdown-pre-toolbar">
         <span className="assistant-markdown-pre-lang">{tr("diff")}</span>
         <span className="diff-block-actions">
