@@ -1,9 +1,20 @@
 import { t as tr } from "@/app/lib/i18n";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ButtonHTMLAttributes,
+  type ReactNode,
+} from "react";
 import {
   useClientConfig,
   type ClientSupportContact,
 } from "@/app/lib/useClientConfig";
+import { cn } from "@/lib/utils";
 import { DialogShell } from "./DialogShell";
 import { Icon } from "./Icon";
 import { copyText } from "@/app/shared/lib/clipboard";
@@ -18,6 +29,54 @@ import { copyText } from "@/app/shared/lib/clipboard";
 // right-hand bar across every surface (Chat, Operations Center, Settings, and
 // Guides) and opens a dialog with the configured message, copyable email, and
 // mailto: action.
+//
+// Room. The actions keep their width and the title gives way: a button pushed
+// past the edge, or cut off by it, cannot be read or pressed (a translated
+// label is longer than the English one, and the sidebar can take up to 45% of
+// the window). When the title would no longer fit on one line beside them,
+// the bar collapses its buttons to their icons (data-compact): a TopBarButton
+// keeps its word as its accessible name and shows it as a tooltip, and the
+// support button keeps its label in its name and its title. Only if the title
+// still does not fit does it wrap. The title and the subtitle are ours, so
+// they wrap rather than being cut short (docs/WEB-UI-RULES.md); the subtitle
+// shows where it fits in two lines, and is otherwise kept for screen readers.
+
+// Whether the bar has collapsed its buttons to their icons.
+const TopBarCompact = createContext(false);
+
+export type TopBarButtonProps = Omit<
+  ButtonHTMLAttributes<HTMLButtonElement>,
+  "children" | "aria-label"
+> & {
+  icon: string;
+  // The word on the button, already translated. It is the button's accessible
+  // name in both forms, and its tooltip once the bar shows the icon alone.
+  label: string;
+};
+
+// TopBarButton — a page's primary action in its PageTopBar (New patrol, New
+// task): an icon and a word, or the icon alone when the bar has no room for
+// the word.
+export function TopBarButton({ icon, label, className, type = "button", ...rest }: TopBarButtonProps) {
+  const compact = useContext(TopBarCompact);
+  return (
+    <button
+      {...rest}
+      type={type}
+      aria-label={label}
+      data-tip-bottom={compact ? label : undefined}
+      data-tip-align={compact ? "end" : undefined}
+      className={cn(
+        "inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-[var(--radius-md)] bg-[var(--color-primary-fill)] px-3.5 text-[0.8125rem] font-semibold text-[var(--color-on-primary-fill)] transition hover:bg-[var(--color-primary-fill-hover)] focus-visible:outline-none focus-visible:shadow-[var(--focus-ring)] sm:h-8",
+        "group-data-[compact]/topbar:w-9 group-data-[compact]/topbar:px-0 sm:group-data-[compact]/topbar:w-8",
+        className,
+      )}
+    >
+      <Icon name={icon} className="size-4 shrink-0" />
+      <span className="whitespace-nowrap group-data-[compact]/topbar:hidden">{label}</span>
+    </button>
+  );
+}
 
 export type PageTopBarProps = {
   title: string;
@@ -57,6 +116,70 @@ export function PageTopBar({ title, subtitle, icon, onMenu, actions, support }: 
   const [dialogOpen, setDialogOpen] = useState(false);
   const [copied, setCopied] = useState(false);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const headerRef = useRef<HTMLElement | null>(null);
+  const titleRef = useRef<HTMLHeadingElement | null>(null);
+  const subtitleRef = useRef<HTMLParagraphElement | null>(null);
+  const [compact, setCompact] = useState(false);
+  const [subtitleHidden, setSubtitleHidden] = useState(false);
+  const fitted = useRef({ compact: false, subtitleHidden: false });
+
+  // Collapses the buttons to their icons exactly when the title, on one line,
+  // does not fit beside them with their words showing, and then shows the
+  // subtitle only if it fits in two lines (a sentence squeezed into a column
+  // beside a wide sidebar ran to eight). Each is measured in one form every
+  // time (the attributes lifted and the title held on one line for the
+  // reading, all before the browser paints), so the answer never depends on
+  // the form the bar was in, and cannot flip back and forth.
+  const fit = useCallback(() => {
+    const header = headerRef.current;
+    const title = titleRef.current;
+    if (!header || !title) return;
+    const range = document.createRange();
+    // jsdom lays nothing out: no answer to give there.
+    if (typeof range.getBoundingClientRect !== "function") return;
+    header.removeAttribute("data-compact");
+    header.removeAttribute("data-subtitle-hidden");
+    title.style.whiteSpace = "nowrap";
+    range.selectNodeContents(title);
+    const nextCompact = range.getBoundingClientRect().width > title.getBoundingClientRect().width + 0.5;
+    title.style.whiteSpace = "";
+    header.toggleAttribute("data-compact", nextCompact);
+    const subtitle = subtitleRef.current;
+    let nextHidden = false;
+    if (subtitle) {
+      const line = parseFloat(getComputedStyle(subtitle).lineHeight);
+      nextHidden = Number.isFinite(line) && subtitle.getBoundingClientRect().height > 2 * line + 1;
+    }
+    header.toggleAttribute("data-subtitle-hidden", nextHidden);
+    if (nextCompact !== fitted.current.compact) setCompact(nextCompact);
+    if (nextHidden !== fitted.current.subtitleHidden) setSubtitleHidden(nextHidden);
+    fitted.current = { compact: nextCompact, subtitleHidden: nextHidden };
+  }, []);
+  // When the words change, when the bar or its buttons change size (a window
+  // or sidebar resize, a button that comes or goes), and once the web fonts
+  // have loaded. Not after every render: Chat re-renders the bar with each
+  // streamed token, and the reading forces a layout.
+  const actionsRef = useRef<HTMLDivElement | null>(null);
+  const hasActions = hasSupport || Boolean(actions);
+  useLayoutEffect(() => {
+    fit();
+    const header = headerRef.current;
+    if (!header || typeof ResizeObserver === "undefined") return;
+    let live = true;
+    const observer = new ResizeObserver(() => fit());
+    // The page column the bar sits in, not the bar itself: the bar's height
+    // follows the subtitle that fit() shows or hides, and a size it changes
+    // in its own observer could not be delivered that frame.
+    observer.observe(header.parentElement ?? header);
+    if (actionsRef.current) observer.observe(actionsRef.current);
+    void document.fonts?.ready.then(() => {
+      if (live) fit();
+    });
+    return () => {
+      live = false;
+      observer.disconnect();
+    };
+  }, [fit, title, subtitle, hasActions, activeSupport?.label]);
 
   useEffect(() => {
     return () => {
@@ -77,12 +200,20 @@ export function PageTopBar({ title, subtitle, icon, onMenu, actions, support }: 
 
   return (
     <>
-      <header className="flex items-center justify-between gap-3 border-b border-[var(--color-border)] px-4 pb-3 pt-[max(0.75rem,env(safe-area-inset-top))] sm:px-6">
+      <header
+        ref={headerRef}
+        data-testid="page-top-bar"
+        data-compact={compact ? "" : undefined}
+        data-subtitle-hidden={subtitleHidden ? "" : undefined}
+        className="group/topbar flex items-center gap-3 border-b border-[var(--color-border)] px-4 pb-3 pt-[max(0.75rem,env(safe-area-inset-top))] sm:px-6"
+      >
         {/* min-h matches the action-button size (size-11 / sm:size-8) so the bar
             is the same height whether or not a view supplies actions — Chat (with
             its header controls) and the Operations Center (none) line up exactly,
-            with no height/title jump when switching between them. */}
-        <div className="flex min-h-11 min-w-0 items-center gap-3 sm:min-h-8">
+            with no height/title jump when switching between them. flex-1 +
+            min-w-0: this side takes the room the actions leave, and gives it
+            back first. */}
+        <div className="flex min-h-11 min-w-0 flex-1 items-center gap-3 sm:min-h-8">
           <button
             aria-label={tr("Open sidebar")}
             data-sidebar-toggle=""
@@ -99,21 +230,26 @@ export function PageTopBar({ title, subtitle, icon, onMenu, actions, support }: 
           ) : null}
           {subtitle ? (
             <div className="grid min-w-0 gap-px">
-              <h1 className="truncate text-[1.05rem] font-semibold leading-tight text-[var(--color-text-primary)]">
+              <h1 ref={titleRef} className="text-[1.05rem] font-semibold leading-tight text-[var(--color-text-primary)]">
                 {title}
               </h1>
-              <p className="m-0 hidden truncate text-[0.8125rem] leading-tight text-[var(--color-text-muted)] sm:block">
+              {/* Out of sight (still read out) where it would take more
+                  than two lines; on a phone not shown at all. */}
+              <p
+                ref={subtitleRef}
+                className="m-0 hidden text-[0.8125rem] leading-tight text-[var(--color-text-muted)] sm:block group-data-[subtitle-hidden]/topbar:sr-only"
+              >
                 {subtitle}
               </p>
             </div>
           ) : (
-            <h1 className="truncate text-[1.05rem] font-semibold text-[var(--color-text-primary)]">
+            <h1 ref={titleRef} className="min-w-0 text-[1.05rem] font-semibold leading-tight text-[var(--color-text-primary)]">
               {title}
             </h1>
           )}
         </div>
-        {hasSupport || actions ? (
-          <div className="flex min-w-0 items-center gap-1.5">
+        {hasActions ? (
+          <div ref={actionsRef} className="flex shrink-0 items-center gap-1.5">
             {hasSupport && activeSupport ? (
               <button
                 type="button"
@@ -130,15 +266,19 @@ export function PageTopBar({ title, subtitle, icon, onMenu, actions, support }: 
                   name="mail"
                   className="size-3.5 shrink-0 text-[var(--color-primary)]"
                 />
-                <span className="sm:hidden">
+                <span className="sm:hidden group-data-[compact]/topbar:hidden">
                   {mobileSupportLabel}
                 </span>
-                <span className="hidden truncate sm:inline">
+                <span className="hidden truncate sm:inline sm:group-data-[compact]/topbar:hidden">
                   {activeSupport.label}
                 </span>
               </button>
             ) : null}
-            {actions ? <div className="flex shrink-0 items-center gap-1">{actions}</div> : null}
+            {actions ? (
+              <TopBarCompact.Provider value={compact}>
+                <div className="flex shrink-0 items-center gap-1">{actions}</div>
+              </TopBarCompact.Provider>
+            ) : null}
           </div>
         ) : null}
       </header>

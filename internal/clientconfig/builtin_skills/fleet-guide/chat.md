@@ -231,7 +231,8 @@ and, like every row, **Open chat**; opening the row says whose it is and
 shows its recent runs. Only the person who set a patrol up can run, pause, change or remove it,
 and what it is asked to do each run is shown only to them.
 
-**New patrol**, at the top of the page, opens a form: say what to check and
+**New patrol**, at the top of the page (only its **+** when the bar is too
+narrow for the words), opens a form: say what to check and
 do each run, pick a schedule and an approval mode, optionally give it a
 label, and press **Start patrol**. Under **Runs in**, **A new chat** makes a
 chat for the patrol, named after its label, and **An existing chat** adds the

@@ -13,8 +13,7 @@ import { ThemeToggle } from "@/app/shared/ui/ThemeToggle";
 import { NavToChat } from "@/app/shared/ui/CrossViewNav";
 import { useRailCollapse } from "@/app/shared/ui/NavRail";
 import { AppSidebar } from "@/app/shared/sidebar/AppSidebar";
-import { PageTopBar } from "@/app/shared/ui/PageTopBar";
-import { Icon } from "@/app/shared/ui/Icon";
+import { PageTopBar, TopBarButton } from "@/app/shared/ui/PageTopBar";
 import { OrchestratorLogin } from "./OrchestratorLogin";
 import { StatsGrid, type StatFilter } from "./StatsGrid";
 import { statFilterSelection } from "./statFilters";
@@ -520,15 +519,12 @@ function OrchestratorInner({
                the same on every page (its + menu offers "New background
                task" too), so the button lives with the page it belongs to. */
             readOnly ? undefined : (
-              <button
-                type="button"
-                className="inline-flex h-9 items-center gap-1.5 rounded-[var(--radius-md)] bg-[var(--color-primary-fill)] px-3.5 text-[0.8125rem] font-semibold text-[var(--color-on-primary-fill)] transition hover:bg-[var(--color-primary-fill-hover)] focus-visible:outline-none focus-visible:shadow-[var(--focus-ring)] sm:h-8"
+              <TopBarButton
+                icon="plus"
+                label={tr("New task")}
                 data-testid="new-task-btn"
                 onClick={() => setTaskModalOpen(true)}
-              >
-                <Icon name="plus" className="size-4" />
-                {tr("New task")}
-              </button>
+              />
             )
           }
         />

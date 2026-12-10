@@ -84,7 +84,8 @@ support message, **Copy email**, and **Send email** (`mailto:`). In the
 sidebar this page is **Background tasks**, under **Patrols**. The sidebar is
 the same one Chat has, with your pinned chats, your projects and your chats,
 so one click on a chat takes you back to it. **New task**, in the page
-header, opens the task form, and so does **New background task** in the
+header (only its **+** when the header is too narrow for the words), opens
+the task form, and so does **New background task** in the
 sidebar's **+** menu, from any page.
 Patrols are the other way to put the assistant on a schedule, and the
 difference matters: a patrol is a chat that checks in on a schedule — you can

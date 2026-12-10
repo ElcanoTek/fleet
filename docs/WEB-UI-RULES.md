@@ -59,6 +59,22 @@ row `truncate` cuts it with no ellipsis at all. Equal columns of such words
 (`grid-cols-7`) are sized `minmax(min-content, 1fr)` instead, so a column is
 at least as wide as its word (the Launchpad's step bar).
 
+### Top bars
+
+Added in the #2102 QA round, after the Spanish "Nueva patrulla" ran past the
+edge of the window at 1024px. A page's top bar (`PageTopBar`) keeps its
+buttons at their full width and lets the title side give way: the side
+holding the buttons used to shrink with the title, so a longer translation,
+a wider sidebar or a support button pushed the buttons out. When the title
+would not fit on one line beside the buttons with their words showing, the
+bar collapses them to their icons (`data-compact`, measured by the bar).
+A page's own action in the bar is a `TopBarButton` (icon and word): its word
+stays its accessible name and becomes its tooltip while only the icon
+shows. The support button keeps its label in its name and its title. The
+title and the subtitle are ours, so they wrap between words rather than
+being cut short; the subtitle (Patrols) shows where it fits in two lines and
+is otherwise kept for screen readers only (a phone does not show it).
+
 ### Wide tables
 
 Added after the November audit (#2105 QA round). A table wider than its box
@@ -290,6 +306,14 @@ see a class list built over several lines or an inline style;
   text runs out of a box that shows it, and no word of ours is cut off by a
   box that clips (`truncate`, `overflow-hidden`) or broken across two lines.
   A value may be cut short where its box truncates it, or broken to fit.
+- `web/e2e/mocked/layout-top-bar.spec.ts`: the top bar of Patrols,
+  Background tasks, Chat and Settings at 320, 390, 768, 1024, 1280 and
+  1440px, in English, Spanish and Portuguese, with the default sidebar and
+  with the widest one plus a support button: every control ends inside the
+  bar and on screen, the subtitle takes two lines at most, no word of ours
+  is cut off or split, no button's word wraps, each control's name holds
+  the words it shows, a button whose word gave way to its icon has a
+  tooltip, and with room to spare every button shows its word.
 - `web/src/app/radioGroups.test.ts`: every `role="radio"` has the shared
   radio-group keys and Tab stop.
 - `web/src/app/focusKeptWhileBusy.test.ts`: every hand-built modal (an
