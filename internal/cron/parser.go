@@ -1,7 +1,9 @@
 // Copied from github.com/robfig/cron/v3 v3.0.1, parser.go, and modified:
 // trimmed to the parser (no job runner), CRON_TZ= without a following
-// expression is an error instead of a slice-bounds panic, and the predeclared
-// min/max names are renamed. Copyright (C) 2012 Rob Figueiredo; see LICENSE.
+// expression is an error instead of a slice-bounds panic, the predeclared
+// min/max names are renamed, and a refused expression is a *ParseError that
+// says what was found (its text is upstream's). Copyright (C) 2012 Rob
+// Figueiredo; see LICENSE.
 // SPDX-License-Identifier: MIT
 
 package cron
@@ -52,6 +54,58 @@ var defaults = []string{
 	"*",
 }
 
+// Problem is what a ParseError found wrong with an expression.
+type Problem int
+
+// The problems a ParseError names.
+const (
+	// ProblemEmpty: the expression is empty.
+	ProblemEmpty Problem = iota + 1
+	// ProblemLocation: a CRON_TZ= or TZ= prefix names a zone that does not
+	// load (Text).
+	ProblemLocation
+	// ProblemNoSchedule: a CRON_TZ= or TZ= prefix with nothing after it
+	// (Text is the whole expression).
+	ProblemNoSchedule
+	// ProblemDescriptor: an @descriptor the parser does not know or accept,
+	// or an @every whose duration does not parse (Text).
+	ProblemDescriptor
+	// ProblemFieldCount: the wrong number of fields. Value is how many
+	// there are; Min and Max are the fewest and most the parser accepts.
+	ProblemFieldCount
+	// ProblemRange: a number outside its field's range. Value is the
+	// number; Min and Max are the field's range.
+	ProblemRange
+	// ProblemValue: a comma-separated part of a field (Text) that cannot be
+	// read: not a number or a name, a negative number, a range that runs
+	// backwards, a step of zero, or too many hyphens or slashes.
+	ProblemValue
+)
+
+// ParseError is an expression the parser refuses, with what it found, so a
+// caller can say what is wrong in words of its own. fleet's patrol forms
+// show it in the person's language (internal/store): this package's text is
+// English only and can carry the standard library's ("strconv.Atoi: …").
+// Error is upstream's text, unchanged.
+type ParseError struct {
+	Problem Problem
+	// Field is the field ProblemRange and ProblemValue are in: Second,
+	// Minute, Hour, Dom, Month or Dow.
+	Field ParseOption
+	// Text is the zone, the descriptor, or the part of the field at fault.
+	Text string
+	// Value, Min and Max: see each Problem.
+	Value, Min, Max int
+
+	err error
+}
+
+func (e *ParseError) Error() string { return e.err.Error() }
+
+// Unwrap is upstream's error, and through it the standard library's
+// (*strconv.NumError, time.ParseDuration's) where upstream wrapped one.
+func (e *ParseError) Unwrap() error { return e.err }
+
 // Parser is a cron spec parser configured with ParseOptions.
 type Parser struct {
 	options ParseOption
@@ -80,7 +134,7 @@ func NewParser(options ParseOption) Parser {
 // It accepts crontab specs and features configured by NewParser.
 func (p Parser) Parse(spec string) (Schedule, error) {
 	if len(spec) == 0 {
-		return nil, errors.New("empty spec string")
+		return nil, &ParseError{Problem: ProblemEmpty, err: errors.New("empty spec string")}
 	}
 
 	// Extract timezone if present
@@ -91,10 +145,10 @@ func (p Parser) Parse(spec string) (Schedule, error) {
 		eq := strings.Index(spec, "=")
 		if i < 0 {
 			// Upstream sliced spec[eq+1:-1] here and panicked.
-			return nil, fmt.Errorf("expected a schedule after the location: %s", spec)
+			return nil, &ParseError{Problem: ProblemNoSchedule, Text: spec, err: fmt.Errorf("expected a schedule after the location: %s", spec)}
 		}
 		if loc, err = time.LoadLocation(spec[eq+1 : i]); err != nil {
-			return nil, fmt.Errorf("provided bad location %s: %w", spec[eq+1:i], err)
+			return nil, &ParseError{Problem: ProblemLocation, Text: spec[eq+1 : i], err: fmt.Errorf("provided bad location %s: %w", spec[eq+1:i], err)}
 		}
 		spec = strings.TrimSpace(spec[i:])
 	}
@@ -102,7 +156,7 @@ func (p Parser) Parse(spec string) (Schedule, error) {
 	// Handle named schedules (descriptors), if configured
 	if strings.HasPrefix(spec, "@") {
 		if p.options&Descriptor == 0 {
-			return nil, fmt.Errorf("parser does not accept descriptors: %v", spec)
+			return nil, &ParseError{Problem: ProblemDescriptor, Text: spec, err: fmt.Errorf("parser does not accept descriptors: %v", spec)}
 		}
 		return parseDescriptor(spec, loc)
 	}
@@ -117,22 +171,27 @@ func (p Parser) Parse(spec string) (Schedule, error) {
 		return nil, err
 	}
 
-	field := func(field string, r bounds) uint64 {
+	// place indexes places and fields: a refusal says which field it is in.
+	field := func(place int, r bounds) uint64 {
 		if err != nil {
 			return 0
 		}
 		var bits uint64
-		bits, err = getField(field, r)
+		bits, err = getField(fields[place], r)
+		var refused *ParseError
+		if errors.As(err, &refused) {
+			refused.Field = places[place]
+		}
 		return bits
 	}
 
 	var (
-		second     = field(fields[0], seconds)
-		minute     = field(fields[1], minutes)
-		hour       = field(fields[2], hours)
-		dayofmonth = field(fields[3], dom)
-		month      = field(fields[4], months)
-		dayofweek  = field(fields[5], dow)
+		second     = field(0, seconds)
+		minute     = field(1, minutes)
+		hour       = field(2, hours)
+		dayofmonth = field(3, dom)
+		month      = field(4, months)
+		dayofweek  = field(5, dow)
 	)
 	if err != nil {
 		return nil, err
@@ -180,10 +239,13 @@ func normalizeFields(fields []string, options ParseOption) ([]string, error) {
 
 	// Validate number of fields
 	if count := len(fields); count < least || count > most {
+		refused := &ParseError{Problem: ProblemFieldCount, Value: count, Min: least, Max: most}
 		if least == most {
-			return nil, fmt.Errorf("expected exactly %d fields, found %d: %s", least, count, fields)
+			refused.err = fmt.Errorf("expected exactly %d fields, found %d: %s", least, count, fields)
+		} else {
+			refused.err = fmt.Errorf("expected %d to %d fields, found %d: %s", least, most, count, fields)
 		}
-		return nil, fmt.Errorf("expected %d to %d fields, found %d: %s", least, most, count, fields)
+		return nil, refused
 	}
 
 	// Populate the optional field if not provided
@@ -228,7 +290,9 @@ var standardParser = NewParser(
 // The web patrol forms port this grammar to judge a schedule before it is
 // sent (web/src/app/shared/lib/patrolScheduleRules.ts). Syntax added or
 // changed here needs a case in internal/store TestPatrolScheduleRulesContract
-// and the port updated; a new error message needs a rule there too.
+// and the port updated. A new refusal is a *ParseError with a Problem: a new
+// Problem needs a rule there too, and words of its own in internal/store's
+// cronParseRefusal, which the browser translates.
 func ParseStandard(standardSpec string) (Schedule, error) {
 	return standardParser.Parse(standardSpec)
 }
@@ -271,7 +335,7 @@ func getRange(expr string, r bounds) (uint64, error) {
 	} else {
 		start, err = parseIntOrName(lowAndHigh[0], r.names)
 		if err != nil {
-			return 0, err
+			return 0, unreadable(expr, err)
 		}
 		switch len(lowAndHigh) {
 		case 1:
@@ -279,10 +343,10 @@ func getRange(expr string, r bounds) (uint64, error) {
 		case 2:
 			end, err = parseIntOrName(lowAndHigh[1], r.names)
 			if err != nil {
-				return 0, err
+				return 0, unreadable(expr, err)
 			}
 		default:
-			return 0, fmt.Errorf("too many hyphens: %s", expr)
+			return 0, unreadable(expr, fmt.Errorf("too many hyphens: %s", expr))
 		}
 	}
 
@@ -292,7 +356,7 @@ func getRange(expr string, r bounds) (uint64, error) {
 	case 2:
 		step, err = mustParseInt(rangeAndStep[1])
 		if err != nil {
-			return 0, err
+			return 0, unreadable(expr, err)
 		}
 
 		// Special handling: "N/step" means "N-max/step".
@@ -303,23 +367,34 @@ func getRange(expr string, r bounds) (uint64, error) {
 			extra = 0
 		}
 	default:
-		return 0, fmt.Errorf("too many slashes: %s", expr)
+		return 0, unreadable(expr, fmt.Errorf("too many slashes: %s", expr))
 	}
 
 	if start < r.min {
-		return 0, fmt.Errorf("beginning of range (%d) below minimum (%d): %s", start, r.min, expr)
+		return 0, outOfRange(start, r, fmt.Errorf("beginning of range (%d) below minimum (%d): %s", start, r.min, expr))
 	}
 	if end > r.max {
-		return 0, fmt.Errorf("end of range (%d) above maximum (%d): %s", end, r.max, expr)
+		return 0, outOfRange(end, r, fmt.Errorf("end of range (%d) above maximum (%d): %s", end, r.max, expr))
 	}
 	if start > end {
-		return 0, fmt.Errorf("beginning of range (%d) beyond end of range (%d): %s", start, end, expr)
+		return 0, unreadable(expr, fmt.Errorf("beginning of range (%d) beyond end of range (%d): %s", start, end, expr))
 	}
 	if step == 0 {
-		return 0, fmt.Errorf("step of range should be a positive number: %s", expr)
+		return 0, unreadable(expr, fmt.Errorf("step of range should be a positive number: %s", expr))
 	}
 
 	return getBits(start, end, step) | extra, nil
+}
+
+// unreadable is a part of a field the parser cannot read (getRange's expr).
+// Parse sets the field.
+func unreadable(expr string, err error) *ParseError {
+	return &ParseError{Problem: ProblemValue, Text: expr, err: err}
+}
+
+// outOfRange is a number outside its field's range. Parse sets the field.
+func outOfRange(value uint, r bounds, err error) *ParseError {
+	return &ParseError{Problem: ProblemRange, Value: int(value), Min: int(r.min), Max: int(r.max), err: err}
 }
 
 // parseIntOrName returns the (possibly-named) integer contained in expr.
@@ -429,10 +504,10 @@ func parseDescriptor(descriptor string, loc *time.Location) (Schedule, error) {
 	if strings.HasPrefix(descriptor, every) {
 		duration, err := time.ParseDuration(descriptor[len(every):])
 		if err != nil {
-			return nil, fmt.Errorf("failed to parse duration %s: %w", descriptor, err)
+			return nil, &ParseError{Problem: ProblemDescriptor, Text: descriptor, err: fmt.Errorf("failed to parse duration %s: %w", descriptor, err)}
 		}
 		return Every(duration), nil
 	}
 
-	return nil, fmt.Errorf("unrecognized descriptor: %s", descriptor)
+	return nil, &ParseError{Problem: ProblemDescriptor, Text: descriptor, err: fmt.Errorf("unrecognized descriptor: %s", descriptor)}
 }

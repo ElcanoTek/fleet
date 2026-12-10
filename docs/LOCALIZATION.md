@@ -37,8 +37,12 @@ the shared file library, a chat turn refused for its model).
 System-check diagnostics, cost-forecast notes, the usage and adoption reports'
 notes and the server statistics' host warnings have a separate known-message
 inventory, applied only to those owned fields.
-Unknown tool errors and interpolated details remain literal. Dates and
-numbers use the selected locale at display boundaries.
+Unknown tool errors and interpolated details remain literal, so a refusal
+whose detail is another library's text is worded by fleet instead: a cron
+expression the server refuses is described by the chat-schedule store, field
+by field (`internal/cron`'s `ParseError` says what it found), never in the
+parser's English. Dates and numbers use the selected locale at display
+boundaries.
 
 Browser push notifications translate the fixed task and approval prefixes.
 An already registered service worker receives the preference and keeps it
@@ -111,8 +115,10 @@ message the handlers in `internal/httpapi`, `internal/sched/handlers` and
 body or as a turn failure's message, from a literal or a package constant),
 plus the errors they answer with `err.Error()` from other packages: a
 sentinel or error type a handler branches on with `errors.Is` / `errors.As`
-before answering its text (followed automatically, with the sentinel's `%w`
-wraps), every `store.InputError`, and the validators listed in
+before answering its text, directly or through a predicate of its package
+(`case isAdminChatRefusal(err):`, including a list of sentinels it ranges
+over; followed automatically, with the sentinel's `%w` wraps), every
+`store.InputError`, and the validators listed in
 `verbatimSources` in `scripts/check_localizations_test.go`. A handler that
 starts answering a new validator's text as it is adds that validator there.
 That list is where the line is drawn: log lines, CLI output and API-only

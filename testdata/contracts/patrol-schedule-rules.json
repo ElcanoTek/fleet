@@ -324,7 +324,7 @@
       "now": "2026-12-07T09:30:00Z",
       "accepted": false,
       "rule": "range",
-      "error": "invalid chat schedule: invalid cron expression \"61 * * * *\": end of range (61) above maximum (59): 61"
+      "error": "invalid chat schedule: invalid cron expression \"61 * * * *\": the minute field allows 0 to 59; 61 is out of range"
     },
     {
       "name": "hour 24",
@@ -333,7 +333,7 @@
       "now": "2026-12-07T09:30:00Z",
       "accepted": false,
       "rule": "range",
-      "error": "invalid chat schedule: invalid cron expression \"0 24 * * *\": end of range (24) above maximum (23): 24"
+      "error": "invalid chat schedule: invalid cron expression \"0 24 * * *\": the hour field allows 0 to 23; 24 is out of range"
     },
     {
       "name": "day 32",
@@ -342,7 +342,7 @@
       "now": "2026-12-07T09:30:00Z",
       "accepted": false,
       "rule": "range",
-      "error": "invalid chat schedule: invalid cron expression \"0 9 32 * *\": end of range (32) above maximum (31): 32"
+      "error": "invalid chat schedule: invalid cron expression \"0 9 32 * *\": the day-of-month field allows 1 to 31; 32 is out of range"
     },
     {
       "name": "day 0",
@@ -351,7 +351,7 @@
       "now": "2026-12-07T09:30:00Z",
       "accepted": false,
       "rule": "range",
-      "error": "invalid chat schedule: invalid cron expression \"0 9 0 * *\": beginning of range (0) below minimum (1): 0"
+      "error": "invalid chat schedule: invalid cron expression \"0 9 0 * *\": the day-of-month field allows 1 to 31; 0 is out of range"
     },
     {
       "name": "month 13",
@@ -360,7 +360,7 @@
       "now": "2026-12-07T09:30:00Z",
       "accepted": false,
       "rule": "range",
-      "error": "invalid chat schedule: invalid cron expression \"0 9 * 13 *\": end of range (13) above maximum (12): 13"
+      "error": "invalid chat schedule: invalid cron expression \"0 9 * 13 *\": the month field allows 1 to 12; 13 is out of range"
     },
     {
       "name": "weekday 7",
@@ -369,7 +369,7 @@
       "now": "2026-12-07T09:30:00Z",
       "accepted": false,
       "rule": "range",
-      "error": "invalid chat schedule: invalid cron expression \"0 9 * * 7\": end of range (7) above maximum (6): 7"
+      "error": "invalid chat schedule: invalid cron expression \"0 9 * * 7\": the day-of-week field allows 0 to 6; 7 is out of range"
     },
     {
       "name": "four fields",
@@ -378,7 +378,7 @@
       "now": "2026-12-07T09:30:00Z",
       "accepted": false,
       "rule": "fields",
-      "error": "invalid chat schedule: invalid cron expression \"0 9 * *\": expected exactly 5 fields, found 4: [0 9 * *]"
+      "error": "invalid chat schedule: invalid cron expression \"0 9 * *\": a cron expression has 5 fields (minute, hour, day of month, month, day of week); this one has 4"
     },
     {
       "name": "six fields",
@@ -387,7 +387,7 @@
       "now": "2026-12-07T09:30:00Z",
       "accepted": false,
       "rule": "fields",
-      "error": "invalid chat schedule: invalid cron expression \"0 9 * * * *\": expected exactly 5 fields, found 6: [0 9 * * * *]"
+      "error": "invalid chat schedule: invalid cron expression \"0 9 * * * *\": a cron expression has 5 fields (minute, hour, day of month, month, day of week); this one has 6"
     },
     {
       "name": "an unknown name",
@@ -396,7 +396,7 @@
       "now": "2026-12-07T09:30:00Z",
       "accepted": false,
       "rule": "token",
-      "error": "invalid chat schedule: invalid cron expression \"0 9 * * FOO\": failed to parse int from FOO: strconv.Atoi: parsing \"FOO\": invalid syntax"
+      "error": "invalid chat schedule: invalid cron expression \"0 9 * * FOO\": the day-of-week field has a value the scheduler can't read: \"FOO\""
     },
     {
       "name": "letters",
@@ -405,7 +405,7 @@
       "now": "2026-12-07T09:30:00Z",
       "accepted": false,
       "rule": "token",
-      "error": "invalid chat schedule: invalid cron expression \"a b c d e\": failed to parse int from a: strconv.Atoi: parsing \"a\": invalid syntax"
+      "error": "invalid chat schedule: invalid cron expression \"a b c d e\": the minute field has a value the scheduler can't read: \"a\""
     },
     {
       "name": "a backwards range",
@@ -414,7 +414,7 @@
       "now": "2026-12-07T09:30:00Z",
       "accepted": false,
       "rule": "token",
-      "error": "invalid chat schedule: invalid cron expression \"5-1 * * * *\": beginning of range (5) beyond end of range (1): 5-1"
+      "error": "invalid chat schedule: invalid cron expression \"5-1 * * * *\": the minute field has a value the scheduler can't read: \"5-1\""
     },
     {
       "name": "step zero",
@@ -423,7 +423,7 @@
       "now": "2026-12-07T09:30:00Z",
       "accepted": false,
       "rule": "token",
-      "error": "invalid chat schedule: invalid cron expression \"*/0 * * * *\": step of range should be a positive number: */0"
+      "error": "invalid chat schedule: invalid cron expression \"*/0 * * * *\": the minute field has a value the scheduler can't read: \"*/0\""
     },
     {
       "name": "a negative step",
@@ -432,7 +432,7 @@
       "now": "2026-12-07T09:30:00Z",
       "accepted": false,
       "rule": "token",
-      "error": "invalid chat schedule: invalid cron expression \"*/-5 * * * *\": negative number (-5) not allowed: -5"
+      "error": "invalid chat schedule: invalid cron expression \"*/-5 * * * *\": the minute field has a value the scheduler can't read: \"*/-5\""
     },
     {
       "name": "a leading minus",
@@ -441,7 +441,7 @@
       "now": "2026-12-07T09:30:00Z",
       "accepted": false,
       "rule": "token",
-      "error": "invalid chat schedule: invalid cron expression \"-5 * * * *\": failed to parse int from : strconv.Atoi: parsing \"\": invalid syntax"
+      "error": "invalid chat schedule: invalid cron expression \"-5 * * * *\": the minute field has a value the scheduler can't read: \"-5\""
     },
     {
       "name": "two hyphens",
@@ -450,7 +450,7 @@
       "now": "2026-12-07T09:30:00Z",
       "accepted": false,
       "rule": "token",
-      "error": "invalid chat schedule: invalid cron expression \"1-2-3 * * * *\": too many hyphens: 1-2-3"
+      "error": "invalid chat schedule: invalid cron expression \"1-2-3 * * * *\": the minute field has a value the scheduler can't read: \"1-2-3\""
     },
     {
       "name": "two slashes",
@@ -459,7 +459,7 @@
       "now": "2026-12-07T09:30:00Z",
       "accepted": false,
       "rule": "token",
-      "error": "invalid chat schedule: invalid cron expression \"*/5/2 * * * *\": too many slashes: */5/2"
+      "error": "invalid chat schedule: invalid cron expression \"*/5/2 * * * *\": the minute field has a value the scheduler can't read: \"*/5/2\""
     },
     {
       "name": "a huge number",
@@ -468,7 +468,7 @@
       "now": "2026-12-07T09:30:00Z",
       "accepted": false,
       "rule": "token",
-      "error": "invalid chat schedule: invalid cron expression \"99999999999999999999 * * * *\": failed to parse int from 99999999999999999999: strconv.Atoi: parsing \"99999999999999999999\": value out of range"
+      "error": "invalid chat schedule: invalid cron expression \"99999999999999999999 * * * *\": the minute field has a value the scheduler can't read: \"99999999999999999999\""
     },
     {
       "name": "every two minutes",
@@ -567,7 +567,7 @@
       "now": "2026-12-07T09:30:00Z",
       "accepted": false,
       "rule": "descriptor",
-      "error": "invalid chat schedule: invalid cron expression \"@every 5\": failed to parse duration @every 5: time: missing unit in duration \"5\""
+      "error": "invalid chat schedule: invalid cron expression \"@every 5\": it isn't a schedule the server knows; use 5 fields, or @hourly, @daily, @weekly, @monthly, @yearly, or @every with a duration such as @every 30m"
     },
     {
       "name": "@every negative",
@@ -585,7 +585,7 @@
       "now": "2026-12-07T09:30:00Z",
       "accepted": false,
       "rule": "descriptor",
-      "error": "invalid chat schedule: invalid cron expression \"@every 5 m\": failed to parse duration @every 5 m: time: unknown unit \" m\" in duration \"5 m\""
+      "error": "invalid chat schedule: invalid cron expression \"@every 5 m\": it isn't a schedule the server knows; use 5 fields, or @hourly, @daily, @weekly, @monthly, @yearly, or @every with a duration such as @every 30m"
     },
     {
       "name": "an unknown descriptor",
@@ -594,7 +594,7 @@
       "now": "2026-12-07T09:30:00Z",
       "accepted": false,
       "rule": "descriptor",
-      "error": "invalid chat schedule: invalid cron expression \"@reboot\": unrecognized descriptor: @reboot"
+      "error": "invalid chat schedule: invalid cron expression \"@reboot\": it isn't a schedule the server knows; use 5 fields, or @hourly, @daily, @weekly, @monthly, @yearly, or @every with a duration such as @every 30m"
     },
     {
       "name": "descriptors are case-sensitive",
@@ -603,7 +603,7 @@
       "now": "2026-12-07T09:30:00Z",
       "accepted": false,
       "rule": "descriptor",
-      "error": "invalid chat schedule: invalid cron expression \"@DAILY\": unrecognized descriptor: @DAILY"
+      "error": "invalid chat schedule: invalid cron expression \"@DAILY\": it isn't a schedule the server knows; use 5 fields, or @hourly, @daily, @weekly, @monthly, @yearly, or @every with a duration such as @every 30m"
     },
     {
       "name": "empty",
@@ -684,7 +684,7 @@
       "now": "2026-12-07T09:30:00Z",
       "accepted": false,
       "rule": "timezone",
-      "error": "invalid chat schedule: invalid cron expression \"TZ=Mars/Olympus 0 9 * * *\": provided bad location Mars/Olympus: unknown time zone Mars/Olympus"
+      "error": "invalid chat schedule: invalid timezone \"Mars/Olympus\""
     },
     {
       "name": "constructor as a month",
@@ -693,7 +693,7 @@
       "now": "2026-12-07T09:30:00Z",
       "accepted": false,
       "rule": "token",
-      "error": "invalid chat schedule: invalid cron expression \"0 9 * constructor *\": failed to parse int from constructor: strconv.Atoi: parsing \"constructor\": invalid syntax"
+      "error": "invalid chat schedule: invalid cron expression \"0 9 * constructor *\": the month field has a value the scheduler can't read: \"constructor\""
     },
     {
       "name": "__proto__ as a weekday",
@@ -702,7 +702,7 @@
       "now": "2026-12-07T09:30:00Z",
       "accepted": false,
       "rule": "token",
-      "error": "invalid chat schedule: invalid cron expression \"0 9 * * __proto__\": failed to parse int from __proto__: strconv.Atoi: parsing \"__proto__\": invalid syntax"
+      "error": "invalid chat schedule: invalid cron expression \"0 9 * * __proto__\": the day-of-week field has a value the scheduler can't read: \"__proto__\""
     },
     {
       "name": "@every with constructor as its unit",
@@ -711,7 +711,7 @@
       "now": "2026-12-07T09:30:00Z",
       "accepted": false,
       "rule": "descriptor",
-      "error": "invalid chat schedule: invalid cron expression \"@every 5constructor\": failed to parse duration @every 5constructor: time: unknown unit \"constructor\" in duration \"5constructor\""
+      "error": "invalid chat schedule: invalid cron expression \"@every 5constructor\": it isn't a schedule the server knows; use 5 fields, or @hourly, @daily, @weekly, @monthly, @yearly, or @every with a duration such as @every 30m"
     },
     {
       "name": "@constructor",
@@ -720,7 +720,7 @@
       "now": "2026-12-07T09:30:00Z",
       "accepted": false,
       "rule": "descriptor",
-      "error": "invalid chat schedule: invalid cron expression \"@constructor\": unrecognized descriptor: @constructor"
+      "error": "invalid chat schedule: invalid cron expression \"@constructor\": it isn't a schedule the server knows; use 5 fields, or @hourly, @daily, @weekly, @monthly, @yearly, or @every with a duration such as @every 30m"
     }
   ]
 }

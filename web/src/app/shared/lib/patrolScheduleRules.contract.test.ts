@@ -18,10 +18,11 @@ import {
 // is the bug this guards (the Launchpad created the chat, then the server
 // refused to arm the patrol). A refusal must also name the rule the server
 // recorded (`rule`, which the Go side derives from its own wording; `error`
-// is the server's message, for the reader). An accepted schedule must also be
-// stored as patrolAsStored says (`stored_cron`, `stored_timezone`): the
-// Launchpad finds the patrol it armed by that. When the server's rules change,
-// the recording changes, and this fails until patrolScheduleRules.ts keeps up.
+// is the server's message, which errors.test.ts requires to translate whole).
+// An accepted schedule must also be stored as patrolAsStored says
+// (`stored_cron`, `stored_timezone`): the Launchpad finds the patrol it armed
+// by that. When the server's rules change, the recording changes, and this
+// fails until patrolScheduleRules.ts keeps up.
 
 // __dirname, not import.meta.url: under the jsdom environment the latter is
 // rewritten to an http URL.

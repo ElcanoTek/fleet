@@ -31,9 +31,10 @@ var updateContract = flag.Bool("update", false, "rewrite testdata/contracts/patr
 // on the machine that makes it.
 //
 // Each refusal is recorded as a rule (patrolScheduleRule), which is what both
-// sides compare. The server's message is kept beside it for the reader only:
-// part of it is Go's own text (strconv, time.ParseDuration), so a Go upgrade
-// may reword it, and the staleness check below ignores it.
+// sides compare. The server's message is recorded beside it, and checked
+// here too: it is all fleet's own words (cronParseRefusal, never the parser's
+// or Go's text), and scripts' TestScheduleRefusalsAreKnownMessages requires
+// the browser's catalog to translate every one of them whole.
 func TestPatrolScheduleRulesContract(t *testing.T) {
 	t.Parallel()
 
@@ -174,15 +175,6 @@ func TestPatrolScheduleRulesContract(t *testing.T) {
 		}
 		return append(body, '\n')
 	}
-	// withoutMessages is what the check compares: everything but the
-	// informational server messages.
-	withoutMessages := func(c contract) []byte {
-		c.Cases = append([]entry(nil), c.Cases...)
-		for i := range c.Cases {
-			c.Cases[i].Error = ""
-		}
-		return encode(c)
-	}
 	path := filepath.Join("..", "..", "testdata", "contracts", "patrol-schedule-rules.json")
 	if *updateContract {
 		if err := os.WriteFile(path, encode(got), 0o600); err != nil {
@@ -197,22 +189,23 @@ func TestPatrolScheduleRulesContract(t *testing.T) {
 	if err := json.Unmarshal(raw, &want); err != nil {
 		t.Fatalf("%s: %v (regenerate with -update)", path, err)
 	}
-	if w, g := withoutMessages(want), withoutMessages(got); string(w) != string(g) {
+	if w, g := encode(want), encode(got); string(w) != string(g) {
 		t.Errorf("%s is stale; regenerate with -update.\nwant:\n%s\ngot:\n%s", path, w, g)
 	}
 }
 
 // patrolScheduleRule names the rule a refusal from validateAndComputeNextCron
 // breaks, in the words patrolScheduleRules.ts uses for its problem kinds. It
-// reads only fleet's own wording (the store's and internal/cron's), never the
-// Go text a parse error may wrap. A refusal it does not know fails the test:
-// a new rule needs a name here and a matching kind in the web port.
+// reads fleet's own wording (cronParseRefusal's, for a cron expression
+// internal/cron did not parse), which the browser's catalog translates. A
+// refusal it does not know fails the test: a new rule needs a name here and
+// a matching kind in the web port.
 func patrolScheduleRule(t *testing.T, err error) string {
 	t.Helper()
 	msg := strings.TrimPrefix(err.Error(), ErrInvalidChatSchedule.Error()+": ")
 	parse := ""
 	if rest, ok := strings.CutPrefix(msg, "invalid cron expression "); ok {
-		// invalid cron expression "<spec>": <internal/cron's error>
+		// invalid cron expression "<spec>": <what cronParseRefusal says>
 		if i := strings.Index(rest, "\": "); i >= 0 {
 			parse = rest[i+len("\": "):]
 		}
@@ -232,30 +225,16 @@ func patrolScheduleRule(t *testing.T, err error) string {
 		}
 		t.Fatalf("patrolScheduleRule: no rule for %q", err)
 	}
-	parseRules := []struct{ rule, prefix string }{
-		{"timezone", "provided bad location "},
-		{"tz-prefix", "expected a schedule after the location"},
-		{"fields", "expected exactly "},
-		{"range", "beginning of range ("}, // below minimum, or beyond the end: see below
-		{"range", "end of range ("},
-		{"token", "too many hyphens"},
-		{"token", "too many slashes"},
-		{"token", "step of range should be a positive number"},
-		{"token", "failed to parse int from "},
-		{"token", "negative number ("},
-		{"descriptor", "unrecognized descriptor"},
-		{"descriptor", "failed to parse duration "},
+	parseRules := []struct{ rule, prefix, contains string }{
+		{"fields", "a cron expression has 5 fields ", ""},
+		{"range", "the ", " field allows "},
+		{"token", "the ", " field has a value the scheduler can't read: "},
+		{"descriptor", "it isn't a schedule the server knows; ", ""},
 	}
 	for _, r := range parseRules {
-		if !strings.HasPrefix(parse, r.prefix) {
-			continue
+		if strings.HasPrefix(parse, r.prefix) && strings.Contains(parse, r.contains) {
+			return r.rule
 		}
-		// "beginning of range (5) beyond end of range (1)" is a range that
-		// runs backwards, which the web port calls an unreadable token.
-		if r.prefix == "beginning of range (" && strings.Contains(parse, "beyond end of range") {
-			return "token"
-		}
-		return r.rule
 	}
 	t.Fatalf("patrolScheduleRule: no rule for %q", err)
 	return ""
