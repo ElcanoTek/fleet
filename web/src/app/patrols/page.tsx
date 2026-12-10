@@ -11,8 +11,7 @@ import { useState } from "react";
 import { AppSidebar } from "@/app/shared/sidebar/AppSidebar";
 import { useCustomizeAccess } from "@/app/shared/sidebar/useCanCustomize";
 import { useRailCollapse } from "@/app/shared/ui/NavRail";
-import { PageTopBar } from "@/app/shared/ui/PageTopBar";
-import { Icon } from "@/app/shared/ui/Icon";
+import { PageTopBar, TopBarButton } from "@/app/shared/ui/PageTopBar";
 import { PatrolsView } from "./PatrolsView";
 
 export default function PatrolsPage() {
@@ -37,16 +36,13 @@ export default function PatrolsPage() {
           icon="sparkles"
           onMenu={() => setSidebarOpen(true)}
           actions={!canWrite ? null : (
-            <button
-              type="button"
+            <TopBarButton
+              icon="plus"
+              label={tr("New patrol")}
               data-testid="patrols-new"
               aria-expanded={adding}
-              className="inline-flex h-9 items-center gap-1.5 rounded-[var(--radius-md)] bg-[var(--color-primary-fill)] px-3.5 text-[0.8125rem] font-semibold text-[var(--color-on-primary-fill)] transition hover:bg-[var(--color-primary-fill-hover)] focus-visible:outline-none focus-visible:shadow-[var(--focus-ring)] sm:h-8"
               onClick={() => setAdding(true)}
-            >
-              <Icon name="plus" className="size-4" />
-              {tr("New patrol")}
-            </button>
+            />
           )}
         />
         <main className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]">
