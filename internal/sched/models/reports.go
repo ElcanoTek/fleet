@@ -2,6 +2,8 @@ package models
 
 import (
 	"time"
+
+	"github.com/ElcanoTek/fleet/internal/pgtext"
 )
 
 // SLAReportTask is one row of the SLA report (#274): the actual-duration
@@ -58,6 +60,21 @@ type UsageBucket struct {
 	ChatCostUSD      float64 `json:"chat_cost_usd"`
 	TaskIterations   int64   `json:"task_iterations"`
 	ChatTurns        int64   `json:"chat_turns"`
+}
+
+// UsageBucketKey is the key a usage row is summed under, for group_by
+// groupBy: a user row's person as accounts are keyed (pgtext.EmailKey, the
+// key of core.users), any other row's key as it is. A meter can hold one
+// person's email in other capitals (a webhook trigger's chat stored its
+// notify_user as the bundle wrote it), and that person must be one row on the
+// usage report and one budget principal, which a user budget names by the
+// account's email. A UUID (a deleted account's task spend) and the empty key
+// are their own keys.
+func UsageBucketKey(groupBy, key string) string {
+	if groupBy == "user" {
+		return pgtext.EmailKey(key)
+	}
+	return key
 }
 
 // UsageReport is the GET /admin/usage response (#601 part 1): cost + token

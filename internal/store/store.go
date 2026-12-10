@@ -458,9 +458,14 @@ func (s *Store) CreateConversation(ctx context.Context, userEmail, title, person
 // caller can make the insert part of its own transaction
 // (CreateConversation, under the account-row lock; CreateWebhookConversation,
 // whose owner may have no account).
+//
+// The owner is stored as accounts are keyed (normalizeEmail), whatever form
+// the caller passes: a chat's owner is what its person's chat list, spend,
+// budgets and analytics row are matched on.
 func insertConversation(ctx context.Context, db interface {
 	ExecContext(context.Context, string, ...any) (sql.Result, error)
 }, id, userEmail, title, persona, model string, lockdown bool) (*Conversation, error) {
+	userEmail = normalizeEmail(userEmail)
 	title = pgtext.Content(title) // a title is free-form content
 	now := time.Now().Unix()
 	titleLocked := LockedTitleFromContext(ctx)
@@ -510,6 +515,7 @@ func insertConversation(ctx context.Context, db interface {
 // brancher is a member of it, so a fork of a project chat lands back in the
 // project rather than in Temporary.
 func (s *Store) BranchConversation(ctx context.Context, userEmail, parentConvID string, branchPointMessageID int64, title string) (*Conversation, error) {
+	userEmail = normalizeEmail(userEmail) // the branch's owner, keyed as accounts are
 	title = pgtext.Content(title)
 	// redact narrows the message copy to what a NON-OWNER was allowed to read.
 	// False for the owner's own branch, which copies the history verbatim.
@@ -2764,13 +2770,17 @@ type TurnMetric struct {
 // ended in an error after billed steps; a turn that failed before any billed
 // completion writes none. Failures are logged but not propagated — a missing
 // metric row shouldn't kill a conversation.
+//
+// The spend is recorded under the account's key (normalizeEmail), whatever
+// form the caller passes, so the usage report, the adoption report and the
+// budgets find one person under one key.
 func (s *Store) RecordTurn(ctx context.Context, m TurnMetric) error {
 	_, err := s.db.ExecContext(ctx,
 		`INSERT INTO turn_metrics
 		   (conversation_id, user_email, completed_at, cost_usd,
 		    prompt_tokens, completion_tokens, cached_tokens, cache_creation_tokens, cancelled)
 		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
-		m.ConversationID, m.UserEmail, m.CompletedAt,
+		m.ConversationID, normalizeEmail(m.UserEmail), m.CompletedAt,
 		m.CostUSD, m.PromptTokens, m.CompletionTokens, m.CachedTokens, m.CacheCreationTokens, m.Cancelled,
 	)
 	return err

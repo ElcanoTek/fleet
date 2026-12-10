@@ -17,6 +17,7 @@ import (
 	"github.com/ElcanoTek/fleet/internal/agentcore"
 	"github.com/ElcanoTek/fleet/internal/clientconfig"
 	"github.com/ElcanoTek/fleet/internal/config/envreg"
+	"github.com/ElcanoTek/fleet/internal/identity"
 	"github.com/ElcanoTek/fleet/internal/logging"
 	"github.com/ElcanoTek/fleet/internal/metrics"
 	"github.com/ElcanoTek/fleet/internal/safe"
@@ -191,7 +192,12 @@ func (s *Server) postWebhook(w http.ResponseWriter, r *http.Request) {
 	if persona == "" {
 		persona = s.cfg.PersonaDefault
 	}
-	user := strings.TrimSpace(trig.NotifyUser)
+	// notify_user is keyed as accounts are (identity.NormalizeEmail): a bundle
+	// that writes "Alice@Example.com" starts the alice@example.com account's
+	// chat — in her list, under her concurrency slot, and with its spend on
+	// her analytics row and budgets — not a chat of a second owner no account
+	// reaches.
+	user := identity.NormalizeEmail(trig.NotifyUser)
 	model := strings.TrimSpace(trig.Model)
 
 	// Honor the server-wide lockdown seal exactly like postChat and

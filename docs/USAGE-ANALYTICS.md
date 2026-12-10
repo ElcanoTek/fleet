@@ -292,11 +292,37 @@ text alternative.
   therefore always returns token totals alongside dollars, every response
   carries a `note` saying exactly this, and the panel renders it verbatim and
   keeps token KPIs beside the cost KPI.
-- **Cross-source principal identity is by string equality.** Task usage is
-  keyed by the sched `users.username`; chat usage by the chat store's user
-  email. On a standard deployment usernames are emails and the buckets merge;
-  where they differ, the same person shows as two buckets. No cross-DB
-  identity mapping was invented for this read model.
+- **Cross-source principal identity is the account's email key.** Task
+  usage is keyed by the creator account's email (`core.users`, stored
+  trimmed and lower-cased); chat usage by the email the chat's turns were
+  recorded under. A `group_by=user` row is summed under the account's key
+  (`models.UsageBucketKey`, the same key `core.users` is stored under), so
+  one person whose email a meter holds in other capitals is one row. fleet
+  stores the chat side in that form too: a webhook trigger's `notify_user`
+  is keyed on the way in, and the store keys the owner of every new chat and
+  every spend row whatever form a caller passes. Before that, a trigger
+  whose bundle wrote `Alice@Example.com` started a chat of a second owner no
+  account reached — missing from alice@example.com's chat list, a second row
+  here, outside her user budgets. Migration 0218 rewrote what was stored:
+  every spend row whose email is printable ASCII, and every such chat whose
+  account already existed when the chat was created, with the rows in it
+  that name its owner (schedules, queued messages, approval cards,
+  auto-submit countdowns, memories, tool-call log, struggle events). A chat
+  older than every account with its email keeps its form, so a later account
+  under a deleted one's email does not receive the deleted account's chats
+  (#563). The cost: a trigger's chats from before the person's account
+  existed (before an administrator added them or Auth granted them Fleet,
+  say) stay out of their chat list when the bundle wrote the address in
+  other capitals, while a lower-case trigger's are in it. (An imported
+  account keeps the creation time it was imported with.) A value holding a
+  character other than printable ASCII keeps its form too, because
+  Postgres's `lower()` and Go's do not agree on every letter. Spend left in
+  another form is summed under the account's key by this report, by user
+  budgets and by Team Adoption; the per-user admin stats (`/admin/stats`)
+  and `fleet cache-stats` show it under the form it was stored in. A chat
+  left in its form records its new turns under the account's key, so
+  `/admin/stats` shows that chat's count and its new spend on two rows.
+  User budgets are not rewritten (see Part 2).
 - **Dimensional coverage is asymmetric and shown as such**: `group_by=project`
   puts all task spend under the empty key (tasks have no project);
   `group_by=key` puts all chat spend under the empty key (chat has no API-key
@@ -539,10 +565,21 @@ mirroring the `priorityCapError` shared-helper discipline:
   dimension (they all fall in the empty `key` bucket), so a key budget's
   spend is the tasks created with that key; a user budget counts both chat
   and task spend.
-- **User identity is string equality with the part-1 buckets**: the task
-  meter groups by the creator's account email, the chat meter by the chat
-  email. Since the one identity table (#2049 M4) both are the account email,
-  so one budget bounds both meters. Tasks scheduled *from chat* are created as
+- **User identity is the account's email key, as the part-1 buckets are
+  summed**: the task meter groups by the creator's account email, the chat
+  meter by the chat email, and a user row of either is summed under the
+  account's key (`models.UsageBucketKey`), so one budget bounds both meters
+  whatever capitals a meter holds the email in. The create's user is keyed
+  the same way before its budgets are looked up — a `schedule_task` from a
+  chat a webhook trigger started names the trigger's `notify_user` — and the
+  budget's principal is matched exactly as saved (the account's email, since
+  `POST /admin/budgets` resolves it). Budgets saved in another form are not
+  rewritten: one from before that check, or a losing duplicate the identity
+  merge left under its old username on purpose (`docs/IDENTITY.md`, "The
+  merge"). Such a budget bounds nothing and shows no spend: before the
+  meters were summed under the account's key it counted the chat spend
+  stored under its exact form (a webhook trigger's, written as the bundle
+  wrote it), which is now the account's. Tasks scheduled *from chat* are created as
   the approving user's account (`created_by`: since #980 when that person also
   had an Operations Center user, and since #2049 M4 for every enabled
   account) and carry the `source-chat` tag, so their run cost accrues to that
@@ -635,9 +672,10 @@ day whose only activity is tasks created with an API key has tokens and cost
 but no active user. With the seat roster, which the handler always reads (a
 roster failure is a 500), a person is exactly a key among the seats. Rows are
 merged on the account's normalized email (`identity.NormalizeEmail`, as the
-seats are compared), because a meter can store one person's email in other
-capitals — a webhook trigger's chat turns carry its `notify_user` as the
-bundle writes it — so one person is one row (its `user`, in the tab and the
+seats are compared), because a meter can hold one person's email in other
+capitals — a webhook trigger's chat once stored its `notify_user` as the
+bundle wrote it, and migration 0218 leaves a value with a non-ASCII
+character as it is — so one person is one row (its `user`, in the tab and the
 CSV, is that normalized email) and one headcount, `active_users` never
 exceeds `registered_users`, and the adoption rate never passes 100%. A
 deleted account's two rows cannot be joined back into one person (deleting

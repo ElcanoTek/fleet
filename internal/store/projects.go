@@ -437,6 +437,7 @@ func lockAccessibleProjectTx(ctx context.Context, tx *sql.Tx, id, userEmail stri
 // before calling; the store re-checks access under the project row's lock
 // (lockAccessibleProjectTx).
 func (s *Store) CreateProjectConversation(ctx context.Context, userEmail, title, persona, model string, lockdown bool, projectID string, mcpServers []string) (*Conversation, error) {
+	userEmail = normalizeEmail(userEmail) // the chat's owner, keyed as accounts are
 	title = pgtext.Content(title)
 	id := newConversationID(ctx)
 	now := time.Now().Unix()
