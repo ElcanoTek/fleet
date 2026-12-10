@@ -544,8 +544,10 @@ não é sua, por isso envie uma mensagem sua para voltar a perguntar. Um adminis
 instruções ou o horário de uma das suas patrulhas (com que frequência e a que
 horas ela é executada), ou pausá-la ou retomá-la; cada alteração deixa o mesmo
 tipo de nota no chat. Um administrador também pode arquivar ou excluir um
-chat; um chat excluído fica 30 dias em uma lixeira, então peça para
-restaurá-lo se foi um engano.
+chat. A exclusão interrompe a resposta que estiver sendo escrita, e uma
+mensagem enviada ao chat a partir daí é recusada, porque o chat já não existe.
+Um chat excluído fica 30 dias em uma lixeira, então peça para restaurá-lo se
+foi um engano; um chat que ele exclua definitivamente não pode ser restaurado.
 
 Um administrador também pode **fixar uma nota** no seu chat. Ela fica acima da
 conversa, com o título **Nota de um administrador** e o e-mail dele, até que

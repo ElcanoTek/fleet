@@ -1913,9 +1913,11 @@ even if the chat is set to approve automatically. Its reply offers no
 is not yours, so send a message of your own to ask again. An administrator can also
 change one of your patrols' instructions or its schedule (how often and at
 what time it runs), or pause or resume it; each change leaves the same kind
-of note in the chat. An administrator can also archive or delete a chat; a
-deleted chat stays in a recycle bin for 30 days, so ask them to restore it if
-it was a mistake.
+of note in the chat. An administrator can also archive or delete a chat.
+Deleting it stops the reply being written, and a message sent to the chat from
+then on is refused, as the chat is gone. A deleted chat stays in a recycle bin
+for 30 days, so ask them to restore it if it was a mistake; a chat they delete
+for good cannot be restored.
 
 An administrator can also **pin a note** to your chat. It sits above the
 conversation, titled **Note from an administrator** with their email, until
