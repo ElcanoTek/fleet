@@ -138,7 +138,37 @@ export function TaskStatusBadge({ task }: { task: Task }) {
       <RunStatusChip state="blocked" title={tr("Blocked: {0}", [blocked])} testId="status-blocked" />
     );
   }
-  return <RunStatusChip state={task.status ?? "unknown"}>{task.status ? runStateLabel(task.status) : "-"}</RunStatusChip>;
+  return (
+    <RunStatusChip state={task.status ?? "unknown"}>
+      {task.status ? breakAfterUnderscores(runStateLabel(task.status)) : "-"}
+    </RunStatusChip>
+  );
+}
+
+// breakAfterUnderscores lets a status shown as its name ("paused_awaiting_input",
+// in English) wrap after an underscore where its pill may wrap (the Recent
+// Tasks table, in a narrow column), as a translated status wraps between its
+// words. Each piece is an inline block, as in ZoneName: a line may break
+// between two of them where the pill's text may wrap, never under
+// `white-space: nowrap` (a <wbr> breaks in Chromium even there), so a pill
+// kept on one line elsewhere is unchanged, and so is its text.
+function breakAfterUnderscores(label: string): ReactNode {
+  const pieces = label
+    .split("_")
+    .map((part, i, all) => (i < all.length - 1 ? `${part}_` : part))
+    .filter(Boolean);
+  if (pieces.length < 2) return label;
+  // One span around the pieces: the pill is a flex box, and each piece on its
+  // own would be a flex item, spaced apart and never wrapped.
+  return (
+    <span>
+      {pieces.map((piece, i) => (
+        <span key={i} className="inline-block">
+          {piece}
+        </span>
+      ))}
+    </span>
+  );
 }
 
 // scheduleStoppedReason is why a recurring task's schedule stopped at this
@@ -217,12 +247,19 @@ export function TaskSlaBadge({ task }: { task: Task }) {
     return (
       <SlaChip tone="ok" title={tr("Expected {0}m", [task.expected_duration_minutes])}>
         {task.actual_duration_seconds != null
-          ? tr("{0}m / {1}m", [Math.round(task.actual_duration_seconds / 60), task.expected_duration_minutes])
-          : tr("{0}m", [task.expected_duration_minutes])}
+          ? keepUnits(tr("{0}m / {1}m", [Math.round(task.actual_duration_seconds / 60), task.expected_duration_minutes]))
+          : keepUnits(tr("{0}m", [task.expected_duration_minutes]))}
       </SlaChip>
     );
   }
   return <span className="sla-badge sla-badge-none text-[var(--color-text-muted)]">—</span>;
+}
+
+// keepUnits keeps each number of a duration with its unit ("3 min / 10 min"
+// in Spanish), so a pill that wraps (the Recent Tasks table, in a narrow
+// column) breaks around the slash, never between "10" and "min".
+export function keepUnits(label: string): string {
+  return label.replace(/(\d) (?=\p{L})/gu, "$1\u00a0");
 }
 
 // SlaChip is an SLA state (ok / warn / fail) on the shared status chip. The

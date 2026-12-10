@@ -6,10 +6,10 @@ import { loginViaCookie } from "./_session";
 // names that zone beside a time of day, as every patrol surface does
 // (shared/lib/cadenceZone.ts): "10:00 AM · Daily" saved in Europe/Prague is
 // 4:00 AM for this New York viewer. An interval names none. Checked on the
-// Schedule column (zone on its own line), the phone card, the task summary and
-// the Upcoming tab's chip, in en/es/pt at phone to desktop widths: the zone is
-// named and nothing it adds is cut off, past its cell or card, or pushes the
-// page sideways.
+// Schedule column (zone on its own line), the card (where the list is too
+// narrow for its table), the task summary and the Upcoming tab's chip, in
+// en/es/pt at phone to desktop widths: the zone is named and nothing it adds
+// is cut off, past its cell or card, or pushes the page sideways.
 
 test.use({ timezoneId: "America/New_York" });
 
@@ -148,8 +148,12 @@ for (const lang of LANGS) {
       await page.setViewportSize({ width, height: 900 });
       await page.goto(`/orchestrator?lang=${lang.code}`);
       await page.getByRole("tab", { name: lang.recent }).click();
-      const phone = width <= 720;
-      if (phone) {
+      // Cards where the list is too narrow for its table (with the sidebar
+      // open, below about 1100px), the table elsewhere.
+      await expect(page.locator("[data-task-id]").filter({ visible: true })).toHaveCount(4, { timeout: 15_000 });
+      const asCards = await page.getByTestId("task-cards").isVisible();
+      expect(asCards, `cards at ${width}px`).toBe(width <= 1024);
+      if (asCards) {
         const cards = page.getByTestId("task-card-schedule");
         await expect(cards).toHaveCount(4, { timeout: 15_000 });
         const texts = await cards.allTextContents();
@@ -172,7 +176,7 @@ for (const lang of LANGS) {
       }
 
       // The task summary in the log viewer: the schedule on one line.
-      if (phone) await page.getByTestId("task-card-schedule").nth(1).click();
+      if (asCards) await page.getByTestId("task-card-schedule").nth(1).click();
       else await page.locator("#tasksTable").getByText("Margin Sweep for every Southern Cone advertiser").click();
       const summary = page.getByTestId("task-summary");
       await expect(summary).toContainText("· America/Argentina/Buenos_Aires", { timeout: 15_000 });

@@ -120,13 +120,45 @@ column" in `globals.css`):
 
 Pinned: every table on /analytics (usage, budgets, model breakdown, top
 chats, top tasks, user signals, adoption leaderboard), the SLA report, and
-Settings → Admin's prompt-cache tables. Not pinned: Recent tasks (it turns
-into cards below 720px and shades its scrolled edges; its rows are click
-targets with tinted states), the Task sweep table (its naming column is third, after
+Settings → Admin's prompt-cache tables. Not pinned: Recent tasks (it fits
+its frame wherever it is a table and turns into cards where it cannot, below;
+its rows are click targets with tinted states), the Task sweep table (its naming column is third, after
 a selection checkbox the pinned column would cover) and Settings → Admin →
 Users' account list (it fits from 390px; at 320px in Spanish and Portuguese
 only its two count columns scroll, and its user column, with badges and a
 second line, would not fit in 40% of that box).
+
+### A table that fits, or cards
+
+Added after the #2102 QA round (follow-up FU-21). Background tasks' Recent
+Tasks table was up to 700px wider than its frame on a laptop, and in Spanish
+at 1280px its row buttons sat partly past the frame's edge: a title with no
+spaces, a creator's address, a status ("apartado por fallos repetidos"), a
+cron's long description and the row's buttons were each kept on one line, so
+the browser could not narrow their columns. Where a table's rows carry
+controls, every control stays in view:
+
+- No value decides how wide a column must be. A title or prompt breaks
+  anywhere it has to (`overflow-wrap: anywhere`); a creator is one clamped
+  line, cut short at the column's edge, with all of it in its tooltip and in
+  the task's summary; a tag chip cuts its tag short with an ellipsis (on a
+  span inside it: the chip is a flex box, where `text-overflow` does not
+  reach its text) and holds it in its tooltip.
+- Our own words wrap between words, never inside one, and never cut: a
+  status or an SLA pill wraps (a status shown as its name, in English, after
+  an underscore; an SLA ratio around its slash, each number kept with its
+  unit), and a time keeps itself and its " · " together (`WhenLabel`). Where
+  the table has room for every status on one line (68rem), it keeps them so,
+  rather than share the squeeze out to a pill while the Task column could
+  give.
+- The row's buttons keep together on one line; in a narrow column the logs
+  badge before them takes a line of its own.
+- What is left is the Task column's floor, our longest words and the row's
+  buttons: about 53rem in Spanish, the widest. Where the list is narrower
+  than 55rem it shows the same tasks as cards (`.recent-tasks`, a container
+  query on the list, not the window, since a wide sidebar narrows it too):
+  on a phone or a tablet, at 1024px with the sidebar open, at 1280px with it
+  at its widest.
 
 ### Clickable rows and cards
 
@@ -453,6 +485,19 @@ see a class list built over several lines or an inline style;
   after load (New patrol goes when the account turns out read-only; a
   label's words grow and shrink back) and check that the bar measures
   again.
+- `web/e2e/mocked/layout-task-list.spec.ts`: Background tasks' Recent Tasks
+  at 1920, 1440, 1280, 1024, 768 and 390px, in English, Spanish and
+  Portuguese, with the sidebar at its default width, collapsed and at its
+  widest, filled with the rows that make the table widest (every status, an
+  unbroken title, a long creator, many and long tags, long zones and cron
+  descriptions, every row button): the page never scrolls sideways; the
+  table fits its frame; every button of every row or card and its logs badge
+  sits wholly inside the frame or the card and on screen, and a click at its
+  centre reaches it; no pill or task name is cut short, and a creator or tag
+  cut short has a tooltip holding all of it; the table shows where the list
+  has room for it, and at 1920px no status wraps. It then steps the window
+  2px at a time across the width where the list turns into cards and the one
+  where a status may wrap.
 - `web/src/app/radioGroups.test.ts`: every `role="radio"` has the shared
   radio-group keys and Tab stop.
 - `web/src/app/clickableRows.test.ts`: no element in fleet's source wears

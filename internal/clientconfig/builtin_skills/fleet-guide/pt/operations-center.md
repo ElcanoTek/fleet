@@ -50,7 +50,9 @@ Os administradores atribuem o acesso em **Definições → Administração → U
 
 Cada linha de **Tarefas recentes** mostra o **título** da tarefa a negrito com o início do prompt em texto esbatido e o **ID** curto por baixo, um **indicador de estado**, o **agendamento** e **quando** foi criada, com **quem a criou** por baixo. Ao clicar na linha abre-se o registo completo da tarefa. Com o teclado, chegue com `Tab` ao nome da tarefa, a primeira linha, e prima `Enter`.
 
-Uma tarefa recorrente que é executada a uma hora fixa do dia indica o fuso horário em que é executada por baixo do agendamento (por exemplo, **🔄 9:00 · seg–sex** com **Europe/Prague** por baixo), e na mesma linha no cartão do telemóvel e no resumo da tarefa. É a zona própria da tarefa (ou a zona que o prefixo `CRON_TZ=` do seu cron indica), pelo que as 9:00 lá podem ser outra hora onde está. Um intervalo como **A cada 15 minutos** lê-se da mesma forma em todo o lado e não indica zona, e a data e a hora de uma tarefa única são apresentadas na sua própria zona.
+Onde a lista é demasiado estreita para a sua tabela (num telemóvel ou tablet, numa janela pequena ou ao lado de uma barra lateral larga), cada tarefa surge como um cartão, com os mesmos botões. O cartão não mostra quando a tarefa foi criada nem por quem; o resumo da tarefa mostra ambos. Numa tabela estreita, o nome de um criador longo é encurtado: passe o cursor por cima, ou abra a tarefa, para o ler completo.
+
+Uma tarefa recorrente que é executada a uma hora fixa do dia indica o fuso horário em que é executada por baixo do agendamento (por exemplo, **🔄 9:00 · seg–sex** com **Europe/Prague** por baixo), e na mesma linha num cartão e no resumo da tarefa. É a zona própria da tarefa (ou a zona que o prefixo `CRON_TZ=` do seu cron indica), pelo que as 9:00 lá podem ser outra hora onde está. Um intervalo como **A cada 15 minutos** lê-se da mesma forma em todo o lado e não indica zona, e a data e a hora de uma tarefa única são apresentadas na sua própria zona.
 
 À direita de cada linha há quatro ações:
 

@@ -4,6 +4,8 @@ import userEvent from "@testing-library/user-event";
 import { TasksTable, type TasksTableProps } from "./TasksTable";
 import type { TaskFilters } from "@/app/shared/hooks/useDashboardData";
 import type { Task } from "@/app/shared/lib/orchestratorApi";
+import { translate } from "@/app/lib/i18n";
+import { keepUnits } from "./taskDisplay";
 
 // #126: the search box is debounced (~300ms) so a keystroke storm does not fire
 // a dashboard refetch per character; the status select must stay INSTANT.
@@ -1018,5 +1020,110 @@ describe("TasksTable pagination names", () => {
       const shown = (button.textContent ?? "").toLowerCase().trim().split(/\s+/);
       expect(shown.every((word) => words.includes(word)), `${button.textContent} in ${button.getAttribute("aria-label")}`).toBe(true);
     }
+  });
+});
+
+// FU-21 (#2102 QA): the table was wider than its frame because a title, a
+// creator, a status, a schedule and the row's buttons were each held on one
+// line. jsdom lays nothing out (web/e2e/mocked/layout-task-list.spec.ts
+// measures the table in a browser); these pin the markup the stylesheet's
+// column budget relies on (globals.css, "Recent Tasks column budget").
+describe("TasksTable column budget markup", () => {
+  const roomy: Task = {
+    id: "abcdef01-2222-3333-4444-555555555555",
+    title: "Nightly sync",
+    prompt: "sync",
+    status: "paused_awaiting_input",
+    created_at: "2026-12-09T19:40:00Z",
+    created_by_username: "someone.with.a.long.address@subsidiary.example-corporation.com",
+    recurrence: "*/15 * * * *",
+    tags: ["a-very-long-tag-name-for-the-reporting-warehouse"],
+  };
+
+  function renderRoomy(task: Task, overrides: Partial<TasksTableProps> = {}) {
+    return render(
+      <TasksTable
+        tasks={[task]}
+        total={1}
+        page={1}
+        pageSize={20}
+        filters={FILTERS}
+        onFilters={() => {}}
+        onPage={() => {}}
+        onPageSize={() => {}}
+        onOpenLogs={() => {}}
+        {...overrides}
+      />,
+    );
+  }
+
+  const row = () => document.querySelector<HTMLElement>("#tasksTable tbody tr[data-task-id]")!;
+
+  it("splits a status shown as its name after each underscore, in one flex item, its text unchanged", () => {
+    renderRoomy(roomy);
+    const pill = row().querySelector<HTMLElement>(".status-badge")!;
+    expect(pill.textContent).toBe("paused_awaiting_input");
+    // One child: each piece on its own would be a flex item of the pill.
+    expect(pill.children).toHaveLength(1);
+    expect(Array.from(pill.children[0].children).map((p) => [p.className, p.textContent])).toEqual([
+      ["inline-block", "paused_"],
+      ["inline-block", "awaiting_"],
+      ["inline-block", "input"],
+    ]);
+    // A status with no underscore is plain text, as before.
+    cleanup();
+    renderRoomy({ ...roomy, status: "success" });
+    expect(row().querySelector(".status-badge")?.innerHTML).toBe("success");
+  });
+
+  it("keeps each number of an SLA ratio with its unit", () => {
+    expect(keepUnits(translate("es", "{0}m / {1}m", [3, 10]))).toBe("3 min / 10 min");
+    expect(keepUnits(translate("pt", "{0}m / {1}m", [125, 120]))).toBe("125 min / 120 min");
+    expect(keepUnits(translate("en", "{0}m / {1}m", [3, 10]))).toBe("3m / 10m");
+  });
+
+  it("holds a time with its separator, and a symbol with the word after it", () => {
+    renderRoomy(roomy);
+    const [, , , schedule, created] = Array.from(row().children) as HTMLElement[];
+    expect(created.querySelector(".task-when-time")?.textContent).toMatch(/\d:40/);
+    expect(created.querySelector(".task-when-sep")?.textContent).toBe(" · ");
+    expect(created.querySelector(".task-when-rest")?.textContent).toMatch(/2026/);
+    expect(schedule.querySelector(".task-when-time")?.textContent).toBe("🔄 Every");
+    expect(schedule.textContent).toBe("🔄 Every 15 minutes");
+    // Both cells may wrap; the stylesheet keeps the pieces above whole.
+    expect(schedule.className).toContain("whitespace-normal");
+    expect(created.className).toContain("whitespace-normal");
+  });
+
+  it("keeps the row's buttons together after its logs badge", () => {
+    renderRoomy({ ...roomy, status: "scheduled" }, { onRunNow: () => {}, onEdit: () => {}, onStop: () => {}, onDelete: () => {} });
+    const actions = row().querySelector<HTMLElement>(".task-row-actions")!;
+    expect(actions.children[0].classList.contains("logs-badge")).toBe(true);
+    const buttons = actions.querySelector<HTMLElement>(".task-row-buttons")!;
+    expect(Array.from(buttons.querySelectorAll("button")).map((b) => b.dataset.testid)).toEqual([
+      "task-run-now-button",
+      "task-edit-button",
+      "task-stop-button",
+      "task-delete-button",
+    ]);
+  });
+
+  it("cuts a tag short in a span of its own chip and holds it in the chip's tooltip", () => {
+    const tag = roomy.tags![0];
+    renderRoomy(roomy, { filters: { ...FILTERS, tags: [tag] } });
+    const chips = screen.getAllByRole("button", { name: new RegExp(tag) });
+    // The row's chip, the card's chip and the filter bar's chip.
+    expect(chips).toHaveLength(3);
+    for (const chip of chips) {
+      expect(chip.title).toBe(tag);
+      expect(chip.querySelector(".truncate")?.textContent).toBe(tag);
+    }
+  });
+
+  it("names a long creator in full in its tooltip", () => {
+    renderRoomy(roomy);
+    const owner = row().querySelector<HTMLElement>(".task-owner-inline")!;
+    expect(owner.title).toBe(roomy.created_by_username);
+    expect(owner.textContent).toBe(roomy.created_by_username);
   });
 });
