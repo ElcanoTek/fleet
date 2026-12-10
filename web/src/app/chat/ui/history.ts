@@ -408,6 +408,12 @@ export type Approval = {
     recurring?: boolean;
     /** Cron expression for a recurring task. */
     cron?: string;
+    /**
+     * schedule_task: the zone the task will be saved with, which its cron is
+     * read in unless the cron has a CRON_TZ= prefix. Absent on a card staged
+     * before the server sent it.
+     */
+    timezone?: string;
     /** Estimated firings over the next 30 days (capped at 1000 → shown as "1000+"). */
     runs_per_month?: number;
     /** ISO-8601 instant for a one-time task. */

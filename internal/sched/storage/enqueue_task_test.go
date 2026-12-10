@@ -75,6 +75,45 @@ func TestEnqueueTask_ExplicitTimezoneWins(t *testing.T) {
 	}
 }
 
+// TestTaskTimezoneFor_IsTheZoneEnqueueSaves pins TaskTimezoneFor to the zone
+// an enqueue really saves: the chat schedule_task card and its confirmation
+// name the zone TaskTimezoneFor gives, so the two must agree on every input —
+// the zone asked for, else the configured default, else UTC, and UTC for a
+// name that does not load.
+func TestTaskTimezoneFor_IsTheZoneEnqueueSaves(t *testing.T) {
+	t.Parallel()
+
+	store, _ := newTestStore(t)
+	for _, tc := range []struct{ def, requested, want string }{
+		{"", "", "UTC"},
+		{"America/Sao_Paulo", "", "America/Sao_Paulo"},
+		{" America/Sao_Paulo ", " ", "America/Sao_Paulo"},
+		{"America/Sao_Paulo", "Asia/Tokyo", "Asia/Tokyo"},
+		{"Mars/Olympus_Mons", "", "UTC"},
+		{"America/Sao_Paulo", "Mars/Olympus_Mons", "UTC"},
+	} {
+		store.SetDefaultTaskTimezone(tc.def)
+		if got := store.TaskTimezoneFor(tc.requested); got != tc.want {
+			t.Errorf("default %q, requested %q: TaskTimezoneFor = %q, want %q", tc.def, tc.requested, got, tc.want)
+		}
+		id, _, _, err := store.EnqueueTask(context.Background(), models.TaskCreate{
+			Prompt:     "weekday digest",
+			Recurrence: "0 9 * * 1-5",
+			Timezone:   tc.requested,
+		})
+		if err != nil {
+			t.Fatalf("default %q, requested %q: EnqueueTask: %v", tc.def, tc.requested, err)
+		}
+		got, err := store.GetTask(id)
+		if err != nil {
+			t.Fatalf("GetTask: %v", err)
+		}
+		if got.Timezone != tc.want {
+			t.Errorf("default %q, requested %q: saved timezone = %q, want %q", tc.def, tc.requested, got.Timezone, tc.want)
+		}
+	}
+}
+
 // TestEnqueueTask_LineageRoundTrip proves the storage-layer task-create plumbing
 // the create_task tool calls (#277) persists the spawn lineage + capability flags
 // and reads them back, so audit queries and a re-run keep the right posture.

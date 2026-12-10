@@ -63,18 +63,45 @@ describe("the schedule card's private emails", () => {
 
 // QA #2102: the line read the cron alone ("Recurring · cron 0 9 * * *"). It
 // says the cadence in words, with the cron Edit… changes; a time of day
-// says which zone it is read in, since a task made from chat runs in the
-// workspace's default zone, not necessarily the person's own.
+// names the zone it is read in, since a task made from chat runs in the zone
+// the server saves it with, not necessarily the person's own. FU-12: the
+// card named no zone ("in the workspace's default time zone"); the server now
+// sends the zone the task will be saved with, and the card names it.
 describe("the schedule card's schedule line", () => {
-  it("reads a cron in words, naming the zone a time of day is read in", () => {
-    renderSchedule({ cron: "0 9 * * *" });
+  it("names the zone the task will be saved with beside a time of day", () => {
+    renderSchedule({ cron: "0 9 * * 1-5", timezone: "America/Sao_Paulo" });
     expect(screen.getByTestId("schedule-line").textContent).toBe(
-      "Recurring · At 09:00 in the workspace's default time zone (cron 0 9 * * *)",
+      "Recurring · At 09:00, Monday through Friday in America/Sao_Paulo (cron 0 9 * * 1-5)",
+    );
+  });
+
+  it("names the zone a CRON_TZ= prefix fires in, and reads the cron after it", () => {
+    renderSchedule({ cron: "CRON_TZ=Asia/Tokyo 0 9 * * *", timezone: "America/Sao_Paulo" });
+    expect(screen.getByTestId("schedule-line").textContent).toBe(
+      "Recurring · At 09:00 in Asia/Tokyo (cron CRON_TZ=Asia/Tokyo 0 9 * * *)",
     );
   });
 
   it("names no zone for an interval, which reads the same everywhere", () => {
-    renderSchedule({ cron: "*/30 * * * *" });
+    renderSchedule({ cron: "*/30 * * * *", timezone: "America/Sao_Paulo" });
     expect(screen.getByTestId("schedule-line").textContent).toBe("Recurring · Every 30 minutes (cron */30 * * * *)");
+  });
+
+  it("lets a long zone break after its slashes", () => {
+    renderSchedule({ cron: "0 9 * * *", timezone: "America/Argentina/Buenos_Aires" });
+    const line = screen.getByTestId("schedule-line");
+    expect(line.textContent).toBe("Recurring · At 09:00 in America/Argentina/Buenos_Aires (cron 0 9 * * *)");
+    expect(Array.from(line.querySelectorAll("span.inline-block"), (el) => el.textContent)).toEqual([
+      "America/",
+      "Argentina/",
+      "Buenos_Aires",
+    ]);
+  });
+
+  it("says the workspace's default zone on a card staged before the server sent the zone", () => {
+    renderSchedule({ cron: "0 9 * * *" });
+    expect(screen.getByTestId("schedule-line").textContent).toBe(
+      "Recurring · At 09:00 in the workspace's default time zone (cron 0 9 * * *)",
+    );
   });
 });
