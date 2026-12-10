@@ -114,7 +114,7 @@ Text fields keep spaces as you type; larger text boxes accept several lines.
 The prompt preview preserves those line breaks so you can check what will be
 sent before pressing the card's run button.
 
-### Patrol Launchpad: your first patrol in five steps
+### Patrol Launchpad: your first patrol, step by step
 
 The quickest way to put the assistant on patrol is the **Patrol Launchpad**, a
 guided wizard that takes you from nothing set up to a running patrol. Open it
@@ -125,25 +125,25 @@ first patrol** when you have no patrols yet, and **Use guided setup** in its
 **New patrol** form once you do. Patrols themselves live in Chat — each one is
 a chat that wakes on its schedule — and the Patrols page is where you see
 them all together.
-The Launchpad starts with **Why patrol?**, a four-step Expanding Brain ladder from
+The Launchpad starts with **Why patrol?** (step 1), a four-rung Expanding Brain ladder from
 chatting, to scheduled reports, to patrols that analyze and decide, to letting
 the assistant act on your behalf, plus the trust path:
 start at **Suggest & ask** and turn on **⚡ Auto-approve** in the Patrol bar once
-you trust its calls. **Show me the plan** then lists the five steps before you
-take them:
+you trust its calls. **Show me the plan** opens step 2, which lists the steps
+still ahead, numbered as the Launchpad counts its steps:
 
-1. **Hook up your tools.** Every connector you can use is listed; the ones on
+3. **Hook up your tools.** Every connector you can use is listed; the ones on
    by default for a new chat start ticked, and you tick or untick the rest for
    this patrol. A connector that still needs credentials shows **Set up**, and
    **Connect another tool** opens **Settings → Connections** — both in a new
    tab, and the list refreshes when you come back.
-2. **Set your ground rules.** Pick **Who's on watch** (the workspace default
+4. **Set your ground rules.** Pick **Who's on watch** (the workspace default
    persona unless you choose another, including your own personas), and save
    your **non-negotiables** — tap a suggestion or write your own and press
    **Save**. Each one is saved straight away as a pinned memory, so the
    assistant reads it in every chat, patrols included; edit or delete it later
    in **Settings → Memories**.
-3. **Pick what to watch.** Choose any of **Catch misconfigured deals**,
+5. **Pick what to watch.** Choose any of **Catch misconfigured deals**,
    **Alert when spend drops off**, **Make sure reports get delivered**,
    **Triage my inbox**, **Suggest optimizations**, **Prep me for my day** and
    **Watch my data for anomalies**, and add anything else in your own words.
@@ -157,11 +157,11 @@ take them:
    or permission changes, `git push`, and deployment-blocked actions still
    ask). A note under the choice suggests starting at
    **Suggest & ask** and stepping up later.
-4. **Choose a rhythm.** **Weekday mornings** (8:00, Monday–Friday; the
+6. **Choose a rhythm.** **Weekday mornings** (8:00, Monday–Friday; the
    default), **Twice a workday**, **Every 2 hours**, **Every hour**, **Every
    morning** or **Monday kickoff**, or **Custom schedule** for the full
    schedule builder and time zone (your browser's zone by default).
-5. **Launch.** Review the plan, the patrol's name and **What it does each
+7. **Launch.** Review the plan, the patrol's name and **What it does each
    run** — the instructions the assistant receives every time the patrol
    wakes, pre-written from your answers. **Draft it with AI** asks the
    assistant to write them for you instead; if it cannot, your draft stays.
@@ -500,7 +500,7 @@ rail to a strip of icons. Under them:
   the rail at once (see **Searching the rail**, below the table).
 - The **pen** starts a new chat.
 - The **+** opens a menu: **New chat**, **New patrol** (the
-  [Patrol Launchpad](#patrol-launchpad-your-first-patrol-in-five-steps)),
+  [Patrol Launchpad](#patrol-launchpad-your-first-patrol-step-by-step)),
   **New background task**, **New project** and, where your deployment offers
   it, **New sealed chat** (a chat in Lockdown mode).
 

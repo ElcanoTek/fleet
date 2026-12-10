@@ -632,6 +632,10 @@ describe("the Patrols page", () => {
     render(<Page />);
     const empty = await screen.findByTestId("patrols-empty");
     expect(empty).toHaveTextContent("Set up your first patrol");
+    // No time is promised for it: connecting a tool alone can take longer
+    // than the "about two minutes" this used to say.
+    expect(empty).toHaveTextContent("The guided setup walks you through each step.");
+    expect(empty.textContent).not.toMatch(/minute/i);
     fireEvent.click(screen.getByTestId("patrols-first"));
     expect(openPatrolWizard).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByTestId("patrols-write"));

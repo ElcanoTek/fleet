@@ -21,7 +21,7 @@ import pt from "@/app/lib/i18n/pt.json";
 import { jsonResponse, textResponse } from "@/test/fetch";
 
 // The Patrol Launchpad end to end against a stubbed API
-// (docs/PATROL-LAUNCHPAD.md): it walks the six steps, saves a non-negotiable
+// (docs/PATROL-LAUNCHPAD.md): it walks every step, saves a non-negotiable
 // as a pinned memory, launches through the same endpoints "Start patrol"
 // uses — in order, with the picked connectors and autonomy — and opens the
 // patrol chat. "Draft it with AI" replaces the template draft, and a failed
@@ -1464,7 +1464,7 @@ describe("PatrolLaunchpad keyboard and focus", () => {
     mockApi();
     render(<PatrolLaunchpad onClose={() => {}} />);
     press(screen.getByTestId("launchpad-next"));
-    expectOnHeading("Five steps, about two minutes");
+    expectOnHeading("5 more steps");
     press(screen.getByTestId("launchpad-next"));
     expectOnHeading("Hook up your tools");
     press(screen.getByTestId("launchpad-next"));
@@ -2081,4 +2081,82 @@ describe("PatrolLaunchpad copy", () => {
       expect(translate("es", "Launch patrol")).toBe("Iniciar patrulla");
     });
   });
+});
+
+// FU-15 (QA #2102): the plan said "Five steps, about two minutes" and
+// numbered its list 1 to 5 while the counter beside Next said "Step 2 of 7",
+// and then "Step 3 of 7" on the step the plan had called 1. The plan's
+// heading and numbers now come from the counter's own list (STEPS), so they
+// are read off the counter here rather than written down twice.
+describe("PatrolLaunchpad plan and step counter", () => {
+  // "Step 2 of 7", "Paso 2 de 7", "Passo 2 de 7": the step and the total.
+  const counter = () => {
+    const text = screen.getByTestId("launchpad-step-counter").textContent ?? "";
+    const [here, total] = (text.match(/\d+/g) ?? []).map(Number);
+    return { here, total };
+  };
+  // The plan's list as shown: each step's id and the number in front of it.
+  const listed = () =>
+    screen.getAllByTestId("launchpad-plan-step").map((li) => ({
+      id: li.getAttribute("data-step") ?? "",
+      number: Number(/^(\d+)\./.exec(li.querySelector("p")?.textContent ?? "")?.[1]),
+    }));
+  const range = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => from + i);
+  const planHeading = () => within(screen.getByTestId("launchpad-step-welcome")).getByRole("heading", { level: 3 }).textContent;
+
+  for (const launchedBefore of [false, true]) {
+    it(`${launchedBefore ? "another patrol" : "a first patrol"}: the plan counts and numbers the steps the counter counts, and each is the step it names`, async () => {
+      if (launchedBefore) window.localStorage.setItem(LAUNCHPAD_LAUNCHED_ITEM, "1");
+      mockApi();
+      render(<PatrolLaunchpad onClose={() => {}} />);
+      next();
+      await screen.findByTestId("launchpad-step-welcome");
+      const { here, total } = counter();
+      expect([here, total]).toEqual([2, 7]);
+      expect(within(screen.getByTestId("launchpad-step-welcome")).getByText(launchedBefore ? "Another patrol" : "Here’s the plan")).toBeTruthy();
+      // The heading counts what is left after this step, and promises no time.
+      expect(planHeading()).toBe(`${total - here} more steps`);
+      expect(planHeading()).toBe("5 more steps");
+      expect(screen.getByTestId("patrol-launchpad").textContent).not.toMatch(/minute/i);
+      // The list runs from the next step to the last, as the counter numbers them.
+      const plan = listed();
+      expect(plan.map((s) => s.number)).toEqual(range(here + 1, total));
+      expect(plan.map((s) => s.id)).toEqual(["tools", "rules", "watch", "schedule", "launch"]);
+      // Walking on, each step the plan named comes up under the number it gave it.
+      for (const step of plan) {
+        if (step.id === "schedule") fireEvent.click(screen.getByTestId("launchpad-goal-inbox"));
+        next();
+        await screen.findByTestId(`launchpad-step-${step.id}`);
+        expect(counter()).toEqual({ here: step.number, total });
+      }
+    });
+  }
+
+  for (const [lang, heading, step] of [
+    ["es", "5 pasos más", "Paso 2 de 7"],
+    ["pt", "Mais 5 passos", "Passo 2 de 7"],
+  ] as const) {
+    it(`${lang}: the plan's heading and numbers agree with the counter, in the language's own word order`, async () => {
+      window.history.replaceState(null, "", `/?lang=${lang}`);
+      vi.resetModules();
+      try {
+        const { PatrolLaunchpad: Localized } = await import("./PatrolLaunchpad");
+        mockApi();
+        render(<Localized onClose={() => {}} />);
+        fireEvent.click(screen.getByTestId("launchpad-next"));
+        await screen.findByTestId("launchpad-step-welcome");
+        expect(screen.getByTestId("launchpad-step-counter").textContent).toBe(step);
+        const { here, total } = counter();
+        expect(planHeading()).toBe(translate(lang, "{0} more steps", [total - here]));
+        expect(planHeading()).toBe(heading);
+        expect(listed().map((s) => s.number)).toEqual(range(here + 1, total));
+        expect(screen.getByTestId("patrol-launchpad").textContent).not.toMatch(/minut/i);
+        // One step left reads in the singular.
+        expect(translate(lang, "{0} more step", [1])).toBe(lang === "es" ? "1 paso más" : "Mais 1 passo");
+      } finally {
+        window.history.replaceState(null, "", "/");
+        vi.resetModules();
+      }
+    });
+  }
 });
