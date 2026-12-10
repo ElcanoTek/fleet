@@ -1442,8 +1442,15 @@ export function ChatExperience({
         return Promise.resolve("ok");
       }
       const convId = activeConversationId;
-      if (!autoApproveCommittedRef.current.has(convId)) {
+      // With none of this tab's changes still out, the mode the chat shows
+      // is the server's, and it may have moved since this tab last set it:
+      // another tab or a teammate changed it and the schedule poll, a patrol
+      // turn or a re-read of the chat brought it here. Start from it, or
+      // choosing this tab's earlier mode again would look like no change and
+      // send nothing.
+      if ((autoApproveInFlightRef.current.get(convId) ?? 0) === 0) {
         autoApproveCommittedRef.current.set(convId, approvalMode);
+        autoApproveValueRef.current.set(convId, approvalMode);
       }
       const currentDesired = autoApproveValueRef.current.get(convId) ?? approvalMode;
       if (currentDesired === next) return Promise.resolve("ok");

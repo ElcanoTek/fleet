@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { ChatExperience, SCHEDULE_POLL_MS, type ConversationSummary } from "./chat-experience";
 import { clearChatSession } from "./chatSessionStore";
 import type { ChatSchedule, HistoryEntry } from "./history";
@@ -60,12 +61,14 @@ const SCHEDULES = "/api/conversations/conv-a/schedules";
 
 // mockBackend serves the open chat and its schedules: the list in `state`,
 // a refusal once `refuse` is set, or a read held open while `hold` is set.
+// The chat's approval mode is `state.mode`, which POST …/auto-approve sets.
 function mockBackend(initial: ChatSchedule[]) {
   const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
   const state = {
     schedules: initial,
     refuse: 0,
     hold: null as Promise<void> | null,
+    mode: "manual" as "manual" | "auto" | "autonomous",
   };
   const history: HistoryEntry[] = [
     { id: 1, type: "text", role: "user", content: { text: "Keep an eye on the deals." } },
@@ -73,6 +76,11 @@ function mockBackend(initial: ChatSchedule[]) {
   ];
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = withoutHistoryWindow(String(input));
+    if (url === "/api/conversations/conv-a/auto-approve" && init?.method === "POST") {
+      const body = JSON.parse(String(init.body)) as { approval_mode: typeof state.mode };
+      state.mode = body.approval_mode;
+      return json({ approval_mode: state.mode, auto_approve: state.mode !== "manual" });
+    }
     if (init?.method && init.method !== "GET") return json({}, 500);
     if (url === "/api/conversations") return json({ conversations: [CONV] });
     if (url === "/api/conversations?archived=true") return json({ conversations: [] });
@@ -83,16 +91,16 @@ function mockBackend(initial: ChatSchedule[]) {
     if (url === SCHEDULES) {
       if (state.hold) await state.hold;
       if (state.refuse) return new Response("conversation not found", { status: state.refuse });
-      return json({ schedules: state.schedules, auto_approve: false, approval_mode: "manual" });
+      return json({ schedules: state.schedules, auto_approve: state.mode !== "manual", approval_mode: state.mode });
     }
     if (url === "/api/conversations/conv-a/inflight") return json({ inflight: false });
     if (url.includes("/queue")) return json({ items: [] });
     return json({}, 404);
   });
   vi.stubGlobal("fetch", fetchMock);
-  const calls = (path: string) =>
+  const calls = (path: string, method = "GET") =>
     fetchMock.mock.calls.filter(
-      ([u, i]) => withoutHistoryWindow(String(u)) === path && (i?.method ?? "GET") === "GET",
+      ([u, i]) => withoutHistoryWindow(String(u)) === path && (i?.method ?? "GET") === method,
     ).length;
   return { state, calls };
 }
@@ -222,6 +230,31 @@ describe("the open chat follows patrol changes made elsewhere", () => {
     await advance(90_000);
     await waitFor(() => expect(screen.queryByTestId("patrol-banner")).not.toBeInTheDocument());
     expect(backend.calls(SCHEDULES)).toBe(1);
+  });
+
+  it("follows an approval mode changed elsewhere, and this tab's earlier mode can be chosen again", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const backend = mockBackend([patrol("0 * * * *")]);
+    await openChat();
+    const chooseMode = async (from: string, to: RegExp) => {
+      await user.click(screen.getByRole("button", { name: `Approval mode: ${from}` }));
+      const menu = await screen.findByTestId("patrol-mode-menu-content");
+      await user.click(within(menu).getByRole("menuitemradio", { name: to }));
+    };
+    await chooseMode("Manual", /Auto-approve/);
+    await screen.findByRole("button", { name: "Approval mode: Auto-approve" });
+    expect(backend.calls("/api/conversations/conv-a/auto-approve", "POST")).toBe(1);
+
+    // Switched back to Manual in another tab: the next tick shows it.
+    backend.state.mode = "manual";
+    await advance(SCHEDULE_POLL_MS);
+    await screen.findByRole("button", { name: "Approval mode: Manual" });
+
+    // Choosing Auto-approve here again is a change, and is sent.
+    await chooseMode("Manual", /Auto-approve/);
+    await screen.findByRole("button", { name: "Approval mode: Auto-approve" });
+    expect(backend.calls("/api/conversations/conv-a/auto-approve", "POST")).toBe(2);
+    expect(backend.state.mode).toBe("auto");
   });
 
   it.each([
