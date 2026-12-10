@@ -64,7 +64,9 @@ lands in the conversation workspace through the sandbox FileOp seam.
   never crosses a directory, a chat or a job: no file is linked or shared
   between folders (ADR-0058, ADR-0125). The bytes are still downloaded
   first, since the content is only known once they arrive: this saves disk,
-  not transfer.
+  not transfer. A reused file is not rewritten, so it keeps the modification
+  time of its first download; a script that picks "the newest file" by time
+  should use the path the tool returned instead.
 - **HTML interstitials are followed to the file**, up to 3 hops: a meta refresh,
   or a page whose only link names a data or attachment file (`.csv`, `.xlsx`,
   `.zip`, `.pdf`, `.doc`, `.png`, …).
@@ -82,7 +84,7 @@ lands in the conversation workspace through the sandbox FileOp seam.
 
 ## The download record
 
-`chat.workspace_downloads` (migration 0218, ADR-0125) holds one row per file
+`chat.workspace_downloads` (migration 0219, ADR-0125) holds one row per file
 `download_url` saved into a chat's workspace folder or a job's
 `tasks/<lineage>/` folder: the folder, the path inside it, size, SHA-256, when
 it was first saved, when it was last used (written, or matched by a later
@@ -104,7 +106,21 @@ wrote, uploads, files a connector wrote straight into the workspace,
 downloads into a worktree run's checkout or the shared scheduled root, and
 anything downloaded before this shipped (the one exception: an old file that
 a new download of the same URL finds identical is recorded from then on).
-`fleet task run` on the host records nothing.
+`fleet task run` on the host records nothing, and has no database to
+record in. If it is pointed at the server's workspace root and downloads a
+URL whose file a server run already recorded there, the old same-URL reuse
+hands it that file without marking the record used; the same holds for any
+run whose download lands in a folder that is not its own. With retention on,
+such a file can expire although it was just used. The next download fetches
+it again.
+
+Every call to the record carries a 5-second deadline. A database that stalls
+costs a download those seconds and its record, never the download.
+
+Rows of files that no longer exist are dropped by the hourly pass whatever
+the retention setting, a couple of thousand rows per pass, so the table
+follows what is on disk. A workspace root with nothing in it (a volume that
+did not mount) drops nothing.
 
 ## Download retention (off by default)
 
@@ -114,17 +130,24 @@ maintenance pass (`store.SweepWorkspaceDownloads`) removes a file when **all**
 of these hold:
 
 1. a row records it, in a chat folder or a `tasks/<lineage>/` folder;
+   no turn of that chat and no run of that job is at work (a job counts as
+   at work while a task of it is claimed, running or paused; the question
+   is asked again right before each removal, for a job under the lock its
+   runs take while they set the folder up); and the folder does not hold a
+   `.fleet-keep-downloads` entry (below);
 2. it was last used more than that many days ago. "Used" means written or
    matched by `download_url`; a script that only reads the file does not
    count;
 3. its source can serve it again (the table above);
 4. its folder, and the directory holding it, were not modified in the last
-   hour (the grace the workspace sweeps give a live run, `reclaim.Grace`);
+   hour (the grace the workspace sweeps give a live run, `reclaim.Grace`).
+   A modification time in the future also keeps the folder;
 5. the path leads to a regular file through real directories, with no
    symbolic link at any level;
 6. the file still has the recorded size and SHA-256, hashed at that moment.
    Timestamps are not trusted: a file edited in place and touched back is
-   kept.
+   kept. The hash reads at most the recorded size plus one byte, so a file
+   that keeps growing cannot hold the pass; it counts as changed.
 
 A download that is about to reuse a file marks its record used before it
 looks at the file, and the sweep removes a file only while holding that
@@ -143,6 +166,18 @@ forgotten_records=…`, and "Clean up now" (`POST /admin/storage/cleanup` with
 | --- | --- | --- |
 | `FLEET_DOWNLOAD_RETENTION_DAYS` | `0` (off) | Days since last use before a recorded, re-fetchable, unmodified download is removed. 14 is the suggested value. |
 | `FLEET_DOWNLOAD_REFETCHABLE_HOSTS` | empty | Comma-separated hosts whose files can be fetched again: `archive.example.com`, or `*.example.com` for every host under a domain (not the bare domain). A malformed entry refuses to boot. There is no "every host" pattern. |
+
+**"Can be fetched again" is not a guarantee.** It says the source is one
+that serves files on request, not that these bytes still exist there. A
+Fast.io file can be overwritten or deleted at the source, and a listed
+archive host can replace what a URL returns. A job folder may then hold the
+only copy of an old snapshot, and the sweep would remove it. Before turning
+retention on, find the jobs and chats that keep history this way and opt
+them out: create an entry named `.fleet-keep-downloads` at the top of the
+chat's or the job's folder (the agent can do it: `touch
+.fleet-keep-downloads`). While it exists the sweep removes nothing from that
+folder. The marker lives in the sandbox-writable folder on purpose: it can
+only make the sweep keep more.
 
 **Why it ships off.** A job may read a download from weeks ago with `bash`
 or Python without asking `download_url` for it again (ADR-0069 promised a

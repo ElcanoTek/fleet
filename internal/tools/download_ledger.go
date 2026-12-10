@@ -5,6 +5,7 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/ElcanoTek/fleet/internal/logging"
 	"github.com/ElcanoTek/fleet/internal/sandbox"
@@ -152,6 +153,13 @@ func relInside(base, target string) (string, bool) {
 // when earlier ones were changed or removed.
 const downloadContentCandidates = 4
 
+// downloadLedgerTimeout bounds every call to the ledger. The ledger is a
+// database, and a download worked before there was one: a database that
+// stalls must cost a download a few seconds at most, never hang or fail it.
+// A call that times out is treated like no ledger at all. A variable so
+// tests can shorten it.
+var downloadLedgerTimeout = 5 * time.Second
+
 // isPlainFileName reports whether name is one path component that can name a
 // file in a directory.
 func isPlainFileName(name string) bool {
@@ -175,7 +183,9 @@ func (l *dirDownloadLedger) reuseByContent(ctx context.Context, sb *sandbox.Sand
 		// names as used now, which is what keeps the retention sweep from
 		// removing one of them (an earlier download of this same URL among
 		// them) between the moment it is verified here and the result.
-		names, lerr := l.ledger.SameContent(ctx, l.relDir, sum, size)
+		lctx, cancel := context.WithTimeout(ctx, downloadLedgerTimeout)
+		names, lerr := l.ledger.SameContent(lctx, l.relDir, sum, size)
+		cancel()
 		target, err := next(sum, size)
 		if err != nil || target.Reuse {
 			return target, err
@@ -234,8 +244,11 @@ func (l *dirDownloadLedger) record(ctx context.Context, name string, size int64,
 		return
 	}
 	// The download's own context may be at its deadline; the record is one
-	// short write and should not be lost to that.
-	if err := l.ledger.Record(context.WithoutCancel(ctx), DownloadRecord{
+	// short write and should not be lost to that. It gets a deadline of its
+	// own instead.
+	lctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), downloadLedgerTimeout)
+	defer cancel()
+	if err := l.ledger.Record(lctx, DownloadRecord{
 		RelPath:     path.Join(l.relDir, name),
 		SizeBytes:   size,
 		SHA256:      sum,
@@ -247,7 +260,9 @@ func (l *dirDownloadLedger) record(ctx context.Context, name string, size int64,
 }
 
 func (l *dirDownloadLedger) forget(ctx context.Context, name string) {
-	if err := l.ledger.Forget(context.WithoutCancel(ctx), path.Join(l.relDir, name)); err != nil {
+	lctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), downloadLedgerTimeout)
+	defer cancel()
+	if err := l.ledger.Forget(lctx, path.Join(l.relDir, name)); err != nil {
 		logging.From(ctx).Warn("download_url: dropping a stale download record failed", "err", err)
 	}
 }

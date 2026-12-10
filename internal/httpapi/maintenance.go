@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -177,7 +178,32 @@ func (s *Server) downloadRetention() store.DownloadRetention {
 	if s.cfg == nil {
 		return store.DownloadRetention{}
 	}
-	return store.DownloadRetention{MaxAge: s.cfg.DownloadRetention(), RefetchableHosts: s.cfg.DownloadRefetchableHosts}
+	return store.DownloadRetention{
+		MaxAge:           s.cfg.DownloadRetention(),
+		RefetchableHosts: s.cfg.DownloadRefetchableHosts,
+		Busy:             s.downloadScopeBusy,
+	}
+}
+
+// downloadScopeBusy reports whether work is running in a download scope's
+// folder now: a turn of the conversation, or a run of the job. The sweep
+// removes nothing from such a folder. A lookup that fails counts as busy.
+func (s *Server) downloadScopeBusy(ctx context.Context, scope string) bool {
+	if lineage, ok := strings.CutPrefix(scope, "tasks/"); ok {
+		if s.taskLineageRunning == nil {
+			return false
+		}
+		running, err := s.taskLineageRunning(ctx, lineage)
+		if err != nil {
+			logging.From(ctx).Warn("maintenance: download retention could not ask whether a job is running; its folder is left alone", "err", err)
+			return true
+		}
+		return running
+	}
+	s.inflightMu.Lock()
+	defer s.inflightMu.Unlock()
+	entry, ok := s.inflight[scope]
+	return ok && entry.finishedAt.IsZero()
 }
 
 // sweepWorkspaceDownloads runs the download retention pass

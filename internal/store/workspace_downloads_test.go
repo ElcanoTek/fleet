@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -519,6 +520,217 @@ func TestSweepWorkspaceDownloads_ClearsADirectoryInOnePass(t *testing.T) {
 	}
 	if n, err := s.CountWorkspaceDownloads(context.Background()); err != nil || n != 0 {
 		t.Errorf("rows left = %d (%v)", n, err)
+	}
+}
+
+// The sweep removes nothing from a folder with work running in it, whatever
+// the folder's timestamps say, and asks again right before each removal.
+func TestSweepWorkspaceDownloads_LeavesAFolderWithRunningWorkAlone(t *testing.T) {
+	// Not parallel: sets the package-level test seam.
+	s := newTestStore(t)
+	root := t.TempDir()
+	chat := newDownloadFixture(t, s, root, uuid.NewString())
+	job := newDownloadFixture(t, s, root, TaskDownloadScope(uuid.NewString()))
+	idle := newDownloadFixture(t, s, root, uuid.NewString())
+	kept := make([]string, 0, 2)
+	for _, f := range []*downloadFixture{chat, job} {
+		kept = append(kept, f.download("report.csv", reportBody, tools.DownloadSourceFastIO, "", longAgo))
+		f.settle()
+	}
+	gone := idle.download("report.csv", reportBody, tools.DownloadSourceFastIO, "", longAgo)
+	idle.settle()
+
+	var asked []string
+	policy := fastioOnly
+	policy.Busy = func(_ context.Context, scope string) bool {
+		asked = append(asked, scope)
+		return scope != idle.scope
+	}
+	res := sweepDownloads(t, s, root, policy)
+	if res.RemovedFiles != 1 || exists(t, gone) {
+		t.Fatalf("the idle folder's file goes: %+v", res)
+	}
+	for _, p := range kept {
+		if !exists(t, p) {
+			t.Errorf("%s was removed from a folder with running work", p)
+		}
+	}
+	if !chat.has("report.csv") || !job.has("report.csv") {
+		t.Error("a busy folder's records stay for a later pass")
+	}
+	if len(asked) < 3 {
+		t.Fatalf("every folder must be asked about, got %v", asked)
+	}
+
+	// Work that starts after the file was hashed: the second question, asked
+	// under the job folder's run lock, is the one that keeps it.
+	started := false
+	policy.Busy = func(context.Context, string) bool { return started }
+	beforeDownloadRemove = func(string) { started = true }
+	t.Cleanup(func() { beforeDownloadRemove = nil })
+	if res := sweepDownloads(t, s, root, policy); res.RemovedFiles != 0 || !exists(t, kept[1]) || !job.has("report.csv") {
+		t.Fatalf("a run that started during the sweep lost its file: %+v", res)
+	}
+}
+
+// A folder whose modification time is in the future is not "quiet": its
+// downloads stay. So does everything in a folder that holds the keep marker.
+func TestSweepWorkspaceDownloads_FutureTimesAndTheKeepMarkerKeepAFolder(t *testing.T) {
+	t.Parallel()
+	s := newTestStore(t)
+	root := t.TempDir()
+	future := time.Now().Add(48 * time.Hour)
+
+	ahead := newDownloadFixture(t, s, root, uuid.NewString())
+	a := ahead.download("report.csv", reportBody, tools.DownloadSourceFastIO, "", longAgo)
+	if err := os.Chtimes(ahead.folder, future, future); err != nil {
+		t.Fatal(err)
+	}
+	sub := newDownloadFixture(t, s, root, TaskDownloadScope(uuid.NewString()))
+	b := sub.download("sources/report.csv", reportBody, tools.DownloadSourceFastIO, "", longAgo)
+	sub.settle()
+	if err := os.Chtimes(filepath.Join(sub.folder, "sources"), future, future); err != nil {
+		t.Fatal(err)
+	}
+	marked := newDownloadFixture(t, s, root, TaskDownloadScope(uuid.NewString()))
+	c := marked.download("report.csv", reportBody, tools.DownloadSourceFastIO, "", longAgo)
+	d := marked.download("sources/report.csv", reportBody, tools.DownloadSourceFastIO, "", longAgo)
+	marked.write(DownloadKeepMarker, "")
+	marked.settle()
+
+	if res := sweepDownloads(t, s, root, fastioOnly); res != (DownloadSweepResult{}) {
+		t.Fatalf("%+v", res)
+	}
+	for _, p := range []string{a, b, c, d} {
+		if !exists(t, p) {
+			t.Errorf("%s was removed", p)
+		}
+	}
+	// Without the marker the same folder is swept.
+	if err := os.Remove(filepath.Join(marked.folder, DownloadKeepMarker)); err != nil {
+		t.Fatal(err)
+	}
+	marked.settle()
+	if res := sweepDownloads(t, s, root, fastioOnly); res.RemovedFiles != 2 {
+		t.Fatalf("marker removed: %+v", res)
+	}
+}
+
+// The hash never reads past the recorded size: a file something keeps
+// appending to cannot hold the maintenance pass, and counts as changed.
+func TestHashOpenFileStopsAtTheRecordedSize(t *testing.T) {
+	t.Parallel()
+	p := filepath.Join(t.TempDir(), "grown.csv")
+	const recorded = 1000
+	if err := os.WriteFile(p, []byte(strings.Repeat("x", 5<<20)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	sum, grew, err := hashOpenFile(context.Background(), f, recorded)
+	if err != nil || !grew || sum != "" {
+		t.Fatalf("sum=%q grew=%v err=%v", sum, grew, err)
+	}
+	if off, _ := f.Seek(0, io.SeekCurrent); off != recorded+1 {
+		t.Fatalf("read %d bytes of a file recorded as %d", off, recorded)
+	}
+	// An exact file hashes as before.
+	if err := os.WriteFile(p, []byte(reportBody), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	g, err := os.Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer g.Close()
+	if sum, grew, err := hashOpenFile(context.Background(), g, int64(len(reportBody))); err != nil || grew || sum != sha256Hex(reportBody) {
+		t.Fatalf("sum=%q grew=%v err=%v", sum, grew, err)
+	}
+}
+
+// A file that grew between the size check and the hash: kept, record dropped.
+func TestSweepWorkspaceDownloads_AFileThatGrowsIsKept(t *testing.T) {
+	t.Parallel()
+	s := newTestStore(t)
+	root := t.TempDir()
+	f := newDownloadFixture(t, s, root, uuid.NewString())
+	p := f.write("grown.csv", reportBody+"appended later\n")
+	f.record("grown.csv", reportBody+"appended later\n", tools.DownloadSourceFastIO, "", longAgo)
+	// The row says the file is shorter than it is: what a file looks like
+	// when it is appended to after the size check.
+	if _, err := s.db.Exec(`UPDATE workspace_downloads SET size_bytes = $1, sha256 = $2 WHERE scope = $3`,
+		len(reportBody), sha256Hex(reportBody), f.scope); err != nil {
+		t.Fatal(err)
+	}
+	f.settle()
+	res := sweepDownloads(t, s, root, fastioOnly)
+	if res.RemovedFiles != 0 || !exists(t, p) || f.has("grown.csv") {
+		t.Fatalf("%+v", res)
+	}
+}
+
+// The last identity check and the unlink have no database call between them:
+// a file swapped in after the row was deleted (inside the transaction) stays,
+// and so does its row.
+func TestSweepWorkspaceDownloads_AFileSwappedAfterTheRowWasTakenIsNotRemoved(t *testing.T) {
+	// Not parallel: sets the package-level test seam.
+	s := newTestStore(t)
+	root := t.TempDir()
+	f := newDownloadFixture(t, s, root, uuid.NewString())
+	p := f.download("report.csv", reportBody, tools.DownloadSourceFastIO, "", longAgo)
+	f.settle()
+	beforeDownloadUnlink = func(string) {
+		if err := os.Remove(p); err != nil {
+			t.Error(err)
+		}
+		if err := os.WriteFile(p, []byte("the agent's own file\n"), 0o600); err != nil {
+			t.Error(err)
+		}
+	}
+	t.Cleanup(func() { beforeDownloadUnlink = nil })
+	res := sweepDownloads(t, s, root, fastioOnly)
+	if res.RemovedFiles != 0 {
+		t.Fatalf("%+v", res)
+	}
+	if got, err := os.ReadFile(p); err != nil || string(got) != "the agent's own file\n" {
+		t.Fatalf("the swapped-in file must survive: %q %v", got, err)
+	}
+	if !f.has("report.csv") {
+		t.Fatal("the row's deletion must be rolled back when the file stays")
+	}
+}
+
+// Rows whose file is gone are dropped with the sweep off too, so the table
+// cannot grow without bound; a root with nothing in it (a volume that did
+// not mount) drops nothing.
+func TestSweepWorkspaceDownloads_PrunesRecordsOfMissingFilesWithTheSweepOff(t *testing.T) {
+	t.Parallel()
+	s := newTestStore(t)
+	root := t.TempDir()
+	f := newDownloadFixture(t, s, root, uuid.NewString())
+	kept := f.download("kept.csv", reportBody, tools.DownloadSourceURL, "cdn.example.org", 2*day)
+	f.record("deleted.csv", "deleted\n", tools.DownloadSourceURL, "cdn.example.org", 2*day)
+	f.record("sub/deleted.csv", "deleted\n", tools.DownloadSourceFastIO, "", 2*day)
+	// Recorded a moment ago: left for a later pass.
+	f.record("just-now.csv", "new\n", tools.DownloadSourceURL, "cdn.example.org", 0)
+
+	empty := t.TempDir()
+	if res := sweepDownloads(t, s, empty, DownloadRetention{}); res != (DownloadSweepResult{}) {
+		t.Fatalf("an empty root dropped records: %+v", res)
+	}
+	if n, _ := s.CountWorkspaceDownloads(context.Background()); n != 4 {
+		t.Fatalf("rows = %d, want 4", n)
+	}
+
+	res := sweepDownloads(t, s, root, DownloadRetention{})
+	if res.ForgottenRecords != 2 || res.RemovedFiles != 0 {
+		t.Fatalf("%+v", res)
+	}
+	if f.has("deleted.csv") || f.has("sub/deleted.csv") || !f.has("kept.csv") || !f.has("just-now.csv") || !exists(t, kept) {
+		t.Fatal("only the records of files that are gone go")
 	}
 }
 

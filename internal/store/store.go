@@ -48,6 +48,10 @@ const maxBatchRows = 500
 // migrations (see migrations.go + migrations/*.sql).
 type Store struct {
 	db *sql.DB
+	// downloadMissingAfter is where the last download-record check for
+	// missing files stopped (forgetMissingDownloads): scope, rel_path.
+	downloadMissingMu    sync.Mutex
+	downloadMissingAfter [2]string
 	// acceptedInputSeq is the process-wide input-queue acceptance counter
 	// (#1477): EnqueueInput allocates the next value for every row it
 	// accepts, and a Stop scope=all records the current value as the boundary

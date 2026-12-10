@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ElcanoTek/fleet/internal/config"
 	"github.com/ElcanoTek/fleet/internal/store"
 	"github.com/ElcanoTek/fleet/internal/tools"
 )
@@ -118,5 +119,40 @@ func TestMaintenanceExpiresRecordedDownloadsOnlyWhenConfigured(t *testing.T) {
 	srv.cfg.DownloadRetentionDays = 14
 	if got := cleanup(); got.RemovedDownloadFiles != 1 || exists(t, second) {
 		t.Fatalf("removed_download_files = %d, want 1", got.RemovedDownloadFiles)
+	}
+}
+
+// The sweep's "is work running here" question: a conversation with a turn in
+// flight, a job with a run at work. A lookup that fails reads as busy.
+func TestDownloadScopeBusy(t *testing.T) {
+	running, failing := "11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"
+	srv := &Server{
+		cfg: &config.Config{DownloadRetentionDays: 14},
+		inflight: map[string]inflightEntry{
+			"conv-running":  {},
+			"conv-finished": {finishedAt: time.Now()},
+		},
+		taskLineageRunning: func(_ context.Context, lineage string) (bool, error) {
+			if lineage == failing {
+				return false, context.DeadlineExceeded
+			}
+			return lineage == running, nil
+		},
+	}
+	ctx := context.Background()
+	for scope, want := range map[string]bool{
+		"conv-running":                   true,
+		"conv-finished":                  false,
+		"conv-idle":                      false,
+		store.TaskDownloadScope(running): true,
+		store.TaskDownloadScope(failing): true,
+		store.TaskDownloadScope("33333333-3333-4333-8333-333333333333"): false,
+	} {
+		if got := srv.downloadScopeBusy(ctx, scope); got != want {
+			t.Errorf("downloadScopeBusy(%q) = %v, want %v", scope, got, want)
+		}
+	}
+	if srv.downloadRetention().Busy == nil {
+		t.Error("the sweep's policy must carry the busy check")
 	}
 }

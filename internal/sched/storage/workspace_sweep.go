@@ -251,6 +251,25 @@ func (s *Storage) taskLive(ctx context.Context, id string) (bool, error) {
 	return live, err
 }
 
+// runningTaskStatuses are the states in which a run of a task is, or may at
+// any moment again be, at work in its job directory: claimed, running, or
+// paused in the middle of a run.
+var runningTaskStatuses = []string{"leased", "running", "paused_awaiting_input", "paused_awaiting_wake"}
+
+// LineageRunning reports whether a run of the job with this lineage is at
+// work now (runningTaskStatuses). The download retention sweep asks before
+// it removes a file from the job's directory (store.DownloadRetention.Busy).
+// Like lineageKept it counts a task whose lineage, or whose own id, is the
+// directory's name.
+func (s *Storage) LineageRunning(ctx context.Context, lineage string) (bool, error) {
+	var running bool
+	err := s.db.Conn().QueryRowContext(ctx, `
+		SELECT EXISTS (SELECT 1 FROM tasks
+		                WHERE (id = $1::uuid OR lineage_id = $2) AND status = ANY($3))`,
+		lineage, strings.ToLower(lineage), runningTaskStatuses).Scan(&running)
+	return running, err
+}
+
 // lineageKept reports whether the tasks of one job keep its directory now:
 // the snapshot's rule for a tasks/<lineage> directory (a live task, or a
 // last task that finished within the retention window), asked again for one

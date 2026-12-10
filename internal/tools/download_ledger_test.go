@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // memLedger is an in-memory DownloadLedger for one folder.
@@ -458,5 +459,61 @@ func TestDownloadURL_SameURLReuseMarksTheRecordUsed(t *testing.T) {
 	}
 	if got := regularFiles(t, dir); len(got) != 1 {
 		t.Fatalf("want 1 file, got %v", got)
+	}
+}
+
+// stalledLedger answers nothing until its caller gives up: a database that
+// accepts the connection and then hangs.
+type stalledLedger struct {
+	mu       sync.Mutex
+	gaveUp   int
+	deadline int
+}
+
+func (l *stalledLedger) wait(ctx context.Context) error {
+	_, has := ctx.Deadline()
+	<-ctx.Done()
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.gaveUp++
+	if has {
+		l.deadline++
+	}
+	return ctx.Err()
+}
+
+func (l *stalledLedger) SameContent(ctx context.Context, _, _ string, _ int64) ([]string, error) {
+	return nil, l.wait(ctx)
+}
+func (l *stalledLedger) Record(ctx context.Context, _ DownloadRecord) error { return l.wait(ctx) }
+func (l *stalledLedger) Forget(ctx context.Context, _ string) error         { return l.wait(ctx) }
+
+// A ledger that hangs costs a download its short ledger deadline and nothing
+// else: every call carries one, and the file is saved as if there were no
+// ledger. (With no deadline this test would never return.)
+func TestDownloadURL_AStalledLedgerNeverHangsTheDownload(t *testing.T) {
+	prev := downloadLedgerTimeout
+	downloadLedgerTimeout = 20 * time.Millisecond
+	t.Cleanup(func() { downloadLedgerTimeout = prev })
+
+	srv := sameBodyServer(t)
+	ctx, dir := downloadCtx(t)
+	ledger := &stalledLedger{}
+	ctx = WithDownloadLedger(ctx, dir, ledger)
+	sb := fsTestSandbox(t)
+	for _, q := range []string{"aaa", "bbb"} {
+		res := runDownloadURL(ctx, sb, DownloadURLParams{URL: srv.URL + "/report.csv?sig=" + q})
+		if res.Status != "success" || res.Deduplicated || res.Note != "" {
+			t.Fatalf("%+v", res)
+		}
+	}
+	if got := regularFiles(t, dir); len(got) != 2 {
+		t.Fatalf("want both files saved as without a ledger, got %v", got)
+	}
+	ledger.mu.Lock()
+	defer ledger.mu.Unlock()
+	// One lookup and one record per download, each given a deadline.
+	if ledger.gaveUp != 4 || ledger.deadline != 4 {
+		t.Fatalf("ledger calls = %d, with a deadline = %d; want 4 and 4", ledger.gaveUp, ledger.deadline)
 	}
 }

@@ -358,3 +358,41 @@ func TestSweepTaskWorkspacesRechecksUnderTheRunLock(t *testing.T) {
 			removed, onDisk(t, jobDir), onDisk(t, runDir))
 	}
 }
+
+// LineageRunning is what the download retention sweep asks before it removes
+// anything from a job's folder: a job that only waits for its next
+// occurrence is not at work, one that is claimed, running or paused is.
+func TestLineageRunning(t *testing.T) {
+	t.Parallel()
+	s, _ := newTestStore(t)
+	ctx := context.Background()
+	future := time.Now().Add(time.Hour).UTC()
+	add := func(lineage uuid.UUID, status models.TaskStatus) {
+		t.Helper()
+		id := uuid.New()
+		if lineage == uuid.Nil {
+			lineage = id
+		}
+		if _, err := s.AddTaskWithContext(ctx, &models.Task{
+			ID: id, LineageID: lineage, Prompt: "job", Status: status, ScheduledFor: &future,
+			Priority: models.PriorityNormal, Timezone: "UTC", CreatedAt: time.Now().UTC(),
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	waiting, working, paused, unknown := uuid.New(), uuid.New(), uuid.New(), uuid.New()
+	add(waiting, models.TaskStatusSuccess)
+	add(waiting, models.TaskStatusScheduled)
+	add(working, models.TaskStatusSuccess)
+	add(working, models.TaskStatusRunning)
+	add(paused, models.TaskStatusPausedAwaitingInput)
+	for lineage, want := range map[uuid.UUID]bool{waiting: false, working: true, paused: true, unknown: false} {
+		got, err := s.LineageRunning(ctx, lineage.String())
+		if err != nil || got != want {
+			t.Errorf("LineageRunning(%s) = %v, %v; want %v", lineage, got, err, want)
+		}
+	}
+	if _, err := s.LineageRunning(ctx, "not-a-uuid"); err == nil {
+		t.Error("a malformed lineage must be an error, which the sweep reads as busy")
+	}
+}

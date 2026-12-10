@@ -20,7 +20,7 @@ import (
 	"github.com/ElcanoTek/fleet/internal/tools"
 )
 
-// The download record (chat.workspace_downloads, migration 0218; ADR-0125):
+// The download record (chat.workspace_downloads, migration 0219; ADR-0125):
 // one row per file download_url saved into a chat's or a job's workspace
 // folder. download_url reads it to find an earlier copy of the same content
 // (tools.DownloadLedger), and SweepWorkspaceDownloads reads it to remove
@@ -194,6 +194,12 @@ type DownloadRetention struct {
 	// lower-case. Downloads from any other host are never removed. Fast.io
 	// handle downloads can always be fetched again.
 	RefetchableHosts []string
+	// Busy reports whether work is running in a scope's folder right now: a
+	// chat turn for a conversation scope, a run of the job for a
+	// tasks/<lineage> scope. The sweep removes nothing from a busy folder,
+	// and asks again immediately before each removal. Nil means only the
+	// modification-time grace protects a folder at work.
+	Busy func(ctx context.Context, scope string) bool
 }
 
 // refetchable reports whether a record's source can serve the file again.
@@ -281,9 +287,20 @@ func (s *Store) SweepWorkspaceDownloads(ctx context.Context, workspaceRoot strin
 		}
 		return res, fmt.Errorf("stat %s: %w", workspaceRoot, err)
 	}
+	// A root with nothing in it is what a volume that failed to mount looks
+	// like (the mount point exists, the data does not): every folder would
+	// seem gone. No row is dropped on the strength of that.
+	if empty, err := dirIsEmpty(workspaceRoot); err != nil || empty {
+		return res, err
+	}
 	var errs []error
 	if err := s.forgetVanishedDownloadScopes(ctx, workspaceRoot, &res); err != nil {
 		errs = append(errs, err)
+	}
+	if ctx.Err() == nil {
+		if err := s.forgetMissingDownloads(ctx, workspaceRoot, &res); err != nil {
+			errs = append(errs, err)
+		}
 	}
 	if policy.MaxAge > 0 && ctx.Err() == nil {
 		if err := s.expireWorkspaceDownloads(ctx, workspaceRoot, policy, &res); err != nil {
@@ -340,6 +357,115 @@ func (s *Store) forgetVanishedDownloadScopes(ctx context.Context, workspaceRoot 
 	return errors.Join(errs...)
 }
 
+// dirIsEmpty reports whether the directory at path has no entry.
+func dirIsEmpty(path string) (bool, error) {
+	root, err := os.OpenRoot(path)
+	if err != nil {
+		return false, err
+	}
+	defer root.Close()
+	d, err := root.Open(".")
+	if err != nil {
+		return false, err
+	}
+	defer d.Close()
+	_, err = d.Readdirnames(1)
+	if errors.Is(err, io.EOF) {
+		return true, nil
+	}
+	return false, err
+}
+
+// downloadMissingBatch is how many rows one pass checks for a file that is
+// gone. The check resumes where the last pass stopped (an in-memory cursor,
+// so a restart starts over), which walks the whole table over a few passes
+// without any pass reading all of it.
+const downloadMissingBatch = 2000
+
+// forgetMissingDownloads drops rows whose file no longer exists, whatever
+// the retention setting: an agent deletes what it downloaded, and with the
+// sweep off nothing else would ever drop those rows. Only a plain "no such
+// file" through real directories counts; a path that errors any other way
+// (a link on the way, a permission) keeps its row. A row used within the
+// grace is left for later, and the delete repeats the row's content and
+// last use, so a record written again in the meantime stays.
+func (s *Store) forgetMissingDownloads(ctx context.Context, workspaceRoot string, res *DownloadSweepResult) error {
+	s.downloadMissingMu.Lock()
+	afterScope, afterRel := s.downloadMissingAfter[0], s.downloadMissingAfter[1]
+	s.downloadMissingMu.Unlock()
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT scope, rel_path, sha256, last_used_at
+		  FROM workspace_downloads
+		 WHERE (scope, rel_path) > ($1, $2)
+		 ORDER BY scope, rel_path
+		 LIMIT $3`, afterScope, afterRel, downloadMissingBatch)
+	if err != nil {
+		return fmt.Errorf("read download records: %w", err)
+	}
+	type row struct {
+		scope, rel, sha string
+		used            int64
+	}
+	var batch []row
+	for rows.Next() {
+		var r row
+		if err := rows.Scan(&r.scope, &r.rel, &r.sha, &r.used); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		batch = append(batch, r)
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	next := [2]string{}
+	if len(batch) == downloadMissingBatch {
+		next = [2]string{batch[len(batch)-1].scope, batch[len(batch)-1].rel}
+	}
+	s.downloadMissingMu.Lock()
+	s.downloadMissingAfter = next
+	s.downloadMissingMu.Unlock()
+
+	root, err := os.OpenRoot(workspaceRoot)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	recent := time.Now().Add(-reclaim.Grace).Unix()
+	var errs []error
+	for _, r := range batch {
+		if ctx.Err() != nil {
+			break
+		}
+		if r.used > recent || !validDownloadScope(r.scope) || !validDownloadRelPath(r.rel) {
+			continue
+		}
+		if _, err := root.Lstat(filepath.Join(filepath.FromSlash(r.scope), filepath.FromSlash(r.rel))); !errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		// Gone because its folder is gone is the other pruner's business,
+		// and a folder that cannot be read proves nothing.
+		if info, err := root.Lstat(filepath.FromSlash(r.scope)); err != nil || !info.IsDir() {
+			continue
+		}
+		del, err := s.db.ExecContext(ctx, `
+			DELETE FROM workspace_downloads
+			 WHERE scope = $1 AND rel_path = $2 AND sha256 = $3 AND last_used_at = $4`,
+			r.scope, r.rel, r.sha, r.used)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("drop download record %s/%s: %w", r.scope, r.rel, err))
+			continue
+		}
+		if n, _ := del.RowsAffected(); n > 0 {
+			res.ForgottenRecords++
+		}
+	}
+	return errors.Join(errs...)
+}
+
 func (s *Store) forgetDownloadScope(ctx context.Context, scope string) (int, error) {
 	r, err := s.db.ExecContext(ctx, `DELETE FROM workspace_downloads WHERE scope = $1`, scope)
 	if err != nil {
@@ -347,6 +473,36 @@ func (s *Store) forgetDownloadScope(ctx context.Context, scope string) (int, err
 	}
 	n, err := r.RowsAffected()
 	return int(n), err
+}
+
+// DownloadKeepMarker is the name of an entry at the top of a chat's or a
+// job's folder that opts the whole folder out of download retention: while
+// anything by that name exists there, the sweep removes nothing from the
+// folder. A source can overwrite or delete what it served, so "can be
+// fetched again" is a statement about the source, never a proof that these
+// bytes still exist anywhere else; a job that needs its old snapshots says
+// so with this marker. The sandbox can create it, and that is fine: it can
+// only make the sweep keep more.
+const DownloadKeepMarker = ".fleet-keep-downloads"
+
+// downloadDirQuiet reports whether a directory was last modified more than
+// the grace ago. Unlike reclaim.Settled, a time in the future is NOT quiet:
+// that rule exists so a directory with a forged time cannot escape an orphan
+// sweep, and here the cautious reading is the other one. A folder whose
+// clock says "later" keeps its downloads.
+func downloadDirQuiet(info fs.FileInfo, now time.Time) bool {
+	return info.IsDir() && !info.ModTime().After(now.Add(-reclaim.Grace))
+}
+
+// taskScopeLock holds the reclaim.TaskDirs lock of a tasks/<lineage> scope,
+// the one a scheduled run holds while it makes its job folder and the task
+// workspace sweep holds while it removes one. A conversation scope has no
+// such lock; the returned func is then a no-op.
+func taskScopeLock(scope string) (unlock func()) {
+	if lineage, ok := strings.CutPrefix(scope, workspaceTasksScopePrefix); ok {
+		return reclaim.TaskDirs.Lock(reclaim.TaskWorkspaceKey(lineage))
+	}
+	return func() {}
 }
 
 // expiringDownload is one row of the expiry scan.
@@ -398,7 +554,7 @@ func (s *Store) expireWorkspaceDownloads(ctx context.Context, workspaceRoot stri
 			}
 			if folder == nil || folder.scope != d.scope {
 				folder.close()
-				folder = openDownloadScopeDir(ctx, workspaceRoot, d.scope)
+				folder = openDownloadScopeDir(ctx, workspaceRoot, d.scope, policy.Busy)
 			}
 			if folder.skip {
 				continue
@@ -464,6 +620,12 @@ type downloadScopeDir struct {
 	// directory, so asking again would make the pass's own first removal
 	// look like a run at work and leave every other file there for later.
 	settled map[string]bool
+	busy    func(context.Context, string) bool
+}
+
+// isBusy asks the policy whether work is running in this folder now.
+func (f *downloadScopeDir) isBusy(ctx context.Context) bool {
+	return f.busy != nil && f.busy(ctx, f.scope)
 }
 
 // parentSettled reports whether the directory at rel (inside the folder) had
@@ -473,7 +635,7 @@ func (f *downloadScopeDir) parentSettled(rel string) bool {
 		return quiet
 	}
 	info, err := f.dir.Stat(rel)
-	quiet := err == nil && info.IsDir() && reclaim.Settled(info, time.Now())
+	quiet := err == nil && downloadDirQuiet(info, time.Now())
 	if f.settled == nil {
 		f.settled = map[string]bool{}
 	}
@@ -487,9 +649,9 @@ func (f *downloadScopeDir) close() {
 	}
 }
 
-func openDownloadScopeDir(ctx context.Context, workspaceRoot, scope string) *downloadScopeDir {
-	f := &downloadScopeDir{scope: scope, skip: true}
-	if !validDownloadScope(scope) {
+func openDownloadScopeDir(ctx context.Context, workspaceRoot, scope string, busy func(context.Context, string) bool) *downloadScopeDir {
+	f := &downloadScopeDir{scope: scope, skip: true, busy: busy}
+	if !validDownloadScope(scope) || f.isBusy(ctx) {
 		return f
 	}
 	// One name at a time below the root, refusing a symbolic link at each
@@ -500,7 +662,12 @@ func openDownloadScopeDir(ctx context.Context, workspaceRoot, scope string) *dow
 		return f
 	}
 	info, err := dir.Stat(".")
-	if err != nil || !reclaim.Settled(info, time.Now()) {
+	if err != nil || !downloadDirQuiet(info, time.Now()) {
+		_ = dir.Close()
+		return f
+	}
+	// The folder's opt-out (DownloadKeepMarker): anything by that name.
+	if _, err := dir.Lstat(DownloadKeepMarker); !errors.Is(err, fs.ErrNotExist) {
 		_ = dir.Close()
 		return f
 	}
@@ -554,15 +721,28 @@ func (s *Store) expireDownload(ctx context.Context, folder *downloadScopeDir, d 
 	if parent := filepath.Dir(rel); parent != "." && !folder.parentSettled(parent) {
 		return downloadKept, 0, nil
 	}
-	sum, err := hashOpenFile(ctx, f)
+	sum, grew, err := hashOpenFile(ctx, f, d.size)
 	if err != nil {
 		return downloadKept, 0, err
 	}
-	if sum != d.sha {
+	if grew || sum != d.sha {
 		return downloadStale, 0, nil
+	}
+	// What the descriptor that was hashed looks like now: the name must
+	// still lead to exactly this, unchanged since before the hash.
+	hashed, err := f.Stat()
+	if err != nil || hashed.Size() != info.Size() || !hashed.ModTime().Equal(info.ModTime()) {
+		return downloadKept, 0, nil
 	}
 	if beforeDownloadRemove != nil {
 		beforeDownloadRemove(d.rel)
+	}
+	// A job folder's removal holds the lock a run holds while it sets the
+	// folder up, and asks once more whether work is running in the folder: a
+	// run's task row is live before it takes that lock.
+	defer taskScopeLock(d.scope)()
+	if folder.isBusy(ctx) {
+		return downloadKept, 0, nil
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -581,14 +761,19 @@ func (s *Store) expireDownload(ctx context.Context, folder *downloadScopeDir, d 
 	if err != nil {
 		return downloadKept, 0, err
 	}
-	// The name must still be the file that was hashed: a file moved into its
-	// place since then is not removed in its stead.
-	now, err := folder.dir.Lstat(rel)
-	if err != nil || !os.SameFile(info, now) || now.Size() != info.Size() || !now.ModTime().Equal(info.ModTime()) {
-		return downloadKept, 0, nil
-	}
+	// The row goes first (inside the transaction, undone if the file stays),
+	// so that nothing slow stands between the identity check and the unlink.
 	if _, err := s.forgetExpiring(ctx, tx, d, cutoff); err != nil {
 		return downloadKept, 0, err
+	}
+	if beforeDownloadUnlink != nil {
+		beforeDownloadUnlink(d.rel)
+	}
+	// The name must still be the file that was hashed: a file moved into its
+	// place since then is not removed in its stead. Two system calls apart.
+	now, err := folder.dir.Lstat(rel)
+	if err != nil || !os.SameFile(hashed, now) || now.Size() != hashed.Size() || !now.ModTime().Equal(hashed.ModTime()) {
+		return downloadKept, 0, nil
 	}
 	if err := folder.dir.Remove(rel); err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
@@ -596,8 +781,8 @@ func (s *Store) expireDownload(ctx context.Context, folder *downloadScopeDir, d 
 		}
 		return downloadKept, 0, err
 	}
-	// The file is gone. Should this commit fail, the row outlives it and the
-	// next pass drops it as a record of a missing file.
+	// The file is gone. Should this commit fail, the row outlives it and a
+	// later pass drops it as a record of a missing file.
 	if err := tx.Commit(); err != nil {
 		return downloadRemoved, info.Size(), err
 	}
@@ -609,28 +794,41 @@ func (s *Store) expireDownload(ctx context.Context, folder *downloadScopeDir, d 
 // file removed; nil in production.
 var beforeDownloadRemove func(rel string)
 
+// beforeDownloadUnlink is a test seam run after the row was deleted inside
+// the transaction and before the file's identity is checked the last time.
+var beforeDownloadUnlink func(rel string)
+
 // isTransientOpenError reports an open failure that says nothing about the
 // file itself, so the row is kept and the error reported.
 func isTransientOpenError(err error) bool {
 	return errors.Is(err, fs.ErrPermission) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
 }
 
-// hashOpenFile returns the SHA-256 of f's content, giving up when ctx ends:
-// a pass that runs out of time keeps the file for the next one.
-func hashOpenFile(ctx context.Context, f *os.File) (string, error) {
+// hashOpenFile returns the SHA-256 of the first size bytes of f, and whether
+// f holds more than that. It never reads past size+1 bytes, so a file a
+// sandbox keeps appending to cannot hold the pass: such a file has changed,
+// and the caller keeps it. It gives up when ctx ends: a pass that runs out
+// of time keeps the file for the next one.
+func hashOpenFile(ctx context.Context, f *os.File, size int64) (sum string, grew bool, err error) {
 	h := sha256.New()
+	r := io.LimitReader(f, size+1)
 	buf := make([]byte, 1<<20)
+	var read int64
 	for {
 		if err := ctx.Err(); err != nil {
-			return "", err
+			return "", false, err
 		}
-		n, err := f.Read(buf)
+		n, err := r.Read(buf)
+		read += int64(n)
+		if read > size {
+			return "", true, nil
+		}
 		h.Write(buf[:n])
 		if errors.Is(err, io.EOF) {
-			return hex.EncodeToString(h.Sum(nil)), nil
+			return hex.EncodeToString(h.Sum(nil)), false, nil
 		}
 		if err != nil {
-			return "", err
+			return "", false, err
 		}
 	}
 }

@@ -1094,7 +1094,10 @@ after which a downloaded file that was not used again, was not changed, and can
 be fetched again from where it came is removed from long-lived chats and
 recurring tasks; the assistant downloads it again when it is next needed. This
 is off unless your administrator turned it on, and files the assistant made or
-you uploaded are never removed by it.
+you uploaded are never removed by it. A chat or task that must keep every
+download (old snapshots a source may since have replaced) can say so: ask the
+assistant to create an empty file named `.fleet-keep-downloads` at the top of
+its working space.
 
 ## 5. Connectors in a conversation
 

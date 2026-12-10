@@ -716,6 +716,7 @@ func run() error {
 	chatOpts = append(chatOpts, httpapi.WithTaskModelRollout(schedStorage.RolloutTaskModels))
 	chatOpts = append(chatOpts, httpapi.WithSchedPing(schedStorage.DB().Ping))
 	chatOpts = append(chatOpts, httpapi.WithTaskWorkspaceSweeper(schedStorage.SweepTaskWorkspaces))
+	chatOpts = append(chatOpts, httpapi.WithTaskLineageRunning(schedStorage.LineageRunning))
 	chatOpts = append(chatOpts, httpapi.WithTempUploadSweeper(func(ctx context.Context, tempDir string, window time.Duration) int {
 		return storage.SweepTempUploadsWith(tempDir, window, schedStorage.TempUploadKeeper(ctx, tempDir, window), nil).Removed
 	}))

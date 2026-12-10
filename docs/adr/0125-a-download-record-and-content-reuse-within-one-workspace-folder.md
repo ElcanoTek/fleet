@@ -45,7 +45,7 @@ one chat change the other's file.
 ## Decision
 
 1. **Fleet records what `download_url` saves**, in the database
-   (`chat.workspace_downloads`, migration 0218): the folder (`scope`: a
+   (`chat.workspace_downloads`, migration 0219): the folder (`scope`: a
    conversation id, or `tasks/<lineage>`), the path inside it, size, SHA-256,
    the source class and host, when it was first saved and when it was last
    used. Only the host process writes rows. Nothing a sandbox writes is ever
@@ -72,7 +72,9 @@ one chat change the other's file.
 
 5. **Recorded downloads that can be fetched again may expire.** The hourly
    maintenance pass removes a file only when all of these hold: a row
-   records it; the row was last used more than
+   records it; no turn of the chat and no run of the job is at work in the
+   folder; the folder holds no `.fleet-keep-downloads` entry; the row was
+   last used more than
    `FLEET_DOWNLOAD_RETENTION_DAYS` ago; its source can serve it again; it is
    in a chat folder or a `tasks/<lineage>` folder, reached through real
    directories with no symbolic link at any level; the folder and the file's
@@ -89,7 +91,13 @@ one chat change the other's file.
    is consulted). A plain URL is only when its host matches
    `FLEET_DOWNLOAD_REFETCHABLE_HOSTS`, which is empty by default. Any other
    source, and any class this code does not know, is kept forever. There is
-   no "every host" pattern.
+   no "every host" pattern. This is a statement about the source, not a
+   proof: a Fast.io file can be overwritten or deleted where it lives, so an
+   old snapshot in a job's folder may exist nowhere else, and the sweep
+   cannot know. A folder opts out of expiry with an entry named
+   `.fleet-keep-downloads` at its top. The marker is in the sandbox-writable
+   folder deliberately: the only thing it can do is make the sweep keep
+   more.
 
 7. **The sweep ships off.** `FLEET_DOWNLOAD_RETENTION_DAYS` defaults to `0`.
    ADR-0069 told job authors that a job "still reuses its own previous
@@ -114,7 +122,13 @@ one chat change the other's file.
   at the leaf, on the way and at the folder; rows holding `..`, absolute
   paths or a scope that is not a chat's or job's folder remove nothing; a
   file swapped in after the hash is not removed; a file a download reused
-  while the sweep was on it is kept; one pass clears a whole directory.
+  while the sweep was on it is kept; one pass clears a whole directory; a
+  folder with running work, a future modification time or the keep marker
+  is left alone; the hash stops at the recorded size; a file swapped in
+  after the row was taken is not removed; rows of missing files are pruned
+  with the sweep off, and an empty root prunes nothing.
+- `internal/tools/download_ledger_test.go`: a ledger that hangs costs a
+  download its 5-second ledger deadline and nothing else.
 - `internal/httpapi/maintenance_downloads_test.go`: the hourly pass sweeps
   only when configured, the post-turn pass never, the admin cleanup reports
   it.
@@ -140,6 +154,11 @@ one chat change the other's file.
   win against itself, and it can only cost that sandbox its own file.
 - Duplicate copies in **different** folders stay. On the box that prompted
   this, that was the larger share of the duplicate bytes.
+- A file reused by content keeps the modification time of its first
+  download.
+- A run with no ledger (`fleet task run`, or a download that lands in a
+  folder that is not the run's own) can reuse a recorded file through the
+  same-URL path without marking it used.
 - Files a connector writes straight into a workspace, files an agent writes,
   and downloads made before this release have no row: they are neither
   reused by content nor expired.
@@ -147,6 +166,14 @@ one chat change the other's file.
   dropped by the hourly pass.
 
 ## Alternatives considered
+
+- **Expiring only content proven re-fetchable** (the same bytes downloaded
+  again at a later time). It answers the "source changed" risk without any
+  opt-out, and it would keep exactly the files that cause the growth: a
+  daily report is a different file every day, is fetched once, and would
+  never qualify. A per-job setting in the task model would be the tidier
+  opt-out and is a schema, API and form change; the marker file needs none
+  and fails safe.
 
 - **A content-addressed store shared across folders (hard links or
   symlinks).** The largest saving, refused for the reason in ADR-0058: a
