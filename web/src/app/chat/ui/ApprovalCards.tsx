@@ -59,7 +59,8 @@ import { Segmented } from "@/app/shared/ui/Segmented";
 import { StatusChip } from "@/app/shared/ui/StatusChip";
 import { errorMessage } from "@/app/shared/lib/errorMessage";
 import { formatTimeLeft } from "@/app/shared/lib/timeLeft";
-import { cadenceZone } from "@/app/shared/lib/cadenceZone";
+import { cadenceZone, cronInZone } from "@/app/shared/lib/cadenceZone";
+import { ZoneName } from "@/app/shared/ui/ZoneName";
 import { cardText } from "./cardText";
 import { describeCronExpression } from "@/app/shared/lib/cron";
 import { ChatSchedulesContext, chatPatrolCard, parseChatPatrolSummary } from "./chatPatrolCard";
@@ -1716,18 +1717,26 @@ function ScheduleTaskCard({
   };
 
   // Render the schedule as a single human-readable line: the cadence in
-  // words, with the cron it was read from (the value Edit… changes). A task
-  // made from chat names no zone, so it runs in the workspace's default
-  // (FLEET_DEFAULT_TIMEZONE, else UTC), which this page does not know: a
-  // cadence read at a clock time says so rather than look like the
-  // person's own time (cadenceZone: an interval reads the same everywhere).
+  // words, with the cron it was read from (the value Edit… changes). A
+  // cadence read at a clock time names the zone it is read in, so it does
+  // not look like the person's own time (cadenceZone: an interval reads the
+  // same everywhere). That is the zone the task will be saved with, which
+  // the server put on the card (`timezone`: the zone a task created without
+  // one gets, FLEET_DEFAULT_TIMEZONE, else UTC), unless the cron starts
+  // with a CRON_TZ= prefix, whose zone it fires in (cronInZone). A card
+  // staged before the server sent the zone says only that it is the
+  // workspace's default, which is the zone that card's task is saved with.
   const cron = (s.cron ?? "").trim();
-  const cronWords = s.recurring ? describeCronExpression(cron) : "";
+  const read = cronInZone(cron, s.timezone);
+  const cronWords = s.recurring ? describeCronExpression(read.cron) : "";
+  const zone = cadenceZone(read.cron, read.timezone);
   const scheduleLine = s.recurring
     ? cronWords
-      ? cadenceZone(cron, "UTC")
-        ? tr("Recurring · {0} in the workspace's default time zone (cron {1})", [cronWords, cron])
-        : tr("Recurring · {0} (cron {1})", [cronWords, cron])
+      ? zone
+        ? rich("Recurring · {0} in {1} (cron {2})", cronWords, <ZoneName zone={zone} />, cron)
+        : !read.timezone && cadenceZone(read.cron, "UTC")
+          ? tr("Recurring · {0} in the workspace's default time zone (cron {1})", [cronWords, cron])
+          : tr("Recurring · {0} (cron {1})", [cronWords, cron])
       : tr("Recurring · cron {0}", [s.cron ?? ""])
     : s.run_at
       ? tr("One-time · {0}", [formatRunAt(s.run_at)])

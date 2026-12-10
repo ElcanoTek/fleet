@@ -118,6 +118,8 @@ func (s *Server) handlePromoteToTask(w http.ResponseWriter, r *http.Request, con
 		// The promoted task inherits this conversation's connectors (ADR-0068)
 		// the same way an agent-staged schedule_task does.
 		taskConnectors: s.chatTaskConnectorsFor(user, convID),
+		// And names the zone the task will be saved with, as the turn's does.
+		taskTimezone: s.taskTimezone,
 	}
 	if _, err := stager.Stage("schedule_task", "", string(rawInput)); err != nil {
 		writeInternalError(w, r, err)

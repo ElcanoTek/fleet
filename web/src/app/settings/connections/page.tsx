@@ -7,6 +7,7 @@ import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
 import { Icon } from "@/app/shared/ui/Icon";
+import { PageMemoryProvider, usePageMemory, usePageMemoryObject } from "@/app/shared/hooks/usePageMemory";
 import { navigate } from "@/app/lib/navigation";
 import {
   authHint,
@@ -22,6 +23,7 @@ import {
   fillPlaceholders,
   filterCatalog,
   groupByCategory,
+  placeholderIsSecret,
   placeholderLabel,
   placeholdersOf,
   placeholderValueOK,
@@ -672,10 +674,27 @@ function DirectoryCard({
   const variants = entry.url_variants ?? [];
   const needsForm =
     placeholders.length > 0 || entry.auth === "api_key" || manualClient || variants.length > 0;
-  const [formOpen, setFormOpen] = useState(
-    (autoOpenForm ?? false) && needsForm && !added,
-  );
-  const [values, setValues] = useState<Record<string, string>>({});
+  // The guided form and what was typed into it are kept by entry while the
+  // page is open (#2105 QA): the Popular, All and category chips and the
+  // search swap which cards are shown, and a card shown again finds its form
+  // as it was left. The API key, the client secret and a URL field named
+  // like a credential (placeholderIsSecret) are not kept: they stay with the
+  // card that showed them, and are typed again.
+  // A ?connector= link opens the form as the card first shows, and it is
+  // written down at once: the saved connections can load after the card, and
+  // the form the link opened stays open when they show the entry added.
+  const [opensAtFirstShow] = useState(() => (autoOpenForm ?? false) && needsForm && !added);
+  const [formOpen, setFormOpen] = usePageMemory<boolean>(`directory.${entry.name}.open`, opensAtFirstShow);
+  useEffect(() => {
+    if (opensAtFirstShow) setFormOpen((cur) => cur);
+  }, [opensAtFirstShow, setFormOpen]);
+  const [keptValues, setKeptValues] = usePageMemoryObject<Record<string, string>>(`directory.${entry.name}.values`);
+  const [secretValues, setSecretValues] = useState<Record<string, string>>({});
+  const values = { ...keptValues, ...secretValues };
+  const setValue = (ph: string, value: string) =>
+    placeholderIsSecret(ph)
+      ? setSecretValues((cur) => ({ ...cur, [ph]: value }))
+      : setKeptValues((cur) => ({ ...cur, [ph]: value }));
   // Which of the entry's endpoints to add — the default, or one of its
   // url_variants (a regional host). The whole URL, so the add posts it as is.
   // A second seat starts where the first one was added — re-derived each
@@ -685,12 +704,12 @@ function DirectoryCard({
     added && addedURL && variants.some((v) => v.url === addedURL)
       ? addedURL
       : entry.url;
-  const [endpointURL, setEndpointURL] = useState(seatEndpointURL);
+  const [endpointURL, setEndpointURL] = usePageMemory<string>(`directory.${entry.name}.endpoint`, seatEndpointURL);
   const [apiKey, setApiKey] = useState("");
   // "Add another account" (#988): an already-added entry can take a second
   // login. The same guided form opens, plus a REQUIRED seat label — the
   // backend rejects an unlabeled second seat.
-  const [account, setAccount] = useState("");
+  const [account, setAccount] = usePageMemory<string>(`directory.${entry.name}.account`, "");
   const anotherAccount = added;
   // ?connector= deep link: put the cursor in the key field the moment the
   // guided form opens — the whole point of the link is "just paste". Done as
@@ -698,13 +717,23 @@ function DirectoryCard({
   // actually opening (and re-opening), which is the event a screen-reader user
   // can follow, instead of to whenever React happens to mount the input.
   const apiKeyRef = useRef<HTMLInputElement | null>(null);
-  const [clientId, setClientId] = useState("");
+  const [clientId, setClientId] = usePageMemory<string>(`directory.${entry.name}.clientId`, "");
   const [clientSecret, setClientSecret] = useState("");
 
   const focusKeyField = (autoOpenForm ?? false) && formOpen && !added;
+  // ...but not when the card is only shown again, its form still open: the
+  // person is typing in the search box that brought it back.
+  const [keyFocused, setKeyFocused] = usePageMemory<boolean>(`directory.${entry.name}.keyFocused`, false);
+  const opensHere = useRef(!(formOpen && keyFocused));
   useEffect(() => {
-    if (focusKeyField) apiKeyRef.current?.focus();
-  }, [focusKeyField]);
+    if (!focusKeyField) {
+      opensHere.current = true;
+      return;
+    }
+    if (!opensHere.current) return;
+    apiKeyRef.current?.focus();
+    setKeyFocused(true);
+  }, [focusKeyField, setKeyFocused]);
 
   const filledURL = fillPlaceholders(entry.url, values);
   const ready =
@@ -731,6 +760,7 @@ function DirectoryCard({
     .map(placeholderLabel);
 
   const submit = async () => {
+    const sentAccount = account;
     const ok = await onAdd({
       ...(placeholders.length > 0 ? { url: filledURL } : {}),
       ...(variants.length > 0 && endpointURL !== entry.url ? { url: endpointURL } : {}),
@@ -750,7 +780,10 @@ function DirectoryCard({
     // Drop the secrets from component state the moment the add succeeds.
     setApiKey("");
     setClientSecret("");
-    setAccount("");
+    setSecretValues({});
+    // The label, only if it is still the one sent: one typed meanwhile (the
+    // card shown again while the add was on its way) stays for the next.
+    setAccount((cur) => (cur === sentAccount ? "" : cur));
   };
 
   const linkClass =
@@ -964,9 +997,7 @@ function DirectoryCard({
                 id={`dirFormField-${entry.name}-${ph}`}
                 className={SETTINGS_INPUT}
                 value={values[ph] ?? ""}
-                onChange={(e) =>
-                  setValues((cur) => ({ ...cur, [ph]: e.target.value }))
-                }
+                onChange={(e) => setValue(ph, e.target.value)}
                 placeholder={ph}
               />
             </label>
@@ -1434,9 +1465,13 @@ function MS365SetupDialog({
 }
 
 export default function ConnectionsPage() {
+  // The page's memory: the directory's guided forms (DirectoryCard), kept
+  // while the page is open.
   return (
     <ToastProvider>
-      <ConnectionsPageInner />
+      <PageMemoryProvider>
+        <ConnectionsPageInner />
+      </PageMemoryProvider>
     </ToastProvider>
   );
 }

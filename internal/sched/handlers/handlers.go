@@ -2218,12 +2218,13 @@ type taskRerunOverrides struct {
 	PrivateEmails           *bool           `json:"private_emails,omitempty"`
 	InstructionSelfImprove  *bool           `json:"instruction_self_improve,omitempty"`
 	// NewLineage starts the copy as a job of its own: a fresh lineage_id, and
-	// with it its own per-job workspace directory (ADR-0069) and its own owner
-	// digest entry. Omitted / false joins the source's lineage as before —
-	// "Resubmit with changes" relies on that, so the rerun works in the
-	// directory the failed run left. Use it when the copy is a different job
-	// (another dashboard, another client): copies that share a lineage share
-	// one working directory.
+	// with it its own per-job workspace directory (ADR-0069), and an operator's
+	// `fleet sweep pause --task` on the source (store.AdminPauseRecurringTask,
+	// which parks a whole lineage) no longer parks it. Omitted / false joins
+	// the source's lineage as before — "Resubmit with changes" relies on that,
+	// so the rerun works in the directory the failed run left. Use it when the
+	// copy is a different job (another dashboard, another client): copies that
+	// share a lineage share one working directory.
 	NewLineage bool `json:"new_lineage,omitempty"`
 }
 

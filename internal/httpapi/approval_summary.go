@@ -406,6 +406,13 @@ func summarizeScheduleTaskInput(toolName, rawInput string) map[string]any {
 		if n, ok := croncount.EstimateRunsPerMonth(cron); ok {
 			out["runs_per_month"] = n
 		}
+		// The zone the task will be saved with (the stager's snapshot), so
+		// the card names the zone a time of day is read in. The card reads an
+		// inline CRON_TZ= prefix itself, as the task board does (cronInZone).
+		// Absent on a row staged before the snapshot existed.
+		if zone := strings.TrimSpace(p.Timezone); zone != "" {
+			out["timezone"] = zone
+		}
 	case strings.TrimSpace(p.RunAt) != "":
 		out["recurring"] = false
 		if t, ok := p.RunAtTime(); ok {

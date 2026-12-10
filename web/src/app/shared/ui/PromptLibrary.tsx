@@ -9,6 +9,7 @@ import {
   type PromptLibraryWrite,
 } from "@/app/shared/lib/orchestratorApi";
 import { isFormPrompt, PromptLibraryForm } from "./PromptLibraryForm";
+import { PageMemoryProvider } from "@/app/shared/hooks/usePageMemory";
 import { useDialogA11y } from "./useDialogA11y";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { errorMessage } from "@/app/shared/lib/errorMessage";
@@ -228,336 +229,343 @@ export function PromptLibrary({
             // Portalled to <body>: the composer sits inside transform-animated
             // ancestors, and position:fixed resolves against the nearest
             // transformed box — which used to shove this dialog half off-screen.
-            <div
-              className="fixed inset-0 z-[1200] flex items-center justify-center bg-[var(--color-overlay-strong)] p-0 sm:p-4"
-              role="dialog"
-              aria-modal="true"
-              aria-label={tr("Prompt library")}
-            >
+            // A form prompt's answers are kept while the picker is open, so
+            // looking at another prompt and coming back finds them; closing
+            // the picker forgets them (PromptLibraryForm's keepAs).
+            <PageMemoryProvider>
               <div
-                ref={modalRef}
-                className="flex h-[100dvh] w-full flex-col overflow-hidden border border-[var(--color-border-strong)] bg-[var(--color-surface-1)] shadow-2xl sm:h-[min(46rem,92vh)] sm:w-[min(68rem,96vw)] sm:rounded-xl"
+                className="fixed inset-0 z-[1200] flex items-center justify-center bg-[var(--color-overlay-strong)] p-0 sm:p-4"
+                role="dialog"
+                aria-modal="true"
+                aria-label={tr("Prompt library")}
               >
-                <div className="flex flex-wrap items-center gap-3 border-b border-[var(--color-border)] bg-[var(--gradient-surface-panel)] px-4 py-3">
-                  <span
-                    aria-hidden="true"
-                    className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[var(--radius-md)] bg-[color-mix(in_srgb,var(--color-accent)_16%,transparent)] text-[var(--color-accent)]"
-                  >
-                    <Icon name="book" className="size-4.5" />
-                  </span>
-                  <h2 className="m-0 min-w-0 flex-1 truncate text-base font-semibold text-[var(--color-text-primary)]">
-                    {tr("Prompt library")}
-                  </h2>
-                  {/* The close stays pinned to the title row (top-right) even when
-                  the action buttons wrap to a second row on phones. */}
-                  <CloseButton
-                    className="order-3"
-                    label={tr("Close prompt library")}
-                    onClick={() => setOpen(false)}
-                  />
-                  <div className="order-4 flex w-full items-center gap-2 sm:order-2 sm:w-auto">
-                    <button
-                      type="button"
-                      className="btn btn-secondary btn-small"
-                      disabled={items.length === 0}
-                      onClick={exportLibrary}
+                <div
+                  ref={modalRef}
+                  className="flex h-[100dvh] w-full flex-col overflow-hidden border border-[var(--color-border-strong)] bg-[var(--color-surface-1)] shadow-2xl sm:h-[min(46rem,92vh)] sm:w-[min(68rem,96vw)] sm:rounded-xl"
+                >
+                  <div className="flex flex-wrap items-center gap-3 border-b border-[var(--color-border)] bg-[var(--gradient-surface-panel)] px-4 py-3">
+                    <span
+                      aria-hidden="true"
+                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[var(--radius-md)] bg-[color-mix(in_srgb,var(--color-accent)_16%,transparent)] text-[var(--color-accent)]"
                     >
-                      {tr("Back up JSON")}
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-primary btn-small"
-                      onClick={beginNew}
-                    >
-                      {tr("New prompt")}
-                    </button>
-                  </div>
-                </div>
-
-                {error ? (
-                  <div className="mx-4 mt-3 rounded-md bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)] px-3 py-2 text-sm text-[var(--color-danger)]">
-                    {error}
-                  </div>
-                ) : null}
-
-                <div className="grid min-h-0 flex-1 grid-cols-1 grid-rows-[minmax(10rem,38%)_minmax(0,1fr)] md:grid-cols-[19rem_minmax(0,1fr)] md:grid-rows-1">
-                  <div className="flex min-h-0 flex-col border-b border-[var(--color-border)] p-3 md:border-b-0 md:border-r">
-                    <input
-                      ref={searchRef}
-                      type="search"
-                      aria-label={tr("Search prompts")}
-                      placeholder={tr("Search prompts…")}
-                      className={`${FIELD} mb-2`}
-                      value={query}
-                      onChange={(e) => setQuery(e.target.value)}
+                      <Icon name="book" className="size-4.5" />
+                    </span>
+                    <h2 className="m-0 min-w-0 flex-1 truncate text-base font-semibold text-[var(--color-text-primary)]">
+                      {tr("Prompt library")}
+                    </h2>
+                    {/* The close stays pinned to the title row (top-right) even when
+                    the action buttons wrap to a second row on phones. */}
+                    <CloseButton
+                      className="order-3"
+                      label={tr("Close prompt library")}
+                      onClick={() => setOpen(false)}
                     />
-                    <div className="min-h-0 flex-1 overflow-y-auto">
-                      {loading ? (
-                        <p className="p-2 text-sm text-[var(--color-text-muted)]">
-                          {tr("Loading…")}
-                        </p>
-                      ) : null}
-                      {!loading && visible.length === 0 ? (
-                        <p className="p-2 text-sm text-[var(--color-text-muted)]">
-                          {tr("No matching prompts.")}
-                        </p>
-                      ) : null}
-                      {visible.map((p) => {
-                        const kind =
-                          p.source === "git"
-                            ? "git"
-                            : p.visibility === "workspace"
-                              ? "workspace"
-                              : "private";
-                        return (
-                          <button
-                            key={p.id}
-                            type="button"
-                            className={`mb-1 flex w-full items-start gap-2.5 rounded-lg border px-3 py-2 text-left transition ${selectedID === p.id ? "border-[var(--color-accent)] bg-[color-mix(in_srgb,var(--color-accent)_10%,transparent)]" : "border-transparent hover:bg-[var(--color-surface-2)]"}`}
-                            onClick={() => {
-                              setSelectedID(p.id);
-                              setEditing(false);
-                            }}
-                          >
-                            <span
-                              aria-hidden="true"
-                              className={`mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-md ${kind === "git" ? "bg-[color-mix(in_srgb,var(--color-accent)_16%,transparent)] text-[var(--color-accent)]" : kind === "workspace" ? "bg-[var(--color-status-assigned-bg)] text-[var(--color-status-assigned-fg)]" : "bg-[var(--color-overlay-soft)] text-[var(--color-text-muted)]"}`}
-                            >
-                              <Icon
-                                name={
-                                  kind === "git"
-                                    ? "layers"
-                                    : kind === "workspace"
-                                      ? "briefcase"
-                                      : "lock"
-                                }
-                                className="size-3.5"
-                              />
-                            </span>
-                            <span className="min-w-0 flex-1">
-                              <span className="block truncate text-sm font-medium text-[var(--color-text-primary)]">
-                                {p.name}
-                              </span>
-                              {p.description ? (
-                                <span className="mt-0.5 block truncate text-xs text-[var(--color-text-secondary)]">
-                                  {p.description}
-                                </span>
-                              ) : null}
-                              <span className="mt-0.5 flex items-center gap-1.5 text-[0.68rem] uppercase tracking-wide text-[var(--color-text-muted)]">
-                                {/* shrink-0 + nowrap: beside a long path these two
-                                    labels used to be squeezed until "· Form"
-                                    broke over two lines. The path truncates. */}
-                                <span className="shrink-0 whitespace-nowrap">
-                                  {kind === "git"
-                                    ? "Git"
-                                    : kind === "workspace"
-                                      ? tr("Workspace")
-                                      : tr("Private")}
-                                </span>
-                                {isFormPrompt(p) ? <span className="shrink-0 whitespace-nowrap">{tr("· Form")}</span> : null}
-                                {p.path ? (
-                                  <span className="truncate normal-case tracking-normal">
-                                    {p.path}
-                                  </span>
-                                ) : null}
-                              </span>
-                            </span>
-                          </button>
-                        );
-                      })}
+                    <div className="order-4 flex w-full items-center gap-2 sm:order-2 sm:w-auto">
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-small"
+                        disabled={items.length === 0}
+                        onClick={exportLibrary}
+                      >
+                        {tr("Back up JSON")}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-small"
+                        onClick={beginNew}
+                      >
+                        {tr("New prompt")}
+                      </button>
                     </div>
                   </div>
 
-                  <div className="min-h-0 overflow-y-auto p-4">
-                    {editing ? (
-                      <div className="grid gap-3">
-                        <label className="grid gap-1 text-sm">
-                          {tr("Name")}
-                          <input
-                            className={FIELD}
-                            maxLength={120}
-                            value={draft.name}
-                            onChange={(e) =>
-                              setDraft({ ...draft, name: e.target.value })
-                            }
-                          />
-                        </label>
-                        <label className="grid gap-1 text-sm">
-                          {tr("Description")}{" "}
-                          <span className="text-xs text-[var(--color-text-muted)]">
-                            {tr("Optional — helps teammates find it.")}
-                          </span>
-                          <input
-                            className={FIELD}
-                            maxLength={1024}
-                            value={draft.description}
-                            onChange={(e) =>
-                              setDraft({
-                                ...draft,
-                                description: e.target.value,
-                              })
-                            }
-                          />
-                        </label>
-                        <label className="grid gap-1 text-sm">
-                          {tr("Prompt")}
-                          <textarea
-                            className={`${FIELD} min-h-64 font-mono text-xs`}
-                            value={draft.content}
-                            onChange={(e) =>
-                              setDraft({ ...draft, content: e.target.value })
-                            }
-                          />
-                        </label>
-                        <label className="flex items-center gap-2 text-sm">
-                          <input
-                            type="checkbox"
-                            checked={draft.visibility === "workspace"}
-                            onChange={(e) =>
-                              setDraft({
-                                ...draft,
-                                visibility: e.target.checked
-                                  ? "workspace"
-                                  : "private",
-                              })
-                            }
-                          />{" "}
-                          {tr("Share with this workspace")}
-                        </label>
-                        <div className="flex justify-end gap-2">
-                          <button
-                            type="button"
-                            className="btn btn-secondary"
-                            onClick={() => setEditing(false)}
-                          >
-                            {tr("Cancel")}</button>
-                          <button
-                            type="button"
-                            className="btn btn-primary"
-                            disabled={
-                              saving ||
-                              !draft.name.trim() ||
-                              !draft.content.trim()
-                            }
-                            onClick={() => void save()}
-                          >
-                            {saving ? tr("Saving…") : tr("Save prompt")}
-                          </button>
-                        </div>
+                  {error ? (
+                    <div className="mx-4 mt-3 rounded-md bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)] px-3 py-2 text-sm text-[var(--color-danger)]">
+                      {error}
+                    </div>
+                  ) : null}
+
+                  <div className="grid min-h-0 flex-1 grid-cols-1 grid-rows-[minmax(10rem,38%)_minmax(0,1fr)] md:grid-cols-[19rem_minmax(0,1fr)] md:grid-rows-1">
+                    <div className="flex min-h-0 flex-col border-b border-[var(--color-border)] p-3 md:border-b-0 md:border-r">
+                      <input
+                        ref={searchRef}
+                        type="search"
+                        aria-label={tr("Search prompts")}
+                        placeholder={tr("Search prompts…")}
+                        className={`${FIELD} mb-2`}
+                        value={query}
+                        onChange={(e) => setQuery(e.target.value)}
+                      />
+                      <div className="min-h-0 flex-1 overflow-y-auto">
+                        {loading ? (
+                          <p className="p-2 text-sm text-[var(--color-text-muted)]">
+                            {tr("Loading…")}
+                          </p>
+                        ) : null}
+                        {!loading && visible.length === 0 ? (
+                          <p className="p-2 text-sm text-[var(--color-text-muted)]">
+                            {tr("No matching prompts.")}
+                          </p>
+                        ) : null}
+                        {visible.map((p) => {
+                          const kind =
+                            p.source === "git"
+                              ? "git"
+                              : p.visibility === "workspace"
+                                ? "workspace"
+                                : "private";
+                          return (
+                            <button
+                              key={p.id}
+                              type="button"
+                              className={`mb-1 flex w-full items-start gap-2.5 rounded-lg border px-3 py-2 text-left transition ${selectedID === p.id ? "border-[var(--color-accent)] bg-[color-mix(in_srgb,var(--color-accent)_10%,transparent)]" : "border-transparent hover:bg-[var(--color-surface-2)]"}`}
+                              onClick={() => {
+                                setSelectedID(p.id);
+                                setEditing(false);
+                              }}
+                            >
+                              <span
+                                aria-hidden="true"
+                                className={`mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-md ${kind === "git" ? "bg-[color-mix(in_srgb,var(--color-accent)_16%,transparent)] text-[var(--color-accent)]" : kind === "workspace" ? "bg-[var(--color-status-assigned-bg)] text-[var(--color-status-assigned-fg)]" : "bg-[var(--color-overlay-soft)] text-[var(--color-text-muted)]"}`}
+                              >
+                                <Icon
+                                  name={
+                                    kind === "git"
+                                      ? "layers"
+                                      : kind === "workspace"
+                                        ? "briefcase"
+                                        : "lock"
+                                  }
+                                  className="size-3.5"
+                                />
+                              </span>
+                              <span className="min-w-0 flex-1">
+                                <span className="block truncate text-sm font-medium text-[var(--color-text-primary)]">
+                                  {p.name}
+                                </span>
+                                {p.description ? (
+                                  <span className="mt-0.5 block truncate text-xs text-[var(--color-text-secondary)]">
+                                    {p.description}
+                                  </span>
+                                ) : null}
+                                <span className="mt-0.5 flex items-center gap-1.5 text-[0.68rem] uppercase tracking-wide text-[var(--color-text-muted)]">
+                                  {/* shrink-0 + nowrap: beside a long path these two
+                                      labels used to be squeezed until "· Form"
+                                      broke over two lines. The path truncates. */}
+                                  <span className="shrink-0 whitespace-nowrap">
+                                    {kind === "git"
+                                      ? "Git"
+                                      : kind === "workspace"
+                                        ? tr("Workspace")
+                                        : tr("Private")}
+                                  </span>
+                                  {isFormPrompt(p) ? <span className="shrink-0 whitespace-nowrap">{tr("· Form")}</span> : null}
+                                  {p.path ? (
+                                    <span className="truncate normal-case tracking-normal">
+                                      {p.path}
+                                    </span>
+                                  ) : null}
+                                </span>
+                              </span>
+                            </button>
+                          );
+                        })}
                       </div>
-                    ) : selected ? (
-                      <div className="flex min-h-full flex-col">
-                        <div className="flex flex-wrap items-start justify-between gap-3">
-                          <div className="min-w-0">
-                            <h3 className="m-0 text-lg font-semibold text-[var(--color-text-primary)]">
-                              {selected.name}
-                            </h3>
-                            <p className="mt-1 text-sm text-[var(--color-text-muted)]">
-                              {selected.description || tr("No description")}
-                            </p>
-                          </div>
-                          <div className="flex gap-2">
+                    </div>
+
+                    <div className="min-h-0 overflow-y-auto p-4">
+                      {editing ? (
+                        <div className="grid gap-3">
+                          <label className="grid gap-1 text-sm">
+                            {tr("Name")}
+                            <input
+                              className={FIELD}
+                              maxLength={120}
+                              value={draft.name}
+                              onChange={(e) =>
+                                setDraft({ ...draft, name: e.target.value })
+                              }
+                            />
+                          </label>
+                          <label className="grid gap-1 text-sm">
+                            {tr("Description")}{" "}
+                            <span className="text-xs text-[var(--color-text-muted)]">
+                              {tr("Optional — helps teammates find it.")}
+                            </span>
+                            <input
+                              className={FIELD}
+                              maxLength={1024}
+                              value={draft.description}
+                              onChange={(e) =>
+                                setDraft({
+                                  ...draft,
+                                  description: e.target.value,
+                                })
+                              }
+                            />
+                          </label>
+                          <label className="grid gap-1 text-sm">
+                            {tr("Prompt")}
+                            <textarea
+                              className={`${FIELD} min-h-64 font-mono text-xs`}
+                              value={draft.content}
+                              onChange={(e) =>
+                                setDraft({ ...draft, content: e.target.value })
+                              }
+                            />
+                          </label>
+                          <label className="flex items-center gap-2 text-sm">
+                            <input
+                              type="checkbox"
+                              checked={draft.visibility === "workspace"}
+                              onChange={(e) =>
+                                setDraft({
+                                  ...draft,
+                                  visibility: e.target.checked
+                                    ? "workspace"
+                                    : "private",
+                                })
+                              }
+                            />{" "}
+                            {tr("Share with this workspace")}
+                          </label>
+                          <div className="flex justify-end gap-2">
                             <button
                               type="button"
-                              className="btn btn-secondary btn-small"
-                              onClick={beginClone}
+                              className="btn btn-secondary"
+                              onClick={() => setEditing(false)}
                             >
-                              {selected.read_only || !selected.owned_by_caller
-                                ? tr("Clone & edit")
-                                : tr("Duplicate")}
+                              {tr("Cancel")}</button>
+                            <button
+                              type="button"
+                              className="btn btn-primary"
+                              disabled={
+                                saving ||
+                                !draft.name.trim() ||
+                                !draft.content.trim()
+                              }
+                              onClick={() => void save()}
+                            >
+                              {saving ? tr("Saving…") : tr("Save prompt")}
                             </button>
-                            {!selected.read_only && selected.owned_by_caller ? (
+                          </div>
+                        </div>
+                      ) : selected ? (
+                        <div className="flex min-h-full flex-col">
+                          <div className="flex flex-wrap items-start justify-between gap-3">
+                            <div className="min-w-0">
+                              <h3 className="m-0 text-lg font-semibold text-[var(--color-text-primary)]">
+                                {selected.name}
+                              </h3>
+                              <p className="mt-1 text-sm text-[var(--color-text-muted)]">
+                                {selected.description || tr("No description")}
+                              </p>
+                            </div>
+                            <div className="flex gap-2">
                               <button
                                 type="button"
                                 className="btn btn-secondary btn-small"
-                                onClick={beginEdit}
+                                onClick={beginClone}
                               >
-                                {tr("Edit")}
+                                {selected.read_only || !selected.owned_by_caller
+                                  ? tr("Clone & edit")
+                                  : tr("Duplicate")}
                               </button>
-                            ) : null}
-                            {!selected.read_only && selected.owned_by_caller ? (
-                              <button
-                                type="button"
-                                className="btn btn-danger btn-small"
-                                onClick={remove}
-                              >
-                                {tr("Delete")}
-                              </button>
-                            ) : null}
-                          </div>
-                        </div>
-                        {isFormPrompt(selected) ? (
-                          // A form prompt shows its form where a plain entry
-                          // shows its text. Keyed by id so picking another
-                          // form starts from that form's own defaults.
-                          <PromptLibraryForm
-                            key={selected.id}
-                            prompt={selected}
-                            note={tr("Tracked in {0}", [selected.path])}
-                            onUse={(text) => {
-                              onInsert(text, selected.name);
-                              setOpen(false);
-                            }}
-                          />
-                        ) : (
-                          <>
-                            <pre className="mt-3 min-h-0 flex-1 overflow-auto whitespace-pre-wrap rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-2)] p-3 text-xs text-[var(--color-text-secondary)]">
-                              {selected.content}
-                            </pre>
-                            <div className="mt-3 flex items-center justify-between gap-3">
-                              <span className="text-xs text-[var(--color-text-muted)]">
-                                {selected.read_only
-                                  ? tr("Tracked in {0}", [selected.path])
-                                  : selected.visibility === "workspace"
-                                    ? selected.owner_deleted
-                                      ? tr("Shared by a deleted account")
-                                      : tr("Shared by {0}", [selected.owner_username])
-                                    : tr("Only you can see this prompt")}
-                              </span>
-                              <button
-                                type="button"
-                                className="btn btn-primary"
-                                onClick={() => {
-                                  onInsert(selected.content, selected.name);
-                                  setOpen(false);
-                                }}
-                              >
-                                <Icon
-                                  name="arrow-up"
-                                  className="mr-1.5 size-3.5 rotate-90"
-                                />
-                                {tr("Use prompt")}
-                              </button>
+                              {!selected.read_only && selected.owned_by_caller ? (
+                                <button
+                                  type="button"
+                                  className="btn btn-secondary btn-small"
+                                  onClick={beginEdit}
+                                >
+                                  {tr("Edit")}
+                                </button>
+                              ) : null}
+                              {!selected.read_only && selected.owned_by_caller ? (
+                                <button
+                                  type="button"
+                                  className="btn btn-danger btn-small"
+                                  onClick={remove}
+                                >
+                                  {tr("Delete")}
+                                </button>
+                              ) : null}
                             </div>
-                          </>
-                        )}
-                      </div>
-                    ) : (
-                      <div className="flex h-full flex-col items-center justify-center gap-2 text-sm text-[var(--color-text-muted)]">
-                        <Icon name="book" className="size-8 opacity-40" />
-                        <span>{tr("Choose a prompt on the left, or create one.")}</span>
-                        <button
-                          type="button"
-                          className="btn btn-secondary btn-small"
-                          onClick={beginNew}
-                        >
-                          {tr("New prompt")}
-                        </button>
-                      </div>
-                    )}
+                          </div>
+                          {isFormPrompt(selected) ? (
+                            // A form prompt shows its form where a plain entry
+                            // shows its text. Keyed by id so picking another
+                            // form starts from that form's own defaults (or
+                            // what was typed into it earlier while open).
+                            <PromptLibraryForm
+                              key={selected.id}
+                              keepAs={selected.id}
+                              prompt={selected}
+                              note={tr("Tracked in {0}", [selected.path])}
+                              onUse={(text) => {
+                                onInsert(text, selected.name);
+                                setOpen(false);
+                              }}
+                            />
+                          ) : (
+                            <>
+                              <pre className="mt-3 min-h-0 flex-1 overflow-auto whitespace-pre-wrap rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-2)] p-3 text-xs text-[var(--color-text-secondary)]">
+                                {selected.content}
+                              </pre>
+                              <div className="mt-3 flex items-center justify-between gap-3">
+                                <span className="text-xs text-[var(--color-text-muted)]">
+                                  {selected.read_only
+                                    ? tr("Tracked in {0}", [selected.path])
+                                    : selected.visibility === "workspace"
+                                      ? selected.owner_deleted
+                                        ? tr("Shared by a deleted account")
+                                        : tr("Shared by {0}", [selected.owner_username])
+                                      : tr("Only you can see this prompt")}
+                                </span>
+                                <button
+                                  type="button"
+                                  className="btn btn-primary"
+                                  onClick={() => {
+                                    onInsert(selected.content, selected.name);
+                                    setOpen(false);
+                                  }}
+                                >
+                                  <Icon
+                                    name="arrow-up"
+                                    className="mr-1.5 size-3.5 rotate-90"
+                                  />
+                                  {tr("Use prompt")}
+                                </button>
+                              </div>
+                            </>
+                          )}
+                        </div>
+                      ) : (
+                        <div className="flex h-full flex-col items-center justify-center gap-2 text-sm text-[var(--color-text-muted)]">
+                          <Icon name="book" className="size-8 opacity-40" />
+                          <span>{tr("Choose a prompt on the left, or create one.")}</span>
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-small"
+                            onClick={beginNew}
+                          >
+                            {tr("New prompt")}
+                          </button>
+                        </div>
+                      )}
+                    </div>
                   </div>
                 </div>
+                <ConfirmDialog
+                  open={confirmDelete !== null}
+                  title={tr("Delete prompt")}
+                  message={tr("Delete “{0}”?", [confirmDelete?.name ?? ""])}
+                  confirmLabel={deleting ? tr("Deleting…") : tr("Delete")}
+                  busy={deleting}
+                  onConfirm={() => void confirmRemove()}
+                  onCancel={() => setConfirmDelete(null)}
+                />
               </div>
-              <ConfirmDialog
-                open={confirmDelete !== null}
-                title={tr("Delete prompt")}
-                message={tr("Delete “{0}”?", [confirmDelete?.name ?? ""])}
-                confirmLabel={deleting ? tr("Deleting…") : tr("Delete")}
-                busy={deleting}
-                onConfirm={() => void confirmRemove()}
-                onCancel={() => setConfirmDelete(null)}
-              />
-            </div>,
+            </PageMemoryProvider>,
             document.body,
           )
         : null}

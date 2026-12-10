@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import PromptsPage from "./page";
 
 afterEach(() => {
@@ -103,6 +103,69 @@ describe("Settings → Prompts page", () => {
     await waitFor(() =>
       expect(screen.queryByText("Daily Pacing Check")).toBeNull(),
     );
+  });
+
+  // #2105 QA: one prompt is open at a time, and the filter hides a whole
+  // panel, so a form prompt's half-filled fields were lost to a look at
+  // another prompt.
+  it("keeps what was typed into a form prompt while another prompt or filter is shown", async () => {
+    const prompts = [
+      {
+        id: "p-1",
+        name: "Daily Pacing Check",
+        content: "Check deal pacing for all live campaigns.",
+        visibility: "workspace",
+        read_only: false,
+        owned_by_caller: true,
+      },
+      {
+        id: "git-1",
+        name: "Weekly Revenue Audit",
+        content: "Audit revenue.",
+        source: "git",
+        visibility: "workspace",
+        read_only: true,
+        owned_by_caller: false,
+        path: "prompts/audit.yaml",
+        fields: [{ key: "partner", label: "Partner", type: "text", required: true }],
+        prompt_template: "Audit revenue for {partner}.",
+      },
+    ];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) =>
+        String(input) === "/api/orchestrator/prompts"
+          ? new Response(JSON.stringify(prompts), { status: 200 })
+          : new Response("not found", { status: 404 }),
+      ),
+    );
+    const view = (testId: string) =>
+      fireEvent.click(within(screen.getByTestId(testId)).getByRole("button", { name: /^(View|Hide)$/ }));
+    const partner = () => screen.getByLabelText(/^Partner/) as HTMLInputElement;
+
+    const { unmount } = render(<PromptsPage />);
+    await screen.findByText("Weekly Revenue Audit");
+    view("settings-deployment-prompt-row");
+    fireEvent.change(partner(), { target: { value: "Acme" } });
+
+    // Another prompt opens in its place, then this one again.
+    view("settings-prompt-row");
+    expect(screen.queryByLabelText(/^Partner/)).toBeNull();
+    view("settings-deployment-prompt-row");
+    expect(partner().value).toBe("Acme");
+
+    // A filter that hides the deployment panel, and back.
+    fireEvent.click(screen.getByRole("button", { name: "Yours" }));
+    expect(screen.queryByLabelText(/^Partner/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "All" }));
+    expect(partner().value).toBe("Acme");
+
+    // Leaving the page forgets it.
+    unmount();
+    render(<PromptsPage />);
+    await screen.findByText("Weekly Revenue Audit");
+    view("settings-deployment-prompt-row");
+    expect(partner().value).toBe("");
   });
 
   it("hides prompt creation and mutation controls for read-only viewer accounts", async () => {

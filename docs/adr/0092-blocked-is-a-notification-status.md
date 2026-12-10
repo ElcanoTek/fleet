@@ -68,8 +68,8 @@ dashboards by hand, days later.
   push for every blocked run. In the 2026-10 production sample about a quarter
   of refresh runs were blocked, so that can be a real increase in volume. An
   operator who wants failures without blocked runs has no single chip for
-  that; the per-owner daily digest ([OWNER-DIGEST.md](../OWNER-DIGEST.md)) is
-  the quieter route for owners.
+  that; the per-owner daily digest (since removed, ADR-0111) was the quieter
+  route for owners.
 - **Webhook receivers see a new status value**, `blocked`, and a new key,
   `reason`, on those events. A receiver that switches on `status` and treats
   unknown values as success, or rejects unknown keys, needs updating. A

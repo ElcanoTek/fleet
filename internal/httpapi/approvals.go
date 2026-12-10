@@ -116,6 +116,10 @@ type approvalStager struct {
 	// the connectors chat was running with. nil stages the card without a
 	// snapshot (tests, legacy construction).
 	taskConnectors func(context.Context) (chatTaskConnectors, error)
+	// taskTimezone is the zone a schedule_task card's task will be saved with
+	// (Server.taskTimezone), snapshotted into the staged args so the card
+	// names it. "" (tests, legacy construction) names none.
+	taskTimezone string
 	// connectorStudioRefusal returns the refusal connector_studio's handler
 	// is certain to give a call (Server.connectorStudioCertainRefusal), given
 	// the cards this turn staged for it, so it is refused before a card
@@ -301,6 +305,13 @@ func (a *approvalStager) SupersededCount(toolCallID string) int64 {
 	return a.supersededByCall[toolCallID]
 }
 
+// StagedTaskTimezone implements agentcore.TaskZoneReporter: the zone a task a
+// schedule_task card stages will be saved with, which the card names. "" when
+// this stager does not know it.
+func (a *approvalStager) StagedTaskTimezone() string { return a.taskTimezone }
+
+var _ agentcore.TaskZoneReporter = (*approvalStager)(nil)
+
 var _ agent.MCPScopeBinder = (*approvalStager)(nil)
 
 // BindTurnMCPScope adopts the per-turn credential scope. Everything staging
@@ -471,15 +482,22 @@ func stagesTaskChangeOnly(toolName string) bool {
 		toolName == tools.EnableMCPConnectorsToolName
 }
 
-// resolveTimeoutSeconds applies the #225 resolution chain for toolName, highest
-// priority first: per-tool manifest override → per-conversation override →
-// global env default → hardcoded default. Always returns a positive value.
+// isPatrolOrPatrolResume reports a turn of the patrol work its owner set
+// running unattended in this conversation: a patrol or timer run, or a resume
+// turn in a conversation with an active or paused schedule. Such a turn may
+// send its owner an email addressed to them alone without a card
+// (isSelfAddressedOwnerEmail), arms every card it stages to carry on once
+// settled (armApprovalResume), and gives its cards the patrol timeout floor.
 //
-// A card that only stages a task change skips the global and hardcoded
-// layers: it waits stagedTaskApprovalTimeoutSeconds, or a per-conversation
-// override when that is longer. An explicit per-tool manifest value still
-// wins — the operator named that tool.
+// A turn carrying out an administrator's message (adminTurn, ADR-0115) is
+// never one, even when the conversation has a schedule: those allowances are
+// the owner's consent to their own unattended digests, not to an
+// administrator's instructions, and that resume runs in Manual approvals like
+// the message's own turn.
 func (a *approvalStager) isPatrolOrPatrolResume() bool {
+	if a.adminTurn() {
+		return false
+	}
 	if a.inputKind == agent.InputKindChatPatrol {
 		return true
 	}
@@ -491,6 +509,14 @@ func (a *approvalStager) isPatrolOrPatrolResume() bool {
 	return false
 }
 
+// resolveTimeoutSeconds applies the #225 resolution chain for toolName, highest
+// priority first: per-tool manifest override → per-conversation override →
+// global env default → hardcoded default. Always returns a positive value.
+//
+// A card that only stages a task change skips the global and hardcoded
+// layers: it waits stagedTaskApprovalTimeoutSeconds, or a per-conversation
+// override when that is longer. An explicit per-tool manifest value still
+// wins: the operator named that tool.
 func (a *approvalStager) resolveTimeoutSeconds(toolName string) int {
 	t := a.resolveBaseTimeoutSeconds(toolName)
 	if a.isPatrolOrPatrolResume() && t < defaultApprovalTimeoutSeconds {
@@ -1340,6 +1366,10 @@ func (a *approvalStager) stage(toolName, toolCallID, rawInput string, critical b
 	if toolName == tools.ScheduleTaskToolName {
 		enriched, err := a.attachTaskConnectors(rawInput)
 		if err != nil {
+			return "", err
+		}
+		// And the zone its cron will be read in, for the same reason.
+		if enriched, err = a.attachTaskTimezone(enriched); err != nil {
 			return "", err
 		}
 		rawInput = enriched

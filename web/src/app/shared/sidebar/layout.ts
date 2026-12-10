@@ -634,17 +634,6 @@ export function builtinName(id: BuiltinId): string {
   }
 }
 
-export function builtinSubtitle(id: BuiltinId): string {
-  switch (id) {
-    case "chat":
-      return tr("Talk it through");
-    case "patrols":
-      return tr("Chats that check in on a schedule");
-    case "tasks":
-      return tr("Runs without a chat");
-  }
-}
-
 export function sectionName(id: SectionId): string {
   switch (id) {
     case "pinned":

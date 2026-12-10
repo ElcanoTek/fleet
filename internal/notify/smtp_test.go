@@ -109,68 +109,99 @@ func (f *fakeSMTP) handle(conn net.Conn) {
 	}
 }
 
-// TestSendDirectEmail_AddressesOnlyTheRecipient: a direct email goes to the
-// one named recipient — never the deployment-wide EmailTo list — ignores the
-// On filter, and carries both body parts under the given subject.
-func TestSendDirectEmail_AddressesOnlyTheRecipient(t *testing.T) {
+// TestReplyToEmailEvent_DeliversOnlyToTheSender: an inbound-email reply goes
+// over SMTP to the one sender — never the deployment-wide EmailTo list — ignores
+// the On filter, and is threaded to the original message.
+func TestReplyToEmailEvent_DeliversOnlyToTheSender(t *testing.T) {
 	srv := newFakeSMTP(t)
 	host, port := srv.hostPort()
 	n := New(Config{
 		SMTPHost: host, SMTPPort: port, SMTPFrom: "fleet@example.com",
 		EmailTo: []string{"ops@example.com"}, On: []string{"failure"}, Retries: -1,
 	})
-	err := n.SendDirectEmail(context.Background(), " owner@example.com ", "Fleet: 2 scheduled tasks need attention\r\nBcc: x@evil", "plain body", "<p>html body</p>")
+	err := n.ReplyToEmailEvent(context.Background(), " sender@example.com ", "Weekly numbers\r\nBcc: x@evil", "All green.", "<abc@mail>")
 	if err != nil {
-		t.Fatalf("SendDirectEmail: %v", err)
+		t.Fatalf("ReplyToEmailEvent: %v", err)
 	}
 	msgs := srv.messages()
 	if len(msgs) != 1 {
 		t.Fatalf("delivered %d messages, want 1", len(msgs))
 	}
 	m := msgs[0]
-	if m.from != "fleet@example.com" || len(m.rcpt) != 1 || m.rcpt[0] != "owner@example.com" {
-		t.Fatalf("envelope from=%q rcpt=%q, want the owner only", m.from, m.rcpt)
+	if m.from != "fleet@example.com" || len(m.rcpt) != 1 || m.rcpt[0] != "sender@example.com" {
+		t.Fatalf("envelope from=%q rcpt=%q, want the sender only", m.from, m.rcpt)
 	}
 	for _, want := range []string{
-		"To: owner@example.com\r\n",
-		"Subject: Fleet: 2 scheduled tasks need attention  Bcc: x@evil\r\n",
-		"plain body", "<p>html body</p>", "multipart/alternative",
+		"To: sender@example.com\r\n",
+		"Subject: Re: Weekly numbers  Bcc: x@evil\r\n",
+		"In-Reply-To: <abc@mail>\r\n",
+		"All green.",
 	} {
 		if !strings.Contains(m.data, want) {
 			t.Errorf("message missing %q:\n%s", want, m.data)
 		}
 	}
 	if strings.Contains(m.data, "ops@example.com") {
-		t.Error("a direct email must not name the deployment-wide recipients")
+		t.Error("a reply must not name the deployment-wide recipients")
 	}
 }
 
-// TestSendDirectEmail_NotConfigured: without an SMTP host or From address the
-// send is refused with ErrDirectEmailNotConfigured (the owner digest's
-// logged no-op), and a recipient carrying CR/LF is refused outright.
-func TestSendDirectEmail_NotConfigured(t *testing.T) {
-	for _, cfg := range []Config{
-		{},
-		{SMTPHost: "smtp.example.com"},
-		{SMTPFrom: "fleet@example.com"},
+// TestNotify_EmailDeliversToTheRecipientList: the task-event email goes over
+// SMTP to exactly the deployment-wide EmailTo list, as one multipart message
+// carrying both the plain-text and the HTML part, under a subject whose CR/LF
+// (from the task name) cannot start a header of its own.
+func TestNotify_EmailDeliversToTheRecipientList(t *testing.T) {
+	srv := newFakeSMTP(t)
+	host, port := srv.hostPort()
+	n := New(Config{
+		SMTPHost: host, SMTPPort: port, SMTPFrom: "fleet@example.com",
+		EmailTo: []string{"ops@example.com", "lead@example.com"}, On: []string{"failure"}, Retries: -1,
+	})
+	ev := sampleEvent()
+	ev.Status = StatusFailure
+	ev.Name = "nightly report\r\nBcc: x@evil"
+	if err := n.Notify(context.Background(), ev); err != nil {
+		t.Fatalf("Notify: %v", err)
+	}
+	msgs := srv.messages()
+	if len(msgs) != 1 {
+		t.Fatalf("delivered %d messages, want 1", len(msgs))
+	}
+	m := msgs[0]
+	if m.from != "fleet@example.com" || strings.Join(m.rcpt, ",") != "ops@example.com,lead@example.com" {
+		t.Fatalf("envelope from=%q rcpt=%q, want the EmailTo list", m.from, m.rcpt)
+	}
+	for _, want := range []string{
+		"To: ops@example.com, lead@example.com\r\n",
+		"Subject: Fleet task failure: nightly report  Bcc: x@evil\r\n",
+		"Content-Type: multipart/alternative;",
+		"Content-Type: text/plain; charset=\"utf-8\"",
+		"Content-Type: text/html; charset=\"utf-8\"",
+		"ID: " + ev.TaskID,
 	} {
-		if err := New(cfg).SendDirectEmail(context.Background(), "o@example.com", "s", "t", "h"); !errors.Is(err, ErrDirectEmailNotConfigured) {
-			t.Errorf("cfg %+v: err = %v, want ErrDirectEmailNotConfigured", cfg, err)
-		}
-		if cfg.DirectEmailConfigured() {
-			t.Errorf("cfg %+v reports DirectEmailConfigured", cfg)
+		if !strings.Contains(m.data, want) {
+			t.Errorf("message missing %q:\n%s", want, m.data)
 		}
 	}
-	var nilNotifier *Notifier
-	if err := nilNotifier.SendDirectEmail(context.Background(), "o@example.com", "s", "t", "h"); !errors.Is(err, ErrDirectEmailNotConfigured) {
-		t.Errorf("nil notifier: %v", err)
+	// The body may carry the name as written; the header block may not.
+	headers, _, _ := strings.Cut(m.data, "\r\n\r\n")
+	if strings.Contains(headers, "\r\nBcc:") {
+		t.Errorf("the task name started a header line:\n%s", headers)
 	}
-	ok := New(Config{SMTPHost: "127.0.0.1", SMTPPort: "1", SMTPFrom: "fleet@example.com"})
-	if !ok.Config().DirectEmailConfigured() {
-		t.Fatal("host + from must count as configured")
+}
+
+// TestReplyToEmailEvent_RefusesACRLFRecipient: a sender address carrying CR/LF
+// is refused before any connection, so it can never add an envelope command.
+func TestReplyToEmailEvent_RefusesACRLFRecipient(t *testing.T) {
+	srv := newFakeSMTP(t)
+	host, port := srv.hostPort()
+	n := New(Config{SMTPHost: host, SMTPPort: port, SMTPFrom: "fleet@example.com", Retries: -1})
+	err := n.ReplyToEmailEvent(context.Background(), "sender@example.com\r\nRCPT TO:<x@evil>", "s", "body", "")
+	if err == nil {
+		t.Fatal("a CR/LF recipient was accepted")
 	}
-	if err := ok.SendDirectEmail(context.Background(), "o@example.com\r\nRCPT TO:<x@evil>", "s", "t", "h"); err == nil || errors.Is(err, ErrDirectEmailNotConfigured) {
-		t.Errorf("CR/LF recipient: err = %v, want a refusal", err)
+	if got := srv.messages(); len(got) != 0 {
+		t.Fatalf("the server received %d messages, want none", len(got))
 	}
 }
 

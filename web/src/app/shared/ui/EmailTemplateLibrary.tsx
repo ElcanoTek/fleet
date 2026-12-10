@@ -6,6 +6,7 @@ import { Icon } from "./Icon";
 import { orchestratorApi, type EmailTemplate } from "@/app/shared/lib/orchestratorApi";
 import { blockLabel, limitPhrases, neverSayLabel } from "@/app/shared/lib/emailTemplateRules";
 import { PromptLibraryForm, type FormPromptItem } from "./PromptLibraryForm";
+import { PageMemoryProvider } from "@/app/shared/hooks/usePageMemory";
 import { previewRecolorTable, recolorPreview, type PreviewStyles } from "@/app/shared/lib/emailPreviewStyle";
 import type { PillValues } from "@/app/chat/ui/protocolPills";
 import { useDialogA11y } from "./useDialogA11y";
@@ -225,273 +226,280 @@ export function EmailTemplateLibrary({ onInsert, renderTrigger, returnFocusRef }
       {renderTrigger(openLibrary)}
       {open
         ? createPortal(
-            <div
-              className="fixed inset-0 z-[1200] flex items-center justify-center bg-[var(--color-overlay-strong)] p-0 sm:p-4"
-              role="dialog"
-              aria-modal="true"
-              aria-label={tr("Email templates")}
-            >
+            // A template form's answers are kept while the library is open,
+            // so the rules, or another template, and back finds them;
+            // closing the library forgets them (PromptLibraryForm's keepAs).
+            <PageMemoryProvider>
               <div
-                ref={modalRef}
-                className="flex h-[100dvh] w-full flex-col overflow-hidden border border-[var(--color-border-strong)] bg-[var(--color-surface-1)] shadow-2xl sm:h-[min(52rem,94vh)] sm:w-[min(88rem,97vw)] sm:rounded-xl"
+                className="fixed inset-0 z-[1200] flex items-center justify-center bg-[var(--color-overlay-strong)] p-0 sm:p-4"
+                role="dialog"
+                aria-modal="true"
+                aria-label={tr("Email templates")}
               >
-                <div className="flex items-center gap-3 border-b border-[var(--color-border)] bg-[var(--gradient-surface-panel)] px-4 py-3">
-                  <span
-                    aria-hidden="true"
-                    className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[var(--radius-md)] bg-[color-mix(in_srgb,var(--color-accent)_16%,transparent)] text-[var(--color-accent)]"
-                  >
-                    <Icon name="mail" className="size-4.5" />
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <h2 className="m-0 truncate text-base font-semibold text-[var(--color-text-primary)]">
-                      {tr("Email templates")}
-                    </h2>
-                    <p className="m-0 truncate text-xs text-[var(--color-text-muted)]">
-                      {tr("The emails we send every week, with the same sections and length each time")}
-                    </p>
-                  </div>
-                  <CloseButton label={tr("Close email templates")} onClick={() => setOpen(false)} />
-                </div>
-
-                {error ? (
-                  <div className="mx-4 mt-3 rounded-md bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)] px-3 py-2 text-sm text-[var(--color-danger)]">
-                    {error}
-                  </div>
-                ) : null}
-
-                <div className="grid min-h-0 flex-1 grid-cols-1 grid-rows-[minmax(9rem,30%)_minmax(0,1fr)] md:grid-cols-[17rem_minmax(0,1fr)] md:grid-rows-1">
-                  <div className="flex min-h-0 flex-col border-b border-[var(--color-border)] p-3 md:border-b-0 md:border-r">
-                    <input
-                      ref={searchRef}
-                      type="search"
-                      aria-label={tr("Search email templates")}
-                      placeholder={tr("Search templates…")}
-                      className={`${FIELD} mb-2`}
-                      value={query}
-                      onChange={(e) => setQuery(e.target.value)}
-                    />
-                    <div className="min-h-0 flex-1 overflow-y-auto">
-                      {loading ? <p className="p-2 text-sm text-[var(--color-text-muted)]">{tr("Loading…")}</p> : null}
-                      {!loading && !error && items.length === 0 ? (
-                        <p className="p-2 text-sm text-[var(--color-text-muted)]">
-                          {tr("This workspace has no email templates yet.")}
-                        </p>
-                      ) : null}
-                      {!loading && items.length > 0 && visible.length === 0 ? (
-                        <p className="p-2 text-sm text-[var(--color-text-muted)]">{tr("No matching templates.")}</p>
-                      ) : null}
-                      {visible.map((t) => (
-                        <button
-                          key={t.id}
-                          type="button"
-                          aria-current={selectedID === t.id ? "true" : undefined}
-                          className={`mb-1 flex w-full items-start gap-2.5 rounded-lg border px-3 py-2 text-left transition ${selectedID === t.id ? "border-[var(--color-accent)] bg-[color-mix(in_srgb,var(--color-accent)_10%,transparent)]" : "border-transparent hover:bg-[var(--color-surface-2)]"}`}
-                          onClick={() => {
-                            setSelectedID(t.id);
-                            setUsing(false);
-                          }}
-                        >
-                          <span
-                            aria-hidden="true"
-                            className={`mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-md ${t.audience === "internal" ? "bg-[var(--color-overlay-soft)] text-[var(--color-text-muted)]" : "bg-[color-mix(in_srgb,var(--color-accent)_16%,transparent)] text-[var(--color-accent)]"}`}
-                          >
-                            <Icon name={t.audience === "internal" ? "briefcase" : "mail"} className="size-3.5" />
-                          </span>
-                          <span className="grid min-w-0 gap-0.5">
-                            <span className="flex flex-wrap items-center gap-1.5 text-sm font-medium text-[var(--color-text-primary)]">
-                              {t.name}
-                              {t.source === "team" ? <span className={CHIP}>{tr("Team")}</span> : null}
-                            </span>
-                            {t.description ? (
-                              <span className="line-clamp-2 text-xs text-[var(--color-text-muted)]">{t.description}</span>
-                            ) : null}
-                          </span>
-                        </button>
-                      ))}
-                    </div>
-                    {!loading && !error ? (
-                      <div className="mt-2 grid gap-1 border-t border-[var(--color-border)] pt-2">
-                        <button
-                          type="button"
-                          className="btn btn-secondary w-full justify-center"
-                          onClick={() => use(newTemplatePrompt())}
-                        >
-                          <Icon name="plus" className="mr-1.5 size-3.5" />
-                          {tr("New template")}
-                        </button>
-                        <span className="px-0.5 text-[0.7rem] text-[var(--color-text-muted)]">
-                          {tr("Puts a request in your draft. The assistant builds the template from an email in the chat and asks you to approve it.")}
-                        </span>
-                      </div>
-                    ) : null}
-                  </div>
-
-                  {selected ? (
-                    <div
-                      key={selected.id}
-                      className="grid min-h-0 grid-cols-1 overflow-y-auto xl:grid-cols-[minmax(0,1fr)_26rem] xl:overflow-hidden"
+                <div
+                  ref={modalRef}
+                  className="flex h-[100dvh] w-full flex-col overflow-hidden border border-[var(--color-border-strong)] bg-[var(--color-surface-1)] shadow-2xl sm:h-[min(52rem,94vh)] sm:w-[min(88rem,97vw)] sm:rounded-xl"
+                >
+                  <div className="flex items-center gap-3 border-b border-[var(--color-border)] bg-[var(--gradient-surface-panel)] px-4 py-3">
+                    <span
+                      aria-hidden="true"
+                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[var(--radius-md)] bg-[color-mix(in_srgb,var(--color-accent)_16%,transparent)] text-[var(--color-accent)]"
                     >
-                      <section
-                        aria-label={tr("Example email")}
-                        className="flex min-h-[26rem] flex-col border-b border-[var(--color-border)] p-4 xl:min-h-0 xl:border-b-0 xl:border-r"
-                      >
-                        <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
-                          <h3 className={KICKER}>{tr("Example email")}</h3>
-                          <span className="text-xs text-[var(--color-text-muted)]">
-                            {tr("Sample data. Your email uses the campaign's real numbers.")}
+                      <Icon name="mail" className="size-4.5" />
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <h2 className="m-0 truncate text-base font-semibold text-[var(--color-text-primary)]">
+                        {tr("Email templates")}
+                      </h2>
+                      <p className="m-0 truncate text-xs text-[var(--color-text-muted)]">
+                        {tr("The emails we send every week, with the same sections and length each time")}
+                      </p>
+                    </div>
+                    <CloseButton label={tr("Close email templates")} onClick={() => setOpen(false)} />
+                  </div>
+
+                  {error ? (
+                    <div className="mx-4 mt-3 rounded-md bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)] px-3 py-2 text-sm text-[var(--color-danger)]">
+                      {error}
+                    </div>
+                  ) : null}
+
+                  <div className="grid min-h-0 flex-1 grid-cols-1 grid-rows-[minmax(9rem,30%)_minmax(0,1fr)] md:grid-cols-[17rem_minmax(0,1fr)] md:grid-rows-1">
+                    <div className="flex min-h-0 flex-col border-b border-[var(--color-border)] p-3 md:border-b-0 md:border-r">
+                      <input
+                        ref={searchRef}
+                        type="search"
+                        aria-label={tr("Search email templates")}
+                        placeholder={tr("Search templates…")}
+                        className={`${FIELD} mb-2`}
+                        value={query}
+                        onChange={(e) => setQuery(e.target.value)}
+                      />
+                      <div className="min-h-0 flex-1 overflow-y-auto">
+                        {loading ? <p className="p-2 text-sm text-[var(--color-text-muted)]">{tr("Loading…")}</p> : null}
+                        {!loading && !error && items.length === 0 ? (
+                          <p className="p-2 text-sm text-[var(--color-text-muted)]">
+                            {tr("This workspace has no email templates yet.")}
+                          </p>
+                        ) : null}
+                        {!loading && items.length > 0 && visible.length === 0 ? (
+                          <p className="p-2 text-sm text-[var(--color-text-muted)]">{tr("No matching templates.")}</p>
+                        ) : null}
+                        {visible.map((t) => (
+                          <button
+                            key={t.id}
+                            type="button"
+                            aria-current={selectedID === t.id ? "true" : undefined}
+                            className={`mb-1 flex w-full items-start gap-2.5 rounded-lg border px-3 py-2 text-left transition ${selectedID === t.id ? "border-[var(--color-accent)] bg-[color-mix(in_srgb,var(--color-accent)_10%,transparent)]" : "border-transparent hover:bg-[var(--color-surface-2)]"}`}
+                            onClick={() => {
+                              setSelectedID(t.id);
+                              setUsing(false);
+                            }}
+                          >
+                            <span
+                              aria-hidden="true"
+                              className={`mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-md ${t.audience === "internal" ? "bg-[var(--color-overlay-soft)] text-[var(--color-text-muted)]" : "bg-[color-mix(in_srgb,var(--color-accent)_16%,transparent)] text-[var(--color-accent)]"}`}
+                            >
+                              <Icon name={t.audience === "internal" ? "briefcase" : "mail"} className="size-3.5" />
+                            </span>
+                            <span className="grid min-w-0 gap-0.5">
+                              <span className="flex flex-wrap items-center gap-1.5 text-sm font-medium text-[var(--color-text-primary)]">
+                                {t.name}
+                                {t.source === "team" ? <span className={CHIP}>{tr("Team")}</span> : null}
+                              </span>
+                              {t.description ? (
+                                <span className="line-clamp-2 text-xs text-[var(--color-text-muted)]">{t.description}</span>
+                              ) : null}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                      {!loading && !error ? (
+                        <div className="mt-2 grid gap-1 border-t border-[var(--color-border)] pt-2">
+                          <button
+                            type="button"
+                            className="btn btn-secondary w-full justify-center"
+                            onClick={() => use(newTemplatePrompt())}
+                          >
+                            <Icon name="plus" className="mr-1.5 size-3.5" />
+                            {tr("New template")}
+                          </button>
+                          <span className="px-0.5 text-[0.7rem] text-[var(--color-text-muted)]">
+                            {tr("Puts a request in your draft. The assistant builds the template from an email in the chat and asks you to approve it.")}
                           </span>
                         </div>
-                        {selected.has_preview && preview === undefined ? (
-                          <p className="m-0 p-2 text-sm text-[var(--color-text-muted)]">{tr("Loading…")}</p>
-                        ) : preview ? (
-                          <iframe
-                            title={tr("Example of {0}", [selected.name])}
-                            /* The bundle's own rendered sample. An empty sandbox:
-                               no scripts, no same-origin, no navigation. */
-                            sandbox=""
-                            srcDoc={preview}
-                            className="min-h-0 w-full flex-1 rounded-lg border border-[var(--color-border)] bg-white"
-                          />
-                        ) : (
-                          <p className="m-0 rounded-lg border border-dashed border-[var(--color-border)] p-4 text-sm text-[var(--color-text-muted)]">
-                            {tr("This template has no example to show. Its sections and rules are listed beside it.")}
-                          </p>
-                        )}
-                      </section>
+                      ) : null}
+                    </div>
 
-                      <section className="min-h-0 p-4 xl:overflow-y-auto">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <h3 className="m-0 text-lg font-semibold text-[var(--color-text-primary)]">{selected.name}</h3>
-                          {audienceLabel(selected.audience) ? (
-                            <span className={CHIP}>{audienceLabel(selected.audience)}</span>
-                          ) : null}
-                          {selected.source === "team" ? <span className={CHIP}>{tr("Team")}</span> : null}
-                        </div>
-                        {selected.use_when ? (
-                          <p className="mt-1 text-sm text-[var(--color-text-secondary)]">
-                            <span className="font-medium text-[var(--color-text-primary)]">{tr("Use it when:")}</span>{" "}
-                            {selected.use_when}
-                          </p>
-                        ) : selected.description ? (
-                          <p className="mt-1 text-sm text-[var(--color-text-secondary)]">{selected.description}</p>
-                        ) : null}
-
-                        {using && form ? (
-                          <>
-                            <button
-                              type="button"
-                              className="btn btn-secondary btn-small mt-3"
-                              onClick={() => setUsing(false)}
-                            >
-                              {tr("Back to the rules")}
-                            </button>
-                            <PromptLibraryForm
-                              prompt={form}
-                              note={templateProvenance(selected)}
-                              onUse={use}
-                              onValuesChange={setFormValues}
+                    {selected ? (
+                      <div
+                        key={selected.id}
+                        className="grid min-h-0 grid-cols-1 overflow-y-auto xl:grid-cols-[minmax(0,1fr)_26rem] xl:overflow-hidden"
+                      >
+                        <section
+                          aria-label={tr("Example email")}
+                          className="flex min-h-[26rem] flex-col border-b border-[var(--color-border)] p-4 xl:min-h-0 xl:border-b-0 xl:border-r"
+                        >
+                          <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
+                            <h3 className={KICKER}>{tr("Example email")}</h3>
+                            <span className="text-xs text-[var(--color-text-muted)]">
+                              {tr("Sample data. Your email uses the campaign's real numbers.")}
+                            </span>
+                          </div>
+                          {selected.has_preview && preview === undefined ? (
+                            <p className="m-0 p-2 text-sm text-[var(--color-text-muted)]">{tr("Loading…")}</p>
+                          ) : preview ? (
+                            <iframe
+                              title={tr("Example of {0}", [selected.name])}
+                              /* The bundle's own rendered sample. An empty sandbox:
+                                 no scripts, no same-origin, no navigation. */
+                              sandbox=""
+                              srcDoc={preview}
+                              className="min-h-0 w-full flex-1 rounded-lg border border-[var(--color-border)] bg-white"
                             />
-                          </>
-                        ) : (
-                          <>
-                            <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
-                              <span className="text-xs text-[var(--color-text-muted)]">
-                                {templateProvenance(selected)}
-                              </span>
+                          ) : (
+                            <p className="m-0 rounded-lg border border-dashed border-[var(--color-border)] p-4 text-sm text-[var(--color-text-muted)]">
+                              {tr("This template has no example to show. Its sections and rules are listed beside it.")}
+                            </p>
+                          )}
+                        </section>
+
+                        <section className="min-h-0 p-4 xl:overflow-y-auto">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <h3 className="m-0 text-lg font-semibold text-[var(--color-text-primary)]">{selected.name}</h3>
+                            {audienceLabel(selected.audience) ? (
+                              <span className={CHIP}>{audienceLabel(selected.audience)}</span>
+                            ) : null}
+                            {selected.source === "team" ? <span className={CHIP}>{tr("Team")}</span> : null}
+                          </div>
+                          {selected.use_when ? (
+                            <p className="mt-1 text-sm text-[var(--color-text-secondary)]">
+                              <span className="font-medium text-[var(--color-text-primary)]">{tr("Use it when:")}</span>{" "}
+                              {selected.use_when}
+                            </p>
+                          ) : selected.description ? (
+                            <p className="mt-1 text-sm text-[var(--color-text-secondary)]">{selected.description}</p>
+                          ) : null}
+
+                          {using && form ? (
+                            <>
                               <button
                                 type="button"
-                                className="btn btn-primary"
-                                onClick={() => {
-                                  if (!form) return use(defaultTemplatePrompt(selected));
-                                  // The form reports its own values once it is open.
-                                  setFormValues(null);
-                                  setUsing(true);
-                                }}
+                                className="btn btn-secondary btn-small mt-3"
+                                onClick={() => setUsing(false)}
                               >
-                                <Icon name="arrow-up" className="mr-1.5 size-3.5 rotate-90" />
-                                {tr("Use this template")}
+                                {tr("Back to the rules")}
                               </button>
-                            </div>
-
-                        <h4 className={`${KICKER} mt-5`}>{tr("Sections, in order")}</h4>
-                        <ol className="m-0 mt-2 grid list-none gap-2 p-0" data-testid="email-template-sections">
-                          {selected.sections.map((s, i) => (
-                            <li
-                              key={s.id}
-                              className="rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-2)] p-3"
-                            >
-                              <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                                <span className="text-sm font-semibold text-[var(--color-text-primary)]">
-                                  {i + 1}. {s.title}
+                              <PromptLibraryForm
+                                key={selected.id}
+                                keepAs={selected.id}
+                                prompt={form}
+                                note={templateProvenance(selected)}
+                                onUse={use}
+                                onValuesChange={setFormValues}
+                              />
+                            </>
+                          ) : (
+                            <>
+                              <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
+                                <span className="text-xs text-[var(--color-text-muted)]">
+                                  {templateProvenance(selected)}
                                 </span>
-                                <span className={CHIP}>{blockLabel(s.block)}</span>
-                                {!s.required ? <span className={CHIP}>{tr("Optional")}</span> : null}
+                                <button
+                                  type="button"
+                                  className="btn btn-primary"
+                                  onClick={() => {
+                                    if (!form) return use(defaultTemplatePrompt(selected));
+                                    // The form reports its own values once it is open.
+                                    setFormValues(null);
+                                    setUsing(true);
+                                  }}
+                                >
+                                  <Icon name="arrow-up" className="mr-1.5 size-3.5 rotate-90" />
+                                  {tr("Use this template")}
+                                </button>
                               </div>
-                              {s.instruction ? (
-                                <p className="m-0 mt-1.5 text-xs leading-relaxed text-[var(--color-text-secondary)]">
-                                  {s.instruction}
-                                </p>
-                              ) : null}
-                              {limitPhrases(s.limits).length > 0 ? (
-                                <p className="m-0 mt-1.5 text-xs font-medium text-[var(--color-text-primary)]">
-                                  {limitPhrases(s.limits).join(" · ")}
-                                </p>
-                              ) : null}
-                            </li>
-                          ))}
-                        </ol>
 
-                        <h4 className={`${KICKER} mt-5`}>{tr("Whole email")}</h4>
-                        <ul className="m-0 mt-2 grid list-disc gap-1 pl-5 text-xs leading-relaxed text-[var(--color-text-secondary)]">
-                          {selected.max_words ? (
-                            <li>{tr("Up to {0} words of prose. Numbers in cards and tables are not counted.", [selected.max_words])}</li>
-                          ) : null}
-                          {selected.subject.instruction ? (
-                            <li>
-                              {selected.subject.max_chars
-                                ? tr("Subject, up to {0} characters: {1}", [selected.subject.max_chars, selected.subject.instruction])
-                                : tr("Subject: {0}", [selected.subject.instruction])}
-                            </li>
-                          ) : null}
-                          {(selected.rules ?? []).map((rule) => (
-                            <li key={rule}>{rule}</li>
-                          ))}
-                        </ul>
-
-                        {(selected.never_say ?? []).length > 0 ? (
-                          <>
-                            <h4 className={`${KICKER} mt-5`}>{tr("Never says")}</h4>
-                            <p className="m-0 mt-2 flex flex-wrap gap-1.5">
-                              {(selected.never_say ?? []).map((entry) =>
-                                neverSayLabel(entry) ? (
-                                  <span key={entry} className={CHIP}>
-                                    {neverSayLabel(entry)}
+                          <h4 className={`${KICKER} mt-5`}>{tr("Sections, in order")}</h4>
+                          <ol className="m-0 mt-2 grid list-none gap-2 p-0" data-testid="email-template-sections">
+                            {selected.sections.map((s, i) => (
+                              <li
+                                key={s.id}
+                                className="rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-2)] p-3"
+                              >
+                                <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                                  <span className="text-sm font-semibold text-[var(--color-text-primary)]">
+                                    {i + 1}. {s.title}
                                   </span>
-                                ) : null,
-                              )}
-                              {(selected.never_say ?? []).some((entry) => !neverSayLabel(entry)) ? (
-                                <span className={CHIP}>{tr("internal codes and IDs")}</span>
-                              ) : null}
-                            </p>
-                          </>
-                        ) : null}
+                                  <span className={CHIP}>{blockLabel(s.block)}</span>
+                                  {!s.required ? <span className={CHIP}>{tr("Optional")}</span> : null}
+                                </div>
+                                {s.instruction ? (
+                                  <p className="m-0 mt-1.5 text-xs leading-relaxed text-[var(--color-text-secondary)]">
+                                    {s.instruction}
+                                  </p>
+                                ) : null}
+                                {limitPhrases(s.limits).length > 0 ? (
+                                  <p className="m-0 mt-1.5 text-xs font-medium text-[var(--color-text-primary)]">
+                                    {limitPhrases(s.limits).join(" · ")}
+                                  </p>
+                                ) : null}
+                              </li>
+                            ))}
+                          </ol>
 
-                          </>
-                        )}
+                          <h4 className={`${KICKER} mt-5`}>{tr("Whole email")}</h4>
+                          <ul className="m-0 mt-2 grid list-disc gap-1 pl-5 text-xs leading-relaxed text-[var(--color-text-secondary)]">
+                            {selected.max_words ? (
+                              <li>{tr("Up to {0} words of prose. Numbers in cards and tables are not counted.", [selected.max_words])}</li>
+                            ) : null}
+                            {selected.subject.instruction ? (
+                              <li>
+                                {selected.subject.max_chars
+                                  ? tr("Subject, up to {0} characters: {1}", [selected.subject.max_chars, selected.subject.instruction])
+                                  : tr("Subject: {0}", [selected.subject.instruction])}
+                              </li>
+                            ) : null}
+                            {(selected.rules ?? []).map((rule) => (
+                              <li key={rule}>{rule}</li>
+                            ))}
+                          </ul>
 
-                        <p className="mt-5 text-xs text-[var(--color-text-muted)]">
-                          {tr("An email that breaks these rules is not built: the assistant is told what to fix and tries again.")}
-                        </p>
-                      </section>
-                    </div>
-                  ) : (
-                    <div className="p-4 text-sm text-[var(--color-text-muted)]">
-                      {loading || error || items.length === 0 ? null : tr("Select a template.")}
-                    </div>
-                  )}
+                          {(selected.never_say ?? []).length > 0 ? (
+                            <>
+                              <h4 className={`${KICKER} mt-5`}>{tr("Never says")}</h4>
+                              <p className="m-0 mt-2 flex flex-wrap gap-1.5">
+                                {(selected.never_say ?? []).map((entry) =>
+                                  neverSayLabel(entry) ? (
+                                    <span key={entry} className={CHIP}>
+                                      {neverSayLabel(entry)}
+                                    </span>
+                                  ) : null,
+                                )}
+                                {(selected.never_say ?? []).some((entry) => !neverSayLabel(entry)) ? (
+                                  <span className={CHIP}>{tr("internal codes and IDs")}</span>
+                                ) : null}
+                              </p>
+                            </>
+                          ) : null}
+
+                            </>
+                          )}
+
+                          <p className="mt-5 text-xs text-[var(--color-text-muted)]">
+                            {tr("An email that breaks these rules is not built: the assistant is told what to fix and tries again.")}
+                          </p>
+                        </section>
+                      </div>
+                    ) : (
+                      <div className="p-4 text-sm text-[var(--color-text-muted)]">
+                        {loading || error || items.length === 0 ? null : tr("Select a template.")}
+                      </div>
+                    )}
+                  </div>
                 </div>
               </div>
-            </div>,
+            </PageMemoryProvider>,
             document.body,
           )
         : null}

@@ -32,6 +32,7 @@ import {
 import { responseErrorText } from "@/app/lib/responseError";
 import { errorMessage } from "@/app/shared/lib/errorMessage";
 import { isAbortError, useCancellableFetch } from "@/app/shared/hooks/useCancellableFetch";
+import { usePageMemory, usePageMemoryObject, useReadAfterWrite } from "@/app/shared/hooks/usePageMemory";
 
 // Project home (#509 follow-up): the page a project's rail row opens — title,
 // this member's chats in the project, the TEAM's shared chats beside them, a
@@ -903,10 +904,17 @@ export function TeamLearningsPanel({
 }) {
   // Write failures; a load failure is the fetch hook's own error below.
   const [error, setError] = useState<string | null>(null);
-  const [draft, setDraft] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [editingId, setEditingId] = useState<string | null>(null);
-  const [editDraft, setEditDraft] = useState("");
+  // A new learning being written, and an entry being edited, with whether
+  // each is on its way to the server. Under a PageMemoryProvider (the
+  // Memories dialog, whose views take turns) they outlive a switch to My
+  // memory and back, so the panel never comes back offering to save again
+  // what is still being saved; on a project's page, which shows the panel
+  // all along, they are plain state.
+  const [draft, setDraft] = usePageMemory<string>(`team-learnings.${projectId}.draft`, "");
+  const [busy, setBusy] = usePageMemory<boolean>(`team-learnings.${projectId}.adding`, false);
+  const [edit, setEdit] = usePageMemoryObject<{ id: string; text: string }>(`team-learnings.${projectId}.edit`);
+  const editingId = edit?.id ?? null;
+  const editDraft = edit?.text ?? "";
 
   // The list, read through useCancellableFetch (#2009): switching projects
   // aborts the read for the one left behind, so its late answer can never
@@ -941,8 +949,12 @@ export function TeamLearningsPanel({
   // the error, which is a claim about the project we just failed to read.
   const entries = loadError ? null : loaded;
   const shownError = error ?? loadError;
+  // A write that lands after this panel closed (a look at My memory in the
+  // Memories dialog) still updates the list: the panel open by then reads
+  // it again.
+  const readAfterWrite = useReadAfterWrite(`team-learnings.${projectId}.list`, load);
 
-  const [savingEdit, setSavingEdit] = useState(false);
+  const [savingEdit, setSavingEdit] = usePageMemory<boolean>(`team-learnings.${projectId}.savingEdit`, false);
   // The entry a delete confirm is up for. A DIALOG, not an inline "Delete for
   // good · Keep" swap: the swap was easy to miss (the second click was
   // permanent with no dialog anywhere), and worse, it persisted — retiring an
@@ -970,8 +982,9 @@ export function TeamLearningsPanel({
         },
       );
       if (!res.ok) throw new Error(await responseErrorText(res, tr("Couldn’t save that learning")));
-      setDraft("");
-      await load();
+      // Saved: cleared, unless something new was typed while it was saving.
+      setDraft((cur) => (cur === draft ? "" : cur));
+      await readAfterWrite();
     } catch (err) {
       setError(errorMessage(err, tr("Couldn’t save that learning.")));
     } finally {
@@ -996,7 +1009,7 @@ export function TeamLearningsPanel({
         },
       );
       if (!res.ok) throw new Error(await responseErrorText(res, tr("Couldn’t update that learning")));
-      await load();
+      await readAfterWrite();
       return true;
     } catch (err) {
       setError(errorMessage(err, tr("Couldn’t update that learning.")));
@@ -1013,7 +1026,7 @@ export function TeamLearningsPanel({
         { method: "DELETE" },
       );
       if (!res.ok) throw new Error(await responseErrorText(res, tr("Couldn’t delete that learning")));
-      await load();
+      await readAfterWrite();
     } catch (err) {
       setError(errorMessage(err, tr("Couldn’t delete that learning.")));
     }
@@ -1066,7 +1079,10 @@ export function TeamLearningsPanel({
                   <div className="grid gap-1">
                     <textarea
                       value={editDraft}
-                      onChange={(e) => setEditDraft(e.target.value)}
+                      onChange={(e) => {
+                        const text = e.target.value;
+                        setEdit((cur) => (cur ? { ...cur, text } : cur));
+                      }}
                       rows={3}
                       aria-label={tr("Edit team learning")}
                       className="w-full resize-y rounded-md border border-[var(--color-border)] bg-[var(--color-overlay-soft)] p-2 text-[0.8rem] leading-relaxed text-[var(--color-text-primary)] outline-none focus-visible:border-[var(--color-border-strong)]"
@@ -1075,7 +1091,7 @@ export function TeamLearningsPanel({
                       <button
                         type="button"
                         className={actionClass}
-                        onClick={() => setEditingId(null)}
+                        onClick={() => setEdit(null)}
                       >
                         {tr("Cancel")}</button>
                       <button
@@ -1086,7 +1102,7 @@ export function TeamLearningsPanel({
                           const content = editDraft.trim();
                           if (!content) return;
                           if (content === m.content) {
-                            setEditingId(null);
+                            setEdit(null);
                             return;
                           }
                           // The editor stays up until the write lands. Tearing
@@ -1094,9 +1110,11 @@ export function TeamLearningsPanel({
                           // rejection — a permission error, a 500 — leaving a
                           // one-line message and no way back to the rewrite.
                           setSavingEdit(true);
+                          const sent = editDraft;
                           void patch(m.id, { content }).then((ok) => {
                             setSavingEdit(false);
-                            if (ok) setEditingId(null);
+                            // Closed only if it is still this edit as sent.
+                            if (ok) setEdit((cur) => (cur?.id === m.id && cur.text === sent ? null : cur));
                           });
                         }}
                       >
@@ -1149,8 +1167,7 @@ export function TeamLearningsPanel({
                             onPin={() => void patch(m.id, { pinned: !m.pinned })}
                             onEdit={() => {
                               setConfirmRemoveId(null);
-                              setEditingId(m.id);
-                              setEditDraft(m.content);
+                              setEdit({ id: m.id, text: m.content });
                             }}
                             onRetire={() =>
                               void patch(m.id, { retired: !retired })

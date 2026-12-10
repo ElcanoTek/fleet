@@ -85,6 +85,7 @@ function useSummedSharedFiles(ids: string[] | undefined): number | null | undefi
 export function BulkDeleteConfirmModal({
   count,
   sharedLoss,
+  replyNote,
   scheduleNote,
   onCancel,
   onConfirm,
@@ -93,6 +94,10 @@ export function BulkDeleteConfirmModal({
   // The team-shared chats in the selection, grouped by audience; empty or
   // absent when none are shared.
   sharedLoss?: BulkSharedLoss[];
+  // Says how many of the selected chats are still replying, and that the
+  // delete stops those replies (bulkDeleteStopsRepliesText); empty when none
+  // is.
+  replyNote?: string;
   // Says that the selection's patrols and timers stop with it
   // (bulkDeleteStopsSchedulesText); empty when none of the chats has one.
   scheduleNote?: string;
@@ -134,6 +139,11 @@ export function BulkDeleteConfirmModal({
       </p>
       {sharedIds ? (
         <SharedLossCopy groups={groups} total={count} files={sharedFiles} />
+      ) : null}
+      {replyNote ? (
+        <p data-testid="bulk-delete-replying" className="mb-4 text-[0.875rem] leading-[1.6] text-[var(--color-text-secondary)]">
+          {replyNote}
+        </p>
       ) : null}
       {scheduleNote ? (
         <p data-testid="bulk-delete-schedules" className="mb-4 text-[0.875rem] leading-[1.6] text-[var(--color-text-secondary)]">

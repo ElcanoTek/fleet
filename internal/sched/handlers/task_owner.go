@@ -30,8 +30,8 @@ import (
 // attributing the copy to the caller made it ownerless. That broke the copy in
 // production (2026-10-26): a hosted connection in its mcp_selection resolves
 // only through the task OWNER's connections, so every run of the ownerless
-// copy dead-lettered, and the copy had no one to send a digest to. So a copy
-// made by such a principal keeps the source's owner — its user (CreatedBy,
+// copy dead-lettered, and the copy had no owner to notify. So a copy made
+// by such a principal keeps the source's owner — its user (CreatedBy,
 // plus that user's username for the budget gate's user scope, as the create
 // path records it for a user) — and, for the admin key, which has no key id
 // of its own, the source's authorizing key. A scoped key stays the copy's
@@ -81,12 +81,12 @@ type taskOwnerResponse struct {
 
 // SetTaskOwner handles PUT /tasks/{task_id}/owner: an admin sets the user who
 // owns a task — its created_by, which decides whose hosted connections its runs
-// resolve, who receives its owner digest, and who may read and edit it as its
-// creator. The new owner also lands on the chain's unfinished later
-// occurrences and its last occurrence, so every occurrence spawned afterwards
-// inherits it (Storage.SetTaskOwner) and a recurring job stays owned. Before
-// this there was no way to give an ownerless task (one an admin-key clone used
-// to mint) an owner at all.
+// resolve, who receives its runs' browser push notifications, and who may read
+// and edit it as its creator. The new owner also lands on the chain's
+// unfinished later occurrences and its last occurrence, so every occurrence
+// spawned afterwards inherits it (Storage.SetTaskOwner) and a recurring job
+// stays owned. Before this there was no way to give an ownerless task (one an
+// admin-key clone used to mint) an owner at all.
 //
 // The mcp_selection of every row it rewrites must resolve for the new owner —
 // the same check a create runs — so a reassignment cannot leave a chain that

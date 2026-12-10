@@ -2,6 +2,7 @@ import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 
 import { describe, expect, it } from "vitest";
+import { BUSY } from "@/test/busyWords";
 
 /**
  * A control disabled while busy keeps the keyboard focus, or gives it back.
@@ -44,8 +45,6 @@ const APP_DIR = join(import.meta.dirname ?? __dirname);
 // settings atoms that render them).
 const KEEPS_FOCUS = new Set(["Button", "Switch", "SetSwitch", "InlineConfirmButton", "RevealButton"]);
 
-const BUSY =
-  /busy|saving|pending|loading|submitting|deleting|working|sending|inflight|running|creating|removing|updating|launching|testing|fetching|stopping|archiving|uploading|starting|restoring|exporting|importing|refreshing|applying|resetting|moving|cancell?ing|joining|leaving|revoking|confirming|transferring|drafting|promoting|connecting|generating|downloading|rotating|retrying|approving|rejecting|processing|toggling/i;
 
 // path (relative to src/app) → how many raw controls it disables while busy,
 // and where the focus goes then.

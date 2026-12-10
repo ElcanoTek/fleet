@@ -5,6 +5,7 @@ import { Input } from "@/components/ui/input";
 import { Kbd, KbdGroup } from "@/components/ui/kbd";
 import { CloseButton } from "./CloseButton";
 import { DialogShell } from "./DialogShell";
+import { ScrollRegion } from "./ScrollRegion";
 
 // KeyboardShortcutsOverlay — the discoverable "?" help modal (#306). It lists
 // every keyboard shortcut the shell binds, grouped by area, with platform-aware
@@ -44,15 +45,23 @@ function chipLabel(chip: ShortcutChip, mac: boolean): string {
   return chip.label;
 }
 
-// An accessible spoken form for the whole combo, e.g. "Command K" / "Control K".
-function comboAriaLabel(chips: ShortcutChip[], mac: boolean): string {
-  return chips
-    .map((chip) => {
-      if ("mod" in chip) return mac ? tr("Command") : "Control";
-      if ("shift" in chip) return "Shift";
-      return chip.label;
-    })
-    .join(" ");
+// The name a screen reader says for one chip, in the interface language. The
+// glyphs are for the eye: "⌘" and "⇧" have no name every screen reader knows,
+// and at its default punctuation level a screen reader may say nothing at all
+// for "?".
+function chipSpoken(chip: ShortcutChip, mac: boolean): string {
+  if ("mod" in chip) return mac ? tr("Command") : tr("Control");
+  if ("shift" in chip) return tr("Shift");
+  if (chip.label === "?") return tr("Question mark");
+  if (chip.label === "#") return tr("Number sign");
+  return chip.label;
+}
+
+// spokenShortcut is the whole combo as a screen reader should say it:
+// "Control plus Shift plus O", "Comando más K". The overlay and the New menu's
+// chord both read it.
+export function spokenShortcut(chips: ShortcutChip[], mac: boolean): string {
+  return chips.map((chip) => chipSpoken(chip, mac)).join(` ${tr("plus")} `);
 }
 
 export function KeyboardShortcutsOverlay({
@@ -78,9 +87,11 @@ export function KeyboardShortcutsOverlay({
       .map((group) => ({
         ...group,
         entries: group.entries.filter((entry) => {
+          // The keys as shown and as said, so "ctrl", "control" and (in es)
+          // "mayús" all find a row.
           const haystack = `${group.title} ${entry.description} ${entry.chips
             .map((c) => chipLabel(c, mac))
-            .join(" ")}`.toLowerCase();
+            .join(" ")} ${spokenShortcut(entry.chips, mac)}`.toLowerCase();
           return haystack.includes(q);
         }),
       }))
@@ -117,7 +128,20 @@ export function KeyboardShortcutsOverlay({
         className="h-auto rounded-none border-x-0 border-t-0 border-b border-[var(--color-border-strong)] bg-transparent px-4 py-3 text-[0.9rem] focus-visible:shadow-none"
         aria-label={tr("Filter shortcuts")}
       />
-      <div className="max-h-[55vh] overflow-y-auto px-4 py-2" data-testid="shortcuts-list">
+      {/* The list is taller than its box on most screens, and nothing in it
+          takes the focus: while it scrolls, the box itself is a Tab stop
+          (ScrollRegion), so the arrow keys can scroll it. The ring is an
+          inset outline: the panel clips anything drawn outside it, and an
+          outline, unlike a box-shadow, still shows in forced colours.
+          `relative` keeps the rows' screen-reader text (absolutely placed,
+          sr-only) inside the box that scrolls; placed against the panel
+          instead, it made the panel itself taller than its clipped height. */}
+      <ScrollRegion
+        axis="y"
+        label={tr("Shortcut list")}
+        testId="shortcuts-list"
+        className="relative max-h-[55vh] overflow-y-auto px-4 py-2 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-solid focus-visible:outline-[var(--color-accent)]"
+      >
         {filtered.length === 0 ? (
           <div
             data-testid="shortcuts-empty"
@@ -148,10 +172,13 @@ export function KeyboardShortcutsOverlay({
                     <span className="text-[0.85rem] text-[var(--color-text-secondary)]">
                       {entry.description}
                     </span>
-                    <KbdGroup
-                      className="shrink-0"
-                      aria-label={comboAriaLabel(entry.chips, mac)}
-                    >
+                    <KbdGroup className="shrink-0">
+                      {/* The combo is spoken as text. An aria-label would not
+                          do: a <kbd> has no role, ARIA prohibits naming it
+                          (axe aria-prohibited-attr) and most screen readers
+                          ignore such a name, so with the chips hidden the
+                          row named no keys at all. */}
+                      <span className="sr-only">{spokenShortcut(entry.chips, mac)}</span>
                       {entry.chips.map((chip, idx) => (
                         <Kbd
                           key={idx}
@@ -168,7 +195,7 @@ export function KeyboardShortcutsOverlay({
             </section>
           ))
         )}
-      </div>
+      </ScrollRegion>
     </DialogShell>
   );
 }

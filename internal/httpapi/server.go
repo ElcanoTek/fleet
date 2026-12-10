@@ -363,6 +363,14 @@ type Server struct {
 	// feature is unconfigured (no task is created).
 	scheduleTask func(context.Context, TaskScheduleRequest) (*TaskScheduleResult, error)
 
+	// taskTimezone is the zone a task scheduled from chat is saved with: the
+	// scheduler's own answer for a create that names none
+	// (storage.TaskTimezoneFor — FLEET_DEFAULT_TIMEZONE when it loads, else
+	// UTC). The schedule_task stager snapshots it into the card, so the card
+	// names the zone the cron will be read in and the approval creates the
+	// task in that zone. "" (tests, a scheduler-less embedding) names none.
+	taskTimezone string
+
 	// chatSchedules is the scheduler that fires chat schedules (ADR-0104):
 	// Run now goes through it, and a schedule created or edited to fire soon
 	// asks it for an early pass. nil (tests, a scheduler-less embedding)
@@ -406,6 +414,10 @@ type TaskScheduleRequest struct {
 	// (ADR-0068); it maps to TaskCreate.MCPSelection. Empty creates a task
 	// that binds only the bundle's always-on servers, exactly as before.
 	Connectors []TaskConnector
+	// Timezone is the zone the card named (the stager's snapshot of
+	// Server.taskTimezone); it maps to TaskCreate.Timezone. Empty — a card
+	// staged before the snapshot existed — leaves the scheduler's default.
+	Timezone string
 	// RequestedBy is the approving chat user's email — the principal the
 	// per-user rolling budget gate (#601 part 2) checks before the task is
 	// created, so scheduling from chat cannot bypass a budget that would refuse
@@ -499,6 +511,9 @@ type TaskScheduleResult struct {
 	ID      string
 	Status  string
 	NextRun time.Time // zero = runs as soon as a worker is free
+	// Timezone is the zone the task was saved with, which its cron is read
+	// in unless it carries an inline CRON_TZ= prefix. "" = not reported.
+	Timezone string
 }
 
 // ── graceful shutdown (#278) ───────────────────────────────────────────────
@@ -732,6 +747,13 @@ func WithWorkerStats(fn func(context.Context) (*WorkerStats, error)) Option {
 // approvals reporting the feature unconfigured.
 func WithTaskScheduler(fn func(context.Context, TaskScheduleRequest) (*TaskScheduleResult, error)) Option {
 	return func(s *Server) { s.scheduleTask = fn }
+}
+
+// WithTaskTimezone sets the zone a task scheduled from chat is saved with
+// (Server.taskTimezone): main.go passes the scheduler's own resolution, so
+// httpapi reads no scheduler setting itself.
+func WithTaskTimezone(zone string) Option {
+	return func(s *Server) { s.taskTimezone = strings.TrimSpace(zone) }
 }
 
 // ChatScheduleEngine is the scheduler's chat schedule surface

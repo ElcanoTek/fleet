@@ -5,8 +5,9 @@ import { t as tr } from "@/app/lib/i18n";
 //
 // Seven steps (STEPS): why a patrol → the plan → hook up tools → ground rules
 // (who patrols, and the non-negotiables saved as memories) → what to watch
-// and how hands-on → how often → review and launch. The plan lists the five
-// after it, so it says "Five steps" while its counter says "Step 2 of 7".
+// and how hands-on → how often → review and launch. Every number the wizard
+// shows about them comes from STEPS: the counter, the bar of steps, and the
+// plan, which lists the steps after its own (planSteps).
 // Launch goes through the same endpoints Settings → Personas' "Start patrol"
 // uses — create the chat, set its connectors, arm the schedule, run the first
 // check — so every rule about patrols (the five-minute floor, auto-approve,
@@ -16,7 +17,16 @@ import { t as tr } from "@/app/lib/i18n";
 // (that opens in a new tab, but a reload or a closed dialog must not cost them
 // their answers) and come back to the same step.
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type Dispatch,
+  type SetStateAction,
+} from "react";
 import { getBootstrap } from "@/app/lib/bootstrap";
 import { navigate } from "@/app/lib/navigation";
 import { currentDefaultModel } from "@/app/lib/modelAliases";
@@ -97,6 +107,29 @@ const STEPS = [
   { id: "launch", label: tr("Launch"), icon: "zap" },
 ] as const;
 type StepId = (typeof STEPS)[number]["id"];
+
+// The plan lists the steps after its own, taken from STEPS and numbered as
+// the counter numbers them ("3. Hook up your tools" is "Step 3 of 7"), and
+// its heading counts them. It used to keep a list of its own, numbered 1 to
+// 5 under "Five steps", which a person read against "Step 2 of 7". A step
+// added to STEPS without a line here does not compile. The Chat guide's
+// copy of this list is pinned to it (launchpadGuide.test.ts).
+type PlannedStepId = Exclude<StepId, "why" | "welcome">;
+export type PlannedStep = { id: PlannedStepId; icon: string; number: number; title: string; text: string };
+export function planSteps(): PlannedStep[] {
+  const copy: Record<PlannedStepId, { title: string; text: string }> = {
+    tools: { title: tr("Hook up your tools"), text: tr("Email, deals, reporting — whatever you check every day.") },
+    rules: { title: tr("Set your ground rules"), text: tr("Non-negotiables it remembers in every chat.") },
+    watch: { title: tr("Pick what to watch"), text: tr("Misconfigured deals, spend drops, missing reports, your inbox…") },
+    schedule: { title: tr("Choose a rhythm"), text: tr("Every morning, every two hours — you decide.") },
+    launch: { title: tr("Launch"), text: tr("The first check runs right away, then it reports back on schedule.") },
+  };
+  const plan = STEPS.findIndex((s) => s.id === "welcome");
+  return STEPS.slice(plan + 1).map((s, i) => {
+    const id = s.id as PlannedStepId;
+    return { id, icon: s.icon, number: plan + 2 + i, ...copy[id] };
+  });
+}
 
 // What takes the focus when a view comes on screen (a step's heading, the
 // launch screen's progress, Watch it work), and when the control that had it
@@ -331,6 +364,18 @@ const LAUNCH_PHASES: { id: LaunchPhase; label: string }[] = [
 export function PatrolLaunchpad({ onClose }: { onClose: () => void }) {
   const [state, setState] = useState<Saved>(loadSaved);
   const patch = useCallback((p: Partial<Saved>) => setState((s) => ({ ...s, ...p })), []);
+  // The Ground rules step's rule being typed, that its save is on its way,
+  // and the rules it saved. Next and Back unmount a step, so they are held
+  // here while the Launchpad is open (#2105 QA): a rule typed but not added
+  // is still there after a look at the next step, and a save still on its
+  // way is not offered again. Not with the progress in sessionStorage.
+  const [ruleDraft, setRuleDraft] = useState("");
+  const [ruleBusy, setRuleBusy] = useState(false);
+  const [rulesAdded, setRulesAdded] = useState<string[]>([]);
+  // Whether the Schedule step shows its custom builder, held here for the
+  // same reason. Null until it is chosen: the step then opens the builder
+  // for a schedule that is none of its presets.
+  const [scheduleCustom, setScheduleCustom] = useState<boolean | null>(null);
   const stepIndex = STEPS.findIndex((s) => s.id === state.step);
 
   // Data the steps read.
@@ -1028,6 +1073,12 @@ export function PatrolLaunchpad({ onClose }: { onClose: () => void }) {
                 workspacePersonas={workspacePersonas}
                 userPersonas={userPersonas}
                 memories={memories}
+                draft={ruleDraft}
+                setDraft={setRuleDraft}
+                busy={ruleBusy}
+                setBusy={setRuleBusy}
+                justAdded={rulesAdded}
+                setJustAdded={setRulesAdded}
                 onMemoriesChanged={() => void loadMemories()}
                 onMemoryAdded={(mem) => {
                   setState((cur) => ({ ...cur, memoriesAdded: cur.memoriesAdded + 1 }));
@@ -1062,6 +1113,8 @@ export function PatrolLaunchpad({ onClose }: { onClose: () => void }) {
                 timezone={state.timezone}
                 onCron={(cron) => patch({ cron })}
                 onTimezone={(timezone) => patch({ timezone })}
+                custom={scheduleCustom}
+                onCustom={setScheduleCustom}
                 problem={scheduleProblem}
                 refusal={
                   scheduleRefusal && scheduleRefusal.cron === state.cron && scheduleRefusal.timezone === state.timezone
@@ -1165,7 +1218,7 @@ export function PatrolLaunchpad({ onClose }: { onClose: () => void }) {
                 {tr("Maybe later")}
               </Button>
             )}
-            <span className="hidden text-xs text-[var(--color-text-muted)] sm:inline">
+            <span className="hidden text-xs text-[var(--color-text-muted)] sm:inline" data-testid="launchpad-step-counter">
         {rich("Step {0} of {1}", stepIndex + 1, STEPS.length)}
       </span>
             {readOnly ? (
@@ -1259,7 +1312,7 @@ function LaunchpadHeader({
           <div>
             <h2 className="text-lg font-semibold leading-tight text-[var(--color-text-primary)]">{tr("Patrol Launchpad")}</h2>
             <p className="hidden text-[0.82rem] text-[var(--color-text-secondary)] sm:block">
-              {tr("Set up a new patrol in about two minutes. Once launched, it lives in Chat.")}
+              {tr("Set up a new patrol step by step. Once launched, it lives in Chat.")}
             </p>
           </div>
         </div>
@@ -1274,13 +1327,18 @@ function LaunchpadHeader({
           <Icon name="close" className="size-4" />
         </button>
       </div>
-      {/* From sm up each step shows its name under its bar. A seventh of the
-          bar is too narrow for some translated names ("Herramientas",
-          "Monitorização"), so a column is at least as wide as its name and
-          the others share what is left, and the name is never cut off. The
-          name keeps the room it takes in semibold, the weight of the current
-          step, so the columns do not shift as the steps go by. */}
-      <ol className="relative mt-4 grid grid-cols-[repeat(7,minmax(min-content,1fr))] gap-1.5" aria-label={tr("Launchpad steps")}>
+      {/* One column per step of STEPS. From sm up each step shows its name
+          under its bar. An equal share of the bar is too narrow for some
+          translated names ("Herramientas", "Monitorização"), so a column is
+          at least as wide as its name and the others share what is left, and
+          the name is never cut off. The name keeps the room it takes in
+          semibold, the weight of the current step, so the columns do not
+          shift as the steps go by. */}
+      <ol
+        className="relative mt-4 grid gap-1.5"
+        style={{ gridTemplateColumns: `repeat(${STEPS.length}, minmax(min-content, 1fr))` }}
+        aria-label={tr("Launchpad steps")}
+      >
         {STEPS.map((s, i) => {
           const done = launching || i < stepIndex;
           const current = !launching && i === stepIndex;
@@ -1454,27 +1512,28 @@ function WelcomeStep({
   launchedBefore: boolean;
 }) {
   const ready = connectors?.filter((c) => usable(c)).length ?? null;
-  const flow = [
-    { icon: "plug", title: tr("Hook up your tools"), text: tr("Email, deals, reporting — whatever you check every day.") },
-    { icon: "brain", title: tr("Set your ground rules"), text: tr("Non-negotiables it remembers in every chat.") },
-    { icon: "target", title: tr("Pick what to watch"), text: tr("Misconfigured deals, spend drops, missing reports, your inbox…") },
-    { icon: "clock", title: tr("Choose a rhythm"), text: tr("Every morning, every two hours — you decide.") },
-    { icon: "zap", title: tr("Launch"), text: tr("The first check runs right away, then it reports back on schedule.") },
-  ];
+  // The steps still ahead, numbered and counted as the counter counts them
+  // (planSteps): on "Step 2 of 7" the heading says "5 more steps" and the
+  // list runs from 3 to 7. No time is promised: connecting a tool alone can
+  // take longer than any figure we could put here.
+  const flow = planSteps();
   return (
     <div>
-      <StepTitle kicker={launchedBefore ? tr("Another patrol") : tr("Here’s the plan")} title={tr("Five steps, about two minutes")}>
+      <StepTitle
+        kicker={launchedBefore ? tr("Another patrol") : tr("Here’s the plan")}
+        title={tr(flow.length === 1 ? "{0} more step" : "{0} more steps", [flow.length])}
+      >
         {rich("A {0} is a check the assistant runs on a schedule, using your connected tools. Each patrol has its own chat, and every run reports back there with what it found, what it recommends, and — if you let it — what it already fixed.", <strong className="text-[var(--color-text-primary)]">{tr("patrol")}</strong>)}
       </StepTitle>
       <ol className="grid gap-2">
-        {flow.map((f, i) => (
-          <li key={f.title} className={`${CARD} flex items-center gap-3 px-3.5 py-2.5`}>
+        {flow.map((f) => (
+          <li key={f.id} className={`${CARD} flex items-center gap-3 px-3.5 py-2.5`} data-testid="launchpad-plan-step" data-step={f.id}>
             <span className="inline-flex size-8 shrink-0 items-center justify-center rounded-lg bg-[color-mix(in_srgb,var(--color-primary)_14%,transparent)] text-[var(--color-primary)]">
               <Icon name={f.icon} className="size-4" />
             </span>
             <div className="min-w-0">
               <p className="text-[0.88rem] font-medium text-[var(--color-text-primary)]">
-                <span className="mr-1.5 text-[var(--color-text-muted)]">{i + 1}.</span>
+                <span className="mr-1.5 text-[var(--color-text-muted)]">{f.number}.</span>
                 {f.title}
               </p>
               <p className="text-[0.8rem] text-[var(--color-text-secondary)]">{f.text}</p>
@@ -1689,6 +1748,12 @@ function RulesStep({
   workspacePersonas,
   userPersonas,
   memories,
+  draft,
+  setDraft,
+  busy,
+  setBusy,
+  justAdded,
+  setJustAdded,
   onMemoriesChanged,
   onMemoryAdded,
 }: {
@@ -1698,13 +1763,17 @@ function RulesStep({
   workspacePersonas: string[];
   userPersonas: UserPersona[];
   memories: Memory[] | null;
+  // Held by the Launchpad, so they outlast this step (see there).
+  draft: string;
+  setDraft: Dispatch<SetStateAction<string>>;
+  busy: boolean;
+  setBusy: (busy: boolean) => void;
+  justAdded: string[];
+  setJustAdded: Dispatch<SetStateAction<string[]>>;
   onMemoriesChanged: () => void;
   onMemoryAdded: (mem: Memory) => void;
 }) {
-  const [draft, setDraft] = useState("");
-  const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [justAdded, setJustAdded] = useState<string[]>([]);
   const others = workspacePersonas.filter((p) => p !== defaultPersona);
 
   const add = async (content: string) => {
@@ -2019,6 +2088,8 @@ function ScheduleStep({
   onTimezone,
   problem,
   refusal,
+  custom: customChosen,
+  onCustom,
 }: {
   cron: string;
   timezone: string;
@@ -2027,8 +2098,21 @@ function ScheduleStep({
   problem: PatrolScheduleProblem | null;
   /** Why the server refused this schedule at the last launch, if it did. */
   refusal?: string;
+  /** Whether the custom builder was chosen (null: not yet), kept by the
+   *  Launchpad across Next and Back. */
+  custom: boolean | null;
+  onCustom: (custom: boolean) => void;
 }) {
-  const [custom, setCustom] = useState(() => !CADENCE_PRESETS.some((p) => p.cron === cron.trim()));
+  // Not chosen yet: the step opens the builder for a schedule that is none
+  // of the presets, as it finds it when it first shows, and keeps that while
+  // the schedule is edited (it may pass through a preset on the way).
+  const [atFirstShow] = useState(() => !CADENCE_PRESETS.some((p) => p.cron === cron.trim()));
+  const custom = customChosen ?? atFirstShow;
+  useEffect(() => {
+    if (customChosen === null) onCustom(atFirstShow);
+  }, [customChosen, atFirstShow, onCustom]);
+  const setCustom = (next: boolean | ((cur: boolean) => boolean)) =>
+    onCustom(typeof next === "function" ? next(custom) : next);
   const checked = custom ? -1 : CADENCE_PRESETS.findIndex((p) => p.cron === cron.trim());
   // "Change time zone" swaps the line it sits in for the full picker, which
   // would leave the focus nowhere: it goes to the picker's time zone field,

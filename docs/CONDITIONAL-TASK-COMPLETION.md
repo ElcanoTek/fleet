@@ -423,8 +423,6 @@ recurrence behave exactly as for any success — but:
   streak. Nothing parks: the next run that publishes ends the streak. (Until
   2026-10 a blocked run notified as `success`, and only the third in a row as
   `failure`.)
-- the owner's daily digest, when an admin has turned it on, lists the
-  lineage while its latest run is blocked ([OWNER-DIGEST.md](OWNER-DIGEST.md)).
 
 Fleet assigns no meaning to the tool, the argument or the values beyond that
 match; the producer owns which recordings mean blocked.

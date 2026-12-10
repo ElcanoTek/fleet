@@ -315,6 +315,31 @@ export function placeholdersOf(url: string): string[] {
   return out;
 }
 
+// placeholderIsSecret: a {placeholder} named like a credential
+// ({api_token}, {api-key}, {client_secret}, {password}, {pat}). Some vendors take
+// the key in the URL itself; the guided form does not keep such a value
+// past the card that showed it (DirectoryCard), as it does not keep the
+// API key.
+export function placeholderIsSecret(ph: string): boolean {
+  if (/token|key|secret|passw(or)?d|credential|passphrase|passcode|authorization|session ?id/i.test(ph)) return true;
+  return ph
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2")
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .some((word) => SECRET_WORDS.has(word));
+}
+
+// Whole words of a placeholder name that mark it a credential too
+// ({pat}, {auth}, {pwd}, {jwt}, {XMLAuth}, {auth.pat}, …), where a substring
+// test would also catch {server_path} or {author}. A word that only names
+// where a credential goes ({auth_host}, {session-name}) is taken as one too:
+// such a value is typed again rather than kept.
+const SECRET_WORDS = new Set([
+  "pat", "pw", "pwd", "pass", "auth", "oauth", "authcode", "basicauth", "bearer", "jwt", "otp", "hmac", "sas",
+  "sig", "signature", "cookie", "session", "sid", "sessid", "cred", "creds",
+]);
+
 // placeholderLabel humanizes a {placeholder} token for the guided form:
 // "tenantId" / "tenant_id" / "tenant-id" all render "tenant id".
 export function placeholderLabel(ph: string): string {

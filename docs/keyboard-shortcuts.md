@@ -70,6 +70,18 @@ Act on the conversation you have open.
 `Enter` on the conversation list is only active while a focus cursor is set, so
 it never interferes with `Enter` elsewhere (e.g. activating a focused button).
 
+## With a screen reader or a keyboard
+
+The overlay's key chips are glyphs for the eye (`Ctrl`, `⌘`, `⇧`, `?`), so they
+are hidden from a screen reader and each row says its combo as text in the
+interface language instead: "Control plus Shift plus O", "Comando más K",
+"Question mark". The name is text, not an `aria-label`: a `<kbd>` has no role,
+ARIA prohibits naming it, and most screen readers ignore such a name. The
+**+** menu's new-chat chord is said the same way. While the list is taller
+than its box it is a Tab stop named "Shortcut list", so the arrow keys scroll
+it; once a filter makes it fit, it is not. `e2e/mocked/a11y.spec.ts` runs axe
+on the open overlay.
+
 ## Not yet wired
 
 The original proposal (#306) also sketched per-task **orchestrator** controls

@@ -17,6 +17,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useRouter, useSearch } from "@/app/lib/navigation";
 import { errorMessage } from "@/app/shared/lib/errorMessage";
 import { useVisibleInterval } from "@/app/shared/hooks/useVisibleInterval";
+import { PageMemoryProvider } from "@/app/shared/hooks/usePageMemory";
 import { Icon } from "@/app/shared/ui/Icon";
 import { NoticeBanner } from "@/app/shared/ui/NoticeBanner";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
@@ -86,7 +87,17 @@ export default function AdminChatsPage() {
       <div hidden={Boolean(selected)}>
         <Overview version={version} onOpen={open} />
       </div>
-      {selected ? <ChatDetail key={selected} chatId={selected} onBack={back} onChanged={changed} /> : null}
+      {/* An open chat shows one tab at a time (Conversation, Patrols,
+          Settings, Activity), and the three ways to step in one at a time:
+          what an administrator has typed into a form lives in this chat's
+          memory (usePageMemory), so it is still there after a look at
+          another tab. A new chat, or the same one opened again from the
+          list, starts empty. */}
+      {selected ? (
+        <PageMemoryProvider key={selected}>
+          <ChatDetail chatId={selected} onBack={back} onChanged={changed} />
+        </PageMemoryProvider>
+      ) : null}
     </>
   );
 }
@@ -96,6 +107,10 @@ function Overview({ version, onOpen }: { version: number; onOpen: (id: string) =
   const [days, setDays] = useState("30");
   const [filter, setFilter] = useState<Filter>("all");
   const [view, setView] = useState<View>("people");
+  // The person whose chats are unfolded. Kept here rather than in PeopleList,
+  // which All chats, Archived and the Recycle bin replace: coming back to By
+  // person finds the same person open.
+  const [openPerson, setOpenPerson] = useState<string | null>(null);
   const [overview, setOverview] = useState<ChatOverview | null>(null);
   const [error, setError] = useState<string | null>(null);
   // The search box is debounced into `q`, which is what requests use.
@@ -201,7 +216,16 @@ function Overview({ version, onOpen }: { version: number; onOpen: (id: string) =
           error ? null : <p className="text-sm text-[var(--color-text-muted)]">{tr("Loading chats…")}</p>
         ) : (
           <>
-            <PeopleList people={overview.people.filter((p) => personCount(p, filter) > 0)} filter={filter} q={q} days={days} version={fresh} onOpen={onOpen} />
+            <PeopleList
+              people={overview.people.filter((p) => personCount(p, filter) > 0)}
+              filter={filter}
+              q={q}
+              days={days}
+              version={fresh}
+              onOpen={onOpen}
+              openPerson={openPerson}
+              setOpenPerson={setOpenPerson}
+            />
             {overview.people_truncated ? (
               <p className="mb-0 mt-3 text-[0.78rem] text-[var(--color-text-muted)]" role="status" data-testid="admin-people-truncated">
                 {tr("Only the first {0} people are listed; the counts above cover everyone. Search or shorten the period to find the rest.", [overview.people.length])}
@@ -280,6 +304,8 @@ function PeopleList({
   days,
   version,
   onOpen,
+  openPerson,
+  setOpenPerson,
 }: {
   people: ChatPerson[];
   filter: Filter;
@@ -287,8 +313,9 @@ function PeopleList({
   days: string;
   version: number;
   onOpen: (id: string) => void;
+  openPerson: string | null;
+  setOpenPerson: (email: string | null) => void;
 }) {
-  const [openPerson, setOpenPerson] = useState<string | null>(null);
   if (people.length === 0) return <ConnEmpty>{emptyText(filter)}</ConnEmpty>;
   // With one person in view there is nothing to choose between: show their chats.
   const expanded = people.length === 1 ? people[0].email : openPerson;

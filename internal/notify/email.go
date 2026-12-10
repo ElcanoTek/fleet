@@ -21,9 +21,8 @@ func renderEmail(from string, to []string, ev Event) []byte {
 	return renderMultipart(from, strings.Join(to, ", "), subject, buildTextBody(ev), buildHTMLBody(ev))
 }
 
-// renderMultipart assembles a multipart/alternative message (plain text +
-// HTML) under the given headers. Shared by the task-event email and the
-// direct per-recipient email (SendDirectEmail). The subject is
+// renderMultipart assembles the task-event email's multipart/alternative
+// message (plain text + HTML) under the given headers. The subject is
 // CR/LF-sanitized; the bodies are fleet-rendered and sit after the
 // header/body separator.
 func renderMultipart(from, toHeader, subject, textBody, htmlBody string) []byte {

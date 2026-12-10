@@ -22,6 +22,13 @@ type Call = { url: string; method: string; body: unknown };
 
 let stored: UserMemory[];
 let calls: Call[];
+// When set, adding a team learning waits for it before it is answered.
+let holdTeamAdd: Promise<void> | undefined;
+// When set, editing a team learning waits for it before it is answered.
+let holdTeamEdit: Promise<void> | undefined;
+// The Quant project's team learnings, as the server holds them.
+type Learning = { id: string; content: string; user_email: string };
+let team: Learning[];
 
 function mockBackend(opts: { failWrites?: boolean } = {}) {
   calls = [];
@@ -47,8 +54,19 @@ function mockBackend(opts: { failWrites?: boolean } = {}) {
         stored = stored.filter((x) => x.id !== m[1]);
         return new Response(null, { status: 204 });
       }
+      if (url === "/api/projects/p1/memories" && method === "GET") return Response.json({ memories: team });
+      const learning = /^\/api\/projects\/([^/]+)\/memories\/([^/]+)$/.exec(url);
+      if (learning && method === "PATCH") {
+        if (holdTeamEdit) await holdTeamEdit;
+        if (learning[1] === "p1") team = team.map((x) => (x.id === learning[2] ? { ...x, ...body } : x));
+        return Response.json({});
+      }
       if (/^\/api\/projects\/[^/]+\/memories$/.test(url) && method === "POST") {
+        if (holdTeamAdd && body.content) await holdTeamAdd;
         stored = stored.filter((x) => x.id !== body.from_memory_id);
+        if (url === "/api/projects/p1/memories" && body.content) {
+          team = [...team, { id: `l${team.length + 1}`, content: body.content, user_email: "me@example.com" }];
+        }
         return Response.json({});
       }
       return Response.json({}, { status: 404 });
@@ -56,7 +74,7 @@ function mockBackend(opts: { failWrites?: boolean } = {}) {
   );
 }
 
-function Harness({ projects = [] as PromoteTarget[] }) {
+function Harness({ projects = [] as PromoteTarget[], inProject = false }) {
   const mem = useChatMemories();
   const { openMemoryManager } = mem;
   useEffect(() => {
@@ -66,12 +84,15 @@ function Harness({ projects = [] as PromoteTarget[] }) {
   }, []);
   return (
     <>
+      <button type="button" onClick={() => openMemoryManager()}>
+        Open memories
+      </button>
       {mem.memoryManagerOpen ? (
         <MemoryManagerDialog
           mem={mem}
           activeMemoryView={mem.memoryView}
-          activeProjectForMemory={null}
-          activeProjectOwner=""
+          activeProjectForMemory={inProject ? { id: "p1", name: "Quant", teamShared: true } : null}
+          activeProjectOwner={inProject ? "me@example.com" : ""}
           teamSharedProjects={projects}
           userEmail="me@example.com"
         />
@@ -92,6 +113,9 @@ const dialog = () => screen.getByRole("dialog", { name: "Memories" });
 
 beforeEach(() => {
   stored = [memory({})];
+  holdTeamAdd = undefined;
+  holdTeamEdit = undefined;
+  team = [{ id: "l1", content: "Quote spreads in bps.", user_email: "me@example.com" }];
   mockBackend();
 });
 
@@ -229,5 +253,113 @@ describe("MemoryManagerDialog", () => {
     fireEvent.click(within(dlg).getByRole("button", { name: "Retired" }));
     expect(within(dlg).getByText("Legacy archived note.")).toBeInTheDocument();
     expect(within(dlg).queryByText("Deal names may contain typos.")).toBeNull();
+  });
+});
+
+// #2105 QA: My memory and Team learnings take turns in the dialog, so a
+// learning being written, or an edit, was gone after a look at My memory.
+describe("MemoryManagerDialog views", () => {
+  it("keeps a team learning being written and an edit across a switch to My memory, until the dialog closes", async () => {
+    render(<Harness inProject />);
+    fireEvent.click(within(dialog()).getByRole("button", { name: "Team learnings" }));
+    fireEvent.change(await within(dialog()).findByLabelText("New team learning"), { target: { value: "Desks quote in bps." } });
+    fireEvent.click(await within(dialog()).findByRole("button", { name: /^Actions for “Quote spreads/ }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Edit" }));
+    fireEvent.change(within(dialog()).getByLabelText("Edit team learning"), { target: { value: "Quote every spread in bps." } });
+
+    fireEvent.click(within(dialog()).getByRole("button", { name: "My memory" }));
+    await waitFor(() => expect(within(dialog()).queryByLabelText("New team learning")).toBeNull());
+    fireEvent.click(within(dialog()).getByRole("button", { name: "Team learnings" }));
+    expect(await within(dialog()).findByLabelText("New team learning")).toHaveValue("Desks quote in bps.");
+    expect(await within(dialog()).findByLabelText("Edit team learning")).toHaveValue("Quote every spread in bps.");
+
+    // Closed and opened again: a new dialog starts empty.
+    fireEvent.click(within(dialog()).getByRole("button", { name: "Close memories" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Memories" })).toBeNull());
+    fireEvent.click(screen.getByRole("button", { name: "Open memories" }));
+    fireEvent.click(within(dialog()).getByRole("button", { name: "Team learnings" }));
+    expect(await within(dialog()).findByLabelText("New team learning")).toHaveValue("");
+    expect(within(dialog()).queryByLabelText("Edit team learning")).toBeNull();
+  });
+
+  it("comes back from My memory still saving a learning that is on its way, not ready to add it twice", async () => {
+    let release = () => {};
+    holdTeamAdd = new Promise((resolve) => (release = resolve));
+    render(<Harness inProject />);
+    fireEvent.click(within(dialog()).getByRole("button", { name: "Team learnings" }));
+    fireEvent.change(await within(dialog()).findByLabelText("New team learning"), { target: { value: "Desks quote in bps." } });
+    fireEvent.click(within(dialog()).getByRole("button", { name: "Add" }));
+    await waitFor(() => expect(calls.some((c) => c.method === "POST" && c.url === "/api/projects/p1/memories")).toBe(true));
+
+    fireEvent.click(within(dialog()).getByRole("button", { name: "My memory" }));
+    await waitFor(() => expect(within(dialog()).queryByLabelText("New team learning")).toBeNull());
+    fireEvent.click(within(dialog()).getByRole("button", { name: "Team learnings" }));
+    expect(await within(dialog()).findByLabelText("New team learning")).toHaveValue("Desks quote in bps.");
+    expect(within(dialog()).getByRole("button", { name: "Add" })).toBeDisabled();
+
+    release();
+    await waitFor(() => expect(within(dialog()).getByLabelText("New team learning")).toHaveValue(""));
+    expect(calls.filter((c) => c.method === "POST" && c.url === "/api/projects/p1/memories")).toHaveLength(1);
+  });
+
+  it("keeps what was typed while a learning or an edit was saving, and never offers to save either twice", async () => {
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    holdTeamAdd = held;
+    holdTeamEdit = held;
+    render(<Harness inProject />);
+    const view = (name: string) => fireEvent.click(within(dialog()).getByRole("button", { name }));
+    view("Team learnings");
+    const fresh = await within(dialog()).findByLabelText("New team learning");
+    fireEvent.change(fresh, { target: { value: "Desks quote in bps." } });
+    view("Add");
+    fireEvent.click(await within(dialog()).findByRole("button", { name: /^Actions for “Quote spreads/ }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Edit" }));
+    fireEvent.change(within(dialog()).getByLabelText("Edit team learning"), { target: { value: "Quote every spread in bps." } });
+    view("Save");
+    await waitFor(() => expect(calls.filter((c) => c.method !== "GET")).toHaveLength(2));
+
+    view("My memory");
+    await waitFor(() => expect(within(dialog()).queryByLabelText("New team learning")).toBeNull());
+    view("Team learnings");
+    expect(await within(dialog()).findByRole("button", { name: "Saving…" })).toBeDisabled();
+    fireEvent.change(within(dialog()).getByLabelText("New team learning"), { target: { value: "And in cents." } });
+    fireEvent.change(within(dialog()).getByLabelText("Edit team learning"), { target: { value: "Quote every spread in bps, always." } });
+
+    release();
+    await waitFor(() => expect(within(dialog()).getByRole("button", { name: "Save" })).toBeEnabled());
+    expect(within(dialog()).getByLabelText("New team learning")).toHaveValue("And in cents.");
+    expect(within(dialog()).getByLabelText("Edit team learning")).toHaveValue("Quote every spread in bps, always.");
+    expect(calls.filter((c) => c.method !== "GET")).toHaveLength(2);
+  });
+
+  it("lists what an add and an edit left when they land after a look at My memory", async () => {
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    holdTeamAdd = held;
+    holdTeamEdit = held;
+    render(<Harness inProject />);
+    const view = (name: string) => fireEvent.click(within(dialog()).getByRole("button", { name }));
+    view("Team learnings");
+    fireEvent.change(await within(dialog()).findByLabelText("New team learning"), { target: { value: "Desks quote in bps." } });
+    view("Add");
+    fireEvent.click(await within(dialog()).findByRole("button", { name: /^Actions for “Quote spreads/ }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Edit" }));
+    fireEvent.change(within(dialog()).getByLabelText("Edit team learning"), { target: { value: "Quote every spread in bps." } });
+    view("Save");
+    await waitFor(() => expect(calls.filter((c) => c.method !== "GET")).toHaveLength(2));
+
+    // The list read when Team learnings opens again is from before both.
+    view("My memory");
+    await waitFor(() => expect(within(dialog()).queryByLabelText("New team learning")).toBeNull());
+    view("Team learnings");
+    expect(await within(dialog()).findByLabelText("Edit team learning")).toBeInTheDocument();
+    expect(within(dialog()).queryByText("Desks quote in bps.")).toBeNull();
+
+    release();
+    expect(await within(dialog()).findByText("Desks quote in bps.")).toBeInTheDocument();
+    expect(await within(dialog()).findByText("Quote every spread in bps.")).toBeInTheDocument();
+    expect(within(dialog()).queryByText("Quote spreads in bps.")).toBeNull();
+    expect(within(dialog()).queryByLabelText("Edit team learning")).toBeNull();
   });
 });

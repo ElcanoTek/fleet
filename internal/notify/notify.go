@@ -419,36 +419,6 @@ func (n *Notifier) ReplyToEmailEvent(ctx context.Context, to, subject, body, inR
 	})
 }
 
-// ErrDirectEmailNotConfigured is SendDirectEmail's answer when SMTP is not
-// configured for sending (no host or no From address).
-var ErrDirectEmailNotConfigured = errors.New("email is not configured (an SMTP host and a From address are required)")
-
-// SendDirectEmail sends one multipart (plain text + HTML) email to a single
-// named recipient over the configured SMTP settings, with the same per-attempt
-// timeout and bounded retry as the task-event email. Unlike Notify it ignores
-// the deployment-wide EmailTo list and the On filter: the caller chose the
-// recipient and the content (the daily owner digest, internal/ownerdigest).
-// Returns ErrDirectEmailNotConfigured when there is no SMTP host or From
-// address. The SMTP password is never placed in the message, the error, or a
-// log line; the recipient address is not logged here either.
-func (n *Notifier) SendDirectEmail(ctx context.Context, to, subject, textBody, htmlBody string) error {
-	if n == nil {
-		return ErrDirectEmailNotConfigured
-	}
-	st := n.snapshot()
-	if !st.cfg.DirectEmailConfigured() {
-		return ErrDirectEmailNotConfigured
-	}
-	to = strings.TrimSpace(to)
-	if to == "" || strings.ContainsAny(to, "\r\n") {
-		return fmt.Errorf("direct email: invalid recipient")
-	}
-	msg := renderMultipart(st.cfg.SMTPFrom, to, subject, textBody, htmlBody)
-	return retry(ctx, st.cfg, func(ctx context.Context) error {
-		return sendRaw(ctx, st.cfg, []string{to}, msg)
-	})
-}
-
 // sendRaw delivers pre-rendered message bytes to the envelope recipients over
 // SMTP with STARTTLS when the server advertises it (see deliver). The SMTP
 // password is read from the host config and handed to smtp.PlainAuth; it is

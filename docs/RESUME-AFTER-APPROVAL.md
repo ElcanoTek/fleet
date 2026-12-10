@@ -185,7 +185,10 @@ agent_policy:
    The claim copies the administrator onto the resume row (`sender_email`),
    and the drain gives the turn the administrator, so it runs as the
    message's own turn did: Manual approvals, no session approvals, unattended
-   (no optional connectors, no show_ui countdown, no Autonomous note). Its own
+   (no optional connectors, no show_ui countdown, no Autonomous note). It is
+   not a patrol's resume even in a chat with a patrol or timer
+   (`isPatrolOrPatrolResume`), so an email to the owner alone stages a card,
+   and its cards arm a resume only for a `critical_tool_resume` tool. Its own
    cards record the administrator again, so the chain stays clamped. Without
    this the continuation ran in the owner's Auto or Autonomous mode while
    carrying on the administrator's instructions.

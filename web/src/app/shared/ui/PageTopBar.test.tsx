@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { PageTopBar } from "./PageTopBar";
+import { PageTopBar, TopBarButton } from "./PageTopBar";
 
 describe("PageTopBar support contact", () => {
   it("omits the support button when no support contact is configured", () => {
@@ -91,5 +91,29 @@ describe("PageTopBar support contact", () => {
     expect(screen.getByTestId("support-contact-copy").textContent).toBe(
       "Copy email",
     );
+  });
+});
+
+describe("TopBarButton", () => {
+  // Whether the bar has room for the word is measured in a browser
+  // (e2e/mocked/layout-top-bar.spec.ts); jsdom lays nothing out, so the bar
+  // here always shows the word.
+  it("is named by its word, shows it, and has no tooltip while the word shows", () => {
+    const onClick = vi.fn();
+    render(
+      <PageTopBar
+        title="Patrols"
+        onMenu={() => {}}
+        actions={<TopBarButton icon="plus" label="New patrol" aria-expanded={false} onClick={onClick} />}
+      />,
+    );
+    const button = screen.getByRole("button", { name: "New patrol" });
+    expect(button).toHaveTextContent("New patrol");
+    expect(button).toHaveAttribute("type", "button");
+    expect(button).toHaveAttribute("aria-expanded", "false");
+    expect(button).not.toHaveAttribute("data-tip-bottom");
+    expect(screen.getByTestId("page-top-bar")).not.toHaveAttribute("data-compact");
+    fireEvent.click(button);
+    expect(onClick).toHaveBeenCalledTimes(1);
   });
 });

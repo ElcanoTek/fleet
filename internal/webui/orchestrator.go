@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"strings"
 	"unicode/utf16"
+
+	"github.com/ElcanoTek/fleet/internal/cronzone"
 )
 
 // Discuss-a-run digest bounds.
@@ -76,7 +78,7 @@ func formatDigest(task discussTask, log discussLog) string {
 		// The cron alone is a different time of day in every zone: name the
 		// task's, unless an inline CRON_TZ=/TZ= prefix already names the one
 		// it fires in (as `fleet sched task list` prints it).
-		if tz := deref(task.Timezone); tz != "" && !strings.HasPrefix(v, "CRON_TZ=") && !strings.HasPrefix(v, "TZ=") {
+		if tz, _, fromPrefix := cronzone.FiresIn(v, deref(task.Timezone)); tz != "" && !fromPrefix {
 			v += " (time zone " + tz + ")"
 		}
 		add("- Recurrence: " + v)
