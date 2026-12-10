@@ -474,3 +474,76 @@ func TestCopyEntryBetweenRefusesAnExistingDestination(t *testing.T) {
 		t.Errorf("the file was written through the link: %q", b)
 	}
 }
+
+// TestTransferCancelsAnInputTheQueueHasPickedUp: Carol takes part in Alice's
+// Multiplayer chat and has a message waiting behind a turn that has just
+// ended. The drain claims it ('running' under a claim placeholder, with no
+// turn registered yet) and Alice transfers the chat to Carol in that window,
+// before the launch has loaded the chat or while it prepares the turn. No
+// turn is running, so the transfer goes through; the message Carol queued as
+// a participant must not then start on her connectors, as the owner's, after
+// a transfer that promised nothing would run until she starts it. It is
+// cancelled and no turn runs.
+func TestTransferCancelsAnInputTheQueueHasPickedUp(t *testing.T) {
+	const alice, carol = "alice@x.com", "carol@x.com"
+	for _, when := range []string{"before the launch loads the chat", "while the launch prepares the turn"} {
+		t.Run(when, func(t *testing.T) {
+			t.Setenv("FLEET_WORKSPACE_ROOT", t.TempDir())
+			s := serverFixture(t)
+			seedUsers(t, s, alice, carol)
+			ctx := t.Context()
+			conv, err := s.store.CreateConversation(ctx, alice, "Deals", "victoria", "openrouter/auto", false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.store.SetConversationMultiplayer(ctx, alice, conv.ID, true, []string{carol}, nil); err != nil {
+				t.Fatal(err)
+			}
+			eng := &gatedEngine{started: make(chan struct{}, 4), release: make(chan struct{}, 4)}
+			s.agent = eng
+			t.Cleanup(func() { eng.release <- struct{}{} })
+			if _, _, err := s.store.EnqueueInput(ctx, store.InputQueueRow{
+				ID: "q-carol", ConversationID: conv.ID, UserEmail: carol, ClientInputID: "cli-q-carol",
+				Message: "carol's next", Attachments: "[]", Mode: store.InputModeQueued,
+			}); err != nil {
+				t.Fatal(err)
+			}
+			transfer := func() {
+				t.Helper()
+				w := do(t, s.Routes(), http.MethodPost, "/conversations/"+conv.ID+"/transfer", map[string]any{"to_email": carol}, alice)
+				if w.Code != http.StatusOK {
+					t.Fatalf("transfer with no turn running = %d: %s", w.Code, w.Body.String())
+				}
+			}
+
+			var launched bool
+			if when == "before the launch loads the chat" {
+				row, err := s.store.ClaimNextQueuedInput(ctx, conv.ID, store.ClaimTurnPrefix+"drain")
+				if err != nil || row == nil {
+					t.Fatalf("claim: row=%v err=%v", row, err)
+				}
+				transfer()
+				launched = s.launchQueuedTurn(conv.ID, row)
+			} else {
+				pause, done := launchPausedInPrep(t, s, conv.ID)
+				transfer()
+				close(pause.proceed)
+				select {
+				case launched = <-done:
+				case <-time.After(5 * time.Second):
+					t.Fatal("launchQueuedTurn did not return")
+				}
+			}
+			if !launched {
+				t.Fatal("launchQueuedTurn reported a lost registerTurn race; no turn was running")
+			}
+			time.Sleep(150 * time.Millisecond)
+			if n := eng.turns.Load(); n != 0 {
+				t.Fatalf("the input claimed before the transfer started %d turn(s) after it", n)
+			}
+			if got, err := s.store.LookupInput(ctx, conv.ID, "cli-q-carol"); err != nil || got == nil || got.State != store.InputStateCancelled {
+				t.Fatalf("claimed input after the transfer = %+v (err %v), want cancelled", got, err)
+			}
+		})
+	}
+}
