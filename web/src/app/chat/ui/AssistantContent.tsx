@@ -11,9 +11,10 @@ import { getLanguage } from "@/app/lib/i18n";
 // (including the markdown unit tests) keep working.
 
 import type { ReactElement, ReactNode } from "react";
-import { Children, isValidElement, memo, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { Children, isValidElement, memo, useContext, useMemo, useState } from "react";
 import ReactMarkdown, { defaultUrlTransform, type Components } from "react-markdown";
 import { MODEL_MARKDOWN_PLUGINS } from "@/app/shared/lib/markdownPlugins";
+import { ScrollRegion } from "@/app/shared/ui/ScrollRegion";
 import { CopyButton } from "./ChatChips";
 import { DiffBlock } from "./DiffBlock";
 import { isUnifiedDiff } from "@/app/lib/diffUtils";
@@ -107,54 +108,6 @@ export function renderAssistantContent(
   conversationId: string | null = null,
 ): ReactNode {
   return <AssistantMarkdown content={content} isStreaming={isStreaming} conversationId={conversationId} />;
-}
-
-// ScrollRegion is a block that scrolls sideways when its content is too wide
-// (a code block's long line, a many-column table). While it overflows it is a
-// keyboard stop with a name, so the hidden part can be reached with the arrow
-// keys; while everything fits it is not a stop, so a reply full of short code
-// blocks does not fill the Tab order with places where nothing happens.
-// Module-level on purpose: see the note on `components` below.
-function ScrollRegion({
-  as: Tag,
-  className,
-  label,
-  children,
-}: {
-  as: "div" | "pre";
-  className: string;
-  label: string;
-  children: ReactNode;
-}) {
-  const ref = useRef<HTMLDivElement | null>(null);
-  // One element type for the JSX below; the tag itself is still `as`.
-  const Region = Tag as "div";
-  const [overflows, setOverflows] = useState(false);
-  useEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    const check = () => setOverflows(el.scrollWidth > el.clientWidth + 1);
-    check();
-    if (typeof ResizeObserver === "undefined") return;
-    // The box and its content: streamed text widens the content without
-    // resizing the box that scrolls it.
-    const observer = new ResizeObserver(check);
-    observer.observe(el);
-    if (el.firstElementChild) observer.observe(el.firstElementChild);
-    return () => observer.disconnect();
-  }, []);
-  return (
-    <Region
-      ref={ref}
-      className={className}
-      // A group, not a region: a region is a page landmark, and a reply with
-      // three wide code blocks would add three landmarks of the same name to
-      // a screen reader's list.
-      {...(overflows ? { tabIndex: 0, role: "group", "aria-label": label } : {})}
-    >
-      {children}
-    </Region>
-  );
 }
 
 const AssistantMarkdown = memo(function AssistantMarkdown({

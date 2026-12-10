@@ -173,3 +173,42 @@ for (const scheme of ["light", "dark"] as const) {
     });
   });
 }
+
+// The keyboard shortcuts overlay ("?") over /chat. Two things went wrong
+// there that only a rendered page shows: each shortcut's key chips carried an
+// aria-label on a plain <kbd>, an element with no role, where ARIA prohibits
+// the attribute and most screen readers ignore it (axe aria-prohibited-attr);
+// and the list scrolled with nothing in it a keyboard could reach, so a
+// keyboard user could not scroll it (axe scrollable-region-focusable). Both
+// rules are in the WCAG A set this file runs. The list overflows on a desktop
+// window and on a phone, so both widths are checked, in each colour scheme
+// and each interface language (the spoken key names are translated).
+test.describe("keyboard shortcuts overlay", () => {
+  const widths = [
+    { name: "desktop", viewport: { width: 1280, height: 720 } },
+    { name: "phone", viewport: { width: 390, height: 844 } },
+  ];
+  for (const scheme of ["light", "dark"] as const) {
+    for (const width of widths) {
+      test.describe(`${scheme} theme, ${width.name}`, () => {
+        test.use({ colorScheme: scheme, viewport: width.viewport });
+
+        for (const lang of ["en", "es", "pt"]) {
+          test(`${lang}: the overlay over /chat has no axe violations`, async ({ page, context }) => {
+            await loginViaCookie(context);
+            await mockChatBoot(page);
+            await page.goto(`/chat?lang=${lang}`);
+            await expect(page.locator("html")).toHaveAttribute("lang", lang);
+            await expect(page.getByTestId("nav-to-patrols")).toBeAttached({ timeout: 15_000 });
+            await page.keyboard.press("?");
+            const list = page.getByTestId("shortcuts-list");
+            await expect(list).toBeVisible();
+            // The case this guards: a list taller than its box.
+            expect(await list.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
+            await expectNoViolations(page);
+          });
+        }
+      });
+    }
+  }
+});

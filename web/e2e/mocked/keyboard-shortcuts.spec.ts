@@ -52,6 +52,38 @@ test("the sidebar shortcuts button opens the overlay (mouse equivalent)", async 
   await expect(page.getByTestId("shortcuts-overlay")).toBeHidden();
 });
 
+// Nothing in the shortcut list takes the focus, so while the list is taller
+// than its box the box itself is a Tab stop: without one, a keyboard could not
+// scroll to the rows below the fold. A list short enough to fit is no stop.
+test("a keyboard reaches the shortcut list while it scrolls, and scrolls it", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 640 });
+  await mockChatBoot(page);
+  await page.goto("/chat");
+  await page.getByRole("heading", { name: /what can i help with/i }).waitFor({ timeout: 15_000 });
+
+  await page.keyboard.press("?");
+  const filter = page.getByTestId("shortcuts-filter");
+  await expect(filter).toBeFocused();
+  // The rows' screen-reader text stays inside the box that scrolls: placed
+  // against the panel, it made the clipped panel taller than it is.
+  const panel = page.getByTestId("shortcuts-overlay");
+  expect(await panel.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeLessThanOrEqual(1);
+  await expect(page.getByTestId("shortcuts-list")).toHaveAttribute("tabindex", "0");
+  await page.keyboard.press("Tab");
+  const list = page.getByRole("group", { name: "Shortcut list" });
+  await expect(list).toBeFocused();
+  expect(await list.evaluate((el) => el.scrollTop)).toBe(0);
+  await page.keyboard.press("End");
+  await expect.poll(() => list.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+
+  // Filtered to one row, the list fits: Tab goes from the filter round to Close.
+  await filter.fill("newline");
+  await expect(page.getByTestId("shortcut-row")).toHaveCount(1);
+  await expect(page.getByTestId("shortcuts-list")).not.toHaveAttribute("tabindex");
+  await page.keyboard.press("Tab");
+  await expect(page.getByTestId("shortcuts-close")).toBeFocused();
+});
+
 test("j / k move the conversation focus cursor through the visible list", async ({ page }) => {
   await mockChatBoot(page, {
     conversations: [
