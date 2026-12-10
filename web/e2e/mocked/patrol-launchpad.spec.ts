@@ -189,7 +189,7 @@ test("the Launchpad works by keyboard alone, and the focus never leaves it", asy
   await axe("why");
   await tabTo(next);
   await press("Enter");
-  await expectHeading("Five steps, about two minutes");
+  await expectHeading("5 more steps");
   await axe("welcome");
   await tabTo(next);
   await press("Enter");
