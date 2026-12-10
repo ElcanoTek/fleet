@@ -193,6 +193,36 @@ describe("a chat_patrol approval card", () => {
   });
 });
 
+describe("a chat_patrol update that gives the patrol's instructions again", () => {
+  // Applied or settled, the card has no schedules to compare with (they may
+  // already show the change): it gives the plain label, so approving an
+  // unchanged card does not make it read "New instructions".
+  it("says they are unchanged while it waits, and keeps a plain label once approved", async () => {
+    const fetchMock = mockBackend({
+      conversations: [conv("conv-a", "Deal watch")],
+      schedules: [patrol("0 * * * *")],
+      patrol: { action: "update", kind: "patrol", schedule_id: "sched-1", cron: "0 */2 * * *", prompt: "check the deals" },
+    });
+    render(<ChatExperience initialUserEmail="user@example.com" />);
+    const card = await screen.findByTestId("generic-action-card");
+    expect(within(card).getByTestId("approval-card-instructions")).toHaveTextContent("Each run (unchanged)");
+
+    fireEvent.click(within(card).getByRole("button", { name: "Approve" }));
+    await waitFor(() =>
+      expect(
+        fetchMock.mock.calls.filter(
+          ([u, init]) => String(u) === "/api/conversations/conv-a/approvals/ap-1" && init?.method === "POST",
+        ),
+      ).toHaveLength(1),
+    );
+    await waitFor(() => expect(within(screen.getByTestId("generic-action-card")).queryByRole("button", { name: "Approve" })).toBeNull());
+    const instructions = within(screen.getByTestId("generic-action-card")).getByTestId("approval-card-instructions");
+    expect(instructions).toHaveTextContent("Each run");
+    expect(instructions).not.toHaveTextContent("unchanged");
+    expect(instructions).not.toHaveTextContent("New instructions");
+  });
+});
+
 describe("a chat_patrol create in a chat that already has the person's patrol", () => {
   it("reads as a change of that patrol, since approving changes it in place", async () => {
     mockBackend({

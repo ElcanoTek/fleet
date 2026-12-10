@@ -276,9 +276,29 @@ describe("a chat_patrol card with a long name or long instructions", () => {
       chatPatrolCard({ action: "update", schedule_id: "cs-1", prompt: cut, prompt_sha256: SAME }, [patrolWith(timer)]).instructions?.label,
     ).toBe("Instructions (unchanged)");
     expect(update(SAME, timer)?.label).toBe("Each run (unchanged)"); // the update makes it a patrol
-    // Short instructions without digests compare as text; an update it cannot place says new.
+    // A patrol the update makes a timer: the same instructions, for its one run.
+    expect(
+      chatPatrolCard({ action: "update", schedule_id: "cs-1", duration_seconds: 1800, prompt: cut, prompt_sha256: SAME }, [patrolWith()]).instructions,
+    ).toEqual({ label: "Instructions (unchanged)", text: cut });
+    // Short instructions without digests compare as text.
     expect(chatPatrolCard({ action: "update", prompt: "Check pacing." }, [live({})]).instructions?.label).toBe("Each run (unchanged)");
-    expect(chatPatrolCard({ action: "update", prompt: "Check pacing." }, null).instructions?.label).toBe("New instructions");
+  });
+
+  // Once the card is being applied or is settled, the page passes no
+  // schedules (they may already show the change), so whether the
+  // instructions change is not known: the label is the plain one, and
+  // approving an unchanged card does not make it read "New instructions".
+  it("an update without its schedule (applied, settled or not placed) gives the plain label", () => {
+    const call = { action: "update" as const, schedule_id: "cs-1", cron: "0 */2 * * *", prompt: cut, prompt_sha256: SAME };
+    expect(chatPatrolCard(call, [patrolWith()]).instructions?.label).toBe("Each run (unchanged)");
+    expect(chatPatrolCard(call, null).instructions).toEqual({ label: "Each run", text: cut });
+    expect(chatPatrolCard({ action: "update", duration_seconds: 600, prompt: "Check." }, null).instructions?.label).toBe("Instructions");
+    // Neither a cadence nor a timer: the kind is not known either.
+    expect(chatPatrolCard({ action: "update", prompt: "Check." }, null).instructions?.label).toBe("Instructions");
+    // Two live schedules and no id: the card cannot place the update.
+    expect(chatPatrolCard({ action: "update", cron: "0 9 * * *", prompt: "Check." }, [live({}), live({ id: "cs-2" })]).instructions?.label).toBe(
+      "Each run",
+    );
   });
 
   it("without the digests (a card staged before them), compares the text as before", () => {

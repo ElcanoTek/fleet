@@ -266,14 +266,23 @@ export function chatPatrolCard(p: ChatPatrolSummary, schedules: readonly ChatSch
   } else if (paused) {
     card.footer = tr("It stays paused after you approve.");
   }
-  // Instructions the update gives again are said to be unchanged, decided on
-  // the whole text as the replace card decides it. What a timer is given is
-  // not "each run".
+  // The instructions: unchanged when the update gives the schedule's own
+  // again (decided on the whole text, as the replace card decides it), new
+  // when they differ from them. Without the schedule (an update the card
+  // cannot place, or a card being applied or settled, when the schedules may
+  // already show the change) neither is known, so the label is the plain one:
+  // approving does not turn "unchanged" into "new". What a timer is given is
+  // not "each run"; when the kind is not known either, "Instructions".
   let instructions: ChatPatrolCardView["instructions"];
   if (p.prompt) {
-    const unchanged = target ? sameValue(p.prompt, p.prompt_sha256, target.prompt, target.prompt_sha256) : false;
-    const timerAfter = toTimer || (targetTimer && !toPatrol);
-    const label = !unchanged ? tr("New instructions") : timerAfter ? tr("Instructions (unchanged)") : tr("Each run (unchanged)");
+    let label: string;
+    if (!target) {
+      label = toPatrol ? tr("Each run") : tr("Instructions");
+    } else if (sameValue(p.prompt, p.prompt_sha256, target.prompt, target.prompt_sha256)) {
+      label = toTimer || (targetTimer && !toPatrol) ? tr("Instructions (unchanged)") : tr("Each run (unchanged)");
+    } else {
+      label = tr("New instructions");
+    }
     instructions = { label, text: p.prompt };
   }
   return { card, instructions };

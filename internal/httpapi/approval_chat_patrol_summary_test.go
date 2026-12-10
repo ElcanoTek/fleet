@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"unicode/utf8"
+
+	"github.com/ElcanoTek/fleet/internal/store"
 )
 
 // wholeSHA is the hex sha256 of a whole value, the digest a chat_patrol card
@@ -125,6 +127,25 @@ func TestSummarizeChatPatrolInput(t *testing.T) {
 	}
 }
 
+// patrolUpdatedEvent is the last patrol.updated event buf holds, as the page
+// receives it.
+func patrolUpdatedEvent(t *testing.T, buf *turnBuffer) map[string]any {
+	t.Helper()
+	buf.mu.Lock()
+	var data []byte
+	for _, ev := range buf.events {
+		if ev.Name == "patrol.updated" {
+			data = ev.Data
+		}
+	}
+	buf.mu.Unlock()
+	var out map[string]any
+	if err := json.Unmarshal(data, &out); err != nil {
+		t.Fatalf("no patrol.updated event: %v", err)
+	}
+	return out
+}
+
 // patrolCardFor is summary.patrol of a chat_patrol call with args, through
 // JSON as the card receives it.
 func patrolCardFor(t *testing.T, args map[string]any) map[string]any {
@@ -200,26 +221,60 @@ func TestChatPatrolCardTellsLongValuesByTheirWholeText(t *testing.T) {
 		}
 		return out
 	}
-	path := "/conversations/" + conv.ID + "/schedules"
-	created := do(http.MethodPost, path, map[string]any{"title": longTitle, "prompt": long, "cron": "0 9 * * *", "timezone": "UTC"})
-	listed := do(http.MethodGet, path, nil)
-	var schedID, schedTitleSHA, schedPromptSHA string
-	for name, resp := range map[string]map[string]any{"create": created, "list": listed} {
-		list, _ := resp["schedules"].([]any)
-		if len(list) != 1 {
-			t.Fatalf("%s: schedules = %v", name, resp["schedules"])
+	// Every list of schedules the page reads carries each one's digests: the
+	// schedules routes (create, list, patch, run-now, delete), the
+	// conversation, and the patrol.updated event. Two schedules, so the list a
+	// delete answers with is not empty.
+	srv.chatSchedules = &fakeChatScheduleEngine{st: st, srv: srv}
+	digests := func(site string, raw any) []map[string]any {
+		t.Helper()
+		list, _ := raw.([]any)
+		if len(list) == 0 {
+			t.Fatalf("%s: schedules = %v", site, raw)
 		}
-		sc, _ := list[0].(map[string]any)
-		if sc["prompt"] != long || sc["title"] != longTitle {
-			t.Fatalf("%s: the page reads the schedule's whole values, got title %q", name, sc["title"])
+		out := make([]map[string]any, 0, len(list))
+		for _, item := range list {
+			sc, _ := item.(map[string]any)
+			title, _ := sc["title"].(string)
+			prompt, _ := sc["prompt"].(string)
+			if sc["title_sha256"] != wholeSHA(title) || sc["prompt_sha256"] != wholeSHA(prompt) {
+				t.Fatalf("%s: schedule %v carries digests %v / %v, want those of its whole name and instructions",
+					site, sc["id"], sc["title_sha256"], sc["prompt_sha256"])
+			}
+			out = append(out, sc)
 		}
-		if sc["prompt_sha256"] != wholeSHA(long) || sc["title_sha256"] != wholeSHA(longTitle) {
-			t.Fatalf("%s: schedule digests = %v / %v, want those of its whole name and instructions", name, sc["title_sha256"], sc["prompt_sha256"])
-		}
-		schedID, _ = sc["id"].(string)
-		schedTitleSHA, _ = sc["title_sha256"].(string)
-		schedPromptSHA, _ = sc["prompt_sha256"].(string)
+		return out
 	}
+	path := "/conversations/" + conv.ID + "/schedules"
+	digests("create", do(http.MethodPost, path, map[string]any{"title": longTitle, "prompt": long, "cron": "0 9 * * *", "timezone": "UTC"})["schedules"])
+	// The fake store gives every schedule it creates the same id: the second
+	// goes in directly.
+	const secondID = "sched-2"
+	st.mu.Lock()
+	st.schedules[secondID] = store.ChatSchedule{
+		ID: secondID, ConversationID: conv.ID, UserEmail: user, Title: "Backfill", Prompt: "Check the backfill.",
+		Kind: store.ChatScheduleKindPatrol, CronExpr: "0 12 * * *", Timezone: "UTC", Status: store.ChatScheduleStatusActive,
+	}
+	st.mu.Unlock()
+	var schedID, schedTitleSHA, schedPromptSHA string
+	for _, sc := range digests("list", do(http.MethodGet, path, nil)["schedules"]) {
+		// The page reads the schedule's whole values.
+		if sc["prompt"] == long && sc["title"] == longTitle {
+			schedID, _ = sc["id"].(string)
+			schedTitleSHA, _ = sc["title_sha256"].(string)
+			schedPromptSHA, _ = sc["prompt_sha256"].(string)
+		}
+	}
+	if schedID == "" {
+		t.Fatal("the list does not hold the schedule whole")
+	}
+	digests("conversation", do(http.MethodGet, "/conversations/"+conv.ID, nil)["schedules"])
+	digests("patch", do(http.MethodPatch, path+"/"+secondID, map[string]any{"action": "pause"})["schedules"])
+	digests("run-now", do(http.MethodPost, path+"/"+schedID+"/run-now", map[string]any{})["schedules"])
+	buf := newTurnBuffer(conv.ID, "turn-1")
+	srv.emitPatrolUpdate(context.Background(), user, conv.ID, buf, false, store.ConversationApprovalManual)
+	digests("patrol.updated", patrolUpdatedEvent(t, buf)["schedules"])
+	digests("delete", do(http.MethodDelete, path+"/"+secondID, nil)["schedules"])
 
 	for _, action := range []string{"create", "update"} {
 		t.Run(action, func(t *testing.T) {
