@@ -1678,21 +1678,34 @@ describe("PatrolLaunchpad keyboard and focus", () => {
     mockApi();
     window.sessionStorage.setItem(progressItem(), JSON.stringify({ step: "tools" }));
     render(<PatrolLaunchpad onClose={() => {}} />);
-    await screen.findByTestId("launchpad-step-tools");
-    const flush = () => new Promise<void>((r) => setTimeout(r, 0));
-    await flush();
+    // The step as it stays, its tools listed: a list that lands later takes
+    // the "Loading your tools…" line away, a removal of its own.
+    await screen.findByTestId("launchpad-tool-gmail");
+    // Changes the dialog and waits on a MutationObserver of its own: the await
+    // resumes only after every observer of the change has run (DialogShell's,
+    // the Launchpad's). All of it is microtasks, so no timer or frame comes
+    // between. Never a timer: at the next frame DialogShell's own rescue
+    // (focusRescue.ts) puts a focus left on the page back on the panel, and
+    // on a busy runner that frame can come before a setTimeout(0).
+    const change = (mutate: () => void) =>
+      new Promise<void>((resolve) => {
+        const seen = new MutationObserver(() => {
+          seen.disconnect();
+          resolve();
+        });
+        seen.observe(panel(), { childList: true, subtree: true });
+        mutate();
+      });
     // The focus on the page for another reason (a click on nothing in
     // particular): something added to the dialog does not move it.
     (document.activeElement as HTMLElement | null)?.blur();
     const extra = document.createElement("span");
-    panel().appendChild(extra);
-    await flush();
+    await change(() => panel().appendChild(extra));
     expect(document.activeElement).toBe(document.body);
     // Something removed does, without a scroll.
     const focus = vi.spyOn(HTMLElement.prototype, "focus");
     try {
-      extra.remove();
-      await flush();
+      await change(() => extra.remove());
       expectOnHeading("Hook up your tools");
       expect(focus).toHaveBeenLastCalledWith({ preventScroll: true });
     } finally {
