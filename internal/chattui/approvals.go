@@ -205,6 +205,12 @@ func formatApprovalSummary(tool string, summary any) string {
 		when := "runs as soon as a worker is free"
 		if cron := strField(m, "cron"); cron != "" {
 			when = "cron " + cron
+			// The zone the task will be saved with, as `fleet sched task
+			// list` prints it: the same cron is a different time of day in
+			// every zone. A CRON_TZ=/TZ= prefix already names its own.
+			if zone := strField(m, "timezone"); zone != "" && !strings.HasPrefix(cron, "CRON_TZ=") && !strings.HasPrefix(cron, "TZ=") {
+				when += " " + zone
+			}
 			if n, ok := runsPerMonth(m["runs_per_month"]); ok {
 				if n >= croncount.CountCap {
 					// At the cap the count is a floor, not an estimate — the

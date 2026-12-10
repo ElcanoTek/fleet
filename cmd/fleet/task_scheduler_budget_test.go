@@ -201,6 +201,43 @@ func TestTaskSchedulerProvider_CarriesConnectors(t *testing.T) {
 	}
 }
 
+// TestTaskSchedulerProvider_SavesAndReportsTheCardsZone: FU-12 (QA #2102).
+// The schedule_task card names the zone the server snapshotted
+// (storage.TaskTimezoneFor("")); the seam creates the task in that zone and
+// reports the zone it was saved with, which the confirmation names. A card
+// staged before the snapshot existed sends none and gets the default.
+func TestTaskSchedulerProvider_SavesAndReportsTheCardsZone(t *testing.T) {
+	t.Parallel()
+
+	store := storage.New()
+	store.SetDatabase(fleetdb.SchedDB(t))
+	store.SetDefaultTaskTimezone("America/Sao_Paulo")
+	provider := taskSchedulerProvider(store, budget.New(budget.Config{Store: store, Now: time.Now}))
+
+	for _, tc := range []struct{ name, requested, want string }{
+		{"the zone the card named", store.TaskTimezoneFor(""), "America/Sao_Paulo"},
+		{"a legacy card with none gets the default", "", "America/Sao_Paulo"},
+		{"a zone that does not load is saved as UTC, and said", "Mars/Olympus_Mons", "UTC"},
+	} {
+		res, err := provider(context.Background(), httpapi.TaskScheduleRequest{
+			Prompt:      "weekday digest",
+			Cron:        "0 9 * * 1-5",
+			Timezone:    tc.requested,
+			RequestedBy: "bob@example.com",
+		})
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		created, err := store.GetTask(uuid.MustParse(res.ID))
+		if err != nil || created == nil {
+			t.Fatalf("%s: GetTask: %v", tc.name, err)
+		}
+		if created.Timezone != tc.want || res.Timezone != tc.want {
+			t.Errorf("%s: saved %q, reported %q, want %q", tc.name, created.Timezone, res.Timezone, tc.want)
+		}
+	}
+}
+
 // TestTaskSchedulerProvider_NamesTheCronProblem: a cron the person edited on
 // the chat schedule_task approval card reaches the task store through this
 // seam, and a refusal says what is wrong with it, in the task API's words.

@@ -138,6 +138,13 @@ func (s *Storage) SetTimezone(timezone string) {
 // UTC. Mirrors the HTTP handler's defaultTaskTimezone so both create paths agree.
 func (s *Storage) SetDefaultTaskTimezone(timezone string) {
 	s.defaultTaskTZ = strings.TrimSpace(timezone)
+	// Said once here: the chat schedule_task path resolves the zone up front
+	// (TaskTimezoneFor), so the enqueue's own warning no longer fires for it.
+	if s.defaultTaskTZ != "" {
+		if _, err := time.LoadLocation(s.defaultTaskTZ); err != nil {
+			slog.Warn("default task timezone does not load; a task created without a zone through chat or the task tool is saved in UTC", "timezone", s.defaultTaskTZ, "err", err)
+		}
+	}
 }
 
 // resolveTaskTimezone defaults an empty tc.Timezone to the configured
@@ -149,13 +156,7 @@ func (s *Storage) SetDefaultTaskTimezone(timezone string) {
 // caller is an already-authorized run and we prefer a scheduled task in UTC over
 // a dropped one).
 func (s *Storage) resolveTaskTimezone(ctx context.Context, tc *models.TaskCreate) *time.Location {
-	tzName := strings.TrimSpace(tc.Timezone)
-	if tzName == "" {
-		tzName = s.defaultTaskTZ
-	}
-	if tzName == "" {
-		tzName = "UTC"
-	}
+	tzName := s.requestedTaskTimezone(tc.Timezone)
 	loc, err := time.LoadLocation(tzName)
 	if err != nil {
 		logging.From(ctx).Warn("EnqueueTask: invalid timezone, using UTC", "timezone", tzName, "err", err)
@@ -164,6 +165,32 @@ func (s *Storage) resolveTaskTimezone(ctx context.Context, tc *models.TaskCreate
 	}
 	tc.Timezone = tzName
 	return loc
+}
+
+// requestedTaskTimezone is the zone name an enqueue naming requested asks
+// for: requested itself, else the configured default, else UTC.
+func (s *Storage) requestedTaskTimezone(requested string) string {
+	if tzName := strings.TrimSpace(requested); tzName != "" {
+		return tzName
+	}
+	if s.defaultTaskTZ != "" {
+		return s.defaultTaskTZ
+	}
+	return "UTC"
+}
+
+// TaskTimezoneFor is the zone EnqueueTask saves a task with when its create
+// names requested ("" for none): requested, else the configured default
+// (FLEET_DEFAULT_TIMEZONE), else UTC, and UTC for a name that does not load.
+// It is resolveTaskTimezone's answer without the enqueue, so a caller can say
+// which zone a task's cron will be read in before the task exists (the chat
+// schedule_task card) and after (its confirmation).
+func (s *Storage) TaskTimezoneFor(requested string) string {
+	tzName := s.requestedTaskTimezone(requested)
+	if _, err := time.LoadLocation(tzName); err != nil {
+		return "UTC"
+	}
+	return tzName
 }
 
 // Location returns the configured timezone location for scheduling.

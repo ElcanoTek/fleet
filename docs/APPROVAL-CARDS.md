@@ -147,6 +147,44 @@ the failure that used to surface only as a self-audit abort on the first run.
 The chat confirmation after approval repeats the connector list. Cards staged
 before the snapshot existed carry no keys and render the warning.
 
+## The schedule card names the task's time zone
+
+A cron at a time of day is a different moment in every zone, and a task made
+from chat names none, so the scheduler saves it in its default zone
+(`FLEET_DEFAULT_TIMEZONE`, else UTC; UTC also when the setting does not load).
+The chat server used not to know that zone, so the card said "in the
+workspace's default time zone" and the model, which never learned it either,
+told the person "every weekday at 9:00" with no zone at all.
+
+- **One answer, from the scheduler.** `storage.TaskTimezoneFor("")` is the zone
+  an enqueue without a zone saves (the same resolution `EnqueueTask` applies).
+  `cmd/fleet` hands it to the chat server (`httpapi.WithTaskTimezone`); httpapi
+  reads no scheduler setting of its own.
+- **Snapshotted with the card.** Like the connectors, the stager writes it into
+  the staged args as `timezone` (overwriting anything the model put there: the
+  tool schema has no zone), the summary sends it for a recurring task, and
+  approval creates the task in that zone. So the card names the zone its task
+  is really saved with, even if the setting changes before someone approves.
+- **The card** names it beside a cadence at a time of day ("Recurring · At
+  09:00, Monday through Friday in America/Sao_Paulo (cron 0 9 * * 1-5)"), by
+  the rule of `cadenceZone` (an interval such as every 30 minutes names none),
+  and a cron with an inline `CRON_TZ=` prefix names the prefix's zone
+  (`cronInZone`), as the task board does. The zone may break after its slashes
+  (`ZoneName`). A card staged before the snapshot existed still says "in the
+  workspace's default time zone", which is the zone its task gets.
+- **The model** learns the zone twice: the staging result says which zone the
+  cron is read in and tells it to name that zone when it says when the task
+  runs (`agentcore.TaskZoneReporter`), and the confirmation after approval says
+  `Schedule: recurring (cron "0 9 * * 1-5", time zone America/Sao_Paulo)`. A
+  `manage_tasks` schedule change reports each task's zone the same way
+  ("schedule 0 10 * * 1-5 (time zone America/Sao_Paulo)"), and the terminal
+  client prints the zone after the cron, as `fleet sched task list` does.
+- **Not covered:** the `schedule_task` tool description still names no zone
+  (it is the same text on every deployment), so the model learns the zone when
+  the card is staged, not before it writes the cron. The headless `create_task`
+  tool's result does not name the zone of a recurring follow-up either. A
+  default of `Local` is named as "Local" (a separate follow-up).
+
 ## Resolved cards survive reload
 
 The conversation GET used to return only *pending* approvals, so every

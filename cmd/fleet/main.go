@@ -712,6 +712,9 @@ func run() error {
 	// seam carries the budget gate so scheduling from chat cannot bypass a
 	// budget that would refuse the same user on POST /tasks (#601 part 2).
 	chatOpts = append(chatOpts, httpapi.WithTaskScheduler(taskSchedulerProvider(schedStorage, budgetEnforcer)))
+	// The zone such a task is saved with, as the scheduler resolves it, so the
+	// schedule_task card names the zone its cron will be read in.
+	chatOpts = append(chatOpts, httpapi.WithTaskTimezone(schedStorage.TaskTimezoneFor("")))
 	chatOpts = append(chatOpts, httpapi.WithTaskManager(taskManagerProvider(schedStorage)))
 	chatOpts = append(chatOpts, httpapi.WithTaskModelRollout(schedStorage.RolloutTaskModels))
 	chatOpts = append(chatOpts, httpapi.WithSchedPing(schedStorage.DB().Ping))

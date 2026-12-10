@@ -904,6 +904,8 @@ func (s *Server) runStagedScheduleTask(ctx context.Context, approval *store.Appr
 		// The connectors this conversation had enabled when the card was staged
 		// (ADR-0068) — the card showed them, the task gets them.
 		Connectors: p.Connectors,
+		// The same for the zone the card named.
+		Timezone: strings.TrimSpace(p.Timezone),
 		// The approving user is the budget principal for this create (#601
 		// part 2) — the seam refuses when their rolling budget is exhausted.
 		RequestedBy: approval.UserEmail,
@@ -928,7 +930,17 @@ func (s *Server) runStagedScheduleTask(ctx context.Context, approval *store.Appr
 	}
 	switch {
 	case req.Cron != "":
-		fmt.Fprintf(&b, "Schedule: recurring (cron %q)\n", req.Cron)
+		// The zone the task was saved with, so the model can say when it runs
+		// in the zone it really runs in. A CRON_TZ= prefix names its own.
+		zone := res.Timezone
+		if zone == "" {
+			zone = req.Timezone
+		}
+		if zone = scheduleTaskZone(req.Cron, zone); zone != "" {
+			fmt.Fprintf(&b, "Schedule: recurring (cron %q, time zone %s)\n", req.Cron, zone)
+		} else {
+			fmt.Fprintf(&b, "Schedule: recurring (cron %q)\n", req.Cron)
+		}
 	case req.RunAt != nil:
 		fmt.Fprintf(&b, "Schedule: one-time at %s\n", req.RunAt.Format(time.RFC3339))
 	default:

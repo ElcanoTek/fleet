@@ -238,7 +238,14 @@ func applyTaskMutation(ctx context.Context, schedStorage *storage.Storage, t *sc
 		}
 		edit.Recurrence = req.Cron
 		edit.ScheduledFor = &next
-		changed = append(changed, "schedule "+req.Cron)
+		// The task keeps its zone, so the report names the one the new cron
+		// is read in (an inline CRON_TZ=/TZ= prefix names its own): the
+		// model then says it, rather than leave "9:00" to read as the user's.
+		detail := "schedule " + req.Cron
+		if !strings.HasPrefix(req.Cron, "CRON_TZ=") && !strings.HasPrefix(req.Cron, "TZ=") {
+			detail += " (time zone " + loc.String() + ")"
+		}
+		changed = append(changed, detail)
 	}
 	if req.Model != "" && (t.Model == nil || *t.Model != req.Model) {
 		m := req.Model
@@ -347,6 +354,9 @@ func taskSchedulerProvider(schedStorage *storage.Storage, budgetGate *budget.Enf
 			ScheduledFor:  req.RunAt,
 			AllowNetwork:  req.AllowNetwork,
 			PrivateEmails: req.PrivateEmails,
+			// The zone the card named, resolved as the enqueue resolves it, so
+			// the confirmation can name the zone the task was saved with.
+			Timezone: schedStorage.TaskTimezoneFor(req.Timezone),
 		}
 		if m := strings.TrimSpace(req.Model); m != "" {
 			tc.Model = &m
@@ -391,9 +401,10 @@ func taskSchedulerProvider(schedStorage *storage.Storage, budgetGate *budget.Enf
 			return nil, err
 		}
 		return &httpapi.TaskScheduleResult{
-			ID:      id.String(),
-			Status:  status,
-			NextRun: nextRunAt,
+			ID:       id.String(),
+			Status:   status,
+			NextRun:  nextRunAt,
+			Timezone: tc.Timezone,
 		}, nil
 	}
 }

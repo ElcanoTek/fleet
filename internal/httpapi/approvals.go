@@ -116,6 +116,10 @@ type approvalStager struct {
 	// the connectors chat was running with. nil stages the card without a
 	// snapshot (tests, legacy construction).
 	taskConnectors func(context.Context) (chatTaskConnectors, error)
+	// taskTimezone is the zone a schedule_task card's task will be saved with
+	// (Server.taskTimezone), snapshotted into the staged args so the card
+	// names it. "" (tests, legacy construction) names none.
+	taskTimezone string
 	// connectorStudioRefusal returns the refusal connector_studio's handler
 	// is certain to give a call (Server.connectorStudioCertainRefusal), given
 	// the cards this turn staged for it, so it is refused before a card
@@ -300,6 +304,13 @@ func (a *approvalStager) SupersededCount(toolCallID string) int64 {
 	defer a.turnStagedMu.Unlock()
 	return a.supersededByCall[toolCallID]
 }
+
+// StagedTaskTimezone implements agentcore.TaskZoneReporter: the zone a task a
+// schedule_task card stages will be saved with, which the card names. "" when
+// this stager does not know it.
+func (a *approvalStager) StagedTaskTimezone() string { return a.taskTimezone }
+
+var _ agentcore.TaskZoneReporter = (*approvalStager)(nil)
 
 var _ agent.MCPScopeBinder = (*approvalStager)(nil)
 
@@ -1340,6 +1351,10 @@ func (a *approvalStager) stage(toolName, toolCallID, rawInput string, critical b
 	if toolName == tools.ScheduleTaskToolName {
 		enriched, err := a.attachTaskConnectors(rawInput)
 		if err != nil {
+			return "", err
+		}
+		// And the zone its cron will be read in, for the same reason.
+		if enriched, err = a.attachTaskTimezone(enriched); err != nil {
 			return "", err
 		}
 		rawInput = enriched

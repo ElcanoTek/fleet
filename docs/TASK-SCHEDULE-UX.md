@@ -125,6 +125,9 @@ name the stored zone. Only the Upcoming feed reports the zone it really used.
   the zone for an interval too.
 - The digest a **Discuss this run** chat opens with:
   "- Recurrence: 0 9 * * 1-5 (time zone Europe/Prague)".
+- The chat **Schedule this task?** approval card, before the task exists: the
+  zone it will be saved with, which the server sends with the card
+  ([APPROVAL-CARDS.md](APPROVAL-CARDS.md#the-schedule-card-names-the-tasks-time-zone)).
 
 Unchanged: the create/edit form, which already names its zone in the schedule
 echo beside a **Time zone** picker; one-off times, sleeping tasks' wake times

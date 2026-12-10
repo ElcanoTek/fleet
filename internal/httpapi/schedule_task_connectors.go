@@ -57,6 +57,12 @@ type scheduleTaskStagedArgs struct {
 	// ConnectorsResolved distinguishes a stager that attached a (possibly
 	// empty) snapshot from a legacy row that never had one.
 	ConnectorsResolved bool `json:"connectors_resolved,omitempty"`
+	// Timezone is the zone the task will be saved with, snapshotted by the
+	// stager (attachTaskTimezone) so the card names it and the approval
+	// creates the task in it. Like the connector fields it is not on the
+	// tool schema: the server, not the model, decides it. "" on a row staged
+	// before the snapshot existed.
+	Timezone string `json:"timezone,omitempty"`
 }
 
 // chatTaskConnectors is the conversation's live connector picture at staging
@@ -151,6 +157,38 @@ func (a *approvalStager) attachTaskConnectors(rawInput string) (string, error) {
 		return "", fmt.Errorf("schedule_task: encode staged args: %w", err)
 	}
 	return string(out), nil
+}
+
+// attachTaskTimezone rewrites a staged schedule_task payload to carry the
+// zone the task will be saved with (Server.taskTimezone), overwriting any
+// "timezone" the model put in its arguments: the card must name the zone the
+// approval really uses. A stager with no zone drops a model-supplied one and
+// otherwise stages the payload untouched; a payload that is not JSON is left
+// alone so Validate keeps reporting the real parse error on approval.
+func (a *approvalStager) attachTaskTimezone(rawInput string) (string, error) {
+	var staged scheduleTaskStagedArgs
+	if err := json.Unmarshal([]byte(rawInput), &staged); err != nil {
+		return rawInput, nil //nolint:nilerr // unparseable args stage untouched so Validate reports the real parse error on approval
+	}
+	if staged.Timezone == a.taskTimezone {
+		return rawInput, nil
+	}
+	staged.Timezone = a.taskTimezone
+	out, err := json.Marshal(staged)
+	if err != nil {
+		return "", fmt.Errorf("schedule_task: encode staged args: %w", err)
+	}
+	return string(out), nil
+}
+
+// scheduleTaskZone is the zone a task's cron fires in, for the confirmation:
+// "" when the cron starts with an inline CRON_TZ= or TZ= prefix, which names
+// its own zone and wins over the task's (internal/cron), else zone.
+func scheduleTaskZone(cron, zone string) string {
+	if strings.HasPrefix(cron, "CRON_TZ=") || strings.HasPrefix(cron, "TZ=") {
+		return ""
+	}
+	return zone
 }
 
 // connectorLabels renders a selection for the card / confirmation.

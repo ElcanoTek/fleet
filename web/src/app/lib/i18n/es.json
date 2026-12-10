@@ -2959,6 +2959,7 @@
   "Recurring · cron {0}": "Recurrente · cron {0}",
   "Recurring · {0} (cron {1})": "Recurrente · {0} (cron {1})",
   "… [shortened on this card]": "… [acortado en esta tarjeta]",
+  "Recurring · {0} in {1} (cron {2})": "Recurrente · {0} en {1} (cron {2})",
   "Recurring · {0} in the workspace's default time zone (cron {1})": "Recurrente · {0} en la zona horaria predeterminada del espacio de trabajo (cron {1})",
   "Redirect URI": "URI de redirección",
   "Refresh": "Actualizar",
