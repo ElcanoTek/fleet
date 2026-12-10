@@ -138,13 +138,6 @@ func (s *Storage) SetTimezone(timezone string) {
 // UTC. Mirrors the HTTP handler's defaultTaskTimezone so both create paths agree.
 func (s *Storage) SetDefaultTaskTimezone(timezone string) {
 	s.defaultTaskTZ = strings.TrimSpace(timezone)
-	// Said once here: the chat schedule_task path resolves the zone up front
-	// (TaskTimezoneFor), so the enqueue's own warning no longer fires for it.
-	if s.defaultTaskTZ != "" {
-		if _, err := time.LoadLocation(s.defaultTaskTZ); err != nil {
-			slog.Warn("default task timezone does not load; a task created without a zone through chat or the task tool is saved in UTC", "timezone", s.defaultTaskTZ, "err", err)
-		}
-	}
 }
 
 // resolveTaskTimezone defaults an empty tc.Timezone to the configured
