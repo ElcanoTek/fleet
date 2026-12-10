@@ -40,30 +40,37 @@ var goMessageFormat = regexp.MustCompile(`%%|%[-+ #0]*(?:\d+)?(?:\.\d+)?[sqvdwf]
 func TestBackendErrorCatalog(t *testing.T) {
 	root := repoRoot(t)
 	messages := map[string]bool{}
-	for _, dir := range []string{"internal/httpapi", "internal/sched/handlers", "internal/webui"} {
+	packages := goPackages{root: root, parsed: map[string]*goPackage{}}
+	var sentinels, types []errorRef
+	for _, dir := range handlerDirs {
 		err := filepath.WalkDir(filepath.Join(root, dir), func(path string, entry fs.DirEntry, walkErr error) error {
 			if walkErr != nil {
 				return walkErr
 			}
-			if entry.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			if !entry.IsDir() {
 				return nil
 			}
-			source, err := parser.ParseFile(token.NewFileSet(), path, nil, 0)
+			rel, err := filepath.Rel(root, path)
 			if err != nil {
 				return err
 			}
-			ast.Inspect(source, func(node ast.Node) bool {
-				if call, ok := node.(*ast.CallExpr); ok {
-					if literal := errorMessageLiteral(errorMessageArgument(call)); literal != nil {
-						value, err := strconv.Unquote(literal.Value)
-						if err != nil {
-							t.Fatal(err)
-						}
-						messages[value] = true
+			pkg := packages.load(t, rel)
+			for _, file := range pkg.sortedFiles() {
+				source := pkg.files[file]
+				ast.Inspect(source, func(node ast.Node) bool {
+					switch typed := node.(type) {
+					case *ast.CallExpr:
+						addCallMessage(t, typed, pkg, messageConstructors, messages)
+					case *ast.KeyValueExpr:
+						addJSONErrorMessage(typed, pkg, messages)
+					case *ast.CompositeLit:
+						addFailureMessage(typed, pkg, messages)
 					}
-				}
-				return true
-			})
+					return true
+				})
+				s, ty := answeredErrors(source)
+				sentinels, types = append(sentinels, s...), append(types, ty...)
+			}
 			return nil
 		})
 		if err != nil {
@@ -72,6 +79,25 @@ func TestBackendErrorCatalog(t *testing.T) {
 	}
 	if len(messages) < 500 {
 		t.Fatalf("only %d HTTP errors found: inspect the extractor before accepting a smaller catalog", len(messages))
+	}
+	// A handler that answers another package's error with err.Error() puts
+	// that package's words on the screen. A branch on errors.Is(err,
+	// pkg.ErrX) or errors.As(err, &v) (v a *pkg.T) that does so is followed
+	// here: the sentinel's text, every %w wrap of it in its own package, and
+	// the typed error's Error() formats join the inventory.
+	if len(sentinels) < 20 || len(types) < 4 {
+		t.Fatalf("only %d sentinel and %d typed errors answered as they are: inspect answeredErrors", len(sentinels), len(types))
+	}
+	for _, ref := range sentinels {
+		collectSentinel(t, packages.load(t, ref.dir), ref, messages)
+	}
+	for _, ref := range types {
+		collectErrorType(t, packages.load(t, ref.dir), ref, messages)
+	}
+	// Other errors handlers answer as they are come from validators named in
+	// verbatimSources.
+	for _, source := range verbatimSources {
+		collectVerbatimSource(t, &packages, source, messages)
 	}
 	// The chat-schedule store's refusals ("invalid chat schedule: patrol
 	// cadence must be …") reach the browser as they are: writeScheduleError
@@ -82,9 +108,10 @@ func TestBackendErrorCatalog(t *testing.T) {
 	persona := collectWrappedErrors(t, filepath.Join(root, "internal/store/user_personas.go"), "ErrUserPersonaInvalid", messages)
 	// A persona's suggested patrol is checked with validateAndComputeNextCron,
 	// and its refusal goes inside the persona's, without its own prefix:
-	// "invalid persona: patrol %q: " + "patrol cadence must be …". A capture
-	// is never translated on its own, so each composed message is a template
-	// of its own.
+	// "invalid persona: patrol %q: " + "patrol cadence must be …". Without
+	// its prefix the inner refusal is no known message the browser could
+	// translate as a capture, so each composed message is a template of its
+	// own.
 	const patrolWrap = ": patrol %q: %s"
 	wrapsPatrol := false
 	for _, rests := range persona.rests {
@@ -403,4 +430,675 @@ func errorMessageLiteral(expr ast.Expr) *ast.BasicLit {
 		}
 	}
 	return nil
+}
+
+const fleetModule = "github.com/ElcanoTek/fleet/"
+
+// handlerDirs answer HTTP requests: every message their writers and error
+// constructors build is a known HTTP error.
+var handlerDirs = []string{"internal/httpapi", "internal/sched/handlers", "internal/webui"}
+
+// messageConstructors maps each call that builds a message an HTTP answer can
+// carry to the index of its message argument: the handlers' writers, and the
+// error constructors whose text a handler answers as it is. Qualified names
+// are package.Func.
+var messageConstructors = map[string]int{
+	"http.Error": 1, "writeError": 2, "writeKeyStoreError": 3,
+	"errors.New": 0, "fmt.Errorf": 0,
+	// internal/store's InputError (the caller's own mistake: a 400 with its text).
+	"errInput": 0, "errInputf": 0,
+}
+
+// verbatimSource names functions outside handlerDirs whose error text a
+// handler answers with err.Error(), where no errors.Is or errors.As branch
+// says so (answeredErrors follows those). A function listed here is a
+// validator: what it returns is the caller's mistake, said in words the
+// screen shows.
+type verbatimSource struct {
+	// path is a file, or a directory for the whole package.
+	path string
+	// funcs limits the walk to these functions ("Func" or "Type.Method");
+	// empty walks the whole path.
+	funcs []string
+	// calls overrides messageConstructors for this source.
+	calls map[string]int
+	// wraps limits the walk to the errors built inside a composite literal
+	// of this type (&TurnRefusalError{Err: …}): the type marks the errors
+	// written for the person who will read them.
+	wraps string
+	// min is the fewest messages the source is known to hold, so a validator
+	// that moves or changes shape cannot silently leave the inventory, and
+	// its translations with it.
+	min int
+}
+
+// verbatimSources is where the line between a server message the browser
+// shows and one it does not is drawn for errors from other packages: each
+// entry is reachable from a form or button, and anything not listed (log
+// lines, CLI output, API-only validation such as task loop or worktree
+// settings no form sends) stays English. docs/LOCALIZATION.md says so.
+var verbatimSources = []verbatimSource{
+	// Every store.InputError: handlers answer store.IsInputError with its text.
+	{path: "internal/store", calls: map[string]int{"errInput": 0, "errInputf": 0}, min: 40},
+	// Settings → Admin → Features and the Analytics monthly spend limit.
+	{path: "internal/settings/settings.go", funcs: []string{"Validate", "outOfRange"}, min: 9},
+	{path: "internal/settings/settings.go", funcs: []string{"Service.Set", "Service.Reset"}, calls: map[string]int{"compensationFailed": 1}, min: 2},
+	// A setting's apply hook refusing it (settings.ApplyError wraps this): a
+	// guardrail mode other than off needs a usable detector URL.
+	{path: "cmd/fleet/workspace_settings.go", funcs: []string{"guardrailState.rebuildLocked"}, min: 1},
+	{path: "internal/guardrail/guardrail.go", funcs: []string{"NewHTTPDetector", "validateDetectorURL"}, min: 4},
+	// Analytics → Budgets.
+	{path: "internal/sched/models/budgets.go", funcs: []string{"BudgetCreate.Validate"}, min: 9},
+	// The Operations Center task form: prompt, tags, run-if gate and SLA.
+	{path: "internal/sched/models/prompt_length.go", funcs: []string{"ValidateTaskPromptLength"}, min: 2},
+	{path: "internal/sched/models/models.go", funcs: []string{"RunIf.Validate", "NormalizeAndValidateTags", "ValidateSLA"}, min: 9},
+	// Stopping a task that already finished.
+	{path: "internal/sched/storage/storage.go", funcs: []string{"Storage.CancelTaskAtomic"}, min: 2},
+	// API keys: rotate, revoke, delete.
+	{path: "internal/sched/apikeys/apikeys.go", funcs: []string{"Manager.RotateKey", "Manager.RevokeKey", "Manager.DeleteKey"}, min: 1},
+	// Settings → Admin → Users: Operations Center access.
+	{path: "internal/identity/store.go", calls: map[string]int{"inputErr": 0}, min: 3},
+	// Chat: a turn refused before it starts (turn.error, and the summary's
+	// refusal), and the composer's check of the chosen model's route.
+	{path: "internal/agent", wraps: "TurnRefusalError", min: 3},
+	{path: "internal/agentcore/model_routing.go", funcs: []string{"ModelResolver.CheckModelRoute"}, min: 2},
+	{path: "internal/agentcore/multiprovider.go", funcs: []string{"selectProvider"}, min: 1},
+	// Settings → Admin → Sidebar and the shared file library.
+	{path: "internal/sidebar/sidebar.go", calls: map[string]int{"invalid": 0, "fmt.Errorf": 0}, min: 10},
+	{path: "internal/sharedfiles/sharedfiles.go", funcs: []string{"SanitizeName", "SanitizeFolder"}, min: 5},
+}
+
+// errorRef names an error a handler answers as it is: a sentinel variable or
+// an error type, by package directory.
+type errorRef struct{ dir, name string }
+
+type goPackage struct {
+	dir   string
+	files map[string]*ast.File
+	// values maps each package-level constant and variable to the
+	// expression it is declared with. go/parser resolves a name only within
+	// its own file, so a message constant declared in another file of the
+	// package is found here.
+	values map[string]ast.Expr
+	// sentinels maps each package-level error variable built from one
+	// literal (errors.New("…")) to its text.
+	sentinels map[string]string
+}
+
+func (p *goPackage) sortedFiles() []string {
+	names := make([]string, 0, len(p.files))
+	for name := range p.files {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	return names
+}
+
+type goPackages struct {
+	root   string
+	parsed map[string]*goPackage
+}
+
+// load parses the non-test Go files of dir (relative to the repo root).
+func (g *goPackages) load(t *testing.T, dir string) *goPackage {
+	t.Helper()
+	if pkg, ok := g.parsed[dir]; ok {
+		return pkg
+	}
+	pkg := &goPackage{dir: dir, files: map[string]*ast.File{}, values: map[string]ast.Expr{}, sentinels: map[string]string{}}
+	entries, err := os.ReadDir(filepath.Join(g.root, dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		if entry.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		source, err := parser.ParseFile(token.NewFileSet(), filepath.Join(g.root, dir, name), nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pkg.files[filepath.Join(dir, name)] = source
+		for _, declaration := range source.Decls {
+			group, ok := declaration.(*ast.GenDecl)
+			if !ok || (group.Tok != token.VAR && group.Tok != token.CONST) {
+				continue
+			}
+			for _, spec := range group.Specs {
+				values, ok := spec.(*ast.ValueSpec)
+				if !ok || len(values.Names) != len(values.Values) {
+					continue
+				}
+				for index, value := range values.Values {
+					pkg.values[values.Names[index].Name] = value
+				}
+			}
+		}
+	}
+	for name, value := range pkg.values {
+		call, ok := value.(*ast.CallExpr)
+		if !ok || callName(call) != "errors.New" || len(call.Args) != 1 {
+			continue
+		}
+		if text, ok := pkg.messageTemplate(call.Args[0]); ok {
+			pkg.sentinels[name] = text
+		}
+	}
+	g.parsed[dir] = pkg
+	return pkg
+}
+
+// callName is "pkg.Func" for a qualified call, "Func" for a plain one.
+func callName(call *ast.CallExpr) string {
+	switch fun := call.Fun.(type) {
+	case *ast.Ident:
+		return fun.Name
+	case *ast.SelectorExpr:
+		if owner, ok := fun.X.(*ast.Ident); ok {
+			return owner.Name + "." + fun.Sel.Name
+		}
+	}
+	return ""
+}
+
+// messageTemplate is the Go format a message expression builds: a literal, a
+// Sprintf, a constant or variable bound to one (in any file of p), or a
+// concatenation, where a part that is not text is a %v when it is an error's
+// text (err.Error(), which the browser may translate in turn) and a %s
+// otherwise (a name, an ID, which it leaves as they are).
+func (p *goPackage) messageTemplate(expr ast.Expr) (string, bool) {
+	switch typed := expr.(type) {
+	case *ast.BasicLit:
+		if typed.Kind != token.STRING {
+			return "", false
+		}
+		value, err := strconv.Unquote(typed.Value)
+		return value, err == nil
+	case *ast.CallExpr:
+		if selector, ok := typed.Fun.(*ast.SelectorExpr); ok && selector.Sel.Name == "Sprintf" && len(typed.Args) > 0 {
+			return p.messageTemplate(typed.Args[0])
+		}
+	case *ast.Ident:
+		if typed.Obj == nil {
+			// Unresolved in its own file: a package-level name declared in
+			// another one (a local name always resolves).
+			if value, ok := p.values[typed.Name]; ok {
+				return p.messageTemplate(value)
+			}
+			return "", false
+		}
+		if declaration, ok := typed.Obj.Decl.(*ast.ValueSpec); ok {
+			for index, candidate := range declaration.Names {
+				if candidate.Name == typed.Name && index < len(declaration.Values) {
+					return p.messageTemplate(declaration.Values[index])
+				}
+			}
+		}
+	case *ast.ParenExpr:
+		return p.messageTemplate(typed.X)
+	case *ast.BinaryExpr:
+		if typed.Op != token.ADD {
+			return "", false
+		}
+		left, leftOK := p.messageTemplate(typed.X)
+		right, rightOK := p.messageTemplate(typed.Y)
+		if !leftOK && !rightOK {
+			return "", false
+		}
+		if !leftOK {
+			left = concatenatedValue(typed.X)
+		}
+		if !rightOK {
+			right = concatenatedValue(typed.Y)
+		}
+		return left + right, true
+	}
+	return "", false
+}
+
+// concatenatedValue is the verb for a part of a concatenated message that is
+// not text.
+func concatenatedValue(expr ast.Expr) string {
+	if isMessageValue(expr) {
+		return "%v"
+	}
+	return "%s"
+}
+
+// constantText is the text of a package-level string constant (or variable
+// bound to one literal) or of an errors.New sentinel that expr names.
+func constantText(pkg *goPackage, expr ast.Expr) (string, bool) {
+	name, ok := expr.(*ast.Ident)
+	if !ok {
+		return "", false
+	}
+	if text, found := pkg.sentinels[name.Name]; found {
+		return text, true
+	}
+	text, ok := pkg.messageTemplate(name)
+	if !ok || goMessageFormat.ReplaceAllString(strings.ReplaceAll(text, "%%", ""), "") != strings.ReplaceAll(text, "%%", "") {
+		return "", false
+	}
+	return text, true
+}
+
+// isMessageValue is whether expr is the text of another message: an error's
+// (err.Error()) or a formatted one (fmt.Sprintf(…)).
+func isMessageValue(expr ast.Expr) bool {
+	call, ok := expr.(*ast.CallExpr)
+	if !ok {
+		return false
+	}
+	if callName(call) == "fmt.Sprintf" {
+		return true
+	}
+	selector, ok := call.Fun.(*ast.SelectorExpr)
+	return ok && selector.Sel.Name == "Error" && len(call.Args) == 0
+}
+
+// addCallMessage adds the message call builds, when call is one of
+// constructors, with each %w whose error is a sentinel of pkg spelled out as
+// the sentinel's text: fmt.Errorf("%w: %s", ErrInvalid, …) reaches the wire
+// as "invalid …: …".
+func addCallMessage(t *testing.T, call *ast.CallExpr, pkg *goPackage, constructors map[string]int, messages map[string]bool) bool {
+	t.Helper()
+	index, ok := constructors[callName(call)]
+	if !ok || index >= len(call.Args) {
+		return false
+	}
+	format, ok := pkg.messageTemplate(call.Args[index])
+	if !ok {
+		return false
+	}
+	args := call.Args[index+1:]
+	// A concatenated format has verbs of its own making (concatenatedValue)
+	// that no argument stands for, so its verbs are not paired with args.
+	_, concatenated := ast.Unparen(call.Args[index]).(*ast.BinaryExpr)
+	verb := 0
+	format = goMessageFormat.ReplaceAllStringFunc(format, func(match string) string {
+		if match == "%%" {
+			return match
+		}
+		defer func() { verb++ }()
+		if concatenated || verb >= len(args) {
+			return match
+		}
+		// A constant's or a sentinel's text is part of the message:
+		// errInputf("participant %q: %s", e, errListEntry) reaches the wire
+		// with errListEntry's words, which the browser must know.
+		if match == "%s" || match == "%v" {
+			if text, ok := constantText(pkg, args[verb]); ok {
+				return strings.ReplaceAll(text, "%", "%%")
+			}
+		}
+		// A %s whose value is another message (fmt.Sprintf(…), err.Error())
+		// prints the same as %v, and the browser translates a %v capture in
+		// turn; a %s of a name or an ID it leaves as it is.
+		if match == "%s" && isMessageValue(args[verb]) {
+			return "%v"
+		}
+		if match != "%w" {
+			return match
+		}
+		if name, ok := args[verb].(*ast.Ident); ok {
+			if text, found := pkg.sentinels[name.Name]; found {
+				return strings.ReplaceAll(text, "%", "%%")
+			}
+		}
+		return match
+	})
+	if strings.TrimSpace(goMessageFormat.ReplaceAllString(format, "")) == "" {
+		return false
+	}
+	messages[format] = true
+	return true
+}
+
+// jsonErrorCode is a machine-readable error code ("key_store_busy"): the
+// browser branches on it and says something of its own.
+var jsonErrorCode = regexp.MustCompile(`^[a-z0-9]+(?:_[a-z0-9]+)+$`)
+
+// addJSONErrorMessage adds the message of a JSON error body a handler writes
+// as a map literal ({"error": "this account still owns …"}), which no writer
+// call carries as an argument of its own.
+func addJSONErrorMessage(pair *ast.KeyValueExpr, pkg *goPackage, messages map[string]bool) {
+	key, ok := pair.Key.(*ast.BasicLit)
+	if !ok || key.Kind != token.STRING || key.Value != `"error"` {
+		return
+	}
+	addJSONMessage(pair.Value, pkg, messages)
+}
+
+// failureMessages names the structs whose Message field a handler fills with
+// an error for the screen: agent.TurnFailure{Message: "Turn failed."} is
+// what a teammate sees of someone else's failed turn.
+var failureMessages = map[string]string{"TurnFailure": "Message"}
+
+// addFailureMessage adds the message field of a failureMessages literal.
+func addFailureMessage(literal *ast.CompositeLit, pkg *goPackage, messages map[string]bool) {
+	var name string
+	switch typed := literal.Type.(type) {
+	case *ast.Ident:
+		name = typed.Name
+	case *ast.SelectorExpr:
+		name = typed.Sel.Name
+	}
+	field, ok := failureMessages[name]
+	if !ok {
+		return
+	}
+	for _, element := range literal.Elts {
+		if pair, ok := element.(*ast.KeyValueExpr); ok {
+			if key, ok := pair.Key.(*ast.Ident); ok && key.Name == field {
+				addJSONMessage(pair.Value, pkg, messages)
+			}
+		}
+	}
+}
+
+func addJSONMessage(value ast.Expr, pkg *goPackage, messages map[string]bool) {
+	format, ok := pkg.messageTemplate(value)
+	if !ok || jsonErrorCode.MatchString(format) || strings.TrimSpace(goMessageFormat.ReplaceAllString(format, "")) == "" {
+		return
+	}
+	messages[format] = true
+}
+
+// answeredErrors finds, in one handler file, the errors answered with their
+// own text: a branch on errors.Is(err, pkg.ErrX) or errors.As(err, &v), v a
+// *pkg.T, whose body writes something.Error() as the message. Errors of the
+// handler's own package are its literals, collected already.
+func answeredErrors(file *ast.File) (sentinels, types []errorRef) {
+	imports := map[string]string{}
+	for _, spec := range file.Imports {
+		path, err := strconv.Unquote(spec.Path.Value)
+		if err != nil || !strings.HasPrefix(path, fleetModule) {
+			continue
+		}
+		name := filepath.Base(path)
+		if spec.Name != nil {
+			name = spec.Name.Name
+		}
+		imports[name] = strings.TrimPrefix(path, fleetModule)
+	}
+	ast.Inspect(file, func(node ast.Node) bool {
+		var conditions []ast.Expr
+		var body []ast.Stmt
+		switch typed := node.(type) {
+		case *ast.IfStmt:
+			conditions, body = []ast.Expr{typed.Cond}, typed.Body.List
+		case *ast.CaseClause:
+			conditions, body = typed.List, typed.Body
+		default:
+			// pkg.ErrX.Error() written as the message, whatever the branch.
+			if call, ok := node.(*ast.CallExpr); ok {
+				if message := writerMessage(call); message != nil {
+					if outer, ok := message.(*ast.CallExpr); ok && callName(outer) == "" {
+						if selector, ok := outer.Fun.(*ast.SelectorExpr); ok && selector.Sel.Name == "Error" {
+							if ref, ok := qualifiedRef(selector.X, imports); ok {
+								sentinels = append(sentinels, ref)
+							}
+						}
+					}
+				}
+			}
+			return true
+		}
+		s, ty := errorChecks(conditions, imports)
+		if len(s)+len(ty) > 0 && answersErrorText(body, imports) {
+			sentinels, types = append(sentinels, s...), append(types, ty...)
+		}
+		return true
+	})
+	return sentinels, types
+}
+
+func qualifiedRef(expr ast.Expr, imports map[string]string) (errorRef, bool) {
+	selector, ok := expr.(*ast.SelectorExpr)
+	if !ok {
+		return errorRef{}, false
+	}
+	owner, ok := selector.X.(*ast.Ident)
+	if !ok {
+		return errorRef{}, false
+	}
+	dir, ok := imports[owner.Name]
+	return errorRef{dir: dir, name: selector.Sel.Name}, ok
+}
+
+// errorChecks reads the errors.Is and errors.As calls of a branch condition.
+func errorChecks(conditions []ast.Expr, imports map[string]string) (sentinels, types []errorRef) {
+	for _, condition := range conditions {
+		ast.Inspect(condition, func(node ast.Node) bool {
+			call, ok := node.(*ast.CallExpr)
+			if !ok || len(call.Args) != 2 {
+				return true
+			}
+			switch callName(call) {
+			case "errors.Is":
+				if ref, ok := qualifiedRef(call.Args[1], imports); ok {
+					sentinels = append(sentinels, ref)
+				}
+			case "errors.As":
+				target, ok := call.Args[1].(*ast.UnaryExpr)
+				if !ok || target.Op != token.AND {
+					return true
+				}
+				name, ok := target.X.(*ast.Ident)
+				if !ok || name.Obj == nil {
+					return true
+				}
+				declaration, ok := name.Obj.Decl.(*ast.ValueSpec)
+				if !ok {
+					return true
+				}
+				if pointer, ok := declaration.Type.(*ast.StarExpr); ok {
+					if ref, ok := qualifiedRef(pointer.X, imports); ok {
+						types = append(types, ref)
+					}
+				}
+			}
+			return true
+		})
+	}
+	return sentinels, types
+}
+
+// answersErrorText reports whether a branch body writes x.Error() as the
+// message, not counting a nested branch that checks errors of its own.
+func answersErrorText(body []ast.Stmt, imports map[string]string) bool {
+	found := false
+	for _, statement := range body {
+		ast.Inspect(statement, func(node ast.Node) bool {
+			switch typed := node.(type) {
+			case *ast.FuncLit:
+				return false
+			case *ast.IfStmt:
+				if s, ty := errorChecks([]ast.Expr{typed.Cond}, imports); len(s)+len(ty) > 0 {
+					return false
+				}
+			case *ast.CaseClause:
+				if s, ty := errorChecks(typed.List, imports); len(s)+len(ty) > 0 {
+					return false
+				}
+			case *ast.CallExpr:
+				if message := writerMessage(typed); message != nil {
+					ast.Inspect(message, func(inner ast.Node) bool {
+						if call, ok := inner.(*ast.CallExpr); ok && len(call.Args) == 0 {
+							if selector, ok := call.Fun.(*ast.SelectorExpr); ok && selector.Sel.Name == "Error" {
+								found = true
+							}
+						}
+						return !found
+					})
+				}
+			}
+			return !found
+		})
+	}
+	return found
+}
+
+// writerMessage is the message argument of a call that answers an HTTP
+// request with it.
+func writerMessage(call *ast.CallExpr) ast.Expr {
+	name := callName(call)
+	if name != "http.Error" && name != "writeError" && name != "writeKeyStoreError" {
+		return nil
+	}
+	if index := messageConstructors[name]; index < len(call.Args) {
+		return call.Args[index]
+	}
+	return nil
+}
+
+// collectSentinel adds a sentinel's text and every %w wrap of it in its own
+// package.
+func collectSentinel(t *testing.T, pkg *goPackage, ref errorRef, messages map[string]bool) {
+	t.Helper()
+	text, ok := pkg.sentinels[ref.name]
+	if !ok {
+		t.Fatalf("%s.%s is answered as it is, but is no errors.New(\"…\") of its package: update collectSentinel", ref.dir, ref.name)
+	}
+	messages[text] = true
+	for _, file := range pkg.sortedFiles() {
+		ast.Inspect(pkg.files[file], func(node ast.Node) bool {
+			call, ok := node.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			index, ok := messageConstructors[callName(call)]
+			if !ok || callName(call) == "errors.New" {
+				return true
+			}
+			for _, arg := range call.Args[min(index+1, len(call.Args)):] {
+				if name, ok := arg.(*ast.Ident); ok && name.Name == ref.name {
+					addCallMessage(t, call, pkg, messageConstructors, messages)
+					break
+				}
+			}
+			return true
+		})
+	}
+}
+
+// collectErrorType adds the formats of an error type's Error method.
+func collectErrorType(t *testing.T, pkg *goPackage, ref errorRef, messages map[string]bool) {
+	t.Helper()
+	found := 0
+	for _, file := range pkg.sortedFiles() {
+		for _, declaration := range pkg.files[file].Decls {
+			function, ok := declaration.(*ast.FuncDecl)
+			if !ok || function.Name.Name != "Error" || receiverType(function) != ref.name {
+				continue
+			}
+			ast.Inspect(function.Body, func(node ast.Node) bool {
+				var expr ast.Expr
+				switch typed := node.(type) {
+				case *ast.CallExpr:
+					if name := callName(typed); (name == "fmt.Sprintf" || name == "fmt.Errorf") && len(typed.Args) > 0 {
+						expr = typed.Args[0]
+					}
+				case *ast.ReturnStmt:
+					if len(typed.Results) == 1 {
+						if _, call := typed.Results[0].(*ast.CallExpr); !call {
+							expr = typed.Results[0]
+						}
+					}
+				}
+				if expr != nil {
+					if format, ok := pkg.messageTemplate(expr); ok && strings.TrimSpace(goMessageFormat.ReplaceAllString(format, "")) != "" {
+						messages[format] = true
+						found++
+					}
+				}
+				return true
+			})
+		}
+	}
+	if found == 0 {
+		t.Fatalf("%s.%s is answered as it is, but its Error method builds no message this reads: update collectErrorType", ref.dir, ref.name)
+	}
+}
+
+func receiverType(function *ast.FuncDecl) string {
+	if function.Recv == nil || len(function.Recv.List) == 0 {
+		return ""
+	}
+	expr := function.Recv.List[0].Type
+	if pointer, ok := expr.(*ast.StarExpr); ok {
+		expr = pointer.X
+	}
+	if name, ok := expr.(*ast.Ident); ok {
+		return name.Name
+	}
+	return ""
+}
+
+func collectVerbatimSource(t *testing.T, packages *goPackages, source verbatimSource, messages map[string]bool) {
+	t.Helper()
+	dir, only := source.path, ""
+	if strings.HasSuffix(dir, ".go") {
+		dir, only = filepath.Dir(dir), source.path
+	}
+	pkg := packages.load(t, dir)
+	constructors := source.calls
+	if constructors == nil {
+		constructors = messageConstructors
+	}
+	found := map[string]bool{}
+	for _, file := range pkg.sortedFiles() {
+		if only != "" && file != only {
+			continue
+		}
+		for _, declaration := range pkg.files[file].Decls {
+			function, ok := declaration.(*ast.FuncDecl)
+			if !ok || function.Body == nil {
+				continue
+			}
+			name := function.Name.Name
+			if receiver := receiverType(function); receiver != "" {
+				name = receiver + "." + name
+			}
+			if len(source.funcs) > 0 && !slices.Contains(source.funcs, name) {
+				continue
+			}
+			add := func(call *ast.CallExpr) {
+				added := map[string]bool{}
+				if addCallMessage(t, call, pkg, constructors, added) {
+					for message := range added {
+						messages[message], found[message] = true, true
+					}
+				}
+			}
+			ast.Inspect(function.Body, func(node ast.Node) bool {
+				if source.wraps == "" {
+					if call, ok := node.(*ast.CallExpr); ok {
+						add(call)
+					}
+					return true
+				}
+				literal, ok := node.(*ast.CompositeLit)
+				if !ok {
+					return true
+				}
+				if name, named := literal.Type.(*ast.Ident); !named || name.Name != source.wraps {
+					return true
+				}
+				for _, element := range literal.Elts {
+					if pair, ok := element.(*ast.KeyValueExpr); ok {
+						element = pair.Value
+					}
+					if call, ok := element.(*ast.CallExpr); ok {
+						add(call)
+					}
+				}
+				return true
+			})
+		}
+	}
+	if len(found) < source.min {
+		t.Fatalf("%s %v: %d messages found, want at least %d: update verbatimSources", source.path, source.funcs, len(found), source.min)
+	}
 }

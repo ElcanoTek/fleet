@@ -1,3 +1,4 @@
+import { localizeError } from "@/app/lib/i18n/errors";
 import { t as tr } from "@/app/lib/i18n";
 import { getLanguage } from "@/app/lib/i18n";
 // Shared types and fetch helpers for team sharing with files (docs/TEAM-SHARING.md).
@@ -182,10 +183,22 @@ export function teamLinkUrl(conversationId: string, origin?: string): string {
   return `${base}/chat?team=${enc(conversationId)}`;
 }
 
+// REQUEST_FAILED names the error thrown for a refusal with no body, so a
+// caller can tell its own fallback from the server's reason in any language.
+const REQUEST_FAILED = "TeamSharingRequestFailed";
+
+/** True when err is a refusal that carried no reason of the server's. */
+export function isBareRequestFailure(err: unknown): boolean {
+  return err instanceof Error && err.name === REQUEST_FAILED;
+}
+
 async function json<T>(res: Response): Promise<T> {
   if (!res.ok) {
-    const text = await res.text().catch(() => "");
-    throw new Error(text.trim() || tr("request failed ({0})", [res.status]));
+    const text = (await res.text().catch(() => "")).trim();
+    if (text) throw new Error(localizeError(text));
+    const bare = new Error(tr("request failed ({0})", [res.status]));
+    bare.name = REQUEST_FAILED;
+    throw bare;
   }
   return (await res.json()) as T;
 }

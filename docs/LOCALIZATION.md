@@ -29,7 +29,11 @@ never the shared branding cache.
 The interface catalogs cover chat, projects, approvals, tools, background
 tasks, dashboards, settings, administrator screens, accessibility labels,
 validation messages, help guides and built-in connector/skill descriptions.
-Known HTTP error messages are localized where the browser displays them.
+Known HTTP error messages are localized where the browser displays them,
+including a refusal that wraps another ("invalid setting value: …" around the
+setting's own reason) and one whose words come from a package outside the
+handlers (settings, budgets, the store's input checks, API keys, the sidebar,
+the shared file library, a chat turn refused for its model).
 System-check diagnostics, cost-forecast notes, the usage and adoption reports'
 notes and the server statistics' host warnings have a separate known-message
 inventory, applied only to those owned fields.
@@ -100,6 +104,35 @@ covers the built-in catalog, skills and default bundle. When HTTP errors
 change, run `cd web && npm run gen:localizations` to regenerate the known
 message inventory, then translate the new entries. `TestBackendErrorCatalog`
 rejects a stale inventory; it does not change the API's English error contract.
+
+The inventory (`web/src/app/lib/i18n/backend-messages.json`) is every
+message the handlers in `internal/httpapi`, `internal/sched/handlers` and
+`internal/webui` build (as a writer's argument, as the `"error"` of a JSON
+body or as a turn failure's message, from a literal or a package constant),
+plus the errors they answer with `err.Error()` from other packages: a
+sentinel or error type a handler branches on with `errors.Is` / `errors.As`
+before answering its text (followed automatically, with the sentinel's `%w`
+wraps), every `store.InputError`, and the validators listed in
+`verbatimSources` in `scripts/check_localizations_test.go`. A handler that
+starts answering a new validator's text as it is adds that validator there.
+That list is where the line is drawn: log lines, CLI output and API-only
+validation no form sends (task loop and worktree settings, retry policies,
+execution requirements in a prompt) stay English, and so does text recorded
+in a transcript (a reply that says which model failed). In the browser, read
+a failed response with `responseErrorText` and show a caught error with
+`errorMessage`; both translate. `src/app/serverErrorText.test.ts` checks the
+source by pattern: it fails on a `.text()` read it does not list, on an
+`instanceof Error ? x.message` choice outside `localizeError`, and on a
+caught error's `.message` put straight into state or a toast. A capture that
+holds an error or another message (`%w`, `%v`, or a `%s` of `err.Error()` or
+`fmt.Sprintf`) is translated too when it is itself a known message, so a
+wrapper's words and the reason inside it read in one language; a name, a
+`%q` value or an ID stays as it is, and so does a tool's error unless its
+words happen to read as a Fleet message. Inside a capture, a template that
+starts with a value counts only when that value is one token (a setting key)
+or a known message itself, so a library's text that ends like a Fleet
+message is not half-translated; the server-display inventory never
+translates captures.
 
 Guides live under `web/src/app/help/guides/{es,pt}` alongside the English
 sources. Preserve their English section anchors and run `make sync-guides`

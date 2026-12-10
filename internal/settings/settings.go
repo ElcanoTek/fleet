@@ -263,11 +263,7 @@ func Validate(spec Spec, value string) (string, error) {
 			return "0", nil
 		}
 		if f < float64(spec.Min) || f > float64(spec.Max) {
-			bounds := fmt.Sprintf("between %d and %d", spec.Min, spec.Max)
-			if spec.MinZeroOK {
-				bounds += " (or exactly 0)"
-			}
-			return "", fmt.Errorf("%s: %v is out of range (must be %s)", spec.Key, f, bounds)
+			return "", outOfRange(spec, f)
 		}
 		return strconv.FormatFloat(f, 'f', -1, 64), nil
 	case KindInt:
@@ -279,16 +275,23 @@ func Validate(spec Spec, value string) (string, error) {
 			return "0", nil
 		}
 		if n < spec.Min || n > spec.Max {
-			bounds := fmt.Sprintf("between %d and %d", spec.Min, spec.Max)
-			if spec.MinZeroOK {
-				bounds += " (or exactly 0)"
-			}
-			return "", fmt.Errorf("%s: %d is out of range (must be %s)", spec.Key, n, bounds)
+			return "", outOfRange(spec, n)
 		}
 		return strconv.Itoa(n), nil
 	default:
 		return "", fmt.Errorf("%s: unknown kind %q", spec.Key, spec.Kind)
 	}
+}
+
+// outOfRange refuses a number outside spec's bounds. Each wording is one
+// whole format, not a bounds phrase put inside another, because the admin UI
+// shows this text translated (web/src/app/lib/i18n/backend-messages.json):
+// an English phrase passed in as a value would stay English there.
+func outOfRange(spec Spec, value any) error {
+	if spec.MinZeroOK {
+		return fmt.Errorf("%s: %v is out of range (must be between %d and %d (or exactly 0))", spec.Key, value, spec.Min, spec.Max)
+	}
+	return fmt.Errorf("%s: %v is out of range (must be between %d and %d)", spec.Key, value, spec.Min, spec.Max)
 }
 
 // Resolved is one setting as the admin API reports it: the spec plus the
@@ -640,11 +643,10 @@ type ApplyError struct {
 }
 
 func (e *ApplyError) Error() string {
-	msg := fmt.Sprintf("apply %s: %v", e.Key, e.Err)
 	if e.Compensation != "" {
-		msg += " (and " + e.Compensation + ")"
+		return fmt.Sprintf("apply %s: %v (and %v)", e.Key, e.Err, e.Compensation)
 	}
-	return msg
+	return fmt.Sprintf("apply %s: %v", e.Key, e.Err)
 }
 
 func (e *ApplyError) Unwrap() error { return e.Err }

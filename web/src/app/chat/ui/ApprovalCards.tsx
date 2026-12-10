@@ -1,3 +1,4 @@
+import { localizeError } from "@/app/lib/i18n/errors";
 import { memoryKindLabel } from "@/app/lib/i18n/ownedLabels";
 import { rich } from "@/app/lib/i18n/rich";
 import { getLanguage } from "@/app/lib/i18n";
@@ -319,7 +320,7 @@ export async function describeSubmitFailure(response: Response): Promise<string>
   }
   const short = body.length > 0 && body.length <= 200 && !body.startsWith("<");
   return short
-    ? tr("Couldn't submit your decision (HTTP {0}): {1}", [response.status, body])
+    ? tr("Couldn't submit your decision (HTTP {0}): {1}", [response.status, localizeError(body)])
     : tr("Couldn't submit your decision (HTTP {0}).", [response.status]);
 }
 

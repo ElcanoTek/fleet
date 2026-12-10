@@ -1,3 +1,4 @@
+import { responseErrorText } from "@/app/lib/responseError";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { t as tr } from "@/app/lib/i18n";
 import { useRouter } from "@/app/lib/navigation";
@@ -141,7 +142,7 @@ export default function AdminSweepPage() {
     void fetch(`/api/admin/sweep?${qs.toString()}`)
       .then(async (res) => {
         if (!res.ok) {
-          throw new Error((await res.text()) || `HTTP ${res.status}`);
+          throw new Error(await responseErrorText(res, tr("Could not load dead-task sweep")));
         }
         return (await res.json()) as SweepReport;
       })
@@ -160,7 +161,7 @@ export default function AdminSweepPage() {
       })
       .catch((e) => {
         if (cancelled) return;
-        setErr(errorMessage(e, tr("Could not load dead-task sweep.")));
+        setErr(errorMessage(e, tr("Could not load dead-task sweep")));
       })
       .finally(() => {
         if (!cancelled) setLoading(false);

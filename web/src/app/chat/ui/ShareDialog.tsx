@@ -1,3 +1,5 @@
+import { errorMessage } from "@/app/shared/lib/errorMessage";
+import { responseErrorText } from "@/app/lib/responseError";
 import { rich } from "@/app/lib/i18n/rich";
 import { t as tr } from "@/app/lib/i18n";
 // The Share dialog (ADR-0057; docs/TEAM-SHARING.md "Share dialog").
@@ -172,8 +174,7 @@ async function updateMultiplayerState(
     body: JSON.stringify(payload),
   });
   if (!res.ok) {
-    const text = (await res.text()).trim();
-    throw new Error(text || tr("Couldn't update multiplayer mode (HTTP {0}).", [res.status]));
+    throw new Error(await responseErrorText(res, tr("Couldn't update multiplayer mode")));
   }
   return (await res.json()) as MultiplayerState;
 }
@@ -401,11 +402,7 @@ export function ShareDialog({
         setMpState({ id: c.id, data: updated });
         onMultiplayerChange?.(c.id, updated);
       } catch (err) {
-        setMpError(
-          err instanceof Error
-            ? err.message
-            : tr("Couldn't update multiplayer settings."),
-        );
+        setMpError(errorMessage(err, tr("Couldn't update multiplayer settings.")));
       }
     });
 

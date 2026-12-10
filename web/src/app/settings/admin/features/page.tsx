@@ -427,8 +427,7 @@ function FeaturesAdmin() {
         return;
       }
       if (!response.ok) {
-        const text = (await response.text()).trim();
-        throw new Error(text || tr("Request failed: {0}", [response.status]));
+        throw new Error(await responseErrorText(response, tr("Save failed")));
       }
       const updated = (await response.json()) as SettingWriteResponse;
       const {
@@ -717,7 +716,7 @@ function FeatRow({
             className="m-0 text-[0.73rem] text-[var(--color-warning-soft)]"
             data-testid={`apply-error-${setting.key}`}
           >
-        {rich("This value is saved but NOT in effect — it failed to apply at startup: {0}. Fix it or Reset.", setting.apply_error)}
+        {rich("This value is saved but NOT in effect — it failed to apply at startup: {0}. Fix it or Reset.", localizeError(setting.apply_error))}
       </p>
         ) : null}
         {rowError ? (

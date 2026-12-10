@@ -1,3 +1,4 @@
+import { localizeError } from "@/app/lib/i18n/errors";
 import { rich } from "@/app/lib/i18n/rich";
 import { t as tr } from "@/app/lib/i18n";
 // The grouped approval card (docs/GROUPED-APPROVALS.md). When one turn stages
@@ -232,8 +233,9 @@ export function ApprovalGroupCard({
           // reason rides the card too, because once the others settle the
           // group may no longer hold it and this card unmounts.
           if (r.error) {
-            failures.push(`${rowTitle(approval, names)}: ${r.error}`);
-            onResolved({ ...approval, decisionError: tr("Couldn't submit your decision: {0}", [r.error]) });
+            const reason = localizeError(r.error);
+            failures.push(`${rowTitle(approval, names)}: ${reason}`);
+            onResolved({ ...approval, decisionError: tr("Couldn't submit your decision: {0}", [reason]) });
           }
           continue;
         }

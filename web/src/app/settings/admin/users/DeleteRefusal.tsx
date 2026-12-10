@@ -1,3 +1,5 @@
+import { responseErrorText } from "@/app/lib/responseError";
+import { localizeError } from "@/app/lib/i18n/errors";
 import { rich } from "@/app/lib/i18n/rich";
 import { t as tr } from "@/app/lib/i18n";
 // The delete-refusal notice for Settings → Admin → Users.
@@ -87,7 +89,7 @@ export function DeleteRefusal({
       role="alert"
       className="grid gap-[0.35rem] px-[0.6rem]! py-[0.5rem]! text-[0.72rem]! leading-[1.45]"
     >
-      <p className="m-0 [overflow-wrap:anywhere]">{message}</p>
+      <p className="m-0 [overflow-wrap:anywhere]">{localizeError(message)}</p>
       {linked.length > 0 ? (
         <div className="grid gap-[0.3rem]">
           {linked.map((p) => (
@@ -171,8 +173,7 @@ function TransferProject({
         },
       );
       if (!res.ok) {
-        const text = (await res.text()).trim();
-        setError(text.length > 0 && text.length <= 300 ? text : tr("Transfer failed ({0}).", [res.status]));
+        setError(await responseErrorText(res, tr("Transfer failed")));
         return;
       }
       onTransferred?.(project);

@@ -1,4 +1,5 @@
 import { localizeConnector } from "@/app/lib/i18n/bundle";
+import { localizeError } from "@/app/lib/i18n/errors";
 import { entryHomeEligible, markEntryHomeUsed, resolveEntryHome } from "@/app/shared/sidebar/home";
 import { prepareShortcut, shortcutHref } from "@/app/shared/sidebar/RailNav";
 import { writeDashboardView } from "./dashboard/prefs";
@@ -146,6 +147,7 @@ import { useOutputShareStates } from "./useOutputShareStates";
 import {
   fetchConversationOutputs,
   fetchTeamLinkStatus,
+  isBareRequestFailure,
   shareChatWithTeam,
   sharedToast,
   teamLinkRoute,
@@ -2370,7 +2372,7 @@ export function ChatExperience({
         if (data.allowed === false && data.message) {
           setModelError({
             slug,
-            message: data.message,
+            message: localizeError(data.message),
             modelsUrl: data.models_url ?? "https://openrouter.ai/models",
           });
         } else {
@@ -4820,7 +4822,7 @@ export function ChatExperience({
         const detail = (await res.text()).trim();
         console.error("update project failed:", res.status, detail);
         showRailError(
-          detail || tr("Couldn't update the project (HTTP {0}).", [res.status]),
+          localizeError(detail) || tr("Couldn't update the project (HTTP {0}).", [res.status]),
         );
         return false;
       }
@@ -4854,7 +4856,7 @@ export function ChatExperience({
       if (!res.ok) {
         const detail = (await res.text()).trim();
         return detail.length > 0 && detail.length <= 300
-          ? detail
+          ? localizeError(detail)
           : tr("Couldn't transfer the project (HTTP {0}).", [res.status]);
       }
       await loadProjects();
@@ -4935,7 +4937,7 @@ export function ChatExperience({
       if (!res.ok) {
         const detail = (await res.text()).trim();
         return detail && detail.length <= 300
-          ? detail
+          ? localizeError(detail)
           : tr("Couldn't create the project (HTTP {0}).", [res.status]);
       }
       created = (await res.json()) as Project;
@@ -5318,7 +5320,7 @@ export function ChatExperience({
           return;
         }
         showRailError(
-          errText ||
+          localizeError(errText) ||
             tr("Couldn't open sharing for this chat (HTTP {0}).", [response.status]),
         );
         return;
@@ -5579,9 +5581,9 @@ export function ChatExperience({
       // The server's 409 names a precondition the user can act on — no
       // team, or a chat with no team-shared project to appear in
       // (ADR-0057) — and shareChatWithTeam surfaces its body as the message.
-      const reason = err instanceof Error ? err.message.trim() : "";
+      const reason = isBareRequestFailure(err) ? "" : errorMessage(err, "").trim();
       setShareError(
-        reason && !reason.startsWith("request failed")
+        reason
           ? reason
           : tr(visible ? "Couldn't share the chat with your team." : "Couldn't stop sharing the chat with your team."),
       );

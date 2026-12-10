@@ -1,3 +1,4 @@
+import { localizeError } from "@/app/lib/i18n/errors";
 import { formatFixed } from "@/app/lib/i18n";
 import { t as tr } from "@/app/lib/i18n";
 import { joinTextSegments } from "./textSegments";
@@ -1337,7 +1338,7 @@ export function applyTurnOutcome(
   // turn.error carries `message`, turn.cancelled carries `reason`.
   const reported =
     typeof detail.message === "string" && detail.message.trim()
-      ? detail.message
+      ? localizeError(detail.message)
       : "";
   if (outcome.state === "cancelled") {
     return {

@@ -12,6 +12,7 @@
     "Failed to aggregate task usage",
     "Failed to cancel task",
     "Failed to cleanup history",
+    "Failed to create API key",
     "Failed to create temp dir",
     "Failed to create user",
     "Failed to delete budget",
@@ -95,11 +96,15 @@
     "Task published no artifacts",
     "Tasks are private to their creator",
     "This Fleet's accounts are managed in Auth. Add people in Auth: granting them Fleet there creates their account here.",
+    "This Fleet's accounts are managed in Auth. Change roles and teams there; Auth sends them here.",
     "This Fleet's accounts are managed in Auth. Grant Fleet and its Ops Center role there.",
     "This Fleet's accounts are managed in Auth. Reset the password in Auth.",
+    "This Fleet's accounts are managed in Auth. To end someone's access, remove Fleet from their access in Auth (their Fleet data is kept). To erase their Fleet data, run `fleet admin rm \u003cemail\u003e` on the server.",
     "This Fleet's teams are managed in Auth. Rename the team there: what is shared with it stays shared.",
     "This browser's push service is not one this server sends notifications to. Turn notifications on in Chrome, Edge, Firefox or Safari instead.",
     "This task is running. Stop it first, then delete it — deleting a live run would pull the row out from under the worker still writing to it.",
+    "Too many concurrent turns",
+    "Turn failed.",
     "Unauthorized",
     "Unauthorized: send a fleet API key in X-API-Key (see /.well-known/agent-card.json securitySchemes)",
     "User not found",
@@ -108,19 +113,27 @@
     "Workspace directory no longer exists",
     "Workspace files are private to the task creator",
     "Workspace is only available for completed tasks",
+    "Your team is set in Auth by an administrator.",
     "a Stop in this conversation cancelled this message before it started",
+    "a chat can only be shared with your team from inside a project that is shared with that team",
     "a credential argument contains \"[REDACTED]\", the placeholder the conversation shows in place of a secret, not a credential; ask the user to submit the credential again with show_ui and pass the reference that submission gives you",
     "a deletion of this account is already running",
     "a draft is already being written; wait for it to finish",
     "a field is null; no card field is nullable",
     "a narrowed approval covers this call only; use scope once",
+    "a notice is at most 1000 characters",
     "a prompt with that name already exists",
     "a reason is required: it is recorded and shown in the chat",
+    "a shared file with that name already exists in that folder",
     "a turn is currently running on this conversation; wait for it to finish before summarizing",
     "a turn is running in this chat; stop it or wait for it to finish, then transfer",
+    "admin actor email is required",
     "agent manager unavailable",
+    "already exists",
     "an account choice must be an account name or a list of account names",
     "an administrator has turned off writing shared files from chats on this server (Settings → Admin → Features)",
+    "an archive request's payload is \"archive\" or \"unarchive\"",
+    "an archived chat can't be shared with your team; unarchive it first",
     "an archived or Lockdown chat can't be transferred",
     "answer carries a secret-like value; refused",
     "answer has no \"groups\" list",
@@ -132,14 +145,18 @@
     "approval_timeout_seconds must be between 1 and 604800, or null to clear",
     "approved_values goes with an approval; to decline, send approved false without it",
     "approved_values is null: send the approved values, or leave the field out to approve the whole action",
+    "at least one of soft_usd, hard_usd, soft_tokens, hard_tokens is required",
     "attachment name is unusable as a staged filename",
+    "authorization server does not support dynamic client registration; provide a client_id (and secret) manually",
     "authorization session expired or already used — start the connection again",
     "bad json",
     "bad json: body too large or unreadable",
     "bad json: rev must be a non-negative integer",
     "bad json: trailing data",
     "both 'name' (connector name) and 'tool_name' are required",
+    "both team names are required",
     "branch copy budget exhausted",
+    "branch point message not found in conversation",
     "branch_point_message_id must be a positive message id",
     "cancelling a task is limited to its creator or an operator credential",
     "card is not valid UTF-8",
@@ -148,11 +165,15 @@
     "change the instructions, the schedule or the status, one at a time",
     "changes must include at least one of pinned, labels",
     "chat administration is not available",
+    "chat schedule is firing; try again in a moment",
+    "chat schedule is not active or paused",
+    "chat schedule not found",
     "chat schedule store is not configured",
     "chat store unavailable",
     "chat turn panicked",
     "chat-server unreachable",
     "chat-server unreachable: no backend",
+    "choose a model from the workspace model picker",
     "client_id must be a valid Microsoft Entra Application (client) UUID",
     "client_request_id must be at most 128 characters",
     "conflict=replace requires admin permission",
@@ -162,11 +183,13 @@
     "conversation has no history to summarize",
     "conversation history could not be saved",
     "conversation id required",
+    "conversation is busy",
     "conversation is in lockdown mode but the server has no sandbox image configured",
     "conversation not found",
     "conversation_ids is mutually exclusive with all_matching",
     "conversation_ids must be 1–100 items",
     "could not load approval",
+    "could not load the decision model list from OpenRouter",
     "could not read request body",
     "could not read your chat order",
     "could not read your memories to draft with; try again",
@@ -187,10 +210,12 @@
     "direction must be 'asc' or 'desc'",
     "dry_run previews a schedule change: send cron and/or timezone",
     "each file needs a lowercase hex sha256 and a positive size",
+    "email has a character an address may not hold: a control or format character, or a look-alike of an ASCII letter",
     "email required",
     "email template not found",
     "empty approval id",
     "empty card",
+    "empty memory patch",
     "empty output",
     "enable_mcp_connectors requires a conversation store",
     "endpoint and keys (auth, p256dh) are required",
@@ -200,6 +225,8 @@
     "expected a list",
     "expected a list of strings",
     "expected an object",
+    "expected multipart/form-data",
+    "expected_duration_minutes must be \u003e 0",
     "expires_at must be a unix timestamp in the future",
     "export failed",
     "external access lookup failed",
@@ -229,6 +256,7 @@
     "from must be an RFC3339 timestamp or a YYYY-MM-DD date",
     "from must be before to",
     "grantee required",
+    "guardrail detector URL is required",
     "guardrail probe unavailable",
     "import failed",
     "input is no longer queued",
@@ -240,44 +268,73 @@
     "insufficient role: a readonly user cannot modify resources",
     "internal error",
     "internal error (nothing from this upload was saved)",
+    "internal server error",
     "invalid JSON",
     "invalid JSON body",
     "invalid JSON payload",
     "invalid access action",
     "invalid approval_mode: must be manual, auto, or autonomous",
+    "invalid chat schedule",
     "invalid chat schedule: cron expression cannot be empty",
+    "invalid chat schedule: give a new cron expression, a new timezone, or both",
     "invalid chat schedule: prompt cannot be empty",
     "invalid chat schedule: prompt is required",
     "invalid chat schedule: specify either cron (for a recurring patrol) or duration_seconds (for a one-shot timer), not both",
+    "invalid chat schedule: status must be active or paused",
+    "invalid chat schedule: the def_version of the patrol the edit was built from is required",
+    "invalid chat schedule: the sha256 of the prompt the edit was built from is required",
+    "invalid chat schedule: this chat is archived; unarchive it before starting a patrol or timer",
+    "invalid chat schedule: this is a one-shot timer, not a recurring patrol; only a patrol's schedule can be changed",
     "invalid chat_patrol action",
+    "invalid connector preference",
+    "invalid connector preference: auto_enable applies only to bundled connectors",
+    "invalid connector preference: default_account applies only to bundled connectors",
     "invalid conversation id",
     "invalid email payload",
     "invalid file name",
     "invalid filename: path traversal not allowed",
     "invalid focus",
+    "invalid input payload",
     "invalid json body",
     "invalid logical file name",
     "invalid message_id",
     "invalid mime",
+    "invalid notify settings",
+    "invalid notify settings: webhook_url must be http:// or https://",
     "invalid ops_role (want none|readonly|client|admin, or none|view|run)",
     "invalid ops_scope (want none|view|run)",
     "invalid path",
+    "invalid persona",
     "invalid persona: a display name is required",
     "invalid persona: base persona must be a workspace persona name",
     "invalid persona: description must be a single line",
     "invalid persona: display name must be a single line",
     "invalid persona: instructions are required (they are what the persona does)",
     "invalid persona: this persona is not awaiting approval",
+    "invalid prompt",
     "invalid prompt id",
+    "invalid prompt: description exceeds 1024 bytes",
+    "invalid prompt: name must be 1-120 characters",
+    "invalid prompt: owner is required",
+    "invalid prompt: visibility must be private or workspace",
+    "invalid remote mcp account label",
     "invalid request",
     "invalid request body",
     "invalid role (want member|viewer|admin)",
     "invalid schedule id",
+    "invalid setting value",
+    "invalid skill",
+    "invalid skill: body is required",
+    "invalid skill: description is required (it is how the agent decides the skill applies)",
+    "invalid skill: description must be a single line",
+    "invalid skill: name must be lowercase kebab-case (a-z, 0-9, hyphens), max 64 chars",
     "invalid skill: only an active skill shared with the workspace can be turned on for everyone",
     "invalid team rename",
     "invalid token",
     "invalid unshared_paths",
     "invalid user identity",
+    "isolate conversation workspace: workspace unavailable",
+    "isolate participant workspace for approval: workspace unavailable",
     "items is required",
     "items must contain at least one patrol or task",
     "kind and id query params required",
@@ -285,6 +342,7 @@
     "kind must be patrol or task",
     "labels must be non-empty",
     "limit must be a positive integer",
+    "llm provider not found",
     "lockdown is unavailable on this server (no sandbox image configured)",
     "malformed JSON",
     "manage_tasks: action 'show' is read-only and is never approved; nothing was changed",
@@ -297,13 +355,16 @@
     "max_total_tokens must be between 1000 and 1000000000 (omit to inherit the deployment ceiling)",
     "mcp_selection entries must name a server",
     "membership check failed",
+    "memory content required",
     "memory id required",
     "memory not found",
+    "memory proposal not found",
     "message is required",
     "method not allowed",
     "missing state or code",
     "missing token",
     "missing user identity",
+    "model cannot be empty",
     "model is required",
     "model must be a single line ≤200 chars",
     "model not allowed in lockdown mode",
@@ -313,19 +374,24 @@
     "narrow_args values must be strings",
     "narrowed_arg goes with approved_values: send the approved values, or leave both out to approve the whole action",
     "narrowed_arg is missing: send the argument the card narrows with the approved values",
+    "new owner email required",
+    "new team name equals the current name",
     "no connectors specified",
     "no connectors specified in approval payload",
     "no files provided (use field name 'files')",
     "no identity directory",
     "no per-lab models were found",
     "no team",
+    "no transcript for this task",
     "no vaulted secret from a reference that names no field: ask the user to submit the credential again via show_ui",
     "not a narrowing",
     "not a regular workspace file",
     "not found",
+    "nothing to change",
     "nothing to change: send prompt (with expect_sha256), cron and/or timezone (with expect_def_version), or status",
     "nothing to do: enable delete_conversations and/or sweep_files",
     "nothing to update (provide role, team_id and/or ops_scope)",
+    "notice text is required",
     "notification settings unavailable",
     "offset must be a non-negative integer",
     "old_endpoint, endpoint and keys (auth, p256dh) are required",
@@ -339,12 +405,15 @@
     "only the project owner can do that",
     "openrouter models response contained no usable entries",
     "ops_role admin is the Fleet admin role; send role admin instead",
+    "ops_role admin is the Fleet admin role; set role admin instead",
+    "orchestrator returned an unreadable task",
     "orchestrator unreachable",
     "orchestrator unreachable: no backend",
     "outcome \"done\" with a failed, mismatched, needs_check or unclear item",
     "outcome \"failed\" with an applied item",
     "outcome \"unclear\" with a needs_check item and no unclear one: use \"mismatch\" or \"partial\"",
     "output is not valid UTF-8",
+    "password must be at least 8 characters",
     "path escapes workspace",
     "path is a directory; use ?format=zip to download the workspace",
     "path is not a regular file",
@@ -354,14 +423,19 @@
     "persona id required",
     "persona not found",
     "pick at least one thing for the patrol to watch",
+    "principal_id is required",
     "private applies only to an outbound email card that offers the Private box",
     "private cannot be combined with a narrowed approval",
     "private goes with an approval; to decline, send approved false without it",
     "private values must be true or false",
     "project default model not allowed in lockdown mode",
     "project id required",
+    "project instructions too long (≤8000 chars)",
+    "project name required (≤128 chars)",
     "project not found",
     "prompt is required",
+    "prompt name already exists",
+    "prompt name already exists: you already have a prompt with that name",
     "prompt not found",
     "provider id required",
     "push-notification configs are limited to the task's creator or an admin credential",
@@ -378,9 +452,15 @@
     "remote MCP OAuth is not configured",
     "remote MCP connections are not configured on this server",
     "remote MCP server not found",
+    "remote mcp seat already exists",
+    "remote mcp seat already exists: this connection already has an unlabeled seat",
     "request too large",
     "response writer does not support flushing",
+    "restoring the previous value failed — set it again",
     "retry.keys is empty; leave retry out instead",
+    "rolling back the persisted row failed — run Reset",
+    "run_if.command must be non-empty",
+    "run_if.timeout_seconds must be between 1 and 300 (omit or 0 for the default 30)",
     "run_if: a host-side pre-run gate can only be changed by an admin",
     "run_if: task is already pending dispatch, so its gate can no longer be evaluated for this run; change the gate while the task is scheduled, or cancel and recreate it",
     "sandbox_limits.cpus must be \u003e 0",
@@ -388,6 +468,7 @@
     "scheduled time cannot be in the past",
     "scheduled time is too far in the future",
     "scheduling from chat is not configured on this server",
+    "scope must be \"pinned\" or \"project:\u003cid\u003e\"",
     "search is disabled",
     "server id required",
     "server is shutting down",
@@ -396,29 +477,38 @@
     "shared file bytes are missing on disk",
     "shared file content is missing",
     "shared file id required",
+    "shared file not found",
     "shared_file_write needs a signed-in user to record as the writer",
     "skill id required",
     "skill not found",
     "skill unreadable",
+    "sla multipliers must be \u003e= 0",
+    "soft_tokens must not exceed hard_tokens",
+    "soft_usd must not exceed hard_usd",
     "some of the account's requests or turns are still running; nothing was deleted; try again",
     "source changed during copy",
     "source task has an invalid recurrence",
     "specify model, chat_model, task_model, fallback_model, or sync_current=true",
     "staged path is occupied by a non-regular file",
+    "state must be attention, running, patrols, noted or archived",
     "store returned nil approval",
     "store unavailable",
+    "stored notification secrets cannot be decrypted (was FLEET_MCP_OAUTH_ENCRYPTION_KEY rotated?)",
     "stored notification secrets cannot be decrypted (was FLEET_MCP_OAUTH_ENCRYPTION_KEY rotated?); re-enter the secrets and save, or revert to env config",
     "streaming unsupported",
     "suggestion has no frozen model target; dismiss it and request a new suggestion",
     "summarizing failed; try again",
     "task is not awaiting a wake",
     "task is not waiting for that event",
+    "task not found",
     "tasks must not be empty",
+    "team name must not contain control characters",
     "team rename failed",
     "team renames unavailable",
     "team_id required (use \"\" to leave your team)",
     "template render error",
     "tenant_id must be a valid Microsoft Entra Directory (tenant) ID, domain, or 'organizations'/'common'",
+    "that path is already claimed: a file and a folder in the shared library cannot share a name",
     "that person can't take this chat: they need an active Fleet account that can chat",
     "that team already exists — ask an admin to add you to it",
     "the API-key store is busy with another change, so nothing was deleted; try again in a few seconds",
@@ -428,13 +518,19 @@
     "the account's files could not be moved aside before the deletion, so nothing was deleted; the server log has the reason",
     "the account's user API keys could not be updated before the deletion; nothing was deleted",
     "the assistant could not draft this patrol; try again or edit the draft yourself",
+    "the browser session has ended",
     "the chat made with this client_request_id was deleted; retry with a new one",
+    "the chat was moved since",
+    "the conversation's input queue is full; try again once it drains",
     "the deletion did not complete and the account could not be read back; its files are held until that is confirmed, and the next maintenance pass puts them back or removes them",
     "the deletion was interrupted before it started; nothing was deleted",
     "the input could not be withdrawn from the queue",
     "the message could not be queued behind the running turn; send it again",
     "the message could not be recorded against its turn; send it again",
+    "the message is empty",
     "the model catalog could not be loaded",
+    "the new owner must be a member of the project's team",
+    "the new owner's email is required",
     "the patrol changed since you opened it; reload and edit again",
     "the patrol's instructions changed since you opened them; reload and edit again",
     "the pinned note changed since you opened it; reload and edit again",
@@ -455,18 +551,24 @@
     "this action cannot be narrowed: approve or decline it whole",
     "this action cannot be stopped once it runs",
     "this action is not running: decline it instead",
+    "this authorization server requires a client secret (it accepts no public clients) — add the OAuth client's secret along with its client ID",
     "this chat is archived; unarchive it before running a patrol or timer",
     "this chat is archived; unarchive it before starting a patrol or timer",
     "this chat is being deleted",
     "this chat is changing owner; try again in a moment",
     "this connection needs to be re-authorized",
     "this conversation has no active or paused patrol/timer schedules",
+    "this delivery is already being processed",
+    "this live browser session is no longer available",
     "timed out waiting for the turn's input to be saved",
+    "title cannot be empty",
     "title must be a single line",
     "title required",
     "token endpoint returned no id_token",
     "token generation failed",
     "too many items in one sweep pause request",
+    "too many pinned chats",
+    "too many unshared files in this chat",
     "trailing JSON",
     "trailing data",
     "trailing data after the card",
@@ -479,6 +581,7 @@
     "unknown persona_studio action",
     "unknown project subresource",
     "unknown search type (only \"conversations\" is indexed)",
+    "unknown setting key",
     "unknown skill",
     "until must be an RFC3339 timestamp",
     "user created, but assigning role/team/Operations Center access failed",
@@ -490,6 +593,7 @@
     "view permission required",
     "webhook key requires at least one allowed_trigger_slugs entry",
     "webhook trigger model not allowed in lockdown mode",
+    "webui: index.html is missing the \u003c!--fleet:head--\u003e / \u003c!--fleet:bootstrap--\u003e markers",
     "workspace file reference: no sandbox to read it from",
     "workspace file reference: the approval has no conversation workspace",
     "workspace filesystem is not responding; try again shortly",
@@ -497,7 +601,8 @@
     "workspace settings unavailable",
     "workspace unavailable",
     "workspace zip exceeds size cap",
-    "you are not in a team yet — create one in Settings → Team (or ask an admin to add you to an existing team), then share this project"
+    "you are not in a team yet — create one in Settings → Team (or ask an admin to add you to an existing team), then share this project",
+    "you are not in a team yet, so there is nobody to share this chat with"
   ],
   "formatted": [
     {
@@ -530,6 +635,12 @@
       ]
     },
     {
+      "message": "{0} is not a model slug",
+      "fields": [
+        "%q"
+      ]
+    },
+    {
       "message": "{0} is over this server's {1} MB upload limit",
       "fields": [
         "%q",
@@ -538,6 +649,12 @@
     },
     {
       "message": "{0} already exists: use mode 'append' to add to it, or read it and use 'replace' with its expected_sha256",
+      "fields": [
+        "%s"
+      ]
+    },
+    {
+      "message": "{0} called without an email body. Pass `content` (HTML/text string) or `content_file` (path to a file in your workspace, e.g. `email_draft.html` or `/opt/chat/workspace/\u003cconvID\u003e/email_draft.html`). Both are empty in this call",
       "fields": [
         "%s"
       ]
@@ -589,6 +706,12 @@
       ]
     },
     {
+      "message": "{0} is a Fleet admin, which includes full Operations Center access; change their role first",
+      "fields": [
+        "%s"
+      ]
+    },
+    {
       "message": "{0} is longer than {1} bytes",
       "fields": [
         "%s",
@@ -621,6 +744,20 @@
       ]
     },
     {
+      "message": "{0} item {1} needs a ref matching {2}",
+      "fields": [
+        "%s",
+        "%q",
+        "%s"
+      ]
+    },
+    {
+      "message": "{0} must be a non-negative finite number",
+      "fields": [
+        "%s"
+      ]
+    },
+    {
       "message": "{0} must be a single line",
       "fields": [
         "%s"
@@ -637,6 +774,12 @@
       "fields": [
         "%s",
         "%q"
+      ]
+    },
+    {
+      "message": "{0} must be non-negative",
+      "fields": [
+        "%s"
       ]
     },
     {
@@ -709,13 +852,82 @@
       ]
     },
     {
+      "message": "{0}: {1} is out of range (must be between {2} and {3} (or exactly 0))",
+      "fields": [
+        "%s",
+        "%v",
+        "%d",
+        "%d"
+      ]
+    },
+    {
+      "message": "{0}: {1} is out of range (must be between {2} and {3})",
+      "fields": [
+        "%s",
+        "%v",
+        "%d",
+        "%d"
+      ]
+    },
+    {
       "message": "{0}: appears twice in this upload",
       "fields": [
         "%s"
       ]
     },
     {
+      "message": "{0}: invalid integer {1}",
+      "fields": [
+        "%s",
+        "%q"
+      ]
+    },
+    {
+      "message": "{0}: invalid number {1}",
+      "fields": [
+        "%s",
+        "%q"
+      ]
+    },
+    {
+      "message": "{0}: unknown kind {1}",
+      "fields": [
+        "%s",
+        "%q"
+      ]
+    },
+    {
+      "message": "{0}: want a model slug like provider/model (a {1} separating two non-empty halves), got {2}",
+      "fields": [
+        "%s",
+        "%q",
+        "%q"
+      ]
+    },
+    {
       "message": "{0}: want a model slug like provider/model, got {1}",
+      "fields": [
+        "%s",
+        "%q"
+      ]
+    },
+    {
+      "message": "{0}: want an http(s) URL (or empty), got {1}",
+      "fields": [
+        "%s",
+        "%q"
+      ]
+    },
+    {
+      "message": "{0}: want one of {1}, got {2}",
+      "fields": [
+        "%s",
+        "%s",
+        "%q"
+      ]
+    },
+    {
+      "message": "{0}: want true or false, got {1}",
       "fields": [
         "%s",
         "%q"
@@ -815,6 +1027,24 @@
       ]
     },
     {
+      "message": "{0}; choose a workspace model using \u003cprovider-name\u003e/\u003cmodel\u003e, or ask an admin to configure its provider in Settings → Admin → Model providers",
+      "fields": [
+        "%w"
+      ]
+    },
+    {
+      "message": "API key {0} cannot create tasks (it has no create_task permission), so a budget on it would bound nothing: budgets gate task creation",
+      "fields": [
+        "%q"
+      ]
+    },
+    {
+      "message": "API key {0} is revoked or expired, so it can create no tasks and a budget on it would bound nothing",
+      "fields": [
+        "%q"
+      ]
+    },
+    {
       "message": "APPROVAL_DENIED: the user pre-denied {0} for this conversation (session policy). Do NOT retry",
       "fields": [
         "%s"
@@ -841,6 +1071,12 @@
       ]
     },
     {
+      "message": "Invalid JSON: {0}",
+      "fields": [
+        "%v"
+      ]
+    },
+    {
       "message": "Invalid limit parameter (must be 1-{0})",
       "fields": [
         "%d"
@@ -859,9 +1095,28 @@
       ]
     },
     {
+      "message": "OIDC discovery failed: {0}",
+      "fields": [
+        "%s"
+      ]
+    },
+    {
+      "message": "a provider named {0} already exists",
+      "fields": [
+        "%q"
+      ]
+    },
+    {
       "message": "add tags: {0}",
       "fields": [
         "%v"
+      ]
+    },
+    {
+      "message": "admin actor via must be {0} or {1}",
+      "fields": [
+        "%q",
+        "%q"
       ]
     },
     {
@@ -882,6 +1137,21 @@
       "message": "answer is not the expected JSON object: {0}",
       "fields": [
         "%w"
+      ]
+    },
+    {
+      "message": "apply {0}: {1}",
+      "fields": [
+        "%s",
+        "%v"
+      ]
+    },
+    {
+      "message": "apply {0}: {1} (and {2})",
+      "fields": [
+        "%s",
+        "%v",
+        "%v"
       ]
     },
     {
@@ -969,6 +1239,24 @@
       ]
     },
     {
+      "message": "archive failed: {0}",
+      "fields": [
+        "%s"
+      ]
+    },
+    {
+      "message": "at most {0} items",
+      "fields": [
+        "%d"
+      ]
+    },
+    {
+      "message": "at most {0} items, counting the built-in ones",
+      "fields": [
+        "%d"
+      ]
+    },
+    {
       "message": "at most {0} labels per conversation",
       "fields": [
         "%d"
@@ -981,10 +1269,66 @@
       ]
     },
     {
+      "message": "bad json: {0}",
+      "fields": [
+        "%v"
+      ]
+    },
+    {
       "message": "batch size {0} exceeds limit of {1}",
       "fields": [
         "%d",
         "%d"
+      ]
+    },
+    {
+      "message": "bootstrap admin {0}: email has a character an address may not hold: a control or format character, or a look-alike of an ASCII letter",
+      "fields": [
+        "%q"
+      ]
+    },
+    {
+      "message": "budget exceeded for {0} {1} ({2} window): spent {3} credits of the {4}-credit hard cap; new work is refused until {5}",
+      "fields": [
+        "%s",
+        "%q",
+        "%s",
+        "%.4f",
+        "%.2f",
+        "%s"
+      ]
+    },
+    {
+      "message": "budget exceeded for {0} {1} ({2} window): spent {3} credits of the {4}-credit hard cap; used {5} of the {6}-token hard cap; new work is refused until {7}",
+      "fields": [
+        "%s",
+        "%q",
+        "%s",
+        "%.4f",
+        "%.2f",
+        "%d",
+        "%d",
+        "%s"
+      ]
+    },
+    {
+      "message": "budget exceeded for {0} {1} ({2} window): used {3} of the {4}-token hard cap; new work is refused until {5}",
+      "fields": [
+        "%s",
+        "%q",
+        "%s",
+        "%d",
+        "%d",
+        "%s"
+      ]
+    },
+    {
+      "message": "budget exceeded for {0} {1} ({2} window); new work is refused until {3}",
+      "fields": [
+        "%s",
+        "%q",
+        "%s",
+        "%s"
       ]
     },
     {
@@ -1001,10 +1345,28 @@
       ]
     },
     {
+      "message": "builtin {0} takes no ref",
+      "fields": [
+        "%q"
+      ]
+    },
+    {
       "message": "call {0}: {1}",
       "fields": [
         "%s",
         "%w"
+      ]
+    },
+    {
+      "message": "cannot cancel task with status: {0}",
+      "fields": [
+        "%s"
+      ]
+    },
+    {
+      "message": "cannot cancel task with status: {0} — a quarantined run is kept for review, so replay it to run it again, or delete it to remove the record",
+      "fields": [
+        "%s"
       ]
     },
     {
@@ -1016,6 +1378,12 @@
     },
     {
       "message": "card_sha256 names approval {0}, which is not approved",
+      "fields": [
+        "%s"
+      ]
+    },
+    {
+      "message": "catwalk providers fetch failed: {0}",
       "fields": [
         "%s"
       ]
@@ -1257,6 +1625,12 @@
       ]
     },
     {
+      "message": "filename {0} has no usable characters",
+      "fields": [
+        "%q"
+      ]
+    },
+    {
       "message": "files must list 1 to {0} entries",
       "fields": [
         "%d"
@@ -1269,10 +1643,89 @@
       ]
     },
     {
+      "message": "folder {0} has no usable characters",
+      "fields": [
+        "%q"
+      ]
+    },
+    {
+      "message": "folder must be a single name, not a path: {0}",
+      "fields": [
+        "%q"
+      ]
+    },
+    {
+      "message": "folder name is too long (max {0} characters)",
+      "fields": [
+        "%d"
+      ]
+    },
+    {
+      "message": "guardrail detector URL {0}: a non-loopback detector must use https",
+      "fields": [
+        "%q"
+      ]
+    },
+    {
+      "message": "guardrail detector URL {0}: scheme must be http (loopback only) or https",
+      "fields": [
+        "%q"
+      ]
+    },
+    {
+      "message": "guardrail detector URL: {0}",
+      "fields": [
+        "%w"
+      ]
+    },
+    {
+      "message": "guardrail mode {0} requires guardrail_url: {1}",
+      "fields": [
+        "%s",
+        "%w"
+      ]
+    },
+    {
+      "message": "id {0} is reserved for the builtin item",
+      "fields": [
+        "%q"
+      ]
+    },
+    {
+      "message": "id {0} must match {1}",
+      "fields": [
+        "%q",
+        "%s"
+      ]
+    },
+    {
       "message": "import accepts at most {0} records (got {1})",
       "fields": [
         "%d",
         "%d"
+      ]
+    },
+    {
+      "message": "import conversation {0}: owner {1}: {2}",
+      "fields": [
+        "%s",
+        "%q",
+        "%s"
+      ]
+    },
+    {
+      "message": "import memory {0}: owner {1}: {2}",
+      "fields": [
+        "%s",
+        "%q",
+        "%s"
+      ]
+    },
+    {
+      "message": "import user {0}: {1}",
+      "fields": [
+        "%q",
+        "%s"
       ]
     },
     {
@@ -1306,6 +1759,18 @@
       ]
     },
     {
+      "message": "invalid Operations Center role {0}",
+      "fields": [
+        "%q"
+      ]
+    },
+    {
+      "message": "invalid Operations Center role {0} (want none|view|run, or admin|client|readonly)",
+      "fields": [
+        "%q"
+      ]
+    },
+    {
       "message": "invalid chat schedule: cannot modify a {0} schedule",
       "fields": [
         "%s"
@@ -1332,6 +1797,18 @@
       ]
     },
     {
+      "message": "invalid chat schedule: give the chat id or at least its first {0} characters",
+      "fields": [
+        "%d"
+      ]
+    },
+    {
+      "message": "invalid chat schedule: give the schedule id or at least its first {0} characters",
+      "fields": [
+        "%d"
+      ]
+    },
+    {
       "message": "invalid chat schedule: invalid CRON_TZ prefix in {0}",
       "fields": [
         "%q"
@@ -1342,6 +1819,13 @@
       "fields": [
         "%q",
         "%s"
+      ]
+    },
+    {
+      "message": "invalid chat schedule: invalid cron expression {0}: {1}",
+      "fields": [
+        "%q",
+        "%v"
       ]
     },
     {
@@ -1357,8 +1841,28 @@
       ]
     },
     {
+      "message": "invalid chat schedule: prompt is {0} bytes; the limit is {1}",
+      "fields": [
+        "%d",
+        "%d"
+      ]
+    },
+    {
       "message": "invalid chat schedule: unsupported status {0}",
       "fields": [
+        "%q"
+      ]
+    },
+    {
+      "message": "invalid conflict: {0} (want error, skip, or replace)",
+      "fields": [
+        "%s"
+      ]
+    },
+    {
+      "message": "invalid connector preference: kind={0} connector_id={1}",
+      "fields": [
+        "%q",
         "%q"
       ]
     },
@@ -1366,6 +1870,54 @@
       "message": "invalid enable_mcp_connectors payload: {0}",
       "fields": [
         "%w"
+      ]
+    },
+    {
+      "message": "invalid filename {0}",
+      "fields": [
+        "%q"
+      ]
+    },
+    {
+      "message": "invalid id: {0}",
+      "fields": [
+        "%s"
+      ]
+    },
+    {
+      "message": "invalid import body: {0}",
+      "fields": [
+        "%v"
+      ]
+    },
+    {
+      "message": "invalid notify settings: notify_on value {0} (want a CSV of success|failure|blocked|progress|always, or empty for all terminal statuses)",
+      "fields": [
+        "%q"
+      ]
+    },
+    {
+      "message": "invalid notify settings: smtp_port {0} (want a number)",
+      "fields": [
+        "%q"
+      ]
+    },
+    {
+      "message": "invalid notify settings: webhook_method {0} (want POST, PUT, or PATCH)",
+      "fields": [
+        "%q"
+      ]
+    },
+    {
+      "message": "invalid ops_role {0} (want none|view|run, or none|readonly|client|admin)",
+      "fields": [
+        "%q"
+      ]
+    },
+    {
+      "message": "invalid ops_scope {0} (want none|view|run)",
+      "fields": [
+        "%q"
       ]
     },
     {
@@ -1506,6 +2058,151 @@
       ]
     },
     {
+      "message": "invalid prompt: content must be 1-{0} bytes",
+      "fields": [
+        "%d"
+      ]
+    },
+    {
+      "message": "invalid provider {0}: {1}",
+      "fields": [
+        "%q",
+        "%w"
+      ]
+    },
+    {
+      "message": "invalid provider {0}: base_url must include a host",
+      "fields": [
+        "%q"
+      ]
+    },
+    {
+      "message": "invalid provider {0}: base_url must not embed credentials",
+      "fields": [
+        "%q"
+      ]
+    },
+    {
+      "message": "invalid provider {0}: base_url must use http or https (got {1})",
+      "fields": [
+        "%q",
+        "%q"
+      ]
+    },
+    {
+      "message": "invalid provider {0}: context_window_tokens must be 0 (not declared) or a positive token count",
+      "fields": [
+        "%q"
+      ]
+    },
+    {
+      "message": "invalid provider {0}: context_window_tokens must be at most {1}",
+      "fields": [
+        "%q",
+        "%d"
+      ]
+    },
+    {
+      "message": "invalid provider {0}: invalid base_url: {1}",
+      "fields": [
+        "%q",
+        "%w"
+      ]
+    },
+    {
+      "message": "invalid provider {0}: type {1} requires a base_url",
+      "fields": [
+        "%q",
+        "%s"
+      ]
+    },
+    {
+      "message": "invalid provider name {0} (lowercase slug, no slashes)",
+      "fields": [
+        "%q"
+      ]
+    },
+    {
+      "message": "invalid provider type {0} (want {1})",
+      "fields": [
+        "%q",
+        "%s"
+      ]
+    },
+    {
+      "message": "invalid remote mcp account label: {0} (use 1-32 letters, digits, or underscores, e.g. work or personal)",
+      "fields": [
+        "%q"
+      ]
+    },
+    {
+      "message": "invalid role {0} (want admin|member|viewer)",
+      "fields": [
+        "%q"
+      ]
+    },
+    {
+      "message": "invalid role {0} (want member|viewer|admin)",
+      "fields": [
+        "%q"
+      ]
+    },
+    {
+      "message": "invalid role {0} / ops_scope {1}",
+      "fields": [
+        "%q",
+        "%q"
+      ]
+    },
+    {
+      "message": "invalid setting value: {0}",
+      "fields": [
+        "%w"
+      ]
+    },
+    {
+      "message": "invalid sidebar layout: {0}",
+      "fields": [
+        "%v"
+      ]
+    },
+    {
+      "message": "invalid skill: body exceeds {0} bytes",
+      "fields": [
+        "%d"
+      ]
+    },
+    {
+      "message": "invalid skill: description exceeds {0} characters",
+      "fields": [
+        "%d"
+      ]
+    },
+    {
+      "message": "invalid skill: unknown status {0}",
+      "fields": [
+        "%q"
+      ]
+    },
+    {
+      "message": "invalid skill: unknown visibility {0}",
+      "fields": [
+        "%q"
+      ]
+    },
+    {
+      "message": "invalid skill: workspace shared skill catalog is full (max {0} skills)",
+      "fields": [
+        "%d"
+      ]
+    },
+    {
+      "message": "invalid skill: you already have a skill named {0}",
+      "fields": [
+        "%q"
+      ]
+    },
+    {
       "message": "invalid trigger slug {0}",
       "fields": [
         "%q"
@@ -1518,15 +2215,76 @@
       ]
     },
     {
-      "message": "isolate conversation workspace: {0}",
+      "message": "item {0}: {1}",
       "fields": [
+        "%d",
         "%w"
       ]
     },
     {
-      "message": "isolate participant workspace for approval: {0}",
+      "message": "item {0}: duplicate id {1}",
       "fields": [
+        "%d",
+        "%q"
+      ]
+    },
+    {
+      "message": "item {0}: {1}",
+      "fields": [
+        "%q",
         "%w"
+      ]
+    },
+    {
+      "message": "item {0}: a workspace sidebar cannot pin Analytics; it is an admin page",
+      "fields": [
+        "%q"
+      ]
+    },
+    {
+      "message": "item {0}: a workspace sidebar cannot pin a background task; only its owner and admins can open one",
+      "fields": [
+        "%q"
+      ]
+    },
+    {
+      "message": "item {0}: unknown icon {1}",
+      "fields": [
+        "%q",
+        "%q"
+      ]
+    },
+    {
+      "message": "item {0}: unknown kind {1}",
+      "fields": [
+        "%q",
+        "%q"
+      ]
+    },
+    {
+      "message": "item {0}: unknown view {1}",
+      "fields": [
+        "%q",
+        "%q"
+      ]
+    },
+    {
+      "message": "item {0}: view {1} is only for chat items",
+      "fields": [
+        "%q",
+        "%q"
+      ]
+    },
+    {
+      "message": "key {0} not found",
+      "fields": [
+        "%s"
+      ]
+    },
+    {
+      "message": "label is longer than {0} characters",
+      "fields": [
+        "%d"
       ]
     },
     {
@@ -1623,6 +2381,12 @@
       ]
     },
     {
+      "message": "model {0} not allowed in lockdown mode",
+      "fields": [
+        "%q"
+      ]
+    },
+    {
       "message": "mount custom connector {0}: {1}",
       "fields": [
         "%q",
@@ -1636,9 +2400,33 @@
       ]
     },
     {
+      "message": "no API key with key_id {0}: a key budget's principal_id is the key's key_id, as GET /keys and `fleet sched key list` show it",
+      "fields": [
+        "%q"
+      ]
+    },
+    {
+      "message": "no account with email {0}: a user budget's principal_id is an existing account's email (Settings → Admin → Users)",
+      "fields": [
+        "%q"
+      ]
+    },
+    {
       "message": "no cataloged MCP tool matches {0}",
       "fields": [
         "%s"
+      ]
+    },
+    {
+      "message": "no configured provider serves model {0}",
+      "fields": [
+        "%q"
+      ]
+    },
+    {
+      "message": "no team named {0}",
+      "fields": [
+        "%q"
       ]
     },
     {
@@ -1704,6 +2492,12 @@
       ]
     },
     {
+      "message": "ops_role admin is the Fleet admin role; it cannot go with role {0}",
+      "fields": [
+        "%q"
+      ]
+    },
+    {
       "message": "outcome {0} is not one of done, partial, failed, mismatch, unclear",
       "fields": [
         "%q"
@@ -1720,6 +2514,13 @@
       "message": "output_schema: {0}",
       "fields": [
         "%w"
+      ]
+    },
+    {
+      "message": "page item {0}: ref must be one of {1}",
+      "fields": [
+        "%q",
+        "%s"
       ]
     },
     {
@@ -1753,6 +2554,12 @@
       ]
     },
     {
+      "message": "parse multipart: {0}",
+      "fields": [
+        "%v"
+      ]
+    },
+    {
       "message": "parse playwright_browser args: {0}",
       "fields": [
         "%w"
@@ -1762,6 +2569,12 @@
       "message": "parse schedule_task args: {0}",
       "fields": [
         "%w"
+      ]
+    },
+    {
+      "message": "participant {0}: a participant may not hold a control or format character, a backslash, or a look-alike of an ASCII letter",
+      "fields": [
+        "%q"
       ]
     },
     {
@@ -1787,6 +2600,12 @@
       "message": "persona must be a bundle persona name without a path (got {0})",
       "fields": [
         "%q"
+      ]
+    },
+    {
+      "message": "principal_id exceeds {0} characters",
+      "fields": [
+        "%d"
       ]
     },
     {
@@ -1864,6 +2683,25 @@
       ]
     },
     {
+      "message": "remote mcp seat already exists: a connection named {0} already exists — give this login an account label (e.g. work or personal) to add it as another account",
+      "fields": [
+        "%q"
+      ]
+    },
+    {
+      "message": "remote mcp seat already exists: a connection named {0} with account {1} already exists",
+      "fields": [
+        "%q",
+        "%q"
+      ]
+    },
+    {
+      "message": "remote mcp seat already exists: a seat labeled {0} already exists for this connection",
+      "fields": [
+        "%q"
+      ]
+    },
+    {
       "message": "remove tags: {0}",
       "fields": [
         "%v"
@@ -1918,6 +2756,18 @@
       ]
     },
     {
+      "message": "resolve model: {0}",
+      "fields": [
+        "%w"
+      ]
+    },
+    {
+      "message": "resolve summarize model: {0}",
+      "fields": [
+        "%w"
+      ]
+    },
+    {
       "message": "restore participant attachments: {0}",
       "fields": [
         "%w"
@@ -1952,6 +2802,14 @@
       "message": "rollout tasks: {0}",
       "fields": [
         "%w"
+      ]
+    },
+    {
+      "message": "run_if.on_error must be {0} or {1} (got {2})",
+      "fields": [
+        "%q",
+        "%q",
+        "%q"
       ]
     },
     {
@@ -2030,6 +2888,33 @@
       ]
     },
     {
+      "message": "scope must be one of user|key (got {0})",
+      "fields": [
+        "%q"
+      ]
+    },
+    {
+      "message": "section {0}: duplicate id {1}",
+      "fields": [
+        "%d",
+        "%q"
+      ]
+    },
+    {
+      "message": "section {0}: unknown id {1}",
+      "fields": [
+        "%d",
+        "%q"
+      ]
+    },
+    {
+      "message": "section {0}: {1}",
+      "fields": [
+        "%q",
+        "%w"
+      ]
+    },
+    {
       "message": "server connected, but sharing with everyone failed: {0}",
       "fields": [
         "%w"
@@ -2054,6 +2939,13 @@
       ]
     },
     {
+      "message": "sla_fail_multiplier ({0}) must exceed sla_warn_multiplier ({1})",
+      "fields": [
+        "%.2f",
+        "%.2f"
+      ]
+    },
+    {
       "message": "stage connector approval: {0}",
       "fields": [
         "%w"
@@ -2064,6 +2956,32 @@
       "fields": [
         "%s",
         "%w"
+      ]
+    },
+    {
+      "message": "stored notification secrets cannot be decrypted (was FLEET_MCP_OAUTH_ENCRYPTION_KEY rotated?): smtp password: {0}",
+      "fields": [
+        "%w"
+      ]
+    },
+    {
+      "message": "stored notification secrets cannot be decrypted (was FLEET_MCP_OAUTH_ENCRYPTION_KEY rotated?): webhook secret: {0}",
+      "fields": [
+        "%w"
+      ]
+    },
+    {
+      "message": "tag {0} contains invalid character {1} (allowed: a-z, 0-9, '-', '.')",
+      "fields": [
+        "%q",
+        "%q"
+      ]
+    },
+    {
+      "message": "tag {0} exceeds {1} characters",
+      "fields": [
+        "%q",
+        "%d"
       ]
     },
     {
@@ -2091,6 +3009,13 @@
       ]
     },
     {
+      "message": "task {0}: {1}",
+      "fields": [
+        "%s",
+        "%v"
+      ]
+    },
+    {
       "message": "task[{0}] (name={1}): {2}",
       "fields": [
         "%d",
@@ -2103,6 +3028,12 @@
       "fields": [
         "%d",
         "%s"
+      ]
+    },
+    {
+      "message": "team name is too long (max {0} bytes)",
+      "fields": [
+        "%d"
       ]
     },
     {
@@ -2125,6 +3056,12 @@
     },
     {
       "message": "test_call names {0}, which this deployment hides from chat",
+      "fields": [
+        "%s"
+      ]
+    },
+    {
+      "message": "test_call.tool_args: {0}",
       "fields": [
         "%s"
       ]
@@ -2193,6 +3130,13 @@
       ]
     },
     {
+      "message": "the message is {0} bytes; the limit is {1}",
+      "fields": [
+        "%d",
+        "%d"
+      ]
+    },
+    {
       "message": "the saved connector {0} could not be found among this account's connections, so its test did not run",
       "fields": [
         "%q"
@@ -2246,6 +3190,12 @@
       ]
     },
     {
+      "message": "this account still owns team-shared projects ({0}) — transfer them to another member first, then delete the account",
+      "fields": [
+        "%s"
+      ]
+    },
+    {
       "message": "this card now narrows {0}, not {1} (fleet's policy changed after it was shown): reload it and decide again",
       "fields": [
         "%q",
@@ -2265,6 +3215,12 @@
       ]
     },
     {
+      "message": "token endpoint: {0}",
+      "fields": [
+        "%s"
+      ]
+    },
+    {
       "message": "token: {0}",
       "fields": [
         "%w"
@@ -2279,6 +3235,13 @@
     {
       "message": "too many narrowed values in one group decision (max {0}); decide the cards one at a time",
       "fields": [
+        "%d"
+      ]
+    },
+    {
+      "message": "too many tags: {0} (max {1})",
+      "fields": [
+        "%d",
         "%d"
       ]
     },
@@ -2316,6 +3279,24 @@
       ]
     },
     {
+      "message": "unknown account seat for connector {0}",
+      "fields": [
+        "%s"
+      ]
+    },
+    {
+      "message": "unknown admin request kind {0}",
+      "fields": [
+        "%q"
+      ]
+    },
+    {
+      "message": "unknown builtin {0}",
+      "fields": [
+        "%q"
+      ]
+    },
+    {
       "message": "unknown connector {0}",
       "fields": [
         "%q"
@@ -2340,6 +3321,12 @@
       ]
     },
     {
+      "message": "unknown setting key: {0}",
+      "fields": [
+        "%s"
+      ]
+    },
+    {
       "message": "unknown timezone {0}: must be a valid IANA timezone name (e.g. America/New_York)",
       "fields": [
         "%q"
@@ -2349,6 +3336,19 @@
       "message": "unsupported action {0}",
       "fields": [
         "%q"
+      ]
+    },
+    {
+      "message": "unsupported export version: {0} (this build imports version {1})",
+      "fields": [
+        "%s",
+        "%s"
+      ]
+    },
+    {
+      "message": "unsupported format: {0} (want json or yaml)",
+      "fields": [
+        "%s"
       ]
     },
     {
@@ -2380,6 +3380,36 @@
       "fields": [
         "%s",
         "%s"
+      ]
+    },
+    {
+      "message": "user {0} already exists",
+      "fields": [
+        "%s"
+      ]
+    },
+    {
+      "message": "version must be {0}",
+      "fields": [
+        "%d"
+      ]
+    },
+    {
+      "message": "vite dev server: {0}",
+      "fields": [
+        "%v"
+      ]
+    },
+    {
+      "message": "webui: FLEET_WEB_DEV_SERVER is not a URL: {0}",
+      "fields": [
+        "%s"
+      ]
+    },
+    {
+      "message": "window must be one of day|week|month (got {0})",
+      "fields": [
+        "%q"
       ]
     },
     {
