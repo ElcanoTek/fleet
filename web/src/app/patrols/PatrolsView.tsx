@@ -22,6 +22,7 @@ import {
   PatrolApiError,
   createSchedule,
   deleteSchedule,
+  listSchedules,
   runScheduleNow,
   setScheduleAction,
   updateSchedule,
@@ -689,14 +690,47 @@ function NewPatrolForm({
       const sched = await createSchedule(conversationId, {
         ...body,
         // Next to a chat's existing patrols this adds one; it never
-        // overwrites the patrol already running there.
-        allow_multiple: where === "existing" || undefined,
+        // overwrites the patrol already running there (without this, the
+        // server updates a chat's patrol in place). A new chat has none, but
+        // one could be set there from another tab before this arrives.
+        allow_multiple: true,
       });
       await onStarted(sched.schedule?.id ?? "");
       return true;
     } catch (e) {
       // A chat made for a patrol that then could not be armed is taken back
-      // out, so a retry does not leave an empty chat behind.
+      // out, so a retry does not leave an empty chat behind. A refusal (a
+      // 4xx) armed nothing. Any other failure may have come after the patrol
+      // was armed (its answer lost, a server error, a step after it), so what
+      // is on in the chat is cancelled first: where chats are soft-deleted,
+      // the delete alone leaves a patrol armed until it next fires. The chat
+      // was made by this start a moment ago, so what is in it is this start's.
+      // When what is on cannot be read, or cannot be cancelled, the chat is
+      // kept, and the person is told which one and why.
+      if (created && !(e instanceof PatrolApiError && e.status < 500)) {
+        const live = await listSchedules(created).then(
+          (r) => (Array.isArray(r.schedules) ? r.schedules : null),
+          (err: unknown) => (err instanceof PatrolApiError && err.status === 404 ? [] : null),
+        );
+        let stopped = live !== null;
+        for (const s of live ?? []) {
+          if (s?.status !== "active" && s?.status !== "paused") continue;
+          const cancelled = await setScheduleAction(created, s.id, "cancel").then(
+            () => true,
+            (err: unknown) => err instanceof PatrolApiError && err.status === 404,
+          );
+          if (!cancelled) stopped = false;
+        }
+        if (!stopped) {
+          onError(
+            tr(
+              "The patrol may have been armed in “{0}”, but that couldn’t be checked or undone, so the chat was kept. Open it from your Chat list and look in Patrols & timers (More options → Patrol & schedule) to keep or remove it.",
+              [v.title],
+            ),
+          );
+          return false;
+        }
+      }
       const url = created ? conversationApiUrl(created) : null;
       if (url) await fetch(url, { method: "DELETE" }).catch(() => null);
       if (e instanceof PatrolApiError && e.status === 409 && v.approvalMode === "autonomous") {

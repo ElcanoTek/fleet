@@ -126,20 +126,71 @@ matches the error copy, which sends the person to the chat's patrol controls, an
 matches a chat taken any other way. A patrol can be armed at that point in
 three cases: a reload landed while the first check was being started (the
 launch had in fact gone through); a rollback could not cancel it; or the arm
-request's reply was lost, or a reload landed between the server arming it and
-the wizard storing its ID. In the last case the wizard does not know the
-patrol exists, so a rollback deletes the chat without cancelling it (the
-scheduler cancels a patrol whose chat is gone when it next fires).
-Cancelling the active patrols the chat read finds would close that; it is a
-follow-up, not done here.
-A rollback also never removes a chat that has messages in it. Before it
-cancels or deletes anything it reads the chat
-(`GET /api/conversations/{id}?limit=1`). The launch writes no message before
-its schedule is armed, so a message means the person has used the chat (from
-the Chat list or another tab while the launch sat unsettled) or the patrol's
-first check ran. The chat is then kept as it is, patrol and all, and the
-error screen says so, naming any patrol still on. A chat that cannot be read
-is not removed; the next Back or close reads it again. One rollback
+request got no usable answer (none at all, or a 5xx, which can come after
+the patrol was armed), or a reload landed between the server arming it and
+the wizard storing its ID.
+**A rollback cancels the launch's own patrol, and no other.** It reads the
+chat's live patrols and timers (`GET /api/conversations/{id}/schedules`:
+the chat read lists them too, but answers an empty list when it cannot read
+them, which would pass for none) and picks out the launch's. Once the
+launch has the patrol's ID, the ID alone decides, whatever the person has
+since made of that patrol. Without it, what the launch asked for decides: the
+launch keeps the arm request's name, instructions, cadence and zone (`armed`
+in the saved launch) from just before the request goes out, as the server
+will store and list them (`patrolAsStored` in `patrolScheduleRules.ts`:
+trimmed, and the cadence without a leading `CRON_TZ=`/`TZ=` prefix, which
+the server takes off; the patrol contract test pins this against
+`validateAndComputeNextCron`), so a patrol armed while its ID never reached
+the wizard (the last case above) is still found and cancelled before the chat
+is deleted. A refusal (a 4xx) armed nothing, and drops them. Without the ID,
+a patrol counts as the launch's only while it is still exactly what was
+sent. Anything else live in the chat is the person's: a patrol or timer they
+set by hand (the chat's patrol form and the Patrols page write no message),
+the launch's patrol once they edited it or changed it into a timer while its
+ID was unknown, or a second patrol identical to it. Then the chat is kept, as
+below. The arm request sends `allow_multiple`: the chat is new, so a patrol
+set in it from another tab before the request lands is added to, not
+changed in place into the launch's. Before this, the patrol of
+the last case was left armed: on a deployment that soft-deletes chats it
+stayed armed in the deleted chat until it next fired (the scheduler then
+cancels it as gone), and stayed on if an administrator restored the chat
+first. Where deletes are hard (the default), the delete drops the chat's
+schedules anyway, but it also dropped a patrol the person had set there by
+hand. Content, not time, tells them apart: a schedule's `created_at` is the
+server's clock and the launch's moments are the browser's, there is no
+server time for the moment the launch lost track of its request, and a
+patrol the person sets in the chat lands on the launch's own row when it is
+created without `allow_multiple` (the server updates the chat's patrol in
+place), keeping that row's `created_at` while its name and instructions
+change. Limits: while the launch's own outcome is unknown, a patrol the person
+set by hand with the very same name, instructions, cadence and zone, as the
+only one in the chat, is taken for the launch's. The schedules read is the
+person's own (`ListChatSchedules` lists the caller's schedules only), so in
+a chat shared through Multiplayer a patrol a teammate set there is not seen:
+the chat counts as unused, and the delete removes it with the teammate's
+patrol (a hard delete drops it; a soft delete leaves it armed until it next
+fires). The chat is a new one only seconds or minutes old, which makes this
+unlikely, but nothing stops it.
+A rollback also never removes a chat the person has used. Before it cancels
+or deletes anything it reads the chat (`GET /api/conversations/{id}?limit=1`)
+and its schedules. The launch writes no message before its schedule is armed,
+so a message means the person has used the chat (from the Chat list or
+another tab while the launch sat unsettled) or the patrol's first check ran;
+and the launch arms one patrol, so any other patrol or timer was set by
+hand. The chat is then kept as it is, every patrol in it too, and the error
+screen says so: that the chat has messages in it now, or a patrol or timer
+the person set or changed themselves. That includes the launch's own patrol,
+on purpose: a message may be that patrol's first check (a reload during the
+first-run request, or a tab duplicated mid-launch whose original went on to
+finish), where cancelling it would undo a launch that worked. When the
+launch's own patrol is still on, the screen says so and points to the
+Patrol bar to pause it; a patrol the person set is theirs to keep running,
+and the screen never tells them to pause it. When the chat cannot be read
+and the launch may have armed its patrol (it has the ID or `armed`), the
+screen says the patrol could not be stopped, not only that the chat could
+not be removed. A chat that cannot be read, or
+whose schedules cannot, is not removed; the next Back or close reads it
+again. One rollback
 runs at a time: while it waits on the server, **Back to the plan**, **Open
 the chat** and closing do nothing (the buttons show as disabled but keep the
 focus), so a second rollback cannot race the first and the chat is never
@@ -179,11 +230,17 @@ Back or close cleans up as before, using the same key; **Open the chat**
 hands the chat over there too.
 
 The message check has limits of its own. It and the delete are separate
-requests, so a message sent from another tab in the moment between them is
-not seen, and a chat used without a message (renamed or pinned, say) still
-counts as untouched. A server-side conditional delete (refuse when the chat
-has messages) would close the first gap; the second would need the server to
-record that a person changed the chat. Neither was built.
+requests, so a message sent (or a patrol set) from another tab in the moment
+between them is not seen, and a chat used without a message or a schedule
+(renamed or pinned, say) still counts as untouched. A server-side conditional
+delete (refuse when the chat has messages) would close the first gap; the
+second would need the server to record that a person changed the chat.
+Neither was built. A tab duplicated mid-launch (the browser copies session
+storage into the copy) carries the saved launch too; if the original tab's
+launch then finishes, or hands its chat over, the copy can still roll that
+chat back, the launch's patrol with it, while no message has landed in it.
+Closing that needs a record of settled launches shared across tabs; not
+built.
 
 A non-negotiable is never saved twice: identical text (ignoring case) is
 refused before any request, and a save whose reply was lost is looked for in

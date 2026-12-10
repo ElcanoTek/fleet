@@ -310,26 +310,58 @@ function horizonYear(from: Date, zone: string): number {
   return Number(fmt.format(at)) + 5;
 }
 
+// splitCronTZ: the spec, trimmed, without a leading CRON_TZ=/TZ= prefix, and
+// the zone the prefix named ("" without one); null for a malformed prefix.
+function splitCronTZ(cron: string): { bare: string; zone: string } | null {
+  const spec = goTrim(cron);
+  if (!spec.startsWith("TZ=") && !spec.startsWith("CRON_TZ=")) return { bare: spec, zone: "" };
+  const i = spec.indexOf(" ");
+  const eq = spec.indexOf("=");
+  if (i < 0 || eq < 0 || eq + 1 >= i) return null;
+  return { bare: goTrim(spec.slice(i + 1)), zone: spec.slice(eq + 1, i) };
+}
+
+// cleanCronExpr, then normalizeTimezone: a leading CRON_TZ= names the zone
+// only when the request names none, and no zone at all is UTC.
+function cleanCronExpr(cron: string, timezone: string): { spec: string; tz: string } | null {
+  const split = splitCronTZ(cron);
+  if (!split) return null;
+  return { spec: split.bare, tz: goTrim(goTrim(timezone) === "" ? split.zone : timezone) || "UTC" };
+}
+
+/**
+ * patrolAsStored is a recurring patrol as CreateChatSchedule stores it, so as
+ * the server lists it from then on, for a request it accepts: the name and
+ * instructions trimmed (a blank name is "Chat Patrol"), the cadence without a
+ * leading CRON_TZ=/TZ= prefix, and the zone the request named, or the
+ * prefix's when it named none, or UTC. Compare a listed patrol with this, not
+ * with the request.
+ */
+export function patrolAsStored(p: { title: string; prompt: string; cron: string; timezone: string }): {
+  title: string;
+  prompt: string;
+  cron: string;
+  timezone: string;
+} {
+  const clean = cleanCronExpr(p.cron, p.timezone);
+  return {
+    title: goTrim(p.title) || "Chat Patrol",
+    prompt: goTrim(p.prompt),
+    // A malformed prefix is refused, so nothing is stored for it.
+    cron: clean?.spec ?? goTrim(p.cron),
+    timezone: clean?.tz ?? (goTrim(p.timezone) || "UTC"),
+  };
+}
+
 /**
  * checkPatrolSchedule returns the first rule a recurring patrol's schedule
  * breaks, in the order the server checks them, or null when the server would
  * arm it. `timezone` is the zone the request sends (blank means UTC).
  */
 export function checkPatrolSchedule(cron: string, timezone: string, now: Date = new Date()): PatrolScheduleProblem | null {
-  // cleanCronExpr: a leading CRON_TZ= names the zone only when the request
-  // names none.
-  let spec = goTrim(cron);
-  let tz = timezone;
-  if (spec.startsWith("TZ=") || spec.startsWith("CRON_TZ=")) {
-    const i = spec.indexOf(" ");
-    const eq = spec.indexOf("=");
-    if (i < 0 || eq < 0 || eq + 1 >= i) return { kind: "tz-prefix" };
-    if (goTrim(tz) === "") tz = spec.slice(eq + 1, i);
-    spec = goTrim(spec.slice(i + 1));
-  }
-  // normalizeTimezone.
-  tz = goTrim(tz);
-  if (tz === "") tz = "UTC";
+  const clean = cleanCronExpr(cron, timezone);
+  if (!clean) return { kind: "tz-prefix" };
+  const { spec, tz } = clean;
   if (!serverKnowsZone(tz)) return { kind: "timezone", zone: tz };
   if (spec === "") return { kind: "empty" };
 

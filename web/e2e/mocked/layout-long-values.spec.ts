@@ -351,15 +351,19 @@ async function mockLaunchpad(page: Page, server: LaunchpadServer) {
     (r: Route) => {
       const path = new URL(r.request().url()).pathname;
       const method = r.request().method();
+      const schedules = server.chatUsed ? [{ id: "s-1", kind: "patrol", status: "active" }] : [];
       if (method === "GET" && path === "/api/conversations/conv-9") {
         return r.fulfill({
           json: {
             conversation: { id: "conv-9", title: long ? PATROL_NAME : "Inbox patrol" },
             history: server.chatUsed ? [{ role: "user", content: "hello" }] : [],
-            schedules: server.chatUsed ? [{ id: "s-1", kind: "patrol", status: "active" }] : [],
+            schedules,
           },
         });
       }
+      // A rollback reads the chat's live patrols and timers from their own
+      // route; an answer without the list counts as unread, and keeps the chat.
+      if (method === "GET" && path === "/api/conversations/conv-9/schedules") return r.fulfill({ json: { schedules } });
       if (method === "POST" && path.endsWith("/schedules")) {
         if (refusals > 0) {
           refusals--;

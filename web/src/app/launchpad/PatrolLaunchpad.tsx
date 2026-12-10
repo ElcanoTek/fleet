@@ -29,6 +29,7 @@ import { browserTimeZone } from "@/app/shared/lib/timezones";
 import {
   checkPatrolSchedule,
   describePatrolScheduleProblem,
+  patrolAsStored,
   type PatrolScheduleProblem,
 } from "@/app/shared/lib/patrolScheduleRules";
 import { btnClass, SETTINGS_INPUT } from "@/app/settings/ui/atoms";
@@ -62,7 +63,8 @@ import { readPref, removePref, writePref } from "@/app/shared/lib/storage";
 import { errorMessage } from "@/app/shared/lib/errorMessage";
 import { fetchMe, invalidateMe } from "@/app/shared/lib/account";
 import { conversationApiUrl } from "@/app/lib/conversationApiUrl";
-import { createSchedule, PatrolApiError, runScheduleNow, setScheduleAction } from "@/app/shared/lib/patrolApi";
+import { createSchedule, listSchedules, PatrolApiError, runScheduleNow, setScheduleAction } from "@/app/shared/lib/patrolApi";
+import type { ChatSchedule } from "@/app/chat/ui/history";
 import { AutonomousRiskModal } from "@/app/chat/ui/AutonomousRiskModal";
 import { openedByTouch } from "@/app/chat/ui/toolsPicker";
 
@@ -242,28 +244,68 @@ function asSentence(text: string): string {
   return /[.!?…]$/.test(s) ? s : `${s}.`;
 }
 
+// The patrols and timers on or paused in a chat, as a rollback reads them.
+type LiveSchedule = Pick<ChatSchedule, "id" | "kind" | "status" | "title" | "prompt" | "cron" | "timezone">;
+
 // checkChat reads what a rollback must know before it removes a launch's
 // chat: whether the chat has any message in it, its name now (the person may
-// have renamed it), and whether a patrol is on in it. A chat the server no
-// longer has (404) is empty: there is nothing left to keep. null: it could
-// not be read, and a rollback that cannot tell must not delete.
-async function checkChat(conversationId: string): Promise<{ used: boolean; title: string; patrolOn: boolean } | null> {
+// have renamed it), and the patrols and timers on or paused in it. A chat the
+// server no longer has (404) is empty: there is nothing left to keep. null: it
+// could not be read, and a rollback that cannot tell must not delete.
+// The schedules are read from their own route: the chat read lists them too,
+// but answers an empty list when it cannot read them, which a rollback would
+// take for none.
+async function checkChat(conversationId: string): Promise<{ used: boolean; title: string; schedules: LiveSchedule[] } | null> {
   const url = conversationApiUrl(conversationId, "?limit=1");
   if (!url) return null;
   const res = await fetch(url, { cache: "no-store" }).catch(() => null);
-  if (res?.status === 404) return { used: false, title: "", patrolOn: false };
+  if (res?.status === 404) return { used: false, title: "", schedules: [] };
   if (!res?.ok) return null;
   const data = (await res.json().catch(() => null)) as {
     conversation?: { title?: unknown } | null;
     history?: unknown;
-    schedules?: { kind?: unknown; status?: unknown }[] | null;
   } | null;
   if (!data || !Array.isArray(data.history)) return null;
+  const schedules = await listSchedules(conversationId).then(
+    (r) => (Array.isArray(r.schedules) ? r.schedules : null),
+    (e: unknown) => (e instanceof PatrolApiError && e.status === 404 ? [] : null),
+  );
+  if (!schedules) return null;
   return {
     used: data.history.length > 0,
     title: typeof data.conversation?.title === "string" ? data.conversation.title.trim() : "",
-    patrolOn: Array.isArray(data.schedules) && data.schedules.some((s) => s?.kind !== "timer" && s?.status === "active"),
+    schedules: schedules.filter((s) => s?.status === "active" || s?.status === "paused"),
   };
+}
+
+// ArmedPatrol is the patrol a launch asks the server to arm, as the server
+// stores it and lists it from then on (patrolAsStored: trimmed, the cadence
+// without a CRON_TZ= prefix). The launch keeps it from just before that
+// request goes out, so a rollback can still find the patrol when the server's
+// answer, and with it the patrol's ID, never reached the wizard: the reply was
+// lost, or the page reloaded first.
+type ArmedPatrol = { title: string; prompt: string; cron: string; timezone: string };
+
+// isLaunchPatrol says whether s is the patrol the launch armed. Once its ID
+// is known, the ID alone decides, whatever has become of that patrol since.
+// Without one, the patrol must still be exactly what the launch sent: a
+// recurring patrol with that name, instructions, cadence and zone. A patrol
+// the person armed in the chat by hand (the chat's patrol form or the Patrols
+// page, which write no message), or the launch's own changed since, is then
+// theirs, and a rollback keeps the chat with it. With neither (an older
+// build's saved launch, or one that never got as far as arming), no patrol is
+// the launch's.
+function isLaunchPatrol(s: LiveSchedule, launch: { scheduleId: string; armed?: ArmedPatrol }): boolean {
+  const { scheduleId, armed } = launch;
+  if (scheduleId) return s.id === scheduleId;
+  return (
+    !!armed &&
+    s.kind !== "timer" &&
+    s.title === armed.title &&
+    s.prompt === armed.prompt &&
+    s.cron === armed.cron &&
+    s.timezone === armed.timezone
+  );
 }
 
 type LaunchPhase = "conversation" | "tools" | "schedule" | "first-run";
@@ -430,11 +472,15 @@ export function PatrolLaunchpad({ onClose }: { onClose: () => void }) {
   // `phase` is the step the launch was on, so the recovery screen after a
   // reload marks the step that failed (an item saved without one, by an
   // older build, falls back to the old guess).
+  // `armed` is the patrol the launch asked the server to arm (isLaunchPatrol),
+  // from just before that request until the launch settles; a refusal drops
+  // it, since nothing was armed.
   type Created = {
     conversationId: string;
     scheduleId: string;
     pendingCreate?: { body: Record<string, string> };
     phase?: LaunchPhase;
+    armed?: ArmedPatrol;
   };
   const created = useRef<Created>({ conversationId: "", scheduleId: "" });
   // What a launch has created is also kept in session storage while it is
@@ -443,7 +489,8 @@ export function PatrolLaunchpad({ onClose }: { onClose: () => void }) {
   // of forgetting it. Every change goes through setCreated. A launch is
   // settled when it succeeds, when it is rolled back (backToPlan), or when its
   // chat is handed to the person: by Open the chat (openPatrol), or by a
-  // rollback that finds messages in the chat and keeps it. A settled launch
+  // rollback that finds the person has used the chat (messages in it, or a
+  // patrol or timer the launch did not set) and keeps it. A settled launch
   // leaves nothing in `created`, so only an unsettled one can be rolled back.
   const setCreated = useCallback((next: Created) => {
     created.current = next;
@@ -683,21 +730,37 @@ export function PatrolLaunchpad({ onClose }: { onClose: () => void }) {
           : state.mode === "act"
             ? "auto"
             : "manual";
+      const patrol = {
+        title: savedTitle,
+        prompt: prompt.trim(),
+        cron: state.cron.trim(),
+        timezone: (state.timezone || "").trim() || "UTC",
+      };
+      // Kept before the request goes out: if its answer is lost, or the page
+      // reloads first, the patrol may be armed with no ID here to cancel it
+      // by, and a rollback finds it by this instead.
+      setCreated({ ...created.current, armed: patrolAsStored(patrol) });
       let sched;
       try {
         sched = await createSchedule(
           conversationId,
           {
-            title: savedTitle,
-            prompt: prompt.trim(),
-            cron: state.cron.trim(),
-            timezone: state.timezone || "UTC",
+            ...patrol,
             auto_approve: approvalMode !== "manual",
             approval_mode: approvalMode,
+            // The chat is new, so the launch adds its patrol rather than
+            // changing one set there from another tab in the meantime
+            // (without this, the server updates a chat's patrol in place).
+            allow_multiple: true,
           },
           armStep,
         );
       } catch (e: unknown) {
+        // A refusal (a 4xx, or an ID the URL gate stopped before sending)
+        // armed nothing. A 5xx may have come after the patrol was armed (the
+        // approval mode failed to save, say), and no answer at all says
+        // nothing, so both keep it to look for.
+        if (e instanceof PatrolApiError && e.status < 500) setCreated({ ...created.current, armed: undefined });
         if (state.mode === "autonomous" && e instanceof PatrolApiError && e.status === 409) {
           invalidateMe();
           const cleaned = await backToPlan();
@@ -763,7 +826,8 @@ export function PatrolLaunchpad({ onClose }: { onClose: () => void }) {
   // rollback undoes a half-finished launch before going back to the plan, so
   // a retry never leaves an orphaned chat — or an armed patrol — behind. The
   // schedule is cancelled first: on a deployment that soft-deletes
-  // conversations, deleting the chat alone would not remove it.
+  // conversations, deleting the chat alone leaves its patrol armed until it
+  // next fires (and on, if an administrator restores the chat before then).
   // Each step counts as done when the server confirms it, or says the thing
   // is already gone (404). Anything else keeps what is left in `created` and
   // shows an error, so Back to the plan (or closing) tries again rather than
@@ -796,35 +860,53 @@ export function PatrolLaunchpad({ onClose }: { onClose: () => void }) {
       }));
       return false;
     }
-    const { conversationId, scheduleId } = created.current;
+    const { conversationId, scheduleId, armed } = created.current;
     const settled = (res: Response | null) => res !== null && (res.ok || res.status === 404);
     if (conversationId) {
-      // A chat with messages in it is never rolled back. The launch writes no
-      // message before its schedule is armed, so a message means the person
-      // has used the chat (opened from Chat or another tab while this launch
-      // sat unsettled, say after a reload), or the patrol's first check ran.
-      // Either way the chat is theirs now and stays as it is, its patrol too,
+      // A chat the person has used is never rolled back: one with messages in
+      // it, or with a patrol or timer in it that is not the launch's own
+      // (isLaunchPatrol). The launch writes no message before its schedule is
+      // armed, so a message means the person has used the chat (opened from
+      // Chat or another tab while this launch sat unsettled, say after a
+      // reload), or the patrol's first check ran; and it arms one patrol, so
+      // any other was set by hand (or, with no ID to know it by, is the
+      // launch's own changed by hand). Either way the chat is theirs now and
+      // stays as it is, every patrol in it too (the launch's own included),
       // and the screen says so. A chat that cannot be read is not removed.
       const check = await checkChat(conversationId);
-      if (!check || check.used) {
+      // Should two patrols both match what the launch sent (no ID), one was
+      // set by hand; whichever is not taken as the launch's counts as theirs,
+      // so the chat is kept and neither is cancelled.
+      const own = check?.schedules.find((s) => isLaunchPatrol(s, created.current));
+      const theirs = !!check?.schedules.some((s) => s !== own);
+      if (!check || check.used || theirs) {
         if (check) setCreated({ conversationId: "", scheduleId: "" });
         const name = check?.title || savedTitle;
+        // Only the launch's own patrol is pointed at: one the person set
+        // they know about, and is theirs to keep running.
+        const ownOn = own?.status === "active";
         setLaunch((cur) => ({
           ...(cur ?? { phase: "conversation" }),
           error: !check
-            ? scheduleId
+            ? scheduleId || armed
               ? tr("Couldn’t stop the half-launched patrol. Try again, or open the chat and remove it in Patrols & timers (More options → Patrol & schedule).")
               : tr("Couldn’t remove the half-created patrol chat. Try again, or open it and delete it from Chat.")
-            : check.patrolOn
-              ? tr("“{0}” has messages in it now, so it was kept, and its patrol is still on. Open the chat to pause it from the Patrol bar.", [name])
-              : tr("“{0}” has messages in it now, so it was kept. You’ll find it in your Chat list.", [name]),
+            : check.used
+              ? ownOn
+                ? tr("“{0}” has messages in it now, so it was kept, and its patrol is still on. Open the chat to pause it from the Patrol bar.", [name])
+                : tr("“{0}” has messages in it now, so it was kept. You’ll find it in your Chat list.", [name])
+              : ownOn
+                ? tr("“{0}” now has a patrol or timer you set or changed yourself, so it was kept, and the patrol the launch armed is still on. Open the chat to pause it from the Patrol bar.", [name])
+                : tr("“{0}” now has a patrol or timer you set or changed yourself, so it was kept. You’ll find it in your Chat list.", [name]),
           conversationId,
         }));
         return false;
       }
-      // An id the URL gate refuses is never sent; it counts as not settled.
-      if (scheduleId) {
-        const cancelled = await setScheduleAction(conversationId, scheduleId, "cancel").then(
+      // The launch's own patrol is cancelled by the ID the read found, which
+      // covers one armed while its ID never reached the wizard. An id the URL
+      // gate refuses is never sent; it counts as not settled.
+      if (own) {
+        const cancelled = await setScheduleAction(conversationId, own.id, "cancel").then(
           () => true,
           (e: unknown) => e instanceof PatrolApiError && e.status === 404,
         );
@@ -836,7 +918,7 @@ export function PatrolLaunchpad({ onClose }: { onClose: () => void }) {
           }));
           return false;
         }
-        setCreated({ ...created.current, scheduleId: "" });
+        setCreated({ ...created.current, scheduleId: "", armed: undefined });
       }
       const chatUrl = conversationApiUrl(conversationId);
       const res = chatUrl ? await fetch(chatUrl, { method: "DELETE" }).catch(() => null) : null;

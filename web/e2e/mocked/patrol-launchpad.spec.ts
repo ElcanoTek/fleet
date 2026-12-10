@@ -127,7 +127,9 @@ test("the Launchpad walks from nothing to a launched patrol", async ({ page }) =
     "/api/conversations/conv-9/schedules/s-1/run-now",
   ]);
   const sched = calls.find((c) => c.url.endsWith("/schedules"))?.body as Record<string, unknown>;
-  expect(sched).toMatchObject({ cron: "0 9,16 * * 1-5", auto_approve: false });
+  // The chat is new, so its patrol is added, never one set there meanwhile
+  // changed in place.
+  expect(sched).toMatchObject({ cron: "0 9,16 * * 1-5", auto_approve: false, allow_multiple: true });
 });
 
 test("?launchpad=1 opens the Launchpad directly", async ({ page }) => {

@@ -7,231 +7,315 @@
       "cron": "0 9 * * 1-5",
       "timezone": "UTC",
       "now": "2026-12-07T09:30:00Z",
-      "accepted": true
+      "accepted": true,
+      "stored_cron": "0 9 * * 1-5",
+      "stored_timezone": "UTC"
     },
     {
       "name": "every five minutes, the floor",
       "cron": "*/5 * * * *",
       "timezone": "UTC",
       "now": "2026-12-07T09:30:00Z",
-      "accepted": true
+      "accepted": true,
+      "stored_cron": "*/5 * * * *",
+      "stored_timezone": "UTC"
     },
     {
       "name": "every two hours in New York",
       "cron": "0 */2 * * *",
       "timezone": "America/New_York",
       "now": "2026-12-07T09:30:00Z",
-      "accepted": true
+      "accepted": true,
+      "stored_cron": "0 */2 * * *",
+      "stored_timezone": "America/New_York"
     },
     {
       "name": "two runs an hour",
       "cron": "0,30 * * * *",
       "timezone": "Europe/Madrid",
       "now": "2026-12-07T09:30:00Z",
-      "accepted": true
+      "accepted": true,
+      "stored_cron": "0,30 * * * *",
+      "stored_timezone": "Europe/Madrid"
     },
     {
       "name": "weekday names",
       "cron": "0 9 * * MON-FRI",
       "timezone": "UTC",
       "now": "2026-12-07T09:30:00Z",
-      "accepted": true
+      "accepted": true,
+      "stored_cron": "0 9 * * MON-FRI",
+      "stored_timezone": "UTC"
     },
     {
       "name": "lowercase names",
       "cron": "15 8 1 jan,jul sun",
       "timezone": "UTC",
       "now": "2026-12-07T09:30:00Z",
-      "accepted": true
+      "accepted": true,
+      "stored_cron": "15 8 1 jan,jul sun",
+      "stored_timezone": "UTC"
     },
     {
       "name": "question mark",
       "cron": "0 9 ? * *",
       "timezone": "UTC",
       "now": "2026-12-07T09:30:00Z",
-      "accepted": true
+      "accepted": true,
+      "stored_cron": "0 9 ? * *",
+      "stored_timezone": "UTC"
     },
     {
       "name": "a step past the range",
       "cron": "*/90 * * * *",
       "timezone": "UTC",
       "now": "2026-12-07T09:30:00Z",
-      "accepted": true
+      "accepted": true,
+      "stored_cron": "*/90 * * * *",
+      "stored_timezone": "UTC"
     },
     {
       "name": "a plus sign and leading zeros",
       "cron": "+5 09 * * *",
       "timezone": "UTC",
       "now": "2026-12-07T09:30:00Z",
-      "accepted": true
+      "accepted": true,
+      "stored_cron": "+5 09 * * *",
+      "stored_timezone": "UTC"
     },
     {
       "name": "a star with a dangling range",
       "cron": "0 *-3 * * *",
       "timezone": "UTC",
       "now": "2026-12-07T09:30:00Z",
-      "accepted": true
+      "accepted": true,
+      "stored_cron": "0 *-3 * * *",
+      "stored_timezone": "UTC"
     },
     {
       "name": "empty list items",
       "cron": "0,,30 * * * *",
       "timezone": "UTC",
       "now": "2026-12-07T09:30:00Z",
-      "accepted": true
+      "accepted": true,
+      "stored_cron": "0,,30 * * * *",
+      "stored_timezone": "UTC"
     },
     {
       "name": "Feb 29, more than a year out",
       "cron": "0 0 29 2 *",
       "timezone": "UTC",
       "now": "2026-12-07T09:30:00Z",
-      "accepted": true
+      "accepted": true,
+      "stored_cron": "0 0 29 2 *",
+      "stored_timezone": "UTC"
     },
     {
       "name": "both day fields: either matches",
       "cron": "0 9 31 * 1",
       "timezone": "UTC",
       "now": "2026-12-07T09:30:00Z",
-      "accepted": true
+      "accepted": true,
+      "stored_cron": "0 9 31 * 1",
+      "stored_timezone": "UTC"
     },
     {
       "name": "tabs between fields",
       "cron": "0\t9 * *  *",
       "timezone": "UTC",
       "now": "2026-12-07T09:30:00Z",
-      "accepted": true
+      "accepted": true,
+      "stored_cron": "0\t9 * *  *",
+      "stored_timezone": "UTC"
     },
     {
       "name": "@daily",
       "cron": "@daily",
       "timezone": "UTC",
       "now": "2026-12-07T09:30:00Z",
-      "accepted": true
+      "accepted": true,
+      "stored_cron": "@daily",
+      "stored_timezone": "UTC"
     },
     {
       "name": "@midnight",
       "cron": "@midnight",
       "timezone": "UTC",
       "now": "2026-12-07T09:30:00Z",
-      "accepted": true
+      "accepted": true,
+      "stored_cron": "@midnight",
+      "stored_timezone": "UTC"
     },
     {
       "name": "@hourly",
       "cron": "@hourly",
       "timezone": "Europe/Madrid",
       "now": "2026-12-07T09:30:00Z",
-      "accepted": true
+      "accepted": true,
+      "stored_cron": "@hourly",
+      "stored_timezone": "Europe/Madrid"
     },
     {
       "name": "@weekly",
       "cron": "@weekly",
       "timezone": "UTC",
       "now": "2026-12-07T09:30:00Z",
-      "accepted": true
+      "accepted": true,
+      "stored_cron": "@weekly",
+      "stored_timezone": "UTC"
     },
     {
       "name": "@monthly",
       "cron": "@monthly",
       "timezone": "UTC",
       "now": "2026-12-07T09:30:00Z",
-      "accepted": true
+      "accepted": true,
+      "stored_cron": "@monthly",
+      "stored_timezone": "UTC"
     },
     {
       "name": "@yearly",
       "cron": "@yearly",
       "timezone": "UTC",
       "now": "2026-12-07T09:30:00Z",
-      "accepted": true
+      "accepted": true,
+      "stored_cron": "@yearly",
+      "stored_timezone": "UTC"
     },
     {
       "name": "@annually",
       "cron": "@annually",
       "timezone": "UTC",
       "now": "2026-12-07T09:30:00Z",
-      "accepted": true
+      "accepted": true,
+      "stored_cron": "@annually",
+      "stored_timezone": "UTC"
     },
     {
       "name": "@every five minutes",
       "cron": "@every 5m",
       "timezone": "UTC",
       "now": "2026-12-07T09:30:00Z",
-      "accepted": true
+      "accepted": true,
+      "stored_cron": "@every 5m",
+      "stored_timezone": "UTC"
     },
     {
       "name": "@every with a fraction",
       "cron": "@every 1.5h",
       "timezone": "UTC",
       "now": "2026-12-07T09:30:00Z",
-      "accepted": true
+      "accepted": true,
+      "stored_cron": "@every 1.5h",
+      "stored_timezone": "UTC"
     },
     {
       "name": "@every just over five minutes",
       "cron": "@every 5m0.5s",
       "timezone": "UTC",
       "now": "2026-12-07T09:30:00Z",
-      "accepted": true
+      "accepted": true,
+      "stored_cron": "@every 5m0.5s",
+      "stored_timezone": "UTC"
     },
     {
       "name": "blank zone is UTC",
       "cron": "0 9 * * *",
       "timezone": "",
       "now": "2026-12-07T09:30:00Z",
-      "accepted": true
+      "accepted": true,
+      "stored_cron": "0 9 * * *",
+      "stored_timezone": "UTC"
     },
     {
       "name": "zone with spaces around it",
       "cron": "0 9 * * *",
       "timezone": "  Europe/Madrid  ",
       "now": "2026-12-07T09:30:00Z",
-      "accepted": true
+      "accepted": true,
+      "stored_cron": "0 9 * * *",
+      "stored_timezone": "Europe/Madrid"
     },
     {
       "name": "the server's local zone",
       "cron": "0 9 * * *",
       "timezone": "Local",
       "now": "2026-12-07T09:30:00Z",
-      "accepted": true
+      "accepted": true,
+      "stored_cron": "0 9 * * *",
+      "stored_timezone": "Local"
     },
     {
       "name": "a CRON_TZ prefix and a zone: the zone wins",
       "cron": "CRON_TZ=Europe/Madrid 0 9 * * *",
       "timezone": "UTC",
       "now": "2026-12-07T09:30:00Z",
-      "accepted": true
+      "accepted": true,
+      "stored_cron": "0 9 * * *",
+      "stored_timezone": "UTC"
     },
     {
       "name": "an unknown CRON_TZ prefix under a zone is ignored",
       "cron": "CRON_TZ=Mars/Olympus 0 9 * * *",
       "timezone": "UTC",
       "now": "2026-12-07T09:30:00Z",
-      "accepted": true
+      "accepted": true,
+      "stored_cron": "0 9 * * *",
+      "stored_timezone": "UTC"
     },
     {
       "name": "a CRON_TZ prefix and no zone",
       "cron": "TZ=Europe/Madrid 0 9 * * *",
       "timezone": "",
       "now": "2026-12-07T09:30:00Z",
-      "accepted": true
+      "accepted": true,
+      "stored_cron": "0 9 * * *",
+      "stored_timezone": "Europe/Madrid"
+    },
+    {
+      "name": "a CRON_TZ prefix with spaces around it",
+      "cron": "  CRON_TZ=Europe/Madrid   0 9 * * *  ",
+      "timezone": "Europe/Madrid",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": true,
+      "stored_cron": "0 9 * * *",
+      "stored_timezone": "Europe/Madrid"
+    },
+    {
+      "name": "a second CRON_TZ prefix stays in the schedule",
+      "cron": "TZ=UTC TZ=Europe/Madrid 0 9 * * *",
+      "timezone": "UTC",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": true,
+      "stored_cron": "TZ=Europe/Madrid 0 9 * * *",
+      "stored_timezone": "UTC"
     },
     {
       "name": "a short gap the window never reaches (at midnight)",
       "cron": "0,10,20,30,40,50,56 0,2,4,6,8,10,12,14,16,18,20,22,23 * * *",
       "timezone": "UTC",
       "now": "2026-12-07T00:00:00Z",
-      "accepted": true
+      "accepted": true,
+      "stored_cron": "0,10,20,30,40,50,56 0,2,4,6,8,10,12,14,16,18,20,22,23 * * *",
+      "stored_timezone": "UTC"
     },
     {
       "name": "01:00 and 01:58, far from a clock change",
       "cron": "0,58 1 * * *",
       "timezone": "America/New_York",
       "now": "2026-12-07T09:30:00Z",
-      "accepted": true
+      "accepted": true,
+      "stored_cron": "0,58 1 * * *",
+      "stored_timezone": "America/New_York"
     },
     {
       "name": "the last second of a year",
       "cron": "0 0 1 1 *",
       "timezone": "UTC",
       "now": "2026-12-31T23:59:59Z",
-      "accepted": true
+      "accepted": true,
+      "stored_cron": "0 0 1 1 *",
+      "stored_timezone": "UTC"
     },
     {
       "name": "minute 61",
