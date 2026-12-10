@@ -60,9 +60,12 @@ action ambiguous. The first version dressed the chip as a `<span
 role="button">`, which dodges the HTML parsing rule and keeps the actual
 problem. Siblings, not children. `TasksTable.test.tsx` pins this.
 
-(The table row is also `role="button"` and already nests real buttons — run
-now, delete. That predates this change and was left alone rather than widening
-the PR; it is a reasonable thing to revisit.)
+(The table row was also `role="button"` and nested real buttons — run now,
+delete. That predated this change and was left alone rather than widening the
+PR. It was revisited after the #2102 QA round: neither the row nor the card is
+a button now, the task's name is the one control that opens it, and a click
+elsewhere on the row or card is handed to that control. See "Clickable rows
+and cards" in `docs/WEB-UI-RULES.md`.)
 
 **The catalogue has a TTL, not a fetch-once and not a fetch-every-reload.**
 `GET /tasks/tags` is a `GROUP BY` over every task's tag array. Fetching it with

@@ -196,6 +196,30 @@ test("opening a task renders its log viewer (react-markdown)", async ({ page }) 
   await expect(page.getByTestId("log-modal-body").getByText("Report", { exact: true })).toBeVisible();
 });
 
+// A click on a row or a phone card away from its controls opens the task
+// through the task's name, which takes the focus first: the log viewer gives
+// the focus back to it on close, not to the tab panel around the list (where
+// the next Tab went to the Status filter).
+for (const [label, width] of [["row", 1280], ["phone card", 390]] as const) {
+  test(`closing a task opened from its ${label} puts the focus on the task's name`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await mockOrchestrator(page, {});
+    await page.goto("/orchestrator");
+    await expect(page.getByTestId("orchestrator-dashboard")).toBeVisible();
+
+    const box = page
+      .locator(width < 600 ? ".task-card" : "#tasksTable tr[data-task-id]")
+      .filter({ hasText: "Run the optimization protocol" });
+    // The status badge: text, not a control.
+    await box.locator(width < 600 ? ".task-card-top" : "td").nth(width < 600 ? 0 : 1).click();
+    const dialog = page.getByRole("dialog", { name: "Task Logs" });
+    await expect(dialog).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+    await expect(box.getByTestId("task-open")).toBeFocused();
+  });
+}
+
 // A task notification's link (the browser push, the email, the webhook's
 // log_url) is /orchestrator/tasks/<id>. It lands on the board with that task's
 // log open, and leaves the address bar on the board so a reload does not

@@ -1,13 +1,15 @@
 import * as React from "react"
 
+import { clickRowPrimary, isRowHandOff } from "@/lib/clickRowPrimary"
 import { cn } from "@/lib/utils"
 
 // Flag COMPONENTS.md "Tables and List Rows": bordered, radius-md wrapper;
 // uppercase caption-size muted head; 0.625rem cells; tabular figures; row
-// hover only for clickable rows (pass `interactive`). Pass `scrollLabel` when
-// a table may overflow horizontally so keyboard users can focus and scroll the
-// region without turning static tables into dead tab stops. Tier A:
-// .table-wrap > table, tr.is-interactive.
+// hover only for clickable rows (pass `interactive`, and see TableRow for the
+// one control such a row needs). Pass `scrollLabel` when a table may overflow
+// horizontally so keyboard users can focus and scroll the region without
+// turning static tables into dead tab stops. Tier A: .table-wrap > table,
+// tr.is-interactive.
 //
 // Pinned column (a fleet addition to upstream to Flag): a wide table whose
 // rows are named by one column passes `pinnedColumn` here and `pinned` on that
@@ -165,17 +167,42 @@ function TableFooter({ className, ...props }: React.ComponentProps<"tfoot">) {
   )
 }
 
+// Clickable rows (a fleet addition to upstream to Flag). A row that opens
+// something is not itself a control. As a <tr role="button"> it held the
+// row's own controls (a tag chip, Delete) inside a button, where assistive
+// technology cannot reach them (axe nested-interactive), and its name could
+// never hold all the text the row shows (label-content-name-mismatch, WCAG
+// 2.5.3). Instead, pass `interactive` and mark the one link or button in the
+// row that names it (its title) with `data-row-primary`. That control is the
+// row's keyboard stop: Tab reaches it, Enter or Space opens it, and the row is
+// tinted while it has the keyboard focus. A pointer click anywhere else on the
+// row is handed to it (clickRowPrimary, lib/clickRowPrimary.ts, which says
+// what it leaves alone), so the whole row stays a click target. A row's own
+// onClick runs once per click: not again for the click handed on, which
+// bubbles back up through the row. Not a stretched pseudo-element over the
+// row: a table row is not a box a positioned element can be laid over in
+// every browser.
 function TableRow({
   className,
   interactive = false,
+  onClick,
   ...props
 }: React.ComponentProps<"tr"> & { interactive?: boolean }) {
   return (
     <tr
       data-slot="table-row"
       data-interactive={interactive || undefined}
+      onClick={
+        interactive
+          ? (event) => {
+              if (isRowHandOff()) return
+              onClick?.(event)
+              if (!event.defaultPrevented) clickRowPrimary(event)
+            }
+          : onClick
+      }
       className={cn(
-        "border-b border-border [transition:background-color_var(--transition-fast)] data-[interactive]:cursor-pointer data-[interactive]:hover:bg-(--color-overlay-soft) data-[interactive]:active:bg-accent data-[state=selected]:bg-accent",
+        "border-b border-border [transition:background-color_var(--transition-fast)] data-[interactive]:cursor-pointer data-[interactive]:hover:bg-(--color-overlay-soft) data-[interactive]:has-[[data-row-primary]:focus-visible]:bg-(--color-overlay-soft) data-[interactive]:active:bg-accent data-[state=selected]:bg-accent",
         className
       )}
       {...props}

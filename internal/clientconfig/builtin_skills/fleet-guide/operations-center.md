@@ -134,7 +134,8 @@ grants apply these selected roles to Fleet automatically.
 Each row in **Recent Tasks** shows the task's **title** in bold with the opening
 of its prompt in muted text and its short **ID** beneath, a **status badge**, its
 **schedule**, and **when** it was created with **who created it** underneath.
-Clicking the row opens the task's full record.
+Clicking the row opens the task's full record. With the keyboard, `Tab` to
+the task's name, the row's first line, and press `Enter`.
 
 A repeating task that runs at a set time of day names the time zone it runs in
 under its schedule — for example **🔄 9:00 AM · Mon–Fri** with
