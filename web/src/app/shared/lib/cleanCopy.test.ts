@@ -431,4 +431,62 @@ describe("cleanCopy", () => {
     expect(payload?.plain).toBe("- Before\n  - Nested\n  After");
     expect(payload?.html).toBe("<ul><li><p>Before</p><ul><li>Nested</li></ul><p>After</p></li></ul>");
   });
+
+  it("restricts diff reconstruction to only the selected rows when selection crosses prose and diff", () => {
+    const container = document.createElement("div");
+    const intro = document.createElement("p");
+    intro.textContent = "Summary:";
+
+    const diff = document.createElement("div");
+    diff.className = "diff-block-wrapper";
+    diff.setAttribute("data-copy-diff", "-first\n+second\n+unselected third");
+    const body = document.createElement("div");
+    body.className = "diff-block-body";
+
+    const row1 = document.createElement("div");
+    row1.setAttribute("data-diff-line-type", "deletion");
+    row1.textContent = "first";
+    const row2 = document.createElement("div");
+    row2.setAttribute("data-diff-line-type", "addition");
+    row2.textContent = "second";
+    const row3 = document.createElement("div");
+    row3.setAttribute("data-diff-line-type", "addition");
+    row3.textContent = "unselected third";
+
+    body.append(row1, row2, row3);
+    diff.appendChild(body);
+    container.append(intro, diff);
+    document.body.appendChild(container);
+
+    const range = document.createRange();
+    range.setStartBefore(intro);
+    range.setEndAfter(row2);
+    const sel = window.getSelection()!;
+    sel.removeAllRanges();
+    sel.addRange(range);
+
+    const payload = buildCleanClipboardPayload(sel);
+    expect(payload).toEqual({
+      plain: "Summary:\n\n-first\n+second",
+      html: "<p>Summary:</p><pre><code>-first\n+second</code></pre>",
+    });
+    expect(payload?.plain).not.toContain("unselected third");
+    expect(payload?.html).not.toContain("unselected third");
+  });
+
+  it("preserves images as labeled links instead of silently dropping them", () => {
+    const chartUrl = "https://fleet.example/api/conversations/c1/workspace/chart.png";
+    const wrap = document.createElement("div");
+    const p = document.createElement("p");
+    p.textContent = "Performance chart:";
+    const img = document.createElement("img");
+    img.setAttribute("alt", "ROAS trend chart");
+    img.setAttribute("src", chartUrl);
+    wrap.append(p, img);
+    document.body.appendChild(wrap);
+
+    expect(serializeElementForClipboard(wrap)).toBe(
+      '<p>Performance chart:</p><a href="https://fleet.example/api/conversations/c1/workspace/chart.png">ROAS trend chart</a>',
+    );
+  });
 });

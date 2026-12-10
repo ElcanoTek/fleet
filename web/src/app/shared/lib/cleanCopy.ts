@@ -16,7 +16,6 @@ const SKIP_TAGS = new Set([
   "canvas",
   "textarea",
   "select",
-  "img",
 ]);
 
 const SKIP_CLASSES = [
@@ -206,7 +205,12 @@ function extractDiffLineText(el: Element): string {
   return rawBody;
 }
 
-function sanitizeNode(node: Node, doc: Document, insideBlockText: boolean): Node[] {
+function sanitizeNode(
+  node: Node,
+  doc: Document,
+  insideBlockText: boolean,
+  fullElementCopy: boolean,
+): Node[] {
   if (node.nodeType === Node.TEXT_NODE) {
     const text = node.textContent ?? "";
     return text.length > 0 ? [doc.createTextNode(text)] : [];
@@ -218,16 +222,38 @@ function sanitizeNode(node: Node, doc: Document, insideBlockText: boolean): Node
   const el = node as Element;
   const tag = el.tagName.toLowerCase();
 
-  // Preserve unified diff markers (`+`/`-`/`@@`) from DiffBlock wrappers so
-  // rich-text pastes keep additions and deletions distinguishable.
+  // Preserve unified diff markers (`+`/`-`/`@@`). For full-reply copies, use
+  // the exact raw diff stored on the wrapper. For partial selections that
+  // cross into or out of a DiffBlock, reconstruct only the cloned diff rows so
+  // unselected lines are never copied.
   if (el.hasAttribute("data-copy-diff")) {
-    const rawDiff = el.getAttribute("data-copy-diff") ?? "";
-    return rawDiff.length > 0 ? [buildCodeBlock(rawDiff, doc)] : [];
+    if (fullElementCopy) {
+      const rawDiff = el.getAttribute("data-copy-diff") ?? "";
+      return rawDiff.length > 0 ? [buildCodeBlock(rawDiff, doc)] : [];
+    }
+    const diffRows = Array.from(el.querySelectorAll("[data-diff-line-type]"));
+    if (diffRows.length > 0) {
+      const text = diffRows.map((row) => extractDiffLineText(row)).join("\n");
+      return text.length > 0 ? [buildCodeBlock(text, doc)] : [];
+    }
+    return [];
   }
 
   // Partial selections of individual diff rows inside a DiffBlock.
   if (el.hasAttribute("data-diff-line-type")) {
     return [doc.createTextNode(`${extractDiffLineText(el)}\n`)];
+  }
+
+  if (tag === "img") {
+    const alt = (el.getAttribute("alt") ?? "").trim();
+    const safeSrc = resolveSafeHref(el.getAttribute("src"));
+    if (safeSrc) {
+      const link = doc.createElement("a");
+      link.setAttribute("href", safeSrc);
+      link.textContent = alt || safeSrc;
+      return [link];
+    }
+    return alt ? [doc.createTextNode(alt)] : [];
   }
 
   if (tag === "input") {
@@ -257,7 +283,7 @@ function sanitizeNode(node: Node, doc: Document, insideBlockText: boolean): Node
 
   const sanitizedChildren: Node[] = [];
   for (const child of Array.from(el.childNodes)) {
-    sanitizedChildren.push(...sanitizeNode(child, doc, nextInsideBlockText));
+    sanitizedChildren.push(...sanitizeNode(child, doc, nextInsideBlockText, fullElementCopy));
   }
 
   // Structural table cells must be preserved even when empty so subsequent
@@ -638,10 +664,11 @@ function buildSanitizedContainer(
   range: Range | null,
   doc: Document,
   restoreAncestors: boolean,
+  fullElementCopy: boolean,
 ): HTMLElement {
   const container = doc.createElement("div");
   for (const child of Array.from(fragment.childNodes)) {
-    for (const clean of sanitizeNode(child, doc, false)) {
+    for (const clean of sanitizeNode(child, doc, false, fullElementCopy)) {
       container.appendChild(clean);
     }
   }
@@ -663,7 +690,7 @@ export function serializeElementForClipboard(element: Element): string | null {
   for (const child of Array.from(element.childNodes)) {
     fragment.appendChild(child.cloneNode(true));
   }
-  const container = buildSanitizedContainer(fragment, element, null, doc, false);
+  const container = buildSanitizedContainer(fragment, element, null, doc, false, true);
   if (!hasRichFormatting(container)) return null;
   const html = container.innerHTML.trim();
   return html.length > 0 ? html : null;
@@ -704,6 +731,7 @@ export function buildCleanClipboardPayload(
     nonCollapsedRanges === 1 ? firstRange : null,
     doc,
     nonCollapsedRanges === 1,
+    false,
   );
   const plain = serializePlainText(container);
   if (!plain) return null;
