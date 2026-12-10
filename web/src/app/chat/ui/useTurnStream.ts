@@ -16,6 +16,7 @@ import {
   ADMIN_MESSAGE_KIND,
   clearRetryNotice,
   historyToMessages,
+  isAssistantReply,
   isResendablePrompt,
   parseApprovalCardData,
   parseApprovalCardSha256,
@@ -474,20 +475,31 @@ export function correctedModelAdoption(args: {
 // and the predecessor's — which is what sits above a successor's committed
 // prompt — cannot stand in for it. A successor that ended before producing
 // anything would otherwise read as answered (#1584).
+//
+// Not every assistant-role message is a reply (isAssistantReply): a
+// compaction summary and a message that only carries fleet's notices are
+// drawn as assistant messages too, and either can be written after a prompt
+// that has no answer (a turn that failed before writing anything, or one
+// still running). They are skipped in both modes and can never be the reply,
+// or the unanswered turn reads as answered and its failure, or the running
+// turn's recovery, is lost. Skipping them is safe because neither is
+// evidence for or against a turn: the reply, or the prompt, below them
+// decides.
 export function persistedAnswersLocalTurn(
   history: HistoryEntry[] | null | undefined,
   localMessages: Message[],
   options: { requireTrailingAnswer?: boolean } = {},
 ): boolean {
   const persisted = historyToMessages(history ?? []);
+  const skippable = (m: Message) =>
+    (m.role === "assistant" && !isAssistantReply(m)) ||
+    (!options.requireTrailingAnswer && m.role === "user");
   let idx = persisted.length - 1;
-  if (!options.requireTrailingAnswer) {
-    while (idx >= 0 && persisted[idx].role === "user") idx -= 1;
-  }
+  while (idx >= 0 && skippable(persisted[idx])) idx -= 1;
   const reply = persisted[idx];
   if (
     !reply ||
-    reply.role !== "assistant" ||
+    !isAssistantReply(reply) ||
     reply.state !== "done" ||
     reply.failed
   ) {

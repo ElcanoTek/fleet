@@ -69,7 +69,7 @@ import {
 import {
   historyToMessages,
   hydrateResolvedApproval,
-  isNoticeOnlyMessage,
+  isAssistantReply,
   parseApprovalCardData,
   parseApprovalCardSha256,
   parseApprovalNarrowable,
@@ -4006,10 +4006,7 @@ export function ChatExperience({
 
   const lastAssistantMessageId = useMemo(() => {
     for (let i = messages.length - 1; i >= 0; i--) {
-      const m = messages[i];
-      if (m.role === "assistant" && m.kind !== "summary" && !isNoticeOnlyMessage(m)) {
-        return m.id;
-      }
+      if (isAssistantReply(messages[i])) return messages[i].id;
     }
     return null;
   }, [messages]);

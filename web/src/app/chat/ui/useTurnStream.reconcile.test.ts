@@ -32,6 +32,25 @@ const toolCall = (id: string, name: string): HistoryEntry => ({
   type: "tool_call",
   content: { id, name, input: "{}" },
 });
+// A UI-only note fleet writes into the chat at any time: an administrator's
+// notice, a model switch, a skipped approval resume.
+const notice = (text: string): HistoryEntry => ({
+  role: "system",
+  type: "notice",
+  content: { text },
+});
+// The compaction marker a Summarize writes.
+const compaction = (text: string): HistoryEntry => ({
+  role: "assistant",
+  type: "summary",
+  content: { text },
+});
+// The row every finished turn closes with.
+const turnSummary = (): HistoryEntry => ({
+  role: "assistant",
+  type: "turn_summary",
+  content: { cost_usd: 0.01, model: "test/model" },
+});
 
 // The in-memory transcript as the client holds it while a turn streams: the
 // user's prompt plus an assistant slot that never received its answer.
@@ -114,4 +133,66 @@ describe("persistedAnswersLocalTurn", () => {
       persistedAnswersLocalTurn(history, localMidTurn(["first", "second", "third"])),
     ).toBe(false);
   });
+
+  // F-35. A notice or a compaction summary can land after a turn's committed
+  // prompt while that turn has no answer: it failed before writing anything,
+  // or it is still running. historyToMessages draws each as an assistant-role
+  // message (a notice rides on an empty one when no reply is open), and
+  // neither is the turn's reply. Reading one as the answer adopted the
+  // transcript and skipped the outcome lookup, so a failed turn lost its error
+  // and Retry, and a running turn's recovery ended early.
+  it("refuses a notice that landed after our unanswered prompt", () => {
+    const history = [user("run the long job"), notice("An administrator switched this chat's model.")];
+    expect(persistedAnswersLocalTurn(history, localMidTurn(["run the long job"]))).toBe(false);
+  });
+
+  it("refuses a compaction summary that landed after our unanswered prompt", () => {
+    const history = [user("run the long job"), compaction("Summary of the chat so far.")];
+    expect(persistedAnswersLocalTurn(history, localMidTurn(["run the long job"]))).toBe(false);
+  });
+
+  it("refuses a notice above a running successor's prompt when our turn has no answer", () => {
+    const history = [
+      user("first"),
+      assistant("answer to first"),
+      user("second"),
+      notice("Model upgraded."),
+      user("third"),
+    ];
+    expect(persistedAnswersLocalTurn(history, localMidTurn(["first", "second"]))).toBe(false);
+  });
+
+  it("refuses a successor whose only item is a notice when the chase needs its answer", () => {
+    const history = [user("first"), assistant("answer to first"), user("second"), notice("Model upgraded.")];
+    expect(
+      persistedAnswersLocalTurn(history, localMidTurn(["first", "second"]), {
+        requireTrailingAnswer: true,
+      }),
+    ).toBe(false);
+  });
+
+  it("still finds our answer behind a later compaction summary and notice", () => {
+    const history = [
+      user("run the long job"),
+      assistant("all done"),
+      turnSummary(),
+      compaction("Summary of the chat so far."),
+      notice("Model upgraded."),
+    ];
+    expect(persistedAnswersLocalTurn(history, localMidTurn(["run the long job"]))).toBe(true);
+    expect(
+      persistedAnswersLocalTurn(history, localMidTurn(["run the long job"]), {
+        requireTrailingAnswer: true,
+      }),
+    ).toBe(true);
+  });
+
+  it("counts a finished turn with no written reply as answered when a notice landed mid-turn", () => {
+    // The prompt commits when the turn starts and the rest when it ends, so a
+    // notice written in between sits under the turn's own rows and they join
+    // it. The turn_summary is the server's record that the turn finished.
+    const history = [user("run the long job"), notice("Model upgraded."), turnSummary()];
+    expect(persistedAnswersLocalTurn(history, localMidTurn(["run the long job"]))).toBe(true);
+  });
 });
+
