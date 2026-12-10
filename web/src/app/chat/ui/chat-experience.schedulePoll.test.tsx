@@ -1,0 +1,246 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { ChatExperience, SCHEDULE_POLL_MS, type ConversationSummary } from "./chat-experience";
+import { clearChatSession } from "./chatSessionStore";
+import type { ChatSchedule, HistoryEntry } from "./history";
+import { withoutHistoryWindow } from "./historyWindow.testing";
+
+// jsdom has no layout, so the real virtualizer mounts no transcript rows.
+vi.mock("@tanstack/react-virtual", () => ({
+  useVirtualizer: (opts: { count: number; getItemKey: (i: number) => string | number }) => ({
+    getVirtualItems: () =>
+      Array.from({ length: opts.count }, (_, i) => ({
+        index: i,
+        key: opts.getItemKey(i),
+        start: i * 180,
+        size: 180,
+        end: (i + 1) * 180,
+        lane: 0,
+      })),
+    getTotalSize: () => opts.count * 180,
+    measureElement: () => {},
+    scrollToIndex: () => {},
+    getOffsetForIndex: () => [0, "start"],
+  }),
+}));
+
+// A chat's patrols change from places this tab does not follow: the
+// chat_patrol card approved in another tab, the Patrols & timers dialog or
+// the Patrols page on another device, an administrator, the scheduler
+// finishing a timer, a delete. The open chat re-reads its schedules every
+// SCHEDULE_POLL_MS while the tab is visible, and once when it is shown again,
+// so its Patrol bar follows without a reload. Before, only a tab following a
+// turn in the chat heard of a change (patrol.updated).
+
+const CONV: ConversationSummary = {
+  id: "conv-a",
+  title: "Deal watch",
+  persona: "assistant",
+  model: "vendor/one",
+  pinned: false,
+  updated_at: 1767225600,
+};
+
+function patrol(cron: string, status: ChatSchedule["status"] = "active"): ChatSchedule {
+  return {
+    id: "sched-1",
+    conversation_id: "conv-a",
+    kind: "patrol",
+    title: "Deal patrol",
+    prompt: "check the deals",
+    cron,
+    timezone: "UTC",
+    status,
+    run_count: 0,
+    next_run_at: Math.floor(Date.now() / 1000) + 3600,
+  };
+}
+
+const SCHEDULES = "/api/conversations/conv-a/schedules";
+
+// mockBackend serves the open chat and its schedules: the list in `state`,
+// a refusal once `refuse` is set, or a read held open while `hold` is set.
+function mockBackend(initial: ChatSchedule[]) {
+  const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+  const state = {
+    schedules: initial,
+    refuse: 0,
+    hold: null as Promise<void> | null,
+  };
+  const history: HistoryEntry[] = [
+    { id: 1, type: "text", role: "user", content: { text: "Keep an eye on the deals." } },
+    { id: 2, type: "text", role: "assistant", content: { text: "I will." } },
+  ];
+  const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = withoutHistoryWindow(String(input));
+    if (init?.method && init.method !== "GET") return json({}, 500);
+    if (url === "/api/conversations") return json({ conversations: [CONV] });
+    if (url === "/api/conversations?archived=true") return json({ conversations: [] });
+    if (url === "/api/personas") return json({ personas: ["assistant"], default: "assistant" });
+    if (url === "/api/conversations/conv-a") {
+      return json({ conversation: CONV, history: [...history], schedules: state.schedules });
+    }
+    if (url === SCHEDULES) {
+      if (state.hold) await state.hold;
+      if (state.refuse) return new Response("conversation not found", { status: state.refuse });
+      return json({ schedules: state.schedules, auto_approve: false, approval_mode: "manual" });
+    }
+    if (url === "/api/conversations/conv-a/inflight") return json({ inflight: false });
+    if (url.includes("/queue")) return json({ items: [] });
+    return json({}, 404);
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  const calls = (path: string) =>
+    fetchMock.mock.calls.filter(
+      ([u, i]) => withoutHistoryWindow(String(u)) === path && (i?.method ?? "GET") === "GET",
+    ).length;
+  return { state, calls };
+}
+
+let visibility: DocumentVisibilityState = "visible";
+function setVisibility(next: DocumentVisibilityState) {
+  visibility = next;
+  document.dispatchEvent(new Event("visibilitychange"));
+}
+
+async function advance(ms: number) {
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(ms);
+  });
+}
+
+async function openChat() {
+  render(<ChatExperience initialUserEmail="user@example.com" />);
+  expect(await screen.findByText("I will.")).toBeInTheDocument();
+}
+
+// The bar's line for a patrol: "Every 2h · in 59m · Run #0".
+const barText = () => screen.getByTestId("patrol-banner").textContent ?? "";
+
+beforeEach(() => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  visibility = "visible";
+  Object.defineProperty(document, "visibilityState", { configurable: true, get: () => visibility });
+  vi.stubGlobal(
+    "matchMedia",
+    vi.fn(() => ({
+      matches: false,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      addListener: () => {},
+      removeListener: () => {},
+    })),
+  );
+  Element.prototype.scrollIntoView = vi.fn();
+  vi.spyOn(console, "error").mockImplementation(() => {});
+});
+
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  delete (document as { visibilityState?: unknown }).visibilityState;
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+  clearChatSession();
+  window.history.replaceState(null, "", "/");
+});
+
+describe("the open chat follows patrol changes made elsewhere", () => {
+  it("re-reads on the interval, and a patrol set up elsewhere shows on the next tick", async () => {
+    const backend = mockBackend([]);
+    await openChat();
+    expect(backend.calls(SCHEDULES)).toBe(0);
+
+    backend.state.schedules = [patrol("0 */2 * * *")];
+    await advance(SCHEDULE_POLL_MS - 1_000);
+    expect(screen.queryByTestId("patrol-banner")).not.toBeInTheDocument();
+    const patrolReads = backend.calls("/api/patrols");
+
+    await advance(1_000);
+    await waitFor(() => expect(barText()).toContain("Every 2h"));
+    expect(backend.calls(SCHEDULES)).toBe(1);
+    // The rail's patrol marks follow the change.
+    await waitFor(() => expect(backend.calls("/api/patrols")).toBeGreaterThan(patrolReads));
+
+    // A cadence change and a pause each show on the tick after them.
+    backend.state.schedules = [patrol("0 */4 * * *")];
+    await advance(SCHEDULE_POLL_MS);
+    await waitFor(() => expect(barText()).toContain("Every 4h"));
+    backend.state.schedules = [patrol("0 */4 * * *", "paused")];
+    await advance(SCHEDULE_POLL_MS);
+    await waitFor(() => expect(barText()).toContain("Paused"));
+    expect(backend.calls(SCHEDULES)).toBe(3);
+  });
+
+  it("reads nothing while the tab is hidden, and reads at once when it is shown again", async () => {
+    const backend = mockBackend([patrol("0 * * * *")]);
+    await openChat();
+    await waitFor(() => expect(barText()).toContain("Every hour"));
+
+    setVisibility("hidden");
+    backend.state.schedules = [patrol("0 */2 * * *")];
+    await advance(SCHEDULE_POLL_MS * 4);
+    expect(backend.calls(SCHEDULES)).toBe(0);
+    expect(barText()).toContain("Every hour");
+
+    act(() => setVisibility("visible"));
+    await waitFor(() => expect(barText()).toContain("Every 2h"));
+    expect(backend.calls(SCHEDULES)).toBe(1);
+  });
+
+  it("skips a tick while the last read is still out", async () => {
+    const backend = mockBackend([]);
+    await openChat();
+    let release = () => {};
+    backend.state.hold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+
+    await advance(SCHEDULE_POLL_MS);
+    expect(backend.calls(SCHEDULES)).toBe(1);
+    await advance(SCHEDULE_POLL_MS * 2);
+    expect(backend.calls(SCHEDULES)).toBe(1);
+
+    backend.state.hold = null;
+    backend.state.schedules = [patrol("0 */2 * * *")];
+    await act(async () => release());
+    await waitFor(() => expect(barText()).toContain("Every 2h"));
+    await advance(SCHEDULE_POLL_MS);
+    expect(backend.calls(SCHEDULES)).toBe(2);
+  });
+
+  it("drops the bar when the re-read after a slot finds the chat gone", async () => {
+    // The bar re-reads once its next slot has passed (20 s after it), also
+    // in a tab that is not being looked at, where the poll rests.
+    const soon = { ...patrol("*/5 * * * *"), next_run_at: Math.floor(Date.now() / 1000) + 60 };
+    const backend = mockBackend([soon]);
+    await openChat();
+    await waitFor(() => expect(barText()).toContain("Every 5m"));
+
+    act(() => setVisibility("hidden"));
+    backend.state.refuse = 404;
+    await advance(90_000);
+    await waitFor(() => expect(screen.queryByTestId("patrol-banner")).not.toBeInTheDocument());
+    expect(backend.calls(SCHEDULES)).toBe(1);
+  });
+
+  it.each([
+    [404, "gone (deleted, transferred, or this viewer was removed from it)"],
+    [403, "not this viewer's"],
+  ])("clears the bar and stops for a chat that answers %i: %s", async (status) => {
+    const backend = mockBackend([patrol("0 * * * *")]);
+    await openChat();
+    await waitFor(() => expect(barText()).toContain("Every hour"));
+
+    backend.state.refuse = status;
+    await advance(SCHEDULE_POLL_MS);
+    await waitFor(() => expect(screen.queryByTestId("patrol-banner")).not.toBeInTheDocument());
+    expect(backend.calls(SCHEDULES)).toBe(1);
+
+    await advance(SCHEDULE_POLL_MS * 4);
+    act(() => setVisibility("hidden"));
+    act(() => setVisibility("visible"));
+    await advance(1_000);
+    expect(backend.calls(SCHEDULES)).toBe(1);
+  });
+});
