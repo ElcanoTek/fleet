@@ -95,14 +95,22 @@ last rows) is stopped and waited for; and once the delete is done this server
 remembers the chat as deleted, so a message admitted before the delete is
 refused (404) instead of starting a turn after it.
 
-- A turn about to start while a delete is still deciding (a message, or a
-  queued input being launched: a follow-up, a patrol run, an approval's
-  continue) waits for the outcome and then tries again: refused if the chat
-  went, started if the delete failed. This holds for the owner's delete too.
+- A turn about to start while a delete is still deciding is held until the
+  outcome: refused if the chat went, started if the delete failed. A message
+  waits in its own request. A queued input (a follow-up, a patrol run, an
+  approval's continue) does not wait, since its drain runs in a scheduler
+  pass or a finished turn's tail that must not stall behind the delete: the
+  drain holds off while the chat is marked, a row it had already claimed goes
+  back to the queue, and the delete's end runs the drain again. This holds
+  for the owner's delete too.
 - The store refuses a new message, queued input or input claim in a chat that
   is gone or in the recycle bin (404), as every other way of adding an input
   already did. So nothing is queued in a binned chat for a restore to run,
-  and no refused claim is left for a restore to answer "cancelled".
+  and an `input_id` first sent after the move leaves no record for a restore
+  to answer "cancelled". One the chat took while it was still live and the
+  delete then refused keeps "cancelled" (nothing ran), as the owner's delete
+  records it: a resend may already have been told it was running, and must
+  find an outcome.
 
 - **`delete`** keeps its order: the move to the recycle bin comes first, and
   only then is the turn stopped and waited for. A failed move still stops

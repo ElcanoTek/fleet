@@ -508,6 +508,12 @@ func (s *Server) maybeDrainQueue(convID string) {
 	if s.stopSweepPending(convID) {
 		return // a Stop is sweeping the queue; endStopSweep re-kicks
 	}
+	if s.removalMarked(convID) {
+		// A delete of the chat is deciding: a launch would only be refused,
+		// and this caller must not wait for the outcome. The delete's end
+		// re-kicks (conversationRemoval.end).
+		return
+	}
 	if entry, ok := s.getInflight(convID); ok && entry.IsRunning() {
 		return // its completion tail-call re-kicks
 	}
@@ -523,9 +529,11 @@ func (s *Server) maybeDrainQueue(convID string) {
 		return
 	}
 	if !s.launchQueuedTurn(convID, row) {
-		// A direct submission won the registerTurn race; put the row back.
-		// The winner's completion re-drains it, and the bounded re-kick
-		// covers a winner whose tail already ran before our un-claim landed.
+		// A direct submission won the registerTurn race, or a delete of the
+		// chat began deciding (registerTurnOnceDecided); put the row back.
+		// The winner's completion, or the delete's end, re-drains it, and the
+		// bounded re-kick covers a winner whose tail already ran before our
+		// un-claim landed.
 		rctx, rcancel := context.WithTimeout(detachedCtx("", convID, ""), 5*time.Second)
 		if err := s.store.MarkInputTerminal(rctx, row.ID, store.InputStateQueued); err != nil {
 			logging.From(rctx).Error("input queue unclaim failed", "conv_id", safe.LogSafe(convID), "input_id", safe.LogSafe(row.ID), "err", safe.LogSafe(err.Error()))

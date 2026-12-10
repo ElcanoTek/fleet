@@ -37,13 +37,17 @@ import (
 //     go on without it. confirm marks the rest as being deleted and notes the
 //     ones with a turn that has not finished, in one inflightMu section: no
 //     turn registers in them from here on (registerTurnChecked reads the mark
-//     under the same lock). A drained queue row, a message or a patrol run
-//     whose turn is being prepared waits for the delete's outcome instead
-//     (startTurn, awaitConversationRemoval) and then registers again: refused
-//     as the chat being gone if the delete succeeded, started if it failed. A
-//     turn that registered before the mark is among those noted, and so is
-//     one whose buffer is already sealed but which is still writing its last
-//     rows (its journal backfill, its FinishTurn update).
+//     under the same lock). A message whose turn is being prepared waits for
+//     the delete's outcome instead (registerTurnOnceDecided) and then
+//     registers again: refused as the chat being gone if the delete
+//     succeeded, started if it failed. A queued input (a follow-up, a patrol
+//     run, an approval's continue) does not wait, since its drain may run in
+//     a scheduler pass or a finished turn's tail: the drain holds off while
+//     the chat is marked (maybeDrainQueue), and a row it had already claimed
+//     goes back to the queue. A turn that registered before the mark is among
+//     those noted, and so is one whose buffer is already sealed but which is
+//     still writing its last rows (its journal backfill, its FinishTurn
+//     update).
 //  4. stopWork: each noted chat gets the owner's Stop (beginStopSweep, which
 //     also holds off the queue drain its turn's end would trigger, then the
 //     cancel of a turn still running); everything still queued in the chats
@@ -59,7 +63,10 @@ import (
 //     before the delete — it read the chat while it still existed — is
 //     refused when its turn would register, and one admitted after re-reads
 //     the chat and finds it gone (revalidateMultiplayerTurnAccess). Then the
-//     marks, the claims and the drain holds are released.
+//     marks, the claims and the drain holds are released, and the chats'
+//     drains are kicked again: a queued input held off by the delete runs if
+//     the delete failed, and finds its row cancelled or its chat gone if it
+//     succeeded.
 //
 // A patrol or timer that fires after the delete finds no chat to deliver to,
 // and the scheduler cancels it (store.DeliverChatScheduleFire: "gone").
@@ -78,7 +85,7 @@ import (
 //     finds the chat gone.
 //   - A chat that is stopped but then not deleted keeps the stop: its reply,
 //     its queued runs and its auto-submits are cancelled, and so is an input
-//     accepted before the Stop whose turn waited for the delete's outcome
+//     accepted before the Stop whose launch waited for the delete's outcome
 //     (the Stop's gate refuses it); a message with no input record starts.
 //     That happens when the store delete
 //     fails, when a chat in a filtered bulk delete was pinned (or otherwise
@@ -296,14 +303,25 @@ func releaseCountLocked(m map[string]int, convID string) {
 	}
 }
 
-// registerTurnOnceDecided is registerTurnGated for a launch (startTurn): when
-// a delete of the chat under way has not decided yet, it waits for the delete
-// to end and registers again. A delete that succeeded then refuses the turn as
-// the chat being gone; one that failed refuses nothing, so an administrator's
-// failed move to the recycle bin loses no input that was being launched
-// (F-72). Past conversationDeleteTimeout the refusal stands.
+// registerTurnOnceDecided is registerTurnGated for a launch (startTurn) that
+// a delete of the chat under way, not decided yet, refused. An administrator's
+// failed move to the recycle bin must lose nothing that was being launched
+// (F-72), so neither kind of launch takes that refusal as final:
+//
+//   - A message (no queue row: its sender's request is waiting on it) waits
+//     for the delete to end and registers again. A delete that succeeded then
+//     refuses the turn as the chat being gone; one that failed refuses
+//     nothing. Past conversationDeleteTimeout the refusal stands.
+//   - A drained queue row does not wait: its drain runs in its caller's
+//     goroutine, a scheduler pass or a finished turn's tail among them, which
+//     must not stall behind the delete. It is reported not registered (ok and
+//     swept false), as when a direct submission wins the race, so the drain
+//     puts the row back in the queue; the delete's end kicks the drain again.
 func (s *Server) registerTurnOnceDecided(convID string, cancel context.CancelFunc, steer *steerMailbox, gate *queuedLaunch, submissionID string) (buf *turnBuffer, turnID string, token uint64, ok, swept bool) {
 	buf, turnID, token, ok, swept, deleting := s.registerTurnGated(convID, cancel, steer, gate, submissionID)
+	if deleting && gate != nil && gate.rowID != "" {
+		return nil, "", 0, false, false
+	}
 	waitUntil := time.Now().Add(conversationDeleteTimeout)
 	for deleting && s.awaitConversationRemoval(convID, waitUntil) {
 		buf, turnID, token, ok, swept, deleting = s.registerTurnGated(convID, cancel, steer, gate, submissionID)
@@ -318,10 +336,7 @@ func (s *Server) awaitConversationRemoval(convID string, deadline time.Time) boo
 	tick := time.NewTicker(25 * time.Millisecond)
 	defer tick.Stop()
 	for {
-		s.inflightMu.Lock()
-		marked := s.removing[convID] > 0
-		s.inflightMu.Unlock()
-		if !marked {
+		if !s.removalMarked(convID) {
 			return true
 		}
 		if !time.Now().Before(deadline) {
@@ -329,6 +344,15 @@ func (s *Server) awaitConversationRemoval(convID string, deadline time.Time) boo
 		}
 		<-tick.C
 	}
+}
+
+// removalMarked reports whether a delete of convID has marked it as being
+// deleted (confirm) and not ended yet: no turn registers in it, and its queue
+// drain holds off until end kicks it again.
+func (s *Server) removalMarked(convID string) bool {
+	s.inflightMu.Lock()
+	defer s.inflightMu.Unlock()
+	return s.removing[convID] > 0
 }
 
 // removalInProgress reports whether the owner or an administrator is
@@ -404,7 +428,9 @@ func (s *Server) cancelRemovedConversationsWork(ctx context.Context, ids []strin
 // (none when it failed). They are remembered before the marks and claims are
 // released, in the same inflightMu section, so no submission admitted before
 // the delete registers a turn in one of them afterwards. Then the drain holds
-// end.
+// end, and every marked chat's drain is kicked again (endStopSweep does it for
+// the ones it swept): a queued input the mark held off, or put back, would
+// otherwise wait for the chat's next submission.
 func (r *conversationRemoval) end(deleted []string) {
 	s := r.s
 	now := time.Now()
@@ -427,8 +453,18 @@ func (r *conversationRemoval) end(deleted []string) {
 		releaseCountLocked(s.removalClaims, id)
 	}
 	s.inflightMu.Unlock()
+	swept := make(map[string]bool, len(r.swept))
 	for _, id := range r.swept {
+		swept[id] = true
 		s.endStopSweep(id)
+	}
+	if !r.confirmed {
+		return
+	}
+	for _, id := range r.ids {
+		if !swept[id] {
+			s.rekickDrainAfter(id, 0)
+		}
 	}
 }
 

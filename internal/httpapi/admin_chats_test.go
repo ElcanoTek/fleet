@@ -1186,27 +1186,45 @@ func (h *heldBinStore) AdminMoveChatToBin(ctx context.Context, convID, notice st
 }
 
 // A turn that is about to start while an administrator's move to the recycle
-// bin is still deciding waits for its outcome. If the move fails, the turn
-// starts: a failed delete refuses nothing, neither a message nor a queued
-// input (a follow-up, a patrol run, an approval's continue) whose turn was
-// being launched. If the move succeeds, the turn is refused as the chat being
-// gone. Before, the delete's mark refused it at once, so a failed move had
-// already cancelled the queued input or answered the message 404.
+// bin is still deciding is held until its outcome. If the move fails, the
+// turn starts: a failed delete refuses nothing, neither a message nor a
+// queued input (a follow-up, a patrol run, an approval's continue) whose turn
+// was being launched. If the move succeeds, the turn is refused as the chat
+// being gone. Before, the delete's mark refused it at once, so a failed move
+// had already cancelled the queued input or answered the message 404.
+//
+// A message waits for the outcome in its own request. A queued input does
+// not: its drain runs in its caller's goroutine (a scheduler pass, a finished
+// turn's tail), which must not stall behind the delete, so the drain puts the
+// row back and returns, and the delete's end runs it again. So does a drain
+// kicked while the delete decides (a patrol fire delivered then), which holds
+// off without claiming the row.
 func TestATurnLaunchedDuringAnAdminDeleteWaitsForItsOutcome(t *testing.T) {
 	t.Parallel()
 
 	const owner = "owner@x"
+	const (
+		message = "message"
+		claimed = "queued input claimed before the delete"
+		kicked  = "queued input kicked during the delete"
+	)
 	for _, tc := range []struct {
-		name    string
-		queued  bool
+		launch  string
 		succeed bool
 	}{
-		{"message, the move fails", false, false},
-		{"queued input, the move fails", true, false},
-		{"message, the move succeeds", false, true},
-		{"queued input, the move succeeds", true, true},
+		{message, false},
+		{claimed, false},
+		{kicked, false},
+		{message, true},
+		{claimed, true},
+		{kicked, true},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
+		name := tc.launch + ", the move fails"
+		if tc.succeed {
+			name = tc.launch + ", the move succeeds"
+		}
+		queued := tc.launch != message
+		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			srv, st, _, _ := adminChatsFixture(t)
 			eng := &fakeEngine{}
@@ -1218,33 +1236,51 @@ func TestATurnLaunchedDuringAnAdminDeleteWaitsForItsOutcome(t *testing.T) {
 			held := &heldBinStore{Store: st, entered: make(chan struct{}), release: make(chan struct{}), succeed: tc.succeed}
 			req := adminRequestFor(t, st, conv.ID, store.AdminRequestDelete)
 			deleted := make(chan struct{})
-			go func() {
-				defer close(deleted)
-				srv.executeAdminRequest(context.Background(), held, req)
-			}()
+			// The delete begins (the chat claimed and marked) and is held in
+			// its move to the recycle bin.
+			startDelete := sync.OnceFunc(func() {
+				go func() {
+					defer close(deleted)
+					srv.executeAdminRequest(context.Background(), held, req)
+				}()
+				<-held.entered
+			})
 			release := sync.OnceFunc(func() { close(held.release) })
-			t.Cleanup(func() { release(); <-deleted })
-			<-held.entered
+			t.Cleanup(func() { release(); startDelete(); <-deleted })
 
 			sent := make(chan *httptest.ResponseRecorder, 1)
-			if tc.queued {
+			if queued {
 				if _, _, err := st.EnqueueInput(t.Context(), store.InputQueueRow{
 					ID: "q-1", ConversationID: conv.ID, UserEmail: owner, ClientInputID: "cli-q-1",
 					Message: "queued work", Attachments: "[]", Mode: store.InputModeQueued,
 				}); err != nil {
 					t.Fatal(err)
 				}
-				// The drain launches the turn in its caller's goroutine,
-				// which waits with it.
+				if tc.launch == claimed {
+					// The drain has claimed the row and prepared its turn:
+					// the delete begins as the turn is about to register.
+					srv.beforeTurnRegister = startDelete
+				} else {
+					startDelete()
+				}
 				drained := make(chan struct{})
 				go func() { defer close(drained); srv.maybeDrainQueue(conv.ID) }()
-				t.Cleanup(func() { <-drained })
+				t.Cleanup(func() { release(); <-drained })
+				select {
+				case <-drained:
+				case <-time.After(5 * time.Second):
+					t.Fatal("the queue drain waited for the delete's outcome: a scheduler pass or a finished turn's tail would stall behind it")
+				}
+				if row, err := st.LookupInput(t.Context(), conv.ID, "cli-q-1"); err != nil || row == nil || row.State != store.InputStateQueued {
+					t.Fatalf("the drained row while the delete decides = %+v, %v; want it back in the queue", row, err)
+				}
 			} else {
+				startDelete()
 				go func() {
 					sent <- postChatJSON(t, srv, owner, map[string]any{"message": "hello", "conversation_id": conv.ID})
 				}()
+				time.Sleep(150 * time.Millisecond) // the launch reaches its turn's registration
 			}
-			time.Sleep(150 * time.Millisecond) // the launch reaches its turn's registration
 			eng.mu.Lock()
 			early := eng.turns
 			eng.mu.Unlock()
@@ -1261,7 +1297,7 @@ func TestATurnLaunchedDuringAnAdminDeleteWaitsForItsOutcome(t *testing.T) {
 			if r, err := st.GetAdminRequest(context.Background(), req.ID); err != nil || r.State != wantState {
 				t.Fatalf("the delete = %+v, %v; want %s", r, err, wantState)
 			}
-			if !tc.queued {
+			if !queued {
 				w := <-sent
 				wantCode := http.StatusOK
 				if tc.succeed {
@@ -1282,7 +1318,7 @@ func TestATurnLaunchedDuringAnAdminDeleteWaitsForItsOutcome(t *testing.T) {
 				if turns != wantTurns {
 					return false
 				}
-				if !tc.queued {
+				if !queued {
 					return true
 				}
 				row, err := st.LookupInput(context.Background(), conv.ID, "cli-q-1")
