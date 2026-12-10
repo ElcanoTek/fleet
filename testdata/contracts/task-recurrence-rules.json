@@ -1,0 +1,547 @@
+{
+  "cases": [
+    {
+      "name": "weekdays at nine",
+      "recurrence": "0 9 * * 1-5",
+      "timezone": "UTC",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": true
+    },
+    {
+      "name": "weekday names",
+      "recurrence": "0 9 * * MON-FRI",
+      "timezone": "UTC",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": true
+    },
+    {
+      "name": "lowercase names",
+      "recurrence": "15 8 1 jan,jul sun",
+      "timezone": "Europe/Madrid",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": true
+    },
+    {
+      "name": "question mark",
+      "recurrence": "0 9 ? * *",
+      "timezone": "UTC",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": true
+    },
+    {
+      "name": "every minute: a task has no floor",
+      "recurrence": "* * * * *",
+      "timezone": "UTC",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": true
+    },
+    {
+      "name": "every two minutes",
+      "recurrence": "*/2 * * * *",
+      "timezone": "America/New_York",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": true
+    },
+    {
+      "name": "a step past the range",
+      "recurrence": "*/90 * * * *",
+      "timezone": "UTC",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": true
+    },
+    {
+      "name": "a plus sign and leading zeros",
+      "recurrence": "+5 09 * * *",
+      "timezone": "UTC",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": true
+    },
+    {
+      "name": "a star with a dangling range",
+      "recurrence": "0 *-3 * * *",
+      "timezone": "UTC",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": true
+    },
+    {
+      "name": "empty list items",
+      "recurrence": "0,,30 * * * *",
+      "timezone": "UTC",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": true
+    },
+    {
+      "name": "Feb 29, more than a year out",
+      "recurrence": "0 0 29 2 *",
+      "timezone": "UTC",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": true
+    },
+    {
+      "name": "both day fields: either matches",
+      "recurrence": "0 9 31 * 1",
+      "timezone": "UTC",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": true
+    },
+    {
+      "name": "tabs between fields",
+      "recurrence": "0\t9 * *  *",
+      "timezone": "UTC",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": true
+    },
+    {
+      "name": "spaces around it",
+      "recurrence": "  0 9 * * *  ",
+      "timezone": "UTC",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": true
+    },
+    {
+      "name": "blank zone is the server's default",
+      "recurrence": "0 9 * * *",
+      "timezone": "",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": true
+    },
+    {
+      "name": "@daily",
+      "recurrence": "@daily",
+      "timezone": "UTC",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": true
+    },
+    {
+      "name": "@midnight",
+      "recurrence": "@midnight",
+      "timezone": "UTC",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": true
+    },
+    {
+      "name": "@hourly",
+      "recurrence": "@hourly",
+      "timezone": "Europe/Madrid",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": true
+    },
+    {
+      "name": "@weekly",
+      "recurrence": "@weekly",
+      "timezone": "UTC",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": true
+    },
+    {
+      "name": "@monthly",
+      "recurrence": "@monthly",
+      "timezone": "UTC",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": true
+    },
+    {
+      "name": "@yearly",
+      "recurrence": "@yearly",
+      "timezone": "UTC",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": true
+    },
+    {
+      "name": "@annually",
+      "recurrence": "@annually",
+      "timezone": "UTC",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": true
+    },
+    {
+      "name": "@every thirty minutes",
+      "recurrence": "@every 30m",
+      "timezone": "UTC",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": true
+    },
+    {
+      "name": "@every one minute: no floor",
+      "recurrence": "@every 1m",
+      "timezone": "UTC",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": true
+    },
+    {
+      "name": "@every with a fraction",
+      "recurrence": "@every 1.5h",
+      "timezone": "UTC",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": true
+    },
+    {
+      "name": "a CRON_TZ prefix: kept, and its zone wins",
+      "recurrence": "CRON_TZ=Europe/Madrid 0 9 * * *",
+      "timezone": "UTC",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": true
+    },
+    {
+      "name": "a TZ prefix over another zone",
+      "recurrence": "TZ=America/New_York 0 9 * * 1-5",
+      "timezone": "Europe/Madrid",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": true
+    },
+    {
+      "name": "an empty TZ prefix is UTC",
+      "recurrence": "TZ= 0 9 * * *",
+      "timezone": "Europe/Madrid",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": true
+    },
+    {
+      "name": "a CRON_TZ prefix and a descriptor",
+      "recurrence": "CRON_TZ=Europe/Madrid @daily",
+      "timezone": "UTC",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": true
+    },
+    {
+      "name": "@every under five years",
+      "recurrence": "@every 40000h",
+      "timezone": "UTC",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": true
+    },
+    {
+      "name": "six fields: there is no seconds field",
+      "recurrence": "0 0 9 * * *",
+      "timezone": "UTC",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": false,
+      "rule": "fields",
+      "error": "invalid recurrence \"0 0 9 * * *\": a cron expression has 5 fields (minute, hour, day of month, month, day of week); this one has 6"
+    },
+    {
+      "name": "six fields on weekdays",
+      "recurrence": "0 0 9 * * 1-5",
+      "timezone": "UTC",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": false,
+      "rule": "fields",
+      "error": "invalid recurrence \"0 0 9 * * 1-5\": a cron expression has 5 fields (minute, hour, day of month, month, day of week); this one has 6"
+    },
+    {
+      "name": "four fields",
+      "recurrence": "0 9 * *",
+      "timezone": "UTC",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": false,
+      "rule": "fields",
+      "error": "invalid recurrence \"0 9 * *\": a cron expression has 5 fields (minute, hour, day of month, month, day of week); this one has 4"
+    },
+    {
+      "name": "seven fields",
+      "recurrence": "0 9 * * 1-5 0 0",
+      "timezone": "UTC",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": false,
+      "rule": "fields",
+      "error": "invalid recurrence \"0 9 * * 1-5 0 0\": a cron expression has 5 fields (minute, hour, day of month, month, day of week); this one has 7"
+    },
+    {
+      "name": "minute 61",
+      "recurrence": "61 * * * *",
+      "timezone": "UTC",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": false,
+      "rule": "range",
+      "error": "invalid recurrence \"61 * * * *\": the minute field allows 0 to 59; 61 is out of range"
+    },
+    {
+      "name": "hour 24",
+      "recurrence": "0 24 * * *",
+      "timezone": "UTC",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": false,
+      "rule": "range",
+      "error": "invalid recurrence \"0 24 * * *\": the hour field allows 0 to 23; 24 is out of range"
+    },
+    {
+      "name": "day 32",
+      "recurrence": "0 9 32 * *",
+      "timezone": "UTC",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": false,
+      "rule": "range",
+      "error": "invalid recurrence \"0 9 32 * *\": the day-of-month field allows 1 to 31; 32 is out of range"
+    },
+    {
+      "name": "day 0",
+      "recurrence": "0 9 0 * *",
+      "timezone": "UTC",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": false,
+      "rule": "range",
+      "error": "invalid recurrence \"0 9 0 * *\": the day-of-month field allows 1 to 31; 0 is out of range"
+    },
+    {
+      "name": "month 13",
+      "recurrence": "0 9 * 13 *",
+      "timezone": "UTC",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": false,
+      "rule": "range",
+      "error": "invalid recurrence \"0 9 * 13 *\": the month field allows 1 to 12; 13 is out of range"
+    },
+    {
+      "name": "weekday 7",
+      "recurrence": "0 9 * * 7",
+      "timezone": "UTC",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": false,
+      "rule": "range",
+      "error": "invalid recurrence \"0 9 * * 7\": the day-of-week field allows 0 to 6; 7 is out of range"
+    },
+    {
+      "name": "an unknown name",
+      "recurrence": "0 9 * * FOO",
+      "timezone": "UTC",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": false,
+      "rule": "token",
+      "error": "invalid recurrence \"0 9 * * FOO\": the day-of-week field has a value the scheduler can't read: \"FOO\""
+    },
+    {
+      "name": "letters",
+      "recurrence": "a b c d e",
+      "timezone": "UTC",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": false,
+      "rule": "token",
+      "error": "invalid recurrence \"a b c d e\": the minute field has a value the scheduler can't read: \"a\""
+    },
+    {
+      "name": "a backwards range",
+      "recurrence": "5-1 * * * *",
+      "timezone": "UTC",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": false,
+      "rule": "token",
+      "error": "invalid recurrence \"5-1 * * * *\": the minute field has a value the scheduler can't read: \"5-1\""
+    },
+    {
+      "name": "step zero",
+      "recurrence": "*/0 * * * *",
+      "timezone": "UTC",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": false,
+      "rule": "token",
+      "error": "invalid recurrence \"*/0 * * * *\": the minute field has a value the scheduler can't read: \"*/0\""
+    },
+    {
+      "name": "a negative step",
+      "recurrence": "*/-5 * * * *",
+      "timezone": "UTC",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": false,
+      "rule": "token",
+      "error": "invalid recurrence \"*/-5 * * * *\": the minute field has a value the scheduler can't read: \"*/-5\""
+    },
+    {
+      "name": "a leading minus",
+      "recurrence": "-5 * * * *",
+      "timezone": "UTC",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": false,
+      "rule": "token",
+      "error": "invalid recurrence \"-5 * * * *\": the minute field has a value the scheduler can't read: \"-5\""
+    },
+    {
+      "name": "two hyphens",
+      "recurrence": "1-2-3 * * * *",
+      "timezone": "UTC",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": false,
+      "rule": "token",
+      "error": "invalid recurrence \"1-2-3 * * * *\": the minute field has a value the scheduler can't read: \"1-2-3\""
+    },
+    {
+      "name": "two slashes",
+      "recurrence": "*/5/2 * * * *",
+      "timezone": "UTC",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": false,
+      "rule": "token",
+      "error": "invalid recurrence \"*/5/2 * * * *\": the minute field has a value the scheduler can't read: \"*/5/2\""
+    },
+    {
+      "name": "a huge number",
+      "recurrence": "99999999999999999999 * * * *",
+      "timezone": "UTC",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": false,
+      "rule": "token",
+      "error": "invalid recurrence \"99999999999999999999 * * * *\": the minute field has a value the scheduler can't read: \"99999999999999999999\""
+    },
+    {
+      "name": "February 30",
+      "recurrence": "0 9 30 2 *",
+      "timezone": "UTC",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": false,
+      "rule": "never",
+      "error": "recurrence \"0 9 30 2 *\" never fires"
+    },
+    {
+      "name": "day 31 of a 30-day month",
+      "recurrence": "0 9 31 4,6,9,11 *",
+      "timezone": "UTC",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": false,
+      "rule": "never",
+      "error": "recurrence \"0 9 31 4,6,9,11 *\" never fires"
+    },
+    {
+      "name": "a field that lists nothing",
+      "recurrence": ", * * * *",
+      "timezone": "UTC",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": false,
+      "rule": "never",
+      "error": "recurrence \", * * * *\" never fires"
+    },
+    {
+      "name": "@every with no unit",
+      "recurrence": "@every 5",
+      "timezone": "UTC",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": false,
+      "rule": "descriptor",
+      "error": "invalid recurrence \"@every 5\": it isn't a schedule the server knows; use 5 fields, or @hourly, @daily, @weekly, @monthly, @yearly, or @every with a duration such as @every 30m"
+    },
+    {
+      "name": "@every with a space in it",
+      "recurrence": "@every 5 m",
+      "timezone": "UTC",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": false,
+      "rule": "descriptor",
+      "error": "invalid recurrence \"@every 5 m\": it isn't a schedule the server knows; use 5 fields, or @hourly, @daily, @weekly, @monthly, @yearly, or @every with a duration such as @every 30m"
+    },
+    {
+      "name": "an unknown descriptor",
+      "recurrence": "@reboot",
+      "timezone": "UTC",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": false,
+      "rule": "descriptor",
+      "error": "invalid recurrence \"@reboot\": it isn't a schedule the server knows; use 5 fields, or @hourly, @daily, @weekly, @monthly, @yearly, or @every with a duration such as @every 30m"
+    },
+    {
+      "name": "descriptors are case-sensitive",
+      "recurrence": "@DAILY",
+      "timezone": "UTC",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": false,
+      "rule": "descriptor",
+      "error": "invalid recurrence \"@DAILY\": it isn't a schedule the server knows; use 5 fields, or @hourly, @daily, @weekly, @monthly, @yearly, or @every with a duration such as @every 30m"
+    },
+    {
+      "name": "an unknown CRON_TZ zone",
+      "recurrence": "CRON_TZ=Mars/Olympus 0 9 * * *",
+      "timezone": "UTC",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": false,
+      "rule": "prefix-zone",
+      "error": "unknown timezone \"Mars/Olympus\": must be a valid IANA timezone name (e.g. America/New_York)"
+    },
+    {
+      "name": "a CRON_TZ prefix with no schedule",
+      "recurrence": "CRON_TZ=Europe/Madrid",
+      "timezone": "UTC",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": false,
+      "rule": "tz-prefix",
+      "error": "invalid recurrence \"CRON_TZ=Europe/Madrid\": a CRON_TZ= prefix needs a zone name and then the schedule"
+    },
+    {
+      "name": "a second CRON_TZ prefix is a sixth field",
+      "recurrence": "TZ=UTC TZ=Europe/Madrid 0 9 * * *",
+      "timezone": "UTC",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": false,
+      "rule": "fields",
+      "error": "invalid recurrence \"TZ=UTC TZ=Europe/Madrid 0 9 * * *\": a cron expression has 5 fields (minute, hour, day of month, month, day of week); this one has 6"
+    },
+    {
+      "name": "an unknown zone",
+      "recurrence": "0 9 * * *",
+      "timezone": "Mars/Olympus",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": false,
+      "rule": "timezone",
+      "error": "unknown timezone \"Mars/Olympus\": must be a valid IANA timezone name (e.g. America/New_York)"
+    },
+    {
+      "name": "an offset is not a zone",
+      "recurrence": "0 9 * * *",
+      "timezone": "+05:00",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": false,
+      "rule": "timezone",
+      "error": "unknown timezone \"+05:00\": must be a valid IANA timezone name (e.g. America/New_York)"
+    },
+    {
+      "name": "constructor as a month",
+      "recurrence": "0 9 * constructor *",
+      "timezone": "UTC",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": false,
+      "rule": "token",
+      "error": "invalid recurrence \"0 9 * constructor *\": the month field has a value the scheduler can't read: \"constructor\""
+    },
+    {
+      "name": "__proto__ as a weekday",
+      "recurrence": "0 9 * * __proto__",
+      "timezone": "UTC",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": false,
+      "rule": "token",
+      "error": "invalid recurrence \"0 9 * * __proto__\": the day-of-week field has a value the scheduler can't read: \"__proto__\""
+    },
+    {
+      "name": "@every with constructor as its unit",
+      "recurrence": "@every 5constructor",
+      "timezone": "UTC",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": false,
+      "rule": "descriptor",
+      "error": "invalid recurrence \"@every 5constructor\": it isn't a schedule the server knows; use 5 fields, or @hourly, @daily, @weekly, @monthly, @yearly, or @every with a duration such as @every 30m"
+    },
+    {
+      "name": "@constructor",
+      "recurrence": "@constructor",
+      "timezone": "UTC",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": false,
+      "rule": "descriptor",
+      "error": "invalid recurrence \"@constructor\": it isn't a schedule the server knows; use 5 fields, or @hourly, @daily, @weekly, @monthly, @yearly, or @every with a duration such as @every 30m"
+    },
+    {
+      "name": "@every over five years",
+      "recurrence": "@every 50000h",
+      "timezone": "UTC",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": false,
+      "rule": "far",
+      "error": "scheduled time is too far in the future"
+    },
+    {
+      "name": "@every over five years, in a prefix's zone",
+      "recurrence": "CRON_TZ=Europe/Madrid @every 50000h",
+      "timezone": "UTC",
+      "now": "2026-12-07T09:30:00Z",
+      "accepted": false,
+      "rule": "far",
+      "error": "scheduled time is too far in the future"
+    }
+  ]
+}

@@ -200,3 +200,26 @@ func TestTaskSchedulerProvider_CarriesConnectors(t *testing.T) {
 		t.Fatalf("bare task mcp_selection = %+v err=%v", created.MCPSelection, err)
 	}
 }
+
+// TestTaskSchedulerProvider_NamesTheCronProblem: a cron the person edited on
+// the chat schedule_task approval card reaches the task store through this
+// seam, and a refusal says what is wrong with it, in the task API's words.
+// It used to read "recurrence must be a standard 5-field cron expression" for
+// every one, even for minute 61 in five fields.
+func TestTaskSchedulerProvider_NamesTheCronProblem(t *testing.T) {
+	t.Parallel()
+
+	store := storage.New()
+	store.SetDatabase(fleetdb.SchedDB(t))
+	provider := taskSchedulerProvider(store, budget.New(budget.Config{Store: store, Now: time.Now}))
+
+	_, err := provider(context.Background(), httpapi.TaskScheduleRequest{
+		Prompt:      "weekday digest",
+		Cron:        "61 9 * * 1-5",
+		RequestedBy: "bob@example.com",
+	})
+	const want = `invalid recurrence "61 9 * * 1-5": the minute field allows 0 to 59; 61 is out of range`
+	if err == nil || err.Error() != want {
+		t.Fatalf("schedule_task with minute 61: err = %v, want %q", err, want)
+	}
+}

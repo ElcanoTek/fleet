@@ -141,6 +141,21 @@ The recording uses only zones every host has; how the browser's and the
 host's zone databases can still disagree is in
 [`CHAT-PATROLS.md`](CHAT-PATROLS.md).
 
+**Task recurrence rules.** The Operations Center's task form checks a
+background task's cron recurrence with the same port
+(`checkTaskRecurrence`), because the task server reads the same grammar:
+it has no floor between runs, keeps a `CRON_TZ=` prefix in the
+recurrence, where the prefix's zone wins over the task's own, and refuses a
+first run more than five years away, as it does any scheduled time.
+`internal/sched/handlers` `TestTaskRecurrenceRulesContract` records the task
+create path's verdict and message for each case in
+`testdata/contracts/task-recurrence-rules.json` (and runs each through
+`validateTaskCreate` itself, so the recording cannot drift from it);
+`taskRecurrenceRules.contract.test.ts` requires the form to agree on every
+case, and the same two translation checks cover every recorded refusal.
+Regenerate with
+`go test -tags fleet_host_executor ./internal/sched/handlers -run TestTaskRecurrenceRulesContract -update`.
+
 **Not covered yet.** The `httpapi` envelope frames (`conversation`,
 `user.message`, `history.persisted`) are emitted by the chat handler into the
 same buffer, around the recorded turn, and are not in the recordings; the

@@ -373,12 +373,11 @@ func (s *Storage) EnqueueTaskAs(ctx context.Context, tc models.TaskCreate, creat
 		// With no explicit one-time run, wait for the next cron trigger (evaluated
 		// in the task's timezone) rather than running immediately. Always stored
 		// as an absolute UTC instant, matching the handler's create path.
+		// The refusal names what is wrong, as the task API's does: a cron
+		// edited on the chat approval card lands here.
 		next, err := NextRun(tc.Recurrence, loc, time.Now())
-		if errors.Is(err, ErrRecurrenceNeverFires) {
-			return uuid.Nil, "", time.Time{}, fmt.Errorf("recurrence %q never fires", tc.Recurrence)
-		}
 		if err != nil {
-			return uuid.Nil, "", time.Time{}, fmt.Errorf("recurrence must be a standard 5-field cron expression")
+			return uuid.Nil, "", time.Time{}, RecurrenceError(tc.Recurrence, err)
 		}
 		if tc.ScheduledFor == nil {
 			tc.ScheduledFor = &next

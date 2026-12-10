@@ -2328,6 +2328,105 @@
       ]
     },
     {
+      "message": "invalid recurrence {0}: a CRON_TZ= prefix needs a zone name and then the schedule",
+      "fields": [
+        "%q"
+      ]
+    },
+    {
+      "message": "invalid recurrence {0}: a cron expression has 5 fields (minute, hour, day of month, month, day of week); this one has {1}",
+      "fields": [
+        "%q",
+        "%d"
+      ]
+    },
+    {
+      "message": "invalid recurrence {0}: it isn't a schedule the server knows; use 5 fields, or @hourly, @daily, @weekly, @monthly, @yearly, or @every with a duration such as @every 30m",
+      "fields": [
+        "%q"
+      ]
+    },
+    {
+      "message": "invalid recurrence {0}: the day-of-month field allows {1} to {2}; {3} is out of range",
+      "fields": [
+        "%q",
+        "%d",
+        "%d",
+        "%d"
+      ]
+    },
+    {
+      "message": "invalid recurrence {0}: the day-of-month field has a value the scheduler can't read: {1}",
+      "fields": [
+        "%q",
+        "%q"
+      ]
+    },
+    {
+      "message": "invalid recurrence {0}: the day-of-week field allows {1} to {2}; {3} is out of range",
+      "fields": [
+        "%q",
+        "%d",
+        "%d",
+        "%d"
+      ]
+    },
+    {
+      "message": "invalid recurrence {0}: the day-of-week field has a value the scheduler can't read: {1}",
+      "fields": [
+        "%q",
+        "%q"
+      ]
+    },
+    {
+      "message": "invalid recurrence {0}: the hour field allows {1} to {2}; {3} is out of range",
+      "fields": [
+        "%q",
+        "%d",
+        "%d",
+        "%d"
+      ]
+    },
+    {
+      "message": "invalid recurrence {0}: the hour field has a value the scheduler can't read: {1}",
+      "fields": [
+        "%q",
+        "%q"
+      ]
+    },
+    {
+      "message": "invalid recurrence {0}: the minute field allows {1} to {2}; {3} is out of range",
+      "fields": [
+        "%q",
+        "%d",
+        "%d",
+        "%d"
+      ]
+    },
+    {
+      "message": "invalid recurrence {0}: the minute field has a value the scheduler can't read: {1}",
+      "fields": [
+        "%q",
+        "%q"
+      ]
+    },
+    {
+      "message": "invalid recurrence {0}: the month field allows {1} to {2}; {3} is out of range",
+      "fields": [
+        "%q",
+        "%d",
+        "%d",
+        "%d"
+      ]
+    },
+    {
+      "message": "invalid recurrence {0}: the month field has a value the scheduler can't read: {1}",
+      "fields": [
+        "%q",
+        "%q"
+      ]
+    },
+    {
       "message": "invalid remote mcp account label: {0} (use 1-32 letters, digits, or underscores, e.g. work or personal)",
       "fields": [
         "%q"

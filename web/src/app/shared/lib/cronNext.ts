@@ -12,8 +12,9 @@ import { getLanguage } from "@/app/lib/i18n";
 // (a spring-forward gap) is not previewed as an occurrence. The echo shows a
 // date (no time of day), and callers must treat null as "can't preview" and
 // simply omit the suffix. Only the numeric
-// 5-field subset the form validator accepts is supported; anything else
-// (named tokens, 6-field expressions, out-of-range values) returns null.
+// 5-field subset is supported; anything else the server also accepts (named
+// tokens, descriptors, @every, a CRON_TZ= prefix) returns null, as does what
+// it refuses (6-field expressions, out-of-range values).
 
 type FieldSet = Set<number>;
 

@@ -149,6 +149,31 @@ it("translates every schedule refusal the server records, leaving no English", (
   }
 });
 
+// The same for a background task's recurrence (internal/sched/handlers
+// TestTaskRecurrenceRulesContract records the task server's exact message):
+// it used to be "recurrence must be a standard 5-field cron expression" for
+// every mistake, minute 61 included.
+it("translates every task recurrence refusal the server records, leaving no English", () => {
+  const recording = path.resolve(__dirname, "../../../../../testdata/contracts/task-recurrence-rules.json");
+  const { cases } = JSON.parse(readFileSync(recording, "utf8")) as { cases: { name: string; error?: string }[] };
+  const refusals = cases.filter((c) => c.error);
+  expect(refusals.length).toBeGreaterThan(30);
+  const english = /\b(?:invalid|recurrence|field|allows|out of range|scheduler|can't|knows|never fires|must|needs|unknown|timezone|prefix)\b/i;
+  for (const { name, error } of refusals) {
+    for (const lang of ["es", "pt"] as const) {
+      const shown = localizeError(error!, lang);
+      expect(shown, `${name} (${lang})`).not.toBe(error);
+      expect(shown.replace(/"(?:[^"\\]|\\.)*"/g, '""').replace(/\bCRON_TZ=/g, ""), `${name} (${lang}): ${shown}`).not.toMatch(english);
+    }
+  }
+  expect(localizeError('invalid recurrence "0 0 9 * * *": a cron expression has 5 fields (minute, hour, day of month, month, day of week); this one has 6', "es")).toBe(
+    'recurrencia "0 0 9 * * *" no válida: una expresión cron tiene 5 campos (minuto, hora, día del mes, mes y día de la semana); esta tiene 6',
+  );
+  expect(localizeError('invalid recurrence "61 * * * *": the minute field allows 0 to 59; 61 is out of range', "pt")).toBe(
+    'recorrência "61 * * * *" inválida: o campo dos minutos aceita valores de 0 a 59; 61 está fora do intervalo',
+  );
+});
+
 // Settings → Admin → Chats answers a store refusal of the administrator's
 // change as it is (isAdminChatRefusal); those were no known message.
 it("translates the refusals of an administrator's chat and patrol changes", () => {

@@ -114,16 +114,32 @@ func TestEnqueueTask_LineageRoundTrip(t *testing.T) {
 }
 
 // TestEnqueueTask_RejectsBadCron proves an invalid recurrence is rejected before
-// anything is persisted.
+// anything is persisted, with the task API's sentence for what is wrong
+// (RecurrenceError). A cron edited on the chat schedule_task approval card
+// arrives here; every refusal used to read "recurrence must be a standard
+// 5-field cron expression", even minute 61 in five fields.
 func TestEnqueueTask_RejectsBadCron(t *testing.T) {
 	t.Parallel()
 
 	store, _ := newTestStore(t)
-	if _, _, _, err := store.EnqueueTask(context.Background(), models.TaskCreate{
-		Prompt:     "bad cron",
-		Recurrence: "not a cron",
-	}); err == nil {
-		t.Fatal("expected EnqueueTask to reject an invalid cron expression")
+	for _, c := range []struct{ recurrence, want string }{
+		{"not a cron", `invalid recurrence "not a cron": a cron expression has 5 fields (minute, hour, day of month, month, day of week); this one has 3`},
+		{"61 9 * * 1-5", `invalid recurrence "61 9 * * 1-5": the minute field allows 0 to 59; 61 is out of range`},
+		{"0 0 9 * * *", `invalid recurrence "0 0 9 * * *": a cron expression has 5 fields (minute, hour, day of month, month, day of week); this one has 6`},
+		{"0 9 30 2 *", `recurrence "0 9 30 2 *" never fires`},
+	} {
+		prompt := "bad cron " + c.recurrence
+		_, _, _, err := store.EnqueueTask(context.Background(), models.TaskCreate{Prompt: prompt, Recurrence: c.recurrence})
+		if err == nil || err.Error() != c.want {
+			t.Errorf("EnqueueTask(%q) = %v, want %q", c.recurrence, err, c.want)
+		}
+	}
+	tasks, err := store.ListTasksForExport(context.Background(), nil, false)
+	if err != nil {
+		t.Fatalf("ListTasksForExport: %v", err)
+	}
+	if len(tasks) != 0 {
+		t.Fatalf("a refused recurrence persisted %d task(s)", len(tasks))
 	}
 }
 

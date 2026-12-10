@@ -302,12 +302,15 @@ var standardParser = NewParser(
 //   - Descriptors, e.g. "@midnight", "@every 1h30m"
 //   - A leading "CRON_TZ=<zone> " (or "TZ=<zone> ") naming the schedule's zone
 //
-// The web patrol forms port this grammar to judge a schedule before it is
-// sent (web/src/app/shared/lib/patrolScheduleRules.ts). Syntax added or
-// changed here needs a case in internal/store TestPatrolScheduleRulesContract
-// and the port updated. A new refusal is a *ParseError with a Problem: a new
-// Problem needs a rule there too, and words of its own in internal/store's
-// cronParseRefusal, which the browser translates.
+// The web patrol forms and the Operations Center's task form port this
+// grammar to judge a schedule before it is sent
+// (web/src/app/shared/lib/patrolScheduleRules.ts). Syntax added or changed
+// here needs a case in internal/store TestPatrolScheduleRulesContract and
+// internal/sched/handlers TestTaskRecurrenceRulesContract, and the port
+// updated. A new refusal is a *ParseError with a Problem: a new Problem needs
+// a rule there too, and words of its own in internal/store's
+// cronParseRefusal and internal/sched/storage's RecurrenceError, which the
+// browser translates.
 func ParseStandard(standardSpec string) (Schedule, error) {
 	return standardParser.Parse(standardSpec)
 }
