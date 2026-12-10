@@ -102,6 +102,42 @@ func toChatPatrolScheduleView(sc store.ChatSchedule) tools.ChatPatrolScheduleVie
 	}
 }
 
+// browserChatSchedule is a chat schedule as the browser receives it: the
+// schedule, plus the sha256 of its whole name and instructions. A pending
+// chat_patrol card shows a long name or long instructions cut
+// (summarizeChatPatrolInput), so it tells whether a call changes them by these
+// digests and the ones the card carries for the call's values, never by the
+// card's cut copy, which never equals the whole text. Additive: every other
+// field is the schedule's own.
+type browserChatSchedule struct {
+	store.ChatSchedule
+	TitleSHA256  string `json:"title_sha256"`
+	PromptSHA256 string `json:"prompt_sha256"`
+}
+
+// browserChatSchedules is list as the browser receives it. A nil list stays
+// nil (null on the wire), as before: the page then keeps the schedules it has.
+func browserChatSchedules(list []store.ChatSchedule) []browserChatSchedule {
+	if list == nil {
+		return nil
+	}
+	out := make([]browserChatSchedule, 0, len(list))
+	for _, sc := range list {
+		out = append(out, browserChatSchedule{
+			ChatSchedule: sc,
+			TitleSHA256:  wholeTextSHA256(sc.Title),
+			PromptSHA256: wholeTextSHA256(sc.Prompt),
+		})
+	}
+	return out
+}
+
+// wholeTextSHA256 is the hex sha256 of a whole value as the store saves it
+// (for a patrol's instructions, the digest store.PromptSHA256 gives).
+func wholeTextSHA256(s string) string {
+	return store.PromptSHA256(s)
+}
+
 func toChatPatrolScheduleViews(list []store.ChatSchedule) []tools.ChatPatrolScheduleView {
 	out := make([]tools.ChatPatrolScheduleView, 0, len(list))
 	for _, item := range list {
@@ -128,7 +164,7 @@ func (s *Server) emitPatrolUpdate(ctx context.Context, user, convID string, buf 
 		}
 	}
 	payload := map[string]any{
-		"schedules":     list,
+		"schedules":     browserChatSchedules(list),
 		"auto_approve":  autoApprove,
 		"approval_mode": mode,
 	}
@@ -465,7 +501,7 @@ func (s *Server) handleScheduleList(w http.ResponseWriter, r *http.Request, user
 	}
 	effectiveMode := s.effectiveOwnerApprovalMode(r.Context(), convOwnerEmail(conv, user), conv)
 	writeJSON(w, r, map[string]any{
-		"schedules":     items,
+		"schedules":     browserChatSchedules(items),
 		"auto_approve":  effectiveMode != store.ConversationApprovalManual,
 		"approval_mode": effectiveMode,
 	})
@@ -566,7 +602,7 @@ func (s *Server) handleScheduleCreate(w http.ResponseWriter, r *http.Request, us
 	items, _ := s.store.ListChatSchedules(r.Context(), user, conv.ID, false)
 	writeJSON(w, r, map[string]any{
 		"schedule":      sched,
-		"schedules":     items,
+		"schedules":     browserChatSchedules(items),
 		"auto_approve":  conv.AutoApprove,
 		"approval_mode": conv.EffectiveApprovalMode(),
 	})
@@ -636,7 +672,7 @@ func (s *Server) handleSchedulePatch(w http.ResponseWriter, r *http.Request, use
 	items, _ := s.store.ListChatSchedules(r.Context(), user, conv.ID, false)
 	writeJSON(w, r, map[string]any{
 		"schedule":      sched,
-		"schedules":     items,
+		"schedules":     browserChatSchedules(items),
 		"auto_approve":  conv.AutoApprove,
 		"approval_mode": conv.EffectiveApprovalMode(),
 	})
@@ -652,7 +688,7 @@ func (s *Server) handleScheduleDelete(w http.ResponseWriter, r *http.Request, us
 	items, _ := s.store.ListChatSchedules(r.Context(), user, conv.ID, false)
 	writeJSON(w, r, map[string]any{
 		"schedule":      sched,
-		"schedules":     items,
+		"schedules":     browserChatSchedules(items),
 		"auto_approve":  conv.AutoApprove,
 		"approval_mode": conv.EffectiveApprovalMode(),
 	})
@@ -725,7 +761,7 @@ func (s *Server) handleScheduleRunNow(w http.ResponseWriter, r *http.Request, us
 	writeJSON(w, r, map[string]any{
 		"schedule":      *target,
 		"input_id":      delivery.InputID,
-		"schedules":     items,
+		"schedules":     browserChatSchedules(items),
 		"auto_approve":  effectiveMode != store.ConversationApprovalManual,
 		"approval_mode": effectiveMode,
 	})

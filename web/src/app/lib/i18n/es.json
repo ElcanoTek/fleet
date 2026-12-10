@@ -3559,6 +3559,7 @@
   "This restarts the timer: it goes off {0} after you approve.": "Esto reinicia el temporizador: salta {0} después de que lo apruebes.",
   "It stays paused after you approve.": "Sigue en pausa después de que lo apruebes.",
   "Each run (unchanged)": "En cada ejecución (sin cambios)",
+  "Instructions (unchanged)": "Instrucciones (sin cambios)",
   "It is paused, and approving resumes it.": "Está en pausa, y al aprobarla se reanuda.",
   "Approving changes your patrol “{0}” instead of adding a second one.": "Al aprobarla, se cambia tu patrulla «{0}» en lugar de añadir una segunda.",
   "A patrol in this chat": "Una patrulla de este chat",

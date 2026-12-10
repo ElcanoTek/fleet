@@ -202,15 +202,22 @@ func summarizeChatPatrolInput(toolName, rawInput string) map[string]any {
 	if json.Unmarshal([]byte(rawInput), &p) != nil {
 		return out
 	}
-	prompt := func(s string) string {
-		return truncate.Runes(strings.TrimSpace(s), manageTasksCardPromptRunes, cardTruncatedMarker)
-	}
-	// A name is the card's title and a row label: a long one is cut there
-	// (the call's own arguments keep it whole, under Details).
-	title := func(s string) string {
-		return truncate.Runes(strings.TrimSpace(s), chatPatrolCardTitleRunes, "…")
-	}
 	patrol := map[string]any{}
+	// A name is the card's title and a row label, and the instructions a
+	// block of their own: a long one is cut there (the call's own arguments
+	// keep it whole, under Details). Each comes with the sha256 of the whole
+	// value as the store will save it (trimmed), and the card tells whether
+	// the call changes the schedule's name or instructions by that digest and
+	// the schedule's own (browserChatSchedule), never by its cut copy: same
+	// instructions longer than the cut used to read as new ones.
+	setText := func(key, v string, maxRunes int, marker string) {
+		if v = strings.TrimSpace(v); v != "" {
+			patrol[key] = truncate.Runes(v, maxRunes, marker)
+			patrol[key+"_sha256"] = wholeTextSHA256(v)
+		}
+	}
+	prompt := func(v string) { setText("prompt", v, manageTasksCardPromptRunes, cardTruncatedMarker) }
+	title := func(v string) { setText("title", v, chatPatrolCardTitleRunes, "…") }
 	switch tools.NormalizeChatPatrolAction(p.Action) {
 	case tools.ChatPatrolActionCreate:
 		patrol["action"] = tools.ChatPatrolActionCreate
@@ -238,12 +245,8 @@ func summarizeChatPatrolInput(toolName, rawInput string) map[string]any {
 		default:
 			return out
 		}
-		if t := title(p.Title); t != "" {
-			patrol["title"] = t
-		}
-		if v := prompt(p.Prompt); v != "" {
-			patrol["prompt"] = v
-		}
+		title(p.Title)
+		prompt(p.Prompt)
 	case tools.ChatPatrolActionUpdate:
 		patrol["action"] = tools.ChatPatrolActionUpdate
 		if id := strings.TrimSpace(p.ScheduleID); id != "" {
@@ -251,10 +254,10 @@ func summarizeChatPatrolInput(toolName, rawInput string) map[string]any {
 		}
 		patch := buildChatPatrolUpdatePatch(p)
 		if patch.Title != nil {
-			patrol["title"] = title(*patch.Title)
+			title(*patch.Title)
 		}
 		if patch.Prompt != nil {
-			patrol["prompt"] = prompt(*patch.Prompt)
+			prompt(*patch.Prompt)
 		}
 		if patch.Timezone != nil {
 			patrol["timezone"] = *patch.Timezone

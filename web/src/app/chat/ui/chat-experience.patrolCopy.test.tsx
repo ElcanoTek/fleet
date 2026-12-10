@@ -193,6 +193,36 @@ describe("a chat_patrol approval card", () => {
   });
 });
 
+describe("a chat_patrol update that gives the patrol's instructions again", () => {
+  // Applied or settled, the card has no schedules to compare with (they may
+  // already show the change): it gives the plain label, so approving an
+  // unchanged card does not make it read "New instructions".
+  it("says they are unchanged while it waits, and keeps a plain label once approved", async () => {
+    const fetchMock = mockBackend({
+      conversations: [conv("conv-a", "Deal watch")],
+      schedules: [patrol("0 * * * *")],
+      patrol: { action: "update", kind: "patrol", schedule_id: "sched-1", cron: "0 */2 * * *", prompt: "check the deals" },
+    });
+    render(<ChatExperience initialUserEmail="user@example.com" />);
+    const card = await screen.findByTestId("generic-action-card");
+    expect(within(card).getByTestId("approval-card-instructions")).toHaveTextContent("Each run (unchanged)");
+
+    fireEvent.click(within(card).getByRole("button", { name: "Approve" }));
+    await waitFor(() =>
+      expect(
+        fetchMock.mock.calls.filter(
+          ([u, init]) => String(u) === "/api/conversations/conv-a/approvals/ap-1" && init?.method === "POST",
+        ),
+      ).toHaveLength(1),
+    );
+    await waitFor(() => expect(within(screen.getByTestId("generic-action-card")).queryByRole("button", { name: "Approve" })).toBeNull());
+    const instructions = within(screen.getByTestId("generic-action-card")).getByTestId("approval-card-instructions");
+    expect(instructions).toHaveTextContent("Each run");
+    expect(instructions).not.toHaveTextContent("unchanged");
+    expect(instructions).not.toHaveTextContent("New instructions");
+  });
+});
+
 describe("a chat_patrol create in a chat that already has the person's patrol", () => {
   it("reads as a change of that patrol, since approving changes it in place", async () => {
     mockBackend({
@@ -211,6 +241,46 @@ describe("a chat_patrol create in a chat that already has the person's patrol", 
     expect(changes[0]).toContain("Every 2h");
     expect(card).toHaveTextContent("Approving changes your patrol “Deal patrol” instead of adding a second one. It is paused, and approving resumes it.");
     expect(within(card).getByTestId("approval-card-instructions")).toHaveTextContent("Each run (unchanged)");
+  });
+
+  // QA #2102 follow-up: the server cuts instructions longer than 6000
+  // characters on the card, so the card's copy never equals the patrol's whole
+  // text, and the same long instructions read as "New instructions". The
+  // server's digests of the whole values decide.
+  const whole = "Check every deal's pacing and flag the ones that slipped. ".repeat(150).trim();
+  const cut = whole.slice(0, 6000) + "… [shortened on this card]";
+  const longPatrol = (promptSha: string) => {
+    mockBackend({
+      conversations: [conv("conv-a", "Deal watch")],
+      schedules: [{ ...patrol("0 * * * *"), prompt: whole, prompt_sha256: "a".repeat(64), title_sha256: "c".repeat(64), created_at: 100 }],
+      patrol: {
+        action: "create",
+        kind: "patrol",
+        title: "Deal patrol",
+        title_sha256: "c".repeat(64),
+        prompt: cut,
+        prompt_sha256: promptSha,
+        cron: "0 */2 * * *",
+        timezone: "UTC",
+      },
+    });
+    render(<ChatExperience initialUserEmail="user@example.com" />);
+  };
+
+  it("says long instructions are unchanged when their whole text is, and shows them cut", async () => {
+    longPatrol("a".repeat(64));
+    const card = await screen.findByTestId("generic-action-card");
+    const instructions = within(card).getByTestId("approval-card-instructions");
+    expect(instructions).toHaveTextContent("Each run (unchanged)");
+    expect(instructions).not.toHaveTextContent("New instructions");
+    // The person still sees that the card shows only the start of them.
+    expect(instructions).toHaveTextContent("… [shortened on this card]");
+  });
+
+  it("says long instructions are new when they differ past the cut", async () => {
+    longPatrol("b".repeat(64));
+    const card = await screen.findByTestId("generic-action-card");
+    expect(within(card).getByTestId("approval-card-instructions")).toHaveTextContent("New instructions");
   });
 });
 

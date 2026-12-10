@@ -34,7 +34,12 @@ export type ChatPatrolSummary = {
   duration_seconds?: number;
   max_runs?: number;
   allow_multiple?: boolean;
+  /** The sha256 of the call's whole name and instructions: the card shows long ones cut. */
+  title_sha256?: string;
+  prompt_sha256?: string;
 };
+
+const SHA256_HEX = /^[0-9a-f]{64}$/;
 
 /** parseChatPatrolSummary accepts the server's shape and nothing else (the card then stays the generic one). */
 export function parseChatPatrolSummary(v: unknown): ChatPatrolSummary | null {
@@ -62,7 +67,25 @@ export function parseChatPatrolSummary(v: unknown): ChatPatrolSummary | null {
     if (n !== undefined) out[k] = n;
   }
   if (r.allow_multiple === true) out.allow_multiple = true;
+  for (const k of ["title_sha256", "prompt_sha256"] as const) {
+    const s = r[k];
+    if (typeof s === "string" && SHA256_HEX.test(s)) out[k] = s;
+  }
   return out;
+}
+
+/**
+ * Whether a value a call sets is the one the schedule has. The card shows a
+ * long name or long instructions cut (approval_summary.go), and a cut copy
+ * never equals the whole text: same instructions longer than the cut read as
+ * "New instructions". So the server sends the sha256 of the call's whole
+ * value with the card, and of the schedule's own with the schedules, and
+ * those decide. Without both (a payload from before them), the text does, as
+ * it did.
+ */
+function sameValue(after: string, afterSha: string | undefined, before: string, beforeSha: string | undefined): boolean {
+  if (afterSha && beforeSha) return afterSha === beforeSha;
+  return after === before;
 }
 
 /** A schedule's cadence in the Patrol bar's words, without its zone (the card names the zone on its own row). */
@@ -139,8 +162,9 @@ type Changes = NonNullable<ApprovalCardItem["changes"]>;
 
 function changeList() {
   const changes: Changes = [];
-  const change = (label: string, after: string, before?: string) => {
-    if (before !== undefined && before === after) return;
+  // same: whether the value stays as it is (sameValue), when known.
+  const change = (label: string, after: string, before?: string, same?: boolean) => {
+    if (before !== undefined && (same ?? before === after)) return;
     changes.push(before !== undefined ? { label, before, after } : { label, after });
   };
   return { changes, change };
@@ -192,7 +216,9 @@ export function chatPatrolCard(p: ChatPatrolSummary, schedules: readonly ChatSch
   const toTimer = Boolean(p.duration_seconds);
   const toPatrol = !toTimer && Boolean(p.cron);
   const settings: NonNullable<ApprovalCardItem["settings"]> = [];
-  if (p.title) change(tr("Name"), p.title, target?.title);
+  if (p.title) {
+    change(tr("Name"), p.title, target?.title, target ? sameValue(p.title, p.title_sha256, target.title, target.title_sha256) : undefined);
+  }
   // An update never resumes a paused schedule (applyChatSchedulePatch sets no
   // status), so a paused timer's countdown starts only when it is resumed.
   // Without the target (a settled card) its status is not known, so the
@@ -240,16 +266,37 @@ export function chatPatrolCard(p: ChatPatrolSummary, schedules: readonly ChatSch
   } else if (paused) {
     card.footer = tr("It stays paused after you approve.");
   }
-  return {
-    card,
-    instructions: p.prompt ? { label: tr("New instructions"), text: p.prompt } : undefined,
-  };
+  // The instructions: unchanged when the update gives the schedule's own
+  // again (decided on the whole text, as the replace card decides it), new
+  // when they differ from them. Without the schedule (an update the card
+  // cannot place, or a card being applied or settled, when the schedules may
+  // already show the change) neither is known, so the label is the plain one:
+  // approving does not turn "unchanged" into "new". What a timer is given is
+  // not "each run"; when the kind is not known either, "Instructions".
+  let instructions: ChatPatrolCardView["instructions"];
+  if (p.prompt) {
+    let label: string;
+    if (!target) {
+      label = toPatrol ? tr("Each run") : tr("Instructions");
+    } else if (sameValue(p.prompt, p.prompt_sha256, target.prompt, target.prompt_sha256)) {
+      label = toTimer || (targetTimer && !toPatrol) ? tr("Instructions (unchanged)") : tr("Each run (unchanged)");
+    } else {
+      label = tr("New instructions");
+    }
+    instructions = { label, text: p.prompt };
+  }
+  return { card, instructions };
 }
 
 /** A create that changes the person's patrol in place reads as that change. */
 function replaceCard(p: ChatPatrolSummary, target: ChatSchedule): ChatPatrolCardView {
   const { changes, change } = changeList();
-  change(tr("Name"), p.title ?? DEFAULT_PATROL_NAME, target.title);
+  change(
+    tr("Name"),
+    p.title ?? DEFAULT_PATROL_NAME,
+    target.title,
+    p.title ? sameValue(p.title, p.title_sha256, target.title, target.title_sha256) : undefined,
+  );
   change(tr("Repeats"), cadenceWords({ kind: "patrol", cron: p.cron }), cadenceWords(target));
   change(tr("Time zone"), p.timezone ?? "UTC", target.timezone ?? "UTC");
   change(tr("Run limit"), runLimitWords(p.max_runs ?? 0), runLimitWords(target.max_runs ?? 0));
@@ -263,7 +310,10 @@ function replaceCard(p: ChatPatrolSummary, target: ChatSchedule): ChatPatrolCard
       footer: footer.join(" "),
     },
     instructions: prompt
-      ? { label: prompt === target.prompt ? tr("Each run (unchanged)") : tr("New instructions"), text: prompt }
+      ? {
+          label: sameValue(prompt, p.prompt_sha256, target.prompt, target.prompt_sha256) ? tr("Each run (unchanged)") : tr("New instructions"),
+          text: prompt,
+        }
       : undefined,
   };
 }
