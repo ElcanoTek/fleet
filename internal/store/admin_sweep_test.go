@@ -174,7 +174,8 @@ func seedSweepLineage(t *testing.T, s *Store, title string, rows ...sweepTaskRow
 		}
 		created := now.Add(-r.age)
 		var completed, parkedAt, outcome, parkWhy any
-		if r.status != "scheduled" && r.status != "pending" && r.status != "running" {
+		switch r.status {
+		case "success", "error", "dead_lettered", "cancelled":
 			completed = created.Add(time.Minute)
 		}
 		if r.parked {
@@ -305,92 +306,201 @@ func TestAdminSweepDeadWork_PausedRecurringTaskIsNotFlaggedAgain(t *testing.T) {
 	}
 }
 
-// What the scan makes of a lineage depends on where the lineage stands now,
-// its newest occurrence, and not on a park stamp somewhere in its history.
+// lineageSnapshot is every row of a lineage as the pause could change it.
+func lineageSnapshot(t *testing.T, s *Store, lineage string) string {
+	t.Helper()
+	var snap string
+	if err := s.db.QueryRowContext(context.Background(), `
+		SELECT string_agg(concat_ws('|', id, status, recurrence_spawned, recurrence_parked_at, recurrence_parked_reason), ',' ORDER BY id)
+		  FROM sched.tasks WHERE lineage_id = $1`, lineage).Scan(&snap); err != nil {
+		t.Fatal(err)
+	}
+	return snap
+}
+
+// Whether the scan lists a lineage, and whether a pause changes it, depends
+// on whether any of its occurrences can still run or carry a chain on, on
+// any branch: not on its newest row, and not on a park stamp, which the
+// breaker and an administrator's pause both write.
 func TestAdminSweepDeadWork_RecurringLineageStates(t *testing.T) {
 	t.Parallel()
 	s := newTestStore(t)
 	ctx := context.Background()
+	const h = time.Hour
+	adminParked := sweepTaskRow{spawned: true, parked: true, parkWhy: "Dead-task sweep cleanup"}
+	with := func(r sweepTaskRow, status string, age time.Duration) sweepTaskRow {
+		r.status, r.age = status, age
+		return r
+	}
 
-	// Two dead-letters in a row: the breaker parked the chain. It is stopped
-	// (nothing to pause), but an operator replay resumes it, so the scan
-	// reports the park and nothing else.
-	breaker := seedSweepLineage(t, s, "Breaker-parked report",
-		sweepTaskRow{status: "success", age: 96 * time.Hour, spawned: true},
-		sweepTaskRow{status: "dead_lettered", age: 72 * time.Hour, spawned: true},
-		sweepTaskRow{status: "dead_lettered", age: 48 * time.Hour, spawned: true},
-		sweepTaskRow{status: "dead_lettered", age: 24 * time.Hour, spawned: true, parked: true, parkWhy: "two consecutive dead-letters"},
-	)
-	// Parked once, resumed, and since ended on its own (run budget spent):
-	// the old stamp no longer describes the lineage.
-	ended := seedSweepLineage(t, s, "Resumed then ended report",
-		sweepTaskRow{status: "dead_lettered", age: 120 * time.Hour, spawned: true, parked: true, parkWhy: "two consecutive dead-letters"},
-		sweepTaskRow{status: "success", age: 48 * time.Hour, spawned: true},
-		sweepTaskRow{status: "success", age: 24 * time.Hour, spawned: true},
-	)
-	// Parked once, resumed, and failing again now: live, and flagged as such.
-	resumed := seedSweepLineage(t, s, "Resumed and failing report",
-		sweepTaskRow{status: "dead_lettered", age: 120 * time.Hour, spawned: true, parked: true, parkWhy: "two consecutive dead-letters"},
-		sweepTaskRow{status: "success", age: 96 * time.Hour, spawned: true, runResult: "blocked"},
-		sweepTaskRow{status: "success", age: 72 * time.Hour, spawned: true, runResult: "blocked"},
-		sweepTaskRow{status: "success", age: 48 * time.Hour, spawned: true, runResult: "blocked"},
-		sweepTaskRow{status: "scheduled", age: time.Hour},
-	)
+	cases := []struct {
+		name string
+		rows []sweepTaskRow
+		// live: some occurrence can still run or spawn, so the scan lists it
+		// (flagged high, since every live case here is failing) and counts
+		// it, and a pause stops it, cancelling that many waiting runs.
+		live      bool
+		cancelled int
+	}{
+		{
+			name: "two dead-letters in a row: the breaker parked it",
+			rows: []sweepTaskRow{
+				{status: "success", age: 96 * h, spawned: true},
+				{status: "dead_lettered", age: 72 * h, spawned: true},
+				{status: "dead_lettered", age: 48 * h, spawned: true},
+				{status: "dead_lettered", age: 24 * h, spawned: true, parked: true, parkWhy: "two consecutive dead-letters"},
+			},
+		},
+		{
+			name: "resumed after a park, then ended on its own",
+			rows: []sweepTaskRow{
+				{status: "dead_lettered", age: 120 * h, spawned: true, parked: true, parkWhy: "two consecutive dead-letters"},
+				{status: "success", age: 48 * h, spawned: true},
+				{status: "success", age: 24 * h, spawned: true},
+			},
+		},
+		{
+			name: "resumed after a park, failing again",
+			rows: []sweepTaskRow{
+				{status: "dead_lettered", age: 120 * h, spawned: true, parked: true, parkWhy: "two consecutive dead-letters"},
+				{status: "success", age: 96 * h, spawned: true, runResult: "blocked"},
+				{status: "success", age: 72 * h, spawned: true, runResult: "blocked"},
+				{status: "success", age: 48 * h, spawned: true, runResult: "blocked"},
+				{status: "scheduled", age: h},
+			},
+			live: true, cancelled: 1,
+		},
+		{
+			// A clone joins its source's lineage, and the source keeps
+			// running: the newer branch's park does not stop the older one.
+			name: "an older branch still scheduled, a newer clone parked by the breaker",
+			rows: []sweepTaskRow{
+				{status: "error", age: 96 * h, spawned: true},
+				{status: "error", age: 72 * h, spawned: true},
+				{status: "error", age: 60 * h, spawned: true},
+				{status: "scheduled", age: 50 * h},
+				{status: "dead_lettered", age: 30 * h, spawned: true},
+				{status: "dead_lettered", age: 10 * h, spawned: true, parked: true, parkWhy: "two consecutive dead-letters"},
+			},
+			live: true, cancelled: 1,
+		},
+		{
+			name: "paused mid-run, and that run then dead-lettered",
+			rows: []sweepTaskRow{
+				{status: "error", age: 72 * h, spawned: true},
+				{status: "error", age: 48 * h, spawned: true},
+				{status: "error", age: 24 * h, spawned: true},
+				with(adminParked, "dead_lettered", h),
+			},
+		},
+		{
+			// Still runs once more, so there is something to pause: the retry.
+			name: "paused mid-run, and that run was queued for a retry",
+			rows: []sweepTaskRow{
+				{status: "error", age: 72 * h, spawned: true},
+				{status: "error", age: 48 * h, spawned: true},
+				{status: "error", age: 24 * h, spawned: true},
+				with(adminParked, "pending", h),
+			},
+			live: true, cancelled: 1,
+		},
+		{
+			name: "ended on its own (run count or end date)",
+			rows: []sweepTaskRow{
+				{status: "error", age: 48 * h, spawned: true},
+				{status: "error", age: 24 * h, spawned: true},
+			},
+		},
+		{
+			name: "next run cancelled by its owner",
+			rows: []sweepTaskRow{
+				{status: "error", age: 48 * h, spawned: true},
+				{status: "error", age: 24 * h, spawned: true},
+				{status: "cancelled", age: h},
+			},
+		},
+		{
+			// Nothing scheduled, but the run in flight spawns the next one
+			// when it finishes: the pause claims its credit, cancelling nothing.
+			name: "failing, with a run in flight and nothing scheduled yet",
+			rows: []sweepTaskRow{
+				{status: "error", age: 72 * h, spawned: true},
+				{status: "error", age: 48 * h, spawned: true},
+				{status: "error", age: 24 * h, spawned: true},
+				{status: "running", age: time.Minute},
+			},
+			live: true,
+		},
+		{
+			// Finished, its successor not spawned yet: ReconcileRecurrences
+			// will spawn it unless the pause claims the credit first.
+			name: "failing, the last run finished and its successor not spawned yet",
+			rows: []sweepTaskRow{
+				{status: "error", age: 72 * h, spawned: true},
+				{status: "error", age: 48 * h, spawned: true},
+				{status: "error", age: 24 * h},
+			},
+			live: true,
+		},
+	}
+
+	lineages := make([]string, len(cases))
+	wantTotal := 0
+	for i, tc := range cases {
+		lineages[i] = seedSweepLineage(t, s, tc.name, tc.rows...)
+		if tc.live {
+			wantTotal++
+		}
+	}
 
 	rep, err := s.AdminSweepDeadWork(ctx, SweepOptions{Kind: SweepKindTask})
 	if err != nil {
 		t.Fatalf("AdminSweepDeadWork: %v", err)
 	}
-
-	c, ok := sweepCandidateByID(rep, breaker)
-	if !ok {
-		t.Fatalf("breaker-parked lineage missing: %+v", rep.Candidates)
+	if rep.TotalActiveTasks != wantTotal {
+		t.Errorf("TotalActiveTasks = %d, want %d (the live lineages)", rep.TotalActiveTasks, wantTotal)
 	}
-	if c.Status != "parked" || c.Severity != SweepSeverityLow || len(c.Signals) != 1 || c.Signals[0].Code != "already_parked" {
-		t.Fatalf("breaker-parked lineage = %+v, want status parked with only already_parked (low)", c)
-	}
-	if c, ok := sweepCandidateByID(rep, ended); ok {
-		t.Fatalf("a lineage that ended after being resumed is still listed: %+v", c)
-	}
-	c, ok = sweepCandidateByID(rep, resumed)
-	if !ok {
-		t.Fatalf("resumed failing lineage missing: %+v", rep.Candidates)
-	}
-	if c.Status != "scheduled" || c.Severity != SweepSeverityHigh {
-		t.Fatalf("resumed failing lineage = %+v, want scheduled and high", c)
-	}
-	for _, sig := range c.Signals {
-		if sig.Code == "already_parked" {
-			t.Fatalf("resumed lineage still reads as parked: %+v", c.Signals)
+	for i, tc := range cases {
+		c, listed := sweepCandidateByID(rep, lineages[i])
+		switch {
+		case listed != tc.live:
+			t.Errorf("%s: listed = %v, want %v; %+v", tc.name, listed, tc.live, c)
+		case listed && c.Severity != SweepSeverityHigh:
+			t.Errorf("%s: severity = %q, want high; %+v", tc.name, c.Severity, c.Signals)
 		}
 	}
-	if rep.TotalActiveTasks != 1 {
-		t.Fatalf("TotalActiveTasks = %d, want 1 (only the resumed lineage is live)", rep.TotalActiveTasks)
+
+	for i, tc := range cases {
+		before := lineageSnapshot(t, s, lineages[i])
+		res, err := s.AdminSweepPause(ctx, cliAdmin, AdminSweepPauseRequest{
+			Items:  []SweepPauseItem{{Kind: SweepKindTask, ID: lineages[i]}},
+			Reason: "Sweep pause",
+		})
+		if err != nil {
+			t.Fatalf("%s: AdminSweepPause: %v", tc.name, err)
+		}
+		r := res.Results[0]
+		audits := taskPauseAudits(t, s, lineages[i])
+		if tc.live {
+			if !r.Paused || r.AlreadyPaused || r.CancelledRuns != tc.cancelled || audits != 1 {
+				t.Errorf("%s: pause = %+v with %d audit row(s), want paused, %d cancelled, 1 audit row", tc.name, r, audits, tc.cancelled)
+			}
+			continue
+		}
+		if r.Paused || !r.AlreadyPaused || audits != 0 {
+			t.Errorf("%s: pause = %+v with %d audit row(s), want already paused and no audit row", tc.name, r, audits)
+		}
+		if after := lineageSnapshot(t, s, lineages[i]); after != before {
+			t.Errorf("%s: a pause with nothing to stop changed rows:\nbefore %s\nafter  %s", tc.name, before, after)
+		}
 	}
 
-	// Pausing the breaker-parked lineage changes nothing: no audit row, and
-	// the breaker's reason (what the owner reads) is kept.
-	res, err := s.AdminSweepPause(ctx, cliAdmin, AdminSweepPauseRequest{
-		Items:  []SweepPauseItem{{Kind: SweepKindTask, ID: breaker}},
-		Reason: "Dead-task sweep cleanup",
-	})
+	after, err := s.AdminSweepDeadWork(ctx, SweepOptions{Kind: SweepKindTask, IncludeHealthy: true})
 	if err != nil {
-		t.Fatalf("AdminSweepPause: %v", err)
+		t.Fatalf("AdminSweepDeadWork: %v", err)
 	}
-	if !res.Results[0].AlreadyPaused || res.Results[0].Paused {
-		t.Fatalf("pause of a breaker-parked lineage = %+v, want already paused", res.Results[0])
-	}
-	if n := taskPauseAudits(t, s, breaker); n != 0 {
-		t.Fatalf("task_pause audit rows = %d, want 0", n)
-	}
-	var why string
-	if err := s.db.QueryRowContext(ctx, `
-		SELECT recurrence_parked_reason FROM sched.tasks
-		 WHERE lineage_id = $1 ORDER BY created_at DESC LIMIT 1`, breaker).Scan(&why); err != nil {
-		t.Fatal(err)
-	}
-	if why != "two consecutive dead-letters" {
-		t.Fatalf("park reason = %q, want the breaker's kept", why)
+	if after.TotalActiveTasks != 0 || len(after.Candidates) != 0 {
+		t.Errorf("after pausing everything: total=%d candidates=%+v, want none", after.TotalActiveTasks, after.Candidates)
 	}
 }
 

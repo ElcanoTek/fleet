@@ -466,6 +466,29 @@ func (s *Store) sweepActivePatrols(ctx context.Context, opts SweepOptions, cutof
 	return out, total, nil
 }
 
+// sweepPredWaiting and sweepPredCanSpawn are what makes a recurring
+// occurrence still able to run or carry its chain on; a lineage is live when
+// any occurrence is, on any branch (a clone joins its source's lineage, and
+// the source keeps running). An occurrence waiting to run (scheduled,
+// pending) will run. One whose spawn credit is unclaimed will spawn a
+// successor when it finishes, or ReconcileRecurrences will for a finished
+// one, unless it was cancelled: cancel ends a chain
+// (models.RecurrenceSpawnTaskStatuses). A claimed credit means the row
+// spawns nothing more, whatever its park stamp says, and a park stamp alone
+// cannot say who stopped a chain (the breaker and an administrator's pause
+// both write it), so neither the stamp nor the newest row decides.
+//
+// sweepRecurringTasks lists a lineage only while one of its occurrences
+// matches, and AdminPauseRecurringTask stops exactly the matching rows
+// (cancels the waiting ones, claims the open credits), so whatever the scan
+// lists the pause can stop, and a pause of anything else changes nothing.
+// Both queries alias sched.tasks as t.
+const (
+	sweepPredWaiting  = `t.status IN ('scheduled', 'pending')`
+	sweepPredCanSpawn = `(NOT t.recurrence_spawned AND t.status <> 'cancelled')`
+	sweepPredLive     = `(` + sweepPredWaiting + ` OR ` + sweepPredCanSpawn + `)`
+)
+
 func (s *Store) sweepRecurringTasks(ctx context.Context, opts SweepOptions, cutoffTime time.Time, hasCoreUsers bool) ([]SweepCandidate, int, error) {
 	ownerJoin := ""
 	ownerExpr := "''"
@@ -479,7 +502,6 @@ func (s *Store) sweepRecurringTasks(ctx context.Context, opts SweepOptions, cuto
 		       %s AS owner_email,
 		       MAX(COALESCE(t.recurrence, '')) AS cron_expr,
 		       MAX(COALESCE(t.timezone, 'UTC')) AS tz,
-		       COUNT(*) FILTER (WHERE t.status IN ('scheduled', 'pending', 'running', 'leased')) AS active_cnt,
 		       COUNT(*) FILTER (WHERE t.status = 'success'
 		                          AND COALESCE(t.run_outcome, 'ok') IN ('', 'ok')
 		                          AND COALESCE(t.completed_at, t.created_at) >= $1) AS ok_win,
@@ -490,16 +512,13 @@ func (s *Store) sweepRecurringTasks(ctx context.Context, opts SweepOptions, cuto
 		                          AND t.run_outcome NOT IN ('', 'ok')
 		                          AND COALESCE(t.completed_at, t.created_at) >= $1) AS bad_outcome_win,
 		       COALESCE(MAX(t.skip_count) FILTER (WHERE t.last_skip_at >= $1), 0) AS max_skips,
-		       (ARRAY_AGG(t.recurrence_parked_at IS NOT NULL ORDER BY t.created_at DESC, t.id DESC))[1] AS latest_parked,
-		       (ARRAY_AGG(t.status ORDER BY t.created_at DESC, t.id DESC))[1] AS latest_status,
 		       COALESCE(FLOOR(EXTRACT(EPOCH FROM MAX(COALESCE(t.completed_at, t.started_at, t.created_at))))::bigint, 0) AS last_ts
 		  FROM sched.tasks t
 		  %s
 		 WHERE t.recurrence IS NOT NULL
 		   AND BTRIM(t.recurrence) <> ''
 		 GROUP BY 1
-		HAVING COUNT(*) FILTER (WHERE t.status IN ('scheduled', 'pending', 'running', 'leased')) > 0
-		    OR MAX(COALESCE(t.completed_at, t.started_at, t.created_at)) >= $1
+		HAVING COUNT(*) FILTER (WHERE `+sweepPredLive+`) > 0
 	`, ownerExpr, ownerJoin)
 
 	rows, err := s.db.QueryContext(ctx, query, cutoffTime)
@@ -512,41 +531,24 @@ func (s *Store) sweepRecurringTasks(ctx context.Context, opts SweepOptions, cuto
 	total := 0
 	for rows.Next() {
 		var (
-			grp, label, ownerEmail, cronExpr, tz    string
-			latestStatus                            string
-			activeCnt, okWin, errWin, badOutcomeWin int
-			maxSkips                                int
-			latestParked                            bool
-			lastTS                                  int64
+			grp, label, ownerEmail, cronExpr, tz   string
+			okWin, errWin, badOutcomeWin, maxSkips int
+			lastTS                                 int64
 		)
 		if err := rows.Scan(
 			&grp, &label, &ownerEmail, &cronExpr, &tz,
-			&activeCnt, &okWin, &errWin, &badOutcomeWin, &maxSkips, &latestParked, &latestStatus, &lastTS,
+			&okWin, &errWin, &badOutcomeWin, &maxSkips, &lastTS,
 		); err != nil {
 			return nil, 0, fmt.Errorf("scan task sweep row: %w", err)
 		}
 		if opts.Owner != "" && !pgtext.SameEmail(ownerEmail, opts.Owner) {
 			continue
 		}
-		// Where a lineage stands is its newest occurrence, not a park stamp
-		// anywhere in its history: a chain resumed after a park keeps the old
-		// stamp on the occurrence that parked. A parked newest occurrence
-		// spawns no successor (the breaker parks a dead-letter;
-		// AdminPauseRecurringTask parks the newest row and every unspawned
-		// one), so that lineage is stopped even while a run finishes.
-		live := activeCnt > 0 && !latestParked
-		// The breaker parks a dead-lettered occurrence, and an operator replay
-		// of it resumes the chain: that stop is worth reporting on its own.
-		breakerParked := latestParked && latestStatus == "dead_lettered"
-		if !live && !breakerParked {
-			// Ended, cancelled, or already paused by an administrator: there
-			// is nothing left to pause, so it is not a candidate (as a paused
-			// patrol is not).
-			continue
-		}
-		if live {
-			total++
-		}
+		// HAVING keeps live lineages only (sweepPredWaiting,
+		// sweepPredCanSpawn): one that ended, was cancelled, or was stopped by
+		// the breaker or an administrator has nothing left to pause, so it is
+		// not a candidate, as a paused patrol is not.
+		total++
 		runsWin := okWin + errWin + badOutcomeWin
 		badRuns := errWin + badOutcomeWin
 
@@ -557,31 +559,21 @@ func (s *Store) sweepRecurringTasks(ctx context.Context, opts SweepOptions, cuto
 			sev = maxSeverity(sev, sLevel)
 		}
 
-		// The run-health signals say a schedule is still burning runs, so they
-		// apply to a live lineage only; a parked one gets the park alone.
-		if breakerParked {
-			addSig("already_parked", SweepSeverityLow, "recurrence already parked by breaker")
-		} else {
-			if errWin >= opts.MinBadRuns || (errWin > 0 && okWin == 0) {
-				addSig("failing_runs", SweepSeverityHigh,
-					fmt.Sprintf("%d error/dead-letter run(s) vs %d ok in %dd", errWin, okWin, opts.LookbackDays))
-			}
-			if badOutcomeWin >= opts.MinBadRuns || (badOutcomeWin > 0 && okWin == 0) {
-				addSig("blocked_or_degraded", SweepSeverityHigh,
-					fmt.Sprintf("%d blocked/degraded run(s) vs %d ok in %dd", badOutcomeWin, okWin, opts.LookbackDays))
-			}
-			if maxSkips >= opts.MinBadRuns && okWin == 0 {
-				addSig("repeated_skips", SweepSeverityMedium,
-					fmt.Sprintf("%d skipped run(s) with 0 healthy runs in %dd", maxSkips, opts.LookbackDays))
-			}
+		if errWin >= opts.MinBadRuns || (errWin > 0 && okWin == 0) {
+			addSig("failing_runs", SweepSeverityHigh,
+				fmt.Sprintf("%d error/dead-letter run(s) vs %d ok in %dd", errWin, okWin, opts.LookbackDays))
+		}
+		if badOutcomeWin >= opts.MinBadRuns || (badOutcomeWin > 0 && okWin == 0) {
+			addSig("blocked_or_degraded", SweepSeverityHigh,
+				fmt.Sprintf("%d blocked/degraded run(s) vs %d ok in %dd", badOutcomeWin, okWin, opts.LookbackDays))
+		}
+		if maxSkips >= opts.MinBadRuns && okWin == 0 {
+			addSig("repeated_skips", SweepSeverityMedium,
+				fmt.Sprintf("%d skipped run(s) with 0 healthy runs in %dd", maxSkips, opts.LookbackDays))
 		}
 
 		if len(signals) == 0 && !opts.IncludeHealthy {
 			continue
-		}
-		status := "scheduled"
-		if breakerParked {
-			status = "parked"
 		}
 		schedStr := cronExpr
 		if tz != "" {
@@ -593,7 +585,7 @@ func (s *Store) sweepRecurringTasks(ctx context.Context, opts SweepOptions, cuto
 			Title:         label,
 			OwnerEmail:    ownerEmail,
 			Schedule:      schedStr,
-			Status:        status,
+			Status:        "scheduled",
 			RunsWindow:    runsWin,
 			BadRunsWindow: badRuns,
 			LastRunAt:     lastTS,
@@ -612,7 +604,11 @@ func (s *Store) sweepRecurringTasks(ctx context.Context, opts SweepOptions, cuto
 }
 
 // AdminPauseRecurringTask parks a recurring task lineage and cancels any
-// future scheduled occurrences so it stops burning runs until resumed.
+// future scheduled occurrences so it stops burning runs until resumed. It
+// stops exactly what sweepPredWaiting and sweepPredCanSpawn match, on every
+// branch of the lineage; when nothing matches (an earlier pause, the breaker,
+// the schedule's own end, or its owner's cancel already stopped it) it
+// changes and records nothing and reports AlreadyPaused.
 func (s *Store) AdminPauseRecurringTask(ctx context.Context, a AdminActor, idOrLineage, reason string) (AdminPauseTaskResult, error) {
 	if s == nil || s.db == nil {
 		return AdminPauseTaskResult{}, errors.New("store is not initialized")
@@ -728,12 +724,10 @@ func (s *Store) AdminPauseRecurringTask(ctx context.Context, a AdminActor, idOrL
 	}
 	_ = lockRows.Close()
 
-	// The newest row, ordered as sweepRecurringTasks orders it, so "already
-	// paused" here and "parked" in the scan describe the same occurrence.
-	var latestID, title, ownerEmail string
+	// Title and owner come from the newest occurrence.
+	var title, ownerEmail string
 	metaQ := fmt.Sprintf(`
-		SELECT t.id::text,
-		       COALESCE(NULLIF(BTRIM(t.title), ''), NULLIF(BTRIM(t.name), ''), LEFT(t.prompt, 60)),
+		SELECT COALESCE(NULLIF(BTRIM(t.title), ''), NULLIF(BTRIM(t.name), ''), LEFT(t.prompt, 60)),
 		       %s
 		  FROM sched.tasks t
 		  %s
@@ -742,51 +736,54 @@ func (s *Store) AdminPauseRecurringTask(ctx context.Context, a AdminActor, idOrL
 		 ORDER BY t.created_at DESC, t.id DESC
 		 LIMIT 1
 	`, ownerExpr, ownerJoin)
-	if err := tx.QueryRowContext(ctx, metaQ, lineage).Scan(&latestID, &title, &ownerEmail); err != nil {
+	if err := tx.QueryRowContext(ctx, metaQ, lineage).Scan(&title, &ownerEmail); err != nil {
 		return AdminPauseTaskResult{}, fmt.Errorf("read recurring task metadata %q: %w", lineage, err)
 	}
 
 	// Cancel any future scheduled/pending recurring occurrences in this locked
 	// lineage (excluding independent one-time reruns that cleared recurrence).
 	res, err := tx.ExecContext(ctx, `
-		UPDATE sched.tasks
+		UPDATE sched.tasks AS t
 		   SET status = 'cancelled',
 		       completed_at = COALESCE(completed_at, now()),
 		       recurrence_spawned = TRUE,
-		       recurrence_parked_at = COALESCE(recurrence_parked_at, now()),
-		       recurrence_parked_reason = $2
+		       recurrence_parked_reason = CASE WHEN recurrence_parked_at IS NULL THEN $2 ELSE recurrence_parked_reason END,
+		       recurrence_parked_at = COALESCE(recurrence_parked_at, now())
 		 WHERE COALESCE(NULLIF(lineage_id, ''), NULLIF(name, ''), id::text) = $1
 		   AND recurrence IS NOT NULL AND BTRIM(recurrence) <> ''
-		   AND status IN ('scheduled', 'pending')
+		   AND `+sweepPredWaiting+`
 	`, lineage, why)
 	if err != nil {
 		return AdminPauseTaskResult{}, fmt.Errorf("cancel scheduled occurrences: %w", err)
 	}
 	cancelled, _ := res.RowsAffected()
 
-	// Mark every unspawned recurring row, and the latest row unless it is
-	// parked already, as spawned + parked so neither a finishing run nor
-	// recurrence reconciliation can spawn a successor. A row parked already
-	// keeps its stamp and its reason: that is what the owner reads for why the
-	// schedule stopped (the breaker's, or the first pause's).
+	// Claim every open spawn credit in this locked lineage (an occurrence in
+	// flight, waiting on input or a wake, or finished with its successor not
+	// spawned yet) and park the row, so neither a finishing run nor recurrence
+	// reconciliation can spawn a successor. The row keeps running; the park
+	// stamp is what the owner reads for why the schedule stopped. Cancelled
+	// rows are left alone: cancel already ended their chain. A row parked
+	// already keeps its stamp and its reason.
 	parkRes, err := tx.ExecContext(ctx, `
-		UPDATE sched.tasks
+		UPDATE sched.tasks AS t
 		   SET recurrence_spawned = TRUE,
 		       recurrence_parked_reason = CASE WHEN recurrence_parked_at IS NULL THEN $2 ELSE recurrence_parked_reason END,
 		       recurrence_parked_at = COALESCE(recurrence_parked_at, now())
 		 WHERE COALESCE(NULLIF(lineage_id, ''), NULLIF(name, ''), id::text) = $1
 		   AND recurrence IS NOT NULL AND BTRIM(recurrence) <> ''
-		   AND (NOT recurrence_spawned OR (id::text = $3 AND recurrence_parked_at IS NULL))
-	`, lineage, why, latestID)
+		   AND `+sweepPredCanSpawn+`
+	`, lineage, why)
 	if err != nil {
 		return AdminPauseTaskResult{}, fmt.Errorf("park lineage occurrences: %w", err)
 	}
 	parked, _ := parkRes.RowsAffected()
 
-	// Nothing to cancel and nothing to park: the lineage was stopped already
-	// (an earlier pause, or the breaker). Like re-pausing a paused patrol,
-	// that changes nothing, so it records nothing either: no task_pause row
-	// for every repeat of a sweep.
+	// Nothing to cancel and no credit to claim: the lineage was stopped
+	// already (an earlier pause, the breaker, its end, or its owner's cancel).
+	// Like re-pausing a paused patrol, that changes nothing, so it records
+	// nothing either (the transaction rolls back): no task_pause row for every
+	// repeat of a sweep.
 	if cancelled == 0 && parked == 0 {
 		return AdminPauseTaskResult{
 			LineageID:     lineage,
