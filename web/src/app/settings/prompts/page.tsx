@@ -550,7 +550,7 @@ function PromptsPageInner() {
                         <span className="min-w-0 text-[0.86rem] font-semibold text-[var(--color-text-primary)] [overflow-wrap:anywhere]">
                           {p.name}
                         </span>
-                        <ConnBadge variant="neutral">Git</ConnBadge>
+                        <ConnBadge variant="neutral"><span translate="no">Git</span></ConnBadge>
                         {isFormPrompt(p) ? (
                           <ConnBadge variant="neutral">{tr("Form")}</ConnBadge>
                         ) : null}

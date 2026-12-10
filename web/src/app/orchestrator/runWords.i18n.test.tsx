@@ -7,9 +7,10 @@ import type { AdminPatrol } from "@/app/settings/admin/chats/api";
 // (#2102 QA): a sleeping task's wake summary said "timer" in English between
 // two translated halves, and its siblings did the same with a live run's
 // last status, a compaction's trigger, a duration's minutes, a patrol's
-// status and a step's exit code. Each case loads the views afresh under
-// ?lang=, because the language is read once per page load. English is pinned
-// alongside, so the fix changes no English wording.
+// status and a step's exit code. Who stopped a run came through as the
+// server's own word ("admin", "api-key:…") in every language. Each case
+// loads the views afresh under ?lang=, because the language is read once per
+// page load. English is pinned alongside.
 
 const taskLogs = vi.fn();
 const taskLogHistory = vi.fn();
@@ -77,6 +78,8 @@ const COPY: Record<Lang, {
   exit: string;
   superseded: (when: string) => string;
   patrol: [string, string];
+  stoppers: [string, string, string];
+  seconds: [string, string];
 }> = {
   en: {
     timer: "timer",
@@ -92,6 +95,8 @@ const COPY: Record<Lang, {
     exit: "exit 0",
     superseded: (w) => `Superseded ${w}`,
     patrol: ["active", "paused"],
+    stoppers: ["Administrator key", "Operator", "API key nightly-sync"],
+    seconds: ["42s", "<1s"],
   },
   es: {
     timer: "temporizador",
@@ -107,6 +112,8 @@ const COPY: Record<Lang, {
     exit: "salida 0",
     superseded: (w) => `Sustituido ${w}`,
     patrol: ["activo", "en pausa"],
+    stoppers: ["Clave de administrador", "Operador", "Clave de API nightly-sync"],
+    seconds: ["42 s", "<1 s"],
   },
   pt: {
     timer: "temporizador",
@@ -122,6 +129,8 @@ const COPY: Record<Lang, {
     exit: "saída 0",
     superseded: (w) => `Substituído ${w}`,
     patrol: ["ativo", "em pausa"],
+    stoppers: ["Chave de administrador", "Operador", "Chave de API nightly-sync"],
+    seconds: ["42 s", "<1 s"],
   },
 };
 
@@ -188,6 +197,23 @@ describe.each(["en", "es", "pt"] as const)("%s", (lang) => {
     }
   });
 
+  it("names who stopped a run in words when the server names no person", async () => {
+    const { LogViewer } = await inLanguage(lang);
+    const stoppers: Array<[string, string]> = [
+      ["admin", copy.stoppers[0]],
+      ["operator", copy.stoppers[1]],
+      ["api-key:nightly-sync", copy.stoppers[2]],
+      ["ana@example.com", "ana@example.com"],
+    ];
+    for (const [sent, shown] of stoppers) {
+      streamTaskActivity.mockImplementation(async (_id: string, onFrame: (f: TaskStreamFrame) => void) =>
+        onFrame({ type: "status", status: "stopped", stopped_by: sent } as TaskStreamFrame));
+      render(<LogViewer task={{ ...SLEEPER, status: "running" }} onClose={() => {}} />);
+      await waitFor(() => expect(screen.getByTestId("stopped-by").textContent).toBe(shown));
+      cleanup();
+    }
+  });
+
   it("names what fired a compaction and a step's exit code in the page's language", async () => {
     const { LogViewer } = await inLanguage(lang);
     taskLogs.mockResolvedValue({
@@ -231,9 +257,10 @@ describe.each(["en", "es", "pt"] as const)("%s", (lang) => {
     expect(within(picker).getAllByRole("option")[1].textContent).toBe(copy.superseded(formatTimeFirst(WAKE_AT)));
   });
 
-  it("writes minutes the way the language does", async () => {
+  it("writes minutes and seconds the way the language does", async () => {
     const { formatDuration, TaskSlaBadge } = await inLanguage(lang);
     expect(formatDuration(300)).toBe(copy.minutes);
+    expect([formatDuration(42), formatDuration(0.4)]).toEqual(copy.seconds);
     render(<TaskSlaBadge task={{ ...SLEEPER, expected_duration_minutes: 30 }} />);
     expect(screen.getByText(copy.slaExpected)).toBeTruthy();
   });

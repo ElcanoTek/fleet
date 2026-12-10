@@ -185,7 +185,7 @@ function TaskSummary({ task, stoppedBy }: { task: Task; stoppedBy?: string | nul
       label: tr("Stopped by"),
       node: (
         <span data-testid="stopped-by" className="min-w-0 [overflow-wrap:anywhere]">
-          {stoppedBy}
+          {stopperLabel(stoppedBy)}
         </span>
       ),
     });
@@ -206,6 +206,17 @@ function TaskSummary({ task, stoppedBy }: { task: Task; stoppedBy?: string | nul
       ))}
     </div>
   );
+}
+
+// stopperLabel names who stopped a run. The server sends a person's username
+// as it is, or one of its own words (internal/sched/handlers stopLabel, and
+// the runner's fallback): "admin" for the bootstrap administrator key,
+// "api-key:<name>" for a scoped API key, "operator" when no one is named.
+function stopperLabel(who: string): string {
+  if (who === "admin") return tr("Administrator key");
+  if (who === "operator") return tr("Operator");
+  if (who.startsWith("api-key:")) return tr("API key {0}", [who.slice("api-key:".length)]);
+  return who;
 }
 
 // wakeSummary is what a sleeping task waits for: the event it was told to

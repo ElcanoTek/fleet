@@ -5832,7 +5832,7 @@
   "{0}m expected (not yet complete)": "{0} min previstos (ainda por concluir)",
   "{0}m {1}s": "{0} min {1} s",
   "{0}ms": "{0}ms",
-  "{0}s": "{0}s",
+  "{0}s": "{0} s",
   "{0}s ago": "há {0} s",
   "{environment} is your Dynatrace environment ID — the first part of the address you sign in at (abc12345 in abc12345.apps.dynatrace.com). You also need a platform token with the mcp-gateway invoke/read scopes.": "{environment} é o ID do seu ambiente do Dynatrace: a primeira parte do endereço em que inicia sessão (abc12345 em abc12345.apps.dynatrace.com). Também precisa de um token de plataforma com os âmbitos invoke/read de mcp-gateway.",
   "{organization} is your Azure DevOps organization name — the part after dev.azure.com/ when you sign in. The organization must be connected to a Microsoft Entra tenant (standalone personal-Microsoft-account orgs are not supported). In that tenant create an app registration: platform Web, redirect URI = the callback URL shown in this form, a client secret, and under API permissions add \"Azure DevOps MCP\" (application ID 2a72489c-aab2-4b65-b93a-a91edccf33b8) → delegated permissions, then Grant admin consent. Paste the Application (client) ID and the secret here, then sign in with a work account native to that tenant — a personal Microsoft account, even one made a tenant member, loops at Microsoft's account picker — and make sure that user has opened dev.azure.com once (Azure DevOps refuses calls for an identity that never signed in interactively). Tokens refresh headlessly (offline_access is requested); sign-out clears fleet's copy only — Entra publishes no revocation endpoint.": "{organization} é o nome da sua organização do Azure DevOps: a parte que aparece depois de dev.azure.com/ ao iniciar sessão. A organização tem de estar ligada a um inquilino do Microsoft Entra (não são suportadas organizações independentes com contas pessoais da Microsoft). Nesse inquilino, crie um registo de aplicação: plataforma Web, URI de redirecionamento = o URL de retorno apresentado neste formulário, um segredo de cliente e, nas permissões de API, adicione «Azure DevOps MCP» (ID de aplicação 2a72489c-aab2-4b65-b93a-a91edccf33b8) → permissões delegadas; depois clique em Grant admin consent. Cole aqui o ID de Application (client) e o segredo; depois inicie sessão com uma conta de trabalho nativa desse inquilino —uma conta pessoal da Microsoft, mesmo sendo membro do inquilino, entra num ciclo no seletor de contas da Microsoft— e confirme que esse utilizador abriu dev.azure.com pelo menos uma vez (Azure DevOps recusa chamadas de uma identidade que nunca tenha iniciado sessão de forma interativa). Os tokens são renovados sem interação (é solicitado offline_access); terminar sessão só apaga a cópia do Fleet, uma vez que Entra não publica um endpoint de revogação.",
@@ -7026,7 +7026,7 @@
   "Stopped by": "Parado por",
   "Superseded {0}": "Substituído {0}",
   "exit {0}": "saída {0}",
-  "<1s": "<1s",
+  "<1s": "<1 s",
   "resend budget": "orçamento de reenvio",
   "context window": "janela de contexto",
   "prompt too large for the model": "prompt demasiado grande para o modelo",
@@ -7035,5 +7035,8 @@
   "1 connector": "1 conector",
   "Directory changed": "O diretório mudou",
   "No key": "Sem chave",
-  "No context window": "Sem janela de contexto"
+  "No context window": "Sem janela de contexto",
+  "Administrator key": "Chave de administrador",
+  "Operator": "Operador",
+  "API key {0}": "Chave de API {0}"
 }

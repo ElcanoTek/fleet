@@ -55,21 +55,31 @@ function literals(node, seen = new Set()) {
   return [];
 }
 // An English word must not reach the screen past the catalog: JSX text, a
-// string literal rendered as a JSX child (also as a branch of ?:, ??, || or
-// &&), or a record's enum-like field rendered as it was sent ({patrol.status};
-// give it a label map, see ownedLabels.ts). A sleeping task's wake summary
-// once read "timer" between two Spanish halves this way.
-// Machine text inside <code>, <pre>, <kbd> or <CodeChip> stays as it is, and
-// so do NAMES and identifiers (text with "_", "/" or "@"). Attribute values,
-// templates and text that arrives through a variable are not followed. Flag's
-// registry copies (src/components/ui) are translated upstream.
-const MACHINE_TEXT_TAGS = new Set(["code", "pre", "kbd", "samp", "CodeChip"]);
-const NAMES = new Set(["Git"]);
+// string or template literal rendered as a JSX child (also as a branch of ?:,
+// ??, || or &&), or a record's enum-like field rendered as it was sent
+// ({patrol.status}; give it a label map, see ownedLabels.ts). A sleeping
+// task's wake summary once read "timer" between two Spanish halves this way.
+// Text that is not words in any language (a product or language name, a
+// number, an id) opts out with translate="no" on its element or an ancestor:
+// HTML's own marker, which also keeps a browser's page translation off it.
+// Machine text inside <code>, <pre>, <kbd>, <Kbd>, <samp> or <CodeChip> and
+// identifiers (text with "_", "/" or "@") need no marker. Attribute values and
+// text that arrives through a variable are not followed. Flag's registry
+// copies (src/components/ui) are left to upstream and not edited here.
+const MACHINE_TEXT_TAGS = new Set(["code", "pre", "kbd", "Kbd", "samp", "CodeChip"]);
 const ENUM_FIELD = /^(?:status|state|kind|trigger|outcome|phase|severity|role|mode|tier)$/;
 const shownWords = (text) => {
   const plain = text.replace(/&[a-z]+;/gi, "").trim();
-  return /[a-z]{2}/.test(plain) && !/[_/@]/.test(plain) && !NAMES.has(plain);
+  return /[a-z]{2}/.test(plain) && !/[_/@]/.test(plain);
 };
+// translateNo is whether a JSX element carries translate="no".
+const translateNo = (element) => element.attributes.properties.some((a) => {
+  if (!ts.isJsxAttribute(a) || a.name.getText() !== "translate" || !a.initializer) return false;
+  const value = ts.isJsxExpression(a.initializer) ? a.initializer.expression : a.initializer;
+  return !!value && ts.isStringLiteralLike(value) && value.text === "no";
+});
+// templateText is a template literal's own text, without its substitutions.
+const templateText = (node) => [node.head.text, ...node.templateSpans.map((span) => span.literal.text)].join(" ");
 // rendered is the JSX child expression that shows `node`, through the
 // operators that pass a value on unchanged, or null.
 function rendered(node) {
@@ -92,7 +102,7 @@ for (const file of files) {
   const registry = path.relative(root, file).split(path.sep).join("/").startsWith("src/components/ui/");
   const machineText = (node) => {
     for (let p = node.parent; p; p = p.parent) {
-      if (ts.isJsxElement(p) && MACHINE_TEXT_TAGS.has(p.openingElement.tagName.getText(sourceFile))) return true;
+      if (ts.isJsxElement(p) && (MACHINE_TEXT_TAGS.has(p.openingElement.tagName.getText(sourceFile)) || translateNo(p.openingElement))) return true;
     }
     return false;
   };
@@ -106,8 +116,10 @@ for (const file of files) {
         untranslated(node, `English text shown without t(): ${JSON.stringify(node.text.trim())}`);
       } else if ((ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) && shownWords(node.text) && rendered(node) && !machineText(node)) {
         untranslated(node, `English text shown without t(): ${JSON.stringify(node.text)}`);
+      } else if (ts.isTemplateExpression(node) && shownWords(templateText(node)) && rendered(node) && !machineText(node)) {
+        untranslated(node, `English text shown without t(): ${node.getText(sourceFile)}`);
       } else if (ts.isPropertyAccessExpression(node) && ENUM_FIELD.test(node.name.text) && rendered(node) && !machineText(node)) {
-        untranslated(node, `{${node.getText(sourceFile)}} shows a value as it was sent; give it a label map (ownedLabels.ts)`);
+        untranslated(node, `{${node.getText(sourceFile)}} shows a value as it was sent; give it a label map (ownedLabels.ts) or, if it is not words (a number, an id), mark it translate="no"`);
       }
     }
     if (ts.isCallExpression(node) && /^(?:t|tr|rich|bundleText)$/.test(node.expression.getText(sourceFile))) {
