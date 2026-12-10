@@ -2503,8 +2503,6 @@ paths:
       responses:
         "200":
           description: Upcoming runs, soonest first.
-        "400":
-          description: limit is not an integer in range, or until is not RFC3339.
           content:
             application/json:
               schema:
@@ -2526,11 +2524,16 @@ paths:
                           type: string
                         recurrence:
                           type: string
+                        timezone:
+                          type: string
+                          description: "A recurring run's IANA zone: the one its recurrence is read and fired in (the task's own zone; the server's location if that zone no longer loads). An inline CRON_TZ= prefix in recurrence overrides it, as it does for the scheduler. Omitted for a one-shot run."
                         next_run:
                           type: string
                           format: date-time
                         recurring:
                           type: boolean
+        "400":
+          $ref: "#/components/responses/Error"
   /tasks/{task_id}:
     parameters:
       - name: task_id

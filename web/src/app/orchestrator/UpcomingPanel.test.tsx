@@ -54,6 +54,32 @@ describe("UpcomingPanel (#504)", () => {
     expect(chip).toBeTruthy();
   });
 
+  // The run's time is in the viewer's zone and its cadence in the task's, so
+  // a cadence at a time of day names the task's zone (cadenceZone.ts): the
+  // zone the server says it reads the cron in, or the cron's CRON_TZ= prefix.
+  it("names the zone a recurring run's cadence is read in", async () => {
+    const run = { prompt: "p", next_run: FUTURE, recurring: true };
+    mockRuns([
+      { ...run, task_id: "a", recurrence: "0 9 * * *", timezone: "Europe/Prague" },
+      { ...run, task_id: "b", recurrence: "CRON_TZ=Asia/Tokyo 0 9 * * 1-5", timezone: "UTC" },
+      { ...run, task_id: "c", recurrence: "*/15 * * * *", timezone: "Europe/Prague" },
+      { ...run, task_id: "d", recurrence: "@daily", timezone: "UTC" },
+      { ...run, task_id: "e", recurrence: "0 9 * * *" },
+    ]);
+    render(<UpcomingPanel />);
+    await screen.findAllByTestId("upcoming-run-row");
+    const chips = Array.from(document.querySelectorAll(".upcoming-run-kind-recurring")).map((c) => c.textContent);
+    expect(chips).toEqual([
+      "At 09:00 · Europe/Prague",
+      "At 09:00, Monday through Friday · Asia/Tokyo",
+      "Every 15 minutes",
+      // A cron the describer cannot word shows as written, not as an empty chip.
+      "@daily · UTC",
+      // An older server sent no zone: none is claimed.
+      "At 09:00",
+    ]);
+  });
+
   it("labels a one-shot run as One-time and falls back to the prompt when unnamed", async () => {
     mockRuns([
       {

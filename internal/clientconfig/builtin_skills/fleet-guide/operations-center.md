@@ -67,11 +67,12 @@ you usually want to know, but it is not the same as nothing having gone wrong.
 The clock in the corner shows **Server time** — the wall clock in the zone the
 deployment runs in, which is not necessarily your own and not necessarily UTC.
 Hover it: the tooltip names that zone, and when new tasks default to a different
-one for scheduling, it names that too. Those are the two zones that decide when
-a recurring task fires; the timestamps in the task rows are something else
-again, rendered in your browser's own zone. So when a schedule and a row seem to
-disagree, they are usually both right and reading different clocks — the
-tooltip is what settles it.
+one for scheduling, it names that too. A repeating task fires at its times in
+its own zone, and its schedule names that zone whenever it runs at a set time
+of day (see the task row below). The timestamps in the task rows are something else again,
+rendered in your browser's own zone. So when a schedule and a row seem to
+disagree, they are usually both right and reading different clocks — the zone
+beside the schedule is what settles it.
 
 When a newer version of the app is released while the board is open, a notice
 at the top of the page says the app **was updated**. Press **Reload** to load
@@ -104,7 +105,7 @@ Your task prompts, reports, and other saved content are not translated.
 | Tab | What it shows |
 | --- | --- |
 | **Recent Tasks** | The ledger. Every task, newest first, with its status and history. This is where you will spend most of your time, and the rest of this guide assumes it. |
-| **Upcoming** | A forecast, not a log: the runs the scheduler is about to perform, grouped by day (Today, Tomorrow, then dates). It is computed from the current schedules, so editing a schedule updates it immediately. |
+| **Upcoming** | A forecast, not a log: the runs the scheduler is about to perform, grouped by day (Today, Tomorrow, then dates). It is computed from the current schedules, so editing a schedule updates it immediately. Each run's time is in your own zone; the schedule beside it names the task's zone when it runs at a set time of day. |
 | **SLA** | Tasks measured against an expected duration. Admin-only: the tab does not appear for other roles. |
 
 None of the tabs beyond the first two are required for daily work. Spend,
@@ -128,6 +129,14 @@ Each row in **Recent Tasks** shows the task's **title** in bold with the opening
 of its prompt in muted text and its short **ID** beneath, a **status badge**, its
 **schedule**, and **when** it was created with **who created it** underneath.
 Clicking the row opens the task's full record.
+
+A repeating task that runs at a set time of day names the time zone it runs in
+under its schedule — for example **🔄 9:00 AM · Mon–Fri** with
+**Europe/Prague** beneath — on a phone's card and in the task's summary on the
+same line. That is the task's own zone, so 9:00 AM there can be another hour
+where you are. An interval such as **Every 15 minutes** reads the same
+everywhere and names no zone, and a one-time task's date and time are shown in
+your own zone.
 
 On the right of every row sit four actions:
 

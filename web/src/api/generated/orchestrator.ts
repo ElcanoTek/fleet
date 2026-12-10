@@ -2368,13 +2368,6 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
-                };
-                /** @description limit is not an integer in range, or until is not RFC3339. */
-                400: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
                     content: {
                         "application/json": {
                             upcoming?: {
@@ -2384,6 +2377,8 @@ export interface paths {
                                 title?: string;
                                 prompt?: string;
                                 recurrence?: string;
+                                /** @description A recurring run's IANA zone: the one its recurrence is read and fired in (the task's own zone; the server's location if that zone no longer loads). An inline CRON_TZ= prefix in recurrence overrides it, as it does for the scheduler. Omitted for a one-shot run. */
+                                timezone?: string;
                                 /** Format: date-time */
                                 next_run?: string;
                                 recurring?: boolean;
@@ -2391,6 +2386,7 @@ export interface paths {
                         };
                     };
                 };
+                400: components["responses"]["Error"];
             };
         };
         put?: never;

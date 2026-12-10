@@ -295,3 +295,53 @@ func TestTopTaskOutliersMarksADeletedOwner(t *testing.T) {
 		t.Errorf("owners = %+v, want %+v", got, want)
 	}
 }
+
+// TestTopTaskOutliersCarryTheTaskZone: the Analytics top tasks list names the
+// zone beside a recurrence that fires at a set time of day (the same cron is a
+// different time in every zone), so each row carries its task's own zone.
+func TestTopTaskOutliersCarryTheTaskZone(t *testing.T) {
+	t.Parallel()
+
+	db := setupTestDB(t)
+	ctx := context.Background()
+	ran := time.Now().UTC().Add(-time.Hour)
+	add := func(recurrence, zone string) string {
+		t.Helper()
+		task := &models.Task{ID: uuid.New(), Prompt: "job", Status: models.TaskStatusSuccess,
+			CreatedAt: ran, CompletedAt: &ran, Recurrence: recurrence, Timezone: zone}
+		if err := db.AddTask(ctx, task); err != nil {
+			t.Fatalf("AddTask: %v", err)
+		}
+		if err := db.AddTaskIteration(ctx, &models.TaskIteration{ID: uuid.New(), TaskID: task.ID, IterationNumber: 1,
+			StartedAt: ran, CostUSD: 1, PromptTokens: 10, Status: models.IterationStatusPassed}); err != nil {
+			t.Fatalf("AddTaskIteration: %v", err)
+		}
+		return task.ID.String()
+	}
+	prague := add("0 10 * * *", "Europe/Prague")
+	unset := add("0 9 * * 1-5", "")
+
+	rows, err := db.TopTaskOutliers(ctx, 25)
+	if err != nil {
+		t.Fatalf("TopTaskOutliers: %v", err)
+	}
+	got := map[string]string{}
+	for _, r := range rows {
+		raw, err := json.Marshal(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var wire struct {
+			Recurrence string `json:"recurrence"`
+			Timezone   string `json:"timezone"`
+		}
+		if err := json.Unmarshal(raw, &wire); err != nil {
+			t.Fatal(err)
+		}
+		got[r.TaskID] = wire.Recurrence + " @ " + wire.Timezone
+	}
+	want := map[string]string{prague: "0 10 * * * @ Europe/Prague", unset: "0 9 * * 1-5 @ UTC"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("recurrence @ zone = %+v, want %+v", got, want)
+	}
+}

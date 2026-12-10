@@ -8,6 +8,7 @@ import {
 } from "./history";
 import { formatCountdown } from "@/app/shared/lib/timeLeft";
 import { StatusChip } from "@/app/shared/ui/StatusChip";
+import { ZoneName } from "@/app/shared/ui/ZoneName";
 import { cadenceZone } from "@/app/shared/lib/cadenceZone";
 import {
   describeCronExpression,
@@ -116,18 +117,7 @@ export function ScheduleMetaLine({
         <Fragment key={i}>
           {i > 0 ? " " : null}
           <span className="inline-block max-w-full">
-            {/\s/.test(part)
-              ? part
-              : part.split("/").map((seg, j) => (
-                  <Fragment key={j}>
-                    {j > 0 ? (
-                      <>
-                        /<wbr />
-                      </>
-                    ) : null}
-                    {seg}
-                  </Fragment>
-                ))}
+            {/\s/.test(part) ? part : <ZoneName zone={part} />}
             {i < parts.length - 1 ? "\u00a0·" : null}
           </span>
         </Fragment>

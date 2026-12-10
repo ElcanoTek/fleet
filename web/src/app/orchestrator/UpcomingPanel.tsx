@@ -5,6 +5,8 @@ import { useCallback, useEffect, useState } from "react";
 import { orchestratorApi, type UpcomingRun } from "@/app/shared/lib/orchestratorApi";
 import { useCancellableFetch } from "@/app/shared/hooks/useCancellableFetch";
 import { describeCronExpression } from "@/app/shared/lib/cron";
+import { cadenceZone, cronInZone } from "@/app/shared/lib/cadenceZone";
+import { ZoneName } from "@/app/shared/ui/ZoneName";
 import { plural } from "@/app/shared/lib/format";
 import { StatusChip } from "@/app/shared/ui/StatusChip";
 import { onRadioGroupKeyDown, radioTabIndex } from "@/app/shared/ui/radioGroupKeys";
@@ -38,6 +40,31 @@ function dayLabel(d: Date): string {
 
 function timeLabel(d: Date): string {
   return d.toLocaleTimeString(getLanguage(), { hour: "numeric", minute: "2-digit" });
+}
+
+// RunCadence is a recurring run's schedule chip. The run's time beside it is
+// in the viewer's own zone, and the cadence is read in the task's
+// (cronInZone: the zone the server read it in, or its cron's CRON_TZ=
+// prefix), so a cadence at a clock time names that zone by the rule every
+// schedule follows (shared/lib/cadenceZone.ts): "3:00 AM" next to "At 09:00
+// · Europe/Prague" reads right in New York. A cron the describer cannot word
+// shows as written rather than as an empty chip. On a phone, where the chip
+// wraps, a long zone breaks after a slash (one span: the chip is a flex box,
+// which would lay each piece out as an item of its own).
+function RunCadence({ run }: { run: UpcomingRun }) {
+  const { cron, timezone } = cronInZone(run.recurrence, run.timezone);
+  const zone = cadenceZone(cron, timezone);
+  return (
+    <span>
+      {describeCronExpression(cron) || cron}
+      {zone ? (
+        <>
+          {" · "}
+          <ZoneName zone={zone} />
+        </>
+      ) : null}
+    </span>
+  );
 }
 
 type UpcomingView = "list" | "week";
@@ -359,7 +386,7 @@ function UpcomingTimeline({ runs }: { runs: UpcomingRun[] }) {
                     tone={run.recurring ? "run-assigned" : "run-scheduled"}
                     className={`upcoming-run-kind upcoming-run-kind-${run.recurring ? "recurring" : "oneshot"}`}
                   >
-                    {run.recurring ? describeCronExpression(run.recurrence) : tr("One-time")}
+                    {run.recurring ? <RunCadence run={run} /> : tr("One-time")}
                   </StatusChip>
                 </li>
               );

@@ -137,10 +137,14 @@ type TaskOutlierRow struct {
 	// had an owner. An
 	// empty OwnerEmail without it is a task with no account (created with an
 	// API key).
-	OwnerDeleted     bool    `json:"owner_deleted,omitempty"`
-	Status           string  `json:"status"`
-	Model            string  `json:"model"`
-	Recurrence       string  `json:"recurrence,omitempty"`
+	OwnerDeleted bool   `json:"owner_deleted,omitempty"`
+	Status       string `json:"status"`
+	Model        string `json:"model"`
+	Recurrence   string `json:"recurrence,omitempty"`
+	// Timezone is the task's own zone, the one Recurrence fires in (unless
+	// the cron carries an inline CRON_TZ= prefix). /analytics names it beside
+	// a recurrence that fires at a set time of day.
+	Timezone         string  `json:"timezone,omitempty"`
 	Iterations       int64   `json:"iterations"`
 	PromptTokens     int64   `json:"prompt_tokens"`
 	CompletionTokens int64   `json:"completion_tokens"`
@@ -187,6 +191,7 @@ func (db *Database) TopTaskOutliers(ctx context.Context, limit int) ([]TaskOutli
 				t.status::text AS status,
 				COALESCE(CASE WHEN ti_agg.task_id IS NOT NULL THEN ti_agg.model ELSE t.model END, '') AS model,
 				COALESCE(t.recurrence, '') AS recurrence,
+				COALESCE(NULLIF(BTRIM(t.timezone), ''), 'UTC') AS timezone,
 				COALESCE(ti_agg.iterations, 0) AS iterations,
 				COALESCE(ti_agg.prompt_tokens, 0) AS prompt_tokens,
 				COALESCE(ti_agg.completion_tokens, 0) AS completion_tokens,
@@ -208,7 +213,7 @@ func (db *Database) TopTaskOutliers(ctx context.Context, limit int) ([]TaskOutli
 			FROM base
 		)
 		SELECT
-			task_id, title, owner_email, owner_deleted, status, model, recurrence,
+			task_id, title, owner_email, owner_deleted, status, model, recurrence, timezone,
 			iterations, prompt_tokens, completion_tokens, cost_usd, error_message
 		FROM ranked
 		WHERE rk_cost <= $2 OR rk_tokens <= $2 OR rk_iters <= $2 OR (status IN ('error', 'dead_lettered') AND rk_fail <= $2)
@@ -233,6 +238,7 @@ func (db *Database) TopTaskOutliers(ctx context.Context, limit int) ([]TaskOutli
 			&r.Status,
 			&r.Model,
 			&r.Recurrence,
+			&r.Timezone,
 			&r.Iterations,
 			&r.PromptTokens,
 			&r.CompletionTokens,

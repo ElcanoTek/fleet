@@ -81,6 +81,56 @@ day for every zone west of UTC. The next-run preview re-evaluates once a
 minute while the form is open, so it never keeps showing a run that has
 passed.
 
+## The zone beside a task's schedule
+
+A repeat fires at its times in its own zone, so a schedule shown without one
+reads as the viewer's time: "9:00 AM · Mon–Fri" saved in Europe/Prague is
+3:00 AM in New York. Task schedules follow the rule the patrol surfaces adopted
+in #2325 (`web/src/app/shared/lib/cadenceZone.ts`): a cadence at a set time of
+day names the zone, also when it is the viewer's own; an interval written the
+way the presets and the builder write it (every N minutes or hours, `@hourly`,
+`@every`) names none: "Every 15 minutes" reads the same everywhere. Any other
+cron names the zone, including an interval with a restricted field
+(`*/15 9-17 * * *`) or one written another way (`0,30 * * * *`).
+
+**Which zone.** The one the scheduler uses: the task's `timezone`, the zone
+it was saved with, which the server always returns. The server fills one in at
+create when the request names none (`FLEET_DEFAULT_TIMEZONE`, then UTC, for the
+API, chat and tool paths; UTC for `fleet sched task batch-create` and
+`import`), and the read path maps an empty column to UTC, so the browser never
+needs the server default to label a task. A cron with an inline `CRON_TZ=<zone> ` / `TZ=<zone> ` prefix is
+evaluated in that zone whatever the task's own is (`internal/cron`
+`SpecSchedule.Next`); the form refuses the prefix, but the API and the CLI
+accept it, so `cronInZone` takes the zone from the prefix and describes the cron
+after it. A row from a server that sent no `timezone` names no zone rather than
+guess. Not covered: a stored zone the server's tzdata no longer loads makes the
+scheduler fall back to the server location (`storage.TaskLocation`), while the
+board, the analytics badge, the CLI and the **Discuss this run** digest still
+name the stored zone. Only the Upcoming feed reports the zone it really used.
+
+**Where.**
+
+- Background tasks board: the **Schedule** column puts the zone on its own line
+  under the schedule (as the creator sits under the creation time), breakable
+  after a slash so a long zone does not widen the column; the phone card and
+  the task summary in the log viewer show it on the same line
+  (`scheduleParts` / `scheduleLabel` in `taskDisplay.tsx`).
+- **Upcoming** tab: the schedule chip, from the new `timezone` field of
+  `GET /tasks/upcoming` ([SCHEDULER-UX.md](SCHEDULER-UX.md#upcoming-runs)).
+- Analytics → Problem Chats & Friction: the cron badge of a top task
+  ("0 9 * * 1-5 · Europe/Prague"); `TopTaskOutliers` returns the task's zone.
+- `fleet sched task list`: the SCHEDULE column prints the cron and the zone,
+  as `fleet patrol list` does for a patrol ("0 9 * * 1-5 Europe/Prague"); a
+  `CRON_TZ=` cron prints as written. The CLI shows the cron itself, so it names
+  the zone for an interval too.
+- The digest a **Discuss this run** chat opens with:
+  "- Recurrence: 0 9 * * 1-5 (time zone Europe/Prague)".
+
+Unchanged: the create/edit form, which already names its zone in the schedule
+echo beside a **Time zone** picker; one-off times, sleeping tasks' wake times
+and every other timestamp on the board, which are moments shown in the
+viewer's own zone.
+
 ## Deliberately deferred
 
 - The simple builder covers daily, weekdays, and one or more weekdays per week. Monthly,

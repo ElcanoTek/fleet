@@ -35,6 +35,8 @@ import { errorMessage } from "@/app/shared/lib/errorMessage";
 import { responseErrorText } from "@/app/lib/responseError";
 import { readPref, writePref } from "@/app/shared/lib/storage";
 import { Icon } from "@/app/shared/ui/Icon";
+import { ZoneName } from "@/app/shared/ui/ZoneName";
+import { cadenceZone, cronInZone } from "@/app/shared/lib/cadenceZone";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -104,6 +106,9 @@ type TaskOutlierRow = {
   status: string;
   model: string;
   recurrence?: string;
+  // The task's own zone, the one its recurrence fires in (unless the cron
+  // carries a CRON_TZ= prefix: cronInZone). Older servers omit it.
+  timezone?: string;
   iterations: number;
   prompt_tokens: number;
   completion_tokens: number;
@@ -896,6 +901,35 @@ function taskOwnerName(t: TaskOutlierRow): string {
   return t.owner_email || tr("(unattributed)");
 }
 
+// RecurrenceBadge is a problem task's repeat: its cron, and the zone the cron
+// fires in when it fires at a set time of day, by the rule every schedule
+// follows (shared/lib/cadenceZone.ts): "0 9 * * 1-5 · Europe/Prague". It
+// wraps only where its cell does (globals.css .outlier-task-recurrence): in
+// the pinned column past its width cap, after the dot or a slash of the zone,
+// never inside the cron, so it stays in its column (ZoneName's pieces keep to
+// one line where the cell does not wrap).
+function RecurrenceBadge({ recurrence, timezone }: { recurrence: string; timezone?: string }) {
+  const { cron, timezone: zoneOf } = cronInZone(recurrence, timezone);
+  const zone = cadenceZone(cron, zoneOf);
+  return (
+    <Badge
+      variant="outline"
+      data-testid="outlier-task-recurrence"
+      className="outlier-task-recurrence ml-2 rounded-[0.625rem] border-[var(--color-border-strong)] bg-[var(--color-surface-3)] text-[0.68rem] font-medium text-[var(--color-text-secondary)]"
+    >
+      <span>
+        <span className="whitespace-nowrap">{cron}</span>
+        {zone ? (
+          <>
+            {"\u00a0· "}
+            <ZoneName zone={zone} />
+          </>
+        ) : null}
+      </span>
+    </Badge>
+  );
+}
+
 function OutliersAndFrictionTab() {
   const [convSort, setConvSort] = usePageMemory<ConvSort>("outliers.convSort", "cost");
   const [taskSort, setTaskSort] = usePageMemory<TaskSort>("outliers.taskSort", "cost");
@@ -1248,11 +1282,7 @@ function OutliersAndFrictionTab() {
                       >
                         {label}
                       </Link>
-                      {t.recurrence ? (
-                        <Badge variant="outline" className="ml-2 border-[var(--color-border-strong)] bg-[var(--color-surface-3)] text-[0.68rem] font-medium text-[var(--color-text-secondary)]">
-                          {t.recurrence}
-                        </Badge>
-                      ) : null}
+                      {t.recurrence ? <RecurrenceBadge recurrence={t.recurrence} timezone={t.timezone} /> : null}
                     </TableCell>
                     <TableCell className="font-[family-name:var(--font-code)] text-[0.78rem]">
                       {taskOwnerName(t)}

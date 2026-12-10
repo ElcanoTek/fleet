@@ -40,10 +40,13 @@ type TaskOutlierStat struct {
 	// normally a deleted account's (docs/USAGE-ANALYTICS.md names the
 	// import and identity-merge exceptions): its OwnerEmail is empty, and it
 	// is not a task with no account.
-	OwnerDeleted     bool    `json:"owner_deleted,omitempty"`
-	Status           string  `json:"status"`
-	Model            string  `json:"model"`
-	Recurrence       string  `json:"recurrence,omitempty"`
+	OwnerDeleted bool   `json:"owner_deleted,omitempty"`
+	Status       string `json:"status"`
+	Model        string `json:"model"`
+	Recurrence   string `json:"recurrence,omitempty"`
+	// Timezone is the task's own zone, the one Recurrence fires in (unless
+	// the cron carries an inline CRON_TZ= prefix).
+	Timezone         string  `json:"timezone,omitempty"`
 	Iterations       int64   `json:"iterations"`
 	PromptTokens     int64   `json:"prompt_tokens"`
 	CompletionTokens int64   `json:"completion_tokens"`

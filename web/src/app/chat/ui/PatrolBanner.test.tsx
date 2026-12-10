@@ -186,8 +186,13 @@ describe("PatrolBanner", () => {
       "in 1h\u00a0·",
       "Run #3",
     ]);
-    // A zone wider than the line breaks at its slashes, not mid-word.
-    expect(line.children[1].querySelectorAll("wbr")).toHaveLength(1);
+    // A zone wider than the line breaks at its slashes, not mid-word, and
+    // copies as it is: nothing invisible between its pieces.
+    expect(Array.from(line.children[1].querySelectorAll(".inline-block"), (s) => s.textContent)).toEqual([
+      "Europe/",
+      "Prague",
+    ]);
+    expect(line.textContent).not.toMatch(/[\u200b\u00ad]/);
   });
 
   it("keeps Run now for a paused patrol (the server runs it once) and offers Resume", () => {

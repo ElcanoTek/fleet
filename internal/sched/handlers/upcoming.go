@@ -22,11 +22,18 @@ type UpcomingRun struct {
 	// Title is the task's display label. Unlike Name it survives every
 	// occurrence of a recurring task, so it is the field the timeline should
 	// label a run with; Name stays for the import/export identity.
-	Title      string    `json:"title,omitempty"`
-	Prompt     string    `json:"prompt"`
-	Recurrence string    `json:"recurrence,omitempty"`
-	NextRun    time.Time `json:"next_run"`
-	Recurring  bool      `json:"recurring"`
+	Title      string `json:"title,omitempty"`
+	Prompt     string `json:"prompt"`
+	Recurrence string `json:"recurrence,omitempty"`
+	// Timezone is the zone a recurring run's Recurrence is read in, the one
+	// the scheduler fires it in: the task's own (the server's location when
+	// that one no longer loads, storage.TaskLocation), unless the cron
+	// carries an inline CRON_TZ= prefix, which wins. The page shows each run's
+	// time in the viewer's zone, so the cadence beside it must name this one
+	// to be read right. Empty for a one-shot run.
+	Timezone  string    `json:"timezone,omitempty"`
+	NextRun   time.Time `json:"next_run"`
+	Recurring bool      `json:"recurring"`
 }
 
 const (
@@ -124,6 +131,7 @@ func projectRuns(t *models.Task, now time.Time, horizon time.Time, serverLoc *ti
 		// The same zone the scheduler fires in (#1947): the task's own, else the
 		// server location — so the timeline matches the real fires.
 		loc, _ := storage.TaskLocation(t.Timezone, serverLoc)
+		base.Timezone = loc.String()
 		next := now.In(loc)
 		// The row's scheduled_for is the authoritative next fire — the scheduler
 		// promotes on it, not on a fresh cron walk from now — so a recurring

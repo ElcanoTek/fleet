@@ -36,6 +36,7 @@ type discussTask struct {
 	Result       *string `json:"result"`
 	CompletedAt  *string `json:"completed_at"`
 	Recurrence   *string `json:"recurrence"`
+	Timezone     *string `json:"timezone"`
 	Artifacts    []*struct {
 		Name string `json:"name"`
 		Path string `json:"path"`
@@ -72,6 +73,12 @@ func formatDigest(task discussTask, log discussLog) string {
 	}
 	add("- Status: " + firstNonEmpty(task.Status, "unknown"))
 	if v := deref(task.Recurrence); v != "" {
+		// The cron alone is a different time of day in every zone: name the
+		// task's, unless an inline CRON_TZ=/TZ= prefix already names the one
+		// it fires in (as `fleet sched task list` prints it).
+		if tz := deref(task.Timezone); tz != "" && !strings.HasPrefix(v, "CRON_TZ=") && !strings.HasPrefix(v, "TZ=") {
+			v += " (time zone " + tz + ")"
+		}
 		add("- Recurrence: " + v)
 	}
 	if v := deref(task.CompletedAt); v != "" {

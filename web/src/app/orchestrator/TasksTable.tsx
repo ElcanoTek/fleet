@@ -5,6 +5,7 @@ import type { Task } from "@/app/shared/lib/orchestratorApi";
 import type { TaskFilters } from "@/app/shared/hooks/useDashboardData";
 import { formatTimeFirst, truncate } from "@/app/shared/lib/format";
 import { Icon } from "@/app/shared/ui/Icon";
+import { ZoneName } from "@/app/shared/ui/ZoneName";
 import { StatusChip, runStateLabel } from "@/app/shared/ui/StatusChip";
 import { labelChipStyle } from "@/app/shared/lib/labelColors";
 import { Button } from "@/components/ui/button";
@@ -20,7 +21,7 @@ import {
 } from "@/components/ui/table";
 import {
   createdByLabel,
-  scheduleLabel,
+  scheduleParts,
   scheduleTitle,
   slaBadge,
   promptName,
@@ -437,7 +438,7 @@ export function TasksTable({
                     <TaskSlaBadge task={task} />
                   </TableCell>
                   <TableCell title={scheduleTitle(task)}>
-                    <ScheduleStamp label={scheduleLabel(task)} />
+                    <ScheduleStamp {...scheduleParts(task)} />
                   </TableCell>
                   <TableCell>
                     {formatTimeFirst(task.created_at)}
@@ -574,9 +575,7 @@ export function TasksTable({
                   <span className="task-card-prompt">{truncate((task.prompt ?? "").trim(), 120)}</span>
                   <span className="task-card-meta">
                     <TaskShortId id={task.id} />
-                    {scheduleLabel(task) !== "-" ? (
-                      <span title={scheduleTitle(task)}>{scheduleLabel(task)}</span>
-                    ) : null}
+                    <CardSchedule task={task} />
                     <StatusChip tone={hasLogs ? "run-assigned" : "neutral"} className={`logs-badge${hasLogs ? "" : " no-logs"}`}>
                       {hasLogs ? tr("View logs") : tr("No logs")}
                     </StatusChip>
@@ -757,16 +756,50 @@ function TaskShortId({ id, className }: { id: string; className?: string }) {
 // "🔄 9:00 AM · Sat, Sun") with its two halves in separate spans, so the
 // compact table can stack them (see "Recent Tasks column budget" in
 // globals.css) instead of holding one long nowrap line that pushes the row
-// actions out of view. A label with no " · " renders as it is.
-function ScheduleStamp({ label }: { label: string }) {
+// actions out of view. A label with no " · " renders as it is. The zone a
+// repeat names (scheduleParts) sits on a line of its own under it, as the
+// creator sits under the creation time, and a long one
+// ("America/Argentina/Buenos_Aires") breaks after a slash rather than widen
+// the column. Read aloud, a " · " joins it to the schedule; the separator is
+// left out of a copy, which gets the zone on a line of its own, as it is.
+function ScheduleStamp({ label, zone }: { label: string; zone: string }) {
   const cut = label.indexOf(" · ");
-  if (cut < 0) return <>{label}</>;
   return (
     <>
-      {label.slice(0, cut)}
-      <span className="task-when-sep"> · </span>
-      <span className="task-when-rest">{label.slice(cut + 3)}</span>
+      {cut < 0 ? (
+        label
+      ) : (
+        <>
+          {label.slice(0, cut)}
+          <span className="task-when-sep"> · </span>
+          <span className="task-when-rest">{label.slice(cut + 3)}</span>
+        </>
+      )}
+      {zone ? (
+        <span className="task-when-zone" data-testid="task-schedule-zone">
+          <span className="sr-only select-none"> · </span>
+          <ZoneName zone={zone} />
+        </span>
+      ) : null}
     </>
+  );
+}
+
+// CardSchedule is a phone card's schedule: the one-line label, its zone free
+// to break after a slash on a narrow card.
+function CardSchedule({ task }: { task: Task }) {
+  const { label, zone } = scheduleParts(task);
+  if (label === "-") return null;
+  return (
+    <span title={scheduleTitle(task)} data-testid="task-card-schedule">
+      {label}
+      {zone ? (
+        <>
+          {" · "}
+          <ZoneName zone={zone} />
+        </>
+      ) : null}
+    </span>
   );
 }
 

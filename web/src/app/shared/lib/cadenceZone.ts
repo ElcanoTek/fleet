@@ -3,7 +3,11 @@
 // cadence that names a clock time ("Daily at 10:00") names the zone too,
 // everywhere a patrol's schedule is shown: the Patrol bar, the Patrols &
 // timers list, the Patrols page, the toast after one starts, Settings →
-// Personas. The zone is named also when it is the viewer's own (the Patrols
+// Personas. A background task's repeat follows the same rule wherever it is
+// shown: the Background tasks board (the Schedule column, the phone card and
+// the task summary), its Upcoming tab, and the Analytics outlier table;
+// cronInZone below finds the zone a task really fires in. The zone is named
+// also when it is the viewer's own (the Patrols
 // page always did, and a patrol is shared and outlives a trip): "only when it
 // differs" would make the same patrol read differently to two people.
 //
@@ -36,6 +40,25 @@ export function cadenceZone(cron: string | undefined, timezone: string | undefin
     ((/^(\*|\*\/\d+)$/.test(f[0]) && allWild(f.slice(1))) ||
       (/^(\*|0)$/.test(f[0]) && /^(\*|\*\/\d+)$/.test(f[1]) && allWild(f.slice(2))));
   return interval ? "" : tz;
+}
+
+/**
+ * cronInZone splits a schedule into the cron it repeats on and the zone the
+ * scheduler really fires it in. That is `timezone`, the task's own zone:
+ * the zone it was saved with (the server fills one in at create when the
+ * request names none, so every task has one), unless the cron starts with an
+ * inline "CRON_TZ=<zone> " or "TZ=<zone> ": internal/cron evaluates such a
+ * cron in the prefix's zone whatever the task's own is. A patrol never keeps
+ * the prefix (the chat schedule store moves it into the patrol's zone), but a
+ * task created through the API or the CLI can. The parser reads a prefix
+ * naming "Local" as no prefix, and an empty one as UTC.
+ */
+export function cronInZone(cron: string | undefined, timezone: string | undefined): { cron: string; timezone: string } {
+  const spec = (cron ?? "").trim();
+  const tz = (timezone ?? "").trim();
+  const m = /^(?:CRON_)?TZ=([^ ]*) +(.+)$/.exec(spec);
+  if (!m) return { cron: spec, timezone: tz };
+  return { cron: m[2].trim(), timezone: m[1] === "Local" ? tz : m[1] || "UTC" };
 }
 
 /** withCadenceZone appends the zone a cadence must name: "Daily at 10:00 · Europe/Prague". */
