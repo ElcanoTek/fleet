@@ -1917,7 +1917,15 @@ Typing and sending while a turn is running does not interrupt it: your message
 waits in a small queue under the composer, with **Send now** to move it to the
 front and a control to remove it. Queued messages run in order once the current
 turn finishes, each appearing on screen as its own turn, and the queue survives a
-reload or a switch to another chat.
+reload or a switch to another chat. **Stop** also cancels the messages waiting in
+the queue, so nothing runs after it.
+
+In a Multiplayer chat, **Stop** reaches only what is yours to stop. The owner's
+**Stop** ends the running turn, whoever sent it, and cancels every queued
+message. Anyone else's **Stop** ends their own running turn and cancels their
+own messages that have not finished, whether still queued or just starting; the
+other people's turns and queued messages carry on, in the order they were sent.
+When nothing running or queued is theirs, their **Stop** stops nothing.
 
 ### Messages from an administrator
 

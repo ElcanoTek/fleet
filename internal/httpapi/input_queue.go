@@ -248,8 +248,11 @@ func (s *Server) writeQueueAck(w http.ResponseWriter, r *http.Request, status in
 // 202 JSON acknowledgement instead of an SSE stream (200 on an idempotent
 // replay of an already-accepted input). held reports that a row now holds the
 // key (a fresh row or the one a replay found); false means the submission was
-// refused and the response says why.
-func (s *Server) handleBusySubmit(w http.ResponseWriter, r *http.Request, user string, conv *store.Conversation, req chatRequest) (held bool) {
+// refused and the response says why. accepted is nil, except for a direct
+// send that lost its registration to another turn and is queued instead: the
+// Stop generations it was accepted under, so a Stop that began since covers
+// it (queuedInputStopped).
+func (s *Server) handleBusySubmit(w http.ResponseWriter, r *http.Request, user string, conv *store.Conversation, req chatRequest, accepted *stopGen) (held bool) {
 	// The deletes this process had made before the row is queued: a delete
 	// of the chat that is under way once the row is in, or that ended since,
 	// refuses it below (conversation_removal.go). One that ended before this
@@ -352,7 +355,13 @@ func (s *Server) handleBusySubmit(w http.ResponseWriter, r *http.Request, user s
 	// insert, rather than left for the mark to refuse at launch. The Stop
 	// set its mark before looking the row up, so either that lookup saw the
 	// row or this check sees the mark.
-	if created && s.inputKeyStopped(conv.ID, clientID) {
+	//
+	// A Stop scope=all that covers the row is the same case: its sweep may
+	// have run after the row's acceptance sequence was allocated but before
+	// the row committed, and so not seen it. The drain's gate would cancel
+	// it at claim, after this submission had been told it was queued; it is
+	// withdrawn here instead, and the acknowledgement says so.
+	if created && (s.inputKeyStopped(conv.ID, clientID) || s.queuedInputStopped(conv.ID, user, row.AcceptedSeq, accepted)) {
 		if rerr := s.withdrawQueuedInput(r.Context(), user, conv.ID, row.ID); rerr != nil {
 			// The mark still refuses the launch while it lives.
 			logging.From(r.Context()).Error("withdraw stopped input failed", "conv_id", conv.ID, "err", rerr)
@@ -457,56 +466,242 @@ func (s *Server) beginStopSweep(convID string) (epoch int64, entry inflightEntry
 	return epoch, entry, ok && entry.IsRunning()
 }
 
-// endStopSweep releases the interlock taken by beginStopSweep and re-kicks
-// the drain, so a row accepted after the Stop (legitimately queued, and
-// deferred while the sweep ran) does not stall until the next submission.
+// beginParticipantStopSweep is beginStopSweep for a multiplayer participant's
+// own Stop scope=all (handleNonOwnerConversationCancel). That Stop covers only
+// the inputs user sent, so its boundary and generation are recorded for user
+// alone (participantStopEpochs, participantStopGens): stopGateForRow and the
+// registration gate refuse a pre-Stop input of user's, and no one else's. The
+// drain interlock (stopSweeps) is the conversation's, as for the owner's
+// Stop, because the drain claims the FIFO head whoever sent it: a drain that
+// comes due while the sweep runs is held off until the sweep has stopped
+// user's inputs, and endStopSweep replays it.
+//
+// running reports that a turn user sent was running at that instant (entry),
+// captured under the same lock; another sender's turn is not the
+// participant's to stop. preparing reports that a launch of user's had read
+// its Stop generations and not yet registered (turnPreps): the generation
+// bump in this same section makes its registration refuse it, so the Stop
+// stops it even when no queue row of it is left for the sweep to count (a
+// send with no input_id has none).
+func (s *Server) beginParticipantStopSweep(convID, user string) (epoch int64, entry inflightEntry, running, preparing bool) {
+	s.inflightMu.Lock()
+	// Read under the lock, with the generation, for beginStopSweep's reason.
+	epoch = s.store.AcceptedInputSeq()
+	if s.participantStopEpochs == nil {
+		s.participantStopEpochs = make(map[string]int64)
+	}
+	if s.participantStopGens == nil {
+		s.participantStopGens = make(map[string]uint64)
+	}
+	if s.stopSweeps == nil {
+		s.stopSweeps = make(map[string]int)
+	}
+	key := participantStopKey(convID, user)
+	s.participantStopEpochs[key] = epoch
+	s.participantStopGens[key]++
+	s.stopSweeps[convID]++
+	preparing = s.turnPreps[key] > 0
+	entry, ok := s.inflight[convID]
+	s.inflightMu.Unlock()
+	running = ok && entry.IsRunning() && entry.steer != nil && pgtext.SameEmail(entry.steer.user, user)
+	return epoch, entry, running, preparing
+}
+
+// participantStopKey keys a participant's Stop record: the conversation and
+// the sender's account (pgtext.EmailKey, so every spelling of one address
+// shares a record).
+func participantStopKey(convID, user string) string {
+	return convID + "\x00" + pgtext.EmailKey(user)
+}
+
+// endStopSweep releases the interlock taken by beginStopSweep (or
+// beginParticipantStopSweep). The last sweep to end replays the drain if one
+// was held off while they ran (deferDrainForStopSweep), so a row accepted
+// after the Stop (legitimately queued) does not stall until the next
+// submission. A sweep that held nothing off kicks nothing: a drain the chat
+// did not ask for could claim the next input while the one ahead of it is
+// still being prepared (claimed, not yet registered), and the next input
+// would then run first.
 func (s *Server) endStopSweep(convID string) {
 	s.inflightMu.Lock()
+	replay := false
 	if s.stopSweeps[convID] <= 1 {
 		delete(s.stopSweeps, convID)
+		replay = s.stopSweepDeferred[convID]
+		delete(s.stopSweepDeferred, convID)
 	} else {
 		s.stopSweeps[convID]--
 	}
 	s.inflightMu.Unlock()
-	s.rekickDrainAfter(convID, 0)
+	if replay {
+		s.rekickDrainAfter(convID, 0)
+	}
 }
 
-// stopSweepPending reports whether a Stop scope=all sweep is in flight for
-// convID.
+// stopSweepPending reports whether a Stop scope=all sweep (the owner's or a
+// participant's) is in flight for convID.
 func (s *Server) stopSweepPending(convID string) bool {
 	s.inflightMu.Lock()
 	defer s.inflightMu.Unlock()
 	return s.stopSweeps[convID] > 0
 }
 
-// stopGateForRow decides, atomically under inflightMu, what a drain does with
-// the row it has just claimed, given acceptedSeq (the row's AcceptedSeq):
-//
-//   - stopped=true: a Stop scope=all began AFTER the row was accepted (its
-//     boundary is at or above the row's sequence). The row was in that Stop's
-//     swept set; it was only invisible to CancelQueuedInputs because the claim
-//     had already moved it off 'queued'. The caller cancels it. The comparison
-//     is the same one the sweep uses, so the two never disagree about a row
-//     (#1477): no same-second ambiguity remains, because both compare the
-//     acceptance sequence, not a timestamp.
-//   - stopped=false: the row was accepted after the last Stop began (or none
-//     ever did), so no sweep — in flight or finished — can own it. gen is the
-//     conversation's current Stop generation, read in the same critical
-//     section; registerTurnGated refuses the launch only if a Stop begins from
-//     here on, which is exactly when the row becomes pre-Stop.
-//
-// Reading the boundary and the generation together is what makes this safe
-// against a Stop landing between the two: beginStopSweep writes both under the
-// same lock, so a drain that sees the new boundary also sees the new
-// generation, and one that sees neither is refused at registration by the
-// generation.
-func (s *Server) stopGateForRow(convID string, acceptedSeq int64) (gen uint64, stopped bool) {
+// deferDrainForStopSweep reports whether a Stop scope=all sweep is in flight
+// for convID and, when one is, records in the same critical section that a
+// drain was held off, for the last endStopSweep to replay.
+func (s *Server) deferDrainForStopSweep(convID string) bool {
 	s.inflightMu.Lock()
 	defer s.inflightMu.Unlock()
-	if epoch, ok := s.stopEpochs[convID]; ok && acceptedSeq <= epoch {
-		return 0, true
+	if s.stopSweeps[convID] == 0 {
+		return false
 	}
-	return s.stopSweepGens[convID], false
+	if s.stopSweepDeferred == nil {
+		s.stopSweepDeferred = make(map[string]bool)
+	}
+	s.stopSweepDeferred[convID] = true
+	return true
+}
+
+// stopGateForRow decides, atomically under inflightMu, what a drain does with
+// the row it has just claimed, given sender (the row's UserEmail) and
+// acceptedSeq (its AcceptedSeq). Two Stops cover a row: the owner's Stop
+// scope=all (beginStopSweep), which covers every sender's, and the sender's
+// own Stop as a multiplayer participant (beginParticipantStopSweep), which
+// covers only theirs.
+//
+//   - stopped=true: a Stop that covers the row began AFTER the row was
+//     accepted (its boundary is at or above the row's sequence). The row was
+//     in that Stop's swept set; it was only invisible to the sweep because the
+//     claim had already moved it off 'queued'. The caller cancels it. The
+//     comparison is the same one the sweep uses, so the two never disagree
+//     about a row (#1477): no same-second ambiguity remains, because both
+//     compare the acceptance sequence, not a timestamp.
+//   - stopped=false: the row was accepted after the last Stop that covers it
+//     began (or none ever did), so no sweep (in flight or finished) can own
+//     it. gen holds those Stops' current generations, read in the same
+//     critical section; registerTurnGated refuses the launch only if one of
+//     them begins again from here on, which is exactly when the row becomes
+//     pre-Stop.
+//
+// Reading the boundaries and the generations together is what makes this safe
+// against a Stop landing between the two: each Stop writes its boundary and
+// generation under the same lock, so a drain that sees the new boundary also
+// sees the new generation, and one that sees neither is refused at
+// registration by the generation.
+func (s *Server) stopGateForRow(convID, sender string, acceptedSeq int64) (gen stopGen, stopped bool) {
+	s.inflightMu.Lock()
+	defer s.inflightMu.Unlock()
+	return s.stopGateLocked(convID, sender, acceptedSeq)
+}
+
+// stopGateLocked is stopGateForRow's decision. The caller holds inflightMu.
+func (s *Server) stopGateLocked(convID, sender string, acceptedSeq int64) (gen stopGen, stopped bool) {
+	if epoch, ok := s.stopEpochs[convID]; ok && acceptedSeq <= epoch {
+		return stopGen{}, true
+	}
+	if epoch, ok := s.participantStopEpochs[participantStopKey(convID, sender)]; ok && acceptedSeq <= epoch {
+		return stopGen{}, true
+	}
+	return s.currentStopGenLocked(convID, sender), false
+}
+
+// currentStopGenLocked reads the Stop generations that cover an input of
+// sender's in convID. The caller holds inflightMu.
+func (s *Server) currentStopGenLocked(convID, sender string) stopGen {
+	return stopGen{conv: s.stopSweepGens[convID], sender: sender, senderGen: s.participantStopGens[participantStopKey(convID, sender)]}
+}
+
+// stopGateForLaunch is stopGateForRow for an input about to be launched: one
+// the gate lets through is also counted as being prepared (beginTurnPrep), in
+// the same critical section, so a Stop that begins from here on both refuses
+// it at registration and knows it did. The caller ends prep (endTurnPrep)
+// once the launch has registered or given up; prep is nil when stopped.
+func (s *Server) stopGateForLaunch(convID, sender string, acceptedSeq int64) (gen stopGen, prep *turnPrep, stopped bool) {
+	s.inflightMu.Lock()
+	defer s.inflightMu.Unlock()
+	if gen, stopped = s.stopGateLocked(convID, sender, acceptedSeq); stopped {
+		return gen, nil, true
+	}
+	return gen, s.beginTurnPrepLocked(convID, sender), false
+}
+
+// turnPrep is one launch counted in turnPreps, from the moment it read its
+// Stop generations until it registered or gave up (endTurnPrep).
+type turnPrep struct {
+	key   string
+	ended bool // guarded by inflightMu
+}
+
+// beginTurnPrep counts a launch of sender's in convID that has no queue row
+// to gate it (a send with no input_id) as being prepared, and returns the
+// Stop generations that cover it, read in the same critical section: the
+// instant it is accepted. The caller ends prep with endTurnPrep.
+func (s *Server) beginTurnPrep(convID, sender string) (stopGen, *turnPrep) {
+	s.inflightMu.Lock()
+	defer s.inflightMu.Unlock()
+	return s.currentStopGenLocked(convID, sender), s.beginTurnPrepLocked(convID, sender)
+}
+
+func (s *Server) beginTurnPrepLocked(convID, sender string) *turnPrep {
+	if s.turnPreps == nil {
+		s.turnPreps = make(map[string]int)
+	}
+	key := participantStopKey(convID, sender)
+	s.turnPreps[key]++
+	return &turnPrep{key: key}
+}
+
+// endTurnPrep ends p's count. Idempotent, and a nil p is a no-op, so a caller
+// can both end it at registration and defer it for every other way out.
+func (s *Server) endTurnPrep(p *turnPrep) {
+	if p == nil {
+		return
+	}
+	s.inflightMu.Lock()
+	defer s.inflightMu.Unlock()
+	if p.ended {
+		return
+	}
+	p.ended = true
+	if s.turnPreps[p.key] <= 1 {
+		delete(s.turnPreps, p.key)
+	} else {
+		s.turnPreps[p.key]--
+	}
+}
+
+// queuedInputStopped reports whether a Stop scope=all covers an input of
+// sender's that has just been queued: a Stop that began after the row's
+// acceptance sequence was allocated (stopGateLocked), whose sweep may have run
+// before the row committed and so not seen it, or, for an input first
+// accepted as a direct send (accepted, the generations read then) that lost
+// its registration to another turn, a Stop that began since then.
+func (s *Server) queuedInputStopped(convID, sender string, acceptedSeq int64, accepted *stopGen) bool {
+	s.inflightMu.Lock()
+	defer s.inflightMu.Unlock()
+	if _, stopped := s.stopGateLocked(convID, sender, acceptedSeq); stopped {
+		return true
+	}
+	return accepted != nil && s.stopGenMovedLocked(convID, *accepted)
+}
+
+// stopGen is what stopGateForRow read for an input it decided was post-Stop,
+// and what registration checks it against (stopGenMovedLocked): the
+// conversation's Stop generation, which the owner's Stop scope=all moves, and
+// the input's sender with their own generation, which only that sender's Stop
+// as a multiplayer participant moves.
+type stopGen struct {
+	conv      uint64
+	sender    string
+	senderGen uint64
+}
+
+// stopGenMovedLocked reports whether a Stop that covers the input g was read
+// for has begun since: the owner's, or its sender's own. The caller holds
+// inflightMu.
+func (s *Server) stopGenMovedLocked(convID string, g stopGen) bool {
+	return s.stopSweepGens[convID] != g.conv ||
+		s.participantStopGens[participantStopKey(convID, g.sender)] != g.senderGen
 }
 
 // maybeDrainQueue claims and launches the conversation's next queued input
@@ -528,8 +723,8 @@ func (s *Server) maybeDrainQueue(convID string) {
 		s.rekickDrainAfter(convID, 3*time.Second)
 		return // no turn starts until the presence lock is held again
 	}
-	if s.stopSweepPending(convID) {
-		return // a Stop is sweeping the queue; endStopSweep re-kicks
+	if s.deferDrainForStopSweep(convID) {
+		return // a Stop is sweeping the queue; endStopSweep replays this drain
 	}
 	if entry, ok := s.getInflight(convID); ok && entry.IsRunning() {
 		return // its completion tail-call re-kicks
@@ -565,7 +760,10 @@ func (s *Server) maybeDrainQueue(convID string) {
 // post-Stop.
 type queuedLaunch struct {
 	rowID, claimTurnID string
-	sweepGen           uint64
+	sweepGen           stopGen
+	// prep is the launch's count in turnPreps (stopGateForLaunch), ended
+	// when it registers or gives up.
+	prep *turnPrep
 	// inputKey is the input's idempotency key: a Stop naming it refuses
 	// the launch (cancelInputTurn).
 	inputKey string
@@ -575,14 +773,21 @@ type queuedLaunch struct {
 // prep, buffer, and runTurnAsync path as a direct submission, so every
 // governance and persistence property (#798 included) holds unchanged.
 func (s *Server) launchQueuedTurn(convID string, row *store.InputQueueRow) bool {
-	// Stop scope=all gate: a row accepted before the Stop began must not
-	// launch, even if it was claimed (invisible to CancelQueuedInputs) while
-	// the sweep ran. A row accepted after it carries the Stop generation read
-	// in the same critical section, and the registration gate refuses the
-	// launch only if a Stop begins from here on.
-	sweepGen, stopped := s.stopGateForRow(convID, row.AcceptedSeq)
+	// Stop scope=all gate: a row accepted before a Stop that covers it began
+	// (the owner's, or its sender's own as a participant) must not launch,
+	// even if it was claimed (invisible to the sweep) while the sweep ran. A
+	// row accepted after it carries the Stop generations read in the same
+	// critical section, and the registration gate refuses the launch only if
+	// such a Stop begins from here on.
+	sweepGen, prep, stopped := s.stopGateForLaunch(convID, row.UserEmail, row.AcceptedSeq)
+	defer s.endTurnPrep(prep)
 	if stopped {
 		s.terminalizeQueueRow(convID, row.ID, row.TurnID, store.InputStateCancelled)
+		// This claim took the place of the next row's: kick the drain again,
+		// or an input queued behind it (another participant's, or one
+		// accepted after the Stop) waits for the next submission. A sweep
+		// still in flight defers the kick, and its end kicks again.
+		s.rekickDrainAfter(convID, 0)
 		return true
 	}
 	// A turn fleet would start on its own after an approval
@@ -688,7 +893,7 @@ func (s *Server) launchQueuedTurn(convID string, row *store.InputQueueRow) bool 
 	if !strings.HasPrefix(row.ClientInputID, store.UIAutoSubmitClientInputPrefix) && row.Mode != store.InputModeResume {
 		s.cancelConversationAutoSubmits(lctx, convID)
 	}
-	if !s.startTurn(nil, nil, user, conv, req, &queuedLaunch{rowID: row.ID, claimTurnID: row.TurnID, sweepGen: sweepGen, inputKey: row.ClientInputID}, releaseSlot, nil) {
+	if !s.startTurn(nil, nil, user, conv, req, &queuedLaunch{rowID: row.ID, claimTurnID: row.TurnID, sweepGen: sweepGen, prep: prep, inputKey: row.ClientInputID}, releaseSlot, nil) {
 		releaseSlot()
 		return false
 	}

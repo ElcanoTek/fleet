@@ -236,8 +236,32 @@ type Server struct {
 	// and resetting the counter under it would either refuse a valid row or,
 	// after another Stop, re-admit a swept one (ABA). One integer per
 	// conversation ever stopped in this process is cheap.
-	stopSweepGens   map[string]uint64
-	inflightCounter uint64
+	stopSweepGens map[string]uint64
+	// participantStopEpochs and participantStopGens are stopEpochs and
+	// stopSweepGens for a multiplayer participant's own Stop scope=all
+	// (handleNonOwnerConversationCancel), keyed by participantStopKey. That
+	// Stop covers only the inputs the participant sent, so its boundary and
+	// generation gate only their launches (stopGateForRow,
+	// registerTurnChecked): another sender's input never reads them. Written
+	// together under inflightMu by beginParticipantStopSweep, and never
+	// pruned, for the same reason as stopSweepGens.
+	participantStopEpochs map[string]int64
+	participantStopGens   map[string]uint64
+	// turnPreps counts, per participantStopKey, the turn launches of that
+	// sender that have read their Stop generations (beginTurnPrep) and not
+	// yet registered or given up. A participant's Stop reads it with its own
+	// generation bump, so a launch it counts is one that its registration
+	// gate will refuse: the Stop can answer that it stopped something even
+	// when the input has no queue row (a send with no input_id) or its row
+	// was refused before the sweep reached it. An entry is deleted at zero.
+	turnPreps map[string]int
+	// stopSweepDeferred marks a conversation whose drain was held off by a
+	// Stop scope=all sweep in flight (deferDrainForStopSweep): the last
+	// endStopSweep replays that drain, and a sweep that held nothing off
+	// kicks none, so a Stop does not start the queue's next input while
+	// another input of the chat is still being prepared.
+	stopSweepDeferred map[string]bool
+	inflightCounter   uint64
 	// cancelledInputs records a Stop that named an input by its key
 	// (POST /conversations/{id}/cancel with input_id), keyed by
 	// inputKeyMark, with the time it was recorded. registerTurnGated refuses
@@ -983,12 +1007,13 @@ func (s *Server) registerTurnFor(convID, owner string, cancel context.CancelFunc
 // same inflightMu beginStopSweep takes, so the check is atomic with the claim
 // becoming a running turn — when a Stop scope=all has begun since the drain
 // decided its row was post-Stop (stopGateForRow read queued.sweepGen in the
-// same section as the Stop instant). That closes the window between the
-// drain's decision and its registration: a Stop landing there makes the row
-// pre-Stop, but the sweep cannot see it because it is already claimed, and
-// the drain may reach this point while the sweep is still running or long
-// after it finished (turn preparation loads the conversation, history and
-// memories first). A sweep in flight whose Stop the drain already compared
+// same section as the Stop instant): the owner's, or the sender's own as a
+// multiplayer participant (beginParticipantStopSweep). That closes the window
+// between the drain's decision and its registration: a Stop landing there
+// makes the row pre-Stop, but the sweep cannot see it because it is already
+// claimed, and the drain may reach this point while the sweep is still
+// running or long after it finished (turn preparation loads the conversation,
+// history and memories first). A sweep in flight whose Stop the drain already compared
 // against does not hold the row back: that sweep's set never contained it.
 // swept reports a refusal so the caller cancels the row instead of
 // un-claiming it.
@@ -1003,7 +1028,14 @@ func (s *Server) registerTurnGated(convID string, cancel context.CancelFunc, ste
 	if steer != nil {
 		owner = steer.owner
 	}
-	return s.registerTurnChecked(convID, owner, cancel, steer, queued, submissionID)
+	buf, turnID, token, ok, swept = s.registerTurnChecked(convID, owner, cancel, steer, queued, submissionID)
+	if queued != nil && (ok || swept) {
+		// Registered (a Stop now finds the running turn) or refused: the
+		// launch is no longer being prepared (turnPreps). One that lost to
+		// another turn stays counted while its caller queues it instead.
+		s.endTurnPrep(queued.prep)
+	}
+	return buf, turnID, token, ok, swept
 }
 
 // registerTurnChecked is registerTurnGated with the chat's owner named, for
@@ -1049,7 +1081,7 @@ func (s *Server) registerTurnChecked(convID, owner string, cancel context.Cancel
 		s.inflightMu.Unlock()
 		return nil, "", 0, false, true
 	}
-	if queued != nil && s.stopSweepGens[convID] != queued.sweepGen {
+	if queued != nil && s.stopGenMovedLocked(convID, queued.sweepGen) {
 		s.inflightMu.Unlock()
 		return nil, "", 0, false, true
 	}
