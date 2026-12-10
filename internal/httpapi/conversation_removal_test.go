@@ -4,8 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -15,6 +18,7 @@ import (
 
 	"github.com/ElcanoTek/fleet/internal/agent"
 	"github.com/ElcanoTek/fleet/internal/store"
+	"github.com/ElcanoTek/fleet/internal/tools"
 )
 
 // deleteOrderStore records, in order, a turn's terminal history commit
@@ -1385,6 +1389,100 @@ func TestAnAdminDeleteWaitsForATurnWritingItsEnd(t *testing.T) {
 				t.Fatalf("store calls: %v, want %v", got, tc.want)
 			}
 		})
+	}
+}
+
+// slowUnwindEngine is a turn that, once stopped, takes unwind to return (a
+// sandbox command still finishing, say), so the turn's own end, which puts
+// the chat owner's private files back into the chat's folder, comes that
+// long after the stop.
+type slowUnwindEngine struct {
+	*gatedEngine
+	unwind time.Duration
+}
+
+func (e *slowUnwindEngine) RunTurn(ctx context.Context, in TurnInput, sink agent.EventSink) (*TurnResult, error) {
+	res, err := e.gatedEngine.RunTurn(ctx, in, sink)
+	if ctx.Err() != nil {
+		time.Sleep(e.unwind)
+	}
+	return res, err
+}
+
+// TestAPermanentDeleteLeavesNoFilesOfAStoppedTurnBehind: an administrator's
+// permanent delete stopped a participant's reply but did not wait for it, and
+// removed the chat's private stash and swept its folder while the reply was
+// still winding down. The reply's own end puts the owner's private files back
+// into the chat's folder, so it made the folder again after the sweep had
+// removed it, and the chat's files outlived the delete on disk. The delete now
+// waits for the reply's end before it removes anything, so neither the
+// folder nor the stash is left. Real directories, not a recorded order.
+func TestAPermanentDeleteLeavesNoFilesOfAStoppedTurnBehind(t *testing.T) {
+	// FLEET_WORKSPACE_ROOT is process-wide, so this test is not parallel.
+	t.Setenv("FLEET_WORKSPACE_ROOT", t.TempDir())
+	srv, st, _, _ := adminChatsFixture(t)
+	seedUser(t, st, "mate@x")
+	ctx := t.Context()
+	conv, err := st.CreateConversation(ctx, "owner@x", "q", "victoria", "openrouter/auto", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.SetConversationMultiplayer(ctx, "owner@x", conv.ID, true, []string{"mate@x"}, nil); err != nil {
+		t.Fatalf("SetConversationMultiplayer: %v", err)
+	}
+	wsDir, err := tools.EnsureWorkspaceDir(conv.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ownerFile := filepath.Join(wsDir, uploadsDir, "slug1", "owner-secret.csv")
+	if err := os.MkdirAll(filepath.Dir(ownerFile), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(ownerFile, []byte("owner_private_attachment"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stashDir, err := srv.privateWorkspaceStashDir(conv.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	eng := &slowUnwindEngine{
+		gatedEngine: &gatedEngine{started: make(chan struct{}, 4), release: make(chan struct{}, 4)},
+		unwind:      300 * time.Millisecond,
+	}
+	srv.agent = eng
+	go postChatJSON(t, srv, "mate@x", map[string]any{"message": "long task", "conversation_id": conv.ID})
+	select {
+	case <-eng.started:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the participant's reply never started")
+	}
+	if _, err := os.Stat(ownerFile); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("the participant's turn did not move the owner's private file out of the chat's folder (%v)", err)
+	}
+
+	req := adminRequestFor(t, st, conv.ID, store.AdminRequestPurge)
+	srv.ExecuteAdminRequests(context.Background())
+	if r, err := st.GetAdminRequest(t.Context(), req.ID); err != nil || r.State != store.AdminRequestDone {
+		t.Fatalf("the permanent delete = %+v, %v; want it done", r, err)
+	}
+	// Everything settles: the stopped reply's end, then the delete's
+	// background sweep.
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		if e, ok := srv.getInflight(conv.ID); !ok || !e.finishedAt.IsZero() {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the stopped reply never finished")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	srv.background.StopAndWait()
+	for _, dir := range []string{wsDir, stashDir} {
+		if _, err := os.Stat(dir); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("%s is still on disk after the permanent delete (%v)", dir, err)
+		}
 	}
 }
 
