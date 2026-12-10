@@ -121,12 +121,50 @@ column" in `globals.css`):
 Pinned: every table on /analytics (usage, budgets, model breakdown, top
 chats, top tasks, user signals, adoption leaderboard), the SLA report, and
 Settings → Admin's prompt-cache tables. Not pinned: Recent tasks (it turns
-into cards below 720px and shades its scrolled edges; its rows are buttons
-with tinted states), the Task sweep table (its naming column is third, after
+into cards below 720px and shades its scrolled edges; its rows are click
+targets with tinted states), the Task sweep table (its naming column is third, after
 a selection checkbox the pinned column would cover) and Settings → Admin →
 Users' account list (it fits from 390px; at 320px in Spanish and Portuguese
 only its two count columns scroll, and its user column, with badges and a
 second line, would not fit in 40% of that box).
+
+### Clickable rows and cards
+
+Added after the #2102 QA round (follow-up FU-18). A row or a card that opens
+something is not itself a control. Background tasks' Recent Tasks made each
+row a `<tr role="button">` and each phone card a `<button>`, with the task's
+tag chips and its run, edit, stop and delete buttons inside: a control inside
+a button cannot be reached by assistive technology (axe `nested-interactive`),
+and a row named "View task …" could not hold every word the row shows (axe
+`label-content-name-mismatch`, WCAG 2.5.3: a speech-input user says the words
+they see).
+
+- The row's one control is the link or button that names it, its title, marked
+  `data-row-primary`. It is the row's Tab stop and opens with Enter or Space;
+  the row's other controls follow it in the Tab order as controls of their own.
+  Its accessible name starts with every word it shows, as WCAG's
+  Understanding 2.5.3 recommends (Recent Tasks: the name as the row shows it,
+  then the short id in brackets, "Nightly reconciliation (8f3c8ab1)"; a task
+  with neither title nor prompt shows its short id alone and is named that).
+- A table row passes `interactive` to `TableRow`
+  (`web/src/components/ui/table.tsx`): it takes the hover tint, takes the
+  same tint while its primary control has the keyboard focus, and hands a
+  pointer click anywhere else on the row to that control
+  (`web/src/lib/clickRowPrimary.ts`) unless the click is on another control
+  in the row or ends a drag that selected text. The control takes the focus
+  first, as a click on it would, so a dialog it opens returns the focus to it
+  on close; the row's own `onClick`, if it has one, runs once per click. A
+  modifier click (Ctrl or Cmd for a new tab) or a middle click is not carried
+  over to a link primary; it works on the link itself. Not a stretched pseudo-element over the row: a table row is
+  not a box an overlay can be laid over in every browser, and an overlay would
+  hide the cells' tooltips and text from the pointer.
+- A card built from a list item does the same with `clickRowPrimary` on the
+  `<li>` (Recent Tasks' phone cards), with the lint exception for a pointer
+  target whose keyboard path is its primary control, as in the tools popover's
+  rows.
+- A button's visible word is a word of its name: Recent Tasks' page buttons
+  show **Previous** and **Next** for "Previous page" and "Next page" ("Prev" is
+  not a word of "Previous page").
 
 ### Forms
 
@@ -417,6 +455,18 @@ see a class list built over several lines or an inline style;
   again.
 - `web/src/app/radioGroups.test.ts`: every `role="radio"` has the shared
   radio-group keys and Tab stop.
+- `web/src/app/clickableRows.test.ts`: no element in fleet's source wears
+  `role="button"` (a `<button>` is always there to use), no table row takes a
+  `role` or a `tabIndex` (an exception is listed in its `ALLOWED` map with the
+  reason), and every `interactive` `TableRow`, and every element whose
+  `onClick` is `clickRowPrimary`, holds its `data-row-primary` control.
+  `web/e2e/mocked/a11y.spec.ts` runs axe over Background tasks' task list at
+  1280 and 390px, in both themes and in English, Spanish and Portuguese, in a
+  window tall enough to show the whole list (axe judges a name against the
+  words shown only on screen), and checks that `nested-interactive` and
+  `label-content-name-mismatch` reached every task's open button and both
+  page buttons. `table.test.tsx` and `TasksTable.test.tsx` pin the click
+  hand-off, the focus it moves, the keyboard path and the names.
 - `web/src/app/focusKeptWhileBusy.test.ts`: every hand-built modal (an
   `aria-modal` in fleet's own markup) is built on `DialogShell` or
   `useDialogA11y` (the two that install the focus rescue; Flag's Radix

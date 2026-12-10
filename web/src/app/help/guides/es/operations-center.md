@@ -48,7 +48,7 @@ Los administradores asignan el acceso en **Configuración → Administración �
 
 ### Anatomía de una fila de tarea
 
-Cada fila de **Tareas recientes** muestra el **título** de la tarea en negrita con el inicio del prompt en texto atenuado y su **ID** corto debajo, un **indicador de estado**, su **programación** y **cuándo** se creó, con **quién la creó** debajo. Al pulsar la fila se abre el registro completo de la tarea.
+Cada fila de **Tareas recientes** muestra el **título** de la tarea en negrita con el inicio del prompt en texto atenuado y su **ID** corto debajo, un **indicador de estado**, su **programación** y **cuándo** se creó, con **quién la creó** debajo. Al pulsar la fila se abre el registro completo de la tarea. Con el teclado, llega con `Tab` al nombre de la tarea, la primera línea de la fila, y pulsa `Enter`.
 
 Una tarea recurrente que se ejecuta a una hora fija del día indica la zona horaria en la que se ejecuta debajo de su programación (por ejemplo, **🔄 9:00 · lun–vie** con **Europe/Prague** debajo), y en la misma línea en la tarjeta del teléfono y en el resumen de la tarea. Es la zona propia de la tarea (o la zona que nombra el prefijo `CRON_TZ=` de su cron), así que las 9:00 allí pueden ser otra hora donde estás tú. Un intervalo como **Cada 15 minutos** se lee igual en todas partes y no indica zona, y la fecha y la hora de una tarea única se muestran en tu propia zona.
 

@@ -19,6 +19,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { clickRowPrimary } from "@/lib/clickRowPrimary";
 import {
   createdByLabel,
   scheduleParts,
@@ -49,6 +50,56 @@ function taskControlLabel(task: Task, action: string): string {
   return label === idPart
     ? tr("{0} task {1}", [action, idPart])
     : tr("{0} task {1} ({2})", [action, label, idPart]);
+}
+
+// openTaskLabel names the control that opens a task: the text it shows,
+// whole and first, then the short id that tells two same-titled tasks apart.
+// A speech-input user says the words they see, so the name holds them, and
+// starts with them, as WCAG's Understanding 2.5.3 recommends: "View task …"
+// before them did not, and the 60-character cut the icon controls use lost
+// the end of a longer title or of a prompt shown to 80. A task with neither
+// title nor prompt shows its short id alone, and is named that.
+function openTaskLabel(task: Task, shown: string): string {
+  const idPart = task.id.slice(0, 8);
+  const text = shown.replace(/\s+/g, " ").trim();
+  return text === idPart ? idPart : `${text} (${idPart})`;
+}
+
+// taskName is what a row and a card lead with: the task's title, or else the
+// name a workflow prompt gives itself; "" when it has neither.
+function taskName(task: Task): string {
+  return task.title?.trim() || promptName(task.prompt ?? "");
+}
+
+// TaskOpenButton is the one control a task's row and its phone card open the
+// task from: the task's name, as the row shows it. Neither the row nor the
+// card is itself a control (TableRow in components/ui/table.tsx says why); a
+// pointer click elsewhere on them is handed to this button (clickRowPrimary).
+function TaskOpenButton({
+  task,
+  shown,
+  className,
+  onOpen,
+  children,
+}: {
+  task: Task;
+  shown: string;
+  className: string;
+  onOpen: (task: Task) => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      className={className}
+      data-row-primary
+      data-testid="task-open"
+      aria-label={openTaskLabel(task, shown)}
+      onClick={() => onOpen(task)}
+    >
+      {children}
+    </button>
+  );
 }
 
 // Stopping a recurring task ends its schedule for good, so its control names
@@ -403,43 +454,24 @@ export function TasksTable({
             tasks.map((task) => {
               const hasLogs = !!task.agent_session_id;
               const badge = slaBadge(task);
+              const name = taskName(task);
+              const prompt = truncate((task.prompt ?? "").trim(), 80);
+              const shown = name || prompt || task.id.slice(0, 8);
               return (
+                // Not a button: the task's name is (TaskOpenButton), and a
+                // click anywhere else on the row is handed to it (TableRow).
                 <TableRow
                   key={task.id}
                   interactive
                   className={`clickable${badge ? ` sla-row-${badge.tone}` : ""}`}
                   data-task-id={task.id}
                   data-sla-breached={task.sla_breached ? "true" : undefined}
-                  role="button"
-                  tabIndex={0}
-                  aria-label={taskControlLabel(task, tr("View"))}
-                  onClick={() => onOpenLogs(task)}
-                  onKeyDown={(e) => {
-                    // Only open logs when the row itself is focused, not when
-                    // an event bubbles from a nested control (such as a tag
-                    // chip or action button). Otherwise pressing Enter/Space
-                    // on a focused chip opens the log viewer and preventDefault
-                    // blocks the chip's native activation click.
-                    if (e.target !== e.currentTarget) return;
-                    if (e.key === "Enter" || e.key === " ") {
-                      e.preventDefault();
-                      onOpenLogs(task);
-                    }
-                  }}
                 >
                   <TableCell className="task-col-task prompt-cell whitespace-normal" title={task.prompt ?? ""}>
-                    {task.title?.trim() || promptName(task.prompt ?? "") ? (
-                      <>
-                        <span className="task-title-line">
-                          {task.title?.trim() || promptName(task.prompt ?? "")}
-                        </span>
-                        <span className="task-prompt-line">
-                          {truncate((task.prompt ?? "").trim(), 80)}
-                        </span>
-                      </>
-                    ) : (
-                      truncate((task.prompt ?? "").trim(), 80)
-                    )}
+                    <TaskOpenButton task={task} shown={shown} className="task-open" onOpen={onOpenLogs}>
+                      {name ? <span className="task-title-line">{name}</span> : shown}
+                    </TaskOpenButton>
+                    {name ? <span className="task-prompt-line">{prompt}</span> : null}
                     <TaskShortId id={task.id} className="task-id-inline" />
                     <TaskTagChips
                       tags={task.tags}
@@ -561,141 +593,105 @@ export function TasksTable({
           tasks.map((task) => {
             const hasLogs = !!task.agent_session_id;
             const badge = slaBadge(task);
+            const name = taskName(task);
+            const prompt = truncate((task.prompt ?? "").trim(), 120);
+            const shown = name || prompt || task.id.slice(0, 8);
             return (
-              <li key={task.id}>
-                <button
-                  type="button"
-                  className="task-card"
-                  data-task-id={task.id}
-                  data-sla-breached={task.sla_breached ? "true" : undefined}
-                  aria-label={taskControlLabel(task, tr("View"))}
-                  onClick={() => onOpenLogs(task)}
-                >
-                  <span className="task-card-top">
-                    <TaskStatusBadge task={task} />
-                    {badge ? (
-                      <SlaChip tone={badge.tone}>{badge.label}</SlaChip>
-                    ) : task.expected_duration_minutes ? (
-                      <SlaChip tone="ok">
-                        {task.actual_duration_seconds != null
-                          ? tr("{0}m / {1}m", [Math.round(task.actual_duration_seconds / 60), task.expected_duration_minutes])
-                          : `${task.expected_duration_minutes}m`}
-                      </SlaChip>
-                    ) : null}
-                  </span>
-                  {task.title?.trim() || promptName(task.prompt ?? "") ? (
-                    <span className="task-card-title">
-                      {task.title?.trim() || promptName(task.prompt ?? "")}
-                    </span>
+              // The card is a pointer target only, like a table row (TableRow):
+              // its keyboard stop is the task's name (TaskOpenButton), which a
+              // click anywhere else on the card is handed to, and its run,
+              // edit, stop, delete and tag buttons are each their own.
+              // oxlint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-noninteractive-element-interactions
+              <li
+                key={task.id}
+                className="task-card"
+                data-task-id={task.id}
+                data-sla-breached={task.sla_breached ? "true" : undefined}
+                onClick={clickRowPrimary}
+              >
+                <span className="task-card-top">
+                  <TaskStatusBadge task={task} />
+                  {badge ? (
+                    <SlaChip tone={badge.tone}>{badge.label}</SlaChip>
+                  ) : task.expected_duration_minutes ? (
+                    <SlaChip tone="ok">
+                      {task.actual_duration_seconds != null
+                        ? tr("{0}m / {1}m", [Math.round(task.actual_duration_seconds / 60), task.expected_duration_minutes])
+                        : `${task.expected_duration_minutes}m`}
+                    </SlaChip>
                   ) : null}
-                  <span className="task-card-prompt">{truncate((task.prompt ?? "").trim(), 120)}</span>
-                  <span className="task-card-meta">
-                    <TaskShortId id={task.id} />
-                    <CardSchedule task={task} />
-                    <StatusChip tone={hasLogs ? "run-assigned" : "neutral"} className={`logs-badge${hasLogs ? "" : " no-logs"}`}>
-                      {hasLogs ? tr("View logs") : tr("No logs")}
-                    </StatusChip>
-                    {onRunNow && isRunnable(task.status) ? (
-                      <span
-                        role="button"
-                        tabIndex={0}
-                        className="icon-action task-run-now-btn"
-                        aria-label={tr("{0} now", [taskControlLabel(task, tr("Run"))])}
-                        title={tr("Run now")}
-                        data-testid="task-run-now-button-card"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onRunNow(task);
-                        }}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter" || e.key === " ") {
-                            e.preventDefault();
-                            e.stopPropagation();
-                            onRunNow(task);
-                          }
-                        }}
-                      >
-                        <Icon name="zap" className="size-3.5" />
-                      </span>
-                    ) : null}
-                    {onEdit && isRunnable(task.status) ? (
-                      <span
-                        role="button"
-                        tabIndex={0}
-                        className="icon-action task-edit-btn"
-                        aria-label={taskControlLabel(task, tr("Edit"))}
-                        title={tr("Edit task")}
-                        data-testid="task-edit-button-card"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onEdit(task);
-                        }}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter" || e.key === " ") {
-                            e.preventDefault();
-                            e.stopPropagation();
-                            onEdit(task);
-                          }
-                        }}
-                      >
-                        <Icon name="edit" className="size-3.5" />
-                      </span>
-                    ) : null}
-                    {onStop && isStoppable(task.status) ? (
-                      <span
-                        role="button"
-                        tabIndex={0}
-                        className="icon-action task-stop-btn"
-                        aria-label={taskControlLabel(task, stopVerb(task))}
-                        title={stopTitle(task)}
-                        data-testid="task-stop-button-card"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onStop(task);
-                        }}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter" || e.key === " ") {
-                            e.preventDefault();
-                            e.stopPropagation();
-                            onStop(task);
-                          }
-                        }}
-                      >
-                        <Icon name="stop" className="size-3.5" />
-                      </span>
-                    ) : null}
-                    {onDelete && isDeletable(task.status) ? (
-                      <span
-                        role="button"
-                        tabIndex={0}
-                        className="icon-action task-delete-btn"
-                        aria-label={taskControlLabel(task, tr("Delete"))}
-                        title={tr("Delete permanently — frees its name for reuse")}
-                        data-testid="task-delete-button-card"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onDelete(task);
-                        }}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter" || e.key === " ") {
-                            e.preventDefault();
-                            e.stopPropagation();
-                            onDelete(task);
-                          }
-                        }}
-                      >
-                        <Icon name="trash" className="size-3.5" />
-                      </span>
-                    ) : null}
-                  </span>
-                </button>
-                {/* Outside the card button, not inside it: the card is itself a
-                    <button>, and a control nested in one has invalid semantics
-                    however it is marked up — assistive technology can expose
-                    only the outer "View task" button, or make the tag action
-                    ambiguous. As a sibling each chip is a real button with its
-                    own name. The card's border/background moved to this <li>
-                    so the chips still sit inside the visible card. */}
+                </span>
+                <TaskOpenButton task={task} shown={shown} className="task-card-open" onOpen={onOpenLogs}>
+                  <span className={name ? "task-card-title" : "task-card-prompt"}>{shown}</span>
+                </TaskOpenButton>
+                {name ? <span className="task-card-prompt">{prompt}</span> : null}
+                <span className="task-card-meta">
+                  <TaskShortId id={task.id} />
+                  <CardSchedule task={task} />
+                  <StatusChip tone={hasLogs ? "run-assigned" : "neutral"} className={`logs-badge${hasLogs ? "" : " no-logs"}`}>
+                    {hasLogs ? tr("View logs") : tr("No logs")}
+                  </StatusChip>
+                  {onRunNow && isRunnable(task.status) ? (
+                    <button
+                      type="button"
+                      className="icon-action task-run-now-btn"
+                      aria-label={tr("{0} now", [taskControlLabel(task, tr("Run"))])}
+                      title={tr("Run now")}
+                      data-testid="task-run-now-button-card"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onRunNow(task);
+                      }}
+                    >
+                      <Icon name="zap" className="size-3.5" />
+                    </button>
+                  ) : null}
+                  {onEdit && isRunnable(task.status) ? (
+                    <button
+                      type="button"
+                      className="icon-action task-edit-btn"
+                      aria-label={taskControlLabel(task, tr("Edit"))}
+                      title={tr("Edit task")}
+                      data-testid="task-edit-button-card"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onEdit(task);
+                      }}
+                    >
+                      <Icon name="edit" className="size-3.5" />
+                    </button>
+                  ) : null}
+                  {onStop && isStoppable(task.status) ? (
+                    <button
+                      type="button"
+                      className="icon-action task-stop-btn"
+                      aria-label={taskControlLabel(task, stopVerb(task))}
+                      title={stopTitle(task)}
+                      data-testid="task-stop-button-card"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onStop(task);
+                      }}
+                    >
+                      <Icon name="stop" className="size-3.5" />
+                    </button>
+                  ) : null}
+                  {onDelete && isDeletable(task.status) ? (
+                    <button
+                      type="button"
+                      className="icon-action task-delete-btn"
+                      aria-label={taskControlLabel(task, tr("Delete"))}
+                      title={tr("Delete permanently — frees its name for reuse")}
+                      data-testid="task-delete-button-card"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onDelete(task);
+                      }}
+                    >
+                      <Icon name="trash" className="size-3.5" />
+                    </button>
+                  ) : null}
+                </span>
                 <TaskTagChips tags={task.tags} selected={filters.tags} onToggle={toggleTag} />
               </li>
             );
@@ -715,10 +711,13 @@ export function TasksTable({
             variant="outline"
             className="btn btn-secondary"
             aria-label={tr("Previous page")}
+            data-testid="tasks-page-prev"
             disabled={page <= 1}
             onClick={() => onPage(page - 1)}
           >
-            {tr("Prev")}
+            {/* The whole word: a name must hold the words a button shows
+                (WCAG 2.5.3), and "Prev" is not a word of "Previous page". */}
+            {tr("Previous")}
           </Button>
           <span className="page-info">
         {rich("Page {0} of {1}", page, totalPages)}
@@ -728,6 +727,7 @@ export function TasksTable({
             variant="outline"
             className="btn btn-secondary"
             aria-label={tr("Next page")}
+            data-testid="tasks-page-next"
             disabled={page >= totalPages}
             onClick={() => onPage(page + 1)}
           >
@@ -826,11 +826,12 @@ function CardSchedule({ task }: { task: Task }) {
 // is for, finding the rest of its group, could not be done. Clicking a chip
 // toggles that tag into the board's filter, which ANDs them server-side.
 //
-// Every chip is a real <button>. The phone card renders these OUTSIDE its own
-// card button rather than within it: a control nested inside a button has
-// invalid accessibility semantics however it is marked up, and dressing a span
-// as role="button" to dodge the HTML rule leaves the same problem — assistive
-// technology can expose only the outer control. Siblings, not children.
+// Every chip is a real <button>, and neither the table row nor the phone card
+// around it is a button: a control nested inside a button has invalid
+// accessibility semantics however it is marked up, and dressing a span as
+// role="button" to dodge the HTML rule leaves the same problem — assistive
+// technology can expose only the outer control. Siblings, not children: the
+// row's one control that opens the task is its name (TaskOpenButton).
 function TaskTagChips({
   tags,
   selected,

@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "./table";
 
@@ -147,5 +147,117 @@ describe("Table pinned column", () => {
     expect(box).toHaveAttribute("tabindex", "0");
     expect(box).not.toHaveAttribute("data-pinned-column");
     expect(screen.getByRole("cell", { name: "x" }).firstElementChild).toBeNull();
+  });
+});
+
+// A clickable row is not a control: its `data-row-primary` control is, and a
+// pointer click elsewhere on the row is handed to it (TableRow).
+describe("Table clickable row", () => {
+  function ClickableTable({
+    onOpen,
+    onDelete,
+    interactive = true,
+    onRowClick,
+  }: {
+    onOpen: () => void;
+    onDelete: () => void;
+    interactive?: boolean;
+    onRowClick?: React.MouseEventHandler<HTMLTableRowElement>;
+  }) {
+    return (
+      <Table>
+        <TableBody>
+          <TableRow interactive={interactive} onClick={onRowClick} data-testid="row">
+            <TableCell>
+              <button type="button" data-row-primary onClick={onOpen}>
+                Nightly sync
+              </button>
+            </TableCell>
+            <TableCell>scheduled</TableCell>
+            <TableCell>
+              <button type="button" onClick={onDelete}>
+                Delete
+              </button>
+              <a href="#runs">Runs</a>
+            </TableCell>
+          </TableRow>
+        </TableBody>
+      </Table>
+    );
+  }
+
+  it("hands a click on the row's text to its primary control, once", () => {
+    const onOpen = vi.fn();
+    render(<ClickableTable onOpen={onOpen} onDelete={() => {}} />);
+    fireEvent.click(screen.getByText("scheduled"));
+    expect(onOpen).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: "Nightly sync" }));
+    expect(onOpen).toHaveBeenCalledTimes(2);
+  });
+
+  it("leaves a click on another control in the row to that control", () => {
+    const onOpen = vi.fn();
+    const onDelete = vi.fn();
+    render(<ClickableTable onOpen={onOpen} onDelete={onDelete} />);
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    fireEvent.click(screen.getByRole("link", { name: "Runs" }));
+    expect(onDelete).toHaveBeenCalledTimes(1);
+    expect(onOpen).not.toHaveBeenCalled();
+  });
+
+  it("opens nothing at the end of a drag that selected the row's text", () => {
+    const onOpen = vi.fn();
+    render(<ClickableTable onOpen={onOpen} onDelete={() => {}} />);
+    const text = screen.getByText("scheduled");
+    const range = document.createRange();
+    range.selectNodeContents(text);
+    const selection = window.getSelection()!;
+    selection.removeAllRanges();
+    selection.addRange(range);
+    fireEvent.click(text);
+    selection.removeAllRanges();
+    expect(onOpen).not.toHaveBeenCalled();
+  });
+
+  it("puts the focus on the primary control it hands a click to", () => {
+    render(<ClickableTable onOpen={() => {}} onDelete={() => {}} />);
+    fireEvent.click(screen.getByText("scheduled"));
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Nightly sync" }));
+  });
+
+  // The click handed to the primary control bubbles back up through the row:
+  // the row's own handler must not run a second time for it.
+  it("runs the row's own click handler once per click", () => {
+    const onOpen = vi.fn();
+    const onRowClick = vi.fn();
+    render(<ClickableTable onOpen={onOpen} onDelete={() => {}} onRowClick={onRowClick} />);
+    fireEvent.click(screen.getByText("scheduled"));
+    expect(onRowClick).toHaveBeenCalledTimes(1);
+    expect(onOpen).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: "Nightly sync" }));
+    expect(onRowClick).toHaveBeenCalledTimes(2);
+    expect(onOpen).toHaveBeenCalledTimes(2);
+  });
+
+  it("runs the row's own click handler first, which may keep the click", () => {
+    const onOpen = vi.fn();
+    const onRowClick = vi.fn((event: React.MouseEvent) => event.preventDefault());
+    render(<ClickableTable onOpen={onOpen} onDelete={() => {}} onRowClick={onRowClick} />);
+    fireEvent.click(screen.getByText("scheduled"));
+    expect(onRowClick).toHaveBeenCalledTimes(1);
+    expect(onOpen).not.toHaveBeenCalled();
+  });
+
+  it("is not a control itself, and a row not marked interactive hands nothing on", () => {
+    const onOpen = vi.fn();
+    const { unmount } = render(<ClickableTable onOpen={onOpen} onDelete={() => {}} />);
+    const row = screen.getByTestId("row");
+    expect(row).toHaveAttribute("data-interactive", "true");
+    expect(row).not.toHaveAttribute("role");
+    expect(row).not.toHaveAttribute("tabindex");
+    unmount();
+    render(<ClickableTable onOpen={onOpen} onDelete={() => {}} interactive={false} />);
+    fireEvent.click(screen.getByText("scheduled"));
+    expect(onOpen).not.toHaveBeenCalled();
   });
 });
