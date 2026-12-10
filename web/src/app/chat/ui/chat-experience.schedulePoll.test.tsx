@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ChatExperience, SCHEDULE_POLL_MS, type ConversationSummary } from "./chat-experience";
 import { clearChatSession } from "./chatSessionStore";
@@ -59,10 +59,38 @@ function patrol(cron: string, status: ChatSchedule["status"] = "active"): ChatSc
 
 const SCHEDULES = "/api/conversations/conv-a/schedules";
 
+type Frame = { event: string; data: unknown };
+
+// controlledStream is a POST /chat answer the test feeds frame by frame.
+function controlledStream() {
+  const encoder = new TextEncoder();
+  let controller!: ReadableStreamDefaultController<Uint8Array>;
+  let id = 0;
+  const body = new ReadableStream<Uint8Array>({
+    start(c) {
+      controller = c;
+    },
+  });
+  return {
+    body,
+    async push(...frames: Frame[]) {
+      await act(async () => {
+        for (const f of frames) {
+          id += 1;
+          controller.enqueue(encoder.encode(`id: ${id}\nevent: ${f.event}\ndata: ${JSON.stringify(f.data)}\n\n`));
+        }
+        await new Promise((r) => setTimeout(r, 300));
+      });
+    },
+  };
+}
+
 // mockBackend serves the open chat and its schedules: the list in `state`,
-// a refusal once `refuse` is set, or a read held open while `hold` is set.
-// The chat's approval mode is `state.mode`, which POST …/auto-approve sets.
-function mockBackend(initial: ChatSchedule[]) {
+// a refusal once `refuse` is set, or a read held open while `hold` is set
+// (answered with what the server held when it was asked). The chat's
+// approval mode is `state.mode`, which POST …/auto-approve sets. With a
+// stream, a sent message starts a turn on it.
+function mockBackend(initial: ChatSchedule[], stream?: ReturnType<typeof controlledStream>) {
   const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
   const state = {
     schedules: initial,
@@ -81,17 +109,25 @@ function mockBackend(initial: ChatSchedule[]) {
       state.mode = body.approval_mode;
       return json({ approval_mode: state.mode, auto_approve: state.mode !== "manual" });
     }
+    if (stream && init?.method === "POST" && url === "/api/chat") {
+      return new Response(stream.body, {
+        status: 200,
+        headers: { "content-type": "text/event-stream", "X-Fleet-Conversation-Id": "conv-a" },
+      });
+    }
     if (init?.method && init.method !== "GET") return json({}, 500);
-    if (url === "/api/conversations") return json({ conversations: [CONV] });
+    const conv = () => ({ ...CONV, approval_mode: state.mode, auto_approve: state.mode !== "manual" });
+    if (url === "/api/conversations") return json({ conversations: [conv()] });
     if (url === "/api/conversations?archived=true") return json({ conversations: [] });
     if (url === "/api/personas") return json({ personas: ["assistant"], default: "assistant" });
     if (url === "/api/conversations/conv-a") {
-      return json({ conversation: CONV, history: [...history], schedules: state.schedules });
+      return json({ conversation: conv(), history: [...history], schedules: state.schedules });
     }
     if (url === SCHEDULES) {
+      const { schedules, mode, refuse } = state;
       if (state.hold) await state.hold;
-      if (state.refuse) return new Response("conversation not found", { status: state.refuse });
-      return json({ schedules: state.schedules, auto_approve: state.mode !== "manual", approval_mode: state.mode });
+      if (refuse) return new Response("conversation not found", { status: refuse });
+      return json({ schedules, auto_approve: mode !== "manual", approval_mode: mode });
     }
     if (url === "/api/conversations/conv-a/inflight") return json({ inflight: false });
     if (url.includes("/queue")) return json({ items: [] });
@@ -212,9 +248,77 @@ describe("the open chat follows patrol changes made elsewhere", () => {
     backend.state.hold = null;
     backend.state.schedules = [patrol("0 */2 * * *")];
     await act(async () => release());
-    await waitFor(() => expect(barText()).toContain("Every 2h"));
     await advance(SCHEDULE_POLL_MS);
+    await waitFor(() => expect(barText()).toContain("Every 2h"));
     expect(backend.calls(SCHEDULES)).toBe(2);
+  });
+
+  it("keeps an approval mode chosen here while a read was out", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const backend = mockBackend([patrol("0 * * * *")]);
+    backend.state.mode = "auto";
+    await openChat();
+    await screen.findByRole("button", { name: "Approval mode: Auto-approve" });
+
+    // The patrol ran (elsewhere) and a read goes out, held, still in Auto-approve.
+    backend.state.schedules = [{ ...patrol("0 * * * *"), run_count: 1 }];
+    let release = () => {};
+    backend.state.hold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await advance(SCHEDULE_POLL_MS);
+    expect(backend.calls(SCHEDULES)).toBe(1);
+
+    // Meanwhile this tab switches to Manual, and the server takes it.
+    await user.click(screen.getByRole("button", { name: "Approval mode: Auto-approve" }));
+    const menu = await screen.findByTestId("patrol-mode-menu-content");
+    await user.click(within(menu).getByRole("menuitemradio", { name: /Manual/ }));
+    await screen.findByRole("button", { name: "Approval mode: Manual" });
+    expect(backend.state.mode).toBe("manual");
+
+    // The older reply brings the run, not its older mode.
+    backend.state.hold = null;
+    await act(async () => release());
+    await waitFor(() => expect(barText()).toContain("Run #1"));
+    expect(screen.getByRole("button", { name: "Approval mode: Manual" })).toBeInTheDocument();
+  });
+
+  it("drops a reply that a patrol turn's update overtook", async () => {
+    const stream = controlledStream();
+    const backend = mockBackend([patrol("0 * * * *")], stream);
+    await openChat();
+    await waitFor(() => expect(barText()).toContain("Every hour"));
+    const composer = await screen.findByRole("textbox", { name: /message/i });
+    fireEvent.change(composer, { target: { value: "Pause the patrol." } });
+    fireEvent.keyDown(composer, { key: "Enter" });
+    await screen.findByTestId("assistant-working-status");
+
+    // Its cadence was changed elsewhere, and a read goes out, held, while
+    // the patrol is still active.
+    backend.state.schedules = [patrol("0 */2 * * *")];
+    let release = () => {};
+    backend.state.hold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await advance(SCHEDULE_POLL_MS);
+    expect(backend.calls(SCHEDULES)).toBe(1);
+
+    // The turn pauses it (chat_patrol), and its stream says so.
+    backend.state.schedules = [patrol("0 */2 * * *", "paused")];
+    await stream.push({
+      event: "patrol.updated",
+      data: { schedules: [patrol("0 */2 * * *", "paused")], auto_approve: false, approval_mode: "manual" },
+    });
+    await waitFor(() => expect(barText()).toContain("Paused"));
+    expect(barText()).toContain("Every 2h");
+
+    // The older reply does not bring the active patrol back.
+    backend.state.hold = null;
+    await act(async () => release());
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 100));
+    });
+    expect(barText()).toContain("Paused");
   });
 
   it("drops the bar when the re-read after a slot finds the chat gone", async () => {

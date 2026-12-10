@@ -7217,11 +7217,13 @@ export function ChatExperience({
   // slot after it instead of sticking at "due now".
   const queuePatrolCallRef = useRef(queuePatrolCall);
   const applyScheduleResponseRef = useRef(applyScheduleResponse);
+  const schedulesByConvRef = useRef(schedulesByConv);
   // Synced after commit (not written during render), before any passive
   // effect or timer can call through them.
   useLayoutEffect(() => {
     queuePatrolCallRef.current = queuePatrolCall;
     applyScheduleResponseRef.current = applyScheduleResponse;
+    schedulesByConvRef.current = schedulesByConv;
   });
   const [scheduleRefreshTick, setScheduleRefreshTick] = useState(0);
   const refreshSchedules = useCallback((convId: string) => {
@@ -7243,10 +7245,14 @@ export function ChatExperience({
   // approved card or the Patrols & timers dialog in another tab or on
   // another device, the Patrols page, an administrator, the scheduler
   // finishing a timer, and the chat's approval mode, which the same reply
-  // carries. A tick while the last read is still out is skipped. A chat
-  // this viewer can no longer read (404: deleted, transferred, removed from
-  // it; 403) clears its bar and is not polled again until it is opened
-  // again. A read that changed the list also moves the rail's patrol marks.
+  // carries. A tick while the last read is still out is skipped. Something
+  // newer that landed while a read was out wins over its reply: a list a
+  // patrol turn's patrol.updated or a re-read of the chat put in drops it,
+  // and a mode this tab chose keeps the reply's older mode out (as
+  // refreshConversations does). A chat this viewer can no longer read (404:
+  // deleted, transferred, removed from it; 403) clears its bar and is not
+  // polled again until it is opened again. A read that changed the list
+  // also moves the rail's patrol marks.
   const schedulePollRef = useRef<{ convId: string | null; seq: number; inFlight: boolean; stopped: boolean }>({
     convId: null,
     seq: 0,
@@ -7264,17 +7270,24 @@ export function ChatExperience({
     const poll = schedulePollRef.current;
     if (!convId || isPendingKey(convId) || poll.convId !== convId) return;
     if (poll.inFlight || poll.stopped) return;
-    const shown = schedulesByConv.get(convId) ?? [];
+    const shownList = schedulesByConv.get(convId);
+    const shown = shownList ?? [];
+    const modeSeq = autoApproveSeqRef.current.get(convId) ?? 0;
     const seq = ++poll.seq;
     poll.inFlight = true;
     void queuePatrolCall(convId, () => listSchedules(convId))
       .then((data) => {
+        if (schedulesByConvRef.current.get(convId) !== shownList) return;
+        const modeBusy =
+          (autoApproveInFlightRef.current.get(convId) ?? 0) > 0 ||
+          (autoApproveSeqRef.current.get(convId) ?? 0) !== modeSeq;
         const next = Array.isArray(data.schedules) ? data.schedules : shown;
         const modeChanged =
+          !modeBusy &&
           (data.approval_mode !== undefined || typeof data.auto_approve === "boolean") &&
           resolveApprovalMode(data.approval_mode, data.auto_approve) !== approvalMode;
         if (JSON.stringify(next) === JSON.stringify(shown) && !modeChanged) return;
-        applyScheduleResponse(convId, data);
+        applyScheduleResponse(convId, modeBusy ? { schedules: next } : data);
         if (scheduleListKey(next) !== scheduleListKey(shown)) patrolsChanged();
       })
       .catch((err: unknown) => {
