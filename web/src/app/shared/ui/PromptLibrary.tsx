@@ -354,7 +354,7 @@ export function PromptLibrary({
                                       broke over two lines. The path truncates. */}
                                   <span className="shrink-0 whitespace-nowrap">
                                     {kind === "git"
-                                      ? "Git"
+                                      ? <span translate="no">Git</span>
                                       : kind === "workspace"
                                         ? tr("Workspace")
                                         : tr("Private")}

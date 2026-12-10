@@ -2545,14 +2545,14 @@ function ConnectionsPageInner() {
                                   variant="overridden"
                                   title="Chats and tasks use this login unless a conversation or task picks another."
                                 >
-                                  Default
+                                  {tr("Default")}
                                 </ConnBadge>
                               ) : null}
                               <ConnBadge variant={statusVariant(s.status)}>
                                 {statusLabel(s.status, s.auth_kind)}
                               </ConnBadge>
                               {s.catalog_drift ? (
-                                <ConnBadge variant="warn">Directory changed</ConnBadge>
+                                <ConnBadge variant="warn">{tr("Directory changed")}</ConnBadge>
                               ) : null}
                             </span>
                           }
@@ -3236,7 +3236,7 @@ function ConnectionsPageInner() {
                       </span>
                       <ConnBadge>
                         {dirHits.length === 1
-                          ? "1 connector"
+                          ? tr("1 connector")
                           : tr("{0} connectors", [dirHits.length])}
                       </ConnBadge>
                     </div>

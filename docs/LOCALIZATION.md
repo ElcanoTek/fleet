@@ -103,7 +103,31 @@ option values, connector IDs and user-created content outside these lookups.
 
 Add both translations to `web/src/app/lib/i18n/es.json` and `pt.json`.
 `npm run check:localizations` (also part of web lint) checks source coverage,
-catalog parity and interpolation fields. Go's `TestCoreMetadataLocalizations`
+catalog parity and interpolation fields. It also fails on English that reaches
+the screen without the catalog: JSX text, a string or template literal rendered
+as a JSX child (directly or as a branch of `?:`, `??`, `||` or `&&`), and an
+enum-like field (`status`, `state`, `kind`, `trigger`, `outcome`, …) rendered as
+it was sent. Machine text inside `<code>`, `<pre>`, `<kbd>`, `<Kbd>`, `<samp>`
+or `<CodeChip>` is left alone, as are identifiers (text with `_`, `/` or `@`).
+
+Text that is not words in any language, such as a product name (`Git`), a
+language's own name (`Español`), an HTTP status code or an id, opts out with
+`translate="no"` on its element or any ancestor:
+`<span translate="no">{res.status}</span>`. That is the only opt-out. It is
+HTML's own marker, so it also keeps a browser's page translation off the text.
+Do not use it for words: give those a catalog entry or a label map.
+
+The check reads the source, not types. So it flags a component's own node
+prop that has an enum-like name (`{props.trigger}`, where `trigger` is a
+menu's button): read it into a local (`const { trigger } = props`) instead of
+marking it `translate="no"`, which would also keep the node's text from page
+translation. It does not follow attribute values, a value interpolated into
+another message, or text that arrives through a variable. It skips Flag's
+registry copies in `web/src/components/ui/`: their text is left to upstream
+Flag and is not edited here, so an English word there (such as a dialog's
+screen-reader "Close") is fixed in Flag.
+
+Go's `TestCoreMetadataLocalizations`
 covers the built-in catalog, skills and default bundle. When HTTP errors
 change, run `cd web && npm run gen:localizations` to regenerate the known
 message inventory, then translate the new entries. `TestBackendErrorCatalog`

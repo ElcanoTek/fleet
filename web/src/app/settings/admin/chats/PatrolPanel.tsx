@@ -15,6 +15,7 @@ import { errorMessage } from "@/app/shared/lib/errorMessage";
 import { usePageMemory, usePageMemoryObject } from "@/app/shared/hooks/usePageMemory";
 import { formatCompactCronCadence } from "@/app/shared/lib/patrolSchedule";
 import { timeZoneOptions } from "@/app/shared/lib/timezones";
+import { runStateLabel } from "@/app/shared/ui/StatusChip";
 import { cn } from "@/lib/utils";
 
 import { ConnBadge, SETTINGS_INPUT, btnClass } from "../../ui/atoms";
@@ -164,7 +165,7 @@ export function PatrolPanel({ patrol, onDone }: { patrol: AdminPatrol; onDone: (
   return (
     <ConnPanel>
       <ConnPanelHead title={patrol.title || tr("Untitled patrol")}>
-        <ConnBadge variant={patrol.status === "active" ? "success" : "neutral"}>{patrol.status}</ConnBadge>
+        <ConnBadge variant={patrol.status === "active" ? "success" : "neutral"}>{runStateLabel(patrol.status)}</ConnBadge>
       </ConnPanelHead>
       <ConnPanelSub>
         {patrol.cron

@@ -3,12 +3,16 @@ import { t } from "@/app/lib/i18n";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 
+// Task statuses and the live task stream's own words (running, succeeded,
+// failed, stopped, paused, and sleeping: the last frame of a run that put
+// itself to sleep, internal/runner terminalStreamStatus).
 const RUN_STATE_LABELS: Readonly<Record<string, string>> = {
   pending: t("pending"), scheduled: t("scheduled"), assigned: t("assigned"),
   leased: t("leased"), running: t("running"), proposed: t("proposed"),
   success: t("success"), succeeded: t("succeeded"), active: t("active"), idle: t("idle"),
   error: t("error"), failed: t("failed"), blocked: t("blocked"), cancelled: t("cancelled"),
   stopped: t("stopped"), paused: t("paused"), queued: t("queued"), completed: t("completed"),
+  sleeping: t("sleeping"),
   paused_awaiting_wake: t("paused_awaiting_wake"), paused_awaiting_input: t("paused_awaiting_input"),
   dead_lettered: t("dead_lettered"), warning: t("warning"), skipped: t("skipped"), unknown: t("unknown"),
 };

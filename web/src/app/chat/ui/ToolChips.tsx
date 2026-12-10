@@ -730,7 +730,7 @@ function BashResult({
     <div className="rounded-[0.6rem] border border-[var(--color-border)] bg-[var(--color-surface-inset)] min-w-0 max-w-full">
       <div className="flex items-center gap-2 border-b border-[var(--color-border)] px-2 py-0.5 text-[0.65rem]">
         <StatusChip tone={failed ? "danger" : "success"} caps>
-          {tr("exit")}{" "}{exitCode}
+          {tr("exit {0}", [exitCode])}
         </StatusChip>
         {elapsed ? (
           <span className="text-[var(--color-text-muted)]">

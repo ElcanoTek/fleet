@@ -21,6 +21,7 @@ import { stripAnsiCodes } from "@/app/shared/lib/format";
 import { StatusChip, type StatusTone } from "@/app/shared/ui/StatusChip";
 import {
   buildTimeline,
+  compactionTriggerLabel,
   formatDuration,
   itemSearchText,
   languageForPath,
@@ -365,7 +366,7 @@ export function ToolOutput({
     const aside = (
       <>
         {parsed.kind === "shell" ? (
-          <Pill tone={parsed.exitCode === 0 ? "ok" : "error"}>{tr("exit")}{" "}{parsed.exitCode}</Pill>
+          <Pill tone={parsed.exitCode === 0 ? "ok" : "error"}>{tr("exit {0}", [parsed.exitCode])}</Pill>
         ) : (
           <Pill tone={parsed.ok ? "ok" : "error"}>{parsed.ok ? tr("ok") : tr("error")}</Pill>
         )}
@@ -587,7 +588,7 @@ const EVENT_FIELD_LABEL: Record<string, (v: string) => string> = {
   removed_turns: (v) => tr("{0} turns summarized", [v]),
   elided_results: (v) => tr("{0} results trimmed", [v]),
   used: (v) => tr("{0} tokens resent", [Number(v).toLocaleString(getLanguage())]),
-  trigger: (v) => v.replace(/_/g, " "),
+  trigger: compactionTriggerLabel,
   effective_budget: (v) => tr("budget {0}", [Number(v).toLocaleString(getLanguage())]),
   raised_budget: (v) => tr("budget raised to {0}", [Number(v).toLocaleString(getLanguage())]),
 };

@@ -19,6 +19,16 @@ import { taskRunLabel } from "./taskDisplay";
 
 export const SLEEPING_LIMIT = 20;
 
+// sleepingMeta is what a sleeper waits for (the event, or its own timer) and
+// when it wakes. Each shape is one whole message so a translation keeps its
+// own word order; "timer" was once left in English between translated halves.
+function sleepingMeta(task: Task): string {
+  const event = task.wake_event_key;
+  const wakes = task.wake_at ? formatTimeFirst(task.wake_at) : "";
+  if (event) return wakes ? tr("waiting for “{0}” · wakes {1}", [event, wakes]) : tr("waiting for “{0}”", [event]);
+  return wakes ? tr("timer · wakes {0}", [wakes]) : tr("timer");
+}
+
 export type SleepingTasksProps = {
   onOpen: (task: Task) => void;
   // Any value whose change should trigger a refetch (the dashboard's
@@ -61,12 +71,7 @@ export function SleepingTasks({ onOpen, refreshKey }: SleepingTasksProps) {
               onClick={() => onOpen(t)}
             >
               <span className="sleeping-task-title">{taskRunLabel(t, 60)}</span>
-              <span className="sleeping-task-meta">
-                {t.wake_event_key
-                  ? tr("waiting for “{0}”", [t.wake_event_key])
-                  : "timer"}
-                {t.wake_at ? tr(" · wakes {0}", [formatTimeFirst(t.wake_at)]) : ""}
-              </span>
+              <span className="sleeping-task-meta">{sleepingMeta(t)}</span>
             </button>
           </li>
         ))}
