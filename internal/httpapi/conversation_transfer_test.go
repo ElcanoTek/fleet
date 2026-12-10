@@ -128,7 +128,7 @@ func TestConversationTransferRoute(t *testing.T) {
 	// and a new one from the previous owner is turned away.
 	_, stopLate := context.WithCancel(ctx)
 	defer stopLate()
-	if _, _, _, ok, swept := srv.registerTurnGated(conv.ID, stopLate, admitted, nil, ""); ok || !swept {
+	if _, _, _, ok, swept, _ := srv.registerTurnGated(conv.ID, stopLate, admitted, nil, ""); ok || !swept {
 		t.Errorf("a turn admitted before the transfer registered after it (ok=%v swept=%v)", ok, swept)
 	}
 	lateStatus := 0
@@ -203,7 +203,7 @@ func assertTransferNeedsAnIdleChat(ctx context.Context, t *testing.T, srv *Serve
 		t.Error("a second transfer of the same chat began while the first was under way")
 	}
 	_, stopGated := context.WithCancel(ctx)
-	if _, _, _, ok, swept := srv.registerTurnGated(convID, stopGated, &steerMailbox{store: st, user: mate, convID: convID}, nil, ""); ok || !swept {
+	if _, _, _, ok, swept, _ := srv.registerTurnGated(convID, stopGated, &steerMailbox{store: st, user: mate, convID: convID}, nil, ""); ok || !swept {
 		t.Errorf("a turn registered while the chat was changing hands (ok=%v swept=%v)", ok, swept)
 	}
 	stopGated()

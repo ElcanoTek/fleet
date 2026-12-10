@@ -780,7 +780,7 @@ func (s *Server) startTurn(w http.ResponseWriter, r *http.Request, user string, 
 		return true
 	}
 	turnCtx, turnCancel := context.WithTimeout(context.Background(), s.turnTimeout())
-	buf, turnID, turnToken, ok, swept := s.registerTurnGated(conv.ID, turnCancel, steer, gate, strings.TrimSpace(req.SubmissionID))
+	buf, turnID, turnToken, ok, swept := s.registerTurnOnceDecided(conv.ID, turnCancel, steer, gate, strings.TrimSpace(req.SubmissionID))
 	turnCtx = turnContext(turnCtx, reqCtx, conv.ID, turnID, user)
 	if swept {
 		if s.dropTurnOfGoneChat(w, user, conv, steer, queued, directInputID, releaseSlot, turnCancel) {

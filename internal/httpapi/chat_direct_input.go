@@ -8,6 +8,7 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 	"sync"
@@ -134,6 +135,14 @@ func (s *Server) claimDirectInput(w http.ResponseWriter, r *http.Request, user s
 		ClientInputID: clientID, SubmissionID: strings.TrimSpace(req.SubmissionID),
 		Message: req.Message, Attachments: inputAttachmentsJSON(req),
 	})
+	if errors.Is(err, store.ErrConversationNotFound) {
+		// The chat went, or into the recycle bin, after this submission read
+		// it: nothing was written, so the key stays free for a resend once
+		// the chat is restored.
+		releaseSlot()
+		http.Error(w, "conversation not found", http.StatusNotFound)
+		return nil, true
+	}
 	if err != nil {
 		// The claim may have committed with its acknowledgement lost. No
 		// turn will run under it, so it is released (by its own id — never

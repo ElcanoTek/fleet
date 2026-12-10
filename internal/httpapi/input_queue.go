@@ -13,6 +13,7 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -315,6 +316,12 @@ func (s *Server) handleBusySubmit(w http.ResponseWriter, r *http.Request, user s
 		Message: req.Message, Attachments: attachments, Mode: mode,
 		ViewContext: encodeQueuedViewContext(req),
 	})
+	if errors.Is(err, store.ErrConversationNotFound) {
+		// The chat went, or into the recycle bin, after this submission read
+		// it: nothing was queued.
+		http.Error(w, "conversation not found", http.StatusNotFound)
+		return false
+	}
 	if err != nil {
 		writeInternalError(w, r, err)
 		return false

@@ -229,8 +229,10 @@ view and pinned notes are [ADR-0117](adr/0117-helping-a-chats-people.md)). Opera
   their paused patrols are left as they were, so a restore gives the chat
   back whole. It is restorable for 30 days, then purged. A reply that was
   running is stopped once the chat is in the bin, and the delete is reported
-  done when it has finished; a message sent while the delete runs starts no
-  turn. A failed delete stops nothing.
+  done when it has finished. A message sent while the delete runs waits for
+  it and then starts no turn; one sent to the chat in the bin is answered
+  "conversation not found". A failed delete stops nothing: a message or
+  queued run that waited for it then starts.
 - **Restore.** The chat comes back, with its patrols still paused.
 - **Reading a deleted chat.** A chat in the recycle bin can still be read:
   its detail, history and pinned note on Settings → Chats, and

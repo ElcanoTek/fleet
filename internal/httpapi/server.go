@@ -952,7 +952,7 @@ func (s *Server) registerTurn(convID string, cancel context.CancelFunc) (*turnBu
 // registerTurnFor is registerTurn for a turn run as owner, the chat's owner
 // (a webhook's turn): it is refused while owner's account is being deleted.
 func (s *Server) registerTurnFor(convID, owner string, cancel context.CancelFunc) (*turnBuffer, string, uint64, bool) {
-	buf, turnID, token, ok, _ := s.registerTurnChecked(convID, owner, cancel, nil, nil, "")
+	buf, turnID, token, ok, _, _ := s.registerTurnChecked(convID, owner, cancel, nil, nil, "")
 	return buf, turnID, token, ok
 }
 
@@ -976,7 +976,7 @@ func (s *Server) currentMultiplayerEpoch(convID string) uint64 {
 	return s.multiplayerEpochs[convID]
 }
 
-func (s *Server) registerTurnGated(convID string, cancel context.CancelFunc, steer *steerMailbox, queued *queuedLaunch, submissionID string) (buf *turnBuffer, turnID string, token uint64, ok, swept bool) {
+func (s *Server) registerTurnGated(convID string, cancel context.CancelFunc, steer *steerMailbox, queued *queuedLaunch, submissionID string) (buf *turnBuffer, turnID string, token uint64, ok, swept, deleting bool) {
 	owner := ""
 	if steer != nil {
 		owner = steer.owner
@@ -990,7 +990,12 @@ func (s *Server) registerTurnGated(convID string, cancel context.CancelFunc, ste
 // inflightMu, the lock stopAccountWork reads the running turns under once it
 // has closed the gate, so a turn is either refused here or seen — and
 // cancelled — by that read; none can start in between.
-func (s *Server) registerTurnChecked(convID, owner string, cancel context.CancelFunc, steer *steerMailbox, queued *queuedLaunch, submissionID string) (buf *turnBuffer, turnID string, token uint64, ok, swept bool) {
+//
+// deleting reports a refusal only because a delete of the chat is under way
+// (conversation removal's mark): the launch may wait for the delete to end
+// and try again (awaitConversationRemoval), and that registration's checks
+// decide.
+func (s *Server) registerTurnChecked(convID, owner string, cancel context.CancelFunc, steer *steerMailbox, queued *queuedLaunch, submissionID string) (buf *turnBuffer, turnID string, token uint64, ok, swept, deleting bool) {
 	if s.beforeTurnRegister != nil {
 		s.beforeTurnRegister()
 	}
@@ -1001,23 +1006,30 @@ func (s *Server) registerTurnChecked(convID, owner string, cancel context.Cancel
 	}
 	if s.turnAccountClosed(sender, owner) {
 		s.inflightMu.Unlock()
-		return nil, "", 0, false, true
+		return nil, "", 0, false, true, false
 	}
 	if steer != nil && steer.nonOwner && s.multiplayerEpochs[convID] != steer.mpEpoch {
 		s.inflightMu.Unlock()
-		return nil, "", 0, false, true
+		return nil, "", 0, false, true, false
 	}
 	if steer != nil && steer.ownerChecked && s.ownershipEpochs[convID] != steer.ownerEpoch {
 		s.inflightMu.Unlock()
-		return nil, "", 0, false, true
+		return nil, "", 0, false, true, false
 	}
 	if s.transferring[convID] {
 		s.inflightMu.Unlock()
-		return nil, "", 0, false, true
+		return nil, "", 0, false, true, false
+	}
+	if s.removing[convID] > 0 {
+		// A delete of the chat is under way and has not decided yet: deleting
+		// tells the caller to wait for its outcome rather than drop the
+		// launch, since a delete that fails must refuse nothing (F-72).
+		s.inflightMu.Unlock()
+		return nil, "", 0, false, true, true
 	}
 	if s.removedForTurnLocked(convID, steer) {
 		s.inflightMu.Unlock()
-		return nil, "", 0, false, true
+		return nil, "", 0, false, true, false
 	}
 	// A caller with no admission record (the webhook) made the conversation
 	// itself a moment ago, as its creator. If the chat has changed owner in
@@ -1025,11 +1037,11 @@ func (s *Server) registerTurnChecked(convID, owner string, cancel context.Cancel
 	// chat (docs/CHAT-TRANSFER.md), so it does not start.
 	if steer == nil && s.ownershipEpochs[convID] != 0 {
 		s.inflightMu.Unlock()
-		return nil, "", 0, false, true
+		return nil, "", 0, false, true, false
 	}
 	if queued != nil && s.stopSweepGens[convID] != queued.sweepGen {
 		s.inflightMu.Unlock()
-		return nil, "", 0, false, true
+		return nil, "", 0, false, true, false
 	}
 	inputKey := ""
 	if queued != nil {
@@ -1040,14 +1052,14 @@ func (s *Server) registerTurnChecked(convID, owner string, cancel context.Cancel
 			delete(s.cancelledInputs, inputKeyMark(convID, inputKey))
 			if time.Since(at) <= cancelledInputTTL {
 				s.inflightMu.Unlock()
-				return nil, "", 0, false, true
+				return nil, "", 0, false, true, false
 			}
 		}
 	}
 	prev, hadPrev := s.inflight[convID]
 	if hadPrev && prev.IsRunning() {
 		s.inflightMu.Unlock()
-		return nil, "", 0, false, false
+		return nil, "", 0, false, false, false
 	}
 	if hadPrev {
 		delete(s.inflight, convID)
@@ -1077,7 +1089,7 @@ func (s *Server) registerTurnChecked(convID, owner string, cancel context.Cancel
 	if hadPrev && prev.buf != nil {
 		prev.buf.Finish()
 	}
-	return buf, turnID, token, true, false
+	return buf, turnID, token, true, false, false
 }
 
 // dropTurnOfClosedAccount ends a launch whose turn registerTurnChecked

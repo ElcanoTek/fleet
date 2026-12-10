@@ -35,17 +35,22 @@ import (
 //     auto-submits included. The chat's own delete and the delete by ids then
 //     fail whole, as the store delete would (404, 403); the filtered deletes
 //     go on without it. confirm marks the rest as being deleted and notes the
-//     ones with a turn running, in one inflightMu section: no turn registers
-//     in them from here on (registerTurnChecked reads the mark under the same
-//     lock), so a drained queue row, a message or a patrol run whose turn is
-//     being prepared is refused. A turn that registered before the mark is
-//     among those noted.
-//  4. stopWork: each running turn gets the owner's Stop (beginStopSweep, which
-//     also holds off the queue drain its end would trigger, then the cancel);
-//     everything still queued in the chats (a patrol or timer run waiting its
-//     turn among it) and their auto-submits are cancelled in one statement
+//     ones with a turn that has not finished, in one inflightMu section: no
+//     turn registers in them from here on (registerTurnChecked reads the mark
+//     under the same lock). A drained queue row, a message or a patrol run
+//     whose turn is being prepared waits for the delete's outcome instead
+//     (startTurn, awaitConversationRemoval) and then registers again: refused
+//     as the chat being gone if the delete succeeded, started if it failed. A
+//     turn that registered before the mark is among those noted, and so is
+//     one whose buffer is already sealed but which is still writing its last
+//     rows (its journal backfill, its FinishTurn update).
+//  4. stopWork: each noted chat gets the owner's Stop (beginStopSweep, which
+//     also holds off the queue drain its turn's end would trigger, then the
+//     cancel of a turn still running); everything still queued in the chats
+//     (a patrol or timer run waiting its turn among it) and their
+//     auto-submits are cancelled in one statement
 //     (store.CancelConversationsQueuedWork). Then it waits, up to
-//     conversationRemovalWait, for each stopped turn to finish: a stopped turn
+//     conversationRemovalWait, for each noted turn to finish: a stopped turn
 //     still commits its partial history, journal and spend, and those writes
 //     must land before the rows are deleted, not fail against them.
 //  5. The store deletes the chats.
@@ -64,15 +69,18 @@ import (
 // (beginAdminRemoval: steps 2 and 3 without the ownership re-read), so a
 // message the owner or a participant sent while it ran starts no turn in the
 // deleted chat (F-72). The permanent delete keeps the order above; the move
-// to the bin moves the chat before step 4, so a failed move stops nothing.
+// to the bin moves the chat before step 4, so a failed move stops nothing:
+// what waited for its outcome then starts.
 //
 // Not covered:
 //   - As for the owner's Stop, an approved action already being carried out
 //     (approval_execute.go) runs to its end; a turn it would start afterwards
 //     finds the chat gone.
 //   - A chat that is stopped but then not deleted keeps the stop: its reply,
-//     its queued runs and its auto-submits are cancelled, and a message sent
-//     while the delete ran was refused. That happens when the store delete
+//     its queued runs and its auto-submits are cancelled, and so is an input
+//     accepted before the Stop whose turn waited for the delete's outcome
+//     (the Stop's gate refuses it); a message with no input record starts.
+//     That happens when the store delete
 //     fails, when a chat in a filtered bulk delete was pinned (or otherwise
 //     kept) between the read and the delete, and when a delete by ids answers
 //     403 because one of the chats went in between (a concurrent delete).
@@ -187,8 +195,9 @@ type conversationRemoval struct {
 	ids []string
 	// confirmed is set once the chats are marked as being deleted (confirm).
 	confirmed bool
-	// running names the chats that had a turn running when they were marked.
-	running []string
+	// unfinished names the chats whose turn had not finished when they were
+	// marked: still running, or sealed and still writing its last rows.
+	unfinished []string
 	// swept names the chats whose Stop sweep began (stopWork); end releases
 	// their drain hold.
 	swept []string
@@ -247,7 +256,10 @@ func (r *conversationRemoval) claimUnlessTransferring() bool {
 
 // confirm narrows the delete to owned, the claimed chats still the caller's,
 // releasing the others' claims, and marks the rest as being deleted, noting
-// the ones with a turn running, all in one inflightMu section.
+// the ones with a turn that has not finished, all in one inflightMu section.
+// A turn's buffer is sealed (IsRunning false) before its persister has
+// drained and its FinishTurn update is written, so finishedAt, not
+// IsRunning, says its writes are done (turnFinished).
 func (r *conversationRemoval) confirm(owned []string) {
 	keep := make(map[string]bool, len(owned))
 	for _, id := range owned {
@@ -267,8 +279,8 @@ func (r *conversationRemoval) confirm(owned []string) {
 		}
 		ids = append(ids, id)
 		s.removing[id]++
-		if entry, ok := s.inflight[id]; ok && entry.IsRunning() {
-			r.running = append(r.running, id)
+		if entry, ok := s.inflight[id]; ok && entry.finishedAt.IsZero() {
+			r.unfinished = append(r.unfinished, id)
 		}
 	}
 	r.ids, r.confirmed = ids, true
@@ -284,6 +296,41 @@ func releaseCountLocked(m map[string]int, convID string) {
 	}
 }
 
+// registerTurnOnceDecided is registerTurnGated for a launch (startTurn): when
+// a delete of the chat under way has not decided yet, it waits for the delete
+// to end and registers again. A delete that succeeded then refuses the turn as
+// the chat being gone; one that failed refuses nothing, so an administrator's
+// failed move to the recycle bin loses no input that was being launched
+// (F-72). Past conversationDeleteTimeout the refusal stands.
+func (s *Server) registerTurnOnceDecided(convID string, cancel context.CancelFunc, steer *steerMailbox, gate *queuedLaunch, submissionID string) (buf *turnBuffer, turnID string, token uint64, ok, swept bool) {
+	buf, turnID, token, ok, swept, deleting := s.registerTurnGated(convID, cancel, steer, gate, submissionID)
+	waitUntil := time.Now().Add(conversationDeleteTimeout)
+	for deleting && s.awaitConversationRemoval(convID, waitUntil) {
+		buf, turnID, token, ok, swept, deleting = s.registerTurnGated(convID, cancel, steer, gate, submissionID)
+	}
+	return buf, turnID, token, ok, swept
+}
+
+// awaitConversationRemoval waits, until deadline, for the deletes of convID
+// under way (their marks) to end, and reports whether they did: a launch that
+// registerTurnChecked refused with deleting then registers again.
+func (s *Server) awaitConversationRemoval(convID string, deadline time.Time) bool {
+	tick := time.NewTicker(25 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		s.inflightMu.Lock()
+		marked := s.removing[convID] > 0
+		s.inflightMu.Unlock()
+		if !marked {
+			return true
+		}
+		if !time.Now().Before(deadline) {
+			return false
+		}
+		<-tick.C
+	}
+}
+
 // removalInProgress reports whether the owner or an administrator is
 // deleting convID right now (it is claimed, and perhaps marked).
 func (s *Server) removalInProgress(convID string) bool {
@@ -293,21 +340,24 @@ func (s *Server) removalInProgress(convID string) bool {
 }
 
 // stopWork stops the turns running in the chats, cancels what is queued in
-// them, and waits for the stopped turns to finish (step 4 above).
+// them, and waits for the noted turns to finish (step 4 above).
 func (r *conversationRemoval) stopWork(ctx context.Context) {
 	s := r.s
 	type stoppedTurn struct {
 		convID string
 		token  uint64
 	}
-	var stopped []stoppedTurn
-	for _, id := range r.running {
+	stopped := make([]stoppedTurn, 0, len(r.unfinished))
+	for _, id := range r.unfinished {
 		_, entry, running := s.beginStopSweep(id)
 		r.swept = append(r.swept, id)
 		if running {
 			entry.cancel()
-			stopped = append(stopped, stoppedTurn{id, entry.token})
 		}
+		// Waited for whether it was still running or already sealed: either
+		// way its last writes may still be in flight. A turn gone from the
+		// registry since (entry.token 0) counts as finished.
+		stopped = append(stopped, stoppedTurn{id, entry.token})
 	}
 	s.cancelRemovedConversationsWork(ctx, r.ids)
 	if len(stopped) == 0 {

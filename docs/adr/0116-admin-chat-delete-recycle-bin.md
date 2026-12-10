@@ -90,15 +90,25 @@ workspace back, and started the orphan sweep under it.
 Both now go through the owner's delete lifecycle (`conversation_removal.go`,
 which the owner's delete has used since QA #2102): the chat is claimed, so no
 transfer begins, and marked as being deleted, so no turn registers in it; its
-running turn is stopped and waited for; and once the delete is done this
-server remembers the chat as deleted, so a message admitted before the delete
-is refused (404) instead of starting a turn after it.
+turn that has not finished (still running, or sealed and still writing its
+last rows) is stopped and waited for; and once the delete is done this server
+remembers the chat as deleted, so a message admitted before the delete is
+refused (404) instead of starting a turn after it.
+
+- A turn about to start while a delete is still deciding (a message, or a
+  queued input being launched: a follow-up, a patrol run, an approval's
+  continue) waits for the outcome and then tries again: refused if the chat
+  went, started if the delete failed. This holds for the owner's delete too.
+- The store refuses a new message, queued input or input claim in a chat that
+  is gone or in the recycle bin (404), as every other way of adding an input
+  already did. So nothing is queued in a binned chat for a restore to run,
+  and no refused claim is left for a restore to answer "cancelled".
 
 - **`delete`** keeps its order: the move to the recycle bin comes first, and
   only then is the turn stopped and waited for. A failed move still stops
-  nothing. The stopped turn's last writes land in the tombstoned chat, so a
-  restore gives them back with it. The request is reported done once the
-  turn has finished.
+  nothing, and what waited for its outcome then starts. The stopped turn's
+  last writes land in the tombstoned chat, so a restore gives them back with
+  it. The request is reported done once the turn has finished.
 - **`purge`** now stops and waits **before** the row goes, the owner's order.
   The chat is read first, so a chat already gone stops nothing; but a store
   failure in the delete itself now leaves the chat stopped (its turn, queued
