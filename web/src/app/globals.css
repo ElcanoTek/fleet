@@ -6478,6 +6478,22 @@ select.mcp-server-picker__account-select {
   font-size: 0.8125rem;
   color: var(--color-text-muted);
 }
+/* The zone a repeat names, under its schedule. The cell is nowrap; the zone
+   alone may wrap, after a slash (ZoneName's <wbr>), so a long one does not
+   widen the column. */
+#tasksTable .task-when-zone {
+  display: block;
+  white-space: normal;
+  font-size: 0.8125rem;
+  color: var(--color-text-muted);
+}
+/* Analytics → a top task's repeat badge (RecurrenceBadge). A badge is
+   nowrap; this one follows its cell, so in the pinned column past its width
+   cap it wraps after the dot or a slash of the zone instead of running past
+   the column, and pinning never makes the column wider than it was. */
+.outlier-task-recurrence {
+  white-space: inherit;
+}
 @container (max-width: 62rem) {
   #tasksTable .task-when-sep {
     display: none;

@@ -160,7 +160,8 @@ const SAMPLE_ADMIN_STATS = {
       owner_email: "jeanne@example.com",
       status: "success",
       model: "anthropic/claude-opus-4-6",
-      recurrence: "daily",
+      recurrence: "0 7 * * 1-5",
+      timezone: "America/Argentina/Buenos_Aires",
       iterations: 18,
       prompt_tokens: 450_000,
       completion_tokens: 50_000,
@@ -174,6 +175,8 @@ const SAMPLE_ADMIN_STATS = {
       owner_deleted: true,
       status: "success",
       model: "anthropic/claude-opus-4-6",
+      recurrence: "*/30 * * * *",
+      timezone: "Europe/Prague",
       iterations: 3,
       prompt_tokens: 30_000,
       completion_tokens: 3_000,
@@ -554,10 +557,19 @@ describe("AnalyticsPage", () => {
     const owners = Object.fromEntries(
       within(taskTable)
         .getAllByTestId("outliers-task-row")
-        .map((row) => [row.querySelectorAll("td")[0].textContent, row.querySelectorAll("td")[1].textContent]),
+        .map((row) => [row.querySelector("td a")?.textContent, row.querySelectorAll("td")[1].textContent]),
     );
     expect(owners["Left behind"]).toBe("(deleted account)");
     expect(owners["Keyed intake"]).toBe("(unattributed)");
+    // A repeat names the zone it fires in beside a time of day, and none
+    // beside an interval (cadenceZone.ts).
+    // Its text is the zone as it is, for a person to copy: nothing invisible
+    // between the pieces it may break at.
+    const badges = within(taskTable).getAllByTestId("outlier-task-recurrence");
+    expect(badges.map((b) => b.textContent)).toEqual([
+      "0 7 * * 1-5\u00a0· America/Argentina/Buenos_Aires",
+      "*/30 * * * *",
+    ]);
 
     const userTable = await screen.findByTestId("outliers-user-signals-table");
     const userRow = within(userTable).getByTestId("outliers-user-signal-row");

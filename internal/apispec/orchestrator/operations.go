@@ -927,8 +927,7 @@ var Operations = map[string]apispec.Operation{
 				"projection of a few occurrences per task.", Schema: apispec.Typed("string", "date-time")},
 		},
 		Responses: []apispec.Response{
-			apispec.OK("200", "Upcoming runs, soonest first."),
-			apispec.OK("400", "limit is not an integer in range, or until is not RFC3339.", apispec.JSON(apispec.Object(
+			apispec.OK("200", "Upcoming runs, soonest first.", apispec.JSON(apispec.Object(
 				apispec.Prop("upcoming", apispec.ArrayOf(apispec.Object(
 					apispec.Prop("task_id", apispec.Typed("string")),
 					apispec.Prop("name", apispec.Typed("string")),
@@ -938,10 +937,18 @@ var Operations = map[string]apispec.Operation{
 					}),
 					apispec.Prop("prompt", apispec.Typed("string")),
 					apispec.Prop("recurrence", apispec.Typed("string")),
+					apispec.Prop("timezone", &apispec.Schema{
+						Type: "string",
+						Description: "A recurring run's IANA zone: the one its recurrence is read and fired in " +
+							"(the task's own zone; the server's location if that zone no longer loads). An " +
+							"inline CRON_TZ= prefix in recurrence overrides it, as it does for the scheduler. " +
+							"Omitted for a one-shot run.",
+					}),
 					apispec.Prop("next_run", apispec.Typed("string", "date-time")),
 					apispec.Prop("recurring", apispec.Typed("boolean")),
 				))),
 			))),
+			apispec.RefResponse("400", "Error"),
 		},
 	},
 	"GET /admin/pipeline-metrics": {

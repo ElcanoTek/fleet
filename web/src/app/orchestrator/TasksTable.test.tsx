@@ -135,6 +135,31 @@ describe("TasksTable SLA badge (#274)", () => {
     expect(screen.queryByText(/0 9 \* \* 6,0/)).toBeNull();
   });
 
+  // A repeat fires at its time in its own zone (or its cron's CRON_TZ=
+  // prefix), so the board names that zone beside a time of day, as every
+  // patrol surface does (cadenceZone.ts); an interval names none.
+  it("names the zone a repeat at a set time of day fires in, and none for an interval", () => {
+    const prague: Task = { ...baseTask, id: "p", recurrence: "0 10 * * *", timezone: "Europe/Prague" };
+    const tokyo: Task = { ...baseTask, id: "t", recurrence: "CRON_TZ=Asia/Tokyo 30 7 * * 1-5", timezone: "UTC" };
+    const every: Task = { ...baseTask, id: "e", recurrence: "*/15 * * * *", timezone: "Europe/Prague" };
+    renderWithTasks([prague, tokyo, every]);
+    // The table: the zone on its own line under the schedule, and the cell
+    // read as one line; the exact cron stays in its title.
+    expect(screen.getAllByTestId("task-schedule-zone").map((z) => z.textContent)).toEqual([
+      " · Europe/Prague",
+      " · Asia/Tokyo",
+    ]);
+    const cell = screen.getAllByTestId("task-schedule-zone")[1].closest("td");
+    expect(cell?.textContent).toBe("🔄 7:30 AM · Mon–Fri · Asia/Tokyo");
+    expect(cell?.getAttribute("title")).toBe("CRON_TZ=Asia/Tokyo 30 7 * * 1-5");
+    // The phone card: the same label on one line.
+    expect(screen.getAllByTestId("task-card-schedule").map((s) => s.textContent)).toEqual([
+      "🔄 10:00 AM · Daily · Europe/Prague",
+      "🔄 7:30 AM · Mon–Fri · Asia/Tokyo",
+      "🔄 Every 15 minutes",
+    ]);
+  });
+
   // On a narrow window the table is wider than its card. jsdom performs no
   // layout, so the box's scroll metrics are stubbed.
   it("becomes a labelled, focusable scroll region and shades the edge with hidden columns", () => {

@@ -299,6 +299,33 @@ func TestListTasks_TableOutput(t *testing.T) {
 	}
 }
 
+// TestListTasks_ScheduleNamesItsZone: a cron is a different time of day in
+// every zone, so the SCHEDULE column names the one the task fires in, as
+// `fleet patrol list` does for a patrol. A cron whose CRON_TZ= prefix already
+// names its zone (which wins over the task's) prints as written.
+func TestListTasks_ScheduleNamesItsZone(t *testing.T) {
+	t.Parallel()
+
+	st := &fakeTaskListStore{
+		tasks: []*models.Task{
+			{ID: uuid.New(), Name: "prague", Status: models.TaskStatusScheduled, Recurrence: "0 10 * * *", Timezone: "Europe/Prague"},
+			{ID: uuid.New(), Name: "inline", Status: models.TaskStatusScheduled, Recurrence: "CRON_TZ=Asia/Tokyo 0 9 * * 1-5", Timezone: "UTC"},
+		},
+		total: 2,
+	}
+	var buf, notes bytes.Buffer
+	if err := listTasks(st, &buf, &notes, "", 50, false); err != nil {
+		t.Fatal(err)
+	}
+	out := buf.String()
+	if !strings.Contains(out, "0 10 * * * Europe/Prague") {
+		t.Errorf("the schedule should name the task's zone; got:\n%s", out)
+	}
+	if !strings.Contains(out, "CRON_TZ=Asia/Tokyo 0 9 * * 1-5") || strings.Contains(out, "1-5 UTC") {
+		t.Errorf("a CRON_TZ= cron should print as written, without the task's zone; got:\n%s", out)
+	}
+}
+
 // TestListTasks_StatusQualifiedByRunOutcome: a Blocked run lists as
 // "success (blocked)", not a plain success.
 func TestListTasks_StatusQualifiedByRunOutcome(t *testing.T) {

@@ -349,6 +349,21 @@ func TestDigestBudget(t *testing.T) {
 	}
 }
 
+// The digest a discussion opens with names the zone a recurring task's cron
+// fires in: the same cron is a different time of day in every zone, and the
+// assistant is asked about the run. A CRON_TZ= cron already names its own.
+func TestDigestNamesTheRecurrenceZone(t *testing.T) {
+	str := func(s string) *string { return &s }
+	d := formatDigest(discussTask{ID: "t", Recurrence: str("0 10 * * *"), Timezone: str("Europe/Prague")}, discussLog{})
+	if !strings.Contains(d, "- Recurrence: 0 10 * * * (time zone Europe/Prague)\n") {
+		t.Fatalf("digest should name the zone:\n%s", d)
+	}
+	d = formatDigest(discussTask{ID: "t", Recurrence: str("CRON_TZ=Asia/Tokyo 0 9 * * *"), Timezone: str("UTC")}, discussLog{})
+	if !strings.Contains(d, "- Recurrence: CRON_TZ=Asia/Tokyo 0 9 * * *\n") {
+		t.Fatalf("a CRON_TZ= cron should be given as written:\n%s", d)
+	}
+}
+
 // A scheduled run's transcript routinely exceeds a JSON envelope; Discuss
 // reads it whole (a truncated body would be invalid JSON and a 502).
 func TestDiscussReadsLargeRuns(t *testing.T) {

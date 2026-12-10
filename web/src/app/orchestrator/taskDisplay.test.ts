@@ -12,6 +12,7 @@ import {
   blockedReason,
   promptName,
   scheduleLabel,
+  scheduleParts,
   scheduleStoppedReason,
   scheduleTitle,
   taskRunLabel,
@@ -44,6 +45,34 @@ describe("schedule display of a stopped schedule (ADR-0073)", () => {
     expect(scheduleTitle(recurring)).toBe("0 9 * * 6,0");
     expect(scheduleLabel(recurring)).toMatch(/^🔄 /);
     expect(scheduleStoppedReason({ id: "t2", recurrence_parked_at: "2026-09-01T00:00:00Z" })).toBeNull();
+  });
+});
+
+describe("the zone a repeat names", () => {
+  it.each([
+    // A time of day names the zone it fires in: the task's own...
+    [{ recurrence: "0 10 * * *", timezone: "Europe/Prague" }, "🔄 10:00 AM · Daily · Europe/Prague"],
+    [{ recurrence: "0 9 * * 1-5", timezone: "UTC" }, "🔄 9:00 AM · Mon–Fri · UTC"],
+    // ...or the one its cron's CRON_TZ=/TZ= prefix names, which the scheduler
+    // fires it in whatever the task's own zone is.
+    [{ recurrence: "CRON_TZ=Asia/Tokyo 30 7 * * 1-5", timezone: "UTC" }, "🔄 7:30 AM · Mon–Fri · Asia/Tokyo"],
+    [{ recurrence: "TZ=America/Argentina/Buenos_Aires 0 8 1 * *", timezone: "UTC" }, "🔄 At 08:00, on the 1st of the month · America/Argentina/Buenos_Aires"],
+    // A descriptor the describer cannot word shows as written, zone and all.
+    [{ recurrence: "@daily", timezone: "Europe/Prague" }, "🔄 @daily · Europe/Prague"],
+    // An interval reads the same everywhere and names none.
+    [{ recurrence: "*/15 * * * *", timezone: "Europe/Prague" }, "🔄 Every 15 minutes"],
+    [{ recurrence: "CRON_TZ=Asia/Tokyo @hourly", timezone: "UTC" }, "🔄 @hourly"],
+    // A server that sent no zone: no zone is claimed.
+    [{ recurrence: "0 10 * * *" }, "🔄 10:00 AM · Daily"],
+  ])("%j reads %j", (fields, want) => {
+    expect(scheduleLabel({ id: "z", ...fields })).toBe(want);
+  });
+
+  it("names none for a one-off, which is a moment in the viewer's own zone, or a stopped schedule", () => {
+    expect(scheduleParts({ id: "o", scheduled_for: "2026-12-01T16:00:00Z", timezone: "Europe/Prague" }).zone).toBe("");
+    expect(
+      scheduleParts({ id: "s", recurrence: "0 10 * * *", timezone: "Europe/Prague", recurrence_parked_at: "2026-12-01T00:00:00Z" }),
+    ).toEqual({ label: "⏹ Schedule stopped", zone: "" });
   });
 });
 

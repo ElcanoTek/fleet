@@ -227,10 +227,18 @@ func excerpt(s string) string {
 }
 
 // taskSchedule renders the cadence column: the cron recurrence when set,
-// otherwise the one-shot scheduled_for instant, otherwise "-".
+// followed by the zone it fires in, otherwise the one-shot scheduled_for
+// instant (in UTC, marked Z), otherwise "-". The zone is the task's own, as
+// `fleet patrol list` prints a patrol's ("0 9 * * 1-5 Europe/Prague"): the
+// same cron is a different time of day in every zone. A cron with an inline
+// CRON_TZ=/TZ= prefix already names the zone it fires in, which wins over
+// the task's, so it prints as written.
 func taskSchedule(t *models.Task) string {
 	if t.Recurrence != "" {
-		return t.Recurrence
+		if strings.HasPrefix(t.Recurrence, "CRON_TZ=") || strings.HasPrefix(t.Recurrence, "TZ=") || t.Timezone == "" {
+			return t.Recurrence
+		}
+		return t.Recurrence + " " + t.Timezone
 	}
 	if t.ScheduledFor != nil {
 		return t.ScheduledFor.UTC().Format("2006-01-02 15:04Z")

@@ -207,7 +207,9 @@ function adminStats(names: Names) {
     owner_email: names.email,
     status: "completed",
     model: names.model,
-    recurrence: "daily",
+    // A repeat at a time of day names its zone in the badge; the longest one.
+    recurrence: "30 7 * * 1-5",
+    timezone: "America/Argentina/Buenos_Aires",
     iterations: 12_345,
     prompt_tokens: 123_456_789,
     completion_tokens: 9_876_543,

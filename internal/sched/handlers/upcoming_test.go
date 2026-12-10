@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -52,6 +53,48 @@ func TestProjectRuns_RecurringHonorsTimezone(t *testing.T) {
 	got := runs[0].NextRun.In(loc)
 	if got.Hour() != 9 {
 		t.Fatalf("expected 09:00 in New York, got %02d:00 (%v)", got.Hour(), got)
+	}
+}
+
+// A run's time is shown in the viewer's zone, so the page names the zone its
+// cadence is read in beside it: the zone the projection (and the scheduler)
+// used, which is the server's location for a task zone that no longer loads.
+// A one-shot names none.
+func TestProjectRuns_NamesTheZoneTheCronIsReadIn(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, 7, 1, 0, 0, 0, 0, time.UTC)
+	server, err := time.LoadLocation("Asia/Tokyo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ zone, want string }{
+		{"Europe/Prague", "Europe/Prague"},
+		{"UTC", "UTC"},
+		{"", "Asia/Tokyo"},
+		{"Not/AZone", "Asia/Tokyo"},
+	} {
+		runs := projectRuns(&models.Task{ID: uuid.New(), Recurrence: "0 10 * * *", Timezone: tc.zone}, now, time.Time{}, server)
+		if len(runs) == 0 {
+			t.Fatalf("zone %q: expected occurrences", tc.zone)
+		}
+		for _, r := range runs {
+			if r.Timezone != tc.want {
+				t.Fatalf("zone %q: run names %q, want %q", tc.zone, r.Timezone, tc.want)
+			}
+		}
+	}
+	future := now.Add(time.Hour)
+	one := projectRuns(&models.Task{ID: uuid.New(), ScheduledFor: &future, Timezone: "Europe/Prague"}, now, time.Time{}, server)
+	if len(one) != 1 || one[0].Timezone != "" {
+		t.Fatalf("a one-shot run names no zone: %+v", one)
+	}
+	body, err := json.Marshal(one[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(body), `"timezone"`) {
+		t.Fatalf("a one-shot run's JSON carries a timezone: %s", body)
 	}
 }
 

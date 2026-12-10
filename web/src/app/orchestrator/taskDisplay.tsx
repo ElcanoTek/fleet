@@ -7,6 +7,7 @@ import {
   describeCronExpression,
   describeCronExpressionShort,
 } from "@/app/shared/lib/cron";
+import { cadenceZone, cronInZone } from "@/app/shared/lib/cadenceZone";
 
 // Shared task-display helpers for the Operations Center. These produce the
 // exact labels the Recent Tasks table shows, so the log modal's task summary
@@ -159,19 +160,34 @@ export function scheduleTitle(task: Task): string | undefined {
   return task.recurrence || undefined;
 }
 
-export function scheduleLabel(task: Task): string {
-  if (scheduleStoppedReason(task)) return tr("⏹ Schedule stopped");
+// scheduleParts is a task's schedule as the board shows it: the label, and
+// the zone to name beside it. A repeat that fires at a set time of day names
+// the zone it fires in, the task's own or its cron's CRON_TZ= prefix
+// (cronInZone), by the rule every patrol surface follows
+// (shared/lib/cadenceZone.ts): "9:00 AM · Mon–Fri" in Europe/Prague is 3:00
+// AM in New York. An interval ("Every 15 minutes") names none. A one-off's
+// time is a moment, shown in the viewer's own zone like every other time on
+// the board, so it names none either; nor does a stopped schedule, or a row
+// from a server that sent no zone.
+export function scheduleParts(task: Task): { label: string; zone: string } {
+  if (scheduleStoppedReason(task)) return { label: tr("⏹ Schedule stopped"), zone: "" };
   if (task.recurrence) {
     // Compact plain English, not raw cron ("9:00 AM · Sat, Sun", not
     // "0 9 * * 6,0"), falling back to the verbose description and then the
-    // raw expression; the exact cron stays in the cell's title.
-    const described =
-      describeCronExpressionShort(task.recurrence) ||
-      describeCronExpression(task.recurrence);
-    return `🔄 ${described || task.recurrence}`;
+    // expression itself; the exact cron stays in the cell's title.
+    const { cron, timezone } = cronInZone(task.recurrence, task.timezone);
+    const described = describeCronExpressionShort(cron) || describeCronExpression(cron);
+    return { label: `🔄 ${described || cron}`, zone: cadenceZone(cron, timezone) };
   }
-  if (task.scheduled_for) return `⏰ ${formatTimeFirst(task.scheduled_for)}`;
-  return "-";
+  if (task.scheduled_for) return { label: `⏰ ${formatTimeFirst(task.scheduled_for)}`, zone: "" };
+  return { label: "-", zone: "" };
+}
+
+// scheduleLabel is the schedule on one line, as the phone card and the task
+// summary show it: "🔄 9:00 AM · Mon–Fri · Europe/Prague".
+export function scheduleLabel(task: Task): string {
+  const { label, zone } = scheduleParts(task);
+  return zone ? `${label} · ${zone}` : label;
 }
 
 // slaBadge returns {label, tone} when a task carries SLA state worth surfacing

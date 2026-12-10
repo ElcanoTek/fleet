@@ -414,6 +414,9 @@ export type UpcomingRun = {
   title?: string;
   prompt: string;
   recurrence?: string;
+  // The task's own zone, the one its recurrence fires in unless the cron
+  // carries a CRON_TZ= prefix (cronInZone). Older servers omit it.
+  timezone?: string;
   next_run: string;
   recurring: boolean;
 };

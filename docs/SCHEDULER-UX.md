@@ -36,6 +36,7 @@ Response shape:
       "name": "daily-report",
       "prompt": "summarize yesterday's sales",
       "recurrence": "0 9 * * *",
+      "timezone": "America/New_York",
       "next_run": "2026-07-02T09:00:00-04:00",
       "recurring": true
     }
@@ -43,10 +44,20 @@ Response shape:
 }
 ```
 
+`timezone` (recurring runs only) is the zone the projection read the cron in:
+the task's own, or the server's location when that zone no longer loads
+(`storage.TaskLocation`). A cron with an inline `CRON_TZ=` prefix fires in the
+prefix's zone instead, as it does for the scheduler; clients read it from
+`recurrence` (`cronInZone` in `web/src/app/shared/lib/cadenceZone.ts`).
+
 The web **Operations Center → Upcoming** tab renders this grouped by calendar
 day (Today / Tomorrow / weekday-date), each row showing the local time, the task
 name (falling back to a prompt preview), and a schedule chip (a human cron
-description for recurring, "One-time" for a one-shot).
+description for recurring, "One-time" for a one-shot). The row's time is in the
+viewer's zone and the cadence in the task's, so the chip names the task's zone
+beside a cadence at a time of day ("At 09:00 · Europe/Prague"), by the rule in
+[TASK-SCHEDULE-UX.md](TASK-SCHEDULE-UX.md#the-zone-beside-a-tasks-schedule); a
+cron the describer cannot word shows as written rather than as an empty chip.
 
 ## Recurring context carry
 
