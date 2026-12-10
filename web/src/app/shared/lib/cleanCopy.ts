@@ -113,6 +113,20 @@ const VOID_ALLOWED_TAGS = new Set(["br", "hr"]);
 
 const ALLOWED_LINK_PROTOCOLS = new Set(["http:", "https:", "mailto:"]);
 
+const INLINE_ANCESTOR_TAGS = new Set([
+  "a",
+  "strong",
+  "b",
+  "em",
+  "i",
+  "u",
+  "s",
+  "del",
+  "code",
+  "sub",
+  "sup",
+]);
+
 function shouldSkipElement(el: Element): boolean {
   const tag = el.tagName.toLowerCase();
   if (SKIP_TAGS.has(tag)) return true;
@@ -170,6 +184,28 @@ function hasNonWhitespaceContent(nodes: Node[]): boolean {
   return false;
 }
 
+function buildCodeBlock(text: string, doc: Document): HTMLElement {
+  const pre = doc.createElement("pre");
+  const code = doc.createElement("code");
+  code.textContent = text;
+  pre.appendChild(code);
+  return pre;
+}
+
+function extractDiffLineText(el: Element): string {
+  const type = el.getAttribute("data-diff-line-type");
+  const body = el.querySelector(".diff-line-body") ?? el;
+  const clone = body.cloneNode(true) as Element;
+  for (const sr of Array.from(clone.querySelectorAll(".sr-only, [aria-hidden='true']"))) {
+    sr.remove();
+  }
+  const rawBody = (clone.textContent ?? "").replace(/\u200b/g, "");
+  if (type === "addition") return `+${rawBody}`;
+  if (type === "deletion") return `-${rawBody}`;
+  if (type === "context") return ` ${rawBody}`;
+  return rawBody;
+}
+
 function sanitizeNode(node: Node, doc: Document, insideBlockText: boolean): Node[] {
   if (node.nodeType === Node.TEXT_NODE) {
     const text = node.textContent ?? "";
@@ -181,6 +217,18 @@ function sanitizeNode(node: Node, doc: Document, insideBlockText: boolean): Node
 
   const el = node as Element;
   const tag = el.tagName.toLowerCase();
+
+  // Preserve unified diff markers (`+`/`-`/`@@`) from DiffBlock wrappers so
+  // rich-text pastes keep additions and deletions distinguishable.
+  if (el.hasAttribute("data-copy-diff")) {
+    const rawDiff = el.getAttribute("data-copy-diff") ?? "";
+    return rawDiff.length > 0 ? [buildCodeBlock(rawDiff, doc)] : [];
+  }
+
+  // Partial selections of individual diff rows inside a DiffBlock.
+  if (el.hasAttribute("data-diff-line-type")) {
+    return [doc.createTextNode(`${extractDiffLineText(el)}\n`)];
+  }
 
   if (tag === "input") {
     if (el.getAttribute("type")?.toLowerCase() === "checkbox") {
@@ -212,6 +260,18 @@ function sanitizeNode(node: Node, doc: Document, insideBlockText: boolean): Node
     sanitizedChildren.push(...sanitizeNode(child, doc, nextInsideBlockText));
   }
 
+  // Structural table cells must be preserved even when empty so subsequent
+  // cells in the same row do not shift under the wrong column header.
+  if (tag === "td" || tag === "th") {
+    const cleanCell = doc.createElement(tag);
+    const colspan = el.getAttribute("colspan");
+    const rowspan = el.getAttribute("rowspan");
+    if (isPositiveIntAboveOne(colspan)) cleanCell.setAttribute("colspan", colspan);
+    if (isPositiveIntAboveOne(rowspan)) cleanCell.setAttribute("rowspan", rowspan);
+    for (const c of sanitizedChildren) cleanCell.appendChild(c);
+    return [cleanCell];
+  }
+
   if (!hasNonWhitespaceContent(sanitizedChildren)) {
     return [];
   }
@@ -233,12 +293,6 @@ function sanitizeNode(node: Node, doc: Document, insideBlockText: boolean): Node
       const start = el.getAttribute("start");
       if (isPositiveIntAboveOne(start)) cleanEl.setAttribute("start", start);
     }
-    if (tag === "td" || tag === "th") {
-      const colspan = el.getAttribute("colspan");
-      const rowspan = el.getAttribute("rowspan");
-      if (isPositiveIntAboveOne(colspan)) cleanEl.setAttribute("colspan", colspan);
-      if (isPositiveIntAboveOne(rowspan)) cleanEl.setAttribute("rowspan", rowspan);
-    }
     for (const c of sanitizedChildren) cleanEl.appendChild(c);
     return [cleanEl];
   }
@@ -255,7 +309,105 @@ function sanitizeNode(node: Node, doc: Document, insideBlockText: boolean): Node
   return sanitizedChildren;
 }
 
-function wrapOrphanedStructure(container: HTMLElement, ancestor: Node | null, doc: Document): void {
+function computePartialOrderedListStart(listAncestor: Element, range: Range | null): number {
+  const baseAttr = Number.parseInt(listAncestor.getAttribute("start") ?? "1", 10);
+  const baseStart = Number.isFinite(baseAttr) && baseAttr > 0 ? baseAttr : 1;
+  if (!range) return baseStart;
+
+  let firstLi: Element | null = null;
+  if (range.startContainer === listAncestor) {
+    let node: ChildNode | null = listAncestor.childNodes[range.startOffset] ?? null;
+    while (node && (node.nodeType !== Node.ELEMENT_NODE || (node as Element).tagName.toLowerCase() !== "li")) {
+      node = node.nextSibling;
+    }
+    if (node && node.nodeType === Node.ELEMENT_NODE) {
+      firstLi = node as Element;
+    }
+  } else {
+    const startEl =
+      range.startContainer.nodeType === Node.ELEMENT_NODE
+        ? (range.startContainer as Element)
+        : range.startContainer.parentElement;
+    let cur = startEl?.closest("li") ?? null;
+    while (cur && cur.parentElement !== listAncestor) {
+      cur = cur.parentElement?.closest("li") ?? null;
+    }
+    firstLi = cur;
+  }
+
+  if (!firstLi) return baseStart;
+
+  let preceding = 0;
+  let sib = firstLi.previousElementSibling;
+  while (sib) {
+    if (sib.tagName.toLowerCase() === "li") preceding += 1;
+    sib = sib.previousElementSibling;
+  }
+  return baseStart + preceding;
+}
+
+function wrapSemanticAncestors(container: HTMLElement, ancestor: Node | null, doc: Document): void {
+  if (!ancestor || container.childNodes.length === 0) return;
+  const startEl =
+    ancestor.nodeType === Node.ELEMENT_NODE
+      ? (ancestor as Element)
+      : ancestor.parentElement;
+  if (!startEl) return;
+
+  // If the selection is inside a DiffBlock's rows, wrap the extracted diff
+  // lines in a clean <pre><code> block.
+  if (startEl.closest(".diff-block-body") && !container.querySelector("pre")) {
+    const text = (container.textContent ?? "").replace(/\n$/, "");
+    if (text) {
+      container.replaceChildren(buildCodeBlock(text, doc));
+    }
+    return;
+  }
+
+  // Only wrap when the selection itself does not already contain block tags
+  // (e.g. selecting a phrase inside <a>, <strong>, <em>, <code>, <pre><code>).
+  if (hasBlockChild(Array.from(container.childNodes))) return;
+
+  const ancestorsToWrap: Element[] = [];
+  let cur: Element | null = startEl;
+  while (cur) {
+    const tag = cur.tagName.toLowerCase();
+    if (INLINE_ANCESTOR_TAGS.has(tag)) {
+      ancestorsToWrap.push(cur);
+    } else if (tag === "pre") {
+      ancestorsToWrap.push(cur);
+      break;
+    } else if (BLOCK_TAGS.has(tag) || UNWRAPPED_BLOCK_TAGS.has(tag)) {
+      break;
+    }
+    cur = cur.parentElement;
+  }
+
+  if (ancestorsToWrap.length === 0) return;
+
+  for (const anc of ancestorsToWrap) {
+    const tag = anc.tagName.toLowerCase();
+    if (tag === "a") {
+      const safeHref = resolveSafeHref(anc.getAttribute("href"));
+      if (!safeHref) continue;
+      const cleanA = doc.createElement("a");
+      cleanA.setAttribute("href", safeHref);
+      while (container.firstChild) cleanA.appendChild(container.firstChild);
+      container.appendChild(cleanA);
+      continue;
+    }
+    const wrapper = doc.createElement(tag);
+    while (container.firstChild) wrapper.appendChild(container.firstChild);
+    container.appendChild(wrapper);
+  }
+}
+
+function wrapOrphanedStructure(
+  container: HTMLElement,
+  ancestor: Node | null,
+  range: Range | null,
+  doc: Document,
+): void {
   const elements = Array.from(container.children);
   if (elements.length === 0) return;
 
@@ -270,8 +422,8 @@ function wrapOrphanedStructure(container: HTMLElement, ancestor: Node | null, do
     const listTag = listAncestor?.tagName.toLowerCase() === "ol" ? "ol" : "ul";
     const list = doc.createElement(listTag);
     if (listTag === "ol" && listAncestor) {
-      const start = listAncestor.getAttribute("start");
-      if (isPositiveIntAboveOne(start)) list.setAttribute("start", start);
+      const effectiveStart = computePartialOrderedListStart(listAncestor, range);
+      if (effectiveStart > 1) list.setAttribute("start", String(effectiveStart));
     }
     while (container.firstChild) list.appendChild(container.firstChild);
     container.appendChild(list);
@@ -342,26 +494,63 @@ function serializePlainText(root: Node): string {
     for (const child of Array.from(list.children)) {
       if (child.tagName.toLowerCase() !== "li") continue;
       const marker = isOrdered ? `${idx}. ` : "- ";
+      const continuationIndent = `${indent}${" ".repeat(marker.length)}`;
       idx += 1;
 
-      const inlineParts: string[] = [];
-      const nestedLists: string[] = [];
+      let markerEmitted = false;
+      let inlineBuf = "";
+
+      const emitTextLine = (raw: string) => {
+        const text = raw.trim();
+        if (!text) return;
+        const prefix = markerEmitted ? continuationIndent : `${indent}${marker}`;
+        markerEmitted = true;
+        lines.push(`${prefix}${text}`);
+      };
+
+      const flushInline = () => {
+        if (inlineBuf.length > 0) {
+          emitTextLine(inlineBuf);
+          inlineBuf = "";
+        }
+      };
+
+      // Walk list-item children in DOM order so text before, between, and
+      // after nested lists preserves its original sequence and block breaks.
       for (const liChild of Array.from(child.childNodes)) {
-        if (
-          liChild.nodeType === Node.ELEMENT_NODE &&
-          ((liChild as Element).tagName.toLowerCase() === "ul" ||
-            (liChild as Element).tagName.toLowerCase() === "ol")
-        ) {
-          nestedLists.push(serializeList(liChild as Element, depth + 1));
+        if (liChild.nodeType === Node.TEXT_NODE) {
+          inlineBuf += liChild.textContent ?? "";
+          continue;
+        }
+        if (liChild.nodeType !== Node.ELEMENT_NODE) continue;
+        const liEl = liChild as Element;
+        const liTag = liEl.tagName.toLowerCase();
+        if (liTag === "ul" || liTag === "ol") {
+          flushInline();
+          const nested = serializeList(liEl, depth + 1);
+          if (nested) {
+            if (!markerEmitted) {
+              lines.push(`${indent}${marker}`.trimEnd());
+              markerEmitted = true;
+            }
+            lines.push(nested);
+          }
+        } else if (BLOCK_TAGS.has(liTag)) {
+          flushInline();
+          const blockText =
+            liTag === "table"
+              ? serializeTable(liEl)
+              : liTag === "pre"
+                ? (liEl.textContent ?? "").replace(/\n$/, "")
+                : liTag === "blockquote"
+                  ? serializePlainText(liEl)
+                  : serializeInline(liEl);
+          emitTextLine(blockText);
         } else {
-          inlineParts.push(serializeInline(liChild));
+          inlineBuf += serializeInline(liEl);
         }
       }
-      const itemText = inlineParts.join("").trim();
-      if (itemText) lines.push(`${indent}${marker}${itemText}`);
-      for (const nested of nestedLists) {
-        if (nested) lines.push(nested);
-      }
+      flushInline();
     }
     return lines.join("\n");
   };
@@ -443,14 +632,23 @@ function serializePlainText(root: Node): string {
   return blocks.join("\n\n");
 }
 
-function buildSanitizedContainer(fragment: DocumentFragment, ancestor: Node | null, doc: Document): HTMLElement {
+function buildSanitizedContainer(
+  fragment: DocumentFragment,
+  ancestor: Node | null,
+  range: Range | null,
+  doc: Document,
+  restoreAncestors: boolean,
+): HTMLElement {
   const container = doc.createElement("div");
   for (const child of Array.from(fragment.childNodes)) {
     for (const clean of sanitizeNode(child, doc, false)) {
       container.appendChild(clean);
     }
   }
-  wrapOrphanedStructure(container, ancestor, doc);
+  wrapOrphanedStructure(container, ancestor, range, doc);
+  if (restoreAncestors) {
+    wrapSemanticAncestors(container, ancestor, doc);
+  }
   return container;
 }
 
@@ -465,7 +663,7 @@ export function serializeElementForClipboard(element: Element): string | null {
   for (const child of Array.from(element.childNodes)) {
     fragment.appendChild(child.cloneNode(true));
   }
-  const container = buildSanitizedContainer(fragment, element, doc);
+  const container = buildSanitizedContainer(fragment, element, null, doc, false);
   if (!hasRichFormatting(container)) return null;
   const html = container.innerHTML.trim();
   return html.length > 0 ? html : null;
@@ -483,18 +681,30 @@ export function buildCleanClipboardPayload(
   if (selection.isCollapsed || selection.rangeCount === 0) return null;
 
   const fragment = doc.createDocumentFragment();
+  let firstRange: Range | null = null;
   let commonAncestor: Node | null = null;
+  let nonCollapsedRanges = 0;
 
   for (let i = 0; i < selection.rangeCount; i++) {
     const range = selection.getRangeAt(i);
     if (range.collapsed) continue;
-    if (i === 0) commonAncestor = range.commonAncestorContainer;
+    nonCollapsedRanges += 1;
+    if (!firstRange) {
+      firstRange = range;
+      commonAncestor = range.commonAncestorContainer;
+    }
     fragment.appendChild(range.cloneContents());
   }
 
   if (fragment.childNodes.length === 0) return null;
 
-  const container = buildSanitizedContainer(fragment, commonAncestor, doc);
+  const container = buildSanitizedContainer(
+    fragment,
+    commonAncestor,
+    nonCollapsedRanges === 1 ? firstRange : null,
+    doc,
+    nonCollapsedRanges === 1,
+  );
   const plain = serializePlainText(container);
   if (!plain) return null;
 

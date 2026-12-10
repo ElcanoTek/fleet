@@ -283,4 +283,152 @@ describe("cleanCopy", () => {
     richWrap.append(h2, p2);
     expect(serializeElementForClipboard(richWrap)).toBe("<h2>Summary</h2><p>Ready to launch.</p>");
   });
+
+  it("preserves empty table cells so values do not shift under the wrong header", () => {
+    const table = document.createElement("table");
+    const tbody = document.createElement("tbody");
+    const tr = document.createElement("tr");
+    const emptyTd = document.createElement("td");
+    const valTd = document.createElement("td");
+    valTd.textContent = "42";
+    tr.append(emptyTd, valTd);
+    tbody.appendChild(tr);
+    table.appendChild(tbody);
+    document.body.appendChild(table);
+
+    const payload = buildCleanClipboardPayload(selectNodeContents(table));
+    expect(payload).toEqual({
+      plain: "\t42",
+      html: "<table><tbody><tr><td></td><td>42</td></tr></tbody></table>",
+    });
+  });
+
+  it("restores enclosing semantic ancestors for selections inside a link or bold span", () => {
+    const reportUrl = "https://example.com/report";
+    const p = document.createElement("p");
+    const strong = document.createElement("strong");
+    const link = document.createElement("a");
+    link.setAttribute("href", reportUrl);
+    link.textContent = "quarterly report";
+    strong.appendChild(link);
+    p.appendChild(strong);
+    document.body.appendChild(p);
+
+    const textNode = link.firstChild!;
+    const range = document.createRange();
+    range.setStart(textNode, 0);
+    range.setEnd(textNode, 9); // "quarterly"
+    const sel = window.getSelection()!;
+    sel.removeAllRanges();
+    sel.addRange(range);
+
+    const payload = buildCleanClipboardPayload(sel);
+    expect(payload).toEqual({
+      plain: "quarterly",
+      html: '<strong><a href="https://example.com/report">quarterly</a></strong>',
+    });
+  });
+
+  it("offsets ordered-list start when copying a slice after the first item", () => {
+    const ol = document.createElement("ol");
+    ol.setAttribute("start", "3");
+    const li1 = document.createElement("li");
+    li1.textContent = "Third";
+    const li2 = document.createElement("li");
+    li2.textContent = "Fourth";
+    const li3 = document.createElement("li");
+    li3.textContent = "Fifth";
+    ol.append(li1, li2, li3);
+    document.body.appendChild(ol);
+
+    const range = document.createRange();
+    range.setStartBefore(li2);
+    range.setEndAfter(li3);
+    const sel = window.getSelection()!;
+    sel.removeAllRanges();
+    sel.addRange(range);
+
+    const payload = buildCleanClipboardPayload(sel);
+    expect(payload).toEqual({
+      plain: "4. Fourth\n5. Fifth",
+      html: '<ol start="4"><li>Fourth</li><li>Fifth</li></ol>',
+    });
+  });
+
+  it("preserves unified diff markers in both full reply copies and partial diff selections", () => {
+    const wrap = document.createElement("div");
+    const diff = document.createElement("div");
+    diff.className = "diff-block-wrapper";
+    diff.setAttribute("data-copy-diff", "@@ -1,2 +1,2 @@\n-old line\n+new line");
+    const body = document.createElement("div");
+    body.className = "diff-block-body";
+
+    const delRow = document.createElement("div");
+    delRow.className = "diff-line diff-line-deletion";
+    delRow.setAttribute("data-diff-line-type", "deletion");
+    const delGutter = document.createElement("span");
+    delGutter.className = "diff-gutter";
+    delGutter.setAttribute("aria-hidden", "true");
+    delGutter.textContent = "-";
+    const delBody = document.createElement("span");
+    delBody.className = "diff-line-body";
+    const delSr = document.createElement("span");
+    delSr.className = "sr-only";
+    delSr.textContent = "removed line: ";
+    delBody.append(delSr, document.createTextNode("old line"));
+    delRow.append(delGutter, delBody);
+
+    const addRow = document.createElement("div");
+    addRow.className = "diff-line diff-line-addition";
+    addRow.setAttribute("data-diff-line-type", "addition");
+    const addGutter = document.createElement("span");
+    addGutter.className = "diff-gutter";
+    addGutter.setAttribute("aria-hidden", "true");
+    addGutter.textContent = "+";
+    const addBody = document.createElement("span");
+    addBody.className = "diff-line-body";
+    addBody.textContent = "new line";
+    addRow.append(addGutter, addBody);
+
+    body.append(delRow, addRow);
+    diff.appendChild(body);
+    wrap.appendChild(diff);
+    document.body.appendChild(wrap);
+
+    expect(serializeElementForClipboard(wrap)).toBe(
+      "<pre><code>@@ -1,2 +1,2 @@\n-old line\n+new line</code></pre>",
+    );
+
+    const range = document.createRange();
+    range.setStartBefore(delRow);
+    range.setEndAfter(addRow);
+    const sel = window.getSelection()!;
+    sel.removeAllRanges();
+    sel.addRange(range);
+    const partial = buildCleanClipboardPayload(sel);
+    expect(partial).toEqual({
+      plain: "-old line\n+new line",
+      html: "<pre><code>-old line\n+new line</code></pre>",
+    });
+  });
+
+  it("keeps nested list items and surrounding paragraphs in original DOM order", () => {
+    const ul = document.createElement("ul");
+    const li = document.createElement("li");
+    const beforeP = document.createElement("p");
+    beforeP.textContent = "Before";
+    const nested = document.createElement("ul");
+    const nestedLi = document.createElement("li");
+    nestedLi.textContent = "Nested";
+    nested.appendChild(nestedLi);
+    const afterP = document.createElement("p");
+    afterP.textContent = "After";
+    li.append(beforeP, nested, afterP);
+    ul.appendChild(li);
+    document.body.appendChild(ul);
+
+    const payload = buildCleanClipboardPayload(selectNodeContents(ul));
+    expect(payload?.plain).toBe("- Before\n  - Nested\n  After");
+    expect(payload?.html).toBe("<ul><li><p>Before</p><ul><li>Nested</li></ul><p>After</p></li></ul>");
+  });
 });
