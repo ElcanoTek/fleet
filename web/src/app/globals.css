@@ -3957,7 +3957,7 @@ tr.sla-row-fail {
   gap: 0.25rem;
   margin-top: 0.3rem;
 }
-/* On a phone card the chips are one more row of the card's grid, which
+/* On a card the chips are one more row of the card's grid, which
    spaces its rows itself. */
 .task-cards .task-tag-row {
   margin-top: 0;
@@ -6432,8 +6432,9 @@ select.mcp-server-picker__account-select {
   align-items: center;
   gap: 0.35rem;
 }
-/* The row's buttons keep together on one line; in a narrow column the logs
-   badge before them sits on a line of its own. */
+/* A row's or a card's buttons keep together on one line; in a narrow column
+   the logs badge before them sits on a line of its own, and on a card that
+   wraps its meta line they move to the next line together. */
 .task-row-buttons {
   display: inline-flex;
   align-items: center;
@@ -6494,8 +6495,8 @@ select.mcp-server-picker__account-select {
    table must be (an unbroken title, a long creator, a cron's long
    description and a Spanish status had made it up to 700px wider than the
    list, with the row's buttons past the frame's edge): a title or prompt
-   breaks, a creator is cut short at the column's edge (its tooltip, and the
-   log viewer's summary, hold all of it), a status, an SLA or a schedule
+   breaks, a creator wraps and past two lines is cut short (its tooltip, and
+   the log viewer's summary, hold all of it), a status, an SLA or a schedule
    wraps between its words, and when the table's own box is narrower than
    62rem a "time · rest" schedule or creation time stacks its two halves
    (WhenLabel). What is left is our own words at their longest and the row's
@@ -6563,15 +6564,17 @@ select.mcp-server-picker__account-select {
 .task-short-id code {
   font-size: inherit;
 }
-/* The creator: up to 13rem of it where the table has room, cut short at the
-   column's edge where it has not (its title holds all of it). One clamped
-   line of text that may break anywhere, rather than a nowrap line, so it
-   never decides how narrow the column can be. */
+/* The creator: up to 13rem of it where the table has room, on at most two
+   lines where it has not, cut short past them (its title, and the task's
+   summary, hold all of it). Text that may break anywhere, rather than a
+   nowrap line, so it never decides how narrow the column can be; two lines,
+   not one, so an everyday address shows whole at a laptop's width (the row
+   is three lines tall already). */
 #tasksTable .task-owner-inline {
   display: -webkit-box;
   -webkit-box-orient: vertical;
-  -webkit-line-clamp: 1;
-  line-clamp: 1;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
   max-width: 13rem;
   overflow: hidden;
   overflow-wrap: anywhere;
@@ -8604,4 +8607,11 @@ select.mcp-server-picker__account-select {
   .stat-dot {
     forced-color-adjust: none;
   }
+}
+
+/* A place text may wrap (BreakAfter): a zero-width space drawn by CSS, so it
+   is in no copy, no accessible name and no textContent, and like any space
+   it is no place to break under `white-space: nowrap`. */
+.break-mark::before {
+  content: "\200b";
 }

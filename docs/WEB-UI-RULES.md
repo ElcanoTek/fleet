@@ -139,11 +139,12 @@ the browser could not narrow their columns. Where a table's rows carry
 controls, every control stays in view:
 
 - No value decides how wide a column must be. A title or prompt breaks
-  anywhere it has to (`overflow-wrap: anywhere`); a creator is one clamped
-  line, cut short at the column's edge, with all of it in its tooltip and in
-  the task's summary; a tag chip cuts its tag short with an ellipsis (on a
-  span inside it: the chip is a flex box, where `text-overflow` does not
-  reach its text) and holds it in its tooltip.
+  anywhere it has to (`overflow-wrap: anywhere`); a creator wraps anywhere
+  and is cut short past two lines (one line cut an everyday address short up
+  to 1366px), with all of it in its tooltip and in the task's summary; a tag
+  chip cuts its tag short with an ellipsis (on a span inside it: the chip is
+  a flex box, where `text-overflow` does not reach its text) and holds it in
+  its tooltip.
 - Our own words wrap between words, never inside one, and never cut: a
   status or an SLA pill wraps (a status shown as its name, in English, after
   an underscore; an SLA ratio around its slash, each number kept with its
@@ -151,8 +152,17 @@ controls, every control stays in view:
   the table has room for every status on one line (68rem), it keeps them so,
   rather than share the squeeze out to a pill while the Task column could
   give.
-- The row's buttons keep together on one line; in a narrow column the logs
-  badge before them takes a line of its own.
+- Text that may wrap only after a separator (a status after an underscore, a
+  zone after a slash: `BreakAfter`, `ZoneName`) gets an empty, aria-hidden
+  span after each one, whose `::before` draws a zero-width space
+  (`.break-mark`). It is read aloud, copied and found as one word, and keeps
+  to one line under `white-space: nowrap`. A piece in an inline block of its
+  own, or a `<wbr>`, is read with a space after it ("paused_ awaiting_
+  input"), and a `<wbr>` breaks under nowrap in Chromium; a zero-width space
+  in the text is copied with it.
+- A row's or a card's buttons keep together on one line; in a narrow column
+  the logs badge before them takes a line of its own, and on a card whose
+  meta line wraps they move to the next line together.
 - What is left is the Task column's floor, our longest words and the row's
   buttons: about 53rem in Spanish, the widest. Where the list is narrower
   than 55rem it shows the same tasks as cards (`.recent-tasks`, a container
@@ -493,11 +503,15 @@ see a class list built over several lines or an inline style;
   descriptions, every row button): the page never scrolls sideways; the
   table fits its frame; every button of every row or card and its logs badge
   sits wholly inside the frame or the card and on screen, and a click at its
-  centre reaches it; no pill or task name is cut short, and a creator or tag
-  cut short has a tooltip holding all of it; the table shows where the list
-  has room for it, and at 1920px no status wraps. It then steps the window
-  2px at a time across the width where the list turns into cards and the one
-  where a status may wrap.
+  centre reaches it; a row's or a card's run, edit, stop and delete buttons
+  sit on one line; no pill or task name is cut short, a creator or tag cut
+  short has a tooltip holding all of it, and an everyday address is not cut
+  short; the table shows where the list's own width is more than 55rem and
+  the cards where it is not (and 1280px with the sidebar open shows the
+  table), and at 1920px no status wraps. It then steps the window 2px at a
+  time across the width where the list turns into cards and the one where a
+  status may wrap; and checks that a status and a zone that may wrap have the
+  accessible name, and copy with a real Ctrl+C, as one word.
 - `web/src/app/radioGroups.test.ts`: every `role="radio"` has the shared
   radio-group keys and Tab stop.
 - `web/src/app/clickableRows.test.ts`: no element in fleet's source wears

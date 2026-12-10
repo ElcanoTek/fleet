@@ -140,8 +140,8 @@ the task's name, the row's first line, and press `Enter`.
 Where the list is too narrow for its table (on a phone or a tablet, in a
 small window, or beside a wide sidebar), each task is a card instead, with
 the same buttons. A card leaves out when the task was created and by whom;
-the task's summary shows both. In a narrow table a long creator is cut
-short: hover it, or open the task, to read all of it.
+the task's summary shows both. In the table, a creator's name may be cut
+short; open the task to read all of it in its summary.
 
 A repeating task that runs at a set time of day names the time zone it runs in
 under its schedule — for example **🔄 9:00 AM · Mon–Fri** with

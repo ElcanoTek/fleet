@@ -2,6 +2,7 @@ import { t as tr } from "@/app/lib/i18n";
 import type { Task, TaskStatus } from "@/app/shared/lib/orchestratorApi";
 import { formatTimeFirst, truncate } from "@/app/shared/lib/format";
 import { RunStatusChip, runStateLabel, StatusChip, type RunTone } from "@/app/shared/ui/StatusChip";
+import { BreakAfter } from "@/app/shared/ui/BreakAfter";
 import type { ReactNode } from "react";
 import {
   describeCronExpression,
@@ -140,34 +141,19 @@ export function TaskStatusBadge({ task }: { task: Task }) {
   }
   return (
     <RunStatusChip state={task.status ?? "unknown"}>
-      {task.status ? breakAfterUnderscores(runStateLabel(task.status)) : "-"}
-    </RunStatusChip>
-  );
-}
-
-// breakAfterUnderscores lets a status shown as its name ("paused_awaiting_input",
-// in English) wrap after an underscore where its pill may wrap (the Recent
-// Tasks table, in a narrow column), as a translated status wraps between its
-// words. Each piece is an inline block, as in ZoneName: a line may break
-// between two of them where the pill's text may wrap, never under
-// `white-space: nowrap` (a <wbr> breaks in Chromium even there), so a pill
-// kept on one line elsewhere is unchanged, and so is its text.
-function breakAfterUnderscores(label: string): ReactNode {
-  const pieces = label
-    .split("_")
-    .map((part, i, all) => (i < all.length - 1 ? `${part}_` : part))
-    .filter(Boolean);
-  if (pieces.length < 2) return label;
-  // One span around the pieces: the pill is a flex box, and each piece on its
-  // own would be a flex item, spaced apart and never wrapped.
-  return (
-    <span>
-      {pieces.map((piece, i) => (
-        <span key={i} className="inline-block">
-          {piece}
+      {/* A status shown as its name ("paused_awaiting_input", in English)
+          may wrap after an underscore where its pill may wrap (the Recent
+          Tasks table, in a narrow column), as a translated status wraps
+          between its words. One span around it: the pill is a flex box,
+          where each of BreakAfter's marks would be a flex item of its own. */}
+      {task.status ? (
+        <span>
+          <BreakAfter text={runStateLabel(task.status)} separator="_" />
         </span>
-      ))}
-    </span>
+      ) : (
+        "-"
+      )}
+    </RunStatusChip>
   );
 }
 
@@ -213,7 +199,7 @@ export function scheduleParts(task: Task): { label: string; zone: string } {
   return { label: "-", zone: "" };
 }
 
-// scheduleLabel is the schedule on one line, as the phone card and the task
+// scheduleLabel is the schedule on one line, as the card and the task
 // summary show it: "🔄 9:00 AM · Mon–Fri · Europe/Prague".
 export function scheduleLabel(task: Task): string {
   const { label, zone } = scheduleParts(task);

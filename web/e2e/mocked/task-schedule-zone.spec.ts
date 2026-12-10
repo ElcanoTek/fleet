@@ -148,8 +148,9 @@ for (const lang of LANGS) {
       await page.setViewportSize({ width, height: 900 });
       await page.goto(`/orchestrator?lang=${lang.code}`);
       await page.getByRole("tab", { name: lang.recent }).click();
-      // Cards where the list is too narrow for its table (with the sidebar
-      // open, below about 1100px), the table elsewhere.
+      // Cards where the list is too narrow for its table (55rem: with the
+      // sidebar open the list is 374px narrower than the window, so up to a
+      // 1254px window), the table elsewhere.
       await expect(page.locator("[data-task-id]").filter({ visible: true })).toHaveCount(4, { timeout: 15_000 });
       const asCards = await page.getByTestId("task-cards").isVisible();
       expect(asCards, `cards at ${width}px`).toBe(width <= 1024);

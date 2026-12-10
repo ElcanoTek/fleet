@@ -64,6 +64,29 @@ describe("TasksTable search debounce", () => {
   });
 });
 
+describe("TasksTable status filter", () => {
+  it("offers every status a task can be in, each named as its badge names it", () => {
+    renderTable(vi.fn());
+    const options = Array.from(screen.getByLabelText<HTMLSelectElement>("Filter by status").options);
+    expect(options.map((o) => o.value)).toEqual([
+      "",
+      "pending",
+      "leased",
+      "running",
+      "success",
+      "error",
+      "dead_lettered",
+      "cancelled",
+      "scheduled",
+      "paused_awaiting_input",
+      "paused_awaiting_wake",
+    ]);
+    // English names a status by its identifier, as its badge does (the
+    // underscores were spaces here only).
+    expect(options.slice(1).map((o) => o.textContent)).toEqual(options.slice(1).map((o) => o.value));
+  });
+});
+
 describe("TasksTable scheduled filter", () => {
   // The board had two controls for "scheduled": a Scheduled Only checkbox
   // (anything with a schedule or recurrence, past occurrences included) and
@@ -110,7 +133,7 @@ describe("TasksTable SLA badge (#274)", () => {
   it("renders an SLA breached badge and tags the row when sla_breached is true", () => {
     const breached: Task = { ...baseTask, expected_duration_minutes: 15, sla_breached: true, actual_duration_seconds: 1200 };
     renderWithTasks([breached]);
-    // The badge renders in both the desktop table row and the phone card
+    // The badge renders in both the table row and the card
     // (CSS decides which is visible).
     const badges = screen.getAllByText("SLA breached");
     expect(badges.length).toBe(2);
@@ -129,7 +152,7 @@ describe("TasksTable SLA badge (#274)", () => {
   it("describes a recurrence in plain English instead of raw cron", () => {
     const recurring: Task = { ...baseTask, recurrence: "0 9 * * 6,0" };
     renderWithTasks([recurring]);
-    // Rendered in both the table row and the phone card; raw cron only in title.
+    // Rendered in both the table row and the card; raw cron only in title.
     // The table cell holds the label's two halves in separate spans (so a
     // narrow table can stack them), so it is read as the cell's whole text.
     expect(document.querySelector("#tasksTable")?.textContent).toMatch(/9:00 AM · Sat, Sun/);
@@ -154,7 +177,7 @@ describe("TasksTable SLA badge (#274)", () => {
     const cell = screen.getAllByTestId("task-schedule-zone")[1].closest("td");
     expect(cell?.textContent).toBe("🔄 7:30 AM · Mon–Fri · Asia/Tokyo");
     expect(cell?.getAttribute("title")).toBe("CRON_TZ=Asia/Tokyo 30 7 * * 1-5");
-    // The phone card: the same label on one line.
+    // The card: the same label on one line.
     expect(screen.getAllByTestId("task-card-schedule").map((s) => s.textContent)).toEqual([
       "🔄 10:00 AM · Daily · Europe/Prague",
       "🔄 7:30 AM · Mon–Fri · Asia/Tokyo",
@@ -188,7 +211,7 @@ describe("TasksTable SLA badge (#274)", () => {
     expect(frame).not.toHaveClass("has-more-end");
   });
 
-  it("phone cards click through to the log viewer", () => {
+  it("cards click through to the log viewer", () => {
     const onOpenLogs = vi.fn();
     render(
       <TasksTable
@@ -272,7 +295,7 @@ describe("TasksTable Run now action (#1019)", () => {
     expect(screen.queryByTestId("task-run-now-button")).toBeNull();
   });
 
-  it("fires from the phone card view too", () => {
+  it("fires from the card view too", () => {
     const onRunNow = vi.fn();
     renderWithRunNow([scheduled], onRunNow);
     const cards = screen.getByTestId("task-cards");
@@ -347,7 +370,7 @@ describe("TasksTable Stop action (#1152)", () => {
     expect(screen.queryByTestId("task-stop-button")).toBeNull();
   });
 
-  it("fires from the phone card view too", () => {
+  it("fires from the card view too", () => {
     const onStop = vi.fn();
     renderWithStop([scheduledJob], onStop);
     const cards = screen.getByTestId("task-cards");
@@ -428,7 +451,7 @@ describe("TasksTable Delete action", () => {
     expect(screen.queryByTestId("task-delete-button")).toBeNull();
   });
 
-  it("fires from the phone card view too", () => {
+  it("fires from the card view too", () => {
     const onDelete = vi.fn();
     renderWithDelete([brokenJob], onDelete);
     const cards = screen.getByTestId("task-cards");
@@ -462,7 +485,7 @@ describe("TasksTable titles", () => {
 
   it("leads with the title and keeps the prompt as the secondary line", () => {
     renderTasks([{ ...base, title: "Daily pacing summary" }]);
-    // Rendered in both the desktop row and the phone card (CSS picks one).
+    // Rendered in both the table row and the card (CSS picks one).
     expect(screen.getAllByText("Daily pacing summary").length).toBe(2);
     expect(
       screen.getAllByText(/Pull yesterday's numbers/).length,
@@ -624,7 +647,7 @@ describe("TasksTable tags", () => {
 
   it("shows a task's tags on the board", () => {
     renderTags();
-    // Table row and phone card both render them (CSS picks one).
+    // Table row and card both render them (CSS picks one).
     expect(screen.getAllByLabelText("Filter by tag ops").length).toBe(2);
     expect(screen.getAllByLabelText("Filter by tag billing").length).toBe(2);
   });
@@ -725,7 +748,7 @@ describe("TasksTable tags", () => {
     expect(screen.getByTestId("tasks-clear-filters")).toBeTruthy();
   });
 
-  it("keeps the phone card's chips out of the card button", () => {
+  it("keeps the card's chips out of the card button", () => {
     // A control nested inside a <button> has invalid accessibility semantics
     // however it is marked up: assistive technology can expose only the outer
     // "View task" control, or make the tag action ambiguous. Dressing the chip
@@ -794,7 +817,7 @@ describe("TasksTable control accessible names", () => {
       /^Delete task qa-smoke-2026-09-20 \(8f3c8ab1\)$/,
     ];
     for (const name of names) {
-      // Desktop row and phone card both render the control (CSS picks one).
+      // Table row and card both render the control (CSS picks one).
       expect(screen.getAllByRole("button", { name }).length).toBe(2);
     }
   });
@@ -829,7 +852,7 @@ describe("TasksTable control accessible names", () => {
     for (const task of cases) {
       const { unmount } = renderControls({ tasks: [task] });
       const opens = screen.getAllByTestId("task-open");
-      // Desktop row and phone card (CSS picks one).
+      // Table row and card (CSS picks one).
       expect(opens.length).toBe(2);
       for (const open of opens) {
         const shown = (open.textContent ?? "").replace(/\s+/g, " ").trim();
@@ -846,7 +869,7 @@ describe("TasksTable control accessible names", () => {
 });
 
 // ── The row and the card are not buttons ─────────────────────────────────
-// Each table row was a <tr role="button"> and each phone card a <button>, with
+// Each table row was a <tr role="button"> and each card a <button>, with
 // the row's tag chips and run, edit, stop and delete buttons inside: a control
 // inside a button cannot be reached by assistive technology (axe
 // nested-interactive), and the row's name could not hold every word the row
@@ -1059,21 +1082,25 @@ describe("TasksTable column budget markup", () => {
 
   const row = () => document.querySelector<HTMLElement>("#tasksTable tbody tr[data-task-id]")!;
 
-  it("splits a status shown as its name after each underscore, in one flex item, its text unchanged", () => {
+  it("lets a status shown as its name break after each underscore, in one flex item, read as one word", () => {
     renderRoomy(roomy);
     const pill = row().querySelector<HTMLElement>(".status-badge")!;
-    expect(pill.textContent).toBe("paused_awaiting_input");
-    // One child: each piece on its own would be a flex item of the pill.
+    // One child: each break mark on its own would be a flex item of the pill.
     expect(pill.children).toHaveLength(1);
-    expect(Array.from(pill.children[0].children).map((p) => [p.className, p.textContent])).toEqual([
-      ["inline-block", "paused_"],
-      ["inline-block", "awaiting_"],
-      ["inline-block", "input"],
+    expect(Array.from(pill.querySelectorAll(".break-mark"), (m) => m.previousSibling?.textContent)).toEqual([
+      "paused_",
+      "awaiting_",
     ]);
-    // A status with no underscore is plain text, as before.
+    expect(pill.textContent).toBe("paused_awaiting_input");
+    // No inline-block pieces: Chromium reads those as "paused_ awaiting_ input".
+    expect(pill.querySelector(".inline-block")).toBeNull();
+    expect(screen.getAllByRole("cell", { name: "paused_awaiting_input" })).toHaveLength(1);
+    // A status with no underscore has no marks.
     cleanup();
     renderRoomy({ ...roomy, status: "success" });
-    expect(row().querySelector(".status-badge")?.innerHTML).toBe("success");
+    const plain = row().querySelector<HTMLElement>(".status-badge")!;
+    expect(plain.textContent).toBe("success");
+    expect(plain.querySelector(".break-mark")).toBeNull();
   });
 
   it("keeps each number of an SLA ratio with its unit", () => {
@@ -1095,17 +1122,41 @@ describe("TasksTable column budget markup", () => {
     expect(created.className).toContain("whitespace-normal");
   });
 
-  it("keeps the row's buttons together after its logs badge", () => {
+  it("keeps a row's and a card's buttons together after the logs badge", () => {
     renderRoomy({ ...roomy, status: "scheduled" }, { onRunNow: () => {}, onEdit: () => {}, onStop: () => {}, onDelete: () => {} });
     const actions = row().querySelector<HTMLElement>(".task-row-actions")!;
     expect(actions.children[0].classList.contains("logs-badge")).toBe(true);
-    const buttons = actions.querySelector<HTMLElement>(".task-row-buttons")!;
-    expect(Array.from(buttons.querySelectorAll("button")).map((b) => b.dataset.testid)).toEqual([
+    const buttons = actions.querySelector<HTMLElement>(":scope > .task-row-buttons")!;
+    expect(Array.from(buttons.children).map((b) => (b as HTMLElement).dataset.testid)).toEqual([
       "task-run-now-button",
       "task-edit-button",
       "task-stop-button",
       "task-delete-button",
     ]);
+    // The card's meta line wraps; its buttons move to the next line together.
+    const meta = document.querySelector<HTMLElement>(".task-card .task-card-meta")!;
+    const group = meta.querySelector<HTMLElement>(":scope > .task-row-buttons")!;
+    expect(group.previousElementSibling?.classList.contains("logs-badge")).toBe(true);
+    expect(Array.from(group.children).map((b) => (b as HTMLElement).dataset.testid)).toEqual([
+      "task-run-now-button-card",
+      "task-edit-button-card",
+      "task-stop-button-card",
+      "task-delete-button-card",
+    ]);
+    expect(meta.querySelectorAll(":scope > button")).toHaveLength(0);
+  });
+
+  it("shows a card's SLA with the table's badge", () => {
+    renderRoomy({ ...roomy, status: "success", expected_duration_minutes: 10, actual_duration_seconds: 180 });
+    const rowBadge = row().querySelector<HTMLElement>(".sla-badge")!;
+    const cardBadge = document.querySelector<HTMLElement>(".task-card .sla-badge")!;
+    expect(cardBadge.outerHTML).toBe(rowBadge.outerHTML);
+    expect(cardBadge.title).toBe("Expected 10m");
+    // A task with no SLA: a dash in the table, nothing on the card.
+    cleanup();
+    renderRoomy(roomy);
+    expect(row().querySelector(".sla-badge-none")).not.toBeNull();
+    expect(document.querySelector(".task-card .sla-badge")).toBeNull();
   });
 
   it("cuts a tag short in a span of its own chip and holds it in the chip's tooltip", () => {

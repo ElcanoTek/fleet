@@ -91,10 +91,10 @@ describe("the schedule card's schedule line", () => {
     renderSchedule({ cron: "0 9 * * *", timezone: "America/Argentina/Buenos_Aires" });
     const line = screen.getByTestId("schedule-line");
     expect(line.textContent).toBe("Recurring · At 09:00 in America/Argentina/Buenos_Aires (cron 0 9 * * *)");
-    expect(Array.from(line.querySelectorAll("span.inline-block"), (el) => el.textContent)).toEqual([
+    // A break mark (ZoneName) after each of its slashes.
+    expect(Array.from(line.querySelectorAll(".break-mark"), (el) => el.previousSibling?.textContent)).toEqual([
       "America/",
       "Argentina/",
-      "Buenos_Aires",
     ]);
   });
 

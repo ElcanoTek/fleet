@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest";
  * A row or a card that opens something is not itself a control.
  *
  * The Background tasks list made each table row a <tr role="button"> and each
- * phone card a <button>, with the row's tag chips and run, edit, stop and
+ * card a <button>, with the row's tag chips and run, edit, stop and
  * delete buttons inside (the card's as spans wearing role="button"). A
  * control inside a button cannot be reached by assistive technology (axe
  * nested-interactive, WCAG 4.1.2), and a row's name cannot hold every word
@@ -103,7 +103,7 @@ describe("clickable rows", () => {
       }
     }
     // The scan found the rows it is about (Background tasks' Recent Tasks:
-    // the table row and the phone card).
+    // the table row and the card).
     expect(clickableRows).toBeGreaterThanOrEqual(2);
     expect(wrong, wrong.join("\n")).toEqual([]);
     const expected = Object.fromEntries(

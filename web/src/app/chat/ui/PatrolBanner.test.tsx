@@ -188,9 +188,8 @@ describe("PatrolBanner", () => {
     ]);
     // A zone wider than the line breaks at its slashes, not mid-word, and
     // copies as it is: nothing invisible between its pieces.
-    expect(Array.from(line.children[1].querySelectorAll(".inline-block"), (s) => s.textContent)).toEqual([
+    expect(Array.from(line.children[1].querySelectorAll(".break-mark"), (s) => s.previousSibling?.textContent)).toEqual([
       "Europe/",
-      "Prague",
     ]);
     expect(line.textContent).not.toMatch(/[\u200b\u00ad]/);
   });

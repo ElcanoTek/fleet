@@ -4,7 +4,7 @@
 // everywhere a patrol's schedule is shown: the Patrol bar, the Patrols &
 // timers list, the Patrols page, the toast after one starts, Settings →
 // Personas. A background task's repeat follows the same rule wherever it is
-// shown: the Background tasks board (the Schedule column, the phone card and
+// shown: the Background tasks board (the Schedule column, the card and
 // the task summary), its Upcoming tab, and the Analytics outlier table;
 // cronInZone below finds the zone a task really fires in. The zone is named
 // also when it is the viewer's own (the Patrols

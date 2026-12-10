@@ -28,7 +28,6 @@ import {
   promptName,
   taskRunLabel,
   TaskSlaBadge,
-  SlaChip,
   TaskStatusBadge,
   isDeletable,
   isRunnable,
@@ -71,7 +70,7 @@ function taskName(task: Task): string {
   return task.title?.trim() || promptName(task.prompt ?? "");
 }
 
-// TaskOpenButton is the one control a task's row and its phone card open the
+// TaskOpenButton is the one control a task's row and its card open the
 // task from: the task's name, as the row shows it. Neither the row nor the
 // card is itself a control (TableRow in components/ui/table.tsx says why); a
 // pointer click elsewhere on them is handed to this button (clickRowPrimary).
@@ -154,6 +153,7 @@ export type TasksTableProps = {
   onDelete?: (task: Task) => void;
 };
 
+// Every status a task can be listed in, named as its badge names it.
 const STATUS_OPTIONS = [
   "",
   "pending",
@@ -161,6 +161,7 @@ const STATUS_OPTIONS = [
   "running",
   "success",
   "error",
+  "dead_lettered",
   "cancelled",
   "scheduled",
   "paused_awaiting_input",
@@ -312,7 +313,7 @@ export function TasksTable({
           >
             {STATUS_OPTIONS.map((s) => (
               <NativeSelectOption key={s || "all"} value={s}>
-                {s ? runStateLabel(s).replaceAll("_", " ") : tr("All")}
+                {s ? runStateLabel(s) : tr("All")}
               </NativeSelectOption>
             ))}
           </NativeSelect>
@@ -603,7 +604,6 @@ export function TasksTable({
         ) : (
           tasks.map((task) => {
             const hasLogs = !!task.agent_session_id;
-            const badge = slaBadge(task);
             const name = taskName(task);
             const prompt = truncate((task.prompt ?? "").trim(), 120);
             const shown = name || prompt || task.id.slice(0, 8);
@@ -622,15 +622,8 @@ export function TasksTable({
               >
                 <span className="task-card-top">
                   <TaskStatusBadge task={task} />
-                  {badge ? (
-                    <SlaChip tone={badge.tone}>{badge.label}</SlaChip>
-                  ) : task.expected_duration_minutes ? (
-                    <SlaChip tone="ok">
-                      {task.actual_duration_seconds != null
-                        ? tr("{0}m / {1}m", [Math.round(task.actual_duration_seconds / 60), task.expected_duration_minutes])
-                        : `${task.expected_duration_minutes}m`}
-                    </SlaChip>
-                  ) : null}
+                  {/* The table's SLA badge; a task with no SLA adds no dash. */}
+                  {task.expected_duration_minutes ? <TaskSlaBadge task={task} /> : null}
                 </span>
                 <TaskOpenButton task={task} shown={shown} className="task-card-open" onOpen={onOpenLogs}>
                   <span className={name ? "task-card-title" : "task-card-prompt"}>{shown}</span>
@@ -642,66 +635,68 @@ export function TasksTable({
                   <StatusChip tone={hasLogs ? "run-assigned" : "neutral"} className={`logs-badge${hasLogs ? "" : " no-logs"}`}>
                     {hasLogs ? tr("View logs") : tr("No logs")}
                   </StatusChip>
-                  {onRunNow && isRunnable(task.status) ? (
-                    <button
-                      type="button"
-                      className="icon-action task-run-now-btn"
-                      aria-label={tr("{0} now", [taskControlLabel(task, tr("Run"))])}
-                      title={tr("Run now")}
-                      data-testid="task-run-now-button-card"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onRunNow(task);
-                      }}
-                    >
-                      <Icon name="zap" className="size-3.5" />
-                    </button>
-                  ) : null}
-                  {onEdit && isRunnable(task.status) ? (
-                    <button
-                      type="button"
-                      className="icon-action task-edit-btn"
-                      aria-label={taskControlLabel(task, tr("Edit"))}
-                      title={tr("Edit task")}
-                      data-testid="task-edit-button-card"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onEdit(task);
-                      }}
-                    >
-                      <Icon name="edit" className="size-3.5" />
-                    </button>
-                  ) : null}
-                  {onStop && isStoppable(task.status) ? (
-                    <button
-                      type="button"
-                      className="icon-action task-stop-btn"
-                      aria-label={taskControlLabel(task, stopVerb(task))}
-                      title={stopTitle(task)}
-                      data-testid="task-stop-button-card"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onStop(task);
-                      }}
-                    >
-                      <Icon name="stop" className="size-3.5" />
-                    </button>
-                  ) : null}
-                  {onDelete && isDeletable(task.status) ? (
-                    <button
-                      type="button"
-                      className="icon-action task-delete-btn"
-                      aria-label={taskControlLabel(task, tr("Delete"))}
-                      title={tr("Delete permanently — frees its name for reuse")}
-                      data-testid="task-delete-button-card"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onDelete(task);
-                      }}
-                    >
-                      <Icon name="trash" className="size-3.5" />
-                    </button>
-                  ) : null}
+                  <span className="task-row-buttons">
+                    {onRunNow && isRunnable(task.status) ? (
+                      <button
+                        type="button"
+                        className="icon-action task-run-now-btn"
+                        aria-label={tr("{0} now", [taskControlLabel(task, tr("Run"))])}
+                        title={tr("Run now")}
+                        data-testid="task-run-now-button-card"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onRunNow(task);
+                        }}
+                      >
+                        <Icon name="zap" className="size-3.5" />
+                      </button>
+                    ) : null}
+                    {onEdit && isRunnable(task.status) ? (
+                      <button
+                        type="button"
+                        className="icon-action task-edit-btn"
+                        aria-label={taskControlLabel(task, tr("Edit"))}
+                        title={tr("Edit task")}
+                        data-testid="task-edit-button-card"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onEdit(task);
+                        }}
+                      >
+                        <Icon name="edit" className="size-3.5" />
+                      </button>
+                    ) : null}
+                    {onStop && isStoppable(task.status) ? (
+                      <button
+                        type="button"
+                        className="icon-action task-stop-btn"
+                        aria-label={taskControlLabel(task, stopVerb(task))}
+                        title={stopTitle(task)}
+                        data-testid="task-stop-button-card"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onStop(task);
+                        }}
+                      >
+                        <Icon name="stop" className="size-3.5" />
+                      </button>
+                    ) : null}
+                    {onDelete && isDeletable(task.status) ? (
+                      <button
+                        type="button"
+                        className="icon-action task-delete-btn"
+                        aria-label={taskControlLabel(task, tr("Delete"))}
+                        title={tr("Delete permanently — frees its name for reuse")}
+                        data-testid="task-delete-button-card"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onDelete(task);
+                        }}
+                      >
+                        <Icon name="trash" className="size-3.5" />
+                      </button>
+                    ) : null}
+                  </span>
                 </span>
                 <TaskTagChips tags={task.tags} selected={filters.tags} onToggle={toggleTag} />
               </li>
@@ -766,7 +761,7 @@ export function TasksTable({
 
 export default TasksTable;
 
-// TaskShortId shows a task's ID the way the table row and the phone card both
+// TaskShortId shows a task's ID the way the table row and the card both
 // need it: labelled ("ID"), because eight hex characters on their own do not
 // say what they are; cropped to the first eight with a trailing "..." so it
 // does not read as the whole ID; and with the full ID in the tooltip.
@@ -827,7 +822,7 @@ function ScheduleStamp({ label, zone }: { label: string; zone: string }) {
   );
 }
 
-// CardSchedule is a phone card's schedule: the one-line label, its zone free
+// CardSchedule is a card's schedule: the one-line label, its zone free
 // to break after a slash on a narrow card.
 function CardSchedule({ task }: { task: Task }) {
   const { label, zone } = scheduleParts(task);
@@ -852,7 +847,7 @@ function CardSchedule({ task }: { task: Task }) {
 // is for, finding the rest of its group, could not be done. Clicking a chip
 // toggles that tag into the board's filter, which ANDs them server-side.
 //
-// Every chip is a real <button>, and neither the table row nor the phone card
+// Every chip is a real <button>, and neither the table row nor the card
 // around it is a button: a control nested inside a button has invalid
 // accessibility semantics however it is marked up, and dressing a span as
 // role="button" to dodge the HTML rule leaves the same problem — assistive
@@ -902,7 +897,7 @@ function TaskTagChips({
   );
 }
 
-// TasksEmptyState is the zero-row body of both the table and the phone cards.
+// TasksEmptyState is the zero-row body of both the table and the cards.
 // Four cases, in this order:
 //  1. a failed load (with Retry when the parent offers one),
 //  2. a load in flight,
