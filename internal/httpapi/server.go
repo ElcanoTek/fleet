@@ -236,8 +236,18 @@ type Server struct {
 	// and resetting the counter under it would either refuse a valid row or,
 	// after another Stop, re-admit a swept one (ABA). One integer per
 	// conversation ever stopped in this process is cheap.
-	stopSweepGens   map[string]uint64
-	inflightCounter uint64
+	stopSweepGens map[string]uint64
+	// participantStopEpochs and participantStopGens are stopEpochs and
+	// stopSweepGens for a multiplayer participant's own Stop scope=all
+	// (handleNonOwnerConversationCancel), keyed by participantStopKey. That
+	// Stop covers only the inputs the participant sent, so its boundary and
+	// generation gate only their launches (stopGateForRow,
+	// registerTurnChecked): another sender's input never reads them. Written
+	// together under inflightMu by beginParticipantStopSweep, and never
+	// pruned, for the same reason as stopSweepGens.
+	participantStopEpochs map[string]int64
+	participantStopGens   map[string]uint64
+	inflightCounter       uint64
 	// cancelledInputs records a Stop that named an input by its key
 	// (POST /conversations/{id}/cancel with input_id), keyed by
 	// inputKeyMark, with the time it was recorded. registerTurnGated refuses
@@ -983,12 +993,13 @@ func (s *Server) registerTurnFor(convID, owner string, cancel context.CancelFunc
 // same inflightMu beginStopSweep takes, so the check is atomic with the claim
 // becoming a running turn — when a Stop scope=all has begun since the drain
 // decided its row was post-Stop (stopGateForRow read queued.sweepGen in the
-// same section as the Stop instant). That closes the window between the
-// drain's decision and its registration: a Stop landing there makes the row
-// pre-Stop, but the sweep cannot see it because it is already claimed, and
-// the drain may reach this point while the sweep is still running or long
-// after it finished (turn preparation loads the conversation, history and
-// memories first). A sweep in flight whose Stop the drain already compared
+// same section as the Stop instant): the owner's, or the sender's own as a
+// multiplayer participant (beginParticipantStopSweep). That closes the window
+// between the drain's decision and its registration: a Stop landing there
+// makes the row pre-Stop, but the sweep cannot see it because it is already
+// claimed, and the drain may reach this point while the sweep is still
+// running or long after it finished (turn preparation loads the conversation,
+// history and memories first). A sweep in flight whose Stop the drain already compared
 // against does not hold the row back: that sweep's set never contained it.
 // swept reports a refusal so the caller cancels the row instead of
 // un-claiming it.
@@ -1049,7 +1060,7 @@ func (s *Server) registerTurnChecked(convID, owner string, cancel context.Cancel
 		s.inflightMu.Unlock()
 		return nil, "", 0, false, true
 	}
-	if queued != nil && s.stopSweepGens[convID] != queued.sweepGen {
+	if queued != nil && s.stopGenMovedLocked(convID, queued.sweepGen) {
 		s.inflightMu.Unlock()
 		return nil, "", 0, false, true
 	}

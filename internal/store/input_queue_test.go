@@ -427,6 +427,87 @@ func TestCancelQueuedInputs_SparesRowsAcceptedAfterStop(t *testing.T) {
 	}
 }
 
+// A participant's own Stop (CancelUnstartedInputsOf) cancels every input of
+// theirs that has not started and was accepted by the Stop: queued, claimed
+// by a drain under its placeholder, or a direct claim with no turn id. It
+// leaves another sender's inputs, an input bound to its turn, and one
+// accepted after the Stop; a cancelled claim's launch is refused at its bind.
+func TestCancelUnstartedInputsOf_CoversOnlyTheSendersUnstartedInputs(t *testing.T) {
+	t.Parallel()
+	s := newTestStore(t)
+	ctx := context.Background()
+	const owner, part = "owner@x.com", "part@x.com"
+	seedAccount(t, s, owner, part)
+	conv, err := s.CreateConversation(ctx, owner, "Deals", "victoria", "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SetConversationMultiplayer(ctx, owner, conv.ID, true, []string{part}, nil); err != nil {
+		t.Fatal(err)
+	}
+	queue := func(user, key string) InputQueueRow {
+		t.Helper()
+		row, created, err := s.EnqueueInput(ctx, InputQueueRow{
+			ID: "iq-" + key, ConversationID: conv.ID, UserEmail: user, ClientInputID: key,
+			Message: key, Attachments: "[]", Mode: InputModeQueued,
+		})
+		if err != nil || !created {
+			t.Fatalf("EnqueueInput %s = %t, %v", key, created, err)
+		}
+		return row
+	}
+	claimHead := func(placeholder string) {
+		t.Helper()
+		if row, err := s.ClaimNextQueuedInput(ctx, conv.ID, placeholder); err != nil || row == nil {
+			t.Fatalf("ClaimNextQueuedInput = %+v, %v", row, err)
+		}
+	}
+	// FIFO: each claim takes the head, so the inputs are queued in claim order.
+	bound := queue(part, "part-bound")
+	claimHead(ClaimTurnPrefix + "1")
+	if ok, err := s.BindInputTurn(ctx, bound.ID, "turn-bound"); err != nil || !ok {
+		t.Fatalf("BindInputTurn = %v, %v", ok, err)
+	}
+	limbo := queue(part, "part-claimed")
+	claimHead(ClaimTurnPrefix + "2")
+	direct, created, err := s.ClaimDirectInput(ctx, InputQueueRow{
+		ID: "iq-part-direct", ConversationID: conv.ID, UserEmail: part, ClientInputID: "part-direct",
+		Message: "direct", Attachments: "[]",
+	})
+	if err != nil || !created {
+		t.Fatalf("ClaimDirectInput = %t, %v", created, err)
+	}
+	queued := queue(part, "part-queued")
+	others := queue(owner, "owner-queued")
+	stop := s.AcceptedInputSeq()
+	later := queue(part, "part-after-stop")
+
+	n, err := s.CancelUnstartedInputsOf(ctx, part, conv.ID, stop)
+	if err != nil || n != 3 {
+		t.Fatalf("cancelled %d, err %v; want 3 (claimed, direct claim, queued)", n, err)
+	}
+	for _, c := range []struct {
+		row  InputQueueRow
+		want string
+	}{
+		{limbo, InputStateCancelled},
+		{direct, InputStateCancelled},
+		{queued, InputStateCancelled},
+		{bound, InputStateRunning},
+		{others, InputStateQueued},
+		{later, InputStateQueued},
+	} {
+		if got := inputByID(t, s, conv.ID, c.row.ID); got.State != c.want {
+			t.Errorf("%s is %q, want %q", c.row.ClientInputID, got.State, c.want)
+		}
+	}
+	for _, id := range []string{limbo.ID, direct.ID} {
+		if ok, err := s.BindInputTurn(ctx, id, "turn-"+id); err != nil || ok {
+			t.Errorf("BindInputTurn %s after the Stop = %v, %v; want the launch refused", id, ok, err)
+		}
+	}
+}
+
 // A row written without accepted_seq (an older binary mid-deploy) reads back
 // as 0 and is inside every Stop's swept set — the pre-#1477 behaviour for it.
 func TestCancelQueuedInputs_LegacyRowsAlwaysSwept(t *testing.T) {

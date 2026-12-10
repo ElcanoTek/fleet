@@ -1797,6 +1797,22 @@ func (s *fakeChatStore) CancelQueuedInputs(_ context.Context, userEmail, convID 
 	return n, nil
 }
 
+func (s *fakeChatStore) CancelUnstartedInputsOf(_ context.Context, userEmail, convID string, upTo int64) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n := 0
+	for i := range s.queue {
+		it := s.queue[i]
+		unbound := (it.Mode == store.InputModeDirect && it.TurnID == "") || strings.HasPrefix(it.TurnID, store.ClaimTurnPrefix)
+		unstarted := it.State == store.InputStateQueued || (it.State == store.InputStateRunning && unbound)
+		if it.ConversationID == convID && pgtext.SameEmail(it.UserEmail, userEmail) && unstarted && it.AcceptedSeq <= upTo {
+			s.queue[i].State = store.InputStateCancelled
+			n++
+		}
+	}
+	return n, nil
+}
+
 func (s *fakeChatStore) RemoveQueuedInput(_ context.Context, _, convID, id string) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -2463,7 +2479,7 @@ func TestQueuedLaunch_CancelledRowIsNotLaunched(t *testing.T) {
 	st.mu.Lock()
 	st.queue = append(st.queue, store.InputQueueRow{ID: "r-c", ConversationID: conv.ID, UserEmail: "u@x.com", ClientInputID: "k", Mode: store.InputModeQueued, State: store.InputStateCancelled, TurnID: "placeholder"})
 	st.mu.Unlock()
-	gen, _ := srv.stopGateForRow(conv.ID, 0)
+	gen, _ := srv.stopGateForRow(conv.ID, "u@x.com", 0)
 	var released atomic.Bool
 	ok := srv.startTurn(nil, nil, "u@x.com", conv, chatRequest{ConversationID: conv.ID, Message: "later"},
 		&queuedLaunch{rowID: "r-c", claimTurnID: "placeholder", sweepGen: gen, inputKey: "k"}, func() { released.Store(true) }, nil)
@@ -2663,7 +2679,7 @@ func TestCancelByInputKey_DrainedRowIsCancelledDurably(t *testing.T) {
 	st.mu.Lock()
 	st.queue = append(st.queue, store.InputQueueRow{ID: "r-d", ConversationID: conv.ID, UserEmail: "u@x.com", ClientInputID: "key-d", Mode: store.InputModeQueued, State: store.InputStateRunning, TurnID: claim})
 	st.mu.Unlock()
-	gen, _ := srv.stopGateForRow(conv.ID, 0)
+	gen, _ := srv.stopGateForRow(conv.ID, "u@x.com", 0)
 	if _, ok := srv.stopInput(context.Background(), "u@x.com", conv.ID, "key-d"); !ok {
 		t.Fatal("stopInput reported a store failure")
 	}
@@ -2702,7 +2718,7 @@ func TestCancelByInputKey_RefusedDrainRekicksTheQueue(t *testing.T) {
 		store.InputQueueRow{ID: "r-d", ConversationID: conv.ID, UserEmail: "u@x.com", ClientInputID: "key-d", Mode: store.InputModeQueued, State: store.InputStateCancelled, TurnID: claim},
 		store.InputQueueRow{ID: "r-next", ConversationID: conv.ID, UserEmail: "u@x.com", ClientInputID: "key-next", Message: "next", Attachments: "[]", Mode: store.InputModeQueued, State: store.InputStateQueued, AcceptedSeq: 1})
 	st.mu.Unlock()
-	gen, _ := srv.stopGateForRow(conv.ID, 0)
+	gen, _ := srv.stopGateForRow(conv.ID, "u@x.com", 0)
 	srv.startTurn(nil, nil, "u@x.com", conv, chatRequest{ConversationID: conv.ID, Message: "later"},
 		&queuedLaunch{rowID: "r-d", claimTurnID: claim, sweepGen: gen, inputKey: "key-d"}, func() {}, nil)
 	deadline := time.Now().Add(5 * time.Second)

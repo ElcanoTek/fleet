@@ -88,6 +88,16 @@ When an allowed participant submits `POST /chat` on a multiplayer conversation:
   turn's sender (`pgtext.SameEmail(entry.steer.user, user)`). Steers submitted
   by another participant remain queued and drain as their own turn under that
   participant's identity.
+- **Stop isolation:** A participant's Stop (`POST /conversations/{id}/cancel`
+  by a non-owner) stops only their own work: their running turn and, for the
+  default `scope=all`, every input of theirs that has not started (queued, or
+  claimed by a drain or a direct send whose turn is still being prepared). It
+  records a Stop boundary for that participant alone
+  (`beginParticipantStopSweep`), so the gate that keeps the owner's Stop from
+  being outrun (the drain interlock, then the acceptance-sequence and
+  generation checks at claim and registration) refuses their pre-Stop inputs
+  and no one else's. With nothing of theirs to stop it answers 403: the rest
+  of the chat is the owner's to stop.
 - **Transcript & SSE attribution:** Both initial and steered user entries carry
   `sender_email` (`TextContent.SenderEmail` and `user.message` SSE frames), and
   the model's injected turn context notes `[Multiplayer chat: message sent by <email>]`

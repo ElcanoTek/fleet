@@ -158,12 +158,13 @@ func (s *Server) claimDirectInput(w http.ResponseWriter, r *http.Request, user s
 		return nil, true
 	}
 	// The claim is an accepted input, so a Stop scope=all that begins
-	// from here on covers it the way it covers a queued row — but the
-	// Stop's queue sweep skips it (a claim is already 'running') and no
-	// turn exists yet to cancel. So it carries the same gate a drained
-	// row does: refused here if a Stop already began after acceptance,
-	// and at registration if one begins while the turn is prepared.
-	gen, stopped := s.stopGateForRow(conv.ID, row.AcceptedSeq)
+	// from here on (the owner's, or this sender's own as a participant)
+	// covers it the way it covers a queued row. But the owner's queue
+	// sweep skips it (a claim is already 'running') and no turn exists
+	// yet to cancel. So it carries the same gate a drained row does:
+	// refused here if a Stop already began after acceptance, and at
+	// registration if one begins while the turn is prepared.
+	gen, stopped := s.stopGateForRow(conv.ID, user, row.AcceptedSeq)
 	if stopped {
 		releaseSlot()
 		s.cancelStoppedDirectInput(w, row.ID)
@@ -176,11 +177,12 @@ func (s *Server) claimDirectInput(w http.ResponseWriter, r *http.Request, user s
 const maxInputIDLen = 256
 
 // directClaim is a direct submission's idempotency claim as startTurn needs
-// it: the claim row, and the Stop generation read when it was accepted (the
-// registration gate refuses the launch if a Stop scope=all begins after).
+// it: the claim row, and the Stop generations read when it was accepted (the
+// registration gate refuses the launch if a Stop scope=all that covers it
+// begins after).
 type directClaim struct {
 	id, key  string
-	sweepGen uint64
+	sweepGen stopGen
 }
 
 // cancelStoppedDirectInput settles a claim that a Stop scope=all covered

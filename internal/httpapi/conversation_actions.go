@@ -1052,25 +1052,49 @@ func (s *Server) handleConversationCancelByInputID(w http.ResponseWriter, r *htt
 	writeStopResult(w, res, "the input had already finished")
 }
 
+// handleNonOwnerConversationCancel is a multiplayer participant's Stop. It
+// stops only the participant's own work: their running turn and, for
+// scope=all, every input of theirs that has not started. It is refused (403)
+// when none of that exists, since the rest of the chat is the owner's to stop.
+//
+// scope=all takes the participant's Stop boundary first
+// (beginParticipantStopSweep), for the owner's Stop's reasons: the cancelled
+// turn's completion drain is held off until the sweep has run, so it cannot
+// launch the participant's queued follow-up ahead of it, and an input of
+// theirs a drain claimed before the Stop is refused at registration (and by
+// its bind, once the sweep has cancelled it), however long its turn
+// preparation takes.
 func (s *Server) handleNonOwnerConversationCancel(w http.ResponseWriter, r *http.Request, user, id, scope string) {
-	stoppedOwnTurn := false
-	if entry, ok := s.getInflight(id); ok && entry.IsRunning() && entry.steer != nil && pgtext.SameEmail(entry.steer.user, user) {
-		_ = s.cancelInflightTurn(id, entry.turnID)
-		stoppedOwnTurn = true
-	}
-	cancelledQueued := 0
-	if scope == "all" {
-		epoch := s.store.AcceptedInputSeq()
-		qctx, qcancel := context.WithTimeout(context.WithoutCancel(r.Context()), 5*time.Second)
-		if n, err := s.store.CancelQueuedInputs(qctx, user, id, epoch); err != nil {
-			logging.From(r.Context()).Error("cancel queued inputs failed", "conv_id", id, "err", err)
-		} else if n > 0 {
-			cancelledQueued = n
-			s.emitQueueUpdate(qctx, user, id)
+	if scope != "all" {
+		if entry, ok := s.getInflight(id); ok && entry.IsRunning() && entry.steer != nil && pgtext.SameEmail(entry.steer.user, user) {
+			_ = s.cancelInflightTurn(id, entry.turnID)
+			w.WriteHeader(http.StatusNoContent)
+			return
 		}
-		qcancel()
+		http.Error(w, "only the conversation owner can stop another user's turns in this conversation", http.StatusForbidden)
+		return
 	}
-	if !stoppedOwnTurn && cancelledQueued == 0 {
+	epoch, entry, running := s.beginParticipantStopSweep(id, user)
+	defer s.endStopSweep(id)
+	if running {
+		entry.cancel()
+	}
+	qctx, qcancel := context.WithTimeout(context.WithoutCancel(r.Context()), 5*time.Second)
+	defer qcancel()
+	cancelled, err := s.store.CancelUnstartedInputsOf(qctx, user, id, epoch)
+	switch {
+	case err != nil && !running:
+		// Whether the participant had anything to stop is unknown, so the
+		// Stop is neither confirmed nor refused. The Stop boundary still
+		// refuses their pre-Stop inputs at launch.
+		writeInternalError(w, r, err)
+		return
+	case err != nil:
+		logging.From(r.Context()).Error("cancel participant's inputs failed", "conv_id", id, "err", err)
+	case cancelled > 0:
+		s.emitQueueUpdate(qctx, user, id)
+	}
+	if !running && cancelled == 0 {
 		http.Error(w, "only the conversation owner can stop another user's turns in this conversation", http.StatusForbidden)
 		return
 	}

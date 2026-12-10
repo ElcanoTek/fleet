@@ -577,7 +577,7 @@ func TestQueue_SweptLaunchReleasesSlotBeforeQueueRefresh(t *testing.T) {
 	stall := &stalledQueueListStore{chatStore: s.store, released: &released}
 	s.store = stall
 	// A Stop began after the drain decided its row: the gate refuses it.
-	gen, _ := s.stopGateForRow(conv.ID, row.AcceptedSeq)
+	gen, _ := s.stopGateForRow(conv.ID, row.UserEmail, row.AcceptedSeq)
 	s.beginStopSweep(conv.ID)
 	defer s.endStopSweep(conv.ID)
 

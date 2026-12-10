@@ -617,6 +617,31 @@ func (s *Store) CancelQueuedInputs(ctx context.Context, userEmail, convID string
 	return int(n), err
 }
 
+// CancelUnstartedInputsOf is the queue half of a multiplayer participant's
+// own Stop scope=all: it cancels every input userEmail sent in convID, with an
+// acceptance sequence at or below upTo (the Stop's boundary, as for
+// CancelQueuedInputs), that has not started: still queued, or claimed and
+// not yet bound to its turn (a drain's placeholder claim, or a direct claim
+// with no turn id: CancelUnlaunchedInput's set). A claimed row cancelled here
+// makes the launch's bind find it no longer running, so it is refused however
+// long its turn preparation takes. Other senders' inputs, and inputs bound to
+// a turn, are left alone: the participant stops only their own work. It
+// reports how many rows it cancelled.
+func (s *Store) CancelUnstartedInputsOf(ctx context.Context, userEmail, convID string, upTo int64) (int, error) {
+	res, err := s.db.ExecContext(ctx,
+		`UPDATE chat_input_queue SET state = 'cancelled', updated_at = $3
+		  WHERE conversation_id = $1 AND user_email = $2
+		    AND COALESCE(accepted_seq, 0) <= $4
+		    AND (state = 'queued'
+		      OR (state = 'running' AND ((mode = 'direct' AND turn_id IS NULL) OR turn_id LIKE $5)))`,
+		convID, userEmail, time.Now().Unix(), upTo, ClaimTurnPrefix+"%")
+	if err != nil {
+		return 0, err
+	}
+	n, err := res.RowsAffected()
+	return int(n), err
+}
+
 // RemoveQueuedInput cancels one still-queued row; false when it already ran.
 func (s *Store) RemoveQueuedInput(ctx context.Context, userEmail, convID, id string) (bool, error) {
 	res, err := s.db.ExecContext(ctx,
