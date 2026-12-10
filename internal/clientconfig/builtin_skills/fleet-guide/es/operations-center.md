@@ -50,7 +50,9 @@ Los administradores asignan el acceso en **Configuración → Administración �
 
 Cada fila de **Tareas recientes** muestra el **título** de la tarea en negrita con el inicio del prompt en texto atenuado y su **ID** corto debajo, un **indicador de estado**, su **programación** y **cuándo** se creó, con **quién la creó** debajo. Al pulsar la fila se abre el registro completo de la tarea. Con el teclado, llega con `Tab` al nombre de la tarea, la primera línea de la fila, y pulsa `Enter`.
 
-Una tarea recurrente que se ejecuta a una hora fija del día indica la zona horaria en la que se ejecuta debajo de su programación (por ejemplo, **🔄 9:00 · lun–vie** con **Europe/Prague** debajo), y en la misma línea en la tarjeta del teléfono y en el resumen de la tarea. Es la zona propia de la tarea (o la zona que nombra el prefijo `CRON_TZ=` de su cron), así que las 9:00 allí pueden ser otra hora donde estás tú. Un intervalo como **Cada 15 minutos** se lee igual en todas partes y no indica zona, y la fecha y la hora de una tarea única se muestran en tu propia zona.
+Donde la lista es demasiado estrecha para su tabla (en un teléfono o una tableta, en una ventana pequeña o junto a una barra lateral ancha), cada tarea es una tarjeta, con los mismos botones. La tarjeta no muestra cuándo se creó la tarea ni quién la creó; el resumen de la tarea muestra ambas cosas. En la tabla, el nombre del creador puede aparecer acortado; abre la tarea para leerlo completo en su resumen.
+
+Una tarea recurrente que se ejecuta a una hora fija del día indica la zona horaria en la que se ejecuta debajo de su programación (por ejemplo, **🔄 9:00 · lun–vie** con **Europe/Prague** debajo), y en la misma línea en una tarjeta y en el resumen de la tarea. Es la zona propia de la tarea (o la zona que nombra el prefijo `CRON_TZ=` de su cron), así que las 9:00 allí pueden ser otra hora donde estás tú. Un intervalo como **Cada 15 minutos** se lee igual en todas partes y no indica zona, y la fecha y la hora de una tarea única se muestran en tu propia zona.
 
 A la derecha de cada fila hay cuatro acciones:
 

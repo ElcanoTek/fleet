@@ -3957,7 +3957,7 @@ tr.sla-row-fail {
   gap: 0.25rem;
   margin-top: 0.3rem;
 }
-/* On a phone card the chips are one more row of the card's grid, which
+/* On a card the chips are one more row of the card's grid, which
    spaces its rows itself. */
 .task-cards .task-tag-row {
   margin-top: 0;
@@ -4038,11 +4038,12 @@ tr.sla-row-fail {
 .pagination-controls {
   flex-wrap: wrap;
 }
-/* Recent Tasks phone cards: the 8-column table needs sideways scrolling on a
-   phone, so ≤720px renders each task as a stacked card instead — status +
-   SLA + time, the prompt, then a small meta row. The table stays the desktop
-   view; the media query below toggles .tasks-table-wrapper/.task-cards and
-   both share the same click-through to the log viewer. */
+/* Recent Tasks cards: where the list is too narrow for its table, each task
+   is a stacked card instead — status + SLA, the name and prompt, then a meta
+   row with the task's buttons. The table is the wide view; the container
+   query below (the list's own width, not the window's) toggles
+   .tasks-table-frame/.task-cards, and both share the same click-through to
+   the log viewer. */
 .task-cards {
   display: none;
   list-style: none;
@@ -4161,8 +4162,18 @@ tr.sla-row-fail {
   font-size: 0.75rem;
   color: var(--color-text-muted);
 }
-@media (max-width: 720px) {
-  .tasks-table-wrapper {
+/* The table needs this much room with every column at its narrowest (see
+   "Recent Tasks column budget"): the Task column's floor, the longest
+   status, SLA, schedule and date word in any language, and the row's
+   buttons; about 53rem in Spanish, the widest. A sidebar, not only the
+   window, decides the list's width, so the switch reads the list's own
+   width: a phone, a tablet, a 1024px window with the sidebar open or a
+   1280px one with the sidebar at its widest shows cards. */
+.recent-tasks {
+  container: recent-tasks / inline-size;
+}
+@container recent-tasks (max-width: 55rem) {
+  .tasks-table-frame {
     display: none;
   }
   .task-cards {
@@ -6417,8 +6428,20 @@ select.mcp-server-picker__account-select {
    shape and states — it kicks off a one-off run of the row's task. */
 .task-row-actions {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 0.35rem;
+}
+/* A row's or a card's buttons keep together on one line; in a narrow column
+   the logs badge before them sits on a line of its own, and on a card that
+   wraps its meta line they move to the next line together. */
+.task-row-buttons {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+.task-row-buttons:empty {
+  display: none;
 }
 .task-edit-btn,
 .task-run-now-btn,
@@ -6463,21 +6486,62 @@ select.mcp-server-picker__account-select {
   color: var(--color-status-error-fg);
 }
 
-/* Recent Tasks column budget. Every cell but Task is nowrap, so with eight
+/* Recent Tasks column budget. Every cell but Task was nowrap, so with eight
    columns the browser squeezed Task to its longest word (titles wrapped to
    four lines) and still overflowed the card on a laptop, pushing the row
    actions out of view. The table now has six: the short ID sits under the
    title and the creator under the creation time, and Task keeps a floor.
-   When the table's own box is narrower than 62rem a "time · date" schedule
-   stacks its two halves (ScheduleStamp). Below about 54rem (a tablet, or a
-   small laptop) the table is still wider than its card and scrolls sideways
-   as a whole; the frame around it shades whichever edge has columns out of
-   view (.tasks-table-frame, classes set by TasksTable). */
+   Every other column can give way too, so no value decides how wide the
+   table must be (an unbroken title, a long creator, a cron's long
+   description and a Spanish status had made it up to 700px wider than the
+   list, with the row's buttons past the frame's edge): a title or prompt
+   breaks, a creator wraps and past two lines is cut short (its tooltip, and
+   the log viewer's summary, hold all of it), a status, an SLA or a schedule
+   wraps between its words, and when the table's own box is narrower than
+   62rem a "time · rest" schedule or creation time stacks its two halves
+   (WhenLabel). What is left is our own words at their longest and the row's
+   buttons; where the list is narrower than that, the tasks are cards
+   (.recent-tasks). The frame still shades whichever edge has columns out of
+   view should the table ever scroll sideways (.tasks-table-frame, classes
+   set by TasksTable). */
 .tasks-table-wrapper {
   container-type: inline-size;
 }
 #tasksTable .task-col-task {
   min-width: 15rem;
+}
+/* A title or prompt is a value: a word longer than the column breaks rather
+   than widening it (a file name as a title once made Task 31rem wide). */
+#tasksTable .task-open,
+#tasksTable .task-prompt-line {
+  overflow-wrap: anywhere;
+}
+/* A status or SLA pill wraps between its words in a narrow column (an SLA
+   ratio around its slash, keepUnits). Its corners stay round on one line and
+   leave the text room on two. A status pill wraps only where the table is
+   narrower than 68rem: with every status on one line the table needs up to
+   about 66rem (Spanish and Portuguese), and where it has that room a column
+   the browser shares space out to would otherwise wrap a status while the
+   Task column still had room to give. */
+#tasksTable .status-badge,
+#tasksTable .sla-badge {
+  text-align: center;
+  border-radius: 0.75rem;
+}
+#tasksTable .sla-badge {
+  white-space: normal;
+}
+@container (max-width: 68rem) {
+  #tasksTable .status-badge {
+    white-space: normal;
+  }
+}
+/* The time of a WhenLabel ("7:40 PM", "🔄 Every") stays on one line, and
+   so does its " · ": a space in a nowrap box is no place to break, so the
+   separator is never left at the end of a line. */
+#tasksTable .task-when-time,
+#tasksTable .task-when-sep {
+  white-space: nowrap;
 }
 #tasksTable .task-id-inline {
   display: flex;
@@ -6500,18 +6564,26 @@ select.mcp-server-picker__account-select {
 .task-short-id code {
   font-size: inherit;
 }
+/* The creator: up to 13rem of it where the table has room, on at most two
+   lines where it has not, cut short past them (its title, and the task's
+   summary, hold all of it). Text that may break anywhere, rather than a
+   nowrap line, so it never decides how narrow the column can be; two lines,
+   not one, so an everyday address shows whole at a laptop's width (the row
+   is three lines tall already). */
 #tasksTable .task-owner-inline {
-  display: block;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
   max-width: 13rem;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
   font-size: 0.8125rem;
   color: var(--color-text-muted);
 }
-/* The zone a repeat names, under its schedule. The cell is nowrap; the zone
-   alone may wrap, after a slash (ZoneName's <wbr>), so a long one does not
-   widen the column. */
+/* The zone a repeat names, on a line of its own under its schedule. It
+   breaks after a slash (ZoneName), so a long one does not widen the
+   column. */
 #tasksTable .task-when-zone {
   display: block;
   white-space: normal;
@@ -8535,4 +8607,11 @@ select.mcp-server-picker__account-select {
   .stat-dot {
     forced-color-adjust: none;
   }
+}
+
+/* A place text may wrap (BreakAfter): a zero-width space drawn by CSS, so it
+   is in no copy, no accessible name and no textContent, and like any space
+   it is no place to break under `white-space: nowrap`. */
+.break-mark::before {
+  content: "\200b";
 }

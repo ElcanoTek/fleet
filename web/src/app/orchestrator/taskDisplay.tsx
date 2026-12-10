@@ -2,6 +2,7 @@ import { t as tr } from "@/app/lib/i18n";
 import type { Task, TaskStatus } from "@/app/shared/lib/orchestratorApi";
 import { formatTimeFirst, truncate } from "@/app/shared/lib/format";
 import { RunStatusChip, runStateLabel, StatusChip, type RunTone } from "@/app/shared/ui/StatusChip";
+import { BreakAfter } from "@/app/shared/ui/BreakAfter";
 import type { ReactNode } from "react";
 import {
   describeCronExpression,
@@ -138,7 +139,22 @@ export function TaskStatusBadge({ task }: { task: Task }) {
       <RunStatusChip state="blocked" title={tr("Blocked: {0}", [blocked])} testId="status-blocked" />
     );
   }
-  return <RunStatusChip state={task.status ?? "unknown"}>{task.status ? runStateLabel(task.status) : "-"}</RunStatusChip>;
+  return (
+    <RunStatusChip state={task.status ?? "unknown"}>
+      {/* A status shown as its name ("paused_awaiting_input", in English)
+          may wrap after an underscore where its pill may wrap (the Recent
+          Tasks table, in a narrow column), as a translated status wraps
+          between its words. One span around it: the pill is a flex box,
+          where each of BreakAfter's marks would be a flex item of its own. */}
+      {task.status ? (
+        <span>
+          <BreakAfter text={runStateLabel(task.status)} separator="_" />
+        </span>
+      ) : (
+        "-"
+      )}
+    </RunStatusChip>
+  );
 }
 
 // scheduleStoppedReason is why a recurring task's schedule stopped at this
@@ -183,7 +199,7 @@ export function scheduleParts(task: Task): { label: string; zone: string } {
   return { label: "-", zone: "" };
 }
 
-// scheduleLabel is the schedule on one line, as the phone card and the task
+// scheduleLabel is the schedule on one line, as the card and the task
 // summary show it: "🔄 9:00 AM · Mon–Fri · Europe/Prague".
 export function scheduleLabel(task: Task): string {
   const { label, zone } = scheduleParts(task);
@@ -217,12 +233,19 @@ export function TaskSlaBadge({ task }: { task: Task }) {
     return (
       <SlaChip tone="ok" title={tr("Expected {0}m", [task.expected_duration_minutes])}>
         {task.actual_duration_seconds != null
-          ? tr("{0}m / {1}m", [Math.round(task.actual_duration_seconds / 60), task.expected_duration_minutes])
-          : tr("{0}m", [task.expected_duration_minutes])}
+          ? keepUnits(tr("{0}m / {1}m", [Math.round(task.actual_duration_seconds / 60), task.expected_duration_minutes]))
+          : keepUnits(tr("{0}m", [task.expected_duration_minutes]))}
       </SlaChip>
     );
   }
   return <span className="sla-badge sla-badge-none text-[var(--color-text-muted)]">—</span>;
+}
+
+// keepUnits keeps each number of a duration with its unit ("3 min / 10 min"
+// in Spanish), so a pill that wraps (the Recent Tasks table, in a narrow
+// column) breaks around the slash, never between "10" and "min".
+export function keepUnits(label: string): string {
+  return label.replace(/(\d) (?=\p{L})/gu, "$1\u00a0");
 }
 
 // SlaChip is an SLA state (ok / warn / fail) on the shared status chip. The

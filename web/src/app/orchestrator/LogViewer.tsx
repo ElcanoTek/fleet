@@ -140,7 +140,7 @@ export function LogViewer({ task, onClose, canStop, readOnly, onResubmitted, onE
 
 // TaskSummary mirrors the Recent Tasks row the user clicked (ID / Status /
 // SLA / Schedule / Created By / Created) so the modal carries the row's
-// context — which in turn lets the phone card view drop those columns.
+// context — which in turn lets the card view drop those columns.
 function TaskSummary({ task, stoppedBy }: { task: Task; stoppedBy?: string | null }) {
   const schedule = scheduleLabel(task);
   const items: Array<{ label: string; node: ReactNode }> = [
