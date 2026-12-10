@@ -57,7 +57,11 @@ high-consequence gates.
      addressed to the owner alone (no cc, bcc, reply-to or custom sender)
      without one, so an unattended check-in digest does not wait on a card. A
      patrol or timer runs as whoever created it, so a participant's in a
-     Multiplayer chat stages a card even for an email to themselves.
+     Multiplayer chat stages a card even for an email to themselves. A turn
+     carrying out an administrator's message, or a resume continuing one, is
+     not the owner's patrol even in a chat that has one
+     (`isPatrolOrPatrolResume`, ADR-0115), so its email to the owner stages a
+     card too.
    - **Auto-approve (`auto`)**: applies to executable critical tools eligible
      for session pre-approval (`SessionApprovalAllowed(toolName)`), emitting
      `tool.auto_resolved` (`via: "conversation_auto_approve"`).

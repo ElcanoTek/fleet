@@ -482,15 +482,22 @@ func stagesTaskChangeOnly(toolName string) bool {
 		toolName == tools.EnableMCPConnectorsToolName
 }
 
-// resolveTimeoutSeconds applies the #225 resolution chain for toolName, highest
-// priority first: per-tool manifest override → per-conversation override →
-// global env default → hardcoded default. Always returns a positive value.
+// isPatrolOrPatrolResume reports a turn of the patrol work its owner set
+// running unattended in this conversation: a patrol or timer run, or a resume
+// turn in a conversation with an active or paused schedule. Such a turn may
+// send its owner an email addressed to them alone without a card
+// (isSelfAddressedOwnerEmail), arms every card it stages to carry on once
+// settled (armApprovalResume), and gives its cards the patrol timeout floor.
 //
-// A card that only stages a task change skips the global and hardcoded
-// layers: it waits stagedTaskApprovalTimeoutSeconds, or a per-conversation
-// override when that is longer. An explicit per-tool manifest value still
-// wins — the operator named that tool.
+// A turn carrying out an administrator's message (adminTurn, ADR-0115) is
+// never one, even when the conversation has a schedule: those allowances are
+// the owner's consent to their own unattended digests, not to an
+// administrator's instructions, and that resume runs in Manual approvals like
+// the message's own turn.
 func (a *approvalStager) isPatrolOrPatrolResume() bool {
+	if a.adminTurn() {
+		return false
+	}
 	if a.inputKind == agent.InputKindChatPatrol {
 		return true
 	}
@@ -502,6 +509,14 @@ func (a *approvalStager) isPatrolOrPatrolResume() bool {
 	return false
 }
 
+// resolveTimeoutSeconds applies the #225 resolution chain for toolName, highest
+// priority first: per-tool manifest override → per-conversation override →
+// global env default → hardcoded default. Always returns a positive value.
+//
+// A card that only stages a task change skips the global and hardcoded
+// layers: it waits stagedTaskApprovalTimeoutSeconds, or a per-conversation
+// override when that is longer. An explicit per-tool manifest value still
+// wins: the operator named that tool.
 func (a *approvalStager) resolveTimeoutSeconds(toolName string) int {
 	t := a.resolveBaseTimeoutSeconds(toolName)
 	if a.isPatrolOrPatrolResume() && t < defaultApprovalTimeoutSeconds {
