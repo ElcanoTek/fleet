@@ -473,9 +473,15 @@ function PatrolCard({
               ) : (detail?.runs.length ?? 0) === 0 ? (
                 <p className="m-0 text-[0.8rem] text-[var(--color-text-muted)]">{tr("No runs yet.")}</p>
               ) : (
-                <ul className="m-0 grid list-none gap-1.5 p-0" data-testid="patrol-runs">
+                // One time column for every run (subgrid): 6.5rem, or as wide
+                // as the longest time if that is wider ("17 de dez. 08:00"),
+                // so a time stays on one line and the runs still line up.
+                <ul
+                  className="m-0 grid list-none grid-cols-[auto_minmax(6.5rem,max-content)_minmax(0,1fr)] gap-x-2.5 gap-y-1.5 p-0"
+                  data-testid="patrol-runs"
+                >
                   {detail?.runs.slice(0, 5).map((run, i) => (
-                    <li key={`${run.at}-${i}`} className="flex min-w-0 items-baseline gap-2.5 text-[0.8rem]">
+                    <li key={`${run.at}-${i}`} className="col-span-full grid grid-cols-subgrid items-baseline text-[0.8rem]">
                       <span
                         aria-hidden="true"
                         className={[
@@ -483,7 +489,10 @@ function PatrolCard({
                           run.outcome === "queued" ? "bg-[var(--color-state-ok)]" : "bg-[var(--color-warning)]",
                         ].join(" ")}
                       />
-                      <span className="w-[6.5rem] shrink-0 font-[family-name:var(--font-code)] text-[0.72rem] text-[var(--color-text-muted)]">
+                      <span
+                        className="whitespace-nowrap font-[family-name:var(--font-code)] text-[0.72rem] text-[var(--color-text-muted)]"
+                        data-testid="patrol-run-when"
+                      >
                         {runWhen(run.at, nowDate)}
                       </span>
                       <span className="min-w-0 text-[var(--color-text-secondary)]">{runText(run)}</span>

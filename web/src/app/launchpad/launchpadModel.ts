@@ -1,4 +1,4 @@
-import { t as tr } from "@/app/lib/i18n";
+import { sentenceStart, t as tr } from "@/app/lib/i18n";
 import { describeCronExpression } from "@/app/shared/lib/cron";
 import { cadenceZone, withCadenceZone } from "@/app/shared/lib/cadenceZone";
 // Patrol Launchpad — the pure half (docs/PATROL-LAUNCHPAD.md).
@@ -195,7 +195,7 @@ export function cadencePhrase(cron: string): string {
  */
 export function cadenceSummary(cron: string, timezone: string): string {
   const phrase = cadencePhrase(cron);
-  return withCadenceZone(phrase ? upperFirst(phrase) : cron.trim(), cron, timezone);
+  return withCadenceZone(phrase ? sentenceStart(phrase) : cron.trim(), cron, timezone);
 }
 
 /**
@@ -207,10 +207,6 @@ export function cadenceInSentence(cron: string, timezone: string): string {
   const phrase = cadencePhrase(cron) || tr("on the schedule {0}", [cron.trim()]);
   const zone = cadenceZone(cron, timezone);
   return zone ? tr("{0} ({1} time)", [phrase, zone]) : phrase;
-}
-
-function upperFirst(s: string): string {
-  return s.charAt(0).toUpperCase() + s.slice(1);
 }
 
 export const MODE_OPTIONS: { id: PatrolMode; title: string; blurb: string }[] = [
@@ -277,9 +273,9 @@ export function draftTitle(goalIds: string[]): string {
   // "Patrulla de acuerdos y gasto", not "Patrulla de Acuerdos y gasto".
   const names = pickedGoals(goalIds).map((g) => (short[g.id] ?? g.title).toLowerCase());
   if (names.length === 0) return tr("My patrol");
-  if (names.length === 1) return upperFirst(tr("{0} patrol", [names[0]]));
-  if (names.length === 2) return upperFirst(tr("{0} & {1} patrol", [names[0], names[1]]));
-  return upperFirst(tr("{0}, {1} & more patrol", [names[0], names[1]]));
+  if (names.length === 1) return sentenceStart(tr("{0} patrol", [names[0]]));
+  if (names.length === 2) return sentenceStart(tr("{0} & {1} patrol", [names[0], names[1]]));
+  return sentenceStart(tr("{0}, {1} & more patrol", [names[0], names[1]]));
 }
 
 const MODE_RULES: Record<PatrolMode, string> = {

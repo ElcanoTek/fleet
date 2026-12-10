@@ -110,28 +110,67 @@ describe.each(["en", "es", "pt"] as const)("%s", (lang) => {
     expect(m.formatCompactCronCadence("0 9 1 * 1")).toBe(want[2]);
   });
 
-  // A label that starts with a weekday capitalises it, and only there.
+  // A label that starts with a weekday capitalises it, and only there. The
+  // dates come from Intl, so the expected text is Intl's own with a first
+  // capital where that is the point: an ICU update to a name or a separator
+  // is not this test's business. Our own wording is exact.
   type Labels = Awaited<ReturnType<typeof load>>;
-  const LABELS: Array<[string, (m: Labels) => string, Record<Lang, string | RegExp>]> = [
-    // A day button's own name in the schedule picker, standing alone.
-    ["a day button", (m) => m.PATROL_WEEKDAYS[0].long, { en: "Monday", es: "Lunes", pt: "Segunda-feira" }],
+  const cap = (s: string) => s.charAt(0).toLocaleUpperCase(lang) + s.slice(1);
+  const monday = new Date(2026, 11, 14, 9, 5, 9);
+  const LABELS: Array<[string, (m: Labels) => string, () => string]> = [
+    // A day button's own name in the schedule picker, standing alone (the catalog's).
+    ["a day button", (m) => m.PATROL_WEEKDAYS[0].long, () => ({ en: "Monday", es: "Lunes", pt: "Segunda-feira" })[lang]],
     // The Upcoming list's day heading (Operations Center).
-    ["an Upcoming day heading", (m) => m.dayLabel(new Date(2026, 11, 14, 9, 5)), { en: "Monday, Dec 14", es: "Lunes, 14 dic", pt: "Segunda-feira, 14 de dez." }],
+    ["an Upcoming day heading", (m) => m.dayLabel(monday), () => cap(monday.toLocaleDateString(lang, { weekday: "long", month: "short", day: "numeric" }))],
+    // A column of the Upcoming week board.
+    ["an Upcoming week column", (m) => m.weekDayName(monday), () => cap(monday.toLocaleDateString(lang, { weekday: "short" }))],
     // A chart column's tooltip title (Analytics).
-    ["a chart tooltip", (m) => m.formatSlotDate("2026-11-30", "day"), { en: "Mon, Nov 30, 2026", es: "Lun, 30 nov 2026", pt: "Seg., 30 de nov. de 2026" }],
+    [
+      "a chart tooltip",
+      (m) => m.formatSlotDate("2026-11-30", "day"),
+      () => cap(new Intl.DateTimeFormat(lang, { weekday: "short", day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }).format(Date.UTC(2026, 10, 30))),
+    ],
     // A chat message's time, in full in its tooltip.
-    ["a message time's tooltip", (m) => m.formatMessageTimeFull(new Date(2026, 11, 14, 9, 5, 9).getTime()), { en: /^Mon, Dec 14, 2026/, es: /^Lun, 14 dic 2026/, pt: /^Seg\., 14 de dez\. de 2026/ }],
+    [
+      "a message time's tooltip",
+      (m) => m.formatMessageTimeFull(monday.getTime()),
+      () =>
+        cap(
+          monday.toLocaleString(lang, {
+            weekday: "short",
+            year: "numeric",
+            month: "short",
+            day: "numeric",
+            hour: "numeric",
+            minute: "2-digit",
+            second: "2-digit",
+            timeZoneName: "short",
+          }),
+        ),
+    ],
     // A patrol's run earlier this week, on the Patrols page.
-    ["a patrol run's line", (m) => m.runWhen(new Date(2026, 11, 7, 8, 0).getTime() / 1000, new Date()), { en: "Mon 08:00", es: "Lun 08:00", pt: "Seg. 08:00" }],
-    // A one-off patrol on another day: the weekday continues the line.
-    ["a one-off patrol's line", (m) => m.formatRunOnce(0, new Date(2026, 11, 14, 9, 5).getTime() / 1000).replace(/\s/g, " "), { en: "Runs once · Mon 9:05 AM", es: "Se ejecuta una vez · lun, 9:05", pt: "Executa uma vez · seg., 09:05" }],
+    [
+      "a patrol run's line",
+      (m) => m.runWhen(new Date(2026, 11, 7, 8, 0).getTime() / 1000, new Date()),
+      () => {
+        const run = new Date(2026, 11, 7, 8, 0);
+        return `${cap(run.toLocaleDateString(lang, { weekday: "short" }))} ${run.toLocaleTimeString(lang, { hour: "2-digit", minute: "2-digit", hour12: false })}`;
+      },
+    ],
+    // A one-off patrol on another day: the weekday continues the line, so it
+    // keeps Intl's lower case.
+    [
+      "a one-off patrol's line",
+      (m) => m.formatRunOnce(0, Math.floor(monday.getTime() / 1000)),
+      () =>
+        ({ en: "Runs once · ", es: "Se ejecuta una vez · ", pt: "Executa uma vez · " })[lang] +
+        new Date(Math.floor(monday.getTime() / 1000) * 1000).toLocaleString(lang, { weekday: "short", hour: "numeric", minute: "2-digit" }),
+    ],
   ];
   it.each(LABELS)("writes %s in the language, its weekday capitalised only where it starts the text", async (_, label, want) => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date(2026, 11, 10, 12, 0)); // a Thursday
     const m = await load(lang);
-    const got = label(m);
-    if (want[lang] instanceof RegExp) expect(got).toMatch(want[lang]);
-    else expect(got).toBe(want[lang]);
+    expect(label(m)).toBe(want());
   });
 });
