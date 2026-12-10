@@ -433,6 +433,54 @@ func TestCancelConversationsQueuedWorkTakesOnlyTheChatsGiven(t *testing.T) {
 	}
 }
 
+// TestCancelConversationsQueuedWorkCancelsAClaimNotYetStarted: an input a
+// drain has claimed but not bound to a turn is cancelled with the rest of a
+// chat being deleted, whatever kind it is, so the drain cannot put it back
+// after the delete's stop; an input bound to its turn is left to that turn,
+// and another chat's claim is untouched.
+func TestCancelConversationsQueuedWorkCancelsAClaimNotYetStarted(t *testing.T) {
+	t.Parallel()
+
+	s := newTestStore(t)
+	seedAccount(t, s, "alice@example.com")
+	ctx := context.Background()
+	var ids []string
+	for i := 0; i < 3; i++ {
+		c, err := s.CreateConversation(ctx, "alice@example.com", "chat", "victoria", "m", false)
+		if err != nil {
+			t.Fatalf("CreateConversation: %v", err)
+		}
+		if _, _, err := s.EnqueueInput(ctx, InputQueueRow{
+			ID: fmt.Sprintf("q-%d", i), ConversationID: c.ID, UserEmail: "alice@example.com", ClientInputID: fmt.Sprintf("cli-%d", i),
+			Message: "queued", Attachments: "[]", Mode: InputModePatrol,
+		}); err != nil {
+			t.Fatalf("EnqueueInput: %v", err)
+		}
+		if row, err := s.ClaimNextQueuedInput(ctx, c.ID, ClaimTurnPrefix+fmt.Sprint(i)); err != nil || row == nil {
+			t.Fatalf("ClaimNextQueuedInput: %+v, %v", row, err)
+		}
+		ids = append(ids, c.ID)
+	}
+	// Chat 1's input has started: its turn is bound.
+	if bound, err := s.BindInputTurn(ctx, "q-1", "turn-1"); err != nil || !bound {
+		t.Fatalf("BindInputTurn: %v, %v", bound, err)
+	}
+
+	changed, _, err := s.CancelConversationsQueuedWork(ctx, ids[:2])
+	if err != nil {
+		t.Fatalf("CancelConversationsQueuedWork: %v", err)
+	}
+	if len(changed) != 1 || changed[0] != ids[0] {
+		t.Fatalf("queues changed %v, want only chat 0's", changed)
+	}
+	for i, want := range []string{InputStateCancelled, InputStateRunning, InputStateRunning} {
+		row, err := s.LookupInput(ctx, ids[i], fmt.Sprintf("cli-%d", i))
+		if err != nil || row == nil || row.State != want {
+			t.Fatalf("chat %d's input = %+v, %v; want %s", i, row, err, want)
+		}
+	}
+}
+
 // An archived chat starts no turn of its own, so archiving cancels its
 // Autonomous auto-submits in the same transaction: a countdown still running
 // and one that already fired whose queued input has not started. Neither

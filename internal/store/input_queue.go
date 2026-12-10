@@ -251,7 +251,18 @@ func (s *Store) insertInputTx(ctx context.Context, tx *sql.Tx, r InputQueueRow) 
 	// MAX(position)+1. The schema's non-terminal partial unique index is the
 	// final backstop;
 	// this lock avoids turning ordinary concurrency into a constraint error.
-	if err := lockInputQueueConversation(ctx, tx, r.ConversationID); err != nil {
+	//
+	// An input that can still run is refused in a chat that is gone or in the
+	// recycle bin (ErrConversationNotFound), as every other inserter's own
+	// lock already does: a message that read the chat before an administrator
+	// moved it to the bin must not leave a row there that a restore would run,
+	// or a claim that a restore would answer "cancelled" (F-72). A cancelled
+	// record of a key (CancelInputKey) runs nothing and is written either way.
+	lock := lockLiveInputQueueConversation
+	if r.State == InputStateCancelled {
+		lock = lockInputQueueConversation
+	}
+	if err := lock(ctx, tx, r.ConversationID); err != nil {
 		return InputQueueRow{}, false, err
 	}
 	res, err := tx.ExecContext(ctx,
@@ -293,6 +304,20 @@ func lockInputQueueConversation(ctx context.Context, tx *sql.Tx, convID string) 
 	var id string
 	return tx.QueryRowContext(ctx,
 		`SELECT id FROM conversations WHERE id = $1 FOR UPDATE`, convID).Scan(&id)
+}
+
+// lockLiveInputQueueConversation is lockInputQueueConversation for a chat that
+// is not in the recycle bin: a chat that is gone or tombstoned is
+// ErrConversationNotFound. Waiting on the lock of a chat being moved to the
+// bin, it reads the chat as the move left it.
+func lockLiveInputQueueConversation(ctx context.Context, tx *sql.Tx, convID string) error {
+	var id string
+	err := tx.QueryRowContext(ctx,
+		`SELECT id FROM conversations WHERE id = $1 AND deleted_at IS NULL FOR UPDATE`, convID).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrConversationNotFound
+	}
+	return err
 }
 
 func (s *Store) getInputByClientID(ctx context.Context, convID, clientID string) (InputQueueRow, error) {

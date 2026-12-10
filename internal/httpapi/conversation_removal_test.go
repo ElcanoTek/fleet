@@ -297,7 +297,8 @@ func (b *heldChatDeleteStore) Delete(ctx context.Context, user, id string) error
 
 // TestNoTurnStartsWhileAChatIsBeingDeleted: from the moment a delete starts
 // stopping a chat's work until the rows are gone, a message to the chat
-// starts no turn.
+// starts no turn: it waits for the delete's outcome, and the chat is then
+// gone.
 func TestNoTurnStartsWhileAChatIsBeingDeleted(t *testing.T) {
 	t.Parallel()
 
@@ -318,11 +319,22 @@ func TestNoTurnStartsWhileAChatIsBeingDeleted(t *testing.T) {
 		done <- do(t, s.Routes(), http.MethodDelete, "/conversations/"+conv.ID, nil, user).Code
 	}()
 	<-blocking.entered
-	w := postChatJSON(t, s, user, map[string]any{"message": "hello", "conversation_id": conv.ID})
+	sent := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		sent <- postChatJSON(t, s, user, map[string]any{"message": "hello", "conversation_id": conv.ID})
+	}()
+	time.Sleep(100 * time.Millisecond) // the message reaches its turn's registration
+	eng.mu.Lock()
+	early := eng.turns
+	eng.mu.Unlock()
+	if early != 0 {
+		t.Fatalf("%d turn(s) started in a chat being deleted", early)
+	}
 	close(blocking.release)
 	if code := <-done; code != http.StatusNoContent {
 		t.Fatalf("delete: status %d", code)
 	}
+	w := <-sent
 	if w.Code != http.StatusNotFound {
 		t.Fatalf("message during the delete: status %d %q, want 404", w.Code, w.Body.String())
 	}
@@ -732,7 +744,7 @@ func TestADeleteRefusesAParticipantsTurnAdmittedBeforeIt(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	_, _, token, ok, swept := srv.registerTurnChecked(conv.ID, conv.UserEmail, func() {}, steer, nil, "")
+	_, _, token, ok, swept, _ := srv.registerTurnChecked(conv.ID, conv.UserEmail, func() {}, steer, nil, "")
 	if ok {
 		srv.finishTurn(conv.ID, token)
 		t.Fatal("a participant's turn admitted before the delete registered in the deleted chat")

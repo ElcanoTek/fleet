@@ -767,20 +767,23 @@ func (s *Server) startTurn(w http.ResponseWriter, r *http.Request, user string, 
 	// Explicit cancellation (the Stop button) routes through
 	// POST /conversations/{id}/cancel, which fires the cancel func we
 	// register here.
-	// Shutting down, or (presenceLost) a CLI account deletion may hold the
-	// presence lock: no turn starts, and a drained row goes back to the
-	// queue to be tried again.
-	if err := s.notTakingTurns(); err != nil {
-		fail(http.StatusServiceUnavailable, err)
-		return true
-	}
 	steer := newSteerMailbox(s.store, user, conv.ID, "", nil)
 	steer.owner = conv.UserEmail
 	if !s.revalidateMultiplayerTurnAccess(reqCtx, user, conv, steer, queued, releaseSlot, fail) {
 		return true
 	}
 	turnCtx, turnCancel := context.WithTimeout(context.Background(), s.turnTimeout())
-	buf, turnID, turnToken, ok, swept := s.registerTurnGated(conv.ID, turnCancel, steer, gate, strings.TrimSpace(req.SubmissionID))
+	buf, turnID, turnToken, ok, swept, notTaking := s.registerTurnOnceDecided(conv.ID, turnCancel, steer, gate, strings.TrimSpace(req.SubmissionID))
+	if notTaking != nil {
+		// Shutting down, or (presenceLost) a CLI account deletion may hold
+		// the presence lock: no turn starts, and a drained row goes back to
+		// the queue to be tried again. Asked right before the turn would
+		// register, and again after a message waited for a delete of its
+		// chat to decide (registerTurnOnceDecided).
+		turnCancel()
+		fail(http.StatusServiceUnavailable, notTaking)
+		return true
+	}
 	turnCtx = turnContext(turnCtx, reqCtx, conv.ID, turnID, user)
 	if swept {
 		if s.dropTurnOfGoneChat(w, user, conv, steer, queued, directInputID, releaseSlot, turnCancel) {

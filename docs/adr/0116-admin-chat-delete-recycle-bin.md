@@ -75,3 +75,51 @@ it is there if the chat is restored.
   tool.
 - The model never gets a delete tool. These are actions a person takes in the
   admin tools.
+
+## Amendment: both deletes stop the chat's work through the owner's delete lifecycle (2026-12-10)
+
+Both deletes cancelled the chat's running turn without waiting for it, and
+neither refused a turn whose message had read the chat while it was live. A
+message the owner sent just before an administrator's `delete` could then
+start its turn after the move and write its reply, tools and all, into the
+chat in the recycle bin; with an `input_id` it claimed its input after the
+delete's stop, which could not see it. A `purge` deleted the rows while the
+cancelled turn was still writing its partial history and putting its
+workspace back, and started the orphan sweep under it.
+
+Both now go through the owner's delete lifecycle (`conversation_removal.go`,
+which the owner's delete has used since QA #2102): the chat is claimed, so no
+transfer begins, and marked as being deleted, so no turn registers in it; its
+turn that has not finished (still running, or sealed and still writing its
+last rows) is stopped and waited for; and once the delete is done this server
+remembers the chat as deleted, so a message admitted before the delete is
+refused (404) instead of starting a turn after it.
+
+- A turn about to start while a delete is still deciding is held until the
+  outcome: refused if the chat went, started if the delete failed. A message
+  waits in its own request. A queued input (a follow-up, a patrol run, an
+  approval's continue) does not wait, since its drain runs in a scheduler
+  pass or a finished turn's tail that must not stall behind the delete: the
+  drain holds off while the chat is marked, a row it had already claimed goes
+  back to the queue, and the delete's end runs the drain again. This holds
+  for the owner's delete too.
+- The store refuses a new message, queued input or input claim in a chat that
+  is gone or in the recycle bin (404), as every other way of adding an input
+  already did. So nothing is queued in a binned chat for a restore to run,
+  and an `input_id` first sent after the move leaves no record for a restore
+  to answer "cancelled". One the chat took while it was still live and the
+  delete then refused keeps "cancelled" (nothing ran), as the owner's delete
+  records it: a resend may already have been told it was running, and must
+  find an outcome.
+
+- **`delete`** keeps its order: the move to the recycle bin comes first, and
+  only then is the turn stopped and waited for. A failed move still stops
+  nothing, and what waited for its outcome then starts. The stopped turn's
+  last writes land in the tombstoned chat, so a restore gives them back with
+  it. The request is reported done once the turn has finished.
+- **`purge`** now stops and waits **before** the row goes, the owner's order.
+  The chat is read first, so a chat already gone stops nothing; but a store
+  failure in the delete itself now leaves the chat stopped (its turn, queued
+  inputs and form countdowns cancelled) though not deleted, as the owner's
+  delete does. The decision above that "a failed delete leaves the chat
+  untouched" holds for that case no longer.
