@@ -97,8 +97,9 @@ Code highlighting is in-housed (`src/app/chat/ui/highlight/`, see the root
   in `globals.css` declares its columns (`minmax(0, 1fr)` for a plain stack);
   a value from data in a flex row gets `min-w-0`; a form footer is
   `FormActions` with a `MissingFieldsHint`; labels made of words never get
-  `overflow-wrap: anywhere`; a page's action in its `PageTopBar` is a
-  `TopBarButton`, which gives way to its icon when the bar has no room; and
+  `overflow-wrap: anywhere`; a page's primary action in its `PageTopBar` is
+  a `TopBarButton`, which gives way to its icon when the bar has no room
+  (a button a page builds itself, like Chat's Dashboard, keeps its word); and
   a layout fix is checked across widths and en/es/pt, not on the reported
   screenshot (`layoutDefaults.test.ts`, `e2e/mocked/layout-long-values.spec.ts`
   and `e2e/mocked/layout-top-bar.spec.ts` guard the defaults).

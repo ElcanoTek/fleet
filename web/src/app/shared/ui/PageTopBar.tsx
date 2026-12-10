@@ -33,16 +33,36 @@ import { copyText } from "@/app/shared/lib/clipboard";
 // Room. The actions keep their width and the title gives way: a button pushed
 // past the edge, or cut off by it, cannot be read or pressed (a translated
 // label is longer than the English one, and the sidebar can take up to 45% of
-// the window). When the title would no longer fit on one line beside them,
-// the bar collapses its buttons to their icons (data-compact): a TopBarButton
-// keeps its word as its accessible name and shows it as a tooltip, and the
-// support button keeps its label in its name and its title. Only if the title
-// still does not fit does it wrap. The title and the subtitle are ours, so
-// they wrap rather than being cut short (docs/WEB-UI-RULES.md); the subtitle
-// shows where it fits in two lines, and is otherwise kept for screen readers.
+// the window). The title and the subtitle are ours, so they wrap between
+// words rather than being cut short (docs/WEB-UI-RULES.md). When the title
+// would need more than two lines beside the buttons, or would have a word
+// broken, the bar collapses its buttons to their icons (data-compact): a
+// TopBarButton keeps its word as its accessible name and shows it as a
+// tooltip, and so does the support button with its label. The subtitle shows
+// where it fits in two lines, and is otherwise kept for screen readers. A
+// button a page builds itself (Chat's Dashboard) keeps its word.
 
 // Whether the bar has collapsed its buttons to their icons.
 const TopBarCompact = createContext(false);
+
+// Whether the title, as laid out now, takes two lines at most with no word
+// broken across two.
+function titleFits(title: HTMLElement): boolean {
+  const range = document.createRange();
+  range.selectNodeContents(title);
+  const lineOf = (r: DOMRect) => Math.round(r.top);
+  const lines = new Set(Array.from(range.getClientRects()).filter((r) => r.width > 0).map(lineOf));
+  if (lines.size > 2) return false;
+  const walker = document.createTreeWalker(title, NodeFilter.SHOW_TEXT);
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    for (const word of (node.textContent ?? "").matchAll(/\S+/g)) {
+      range.setStart(node, word.index);
+      range.setEnd(node, word.index + word[0].length);
+      if (new Set(Array.from(range.getClientRects()).filter((r) => r.width > 0).map(lineOf)).size > 1) return false;
+    }
+  }
+  return true;
+}
 
 export type TopBarButtonProps = Omit<
   ButtonHTMLAttributes<HTMLButtonElement>,
@@ -123,26 +143,22 @@ export function PageTopBar({ title, subtitle, icon, onMenu, actions, support }: 
   const [subtitleHidden, setSubtitleHidden] = useState(false);
   const fitted = useRef({ compact: false, subtitleHidden: false });
 
-  // Collapses the buttons to their icons exactly when the title, on one line,
-  // does not fit beside them with their words showing, and then shows the
-  // subtitle only if it fits in two lines (a sentence squeezed into a column
-  // beside a wide sidebar ran to eight). Each is measured in one form every
-  // time (the attributes lifted and the title held on one line for the
-  // reading, all before the browser paints), so the answer never depends on
-  // the form the bar was in, and cannot flip back and forth.
+  // Collapses the buttons to their icons exactly when the title, beside them
+  // with their words showing, would take more than two lines or break a word,
+  // and then shows the subtitle only if it fits in two lines (a sentence
+  // squeezed into a column beside a wide sidebar ran to eight). Each is
+  // measured in one form every time (the attributes lifted for the reading,
+  // all before the browser paints), so the answer never depends on the form
+  // the bar was in, and cannot flip back and forth.
   const fit = useCallback(() => {
     const header = headerRef.current;
     const title = titleRef.current;
     if (!header || !title) return;
-    const range = document.createRange();
     // jsdom lays nothing out: no answer to give there.
-    if (typeof range.getBoundingClientRect !== "function") return;
+    if (typeof document.createRange().getClientRects !== "function") return;
     header.removeAttribute("data-compact");
     header.removeAttribute("data-subtitle-hidden");
-    title.style.whiteSpace = "nowrap";
-    range.selectNodeContents(title);
-    const nextCompact = range.getBoundingClientRect().width > title.getBoundingClientRect().width + 0.5;
-    title.style.whiteSpace = "";
+    const nextCompact = !titleFits(title);
     header.toggleAttribute("data-compact", nextCompact);
     const subtitle = subtitleRef.current;
     let nextHidden = false;
@@ -155,29 +171,36 @@ export function PageTopBar({ title, subtitle, icon, onMenu, actions, support }: 
     if (nextHidden !== fitted.current.subtitleHidden) setSubtitleHidden(nextHidden);
     fitted.current = { compact: nextCompact, subtitleHidden: nextHidden };
   }, []);
-  // When the words change, when the bar or its buttons change size (a window
-  // or sidebar resize, a button that comes or goes), and once the web fonts
-  // have loaded. Not after every render: Chat re-renders the bar with each
-  // streamed token, and the reading forces a layout.
+  // When the words change, when the page column changes size (a window or
+  // sidebar resize), when a button comes, goes or changes its words, and once
+  // the web fonts have loaded. Not after every render: Chat re-renders the bar
+  // with each streamed token, and the reading forces a layout.
+  //
+  // The column, not the bar: the bar's height follows the subtitle fit()
+  // shows or hides. And the buttons by what they hold, not by their size:
+  // their width follows data-compact, and a size fit() changes inside a
+  // ResizeObserver's own callback cannot be delivered that frame (the
+  // browser reports a "ResizeObserver loop").
   const actionsRef = useRef<HTMLDivElement | null>(null);
   const hasActions = hasSupport || Boolean(actions);
   useLayoutEffect(() => {
     fit();
     const header = headerRef.current;
-    if (!header || typeof ResizeObserver === "undefined") return;
+    if (!header) return;
     let live = true;
-    const observer = new ResizeObserver(() => fit());
-    // The page column the bar sits in, not the bar itself: the bar's height
-    // follows the subtitle that fit() shows or hides, and a size it changes
-    // in its own observer could not be delivered that frame.
-    observer.observe(header.parentElement ?? header);
-    if (actionsRef.current) observer.observe(actionsRef.current);
+    const resized = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => fit());
+    resized?.observe(header.parentElement ?? header);
+    const changed = typeof MutationObserver === "undefined" ? null : new MutationObserver(() => fit());
+    if (actionsRef.current) {
+      changed?.observe(actionsRef.current, { childList: true, subtree: true, characterData: true });
+    }
     void document.fonts?.ready.then(() => {
       if (live) fit();
     });
     return () => {
       live = false;
-      observer.disconnect();
+      resized?.disconnect();
+      changed?.disconnect();
     };
   }, [fit, title, subtitle, hasActions, activeSupport?.label]);
 
@@ -243,7 +266,7 @@ export function PageTopBar({ title, subtitle, icon, onMenu, actions, support }: 
               </p>
             </div>
           ) : (
-            <h1 ref={titleRef} className="min-w-0 text-[1.05rem] font-semibold leading-tight text-[var(--color-text-primary)]">
+            <h1 ref={titleRef} className="min-w-0 text-[1.05rem] font-semibold text-[var(--color-text-primary)]">
               {title}
             </h1>
           )}
@@ -255,7 +278,11 @@ export function PageTopBar({ title, subtitle, icon, onMenu, actions, support }: 
                 type="button"
                 data-testid="support-contact-button"
                 aria-label={supportAriaLabel}
-                title={activeSupport.label}
+                // The label, whole: in a tooltip that keyboard focus shows
+                // too while the envelope shows alone, else on hover.
+                title={compact ? undefined : activeSupport.label}
+                data-tip-bottom={compact ? activeSupport.label : undefined}
+                data-tip-align={compact ? "end" : undefined}
                 onClick={() => {
                   setCopied(false);
                   setDialogOpen(true);
