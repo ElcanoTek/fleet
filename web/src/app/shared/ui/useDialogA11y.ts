@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef } from "react";
 import type { RefObject } from "react";
 import { isTopDialogLayer, pushDialogLayer } from "./dialogStack";
+import { installFocusRescue } from "./focusRescue";
 
 // useDialogA11y — shared modal accessibility behavior for the Operations Center
 // modals (New Task, Settings). When `open` flips true it remembers the element
@@ -85,6 +86,9 @@ export function useDialogA11y(
 
     const token = Symbol("dialog");
     const popLayer = pushDialogLayer(token);
+    // A control that takes the focus away with it (removed, or disabled
+    // while busy) leaves the focus on the dialog (focusRescue.ts).
+    const stopRescue = container ? installFocusRescue(container, () => isTopDialog(token)) : null;
 
     const onKeyDown = (event: KeyboardEvent) => {
       // A newer dialog is open on top of this one: its listener handles the
@@ -130,6 +134,7 @@ export function useDialogA11y(
     document.addEventListener("keydown", onKeyDown, true);
     return () => {
       document.removeEventListener("keydown", onKeyDown, true);
+      stopRescue?.();
       popLayer();
       const restoreTarget = returnFocus ?? trigger;
       if (restoreTarget && typeof restoreTarget.focus === "function") {

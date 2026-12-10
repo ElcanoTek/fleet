@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useEffect, useRef, useState } from "react";
 import { Composer } from "./Composer";
 
@@ -1048,5 +1048,47 @@ describe("Composer — share button and overflow options menu", () => {
     expect(compactItem).toBeInTheDocument();
     fireEvent.click(compactItem);
     expect(setConfirmSummarize).toHaveBeenCalledWith(true);
+  });
+});
+
+// Send and Stop never drop the keyboard focus onto the page. Send empties the
+// field, which disables Send: it keeps the focus (aria-disabled). Stop goes
+// away when the turn ends: pressed from the keyboard, it hands the focus to
+// the message field.
+describe("Composer — Send and Stop keep the focus", () => {
+  function SendHost({ streaming = false }: { streaming?: boolean }) {
+    const [prompt, setPrompt] = useState("Summarise the Q4 pipeline");
+    return <Host overrides={{ prompt, setPrompt, submitPrompt: async () => setPrompt(""), isStreaming: streaming }} />;
+  }
+
+  it("Send pressed from the keyboard keeps the focus once the emptied field disables it", () => {
+    render(<SendHost />);
+    const send = screen.getByRole("button", { name: "Send message" });
+    act(() => send.focus());
+    fireEvent.click(send);
+    expect(screen.getByPlaceholderText("Ask anything")).toHaveValue("");
+    expect(send).toHaveFocus();
+    expect(send).not.toHaveAttribute("disabled");
+    expect(send).toHaveAttribute("aria-disabled", "true");
+    // Tabbing away leaves it natively disabled, like any empty Send.
+    act(() => screen.getByPlaceholderText("Ask anything").focus());
+    expect(send).toBeDisabled();
+  });
+
+  it("Stop pressed from the keyboard hands the focus to the message field when the turn ends", () => {
+    const { rerender } = render(<SendHost streaming />);
+    const stop = screen.getByRole("button", { name: "Stop generating" });
+    act(() => stop.focus());
+    rerender(<SendHost streaming={false} />);
+    expect(screen.queryByRole("button", { name: "Stop generating" })).toBeNull();
+    expect(screen.getByPlaceholderText("Ask anything")).toHaveFocus();
+  });
+
+  it("the turn ending does not move the focus when Stop did not have it", () => {
+    const { rerender } = render(<SendHost streaming />);
+    const send = screen.getByRole("button", { name: "Send message" });
+    act(() => send.focus());
+    rerender(<SendHost streaming={false} />);
+    expect(send).toHaveFocus();
   });
 });

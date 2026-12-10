@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { useRef, useState } from "react";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { DialogShell } from "./DialogShell";
 
 // DialogShell is the one modal-dialog base for the chat and settings surfaces
@@ -246,5 +246,74 @@ describe("DialogShell", () => {
     expect(panel).toHaveFocus();
     fireEvent.keyDown(panel, { key: "Tab", shiftKey: true });
     expect(panel).toHaveFocus();
+  });
+});
+
+// A control that takes the focus away with it (focusRescue.ts). jsdom keeps
+// the focus on a button that turns disabled, so the test blurs it the way
+// Chromium does; a removed control leaves the focus on <body> by itself.
+describe("DialogShell puts a lost focus back on the panel", () => {
+  function Confirm({ onDelete }: { onDelete?: () => void }) {
+    const [busy, setBusy] = useState(false);
+    const [notice, setNotice] = useState(true);
+    return (
+      <DialogShell label="Delete chat?" scrimLabel="Close" onDismiss={() => {}}>
+        {notice ? (
+          <button type="button" onClick={() => setNotice(false)}>
+            Got it
+          </button>
+        ) : null}
+        <button type="button">Cancel</button>
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => {
+            setBusy(true);
+            onDelete?.();
+          }}
+        >
+          {busy ? "Deleting…" : "Delete"}
+        </button>
+      </DialogShell>
+    );
+  }
+
+  it("a raw button disabled while busy: the focus goes to the panel, not the page", async () => {
+    render(<Confirm />);
+    const panel = screen.getByRole("dialog", { name: "Delete chat?" });
+    const del = screen.getByRole("button", { name: "Delete" });
+    act(() => del.focus());
+    fireEvent.click(del);
+    const deleting = screen.getByRole("button", { name: "Deleting…" });
+    expect(deleting).toBeDisabled();
+    act(() => deleting.blur());
+    expect(document.activeElement).toBe(document.body);
+    await waitFor(() => expect(panel).toHaveFocus());
+  });
+
+  it("a button removed by its own press: the focus goes to the panel", async () => {
+    render(<Confirm />);
+    const panel = screen.getByRole("dialog", { name: "Delete chat?" });
+    const gotIt = screen.getByRole("button", { name: "Got it" });
+    act(() => gotIt.focus());
+    fireEvent.click(gotIt);
+    expect(screen.queryByRole("button", { name: "Got it" })).toBeNull();
+    await waitFor(() => expect(panel).toHaveFocus());
+  });
+
+  it("stacked: the confirm on top takes the lost focus, not the dialog under it", async () => {
+    render(
+      <>
+        <DialogShell label="Project settings" scrimLabel="Close settings" onDismiss={() => {}}>
+          <button type="button">Rename</button>
+        </DialogShell>
+        <Confirm />
+      </>,
+    );
+    const confirm = screen.getByRole("dialog", { name: "Delete chat?" });
+    const gotIt = screen.getByRole("button", { name: "Got it" });
+    act(() => gotIt.focus());
+    fireEvent.click(gotIt);
+    await waitFor(() => expect(confirm).toHaveFocus());
   });
 });

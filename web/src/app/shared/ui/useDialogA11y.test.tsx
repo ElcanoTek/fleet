@@ -5,8 +5,8 @@
 // preventDefault does not stop propagation to a sibling listener.
 
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { useRef } from "react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { useRef, useState } from "react";
 import { useDialogA11y } from "./useDialogA11y";
 
 afterEach(() => cleanup());
@@ -93,5 +93,34 @@ describe("useDialogA11y and an open combobox", () => {
     );
     fireEvent.keyDown(screen.getByLabelText("Recipients"), { key: "Escape" });
     expect(close).toHaveBeenCalledTimes(1);
+  });
+});
+
+// A control that takes the focus away with it (focusRescue.ts): the focus
+// goes back to the dialog, not to the page behind it.
+describe("useDialogA11y puts a lost focus back on the dialog", () => {
+  function Busy() {
+    const ref = useRef<HTMLDivElement | null>(null);
+    const [busy, setBusy] = useState(false);
+    useDialogA11y(true, ref, () => {});
+    // The orchestrator confirm's shape: role="dialog" on the container, no
+    // tabIndex of its own.
+    return (
+      <div role="dialog" aria-label="Stop task" ref={ref}>
+        <button type="button">Cancel</button>
+        {busy ? <span>Stopping…</span> : <button type="button" onClick={() => setBusy(true)}>Stop</button>}
+      </div>
+    );
+  }
+
+  it("a button removed by its press: the dialog, made focusable, takes the focus", async () => {
+    render(<Busy />);
+    const dialog = screen.getByRole("dialog", { name: "Stop task" });
+    const stop = screen.getByRole("button", { name: "Stop" });
+    act(() => stop.focus());
+    fireEvent.click(stop);
+    expect(document.activeElement).toBe(document.body);
+    await waitFor(() => expect(dialog).toHaveFocus());
+    expect(dialog).toHaveAttribute("tabindex", "-1");
   });
 });

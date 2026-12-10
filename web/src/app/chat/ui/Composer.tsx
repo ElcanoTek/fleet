@@ -17,7 +17,8 @@ import { t as tr } from "@/app/lib/i18n";
 // Enter-vs-Shift+Enter, attachments, model/persona/MCP pickers, Stop — are
 // unchanged.
 import type { Dispatch, ReactNode, RefObject, SetStateAction } from "react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useDisabledKeepsFocus } from "@/hooks/use-disabled-keeps-focus";
 import { PENDING_CONV_KEY } from "./workspaceHref";
 import { conversationApiUrl } from "@/app/lib/conversationApiUrl";
 import { menuPeekHeight, menuShiftLeft } from "./menuPeek";
@@ -484,6 +485,27 @@ export function Composer({
   const moreButtonRef = useRef<HTMLButtonElement | null>(null);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [approvalInfoOpen, setApprovalInfoOpen] = useState(false);
+  // Send pressed from the keyboard empties the field, which disables Send:
+  // it keeps the focus (aria-disabled) instead of dropping it on the page.
+  const sendButton = useDisabledKeepsFocus({
+    disabled: !prompt.trim() || isUploadingAttachments || shareBusy || modelError !== null,
+  });
+  // Stop goes away when the turn ends. If it has the focus from the keyboard
+  // then (pressed, or the turn ended by itself), it hands the focus to the
+  // message field instead of dropping it on the page; not when it was
+  // pressed by touch or mouse (the field would open the on-screen keyboard).
+  // A ref cleanup runs while the button is still in the page.
+  const stopButtonRef = useCallback(
+    (stop: HTMLButtonElement | null) => {
+      if (!stop) return;
+      return () => {
+        if (stop.ownerDocument.activeElement === stop && stop.matches(":focus-visible")) {
+          promptRef.current?.focus({ preventScroll: true });
+        }
+      };
+    },
+    [promptRef],
+  );
   const hasEmailTemplates = useHasEmailTemplates(moreMenuOpen);
   const openPromptLibraryRef = useRef<(() => void) | null>(null);
   const openEmailTemplatesRef = useRef<(() => void) | null>(null);
@@ -2399,6 +2421,7 @@ export function Composer({
           <div className="flex shrink-0 items-center gap-[0.35rem]">
             {isStreaming ? (
               <button
+                ref={stopButtonRef}
                 aria-label={tr("Stop generating")}
                 data-tip-top="Stop generating"
                 className="inline-flex size-[2.1rem] shrink-0 items-center justify-center rounded-[var(--radius-pill)] border border-[var(--color-border)] text-[var(--color-text-muted)] transition hover:border-[var(--color-border-strong)] hover:bg-[var(--color-overlay-soft)] hover:text-[var(--color-text-primary)] focus-visible:outline-none focus-visible:shadow-[var(--focus-ring)]"
@@ -2434,7 +2457,7 @@ export function Composer({
             ) : null}
             <button
               aria-label={tr("Send message")}
-              className={`inline-flex size-[2.1rem] shrink-0 items-center justify-center rounded-[var(--radius-pill)] transition focus-visible:outline-none focus-visible:shadow-[var(--focus-ring)] disabled:cursor-not-allowed ${
+              className={`inline-flex size-[2.1rem] shrink-0 items-center justify-center rounded-[var(--radius-pill)] transition focus-visible:outline-none focus-visible:shadow-[var(--focus-ring)] disabled:cursor-not-allowed aria-disabled:cursor-not-allowed ${
                 prompt.trim() &&
                 !isStreaming &&
                 !isUploadingAttachments &&
@@ -2444,12 +2467,7 @@ export function Composer({
                   : "bg-[var(--color-surface-2)] text-[var(--color-text-disabled)]"
               }`}
               type="submit"
-              disabled={
-                !prompt.trim() ||
-                isUploadingAttachments ||
-                shareBusy ||
-                modelError !== null
-              }
+              {...sendButton}
               title={
                 modelError
                   ? modelError.message
