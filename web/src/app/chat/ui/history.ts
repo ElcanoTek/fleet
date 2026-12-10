@@ -1530,6 +1530,13 @@ export type ChatSchedule = {
   max_runs?: number;
   created_at?: number;
   updated_at?: number;
+  /**
+   * The sha256 of the whole name and instructions (browserChatSchedule,
+   * chat_schedules.go). A chat_patrol card compares a call's values with
+   * these by digest, since it shows long ones cut.
+   */
+  title_sha256?: string;
+  prompt_sha256?: string;
 };
 
 export function historyToMessages(entries: HistoryEntry[]): Message[] {

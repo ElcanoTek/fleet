@@ -213,3 +213,79 @@ describe("chatPatrolCard", () => {
     ]);
   });
 });
+
+// QA #2102 follow-up: the server cuts long instructions (and a long name) on
+// the card, so the card's copy never equals the patrol's whole text, and the
+// same long instructions read as "New instructions". The server sends the
+// sha256 of each whole value, with the card and with the schedules: those
+// decide.
+describe("a chat_patrol card with a long name or long instructions", () => {
+  const SAME = "a".repeat(64);
+  const OTHER = "b".repeat(64);
+  const TITLE_SHA = "c".repeat(64);
+  const whole = "Check every deal's pacing. ".repeat(300).trim();
+  const cut = whole.slice(0, 6000) + "… [shortened on this card]";
+  const longTitle = "Deal pacing ".repeat(15).trim();
+  const cutTitle = longTitle.slice(0, 120) + "…";
+  const patrolWith = (over: Partial<ChatSchedule> = {}) =>
+    live({ title: longTitle, prompt: whole, title_sha256: TITLE_SHA, prompt_sha256: SAME, created_at: 100, ...over });
+
+  it("parses the digests the server sends, and nothing else", () => {
+    expect(parseChatPatrolSummary({ action: "update", title_sha256: TITLE_SHA, prompt_sha256: SAME })).toEqual({
+      action: "update",
+      title_sha256: TITLE_SHA,
+      prompt_sha256: SAME,
+    });
+    expect(parseChatPatrolSummary({ action: "update", title_sha256: "nope", prompt_sha256: 5 })).toEqual({ action: "update" });
+  });
+
+  it("a create that keeps the patrol's long instructions and name says so", () => {
+    const view = chatPatrolCard(
+      { action: "create", kind: "patrol", title: cutTitle, title_sha256: TITLE_SHA, cron: "0 9 * * *", timezone: "Europe/Prague", prompt: cut, prompt_sha256: SAME },
+      [patrolWith()],
+    );
+    expect(view.card.items[0].changes).toEqual([]);
+    // The card still shows the instructions as cut.
+    expect(view.instructions).toEqual({ label: "Each run (unchanged)", text: cut });
+  });
+
+  it("a create whose instructions or name differ past the cut says they change", () => {
+    const view = chatPatrolCard(
+      { action: "create", kind: "patrol", title: cutTitle, title_sha256: OTHER, cron: "0 9 * * *", timezone: "Europe/Prague", prompt: cut, prompt_sha256: OTHER },
+      [patrolWith()],
+    );
+    expect(view.card.items[0].changes).toEqual([{ label: "Name", before: longTitle, after: cutTitle }]);
+    expect(view.instructions?.label).toBe("New instructions");
+  });
+
+  it("an update that gives the patrol's long name again lists no name change", () => {
+    const same = chatPatrolCard({ action: "update", schedule_id: "cs-1", title: cutTitle, title_sha256: TITLE_SHA, cron: "0 */2 * * *" }, [patrolWith()]);
+    expect(same.card.items[0].changes?.map((c) => c.label)).toEqual(["Repeats"]);
+    const renamed = chatPatrolCard({ action: "update", schedule_id: "cs-1", title: cutTitle, title_sha256: OTHER }, [patrolWith()]);
+    expect(renamed.card.items[0].changes).toEqual([{ label: "Name", before: longTitle, after: cutTitle }]);
+  });
+
+  it("an update that gives the instructions again says they are unchanged, on the whole text", () => {
+    const update = (prompt_sha256: string, over: Partial<ChatSchedule> = {}) =>
+      chatPatrolCard({ action: "update", schedule_id: "cs-1", cron: "0 */2 * * *", prompt: cut, prompt_sha256 }, [patrolWith(over)]).instructions;
+    expect(update(SAME)).toEqual({ label: "Each run (unchanged)", text: cut });
+    expect(update(OTHER)?.label).toBe("New instructions");
+    // What a timer is given is not "each run".
+    const timer = { id: "cs-1", kind: "timer" as const, cron: undefined, duration_seconds: 1800 };
+    expect(
+      chatPatrolCard({ action: "update", schedule_id: "cs-1", prompt: cut, prompt_sha256: SAME }, [patrolWith(timer)]).instructions?.label,
+    ).toBe("Instructions (unchanged)");
+    expect(update(SAME, timer)?.label).toBe("Each run (unchanged)"); // the update makes it a patrol
+    // Short instructions without digests compare as text; an update it cannot place says new.
+    expect(chatPatrolCard({ action: "update", prompt: "Check pacing." }, [live({})]).instructions?.label).toBe("Each run (unchanged)");
+    expect(chatPatrolCard({ action: "update", prompt: "Check pacing." }, null).instructions?.label).toBe("New instructions");
+  });
+
+  it("without the digests (a card staged before them), compares the text as before", () => {
+    const view = chatPatrolCard({ action: "create", kind: "patrol", title: "Morning pacing", cron: "0 9 * * *", timezone: "Europe/Prague", prompt: "Check pacing." }, [
+      live({ created_at: 100, prompt_sha256: SAME, title_sha256: TITLE_SHA }),
+    ]);
+    expect(view.card.items[0].changes).toEqual([]);
+    expect(view.instructions?.label).toBe("Each run (unchanged)");
+  });
+});

@@ -293,7 +293,7 @@ func (s *Server) handleConversationGet(w http.ResponseWriter, r *http.Request, u
 		"pending_approvals":        approvals,
 		"resolved_approvals":       resolvedCards,
 		"pending_memory_proposals": memProposals,
-		"schedules":                schedules,
+		"schedules":                browserChatSchedules(schedules),
 		// The note an administrator pinned to this chat (ADR-0117), or null.
 		// It lives outside the history, so the model never reads it.
 		"admin_note":                s.adminNoteForConversation(r.Context(), id),
