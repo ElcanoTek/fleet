@@ -483,9 +483,12 @@ func (s *Store) CancelActiveUIAutoSubmits(ctx context.Context, convID, callID st
 
 // CancelConversationsQueuedWork cancels, in one transaction, everything still
 // waiting to run in convIDs: every queued input (a patrol or timer run among
-// them), an auto-submit's input whose launch has not started (the rows
-// cancelActiveUIAutoSubmitsTx takes), and every pending, paused or just-fired
-// auto-submit. The owner's delete calls it for the chats it is about to remove
+// them), every input a drain has claimed but not yet bound to a turn (as
+// cancelUnstartedInputsTx does for a move to the recycle bin: a drain the
+// delete refuses puts its row back after this statement, and a row put back
+// would outlive a delete that then fails; cancelled, the put-back finds it no
+// longer running and the bind refuses its launch), and every pending, paused
+// or just-fired auto-submit. The owner's delete calls it for the chats it is about to remove
 // (internal/httpapi conversation_removal.go). Unlike a Stop
 // (CancelQueuedInputs) it has no acceptance boundary: nothing in a chat being
 // deleted is to run. The conversations are locked in id order first, as
@@ -516,9 +519,9 @@ func (s *Store) CancelConversationsQueuedWork(ctx context.Context, convIDs []str
 		`UPDATE chat.chat_input_queue
 		    SET state = 'cancelled', updated_at = $2
 		  WHERE conversation_id = ANY($1)
-		    AND (state = 'queued' OR (state = 'running' AND client_input_id LIKE $3 AND turn_id LIKE $4))
+		    AND (state = 'queued' OR (state = 'running' AND turn_id LIKE $3))
 		 RETURNING conversation_id, client_input_id`,
-		convIDs, nowSec, UIAutoSubmitClientInputPrefix+"%", ClaimTurnPrefix+"%",
+		convIDs, nowSec, ClaimTurnPrefix+"%",
 	)
 	if err != nil {
 		return nil, nil, err

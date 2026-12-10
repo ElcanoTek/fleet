@@ -53,7 +53,8 @@ import (
 //     cancel of a turn still running); everything still queued in the chats
 //     (a patrol or timer run waiting its turn among it) and their
 //     auto-submits are cancelled in one statement
-//     (store.CancelConversationsQueuedWork). Then it waits, up to
+//     (store.CancelConversationsQueuedWork), and so is an input a drain has
+//     claimed but not started, which the drain would otherwise put back. Then it waits, up to
 //     conversationRemovalWait, for each noted turn to finish: a stopped turn
 //     still commits its partial history, journal and spend, and those writes
 //     must land before the rows are deleted, not fail against them.
@@ -303,30 +304,42 @@ func releaseCountLocked(m map[string]int, convID string) {
 	}
 }
 
-// registerTurnOnceDecided is registerTurnGated for a launch (startTurn) that
-// a delete of the chat under way, not decided yet, refused. An administrator's
-// failed move to the recycle bin must lose nothing that was being launched
-// (F-72), so neither kind of launch takes that refusal as final:
+// registerTurnOnceDecided is registerTurnGated for a launch (startTurn), once
+// the server says it is taking turns: notTaking is its refusal (shutting down,
+// or without the presence lock), and then nothing is registered.
+//
+// A delete of the chat under way, not decided yet, refuses the registration.
+// An administrator's failed move to the recycle bin must lose nothing that was
+// being launched (F-72), so neither kind of launch takes that refusal as
+// final:
 //
 //   - A message (no queue row: its sender's request is waiting on it) waits
 //     for the delete to end and registers again. A delete that succeeded then
 //     refuses the turn as the chat being gone; one that failed refuses
-//     nothing. Past conversationDeleteTimeout the refusal stands.
+//     nothing. Past conversationDeleteTimeout the refusal stands. The wait
+//     can be long, so the server is asked again whether it is still taking
+//     turns before the turn registers.
 //   - A drained queue row does not wait: its drain runs in its caller's
 //     goroutine, a scheduler pass or a finished turn's tail among them, which
 //     must not stall behind the delete. It is reported not registered (ok and
 //     swept false), as when a direct submission wins the race, so the drain
 //     puts the row back in the queue; the delete's end kicks the drain again.
-func (s *Server) registerTurnOnceDecided(convID string, cancel context.CancelFunc, steer *steerMailbox, gate *queuedLaunch, submissionID string) (buf *turnBuffer, turnID string, token uint64, ok, swept bool) {
+func (s *Server) registerTurnOnceDecided(convID string, cancel context.CancelFunc, steer *steerMailbox, gate *queuedLaunch, submissionID string) (buf *turnBuffer, turnID string, token uint64, ok, swept bool, notTaking error) {
+	if err := s.notTakingTurns(); err != nil {
+		return nil, "", 0, false, false, err
+	}
 	buf, turnID, token, ok, swept, deleting := s.registerTurnGated(convID, cancel, steer, gate, submissionID)
 	if deleting && gate != nil && gate.rowID != "" {
-		return nil, "", 0, false, false
+		return nil, "", 0, false, false, nil
 	}
 	waitUntil := time.Now().Add(conversationDeleteTimeout)
 	for deleting && s.awaitConversationRemoval(convID, waitUntil) {
+		if err := s.notTakingTurns(); err != nil {
+			return nil, "", 0, false, false, err
+		}
 		buf, turnID, token, ok, swept, deleting = s.registerTurnGated(convID, cancel, steer, gate, submissionID)
 	}
-	return buf, turnID, token, ok, swept
+	return buf, turnID, token, ok, swept, nil
 }
 
 // awaitConversationRemoval waits, until deadline, for the deletes of convID

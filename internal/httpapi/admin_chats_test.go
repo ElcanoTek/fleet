@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -1330,6 +1331,177 @@ func TestATurnLaunchedDuringAnAdminDeleteWaitsForItsOutcome(t *testing.T) {
 			eng.mu.Unlock()
 			if turns != wantTurns {
 				t.Fatalf("%d turn(s) ran, want %d", turns, wantTurns)
+			}
+		})
+	}
+}
+
+// A message that waited for a delete's outcome asks again whether the server
+// is taking turns before its turn registers: the wait lasts as long as the
+// delete, and meanwhile the server may have lost its presence lock (a CLI
+// account deletion may hold it) or begun shutting down. Before, the only
+// check ran before the wait, so the message of a failed delete started a full
+// turn while the presence lock was lost. (A server shutting down was already
+// refused after registration, admitActiveTurnOrAbort; that case guards it.)
+func TestAMessageThatWaitedOutADeleteStartsNoTurnOnceTheServerStopsTakingThem(t *testing.T) {
+	t.Parallel()
+
+	const owner = "owner@x"
+	for _, tc := range []struct {
+		name string
+		stop func(srv *Server, lost *atomic.Bool)
+	}{
+		{"the presence lock is lost", func(_ *Server, lost *atomic.Bool) { lost.Store(true) }},
+		{"the server is shutting down", func(srv *Server, _ *atomic.Bool) { srv.shuttingDown.Store(true) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			srv, st, _, _ := adminChatsFixture(t)
+			eng := &fakeEngine{}
+			srv.agent = eng
+			lost := new(atomic.Bool)
+			srv.store = presenceStore{Store: st, lost: lost}
+			conv, err := st.CreateConversation(t.Context(), owner, "q", "victoria", "openrouter/auto", false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			// The move to the recycle bin is held, and then fails.
+			held := &heldBinStore{Store: st, entered: make(chan struct{}), release: make(chan struct{})}
+			req := adminRequestFor(t, st, conv.ID, store.AdminRequestDelete)
+			deleted := make(chan struct{})
+			go func() {
+				defer close(deleted)
+				srv.executeAdminRequest(context.Background(), held, req)
+			}()
+			release := sync.OnceFunc(func() { close(held.release) })
+			t.Cleanup(func() { release(); <-deleted })
+			<-held.entered
+
+			registering := make(chan struct{})
+			srv.beforeTurnRegister = sync.OnceFunc(func() { close(registering) })
+			sent := make(chan *httptest.ResponseRecorder, 1)
+			go func() {
+				sent <- postChatJSON(t, srv, owner, map[string]any{"message": "hello", "conversation_id": conv.ID})
+			}()
+			<-registering // past the first check: the delete refuses it, and it waits
+			tc.stop(srv, lost)
+			release()
+			<-deleted
+			if r, err := st.GetAdminRequest(context.Background(), req.ID); err != nil || r.State != store.AdminRequestFailed {
+				t.Fatalf("the delete = %+v, %v; want it failed", r, err)
+			}
+			if w := <-sent; w.Code != http.StatusServiceUnavailable {
+				t.Fatalf("the message once the server stopped taking turns: status %d %q, want 503", w.Code, w.Body.String())
+			}
+			time.Sleep(100 * time.Millisecond)
+			eng.mu.Lock()
+			turns := eng.turns
+			eng.mu.Unlock()
+			if turns != 0 {
+				t.Fatalf("%d turn(s) started once the server stopped taking turns, want none", turns)
+			}
+		})
+	}
+}
+
+// heldPurgeStore holds a permanent delete's store write (after the chat is
+// marked and its work stopped) until release is closed, signalling entered,
+// then carries it out or fails it.
+type heldPurgeStore struct {
+	*store.Store
+	entered chan struct{}
+	release chan struct{}
+	succeed bool
+}
+
+func (h *heldPurgeStore) AdminPurgeChat(ctx context.Context, convID string) error {
+	close(h.entered)
+	<-h.release
+	if h.succeed {
+		return h.Store.AdminPurgeChat(ctx, convID)
+	}
+	return errors.New("database unavailable")
+}
+
+// A queued input a drain had claimed when a delete marked its chat is
+// cancelled by the delete's stop, like everything queued in the chat, though
+// the delete refuses its turn only after the stop has run and the drain then
+// puts the row back. Before, the stop cancelled only rows still queued (and
+// claimed auto-submits): the row came back to the queue after it, and when
+// the permanent delete then failed, the delete's end ran it in the chat it had
+// stopped, which keeps the stop.
+func TestADeleteCancelsAQueuedInputItsDrainHadClaimed(t *testing.T) {
+	t.Parallel()
+
+	const owner = "owner@x"
+	for _, succeed := range []bool{false, true} {
+		name := "the purge fails"
+		if succeed {
+			name = "the purge succeeds"
+		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			srv, st, _, _ := adminChatsFixture(t)
+			eng := &fakeEngine{}
+			srv.agent = eng
+			conv, err := st.CreateConversation(t.Context(), owner, "q", "victoria", "openrouter/auto", false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := st.EnqueueInput(t.Context(), store.InputQueueRow{
+				ID: "q-1", ConversationID: conv.ID, UserEmail: owner, ClientInputID: "cli-q-1",
+				Message: "queued work", Attachments: "[]", Mode: store.InputModeQueued,
+			}); err != nil {
+				t.Fatal(err)
+			}
+			held := &heldPurgeStore{Store: st, entered: make(chan struct{}), release: make(chan struct{}), succeed: succeed}
+			req := adminRequestFor(t, st, conv.ID, store.AdminRequestPurge)
+			deleted := make(chan struct{})
+			startPurge := sync.OnceFunc(func() {
+				go func() {
+					defer close(deleted)
+					srv.executeAdminRequest(context.Background(), held, req)
+				}()
+				<-held.entered // marked, its work stopped; the store write is held
+			})
+			release := sync.OnceFunc(func() { close(held.release) })
+			t.Cleanup(func() { release(); startPurge(); <-deleted })
+
+			// The drain has claimed the row and prepared its turn: the purge
+			// marks the chat and stops its work as the turn is about to
+			// register.
+			srv.beforeTurnRegister = startPurge
+			srv.maybeDrainQueue(conv.ID)
+			release()
+			<-deleted
+			wantState := store.AdminRequestFailed
+			if succeed {
+				wantState = store.AdminRequestDone
+			}
+			if r, err := st.GetAdminRequest(context.Background(), req.ID); err != nil || r.State != wantState {
+				t.Fatalf("the purge = %+v, %v; want %s", r, err, wantState)
+			}
+			// The delete's end kicks the drain at once; the drain's own retry
+			// of a row it put back comes 2s later.
+			time.Sleep(2500 * time.Millisecond)
+			eng.mu.Lock()
+			turns := eng.turns
+			eng.mu.Unlock()
+			if turns != 0 {
+				t.Fatalf("%d turn(s) ran the queued input the delete stopped, want none", turns)
+			}
+			row, err := st.LookupInput(context.Background(), conv.ID, "cli-q-1")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if succeed {
+				if row != nil {
+					t.Fatalf("the queued input outlived the purge: %+v", row)
+				}
+				return
+			}
+			if row == nil || row.State != store.InputStateCancelled {
+				t.Fatalf("the queued input after a failed purge = %+v, want it cancelled", row)
 			}
 		})
 	}

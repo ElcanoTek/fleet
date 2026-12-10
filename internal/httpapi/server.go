@@ -1014,9 +1014,10 @@ func (s *Server) registerTurnGated(convID string, cancel context.CancelFunc, ste
 // cancelled — by that read; none can start in between.
 //
 // deleting reports a refusal only because a delete of the chat is under way
-// (conversation removal's mark): the launch may wait for the delete to end
-// and try again (awaitConversationRemoval), and that registration's checks
-// decide.
+// (conversation removal's mark): the launch is not refused for good
+// (registerTurnOnceDecided). A message waits for the delete to end and tries
+// again, and that registration's checks decide; a drained queue row goes back
+// to the queue.
 func (s *Server) registerTurnChecked(convID, owner string, cancel context.CancelFunc, steer *steerMailbox, queued *queuedLaunch, submissionID string) (buf *turnBuffer, turnID string, token uint64, ok, swept, deleting bool) {
 	if s.beforeTurnRegister != nil {
 		s.beforeTurnRegister()
