@@ -21,6 +21,17 @@ func TestCompletionTokensForModel(t *testing.T) {
 		{DefaultMaxModel, DefaultMaxCompletionTokens, 32_768},
 		{"anthropic/claude-opus-5.5", DefaultMaxCompletionTokens, DefaultMaxCompletionTokens},
 		{"anthropic/claude-opus-5.5", 512, 512},
+		// A native google provider entry loads the Gemini API's own id: the
+		// resolver strips the entry's "<name>/" routing prefix, so the model
+		// reports gemini-4-hydrogen (or models/gemini-4-hydrogen). A gateway
+		// may name it gemini/gemini-4-hydrogen. All are Gemini 4.
+		{"gemini-4-hydrogen", 4096, 32_768},
+		{"models/gemini-4-neon", 512, 32_768},
+		{"Models/Gemini-4-Argon", DefaultMaxCompletionTokens, 32_768},
+		{"gemini/gemini-4-hydrogen", 64, 32_768},
+		{"gemini-3.8-flash", 512, 512},
+		{"models/gemini-3.8-flash", 512, 512},
+		{"google/gemma-4-26b-a4b-it", 512, 512},
 	} {
 		if got := completionTokensForModel(tc.slug, tc.configured); got != tc.want {
 			t.Errorf("completionTokensForModel(%q, %d) = %d, want %d", tc.slug, tc.configured, got, tc.want)
