@@ -108,10 +108,13 @@ func hashTimeout(size int64) time.Duration {
 
 // streamTarget is where a streamed body ends up: Path, validated, in the
 // streamed directory; Reuse when an identical file is already there, so the
-// new copy is discarded instead of committed.
+// new copy is discarded instead of committed. ByContent marks a reuse found
+// by content under another name (the download ledger) rather than under the
+// name the URL maps to.
 type streamTarget struct {
-	Path  string
-	Reuse bool
+	Path      string
+	Reuse     bool
+	ByContent bool
 }
 
 // sandboxStreamWrite copies src into dir through the FileOp seam without

@@ -146,10 +146,13 @@ type storageCleanupRequest struct {
 }
 
 type storageCleanupResponse struct {
-	DeletedConversations   int   `json:"deleted_conversations"`
-	RemovedUploadFiles     int   `json:"removed_upload_files"`
-	RemovedTempFiles       int   `json:"removed_temp_files"`
-	RemovedWorkspaces      int   `json:"removed_workspaces"`
+	DeletedConversations int `json:"deleted_conversations"`
+	RemovedUploadFiles   int `json:"removed_upload_files"`
+	RemovedTempFiles     int `json:"removed_temp_files"`
+	RemovedWorkspaces    int `json:"removed_workspaces"`
+	// RemovedDownloadFiles counts recorded downloads the download retention
+	// sweep removed (FLEET_DOWNLOAD_RETENTION_DAYS; always 0 while it is off).
+	RemovedDownloadFiles   int   `json:"removed_download_files"`
 	BytesFreed             int64 `json:"bytes_freed"`
 	RemainingUploadsBytes  int64 `json:"remaining_uploads_bytes"`
 	RemainingTempBytes     int64 `json:"remaining_temp_bytes"`
@@ -218,6 +221,11 @@ func (s *Server) handleAdminStorageCleanup(w http.ResponseWriter, r *http.Reques
 			logging.From(ctx).Error("admin storage cleanup: attachment sweep failed", "err", err)
 		}
 		resp.RemovedUploadFiles = n
+		// The hourly download retention sweep, run now, on its OWN window
+		// (FLEET_DOWNLOAD_RETENTION_DAYS) and not the operator's cutoff: it
+		// removes files from chats and jobs that are kept, so it stays off
+		// here whenever it is off there.
+		resp.RemovedDownloadFiles = s.sweepWorkspaceDownloads(ctx, workspaceRoot).RemovedFiles
 		// The scheduler's sweep, with the operator's cutoff as its window:
 		// the input files of kept jobs stay, and an upload goes with its
 		// sidecars, which (like the panel's totals) are not counted.
@@ -233,7 +241,7 @@ func (s *Server) handleAdminStorageCleanup(w http.ResponseWriter, r *http.Reques
 		resp.BytesFreed = freed
 	}
 
-	logging.From(ctx).Info("admin storage cleanup: done", "deleted_conversations", resp.DeletedConversations, "removed_workspaces", resp.RemovedWorkspaces, "removed_upload_files", resp.RemovedUploadFiles, "removed_temp_files", resp.RemovedTempFiles, "bytes_freed", resp.BytesFreed)
+	logging.From(ctx).Info("admin storage cleanup: done", "deleted_conversations", resp.DeletedConversations, "removed_workspaces", resp.RemovedWorkspaces, "removed_upload_files", resp.RemovedUploadFiles, "removed_temp_files", resp.RemovedTempFiles, "removed_download_files", resp.RemovedDownloadFiles, "bytes_freed", resp.BytesFreed)
 	writeJSON(w, r, resp)
 }
 

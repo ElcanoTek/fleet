@@ -110,6 +110,13 @@ type Options struct {
 	// path (and one staging lock). nil = the tool reports itself unavailable.
 	SharedFileWriterFor func(ownerEmail, origin string) tools.SharedFileWriteHandler
 
+	// DownloadLedgerFor returns the download record of a job's workspace
+	// folder, by lineage (ADR-0125): download_url reuses an identical earlier
+	// file in that folder and records what it saves. Nil (one-shot `fleet
+	// task run`, tests) records nothing, as does a run that does not work in
+	// its own tasks/<lineage> folder.
+	DownloadLedgerFor func(lineage string) tools.DownloadLedger
+
 	// OpenTaskMCPScope creates one broker-owned MCP client for a scheduled run.
 	// Nil preserves the in-process compatibility binder.
 	OpenTaskMCPScope TaskMCPScopeOpener
@@ -190,6 +197,8 @@ type Runner struct {
 	skillProposerFor func(ownerEmail string) agentcore.SkillProposer
 	// sharedFileWriterFor binds shared_file_write to the task owner (Options).
 	sharedFileWriterFor func(ownerEmail, origin string) tools.SharedFileWriteHandler
+	// downloadLedgerFor is the download record of a job folder (Options).
+	downloadLedgerFor func(lineage string) tools.DownloadLedger
 
 	// sharedFilesPrompt announces the shared file library in a run's system
 	// prompt (#1301). nil = no announcement.
@@ -236,6 +245,7 @@ func New(opts Options) *Runner {
 		userSkills:           opts.UserSkills,
 		skillProposerFor:     opts.SkillProposerFor,
 		sharedFileWriterFor:  opts.SharedFileWriterFor,
+		downloadLedgerFor:    opts.DownloadLedgerFor,
 		sharedFilesPrompt:    opts.SharedFilesPrompt,
 		openTaskMCPScope:     opts.OpenTaskMCPScope,
 		mcpServerInventory:   opts.MCPServerInventory,
@@ -604,6 +614,7 @@ func (r *Runner) Run(ctx context.Context, task *models.Task) (*models.LogSession
 	// non-worktree tasks and loop retries. Relative file-tool recovery paths must
 	// resolve to the workspace the file browser reports, not the server cwd.
 	ctx = tools.WithForcedWorkingDir(ctx, effectiveWorkspace)
+	ctx = r.withTaskDownloadLedger(ctx, task, wtPath, effectiveWorkspace)
 	// Cleanup is scheduled in a defer so its clock starts at run COMPLETION, never
 	// run start: the agent executes synchronously below (a loop can run for many
 	// minutes), and arming the delay timer up-front would let a delay shorter than
@@ -716,6 +727,23 @@ func (r *Runner) taskWorkspaceDir(ctx context.Context, task *models.Task) string
 		return root
 	}
 	return dir
+}
+
+// withTaskDownloadLedger attaches the job folder's download record to ctx
+// when the run works in its own tasks/<lineage> folder. A worktree run, a
+// run in the shared root (FLEET_SCHEDULED_SHARED_WORKSPACE=1, or a folder
+// that could not be made) and a runner with no ledger get none: the record is
+// per folder, and those directories are not one job's.
+func (r *Runner) withTaskDownloadLedger(ctx context.Context, task *models.Task, wtPath, effectiveWorkspace string) context.Context {
+	if r.downloadLedgerFor == nil || task == nil || wtPath != "" {
+		return ctx
+	}
+	lineage := task.WorkspaceLineage().String()
+	jobDir, err := filepath.Abs(tools.TaskWorkspaceDir(r.workspaceRoot(), lineage))
+	if err != nil || jobDir != effectiveWorkspace || filepath.Base(jobDir) != lineage {
+		return ctx
+	}
+	return tools.WithDownloadLedger(ctx, jobDir, r.downloadLedgerFor(lineage))
 }
 
 // taskDirMade is a test seam run while taskWorkspaceDir or openTaskMCPRunDir

@@ -24,8 +24,12 @@ var preRegistryAllowedEnvVars = map[string]bool{
 	"FLEET_AUTO_ARCHIVE_AFTER_DAYS":          true,
 	"FLEET_INPUT_QUEUE_RETENTION_DAYS":       true,
 	"FLEET_TURN_EVENT_RETENTION_DAYS":        true,
-	"FLEET_UPLOAD_MAX_BYTES":                 true,
-	"FLEET_SHARED_FILES_MAX_TOTAL_MB":        true,
+	// Deliberate additions (ADR-0125, docs/DOWNLOAD_URL.md): the download
+	// retention window and the hosts whose downloads can be fetched again.
+	"FLEET_DOWNLOAD_RETENTION_DAYS":    true,
+	"FLEET_DOWNLOAD_REFETCHABLE_HOSTS": true,
+	"FLEET_UPLOAD_MAX_BYTES":           true,
+	"FLEET_SHARED_FILES_MAX_TOTAL_MB":  true,
 
 	// ── fleet transport / data (canonical) ──
 	"FLEET_SERVER_ADDR": true,
@@ -446,6 +450,7 @@ var preRegistryEnvKnobs = []envKnob{
 	{key: "FLEET_SCRATCH_RETENTION_DAYS", kind: kindInt, min: bound(1)},
 	{key: "FLEET_INPUT_QUEUE_RETENTION_DAYS", kind: kindInt, min: bound(0)},
 	{key: "FLEET_TURN_EVENT_RETENTION_DAYS", kind: kindInt},
+	{key: "FLEET_DOWNLOAD_RETENTION_DAYS", kind: kindInt, min: bound(0)},
 	{key: "FLEET_UPLOAD_MAX_BYTES", kind: kindInt64},
 	{key: "FLEET_SHARED_FILES_MAX_TOTAL_MB", kind: kindInt, min: bound(0)},
 	{key: "FLEET_AUTO_ARCHIVE_AFTER_DAYS", kind: kindInt},

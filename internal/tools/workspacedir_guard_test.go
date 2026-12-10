@@ -44,6 +44,7 @@ var conversationPathUses = map[string]reviewedUse{
 	"internal/tools/python_repl.go:runPythonWithSandbox":                      {1, "EnsureWorkspaceDir refuses a link; the path is the sandbox working directory"},
 	"internal/tools/workspace.go:resolveWorkspacePath":                        {3, "EnsureWorkspaceDir refuses a link; the path is file-tool input executed in the sandbox. Exception (ADR-0036 2026-11-18): pathsec.ValidatePath/ValidatePathForRead then EvalSymlinks and os.Stat it on the host; nothing is opened or returned"},
 	"internal/tools/download_url.go:resolveDownloadDir":                       {4, "path is input to a sandbox file op"},
+	"internal/httpapi/chat.go:Server.prepareTurnExecutionContext":             {1, "lexical base for the download ledger: download_url compares its destination with it; nothing is opened by it"},
 	"internal/tools/fs.go:fileOpRoot":                                         {1, "path is input to a sandbox file op"},
 	"internal/tools/workspace_reader.go:newVerifiedWorkspaceReader":           {1, "the reader goes through the sandbox"},
 	"internal/tools/email_materialize.go:attachmentBasesFor":                  {1, "lexical base only; files are opened through OpenConversationDir"},
@@ -53,7 +54,7 @@ var conversationPathUses = map[string]reviewedUse{
 	"internal/httpapi/admin_chats.go:Server.adminPurge":                   {1, "workspace root (empty id), for the orphan sweep after a permanent delete"},
 	"internal/httpapi/admin_storage.go:Server.handleAdminStorage":         {1, "workspace root (empty id)"},
 	"internal/httpapi/admin_storage.go:Server.handleAdminStorageCleanup":  {1, "workspace root (empty id)"},
-	"internal/httpapi/maintenance.go:Server.maintenancePass":              {3, "workspace root (empty id)"},
+	"internal/httpapi/maintenance.go:Server.maintenancePass":              {4, "workspace root (empty id)"},
 	"internal/httpapi/workspace_file.go:Server.privateWorkspaceStashRoot": {1, "workspace root (empty id)"},
 	"internal/sched/handlers/workspace.go:Handlers.loadWorkspaceTask":     {1, "workspace root (empty id) for OpenRunDir"},
 

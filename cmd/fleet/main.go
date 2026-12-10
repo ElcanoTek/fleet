@@ -716,6 +716,7 @@ func run() error {
 	chatOpts = append(chatOpts, httpapi.WithTaskModelRollout(schedStorage.RolloutTaskModels))
 	chatOpts = append(chatOpts, httpapi.WithSchedPing(schedStorage.DB().Ping))
 	chatOpts = append(chatOpts, httpapi.WithTaskWorkspaceSweeper(schedStorage.SweepTaskWorkspaces))
+	chatOpts = append(chatOpts, httpapi.WithTaskLineageRunning(schedStorage.LineageRunning))
 	chatOpts = append(chatOpts, httpapi.WithTempUploadSweeper(func(ctx context.Context, tempDir string, window time.Duration) int {
 		return storage.SweepTempUploadsWith(tempDir, window, schedStorage.TempUploadKeeper(ctx, tempDir, window), nil).Removed
 	}))
@@ -929,8 +930,12 @@ func run() error {
 		// handler, bound to the task owner, so both drivers write through one
 		// path and one staging lock.
 		SharedFileWriterFor: chatSrv.SharedFileWriteHandlerFor,
-		OpenTaskMCPScope:    mcpRuntime.openTaskScope,
-		MCPServerInventory:  mcpRuntime.inventory.snapshot,
+		// download_url's record of a job folder (ADR-0125), in the chat
+		// store's table, so chats and scheduled runs share one record and one
+		// retention sweep.
+		DownloadLedgerFor:  chatSrv.TaskDownloadLedgerFor,
+		OpenTaskMCPScope:   mcpRuntime.openTaskScope,
+		MCPServerInventory: mcpRuntime.inventory.snapshot,
 	})
 	// Wire the cost-forecast's system-prompt resolver (#233) from the SAME runner
 	// that assembles the prompt at dispatch, so POST /tasks/estimate counts the

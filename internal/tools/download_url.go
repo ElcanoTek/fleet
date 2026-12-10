@@ -101,11 +101,16 @@ type downloadURLResult struct {
 	// HTMLChase lists the interstitial pages' targets followed to the file.
 	HTMLChase []string `json:"html_chase,omitempty"`
 	SHA256    string   `json:"sha256,omitempty"`
-	// Deduplicated: the body matched an earlier download of the same URL in
-	// that directory, so that file was kept and no copy was written.
-	Deduplicated bool   `json:"deduplicated,omitempty"`
-	Warning      string `json:"warning,omitempty"`
-	Error        string `json:"error,omitempty"`
+	// Deduplicated: the body matched a file already in that directory, so
+	// that file was kept and no copy was written: an earlier download of the
+	// same URL, or (Note set) a recorded download with identical content
+	// under another name.
+	Deduplicated bool `json:"deduplicated,omitempty"`
+	// Note is set only when an identical file under another name was reused,
+	// since the name is then not the one this URL would have got.
+	Note    string `json:"note,omitempty"`
+	Warning string `json:"warning,omitempty"`
+	Error   string `json:"error,omitempty"`
 }
 
 // NewDownloadURLTool returns the native download_url tool, bound to the
@@ -324,6 +329,12 @@ func runDownloadURL(ctx context.Context, sb *sandbox.Sandbox, params DownloadURL
 	// of the same URL whose bytes match an earlier copy reuses that copy, so
 	// retries do not pile up duplicates in the workspace.
 	choose := downloadDestination(ctx, sb, dir, validDir, names, pickedName)
+	// With a download ledger for this folder (a chat's, or a job's), an
+	// identical file recorded in this directory under ANY name is reused too:
+	// signed links and Fast.io handles differ on every call, so the same file
+	// would otherwise be saved again on every run (download_ledger.go).
+	ledger := downloadLedgerAt(ctx, validDir)
+	choose = ledger.reuseByContent(ctx, sb, dir, validDir, choose)
 	target, size, digest, err := sandboxStreamWrite(ctx, sb, dir, validDir, body, downloadURLMaxBytes, downloadURLChunkBytes, room, choose)
 	if err != nil {
 		res.Status = downloadStatusError
@@ -336,6 +347,10 @@ func runDownloadURL(ctx context.Context, sb *sandbox.Sandbox, params DownloadURL
 	}
 	validOut := target.Path
 	res.Deduplicated = target.Reuse
+	// A new file, or one just hashed and found identical to this body:
+	// either way its bytes are this download's, so it is recorded (and a
+	// reused file counts as used now).
+	res.Note = ledger.saved(ctx, target, size, digest, protected, parsed.Hostname())
 
 	res.Status = downloadStatusSuccess
 	res.Filename = filepath.Base(validOut)
@@ -415,6 +430,10 @@ func fetchInterstitialTarget(get func(string) (*http.Response, error), target st
 	}
 	return next
 }
+
+// downloadReusedByContentNote explains a result whose file name is not the
+// one the requested URL would have been saved under.
+const downloadReusedByContentNote = "an identical file was already in this folder under this name; it was kept and no second copy was written"
 
 func downloadTooLarge() string {
 	return fmt.Sprintf("response exceeded the %d-byte cap; nothing was saved.", downloadURLMaxBytes)

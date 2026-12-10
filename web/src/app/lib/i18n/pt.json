@@ -4529,6 +4529,7 @@
   "connectors across": "conectores em",
   "consider starting a new session for complex tasks.": "considere iniciar uma nova sessão para tarefas complexas.",
   "consider: sudo fleet cleanup (and confirm fleet-maintenance.timer is enabled)": "considere executar: sudo fleet cleanup (e confirme que fleet-maintenance.timer está ativado)",
+  "filling up, nothing is failing yet: see what holds the space in Settings → Admin → Server (storage); old downloads that can be fetched again are kept until FLEET_DOWNLOAD_RETENTION_DAYS is set": "está enchendo, nada está falhando ainda: veja o que ocupa o espaço em Definições → Administração → Servidor (armazenamento); os downloads antigos que podem ser obtidos novamente são mantidos até que FLEET_DOWNLOAD_RETENTION_DAYS seja definido",
   "constraint": "restrição",
   "context": "contexto",
   "contributor (creates tasks)": "colaborador (cria tarefas)",

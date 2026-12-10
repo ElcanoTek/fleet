@@ -45,6 +45,7 @@ iteration.
 | `SweepAttachments` | Attachment files past the conversation TTL that nothing kept uses: an upload a message of a still-existing conversation names, and the Multiplayer private stash, stay (`store.AttachmentKeeper`, [ATTACHMENT-SCOPING.md](ATTACHMENT-SCOPING.md#how-long-an-upload-lives)) | conversation TTL, then use |
 | `SweepOrphanWorkspaces` | `<workspace>/<convID>/` dirs with no live conversation row; each candidate is looked up again just before removal, so a chat created during the pass keeps its dir | liveness, not age |
 | `SweepTaskWorkspaces` | `<workspace>/mcp-runs/task-<id>/` once its task is no longer live or awaiting replay, and `<workspace>/tasks/<lineage>/` once no task of the job is live and its last one finished more than 7 days ago (the conversation window, if shorter); a dir changed within the last hour is left for a later pass, and each candidate's tasks are looked up again just before removal ([below](#what-a-sweep-checks-before-it-removes-a-directory)) | liveness, then 7 days |
+| `SweepWorkspaceDownloads` | Files `download_url` saved into a chat's or a job's folder that its record says can be fetched again (a Fast.io handle download, or a host in `FLEET_DOWNLOAD_REFETCHABLE_HOSTS`), not used for the window, and still holding the downloaded bytes (hashed before removal); also the record rows of folders that are gone. Hourly pass only. [DOWNLOAD_URL.md](DOWNLOAD_URL.md#download-retention-off-by-default) | `FLEET_DOWNLOAD_RETENTION_DAYS` (**0 = off**, the default) |
 | `CleanupTempFiles` | Orchestrator `temp_uploads` files no kept job names: a job with a pending, scheduled, running, paused or dead-lettered task, a recurring job whose next occurrence is not spawned yet, or a job that finished within the window (`storage.TempUploadKeeper`) | `FLEET_SCRATCH_RETENTION_DAYS` (14 by default), then use |
 | `SweepExpiredOAuthFlows` | Abandoned per-user remote-MCP OAuth flow rows | flow expiry |
 | `worktree.PruneStale` | Orphaned per-run git worktrees | `FLEET_WORKTREE_PRUNE_AGE` (24h) |
@@ -225,6 +226,10 @@ itself does not act on.)
 might fill: it is the box reporting that it has **already** stopped claiming
 work. Because chat still serves, the symptom an operator would otherwise notice
 unaided is "the queue stopped draining" with no error anywhere.
+
+`fleet doctor` and Settings → Admin → System checks say so earlier, without a
+metrics stack: the disk check warns from 75% used ("filling up", with where
+to look), again from 85% (reclaim now) and fails from 95%.
 
 Pair it with a slope alert on `fleet_disk_free_ratio` to hear about the trend
 hours earlier. The Grafana dashboard's **Host resources** row charts all of
@@ -417,6 +422,8 @@ rarely reach their cap — it just makes the number visible at boot rather than 
 | `CONVERSATION_UNPINNED_CAP` | `500` | Most temporary chats one person keeps; the least recently active go first. |
 | `FLEET_CONVERSATION_EXPIRY_WARNING_DAYS` | `14` | How long before deletion a chat is flagged in the interface. `0` turns the warning off. |
 | `FLEET_SCRATCH_RETENTION_DAYS` | `14` | Age before orchestrator upload files (`temp_uploads`) are removed, once no job that can still run names them and the job naming them finished at least that long ago. |
+| `FLEET_DOWNLOAD_RETENTION_DAYS` | `0` (off) | Days since last use before a recorded, re-fetchable, unmodified `download_url` file is removed from a chat's or a job's folder. `0` disables. |
+| `FLEET_DOWNLOAD_REFETCHABLE_HOSTS` | empty | Hosts (`host` or `*.suffix`) whose downloads can be fetched again; Fast.io handle downloads always can. |
 | `FLEET_INPUT_QUEUE_RETENTION_DAYS` | `30` | Age before terminal input-queue rows are purged. `0` disables. |
 | `FLEET_TURN_EVENT_RETENTION_DAYS` | `14` | Age before finished turns' SSE ledgers are swept. `0` disables. |
 | `FLEET_PAUSED_TASK_EXPIRY_MINUTES` | `0` (off) | Fail a task awaiting input longer than this. |
@@ -432,6 +439,11 @@ What this does **not** do:
   task-completion notification the runner sends on a normal terminal failure —
   the notifier lives in the runner, not the scheduler. This is a pre-existing
   gap, unchanged here and called out in `Storage.ExpirePausedTasks`.
+- **Nothing bounds a workspace folder's size.** A recurring job's folder and
+  a pinned, project or shared chat's folder never expire. The download
+  retention sweep removes only what `download_url` recorded and can be
+  fetched again, and only when an operator turned it on; files an agent
+  wrote or a connector saved stay.
 - **The disk guard measures one filesystem.** The data dir's. A box whose podman
   image store is on a *different* mount gets no backpressure from that mount
   filling — `fleet doctor` checks it, and the daily prune targets it, but the

@@ -16,6 +16,7 @@
     "collector unavailable",
     "consider: sudo fleet cleanup (and confirm fleet-maintenance.timer is enabled)",
     "disk statistics unavailable",
+    "filling up, nothing is failing yet: see what holds the space in Settings → Admin → Server (storage); old downloads that can be fetched again are kept until FLEET_DOWNLOAD_RETENTION_DAYS is set",
     "fleet-backup.timer enabled and active, no failed run recorded",
     "fleet-backup.timer installed but not enabled — it will never fire",
     "fleet-backup.timer is enabled but not active — it will not fire until it is started",

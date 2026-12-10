@@ -1086,7 +1086,18 @@ page instead, usually a sign-in page or an expired link, the assistant is told
 so rather than treating the page as the file. Links to private or internal
 addresses are refused. Downloading the same link again reuses the earlier file
 when nothing changed, and a download is refused when it would leave the server
-short of free disk space.
+short of free disk space. The same file reached through a different link (a
+signed link changes on every request) is also saved only once per folder: the
+assistant is given the file that is already there, under the name it was first
+saved with, instead of a second copy. An administrator can set a number of days
+after which a downloaded file that was not used again, was not changed, and can
+be fetched again from where it came is removed from long-lived chats and
+recurring tasks; the assistant downloads it again when it is next needed. This
+is off unless your administrator turned it on, and files the assistant made or
+you uploaded are never removed by it. A chat or task that must keep every
+download (old snapshots a source may since have replaced) can say so: ask the
+assistant to create an empty file named `.fleet-keep-downloads` at the top of
+its working space.
 
 ## 5. Connectors in a conversation
 

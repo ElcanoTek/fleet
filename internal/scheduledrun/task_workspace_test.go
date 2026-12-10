@@ -150,3 +150,53 @@ func TestRunSandboxScope(t *testing.T) {
 		}
 	}
 }
+
+// stubDownloadLedger satisfies tools.DownloadLedger; these tests only look at
+// which folder a run's context is bound to.
+type stubDownloadLedger struct{}
+
+func (stubDownloadLedger) SameContent(context.Context, string, string, int64) ([]string, error) {
+	return nil, nil
+}
+func (stubDownloadLedger) Record(context.Context, tools.DownloadRecord) error { return nil }
+func (stubDownloadLedger) Forget(context.Context, string) error               { return nil }
+
+// A run gets its job folder's download record only when it works in that
+// folder (ADR-0125): a worktree run, a run in the shared root and a runner
+// with no record get none, so nothing outside one job's folder is ever
+// recorded, reused by content or expired.
+func TestTaskDownloadLedgerIsBoundToTheJobFolderOnly(t *testing.T) {
+	root := t.TempDir()
+	var asked []string
+	ledgerFor := func(lineage string) tools.DownloadLedger {
+		asked = append(asked, lineage)
+		return stubDownloadLedger{}
+	}
+	r := &Runner{cfg: &config.Config{WorkspaceRoot: root}, downloadLedgerFor: ledgerFor}
+	job := models.NewTask(models.TaskCreate{Prompt: "daily scan", Recurrence: "0 9 * * *"})
+	next := models.NewTask(models.TaskToCreate(job))
+	jobDir := r.taskWorkspaceDir(context.Background(), job)
+
+	for _, task := range []*models.Task{job, next} {
+		ctx := r.withTaskDownloadLedger(context.Background(), task, "", jobDir)
+		if got := tools.DownloadLedgerDir(ctx); got != jobDir {
+			t.Fatalf("ledger folder = %q, want the job's %q", got, jobDir)
+		}
+	}
+	if len(asked) != 2 || asked[0] != job.ID.String() || asked[1] != job.ID.String() {
+		t.Fatalf("every occurrence must use the job's lineage, asked %v", asked)
+	}
+
+	worktree := filepath.Join(root, ".fleet-worktrees", "run-1")
+	for name, ctx := range map[string]context.Context{
+		"worktree run":    r.withTaskDownloadLedger(context.Background(), job, worktree, worktree),
+		"shared root":     r.withTaskDownloadLedger(context.Background(), job, "", root),
+		"another folder":  r.withTaskDownloadLedger(context.Background(), job, "", filepath.Join(root, "tasks", "someone-else")),
+		"no task":         r.withTaskDownloadLedger(context.Background(), nil, "", jobDir),
+		"no ledger wired": (&Runner{cfg: &config.Config{WorkspaceRoot: root}}).withTaskDownloadLedger(context.Background(), job, "", jobDir),
+	} {
+		if got := tools.DownloadLedgerDir(ctx); got != "" {
+			t.Errorf("%s: must carry no ledger, got %q", name, got)
+		}
+	}
+}

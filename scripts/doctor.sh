@@ -1334,8 +1334,8 @@ check_root_podman_store() {
 }
 check_root_podman_store
 
-# Disk headroom. Thresholds mirror internal/boxdoctor's checkDisk (85% warn /
-# 95% fail) so the box-level pass and the in-process /admin/doctor report reach
+# Disk headroom. Thresholds mirror internal/boxdoctor's checkDisk (75% early
+# warning / 85% warn / 95% fail) so the box-level pass and the in-process /admin/doctor report reach
 # the same verdict, and both name the same remedy. Measured on the two trees
 # that actually fill: the data dir (databases, uploads, workspaces) and the
 # service user's rootless image store.
@@ -1352,6 +1352,8 @@ check_disk_headroom() {
     fail "${label} (${path}) is ${used}% full, ${avail} free — run: sudo fleet cleanup, and check 'systemctl status ${MAINT_TIMER}'"
   elif (( used >= 85 )); then
     advise "${label} (${path}) is ${used}% full, ${avail} free — consider: sudo fleet cleanup"
+  elif (( used >= 75 )); then
+    advise "${label} (${path}) is ${used}% full, ${avail} free — filling up, nothing is failing yet: see what holds the space in Settings → Admin → Server (storage); old re-fetchable downloads are kept until FLEET_DOWNLOAD_RETENTION_DAYS is set"
   else
     pass "${label} (${path}) ${used}% full, ${avail} free"
   fi

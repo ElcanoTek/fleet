@@ -317,6 +317,10 @@ type Server struct {
 	// sweepTaskWorkspaces (optional) sweeps completed/orphaned task and mcp-run
 	// workspace directories under the workspace root.
 	sweepTaskWorkspaces func(ctx context.Context, workspaceRoot string, olderThan time.Duration) (int, error)
+	// taskLineageRunning (optional) reports whether a run of a scheduled job
+	// is at work now; the download retention sweep leaves that job's folder
+	// alone (WithTaskLineageRunning).
+	taskLineageRunning func(ctx context.Context, lineage string) (bool, error)
 	// tempUploadSweeper (optional) is the scheduler's sweep of the
 	// orchestrator's temp_uploads (storage.SweepTempUploadsWith with
 	// storage.TempUploadKeeper): uploads older than window that no kept job
@@ -686,6 +690,13 @@ func WithDiskGuard(g *diskguard.Guard) Option {
 // database the process actually uses (#2018). nil leaves that check skipped.
 func WithSchedPing(fn func(context.Context) error) Option {
 	return func(s *Server) { s.schedPing = fn }
+}
+
+// WithTaskLineageRunning injects the scheduler store's "is a run of this job
+// at work now" lookup, which the download retention sweep asks before it
+// removes anything from a job's folder.
+func WithTaskLineageRunning(fn func(ctx context.Context, lineage string) (bool, error)) Option {
+	return func(s *Server) { s.taskLineageRunning = fn }
 }
 
 // WithTaskWorkspaceSweeper injects the scheduler store's task/mcp-run workspace

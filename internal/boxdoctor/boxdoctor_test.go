@@ -61,6 +61,18 @@ func TestCheckSubIDs(t *testing.T) {
 	}
 }
 
+// The disk check speaks up before the box is in trouble: a warning from 75%
+// used, a failure from 95%.
+func TestDiskBandWarnsEarly(t *testing.T) {
+	for usedPct, want := range map[float64]Status{
+		0: StatusOK, 74.9: StatusOK, 75: StatusWarn, 84.9: StatusWarn, 85: StatusWarn, 94.9: StatusWarn, 95: StatusFail, 100: StatusFail,
+	} {
+		if got := diskBand(usedPct); got != want {
+			t.Errorf("diskBand(%v) = %s, want %s", usedPct, got, want)
+		}
+	}
+}
+
 func TestCheckDisk(t *testing.T) {
 	if c := checkDisk("disk: t", t.TempDir()); c.Status != StatusOK && c.Status != StatusWarn && c.Status != StatusFail {
 		t.Errorf("tempdir statfs: got %s (%s), want a real verdict", c.Status, c.Detail)

@@ -1635,6 +1635,7 @@ func (s *Server) prepareTurnExecutionContext(
 ) {
 	turnCtx = tools.WithChatPatrolHandler(turnCtx, s.newChatPatrolHandler(conv, user, buf))
 	turnCtx = tools.WithSharedFileWriteHandler(turnCtx, s.newSharedFileWriteHandler(conv, user))
+	turnCtx = tools.WithDownloadLedger(turnCtx, tools.WorkspaceDirForConversation(conv.ID), s.store.DownloadLedger(store.ConversationDownloadScope(conv.ID)))
 	turnCtx = tools.WithManageTasksShowHandler(turnCtx, s.newManageTasksShowHandler(user))
 	turnCtx = tools.WithPersonaStudioHandler(turnCtx, s.newPersonaStudioHandler(user))
 	turnCtx = tools.WithConnectorStudioHandler(turnCtx, s.newConnectorStudioHandler(conv, user))
