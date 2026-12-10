@@ -3,9 +3,16 @@ import { t as tr } from "@/app/lib/i18n";
 // approval mode; handing it to another person; and archiving or deleting it
 // (ADR-0115, ADR-0116). Every change takes a reason, is recorded and is noted
 // in the chat.
+//
+// What is typed into these forms is kept in the open chat's memory
+// (usePageMemory), so it is still there after a look at another tab, and so
+// is the flag that a form's request is still on its way: the form opens again
+// unable to send the same thing twice. The statuses are not kept: they belong
+// to the panel that showed them.
 
-import { useId, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { errorMessage } from "@/app/shared/lib/errorMessage";
+import { usePageMemory, usePageMemoryObject } from "@/app/shared/hooks/usePageMemory";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
@@ -22,11 +29,50 @@ export function ReasonField({ value, onChange, testId }: { value: string; onChan
   );
 }
 
+// SettingsDraft is the settings form as edited, with the settings it was
+// started from. Once the chat's own settings change (a save here, or someone
+// else's), the draft no longer applies: it is dropped and the form shows the
+// settings as they are, as it did when the form started over on every change.
+// A save that lands leaves its draft in place until the chat is read again
+// with the change, which drops it like any other: the form never shows the
+// old settings for a moment in between. A draft changed while its own save
+// was on its way is the exception: it moves onto the settings that save
+// left (`behind` holds the ones it left, until the chat is read again), so
+// what was typed meanwhile stays. The reason goes with a dropped draft: it
+// was given for that change, and kept it would be recorded for the next one.
+type SettingsDraft = { title: string; model: string; mode: string; from: string; behind?: string };
+
 export function ChatSettingsPanel({ chat, onDone }: { chat: AdminChat; onDone: () => void }) {
-  const [title, setTitle] = useState(chat.title);
-  const [model, setModel] = useState(chat.model);
-  const [mode, setMode] = useState(chat.approval_mode);
-  const [reason, setReason] = useState("");
+  const from = JSON.stringify([chat.title, chat.model, chat.approval_mode]);
+  const [kept, setKept] = usePageMemoryObject<SettingsDraft>("settings.draft");
+  const [busy, setBusy] = usePageMemory<boolean>("settings.busy", false);
+  const [reason, setReason] = usePageMemory<string>("settings.reason", "");
+  // Not while this form's save is out: a read that lands between the save
+  // being made and its answer shows the saved settings, which are not someone
+  // else's change; the answer moves the draft onto them.
+  const overtaken = !busy && kept !== null && kept.from !== from && kept.behind !== from;
+  useEffect(() => {
+    if (!overtaken) return;
+    setKept((cur) => (cur && cur.from !== from && cur.behind !== from ? null : cur));
+    setReason("");
+  }, [overtaken, from, setKept, setReason]);
+  // The chat was read again with the save: an older read is no longer expected.
+  const caughtUp = kept?.behind !== undefined && kept.from === from;
+  useEffect(() => {
+    if (caughtUp) {
+      setKept((cur) =>
+        cur && cur.behind !== undefined && cur.from === from
+          ? { title: cur.title, model: cur.model, mode: cur.mode, from: cur.from }
+          : cur,
+      );
+    }
+  }, [caughtUp, from, setKept]);
+  const draft = kept && !overtaken ? kept : { title: chat.title, model: chat.model, mode: chat.approval_mode, from };
+  // The reason goes with the draft in the same render, before the effect
+  // above clears it.
+  const reasonShown = overtaken ? "" : reason;
+  const { title, model, mode } = draft;
+  const edit = (change: Partial<SettingsDraft>) => setKept({ ...draft, ...change });
   const [status, setStatus] = useState<{ text: string; error: boolean } | null>(null);
   const hintId = useId();
 
@@ -37,13 +83,28 @@ export function ChatSettingsPanel({ chat, onDone }: { chat: AdminChat; onDone: (
   const dirty = Object.keys(body).length > 0;
 
   const save = async () => {
+    const sent = draft;
+    const [wasTitle, wasModel, wasMode] = JSON.parse(sent.from) as [string, string, string];
+    const savedFrom = JSON.stringify([
+      typeof body.title === "string" ? body.title : wasTitle,
+      typeof body.model === "string" ? body.model : wasModel,
+      typeof body.approval_mode === "string" ? body.approval_mode : wasMode,
+    ]);
+    setBusy(true);
     try {
       await sendJSON(chatUrl(chat.id), "PATCH", { ...body, reason });
       setStatus({ text: tr("Saved and noted in the chat."), error: false });
-      setReason("");
+      setReason((cur) => (cur === reason ? "" : cur));
+      setKept((cur) =>
+        cur && cur.from === sent.from && (cur.title !== sent.title || cur.model !== sent.model || cur.mode !== sent.mode)
+          ? { ...cur, from: savedFrom, behind: sent.from }
+          : cur,
+      );
       onDone();
     } catch (err) {
       setStatus({ text: errorMessage(err, tr("The change failed")), error: true });
+    } finally {
+      setBusy(false);
     }
   };
   return (
@@ -55,21 +116,21 @@ export function ChatSettingsPanel({ chat, onDone }: { chat: AdminChat; onDone: (
       <div className="grid gap-2.5 sm:grid-cols-2">
         <div className="sm:col-span-2">
           <Field label={tr("Title")}>
-            <input className={SETTINGS_INPUT} value={title} onChange={(e) => setTitle(e.target.value)} data-testid="admin-chat-title" />
+            <input className={SETTINGS_INPUT} value={title} onChange={(e) => edit({ title: e.target.value })} data-testid="admin-chat-title" />
           </Field>
         </div>
         <Field label={tr("Model")}>
           <input
             className={SETTINGS_INPUT}
             value={model}
-            onChange={(e) => setModel(e.target.value)}
+            onChange={(e) => edit({ model: e.target.value })}
             disabled={chat.lockdown}
             title={chat.lockdown ? tr("A Lockdown chat keeps its model.") : undefined}
             data-testid="admin-chat-model"
           />
         </Field>
         <Field label={tr("Approvals")}>
-          <select className={SETTINGS_INPUT} value={mode} onChange={(e) => setMode(e.target.value)} data-testid="admin-chat-approvals">
+          <select className={SETTINGS_INPUT} value={mode} onChange={(e) => edit({ mode: e.target.value })} data-testid="admin-chat-approvals">
             {chat.approval_mode === "autonomous" ? <option value="autonomous">{tr("Autonomous (owner’s choice)")}</option> : null}
             {chat.approval_mode === "auto" ? <option value="auto">{tr("Auto-approve (owner’s choice)")}</option> : null}
             {chat.approval_mode === "notify" ? <option value="notify">{tr("Notify (owner’s choice)")}</option> : null}
@@ -77,14 +138,14 @@ export function ChatSettingsPanel({ chat, onDone }: { chat: AdminChat; onDone: (
           </select>
         </Field>
         <div className="sm:col-span-2">
-          <ReasonField value={reason} onChange={setReason} testId="admin-settings-reason" />
+          <ReasonField value={reasonShown} onChange={setReason} testId="admin-settings-reason" />
         </div>
       </div>
       <FormActions
         className="mt-3"
-        hint={dirty ? <MissingFieldsHint id={hintId} missing={reason.trim() ? [] : [tr("Reason")]} /> : null}
+        hint={dirty ? <MissingFieldsHint id={hintId} missing={reasonShown.trim() ? [] : [tr("Reason")]} /> : null}
       >
-        <Button type="button" size="sm" disabled={!dirty || !reason.trim()} aria-describedby={hintId} onClick={() => void save()}>
+        <Button type="button" size="sm" disabled={busy || !dirty || !reason.trim()} aria-describedby={hintId} onClick={() => void save()}>
           {tr("Save settings")}
         </Button>
       </FormActions>
@@ -94,10 +155,10 @@ export function ChatSettingsPanel({ chat, onDone }: { chat: AdminChat; onDone: (
 }
 
 export function TransferPanel({ chat, onDone }: { chat: AdminChat; onDone: () => void }) {
-  const [toEmail, setToEmail] = useState("");
-  const [reason, setReason] = useState("");
-  const [busy, setBusy] = useState(false);
-  const { status, failed, follow, setStatus, setFailed } = useRequestFollower(onDone);
+  const [toEmail, setToEmail] = usePageMemory<string>("transfer.email", "");
+  const [reason, setReason] = usePageMemory<string>("transfer.reason", "");
+  const [busy, setBusy] = usePageMemory<boolean>("transfer.busy", false);
+  const { status, failed, follow, setStatus, setFailed } = useRequestFollower(onDone, "transfer");
   const hintId = useId();
   const missing = [toEmail.includes("@") ? "" : tr("New owner’s email"), reason.trim() ? "" : tr("Reason")].filter(Boolean);
   const submit = async () => {
@@ -139,12 +200,14 @@ export function TransferPanel({ chat, onDone }: { chat: AdminChat; onDone: () =>
 
 // LifecyclePanel: the safe path first (archive: nothing is lost), then the
 // recycle bin (restorable for 30 days), the emergency path last (a permanent
-// delete, confirmed by typing the chat's title).
+// delete, confirmed by typing the chat's title). The typed title is not kept
+// in the chat's memory with the reason: a permanent delete is confirmed again
+// after a look elsewhere.
 export function LifecyclePanel({ chat, onDone }: { chat: AdminChat; onDone: () => void }) {
-  const [reason, setReason] = useState("");
+  const [reason, setReason] = usePageMemory<string>("lifecycle.reason", "");
   const [confirm, setConfirm] = useState("");
-  const [busy, setBusy] = useState(false);
-  const { status, failed, follow, setStatus, setFailed } = useRequestFollower(onDone);
+  const [busy, setBusy] = usePageMemory<boolean>("lifecycle.busy", false);
+  const { status, failed, follow, setStatus, setFailed } = useRequestFollower(onDone, "lifecycle");
   const binned = Boolean(chat.deleted_at);
 
   const guarded = async (fn: () => Promise<void>) => {
@@ -170,13 +233,13 @@ export function LifecyclePanel({ chat, onDone }: { chat: AdminChat; onDone: () =
       if (res?.request) {
         // Not carried out yet (it waits behind an earlier request for this
         // chat): follow it like a delete.
-        setReason("");
+        setReason((cur) => (cur === reason ? "" : cur));
         follow(res.request);
         return;
       }
       setFailed(false);
       setStatus(archived ? tr("Archived and noted in the chat.") : tr("Restored from the archive and noted in the chat."));
-      setReason("");
+      setReason((cur) => (cur === reason ? "" : cur));
       onDone();
     });
   // The title; the id only for a chat that has none (the server checks too).

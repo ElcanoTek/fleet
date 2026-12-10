@@ -13,6 +13,7 @@ import { Icon } from "@/app/shared/ui/Icon";
 import { Segmented } from "@/app/shared/ui/Segmented";
 import { StatusChip } from "@/app/shared/ui/StatusChip";
 import { useDialogA11y } from "@/app/shared/ui/useDialogA11y";
+import { PageMemoryProvider } from "@/app/shared/hooks/usePageMemory";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { MEMORY_KINDS } from "@/app/shared/lib/memoriesApi";
 import { memoryModalSubtitle } from "./memoryModalCopy";
@@ -109,7 +110,12 @@ export function MemoryManagerDialog({
 
   const isTeamView = memoryView === "team" && Boolean(activeProjectForMemory);
 
+  // My memory and Team learnings take turns in the body, so what is typed
+  // under Team learnings (a new learning, an edit) lives in the dialog's
+  // memory (usePageMemory): it is still there after a look at My memory, and
+  // closing the dialog starts it empty again.
   const modalContent = (
+    <PageMemoryProvider>
     <div className="scrim fixed inset-0 z-[1200] flex items-stretch justify-center p-0 sm:items-center sm:p-4">
       <button
         type="button"
@@ -434,6 +440,7 @@ export function MemoryManagerDialog({
         </div>
       </div>
     </div>
+    </PageMemoryProvider>
   );
 
   if (typeof document === "undefined") {

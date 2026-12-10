@@ -42,6 +42,8 @@ Cuando se publica una versión nueva de la aplicación con el tablero abierto, a
 
 Ninguna de las pestañas posteriores a las dos primeras es necesaria para el trabajo diario. Los informes de gasto, uso y adopción no están en esta página, sino en la página **Analítica**, que se describe más abajo.
 
+Mientras la página siga abierta, **SLA** conserva el período del informe que elegiste, y **Próximas** la semana que muestra su vista **Semana**, cuando pasas a otra pestaña y vuelves. Si recargas la página, o sales de Tareas en segundo plano y vuelves a abrirla, empiezan de nuevo con sus valores predeterminados: los últimos 7 días y esta semana.
+
 Los administradores asignan el acceso en **Configuración → Administración → Usuarios**, o en Auth central si tu instalación inicia sesión a través de él. Tareas en segundo plano ofrece **Ninguno**, **Lector** (solo lectura) y **Colaborador** (puede crear y ejecutar tareas). **Administrador de Fleet** concede todos los permisos de Chat y Tareas en segundo plano; volver a seleccionarlo lo desactiva y establece Colaborador en Chat y Ninguno en Tareas en segundo plano como valores predeterminados. Estas opciones pertenecen a una única cuenta de Fleet: Tareas en segundo plano no tiene inicio de sesión, usuarios ni contraseña propios, por lo que se accede con la sesión iniciada en Fleet (los programas usan una clave de API). Quien tenía acceso a Tareas en segundo plano pero no tenía cuenta de Chat antes de actualizar su Fleet es ahora **Lector** de Chat. Las concesiones de acceso de las cuentas de Auth central aplican automáticamente estos roles seleccionados a Fleet.
 
 ### Anatomía de una fila de tarea

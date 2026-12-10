@@ -191,6 +191,22 @@ export function TasksTable({
     return () => clearTimeout(t);
   }, [queryDraft, filters.query, onFilters]);
 
+  // A search typed less than the debounce before the table unmounts (a switch
+  // to another tab of the page unmounts it) is applied at once rather than
+  // dropped with the timer, so the box still holds it when the tab opens
+  // again: the filters live above the tabs, and the draft is seeded from them.
+  const unsent = useRef<{ draft: string; applied: string; onFilters: TasksTableProps["onFilters"] } | null>(null);
+  useEffect(() => {
+    unsent.current = { draft: queryDraft, applied: filters.query, onFilters };
+  }, [queryDraft, filters.query, onFilters]);
+  useEffect(
+    () => () => {
+      const last = unsent.current;
+      if (last && last.draft !== last.applied) last.onFilters({ query: last.draft });
+    },
+    [],
+  );
+
   useEffect(() => {
     // Re-seed the draft only when filters.query changed externally (not from our
     // own debounced push), e.g. clearFilters() — never clobber active typing.

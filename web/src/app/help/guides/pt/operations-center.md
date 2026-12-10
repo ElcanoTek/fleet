@@ -42,6 +42,8 @@ Quando é publicada uma nova versão da aplicação com o quadro aberto, surge u
 
 Nenhum dos separadores após os dois primeiros é necessário para o trabalho diário. Os relatórios de gastos, utilização e adoção não estão nesta página, mas sim na página **Análise**, descrita abaixo.
 
+Enquanto a página estiver aberta, **SLA** mantém o período do relatório que escolheu, e **Próximas** a semana que a sua vista **Semana** mostra, quando muda para outro separador e regressa. Se recarregar a página, ou sair de Tarefas em segundo plano e voltar a abri-la, recomeçam com os valores predefinidos: os últimos 7 dias e esta semana.
+
 Os administradores atribuem o acesso em **Definições → Administração → Utilizadores**, ou no Auth central se a sua instalação iniciar sessão através dele. Tarefas em segundo plano oferece **Nenhum**, **Leitor** (só de leitura) e **Colaborador** (pode criar e executar tarefas). **Administrador do Fleet** concede todas as permissões de Chat e Tarefas em segundo plano; selecioná-lo novamente desativa-o e define Colaborador no Chat e Nenhum em Tarefas em segundo plano como predefinições. Estas opções pertencem a uma única conta de Fleet: Tarefas em segundo plano não tem início de sessão, utilizadores nem palavra-passe próprios, pelo que se acede com a sessão iniciada em Fleet (os programas usam uma chave de API). Quem tinha acesso a Tarefas em segundo plano mas não tinha conta de Chat antes de atualizar o seu Fleet é agora **Leitor** do Chat. As concessões de acesso das contas do Auth central aplicam automaticamente estas funções selecionadas a Fleet.
 
 ### Anatomia de uma linha de tarefa

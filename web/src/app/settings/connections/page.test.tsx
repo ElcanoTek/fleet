@@ -193,6 +193,46 @@ describe("ConnectionsPage ?connector= deep link", () => {
     await waitFor(() => expect(document.activeElement).toBe(key));
     // The one-shot param is stripped, like the OAuth callback params.
     expect(window.location.search).toBe("");
+
+    // A search that shows the card again, its form still open, leaves the
+    // focus in the search box.
+    search.focus();
+    fireEvent.change(search, { target: { value: "pdlike" } });
+    await waitFor(() => expect(screen.queryByTestId("dir-card-browserbase")).toBeNull());
+    fireEvent.change(search, { target: { value: "browserbase" } });
+    await screen.findByTestId("dir-form-browserbase");
+    await new Promise((r) => setTimeout(r, 0));
+    expect(document.activeElement).toBe(search);
+  });
+
+  it("keeps the form the link opened when the connections load after it and show the entry added", async () => {
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const inner = mockFetch(undefined, CATALOG, { ...EMPTY_LIST, servers: [BB_PRIMARY] });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation(async (url: string, init?: RequestInit) => {
+        if (url.startsWith("/api/remote-mcp-servers") && (init?.method ?? "GET") === "GET") {
+          await gate;
+        }
+        return inner(url, init);
+      }),
+    );
+    visit("?connector=browserbase");
+    await screen.findByTestId("dir-form-browserbase");
+    release();
+    // The saved seat arrives: the card turns to Add another account, its
+    // form still open.
+    await waitFor(() => within(screen.getByTestId("dir-form-browserbase")).getByText("Account label"));
+
+    // Shown again by a search, it is still open.
+    const search = screen.getByLabelText("Search connections") as HTMLInputElement;
+    fireEvent.change(search, { target: { value: "pdlike" } });
+    await waitFor(() => expect(screen.queryByTestId("dir-card-browserbase")).toBeNull());
+    fireEvent.change(search, { target: { value: "browserbase" } });
+    expect(await screen.findByTestId("dir-form-browserbase")).toBeTruthy();
   });
 
   it("does not open a form when the entry is unknown", async () => {
@@ -250,6 +290,101 @@ describe("ConnectionsPage guided api_key add", () => {
     });
   });
 
+
+  it("keeps a half-filled form, but not its key, while a search shows other cards", async () => {
+    vi.stubGlobal("fetch", mockFetch(undefined, { ...CATALOG, third_party: [BROWSERBASE, PAGERDUTY_LIKE] }));
+    visit("");
+    const search = (await screen.findByLabelText("Search connections")) as HTMLInputElement;
+    fireEvent.change(search, { target: { value: "pdlike" } });
+    fireEvent.click(await screen.findByTestId("dir-add-pdlike"));
+    fireEvent.change(await screen.findByTestId("dir-form-endpoint-pdlike"), {
+      target: { value: "https://mcp.eu.pdlike.example.com/mcp" },
+    });
+    const key = () => screen.getByPlaceholderText("paste your key (stored encrypted, never shown again)") as HTMLInputElement;
+    fireEvent.change(key(), { target: { value: "u+eu123" } });
+
+    fireEvent.change(search, { target: { value: "browserbase" } });
+    await waitFor(() => expect(screen.queryByTestId("dir-card-pdlike")).toBeNull());
+    fireEvent.change(search, { target: { value: "pdlike" } });
+
+    await screen.findByTestId("dir-form-pdlike");
+    expect((screen.getByTestId("dir-form-endpoint-pdlike") as HTMLSelectElement).value).toBe("https://mcp.eu.pdlike.example.com/mcp");
+    expect(key().value).toBe("");
+  });
+
+  it("does not keep a token typed into the endpoint's own address", async () => {
+    const TOKENLY = {
+      name: "tokenly",
+      display_name: "Tokenly",
+      description: "A vendor that takes its token in the URL.",
+      url: "https://mcp.tokenly.example.com/mcp?zone={zone}&token={api_token}",
+      provenance: "official",
+      auth: "none",
+      trust: "third_party",
+    };
+    vi.stubGlobal("fetch", mockFetch(undefined, { ...CATALOG, third_party: [BROWSERBASE, TOKENLY] }));
+    visit("");
+    const search = (await screen.findByLabelText("Search connections")) as HTMLInputElement;
+    fireEvent.change(search, { target: { value: "tokenly" } });
+    fireEvent.click(await screen.findByTestId("dir-add-tokenly"));
+    const field = (label: string) => screen.getByLabelText(label) as HTMLInputElement;
+    fireEvent.change(await screen.findByLabelText("zone"), { target: { value: "eu-1" } });
+    fireEvent.change(field("api token"), { target: { value: "tk_secret" } });
+
+    fireEvent.change(search, { target: { value: "browserbase" } });
+    await waitFor(() => expect(screen.queryByTestId("dir-card-tokenly")).toBeNull());
+    fireEvent.change(search, { target: { value: "tokenly" } });
+
+    await screen.findByTestId("dir-form-tokenly");
+    expect(field("zone").value).toBe("eu-1");
+    expect(field("api token").value).toBe("");
+  });
+
+  it("keeps an account label typed while an add was on its way, and clears the one it sent", async () => {
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const inner = mockFetch(
+      undefined,
+      { ...CATALOG, third_party: [BROWSERBASE, PAGERDUTY_LIKE] },
+      { ...EMPTY_LIST, servers: [{ ...BB_PRIMARY, id: "pd1", name: "pdlike", url: PAGERDUTY_LIKE.url }] },
+    );
+    let posted = false;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation(async (url: string, init?: RequestInit) => {
+        if (url.startsWith("/api/remote-mcp-servers") && init?.method === "POST") {
+          posted = true;
+          await gate;
+        }
+        return inner(url, init);
+      }),
+    );
+    visit("");
+    const search = (await screen.findByLabelText("Search connections")) as HTMLInputElement;
+    fireEvent.change(search, { target: { value: "pdlike" } });
+    fireEvent.click(await screen.findByTestId("dir-add-account-pdlike"));
+    const label = () => screen.getByTestId("dir-form-account-pdlike") as HTMLInputElement;
+    fireEvent.change(await screen.findByTestId("dir-form-account-pdlike"), { target: { value: "work" } });
+    fireEvent.change(screen.getByPlaceholderText("paste your key (stored encrypted, never shown again)"), {
+      target: { value: "k1" },
+    });
+    fireEvent.click(screen.getByTestId("dir-form-add-pdlike"));
+    await waitFor(() => expect(posted).toBe(true));
+    // The card is shown again while the add is on its way, and the next
+    // seat's label typed into it.
+    fireEvent.change(search, { target: { value: "browserbase" } });
+    await waitFor(() => expect(screen.queryByTestId("dir-card-pdlike")).toBeNull());
+    fireEvent.change(search, { target: { value: "pdlike" } });
+    await screen.findByTestId("dir-form-pdlike");
+    fireEvent.change(label(), { target: { value: "personal" } });
+    release();
+
+    await waitFor(() => expect(screen.queryByTestId("dir-form-pdlike")).toBeNull());
+    fireEvent.click(screen.getByTestId("dir-add-account-pdlike"));
+    expect((await screen.findByTestId("dir-form-account-pdlike") as HTMLInputElement).value).toBe("personal");
+  });
 
   it("starts a second seat on the endpoint the first one was added on", async () => {
     vi.stubGlobal(
@@ -1005,6 +1140,24 @@ describe("ConnectionsPage manual OAuth client with a required secret", () => {
       target: { value: "shh" },
     });
     await waitFor(() => expect(add.disabled).toBe(false));
+  });
+
+  it("keeps the client ID, but not the secret, for the next time the form opens", async () => {
+    vi.stubGlobal("fetch", mockFetch(undefined, { ...catalog, third_party: [GITHUB, BROWSERBASE] }));
+    visit("?connector=github");
+    await screen.findByTestId("dir-form-github");
+    fireEvent.change(screen.getByTestId("dir-form-client-id-github"), { target: { value: "Iv1.client" } });
+    fireEvent.change(screen.getByTestId("dir-form-client-secret-github"), { target: { value: "shh" } });
+    fireEvent.click(within(screen.getByTestId("dir-form-github")).getByRole("button", { name: "Cancel" }));
+    const search = screen.getByLabelText("Search connections") as HTMLInputElement;
+    fireEvent.change(search, { target: { value: "browserbase" } });
+    await waitFor(() => expect(screen.queryByTestId("dir-card-github")).toBeNull());
+    fireEvent.change(search, { target: { value: "github" } });
+
+    fireEvent.click(await screen.findByTestId("dir-add-github"));
+    await screen.findByTestId("dir-form-github");
+    expect((screen.getByTestId("dir-form-client-id-github") as HTMLInputElement).value).toBe("Iv1.client");
+    expect((screen.getByTestId("dir-form-client-secret-github") as HTMLInputElement).value).toBe("");
   });
 
   it("posts both credentials on Add", async () => {

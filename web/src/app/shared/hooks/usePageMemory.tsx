@@ -8,8 +8,13 @@
 // useState. The values live in a store that PageMemoryProvider creates and
 // owns, in memory only: nothing is written to browser storage or the URL. A
 // reload, or leaving the page (which unmounts the provider), starts from the
-// defaults again. Only choices belong here; errors, loading/saving flags and
-// fetched data stay in plain useState, so they never come back with a panel.
+// defaults again. Choices and unsaved input belong here; errors, loading
+// flags and fetched data stay in plain useState, so they never come back with
+// a panel. One flag does belong here: that a form's request is still on its
+// way (saving, sending, deleting). The request clears it in the store when it
+// settles, even after its panel unmounted, so a panel that opens again while
+// it is out shows the form busy instead of offering to send the same input a
+// second time.
 //
 // The store is the source of truth while a provider is present: the setter
 // writes it directly and every mounted reader of the key follows, so a write
@@ -23,12 +28,23 @@
 // before.
 //
 // Values are primitives: the default is compared by identity on every read,
-// so an object default would read as a new value each render.
+// so an object default would read as a new value each render. A draft made of
+// fields that must change together (a text and the version it was written
+// against, an editor's open state and its contents) is kept as one value with
+// usePageMemoryObject, which stores it as JSON.
+//
+// A panel that reads a list and writes to it reads again after a write with
+// useReadAfterWrite: a write that settles after its panel closed then reaches
+// the panel showing the list by that time, whose own read can predate it.
 
 import {
   createContext,
   useCallback,
   useContext,
+  useEffect,
+  useMemo,
+  useReducer,
+  useRef,
   useState,
   useSyncExternalStore,
   type ReactNode,
@@ -44,9 +60,13 @@ class PageMemoryStore {
     return this.values.has(key) ? (this.values.get(key) as T) : initial;
   }
 
-  write(key: string, value: Remembered): void {
+  /** Stores `value` under `key`; false when it was already the value kept
+   *  there, which changes nothing and tells no one. */
+  write(key: string, value: Remembered): boolean {
+    if (this.values.has(key) && this.values.get(key) === value) return false;
     this.values.set(key, value);
     for (const listener of this.listeners) listener();
+    return true;
   }
 
   subscribe = (listener: () => void): (() => void) => {
@@ -83,6 +103,7 @@ export function usePageMemory<T extends Remembered>(
 ): [T, (next: PageMemoryUpdate<T>) => void] {
   const store = useContext(PageMemoryContext);
   const [local, setLocal] = useState<T>(initial);
+  const [, rerender] = useReducer((n: number) => n + 1, 0);
   const value = useSyncExternalStore(
     store ? store.subscribe : noSubscribe,
     () => (store ? store.read(key, initial) : local),
@@ -94,9 +115,82 @@ export function usePageMemory<T extends Remembered>(
         return;
       }
       // T is a primitive, so a function here is always an updater.
-      store.write(key, typeof next === "function" ? next(store.read(key, initial)) : next);
+      const changed = store.write(key, typeof next === "function" ? next(store.read(key, initial)) : next);
+      // The component that wrote follows its own write even before its
+      // subscription is in place (React subscribes after the first paint):
+      // otherwise a controlled field typed into straight after it mounts
+      // springs back until the subscription catches up.
+      if (changed) rerender();
     },
     [store, key, initial],
   );
   return [value, set];
+}
+
+/**
+ * usePageMemory for a draft of several fields that change together, kept as
+ * one JSON value under `key` so a write never leaves half of it behind. null
+ * means nothing is kept: a new page starts there, and setting null clears it.
+ * An updater is given the kept value, as with usePageMemory.
+ */
+export function usePageMemoryObject<T extends object>(
+  key: string,
+): [T | null, (next: PageMemoryUpdate<T | null>) => void] {
+  const [raw, setRaw] = usePageMemory<string>(key, "");
+  const value = useMemo(() => (raw ? (JSON.parse(raw) as T) : null), [raw]);
+  const set = useCallback(
+    (next: PageMemoryUpdate<T | null>) =>
+      setRaw((current) => {
+        const resolved =
+          typeof next === "function" ? next(current ? (JSON.parse(current) as T) : null) : next;
+        return resolved === null ? "" : JSON.stringify(resolved);
+      }),
+    [setRaw],
+  );
+  return [value, set];
+}
+
+/**
+ * The read again after a write, for a panel that reads a list and writes to
+ * it under a PageMemoryProvider. Call the returned function where the panel
+ * would call `read` after a write. While the panel that sent the write is
+ * open, it reads again itself, as before. If it closed while the write was
+ * out, the write is counted under `key` instead, and the panel showing the
+ * list by then reads again: it opened while the write was out, so its own
+ * read can predate the write (a budget saved, the form cleared, and the
+ * budget not listed). Outside a provider it only reads, as before. When
+ * `key` changes (another project's list), the panel must read the new list
+ * itself, as a fetch keyed on it does: the writes counted under the new key
+ * so far are taken as in that read.
+ */
+export function useReadAfterWrite(key: string, read: () => unknown): () => Promise<void> {
+  const [writes, setWrites] = usePageMemory<number>(`${key}.writes`, 0);
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  // The writes counted before this panel opened are in its first read, and
+  // those counted under another key before the panel turned to it in the
+  // read it makes of that list.
+  const seen = useRef({ key, writes });
+  useEffect(() => {
+    if (seen.current.key !== key) {
+      seen.current = { key, writes };
+      return;
+    }
+    if (writes === seen.current.writes) return;
+    seen.current = { key, writes };
+    // Deferred, so the read's own state updates never run in the effect's
+    // synchronous phase (as useCancellableFetch does).
+    queueMicrotask(() => {
+      if (mounted.current) void read();
+    });
+  }, [key, writes, read]);
+  return useCallback(async () => {
+    if (mounted.current) await read();
+    else setWrites((n) => n + 1);
+  }, [read, setWrites]);
 }

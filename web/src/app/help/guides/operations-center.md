@@ -113,6 +113,11 @@ None of the tabs beyond the first two are required for daily work. Spend,
 usage and adoption reporting is not on this page: it is on the **Analytics**
 page, described below.
 
+While the page stays open, **SLA** keeps the report window you chose, and
+**Upcoming** the week its **Week** view shows, when you switch to another tab
+and come back. Reloading the page, or leaving Background tasks and opening it
+again, starts them from their defaults: the last 7 days, and this week.
+
 Administrators assign access under **Settings → Admin → Users**, or in central
 Auth when your deployment signs in through it. Background tasks
 offers **None**, **Viewer** (read-only), and **Contributor** (can create and run

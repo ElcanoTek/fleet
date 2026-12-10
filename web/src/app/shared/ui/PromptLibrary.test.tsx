@@ -295,11 +295,31 @@ describe("PromptLibrary — form prompts", () => {
     expect(screen.getByText("Tracked in prompts/new-campaign.yaml")).toBeInTheDocument();
   });
 
-  it("starts each form from its own defaults when switching entries", async () => {
+  // Each form starts from its own defaults, never another form's answers;
+  // what was typed into one is still there when it is picked again while
+  // the picker is open (#2105 QA), and closing the picker forgets it.
+  it("starts each form from its own defaults, and keeps its answers while the picker is open", async () => {
+    const recap = {
+      ...formPrompt,
+      id: "git:recap.yaml",
+      name: "Weekly recap",
+      path: "prompts/recap.yaml",
+      fields: [{ key: "campaign", label: "Campaign name", type: "text" as const, required: true }],
+      prompt_template: "Recap {campaign}.",
+    };
+    vi.mocked(orchestratorApi.prompts).mockResolvedValue([formPrompt, recap, gitPrompt]);
     await openOnForm();
     fireEvent.change(screen.getByLabelText(/^Campaign name/), { target: { value: "Typed" } });
+    fireEvent.click(screen.getByRole("button", { name: /Weekly recap/ }));
+    expect(screen.getByLabelText(/^Campaign name/)).toHaveValue("");
     fireEvent.click(screen.getByRole("button", { name: /Daily scan/ }));
     fireEvent.click(screen.getByRole("button", { name: /New campaign page/ }));
+    expect(screen.getByLabelText(/^Campaign name/)).toHaveValue("Typed");
+
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Prompt library" })).toBeNull());
+    fireEvent.click(screen.getByRole("button", { name: "Open prompt library" }));
+    await screen.findByRole("region", { name: "New campaign page form" });
     expect(screen.getByLabelText(/^Campaign name/)).toHaveValue("");
   });
 });

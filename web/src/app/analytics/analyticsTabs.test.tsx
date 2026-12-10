@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import type { AdoptionReport, BudgetStatus, UsageBucket, UsageReport } from "@/app/shared/lib/orchestratorApi";
+import { expectKeptAcrossTabSwitch } from "@/test/tabSwitch";
 import { AnalyticsPage } from "./page";
 
 // #2105 QA: "If we change tab from spend & budgets to any other, and then
@@ -257,6 +258,24 @@ describe("Analytics tabs keep their choices while the page is open", () => {
     expect(modelRangeCalls()[0].from).toBe(FROM[7]);
   });
 
+  it("Models & Cost keeps the attribution note open where the browser keeps no preference", async () => {
+    const blocked = () => {
+      throw new Error("SecurityError: storage is disabled");
+    };
+    vi.spyOn(Storage.prototype, "getItem").mockImplementation(blocked);
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(blocked);
+    render(<AnalyticsPage />);
+    await screen.findByTestId("model-breakdown-table");
+    const note = () => screen.getByTestId("model-attribution-note") as HTMLDetailsElement;
+    expect(note().open).toBe(false);
+    note().open = true;
+    fireEvent(note(), new Event("toggle"));
+
+    await openOutliers();
+    await openModels();
+    expect(note().open).toBe(true);
+  });
+
   it("Problem Chats & Friction keeps both rankings", async () => {
     render(<AnalyticsPage />);
     await openOutliers();
@@ -343,10 +362,15 @@ describe("Analytics tabs keep their choices while the page is open", () => {
     expect(adoptionMock).toHaveBeenCalledWith({ from: FROM[7] }, expect.anything());
   });
 
-  it("does not bring back an error, or a save or delete still in flight", async () => {
+  it("does not bring back an error; a save or delete still in flight comes back busy until it lands", async () => {
     let finishSave: (v: { id: string }) => void = () => {};
+    let finishDelete: (v: { status: string }) => void = () => {};
     createBudgetMock.mockImplementation(() => new Promise((resolve) => (finishSave = resolve)));
-    deleteBudgetMock.mockImplementation(() => new Promise(() => {}));
+    deleteBudgetMock.mockImplementation(() => new Promise((resolve) => (finishDelete = resolve)));
+    // The budgets as the server holds them.
+    let listed: BudgetStatus[] = [BUDGET];
+    budgetsMock.mockImplementation(async () => ({ budgets: listed }));
+    const bob = { ...BUDGET, id: "budget-2", principal_id: "bob@example.com" } as BudgetStatus;
 
     render(<AnalyticsPage />);
     await openUsage();
@@ -370,17 +394,31 @@ describe("Analytics tabs keep their choices while the page is open", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save budget" }));
     expect(screen.getByRole("button", { name: "Saving…" })).toBeTruthy();
 
+    // Both are still on their way: the panel that opens again says so, and
+    // does not offer to send the same budget, or the same delete, twice.
     await openAdoption();
     await openUsage();
-    expect(screen.getByTestId("budget-delete").textContent).toBe("Delete");
-    expect(screen.getByRole("button", { name: "Save budget" })).toBeTruthy();
+    expect(screen.getByTestId("budget-delete").textContent).toBe("Deleting…");
+    expect((screen.getByRole("button", { name: "Saving…" }) as HTMLButtonElement).disabled).toBe(true);
     expect(select("Budget principal").value).toBe("bob@example.com");
 
     // The save lands after its panel closed: the open form is cleared, as it
-    // would have been had the tab stayed open.
+    // would have been had the tab stayed open, and is ready again. The panel
+    // open now read the list before the save, and reads it again.
+    listed = [BUDGET, bob];
     finishSave({ id: "budget-2" });
     await waitFor(() => expect(select("Budget principal").value).toBe(""));
     expect(select("Soft credit bound").value).toBe("");
+    expect(screen.getByRole("button", { name: "Save budget" })).toBeTruthy();
+    await waitFor(() => expect(screen.getAllByTestId("budget-row")).toHaveLength(2));
+    // The delete lands too: its row goes.
+    listed = [bob];
+    finishDelete({ status: "deleted" });
+    await waitFor(() => expect(screen.getAllByTestId("budget-row")).toHaveLength(1));
+    expect(screen.getByTitle("bob@example.com")).toBeInTheDocument();
+    expect(screen.getByTestId("budget-delete").textContent).toBe("Delete");
+    expect(createBudgetMock).toHaveBeenCalledTimes(1);
+    expect(deleteBudgetMock).toHaveBeenCalledTimes(1);
   });
 
   // Codex on #2343: a save that lands after the panel was closed and opened
@@ -456,5 +494,41 @@ describe("Analytics tabs keep their choices while the page is open", () => {
     await openAdoption();
     expect(select("Adoption window in days").value).toBe("30");
     expect(adoptionMock).toHaveBeenCalledWith({ from: FROM[30] }, expect.anything());
+  });
+});
+
+// The check every page with unmounting tabs runs (src/app/tabPanels.test.ts):
+// each tab's controls survive a visit to every other tab.
+describe("the tab-switch check", () => {
+  it("every Analytics tab keeps its controls through a visit to each other tab", async () => {
+    render(<AnalyticsPage />);
+    const tabs = [
+      { tab: "Models & Cost", open: openModels, controls: [{ label: "Model usage window in days", value: "7" }] },
+      {
+        tab: "Problem Chats & Friction",
+        open: openOutliers,
+        controls: [
+          { label: "Rank outlier conversations by", value: "tokens" },
+          { label: "Rank background tasks by", value: "iterations" },
+        ],
+      },
+      {
+        tab: "Spend & Budgets",
+        open: openUsage,
+        controls: [
+          { label: "Usage window in days", value: "90" },
+          { label: "Usage grouping dimension", value: "model" },
+          { label: "Chart measure", value: "tokens" },
+          { label: "Budget principal", value: "key-123" },
+          { label: "Soft credit bound", value: "5" },
+        ],
+      },
+      { tab: "Team Adoption", open: openAdoption, controls: [{ label: "Adoption window in days", value: "7" }] },
+    ];
+    const names = [...tabs.map((t) => t.tab), "Server & Live Agents"];
+    for (const { tab, open, controls } of tabs) {
+      await open();
+      await expectKeptAcrossTabSwitch({ tab, away: names.filter((n) => n !== tab), controls });
+    }
   });
 });

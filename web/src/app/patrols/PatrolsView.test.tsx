@@ -71,12 +71,15 @@ type Call = { method: string; url: string; body?: unknown };
 let calls: Call[] = [];
 let list: PatrolBrief[] | "fail" = [];
 let detail: Record<string, unknown> = {};
+// While set, a patrol's detail read waits for it.
+let detailGate: Promise<void> | null = null;
 let createChat: () => Response = () => new Response(JSON.stringify({ id: "new-chat" }), { status: 200 });
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(NOW * 1000);
   calls = [];
+  detailGate = null;
   list = [MINE, PAUSED, THEIRS];
   detail = {
     "pt-1": {
@@ -106,6 +109,7 @@ beforeEach(() => {
       const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
       if (url === "/api/patrols") return list === "fail" ? json({}, 500) : json({ patrols: list });
       if (url.startsWith("/api/patrols/")) {
+        if (method === "GET" && detailGate) await detailGate;
         const d = detail[decodeURIComponent(url.slice("/api/patrols/".length))];
         return d ? json(d) : json({}, 404);
       }
@@ -344,6 +348,36 @@ describe("the Patrols page", () => {
 
   const modeCalls = () => calls.filter((c) => c.method === "POST" && c.url.endsWith("/auto-approve"));
 
+  // An edit stays open, hidden, while other patrols are open; what changed
+  // meanwhile and was left alone in the form is not put back by its save.
+  it("an edit kept while another patrol was open sends only what was changed in it", async () => {
+    render(<Page />);
+    await waitFor(() => expect(card("pt-1")).toBeTruthy());
+    expand("pt-1");
+    const mine = within(card("pt-1"));
+    await waitFor(() => expect(mine.getByTestId("patrol-edit")).toBeEnabled());
+    fireEvent.click(mine.getByTestId("patrol-edit"));
+    const label = () => mine.getByLabelText(/^Label/) as HTMLInputElement;
+    await waitFor(() => expect(label()).toBeInTheDocument());
+    expand("pt-2");
+    await waitFor(() => expect(mine.getByTestId("patrol-editor")).not.toBeVisible());
+
+    // Meanwhile the task and the chat's approval mode change elsewhere.
+    list = [{ ...MINE, approval_mode: "manual" }, PAUSED, THEIRS];
+    const pt1 = detail["pt-1"] as { patrol: PatrolBrief & { prompt: string } };
+    detail["pt-1"] = { ...pt1, patrol: { ...pt1.patrol, approval_mode: "manual", prompt: "Goal: delivery and pacing." } };
+    await act(async () => {
+      await refreshPatrols();
+    });
+    expand("pt-1");
+    await waitFor(() => expect(mine.getByTestId("patrol-editor")).toBeVisible());
+    fireEvent.change(label(), { target: { value: "Delivery watch" } });
+    fireEvent.click(mine.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(api.updateSchedule).toHaveBeenCalledTimes(1));
+    expect(api.updateSchedule).toHaveBeenCalledWith("c-1", "pt-1", { title: "Delivery watch" });
+    expect(modeCalls()).toHaveLength(0);
+  });
+
   it("switching a running patrol's chat to Autonomous asks once more first", async () => {
     render(<Page />);
     await waitFor(() => expect(card("pt-1")).toBeTruthy());
@@ -408,6 +442,93 @@ describe("the Patrols page", () => {
     expect(mine.queryByText("Approval mode while patrolling")).toBeNull();
   });
 
+  // #2105 QA: the rows take turns being open, so opening another patrol
+  // closed this one's editor and threw away what was typed in it.
+  it("an edit in progress is still there after another patrol was opened", async () => {
+    render(<Page />);
+    await waitFor(() => expect(card("pt-1")).toBeTruthy());
+    expand("pt-1");
+    const mine = within(card("pt-1"));
+    await waitFor(() => expect(mine.getByTestId("patrol-edit")).toBeEnabled());
+    fireEvent.click(mine.getByTestId("patrol-edit"));
+    const label = () => mine.getByLabelText(/^Label/) as HTMLInputElement;
+    await waitFor(() => expect(label()).toBeInTheDocument());
+    fireEvent.change(label(), { target: { value: "Delivery watch" } });
+
+    expand("pt-2");
+    await waitFor(() => expect(mine.getByTestId("patrol-editor")).not.toBeVisible());
+    expand("pt-1");
+    expect(mine.getByTestId("patrol-editor")).toBeVisible();
+    expect(label().value).toBe("Delivery watch");
+
+    // A detail read that fails when the row opens again keeps the edit: it
+    // does not take the patrol's detail, and the form with it, away.
+    const good = detail["pt-1"];
+    delete detail["pt-1"];
+    expand("pt-2");
+    await waitFor(() => expect(mine.getByTestId("patrol-editor")).not.toBeVisible());
+    const reads = () => calls.filter((c) => c.url === "/api/patrols/pt-1").length;
+    const before = reads();
+    expand("pt-1");
+    await waitFor(() => expect(reads()).toBe(before + 1));
+    await act(async () => {});
+    expect(mine.getByTestId("patrol-editor")).toBeVisible();
+    expect(label().value).toBe("Delivery watch");
+    // The failed answer was in when the editor was looked at: with the edit
+    // cancelled, the row says the read failed straight away.
+    fireEvent.click(mine.getByRole("button", { name: "Cancel" }));
+    expect(mine.getByText(/Couldn't load this patrol's history\./)).toBeInTheDocument();
+    detail["pt-1"] = good;
+
+    // Closing the row itself still ends the edit, as it did.
+    fireEvent.click(mine.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(mine.getByTestId("patrol-edit")).toBeEnabled());
+    fireEvent.click(mine.getByTestId("patrol-edit"));
+    await waitFor(() => expect(mine.getByTestId("patrol-editor")).toBeVisible());
+    expand("pt-1");
+    await waitFor(() => expect(mine.queryByTestId("patrol-editor")).toBeNull());
+    expand("pt-1");
+    expect(await mine.findByTestId("patrol-edit")).toBeInTheDocument();
+    expect(mine.queryByTestId("patrol-editor")).toBeNull();
+  });
+
+  it("an edit in progress is still there after a search hid its row, or a read after Run now failed", async () => {
+    render(<Page />);
+    await waitFor(() => expect(card("pt-1")).toBeTruthy());
+    expand("pt-1");
+    const mine = within(card("pt-1"));
+    await waitFor(() => expect(mine.getByTestId("patrol-edit")).toBeEnabled());
+    fireEvent.click(mine.getByTestId("patrol-edit"));
+    const label = () => mine.getByLabelText(/^Label/) as HTMLInputElement;
+    await waitFor(() => expect(label()).toBeInTheDocument());
+    fireEvent.change(label(), { target: { value: "Delivery watch" } });
+
+    // A search that leaves the row out hides it; one that brings it back
+    // shows the edit as it was.
+    const search = screen.getByTestId("patrols-search");
+    fireEvent.change(search, { target: { value: "Backfill" } });
+    await waitFor(() => expect(card("pt-1")).not.toBeVisible());
+    fireEvent.change(search, { target: { value: "zzz" } });
+    expect(await screen.findByText("Nothing matches “zzz”.")).toBeInTheDocument();
+    fireEvent.change(search, { target: { value: "" } });
+    await waitFor(() => expect(card("pt-1")).toBeVisible());
+    expect(within(card("pt-1")).getByTestId("patrol-editor")).toBeVisible();
+    expect((within(card("pt-1")).getByLabelText(/^Label/) as HTMLInputElement).value).toBe("Delivery watch");
+
+    // Run now reads the patrol again; a read that fails keeps the edit.
+    delete detail["pt-1"];
+    const reads = () => calls.filter((c) => c.url === "/api/patrols/pt-1").length;
+    const before = reads();
+    fireEvent.click(within(card("pt-1")).getByTestId("patrol-run-now"));
+    await waitFor(() => expect(reads()).toBe(before + 1));
+    await waitFor(() => expect(within(card("pt-1")).getByTestId("patrol-run-now")).toBeEnabled());
+    expect((within(card("pt-1")).getByLabelText(/^Label/) as HTMLInputElement).value).toBe("Delivery watch");
+    // Once the edit ends, the row is as a failed read always left it: no
+    // task to edit until it can be read.
+    fireEvent.click(within(card("pt-1")).getByRole("button", { name: "Cancel" }));
+    expect(within(card("pt-1")).getByTestId("patrol-edit")).toBeDisabled();
+  });
+
   it("a read-only Viewer is offered nothing that changes a patrol", async () => {
     render(<Page startAdding canWrite={false} />);
     await waitFor(() => expect(screen.getAllByTestId("patrol-card")).toHaveLength(3));
@@ -432,6 +553,32 @@ describe("the Patrols page", () => {
     expect(await within(card("pt-1")).findByText(/Couldn't load this patrol's history\./)).toBeInTheDocument();
     // Editing needs the task, which did not load.
     expect(within(card("pt-1")).getByTestId("patrol-edit")).toBeDisabled();
+  });
+
+  it("after a failed read, shows no history or task from before while it reads again", async () => {
+    render(<Page />);
+    await waitFor(() => expect(card("pt-1")).toBeTruthy());
+    expand("pt-1");
+    const row = within(card("pt-1"));
+    await waitFor(() => expect(row.getByTestId("patrol-edit")).toBeEnabled());
+    expect(row.getByTestId("patrol-runs")).toBeInTheDocument();
+    // Run now reads the patrol again, and the read fails.
+    const good = detail["pt-1"];
+    delete detail["pt-1"];
+    fireEvent.click(row.getByTestId("patrol-run-now"));
+    expect(await row.findByText(/Couldn't load this patrol's history\./)).toBeInTheDocument();
+    expect(row.getByTestId("patrol-edit")).toBeDisabled();
+    // Try again, the answer held: loading, and still nothing from before.
+    let release = () => {};
+    detailGate = new Promise((resolve) => (release = resolve));
+    detail["pt-1"] = good;
+    fireEvent.click(row.getByRole("button", { name: "Try again" }));
+    expect(await row.findByText("Loading…")).toBeInTheDocument();
+    expect(row.queryByTestId("patrol-runs")).toBeNull();
+    expect(row.getByTestId("patrol-edit")).toBeDisabled();
+    release();
+    await waitFor(() => expect(row.getByTestId("patrol-edit")).toBeEnabled());
+    expect(row.getByTestId("patrol-runs")).toBeInTheDocument();
   });
 
   it("Run now and Pause go to the patrol's own chat, then the list is read again", async () => {
@@ -490,6 +637,64 @@ describe("the Patrols page", () => {
     fireEvent.click(screen.getByTestId("patrols-write"));
     expect(screen.queryByTestId("patrols-empty")).toBeNull();
     expect(screen.getByRole("button", { name: "Start patrol" })).toBeInTheDocument();
+  });
+
+  it("keeps a first patrol being written when a shared one appears beside it, or a read fails", async () => {
+    list = [];
+    render(<Page />);
+    fireEvent.click(await screen.findByTestId("patrols-write"));
+    const task = () => screen.getByRole("textbox", { name: "What to check & do each run" }) as HTMLTextAreaElement;
+    fireEvent.change(task(), { target: { value: "Check the pacing of every open deal." } });
+    list = "fail";
+    fireEvent.focus(window);
+    expect(await screen.findByTestId("patrols-load-failed")).toBeTruthy();
+    expect(task().value).toBe("Check the pacing of every open deal.");
+    list = [THEIRS];
+    fireEvent.focus(window);
+    await waitFor(() => expect(screen.getAllByTestId("patrol-card")).toHaveLength(1));
+    expect(task().value).toBe("Check the pacing of every open deal.");
+  });
+
+  it("opens a new patrol asked for while the first read is out once that read answers", async () => {
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const inner = globalThis.fetch;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string, init?: RequestInit) => {
+        if (String(input) === "/api/patrols") await gate;
+        return inner(input, init);
+      }),
+    );
+    list = [MINE];
+    render(<Page startAdding />);
+    expect(await screen.findByText("Loading…")).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "New patrol" })).toBeNull();
+    release();
+    expect(await screen.findByRole("heading", { name: "New patrol" })).toBeTruthy();
+  });
+
+  it("opens a new patrol at once beside patrols already known while the page's own read is out", async () => {
+    list = [MINE];
+    await refreshPatrols();
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const inner = globalThis.fetch;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string, init?: RequestInit) => {
+        if (String(input) === "/api/patrols") await gate;
+        return inner(input, init);
+      }),
+    );
+    render(<Page startAdding />);
+    expect(await screen.findByRole("heading", { name: "New patrol" })).toBeTruthy();
+    expect(screen.getAllByTestId("patrol-card")).toHaveLength(1);
+    release();
   });
 
   it("its forms are headed one level under the page's title, with no level skipped", async () => {

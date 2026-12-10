@@ -5,8 +5,10 @@ import { t as tr } from "@/app/lib/i18n";
 // what administrators have done to it.
 
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { copyText } from "@/app/shared/lib/clipboard";
 import { errorMessage } from "@/app/shared/lib/errorMessage";
+import { usePageMemory, usePageMemoryObject } from "@/app/shared/hooks/usePageMemory";
 import { useVisibleInterval } from "@/app/shared/hooks/useVisibleInterval";
 import { Icon } from "@/app/shared/ui/Icon";
 import { NoticeBanner } from "@/app/shared/ui/NoticeBanner";
@@ -230,7 +232,9 @@ export function ChatDetail({ chatId, onBack, onChanged }: { chatId: string; onBa
             <PinnedNoteCard
               note={note}
               onEdit={() => {
-                setMode("note");
+                // The note form shows before the focus moves into it: from
+                // Message or Notice it is there, but hidden.
+                flushSync(() => setMode("note"));
                 document.querySelector<HTMLTextAreaElement>('[data-testid="admin-note-text"]')?.focus();
               }}
             />
@@ -262,7 +266,10 @@ export function ChatDetail({ chatId, onBack, onChanged }: { chatId: string; onBa
         <TabsContent value="settings">
           {binned ? null : (
             <>
-              <ChatSettingsPanel key={`${c.title}|${c.model}|${c.approval_mode}`} chat={c} onDone={changed} />
+              {/* Not keyed by the settings: the form drops a draft that no
+                  longer applies itself, and a remount after each save took
+                  its status line and the keyboard focus with it. */}
+              <ChatSettingsPanel chat={c} onDone={changed} />
               <TransferPanel chat={c} onDone={changed} />
             </>
           )}
@@ -385,8 +392,11 @@ export function ChatBadges({ chat }: { chat: AdminChat }) {
 
 function StopForm({ chat, onDone }: { chat: AdminChat; onDone: () => void }) {
   const [reason, setReason] = useState("");
-  const [busy, setBusy] = useState(false);
-  const { status, failed, follow, setStatus, setFailed } = useRequestFollower(onDone);
+  // Kept with the open chat, as the stop it sent is followed: Cancel closes
+  // the form, and one opened again while the stop is on its way shows it
+  // busy instead of offering a second Stop.
+  const [busy, setBusy] = usePageMemory<boolean>("stop.busy", false);
+  const { status, failed, follow, setStatus, setFailed } = useRequestFollower(onDone, "stop");
   const hintId = useId();
   const stop = async () => {
     setBusy(true);
@@ -499,14 +509,30 @@ function ConversationFrame({
   const lastId = entries[entries.length - 1]?.id ?? 0;
   const firstId = entries[0]?.id ?? 0;
   const seen = useRef({ lastId: 0, firstId: 0, height: 0 });
-  // Open at the end, like the chat. Follow new entries only while the reader
-  // is at the end; keep their place when earlier messages are added above.
+  // Where the reader was when this frame last closed, kept while the chat is
+  // open: a look at another tab unmounts the frame, and it opens again where
+  // the reader left it (#2105 QA), or at the end if that is where they were.
+  const [place, setPlace] = usePageMemoryObject<{ top: number; atEnd: boolean }>("conversation.place");
+  const placeAtOpen = useRef(place);
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    return () => {
+      setPlace({ top: el.scrollTop, atEnd: el.scrollHeight - el.scrollTop - el.clientHeight < 48 });
+    };
+  }, [setPlace]);
+  // Open at the end, like the chat (or where the reader left it, above).
+  // Follow new entries only while the reader is at the end; keep their place
+  // when earlier messages are added above.
   useLayoutEffect(() => {
     const el = box.current;
     if (!el) return;
     const prev = seen.current;
     const atEnd = prev.height - el.scrollTop - el.clientHeight < 48;
-    if (prev.lastId === 0 || (lastId !== prev.lastId && atEnd)) {
+    if (prev.lastId === 0 && lastId !== 0 && placeAtOpen.current && !placeAtOpen.current.atEnd) {
+      el.scrollTop = placeAtOpen.current.top;
+      placeAtOpen.current = null;
+    } else if (prev.lastId === 0 || (lastId !== prev.lastId && atEnd)) {
       el.scrollTop = el.scrollHeight;
     } else if (firstId !== prev.firstId && prev.firstId !== 0) {
       el.scrollTop += el.scrollHeight - prev.height;

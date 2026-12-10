@@ -14,6 +14,7 @@ import {
   filterCatalog,
   groupByCategory,
   needsTenantURL,
+  placeholderIsSecret,
   placeholderLabel,
   placeholdersOf,
   placeholderValueOK,
@@ -195,6 +196,24 @@ describe("guided tenant-URL form helpers", () => {
     expect(placeholderLabel("tenantId")).toBe("tenant id");
     expect(placeholderLabel("instance-name")).toBe("instance name");
     expect(placeholderLabel("workspace_hostname")).toBe("workspace hostname");
+  });
+
+  it("tells a credential in the address from the rest of it", () => {
+    for (const ph of [
+      "api-key", "api_key", "apiKey", "api_token", "tinybird-token", "client_secret", "password",
+      "pat", "github_pat", "auth", "authToken", "pwd", "pass", "bearer", "jwt", "sig", "session-id", "cookie",
+      "sessionid", "SESSIONID", "authorization", "oauth", "authcode", "basicauth", "passphrase", "passcode", "pw",
+      "cred", "creds", "otp", "hmac", "sas", "XMLAuth", "auth.pat",
+    ]) {
+      expect(placeholderIsSecret(ph), ph).toBe(true);
+    }
+    for (const ph of [
+      "tenantId", "region", "your-server-host", "workspace-hostname", "app-id", "database-ocid",
+      "server_path", "author", "passage", "signal", "sessionsHost", "SERVER_ID", "USER_ID", "tenantid",
+      "accountid", "server-slug", "XMLHost", "credit_union",
+    ]) {
+      expect(placeholderIsSecret(ph), ph).toBe(false);
+    }
   });
 
   it("fills placeholders with trimmed values, leaving empties visible", () => {

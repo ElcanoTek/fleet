@@ -154,6 +154,10 @@ export type PatrolFormValues = {
    *  them keeps the schedule exactly as it was (the form cannot show every
    *  duration the assistant can set, e.g. 90 seconds). */
   scheduleChanged: boolean;
+  /** Whether the form's approval mode differs from the chat's as it is now.
+   *  An edit's mode left alone follows the chat's (see PatrolForm), so a
+   *  save does not put back a mode changed elsewhere meanwhile. */
+  approvalModeChanged: boolean;
 };
 
 // The extra ask before a chat with a running patrol goes Autonomous: its
@@ -241,19 +245,37 @@ export function PatrolForm({
 }) {
   const isEdit = mode === "edit";
   const Heading = headingLevel === 2 ? "h2" : "h3";
+  // An edit shows the patrol as it is now in every part the person has not
+  // touched: the task, the label, the schedule and the approval mode each
+  // follow the patrol (and the chat's mode) until changed here. An edit can
+  // stay open, hidden, while other patrols are looked at, and a part changed
+  // meanwhile (by the assistant, in another tab, or the chat's mode on
+  // another card) shows as it is and is not sent back. A part touched shows,
+  // and saves, what was put in it. A new patrol starts from its defaults.
   const [start] = useState(() => formStartFor(schedule));
-  const [presetId, setPresetId] = useState<PresetId>(start.presetId);
-  const [customCron, setCustomCron] = useState(start.customCron);
-  const [customTz, setCustomTz] = useState(start.customTz);
-  const [timerAmount, setTimerAmount] = useState(start.timerAmount);
-  const [timerUnit, setTimerUnit] = useState<"minutes" | "hours">(start.timerUnit);
-  const [task, setTask] = useState<string>(() =>
-    schedule?.prompt ?? ((initialPrompt ?? "").trim() || (patrolOnly ? "" : DEFAULT_TASK)),
+  const live = isEdit ? formStartFor(schedule) : start;
+  const [scheduleSet, setScheduleSet] = useState<FormStart | null>(isEdit ? null : start);
+  const { presetId, customCron, customTz, timerAmount, timerUnit } = scheduleSet ?? live;
+  const editSchedule = (change: (cur: FormStart) => Partial<FormStart>) =>
+    setScheduleSet((cur) => {
+      const base = cur ?? live;
+      return { ...base, ...change(base) };
+    });
+  const setPresetId = (id: PresetId) => editSchedule(() => ({ presetId: id }));
+  const setCustomCron = (cron: string) => editSchedule(() => ({ customCron: cron }));
+  const setCustomTz = (tz: string) => editSchedule(() => ({ customTz: tz }));
+  const setTimerAmount = (n: number | ((prev: number) => number)) =>
+    editSchedule((cur) => ({ timerAmount: typeof n === "function" ? n(cur.timerAmount) : n }));
+  const setTimerUnit = (unit: "minutes" | "hours") => editSchedule(() => ({ timerUnit: unit }));
+  const newTask = (initialPrompt ?? "").trim() || (patrolOnly ? "" : DEFAULT_TASK);
+  const [taskTyped, setTask] = useState<string | null>(isEdit ? null : newTask);
+  const task = taskTyped ?? schedule?.prompt ?? newTask;
+  const [labelTyped, setLabel] = useState<string | null>(isEdit ? null : "");
+  const label = labelTyped ?? schedule?.title ?? "";
+  const [approvalPicked, setApproval] = useState<ConversationApprovalMode | null>(
+    isEdit ? null : approvalMode === "manual" ? "auto" : approvalMode,
   );
-  const [label, setLabel] = useState<string>(() => (isEdit ? schedule?.title ?? "" : ""));
-  const [approval, setApproval] = useState<ConversationApprovalMode>(
-    isEdit ? approvalMode : approvalMode === "manual" ? "auto" : approvalMode,
-  );
+  const approval = approvalPicked ?? approvalMode;
   const [submitting, setSubmitting] = useState(false);
   const [scheduleChanged, setScheduleChanged] = useState(false);
   const [confirmingAutonomous, setConfirmingAutonomous] = useState(false);
@@ -364,6 +386,7 @@ export function PatrolForm({
             durationSeconds,
             approvalMode: approval,
             scheduleChanged,
+            approvalModeChanged: approval !== approvalMode,
           });
         } finally {
           setSubmitting(false);
@@ -709,7 +732,19 @@ export function PatrolsDialog({
 }) {
   const hasPatrols = schedules.length > 0;
   const [expandedId, setExpandedId] = useState<string | null>(null);
-  const [editingId, setEditingId] = useState<string | null>(null);
+  // The cards take turns being open, but an edit is not lost to that: each
+  // card's editor stays mounted, only hidden, while another card or the new
+  // form is shown, and opening the card again finds what was typed. Closing
+  // the card itself, Cancel or a save ends its edit (docs/WEB-UI-RULES.md,
+  // "Tabs").
+  const [editingIds, setEditingIds] = useState<ReadonlySet<string>>(() => new Set());
+  const endEdit = (id: string) =>
+    setEditingIds((prev) => {
+      if (!prev.has(id)) return prev;
+      const next = new Set(prev);
+      next.delete(id);
+      return next;
+    });
   const [adding, setAdding] = useState(false);
   const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null);
   // Every schedule with a request in flight: actions on another card can
@@ -723,6 +758,12 @@ export function PatrolsDialog({
   const panelRef = useRef<HTMLDivElement | null>(null);
   const firstFieldRef = useRef<HTMLButtonElement | null>(null);
   const showForm = canCreate && (!hasPatrols || adding);
+  // One form is shown at a time: an open card's edit hides the new form
+  // (kept, like the edits), and "New patrol or timer" brings it back. A card
+  // that went away (a timer that ended, a patrol removed elsewhere) hides
+  // nothing.
+  const editShown =
+    expandedId !== null && editingIds.has(expandedId) && schedules.some((s) => s.id === expandedId);
 
   useDialogA11y(true, panelRef, onClose, {
     initialFocusRef: openedByTouch() || !hasPatrols ? panelRef : firstFieldRef,
@@ -835,7 +876,7 @@ export function PatrolsDialog({
                 {schedules.map((sc, idx) => {
                   const isPaused = sc.status === "paused";
                   const isExpanded = expandedId === sc.id;
-                  const isEditing = editingId === sc.id;
+                  const isEditing = editingIds.has(sc.id);
                   const attention = sc.id === attentionId;
                   const isConfirm = confirmRemoveId === sc.id;
                   const busy = busyIds.has(sc.id) || Boolean(isStreaming);
@@ -858,9 +899,9 @@ export function PatrolsDialog({
                           type="button"
                           aria-expanded={isExpanded}
                           onClick={() => {
+                            if (isExpanded) endEdit(sc.id);
                             setExpandedId(isExpanded ? null : sc.id);
                             setConfirmAutonomousId(null);
-                            setEditingId(null);
                             setConfirmRemoveId(null);
                             setJustAddedId(null);
                           }}
@@ -985,8 +1026,7 @@ export function PatrolsDialog({
                               type="button"
                               disabled={busyIds.has(sc.id)}
                               onClick={() => {
-                                setEditingId(sc.id);
-                                setAdding(false);
+                                setEditingIds((prev) => new Set(prev).add(sc.id));
                                 setConfirmRemoveId(null);
                               }}
                               className="pill-btn inline-flex h-9 items-center gap-2 px-3.5 font-medium disabled:opacity-40"
@@ -1037,7 +1077,7 @@ export function PatrolsDialog({
                       ) : null}
 
                       {isEditing ? (
-                        <div className="border-t border-[var(--color-divider)] p-3">
+                        <div hidden={!isExpanded} className="border-t border-[var(--color-divider)] p-3">
                           <PatrolForm
                             mode="edit"
                             schedule={sc}
@@ -1046,14 +1086,14 @@ export function PatrolsDialog({
                             onRequireAutonomousAccept={onRequireAutonomousAccept}
                             confirmAutonomous={anyArmed}
                             canCancel
-                            onCancel={() => setEditingId(null)}
+                            onCancel={() => endEdit(sc.id)}
                             onSubmit={async (v) => {
                               // Busy like the card's other actions: Run now
                               // or Pause during the save would race it.
                               const ok = (await runBusy(sc.id, () =>
-                                onSave(sc.id, editBody(sc, v), v.approvalMode),
+                                onSave(sc.id, editBody(sc, v), v.approvalModeChanged ? v.approvalMode : approvalMode),
                               )) as boolean | void;
-                              if (ok !== false) setEditingId(null);
+                              if (ok !== false) endEdit(sc.id);
                               return ok;
                             }}
                           />
@@ -1072,13 +1112,12 @@ export function PatrolsDialog({
             </p>
           ) : null}
 
-          {canCreate && hasPatrols && !adding ? (
+          {canCreate && hasPatrols && (!adding || editShown) ? (
             <button
               type="button"
               data-testid="patrols-add"
               onClick={() => {
                 setAdding(true);
-                setEditingId(null);
                 setExpandedId(null);
                 setJustAddedId(null);
               }}
@@ -1090,33 +1129,35 @@ export function PatrolsDialog({
           ) : null}
 
           {showForm ? (
-            <PatrolForm
-              mode="new"
-              initialPrompt={initialPrompt}
-              approvalMode={approvalMode}
-              showApprovalMode={canChangeApprovalMode}
-              onRequireAutonomousAccept={onRequireAutonomousAccept}
-              confirmAutonomous={anyArmed}
-              canCancel={hasPatrols}
-              onCancel={() => setAdding(false)}
-              onSubmit={async (v) => {
-                const ok = await onStart({
-                  title: v.title,
-                  prompt: v.prompt,
-                  cron: v.cron,
-                  timezone: v.timezone,
-                  durationSeconds: v.durationSeconds,
-                  ...(canChangeApprovalMode
-                    ? { autoApprove: v.approvalMode !== "manual", approvalMode: v.approvalMode }
-                    : {}),
-                  // "New patrol or timer" next to existing patrols adds one;
-                  // it must never overwrite the patrol already running.
-                  allowMultiple: hasPatrols || undefined,
-                });
-                if (ok !== false) setAdding(false);
-                return ok;
-              }}
-            />
+            <div hidden={editShown}>
+              <PatrolForm
+                mode="new"
+                initialPrompt={initialPrompt}
+                approvalMode={approvalMode}
+                showApprovalMode={canChangeApprovalMode}
+                onRequireAutonomousAccept={onRequireAutonomousAccept}
+                confirmAutonomous={anyArmed}
+                canCancel={hasPatrols}
+                onCancel={() => setAdding(false)}
+                onSubmit={async (v) => {
+                  const ok = await onStart({
+                    title: v.title,
+                    prompt: v.prompt,
+                    cron: v.cron,
+                    timezone: v.timezone,
+                    durationSeconds: v.durationSeconds,
+                    ...(canChangeApprovalMode
+                      ? { autoApprove: v.approvalMode !== "manual", approvalMode: v.approvalMode }
+                      : {}),
+                    // "New patrol or timer" next to existing patrols adds one;
+                    // it must never overwrite the patrol already running.
+                    allowMultiple: hasPatrols || undefined,
+                  });
+                  if (ok !== false) setAdding(false);
+                  return ok;
+                }}
+              />
+            </div>
           ) : null}
         </div>
       </div>
@@ -1129,7 +1170,9 @@ export function PatrolsDialog({
 
 // The PATCH body for an edit: only what changed, so saving a new label or
 // task never re-arms the schedule (a new cron or duration recomputes its
-// next run, and a timer's duration counts from now).
+// next run, and a timer's duration counts from now). A part of an edit left
+// alone shows the patrol as it is (PatrolForm), so it equals `sc` and is not
+// sent: a change made elsewhere meanwhile is not put back.
 export function editBody(sc: ChatSchedule, v: PatrolFormValues): UpdateScheduleBody {
   const body: UpdateScheduleBody = {};
   if (v.title !== sc.title) body.title = v.title;
