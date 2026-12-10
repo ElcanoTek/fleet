@@ -59,6 +59,23 @@ import (
 // A patrol or timer that fires after the delete finds no chat to deliver to,
 // and the scheduler cancels it (store.DeliverChatScheduleFire: "gone").
 //
+// An administrator's delete (admin_chats.go: an admin request of kind
+// "delete" or "purge", from Settings -> Chats or `fleet chats delete`) runs
+// the same lifecycle (beginAdminConversationRemoval) without the ownership
+// re-read of step 3, as an administrator may delete any chat. Before, it
+// claimed and marked nothing: a transfer could run alongside it, an owner's
+// message admitted before it registered its turn afterwards and ran in full
+// in the deleted chat, and a permanent delete took the chat's files away
+// while the turn it had stopped was still unwinding. Its two kinds order
+// step 4 differently:
+//   - "delete" moves the chat to the recycle bin first, then stops its work
+//     and waits for it, so a failed move leaves the chat running as it was;
+//     the rows stay, so the stopped turn's last writes land either way.
+//   - "purge" stops the work and waits for it first, as the owner's delete
+//     does, so the stopped turn's writes land before the rows go and none of
+//     it still runs when the private stash, the sandbox and the workspace
+//     are taken away.
+//
 // Not covered:
 //   - As for the owner's Stop, an approved action already being carried out
 //     (approval_execute.go) runs to its end; a turn it would start afterwards
@@ -153,6 +170,21 @@ func (s *Server) deleteOwnConversations(ctx context.Context, user string, ids []
 	removal.confirm(owned)
 	removal.stopWork(ctx)
 	return remove(ctx, removal.ids)
+}
+
+// beginAdminConversationRemoval begins an administrator's delete of convID
+// (see "An administrator's delete" above): it claims the chat as
+// beginConversationRemoval does, waiting out a transfer under way, and marks
+// it as being deleted at once, noting a running turn. The caller stops the
+// chat's work (stopWork) where its kind of delete needs it and must call end,
+// naming the chat only if the store deleted it.
+func (s *Server) beginAdminConversationRemoval(ctx context.Context, convID string) (*conversationRemoval, error) {
+	removal, err := s.beginConversationRemoval(ctx, []string{convID})
+	if err != nil {
+		return nil, err
+	}
+	removal.confirm(removal.ids)
+	return removal, nil
 }
 
 // conversationRemoval is a delete under way, from beginConversationRemoval to
@@ -261,8 +293,8 @@ func releaseCountLocked(m map[string]int, convID string) {
 	}
 }
 
-// removalInProgress reports whether the owner is deleting convID right now
-// (it is claimed, and perhaps marked).
+// removalInProgress reports whether the owner or an administrator is deleting
+// convID right now (it is claimed, and perhaps marked).
 func (s *Server) removalInProgress(convID string) bool {
 	s.inflightMu.Lock()
 	defer s.inflightMu.Unlock()
@@ -389,7 +421,8 @@ func (s *Server) turnFinished(convID string, token uint64) bool {
 }
 
 // removedForTurnLocked reports whether a turn must not register in convID
-// because its owner is deleting it, or because this process deleted it after
+// because its owner or an administrator is deleting it, or because this
+// process deleted it after
 // the submission (steer) read the deletes it knew of
 // (revalidateMultiplayerTurnAccess). The caller holds inflightMu.
 func (s *Server) removedForTurnLocked(convID string, steer *steerMailbox) bool {
@@ -428,8 +461,9 @@ func (s *Server) removedHere(convID string) bool {
 // dropTurnOfGoneChat ends a launch whose turn registerTurnGated refused
 // because the chat is going away, and reports whether it did. When the
 // sender's or the chat owner's account is being deleted, the input goes with
-// the account (dropTurnOfClosedAccount). When the owner deleted the chat, or is
-// deleting it, while a message's turn was being prepared, the sender is told
+// the account (dropTurnOfClosedAccount). When the owner or an administrator
+// deleted the chat, or is deleting it, while a message's turn was being
+// prepared, the sender is told
 // the chat is gone; a drained queue row is left to the Stop's cancellation in
 // startTurn, as the delete stopped the chat. Any other refusal is the caller's.
 func (s *Server) dropTurnOfGoneChat(w http.ResponseWriter, user string, conv *store.Conversation, steer *steerMailbox, queued *queuedLaunch, directInputID string, releaseSlot func(), turnCancel context.CancelFunc) bool {
