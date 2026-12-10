@@ -1620,11 +1620,16 @@ describe("PatrolLaunchpad keyboard and focus", () => {
     const flush = () => new Promise<void>((r) => setTimeout(r, 0));
     await flush();
     // The focus on the page for another reason (a click on nothing in
-    // particular): something added to the dialog does not move it.
+    // particular): something added to the dialog does not move it. The
+    // Launchpad's MutationObserver runs as a microtask, so microtasks are
+    // all this waits for: the blur also schedules the dialog's own focus
+    // rescue a frame later (focusRescue.ts), and a timer here could let
+    // that frame run first on a slow machine and take the focus.
     (document.activeElement as HTMLElement | null)?.blur();
     const extra = document.createElement("span");
     panel().appendChild(extra);
-    await flush();
+    await Promise.resolve();
+    await Promise.resolve();
     expect(document.activeElement).toBe(document.body);
     // Something removed does, without a scroll.
     const focus = vi.spyOn(HTMLElement.prototype, "focus");
