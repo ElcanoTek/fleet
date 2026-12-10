@@ -227,7 +227,10 @@ view and pinned notes are [ADR-0117](adr/0117-helping-a-chats-people.md)). Opera
   paused is stopped too, so the restore finds it paused and its run
   uncounted) and it is tombstoned, in one transaction. Sharing, participants and
   their paused patrols are left as they were, so a restore gives the chat
-  back whole. It is restorable for 30 days, then purged.
+  back whole. It is restorable for 30 days, then purged. A reply that was
+  running is stopped once the chat is in the bin, and the delete is reported
+  done when it has finished; a message sent while the delete runs starts no
+  turn. A failed delete stops nothing.
 - **Restore.** The chat comes back, with its patrols still paused.
 - **Reading a deleted chat.** A chat in the recycle bin can still be read:
   its detail, history and pinned note on Settings → Chats, and
@@ -237,7 +240,8 @@ view and pinned notes are [ADR-0117](adr/0117-helping-a-chats-people.md)). Opera
   `fleet chats actions <chat_id>` finds it by the chat's id or prefix.
 - **Delete permanently.** For emergencies: the chat is gone now and the
   workspace sweep reclaims its files. You type the chat's title (browser) or
-  pass `--permanent --yes` (CLI).
+  pass `--permanent --yes` (CLI). A running reply is stopped, and allowed to
+  finish, before the chat's rows go; a message sent meanwhile starts no turn.
 
 ## Deferred
 

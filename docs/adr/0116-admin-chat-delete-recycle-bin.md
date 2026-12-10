@@ -75,3 +75,33 @@ it is there if the chat is restored.
   tool.
 - The model never gets a delete tool. These are actions a person takes in the
   admin tools.
+
+## Amendment: both deletes stop the chat's work through the owner's delete lifecycle (2026-12-10)
+
+Both deletes cancelled the chat's running turn without waiting for it, and
+neither refused a turn whose message had read the chat while it was live. A
+message the owner sent just before an administrator's `delete` could then
+start its turn after the move and write its reply, tools and all, into the
+chat in the recycle bin; with an `input_id` it claimed its input after the
+delete's stop, which could not see it. A `purge` deleted the rows while the
+cancelled turn was still writing its partial history and putting its
+workspace back, and started the orphan sweep under it.
+
+Both now go through the owner's delete lifecycle (`conversation_removal.go`,
+which the owner's delete has used since QA #2102): the chat is claimed, so no
+transfer begins, and marked as being deleted, so no turn registers in it; its
+running turn is stopped and waited for; and once the delete is done this
+server remembers the chat as deleted, so a message admitted before the delete
+is refused (404) instead of starting a turn after it.
+
+- **`delete`** keeps its order: the move to the recycle bin comes first, and
+  only then is the turn stopped and waited for. A failed move still stops
+  nothing. The stopped turn's last writes land in the tombstoned chat, so a
+  restore gives them back with it. The request is reported done once the
+  turn has finished.
+- **`purge`** now stops and waits **before** the row goes, the owner's order.
+  The chat is read first, so a chat already gone stops nothing; but a store
+  failure in the delete itself now leaves the chat stopped (its turn, queued
+  inputs and form countdowns cancelled) though not deleted, as the owner's
+  delete does. The decision above that "a failed delete leaves the chat
+  untouched" holds for that case no longer.

@@ -59,6 +59,13 @@ import (
 // A patrol or timer that fires after the delete finds no chat to deliver to,
 // and the scheduler cancels it (store.DeliverChatScheduleFire: "gone").
 //
+// An administrator's delete (admin_chats.go: a move to the recycle bin, or a
+// permanent delete) goes through the same lifecycle, whoever owns the chat
+// (beginAdminRemoval: steps 2 and 3 without the ownership re-read), so a
+// message the owner or a participant sent while it ran starts no turn in the
+// deleted chat (F-72). The permanent delete keeps the order above; the move
+// to the bin moves the chat before step 4, so a failed move stops nothing.
+//
 // Not covered:
 //   - As for the owner's Stop, an approved action already being carried out
 //     (approval_execute.go) runs to its end; a turn it would start afterwards
@@ -153,6 +160,22 @@ func (s *Server) deleteOwnConversations(ctx context.Context, user string, ids []
 	removal.confirm(owned)
 	removal.stopWork(ctx)
 	return remove(ctx, removal.ids)
+}
+
+// beginAdminRemoval begins an administrator's delete of convID in the same
+// lifecycle: a transfer of the chat under way is waited out (as
+// beginConversationRemoval does), then the chat is claimed and marked as
+// being deleted, whoever owns it, so no transfer begins and no turn registers
+// in it from here on. The caller stops the chat's work (stopWork) where its
+// delete's order puts that, and must call end once the delete is done,
+// whether or not it succeeded.
+func (s *Server) beginAdminRemoval(ctx context.Context, convID string) (*conversationRemoval, error) {
+	removal, err := s.beginConversationRemoval(ctx, []string{convID})
+	if err != nil {
+		return nil, err
+	}
+	removal.confirm(removal.ids)
+	return removal, nil
 }
 
 // conversationRemoval is a delete under way, from beginConversationRemoval to
@@ -261,8 +284,8 @@ func releaseCountLocked(m map[string]int, convID string) {
 	}
 }
 
-// removalInProgress reports whether the owner is deleting convID right now
-// (it is claimed, and perhaps marked).
+// removalInProgress reports whether the owner or an administrator is
+// deleting convID right now (it is claimed, and perhaps marked).
 func (s *Server) removalInProgress(convID string) bool {
 	s.inflightMu.Lock()
 	defer s.inflightMu.Unlock()
@@ -389,9 +412,9 @@ func (s *Server) turnFinished(convID string, token uint64) bool {
 }
 
 // removedForTurnLocked reports whether a turn must not register in convID
-// because its owner is deleting it, or because this process deleted it after
-// the submission (steer) read the deletes it knew of
-// (revalidateMultiplayerTurnAccess). The caller holds inflightMu.
+// because its owner or an administrator is deleting it, or because this
+// process deleted it after the submission (steer) read the deletes it knew
+// of (revalidateMultiplayerTurnAccess). The caller holds inflightMu.
 func (s *Server) removedForTurnLocked(convID string, steer *steerMailbox) bool {
 	if s.removing[convID] > 0 {
 		return true

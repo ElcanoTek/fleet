@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -867,5 +868,225 @@ func TestAdminChatDeleteRestorePurge(t *testing.T) {
 	}
 	if rec := adminDo(t, h, "member@x", http.MethodPost, "/admin/chats/"+conv.ID+"/requests", `{"kind":"delete","reason":"x"}`); rec.Code != http.StatusForbidden {
 		t.Fatalf("member delete = %d", rec.Code)
+	}
+}
+
+// adminOrderStore is the administrator's store surface writing to a
+// deleteOrderStore's log: the move to the recycle bin is recorded as "bin"
+// and the permanent delete as "purge", in order with the turn's terminal
+// history commit.
+type adminOrderStore struct {
+	*store.Store
+	order *deleteOrderStore
+}
+
+func (a *adminOrderStore) AdminMoveChatToBin(ctx context.Context, convID, notice string) (int, error) {
+	a.order.record("bin")
+	return a.Store.AdminMoveChatToBin(ctx, convID, notice)
+}
+
+func (a *adminOrderStore) AdminPurgeChat(ctx context.Context, convID string) error {
+	a.order.record("purge")
+	return a.Store.AdminPurgeChat(ctx, convID)
+}
+
+// claimHookStore runs before just ahead of each direct input claim.
+type claimHookStore struct {
+	chatStore
+	before func()
+}
+
+func (c *claimHookStore) ClaimDirectInput(ctx context.Context, r store.InputQueueRow) (store.InputQueueRow, bool, error) {
+	c.before()
+	return c.chatStore.ClaimDirectInput(ctx, r)
+}
+
+// An owner's message that read the chat while it was live, then had its turn
+// registered after an administrator moved the chat to the recycle bin or
+// deleted it for good, must not start. The administrator's delete did not
+// take part in the owner's delete lifecycle (conversation_removal.go), so
+// nothing refused the turn: it ran in full, tools and sandbox included, and
+// wrote its reply into the deleted chat. With an input_id the delete is
+// carried out between the chat's read and the input's claim: the claim then
+// comes after the delete's Stop, which cannot see it.
+func TestAdminDeleteRefusesATurnPreparedBeforeIt(t *testing.T) {
+	t.Parallel()
+
+	const owner = "owner@x"
+	// A permanent delete before the claim takes the chat's row away, and the
+	// claim then fails on it (as after the owner's own permanent delete), so
+	// only the move to the bin is tried there.
+	for _, tc := range []struct {
+		name        string
+		kind        string
+		withInputID bool
+	}{
+		{"delete", store.AdminRequestDelete, false},
+		{"delete with input_id", store.AdminRequestDelete, true},
+		{"purge", store.AdminRequestPurge, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			srv, st, _, _ := adminChatsFixture(t)
+			eng := &fakeEngine{}
+			srv.agent = eng
+			conv, err := st.CreateConversation(t.Context(), owner, "q", "victoria", "openrouter/auto", false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var once sync.Once
+			adminDelete := func() {
+				once.Do(func() {
+					req := adminRequestFor(t, st, conv.ID, tc.kind)
+					srv.executeAdminRequest(context.Background(), st, req)
+					if r, err := st.GetAdminRequest(context.Background(), req.ID); err != nil || r.State != store.AdminRequestDone {
+						t.Errorf("the administrator's %s = %+v, %v; want it done", tc.kind, r, err)
+					}
+				})
+			}
+			body := map[string]any{"message": "hello", "conversation_id": conv.ID}
+			if tc.withInputID {
+				// The message has read the chat and is about to claim its
+				// input: the administrator's delete is carried out now.
+				body["input_id"] = "in-1"
+				srv.store = &claimHookStore{chatStore: srv.store, before: adminDelete}
+			} else {
+				// The message's turn has been prepared (the chat read, the
+				// owner's access checked) and is about to register: the
+				// administrator's delete is carried out now.
+				srv.beforeTurnRegister = adminDelete
+			}
+			w := postChatJSON(t, srv, owner, body)
+			if w.Code != http.StatusNotFound || !strings.Contains(w.Body.String(), "conversation not found") {
+				t.Fatalf("message to a chat an administrator deleted while it was being sent: status %d %q, want 404 conversation not found", w.Code, w.Body.String())
+			}
+			time.Sleep(100 * time.Millisecond)
+			eng.mu.Lock()
+			turns := eng.turns
+			eng.mu.Unlock()
+			if turns != 0 {
+				t.Fatalf("%d turn(s) ran in the chat the administrator deleted", turns)
+			}
+			if tc.kind == store.AdminRequestDelete {
+				history, err := st.LoadHistory(t.Context(), conv.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, e := range history {
+					if e.Role == "user" || e.Role == "assistant" {
+						t.Fatalf("the chat in the recycle bin gained a message: %+v", e)
+					}
+				}
+			}
+		})
+	}
+}
+
+// An administrator's delete stops the chat's running turn and waits for it
+// to finish before it reports the delete done. A permanent delete waits
+// BEFORE the rows go, so the stopped turn's last writes (its partial
+// history, and restoring its workspace) are not left to fail against the
+// deleted chat or to race the workspace sweep the purge starts. A move to the
+// recycle bin moves the chat first (a failed move leaves the chat exactly as
+// it was) and keeps the stopped turn's writes, so a restore gives the chat
+// back whole. Before, both cancelled the turn and went on without waiting.
+func TestAdminDeleteWaitsForTheStoppedTurn(t *testing.T) {
+	t.Parallel()
+
+	const owner = "owner@x"
+	for _, tc := range []struct {
+		kind string
+		want []string
+	}{
+		{store.AdminRequestDelete, []string{"bin", "commit"}},
+		{store.AdminRequestPurge, []string{"commit", "purge"}},
+	} {
+		t.Run(tc.kind, func(t *testing.T) {
+			t.Parallel()
+			srv, st, _, _ := adminChatsFixture(t)
+			conv, err := st.CreateConversation(t.Context(), owner, "q", "victoria", "openrouter/auto", false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			eng := &gatedEngine{started: make(chan struct{}, 4), release: make(chan struct{}, 4)}
+			srv.agent = eng
+			// Never leave the turn blocked past the test (the release
+			// channel is buffered).
+			t.Cleanup(func() { eng.release <- struct{}{} })
+			order := &deleteOrderStore{chatStore: srv.store}
+			srv.store = order
+
+			go postChatJSON(t, srv, owner, map[string]any{"message": "long task", "conversation_id": conv.ID})
+			<-eng.started
+
+			req := adminRequestFor(t, st, conv.ID, tc.kind)
+			srv.executeAdminRequest(context.Background(), &adminOrderStore{Store: st, order: order}, req)
+			if r, err := st.GetAdminRequest(context.Background(), req.ID); err != nil || r.State != store.AdminRequestDone {
+				t.Fatalf("the administrator's %s = %+v, %v; want it done", tc.kind, r, err)
+			}
+			if n := eng.cancelled.Load(); n != 1 {
+				t.Fatalf("the delete left the chat's turn running (cancelled %d)", n)
+			}
+			if got := order.recorded(); !slices.Equal(got, tc.want) {
+				t.Fatalf("store calls when the delete was reported done: %v, want %v", got, tc.want)
+			}
+			if e, ok := srv.getInflight(conv.ID); ok && e.finishedAt.IsZero() {
+				t.Fatal("the delete was reported done while the stopped turn had not finished")
+			}
+			time.Sleep(100 * time.Millisecond)
+			if n := eng.turns.Load(); n != 1 {
+				t.Fatalf("%d turns ran, want only the stopped one", n)
+			}
+		})
+	}
+}
+
+// failingBinStore fails an administrator's move to the recycle bin.
+type failingBinStore struct{ *store.Store }
+
+func (failingBinStore) AdminMoveChatToBin(context.Context, string, string) (int, error) {
+	return 0, errors.New("database unavailable")
+}
+
+// A move to the recycle bin that fails leaves the chat as it was: its running
+// turn goes on, and once the delete has ended the chat takes messages again
+// (the delete's marks are released however it ends).
+func TestAFailedAdminDeleteLeavesTheChatAsItWas(t *testing.T) {
+	t.Parallel()
+
+	const owner = "owner@x"
+	srv, st, _, _ := adminChatsFixture(t)
+	conv, err := st.CreateConversation(t.Context(), owner, "q", "victoria", "openrouter/auto", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	eng := &gatedEngine{started: make(chan struct{}, 4), release: make(chan struct{}, 4)}
+	srv.agent = eng
+	t.Cleanup(func() { eng.release <- struct{}{} })
+	go postChatJSON(t, srv, owner, map[string]any{"message": "long task", "conversation_id": conv.ID})
+	<-eng.started
+
+	req := adminRequestFor(t, st, conv.ID, store.AdminRequestDelete)
+	srv.executeAdminRequest(context.Background(), failingBinStore{st}, req)
+	if r, err := st.GetAdminRequest(context.Background(), req.ID); err != nil || r.State != store.AdminRequestFailed {
+		t.Fatalf("the failed delete = %+v, %v; want it failed", r, err)
+	}
+	if srv.stopSweepPending(conv.ID) || srv.removedForTurn(conv.ID, nil) || srv.removedHere(conv.ID) {
+		t.Fatal("the failed delete left the chat held")
+	}
+	time.Sleep(50 * time.Millisecond)
+	if n := eng.cancelled.Load(); n != 0 {
+		t.Fatal("the failed delete stopped the chat's turn")
+	}
+	eng.release <- struct{}{}
+	waitFor(t, "the turn to finish", func() bool {
+		e, ok := srv.getInflight(conv.ID)
+		return ok && !e.finishedAt.IsZero()
+	})
+	go postChatJSON(t, srv, owner, map[string]any{"message": "again", "conversation_id": conv.ID})
+	select {
+	case <-eng.started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("no turn started in the chat after the failed delete")
 	}
 }
