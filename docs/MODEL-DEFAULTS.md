@@ -206,7 +206,12 @@ tasks get the strong model. See [TASK-MODEL-TIER.md](TASK-MODEL-TIER.md).
   truncated answer. fleet's per-call cap defaults to 16,384, so
   `completionTokensForModel` raises the cap to 32,768 for `google/gemini-4*`
   slugs. It is applied to the stream call, the terminal structured-output call,
-  and the matching context reserves, so the reserve still equals what is sent.
+  every auxiliary call that sets a cap (titles and the other one-shot helpers,
+  the manual summarize, the compaction summary, the forced final summary, and
+  the `suggest_branch_name` / `suggest_commit_message` /
+  `suggest_pr_description` tools), and the matching context reserves, so the
+  reserve still equals what is sent. The table lives in `internal/outputfloor`
+  so `internal/tools`, which `internal/agentcore` imports, can apply it too.
   It only raises a smaller cap (`FLEET_LLM_MAX_TOKENS` included), never lowers
   one, and the run's cost and token ceilings still bound spend. Fleet does not
   implement Google's long-decode continuation; answers needing more than the cap

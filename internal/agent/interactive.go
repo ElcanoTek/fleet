@@ -359,9 +359,10 @@ func finalizeModel(in agentcore.FinalizeInput, configured fantasy.LanguageModel)
 //
 //   - The retry runs WITH tools and can therefore buy an unbounded number of
 //     paid completions, so it has to be held to the run's ceilings.
-//   - This one is a SINGLE tool-less completion, bounded by tc.MaxTokens, and it
-//     is still metered (RecordUsage), so it lands in the ledger like any other
-//     call. It also only runs on the canFinish path: a run stopped by
+//   - This one is a SINGLE tool-less completion, bounded by tc.MaxTokens
+//     (raised to the model's output floor, as each of the loop's steps is),
+//     and it is still metered (RecordUsage), so it lands in the ledger like
+//     any other call. It also only runs on the canFinish path: a run stopped by
 //     ErrCostCeilingExceeded never reaches Finalize (agentcore/run.go), so this
 //     cannot be reached after a ceiling has already tripped mid-run.
 //
@@ -372,15 +373,17 @@ func finalizeModel(in agentcore.FinalizeInput, configured fantasy.LanguageModel)
 func streamForceFinalSummary(ctx context.Context, tc TurnConfig, in agentcore.FinalizeInput) (string, error) {
 	model := finalizeModel(in, tc.Model)
 	convo := append(append([]fantasy.Message{}, in.Messages...), fantasy.NewUserMessage(interactiveForceFinalSummaryNudge))
+	// The turn's cap raised to the model's output floor, as the loop's own
+	// steps are: one value for the reserve and the request.
+	maxTokens := agentcore.CompletionTokensForModel(model.Model(), int64(tc.MaxTokens))
 	agent := fantasy.NewAgent(model,
 		fantasy.WithSystemPrompt(in.SystemPrompt),
 		fantasy.WithPrepareStep(chainPrepareSteps(
 			agentcore.ToolCallInputSanitizeStep(),
-			agentcore.ModelContextBudgetStep(in.SystemPrompt, nil, tc.MaxTokens),
+			agentcore.ModelContextBudgetStep(in.SystemPrompt, nil, int(maxTokens)),
 			agentcore.PromptCachingStep(model.Model(), agentcore.WithCompactionSummaryBreakpoint(nil)),
 		)),
 	)
-	maxTokens := int64(tc.MaxTokens)
 	temp := tc.Temperature
 	var sb strings.Builder
 	_, err := agent.Stream(ctx, fantasy.AgentStreamCall{
@@ -508,12 +511,14 @@ func summarizeDroppedMiddleWith(ctx context.Context, model fantasy.LanguageModel
 		return placeholderCompactionSummary(len(droppable))
 	}
 	systemPrompt := compactionSummarizePromptFor(droppable) + extraPrompt
+	// Raised to the model's output floor: Gemini 4 spends a smaller cap on
+	// thinking, and an empty answer here is the placeholder after a billed call.
+	maxTokens := agentcore.CompletionTokensForModel(model.Model(), compactionSummaryMaxOutputTokens)
 	agent := fantasy.NewAgent(model,
 		fantasy.WithSystemPrompt(systemPrompt),
-		fantasy.WithPrepareStep(agentcore.ModelContextBudgetStep(systemPrompt, nil, 4096)),
+		fantasy.WithPrepareStep(agentcore.ModelContextBudgetStep(systemPrompt, nil, int(maxTokens))),
 	)
 	convo := append(append([]fantasy.Message{}, droppable...), fantasy.NewUserMessage("Produce the summary as instructed above."))
-	maxTokens := int64(4096)
 	out, err := agent.Generate(ctx, fantasy.AgentCall{
 		Messages:        convo,
 		MaxOutputTokens: &maxTokens,
@@ -535,6 +540,10 @@ func summarizeDroppedMiddleWith(ctx context.Context, model fantasy.LanguageModel
 	}
 	return text
 }
+
+// compactionSummaryMaxOutputTokens is the compaction summary's output cap
+// before the model's floor (agentcore.CompletionTokensForModel) is applied.
+const compactionSummaryMaxOutputTokens int64 = 4096
 
 func placeholderCompactionSummary(n int) string {
 	return strings.TrimSpace(

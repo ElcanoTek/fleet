@@ -313,6 +313,71 @@ func TestSuggestPRDescriptionTool_HappyPath(t *testing.T) {
 	}
 }
 
+// thinkingMetadataModel behaves like Gemini 4 at medium reasoning effort when
+// its slug is a Gemini 4 one: thinking is charged against max_output_tokens, so
+// a call capped below 32,768 is spent entirely on thinking and returns no text
+// (finish=length). Any other slug answers under any cap. It records the cap
+// each call sent.
+type thinkingMetadataModel struct {
+	fakeMetadataModel
+	slug string
+	caps []int64
+}
+
+func (m *thinkingMetadataModel) Model() string { return m.slug }
+
+func (m *thinkingMetadataModel) Generate(ctx context.Context, call fantasy.Call) (*fantasy.Response, error) {
+	capTokens := int64(-1)
+	if call.MaxOutputTokens != nil {
+		capTokens = *call.MaxOutputTokens
+	}
+	m.caps = append(m.caps, capTokens)
+	if strings.HasPrefix(m.slug, "google/gemini-4") && capTokens < 32_768 {
+		return &fantasy.Response{FinishReason: fantasy.FinishReasonLength}, nil
+	}
+	return m.fakeMetadataModel.Generate(ctx, call)
+}
+
+// The default metadata model is Gemini 4 Hydrogen (FLEET_METADATA_MODEL falls
+// back to the default model), and Gemini 4 counts thinking against the output
+// cap. Each tool's tight cap (64, 512, 1,024) is below the model's 32,768
+// floor, so every suggest_* call came back empty and the tool failed. The
+// floor raises the cap for Gemini 4 only; other families keep the tight cap.
+func TestMetadataTools_UseTheModelsOutputFloor(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		newTool func(ModelResolver, string) fantasy.AgentTool
+		answer  string
+		input   string
+		tight   int64
+	}{
+		{SuggestBranchNameToolName, NewSuggestBranchNameTool, "feat/add-oauth2-login", `{"context":"adds oauth2 login"}`, branchNameMaxTokens},
+		{SuggestCommitMessageToolName, NewSuggestCommitMessageTool, "feat(auth): add oauth2", `{"diff_summary":"added auth"}`, commitMessageMaxTokens},
+		{SuggestPRDescriptionToolName, NewSuggestPRDescriptionTool, "## Summary\n- adds oauth2", `{"changes":"added auth"}`, prDescriptionMaxTokens},
+	} {
+		for _, m := range []struct {
+			slug    string
+			wantCap int64
+		}{
+			{"google/gemini-4-hydrogen", 32_768},
+			{"google/gemini-4-neon", 32_768},
+			{"anthropic/claude-haiku-5.5", tc.tight},
+		} {
+			model := &thinkingMetadataModel{fakeMetadataModel: fakeMetadataModel{text: tc.answer}, slug: m.slug}
+			resp := runTool(t, tc.newTool(&fakeResolver{model: model}, m.slug), tc.input)
+			if len(model.caps) != 1 {
+				t.Fatalf("%s on %s made %d model calls, want 1", tc.name, m.slug, len(model.caps))
+			}
+			if model.caps[0] != m.wantCap {
+				t.Errorf("%s on %s sent MaxOutputTokens = %d, want %d", tc.name, m.slug, model.caps[0], m.wantCap)
+			}
+			if resp.IsError || !strings.HasPrefix(resp.Content, firstNonEmptyLine(tc.answer)) {
+				t.Errorf("%s on %s = (error=%v) %q, want the model's answer", tc.name, m.slug, resp.IsError, resp.Content)
+			}
+		}
+	}
+}
+
 func TestMetadataTools_NilResolverErrors(t *testing.T) {
 	// DefaultTools constructs these with a nil resolver (schema-only). If one is
 	// ever invoked through that slice it must refuse cleanly, not panic.
