@@ -294,6 +294,42 @@ describe("AdoptionPanel", () => {
     expect(screen.queryByTestId("adoption-unattributed-note")).toBeNull();
   });
 
+  // #2105 QA: an email that never had an account (a webhook can open chats
+  // for any address) was marked "(deleted account)", though nothing was
+  // deleted. The server now flags it principal_missing: the row says
+  // "(no account)", gets no engagement tier like a deleted account, and its
+  // own reason is the tooltip and a note under the table. The mark follows
+  // the flag (the UI translates it), so it shows without the English label.
+  it("marks an email with no account as such, not as a deleted account", async () => {
+    mockReport(
+      report({
+        users: [
+          user({ user: "hook@example.com", principal_missing: true, prompt_tokens: 300, daily_tokens: [100, 100, 100], active_days: 3 }),
+          user({ user: "dave@example.com", label: "(deleted account)", principal_deleted: true, prompt_tokens: 200, daily_tokens: [100, 100, 0], active_days: 2 }),
+          user({ user: "alice@example.com", prompt_tokens: 100, daily_tokens: [50, 50, 0], active_days: 2 }),
+        ],
+      }),
+    );
+    render(<AdoptionPanel />);
+    const rows = await screen.findAllByTestId("adoption-row");
+    expect(rows.map((r) => r.querySelectorAll("td")[1].textContent)).toEqual([
+      "(no account) · hook@example.com",
+      "(deleted account) · dave@example.com",
+      "alice@example.com",
+    ]);
+    const engagement = rows.map((r) => r.querySelectorAll("td")[6]);
+    expect(engagement[0].querySelector(".adoption-tier")).toBeNull();
+    expect(engagement[0].querySelector(".sr-only")?.textContent).toBe("No engagement tier");
+    expect(engagement[0].getAttribute("title")).toMatch(/email address with no account/);
+    expect(engagement[0].getAttribute("title")).not.toMatch(/deleted/);
+    expect(engagement[1].getAttribute("title")).toMatch(/deleted account is no longer a person/);
+    expect(engagement[2].textContent).toBe("power");
+    // One note per kind on screen, each with its own reason.
+    expect(screen.getByTestId("adoption-missing-note").textContent).toMatch(/email address with no account.*does not count as an active user/);
+    expect(screen.getByTestId("adoption-deleted-note")).toBeTruthy();
+    expect(screen.queryByTestId("adoption-unattributed-note")).toBeNull();
+  });
+
   it("hides the seat roster when the accounts source is not wired", async () => {
     mockReport(report({ sources: ["tasks", "chat"] }));
     render(<AdoptionPanel />);

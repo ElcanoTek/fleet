@@ -166,6 +166,31 @@ const SAMPLE_ADMIN_STATS = {
       completion_tokens: 50_000,
       cost_usd: 4.2,
     },
+    // Its owner's account was deleted: no email, but an owner.
+    {
+      task_id: "bbbbbbbb-bbbb-cccc-dddd-eeeeeeeeeeee",
+      title: "Left behind",
+      owner_email: "",
+      owner_deleted: true,
+      status: "success",
+      model: "anthropic/claude-opus-4-6",
+      iterations: 3,
+      prompt_tokens: 30_000,
+      completion_tokens: 3_000,
+      cost_usd: 0.3,
+    },
+    // Created with an API key: no account at all.
+    {
+      task_id: "cccccccc-bbbb-cccc-dddd-eeeeeeeeeeee",
+      title: "Keyed intake",
+      owner_email: "",
+      status: "success",
+      model: "anthropic/claude-opus-4-6",
+      iterations: 2,
+      prompt_tokens: 20_000,
+      completion_tokens: 2_000,
+      cost_usd: 0.2,
+    },
   ],
 };
 
@@ -524,6 +549,15 @@ describe("AnalyticsPage", () => {
     const taskTable = await screen.findByTestId("outliers-tasks-table");
     expect(within(taskTable).getByText("Morning Executive Brief")).toBeTruthy();
     expect(within(taskTable).getByText("jeanne@example.com")).toBeTruthy();
+    // #2105 QA: a task whose owner's account was deleted read
+    // "(unattributed)", the label for a task created with an API key.
+    const owners = Object.fromEntries(
+      within(taskTable)
+        .getAllByTestId("outliers-task-row")
+        .map((row) => [row.querySelectorAll("td")[0].textContent, row.querySelectorAll("td")[1].textContent]),
+    );
+    expect(owners["Left behind"]).toBe("(deleted account)");
+    expect(owners["Keyed intake"]).toBe("(unattributed)");
 
     const userTable = await screen.findByTestId("outliers-user-signals-table");
     const userRow = within(userTable).getByTestId("outliers-user-signal-row");

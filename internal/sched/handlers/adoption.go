@@ -140,7 +140,11 @@ func (h *Handlers) GetAdoptionReport(w http.ResponseWriter, r *http.Request) {
 	}
 	sources = append(sources, "accounts")
 
-	out := buildAdoptionReport(from, to, prevFrom, taskCur, chatCur, taskPrev, chatPrev, seats, sources)
+	var deletedEmails map[string]bool
+	if h.apiKeys != nil {
+		deletedEmails = h.apiKeys.DeletedAccountEmails()
+	}
+	out := buildAdoptionReport(from, to, prevFrom, taskCur, chatCur, taskPrev, chatPrev, seats, deletedEmails, sources)
 
 	switch strings.TrimSpace(strings.ToLower(r.URL.Query().Get("format"))) {
 	case "", "json":
@@ -174,33 +178,42 @@ type adoptionAccum struct {
 // adoptionPerson reports whether a user key counts toward the adoption
 // headcounts: the active, previous and new users, and each day's active
 // users (and so the adoption rate the tab derives from active users over
-// seats). Two kinds of row are listed and totaled so no spend disappears, but
-// are not people on the team and never count toward a headcount (#2105 QA):
+// seats). Three kinds of row are listed and totaled so no spend disappears,
+// but are not people on the team and never count toward a headcount (#2105
+// QA):
 //
 //   - the empty user: spend with no account, such as a task created with an
 //     API key;
-//   - a deleted account (userPrincipalDeleted against accounts, the seat
-//     emails): its task spend falls back to the account id and its chat spend
-//     stays under its email, so counting it would count one former person
-//     twice, and as a seat it no longer holds — the rate could pass 100%.
+//   - a deleted account (meterUserState: principalDeleted): its task spend
+//     falls back to the account id and its chat spend stays under its email,
+//     so counting it would count one former person twice, and as a seat it
+//     no longer holds — the rate could pass 100%;
+//   - an address no account has and none is recorded as deleted under
+//     (principalMissing), such as a webhook trigger's notify_user that never
+//     signed up: not a seat either.
 //
-// With the roster (accounts != nil, which the handler always has: a roster
-// failure is a 500) a person is exactly a key among the seats. Without it,
-// only the id fallback is known to be a deleted account; a deleted account's
-// chat row (an email) then still counts, as before the roster existed. Every
-// headcount in buildAdoptionReport asks this one question, so a day can never
-// count someone the totals do not.
-func adoptionPerson(user string, accounts map[string]bool) bool {
-	return user != "" && !userPrincipalDeleted(user, accounts)
+// With the seat emails (roster.emails != nil, which the handler always has: a
+// roster failure is a 500) a person is exactly a key among the seats.
+// Without them, only the id fallback is known not to be one; an email row
+// then still counts, as before the roster existed. Every headcount in
+// buildAdoptionReport asks this one question, so a day can never count
+// someone the totals do not.
+func adoptionPerson(user string, roster accountRoster) bool {
+	return user != "" && roster.meterUserState(user) == principalUnmarked
 }
 
 // buildAdoptionReport merges the four per-user-per-day row sets (current +
 // previous window, task + chat meter) and the seat roster into the wire
-// report. Pure so the merge/trend/roster logic is unit-testable without HTTP.
+// report. deletedEmails is the key store's record of the addresses an account
+// was deleted under (apikeys.Manager.DeletedAccountEmails; nil without a key
+// store): it tells a deleted account's chat row from an address that never
+// had an account. Pure so the merge/trend/roster logic is unit-testable
+// without HTTP.
 func buildAdoptionReport(
 	from, to, prevFrom time.Time,
 	taskCur, chatCur, taskPrev, chatPrev []models.UserDayUsage,
 	seats []models.AdoptionSeat,
+	deletedEmails map[string]bool,
 	sources []string,
 ) *models.AdoptionReport {
 	days := adoptionDayAxis(from, to)
@@ -272,16 +285,18 @@ func buildAdoptionReport(
 	}
 
 	totals := models.AdoptionTotals{RegisteredUsers: int64(len(seats))}
-	// The seats are every account, so a user that is not among them is one
-	// whose account was deleted (its task spend under the account's id, its
-	// chat spend under its email): marked so it does not read as a live
-	// account, and never counted as a person (adoptionPerson) (#2105 QA).
-	// nil seats (no roster) leave only the id fallback.
-	var accounts map[string]bool
+	// The seats are every account, so a user that is not among them is not a
+	// live account: one whose account was deleted (its task spend under the
+	// account's id, its chat spend under an email the key store recorded the
+	// deletion under), or an address no account is known to have had. Each is
+	// marked so it does not read as a live account, and never counted as a
+	// person (adoptionPerson) (#2105 QA). nil seats (no roster) leave only the
+	// id fallback.
+	roster := accountRoster{deleted: deletedEmails}
 	if seats != nil {
-		accounts = make(map[string]bool, len(seats))
+		roster.emails = make(map[string]bool, len(seats))
 		for _, seat := range seats {
-			accounts[identity.NormalizeEmail(seat.Email)] = true
+			roster.emails[identity.NormalizeEmail(seat.Email)] = true
 		}
 	}
 	daily := make([]models.AdoptionDay, len(days))
@@ -290,7 +305,7 @@ func buildAdoptionReport(
 	}
 	rows := make([]models.AdoptionUser, 0, len(users))
 	for user, a := range users {
-		person := adoptionPerson(user, accounts)
+		person := adoptionPerson(user, roster)
 		for i, on := range a.active {
 			if !on {
 				continue
@@ -302,8 +317,8 @@ func buildAdoptionReport(
 			}
 		}
 		a.row.CostUSD = a.row.TaskCostUSD + a.row.ChatCostUSD
-		if userPrincipalDeleted(user, accounts) {
-			a.row.Label, a.row.PrincipalDeleted = deletedAccountLabel, true
+		if label, deleted, missing := accountMark(roster.meterUserState(user)); label != "" {
+			a.row.Label, a.row.PrincipalDeleted, a.row.PrincipalMissing = label, deleted, missing
 		}
 		p := prev[user]
 		a.row.PrevCostUSD = p.cost
@@ -340,7 +355,7 @@ func buildAdoptionReport(
 		}
 	}
 	for user, p := range prev {
-		if adoptionPerson(user, accounts) {
+		if adoptionPerson(user, roster) {
 			totals.PrevActiveUsers++
 		}
 		totals.PrevCostUSD += p.cost
@@ -387,9 +402,9 @@ func buildAdoptionReport(
 
 // writeAdoptionCSV streams the per-user leaderboard as a CSV attachment — the
 // exec view's Download CSV button. One row per user plus a trailing TOTAL row;
-// the last column carries the user's label (the deleted-account mark), added
-// at the end so existing columns keep their positions. The daily series stay
-// JSON-only (a per-day matrix doesn't belong in a per-user CSV).
+// the last column carries the user's label (the deleted-account or no-account
+// mark), added at the end so existing columns keep their positions. The daily
+// series stay JSON-only (a per-day matrix doesn't belong in a per-user CSV).
 func writeAdoptionCSV(w http.ResponseWriter, out *models.AdoptionReport) {
 	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
 	w.Header().Set("Content-Disposition",

@@ -4,12 +4,12 @@ import { rich } from "@/app/lib/i18n/rich";
 import { getLanguage } from "@/app/lib/i18n";
 import { t as tr } from "@/app/lib/i18n";
 import { localizeServerMessage } from "@/app/lib/i18n/errors";
-import { engagementTierLabel, usageSourceLabel, type EngagementTier } from "@/app/lib/i18n/ownedLabels";
+import { engagementTierLabel, GONE_PRINCIPAL_STATES, usageSourceLabel, type EngagementTier } from "@/app/lib/i18n/ownedLabels";
 import { useCallback, useMemo, useState } from "react";
 import { orchestratorApi, type AdoptionDay, type AdoptionReport, type AdoptionUser } from "@/app/shared/lib/orchestratorApi";
 import { useCancellableFetch } from "@/app/shared/hooks/useCancellableFetch";
 import { usePageMemory } from "@/app/shared/hooks/usePageMemory";
-import { principalName } from "./principalName";
+import { gonePrincipal, principalName } from "./principalName";
 import { downloadFile } from "@/app/shared/lib/downloadFile";
 import { errorMessage } from "@/app/shared/lib/errorMessage";
 import { formatSlotDate, gridLabelGutter } from "./chartAxis";
@@ -343,11 +343,12 @@ function TrendColumns({
 }
 
 // adoptionUserName names a leaderboard row: the empty user is spend with no
-// account, and a user whose account was deleted is marked as such beside its
-// email or account id (#2105 QA).
+// account, a user whose account was deleted is marked as such beside its
+// email or account id, and an email no account has is marked "(no account)"
+// (#2105 QA).
 function adoptionUserName(u: AdoptionUser): string {
   if (!u.user) return tr("(unattributed)");
-  return principalName(u.user, "account", u.label, u.principal_deleted);
+  return principalName(u.user, "account", u.label, u);
 }
 
 // Sparkline — one user's daily token series at glanceable size. Decorative
@@ -384,24 +385,26 @@ function Sparkline({ user, days }: { user: AdoptionUser; days: string[] }) {
 }
 
 // The kinds of leaderboard row that are not a person on the team: spend with
-// no account (the empty user) and a deleted account's rows (its tasks under
-// its account id, its chats under its email). The server counts neither in
-// any headcount (the active users, per day and in total); here they get no
-// engagement tier. Each kind's reason is the tooltip on its "—" and a note
-// under the table; the map is typed by the kind, so a kind without a reason
-// fails the typecheck.
-const NOT_A_PERSON_KINDS = ["unattributed", "deleted"] as const;
+// no account (the empty user), a deleted account's rows (its tasks under its
+// account id, its chats under its email) and an email no account has and
+// none is known to have been deleted under (missing: a webhook can open chats
+// for any address). The server counts none of them in any headcount (the
+// active users, per day and in total); here they get no engagement tier.
+// Each kind's reason is the tooltip on its "—" and a note under the table;
+// the map is typed by the kind, so a kind without a reason fails the
+// typecheck.
+const NOT_A_PERSON_KINDS = ["unattributed", ...GONE_PRINCIPAL_STATES] as const;
 type NotAPersonKind = (typeof NOT_A_PERSON_KINDS)[number];
 const NOT_A_PERSON_REASON = {
   unattributed: tr("Spend with no account, such as a task created with an API key, is not a person and has no engagement tier"),
   deleted: tr("A deleted account is no longer a person on the team: its spend still counts, but it has no engagement tier and does not count as an active user"),
+  missing: tr("An email address with no account, such as one a webhook opens chats for, is not a person on the team: its spend still counts, but it has no engagement tier and does not count as an active user"),
 } satisfies Record<NotAPersonKind, string>;
 
 // notAPerson says which kind of non-person a row is, or null for a person.
 function notAPerson(u: AdoptionUser): NotAPersonKind | null {
   if (!u.user) return "unattributed";
-  if (u.principal_deleted) return "deleted";
-  return null;
+  return gonePrincipal(u);
 }
 
 // AdoptionLeaderboard — the per-user audit table, token volume first. Every
@@ -434,8 +437,9 @@ function AdoptionLeaderboard({ report }: { report: AdoptionReport }) {
         </TableHeader>
         <TableBody>
           {report.users.map((u, i) => {
-            // Spend with no account and a deleted account are not people, so
-            // they have no engagement tier (nor do they count in any headcount).
+            // Spend with no account, a deleted account and an email with no
+            // account are not people, so they have no engagement tier (nor do
+            // they count in any headcount).
             const kind = notAPerson(u);
             const tier = kind ? null : engagementTier(u.active_days, windowDays);
             return (

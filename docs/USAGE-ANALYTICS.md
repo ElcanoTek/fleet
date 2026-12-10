@@ -195,18 +195,42 @@ log's counters for a scheduled run.
   dimension, chat turns have no API-key dimension, some rows have no creator.
 - `label` names a bucket whose key does not say who it is (#2105): the
   project's name (`group_by=project`) and the API key's name
-  (`group_by=key`). A key or account that no longer exists is labelled
-  `(deleted key)` (the key store has no such `key_id`: deleting a key removes
-  it from the store outright) or `(deleted account)` (`group_by=user`: the
-  account id a deleted account's task spend falls back to, or the email its
-  chat spend stays under, since chat meters by email). A user bucket is
-  marked when its key is no account's email; if the account list cannot be
-  read, only the account-id fallback is marked. Such buckets also carry
-  `principal_deleted: true`, from which the tab shows its own translation of
-  the mark (`internal/sched/handlers/principal_labels.go`). `key` stays the
-  raw id: the tab shows `name · id`, and the CSV's `label` column carries the
-  same label (the marks in English). An account deleted with both task and
-  chat spend in the window shows as two marked rows, its id and its email.
+  (`group_by=key`). A principal nothing has now is marked one of two ways,
+  and "deleted" only where the data shows it existed
+  (`internal/sched/handlers/principal_labels.go`):
+  - `(deleted key)` with `principal_deleted: true` (`group_by=key`): the key
+    store has no such `key_id` (deleting a key removes it from the store
+    outright), and a metered `key_id` was a key, since it authenticated the
+    task.
+  - `(deleted account)` with `principal_deleted: true` (`group_by=user`): the
+    account id a deleted account's task spend falls back to (a live
+    account's bucket is its email, never an id, and a task's creator is
+    an account), or an email the key store recorded an account
+    deletion under (`deleted_emails` in `api_keys.json`, written by every
+    account deletion before the database step, since #2230). Chat meters by
+    email and keeps no account id, so that record is the only evidence that
+    an address had an account.
+  - `(no account)` with `principal_missing: true` (`group_by=user`): an email
+    no account has, with no deletion recorded under it. It may never have
+    had an account — a webhook trigger's `notify_user` can name any address,
+    and its chats are metered under it — or have lost one before deletions
+    were recorded. The mark says only what is known: no account has it.
+
+  If the account list cannot be read, only the account-id fallback is
+  marked. Two exceptions to "a task's creator is an account" read
+  `(deleted account)` under an id no account has on this box although no
+  account was deleted, and their tasks show a `(deleted account)` owner on
+  Problem Chats & Friction: `fleet import` (docs/LEGACY-IMPORT.md) keeps a
+  task's source owner id when that owner's account record was not imported
+  (each record is imported on its own), so that owner never had an account
+  here; and the identity merge leaves a losing duplicate username's tasks
+  under its old id, a scheduler account the merge set aside rather than
+  deleted (docs/IDENTITY.md, "their tasks no longer resolve"). The tab shows
+  its own translation of the mark from the flags, never the English label. `key` stays the raw id: the tab shows
+  `name · id`, and the CSV's `label` column carries the same label (the
+  marks in English; no new column, since the label already tells the two
+  apart). An account deleted with both task and chat spend in the window
+  shows as two marked rows, its id and its email.
 
 ### The Spend & Budgets tab
 
@@ -356,7 +380,7 @@ text alternative.
 - **Account deletion is keyed differently on the two sides.** Chat spend is
   keyed by email, so an account deleted and re-created under the same email
   counts the deleted account's chat spend in its window (and the email's row
-  is no longer marked deleted). Task spend is keyed by account id (shown under
+  is no longer marked). Task spend is keyed by account id (shown under
   that id, marked `(deleted account)`, once the account is gone), so a
   re-created account, with its new id, does not count the deleted one's task
   spend.
@@ -379,7 +403,17 @@ text alternative.
   recovered if 0210 is applied again.
 - **The top tasks list on the Analytics page lists tasks that still exist**
   (each row links to the task), like its top conversations list; a deleted
-  task's spend is in the usage report and the budgets, not in that list.
+  task's spend is in the usage report and the budgets, not in that list. A
+  task whose owner's account was deleted has no owner email to show: the
+  row carries `owner_deleted` and reads **(deleted account)**, not
+  **(unattributed)**, which is a task with no account at all (created with
+  an API key) (#2105). The top conversations list needs no such mark: a
+  deleted account's chats are deleted with it, and an address with no
+  account (a webhook trigger's chat) is shown as its email. The user signals
+  table on the same tab (and **Settings → Admin**, which reads the same
+  `/api/admin/stats` users) is not marked either: it groups `turn_metrics`
+  by email, which outlives an account's deletion, so a deleted account's or
+  a webhook address's chats show there under the plain email.
 - **Iteration rows are never pruned**, like `turn_metrics`: both tables grow
   with all history (a few small rows per run or turn).
 - **Indexes for the window scans.** Migration 0210 adds
@@ -513,10 +547,25 @@ mirroring the `priorityCapError` shared-helper discipline:
 - `GET /admin/budgets` — every budget with its live evaluation (current window
   `[start, end)`, spend in both measures, the effective clamped hard bounds,
   whether this window's soft alert fired), and `principal_label`: a key
-  budget's key name, or `(deleted key)` / `(deleted account)` with
-  `principal_deleted: true` when the key or account no longer exists (#2105).
-  A live account's budget has none (its email is the principal); the tab shows
-  `name · id` like the usage table.
+  budget's key name (a revoked key keeps its name) or, when the key store
+  has no such key or no account has a user budget's email, a mark (#2105). A budget's principal was typed in, not metered, so it is
+  `(deleted key)` / `(deleted account)` with `principal_deleted: true` only
+  on evidence that it existed: the key store recorded the deletion
+  (`deleted_keys`, written by every key deletion since the #2105 QA round;
+  `deleted_emails`, since #2230), or, for a key, a task or task iteration
+  names the `key_id` as its creating key (the usage report's evidence, so a
+  key deleted before `deleted_keys` was kept reads the same in both tables
+  once it has run a task). Otherwise it is `(no such key)` / `(no account)`
+  with `principal_missing: true`: a budget saved before principals were
+  checked on save may name one that never existed, and a key deleted before
+  `deleted_keys` was kept, that never created a task, reads `(no such key)`
+  too (the key store's `audit_log.jsonl` lists such deletions, but the
+  report does not read it). A user budget is matched as saved (#2357), so
+  one saved under a live account's email in other capitals (saved before
+  principals were checked on save, or a duplicate the identity merge left
+  under its old form) binds to no account and reads `(no account)` as well, not as that account's. A
+  live account's budget has none (its email is the principal); the tab
+  shows `name · id` like the usage table.
 - `POST /admin/budgets` — upsert on `(scope, principal_id, window)`. The
   principal must be one a budget can bind to: a user budget names an
   existing account by email (matched case-insensitively and saved as the
@@ -533,9 +582,10 @@ mirroring the `priorityCapError` shared-helper discipline:
   reported as such rather than as an unknown key. Budgets saved before the
   check are not re-validated: one whose account or key no longer exists, or
   a user budget saved with a mixed-case email, still lists and can be
-  deleted. One whose `principal_id` never named a key or an account email
-  gets the same deleted mark: no key has that `key_id`, or no account that
-  email, now.
+  deleted. One whose `principal_id` never named a key or an account email,
+  or names a live account's email in another form, gets the missing mark,
+  `(no such key)` or `(no account)`, not the deleted one (see
+  `principal_label` above).
 - `DELETE /admin/budgets/{budget_id}`.
 - All documented in `docs/openapi.yaml` (schemas `Budget`, `BudgetCreate`,
   `BudgetStatus`; bound in the route/schema parity tests), registered like
@@ -576,7 +626,10 @@ mirroring the `priorityCapError` shared-helper discipline:
   `POST /admin/budgets` resolves it). Budgets saved in another form are not
   rewritten: one from before that check, or a losing duplicate the identity
   merge left under its old username on purpose (`docs/IDENTITY.md`, "The
-  merge"). Such a budget bounds nothing and shows no spend: before the
+  merge"). Such a budget bounds nothing, shows no spend and is marked on
+  the tab (`(no account)`, or `(deleted account)` when no account has its
+  address now and a deletion is recorded under it; `principal_label`
+  above): before the
   meters were summed under the account's key it counted the chat spend
   stored under its exact form (a webhook trigger's, written as the bundle
   wrote it), which is now the account's. Tasks scheduled *from chat* are created as
@@ -654,16 +707,20 @@ The handler (`internal/sched/handlers/adoption.go`) queries **both windows** —
 - `totals`: active/prev-active/new-active headcounts, the seat denominator,
   and current-vs-previous cost/token totals.
 
-A user that is not among the seats (every account) is a deleted account —
-its task spend under the account id, its chat spend under its email — and its
-row carries `label` `(deleted account)` and `principal_deleted: true`, shown
-translated in the tab and as the CSV's last column, `label` (#2105).
+A user that is not among the seats (every account) is not a live account. It
+is a deleted account — its task spend under the account id, its chat spend
+under an email the key store recorded the deletion under — whose row carries
+`label` `(deleted account)` and `principal_deleted: true`, or an address no
+account is known to have had (a webhook trigger's `notify_user` that never
+signed up), whose row carries `(no account)` and `principal_missing: true`
+(see the usage report's `label` above for the evidence each needs). Both are
+shown translated in the tab and as the CSV's last column, `label` (#2105).
 
-Two kinds of row are listed and totaled — spend never disappears — but are not
-people on the team, so they never count toward the adoption headcounts: the
-unattributed (empty) user (spend with no account, such as a task created with
-an API key) and a deleted account's rows. The headcounts are the active,
-previous and new users in `totals`, each day's `active_users` in `daily` (the
+Three kinds of row are listed and totaled — spend never disappears — but are
+not people on the team, so they never count toward the adoption headcounts:
+the unattributed (empty) user (spend with no account, such as a task created
+with an API key), a deleted account's rows, and an address with no account.
+The headcounts are the active, previous and new users in `totals`, each day's `active_users` in `daily` (the
 "Active users per day" chart), and through `totals.active_users` the
 adoption rate; the rows' cost, tokens and actions still count in every day's
 figures and every total. One predicate, `adoptionPerson`, answers "is this a
@@ -685,13 +742,13 @@ is made with the same email, the old account's chats (keyed by email) land on
 the new account's row and count as that person's — the new seat is active,
 not "not yet active", and not new if the old account chatted in the previous
 window — while its tasks (under the old id) stay a deleted account's row. A
-webhook trigger whose `notify_user` names no account at all is marked and
-left out the same way as a deleted account. Without a roster
-(`buildAdoptionReport` called with no seats) only an account id is known to be
-a deleted account, and a deleted account's email row still counts. The tab
-gives each such row no engagement tier (a **—**, its reason in a tooltip and
-in a note under the table) for the same reason, and an active-users chart
-whose peak is 0 draws no gridline.
+webhook trigger whose `notify_user` names no account at all is left out the
+same way, marked `(no account)`, not `(deleted account)`, unless an account
+deletion was recorded under that address. Without a roster (`buildAdoptionReport` called with no seats) only
+an account id is known not to be a live account, and an email row still
+counts. The tab gives each such row no engagement tier (a **—**, its reason
+in a tooltip and in a note under the table, one reason per kind) for the
+same reason, and an active-users chart whose peak is 0 draws no gridline.
 
 ### The endpoint
 
@@ -733,8 +790,11 @@ persisted, and trivially retuned.
   per-user row — per-user churn detail beyond that is deferred.
 - The seat denominator is every account, and the active users are the
   seats that were active: a deleted account's spend stays on the leaderboard
-  (marked `(deleted account)`) and in the totals, but it is not a seat and
-  not an active user, so the adoption rate is "active seats / seats".
+  (marked `(deleted account)`) and in the totals, and so does an address
+  with no account (`(no account)`), but neither is a seat or an active user,
+  so the adoption rate is "active seats / seats". An account deleted before
+  the key store recorded deletions (#2230) shows its chat row as
+  `(no account)`: true, but less than was once known.
   Someone who used fleet in the window and was deleted before the report is
   read is therefore not in the headcount — unless an account with the same
   email exists again, whose row then carries the old account's chats (see

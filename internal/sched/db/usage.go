@@ -128,9 +128,16 @@ func (db *Database) TaskUsage(ctx context.Context, from, to time.Time, groupBy s
 // TaskOutlierRow summarizes one high-spend, high-token, high-iteration, or
 // failing background task for /analytics.
 type TaskOutlierRow struct {
-	TaskID           string  `json:"task_id"`
-	Title            string  `json:"title"`
-	OwnerEmail       string  `json:"owner_email"`
+	TaskID     string `json:"task_id"`
+	Title      string `json:"title"`
+	OwnerEmail string `json:"owner_email"`
+	// OwnerDeleted: no account has the task's creator id now — normally a
+	// deleted account (docs/USAGE-ANALYTICS.md names the import and
+	// identity-merge exceptions) — so OwnerEmail is empty although the task
+	// had an owner. An
+	// empty OwnerEmail without it is a task with no account (created with an
+	// API key).
+	OwnerDeleted     bool    `json:"owner_deleted,omitempty"`
 	Status           string  `json:"status"`
 	Model            string  `json:"model"`
 	Recurrence       string  `json:"recurrence,omitempty"`
@@ -148,7 +155,9 @@ type TaskOutlierRow struct {
 // side's top conversations likewise list live chats only). A row's owner and
 // model are those its spend is attributed to in TaskUsage — the latest
 // iteration's copy — and the task row's own only for a task with no iteration
-// in the window (a failure that never ran).
+// in the window (a failure that never ran). An owner whose account was
+// deleted has no email to show and is marked OwnerDeleted, so it does not
+// read as a task created with an API key.
 func (db *Database) TopTaskOutliers(ctx context.Context, limit int) ([]TaskOutlierRow, error) {
 	if limit <= 0 {
 		limit = 25
@@ -173,6 +182,8 @@ func (db *Database) TopTaskOutliers(ctx context.Context, limit int) ([]TaskOutli
 				t.id::text AS task_id,
 				COALESCE(NULLIF(BTRIM(t.title), ''), LEFT(BTRIM(t.prompt), 80)) AS title,
 				COALESCE(u.email, '') AS owner_email,
+				(CASE WHEN ti_agg.task_id IS NOT NULL THEN ti_agg.created_by ELSE t.created_by END) IS NOT NULL
+					AND u.id IS NULL AS owner_deleted,
 				t.status::text AS status,
 				COALESCE(CASE WHEN ti_agg.task_id IS NOT NULL THEN ti_agg.model ELSE t.model END, '') AS model,
 				COALESCE(t.recurrence, '') AS recurrence,
@@ -197,7 +208,7 @@ func (db *Database) TopTaskOutliers(ctx context.Context, limit int) ([]TaskOutli
 			FROM base
 		)
 		SELECT
-			task_id, title, owner_email, status, model, recurrence,
+			task_id, title, owner_email, owner_deleted, status, model, recurrence,
 			iterations, prompt_tokens, completion_tokens, cost_usd, error_message
 		FROM ranked
 		WHERE rk_cost <= $2 OR rk_tokens <= $2 OR rk_iters <= $2 OR (status IN ('error', 'dead_lettered') AND rk_fail <= $2)
@@ -218,6 +229,7 @@ func (db *Database) TopTaskOutliers(ctx context.Context, limit int) ([]TaskOutli
 			&r.TaskID,
 			&r.Title,
 			&r.OwnerEmail,
+			&r.OwnerDeleted,
 			&r.Status,
 			&r.Model,
 			&r.Recurrence,

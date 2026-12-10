@@ -8,6 +8,7 @@ package db
 
 import (
 	"context"
+	"encoding/json"
 	"reflect"
 	"testing"
 	"time"
@@ -226,5 +227,71 @@ func TestTopTaskOutliersAttributesLikeTheUsageReport(t *testing.T) {
 	}
 	if _, ok := m["model-b"]; ok {
 		t.Errorf("usage by model relabelled spend to the edited model: %+v", m)
+	}
+}
+
+// TestTopTaskOutliersMarksADeletedOwner pins the #2105 QA finding on the
+// Problem Chats & Friction tab: a task whose owner's account was deleted
+// showed "(unattributed)", the label for a task created with an API key (no
+// account at all). Its owner email is gone, but the row now says the owner
+// was an account that was deleted (owner_deleted); a task with no account
+// stays unmarked.
+func TestTopTaskOutliersMarksADeletedOwner(t *testing.T) {
+	t.Parallel()
+
+	db := setupTestDB(t)
+	ctx := context.Background()
+	olga, dave := uuid.New(), uuid.New()
+	seedAccount(t, db, olga, "olga@example.com", "client")
+	seedAccount(t, db, dave, "dave@example.com", "client")
+	ran := time.Now().UTC().Add(-time.Hour)
+	keyID := "key_ci"
+
+	add := func(createdBy *uuid.UUID, createdByKey *string) string {
+		t.Helper()
+		task := &models.Task{ID: uuid.New(), Prompt: "job", Status: models.TaskStatusSuccess,
+			CreatedAt: ran, CompletedAt: &ran, CreatedBy: createdBy, CreatedByKeyID: createdByKey}
+		if err := db.AddTask(ctx, task); err != nil {
+			t.Fatalf("AddTask: %v", err)
+		}
+		if err := db.AddTaskIteration(ctx, &models.TaskIteration{ID: uuid.New(), TaskID: task.ID, IterationNumber: 1,
+			StartedAt: ran, CostUSD: 1, PromptTokens: 10, Status: models.IterationStatusPassed}); err != nil {
+			t.Fatalf("AddTaskIteration: %v", err)
+		}
+		return task.ID.String()
+	}
+	olgas, daves, keyed := add(&olga, nil), add(&dave, nil), add(nil, &keyID)
+	if _, err := db.conn.ExecContext(ctx, `DELETE FROM core.users WHERE id = $1`, dave); err != nil {
+		t.Fatalf("delete account: %v", err)
+	}
+
+	rows, err := db.TopTaskOutliers(ctx, 25)
+	if err != nil {
+		t.Fatalf("TopTaskOutliers: %v", err)
+	}
+	// Read as the wire shape, as the Analytics page reads it.
+	type owner struct {
+		Email   string `json:"owner_email"`
+		Deleted bool   `json:"owner_deleted"`
+	}
+	got := map[string]owner{}
+	for _, r := range rows {
+		raw, err := json.Marshal(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var o owner
+		if err := json.Unmarshal(raw, &o); err != nil {
+			t.Fatal(err)
+		}
+		got[r.TaskID] = o
+	}
+	want := map[string]owner{
+		olgas: {Email: "olga@example.com"},
+		daves: {Deleted: true},
+		keyed: {},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("owners = %+v, want %+v", got, want)
 	}
 }

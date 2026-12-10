@@ -29,6 +29,7 @@ import {
   cacheNotRecordedTitle,
 } from "@/app/orchestrator/usageCache";
 import { AdoptionPanel } from "@/app/orchestrator/AdoptionPanel";
+import { gonePrincipalLabel } from "@/app/lib/i18n/ownedLabels";
 import { ServerStatsView } from "@/app/settings/admin/server/page";
 import { errorMessage } from "@/app/shared/lib/errorMessage";
 import { responseErrorText } from "@/app/lib/responseError";
@@ -96,6 +97,10 @@ type TaskOutlierRow = {
   task_id: string;
   title: string;
   owner_email: string;
+  // No account has the task's creator id now, normally because the account
+  // was deleted: owner_email is empty, but this is not a task with no
+  // account (#2105 QA).
+  owner_deleted?: boolean;
   status: string;
   model: string;
   recurrence?: string;
@@ -883,6 +888,14 @@ function ModelUsageTab() {
 type ConvSort = "cost" | "tokens" | "turns" | "friction";
 type TaskSort = "cost" | "tokens" | "iterations" | "failures";
 
+// taskOwnerName names a problem task's owner: its account's email, the
+// deleted-account mark when that account was deleted, or "(unattributed)"
+// for a task with no account at all (created with an API key).
+function taskOwnerName(t: TaskOutlierRow): string {
+  if (t.owner_deleted) return gonePrincipalLabel("account", "deleted");
+  return t.owner_email || tr("(unattributed)");
+}
+
 function OutliersAndFrictionTab() {
   const [convSort, setConvSort] = usePageMemory<ConvSort>("outliers.convSort", "cost");
   const [taskSort, setTaskSort] = usePageMemory<TaskSort>("outliers.taskSort", "cost");
@@ -1242,7 +1255,7 @@ function OutliersAndFrictionTab() {
                       ) : null}
                     </TableCell>
                     <TableCell className="font-[family-name:var(--font-code)] text-[0.78rem]">
-                      {t.owner_email || tr("(unattributed)")}
+                      {taskOwnerName(t)}
                     </TableCell>
                     <TableCell>
                       <span

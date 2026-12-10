@@ -96,7 +96,12 @@ spells `X-User-Email`, `X-User-Session-Epoch`, `X-User-Session-Source`,
   `account_missing` and answered `key_predates_account`). The one case
   binding cannot tell apart: a key minted before this release for an
   account that was deleted and re-created before it binds to the
-  re-created account. A user key
+  re-created account. The usage reports read the same record to tell a
+  deleted account's chat spend (kept under its email) from an address that
+  never had an account, and every key deletion (`DeleteKey`,
+  `DeleteUserKeys`) records its `key_id` in the key file too
+  (`deleted_keys`), so a budget naming a gone key says whether it was
+  deleted ([USAGE-ANALYTICS.md](USAGE-ANALYTICS.md)). A user key
   carries no Operations Center permission and
   reaches no scoped-key route; any other key type is refused on the chat API
   with 403 `not_a_user_key`. Rotation and revocation are the ordinary key

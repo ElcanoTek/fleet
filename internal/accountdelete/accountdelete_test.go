@@ -804,6 +804,45 @@ func TestDeleteRefusesWhenTheKeysCannotBeBound(t *testing.T) {
 	}
 }
 
+// TestDeleteRecordsTheAddressInTheKeyStore: every deletion records its
+// address in the key store (BindUnboundUserKeys), also for an account with no
+// API keys at all. The usage reports read that record
+// (apikeys.Manager.DeletedAccountEmails) to tell a deleted account's chat
+// spend, kept under its email, from an address that never had an account
+// (#2105 QA); a deletion that never starts records nothing.
+func TestDeleteRecordsTheAddressInTheKeyStore(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	dir := t.TempDir()
+	mgr, err := apikeys.NewManager(filepath.Join(dir, "api_keys.json"), filepath.Join(dir, "audit.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Delete(ctx, &fakeStore{}, " Gone@X.com ", Options{Keys: mgr, AttachmentDir: t.TempDir()}); err != nil {
+		t.Fatalf("Delete: %v", err)
+	}
+	if got := mgr.DeletedAccountEmails(); !got["gone@x.com"] {
+		t.Fatalf("DeletedAccountEmails = %v, want gone@x.com recorded", got)
+	}
+	errNoAccount := errors.New("no such account")
+	if _, err := Delete(ctx, &missingAccountStore{err: errNoAccount}, "never@x.com", Options{Keys: mgr, AttachmentDir: t.TempDir()}); !errors.Is(err, errNoAccount) {
+		t.Fatalf("Delete of an address with no account: err = %v, want %v", err, errNoAccount)
+	}
+	if got := mgr.DeletedAccountEmails(); got["never@x.com"] {
+		t.Fatalf("an address with no account was recorded as deleted: %v", got)
+	}
+}
+
+// missingAccountStore has no account under any address.
+type missingAccountStore struct {
+	fakeStore
+	err error
+}
+
+func (s *missingAccountStore) AccountForDeletion(context.Context, string) (string, error) {
+	return "", s.err
+}
+
 // With ExpectedID set, an address that holds another account than the one
 // expected (deleted and created again since the caller read it) is refused
 // before anything is touched; the expected one is deleted as usual.

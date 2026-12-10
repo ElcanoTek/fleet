@@ -250,6 +250,10 @@ type Handlers struct {
 	// SetAgentPoolStats. nil → GET /stats omits the agent fields.
 	agentPoolActive func() int
 	agentPoolSlots  func() int
+
+	// goneKeys caches the budgets table's deleted-key evidence for key_ids
+	// the key store no longer has (principal_labels.go). nil caches nothing.
+	goneKeys *goneKeyEvidence
 }
 
 // SetAgentPoolStats wires the live agent-pool occupancy into GET /stats:
@@ -324,6 +328,7 @@ func New(cfg Config, store *storage.Storage, keyMgr *apikeys.Manager) *Handlers 
 		taskGlobalRL: ratelimit.New(cfg.SchedGlobalRateLimitPerMinute, 0),
 		statsCache:   &statsCache{},
 		a2aStreamsBy: newA2AStreamCounter(),
+		goneKeys:     newGoneKeyEvidence(),
 	}
 }
 

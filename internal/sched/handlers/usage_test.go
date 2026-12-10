@@ -403,7 +403,8 @@ func TestUsageReportNamesKeysAndDeletedPrincipals(t *testing.T) {
 		}
 	}
 	// Chat meters by email: dave's chat spend stays under it after the
-	// account goes.
+	// account goes. hook@example.com never had an account: a webhook
+	// trigger's notify_user runs chats under any address the bundle names.
 	h.SetChatUsageProvider(func(_ context.Context, _, _ time.Time, groupBy string) ([]models.UsageBucket, error) {
 		if groupBy != "user" {
 			return nil, nil
@@ -412,24 +413,33 @@ func TestUsageReportNamesKeysAndDeletedPrincipals(t *testing.T) {
 			{Key: "alice@example.com", ChatCostUSD: 1, PromptTokens: 10, ChatTurns: 1},
 			{Key: "dave@example.com", ChatCostUSD: 1, PromptTokens: 10, ChatTurns: 1},
 			{Key: "erin@example.com", ChatCostUSD: 1, PromptTokens: 10, ChatTurns: 1},
+			{Key: "hook@example.com", ChatCostUSD: 1, PromptTokens: 10, ChatTurns: 1},
 		}, nil
 	})
 
-	// Delete the key and the account the way production does: the key leaves
-	// the key store, the account row leaves core.users, the spend stays.
+	// Delete the key and the accounts the way production does: the key leaves
+	// the key store, which records it; an account deletion
+	// (accountdelete.Delete) records the address in the key store first, then
+	// the account row leaves core.users. The spend stays.
 	if err := h.apiKeys.DeleteKey(ctx, gone.KeyID); err != nil {
 		t.Fatalf("DeleteKey: %v", err)
 	}
-	for _, id := range []uuid.UUID{dave, erinOld} {
+	for email, id := range map[string]uuid.UUID{"dave@example.com": dave, "erin@example.com": erinOld} {
+		if _, err := h.apiKeys.BindUnboundUserKeys(ctx, email, id.String()); err != nil {
+			t.Fatalf("record the deletion: %v", err)
+		}
 		if _, err := store.DB().Conn().ExecContext(ctx, `DELETE FROM core.users WHERE id = $1`, id); err != nil {
 			t.Fatalf("delete account: %v", err)
 		}
 	}
 	seedOpsUser(t, store, uuid.New(), "erin@example.com", "client", "")
 
+	// Decoded into the wire names, so the test reads what any API client
+	// reads.
 	type named struct {
-		label   string
-		deleted bool
+		Label            string `json:"label"`
+		PrincipalDeleted bool   `json:"principal_deleted"`
+		PrincipalMissing bool   `json:"principal_missing"`
 	}
 	report := func(groupBy string) map[string]named {
 		t.Helper()
@@ -440,23 +450,28 @@ func TestUsageReportNamesKeysAndDeletedPrincipals(t *testing.T) {
 		if w.Code != http.StatusOK {
 			t.Fatalf("group_by=%s: got %d (%s)", groupBy, w.Code, w.Body.String())
 		}
-		var rep models.UsageReport
+		var rep struct {
+			Buckets []struct {
+				Key string `json:"key"`
+				named
+			} `json:"buckets"`
+		}
 		if err := json.Unmarshal(w.Body.Bytes(), &rep); err != nil {
 			t.Fatalf("decode: %v", err)
 		}
 		out := map[string]named{}
 		for _, b := range rep.Buckets {
-			out[b.Key] = named{b.Label, b.PrincipalDeleted}
+			out[b.Key] = b.named
 		}
 		return out
 	}
 
 	byKey := report("key")
 	for key, want := range map[string]named{
-		live.KeyID:    {"ci", false},
-		gone.KeyID:    {"(deleted key)", true},
-		revoked.KeyID: {"retired-ci", false},
-		"":            {"", false}, // tasks with no key, and every chat turn
+		live.KeyID:    {"ci", false, false},
+		gone.KeyID:    {"(deleted key)", true, false},
+		revoked.KeyID: {"retired-ci", false, false},
+		"":            {"", false, false}, // tasks with no key, and every chat turn
 	} {
 		if got, ok := byKey[key]; !ok || got != want {
 			t.Errorf("group_by=key bucket %q = %+v (present %v), want %+v", key, got, ok, want)
@@ -464,54 +479,97 @@ func TestUsageReportNamesKeysAndDeletedPrincipals(t *testing.T) {
 	}
 	byUser := report("user")
 	for key, want := range map[string]named{
-		"alice@example.com": {"", false},
-		dave.String():       {"(deleted account)", true},
-		"dave@example.com":  {"(deleted account)", true},
-		erinOld.String():    {"(deleted account)", true},
-		"erin@example.com":  {"", false},
-		"":                  {"", false}, // the key-created tasks: no account at all
+		"alice@example.com": {"", false, false},
+		dave.String():       {"(deleted account)", true, false},
+		"dave@example.com":  {"(deleted account)", true, false},
+		erinOld.String():    {"(deleted account)", true, false},
+		"erin@example.com":  {"", false, false},
+		// Nothing says this address ever had an account: not "deleted".
+		"hook@example.com": {"(no account)", false, true},
+		"":                 {"", false, false}, // the key-created tasks: no account at all
 	} {
 		if got, ok := byUser[key]; !ok || got != want {
 			t.Errorf("group_by=user bucket %q = %+v (present %v), want %+v", key, got, ok, want)
 		}
 	}
 
-	req := httptest.NewRequest("GET", "/admin/usage?group_by=key&format=csv", nil)
-	req.Header.Set("X-API-Key", "admin-key")
-	w := httptest.NewRecorder()
-	h.GetUsageReport(w, req)
-	body := w.Body.String()
+	csvBody := func(groupBy string) string {
+		t.Helper()
+		req := httptest.NewRequest("GET", "/admin/usage?group_by="+groupBy+"&format=csv", nil)
+		req.Header.Set("X-API-Key", "admin-key")
+		w := httptest.NewRecorder()
+		h.GetUsageReport(w, req)
+		return w.Body.String()
+	}
+	body := csvBody("key")
 	for _, want := range []string{"\n" + live.KeyID + ",ci,", "\n" + gone.KeyID + ",(deleted key),"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("csv should carry the label (%q):\n%s", want, body)
+		}
+	}
+	body = csvBody("user")
+	for _, want := range []string{"\ndave@example.com,(deleted account),", "\nhook@example.com,(no account),"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("csv should carry the label (%q):\n%s", want, body)
 		}
 	}
 }
 
-// TestUserPrincipalDeleted pins the rule a user bucket is marked by: with the
-// account roster, any key that is not an account's email (in any case); when
-// the roster could not be read, only the account-id fallback, which a live
-// account's bucket never uses.
-func TestUserPrincipalDeleted(t *testing.T) {
+// TestMeterUserState pins the rule a user bucket is marked by. An account's
+// email (in any case) is unmarked. The account-id fallback is a deleted
+// account, with or without the account list (a live account's bucket is
+// never an id). Any other email is a deleted account only when the key store
+// recorded a deletion under it, and otherwise an address no account is known
+// to have had; without the account list it is left unmarked.
+func TestMeterUserState(t *testing.T) {
 	t.Parallel()
-	roster := map[string]bool{"alice@example.com": true}
+	deleted := map[string]bool{"dave@example.com": true}
+	roster := accountRoster{emails: map[string]bool{"alice@example.com": true}, deleted: deleted}
+	noRoster := accountRoster{deleted: deleted}
 	id := uuid.NewString()
 	for _, tc := range []struct {
-		key      string
-		accounts map[string]bool
-		want     bool
+		key    string
+		roster accountRoster
+		want   principalState
 	}{
-		{"alice@example.com", roster, false},
-		{"Alice@Example.com", roster, false},
-		{"dave@example.com", roster, true},
-		{id, roster, true},
-		{"", roster, false},
-		{"dave@example.com", nil, false},
-		{id, nil, true},
-		{"", nil, false},
+		{"alice@example.com", roster, principalUnmarked},
+		{"Alice@Example.com", roster, principalUnmarked},
+		{"dave@example.com", roster, principalDeleted},
+		{"Dave@Example.com", roster, principalDeleted},
+		{"hook@example.com", roster, principalMissing},
+		{id, roster, principalDeleted},
+		{"", roster, principalUnmarked},
+		{"dave@example.com", noRoster, principalUnmarked},
+		{"hook@example.com", noRoster, principalUnmarked},
+		{id, noRoster, principalDeleted},
+		{"", noRoster, principalUnmarked},
+		// The deletion marker is written before the database step, so an
+		// address that holds an account again is that account's.
+		{"alice@example.com", accountRoster{emails: roster.emails, deleted: map[string]bool{"alice@example.com": true}}, principalUnmarked},
 	} {
-		if got := userPrincipalDeleted(tc.key, tc.accounts); got != tc.want {
-			t.Errorf("userPrincipalDeleted(%q, roster=%v) = %v, want %v", tc.key, tc.accounts != nil, got, tc.want)
+		if got := tc.roster.meterUserState(tc.key); got != tc.want {
+			t.Errorf("meterUserState(%q, roster=%v) = %v, want %v", tc.key, tc.roster.emails != nil, got, tc.want)
+		}
+	}
+	// A budget's principal was typed in, not metered: an id there is not
+	// known to have been an account. And it binds only to the account whose
+	// stored email it is exactly (#2357), so a live account's email in other
+	// capitals is no account's; a deleted one's stays a deleted account.
+	for _, tc := range []struct {
+		principal string
+		roster    accountRoster
+		want      principalState
+	}{
+		{id, roster, principalMissing},
+		{"alice@example.com", roster, principalUnmarked},
+		{"Alice@Example.com", roster, principalMissing},
+		{" alice@example.com", roster, principalMissing},
+		{"Dave@Example.com", roster, principalDeleted},
+		{"hook@example.com", roster, principalMissing},
+		{"Alice@Example.com", noRoster, principalUnmarked},
+	} {
+		if got := tc.roster.budgetUserState(tc.principal); got != tc.want {
+			t.Errorf("budgetUserState(%q, roster=%v) = %v, want %v", tc.principal, tc.roster.emails != nil, got, tc.want)
 		}
 	}
 }

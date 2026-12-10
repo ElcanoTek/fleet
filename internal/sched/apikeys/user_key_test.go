@@ -571,3 +571,115 @@ func TestCreateBoundUserKeyCheckedTakesOutAKeyForAGoneAccount(t *testing.T) {
 		t.Fatalf("an account that still holds the email: key %v, err %v", key, err)
 	}
 }
+
+// The key file records what was deleted, for the usage reports and the
+// budgets table to tell a deleted key or account from one that never existed
+// (#2105 QA): DeleteKey and DeleteUserKeys record each key_id, and an account
+// deletion (BindUnboundUserKeys) its address. Another Manager on the same
+// file, such as the server beside a CLI that deleted, reads both.
+func TestDeletionRecords(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "keys.json")
+	m, err := NewManager(path, filepath.Join(dir, "audit.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := NewManager(path, filepath.Join(dir, "audit.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	kept, _, err := m.CreateTypedKey(ctx, "kept", KeyTypeTask, nil, 0, nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dropped, _, err := m.CreateTypedKey(ctx, "dropped", KeyTypeTask, nil, 0, nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	userKey, _, err := m.CreateUserKey(ctx, "cli", "Gone@X.com", 0, nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := m.DeletedKeyIDs(); len(got) != 0 {
+		t.Fatalf("DeletedKeyIDs before any deletion = %v, want none", got)
+	}
+
+	if err := m.DeleteKey(ctx, dropped.KeyID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.BindUnboundUserKeys(ctx, "gone@x.com", "gone-id"); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := m.DeleteUserKeys(ctx, "gone@x.com", "gone-id"); err != nil || n != 1 {
+		t.Fatalf("DeleteUserKeys = %d, %v; want 1", n, err)
+	}
+
+	want := map[string]bool{dropped.KeyID: true, userKey.KeyID: true}
+	for name, mgr := range map[string]*Manager{"this manager": m, "another on the file": other} {
+		if got := mgr.DeletedKeyIDs(); len(got) != len(want) || !got[dropped.KeyID] || !got[userKey.KeyID] || got[kept.KeyID] {
+			t.Errorf("%s: DeletedKeyIDs = %v, want %v", name, got, want)
+		}
+		if got := mgr.DeletedAccountEmails(); len(got) != 1 || !got["gone@x.com"] {
+			t.Errorf("%s: DeletedAccountEmails = %v, want gone@x.com", name, got)
+		}
+	}
+	// A reload from disk keeps them.
+	reloaded, err := NewManager(path, filepath.Join(dir, "audit.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := reloaded.DeletedKeyIDs(); len(got) != 2 {
+		t.Errorf("after reload DeletedKeyIDs = %v, want %v", got, want)
+	}
+	// Deleting a key that is not there records nothing.
+	if err := m.DeleteKey(ctx, "key_never"); err == nil {
+		t.Error("deleting an unknown key succeeded")
+	}
+	if got := m.DeletedKeyIDs(); got["key_never"] {
+		t.Error("a key that never existed is recorded as deleted")
+	}
+}
+
+// A deletion whose save fails records nothing: the key is still in the file.
+func TestDeleteKeySaveFailureRecordsNothing(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	keysDir := filepath.Join(dir, "keys")
+	m, err := NewManager(filepath.Join(keysDir, "keys.json"), filepath.Join(dir, "audit.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	k, _, err := m.CreateTypedKey(ctx, "k", KeyTypeTask, nil, 0, nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(keysDir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(keysDir, 0o700) })
+	if err := m.DeleteKey(ctx, k.KeyID); err == nil {
+		t.Skip("the directory is still writable (running as root?)")
+	}
+	if got := m.DeletedKeyIDs(); got[k.KeyID] {
+		t.Errorf("a deletion that was not saved is recorded: %v", got)
+	}
+	// The key is still in the file, so it is still a key, and the next write
+	// that succeeds keeps it.
+	if m.GetKey(k.KeyID) == nil {
+		t.Fatal("the key is gone from memory after a failed delete; want it kept")
+	}
+	if err := os.Chmod(keysDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := m.CreateTypedKey(ctx, "other", KeyTypeTask, nil, 0, nil, ""); err != nil {
+		t.Fatal(err)
+	}
+	reloaded, err := NewManager(filepath.Join(keysDir, "keys.json"), filepath.Join(dir, "audit.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reloaded.GetKey(k.KeyID) == nil {
+		t.Error("the key is gone from the file after a later write: its deletion failed")
+	}
+}

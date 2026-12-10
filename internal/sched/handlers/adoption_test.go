@@ -348,7 +348,7 @@ func TestAdoptionUnattributedSpend(t *testing.T) {
 		},
 		nil,
 		[]models.UserDayUsage{{User: "", Day: "2026-05-28", CostUSD: 2.0, PromptTokens: 200, Units: 1}},
-		nil, nil, []string{"tasks"})
+		nil, nil, nil, []string{"tasks"})
 
 	if len(rep.Users) != 2 || rep.Users[0].User != "" {
 		t.Fatalf("unattributed row missing or misplaced: %+v", rep.Users)
@@ -526,8 +526,11 @@ func TestAdoptionReportCSVExport(t *testing.T) {
 // TestAdoptionMarksDeletedAccounts pins the #2105 QA finding on the adoption
 // leaderboard: a deleted account's task spend showed as a bare UUID and its
 // chat spend under its email, both looking like live accounts. A user that is
-// not among the seats (every account) is now marked "(deleted account)" with
-// principal_deleted, in the JSON and in the CSV's trailing label column.
+// not among the seats (every account) is now marked, in the JSON and in the
+// CSV's trailing label column: "(deleted account)" with principal_deleted for
+// an account id and for an email the key store recorded a deletion under,
+// "(no account)" with principal_missing for an email nothing says was ever an
+// account (a webhook trigger's notify_user).
 func TestAdoptionMarksDeletedAccounts(t *testing.T) {
 	t.Parallel()
 
@@ -541,22 +544,26 @@ func TestAdoptionMarksDeletedAccounts(t *testing.T) {
 			{User: "alice@example.com", Day: "2026-06-02", PromptTokens: 100, Units: 1},
 			{User: daveID, Day: "2026-06-03", PromptTokens: 200, Units: 1},
 		},
-		[]models.UserDayUsage{{User: "dave@example.com", Day: "2026-06-03", PromptTokens: 300, Units: 1}},
-		nil, nil, seats, []string{"tasks", "chat", "accounts"})
+		[]models.UserDayUsage{
+			{User: "dave@example.com", Day: "2026-06-03", PromptTokens: 300, Units: 1},
+			{User: "Hook@Example.com", Day: "2026-06-04", PromptTokens: 400, Units: 1},
+		},
+		nil, nil, seats, map[string]bool{"dave@example.com": true}, []string{"tasks", "chat", "accounts"})
 
 	type named struct {
-		label   string
-		deleted bool
+		label            string
+		deleted, missing bool
 	}
 	got := map[string]named{}
 	for _, u := range rep.Users {
-		got[u.User] = named{u.Label, u.PrincipalDeleted}
+		got[u.User] = named{u.Label, u.PrincipalDeleted, u.PrincipalMissing}
 	}
 	want := map[string]named{
-		"":                  {"", false},
-		"alice@example.com": {"", false},
-		daveID:              {"(deleted account)", true},
-		"dave@example.com":  {"(deleted account)", true},
+		"":                  {"", false, false},
+		"alice@example.com": {"", false, false},
+		daveID:              {"(deleted account)", true, false},
+		"dave@example.com":  {"(deleted account)", true, false},
+		"hook@example.com":  {"(no account)", false, true},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("labels = %+v, want %+v", got, want)
@@ -568,13 +575,17 @@ func TestAdoptionMarksDeletedAccounts(t *testing.T) {
 	if !strings.HasSuffix(lines[0], ",prev_cost_usd,label") {
 		t.Errorf("csv header = %q, want the label column last", lines[0])
 	}
-	for _, prefix := range []string{daveID + ",", "dave@example.com,"} {
+	for prefix, label := range map[string]string{
+		daveID + ",":        "(deleted account)",
+		"dave@example.com,": "(deleted account)",
+		"hook@example.com,": "(no account)",
+	} {
 		found := false
 		for _, l := range lines[1:] {
 			if strings.HasPrefix(l, prefix) {
 				found = true
-				if !strings.HasSuffix(l, ",(deleted account)") {
-					t.Errorf("csv row %q should end with the deleted-account label", l)
+				if !strings.HasSuffix(l, ","+label) {
+					t.Errorf("csv row %q should end with the label %q", l, label)
 				}
 			}
 		}
@@ -635,8 +646,12 @@ func TestAdoptionDeletedAccountIsNotAPerson(t *testing.T) {
 			{User: "alice@example.com", Day: "2026-05-27", CostUSD: 1.0, PromptTokens: 100, CompletionTokens: 10, Units: 1},
 		}, nil
 	})
-	// Delete dave's account the way production does: the account row leaves
-	// core.users, the spend stays.
+	// Delete dave's account the way production does: accountdelete records
+	// the address in the key store, then the account row leaves core.users.
+	// The spend stays.
+	if _, err := h.apiKeys.BindUnboundUserKeys(ctx, "dave@example.com", dave.String()); err != nil {
+		t.Fatalf("record the deletion: %v", err)
+	}
 	if _, err := store.DB().Conn().ExecContext(ctx, `DELETE FROM core.users WHERE id = $1`, dave); err != nil {
 		t.Fatalf("delete account: %v", err)
 	}
@@ -657,6 +672,102 @@ func TestAdoptionDeletedAccountIsNotAPerson(t *testing.T) {
 	}
 	assertDeletedAccountRows(t, &rep, dave.String())
 	assertDeletedAccountHeadcounts(t, &rep)
+}
+
+// TestAdoptionAddressWithNoAccountIsNotADeletedAccount pins the #2105 QA
+// finding made while fixing the deleted-account headcounts: chat spend under
+// an address that never had an account — a webhook trigger's notify_user
+// naming an outside address — was marked "(deleted account)", though nobody
+// deleted anything. Only an address the key store recorded an account
+// deletion under is a deleted account; any other address no account has is
+// "(no account)" with principal_missing, in the JSON and the CSV. Neither
+// counts as a person.
+func TestAdoptionAddressWithNoAccountIsNotADeletedAccount(t *testing.T) {
+	t.Parallel()
+
+	h, store := setupTest(t)
+	ctx := context.Background()
+	alice, dave := uuid.New(), uuid.New()
+	seedOpsUser(t, store, alice, "alice@example.com", "client", "")
+	seedOpsUser(t, store, dave, "dave@example.com", "client", "")
+	h.SetChatUserDayUsageProvider(func(_ context.Context, from, _ time.Time) ([]models.UserDayUsage, error) {
+		if from.Format("2006-01-02") != "2026-06-01" {
+			return nil, nil
+		}
+		return []models.UserDayUsage{
+			{User: "alice@example.com", Day: "2026-06-02", PromptTokens: 100, Units: 1},
+			{User: "dave@example.com", Day: "2026-06-02", PromptTokens: 100, Units: 1},
+			{User: "Hook@Example.com", Day: "2026-06-03", PromptTokens: 100, Units: 1},
+		}, nil
+	})
+	if _, err := h.apiKeys.BindUnboundUserKeys(ctx, "dave@example.com", dave.String()); err != nil {
+		t.Fatalf("record the deletion: %v", err)
+	}
+	if _, err := store.DB().Conn().ExecContext(ctx, `DELETE FROM core.users WHERE id = $1`, dave); err != nil {
+		t.Fatalf("delete account: %v", err)
+	}
+
+	get := func(format string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest("GET", "/admin/usage/adoption?from=2026-06-01&to=2026-06-08"+format, nil)
+		req.Header.Set("X-API-Key", "admin-key")
+		w := httptest.NewRecorder()
+		h.GetAdoptionReport(w, req)
+		if w.Code != http.StatusOK {
+			t.Fatalf("got %d (body: %s)", w.Code, w.Body.String())
+		}
+		return w
+	}
+	// Decoded into the wire names, so the test reads what any API client
+	// reads.
+	type mark struct {
+		Label            string `json:"label"`
+		PrincipalDeleted bool   `json:"principal_deleted"`
+		PrincipalMissing bool   `json:"principal_missing"`
+	}
+	var rep struct {
+		Users []struct {
+			User string `json:"user"`
+			mark
+		} `json:"users"`
+		Totals struct {
+			ActiveUsers int64 `json:"active_users"`
+		} `json:"totals"`
+	}
+	if err := json.Unmarshal(get("").Body.Bytes(), &rep); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	got := map[string]mark{}
+	for _, u := range rep.Users {
+		got[u.User] = u.mark
+	}
+	want := map[string]mark{
+		"alice@example.com": {},
+		"dave@example.com":  {"(deleted account)", true, false},
+		"hook@example.com":  {"(no account)", false, true},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("rows = %+v, want %+v", got, want)
+	}
+	if rep.Totals.ActiveUsers != 1 {
+		t.Errorf("active users = %d, want alice alone", rep.Totals.ActiveUsers)
+	}
+	body := get("&format=csv").Body.String()
+	for _, line := range []string{"dave@example.com,", "hook@example.com,"} {
+		label := want[strings.TrimSuffix(line, ",")].Label
+		found := false
+		for _, l := range strings.Split(body, "\n") {
+			if strings.HasPrefix(l, line) {
+				found = true
+				if !strings.HasSuffix(l, ","+label) {
+					t.Errorf("csv row %q should end with %q", l, label)
+				}
+			}
+		}
+		if !found {
+			t.Errorf("csv has no row for %q:\n%s", line, body)
+		}
+	}
 }
 
 // assertDeletedAccountRows checks that the deleted account's two rows are
@@ -710,31 +821,35 @@ func assertDeletedAccountHeadcounts(t *testing.T, rep *models.AdoptionReport) {
 
 // TestAdoptionPerson pins the one rule every adoption headcount asks: a key
 // is a person only if it names a live account. With the roster that is
-// exactly a key among the seats (in any letter case); without it only an
-// account id is known to be a deleted account, so a deleted account's email
-// still counts.
+// exactly a key among the seats (in any letter case), so neither a deleted
+// account nor an address that never had one counts; without it only an
+// account id is known not to be a live account, so an email still counts.
 func TestAdoptionPerson(t *testing.T) {
 	t.Parallel()
 
-	roster := map[string]bool{"alice@example.com": true}
+	deleted := map[string]bool{"dave@example.com": true}
+	roster := accountRoster{emails: map[string]bool{"alice@example.com": true}, deleted: deleted}
+	noRoster := accountRoster{deleted: deleted}
 	id := uuid.NewString()
 	cases := []struct {
-		name     string
-		user     string
-		accounts map[string]bool
-		want     bool
+		name   string
+		user   string
+		roster accountRoster
+		want   bool
 	}{
 		{"spend with no account", "", roster, false},
-		{"spend with no account, no roster", "", nil, false},
+		{"spend with no account, no roster", "", noRoster, false},
 		{"a seat", "alice@example.com", roster, true},
 		{"a seat in another letter case", "Alice@Example.com", roster, true},
 		{"a deleted account's email", "dave@example.com", roster, false},
+		{"an address that never had an account", "hook@example.com", roster, false},
 		{"a deleted account's id", id, roster, false},
-		{"a deleted account's id, no roster", id, nil, false},
-		{"an email, no roster", "dave@example.com", nil, true},
+		{"a deleted account's id, no roster", id, noRoster, false},
+		{"an email, no roster", "dave@example.com", noRoster, true},
+		{"another email, no roster", "hook@example.com", noRoster, true},
 	}
 	for _, tc := range cases {
-		if got := adoptionPerson(tc.user, tc.accounts); got != tc.want {
+		if got := adoptionPerson(tc.user, tc.roster); got != tc.want {
 			t.Errorf("%s: adoptionPerson(%q) = %v, want %v", tc.name, tc.user, got, tc.want)
 		}
 	}
@@ -757,7 +872,7 @@ func TestAdoptionRecreatedAccount(t *testing.T) {
 			{User: "erin@example.com", Day: "2026-06-02", PromptTokens: 50, Units: 1},
 			{User: "erin@example.com", Day: "2026-06-05", PromptTokens: 50, Units: 1},
 		},
-		nil, nil, seats, []string{"tasks", "chat", "accounts"})
+		nil, nil, seats, nil, []string{"tasks", "chat", "accounts"})
 
 	deleted := map[string]bool{}
 	for _, u := range rep.Users {
@@ -795,7 +910,7 @@ func TestAdoptionMergesEmailCase(t *testing.T) {
 		},
 		nil,
 		[]models.UserDayUsage{{User: "BOB@example.com", Day: "2026-05-30", PromptTokens: 10, Units: 1}},
-		seats, []string{"tasks", "chat", "accounts"})
+		seats, nil, []string{"tasks", "chat", "accounts"})
 
 	if len(rep.Users) != 2 || rep.Users[0].User != "alice@example.com" || rep.Users[0].PromptTokens != 150 || rep.Users[0].PrincipalDeleted {
 		t.Fatalf("rows = %+v, want alice's two rows merged into one live account row", rep.Users)

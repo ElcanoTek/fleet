@@ -37,8 +37,11 @@ type SLAReport struct {
 // empty key collects rows without that dimension (e.g. tasks have no project,
 // chat turns have no API key). Label is a human-friendly name when one exists:
 // the project name (group_by=project), the API key's name (group_by=key), and
-// for a bucket whose account or key no longer exists the English mark
+// for a bucket whose account or key was deleted the English mark
 // "(deleted account)" / "(deleted key)" with PrincipalDeleted set (#2105 QA).
+// A user bucket under an address no account has, and none is recorded as
+// deleted under, is marked "(no account)" with PrincipalMissing instead: it
+// may never have been an account (handlers/principal_labels.go).
 //
 // The per-source splits (Task*/Chat*) are kept alongside the combined totals
 // on purpose: the two sources meter different surfaces (scheduled-task
@@ -49,6 +52,7 @@ type UsageBucket struct {
 	Key              string  `json:"key"`
 	Label            string  `json:"label,omitempty"`
 	PrincipalDeleted bool    `json:"principal_deleted,omitempty"`
+	PrincipalMissing bool    `json:"principal_missing,omitempty"`
 	CostUSD          float64 `json:"cost_usd"`
 	PromptTokens     int64   `json:"prompt_tokens"`
 	CompletionTokens int64   `json:"completion_tokens"`
@@ -117,14 +121,18 @@ type UserDayUsage struct {
 // per-day token series aligned to AdoptionReport.Days (the sparkline). The
 // empty User collects spend with no account, such as a task created with an
 // API key — it is listed so no spend disappears, but never counted
-// as an active user. A user whose account no longer exists (its task spend
-// under the account's id, its chat spend under its email) is marked with
-// PrincipalDeleted and the English Label "(deleted account)", and is likewise
-// listed and totaled but never counted as an active user (#2105 QA).
+// as an active user. A user whose account was deleted (its task spend under
+// the account's id, its chat spend under an email the key store recorded the
+// deletion under) is marked with PrincipalDeleted and the English Label
+// "(deleted account)"; an address no account has and none is recorded as
+// deleted under (a webhook trigger's notify_user that never signed up) with
+// PrincipalMissing and "(no account)". Both are listed and totaled but never
+// counted as an active user (#2105 QA).
 type AdoptionUser struct {
 	User             string  `json:"user"`
 	Label            string  `json:"label,omitempty"`
 	PrincipalDeleted bool    `json:"principal_deleted,omitempty"`
+	PrincipalMissing bool    `json:"principal_missing,omitempty"`
 	CostUSD          float64 `json:"cost_usd"`
 	TaskCostUSD      float64 `json:"task_cost_usd"`
 	ChatCostUSD      float64 `json:"chat_cost_usd"`
@@ -160,8 +168,9 @@ type AdoptionSeat struct {
 // prompt+completion tokens, work units (task iterations + chat turns), and
 // how many people were active that day: users with an account, as the totals
 // count them. Like the totals' headcounts, ActiveUsers never counts the empty
-// user (spend with no account) or a deleted account's rows, whose cost,
-// tokens and work units still count in the day's other figures.
+// user (spend with no account), a deleted account's rows or an address with
+// no account, whose cost, tokens and work units still count in the day's
+// other figures.
 type AdoptionDay struct {
 	Day         string  `json:"day"`
 	CostUSD     float64 `json:"cost_usd"`
@@ -174,8 +183,9 @@ type AdoptionDay struct {
 // the accounts roster isn't wired — Sources says whether "accounts"
 // contributed, so a 0 is distinguishable from "roster unavailable". The
 // headcounts (ActiveUsers, PrevActiveUsers, NewActiveUsers) count people:
-// users with an account, never the empty user or a deleted account, so with
-// the roster ActiveUsers never exceeds RegisteredUsers.
+// users with an account, never the empty user, a deleted account or an
+// address with no account, so with the roster ActiveUsers never exceeds
+// RegisteredUsers.
 type AdoptionTotals struct {
 	ActiveUsers     int64   `json:"active_users"`
 	PrevActiveUsers int64   `json:"prev_active_users"`

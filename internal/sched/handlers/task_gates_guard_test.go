@@ -91,6 +91,7 @@ var storageReads = map[string]string{
 	"Identity":              "returns the account store; an account is not a task",
 	"TaskUsage":             "reads spend",
 	"TaskUsageByUserDay":    "reads spend",
+	"MeteredKeyIDs":         "reads which key_ids created a task (the budgets table's deleted-key evidence)",
 	"PendingQueueStats":     "reads queue depth",
 	"MigrationStatus":       "reads the schema version",
 	"TaskWithFileCreatedBy": "reads whether a task the caller created names an upload (checkCallerFiles)",
