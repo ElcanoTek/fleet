@@ -48,7 +48,14 @@ version, upstream path, that it was modified, and its SPDX id.
   Australia/Lord_Howe's 30-minute offset changes for a `CRON_TZ=` schedule;
   `TestEstimateRunsAcrossNonHourDSTChange` pins it. `CRON_TZ=<zone>` with no
   expression after it used to panic (`spec[eq+1:-1]`); it is now a parse
-  error.
+  error. Every refusal of an expression is a `*ParseError` naming the
+  problem, the field and the values it found (its `Error()` is upstream's
+  text, unchanged), so fleet can say what is wrong in its own words: the
+  chat-schedule store does (`cronParseRefusal`), and the browser shows those
+  in the person's language, where upstream's English (and the
+  `strconv`/`time` text it wraps) could not be translated;
+  `TestParseErrorSaysWhatWasFound` (`internal/cron/parse_error_test.go`)
+  pins what each refusal records and that its text is still upstream's.
 
 ### golang-migrate's lock key (`internal/migrations/lock.go`)
 

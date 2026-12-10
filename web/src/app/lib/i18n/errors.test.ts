@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { expect, it } from "vitest";
 import { localizeError, localizeServerMessage } from "./errors";
 
@@ -89,6 +91,74 @@ it("translates the persona store's refusals, a patrol's schedule included", () =
   expect(localizeError("invalid persona: you can keep at most 20 personas; delete one first", "pt")).toBe(
     "perfil inválido: pode ter no máximo 20 perfis; elimine um primeiro",
   );
+});
+
+// QA #2102 follow-up: a cron expression the server refused read in English
+// inside the translated sentence, in the parser's own words ("end of range
+// (61) above maximum (59): 61", "failed to parse int from a: strconv.Atoi:
+// …"). The server now says what is wrong in its own words, a whole sentence
+// for each problem and field, the way the forms' own check does.
+it("translates a cron expression the server refuses, the field and the problem included", () => {
+  expect(
+    localizeError('invalid chat schedule: invalid cron expression "61 * * * *": the minute field allows 0 to 59; 61 is out of range\n', "es"),
+  ).toBe('programación de chat no válida: expresión cron "61 * * * *" no válida: el campo de minutos admite valores de 0 a 59; 61 está fuera de rango');
+  expect(
+    localizeError('invalid chat schedule: invalid cron expression "0 9 * * FOO": the day-of-week field has a value the scheduler can\'t read: "FOO"', "pt"),
+  ).toBe('agendamento de chat inválido: expressão cron "0 9 * * FOO" inválida: o campo do dia da semana tem um valor que o agendador não consegue ler: "FOO"');
+  expect(
+    localizeError(
+      'invalid chat schedule: invalid cron expression "0 9 * *": a cron expression has 5 fields (minute, hour, day of month, month, day of week); this one has 4',
+      "es",
+    ),
+  ).toBe(
+    'programación de chat no válida: expresión cron "0 9 * *" no válida: una expresión cron tiene 5 campos (minuto, hora, día del mes, mes y día de la semana); esta tiene 4',
+  );
+  expect(
+    localizeError(
+      'invalid chat schedule: invalid cron expression "@reboot": it isn\'t a schedule the server knows; use 5 fields, or @hourly, @daily, @weekly, @monthly, @yearly, or @every with a duration such as @every 30m',
+      "pt",
+    ),
+  ).toBe(
+    'agendamento de chat inválido: expressão cron "@reboot" inválida: não é um agendamento que o servidor conheça; use 5 campos, ou @hourly, @daily, @weekly, @monthly, @yearly, ou @every com uma duração como @every 30m',
+  );
+  // A persona's suggested patrol, whose title may hold ": ".
+  expect(
+    localizeError('invalid persona: patrol "Desk: EU": invalid cron expression "0 24 * * *": the hour field allows 0 to 23; 24 is out of range', "pt"),
+  ).toBe('perfil inválido: patrulha "Desk: EU": expressão cron "0 24 * * *" inválida: o campo das horas aceita valores de 0 a 23; 24 está fora do intervalo');
+  expect(
+    localizeError('invalid persona: patrol "Desk: EU": invalid cron expression "5-1 * * * *": the minute field has a value the scheduler can\'t read: "5-1"', "es"),
+  ).toBe('perfil no válido: patrulla "Desk: EU": expresión cron "5-1 * * * *" no válida: el campo de minutos tiene un valor que el programador no puede leer: "5-1"');
+});
+
+// Every refusal the server records for the patrol schedule contract
+// (internal/store TestPatrolScheduleRulesContract writes, and checks, its
+// exact message) must read wholly in Spanish and Portuguese: only the values
+// it quotes stay as they are.
+it("translates every schedule refusal the server records, leaving no English", () => {
+  const recording = path.resolve(__dirname, "../../../../../testdata/contracts/patrol-schedule-rules.json");
+  const { cases } = JSON.parse(readFileSync(recording, "utf8")) as { cases: { name: string; error?: string }[] };
+  const refusals = cases.filter((c) => c.error);
+  expect(refusals.length).toBeGreaterThan(40);
+  const english = /\b(?:invalid|field|allows|out of range|scheduler|can't|expected|found|beginning|end of range|failed|parse|provided|location|descriptor|knows|never fires|must|between runs|cannot be empty)\b/i;
+  for (const { name, error } of refusals) {
+    for (const lang of ["es", "pt"] as const) {
+      const shown = localizeError(error!, lang);
+      expect(shown, `${name} (${lang})`).not.toBe(error);
+      expect(shown.replace(/"(?:[^"\\]|\\.)*"/g, '""'), `${name} (${lang}): ${shown}`).not.toMatch(english);
+    }
+  }
+});
+
+// Settings → Admin → Chats answers a store refusal of the administrator's
+// change as it is (isAdminChatRefusal); those were no known message.
+it("translates the refusals of an administrator's chat and patrol changes", () => {
+  expect(localizeError("chat schedule id prefix matches more than one schedule", "es")).toBe(
+    "el prefijo de id de la programación del chat coincide con más de una programación",
+  );
+  expect(localizeError("not allowed on this chat: a Lockdown chat keeps its model\n", "pt")).toBe(
+    "não é permitido neste chat: um chat em modo Isolado mantém o seu modelo",
+  );
+  expect(localizeError("the note's text is required", "es")).toBe("el texto de la nota es obligatorio");
 });
 
 // #2105 QA: saving the monthly spend limit (Analytics) or a setting on

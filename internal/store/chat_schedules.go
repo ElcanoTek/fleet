@@ -340,6 +340,65 @@ func cleanCronExpr(spec, tz string) (string, string, *time.Location, error) {
 	return spec, normTZ, loc, nil
 }
 
+// cronParseRefusal is the refusal of a cron expression internal/cron did not
+// parse, in fleet's words: a whole sentence for each problem, and for each
+// field, so the browser's catalog knows every one (TestBackendErrorCatalog)
+// and shows it in the person's language. The parser's own text is never
+// sent: it is English only, and can carry the standard library's
+// ("strconv.Atoi: parsing …"). The words follow the forms' own check
+// (describePatrolScheduleProblem in patrolScheduleRules.ts), so a schedule
+// reads the same whichever side refuses it. A persona's suggested patrol
+// puts these inside its own refusal ("invalid persona: patrol %q: …").
+func cronParseRefusal(spec string, err error) error {
+	var refused *cron.ParseError
+	if !errors.As(err, &refused) {
+		return fmt.Errorf("%w: invalid cron expression %q", ErrInvalidChatSchedule, spec)
+	}
+	switch refused.Problem {
+	case cron.ProblemEmpty:
+		return fmt.Errorf("%w: cron expression cannot be empty", ErrInvalidChatSchedule)
+	case cron.ProblemLocation:
+		// A second CRON_TZ= prefix: cleanCronExpr took the first one off.
+		return fmt.Errorf("%w: invalid timezone %q", ErrInvalidChatSchedule, refused.Text)
+	case cron.ProblemNoSchedule:
+		return fmt.Errorf("%w: invalid CRON_TZ prefix in %q", ErrInvalidChatSchedule, spec)
+	case cron.ProblemDescriptor:
+		return fmt.Errorf("%w: invalid cron expression %q: it isn't a schedule the server knows; use 5 fields, or @hourly, @daily, @weekly, @monthly, @yearly, or @every with a duration such as @every 30m", ErrInvalidChatSchedule, spec)
+	case cron.ProblemFieldCount:
+		return fmt.Errorf("%w: invalid cron expression %q: a cron expression has 5 fields (minute, hour, day of month, month, day of week); this one has %d", ErrInvalidChatSchedule, spec, refused.Value)
+	case cron.ProblemRange:
+		switch refused.Field {
+		case cron.Minute:
+			return fmt.Errorf("%w: invalid cron expression %q: the minute field allows %d to %d; %d is out of range", ErrInvalidChatSchedule, spec, refused.Min, refused.Max, refused.Value)
+		case cron.Hour:
+			return fmt.Errorf("%w: invalid cron expression %q: the hour field allows %d to %d; %d is out of range", ErrInvalidChatSchedule, spec, refused.Min, refused.Max, refused.Value)
+		case cron.Dom:
+			return fmt.Errorf("%w: invalid cron expression %q: the day-of-month field allows %d to %d; %d is out of range", ErrInvalidChatSchedule, spec, refused.Min, refused.Max, refused.Value)
+		case cron.Month:
+			return fmt.Errorf("%w: invalid cron expression %q: the month field allows %d to %d; %d is out of range", ErrInvalidChatSchedule, spec, refused.Min, refused.Max, refused.Value)
+		case cron.Dow:
+			return fmt.Errorf("%w: invalid cron expression %q: the day-of-week field allows %d to %d; %d is out of range", ErrInvalidChatSchedule, spec, refused.Min, refused.Max, refused.Value)
+		default: // seconds: a 5-field expression has none
+		}
+	case cron.ProblemValue:
+		switch refused.Field {
+		case cron.Minute:
+			return fmt.Errorf("%w: invalid cron expression %q: the minute field has a value the scheduler can't read: %q", ErrInvalidChatSchedule, spec, refused.Text)
+		case cron.Hour:
+			return fmt.Errorf("%w: invalid cron expression %q: the hour field has a value the scheduler can't read: %q", ErrInvalidChatSchedule, spec, refused.Text)
+		case cron.Dom:
+			return fmt.Errorf("%w: invalid cron expression %q: the day-of-month field has a value the scheduler can't read: %q", ErrInvalidChatSchedule, spec, refused.Text)
+		case cron.Month:
+			return fmt.Errorf("%w: invalid cron expression %q: the month field has a value the scheduler can't read: %q", ErrInvalidChatSchedule, spec, refused.Text)
+		case cron.Dow:
+			return fmt.Errorf("%w: invalid cron expression %q: the day-of-week field has a value the scheduler can't read: %q", ErrInvalidChatSchedule, spec, refused.Text)
+		default: // seconds: a 5-field expression has none
+		}
+	}
+	// A field a 5-field expression does not have.
+	return fmt.Errorf("%w: invalid cron expression %q", ErrInvalidChatSchedule, spec)
+}
+
 // validateAndComputeNextCron parses a 5-field cron expression (or @descriptor),
 // enforces MinChatPatrolCronInterval between consecutive firings, and returns
 // the next firing Unix timestamp after now.
@@ -359,7 +418,7 @@ func validateAndComputeNextCron(cronExpr, tz string, now time.Time) (string, str
 	}
 	sched, err := cron.ParseStandard(cleanSpec)
 	if err != nil {
-		return "", "", 0, fmt.Errorf("%w: invalid cron expression %q: %s", ErrInvalidChatSchedule, cleanSpec, err.Error())
+		return "", "", 0, cronParseRefusal(cleanSpec, err)
 	}
 	base := now.In(loc)
 	next1 := sched.Next(base)
@@ -398,7 +457,7 @@ func PreviewChatScheduleCron(cronExpr, tz string, now time.Time, n int) (spec, z
 	}
 	sched, err := cron.ParseStandard(spec)
 	if err != nil {
-		return "", "", nil, fmt.Errorf("%w: invalid cron expression %q: %s", ErrInvalidChatSchedule, spec, err.Error())
+		return "", "", nil, cronParseRefusal(spec, err)
 	}
 	_, loc, err := normalizeTimezone(zone)
 	if err != nil {

@@ -6,6 +6,7 @@ import { mergeLatest } from "./ChatDetail";
 import { DIFF_PREVIEW_LINES } from "./PatrolPanel";
 import { attentionLabel, initials, type AdminNote, type ChatOverview } from "./api";
 import { jsonResponse } from "@/test/fetch";
+import { translate } from "@/app/lib/i18n";
 
 // Settings → Admin → Chats (ADR-0115, ADR-0117): the overview that says who
 // needs help (counts, people, filters), one chat opened from it (the
@@ -49,6 +50,14 @@ vi.mock("../../useIsAdmin", () => ({
 }));
 
 const NOW = Math.floor(Date.now() / 1000);
+
+// QA #2102 follow-up: the server's check of an administrator's schedule edit
+// read in English inside a Spanish or Portuguese sentence (the cron parser's
+// own "end of range (61) above maximum (59): 61"). The store now words it
+// itself, and the editor shows it in the page's language.
+const OUT_OF_RANGE_CRON = "61 * * * *";
+const OUT_OF_RANGE_REFUSAL =
+  'invalid chat schedule: invalid cron expression "61 * * * *": the minute field allows 0 to 59; 61 is out of range';
 
 const CHAT: AdminChat = {
   id: "dfe4adc7-6fd8-43cf-829c-0c723b2d42e6",
@@ -176,6 +185,10 @@ beforeEach(() => {
       }
       if (url.startsWith("/api/admin/patrols/") && method === "PATCH") {
         const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {};
+        if (body.cron === OUT_OF_RANGE_CRON) {
+          // As http.Error writes it: the store's refusal, then a newline.
+          return new Response(`${OUT_OF_RANGE_REFUSAL}\n`, { status: 400, headers: { "Content-Type": "text/plain; charset=utf-8" } });
+        }
         if (typeof body.cron === "string" && body.cron.split(" ").length !== 5) {
           return new Response("invalid chat schedule: invalid cron expression", { status: 400 });
         }
@@ -557,6 +570,34 @@ describe("patrol schedule", () => {
     expect(patch?.body).toEqual({ cron: "30 6 * * *", timezone: "America/New_York", expect_def_version: 4, reason: "the team works weekends" });
     expect(await screen.findByText("Schedule changed and noted in the chat.")).toBeTruthy();
   });
+});
+
+// The editor's dry run is refused with the store's own words (above).
+describe("patrol schedule refusal", () => {
+  for (const [lang, shown] of [
+    ["es", 'programación de chat no válida: expresión cron "61 * * * *" no válida: el campo de minutos admite valores de 0 a 59; 61 está fuera de rango'],
+    ["pt", 'agendamento de chat inválido: expressão cron "61 * * * *" inválida: o campo dos minutos aceita valores de 0 a 59; 61 está fora do intervalo'],
+  ] as const) {
+    it(`${lang}: says why the server refused the schedule, in the page's language`, async () => {
+      window.history.replaceState(null, "", `/?lang=${lang}`);
+      vi.resetModules();
+      try {
+        const { default: Localized } = await import("./page");
+        render(<Localized />);
+        fireEvent.click(await screen.findByRole("button", { name: /Pre-Loaded Opti Workbench/ }));
+        await screen.findByTestId("admin-chat-panel");
+        fireEvent.click(screen.getByTestId("admin-tab-patrols"));
+        fireEvent.click(await screen.findByRole("button", { name: translate(lang, "Change schedule") }));
+        fireEvent.change(screen.getByTestId("admin-patrol-cron"), { target: { value: OUT_OF_RANGE_CRON } });
+        const status = await screen.findByText(shown);
+        expect(status.textContent).not.toMatch(/field|range|invalid/);
+        expect((screen.getByRole("button", { name: translate(lang, "Save schedule") }) as HTMLButtonElement).disabled).toBe(true);
+      } finally {
+        window.history.replaceState(null, "", "/");
+        vi.resetModules();
+      }
+    });
+  }
 });
 
 describe("lineDiff", () => {

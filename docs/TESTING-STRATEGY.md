@@ -130,9 +130,12 @@ each case (a cron, a zone and a fixed instant, since the cadence check looks
 ahead from now) through `validateAndComputeNextCron` and writes
 `testdata/contracts/patrol-schedule-rules.json`: accepted, or the rule it
 breaks. `patrolScheduleRules.contract.test.ts` requires the port to give the
-same verdict, for the same rule, on every case. The server's message is kept
-beside each rule for the reader and is not compared, because part of it is
-Go's own text. Regenerate with
+same verdict, for the same rule, on every case. The server's message is
+recorded beside each rule and checked by the producer: it is all fleet's own
+words (`cronParseRefusal` words a cron expression the parser refused, never
+the parser's or Go's text). scripts `TestScheduleRefusalsAreKnownMessages`
+and `errors.test.ts` require every recorded refusal to read wholly in
+Spanish and Portuguese. Regenerate with
 `go test -tags fleet_host_executor ./internal/store -run TestPatrolScheduleRulesContract -update`.
 The recording uses only zones every host has; how the browser's and the
 host's zone databases can still disagree is in

@@ -68,7 +68,7 @@ func TestBackendErrorCatalog(t *testing.T) {
 					}
 					return true
 				})
-				s, ty := answeredErrors(source)
+				s, ty := answeredErrors(pkg, source)
 				sentinels, types = append(sentinels, s...), append(types, ty...)
 			}
 			return nil
@@ -120,7 +120,7 @@ func TestBackendErrorCatalog(t *testing.T) {
 	if !wrapsPatrol {
 		t.Fatalf("user_personas.go no longer wraps a patrol's schedule refusal as %q: update the composed templates", patrolWrap)
 	}
-	for _, function := range []string{"validateAndComputeNextCron", "cleanCronExpr", "normalizeTimezone"} {
+	for _, function := range []string{"validateAndComputeNextCron", "cronParseRefusal", "cleanCronExpr", "normalizeTimezone"} {
 		rests := schedule.rests[function]
 		if len(rests) == 0 {
 			t.Fatalf("chat_schedules.go: %s wraps no ErrInvalidChatSchedule: update the composed templates", function)
@@ -523,6 +523,14 @@ type goPackage struct {
 	// sentinels maps each package-level error variable built from one
 	// literal (errors.New("…")) to its text.
 	sentinels map[string]string
+	// predicates maps each package-level function that reports a bool
+	// (isAdminChatRefusal(err)) to its declaration and its file.
+	predicates map[string]predicate
+}
+
+type predicate struct {
+	declaration *ast.FuncDecl
+	file        *ast.File
 }
 
 func (p *goPackage) sortedFiles() []string {
@@ -545,7 +553,7 @@ func (g *goPackages) load(t *testing.T, dir string) *goPackage {
 	if pkg, ok := g.parsed[dir]; ok {
 		return pkg
 	}
-	pkg := &goPackage{dir: dir, files: map[string]*ast.File{}, values: map[string]ast.Expr{}, sentinels: map[string]string{}}
+	pkg := &goPackage{dir: dir, files: map[string]*ast.File{}, values: map[string]ast.Expr{}, sentinels: map[string]string{}, predicates: map[string]predicate{}}
 	entries, err := os.ReadDir(filepath.Join(g.root, dir))
 	if err != nil {
 		t.Fatal(err)
@@ -561,6 +569,9 @@ func (g *goPackages) load(t *testing.T, dir string) *goPackage {
 		}
 		pkg.files[filepath.Join(dir, name)] = source
 		for _, declaration := range source.Decls {
+			if function, ok := declaration.(*ast.FuncDecl); ok && function.Recv == nil && function.Body != nil && returnsBool(function) {
+				pkg.predicates[function.Name.Name] = predicate{declaration: function, file: source}
+			}
 			group, ok := declaration.(*ast.GenDecl)
 			if !ok || (group.Tok != token.VAR && group.Tok != token.CONST) {
 				continue
@@ -807,21 +818,12 @@ func addJSONMessage(value ast.Expr, pkg *goPackage, messages map[string]bool) {
 
 // answeredErrors finds, in one handler file, the errors answered with their
 // own text: a branch on errors.Is(err, pkg.ErrX) or errors.As(err, &v), v a
-// *pkg.T, whose body writes something.Error() as the message. Errors of the
-// handler's own package are its literals, collected already.
-func answeredErrors(file *ast.File) (sentinels, types []errorRef) {
-	imports := map[string]string{}
-	for _, spec := range file.Imports {
-		path, err := strconv.Unquote(spec.Path.Value)
-		if err != nil || !strings.HasPrefix(path, fleetModule) {
-			continue
-		}
-		name := filepath.Base(path)
-		if spec.Name != nil {
-			name = spec.Name.Name
-		}
-		imports[name] = strings.TrimPrefix(path, fleetModule)
-	}
+// *pkg.T, whose body writes something.Error() as the message. A branch on a
+// predicate of the handler's package (case isAdminChatRefusal(err):) counts
+// with the errors.Is checks the predicate makes. Errors of the handler's own
+// package are its literals, collected already.
+func answeredErrors(pkg *goPackage, file *ast.File) (sentinels, types []errorRef) {
+	imports := fleetImports(file)
 	ast.Inspect(file, func(node ast.Node) bool {
 		var conditions []ast.Expr
 		var body []ast.Stmt
@@ -845,13 +847,81 @@ func answeredErrors(file *ast.File) (sentinels, types []errorRef) {
 			}
 			return true
 		}
-		s, ty := errorChecks(conditions, imports)
-		if len(s)+len(ty) > 0 && answersErrorText(body, imports) {
+		s, ty := errorChecks(pkg, conditions, imports)
+		if len(s)+len(ty) > 0 && answersErrorText(pkg, body, imports) {
 			sentinels, types = append(sentinels, s...), append(types, ty...)
 		}
 		return true
 	})
 	return sentinels, types
+}
+
+// fleetImports maps the name a file imports each fleet package as to its
+// directory.
+func fleetImports(file *ast.File) map[string]string {
+	imports := map[string]string{}
+	for _, spec := range file.Imports {
+		path, err := strconv.Unquote(spec.Path.Value)
+		if err != nil || !strings.HasPrefix(path, fleetModule) {
+			continue
+		}
+		name := filepath.Base(path)
+		if spec.Name != nil {
+			name = spec.Name.Name
+		}
+		imports[name] = strings.TrimPrefix(path, fleetModule)
+	}
+	return imports
+}
+
+func returnsBool(function *ast.FuncDecl) bool {
+	results := function.Type.Results
+	if results == nil || len(results.List) != 1 || len(results.List[0].Names) > 1 {
+		return false
+	}
+	name, ok := results.List[0].Type.(*ast.Ident)
+	return ok && name.Name == "bool"
+}
+
+// predicateSentinels is the sentinels a predicate of pkg tests its error
+// for: each errors.Is(err, pkg.ErrX) in its body, and each sentinel of a
+// list it ranges over (for _, refusal := range []error{store.ErrA, …} { if
+// errors.Is(err, refusal) … }).
+func (p *goPackage) predicateSentinels(name string) []errorRef {
+	function, ok := p.predicates[name]
+	if !ok {
+		return nil
+	}
+	imports := fleetImports(function.file)
+	ranged := map[string][]ast.Expr{}
+	var refs []errorRef
+	ast.Inspect(function.declaration.Body, func(node ast.Node) bool {
+		switch typed := node.(type) {
+		case *ast.RangeStmt:
+			value, ok := typed.Value.(*ast.Ident)
+			if !ok {
+				return true
+			}
+			if list, ok := typed.X.(*ast.CompositeLit); ok {
+				ranged[value.Name] = list.Elts
+			}
+		case *ast.CallExpr:
+			if callName(typed) != "errors.Is" || len(typed.Args) != 2 {
+				return true
+			}
+			targets := []ast.Expr{typed.Args[1]}
+			if name, ok := typed.Args[1].(*ast.Ident); ok {
+				targets = ranged[name.Name]
+			}
+			for _, target := range targets {
+				if ref, ok := qualifiedRef(target, imports); ok {
+					refs = append(refs, ref)
+				}
+			}
+		}
+		return true
+	})
+	return refs
 }
 
 func qualifiedRef(expr ast.Expr, imports map[string]string) (errorRef, bool) {
@@ -867,12 +937,20 @@ func qualifiedRef(expr ast.Expr, imports map[string]string) (errorRef, bool) {
 	return errorRef{dir: dir, name: selector.Sel.Name}, ok
 }
 
-// errorChecks reads the errors.Is and errors.As calls of a branch condition.
-func errorChecks(conditions []ast.Expr, imports map[string]string) (sentinels, types []errorRef) {
+// errorChecks reads the errors.Is and errors.As calls of a branch condition,
+// and those of a predicate of pkg it calls.
+func errorChecks(pkg *goPackage, conditions []ast.Expr, imports map[string]string) (sentinels, types []errorRef) {
 	for _, condition := range conditions {
 		ast.Inspect(condition, func(node ast.Node) bool {
 			call, ok := node.(*ast.CallExpr)
-			if !ok || len(call.Args) != 2 {
+			if !ok {
+				return true
+			}
+			if name, ok := call.Fun.(*ast.Ident); ok {
+				sentinels = append(sentinels, pkg.predicateSentinels(name.Name)...)
+				return true
+			}
+			if len(call.Args) != 2 {
 				return true
 			}
 			switch callName(call) {
@@ -907,7 +985,7 @@ func errorChecks(conditions []ast.Expr, imports map[string]string) (sentinels, t
 
 // answersErrorText reports whether a branch body writes x.Error() as the
 // message, not counting a nested branch that checks errors of its own.
-func answersErrorText(body []ast.Stmt, imports map[string]string) bool {
+func answersErrorText(pkg *goPackage, body []ast.Stmt, imports map[string]string) bool {
 	found := false
 	for _, statement := range body {
 		ast.Inspect(statement, func(node ast.Node) bool {
@@ -915,11 +993,11 @@ func answersErrorText(body []ast.Stmt, imports map[string]string) bool {
 			case *ast.FuncLit:
 				return false
 			case *ast.IfStmt:
-				if s, ty := errorChecks([]ast.Expr{typed.Cond}, imports); len(s)+len(ty) > 0 {
+				if s, ty := errorChecks(pkg, []ast.Expr{typed.Cond}, imports); len(s)+len(ty) > 0 {
 					return false
 				}
 			case *ast.CaseClause:
-				if s, ty := errorChecks(typed.List, imports); len(s)+len(ty) > 0 {
+				if s, ty := errorChecks(pkg, typed.List, imports); len(s)+len(ty) > 0 {
 					return false
 				}
 			case *ast.CallExpr:

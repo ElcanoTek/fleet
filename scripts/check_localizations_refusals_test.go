@@ -105,6 +105,14 @@ func TestBackendErrorCatalogKnowsRefusalsFromOutsideTheHandlers(t *testing.T) {
 type knownMessages struct {
 	exact     map[string]bool
 	templates []*regexp.Regexp
+	// formats are the templates again, each slot shaped by its verb, for
+	// translatedWhole.
+	formats []knownFormat
+}
+
+type knownFormat struct {
+	pattern *regexp.Regexp
+	fields  []string
 }
 
 func (k knownMessages) matches(message string) bool {
@@ -145,8 +153,147 @@ func readKnownMessages(t *testing.T, root string) knownMessages {
 			parts[index] = regexp.QuoteMeta(part)
 		}
 		known.templates = append(known.templates, regexp.MustCompile("^"+strings.Join(parts, "(.+)")+"$"))
+		shaped := parts[0]
+		for index, field := range format.Fields {
+			shaped += verbPattern(field) + parts[index+1]
+		}
+		known.formats = append(known.formats, knownFormat{pattern: regexp.MustCompile("^" + shaped + "$"), fields: format.Fields})
 	}
 	return known
+}
+
+// verbPattern is what Go prints for a verb, as the browser reads it
+// (errors.ts fits): digits for %d, one quoted string for %q, and anything
+// for the rest.
+func verbPattern(field string) string {
+	switch {
+	case strings.HasSuffix(field, "d"):
+		return `(-?\d+)`
+	case strings.HasSuffix(field, "q"):
+		return `("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|` + "`[^`]*`" + `|\[.*?\])`
+	default:
+		return `(.+?)`
+	}
+}
+
+var oneToken = regexp.MustCompile(`^\S+$`)
+
+// translatedWhole reports whether the browser shows message wholly in the
+// person's language: an exact known message, or a known template whose every
+// capture is a value the browser keeps as it is (a number, a quoted string,
+// one token such as a setting key or "5m0s") or, for a %v or %w, a message
+// it translates whole in turn. A capture that holds words, such as Go's or a
+// library's text inside "invalid cron expression %q: %s", is shown in
+// English inside a translated sentence, and fails.
+func (k knownMessages) translatedWhole(message string, depth int) bool {
+	if k.exact[message] {
+		return true
+	}
+	if depth == 0 {
+		return false
+	}
+	for _, format := range k.formats {
+		values := format.pattern.FindStringSubmatch(message)
+		if values == nil {
+			continue
+		}
+		whole := true
+		for index, field := range format.fields {
+			value := values[index+1]
+			switch {
+			case strings.HasSuffix(field, "d"), strings.HasSuffix(field, "q"), oneToken.MatchString(value):
+			case field == "%v" || field == "%w":
+				whole = whole && k.translatedWhole(value, depth-1)
+			default:
+				whole = false
+			}
+		}
+		if whole {
+			return true
+		}
+	}
+	return false
+}
+
+// QA #2102 follow-up: a patrol schedule the server refuses came back in
+// Spanish or Portuguese around the cron parser's own English ("expresión
+// cron "61 * * * *" no válida: end of range (61) above maximum (59): 61"),
+// and some of the administrator's patrol and chat refusals were no known
+// message at all. These are the real refusals, built by the code that sends
+// them: every schedule refused in the server's recorded verdicts (the
+// patrol forms, the Launchpad, Settings → Personas and the administrator's
+// schedule edit all reach validateAndComputeNextCron), the same schedules as
+// a persona's suggested patrol, and the refusals the administrator's chat
+// routes answer as they are (isAdminChatRefusal). Each must read wholly in
+// the person's language.
+func TestScheduleRefusalsAreKnownMessages(t *testing.T) {
+	root := repoRoot(t)
+	known := readKnownMessages(t, root)
+
+	var recorded struct {
+		Cases []struct {
+			Name     string `json:"name"`
+			Cron     string `json:"cron"`
+			Timezone string `json:"timezone"`
+			Now      string `json:"now"`
+			Accepted bool   `json:"accepted"`
+			Rule     string `json:"rule"`
+		} `json:"cases"`
+	}
+	readJSON(t, filepath.Join(root, "testdata/contracts/patrol-schedule-rules.json"), &recorded)
+	var refusals []string
+	for _, c := range recorded.Cases {
+		if c.Accepted {
+			continue
+		}
+		now, err := time.Parse(time.RFC3339, c.Now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _, _, err = store.PreviewChatScheduleCron(c.Cron, c.Timezone, now, 1)
+		if err == nil {
+			// The cadence rule looks ahead from now; PreviewChatScheduleCron
+			// is checked at the recorded instant, so a refused case refuses.
+			t.Fatalf("%s: %q in %q was accepted", c.Name, c.Cron, c.Timezone)
+		}
+		refusals = append(refusals, err.Error())
+		if c.Rule == "cadence" {
+			// A persona's patrol is checked from the real now, where the
+			// recorded instant's daylight-saving change may be out of view.
+			continue
+		}
+		// The same schedule as a persona's suggested patrol. Its input is
+		// checked before the store is touched, and the name (checked next)
+		// is not one, so a zero Store serves.
+		_, err = new(store.Store).CreateUserPersona(context.Background(), "a@example.com", store.UserPersonaInput{
+			Name: "not a name", DisplayName: "Desk", Instructions: "Watch the desk.",
+			Patrols: []store.UserPersonaPatrol{{Title: "Desk: EU", Prompt: "Check it.", Cron: c.Cron, Timezone: c.Timezone}},
+		})
+		switch {
+		case errors.Is(err, store.ErrUserPersonaInvalid) && strings.Contains(err.Error(), `patrol "Desk: EU": `):
+			refusals = append(refusals, err.Error())
+		case strings.TrimSpace(c.Timezone) == "" && errors.Is(err, store.ErrUserPersonaInvalid):
+			// A persona's patrol always has a zone (blank is its default),
+			// so a CRON_TZ= prefix never names one: the patrol passed.
+		default:
+			t.Fatalf("%s: persona patrol %q in %q: %v, want the patrol's refusal", c.Name, c.Cron, c.Timezone, err)
+		}
+	}
+	if len(refusals) < 70 {
+		t.Fatalf("only %d schedule refusals built from the recording: inspect it", len(refusals))
+	}
+	for _, refusal := range []error{
+		store.ErrChatScheduleAmbiguous, store.ErrAdminChatAmbiguous, store.ErrAdminChatNotAllowed,
+		store.ErrAdminLockdownKeepsModel, store.ErrAdminNoteEmpty, store.ErrAdminNoteTooLong, store.ErrAdminChatState,
+	} {
+		refusals = append(refusals, refusal.Error())
+	}
+
+	for _, refusal := range refusals {
+		if !known.translatedWhole(refusal, 5) {
+			t.Errorf("%q reaches the screen but is not translated whole: send words of fleet's own (for a cron expression, cronParseRefusal's), run cd web && npm run gen:localizations and translate them", refusal)
+		}
+	}
 }
 
 func readJSON(t *testing.T, path string, into any) {

@@ -122,6 +122,7 @@
     "a field is null; no card field is nullable",
     "a narrowed approval covers this call only; use scope once",
     "a notice is at most 1000 characters",
+    "a pinned note is at most 2000 characters",
     "a prompt with that name already exists",
     "a reason is required: it is recorded and shown in the chat",
     "a shared file with that name already exists in that folder",
@@ -165,6 +166,8 @@
     "change the instructions, the schedule or the status, one at a time",
     "changes must include at least one of pinned, labels",
     "chat administration is not available",
+    "chat id prefix matches more than one chat",
+    "chat schedule id prefix matches more than one schedule",
     "chat schedule is firing; try again in a moment",
     "chat schedule is not active or paused",
     "chat schedule not found",
@@ -386,6 +389,11 @@
     "no vaulted secret from a reference that names no field: ask the user to submit the credential again via show_ui",
     "not a narrowing",
     "not a regular workspace file",
+    "not allowed on this chat",
+    "not allowed on this chat: a Lockdown chat keeps its model",
+    "not allowed on this chat: an administrator can only turn a chat's approvals down to manual; Auto-approve and Autonomous are the owner's own decision",
+    "not allowed on this chat: an archived or Lockdown chat takes no admin messages",
+    "not allowed on this chat: this chat is not in the recycle bin",
     "not found",
     "nothing to change",
     "nothing to change: send prompt (with expect_sha256), cron and/or timezone (with expect_def_version), or status",
@@ -531,6 +539,7 @@
     "the model catalog could not be loaded",
     "the new owner must be a member of the project's team",
     "the new owner's email is required",
+    "the note's text is required",
     "the patrol changed since you opened it; reload and edit again",
     "the patrol's instructions changed since you opened them; reload and edit again",
     "the pinned note changed since you opened it; reload and edit again",
@@ -1815,17 +1824,102 @@
       ]
     },
     {
-      "message": "invalid chat schedule: invalid cron expression {0}: {1}",
+      "message": "invalid chat schedule: invalid cron expression {0}",
       "fields": [
-        "%q",
-        "%s"
+        "%q"
       ]
     },
     {
-      "message": "invalid chat schedule: invalid cron expression {0}: {1}",
+      "message": "invalid chat schedule: invalid cron expression {0}: a cron expression has 5 fields (minute, hour, day of month, month, day of week); this one has {1}",
       "fields": [
         "%q",
-        "%v"
+        "%d"
+      ]
+    },
+    {
+      "message": "invalid chat schedule: invalid cron expression {0}: it isn't a schedule the server knows; use 5 fields, or @hourly, @daily, @weekly, @monthly, @yearly, or @every with a duration such as @every 30m",
+      "fields": [
+        "%q"
+      ]
+    },
+    {
+      "message": "invalid chat schedule: invalid cron expression {0}: the day-of-month field allows {1} to {2}; {3} is out of range",
+      "fields": [
+        "%q",
+        "%d",
+        "%d",
+        "%d"
+      ]
+    },
+    {
+      "message": "invalid chat schedule: invalid cron expression {0}: the day-of-month field has a value the scheduler can't read: {1}",
+      "fields": [
+        "%q",
+        "%q"
+      ]
+    },
+    {
+      "message": "invalid chat schedule: invalid cron expression {0}: the day-of-week field allows {1} to {2}; {3} is out of range",
+      "fields": [
+        "%q",
+        "%d",
+        "%d",
+        "%d"
+      ]
+    },
+    {
+      "message": "invalid chat schedule: invalid cron expression {0}: the day-of-week field has a value the scheduler can't read: {1}",
+      "fields": [
+        "%q",
+        "%q"
+      ]
+    },
+    {
+      "message": "invalid chat schedule: invalid cron expression {0}: the hour field allows {1} to {2}; {3} is out of range",
+      "fields": [
+        "%q",
+        "%d",
+        "%d",
+        "%d"
+      ]
+    },
+    {
+      "message": "invalid chat schedule: invalid cron expression {0}: the hour field has a value the scheduler can't read: {1}",
+      "fields": [
+        "%q",
+        "%q"
+      ]
+    },
+    {
+      "message": "invalid chat schedule: invalid cron expression {0}: the minute field allows {1} to {2}; {3} is out of range",
+      "fields": [
+        "%q",
+        "%d",
+        "%d",
+        "%d"
+      ]
+    },
+    {
+      "message": "invalid chat schedule: invalid cron expression {0}: the minute field has a value the scheduler can't read: {1}",
+      "fields": [
+        "%q",
+        "%q"
+      ]
+    },
+    {
+      "message": "invalid chat schedule: invalid cron expression {0}: the month field allows {1} to {2}; {3} is out of range",
+      "fields": [
+        "%q",
+        "%d",
+        "%d",
+        "%d"
+      ]
+    },
+    {
+      "message": "invalid chat schedule: invalid cron expression {0}: the month field has a value the scheduler can't read: {1}",
+      "fields": [
+        "%q",
+        "%q"
       ]
     },
     {
@@ -2024,11 +2118,115 @@
       ]
     },
     {
-      "message": "invalid persona: patrol {0}: invalid cron expression {1}: {2}",
+      "message": "invalid persona: patrol {0}: invalid cron expression {1}",
+      "fields": [
+        "%q",
+        "%q"
+      ]
+    },
+    {
+      "message": "invalid persona: patrol {0}: invalid cron expression {1}: a cron expression has 5 fields (minute, hour, day of month, month, day of week); this one has {2}",
       "fields": [
         "%q",
         "%q",
-        "%s"
+        "%d"
+      ]
+    },
+    {
+      "message": "invalid persona: patrol {0}: invalid cron expression {1}: it isn't a schedule the server knows; use 5 fields, or @hourly, @daily, @weekly, @monthly, @yearly, or @every with a duration such as @every 30m",
+      "fields": [
+        "%q",
+        "%q"
+      ]
+    },
+    {
+      "message": "invalid persona: patrol {0}: invalid cron expression {1}: the day-of-month field allows {2} to {3}; {4} is out of range",
+      "fields": [
+        "%q",
+        "%q",
+        "%d",
+        "%d",
+        "%d"
+      ]
+    },
+    {
+      "message": "invalid persona: patrol {0}: invalid cron expression {1}: the day-of-month field has a value the scheduler can't read: {2}",
+      "fields": [
+        "%q",
+        "%q",
+        "%q"
+      ]
+    },
+    {
+      "message": "invalid persona: patrol {0}: invalid cron expression {1}: the day-of-week field allows {2} to {3}; {4} is out of range",
+      "fields": [
+        "%q",
+        "%q",
+        "%d",
+        "%d",
+        "%d"
+      ]
+    },
+    {
+      "message": "invalid persona: patrol {0}: invalid cron expression {1}: the day-of-week field has a value the scheduler can't read: {2}",
+      "fields": [
+        "%q",
+        "%q",
+        "%q"
+      ]
+    },
+    {
+      "message": "invalid persona: patrol {0}: invalid cron expression {1}: the hour field allows {2} to {3}; {4} is out of range",
+      "fields": [
+        "%q",
+        "%q",
+        "%d",
+        "%d",
+        "%d"
+      ]
+    },
+    {
+      "message": "invalid persona: patrol {0}: invalid cron expression {1}: the hour field has a value the scheduler can't read: {2}",
+      "fields": [
+        "%q",
+        "%q",
+        "%q"
+      ]
+    },
+    {
+      "message": "invalid persona: patrol {0}: invalid cron expression {1}: the minute field allows {2} to {3}; {4} is out of range",
+      "fields": [
+        "%q",
+        "%q",
+        "%d",
+        "%d",
+        "%d"
+      ]
+    },
+    {
+      "message": "invalid persona: patrol {0}: invalid cron expression {1}: the minute field has a value the scheduler can't read: {2}",
+      "fields": [
+        "%q",
+        "%q",
+        "%q"
+      ]
+    },
+    {
+      "message": "invalid persona: patrol {0}: invalid cron expression {1}: the month field allows {2} to {3}; {4} is out of range",
+      "fields": [
+        "%q",
+        "%q",
+        "%d",
+        "%d",
+        "%d"
+      ]
+    },
+    {
+      "message": "invalid persona: patrol {0}: invalid cron expression {1}: the month field has a value the scheduler can't read: {2}",
+      "fields": [
+        "%q",
+        "%q",
+        "%q"
       ]
     },
     {
