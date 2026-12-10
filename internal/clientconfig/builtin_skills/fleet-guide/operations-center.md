@@ -303,7 +303,8 @@ with an audit reason (rendered as a table on desktop and stacked cards on
 mobile, each with **Inspect** and **Pause** actions); pausing a recurring task
 cancels its future scheduled runs and parks the lineage, and pausing a patrol
 can pin a polite credits/usage-limits note above the user's chat (preserving
-any existing pinned note unless replacement is requested).
+any existing pinned note unless replacement is requested). A paused recurring
+task no longer appears in the scan, and pausing it again changes nothing.
 
 **Download CSV** saves the table for the range and grouping on screen, with a
 TOTAL row, in a file named for the grouping and the first and last UTC day it
