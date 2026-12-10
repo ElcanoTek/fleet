@@ -1210,7 +1210,6 @@ function MS365SetupDialog({
     <DialogShell
       label={tr("Set up Microsoft 365")}
       scrimLabel={tr("Close the Microsoft 365 setup dialog")}
-      layer="rail"
       sheetOnPhone
       onDismiss={onClose}
       className="flex max-h-[90dvh] max-sm:h-[100dvh] max-sm:max-h-[100dvh] max-w-xl flex-col overflow-hidden p-0"
@@ -3435,7 +3434,6 @@ function ConnectionsPageInner() {
         <DialogShell
           label={tr("Included with your workspace")}
           scrimLabel={tr("Close included connections")}
-          layer="rail"
           onDismiss={() => setBundledDialogOpen(false)}
           className="flex max-h-[85dvh] max-w-4xl flex-col p-5"
         >
@@ -3475,7 +3473,6 @@ function ConnectionsPageInner() {
             <DialogShell
               label={tr("Sign in to {0}?", [connectPromptFor.name])}
               scrimLabel={tr("Dismiss the {0} sign-in prompt", [connectPromptFor.name])}
-              layer="rail"
               onDismiss={() => setConnectPromptFor(null)}
               className="max-w-md p-5"
             >
@@ -3515,7 +3512,6 @@ function ConnectionsPageInner() {
             <DialogShell
               label={tr("Connect {0}?", [consentFor.entry.display_name])}
               scrimLabel={tr("Dismiss the {0} connect dialog", [consentFor.entry.display_name])}
-              layer="rail"
               onDismiss={() => setConsentFor(null)}
               className="max-w-md p-5"
             >

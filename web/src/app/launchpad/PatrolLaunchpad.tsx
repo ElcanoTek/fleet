@@ -977,8 +977,6 @@ export function PatrolLaunchpad({ onClose }: { onClose: () => void }) {
       label={tr("Patrol Launchpad")}
       scrimLabel={tr("Close the Patrol Launchpad")}
       onDismiss={close}
-      // Above the rail's overlay drawer (640–900px), which it is opened from.
-      layer="rail"
       testId="patrol-launchpad"
       // On a phone it is a full-height sheet, like the Tools library.
       sheetOnPhone

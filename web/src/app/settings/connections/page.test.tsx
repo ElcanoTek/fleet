@@ -1168,10 +1168,10 @@ describe("ConnectionsPage Microsoft 365 Entra app setup & mobile layout", () => 
     // entrance animation stacking context cannot trap it on mobile.
     expect(container.contains(dialog)).toBe(false);
     expect(document.body.contains(dialog)).toBe(true);
-    // sheetOnPhone + rail layer + mobile full-height sheet classes
+    // sheetOnPhone + dialog layer + mobile full-height sheet classes
     expect(dialog.className).toContain("max-sm:rounded-none");
     expect(dialog.className).toContain("max-sm:h-[100dvh]");
-    expect(dialog.parentElement?.className).toContain("z-[420]");
+    expect(dialog.parentElement?.className).toContain("z-(--layer-dialog)");
     expect(dialog.parentElement?.className).toContain("px-0 sm:px-4");
 
     // Redirect URI wraps on mobile (break-all) and truncates on sm+

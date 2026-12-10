@@ -492,6 +492,36 @@
   --transition-base: var(--motion-base) ease;
   --focus-ring: 0 0 0 2px var(--color-bg), 0 0 0 4px var(--color-accent);
 
+  /* Stacking layers: one order for everything that floats over the page
+     (docs/WEB-UI-RULES.md, "Layers"). Lowest to highest:
+       page      z-1 to z-50: sticky bars, in-page menus and popovers, the
+                 update notice (z-[45]). The settings user editor (z-[400])
+                 and .model-picker-dropdown (1100) sit higher.
+       sidebar   the sidebar where it floats over the page (the phone drawer,
+                 the 640-900px overlay, the drawer over a dashboard); its
+                 scrim one step below it.
+       labels    400-600: tooltips and labels drawn beside the sidebar or the
+                 page (.conv-tooltip, .rail-tip).
+       dialog    DialogShell's "modal" and "stacked", Flag's Dialog,
+                 AlertDialog and Sheet (z-[1100]), and the full-screen
+                 pickers (z-[1200]). The Operations Center's .modal-overlay
+                 (1000) sits just below, above the sidebar, and its
+                 .confirm-overlay (1100) is ordered against it.
+       popover   menus, popovers, selects and tooltips: Menu.tsx and Flag's
+                 Popover, Select, DropdownMenu and Tooltip (z-[1300]), and
+                 DialogShell's "topmost".
+       toast     notices that must stay readable over all of the above.
+     So a dialog or menu is above the sidebar wherever it was opened from,
+     with nothing to opt into. layers.test.ts checks the order of these
+     tokens and of the values it can read (see the test for what it scans);
+     it does not prove every overlay in the app is on it. */
+  --layer-sidebar-scrim: 380;
+  --layer-sidebar: 390;
+  --layer-dialog: 1100;
+  --layer-dialog-stacked: 1110;
+  --layer-popover: 1300;
+  --layer-toast: 2000;
+
   /* Connection picker components (the chat Tools popover and library):
      switch, compact search, small pill, status kicker, group header, match
      highlight, state panels, scrim. Mirrors flag's design-tokens.css
@@ -6315,7 +6345,7 @@ select.mcp-server-picker__account-select {
   grid-template-columns: minmax(0, 1fr);
   gap: 0.5rem;
   justify-items: end;
-  z-index: 2000;
+  z-index: var(--layer-toast);
 }
 .toast {
   max-width: min(24rem, calc(100vw - 2rem));

@@ -381,7 +381,7 @@ export function Menu({
         tabIndex={-1}
         onKeyDown={onMenuKeyDown}
         style={{ position: "fixed", visibility: "hidden" }}
-        className={["z-[400]", SURFACE_CLASS, className ?? ""].join(" ")}
+        className={["z-(--layer-popover)", SURFACE_CLASS, className ?? ""].join(" ")}
       >
         {children}
       </div>
@@ -393,7 +393,7 @@ export function Menu({
           tabIndex={-1}
           onKeyDown={onFlyoutKeyDown}
           style={{ position: "fixed", visibility: "hidden" }}
-          className={["z-[410]", SURFACE_CLASS].join(" ")}
+          className={["z-[calc(var(--layer-popover)+1)]", SURFACE_CLASS].join(" ")}
         >
           {flyout}
         </div>

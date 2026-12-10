@@ -85,9 +85,11 @@ Code highlighting is in-housed (`src/app/chat/ui/highlight/`, see the root
   use these `@flag/*` primitives (`Button`, `Input`, `Textarea`, `NativeSelect`,
   `Switch`, `Checkbox`, `Badge`, `Alert`, `Card`, `Table`, `Tabs`, `Avatar`,
   `Kbd`, `Separator`, …), with overlay z-indices (`z-[1100]` dialogs/sheets,
-  `z-[1300]` floating popovers/menus/selects/tooltips) aligned to fleet's modal
-  stack. Build a base component by hand only when the registry lacks it, then
-  upstream it to Flag.
+  `z-[1300]` floating popovers/menus/selects/tooltips) on fleet's stacking
+  layers: the `--layer-*` tokens in `src/app/globals.css`, where the floating
+  sidebar sits below every dialog and menu (`../docs/WEB-UI-RULES.md`,
+  "Layers"; `src/app/layers.test.ts`). Build a base component by hand only
+  when the registry lacks it, then upstream it to Flag.
 - **Layout and behaviour rules** that came out of the UI audit are in
   [`../docs/WEB-UI-RULES.md`](../docs/WEB-UI-RULES.md); read it before
   touching Markdown rendering, a settings form footer, the phone sidebar's

@@ -164,14 +164,17 @@ describe("DialogShell", () => {
     expect(onOuter).toHaveBeenCalledTimes(1);
   });
 
-  it("paints a stacked dialog above ordinary modal peers", () => {
+  // Every layer is a stacking-layer token at or above the dialog layer, so a
+  // dialog covers the sidebar where it floats over the page, with no layer
+  // to ask for (layers.test.ts keeps the tokens in that order).
+  it("paints every dialog on the dialog layer, a stacked one above its peers", () => {
     const { rerender } = render(
       <DialogShell label="Plain" scrimLabel="Close it" onDismiss={() => {}}>
         <p>Body</p>
       </DialogShell>,
     );
     expect(screen.getByRole("dialog").parentElement?.className).toContain(
-      "z-50",
+      "z-(--layer-dialog)",
     );
     rerender(
       <DialogShell
@@ -184,22 +187,20 @@ describe("DialogShell", () => {
       </DialogShell>,
     );
     expect(screen.getByRole("dialog").parentElement?.className).toContain(
-      "z-[60]",
+      "z-(--layer-dialog-stacked)",
     );
-    // Above the 640–900px overlay rail (z-[380]/z-[390]) and its menus
-    // (z-[400]/z-[410]), for a dialog summoned from the rail.
     rerender(
       <DialogShell
         label="Plain"
         scrimLabel="Close it"
         onDismiss={() => {}}
-        layer="rail"
+        layer="topmost"
       >
         <p>Body</p>
       </DialogShell>,
     );
     expect(screen.getByRole("dialog").parentElement?.className).toContain(
-      "z-[420]",
+      "z-(--layer-popover)",
     );
   });
 

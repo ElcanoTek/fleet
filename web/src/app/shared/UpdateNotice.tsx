@@ -39,7 +39,8 @@ export function UpdateNotice({ appName }: { appName: string }) {
     <div
       role="status"
       data-testid="update-notice"
-      // Above page chrome, below dialogs (DialogShell is z-50) and toasts.
+      // Above page chrome; below the floating sidebar, dialogs and toasts
+      // (the stacking layers in globals.css).
       className="fixed left-1/2 z-[45] flex max-w-[calc(100vw-1rem)] -translate-x-1/2 items-center gap-2 rounded-[var(--radius-lg)] border border-[var(--color-border-strong)] bg-[var(--color-surface-2)] py-1 pl-3 pr-1 text-[0.8125rem] text-[var(--color-text-primary)] shadow-[var(--shadow-md)] motion-safe:animate-pop-up"
       style={{ top: "calc(env(safe-area-inset-top, 0px) + 0.5rem)" }}
     >

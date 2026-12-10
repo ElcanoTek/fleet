@@ -8341,16 +8341,16 @@ export function ChatExperience({
             strip (on a phone it is the drawer, as everywhere). Opened — the
             strip's own expand button, or the header's on a phone — it slides
             in over the board (docs/SIDEBAR.md), with a scrim to dismiss it. It
-            takes the rail overlay's own layers (scrim z-[380], panel z-[390],
-            as NavRail.tsx), below the menus the rail opens (z-[400]/z-[410],
-            Menu.tsx) and its dialogs (DialogShell layer="rail", z-[420]):
-            above those, the account menu and the row menus opened behind it. */}
+            takes the rail overlay's own layers (the sidebar layer and its
+            scrim, as NavRail.tsx), below every menu and dialog the rail opens
+            (the stacking layers in globals.css): above those, the account
+            menu and the row menus opened behind it. */}
         {dashboardActive && sidebarOpen ? (
           <button
             type="button"
             aria-label={tr("Close navigation")}
             data-testid="dashboard-rail-scrim"
-            className="fixed inset-0 z-[380] hidden bg-[var(--color-overlay-strong)] sm:block"
+            className="fixed inset-0 z-(--layer-sidebar-scrim) hidden bg-[var(--color-overlay-strong)] sm:block"
             onClick={() => setSidebarOpen(false)}
           />
         ) : null}
@@ -8362,7 +8362,7 @@ export function ChatExperience({
         <div
           ref={dashboardRailRef}
           data-dashboard-rail-wrapper=""
-          className={dashboardActive && sidebarOpen ? "fixed inset-y-0 left-0 z-[390] flex" : "contents"}
+          className={dashboardActive && sidebarOpen ? "fixed inset-y-0 left-0 z-(--layer-sidebar) flex" : "contents"}
         >
         <ConversationSidebar
           collapse={dashboardActive ? dashboardCollapse : railCollapse}
@@ -8657,11 +8657,13 @@ export function ChatExperience({
         ) : null}
 
         {/* Rail-action error toast — fixed to the viewport (rail mutations can
-            fire from anywhere), auto-dismissed by showRailError's timer. */}
+            fire from anywhere), auto-dismissed by showRailError's timer. On
+            the toast layer, so a failure is readable over the dialog or the
+            sidebar it came from. */}
         {railError ? (
           <div
             role="alert"
-            className="fixed bottom-6 left-1/2 z-[60] -translate-x-1/2 rounded-md border border-[var(--color-border-strong)] bg-[var(--color-surface-2)] px-3 py-1.5 text-[0.8rem] text-[var(--color-text-primary)] shadow-[var(--shadow-md)]"
+            className="fixed bottom-6 left-1/2 z-(--layer-toast) -translate-x-1/2 rounded-md border border-[var(--color-border-strong)] bg-[var(--color-surface-2)] px-3 py-1.5 text-[0.8rem] text-[var(--color-text-primary)] shadow-[var(--shadow-md)]"
           >
             {railError}
           </div>

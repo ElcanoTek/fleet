@@ -455,11 +455,16 @@ export function NavRail({
   const width = collapse.width ?? null;
   return (
     <>
-      {/* Mobile backdrop — taps outside the drawer dismiss it. */}
+      {/* Mobile backdrop — taps outside the drawer dismiss it. Where the
+          sidebar floats over the page (this drawer, the 640–900px overlay
+          below, the drawer over a dashboard) it and its scrim are on the
+          sidebar layer, below every dialog and menu (the stacking layers in
+          globals.css): whatever it opens is drawn above it and takes its own
+          clicks. */}
       <button
         aria-label={tr("Close navigation")}
         className={[
-          "fixed inset-0 z-20 bg-[var(--color-overlay-strong)] backdrop-blur-[2px] transition sm:hidden",
+          "fixed inset-0 z-(--layer-sidebar-scrim) bg-[var(--color-overlay-strong)] backdrop-blur-[2px] transition sm:hidden",
           sidebarOpen ? "block" : "hidden",
         ].join(" ")}
         type="button"
@@ -472,7 +477,7 @@ export function NavRail({
         <button
           aria-label={tr("Close navigation")}
           type="button"
-          className="fixed inset-0 z-[380] hidden bg-[var(--color-overlay-strong)] sm:block"
+          className="fixed inset-0 z-(--layer-sidebar-scrim) hidden bg-[var(--color-overlay-strong)] sm:block"
           onClick={() => setCollapsed(true)}
         />
       ) : null}
@@ -492,7 +497,7 @@ export function NavRail({
           // background-image (the un-hinted arbitrary-value form emits
           // background-color, which drops gradient values); --color-bg
           // underneath keeps the drawer opaque over scrolled content.
-          "rail group/rail fixed inset-y-0 left-0 z-30 flex h-[100dvh] w-[min(20rem,88vw)] flex-col border-r border-[var(--color-border)] bg-[var(--color-bg)] bg-[image:var(--sidebar-surface)] pt-[max(0.6rem,env(safe-area-inset-top))] shadow-[var(--shadow-lg)] backdrop-blur-xl transition-[translate,visibility] duration-base max-sm:overflow-hidden",
+          "rail group/rail fixed inset-y-0 left-0 z-(--layer-sidebar) flex h-[100dvh] w-[min(20rem,88vw)] flex-col border-r border-[var(--color-border)] bg-[var(--color-bg)] bg-[image:var(--sidebar-surface)] pt-[max(0.6rem,env(safe-area-inset-top))] shadow-[var(--shadow-lg)] backdrop-blur-xl transition-[translate,visibility] duration-base max-sm:overflow-hidden",
           // Closed on a phone it is also invisible, not only slid off-screen:
           // an off-screen drawer still took keyboard focus (the first Tab
           // stops on every page were its hidden items) and was still read
@@ -504,10 +509,10 @@ export function NavRail({
           // ≥sm: in-flow sticky column (or the fixed narrow overlay). The
           // rail surface is the semi-transparent --sidebar-surface gradient
           // over the app-wide --gradient-bg on <body>.
-          "sm:z-30 sm:translate-x-0 sm:bg-transparent sm:backdrop-blur-0",
+          "sm:translate-x-0 sm:bg-transparent sm:backdrop-blur-0",
           overlay
-            ? "sm:fixed sm:inset-y-0 sm:left-0 sm:z-[390] sm:shadow-[var(--shadow-md)]"
-            : "sm:sticky sm:top-0 sm:h-screen sm:shadow-none",
+            ? "sm:fixed sm:inset-y-0 sm:left-0 sm:z-(--layer-sidebar) sm:shadow-[var(--shadow-md)]"
+            : "sm:sticky sm:top-0 sm:z-30 sm:h-screen sm:shadow-none",
           // The width the person set (--rail-w), within what the window can
           // spare; 300px until they drag it, growing with their font size.
           collapsed ? "sm:w-[3.75rem]" : "sm:w-[var(--rail-w)]",
