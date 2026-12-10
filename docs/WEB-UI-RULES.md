@@ -196,6 +196,35 @@ and the shared page's background are named there as known). It does not
 see a class list built over several lines or an inline style;
 `DialogShell.test.tsx` pins `DialogShell`'s own layers.
 
+### Landmarks and headings
+
+- A page has one main, and the page shell writes it. Patrols, Guides and
+  Settings have one banner, the `PageTopBar` above their main; on Chat,
+  Background tasks and Analytics the top bar sits inside the main, so those
+  pages have none, which axe allows.
+- A dialog adds no banner, main, contentinfo or complementary landmark. Its
+  title row, footer and panes are `<div>`s, not `<header>`, `<footer>`,
+  `<main>` or `<aside>`. A `<main>` is always a main; a `<header>` or
+  `<footer>` is a banner or contentinfo unless it sits inside a main or a
+  section; an `<aside>` is complementary unless it is unnamed inside a
+  section. A dialog is neither, so the Patrol Launchpad's title row was a
+  second banner over the Patrols page, and the Prompt library and Email
+  templates each a second main over Chat. A screen reader already knows the
+  dialog by its role and its title. Labelled navigation and regions inside a
+  dialog (the Tools library's Categories and Status filters, the Email
+  templates' example) are left as they are.
+  `web/src/app/landmarks.test.ts` lists the files that may write those four
+  elements and why; a dialog is never one.
+- Headings go down one level at a time from the page's h1, the top bar's
+  title. A section of a page is an h2 (Background tasks' Sleeping list was an
+  h3 straight under the h1). A form used on a page and in a dialog takes its
+  level from where it sits: `PatrolForm`'s `headingLevel` is 2 on the Patrols
+  page and 3 under the Patrols & timers dialog's h2. The Guides pages have a
+  second h1, the page's own title under the top bar's "Guides"
+  (`web/src/app/help/page.tsx`, `web/src/app/help/[slug]/page.tsx`): axe
+  allows two h1s, and it is a known gap.
+- axe checks both in `web/e2e/mocked/a11y.spec.ts` (Guard tests, below).
+
 ### Following the end of a chat
 
 `web/src/app/chat/ui/stickToBottom.ts`:
@@ -249,6 +278,15 @@ see a class list built over several lines or an inline style;
   dialog's own; it clicks Delete in "Delete chat?" (at those widths, on a
   phone and over a dashboard) and Delete all in "Delete all temporary
   chats?" and waits for the request.
+- `web/src/app/landmarks.test.ts`: only the files it lists (page shells,
+  and headers and footers that only render inside a main or a section) write
+  `<header>`, `<footer>`, `<main>` or `<aside>`, each as many times as listed;
+  a dialog is never one. `web/e2e/mocked/a11y.spec.ts` runs axe's landmark
+  and heading rules (best-practice: one main, at most one banner and
+  contentinfo, no landmark of those or complementary inside another, unique
+  names, nothing outside a landmark, an h1, no skipped heading level) with
+  the WCAG ones, on its pages and with the Launchpad and the Prompt library
+  open over a page.
 - `web/e2e/mocked/table-pinned-column.spec.ts`: every pinned table above at
   390, 768, 1280 and 1920px, in English, Spanish and Portuguese, with short
   and long names; scrolled to its end, the pinned header and cells sit at the

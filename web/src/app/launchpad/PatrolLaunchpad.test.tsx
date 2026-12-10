@@ -512,8 +512,8 @@ describe("PatrolLaunchpad", () => {
     await screen.findByTestId("launchpad-launching");
     const [closeButton, ...scrims] = screen
       .getAllByRole("button", { name: "Close the Patrol Launchpad" })
-      .sort((a) => (a.closest("header") ? -1 : 1)) as HTMLButtonElement[];
-    expect(closeButton.closest("header")).not.toBeNull();
+      .sort((a) => (a.closest('[role="dialog"]') ? -1 : 1)) as HTMLButtonElement[];
+    expect(closeButton.closest('[role="dialog"]')).not.toBeNull();
     expect(closeButton.disabled).toBe(true);
     for (const scrim of scrims) fireEvent.click(scrim);
     fireEvent.keyDown(document, { key: "Escape" });

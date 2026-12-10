@@ -578,6 +578,7 @@ function PatrolCard({
           <PatrolForm
             mode="edit"
             patrolOnly
+            headingLevel={2}
             schedule={asSchedule({ ...patrol, prompt: detail.patrol.prompt })}
             approvalMode={patrol.approval_mode ?? "manual"}
             showApprovalMode={canSetMode}
@@ -746,6 +747,7 @@ function NewPatrolForm({
     <PatrolForm
       mode="new"
       patrolOnly
+      headingLevel={2}
       approvalMode="auto"
       onRequireAutonomousAccept={requireAutonomousAccept}
       canCancel={canCancel}

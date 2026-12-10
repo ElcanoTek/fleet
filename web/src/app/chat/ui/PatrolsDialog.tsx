@@ -209,8 +209,12 @@ export function PatrolForm({
   headingAction,
   intro,
   ready = true,
+  headingLevel = 3,
 }: {
   mode: "new" | "edit";
+  /** The form's heading level where it sits: 3 under this dialog's title,
+   *  2 on the Patrols page, straight under the page's h1. */
+  headingLevel?: 2 | 3;
   /** The Patrols page's form: a recurring patrol only (no one-shot timers),
    *  starting from an empty task. */
   patrolOnly?: boolean;
@@ -234,6 +238,7 @@ export function PatrolForm({
   onSubmit: (values: PatrolFormValues) => Outcome;
 }) {
   const isEdit = mode === "edit";
+  const Heading = headingLevel === 2 ? "h2" : "h3";
   const [start] = useState(() => formStartFor(schedule));
   const [presetId, setPresetId] = useState<PresetId>(start.presetId);
   const [customCron, setCustomCron] = useState(start.customCron);
@@ -367,9 +372,9 @@ export function PatrolForm({
         <span aria-hidden="true" className="picker-icon-tile size-7 shrink-0">
           <Icon name={isEdit ? "edit" : "plus"} className="size-3.5" />
         </span>
-        <h3 className="m-0 min-w-0 flex-1 text-[0.9375rem] font-semibold text-[var(--color-text-primary)]">
+        <Heading className="m-0 min-w-0 flex-1 text-[0.9375rem] font-semibold text-[var(--color-text-primary)]">
           {isEdit ? tr("Edit patrol") : patrolOnly ? tr("New patrol") : tr("New patrol or timer")}
-        </h3>
+        </Heading>
         {headingAction}
       </div>
 
@@ -776,7 +781,7 @@ export function PatrolsDialog({
         data-testid="patrols-dialog"
         className="picker-modal relative z-10 outline-none sm:max-w-[37.5rem] sm:[max-height:min(52rem,calc(100dvh-4rem))]"
       >
-        <header className="picker-modal__head items-start gap-3.5 border-b border-[var(--color-divider)] !pb-4 sm:!pl-6">
+        <div className="picker-modal__head items-start gap-3.5 border-b border-[var(--color-divider)] !pb-4 sm:!pl-6">
           <span aria-hidden="true" className="picker-icon-tile size-10 shrink-0">
             <Icon name="clock" className="size-5" />
           </span>
@@ -789,7 +794,7 @@ export function PatrolsDialog({
             </p>
           </div>
           <CloseButton label={tr("Close patrols")} onClick={onClose} className="any-pointer-coarse:size-11" />
-        </header>
+        </div>
 
         <div className="picker-modal__body grid content-start gap-5 sm:!px-6 sm:!pt-5 sm:!pb-6">
           {error ? (

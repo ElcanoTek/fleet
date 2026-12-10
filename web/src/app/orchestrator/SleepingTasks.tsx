@@ -41,7 +41,7 @@ export function SleepingTasks({ onOpen, refreshKey }: SleepingTasksProps) {
   return (
     <div className="sleeping-tasks" data-testid="sleeping-tasks" role="region" aria-label={tr("Sleeping tasks")}>
       <div className="sleeping-tasks-head">
-        <h3>{tr("Sleeping")}</h3>
+        <h2>{tr("Sleeping")}</h2>
         <Badge variant="outline" className="sleeping-tasks-count" data-testid="sleeping-tasks-count">
           {total}
         </Badge>

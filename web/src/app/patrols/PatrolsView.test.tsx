@@ -492,6 +492,17 @@ describe("the Patrols page", () => {
     expect(screen.getByRole("button", { name: "Start patrol" })).toBeInTheDocument();
   });
 
+  it("its forms are headed one level under the page's title, with no level skipped", async () => {
+    // The page's title is its h1 (PageTopBar); the same form in the chat's
+    // Patrols & timers dialog sits under that dialog's h2 and keeps its h3.
+    render(<Page startAdding />);
+    await waitFor(() => expect(screen.getAllByTestId("patrol-card")).toHaveLength(3));
+    expect(screen.getByRole("heading", { name: "New patrol" })).toHaveProperty("tagName", "H2");
+    expand("pt-1");
+    fireEvent.click(await within(card("pt-1")).findByTestId("patrol-edit"));
+    expect(await screen.findByRole("heading", { name: "Edit patrol" })).toHaveProperty("tagName", "H2");
+  });
+
   it('"could not load" is never shown as "you have none"', async () => {
     list = "fail";
     render(<Page />);

@@ -127,7 +127,7 @@ export function MemoryManagerDialog({
         data-testid="memory-manager-dialog"
         className="picker-modal relative z-10 outline-none sm:max-w-[40rem]"
       >
-        <header className="picker-modal__head">
+        <div className="picker-modal__head">
           <span aria-hidden="true" className="picker-icon-tile shrink-0">
             <Icon name="brain" className="size-4" />
           </span>
@@ -152,7 +152,7 @@ export function MemoryManagerDialog({
             onClick={() => setMemoryManagerOpen(false)}
             className="any-pointer-coarse:size-11"
           />
-        </header>
+        </div>
 
         <div className="picker-modal__rail">
           {activeProjectForMemory ? (
@@ -423,7 +423,7 @@ export function MemoryManagerDialog({
           </div>
         )}
 
-        <footer className="picker-modal__foot">
+        <div className="picker-modal__foot">
           <span className="min-w-0 truncate text-[0.75rem] text-[var(--color-text-subtle)]">
             {tr(memories.length === 1 ? "{0} memory saved" : "{0} memories saved", [memories.length])}
           </span>
@@ -431,7 +431,7 @@ export function MemoryManagerDialog({
             {tr("Manage in Settings")}
             <Icon name="external-link" className="size-3" />
           </a>
-        </footer>
+        </div>
       </div>
     </div>
   );
@@ -474,7 +474,7 @@ export function MemoryPromoteDialog({
         aria-label={tr("Move to team learnings")}
         className="picker-modal relative z-10 outline-none sm:max-w-[26rem]"
       >
-        <header className="picker-modal__head">
+        <div className="picker-modal__head">
           <span aria-hidden="true" className="picker-icon-tile shrink-0">
             <Icon name="folder" className="size-4" />
           </span>
@@ -489,7 +489,7 @@ export function MemoryPromoteDialog({
             onClick={onCancel}
             className="any-pointer-coarse:size-11"
           />
-        </header>
+        </div>
         <div className="picker-modal__body grid content-start gap-1.5">
           {teamSharedProjects.map((p) => (
             <button
@@ -507,14 +507,14 @@ export function MemoryPromoteDialog({
             </button>
           ))}
         </div>
-        <footer className="picker-modal__foot justify-end">
+        <div className="picker-modal__foot justify-end">
           <button
             type="button"
             className="btn btn-ghost btn-sm"
             onClick={onCancel}
           >
             {tr("Cancel")}</button>
-        </footer>
+        </div>
       </div>
     </div>
   );

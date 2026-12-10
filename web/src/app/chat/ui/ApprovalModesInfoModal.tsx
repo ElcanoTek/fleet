@@ -35,7 +35,7 @@ export function ApprovalModesInfoModal({
       testId="approval-modes-info-modal"
       className="flex max-w-[30rem] flex-col overflow-hidden"
     >
-      <header className="flex items-start gap-3 border-b border-[var(--color-border)] bg-[var(--gradient-surface-panel)] px-5 py-4">
+      <div className="flex items-start gap-3 border-b border-[var(--color-border)] bg-[var(--gradient-surface-panel)] px-5 py-4">
         <span
           aria-hidden="true"
           className="flex size-9 shrink-0 items-center justify-center rounded-[var(--radius-md)] border border-[var(--color-border-strong)] bg-[var(--color-surface-2)] text-[var(--color-primary)]"
@@ -60,7 +60,7 @@ export function ApprovalModesInfoModal({
           label={tr("Close approval modes info")}
           onClick={onClose}
         />
-      </header>
+      </div>
 
       <div className="grid gap-2.5 px-5 py-4 text-[0.8125rem] leading-relaxed">
         <div className="rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-surface-2)] p-3">
@@ -94,7 +94,7 @@ export function ApprovalModesInfoModal({
         </div>
       </div>
 
-      <footer className="flex items-center justify-end border-t border-[var(--color-border)] px-5 py-3">
+      <div className="flex items-center justify-end border-t border-[var(--color-border)] px-5 py-3">
         <Button
           ref={closeBtnRef}
           type="button"
@@ -105,7 +105,7 @@ export function ApprovalModesInfoModal({
         >
           {tr("Got it")}
         </Button>
-      </footer>
+      </div>
     </DialogShell>
   );
 

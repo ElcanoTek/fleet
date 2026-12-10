@@ -64,4 +64,12 @@ describe("SleepingTasks", () => {
     await waitFor(() => expect(tasks).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(screen.queryByTestId("sleeping-tasks")).toBeNull());
   });
+
+  it("is headed as a section of the page, one level under its title like Recent Tasks", async () => {
+    // It sits above the task table, straight under the page's h1: an h3
+    // here skipped a level in the page's outline.
+    tasks.mockResolvedValue({ data: [sleeper("a")], total: 1 });
+    render(<SleepingTasks onOpen={() => {}} />);
+    expect(await screen.findByRole("heading", { name: "Sleeping" })).toHaveProperty("tagName", "H2");
+  });
 });
