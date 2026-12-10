@@ -33,9 +33,14 @@ type adminStats struct {
 // TaskOutlierStat is one high-spend, high-token, high-iteration, or failing
 // background task surfaced on /analytics.
 type TaskOutlierStat struct {
-	TaskID           string  `json:"task_id"`
-	Title            string  `json:"title"`
-	OwnerEmail       string  `json:"owner_email"`
+	TaskID     string `json:"task_id"`
+	Title      string `json:"title"`
+	OwnerEmail string `json:"owner_email"`
+	// OwnerDeleted marks a task whose creator id no account has now —
+	// normally a deleted account's (docs/USAGE-ANALYTICS.md names the
+	// import and identity-merge exceptions): its OwnerEmail is empty, and it
+	// is not a task with no account.
+	OwnerDeleted     bool    `json:"owner_deleted,omitempty"`
 	Status           string  `json:"status"`
 	Model            string  `json:"model"`
 	Recurrence       string  `json:"recurrence,omitempty"`

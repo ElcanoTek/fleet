@@ -183,6 +183,10 @@ describe("UsagePanel (#601)", () => {
           }),
           bucket({ key: goneID, label: "(deleted account)", principal_deleted: true, cost_usd: 0.5, task_iterations: 1 }),
           bucket({ key: "dave@example.com", label: "(deleted account)", principal_deleted: true, cost_usd: 0.25, task_iterations: 1 }),
+          // An address that never had an account (a webhook's chats) is not
+          // a deleted one. The mark comes from the flag (the UI translates
+          // it), not from the server's English label, so it shows without one.
+          bucket({ key: "hook@example.com", principal_missing: true, cost_usd: 0.125, chat_turns: 1 }),
         ],
       }),
     );
@@ -193,6 +197,7 @@ describe("UsagePanel (#601)", () => {
       "alice@example.com",
       `(deleted account) · ${goneID}`,
       "(deleted account) · dave@example.com",
+      "(no account) · hook@example.com",
     ]);
     // The cache measure names its bars the same way, including the rows whose
     // cache was not recorded (task-only spend).
@@ -202,6 +207,7 @@ describe("UsagePanel (#601)", () => {
       "alice@example.com: 40.0%",
       `(deleted account) · ${goneID}: cache not recorded`,
       "(deleted account) · dave@example.com: cache not recorded",
+      "(no account) · hook@example.com: cache not recorded",
     ]);
   });
 
@@ -521,13 +527,31 @@ describe("UsagePanel (#601)", () => {
       principal_label: "(deleted account)",
       principal_deleted: true,
     };
-    budgets.mockResolvedValue({ budgets: [row, keyRow, goneKeyRow, goneUserRow] });
+    // A budget naming a key_id or address nothing says ever existed (saved
+    // before principals were checked) is marked as such, not as deleted. The
+    // mark follows the flag, so it shows without the server's English label.
+    const neverKeyRow: BudgetStatus = {
+      ...row,
+      id: "budget-5",
+      scope: "key",
+      principal_id: "key_never",
+      principal_missing: true,
+    };
+    const neverUserRow: BudgetStatus = {
+      ...row,
+      id: "budget-6",
+      principal_id: "never@example.com",
+      principal_missing: true,
+    };
+    budgets.mockResolvedValue({ budgets: [row, keyRow, goneKeyRow, goneUserRow, neverKeyRow, neverUserRow] });
     render(<UsagePanel />);
     await screen.findByTestId("budgets-table");
     expect(screen.getByText("alice@example.com")).toBeTruthy();
     expect(screen.getByText("ci · key_live")).toBeTruthy();
     expect(screen.getByText("(deleted key) · key_gone")).toBeTruthy();
     expect(screen.getByText("(deleted account) · dave@example.com")).toBeTruthy();
+    expect(screen.getByText("(no such key) · key_never")).toBeTruthy();
+    expect(screen.getByText("(no account) · never@example.com")).toBeTruthy();
     fireEvent.click(screen.getAllByTestId("budget-delete")[0]);
     await waitFor(() => expect(deleteBudget).toHaveBeenCalledWith("budget-1"));
   });

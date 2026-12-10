@@ -134,12 +134,21 @@ type BudgetStatus struct {
 	EffectiveHardTokens *int64    `json:"effective_hard_tokens,omitempty"`
 	SoftAlerted         bool      `json:"soft_alerted"`
 	// PrincipalLabel names PrincipalID when the id alone does not say who it
-	// is (#2105 QA): a key budget's key name, or the English mark "(deleted
-	// key)" / "(deleted account)" when the key or account no longer exists,
-	// with PrincipalDeleted set. Empty for a live account (its email is the
-	// principal) and when the lookup could not run.
+	// is (#2105 QA): a key budget's key name (a revoked key keeps its name),
+	// or, when the key store has no such key_id or no account has the user
+	// budget's email, an English mark: "(deleted key)" / "(deleted account)"
+	// with PrincipalDeleted set when the key store recorded its deletion or,
+	// for a key, a task or task iteration names it as its creating key;
+	// "(no such key)" / "(no account)" with PrincipalMissing set otherwise —
+	// no deletion of it is known, and it may never have existed. A user
+	// budget's email is compared as saved, as the gate matches it, so one
+	// saved under a live account's email in another form binds to no account
+	// and is missing. Empty for a budget saved under a live account's email
+	// (the email is the principal) and when the lookup could not run
+	// (handlers.labelBudgetPrincipals).
 	PrincipalLabel   string `json:"principal_label,omitempty"`
 	PrincipalDeleted bool   `json:"principal_deleted,omitempty"`
+	PrincipalMissing bool   `json:"principal_missing,omitempty"`
 }
 
 // BudgetPrincipals names the principals one task-create carries, so the budget

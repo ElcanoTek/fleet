@@ -38,6 +38,21 @@ const BUDGET_STATE = {
   ok: t("ok"), alerted: t("alerted"), exhausted: t("exhausted"),
 } satisfies Record<BudgetState, string>;
 
+// A principal (an API key or an account) that nothing has now (#2105 QA):
+// "deleted" when it is known to have existed (the server's
+// principal_deleted), "missing" when nothing says it ever did
+// (principal_missing): an address no account has and no deletion is
+// recorded under, a budget's key_id with no sign it ever existed. A row is
+// "deleted" only on evidence, so the second kind has its own mark.
+export const GONE_PRINCIPAL_STATES = ["deleted", "missing"] as const;
+export type GonePrincipalState = (typeof GONE_PRINCIPAL_STATES)[number];
+export const PRINCIPAL_KINDS = ["key", "account"] as const;
+export type PrincipalKind = (typeof PRINCIPAL_KINDS)[number];
+const GONE_PRINCIPAL = {
+  key: { deleted: t("(deleted key)"), missing: t("(no such key)") },
+  account: { deleted: t("(deleted account)"), missing: t("(no account)") },
+} satisfies Record<PrincipalKind, Record<GonePrincipalState, string>>;
+
 function label(labels: Readonly<Record<string, string>>, value: string): string {
   return Object.hasOwn(labels, value) ? labels[value] : value;
 }
@@ -52,3 +67,4 @@ export const messageRoleLabel = (value: string): string => label(MESSAGE_ROLE, v
 export const usageSourceLabel = (value: string): string => label(USAGE_SOURCE, value);
 export const engagementTierLabel = (tier: EngagementTier): string => ENGAGEMENT_TIER[tier];
 export const budgetStateLabel = (state: BudgetState): string => BUDGET_STATE[state];
+export const gonePrincipalLabel = (kind: PrincipalKind, state: GonePrincipalState): string => GONE_PRINCIPAL[kind][state];

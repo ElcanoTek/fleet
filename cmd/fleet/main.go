@@ -2297,19 +2297,10 @@ func taskOutlierProvider(schedStorage *storage.Storage) func(ctx context.Context
 		}
 		out := make([]httpapi.TaskOutlierStat, 0, len(rows))
 		for _, r := range rows {
-			out = append(out, httpapi.TaskOutlierStat{
-				TaskID:           r.TaskID,
-				Title:            r.Title,
-				OwnerEmail:       r.OwnerEmail,
-				Status:           r.Status,
-				Model:            r.Model,
-				Recurrence:       r.Recurrence,
-				Iterations:       r.Iterations,
-				PromptTokens:     r.PromptTokens,
-				CompletionTokens: r.CompletionTokens,
-				CostUSD:          r.CostUSD,
-				ErrorMessage:     r.ErrorMessage,
-			})
+			// A conversion, not a field-by-field copy: the two types must keep
+			// the same fields, so one added to the row (owner_deleted, #2105)
+			// cannot be dropped on its way to the page.
+			out = append(out, httpapi.TaskOutlierStat(r))
 		}
 		return out, nil
 	}

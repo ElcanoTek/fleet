@@ -260,12 +260,18 @@ key's name before its key ID. A row whose API key or account has since been
 deleted starts with **(deleted key)** or **(deleted account)**, followed by
 the key ID, the account's ID or its email: what it spent still counts. A
 deleted account can show twice, once for its tasks (under its ID) and once for
-its chats (under its email). **Team Adoption** marks a deleted account's rows
-the same way. On **Team Adoption**, spend with no account, such as a task
-created with an API key, and a deleted account's spend count in the tokens and
-spend but never as an active user, on the **Active users** tile (so its
-adoption percentage never passes 100%) or in **Active users per day**; their
-rows show **—** under **Engagement**, and notes under the table say why. **Settings → Admin** also has a
+its chats (under its email). A row for an email with no account starts with
+**(no account)** instead when Fleet cannot tell that an account under it was
+deleted: for example, chats a webhook opens for an address that never signed
+up, or the chats of an account deleted by an older version of Fleet that did
+not yet keep track of deletions. **Team Adoption** marks these rows the
+same way, and **Problem Chats & Friction** shows **(deleted account)** as the
+owner of a task whose owner's account was deleted. On **Team Adoption**, spend
+with no account, such as a task created with an API key, and the spend of a
+deleted account or of an email with no account count in the tokens and spend
+but never as an active user, on the **Active users** tile (so its adoption
+percentage never passes 100%) or in **Active users per day**; their rows show
+**—** under **Engagement**, and notes under the table say why. **Settings → Admin** also has a
 **Prompt cache efficiency** panel by date and by user, and a **Task sweep**
 page (**Settings → Admin → Task sweep**) that runs a read-only 14-day scan of
 active chat patrols and recurring scheduled tasks to flag failing,
@@ -295,6 +301,13 @@ with a message saying why, when no account has that email, or when the key
 does not exist, is revoked or expired, or cannot create tasks. The table shows
 a key budget's key name before its key ID, and marks a budget whose key or
 account has since been deleted with **(deleted key)** or **(deleted account)**.
+A budget naming a key that no longer exists, or an email no account has, shows
+**(no such key)** or **(no account)** instead when Fleet cannot tell that it
+was deleted: for example, a budget saved by an older version of Fleet before it
+checked, or one whose key an older version deleted before the key had created
+any task. A user budget saved by an older version of Fleet under an account's
+email in different capitals applies to no account, so it shows
+**(no account)** too.
 There is no edit button: saving a budget for
 the same person or key and window replaces the old one and re-arms its alert.
 

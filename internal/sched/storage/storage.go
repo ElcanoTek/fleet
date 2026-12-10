@@ -2052,6 +2052,12 @@ func (s *Storage) ListBudgets(ctx context.Context) ([]models.Budget, error) {
 	return s.db.ListBudgets(ctx)
 }
 
+// MeteredKeyIDs reports which of keyIDs a task or task iteration names as its
+// creating key. See db.MeteredKeyIDs.
+func (s *Storage) MeteredKeyIDs(ctx context.Context, keyIDs []string) (map[string]bool, error) {
+	return s.db.MeteredKeyIDs(ctx, keyIDs)
+}
+
 // BudgetsFor returns the budgets matching a create's principals (#601 part 2).
 // See db.BudgetsFor.
 func (s *Storage) BudgetsFor(ctx context.Context, user, key string) ([]models.Budget, error) {

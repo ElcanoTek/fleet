@@ -668,8 +668,9 @@ components:
         persist a cached-token count).
       properties:
         key: { type: string }
-        label: { type: string, description: "Human-friendly name when one exists: the project name (group_by=project) or the API key's name (group_by=key). For a principal that no longer exists it is \"(deleted key)\" (group_by=key: the key store has no such key_id) or \"(deleted account)\" (group_by=user: the account id a deleted account's task spend falls back to, or the email its chat spend stays under), with principal_deleted set. key stays the raw id." }
-        principal_deleted: { type: boolean, description: "True when the bucket's API key (group_by=key) or account (group_by=user) no longer exists. Omitted otherwise." }
+        label: { type: string, description: "Human-friendly name when one exists: the project name (group_by=project) or the API key's name (group_by=key). For a principal that was deleted it is \"(deleted key)\" (group_by=key: the key store has no such key_id, and a metered key_id was a key) or \"(deleted account)\" (group_by=user: the account id a deleted account's task spend falls back to, or an email the key store recorded an account deletion under), with principal_deleted set. A user bucket under an address no account has, and none is recorded as deleted under, is \"(no account)\" with principal_missing set: it may never have had an account (a webhook trigger's notify_user), or lost it before deletions were recorded. key stays the raw id." }
+        principal_deleted: { type: boolean, description: "True when the bucket's API key (group_by=key) or account (group_by=user) existed and was deleted. Omitted otherwise." }
+        principal_missing: { type: boolean, description: "True when no account has the bucket's address (group_by=user) and nothing records that one was deleted under it. Never set with principal_deleted. Omitted otherwise." }
         cost_usd: { type: number }
         prompt_tokens: { type: integer }
         completion_tokens: { type: integer }
@@ -726,15 +727,19 @@ components:
         (prompt+completion per day, index-aligned to the report's `days`).
         The empty `user` collects spend with no account, such as a task
         created with an API key — listed so no spend disappears,
-        never counted as an active user. A user whose account no longer
-        exists (its task spend under the account id, its chat spend under its
-        email) carries `label` "(deleted account)" and `principal_deleted`,
-        and is likewise listed and totaled but never counted as an active
-        user.
+        never counted as an active user. A user whose account was deleted
+        (its task spend under the account id, its chat spend under an email
+        the key store recorded the deletion under) carries `label` "(deleted
+        account)" and `principal_deleted`; an address no account has and none
+        is recorded as deleted under (a webhook trigger's notify_user that
+        never signed up) carries `label` "(no account)" and
+        `principal_missing`. Both are listed and totaled but never counted as
+        an active user.
       properties:
         user: { type: string }
-        label: { type: string, description: "\"(deleted account)\" when the account no longer exists; omitted otherwise." }
-        principal_deleted: { type: boolean, description: "True when no account has this email or id any more. Omitted otherwise." }
+        label: { type: string, description: "\"(deleted account)\" when the account was deleted, \"(no account)\" when no account has this address and none is recorded as deleted under it; omitted otherwise." }
+        principal_deleted: { type: boolean, description: "True when the account under this id or email existed and was deleted. Omitted otherwise." }
+        principal_missing: { type: boolean, description: "True when no account has this address and nothing records that one was deleted under it. Never set with principal_deleted. Omitted otherwise." }
         cost_usd: { type: number }
         task_cost_usd: { type: number }
         chat_cost_usd: { type: number }
@@ -766,9 +771,9 @@ components:
         One day of the adoption trend: merged cost, prompt+completion tokens,
         work units (task iterations + chat turns), and active users: people
         with an account, as the totals count them. Neither the empty `user`
-        (spend with no account) nor a deleted account's rows are ever an
-        active user; their spend still counts in the day's cost, tokens and
-        actions.
+        (spend with no account), a deleted account's rows nor an address
+        with no account are ever an active user; their spend still counts in
+        the day's cost, tokens and actions.
       properties:
         day: { type: string }
         cost_usd: { type: number }
@@ -783,8 +788,8 @@ components:
         accounts roster isn't wired — check `sources` for "accounts" to tell
         that apart from an empty roster. The headcounts (`active_users`,
         `prev_active_users`, `new_active_users`) count people with an
-        account, never the empty user or a deleted account, so
-        `active_users` never exceeds `registered_users`.
+        account, never the empty user, a deleted account or an address with
+        no account, so `active_users` never exceeds `registered_users`.
       properties:
         active_users: { type: integer }
         prev_active_users: { type: integer }
@@ -876,8 +881,9 @@ components:
         effective_hard_usd: { type: number }
         effective_hard_tokens: { type: integer }
         soft_alerted: { type: boolean }
-        principal_label: { type: string, description: "Names principal_id when the id alone does not: a key budget's key name, or \"(deleted key)\" / \"(deleted account)\" when the key or account no longer exists (with principal_deleted set). Omitted for a live account (its email is the principal) and when the lookup could not run." }
-        principal_deleted: { type: boolean, description: "True when the budget's key or account no longer exists. Omitted otherwise." }
+        principal_label: { type: string, description: "Names principal_id when the id alone does not: a key budget's key name (a revoked key keeps its name) or, when the key store has no such key_id or no account has a user budget's email, \"(deleted key)\" / \"(deleted account)\" if the key store recorded its deletion or, for a key, a task or task iteration names it as its creating key (with principal_deleted set), and \"(no such key)\" / \"(no account)\" otherwise (with principal_missing set: no deletion of it is known, and it may never have existed). A user budget's email is compared as saved, as the budget gate matches it, so one saved under a live account's email in another form binds to no account and is marked missing. Omitted for a budget saved under a live account's email (the email is the principal) and when the lookup could not run." }
+        principal_deleted: { type: boolean, description: "True when the budget's key or account existed and was deleted. Omitted otherwise." }
+        principal_missing: { type: boolean, description: "True when the key store has no such key_id, or no account has the user budget's email as saved, and no deletion of it is known: no recorded deletion and, for a key, no task or task iteration created with it. This includes a user budget saved under a live account's email in another form (see principal_label). Never set with principal_deleted. Omitted otherwise." }
       required: [id, scope, principal_id, window, created_at, updated_at, window_start, window_end, spend_usd, spend_tokens, soft_alerted]
 
   responses:

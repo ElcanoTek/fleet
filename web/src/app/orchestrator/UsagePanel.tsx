@@ -104,8 +104,8 @@ function bucketDisplayName(b: UsageBucket, groupBy: UsageGroupBy): string {
     }
   }
   if (groupBy === "project" && b.label) return b.label;
-  if (groupBy === "key") return principalName(b.key, "key", b.label, b.principal_deleted);
-  if (groupBy === "user") return principalName(b.key, "account", b.label, b.principal_deleted);
+  if (groupBy === "key") return principalName(b.key, "key", b.label, b);
+  if (groupBy === "user") return principalName(b.key, "account", b.label, b);
   return b.key;
 }
 
@@ -507,11 +507,12 @@ function BudgetsSection() {
 }
 
 // budgetPrincipalName names a budget's principal (#2105 QA): a key budget's
-// key name beside its key_id, and a key or account that no longer exists
-// marked as deleted. A live account's principal is its email, shown as is.
+// key name beside its key_id, and a key or account nothing has now marked as
+// deleted or, when nothing says it was, as missing. A live account's
+// principal is its email, shown as is.
 function budgetPrincipalName(b: BudgetStatus): string {
-  if (b.scope === "key") return principalName(b.principal_id, "key", b.principal_label, b.principal_deleted);
-  if (b.scope === "user") return principalName(b.principal_id, "account", b.principal_label, b.principal_deleted);
+  if (b.scope === "key") return principalName(b.principal_id, "key", b.principal_label, b);
+  if (b.scope === "user") return principalName(b.principal_id, "account", b.principal_label, b);
   return b.principal_id;
 }
 

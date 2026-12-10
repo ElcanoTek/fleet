@@ -193,8 +193,16 @@ type Manager struct {
 	// under it was last deleted (unix seconds): a user key minted before then
 	// that still names no account was that account's, and is never bound to
 	// another one (boundAcrossDeletion). Kept in the key file
-	// ("deleted_emails"), so every process sees it.
+	// ("deleted_emails"), so every process sees it. The usage reports read
+	// it too (DeletedAccountEmails): it is the record that an address held an
+	// account that was deleted, where the database keeps nothing of it.
 	deletedEmails map[string]int64
+	// deletedKeys records, per key_id, when the key was deleted (unix
+	// seconds) by DeleteKey or DeleteUserKeys. A deleted key leaves the store
+	// outright, so this is what tells a budget naming a key_id no key has now
+	// whether a key with that id was deleted, or none was ever recorded
+	// (DeletedKeyIDs, #2105 QA). Kept in the key file ("deleted_keys").
+	deletedKeys map[string]int64
 }
 
 // NewManager creates a new API key manager.
@@ -282,25 +290,32 @@ func (m *Manager) load() error {
 	if err != nil {
 		return err
 	}
-	keys, deleted, err := parseKeyFile(data)
+	f, err := parseKeyFile(data)
 	if err != nil {
 		return err
 	}
-	m.adoptLocked(keys)
-	m.deletedEmails = deleted
+	m.adoptFileLocked(f)
 	m.stampLocked(data)
 	return nil
 }
 
+// keyFile is api_keys.json decoded: its keys and its deletion markers.
+type keyFile struct {
+	keys          []APIKey
+	deletedEmails map[string]int64 // Manager.deletedEmails
+	deletedKeys   map[string]int64 // Manager.deletedKeys
+}
+
 // parseKeyFile decodes api_keys.json — its keys (a malformed record is
-// skipped) and its deletion markers (Manager.deletedEmails).
-func parseKeyFile(data []byte) ([]APIKey, map[string]int64, error) {
+// skipped) and its deletion markers (Manager.deletedEmails, deletedKeys).
+func parseKeyFile(data []byte) (keyFile, error) {
 	var fileData struct {
 		Keys          []json.RawMessage `json:"keys"`
 		DeletedEmails map[string]int64  `json:"deleted_emails"`
+		DeletedKeys   map[string]int64  `json:"deleted_keys"`
 	}
 	if err := json.Unmarshal(data, &fileData); err != nil {
-		return nil, nil, fmt.Errorf("failed to parse API keys file: %w", err)
+		return keyFile{}, fmt.Errorf("failed to parse API keys file: %w", err)
 	}
 	keys := make([]APIKey, 0, len(fileData.Keys))
 	for _, keyData := range fileData.Keys {
@@ -310,7 +325,15 @@ func parseKeyFile(data []byte) ([]APIKey, map[string]int64, error) {
 		}
 		keys = append(keys, key)
 	}
-	return keys, fileData.DeletedEmails, nil
+	return keyFile{keys: keys, deletedEmails: fileData.DeletedEmails, deletedKeys: fileData.DeletedKeys}, nil
+}
+
+// adoptFileLocked makes the decoded file the whole in-memory state: its keys
+// (adoptLocked) and its deletion markers.
+func (m *Manager) adoptFileLocked(f keyFile) {
+	m.adoptLocked(f.keys)
+	m.deletedEmails = f.deletedEmails
+	m.deletedKeys = f.deletedKeys
 }
 
 // adoptLocked makes the file's records the whole in-memory state. An
@@ -386,12 +409,11 @@ func (m *Manager) syncLocked() {
 		m.stamp.mod, m.stamp.size = st.ModTime(), st.Size()
 		return
 	}
-	records, deleted, err := parseKeyFile(data)
+	f, err := parseKeyFile(data)
 	if err != nil {
 		return
 	}
-	m.adoptLocked(records)
-	m.deletedEmails = deleted
+	m.adoptFileLocked(f)
 	m.stampLocked(data)
 }
 
@@ -412,6 +434,9 @@ func (m *Manager) save() error {
 	}
 	if len(m.deletedEmails) > 0 {
 		file["deleted_emails"] = m.deletedEmails
+	}
+	if len(m.deletedKeys) > 0 {
+		file["deleted_keys"] = m.deletedKeys
 	}
 	data, err := json.MarshalIndent(file, "", "  ")
 	if err != nil {
@@ -892,11 +917,45 @@ func (m *Manager) DeleteKey(ctx context.Context, keyID string) error {
 		delete(m.keyHashIndex, *key.PreviousKeyHash)
 	}
 	delete(m.keys, keyID)
+	undo := m.recordKeysDeletedLocked(keyID)
 	if err := m.save(); err != nil {
+		// The file still holds the key: keep memory in step with it, or the
+		// next write would drop the key with no record of its deletion.
+		undo()
+		m.keys[keyID] = key
+		m.keyHashIndex[key.KeyHash] = keyID
+		if key.PreviousKeyHash != nil {
+			m.keyHashIndex[*key.PreviousKeyHash] = keyID
+		}
 		return err
 	}
 	m.logAudit(ctx, AuditLogEntry{KeyID: keyID, Action: "delete_key", ResourceType: "api_key", ResourceID: &keyID, Success: true})
 	return nil
+}
+
+// recordKeysDeletedLocked records the key_ids as deleted now (deletedKeys)
+// and returns the undo for a save that fails. m.mu is held.
+func (m *Manager) recordKeysDeletedLocked(keyIDs ...string) (undo func()) {
+	if m.deletedKeys == nil {
+		m.deletedKeys = map[string]int64{}
+	}
+	prev := make(map[string]int64, len(keyIDs))
+	now := time.Now().Unix()
+	for _, id := range keyIDs {
+		if at, ok := m.deletedKeys[id]; ok {
+			prev[id] = at
+		}
+		m.deletedKeys[id] = now
+	}
+	return func() {
+		for _, id := range keyIDs {
+			if at, ok := prev[id]; ok {
+				m.deletedKeys[id] = at
+			} else {
+				delete(m.deletedKeys, id)
+			}
+		}
+	}
 }
 
 // ErrNoAccount refuses a user key for an address that has no account: a user
@@ -1183,15 +1242,19 @@ func (m *Manager) DeleteUserKeys(ctx context.Context, email, accountID string) (
 	if len(gone) == 0 {
 		return 0, nil
 	}
+	goneIDs := make([]string, 0, len(gone))
 	for _, key := range gone {
 		delete(m.keys, key.KeyID)
 		delete(m.keyHashIndex, key.KeyHash)
 		if key.PreviousKeyHash != nil {
 			delete(m.keyHashIndex, *key.PreviousKeyHash)
 		}
+		goneIDs = append(goneIDs, key.KeyID)
 	}
+	undo := m.recordKeysDeletedLocked(goneIDs...)
 	if err := m.save(); err != nil {
 		// The file still holds the keys: keep memory in step with it.
+		undo()
 		for _, key := range gone {
 			m.keys[key.KeyID] = key
 			m.keyHashIndex[key.KeyHash] = key.KeyID
@@ -1455,6 +1518,38 @@ func (m *Manager) KeyNames() map[string]string {
 		names[id] = key.Name
 	}
 	return names
+}
+
+// DeletedKeyIDs lists the key_ids recorded as deleted (deletedKeys), read
+// under the lock. A key deleted before the store kept that record is not in
+// it, so a key_id missing here may still have been a key once.
+func (m *Manager) DeletedKeyIDs() map[string]bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.syncLocked()
+	out := make(map[string]bool, len(m.deletedKeys))
+	for id := range m.deletedKeys {
+		out[id] = true
+	}
+	return out
+}
+
+// DeletedAccountEmails lists the addresses (pgtext.EmailKey) an account was
+// deleted under (deletedEmails: accountdelete records each deletion through
+// BindUnboundUserKeys before the database step), read under the lock. The
+// marker is written before the deletion commits, so an address here may
+// hold an account still (a refused deletion, or one re-created since): read
+// it only for an address no account has. An account deleted before the
+// store kept that record is not in it.
+func (m *Manager) DeletedAccountEmails() map[string]bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.syncLocked()
+	out := make(map[string]bool, len(m.deletedEmails))
+	for email := range m.deletedEmails {
+		out[email] = true
+	}
+	return out
 }
 
 // ListKeys lists all API keys.

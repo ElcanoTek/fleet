@@ -17,6 +17,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -275,7 +277,13 @@ func TestBudgetCRUDEndpoints(t *testing.T) {
 // TestBudgetListNamesPrincipals pins the #2105 QA finding: the budgets table
 // showed a key budget's bare key_id, and a budget whose key or account had
 // been deleted looked like a live limit. GET /admin/budgets now names them in
-// principal_label, with principal_deleted set for a principal that is gone.
+// principal_label, with principal_deleted set for a principal the key store
+// recorded as deleted or, for a key, one a task or task iteration names as
+// its creating key. A budget saved before principals were checked on save
+// may name a key_id or email that never existed: nothing says one was
+// deleted, so it is "(no such key)" / "(no account)" with principal_missing,
+// never "deleted". A live account's email saved in other capitals binds to
+// no account (the gate matches it as saved) and is missing too.
 func TestBudgetListNamesPrincipals(t *testing.T) {
 	t.Parallel()
 
@@ -283,15 +291,61 @@ func TestBudgetListNamesPrincipals(t *testing.T) {
 	defer cleanup()
 	ctx := context.Background()
 	keyID, _ := env.createKey(t) // named "budgeted"
+	gone := uuid.New()
 	seedOpsUser(t, env.store, uuid.New(), "erin@example.com", "client", "")
-	seedOpsUser(t, env.store, uuid.New(), "gone@example.com", "client", "")
+	seedOpsUser(t, env.store, gone, "gone@example.com", "client", "")
 	env.putBudget(t, `{"scope":"key","principal_id":"`+keyID+`","window":"day","hard_usd":10}`)
 	env.putBudget(t, `{"scope":"user","principal_id":"erin@example.com","window":"day","hard_usd":10}`)
 	env.putBudget(t, `{"scope":"user","principal_id":"gone@example.com","window":"day","hard_usd":10}`)
+	// Saved straight to the store, as a budget saved before #2125 checked
+	// principals could be: a mistyped key_id and an address with no account.
+	// And a key deleted before the key store recorded key deletions: the
+	// store has neither the key nor a record of it, but a task it created
+	// ran two months ago (the task since pruned, its iteration kept), so it
+	// was a key.
+	hard := 10.0
+	oldKey := "key_deleted_long_ago"
+	oldTask := &models.Task{ID: uuid.New(), Prompt: "old work", Status: models.TaskStatusSuccess,
+		CreatedAt: env.now.Add(-60 * 24 * time.Hour), CreatedByKeyID: &oldKey}
+	if _, err := env.store.AddTask(oldTask); err != nil {
+		t.Fatalf("AddTask: %v", err)
+	}
+	if err := env.store.AddTaskIteration(ctx, &models.TaskIteration{
+		ID: uuid.New(), TaskID: oldTask.ID, IterationNumber: 1, Status: models.IterationStatusPassed,
+		StartedAt: env.now.Add(-60 * 24 * time.Hour), CostUSD: 0.5, PromptTokens: 100,
+	}); err != nil {
+		t.Fatalf("AddTaskIteration: %v", err)
+	}
+	if _, err := env.store.DB().Conn().ExecContext(ctx, `DELETE FROM tasks WHERE id = $1`, oldTask.ID); err != nil {
+		t.Fatalf("prune the old task: %v", err)
+	}
+	// Another, whose only trace is a scheduled task that never ran.
+	unranKey := "key_deleted_before_its_task_ran"
+	unran := &models.Task{ID: uuid.New(), Prompt: "never ran", Status: models.TaskStatusPending,
+		CreatedAt: env.now.Add(-30 * 24 * time.Hour), CreatedByKeyID: &unranKey}
+	if _, err := env.store.AddTask(unran); err != nil {
+		t.Fatalf("AddTask: %v", err)
+	}
+	for _, bc := range []models.BudgetCreate{
+		{Scope: models.BudgetScopeKey, PrincipalID: "key_never", Window: "day", HardUSD: &hard},
+		{Scope: models.BudgetScopeKey, PrincipalID: oldKey, Window: "day", HardUSD: &hard},
+		{Scope: models.BudgetScopeKey, PrincipalID: unranKey, Window: "day", HardUSD: &hard},
+		{Scope: models.BudgetScopeUser, PrincipalID: "never@example.com", Window: "day", HardUSD: &hard},
+		// A live account's email in other capitals: the budget gate matches a
+		// principal as saved, so this one binds to no account (#2357).
+		{Scope: models.BudgetScopeUser, PrincipalID: "Erin@Example.com", Window: "day", HardUSD: &hard},
+	} {
+		if _, err := env.store.UpsertBudget(ctx, bc); err != nil {
+			t.Fatalf("UpsertBudget: %v", err)
+		}
+	}
 
+	// Decoded into the wire names, so the test reads what any API client
+	// reads.
 	type named struct {
-		label   string
-		deleted bool
+		Label   string `json:"principal_label"`
+		Deleted bool   `json:"principal_deleted"`
+		Missing bool   `json:"principal_missing"`
 	}
 	list := func() map[string]named {
 		t.Helper()
@@ -300,41 +354,105 @@ func TestBudgetListNamesPrincipals(t *testing.T) {
 			t.Fatalf("GET /admin/budgets: %d (%s)", w.Code, w.Body.String())
 		}
 		var resp struct {
-			Budgets []models.BudgetStatus `json:"budgets"`
+			Budgets []struct {
+				PrincipalID string `json:"principal_id"`
+				named
+			} `json:"budgets"`
 		}
 		if err := json.NewDecoder(w.Body).Decode(&resp); err != nil {
 			t.Fatalf("decode: %v", err)
 		}
 		out := map[string]named{}
 		for _, b := range resp.Budgets {
-			out[b.PrincipalID] = named{b.PrincipalLabel, b.PrincipalDeleted}
+			out[b.PrincipalID] = b.named
 		}
 		return out
 	}
 
-	want := map[string]named{
-		keyID:              {"budgeted", false},
-		"erin@example.com": {"", false},
-		"gone@example.com": {"", false},
+	legacy := map[string]named{
+		"key_never":         {"(no such key)", false, true},
+		oldKey:              {"(deleted key)", true, false},
+		unranKey:            {"(deleted key)", true, false},
+		"never@example.com": {"(no account)", false, true},
+		"Erin@Example.com":  {"(no account)", false, true},
 	}
+	want := map[string]named{
+		keyID:              {"budgeted", false, false},
+		"erin@example.com": {"", false, false},
+		"gone@example.com": {"", false, false},
+	}
+	maps.Copy(want, legacy)
 	if got := list(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("labels = %+v, want %+v (the key named, live accounts unlabeled)", got, want)
 	}
 
-	// Delete the key and the account: their budgets stay listed, now marked.
+	// Delete the key and the account the way production does (the key store
+	// records each deletion: accountdelete binds the address's keys first):
+	// their budgets stay listed, now marked deleted.
 	if err := env.keyMgr.DeleteKey(ctx, keyID); err != nil {
 		t.Fatalf("DeleteKey: %v", err)
+	}
+	if _, err := env.keyMgr.BindUnboundUserKeys(ctx, "gone@example.com", gone.String()); err != nil {
+		t.Fatalf("record the deletion: %v", err)
 	}
 	if _, err := env.store.DB().Conn().ExecContext(ctx, `DELETE FROM core.users WHERE email = $1`, "gone@example.com"); err != nil {
 		t.Fatalf("delete account: %v", err)
 	}
 	want = map[string]named{
-		keyID:              {"(deleted key)", true},
-		"erin@example.com": {"", false},
-		"gone@example.com": {"(deleted account)", true},
+		keyID:              {"(deleted key)", true, false},
+		"erin@example.com": {"", false, false},
+		"gone@example.com": {"(deleted account)", true, false},
 	}
+	maps.Copy(want, legacy)
 	if got := list(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("labels after deletion = %+v, want %+v", got, want)
+	}
+}
+
+// TestGoneKeyEvidenceAsksOncePerKey: the budgets table's deleted-key evidence
+// is looked up once per key_id and process (the lookup reads two unindexed
+// tables, and a key found named stays named while one found unnamed gains
+// no task), a failed lookup is not remembered,
+// and a nil cache passes every call through.
+func TestGoneKeyEvidenceAsksOncePerKey(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	var asked [][]string
+	fail := false
+	lookup := func(_ context.Context, ids []string) (map[string]bool, error) {
+		asked = append(asked, ids)
+		if fail {
+			return nil, errors.New("lookup failed")
+		}
+		return map[string]bool{"key_ran": true}, nil
+	}
+	c := newGoneKeyEvidence()
+	for range 2 {
+		got, err := c.metered(ctx, lookup, []string{"key_ran", "key_never"})
+		if err != nil || !reflect.DeepEqual(got, map[string]bool{"key_ran": true, "key_never": false}) {
+			t.Fatalf("metered = %v, %v", got, err)
+		}
+	}
+	fail = true
+	if _, err := c.metered(ctx, lookup, []string{"key_ran", "key_new"}); err == nil {
+		t.Fatal("a failed lookup was not reported")
+	}
+	fail = false
+	if got, err := c.metered(ctx, lookup, []string{"key_new"}); err != nil || got["key_new"] {
+		t.Fatalf("metered after a failed lookup = %v, %v", got, err)
+	}
+	want := [][]string{{"key_ran", "key_never"}, {"key_new"}, {"key_new"}}
+	if !reflect.DeepEqual(asked, want) {
+		t.Fatalf("lookups = %v, want %v (each key once, a failure asked again)", asked, want)
+	}
+	var none *goneKeyEvidence
+	for range 2 {
+		if _, err := none.metered(ctx, lookup, []string{"key_ran"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(asked) != 5 {
+		t.Fatalf("a nil cache remembered: %d lookups, want 5", len(asked))
 	}
 }
 
@@ -345,8 +463,8 @@ func TestBudgetPrincipalLabelsWithoutKeyStore(t *testing.T) {
 	t.Parallel()
 	statuses := []models.BudgetStatus{{Budget: models.Budget{Scope: models.BudgetScopeKey, PrincipalID: "key_abc"}}}
 	(&Handlers{}).labelBudgetPrincipals(context.Background(), statuses)
-	if s := statuses[0]; s.PrincipalLabel != "" || s.PrincipalDeleted {
-		t.Fatalf("key budget without a key store labelled %q (deleted %v), want unlabelled", s.PrincipalLabel, s.PrincipalDeleted)
+	if s := statuses[0]; s.PrincipalLabel != "" || s.PrincipalDeleted || s.PrincipalMissing {
+		t.Fatalf("key budget without a key store labelled %q (deleted %v, missing %v), want unlabelled", s.PrincipalLabel, s.PrincipalDeleted, s.PrincipalMissing)
 	}
 }
 
