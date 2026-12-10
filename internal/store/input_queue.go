@@ -617,23 +617,41 @@ func (s *Store) CancelQueuedInputs(ctx context.Context, userEmail, convID string
 	return int(n), err
 }
 
-// CancelUnstartedInputsOf is the queue half of a multiplayer participant's
-// own Stop scope=all: it cancels every input userEmail sent in convID, with an
+// StopInputsOf is the queue half of a multiplayer participant's own Stop
+// scope=all. It covers every input userEmail sent in convID with an
 // acceptance sequence at or below upTo (the Stop's boundary, as for
-// CancelQueuedInputs), that has not started: still queued, or claimed and
-// not yet bound to its turn (a drain's placeholder claim, or a direct claim
-// with no turn id: CancelUnlaunchedInput's set). A claimed row cancelled here
-// makes the launch's bind find it no longer running, so it is refused however
-// long its turn preparation takes. Other senders' inputs, and inputs bound to
-// a turn, are left alone: the participant stops only their own work. It
-// reports how many rows it cancelled.
-func (s *Store) CancelUnstartedInputsOf(ctx context.Context, userEmail, convID string, upTo int64) (int, error) {
+// CancelQueuedInputs) whose input has not committed:
+//
+//   - one that has not started is cancelled: still queued, or claimed and not
+//     yet bound to its turn (a drain's placeholder claim, or a direct claim
+//     with no turn id: CancelUnlaunchedInput's set). The launch's bind then
+//     finds it no longer running, so it is refused however long its turn
+//     preparation takes;
+//   - one the Stop's cancelled turn was running is stamped stop_requested_at,
+//     as a Stop by key stamps its row (MarkInputStopRequested): a drained row
+//     whose user entry has not committed, or an injected steer. Its turn's
+//     settlement, or boot recovery after a restart, then cancels it rather
+//     than return it to the queue for a drain to run after the Stop. A direct
+//     send's own row is not a queue row and is never re-queued.
+//
+// Other senders' inputs are left alone: the participant stops only their own
+// work. It reports how many rows it cancelled or stamped.
+func (s *Store) StopInputsOf(ctx context.Context, userEmail, convID string, upTo int64) (int, error) {
 	res, err := s.db.ExecContext(ctx,
-		`UPDATE chat_input_queue SET state = 'cancelled', updated_at = $3
-		  WHERE conversation_id = $1 AND user_email = $2
-		    AND COALESCE(accepted_seq, 0) <= $4
-		    AND (state = 'queued'
-		      OR (state = 'running' AND ((mode = 'direct' AND turn_id IS NULL) OR turn_id LIKE $5)))`,
+		`UPDATE chat_input_queue AS q SET
+		    state = CASE WHEN q.state = 'queued' OR q.turn_id IS NULL OR q.turn_id LIKE $5
+		                 THEN 'cancelled' ELSE q.state END,
+		    stop_requested_at = CASE WHEN q.state = 'queued' OR q.turn_id IS NULL OR q.turn_id LIKE $5
+		                             THEN q.stop_requested_at ELSE $3 END,
+		    updated_at = $3
+		  WHERE q.conversation_id = $1 AND q.user_email = $2
+		    AND COALESCE(q.accepted_seq, 0) <= $4
+		    AND (q.state = 'queued'
+		      OR (q.state = 'running' AND ((q.mode = 'direct' AND q.turn_id IS NULL) OR q.turn_id LIKE $5))
+		      OR (q.mode <> 'direct' AND q.stop_requested_at IS NULL AND q.turn_id NOT LIKE $5
+		          AND (q.state = 'injected'
+		            OR (q.state = 'running' AND NOT EXISTS (
+		                  SELECT 1 FROM messages m WHERE m.turn_id = q.turn_id AND m.turn_seq = 1)))))`,
 		convID, userEmail, time.Now().Unix(), upTo, ClaimTurnPrefix+"%")
 	if err != nil {
 		return 0, err

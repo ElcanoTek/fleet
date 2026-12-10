@@ -427,12 +427,16 @@ func TestCancelQueuedInputs_SparesRowsAcceptedAfterStop(t *testing.T) {
 	}
 }
 
-// A participant's own Stop (CancelUnstartedInputsOf) cancels every input of
-// theirs that has not started and was accepted by the Stop: queued, claimed
-// by a drain under its placeholder, or a direct claim with no turn id. It
-// leaves another sender's inputs, an input bound to its turn, and one
-// accepted after the Stop; a cancelled claim's launch is refused at its bind.
-func TestCancelUnstartedInputsOf_CoversOnlyTheSendersUnstartedInputs(t *testing.T) {
+// A participant's own Stop (StopInputsOf) covers every input of theirs that
+// was accepted by the Stop and has not committed. One that has not started is
+// cancelled: queued, claimed by a drain under its placeholder, or a direct
+// claim with no turn id; its launch is then refused at its bind. One the
+// Stop's cancelled turn was running (its drained input, before the user entry
+// committed, and an injected steer) is stamped, so that turn's settlement
+// cancels it rather than return it to the queue. It leaves another sender's
+// inputs, a drained input whose user entry committed, and one accepted after
+// the Stop.
+func TestStopInputsOf_CoversOnlyTheSendersUncommittedInputs(t *testing.T) {
 	t.Parallel()
 	s := newTestStore(t)
 	ctx := context.Background()
@@ -445,11 +449,11 @@ func TestCancelUnstartedInputsOf_CoversOnlyTheSendersUnstartedInputs(t *testing.
 	if _, err := s.SetConversationMultiplayer(ctx, owner, conv.ID, true, []string{part}, nil); err != nil {
 		t.Fatal(err)
 	}
-	queue := func(user, key string) InputQueueRow {
+	queue := func(user, key, mode string) InputQueueRow {
 		t.Helper()
 		row, created, err := s.EnqueueInput(ctx, InputQueueRow{
 			ID: "iq-" + key, ConversationID: conv.ID, UserEmail: user, ClientInputID: key,
-			Message: key, Attachments: "[]", Mode: InputModeQueued,
+			Message: key, Attachments: "[]", Mode: mode,
 		})
 		if err != nil || !created {
 			t.Fatalf("EnqueueInput %s = %t, %v", key, created, err)
@@ -462,13 +466,26 @@ func TestCancelUnstartedInputsOf_CoversOnlyTheSendersUnstartedInputs(t *testing.
 			t.Fatalf("ClaimNextQueuedInput = %+v, %v", row, err)
 		}
 	}
-	// FIFO: each claim takes the head, so the inputs are queued in claim order.
-	bound := queue(part, "part-bound")
-	claimHead(ClaimTurnPrefix + "1")
-	if ok, err := s.BindInputTurn(ctx, bound.ID, "turn-bound"); err != nil || !ok {
-		t.Fatalf("BindInputTurn = %v, %v", ok, err)
+	startTurn := func(row InputQueueRow, turnID string) {
+		t.Helper()
+		if err := s.CreateTurn(ctx, turnID, conv.ID, time.Now().Unix()); err != nil {
+			t.Fatalf("CreateTurn: %v", err)
+		}
+		if ok, err := s.BindInputTurn(ctx, row.ID, turnID); err != nil || !ok {
+			t.Fatalf("BindInputTurn %s = %v, %v", row.ClientInputID, ok, err)
+		}
 	}
-	limbo := queue(part, "part-claimed")
+	// FIFO: each claim takes the head, so the inputs are queued in claim order.
+	committed := queue(part, "part-committed", InputModeQueued)
+	claimHead(ClaimTurnPrefix + "0")
+	startTurn(committed, "turn-committed")
+	if _, err := s.CommitUserMessage(ctx, conv.ID, "turn-committed", userEntry(t, "ran")); err != nil {
+		t.Fatalf("CommitUserMessage: %v", err)
+	}
+	bound := queue(part, "part-bound", InputModeQueued)
+	claimHead(ClaimTurnPrefix + "1")
+	startTurn(bound, "turn-bound")
+	limbo := queue(part, "part-claimed", InputModeQueued)
 	claimHead(ClaimTurnPrefix + "2")
 	direct, created, err := s.ClaimDirectInput(ctx, InputQueueRow{
 		ID: "iq-part-direct", ConversationID: conv.ID, UserEmail: part, ClientInputID: "part-direct",
@@ -477,14 +494,18 @@ func TestCancelUnstartedInputsOf_CoversOnlyTheSendersUnstartedInputs(t *testing.
 	if err != nil || !created {
 		t.Fatalf("ClaimDirectInput = %t, %v", created, err)
 	}
-	queued := queue(part, "part-queued")
-	others := queue(owner, "owner-queued")
+	steer := queue(part, "part-steer", InputModeSteer)
+	if ok, err := s.MarkInputInjected(ctx, steer.ID, "turn-bound"); err != nil || !ok {
+		t.Fatalf("MarkInputInjected = %v, %v", ok, err)
+	}
+	queued := queue(part, "part-queued", InputModeQueued)
+	others := queue(owner, "owner-queued", InputModeQueued)
 	stop := s.AcceptedInputSeq()
-	later := queue(part, "part-after-stop")
+	later := queue(part, "part-after-stop", InputModeQueued)
 
-	n, err := s.CancelUnstartedInputsOf(ctx, part, conv.ID, stop)
-	if err != nil || n != 3 {
-		t.Fatalf("cancelled %d, err %v; want 3 (claimed, direct claim, queued)", n, err)
+	n, err := s.StopInputsOf(ctx, part, conv.ID, stop)
+	if err != nil || n != 5 {
+		t.Fatalf("stopped %d, err %v; want 5 (claimed, direct claim, queued, bound, steer)", n, err)
 	}
 	for _, c := range []struct {
 		row  InputQueueRow
@@ -494,6 +515,8 @@ func TestCancelUnstartedInputsOf_CoversOnlyTheSendersUnstartedInputs(t *testing.
 		{direct, InputStateCancelled},
 		{queued, InputStateCancelled},
 		{bound, InputStateRunning},
+		{steer, InputStateInjected},
+		{committed, InputStateRunning},
 		{others, InputStateQueued},
 		{later, InputStateQueued},
 	} {
@@ -505,6 +528,24 @@ func TestCancelUnstartedInputsOf_CoversOnlyTheSendersUnstartedInputs(t *testing.
 		if ok, err := s.BindInputTurn(ctx, id, "turn-"+id); err != nil || ok {
 			t.Errorf("BindInputTurn %s after the Stop = %v, %v; want the launch refused", id, ok, err)
 		}
+	}
+	// The stopped turn ends before its user entry commits: its drained input
+	// and its steer are cancelled, not returned to the queue.
+	requeued, _, err := s.SettleTurnInputs(ctx, "turn-bound", bound.ID)
+	if err != nil || requeued != 0 {
+		t.Fatalf("SettleTurnInputs = %d re-queued, %v; want none", requeued, err)
+	}
+	for _, row := range []InputQueueRow{bound, steer} {
+		if got := inputByID(t, s, conv.ID, row.ID); got.State != InputStateCancelled {
+			t.Errorf("%s settled %q, want cancelled", row.ClientInputID, got.State)
+		}
+	}
+	// The input that had already run is recorded as run.
+	if _, _, err := s.SettleTurnInputs(ctx, "turn-committed", committed.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := inputByID(t, s, conv.ID, committed.ID); got.State != InputStateCompleted {
+		t.Errorf("committed input settled %q, want completed", got.State)
 	}
 }
 

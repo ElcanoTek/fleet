@@ -125,9 +125,9 @@ func TestQueue_ParticipantStopGateIsExact(t *testing.T) {
 	st := &fakeChatStore{}
 	s := &Server{store: st, inflight: make(map[string]inflightEntry)}
 	st.acceptedSeq.Store(2)
-	epoch, _, running := s.beginParticipantStopSweep("conv-1", "bob@x.com")
-	if running {
-		t.Fatal("no turn was running")
+	epoch, _, running, preparing := s.beginParticipantStopSweep("conv-1", "bob@x.com")
+	if running || preparing {
+		t.Fatalf("running=%v preparing=%v, want nothing of the participant's under way", running, preparing)
 	}
 	if !s.stopSweepPending("conv-1") {
 		t.Fatal("a participant's Stop does not hold the drain off while it sweeps")
@@ -155,8 +155,19 @@ func TestQueue_ParticipantStopGateIsExact(t *testing.T) {
 		t.Fatalf("participant's post-Stop row carries %+v, want conv 0 and their generation 1", bobGen)
 	}
 	// A further Stop by the participant refuses their decided launch, and
-	// only theirs.
-	s.beginParticipantStopSweep("conv-1", "bob@x.com")
+	// only theirs, and counts the launches of theirs being prepared.
+	_, bobPrep := s.beginTurnPrep("conv-1", "bob@x.com")
+	_, alicePrep := s.beginTurnPrep("conv-1", "alice@x.com")
+	defer s.endTurnPrep(alicePrep)
+	if _, _, _, preparing := s.beginParticipantStopSweep("conv-1", "BOB@x.com"); !preparing {
+		t.Fatal("the participant's Stop did not count their launch being prepared")
+	}
+	defer s.endStopSweep("conv-1")
+	s.endTurnPrep(bobPrep)
+	s.endTurnPrep(bobPrep) // idempotent
+	if _, _, _, preparing := s.beginParticipantStopSweep("conv-1", "bob@x.com"); preparing {
+		t.Fatal("a launch that ended is still counted, or another sender's launch counted as the participant's")
+	}
 	defer s.endStopSweep("conv-1")
 	if _, _, _, ok, swept := s.registerTurnGated("conv-1", func() {}, nil, &queuedLaunch{rowID: "r", claimTurnID: "c", sweepGen: bobGen}, ""); ok || !swept {
 		t.Fatalf("participant's launch after their later Stop: ok=%v swept=%v, want refused as swept", ok, swept)

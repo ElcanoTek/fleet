@@ -1797,16 +1797,24 @@ func (s *fakeChatStore) CancelQueuedInputs(_ context.Context, userEmail, convID 
 	return n, nil
 }
 
-func (s *fakeChatStore) CancelUnstartedInputsOf(_ context.Context, userEmail, convID string, upTo int64) (int, error) {
+func (s *fakeChatStore) StopInputsOf(_ context.Context, userEmail, convID string, upTo int64) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	n := 0
 	for i := range s.queue {
 		it := s.queue[i]
+		if it.ConversationID != convID || !pgtext.SameEmail(it.UserEmail, userEmail) || it.AcceptedSeq > upTo {
+			continue
+		}
 		unbound := (it.Mode == store.InputModeDirect && it.TurnID == "") || strings.HasPrefix(it.TurnID, store.ClaimTurnPrefix)
-		unstarted := it.State == store.InputStateQueued || (it.State == store.InputStateRunning && unbound)
-		if it.ConversationID == convID && pgtext.SameEmail(it.UserEmail, userEmail) && unstarted && it.AcceptedSeq <= upTo {
+		switch {
+		case it.State == store.InputStateQueued || (it.State == store.InputStateRunning && unbound):
 			s.queue[i].State = store.InputStateCancelled
+			n++
+		case it.Mode != store.InputModeDirect && (it.State == store.InputStateRunning || it.State == store.InputStateInjected):
+			// The fake keeps no user entries, so a bound row reads as
+			// uncommitted: stamped, as MarkInputStopRequested stamps it.
+			s.stopRequested = append(s.stopRequested, it.ConversationID+"/"+it.ClientInputID)
 			n++
 		}
 	}

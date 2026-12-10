@@ -247,7 +247,21 @@ type Server struct {
 	// pruned, for the same reason as stopSweepGens.
 	participantStopEpochs map[string]int64
 	participantStopGens   map[string]uint64
-	inflightCounter       uint64
+	// turnPreps counts, per participantStopKey, the turn launches of that
+	// sender that have read their Stop generations (beginTurnPrep) and not
+	// yet registered or given up. A participant's Stop reads it with its own
+	// generation bump, so a launch it counts is one that its registration
+	// gate will refuse: the Stop can answer that it stopped something even
+	// when the input has no queue row (a send with no input_id) or its row
+	// was refused before the sweep reached it. An entry is deleted at zero.
+	turnPreps map[string]int
+	// stopSweepDeferred marks a conversation whose drain was held off by a
+	// Stop scope=all sweep in flight (deferDrainForStopSweep): the last
+	// endStopSweep replays that drain, and a sweep that held nothing off
+	// kicks none, so a Stop does not start the queue's next input while
+	// another input of the chat is still being prepared.
+	stopSweepDeferred map[string]bool
+	inflightCounter   uint64
 	// cancelledInputs records a Stop that named an input by its key
 	// (POST /conversations/{id}/cancel with input_id), keyed by
 	// inputKeyMark, with the time it was recorded. registerTurnGated refuses
@@ -1014,7 +1028,14 @@ func (s *Server) registerTurnGated(convID string, cancel context.CancelFunc, ste
 	if steer != nil {
 		owner = steer.owner
 	}
-	return s.registerTurnChecked(convID, owner, cancel, steer, queued, submissionID)
+	buf, turnID, token, ok, swept = s.registerTurnChecked(convID, owner, cancel, steer, queued, submissionID)
+	if queued != nil && (ok || swept) {
+		// Registered (a Stop now finds the running turn) or refused: the
+		// launch is no longer being prepared (turnPreps). One that lost to
+		// another turn stays counted while its caller queues it instead.
+		s.endTurnPrep(queued.prep)
+	}
+	return buf, turnID, token, ok, swept
 }
 
 // registerTurnChecked is registerTurnGated with the chat's owner named, for
