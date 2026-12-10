@@ -306,13 +306,15 @@ function sanitizeNode(
     tag === "pre" ||
     /^h[1-6]$/.test(tag);
 
-  // `.assistant-markdown-p` uses `white-space: pre-wrap` so single newlines
-  // render as line breaks; convert them to `<br>` before dropping the class
-  // (never inside `<pre>` or `<code>`, where newlines stay literal).
+  // `.assistant-markdown-p` and `.whitespace-pre-wrap` user bubbles use
+  // `white-space: pre-wrap` so single newlines render as line breaks; convert
+  // them to `<br>` before dropping the class (never inside `<pre>` or `<code>`).
   const nextPreserveNewlines =
     tag === "pre" || tag === "code"
       ? false
-      : preserveNewlines || el.classList.contains("assistant-markdown-p");
+      : preserveNewlines ||
+        el.classList.contains("assistant-markdown-p") ||
+        el.classList.contains("whitespace-pre-wrap");
 
   const nextInsideLink =
     insideLink || (tag === "a" && resolveSafeHref(el.getAttribute("href")) !== null);
@@ -728,7 +730,7 @@ function buildSanitizedContainer(
       : ancestor?.parentElement ?? null;
   const preserveTopNewlines =
     !fullElementCopy &&
-    Boolean(ancestorEl?.closest(".assistant-markdown-p")) &&
+    Boolean(ancestorEl?.closest(".assistant-markdown-p, .whitespace-pre-wrap")) &&
     !ancestorEl?.closest("pre, code");
 
   const insideAncestorLink =

@@ -574,4 +574,24 @@ describe("cleanCopy", () => {
     expect(payload?.plain).not.toContain("hidden");
     expect(payload?.html).toBeNull();
   });
+
+  it("preserves line breaks in multiline whitespace-pre-wrap user bubbles", () => {
+    const wrap = document.createElement("div");
+    const userBubble = document.createElement("div");
+    userBubble.className = "whitespace-pre-wrap";
+    userBubble.textContent = "Line one\nLine two";
+    const assistantP = document.createElement("p");
+    assistantP.className = "assistant-markdown-p";
+    const strong = document.createElement("strong");
+    strong.textContent = "Reply";
+    assistantP.appendChild(strong);
+    wrap.append(userBubble, assistantP);
+    document.body.appendChild(wrap);
+
+    const payload = buildCleanClipboardPayload(selectNodeContents(wrap));
+    expect(payload).toEqual({
+      plain: "Line one\nLine two\n\nReply",
+      html: "<p>Line one<br>Line two</p><p><strong>Reply</strong></p>",
+    });
+  });
 });
