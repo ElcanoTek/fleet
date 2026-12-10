@@ -13,6 +13,7 @@ import type {
 import { orchestratorApi } from "@/app/shared/lib/orchestratorApi";
 import { applyTemplateVars, humanizeVarName, promptableVars } from "@/app/shared/lib/taskTemplates";
 import { validateTaskForm, validateCronExpression } from "@/app/shared/lib/validation";
+import { cronInZone } from "@/app/shared/lib/cadenceZone";
 import { plural } from "@/app/shared/lib/format";
 import { buildPromptWithRecipients, splitPromptRecipients } from "./taskEmailBlock";
 import { RecipientsField, type RecipientsFieldHandle } from "./RecipientsField";
@@ -933,8 +934,21 @@ export function TaskCreateModal({
   };
 
   // Recomputed when the schedule or zone changes, not on every render (a
-  // hook, so it sits above the closed-modal early return).
-  const cronDescription = describeCronExpression(recurrence);
+  // hook, so it sits above the closed-modal early return). The echo below
+  // says "Schedule ready" for every schedule the server would take, and only
+  // for those: a sixth (seconds) field or February 30 used to read as ready
+  // until it refused it, and @daily, @every 30m or a CRON_TZ= prefix as not
+  // chosen at all.
+  const recurrenceAccepted = useMemo(
+    () => recurrence.trim() !== "" && validateCronExpression(recurrence, timezone).valid,
+    [recurrence, timezone],
+  );
+  const cronDescription = recurrenceAccepted ? describeCronExpression(recurrence) : "";
+  // A CRON_TZ= prefix runs the schedule in its own zone, whatever the picker
+  // says (cronInZone, as the board reads it): the hint under the picker
+  // names that zone instead.
+  const prefixZone = recurrenceAccepted ? cronInZone(recurrence, timezone).timezone : timezone;
+  const prefixOverridesZone = !sameTimeZone(prefixZone, timezone);
   // A minute tick keeps it honest while the modal sits open: without it, a
   // preview computed at 23:59 would still show a run that has since passed.
   const [previewTick, setPreviewTick] = useState(0);
@@ -1049,7 +1063,7 @@ export function TaskCreateModal({
       setFieldError("recurrence", "");
       return;
     }
-    const v = validateCronExpression(recurrence);
+    const v = validateCronExpression(recurrence, timezone);
     setFieldError("recurrence", v.valid ? "" : v.message);
   };
 
@@ -1145,6 +1159,7 @@ export function TaskCreateModal({
       max_iterations: maxIterations,
       max_cost_usd: maxCostUSD,
       recurrence: scheduleMode === "repeat" ? recurrence : "",
+      timezone,
       scheduled_for: scheduleMode === "once" ? scheduledFor : "",
     });
     const next: Record<string, string> = { ...(validation.errors as Record<string, string>) };
@@ -1925,7 +1940,7 @@ export function TaskCreateModal({
                             onChange={(e) => {
                               setRecurrence(e.target.value);
                               if (errors.recurrence) {
-                                const v = validateCronExpression(e.target.value);
+                                const v = validateCronExpression(e.target.value, timezone);
                                 if (v.valid && e.target.value.trim()) setFieldError("recurrence", "");
                               }
                             }}
@@ -1969,7 +1984,7 @@ export function TaskCreateModal({
                         <span>{tr("Time zone")}</span>
                         <NativeSelect
                           aria-label={tr("Repeat time zone")}
-                          aria-describedby={zoneIsViewers ? undefined : "repeat-timezone-hint"}
+                          aria-describedby={zoneIsViewers && !prefixOverridesZone ? undefined : "repeat-timezone-hint"}
                           value={timezone}
                           onChange={(e) => setTimezone(e.target.value)}
                         >
@@ -1981,23 +1996,29 @@ export function TaskCreateModal({
                         </NativeSelect>
                       </label>
                     </div>
-                    {!zoneIsViewers ? (
+                    {prefixOverridesZone ? (
+                      <p className="field-hint" id="repeat-timezone-hint" data-testid="repeat-timezone-hint">
+                        {rich("This schedule runs in {0}, the time zone its CRON_TZ= prefix names, not in the one picked above.", prefixZone)}
+                      </p>
+                    ) : !zoneIsViewers ? (
                       <p className="field-hint" id="repeat-timezone-hint" data-testid="repeat-timezone-hint">
         {rich("Times above are in {0}, not your own time zone ({1}).", timezone, viewerTimeZone)}
       </p>
                     ) : null}
-                    {!errors.recurrence && cronDescription ? (
+                    {!errors.recurrence && recurrenceAccepted ? (
                       <div className="task-cron-echo" id="recurrence-echo" aria-live="polite">
                         <Icon name="check" className="size-[13px]" />
                         <span>
                           <strong>{cronNext ? tr("Next run {0}", [formatNextRun(cronNext, timezone)]) : tr("Schedule ready")}</strong>
-                          <span>
-                            {cronDescription} · {formatTimeZoneLabel(timezone, cronNext ?? undefined)}
-                          </span>
+                          {cronDescription ? (
+                            <span>
+                              {cronDescription} · {formatTimeZoneLabel(timezone, cronNext ?? undefined)}
+                            </span>
+                          ) : null}
                         </span>
                       </div>
                     ) : null}
-                    {!errors.recurrence && !cronDescription ? (
+                    {!errors.recurrence && !recurrenceAccepted ? (
                       <p className="field-hint" id="recurrence-echo">
                         {tr("Choose a schedule above or enter an advanced cron expression.")}
                       </p>

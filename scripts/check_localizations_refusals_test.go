@@ -223,8 +223,9 @@ func (k knownMessages) translatedWhole(message string, depth int) bool {
 // them: every schedule refused in the server's recorded verdicts (the
 // patrol forms, the Launchpad, Settings → Personas and the administrator's
 // schedule edit all reach validateAndComputeNextCron), the same schedules as
-// a persona's suggested patrol, and the refusals the administrator's chat
-// routes answer as they are (isAdminChatRefusal). Each must read wholly in
+// a persona's suggested patrol, the refusals the administrator's chat routes
+// answer as they are (isAdminChatRefusal), and a background task's refused
+// recurrence as recorded from the task create path. Each must read wholly in
 // the person's language.
 func TestScheduleRefusalsAreKnownMessages(t *testing.T) {
 	root := repoRoot(t)
@@ -281,6 +282,26 @@ func TestScheduleRefusalsAreKnownMessages(t *testing.T) {
 	}
 	if len(refusals) < 70 {
 		t.Fatalf("only %d schedule refusals built from the recording: inspect it", len(refusals))
+	}
+	// A background task's refused recurrence, as the task server words it
+	// (the Operations Center's task form shows it). internal/sched/handlers
+	// TestTaskRecurrenceRulesContract records each message from the create
+	// path and fails when the recording is stale, so these are the real ones.
+	var tasks struct {
+		Cases []struct {
+			Error string `json:"error"`
+		} `json:"cases"`
+	}
+	readJSON(t, filepath.Join(root, "testdata/contracts/task-recurrence-rules.json"), &tasks)
+	taskRefusals := 0
+	for _, c := range tasks.Cases {
+		if c.Error != "" {
+			refusals = append(refusals, c.Error)
+			taskRefusals++
+		}
+	}
+	if taskRefusals < 30 {
+		t.Fatalf("only %d task recurrence refusals in the recording: inspect it", taskRefusals)
 	}
 	for _, refusal := range []error{
 		store.ErrChatScheduleAmbiguous, store.ErrAdminChatAmbiguous, store.ErrAdminChatNotAllowed,

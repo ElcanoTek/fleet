@@ -61,8 +61,10 @@ func TestApplyTaskMutation_LockedEditPath(t *testing.T) {
 			t.Fatalf("AddTask: %v", err)
 		}
 
-		if _, err := applyTaskMutation(ctx, store, scheduled, httpapi.TaskMutationRequest{Cron: "every day at nine"}); err == nil {
-			t.Fatal("an unparseable cron must be refused before it is stored")
+		// Refused with what is wrong with it, in the task API's words.
+		const fourFields = `invalid recurrence "every day at nine": a cron expression has 5 fields (minute, hour, day of month, month, day of week); this one has 4`
+		if _, err := applyTaskMutation(ctx, store, scheduled, httpapi.TaskMutationRequest{Cron: "every day at nine"}); err == nil || err.Error() != fourFields {
+			t.Fatalf("an unparseable cron must be refused before it is stored: err = %v, want %q", err, fourFields)
 		}
 		unchanged, err := store.GetTask(scheduled.ID)
 		if err != nil || unchanged.Recurrence != "0 9 * * *" {

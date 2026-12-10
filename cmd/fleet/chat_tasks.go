@@ -233,11 +233,8 @@ func applyTaskMutation(ctx context.Context, schedStorage *storage.Storage, t *sc
 		// scheduler cannot evaluate.
 		loc, _ := storage.TaskLocation(t.Timezone, schedStorage.Location())
 		next, err := storage.NextRun(req.Cron, loc, time.Now())
-		if errors.Is(err, storage.ErrRecurrenceNeverFires) {
-			return "", fmt.Errorf("%q never fires", req.Cron)
-		}
 		if err != nil {
-			return "", fmt.Errorf("%q is not a standard 5-field cron expression", req.Cron)
+			return "", storage.RecurrenceError(req.Cron, err)
 		}
 		edit.Recurrence = req.Cron
 		edit.ScheduledFor = &next

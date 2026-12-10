@@ -494,6 +494,9 @@ var verbatimSources = []verbatimSource{
 	{path: "internal/sched/models/models.go", funcs: []string{"RunIf.Validate", "NormalizeAndValidateTags", "ValidateSLA"}, min: 9},
 	// Stopping a task that already finished.
 	{path: "internal/sched/storage/storage.go", funcs: []string{"Storage.CancelTaskAtomic"}, min: 2},
+	// A task's cron recurrence refused: the task form's create and edit, and
+	// the chat schedule_task approval card's cron edit.
+	{path: "internal/sched/storage/recurrence_refusal.go", min: 16},
 	// API keys: rotate, revoke, delete.
 	{path: "internal/sched/apikeys/apikeys.go", funcs: []string{"Manager.RotateKey", "Manager.RevokeKey", "Manager.DeleteKey"}, min: 1},
 	// Settings → Admin → Users: Operations Center access.

@@ -4,35 +4,27 @@ import { t as tr } from "@/app/lib/i18n";
 // (React escapes by default, so the moc `sanitizeHtml` shim is dropped).
 
 import { DEFAULT_UPLOAD_MAX_BYTES } from "@/app/lib/uploadLimits";
+import { checkTaskRecurrence, describePatrolScheduleProblem } from "./patrolScheduleRules";
+import { isValidTimeZone } from "./timezones";
 
 export type ValidationResult = { valid: boolean; message: string };
 
-export function validateCronExpression(cron: unknown): ValidationResult {
+// validateCronExpression checks a task's cron recurrence the way the task
+// server does (checkTaskRecurrence: internal/cron's grammar, a date that
+// exists), so the form accepts exactly what the server accepts: names such
+// as MON-FRI, `?`, @hourly and the other descriptors, @every with a
+// duration, a CRON_TZ= prefix; and refuses what it refuses: a sixth
+// (seconds) field, a value out of range, February 30. The sentence is the
+// one the patrol forms show. `timezone` is the zone the task repeats in; it
+// has a picker of its own, so only the expression is judged here (a zone the
+// browser does not know is walked as UTC).
+export function validateCronExpression(cron: unknown, timezone = "UTC", now?: Date): ValidationResult {
   if (!cron || typeof cron !== "string") {
     return { valid: true, message: "" }; // Optional field
   }
-  const trimmed = cron.trim();
-  if (trimmed === "") return { valid: true, message: "" };
-
-  const parts = trimmed.split(/\s+/);
-  // 6-field expressions stay accepted (an existing power-user affordance); the
-  // guidance names the canonical 5-field shape.
-  if (parts.length < 5 || parts.length > 6) {
-    return {
-      valid: false,
-      message: tr("Cron needs 5 fields — got {0}. Format: min · hour · day · month · weekday.", [parts.length]),
-    };
-  }
-  const cronRegex = /^[0-9*\-,/]+$/;
-  for (const part of parts) {
-    if (!cronRegex.test(part)) {
-      return {
-        valid: false,
-        message: tr("Cron has invalid characters — use numbers, *, commas, dashes, and slashes."),
-      };
-    }
-  }
-  return { valid: true, message: "" };
+  if (cron.trim() === "") return { valid: true, message: "" };
+  const problem = checkTaskRecurrence(cron, isValidTimeZone(timezone.trim()) ? timezone : "UTC", now);
+  return problem ? { valid: false, message: describePatrolScheduleProblem(problem) } : { valid: true, message: "" };
 }
 
 // describeEmailError names WHY an address is invalid so the form's inline error
@@ -168,6 +160,8 @@ export type TaskFormValues = {
   max_iterations?: string;
   max_cost_usd?: string;
   recurrence?: string;
+  // The zone the recurrence repeats in (the form's time zone picker).
+  timezone?: string;
   scheduled_for?: string;
 };
 
@@ -191,7 +185,7 @@ export function validateTaskForm(values: TaskFormValues): { valid: boolean; erro
   const maxCost = validateMaxCostUSD(values.max_cost_usd);
   if (!maxCost.valid) errors.max_cost_usd = maxCost.message;
 
-  const cron = validateCronExpression(values.recurrence);
+  const cron = validateCronExpression(values.recurrence, values.timezone);
   if (!cron.valid) errors.recurrence = cron.message;
 
   const scheduled = validateScheduledTime(values.scheduled_for);

@@ -37,6 +37,10 @@ import { isValidTimeZone } from "./timezones";
 // 2026c), which place Morocco's next clock change differently. Nothing here
 // can tell; a server pre-flight (asking the server for its verdict) would,
 // and is not built (docs/CHAT-PATROLS.md).
+//
+// The Operations Center's task form uses the same port for a background
+// task's recurrence (checkTaskRecurrence, below): the task server reads the
+// same grammar, with no floor between runs and the CRON_TZ= prefix left in.
 
 /** store.MinChatPatrolCronInterval, in minutes. */
 export const PATROL_MIN_INTERVAL_MINUTES = 5;
@@ -55,7 +59,12 @@ export type PatrolScheduleProblem =
   | { kind: "token"; field: PatrolCronField; token: string }
   | { kind: "descriptor"; descriptor: string }
   | { kind: "never" }
-  | { kind: "cadence" };
+  | { kind: "cadence" }
+  // A background task's recurrence only (checkTaskRecurrence): a zone a
+  // CRON_TZ= prefix names that the server does not know, and a first run
+  // further away than any task may be scheduled.
+  | { kind: "prefix-zone"; zone: string }
+  | { kind: "far" };
 
 /** Which control a problem belongs to: the time zone or the schedule. */
 export function patrolScheduleProblemTarget(p: PatrolScheduleProblem): "timezone" | "cron" {
@@ -387,6 +396,59 @@ export function checkPatrolSchedule(cron: string, timezone: string, now: Date = 
   return null;
 }
 
+/**
+ * checkTaskRecurrence returns the rule a background task's cron recurrence
+ * breaks, or null when the server would accept it: the Operations Center
+ * task form's check. The task server (internal/sched/handlers, through
+ * storage.NextRun) reads the same grammar as a patrol's, internal/cron's
+ * ParseStandard, but on the recurrence exactly as sent: a leading
+ * CRON_TZ=/TZ= prefix stays in it, and the schedule then fires in the
+ * prefix's zone rather than in `timezone` (the task's own). It sets no floor
+ * between runs, but holds the first run to five years away, as it does any
+ * scheduled time. So the problems are a patrol's without "cadence" (and
+ * without "empty": a blank recurrence is a task that does not repeat), with
+ * "prefix-zone" for an unknown zone in the prefix and "far".
+ * `timezone` is the zone the form sends; a blank one stands for the server's
+ * default, walked here as UTC. testdata/contracts/task-recurrence-rules.json,
+ * recorded from the server, keeps this honest
+ * (taskRecurrenceRules.contract.test.ts).
+ */
+export function checkTaskRecurrence(
+  recurrence: string,
+  timezone: string,
+  now: Date = new Date(),
+): PatrolScheduleProblem | null {
+  // resolveTaskTimezone runs first: a zone the server cannot load is refused
+  // before the recurrence is read.
+  const tz = goTrim(timezone) || "UTC";
+  if (!serverKnowsZone(tz)) return { kind: "timezone", zone: tz };
+  const spec = goTrim(recurrence);
+  if (spec === "") return null;
+  const parsed = parseStandard(spec);
+  if (parsed.kind === "error") {
+    // The server words a prefix's unknown zone as it does the task's own;
+    // the form names the prefix, since the zone picker is not at fault.
+    return parsed.problem.kind === "timezone" ? { kind: "prefix-zone", zone: parsed.problem.zone } : parsed.problem;
+  }
+  let next: Date | null;
+  if (parsed.kind === "every") {
+    // cron.Every's Next: the moment cut to whole seconds, plus the delay.
+    next = new Date(Math.floor(now.getTime() / 1000) * 1000 + parsed.delayMs);
+  } else {
+    const zone = walkZone(parsed.zone && parsed.zone !== "Local" ? parsed.zone : tz);
+    next = nextZonedMatch(parsed.schedule, now, zone, horizonYear(now, zone));
+    if (!next) return { kind: "never" };
+  }
+  // validateTaskCreate then holds the first run to the limit any scheduled
+  // time has (taskScheduleMaxYears): a long @every is refused there.
+  const latest = new Date(now.getTime());
+  latest.setUTCFullYear(latest.getUTCFullYear() + TASK_SCHEDULE_MAX_YEARS);
+  return next.getTime() > latest.getTime() ? { kind: "far" } : null;
+}
+
+// internal/sched/handlers' taskScheduleMaxYears.
+const TASK_SCHEDULE_MAX_YEARS = 5;
+
 function fieldLabel(field: PatrolCronField): string {
   switch (field) {
     case "minute":
@@ -423,6 +485,10 @@ export function describePatrolScheduleProblem(p: PatrolScheduleProblem): string 
       return tr("This schedule never runs: no date matches it (for example, February 30).");
     case "cadence":
       return tr("A patrol can run at most once every {0} minutes, and this schedule runs more often.", [PATROL_MIN_INTERVAL_MINUTES]);
+    case "prefix-zone":
+      return tr("“{0}”, the time zone the CRON_TZ= prefix names, isn't one the server recognizes. Use an IANA name such as America/New_York.", [p.zone]);
+    case "far":
+      return tr("Scheduled time is too far in the future");
   }
 }
 

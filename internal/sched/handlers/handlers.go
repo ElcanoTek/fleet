@@ -957,7 +957,7 @@ func (h *Handlers) validateTaskCreate(tc *models.TaskCreate) error { //nolint:go
 			// scheduled_for is always stored as an absolute UTC instant.
 			next, err := storage.NextRun(tc.Recurrence, loc, time.Now())
 			if err != nil {
-				return recurrenceError(tc.Recurrence, err)
+				return storage.RecurrenceError(tc.Recurrence, err)
 			}
 			if tc.ScheduledFor == nil {
 				tc.ScheduledFor = &next
@@ -1825,19 +1825,10 @@ func refreshEditedRecurrenceSchedule(fallbackLoc *time.Location, task *models.Ta
 	loc, _ := storage.TaskLocation(tc.Timezone, fallbackLoc)
 	nextUTC, err := storage.NextRun(tc.Recurrence, loc, time.Now())
 	if err != nil {
-		return recurrenceError(tc.Recurrence, err)
+		return storage.RecurrenceError(tc.Recurrence, err)
 	}
 	tc.ScheduledFor = &nextUTC
 	return nil
-}
-
-// recurrenceError is the client-facing message for a recurrence storage.NextRun
-// refused: one that never fires, or one that does not parse.
-func recurrenceError(recurrence string, err error) error {
-	if errors.Is(err, storage.ErrRecurrenceNeverFires) {
-		return fmt.Errorf("recurrence %q never fires", recurrence)
-	}
-	return fmt.Errorf("recurrence must be a standard 5-field cron expression")
 }
 
 // UpdateTask handles PUT /tasks/{task_id}

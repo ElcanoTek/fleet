@@ -245,7 +245,7 @@ describe("TaskCreateModal — schedule modes", () => {
     fireEvent.change(cron, { target: { value: "0 9 * *" } });
     fireEvent.blur(cron);
     expect(
-      screen.getByText("Cron needs 5 fields — got 4. Format: min · hour · day · month · weekday."),
+      screen.getByText("A cron expression has 5 fields (minute, hour, day of month, month, day of week); this one has 4."),
     ).toBeInTheDocument();
     expect(screen.getByText("Fix 1 field above")).toBeInTheDocument();
     // Launch stays ENABLED with field errors — only an empty prompt disables it.
@@ -253,8 +253,73 @@ describe("TaskCreateModal — schedule modes", () => {
 
     // A preset fixes the field and clears the error + echo returns.
     fireEvent.click(screen.getByText("Weekdays 9am"));
-    expect(screen.queryByText(/Cron needs 5 fields/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/A cron expression has 5 fields/)).not.toBeInTheDocument();
     expect(screen.getByText(/At 09:00, Monday through Friday/)).toBeInTheDocument();
+  });
+
+  // QA #2102 follow-up: a sixth (seconds) field passed the form, and its echo
+  // read "Schedule ready" ("At 00:00, on the 9th of the month"), until the
+  // server refused the task. Now it reads as refused before anything is sent.
+  it("refuses a seconds field the server would refuse, and never calls it ready", () => {
+    renderModal();
+    fireEvent.change(screen.getByLabelText("Prompt"), { target: { value: "Do the thing" } });
+    fireEvent.click(screen.getByRole("radio", { name: "Repeat" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Advanced cron" }));
+    const cron = screen.getByLabelText("Cron expression");
+    fireEvent.change(cron, { target: { value: "0 0 9 * * *" } });
+    expect(screen.queryByText("Schedule ready")).not.toBeInTheDocument();
+    expect(screen.queryByText(/on the 9th of the month/)).not.toBeInTheDocument();
+    fireEvent.blur(cron);
+    expect(screen.getByTestId("error-recurrence")).toHaveTextContent(
+      "A cron expression has 5 fields (minute, hour, day of month, month, day of week); this one has 6.",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Start schedule" }));
+    expect(createTask).not.toHaveBeenCalled();
+  });
+
+  // An accepted schedule the echo cannot put into words (a descriptor, an
+  // @every, a CRON_TZ= prefix) reads as ready, not as no schedule chosen.
+  it.each(["@daily", "@every 30m", "CRON_TZ=America/New_York 0 9 * * 1-5"])(
+    "calls %s ready, without words for it",
+    (value) => {
+      renderModal();
+      fireEvent.click(screen.getByRole("radio", { name: "Repeat" }));
+      fireEvent.click(screen.getByRole("tab", { name: "Advanced cron" }));
+      const cron = screen.getByLabelText("Cron expression");
+      fireEvent.change(cron, { target: { value } });
+      fireEvent.blur(cron);
+      expect(document.getElementById("recurrence-echo")).toHaveTextContent(/^Schedule ready$/);
+      expect(screen.queryByText("Choose a schedule above or enter an advanced cron expression.")).not.toBeInTheDocument();
+      expect(screen.queryByTestId("error-recurrence")).not.toBeInTheDocument();
+    },
+  );
+
+  // The prefix's zone, not the picker's, is the one the schedule runs in:
+  // the hint under the picker says so, and a zone the server does not know
+  // is the prefix's to fix, not the picker's.
+  it("names the zone a CRON_TZ= prefix runs the schedule in, instead of the picker's", () => {
+    const picked = browserTimeZone() === "Asia/Tokyo" ? "Europe/Madrid" : "Asia/Tokyo";
+    renderModal();
+    fireEvent.click(screen.getByRole("radio", { name: "Repeat" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Advanced cron" }));
+    fireEvent.change(screen.getByLabelText("Repeat time zone"), { target: { value: picked } });
+    const cron = screen.getByLabelText("Cron expression");
+    fireEvent.change(cron, { target: { value: "CRON_TZ=America/New_York 0 9 * * 1-5" } });
+    const hint = screen.getByTestId("repeat-timezone-hint");
+    expect(hint).toHaveTextContent(
+      "This schedule runs in America/New_York, the time zone its CRON_TZ= prefix names, not in the one picked above.",
+    );
+    expect(hint).not.toHaveTextContent(picked);
+    expect(screen.getByLabelText("Repeat time zone")).toHaveAccessibleDescription(hint.textContent ?? "");
+
+    fireEvent.change(cron, { target: { value: "CRON_TZ=Mars/Olympus 0 9 * * 1-5" } });
+    fireEvent.blur(cron);
+    expect(screen.getByTestId("error-recurrence")).toHaveTextContent(
+      "“Mars/Olympus”, the time zone the CRON_TZ= prefix names, isn't one the server recognizes.",
+    );
+    expect(screen.getByTestId("error-recurrence")).not.toHaveTextContent(/pick one from the list/);
+    // A prefix with an unknown zone runs nowhere: the hint is the picker's again.
+    expect(screen.getByTestId("repeat-timezone-hint")).toHaveTextContent(`Times above are in ${picked}`);
   });
 
   it("builds a multi-day weekly cron schedule without requiring cron knowledge", async () => {
@@ -871,6 +936,25 @@ describe("TaskCreateModal — edit mode", () => {
     expect(updateTask.mock.calls[0][1].recurrence).toBe("0 9 * * 1");
     expect(rerunTask).not.toHaveBeenCalled();
   });
+
+  // QA #2102 follow-up: the assistant schedules tasks as "0 9 * * MON-FRI"
+  // (its tool's own example), and the server keeps @daily, @every and a
+  // CRON_TZ= prefix as sent. The form refused each as "invalid characters",
+  // so such a task could not be saved from the form at all, not even to
+  // change its prompt.
+  it.each(["0 9 * * MON-FRI", "@daily", "@every 30m", "CRON_TZ=America/New_York 0 9 * * 1-5"])(
+    "saves an edit to a task the server scheduled as %s",
+    async (recurrence) => {
+      updateTask.mockResolvedValue({ id: EDIT_ID });
+      renderModal({ editTask: { ...baseEdit, recurrence }, onUpdated: vi.fn() });
+      fireEvent.change(screen.getByLabelText("Prompt"), { target: { value: "Weekly latency report v2" } });
+      fireEvent.click(screen.getByRole("button", { name: /^(save changes|run again with changes)$/i }));
+      fireEvent.click(await screen.findByTestId("edit-scope-definition"));
+      await waitFor(() => expect(updateTask).toHaveBeenCalledTimes(1));
+      expect(updateTask.mock.calls[0][1].recurrence).toBe(recurrence);
+      expect(screen.queryByTestId("error-recurrence")).not.toBeInTheDocument();
+    },
+  );
 
   it("run-once on a recurring task resubmits with overrides and leaves the definition alone", async () => {
     rerunTask.mockResolvedValue({ id: "99990000-9999-0000-9999-000000000000" });
