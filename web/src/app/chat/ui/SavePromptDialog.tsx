@@ -184,7 +184,7 @@ export function SavePromptDialog({
         ref={modalRef}
         className="flex h-[100dvh] w-full flex-col overflow-hidden border border-[var(--color-border-strong)] bg-[var(--color-surface-1)] shadow-2xl sm:h-auto sm:max-h-[min(44rem,92vh)] sm:w-[min(42rem,96vw)] sm:rounded-xl"
       >
-        <header className="flex items-center gap-3 border-b border-[var(--color-border)] bg-[var(--gradient-surface-panel)] px-4 py-3">
+        <div className="flex items-center gap-3 border-b border-[var(--color-border)] bg-[var(--gradient-surface-panel)] px-4 py-3">
           <span
             aria-hidden="true"
             className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[var(--radius-md)] bg-[color-mix(in_srgb,var(--color-accent)_16%,transparent)] text-[var(--color-accent)]"
@@ -200,7 +200,7 @@ export function SavePromptDialog({
       </p>
           </div>
           <CloseButton label={tr("Close save-workflow dialog")} onClick={onClose} />
-        </header>
+        </div>
 
         <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
           {phase === "loading" ? (
@@ -381,7 +381,7 @@ export function SavePromptDialog({
           )}
         </div>
 
-        <footer className="flex justify-end gap-2 border-t border-[var(--color-border)] px-4 py-3">
+        <div className="flex justify-end gap-2 border-t border-[var(--color-border)] px-4 py-3">
           {phase === "saved" ? (
             <Button type="button" variant="default" onClick={onClose}>
               {tr("Done")}
@@ -418,7 +418,7 @@ export function SavePromptDialog({
               )}
             </>
           )}
-        </footer>
+        </div>
       </div>
     </div>,
     document.body,

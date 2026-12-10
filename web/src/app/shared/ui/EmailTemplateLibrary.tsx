@@ -235,7 +235,7 @@ export function EmailTemplateLibrary({ onInsert, renderTrigger, returnFocusRef }
                 ref={modalRef}
                 className="flex h-[100dvh] w-full flex-col overflow-hidden border border-[var(--color-border-strong)] bg-[var(--color-surface-1)] shadow-2xl sm:h-[min(52rem,94vh)] sm:w-[min(88rem,97vw)] sm:rounded-xl"
               >
-                <header className="flex items-center gap-3 border-b border-[var(--color-border)] bg-[var(--gradient-surface-panel)] px-4 py-3">
+                <div className="flex items-center gap-3 border-b border-[var(--color-border)] bg-[var(--gradient-surface-panel)] px-4 py-3">
                   <span
                     aria-hidden="true"
                     className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[var(--radius-md)] bg-[color-mix(in_srgb,var(--color-accent)_16%,transparent)] text-[var(--color-accent)]"
@@ -251,7 +251,7 @@ export function EmailTemplateLibrary({ onInsert, renderTrigger, returnFocusRef }
                     </p>
                   </div>
                   <CloseButton label={tr("Close email templates")} onClick={() => setOpen(false)} />
-                </header>
+                </div>
 
                 {error ? (
                   <div className="mx-4 mt-3 rounded-md bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)] px-3 py-2 text-sm text-[var(--color-danger)]">
@@ -260,7 +260,7 @@ export function EmailTemplateLibrary({ onInsert, renderTrigger, returnFocusRef }
                 ) : null}
 
                 <div className="grid min-h-0 flex-1 grid-cols-1 grid-rows-[minmax(9rem,30%)_minmax(0,1fr)] md:grid-cols-[17rem_minmax(0,1fr)] md:grid-rows-1">
-                  <aside className="flex min-h-0 flex-col border-b border-[var(--color-border)] p-3 md:border-b-0 md:border-r">
+                  <div className="flex min-h-0 flex-col border-b border-[var(--color-border)] p-3 md:border-b-0 md:border-r">
                     <input
                       ref={searchRef}
                       type="search"
@@ -324,10 +324,10 @@ export function EmailTemplateLibrary({ onInsert, renderTrigger, returnFocusRef }
                         </span>
                       </div>
                     ) : null}
-                  </aside>
+                  </div>
 
                   {selected ? (
-                    <main
+                    <div
                       key={selected.id}
                       className="grid min-h-0 grid-cols-1 overflow-y-auto xl:grid-cols-[minmax(0,1fr)_26rem] xl:overflow-hidden"
                     >
@@ -483,11 +483,11 @@ export function EmailTemplateLibrary({ onInsert, renderTrigger, returnFocusRef }
                           {tr("An email that breaks these rules is not built: the assistant is told what to fix and tries again.")}
                         </p>
                       </section>
-                    </main>
+                    </div>
                   ) : (
-                    <main className="p-4 text-sm text-[var(--color-text-muted)]">
+                    <div className="p-4 text-sm text-[var(--color-text-muted)]">
                       {loading || error || items.length === 0 ? null : tr("Select a template.")}
-                    </main>
+                    </div>
                   )}
                 </div>
               </div>

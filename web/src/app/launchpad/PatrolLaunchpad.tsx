@@ -612,7 +612,7 @@ export function PatrolLaunchpad({ onClose }: { onClose: () => void }) {
     patch({ step: next.id });
   };
   const bodyRef = useRef<HTMLDivElement | null>(null);
-  const headerRef = useRef<HTMLElement | null>(null);
+  const headerRef = useRef<HTMLDivElement | null>(null);
 
   // The focus follows the screen. A step change (Next, Back, Change the
   // rhythm, the way back from a failed launch) and the launch screen coming
@@ -1147,7 +1147,7 @@ export function PatrolLaunchpad({ onClose }: { onClose: () => void }) {
               button's edge off. They get tighter padding and lose the
               decorative icon there; flex-wrap is the backstop for a longer
               translation. */}
-          <footer className="flex shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-2 border-t border-[var(--color-border)] bg-[var(--color-surface-2)] px-5 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3 max-[360px]:gap-x-2 max-[360px]:px-3 max-[360px]:[&_button]:px-2.5 max-[360px]:[&_button_svg]:hidden sm:px-7 sm:pb-3 [&_button]:any-pointer-coarse:min-h-11">
+          <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-2 border-t border-[var(--color-border)] bg-[var(--color-surface-2)] px-5 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3 max-[360px]:gap-x-2 max-[360px]:px-3 max-[360px]:[&_button]:px-2.5 max-[360px]:[&_button_svg]:hidden sm:px-7 sm:pb-3 [&_button]:any-pointer-coarse:min-h-11">
             {stepIndex > 0 ? (
               <Button
                 type="button"
@@ -1200,7 +1200,7 @@ export function PatrolLaunchpad({ onClose }: { onClose: () => void }) {
                 <Icon name="arrow-right" className="size-4" />
               </Button>
             )}
-          </footer>
+          </div>
         </>
       )}
       <AutonomousRiskModal
@@ -1239,14 +1239,14 @@ function LaunchpadHeader({
   closable,
   onClose,
 }: {
-  headerRef: React.RefObject<HTMLElement | null>;
+  headerRef: React.RefObject<HTMLDivElement | null>;
   stepIndex: number;
   launching: boolean;
   closable: boolean;
   onClose: () => void;
 }) {
   return (
-    <header ref={headerRef} className="relative shrink-0 overflow-hidden border-b border-[var(--color-border)] px-5 pb-4 pt-[max(1.25rem,env(safe-area-inset-top))] sm:px-7 sm:pt-5">
+    <div ref={headerRef} className="relative shrink-0 overflow-hidden border-b border-[var(--color-border)] px-5 pb-4 pt-[max(1.25rem,env(safe-area-inset-top))] sm:px-7 sm:pt-5">
       <div
         aria-hidden="true"
         className="pointer-events-none absolute inset-0 bg-[radial-gradient(120%_140%_at_0%_0%,color-mix(in_srgb,var(--color-primary)_22%,transparent),transparent_60%),radial-gradient(90%_120%_at_100%_0%,color-mix(in_srgb,var(--color-accent)_18%,transparent),transparent_55%)]"
@@ -1314,7 +1314,7 @@ function LaunchpadHeader({
           );
         })}
       </ol>
-    </header>
+    </div>
   );
 }
 

@@ -72,7 +72,7 @@ export function AutonomousRiskModal({
       className="flex max-w-[32rem] flex-col overflow-hidden"
     >
       <div>
-        <header className="flex items-start gap-3 border-b border-[var(--color-border)] bg-[var(--gradient-surface-panel)] px-5 py-4">
+        <div className="flex items-start gap-3 border-b border-[var(--color-border)] bg-[var(--gradient-surface-panel)] px-5 py-4">
           <span
             aria-hidden="true"
             className="flex size-9 shrink-0 items-center justify-center rounded-[var(--radius-md)] border border-[var(--color-warning-border)] bg-[var(--color-warning-tint)] text-[var(--color-warning-icon)]"
@@ -99,7 +99,7 @@ export function AutonomousRiskModal({
             label={tr("Close Autonomous mode confirmation")}
             onClick={dismiss}
           />
-        </header>
+        </div>
 
         <div className="grid gap-3 px-5 py-4 text-[0.8125rem] leading-relaxed text-[var(--color-text-secondary)]">
           <div className="rounded-[var(--radius-md)] border border-[var(--color-warning-border)] bg-[var(--color-warning-tint)] p-3">
@@ -143,7 +143,7 @@ export function AutonomousRiskModal({
           ) : null}
         </div>
 
-        <footer className="flex flex-wrap items-center justify-end gap-2 border-t border-[var(--color-border)] px-5 py-3">
+        <div className="flex flex-wrap items-center justify-end gap-2 border-t border-[var(--color-border)] px-5 py-3">
           <Button
             type="button"
             variant="secondary"
@@ -167,7 +167,7 @@ export function AutonomousRiskModal({
               ? tr("Enabling...")
               : tr("Accept risk and enable Autonomous")}
           </Button>
-        </footer>
+        </div>
       </div>
     </DialogShell>
   );

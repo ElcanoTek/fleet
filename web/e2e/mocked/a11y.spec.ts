@@ -1,4 +1,4 @@
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect, type Page, type Route } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 import { loginViaCookie } from "./_session";
 import { mockChatBoot } from "./_mocks";
@@ -8,20 +8,88 @@ import { mockChatBoot } from "./_mocks";
 // and AA rule sets against the rendered page — the real SPA served by the Go
 // gateway — in both colour schemes, because contrast is a per-theme property.
 //
+// It also runs axe's rules for the page's structure, which axe files under
+// "best-practice" rather than WCAG: one main and at most one banner and one
+// contentinfo, each at the top level and each landmark told apart by its
+// name, nothing outside a landmark, an h1, and no heading level skipped. A
+// dialog is part of the page it opens over, so the dialogs here are checked
+// over a page: the Patrol Launchpad's title row used to be a second banner
+// over the Patrols page, and the Prompt library a second main over Chat.
+// The rest of best-practice is not run here; web/e2e/README.md says why.
+//
 // What this does and does not prove: axe catches the mechanical failures
 // (missing names and labels, broken ARIA, contrast, landmark and heading
 // structure). It cannot judge reading order, focus management or whether a
 // label is meaningful; the keyboard and focus specs beside this one cover
-// those paths by hand.
+// those paths by hand. A dialog's landmarks are also pinned in the source,
+// for every dialog, by src/app/landmarks.test.ts.
+
+const WCAG = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"];
+const STRUCTURE = [
+  "landmark-one-main",
+  "landmark-no-duplicate-banner",
+  "landmark-no-duplicate-contentinfo",
+  "landmark-no-duplicate-main",
+  "landmark-banner-is-top-level",
+  "landmark-contentinfo-is-top-level",
+  "landmark-main-is-top-level",
+  "landmark-unique",
+  "region",
+  "page-has-heading-one",
+  "heading-order",
+];
 
 async function expectNoViolations(page: Page) {
+  // A dialog's entrance animation fades its text in: judge contrast once it
+  // has finished (a looping animation, a spinner, never does).
+  await page.evaluate(() =>
+    Promise.allSettled(
+      document
+        .getAnimations()
+        .filter((a) => a.effect?.getTiming().iterations !== Infinity)
+        .map((a) => a.finished),
+    ),
+  );
   const results = await new AxeBuilder({ page })
-    .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
+    .options({
+      runOnly: { type: "tag", values: WCAG },
+      rules: Object.fromEntries(STRUCTURE.map((id) => [id, { enabled: true }])),
+    })
     .analyze();
   const summary = results.violations.map(
     (v) => `${v.id} (${v.impact}): ${v.help} — ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`,
   );
   expect(summary, summary.join("\n")).toEqual([]);
+}
+
+// The Patrols page with one patrol of the person's own, and what the Patrol
+// Launchpad reads when it opens there.
+async function mockPatrolsPage(page: Page) {
+  await mockChatBoot(page);
+  await page.route("**/api/personas", (r: Route) =>
+    r.fulfill({ json: { personas: ["assistant"], default: "assistant", user_personas: [] } }),
+  );
+  await page.route("**/api/me", (r: Route) => r.fulfill({ json: { email: "e2e@example.com", role: "member" } }));
+  await page.route("**/api/projects", (r: Route) => r.fulfill({ json: { projects: [] } }));
+  await page.route("**/api/conversations/order", (r: Route) => r.fulfill({ json: { orders: {} } }));
+  await page.route("**/api/sidebar", (r: Route) => r.fulfill({ json: { layout: null, workspace_default: null } }));
+  await page.route("**/api/memories", (r: Route) => r.fulfill({ json: { memories: [] } }));
+  await page.route("**/api/mcp-servers", (r: Route) =>
+    r.fulfill({
+      json: {
+        servers: [{ name: "gmail", display_name: "Gmail", description: "Read and search mail", enabled: true, tools: [], tool_count: 3 }],
+      },
+    }),
+  );
+  await page.route("**/api/patrols", (r: Route) =>
+    r.fulfill({
+      json: {
+        patrols: [
+          { id: "s1", conversation_id: "c1", title: "Deal sweep", conversation_title: "Deals chat", cron: "0 8 * * 1-5", timezone: "UTC", status: "active", mine: true },
+        ],
+      },
+    }),
+  );
 }
 
 for (const scheme of ["light", "dark"] as const) {
@@ -47,6 +115,53 @@ for (const scheme of ["light", "dark"] as const) {
       await mockChatBoot(page);
       await page.goto("/help");
       await expect(page.getByTestId("guide-card-chat")).toBeVisible({ timeout: 15_000 });
+      await expectNoViolations(page);
+    });
+
+    test("/patrols with its New patrol form open has no axe violations", async ({ page, context }) => {
+      await loginViaCookie(context);
+      await mockPatrolsPage(page);
+      await page.goto("/patrols");
+      await expect(page.getByTestId("patrol-card")).toHaveCount(1, { timeout: 15_000 });
+      await page.getByTestId("patrols-new").click();
+      await expect(page.getByTestId("patrol-form-new")).toBeVisible();
+      await expectNoViolations(page);
+    });
+
+    test("the Patrol Launchpad over /patrols has no axe violations", async ({ page, context }) => {
+      await loginViaCookie(context);
+      await mockPatrolsPage(page);
+      await page.goto("/patrols?launchpad=1");
+      const launchpad = page.getByRole("dialog", { name: "Patrol Launchpad" });
+      await expect(launchpad.getByTestId("launchpad-mind")).toBeVisible({ timeout: 15_000 });
+      await expectNoViolations(page);
+    });
+
+    test("the Prompt library over /chat has no axe violations", async ({ page, context }) => {
+      await loginViaCookie(context);
+      await mockChatBoot(page);
+      await page.route("**/api/orchestrator/prompts", (r: Route) =>
+        r.fulfill({
+          json: [
+            {
+              id: "git:weekly.yaml",
+              name: "Weekly brief",
+              description: "Summarize the week",
+              content: "Summarize the week.",
+              source: "git",
+              visibility: "workspace",
+              read_only: true,
+              owned_by_caller: false,
+              path: "prompts/weekly.yaml",
+            },
+          ],
+        }),
+      );
+      await page.goto("/chat");
+      await expect(page.getByRole("heading", { name: /what can i help with/i })).toBeVisible({ timeout: 15_000 });
+      await page.getByRole("button", { name: "More options" }).click();
+      await page.getByRole("menuitem", { name: "Open prompt library" }).click();
+      await expect(page.getByRole("dialog", { name: "Prompt library" }).getByText("Weekly brief").first()).toBeVisible();
       await expectNoViolations(page);
     });
   });

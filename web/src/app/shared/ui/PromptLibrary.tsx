@@ -238,7 +238,7 @@ export function PromptLibrary({
                 ref={modalRef}
                 className="flex h-[100dvh] w-full flex-col overflow-hidden border border-[var(--color-border-strong)] bg-[var(--color-surface-1)] shadow-2xl sm:h-[min(46rem,92vh)] sm:w-[min(68rem,96vw)] sm:rounded-xl"
               >
-                <header className="flex flex-wrap items-center gap-3 border-b border-[var(--color-border)] bg-[var(--gradient-surface-panel)] px-4 py-3">
+                <div className="flex flex-wrap items-center gap-3 border-b border-[var(--color-border)] bg-[var(--gradient-surface-panel)] px-4 py-3">
                   <span
                     aria-hidden="true"
                     className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[var(--radius-md)] bg-[color-mix(in_srgb,var(--color-accent)_16%,transparent)] text-[var(--color-accent)]"
@@ -272,7 +272,7 @@ export function PromptLibrary({
                       {tr("New prompt")}
                     </button>
                   </div>
-                </header>
+                </div>
 
                 {error ? (
                   <div className="mx-4 mt-3 rounded-md bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)] px-3 py-2 text-sm text-[var(--color-danger)]">
@@ -281,7 +281,7 @@ export function PromptLibrary({
                 ) : null}
 
                 <div className="grid min-h-0 flex-1 grid-cols-1 grid-rows-[minmax(10rem,38%)_minmax(0,1fr)] md:grid-cols-[19rem_minmax(0,1fr)] md:grid-rows-1">
-                  <aside className="flex min-h-0 flex-col border-b border-[var(--color-border)] p-3 md:border-b-0 md:border-r">
+                  <div className="flex min-h-0 flex-col border-b border-[var(--color-border)] p-3 md:border-b-0 md:border-r">
                     <input
                       ref={searchRef}
                       type="search"
@@ -366,9 +366,9 @@ export function PromptLibrary({
                         );
                       })}
                     </div>
-                  </aside>
+                  </div>
 
-                  <main className="min-h-0 overflow-y-auto p-4">
+                  <div className="min-h-0 overflow-y-auto p-4">
                     {editing ? (
                       <div className="grid gap-3">
                         <label className="grid gap-1 text-sm">
@@ -545,7 +545,7 @@ export function PromptLibrary({
                         </button>
                       </div>
                     )}
-                  </main>
+                  </div>
                 </div>
               </div>
               <ConfirmDialog

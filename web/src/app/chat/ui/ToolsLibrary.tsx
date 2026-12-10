@@ -216,7 +216,7 @@ export function ToolsLibrary({
         {/* The close button is its own column, so it stays top-right however
             the title block wraps; the admin link drops under the title on a
             phone and sits beside the close button from md. */}
-        <header className="flex items-start gap-3 border-b border-[var(--color-divider)] px-4 pb-3.5 pt-[max(0.875rem,env(safe-area-inset-top))] sm:pt-3.5">
+        <div className="flex items-start gap-3 border-b border-[var(--color-divider)] px-4 pb-3.5 pt-[max(0.875rem,env(safe-area-inset-top))] sm:pt-3.5">
           <span
             aria-hidden="true"
             className="flex size-8 shrink-0 items-center justify-center rounded-[var(--radius-sm)] bg-[var(--color-icon-tile)] text-[var(--color-accent)]"
@@ -240,13 +240,13 @@ export function ToolsLibrary({
             ) : null}
           </div>
           <CloseButton label={tr("Close tools library")} onClick={onClose} className="any-pointer-coarse:size-11" />
-        </header>
+        </div>
 
         <div
           ref={bodyRef}
           className="grid min-h-0 flex-1 grid-cols-1 content-start overflow-y-auto overscroll-contain md:grid-cols-[14.5rem_minmax(0,1fr)] md:content-stretch md:overflow-hidden"
         >
-          <aside
+          <div
             className={`flex flex-col gap-2.5 border-b border-[var(--color-divider)] bg-[var(--color-rail-bg)] px-2.5 py-3 md:min-h-0 md:gap-3.5 md:overflow-y-auto md:border-b-0 md:border-r ${
               detailOpen ? "max-md:hidden" : ""
             }`}
@@ -294,7 +294,7 @@ export function ToolsLibrary({
                 />
               ))}
             </nav>
-          </aside>
+          </div>
 
           <div
             data-library-column

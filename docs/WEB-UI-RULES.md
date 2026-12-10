@@ -196,6 +196,29 @@ and the shared page's background are named there as known). It does not
 see a class list built over several lines or an inline style;
 `DialogShell.test.tsx` pins `DialogShell`'s own layers.
 
+### Landmarks and headings
+
+- A page has one main, and the page shell writes it. Patrols, Guides and
+  Settings have one banner, the `PageTopBar` above their main; on Chat,
+  Background tasks and Analytics the top bar sits inside the main, so those
+  pages have none, which axe allows.
+- A dialog adds no landmarks. Its title row, footer and panes are `<div>`s,
+  not `<header>`, `<footer>`, `<main>` or `<aside>`: outside a main or a
+  section those are landmarks, so the Patrol Launchpad's title row was a
+  second banner over the Patrols page and the Prompt library and Email
+  templates each a second main over Chat. A screen reader already knows the
+  dialog by its role and its title. `web/src/app/landmarks.test.ts` lists the
+  files that may write those elements and why; a dialog is never one.
+- Headings go down one level at a time from the page's h1, the top bar's
+  title. A section of a page is an h2 (Background tasks' Sleeping list was an
+  h3 straight under the h1). A form used on a page and in a dialog takes its
+  level from where it sits: `PatrolForm`'s `headingLevel` is 2 on the Patrols
+  page and 3 under the Patrols & timers dialog's h2.
+- `web/e2e/mocked/a11y.spec.ts` runs axe's landmark and heading rules, which
+  axe files under best-practice rather than WCAG, together with the WCAG
+  ones: on its pages, on the Patrols page with its form open, and with the
+  Launchpad and the Prompt library open over a page.
+
 ### Following the end of a chat
 
 `web/src/app/chat/ui/stickToBottom.ts`:
