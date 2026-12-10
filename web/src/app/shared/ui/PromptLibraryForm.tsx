@@ -14,7 +14,8 @@ import {
   type PillValues,
 } from "@/app/chat/ui/protocolPills";
 import type { PromptLibraryItem } from "@/app/shared/lib/orchestratorApi";
-import { paletteColors, rememberPickerValues } from "@/app/shared/lib/formPickers";
+import { paletteColors, rememberPickerValues, splitRecipients } from "@/app/shared/lib/formPickers";
+import { isValidEmail } from "@/app/shared/lib/format";
 
 // A Prompt Library FORM prompt: a Git YAML prompt that declares `fields` and a
 // `promptTemplate` (docs/PROMPT-LIBRARY.md, "Form prompts"). Selecting one in
@@ -76,23 +77,27 @@ export function libraryFormInitialValues(shape: PillFormShape): PillValues {
 
 /** Whether an answer kept from an earlier look at the prompt still fits the
  *  field as the prompt has it now (its owner can save a new version
- *  meanwhile): the same kind of value and, for a choice, one it still
- *  offers. An answer that does not fit is not used: the field starts from
- *  its default, so the preview and Use prompt never carry a value the form
- *  cannot show. */
-function keptAnswerFits(field: PillField | undefined, value: PillFieldValue): boolean {
+ *  meanwhile, and a field can change its kind under the same key): a value
+ *  the field's control could have given. A number is a number or blank; a
+ *  choice is one the field still offers (blank only where it offers none);
+ *  recipients are addresses. An answer that does not fit is not used: the
+ *  field starts from its default, so the preview and Use prompt never carry
+ *  a value the form cannot show. */
+export function keptAnswerFits(field: PillField | undefined, value: PillFieldValue): boolean {
   if (!field) return false;
   switch (field.type) {
     case "toggle":
       return typeof value === "boolean";
     case "number":
-      return typeof value === "number" || typeof value === "string";
+      return value === "" || (typeof value === "number" && Number.isFinite(value));
     case "daterange":
-      return typeof value === "object" && value !== null;
+      return typeof value === "object" && value !== null && typeof value.from === "string" && typeof value.to === "string";
     case "select":
-      return typeof value === "string" && (value === "" || (field.options ?? []).includes(value));
+      return typeof value === "string" && (value === "" ? (field.options ?? []).length === 0 : (field.options ?? []).includes(value));
     case "palette":
-      return value === "" || paletteColors(field, value) !== null;
+      return typeof value === "string" && (value === "" ? (field.options ?? []).length === 0 : paletteColors(field, value) !== null);
+    case "recipients":
+      return typeof value === "string" && splitRecipients(value).every(isValidEmail);
     default:
       return typeof value === "string";
   }

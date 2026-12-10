@@ -307,7 +307,8 @@ see a class list built over several lines or an inline style;
   A form prompt's answers are kept by its id (`PromptLibraryForm`'s
   `keepAs`): for the page on Settings → Prompts, and while the prompt or
   email-template picker is open; an answer the prompt's current fields no
-  longer take (a field gone, a choice no longer offered) is not used. The
+  longer take (a field gone, a choice no longer offered, an answer of
+  another kind such as text for a field now a number) is not used. The
   connections directory keeps a card's **Set up…** form by connector while
   its chips or search show other cards, apart from the API key and the
   client secret and a URL field named like a credential (a token, key or
