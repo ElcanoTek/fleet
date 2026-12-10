@@ -7,6 +7,7 @@ import {
   type RefObject,
 } from "react";
 import { isTopDialogLayer, pushDialogLayer } from "./dialogStack";
+import { installFocusRescue } from "./focusRescue";
 import { useDialogDismiss } from "./useDialogDismiss";
 
 // DialogShell — the one modal-dialog base for the chat and settings surfaces.
@@ -161,6 +162,15 @@ export function DialogShell({
     };
     document.addEventListener("keydown", onTab);
     return () => document.removeEventListener("keydown", onTab);
+  }, []);
+
+  // A control that takes the focus away with it (removed, or disabled while
+  // busy) leaves the focus on the panel, not on the page behind the dialog
+  // (focusRescue.ts).
+  useEffect(() => {
+    const panel = panelRef.current;
+    if (!panel) return;
+    return installFocusRescue(panel, () => isTopDialogLayer(panelRef));
   }, []);
 
   // Focus moves into the dialog on open and back to whatever opened it on

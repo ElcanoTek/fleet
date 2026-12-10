@@ -3,6 +3,7 @@
 import * as React from "react"
 import { Switch as SwitchPrimitive } from "radix-ui"
 
+import { useDisabledKeepsFocus } from "@/hooks/use-disabled-keeps-focus"
 import { cn } from "@/lib/utils"
 
 // Flag COMPONENTS.md "Switch": 30x18 (lg 38x22), on/off track tokens that
@@ -17,15 +18,18 @@ function Switch({
 }: React.ComponentProps<typeof SwitchPrimitive.Root> & {
   size?: "default" | "lg"
 }) {
+  // fleet: a Switch disabled while it has the focus (toggled, then saving)
+  // keeps the focus, aria-disabled until it leaves (see the hook). To upstream.
+  const kept = useDisabledKeepsFocus(props)
   return (
     <SwitchPrimitive.Root
       data-slot="switch"
       data-size={size}
       className={cn(
-        "peer group/switch relative inline-flex shrink-0 cursor-pointer items-center rounded-full border-0 after:absolute after:-inset-[3px] after:content-[''] [transition:var(--transition-fast)] outline-none enabled:hover:shadow-[0_0_0_3px_var(--color-pill-hover-bg)] focus-visible:shadow-(--focus-ring-picker) enabled:active:brightness-[0.92] disabled:cursor-not-allowed disabled:opacity-50 data-[size=default]:h-[18px] data-[size=default]:w-[30px] data-[size=lg]:h-[22px] data-[size=lg]:w-[38px] data-[state=checked]:bg-(--color-switch-track-on) data-[state=unchecked]:bg-(--color-switch-track-off)",
+        "peer group/switch relative inline-flex shrink-0 cursor-pointer items-center rounded-full border-0 after:absolute after:-inset-[3px] after:content-[''] [transition:var(--transition-fast)] outline-none enabled:hover:shadow-[0_0_0_3px_var(--color-pill-hover-bg)] focus-visible:shadow-(--focus-ring-picker) enabled:active:brightness-[0.92] disabled:cursor-not-allowed disabled:opacity-50 aria-disabled:cursor-not-allowed aria-disabled:opacity-50 data-[size=default]:h-[18px] data-[size=default]:w-[30px] data-[size=lg]:h-[22px] data-[size=lg]:w-[38px] data-[state=checked]:bg-(--color-switch-track-on) data-[state=unchecked]:bg-(--color-switch-track-off)",
         className
       )}
-      {...props}
+      {...kept}
     >
       <SwitchPrimitive.Thumb
         data-slot="switch-thumb"

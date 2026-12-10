@@ -2,6 +2,7 @@ import * as React from "react"
 import { cva, type VariantProps } from "class-variance-authority"
 import { Slot } from "radix-ui"
 
+import { useDisabledKeepsFocus } from "@/hooks/use-disabled-keeps-focus"
 import { cn } from "@/lib/utils"
 
 // Flag COMPONENTS.md "Buttons": 2.5rem controls, radius-md, 1px border,
@@ -54,6 +55,9 @@ function Button({
     asChild?: boolean
   }) {
   const Comp = asChild ? Slot.Root : "button"
+  // fleet: a Button disabled while it has the focus (pressed, then busy)
+  // keeps the focus, aria-disabled until it leaves (see the hook). To upstream.
+  const kept = useDisabledKeepsFocus(props, !asChild)
 
   return (
     <Comp
@@ -61,7 +65,7 @@ function Button({
       data-variant={variant}
       data-size={size}
       className={cn(buttonVariants({ variant, size, className }))}
-      {...props}
+      {...kept}
     />
   )
 }

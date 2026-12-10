@@ -138,9 +138,29 @@ second line, would not fit in 40% of that box).
   focus, and Space or Enter picks. `web/src/app/radioGroups.test.ts` fails on
   a radio without them.
 - A dialog that changes step (the Patrol Launchpad) moves the focus to the
-  new step's heading. Its busy buttons that hold the focus are
-  `aria-disabled`, not `disabled`; elsewhere in the app most still are
-  `disabled`, and `DialogShell` puts no lost focus back.
+  new step's heading.
+- A control disabled while it has the focus does not drop it onto the page.
+  Natively `disabled` (or removed, hidden or made inert), a focused control
+  loses the focus in Chromium: it moves to `<body>`, the next Tab starts from
+  the top of the page and a screen reader loses its place. Added after the
+  #2102 QA round, three shared mechanisms stop that:
+  - Flag's `Button` and `Switch` keep the focus: one disabled while it has
+    the focus (pressed, then busy) is `aria-disabled` instead, ignores a
+    press, and is natively `disabled` again once the focus leaves it
+    (`web/src/hooks/use-disabled-keeps-focus.ts`). A raw `<button>` spreads
+    the same hook: the composer's Send does, so Send pressed from the
+    keyboard keeps the focus when the emptied field disables it.
+  - `DialogShell` and `useDialogA11y` put a focus lost any other way (a raw
+    button or a field disabled while busy, a control removed) back on the
+    dialog element, a frame later and only if nothing else has taken it by
+    then (`web/src/app/shared/ui/focusRescue.ts`). The dialog, not a control
+    in it: the person may press Enter again, and the Cancel beside a busy
+    button would take that press. A screen reader reads the dialog's name
+    again. A dialog that moves the focus somewhere better itself (the
+    Launchpad's step heading) keeps that choice; only the top dialog acts.
+  - The composer's Stop goes away when the turn ends; pressed from the
+    keyboard, it hands the focus to the message field first (not when
+    pressed by touch or mouse, where that would open the on-screen keyboard).
 
 ### Layers
 
@@ -264,6 +284,21 @@ see a class list built over several lines or an inline style;
   A value may be cut short where its box truncates it, or broken to fit.
 - `web/src/app/radioGroups.test.ts`: every `role="radio"` has the shared
   radio-group keys and Tab stop.
+- `web/src/app/focusKeptWhileBusy.test.ts`: every modal dialog is built on
+  `DialogShell` or `useDialogA11y` (the two that install the focus rescue),
+  and no new raw control (a `<button>`, a field, a select, a fieldset, or a
+  component that renders one) is natively disabled while busy: its `KNOWN`
+  list holds the ones left, per file, and only shrinks. "Busy" is read from
+  the name in `disabled={…}` (busy, saving, deleting, …). Flag's Button and
+  Switch, and the settings atoms built on them, are not counted.
+  `button.test.tsx`, `switch.test.tsx`, `focusRescue.test.ts` and the
+  `DialogShell`, `useDialogA11y` and composer tests pin the behaviour; they
+  fail if `button.tsx` or `switch.tsx` is re-added from Flag without the
+  hook. `web/e2e/mocked/focus-kept-while-busy.spec.ts` presses busy controls
+  from the keyboard in Chromium: Transfer ownership (the Button keeps the
+  focus; Enter in the email field gives it to the dialog), Delete chat (a
+  raw button: the focus goes to the dialog), and the composer's Send and
+  Stop.
 - `web/src/app/layers.test.ts`: the layers are in order, the labels sit
   between the sidebar and the dialogs, Flag's seven overlay components that
   portal are on the dialog or popover layer, no one-line `fixed inset-0`
@@ -307,7 +342,10 @@ see a class list built over several lines or an inline style;
   (`web/src/components/ui/switch.tsx`: a larger touch target;
   `web/src/components/ui/tabs.tsx`: a focus ring that renders). They are not
   in `flag.lock`, so a later `npx shadcn add` would overwrite them; both
-  should go upstream to Flag. `web/src/components/ui/table.tsx` was edited
+  should go upstream to Flag. `button.tsx` and `switch.tsx` were edited the
+  same way to keep the focus when disabled (above), with the hook in
+  `web/src/hooks/` (the registry's `hooks` alias); the hook belongs upstream
+  in Flag's Button and Switch. `web/src/components/ui/table.tsx` was edited
   the same way for the pinned column (above), and should go upstream too.
 - Flag's seven overlay components (dialog, alert-dialog, sheet, popover,
   select, dropdown-menu, tooltip) were already edited in place to fleet's
@@ -323,6 +361,21 @@ see a class list built over several lines or an inline style;
 
 ## What it does not do
 
+- Outside a dialog, a raw control disabled while busy still drops the focus
+  onto the page: the approval cards, the settings editors (Personas, Skills,
+  Prompts, Shared files, Features, Providers, Connections' cards and rows),
+  the project home's editors, the Patrols page's actions, the inline chat
+  rename field and the others listed in `focusKeptWhileBusy.test.ts`. Many
+  of them also close or remove their buttons once the work is done (a saved
+  persona closes its editor, a decided approval card loses its buttons), so
+  keeping the focus while busy would not be enough: each needs to say where
+  the focus goes next. Flag's Input, Textarea and NativeSelect do not keep
+  the focus either; in a dialog it goes back to the dialog.
+- In a dialog, a raw button disabled while busy gives the focus to the dialog,
+  not back to the button when the work is done.
+- Chromium was measured (the focus moves to `<body>` for a native disable, a
+  removal, `hidden`, `inert` and a disabled fieldset, with a `focusout`);
+  Firefox and Safari were not.
 - `<br>` outside a table is not a line break, so an address written with the
   tag at the end of each line shows the tag (as it did before this work).
   While a table streams in, a tag at the end of the cell being written shows
