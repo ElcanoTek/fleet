@@ -248,6 +248,7 @@ export function SharedChatLossConfirmDialog({
   conversationId,
   chatTitle,
   team,
+  replyNote,
   scheduleNote,
   busy,
   onCancel,
@@ -257,6 +258,9 @@ export function SharedChatLossConfirmDialog({
   conversationId: string;
   chatTitle: string;
   team?: string;
+  // A delete's line saying the reply still being written in the chat stops
+  // (deleteStopsReplyText); empty when it is not replying.
+  replyNote?: string;
   // A delete's line saying the chat's patrols and timers stop
   // (deleteStopsSchedulesText); empty when it has none.
   scheduleNote?: string;
@@ -288,6 +292,12 @@ export function SharedChatLossConfirmDialog({
               ? tr(" and its {0}", [sharedFilesLabel(count)])
               : tr(" and its shared files")}
           {tr(". Teammates who branched it keep their copies.")}
+          {replyNote ? (
+            <>
+              {" "}
+              <span data-testid="delete-chat-replying">{replyNote}</span>
+            </>
+          ) : null}
           {scheduleNote ? (
             <>
               {" "}
