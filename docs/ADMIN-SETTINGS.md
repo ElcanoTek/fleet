@@ -108,9 +108,9 @@ knob. These deliberately did **not** move into the panel:
   exactly that sealed-secretbox, write-only treatment: Settings → Admin →
   **Notifications** ([NOTIFICATIONS.md](NOTIFICATIONS.md), `notify_settings`
   migration 036). It is a separate slice from this registry because it holds
-  secrets. The same row carries the daily owner digest's switch and UTC hour
-  (`owner_digest_enabled`, `owner_digest_hour_utc`, migration 083,
-  [OWNER-DIGEST.md](OWNER-DIGEST.md)), which have no env form. VAPID keys
+  secrets. (Its `owner_digest_enabled` and `owner_digest_hour_utc` columns,
+  migration 083, are inert: the daily owner digest they configured was
+  removed in [ADR-0111](adr/0111-remove-memory-knowledge-graph.md).) VAPID keys
   (Web Push) stay env-only — deployment identity material bound at boot.
 - **The other hot-reloadable knobs** — `FLEET_MAX_ITERATIONS` and the
   temperatures ride the existing env-file reload

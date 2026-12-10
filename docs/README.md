@@ -224,10 +224,6 @@ there) and [`../.agents/skills/steward/SKILL.md`](../.agents/skills/steward/SKIL
 - **Task notifications** (email/webhook channels, the admin Notifications
   panel with sealed write-only secrets + test sends, env precedence, the
   `blocked` status): [`docs/NOTIFICATIONS.md`](NOTIFICATIONS.md)
-- **The daily owner digest** (one email a day to each task owner listing
-  their blocked, failed, stopped and overdue scheduled tasks; the admin
-  switch and hour; the once-a-day claim):
-  [`docs/OWNER-DIGEST.md`](OWNER-DIGEST.md)
 - **Temporary chats: what is deleted, when, and the warning beforehand** (the
   90-day inactivity window, the countdown in the sidebar and in the chat, the
   per-person cap, and what is deliberately not done):
@@ -398,7 +394,6 @@ above fails otherwise.
 - [`OPS-CENTER-LOG-TIMELINE.md`](OPS-CENTER-LOG-TIMELINE.md) — Operations Center log timeline — one readable step per tool call
 - [`OPS-CONNECTOR-DEFAULTS.md`](OPS-CONNECTOR-DEFAULTS.md) — Operations connector defaults
 - [`OUT-OF-ROSTER-TOOL-CALLS.md`](OUT-OF-ROSTER-TOOL-CALLS.md) — Calls to tools not in the tool list: deferred tools rerouted through `tool_call`, gated tools explained, counted per model (#1744)
-- [`OWNER-DIGEST.md`](OWNER-DIGEST.md) — The daily owner digest: one email a day to each task owner listing their scheduled tasks that did not work
 - [`CHAT-ESCALATION.md`](CHAT-ESCALATION.md) — When chat offers the advanced model: the assistant's own suggestion, free end-of-turn struggle signals, the optional Jev frustration check, **Retry with**, and the per-user frustration counts on the admin Users page
 - [`TASK-MODEL-TIER.md`](TASK-MODEL-TIER.md) — The task model tier: Operations Center tasks default to the advanced model (admin-settable), while chat keeps the fast default
 - [`PINNED-MODELS.md`](PINNED-MODELS.md) — Pinned and relabelled picker models (`FLEET_PINNED_MODELS`): a display alias, not a secrecy boundary
