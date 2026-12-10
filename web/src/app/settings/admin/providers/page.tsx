@@ -907,12 +907,12 @@ function ProvidersAdmin() {
                       {p.name}
                       {!p.has_api_key && PROVIDER_TYPES[p.type]?.keyNeeded ? (
                         <ConnBadge variant="warn" className="ml-2">
-                          No key
+                          {tr("No key")}
                         </ConnBadge>
                       ) : null}
                       {windowUsed && p.context_window_tokens <= 0 ? (
                         <ConnBadge variant="warn" className="ml-2">
-                          No context window
+                          {tr("No context window")}
                         </ConnBadge>
                       ) : null}
                     </>

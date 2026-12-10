@@ -103,7 +103,15 @@ option values, connector IDs and user-created content outside these lookups.
 
 Add both translations to `web/src/app/lib/i18n/es.json` and `pt.json`.
 `npm run check:localizations` (also part of web lint) checks source coverage,
-catalog parity and interpolation fields. Go's `TestCoreMetadataLocalizations`
+catalog parity and interpolation fields. It also fails on English that reaches
+the screen without the catalog: JSX text, a string literal rendered as a JSX
+child (directly or as a branch of `?:`, `??`, `||` or `&&`), and an enum-like
+field (`status`, `state`, `kind`, `trigger`, `outcome`, …) rendered as it was
+sent. Machine text inside `<code>`, `<pre>`, `<kbd>` or `<CodeChip>` is left
+alone, as are identifiers and a short list of names. The check reads the
+source, not types, so it does not follow attribute values, templates, a value
+interpolated into another message, or text that arrives through a variable.
+Go's `TestCoreMetadataLocalizations`
 covers the built-in catalog, skills and default bundle. When HTTP errors
 change, run `cd web && npm run gen:localizations` to regenerate the known
 message inventory, then translate the new entries. `TestBackendErrorCatalog`

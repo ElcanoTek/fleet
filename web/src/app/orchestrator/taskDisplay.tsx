@@ -1,7 +1,7 @@
 import { t as tr } from "@/app/lib/i18n";
 import type { Task, TaskStatus } from "@/app/shared/lib/orchestratorApi";
 import { formatTimeFirst, truncate } from "@/app/shared/lib/format";
-import { RunStatusChip, StatusChip, type RunTone } from "@/app/shared/ui/StatusChip";
+import { RunStatusChip, runStateLabel, StatusChip, type RunTone } from "@/app/shared/ui/StatusChip";
 import type { ReactNode } from "react";
 import {
   describeCronExpression,
@@ -138,7 +138,7 @@ export function TaskStatusBadge({ task }: { task: Task }) {
       <RunStatusChip state="blocked" title={tr("Blocked: {0}", [blocked])} testId="status-blocked" />
     );
   }
-  return <RunStatusChip state={task.status ?? "unknown"}>{task.status ?? "-"}</RunStatusChip>;
+  return <RunStatusChip state={task.status ?? "unknown"}>{task.status ? runStateLabel(task.status) : "-"}</RunStatusChip>;
 }
 
 // scheduleStoppedReason is why a recurring task's schedule stopped at this
@@ -218,7 +218,7 @@ export function TaskSlaBadge({ task }: { task: Task }) {
       <SlaChip tone="ok" title={tr("Expected {0}m", [task.expected_duration_minutes])}>
         {task.actual_duration_seconds != null
           ? tr("{0}m / {1}m", [Math.round(task.actual_duration_seconds / 60), task.expected_duration_minutes])
-          : `${task.expected_duration_minutes}m`}
+          : tr("{0}m", [task.expected_duration_minutes])}
       </SlaChip>
     );
   }

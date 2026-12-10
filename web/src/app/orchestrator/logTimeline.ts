@@ -360,11 +360,13 @@ export function formatBytes(n: number): string {
 
 export function formatDuration(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds < 0) return "";
-  if (seconds < 1) return "<1s";
-  if (seconds < 60) return `${Math.round(seconds)}s`;
+  // Every unit goes through the catalog: Spanish and Portuguese write minutes
+  // "min", so a bare `${m}m` read "5m" beside "5 min 3 s".
+  if (seconds < 1) return tr("<1s");
+  if (seconds < 60) return tr("{0}s", [Math.round(seconds)]);
   const m = Math.floor(seconds / 60);
   const s = Math.round(seconds % 60);
-  if (m < 60) return s ? tr("{0}m {1}s", [m, s]) : `${m}m`;
+  if (m < 60) return s ? tr("{0}m {1}s", [m, s]) : tr("{0}m", [m]);
   const h = Math.floor(m / 60);
   return tr("{0}h {1}m", [h, m % 60]);
 }
@@ -403,6 +405,19 @@ const EVENT_TITLES: Record<string, { title: string; tone: RuntimeEvent["tone"] }
   "plan state after compaction": { title: tr("Plan re-announced"), tone: "info" },
   "context compaction": { title: tr("Compaction summary"), tone: "info" },
 };
+
+// What fired a compaction or an elision: the trigger= field of its
+// breadcrumb (internal/agentcore evtFieldTrigger's values). A value this build
+// does not know shows as written, with spaces for underscores.
+const COMPACTION_TRIGGER: Readonly<Record<string, string>> = {
+  resend_budget: tr("resend budget"),
+  window: tr("context window"),
+  overflow: tr("prompt too large for the model"),
+};
+
+export function compactionTriggerLabel(value: string): string {
+  return Object.hasOwn(COMPACTION_TRIGGER, value) ? COMPACTION_TRIGGER[value] : value.replace(/_/g, " ");
+}
 
 // A bracketed tag at the very start, not followed by "(" — a message that
 // opens with a markdown link is ordinary text.

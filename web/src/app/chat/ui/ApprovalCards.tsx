@@ -3162,7 +3162,7 @@ export function MemoryProposalCard({
         <div className="text-[0.75rem] text-[var(--color-card-text-muted)]">
           {proposal.status === "saved"
             ? `${proposal.savedTo ? tr("Saved to {0}’s team learnings.", [proposal.savedTo]) : tr("Saved to memories.")}${proposal.resolutionNote ? " " + proposal.resolutionNote : ""}`
-            : "Dismissed."}
+            : tr("Dismissed.")}
         </div>
       )}
     </div>

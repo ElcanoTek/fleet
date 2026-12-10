@@ -141,7 +141,7 @@ export function LogViewer({ task, onClose, canStop, readOnly, onResubmitted, onE
 // TaskSummary mirrors the Recent Tasks row the user clicked (ID / Status /
 // SLA / Schedule / Created By / Created) so the modal carries the row's
 // context — which in turn lets the phone card view drop those columns.
-function TaskSummary({ task }: { task: Task }) {
+function TaskSummary({ task, stoppedBy }: { task: Task; stoppedBy?: string | null }) {
   const schedule = scheduleLabel(task);
   const items: Array<{ label: string; node: ReactNode }> = [
     {
@@ -178,15 +178,22 @@ function TaskSummary({ task }: { task: Task }) {
       node: <span data-testid="blocked-reason">{blocked}</span>,
     });
   }
+  // Who stopped a live run, as a row of its own: inside the status chip, a
+  // long address ran out of the header on a phone.
+  if (stoppedBy) {
+    items.push({
+      label: tr("Stopped by"),
+      node: (
+        <span data-testid="stopped-by" className="min-w-0 [overflow-wrap:anywhere]">
+          {stoppedBy}
+        </span>
+      ),
+    });
+  }
   if (task.status === "paused_awaiting_wake") {
     items.push({
       label: tr("Wake"),
-      node: (
-        <span data-testid="wake-summary">
-          {task.wake_event_key ? tr("event “{0}”", [task.wake_event_key]) : "timer"}
-          {task.wake_at ? tr(" · by {0}", [formatTimeFirst(task.wake_at)]) : ""}
-        </span>
-      ),
+      node: <span data-testid="wake-summary">{wakeSummary(task)}</span>,
     });
   }
   return (
@@ -199,6 +206,17 @@ function TaskSummary({ task }: { task: Task }) {
       ))}
     </div>
   );
+}
+
+// wakeSummary is what a sleeping task waits for: the event it was told to
+// expect, or its own timer, and the deadline it wakes by either way. Each
+// shape is one whole message, so a translation keeps its own word order
+// ("timer" was once left in English between two translated halves).
+function wakeSummary(task: Task): string {
+  const event = task.wake_event_key;
+  const by = task.wake_at ? formatTimeFirst(task.wake_at) : "";
+  if (event) return by ? tr("event “{0}” · by {1}", [event, by]) : tr("event “{0}”", [event]);
+  return by ? tr("timer · by {0}", [by]) : tr("timer");
 }
 
 // SessionMetrics — the moc-style strip over the transcript: cumulative token
@@ -577,7 +595,6 @@ function LiveTaskView({
               testId="live-run-status"
             >
               {runStateLabel(runStatus)}
-              {stoppedBy ? tr(" by {0}", [stoppedBy]) : ""}
             </RunStatusChip>
           </h3>
           <div style={{ display: "flex", gap: "0.5rem", alignItems: "center" }}>
@@ -595,7 +612,7 @@ function LiveTaskView({
             <CloseButton label={tr("Close modal")} onClick={onClose} />
           </div>
         </div>
-        <TaskSummary task={task} />
+        <TaskSummary task={task} stoppedBy={runStatus === "stopped" ? stoppedBy : null} />
         {checklist ? (
           <div className="live-progress-panel" data-testid="live-progress-panel">
             <button
@@ -886,7 +903,7 @@ function LogViewerBody({
                   <option value="latest">{tr("Latest transcript")}</option>
                   {attempts.map((a) => (
                     <option key={a.id} value={a.id}>
-                      {tr("Superseded")}{" "}{formatTimeFirst(a.superseded_at)}
+                      {tr("Superseded {0}", [formatTimeFirst(a.superseded_at)])}
                     </option>
                   ))}
                 </select>
