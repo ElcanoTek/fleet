@@ -71,3 +71,20 @@ func TestParseErrorNamesTheSecondsField(t *testing.T) {
 		t.Fatalf("@every 90s = %v, %v", s, err)
 	}
 }
+
+// A ParseError built outside this package carries no upstream error: it still
+// says something, and unwraps to nothing, instead of panicking.
+func TestParseErrorWithoutUpstreamText(t *testing.T) {
+	for _, err := range []*ParseError{{}, {Problem: ProblemRange, Field: Minute, Value: 61, Min: 0, Max: 59}, nil} {
+		if got := err.Error(); got != "invalid cron expression" {
+			t.Errorf("%#v.Error() = %q, want %q", err, got, "invalid cron expression")
+		}
+		if got := err.Unwrap(); got != nil {
+			t.Errorf("%#v.Unwrap() = %v, want nil", err, got)
+		}
+	}
+	var wrapped error = &ParseError{Problem: ProblemEmpty}
+	if got := errors.Unwrap(wrapped); got != nil {
+		t.Errorf("errors.Unwrap(zero ParseError) = %v, want nil", got)
+	}
+}

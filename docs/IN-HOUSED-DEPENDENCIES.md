@@ -53,7 +53,9 @@ version, upstream path, that it was modified, and its SPDX id.
   text, unchanged), so fleet can say what is wrong in its own words: the
   chat-schedule store does (`cronParseRefusal`), and the browser shows those
   in the person's language, where upstream's English (and the
-  `strconv`/`time` text it wraps) could not be translated.
+  `strconv`/`time` text it wraps) could not be translated;
+  `TestParseErrorSaysWhatWasFound` (`internal/cron/parse_error_test.go`)
+  pins what each refusal records and that its text is still upstream's.
 
 ### golang-migrate's lock key (`internal/migrations/lock.go`)
 

@@ -83,10 +83,12 @@ const (
 )
 
 // ParseError is an expression the parser refuses, with what it found, so a
-// caller can say what is wrong in words of its own. fleet's patrol forms
-// show it in the person's language (internal/store): this package's text is
-// English only and can carry the standard library's ("strconv.Atoi: …").
-// Error is upstream's text, unchanged.
+// caller can say what is wrong in words of its own. Error is upstream's text,
+// unchanged: English only, and it can carry the standard library's
+// ("strconv.Atoi: …"), so fleet never shows it to a person. The chat-schedule
+// store words each Problem as a sentence of its own instead
+// (cronParseRefusal in internal/store), and that sentence is what the patrol
+// forms translate.
 type ParseError struct {
 	Problem Problem
 	// Field is the field ProblemRange and ProblemValue are in: Second,
@@ -100,11 +102,24 @@ type ParseError struct {
 	err error
 }
 
-func (e *ParseError) Error() string { return e.err.Error() }
+// Error is upstream's text. A ParseError this package did not build (the
+// zero value, or a nil pointer) has none, and says only that the expression
+// was refused rather than panicking.
+func (e *ParseError) Error() string {
+	if e == nil || e.err == nil {
+		return "invalid cron expression"
+	}
+	return e.err.Error()
+}
 
 // Unwrap is upstream's error, and through it the standard library's
 // (*strconv.NumError, time.ParseDuration's) where upstream wrapped one.
-func (e *ParseError) Unwrap() error { return e.err }
+func (e *ParseError) Unwrap() error {
+	if e == nil {
+		return nil
+	}
+	return e.err
+}
 
 // Parser is a cron spec parser configured with ParseOptions.
 type Parser struct {
