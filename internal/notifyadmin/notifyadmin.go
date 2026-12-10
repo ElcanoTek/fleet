@@ -4,8 +4,7 @@
 // internal/settings (workspace feature settings) and the LLM-provider slice.
 //
 // Precedence: the notify_settings DB row (when present) replaces the
-// FLEET_SMTP_*/FLEET_WEBHOOK_*/FLEET_NOTIFY_ON env config wholesale (and
-// carries the daily owner digest settings, which have no env form) — a
+// FLEET_SMTP_*/FLEET_WEBHOOK_*/FLEET_NOTIFY_ON env config wholesale — a
 // half-merged config (env SMTP + admin webhook) would be impossible to reason
 // about from the panel. Revert deletes the row and the env config serves
 // again. Timing knobs (timeout/retries) and the public URL base stay

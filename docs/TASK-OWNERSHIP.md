@@ -2,11 +2,11 @@
 
 A scheduled task's **owner** is its `created_by` user. The owner decides three
 things at run time: whose hosted (remote) connections the run can mount, who
-receives the task in the daily owner digest ([OWNER-DIGEST.md](OWNER-DIGEST.md)),
-and who may read and edit the task as its creator (ADR-0043). A task's
-**lineage** (`lineage_id`, [ADR-0069](adr/0069-per-job-scheduled-workspaces.md))
-names the job it belongs to: its per-job workspace directory and its owner-digest
-entry.
+receives the run's browser push notifications
+([PUSH-NOTIFICATIONS.md](PUSH-NOTIFICATIONS.md)), and who may read and edit the
+task as its creator (ADR-0043). A task's **lineage** (`lineage_id`,
+[ADR-0069](adr/0069-per-job-scheduled-workspaces.md)) names the job it belongs
+to: its per-job workspace directory.
 
 This note records how copies get an owner and a lineage, how an admin changes a
 task's owner, the check that refuses a task whose connectors cannot resolve,
@@ -72,10 +72,10 @@ owner. See [Reading is not acting](#5-reading-is-not-acting) for every route.
 ### 2. `new_lineage`: a copy that is a different job
 
 `overrides.new_lineage: true` on rerun or clone gives the copy a fresh
-`lineage_id` (its own id). The copy then has its own workspace directory and its
-own owner-digest entry. `source_task_id` still records where it came from. (The
-dead-letter breaker was never keyed on lineage: it follows
-`previous_occurrence_id`, so every copy already has its own chain there.)
+`lineage_id` (its own id). The copy then has its own workspace directory.
+`source_task_id` still records where it came from. (The dead-letter breaker
+was never keyed on lineage: it follows `previous_occurrence_id`, so every copy
+already has its own chain there.)
 
 The default is unchanged: a copy joins the source's lineage. **Resubmit with
 changes** relies on that, because the rerun works in the directory the failed run

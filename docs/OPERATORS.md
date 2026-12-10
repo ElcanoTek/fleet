@@ -961,9 +961,9 @@ fleet sched task import --replace-status < tasks.json   # restore surgery: the e
 ## sched task set-owner — giving a task an owner
 
 A task's owner (`created_by`) decides whose hosted connections its runs can
-mount, who gets it in the owner digest, and who may edit it. To reassign one —
-for example a task an admin-key clone left ownerless before that clone kept the
-source's owner:
+mount, who gets its runs' browser push notifications, and who may edit it. To
+reassign one — for example a task an admin-key clone left ownerless before
+that clone kept the source's owner:
 
 ```
 fleet sched task set-owner <task_id> <username>   # also: PUT /tasks/{task_id}/owner {"username": "..."}

@@ -72,11 +72,6 @@ func (c Config) emailEnabled() bool {
 // webhookEnabled reports whether a webhook URL is configured.
 func (c Config) webhookEnabled() bool { return strings.TrimSpace(c.WebhookURL) != "" }
 
-// DirectEmailConfigured reports whether an email addressed to one named
-// recipient can be sent (SendDirectEmail, the owner digest): an SMTP host and
-// a From address, no EmailTo list needed — the same rule as reply-back.
-func (c Config) DirectEmailConfigured() bool { return c.replyEnabled() }
-
 // replyEnabled reports whether an email REPLY can be sent (#511 reply-back). A
 // reply goes to the inbound sender rather than the configured EmailTo list, so —
 // unlike emailEnabled — it needs only an SMTP host and a From address, not a
