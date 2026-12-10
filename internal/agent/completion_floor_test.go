@@ -23,7 +23,7 @@ import (
 const gemini4Floor = 32_768
 
 // thinkingModel behaves like Gemini 4 at medium reasoning effort when its slug
-// is a Gemini 4 one: thinking is charged against max_output_tokens, so a call
+// is a Gemini 4 one (isGemini4ID): thinking is charged against max_output_tokens, so a call
 // whose cap is below the floor is spent entirely on thinking and comes back
 // with no text (finish=length). Any other slug answers under any cap. It
 // records every call's MaxOutputTokens.
@@ -43,7 +43,15 @@ func (m *thinkingModel) record(call fantasy.Call) bool {
 		capTokens = *call.MaxOutputTokens
 	}
 	m.caps = append(m.caps, capTokens)
-	return !strings.HasPrefix(m.slug, "google/gemini-4") || capTokens >= gemini4Floor
+	return !isGemini4ID(m.slug) || capTokens >= gemini4Floor
+}
+
+// isGemini4ID reports whether id names a Gemini 4 model on any route: the
+// OpenRouter slug (google/gemini-4-hydrogen) or a native Gemini API id
+// (gemini-4-hydrogen, models/gemini-4-hydrogen).
+func isGemini4ID(id string) bool {
+	id = strings.ToLower(id)
+	return strings.HasPrefix(id[strings.LastIndex(id, "/")+1:], "gemini-4")
 }
 
 func (m *thinkingModel) onlyCap(t *testing.T) int64 {
@@ -117,6 +125,8 @@ func TestCompactionSummarizers_UseTheModelsOutputFloor(t *testing.T) {
 			}{
 				{agentcore.DefaultCoreModel, gemini4Floor},
 				{agentcore.DefaultFallbackModel, gemini4Floor},
+				{"gemini-4-hydrogen", gemini4Floor},    // native google provider entry
+				{"models/gemini-4-neon", gemini4Floor}, // the Gemini API's models/ form
 				{"anthropic/claude-opus-5.5", 4096},
 			} {
 				model := &thinkingModel{slug: tc.slug, text: "step 1 tiered 4,112 domains"}
@@ -148,6 +158,7 @@ func TestForcedFinalSummary_UsesTheModelsOutputFloor(t *testing.T) {
 	}{
 		{agentcore.DefaultCoreModel, gemini4Floor},
 		{agentcore.DefaultFallbackModel, gemini4Floor},
+		{"gemini-4-hydrogen", gemini4Floor},
 		{"anthropic/claude-opus-5.5", agentcore.DefaultMaxCompletionTokens},
 	} {
 		model := &thinkingModel{slug: tc.slug, text: "Here is what the tools found."}

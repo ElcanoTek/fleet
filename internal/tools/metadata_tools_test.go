@@ -314,7 +314,8 @@ func TestSuggestPRDescriptionTool_HappyPath(t *testing.T) {
 }
 
 // thinkingMetadataModel behaves like Gemini 4 at medium reasoning effort when
-// its slug is a Gemini 4 one: thinking is charged against max_output_tokens, so
+// its slug is a Gemini 4 one on any route (google/gemini-4-*, gemini-4-*,
+// models/gemini-4-*): thinking is charged against max_output_tokens, so
 // a call capped below 32,768 is spent entirely on thinking and returns no text
 // (finish=length). Any other slug answers under any cap. It records the cap
 // each call sent.
@@ -332,7 +333,7 @@ func (m *thinkingMetadataModel) Generate(ctx context.Context, call fantasy.Call)
 		capTokens = *call.MaxOutputTokens
 	}
 	m.caps = append(m.caps, capTokens)
-	if strings.HasPrefix(m.slug, "google/gemini-4") && capTokens < 32_768 {
+	if id := strings.ToLower(m.slug); strings.HasPrefix(id[strings.LastIndex(id, "/")+1:], "gemini-4") && capTokens < 32_768 {
 		return &fantasy.Response{FinishReason: fantasy.FinishReasonLength}, nil
 	}
 	return m.fakeMetadataModel.Generate(ctx, call)
@@ -361,6 +362,8 @@ func TestMetadataTools_UseTheModelsOutputFloor(t *testing.T) {
 		}{
 			{"google/gemini-4-hydrogen", 32_768},
 			{"google/gemini-4-neon", 32_768},
+			{"gemini-4-hydrogen", 32_768},    // native google provider entry
+			{"models/gemini-4-neon", 32_768}, // the Gemini API's models/ form
 			{"anthropic/claude-haiku-5.5", tc.tight},
 		} {
 			model := &thinkingMetadataModel{fakeMetadataModel: fakeMetadataModel{text: tc.answer}, slug: m.slug}
