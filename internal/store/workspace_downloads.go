@@ -623,6 +623,13 @@ type downloadScopeDir struct {
 	busy    func(context.Context, string) bool
 }
 
+// keepsDownloads reports whether the folder opts out of expiry now: anything
+// named DownloadKeepMarker at its top, or a top that cannot be asked.
+func (f *downloadScopeDir) keepsDownloads() bool {
+	_, err := f.dir.Lstat(DownloadKeepMarker)
+	return !errors.Is(err, fs.ErrNotExist)
+}
+
 // isBusy asks the policy whether work is running in this folder now.
 func (f *downloadScopeDir) isBusy(ctx context.Context) bool {
 	return f.busy != nil && f.busy(ctx, f.scope)
@@ -666,12 +673,13 @@ func openDownloadScopeDir(ctx context.Context, workspaceRoot, scope string, busy
 		_ = dir.Close()
 		return f
 	}
-	// The folder's opt-out (DownloadKeepMarker): anything by that name.
-	if _, err := dir.Lstat(DownloadKeepMarker); !errors.Is(err, fs.ErrNotExist) {
+	f.dir = dir
+	if f.keepsDownloads() {
 		_ = dir.Close()
+		f.dir = nil
 		return f
 	}
-	f.dir, f.skip = dir, false
+	f.skip = false
 	return f
 }
 
@@ -741,7 +749,7 @@ func (s *Store) expireDownload(ctx context.Context, folder *downloadScopeDir, d 
 	// folder up, and asks once more whether work is running in the folder: a
 	// run's task row is live before it takes that lock.
 	defer taskScopeLock(d.scope)()
-	if folder.isBusy(ctx) {
+	if folder.isBusy(ctx) || folder.keepsDownloads() {
 		return downloadKept, 0, nil
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -768,6 +776,11 @@ func (s *Store) expireDownload(ctx context.Context, folder *downloadScopeDir, d 
 	}
 	if beforeDownloadUnlink != nil {
 		beforeDownloadUnlink(d.rel)
+	}
+	// The opt-out is asked for once more, here, so that a marker created
+	// while the pass is under way stops it at the very next file.
+	if folder.keepsDownloads() {
+		return downloadKept, 0, nil
 	}
 	// The name must still be the file that was hashed: a file moved into its
 	// place since then is not removed in its stead. Two system calls apart.

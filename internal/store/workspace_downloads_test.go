@@ -616,6 +616,28 @@ func TestSweepWorkspaceDownloads_FutureTimesAndTheKeepMarkerKeepAFolder(t *testi
 	}
 }
 
+// A keep marker created while a pass is under way stops the pass at the very
+// next file of that folder, even one already hashed.
+func TestSweepWorkspaceDownloads_AKeepMarkerCreatedDuringThePassStopsIt(t *testing.T) {
+	// Not parallel: sets the package-level test seams.
+	s := newTestStore(t)
+	root := t.TempDir()
+	f := newDownloadFixture(t, s, root, TaskDownloadScope(uuid.NewString()))
+	a := f.download("a.csv", "a\n", tools.DownloadSourceFastIO, "", longAgo)
+	b := f.download("b.csv", "b\n", tools.DownloadSourceFastIO, "", longAgo)
+	f.settle()
+	beforeDownloadUnlink = func(rel string) {
+		if rel == "a.csv" {
+			f.write(DownloadKeepMarker, "")
+		}
+	}
+	t.Cleanup(func() { beforeDownloadUnlink = nil })
+	res := sweepDownloads(t, s, root, fastioOnly)
+	if res.RemovedFiles != 0 || !exists(t, a) || !exists(t, b) || !f.has("a.csv") || !f.has("b.csv") {
+		t.Fatalf("the marker must keep every file and record from the moment it exists: %+v", res)
+	}
+}
+
 // The hash never reads past the recorded size: a file something keeps
 // appending to cannot hold the maintenance pass, and counts as changed.
 func TestHashOpenFileStopsAtTheRecordedSize(t *testing.T) {

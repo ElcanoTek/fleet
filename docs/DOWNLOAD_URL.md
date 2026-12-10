@@ -176,7 +176,8 @@ retention on, find the jobs and chats that keep history this way and opt
 them out: create an entry named `.fleet-keep-downloads` at the top of the
 chat's or the job's folder (the agent can do it: `touch
 .fleet-keep-downloads`). While it exists the sweep removes nothing from that
-folder. The marker lives in the sandbox-writable folder on purpose: it can
+folder; it is looked for again before every removal, so creating it stops a
+pass that is already under way. The marker lives in the sandbox-writable folder on purpose: it can
 only make the sweep keep more.
 
 **Why it ships off.** A job may read a download from weeks ago with `bash`
