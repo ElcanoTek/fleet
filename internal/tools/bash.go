@@ -209,11 +209,22 @@ For long-running commands (servers, watch tasks), set timeout_seconds.`
 // manager's warm pool and pass it here, then Close it after the call.
 // nil is a programmer error and returns an error rather than silently
 // running on the host.
-func RunBashForApproval(ctx context.Context, sb *sandbox.Sandbox, params BashParams) (string, error) {
+//
+// conversationID is the conversation that staged the call. It is a parameter,
+// not left to ctx, because the approval runs outside the turn that set it: a
+// call staged with no working_dir must run in that conversation's workspace,
+// as the turn's own call would have (resolveBashWorkingDir), never in the
+// server process's working directory, which is outside the conversation and
+// need not exist inside a container sandbox. An empty id is refused for the
+// same reason.
+func RunBashForApproval(ctx context.Context, sb *sandbox.Sandbox, conversationID string, params BashParams) (string, error) {
 	if sb == nil {
 		return "", fmt.Errorf("bash approval requires a sandbox; pool.Take returned nil or was bypassed")
 	}
-	return runBashWithSandbox(ctx, sb, params)
+	if conversationID == "" {
+		return "", errors.New("bash approval requires the conversation that staged it")
+	}
+	return runBashWithSandbox(WithConversationID(ctx, conversationID), sb, params)
 }
 
 // extractCommands extracts all potential command names from a bash command string.
