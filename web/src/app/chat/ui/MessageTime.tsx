@@ -1,4 +1,4 @@
-import { getLanguage } from "@/app/lib/i18n";
+import { getLanguage, sentenceStart } from "@/app/lib/i18n";
 
 // When a message was sent or a reply finished, shown small and muted beside
 // it. Kept short, because it sits in the transcript on every message: the
@@ -22,17 +22,20 @@ export function formatMessageTime(at: number, now: number = Date.now()): string 
   });
 }
 
+// The tooltip starts with the weekday, so it takes a capital ("Lun, 14 dic 2026…").
 export function formatMessageTimeFull(at: number): string {
-  return new Date(at).toLocaleString(getLanguage(), {
-    weekday: "short",
-    year: "numeric",
-    month: "short",
-    day: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-    second: "2-digit",
-    timeZoneName: "short",
-  });
+  return sentenceStart(
+    new Date(at).toLocaleString(getLanguage(), {
+      weekday: "short",
+      year: "numeric",
+      month: "short",
+      day: "numeric",
+      hour: "numeric",
+      minute: "2-digit",
+      second: "2-digit",
+      timeZoneName: "short",
+    }),
+  );
 }
 
 export function MessageTime({ at, align = "start" }: { at?: number; align?: "start" | "end" }) {

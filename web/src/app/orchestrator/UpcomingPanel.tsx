@@ -1,6 +1,6 @@
 import { rich } from "@/app/lib/i18n/rich";
 import { t as tr } from "@/app/lib/i18n";
-import { getLanguage } from "@/app/lib/i18n";
+import { getLanguage, sentenceStart } from "@/app/lib/i18n";
 import { useCallback, useEffect, useState } from "react";
 import { orchestratorApi, type UpcomingRun } from "@/app/shared/lib/orchestratorApi";
 import { useCancellableFetch } from "@/app/shared/hooks/useCancellableFetch";
@@ -25,17 +25,21 @@ function dayKey(d: Date): string {
   return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
 }
 
-function dayLabel(d: Date): string {
+export function dayLabel(d: Date): string {
   const today = new Date();
   const tomorrow = new Date(today);
   tomorrow.setDate(today.getDate() + 1);
   if (dayKey(d) === dayKey(today)) return tr("Today");
   if (dayKey(d) === dayKey(tomorrow)) return tr("Tomorrow");
-  return d.toLocaleDateString(getLanguage(), {
-    weekday: "long",
-    month: "short",
-    day: "numeric",
-  });
+  // A heading, so its weekday takes a capital in every language ("Lunes, 14
+  // dic"): CSS shows it in capitals, but a screen reader and a copy get this.
+  return sentenceStart(
+    d.toLocaleDateString(getLanguage(), {
+      weekday: "long",
+      month: "short",
+      day: "numeric",
+    }),
+  );
 }
 
 function timeLabel(d: Date): string {

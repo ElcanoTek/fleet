@@ -1,4 +1,4 @@
-import { getLanguage } from "@/app/lib/i18n";
+import { getLanguage, sentenceStart } from "@/app/lib/i18n";
 
 // Shared geometry for the column charts on /analytics (Spend & Budgets and
 // Team Adoption).
@@ -80,13 +80,14 @@ export function formatTickDate(key: string): string {
 }
 
 // formatSlotDate names a slot in full for its details: the day with its
-// weekday and year, or a week as the range of its days. A week is clipped to
-// the report window [from, to) when it straddles an edge, because its
-// figures count only the days inside the window.
+// weekday and year ("Mon, Nov 30, 2026"; "Lun, 30 nov 2026": it heads the
+// tooltip, so its weekday takes a capital), or a week as the range of its
+// days. A week is clipped to the report window [from, to) when it straddles
+// an edge, because its figures count only the days inside the window.
 export function formatSlotDate(key: string, unit: TimeUnit, window?: { from: string; to: string }): string {
   const t = slotTime(key);
   if (!Number.isFinite(t)) return key;
-  if (unit === "day") return dayFormat.format(t);
+  if (unit === "day") return sentenceStart(dayFormat.format(t));
   let start = t;
   let end = t + 6 * DAY_MS;
   const from = window ? Date.parse(window.from) : Number.NaN;
