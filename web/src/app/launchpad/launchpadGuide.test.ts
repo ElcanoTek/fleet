@@ -17,7 +17,9 @@ function launchpadSection(markdown: string, english: string): string {
   const headings = extractHeadings(markdown, english);
   const index = headings.findIndex((h) => h.id === SECTION);
   expect(index, `no ${SECTION} heading`).toBeGreaterThanOrEqual(0);
-  const start = lines.findIndex((line) => line === `### ${headings[index].text}`);
+  const heading = `${"#".repeat(headings[index].depth)} ${headings[index].text}`;
+  const start = lines.findIndex((line) => line.trimEnd() === heading);
+  expect(start, `the ${SECTION} heading line ("${heading}") is not in the guide`).toBeGreaterThanOrEqual(0);
   const rest = lines.slice(start + 1);
   const end = rest.findIndex((line) => /^#{2,3} /.test(line));
   return (end < 0 ? rest : rest.slice(0, end)).join("\n");

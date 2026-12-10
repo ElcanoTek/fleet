@@ -1056,7 +1056,7 @@ export function PatrolsView({
             {tr("Set up your first patrol")}
           </h2>
           <p className="m-0 max-w-[34rem] text-[0.9375rem] leading-[1.6] text-[var(--color-text-secondary)]">
-            {tr("A patrol is a chat that checks your tools on a schedule and brings you findings, not spreadsheets. The guided setup takes you through it step by step.")}
+            {tr("A patrol is a chat that checks your tools on a schedule and brings you findings, not spreadsheets. The guided setup walks you through each step.")}
           </p>
           <button
             type="button"
