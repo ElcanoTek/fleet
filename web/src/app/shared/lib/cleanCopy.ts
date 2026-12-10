@@ -210,10 +210,25 @@ function sanitizeNode(
   doc: Document,
   insideBlockText: boolean,
   fullElementCopy: boolean,
+  preserveNewlines: boolean,
+  afterBr: boolean,
 ): Node[] {
   if (node.nodeType === Node.TEXT_NODE) {
-    const text = node.textContent ?? "";
-    return text.length > 0 ? [doc.createTextNode(text)] : [];
+    let text = node.textContent ?? "";
+    if (afterBr && text.startsWith("\n")) {
+      text = text.slice(1);
+    }
+    if (text.length === 0) return [];
+    if (preserveNewlines && text.includes("\n")) {
+      const parts = text.split("\n");
+      const out: Node[] = [];
+      for (let i = 0; i < parts.length; i++) {
+        if (parts[i].length > 0) out.push(doc.createTextNode(parts[i]));
+        if (i < parts.length - 1) out.push(doc.createElement("br"));
+      }
+      return out;
+    }
+    return [doc.createTextNode(text)];
   }
   if (node.nodeType !== Node.ELEMENT_NODE) {
     return [];
@@ -281,9 +296,29 @@ function sanitizeNode(
     tag === "pre" ||
     /^h[1-6]$/.test(tag);
 
+  // `.assistant-markdown-p` uses `white-space: pre-wrap` so single newlines
+  // render as line breaks; convert them to `<br>` before dropping the class
+  // (never inside `<pre>` or `<code>`, where newlines stay literal).
+  const nextPreserveNewlines =
+    tag === "pre" || tag === "code"
+      ? false
+      : preserveNewlines || el.classList.contains("assistant-markdown-p");
+
   const sanitizedChildren: Node[] = [];
+  let prevWasBr = false;
   for (const child of Array.from(el.childNodes)) {
-    sanitizedChildren.push(...sanitizeNode(child, doc, nextInsideBlockText, fullElementCopy));
+    const nextNodes = sanitizeNode(
+      child,
+      doc,
+      nextInsideBlockText,
+      fullElementCopy,
+      nextPreserveNewlines,
+      prevWasBr,
+    );
+    sanitizedChildren.push(...nextNodes);
+    prevWasBr =
+      child.nodeType === Node.ELEMENT_NODE &&
+      (child as Element).tagName.toLowerCase() === "br";
   }
 
   // Structural table cells must be preserved even when empty so subsequent
@@ -666,11 +701,31 @@ function buildSanitizedContainer(
   restoreAncestors: boolean,
   fullElementCopy: boolean,
 ): HTMLElement {
+  const ancestorEl =
+    ancestor?.nodeType === Node.ELEMENT_NODE
+      ? (ancestor as Element)
+      : ancestor?.parentElement ?? null;
+  const preserveTopNewlines =
+    !fullElementCopy &&
+    Boolean(ancestorEl?.closest(".assistant-markdown-p")) &&
+    !ancestorEl?.closest("pre, code");
+
   const container = doc.createElement("div");
+  let prevWasBr = false;
   for (const child of Array.from(fragment.childNodes)) {
-    for (const clean of sanitizeNode(child, doc, false, fullElementCopy)) {
+    for (const clean of sanitizeNode(
+      child,
+      doc,
+      false,
+      fullElementCopy,
+      preserveTopNewlines,
+      prevWasBr,
+    )) {
       container.appendChild(clean);
     }
+    prevWasBr =
+      child.nodeType === Node.ELEMENT_NODE &&
+      (child as Element).tagName.toLowerCase() === "br";
   }
   wrapOrphanedStructure(container, ancestor, range, doc);
   if (restoreAncestors) {
@@ -682,9 +737,12 @@ function buildSanitizedContainer(
 /**
  * Serialize a rendered markdown element (such as an assistant reply body) into
  * clean, style-free semantic HTML suitable for `ClipboardItem("text/html")`.
- * Returns `null` when the content has no rich formatting or is empty.
+ * Returns `null` when the content has no rich formatting, is empty, or contains
+ * an embedded HTML preview iframe whose source is not represented in the DOM
+ * (falling back to plain-text Markdown so no content is lost).
  */
 export function serializeElementForClipboard(element: Element): string | null {
+  if (element.querySelector("iframe")) return null;
   const doc = element.ownerDocument;
   const fragment = doc.createDocumentFragment();
   for (const child of Array.from(element.childNodes)) {

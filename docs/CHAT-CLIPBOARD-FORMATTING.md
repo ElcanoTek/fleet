@@ -20,9 +20,10 @@ When a user selects text in Fleet chat and copies it (`Ctrl+C` / `Cmd+C`), brows
      - Wraps orphaned table sections/rows/cells in `<table>` and preserves empty `<td>`/`<th>` cells so values stay aligned under the right column header.
      - Reconstructs unified diff rows (`+`/`-`/` ` prefixes) for partial selections crossing a `DiffBlock` without pulling in unselected diff lines.
      - Converts GFM task-list checkboxes to `[x] ` / `[ ] ` markers and preserves `<img>` elements as labeled links (`<a href="...">alt</a>` for `http:`/`https:`/`mailto:`, or plain alt text otherwise).
+     - Converts preserved single newlines inside `.assistant-markdown-p` (`white-space: pre-wrap`) into `<br>` elements without doubling `<br>\n` hard breaks or altering `<pre>`/`<code>` whitespace.
      - Filters all `<a href>` attributes to `http:`, `https:`, and `mailto:` (unwrapping unsafe schemes).
 2. **Rich reply Copy button & `y` shortcut (`copyRichText`)**
-   - `CopyButton` on assistant replies (`ChatTranscript`, `TeamChatViewer`) and the `y` keyboard shortcut (`copyLastResponse`) write both the raw Markdown (`text/plain`) and clean style-free semantic HTML (`text/html`) via `ClipboardItem` when supported, falling back transparently to `navigator.clipboard.writeText(text)` when `ClipboardItem`/`clipboard.write` is unavailable or rejected, or when the reply has no rich formatting.
+   - `CopyButton` on assistant replies (`ChatTranscript`, `TeamChatViewer`) and the `y` keyboard shortcut (`copyLastResponse`) write both the raw Markdown (`text/plain`) and clean style-free semantic HTML (`text/html`) via `ClipboardItem` when supported, falling back transparently to `navigator.clipboard.writeText(text)` when `ClipboardItem`/`clipboard.write` is unavailable or rejected, when the reply has no rich formatting, or when the reply includes an `InlineHtmlPreview` `<iframe>` whose source is not represented in the parent DOM.
    - Code-block and diff-block Copy buttons (`AssistantContent`, `DiffBlock`) remain plain-text only.
 
 ## Deliberately excluded / deferred

@@ -489,4 +489,38 @@ describe("cleanCopy", () => {
       '<p>Performance chart:</p><a href="https://fleet.example/api/conversations/c1/workspace/chart.png">ROAS trend chart</a>',
     );
   });
+
+  it("converts preserved single newlines in assistant paragraphs into <br> without doubling <br>\\n", () => {
+    const p = document.createElement("p");
+    p.className = "assistant-markdown-p";
+    const s1 = document.createElement("strong");
+    s1.textContent = "Name:";
+    const s2 = document.createElement("strong");
+    s2.textContent = "Email:";
+    p.append(
+      s1,
+      document.createTextNode(" Alice\n"),
+      s2,
+      document.createTextNode(" alice@example.com"),
+      document.createElement("br"),
+      document.createTextNode("\nNotes"),
+    );
+    document.body.appendChild(p);
+
+    const payload = buildCleanClipboardPayload(selectNodeContents(p));
+    expect(payload).toEqual({
+      plain: "Name: Alice\nEmail: alice@example.com\nNotes",
+      html: "<strong>Name:</strong> Alice<br><strong>Email:</strong> alice@example.com<br>Notes",
+    });
+  });
+
+  it("falls back to plain-text Markdown when a reply contains an HTML preview iframe", () => {
+    const wrap = document.createElement("div");
+    const h2 = document.createElement("h2");
+    h2.textContent = "Report";
+    const iframe = document.createElement("iframe");
+    wrap.append(h2, iframe);
+
+    expect(serializeElementForClipboard(wrap)).toBeNull();
+  });
 });
