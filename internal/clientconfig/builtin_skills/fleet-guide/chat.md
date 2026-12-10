@@ -261,9 +261,8 @@ Start a patrol or timer in either of two ways:
   changing its schedule or instructions this way waits for you to approve a
   card (pausing, resuming or stopping it doesn't); once you approve it, the
   Patrol bar (and the clock on the composer toolbar, where it shows) shows the
-  change at once.
-  Another tab or device that already has the chat open may show it only after
-  you open the chat again or reload the page.
+  change at once. Another tab or device that has the chat open shows it within
+  about 30 seconds (see below).
 - **Use Patrols & timers in the composer:** open **More options** (`•••`) in
   the composer toolbar and click **Patrol & schedule** (or, once the chat has a
   patrol, click the **clock** on the toolbar; on a phone or a narrow window the
@@ -314,6 +313,12 @@ bar and in **Patrols & timers**, for example **Daily at 10:00 · Europe/Prague**
 the time is that zone's, which may not be yours (10:00 in Prague is 04:00 in
 New York). The countdown is always from now. An interval such as **Every 2h**
 reads the same everywhere and names no zone.
+The bar also follows a change made anywhere else, without a reload: in
+another tab or on another device, on the **Patrols** page, by an
+administrator, or when a timer finishes. While the page is on screen it
+catches up within about 30 seconds; a tab that was in the background catches
+up as soon as you go back to it. In a Multiplayer chat the bar shows only
+your own patrols and timers, not your teammates'.
 
 Three things affect when a patrol or timer runs:
 

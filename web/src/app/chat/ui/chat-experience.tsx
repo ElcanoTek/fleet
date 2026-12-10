@@ -166,6 +166,24 @@ import { useVisibleInterval } from "@/app/shared/hooks/useVisibleInterval";
 
 // How often an open chat re-reads the note an administrator may have pinned.
 const ADMIN_NOTE_POLL_MS = 60_000;
+// How often an open chat re-reads its patrols and timers, so a change made
+// anywhere else (another tab or device, the Patrols page, an administrator,
+// the scheduler finishing a timer) reaches the Patrol bar without a reload.
+// Between the two other open-chat polls: the team viewer's 12 s is for a
+// reply someone sits waiting for, the admin note's 60 s for a note that
+// rarely changes. A schedule is usually changed by the same person in
+// another tab, who then looks here, so a minute is long; half a minute is a
+// tenth of the shortest patrol cadence (5 minutes) for one small read per
+// open, visible chat. A tab shown again reads at once.
+export const SCHEDULE_POLL_MS = 30_000;
+// What the rail's patrol marks depend on in a chat's schedule list: which
+// patrols there are, their state and their cadence, not the countdown that
+// moves on with every run.
+function scheduleListKey(list: ChatSchedule[]): string {
+  return JSON.stringify(
+    list.map((s) => [s.id, s.status, s.title, s.cron_expr ?? s.cron ?? "", s.timezone ?? "", s.duration_seconds ?? 0]),
+  );
+}
 // How long to wait before each retry of a failed re-read of a chat this tab
 // just archived (the request errored or the server answered non-2xx). Past
 // the last one it is left to the chat's next open or reload.
@@ -1424,8 +1442,15 @@ export function ChatExperience({
         return Promise.resolve("ok");
       }
       const convId = activeConversationId;
-      if (!autoApproveCommittedRef.current.has(convId)) {
+      // With none of this tab's changes still out, the mode the chat shows
+      // is the server's, and it may have moved since this tab last set it:
+      // another tab or a teammate changed it and the schedule poll, a patrol
+      // turn or a re-read of the chat brought it here. Start from it, or
+      // choosing this tab's earlier mode again would look like no change and
+      // send nothing.
+      if ((autoApproveInFlightRef.current.get(convId) ?? 0) === 0) {
         autoApproveCommittedRef.current.set(convId, approvalMode);
+        autoApproveValueRef.current.set(convId, approvalMode);
       }
       const currentDesired = autoApproveValueRef.current.get(convId) ?? approvalMode;
       if (currentDesired === next) return Promise.resolve("ok");
@@ -7192,21 +7217,94 @@ export function ChatExperience({
   // slot after it instead of sticking at "due now".
   const queuePatrolCallRef = useRef(queuePatrolCall);
   const applyScheduleResponseRef = useRef(applyScheduleResponse);
+  const schedulesByConvRef = useRef(schedulesByConv);
   // Synced after commit (not written during render), before any passive
   // effect or timer can call through them.
   useLayoutEffect(() => {
     queuePatrolCallRef.current = queuePatrolCall;
     applyScheduleResponseRef.current = applyScheduleResponse;
+    schedulesByConvRef.current = schedulesByConv;
   });
   const [scheduleRefreshTick, setScheduleRefreshTick] = useState(0);
   const refreshSchedules = useCallback((convId: string) => {
     void queuePatrolCallRef.current(convId, () => listSchedules(convId))
       .then((data) => applyScheduleResponseRef.current(convId, data))
-      .catch(() => {
-        /* Display data: the next slot or a reload tries again. */
+      .catch((err: unknown) => {
+        // The chat is gone for this viewer (deleted, transferred, or they
+        // were removed from it): it has no patrols they can see or act on.
+        if (err instanceof PatrolApiError && err.status === 404) {
+          applyScheduleResponseRef.current(convId, { schedules: [] });
+        }
+        /* Otherwise display data: the next slot or a reload tries again. */
       })
       .finally(() => setScheduleRefreshTick((n) => n + 1));
   }, []);
+  // A change made anywhere else reaches this tab by a re-read: every
+  // SCHEDULE_POLL_MS while the tab is visible, and once when it is shown
+  // again (useVisibleInterval; nothing while hidden). That covers an
+  // approved card or the Patrols & timers dialog in another tab or on
+  // another device, the Patrols page, an administrator, the scheduler
+  // finishing a timer, and the chat's approval mode, which the same reply
+  // carries. A tick while the last read is still out is skipped. Something
+  // newer that landed while a read was out wins over its reply: a list a
+  // patrol turn's patrol.updated or a re-read of the chat put in drops it,
+  // and a mode this tab chose keeps the reply's older mode out (as
+  // refreshConversations does). A chat this viewer can no longer read (404:
+  // deleted, transferred, removed from it; 403) clears its bar and is not
+  // polled again until it is opened again. A read that changed the list
+  // also moves the rail's patrol marks.
+  const schedulePollRef = useRef<{ convId: string | null; seq: number; inFlight: boolean; stopped: boolean }>({
+    convId: null,
+    seq: 0,
+    inFlight: false,
+    stopped: false,
+  });
+  useEffect(() => {
+    const poll = schedulePollRef.current;
+    poll.convId = activeConversationId;
+    poll.inFlight = false;
+    poll.stopped = false;
+  }, [activeConversationId]);
+  const pollSchedules = () => {
+    const convId = activeConversationId;
+    const poll = schedulePollRef.current;
+    if (!convId || isPendingKey(convId) || poll.convId !== convId) return;
+    if (poll.inFlight || poll.stopped) return;
+    const shownList = schedulesByConv.get(convId);
+    const shown = shownList ?? [];
+    const modeSeq = autoApproveSeqRef.current.get(convId) ?? 0;
+    const seq = ++poll.seq;
+    poll.inFlight = true;
+    void queuePatrolCall(convId, () => listSchedules(convId))
+      .then((data) => {
+        if (schedulesByConvRef.current.get(convId) !== shownList) return;
+        const modeBusy =
+          (autoApproveInFlightRef.current.get(convId) ?? 0) > 0 ||
+          (autoApproveSeqRef.current.get(convId) ?? 0) !== modeSeq;
+        const next = Array.isArray(data.schedules) ? data.schedules : shown;
+        const modeChanged =
+          !modeBusy &&
+          (data.approval_mode !== undefined || typeof data.auto_approve === "boolean") &&
+          resolveApprovalMode(data.approval_mode, data.auto_approve) !== approvalMode;
+        if (JSON.stringify(next) === JSON.stringify(shown) && !modeChanged) return;
+        applyScheduleResponse(convId, modeBusy ? { schedules: next } : data);
+        if (scheduleListKey(next) !== scheduleListKey(shown)) patrolsChanged();
+      })
+      .catch((err: unknown) => {
+        if (err instanceof PatrolApiError && (err.status === 404 || err.status === 403)) {
+          if (poll.convId === convId) poll.stopped = true;
+          if (shown.length > 0) {
+            applyScheduleResponse(convId, { schedules: [] });
+            patrolsChanged();
+          }
+        }
+        // Otherwise display data: the next tick tries again.
+      })
+      .finally(() => {
+        if (poll.seq === seq) poll.inFlight = false;
+      });
+  };
+  useVisibleInterval(pollSchedules, SCHEDULE_POLL_MS);
   const nextPatrolSlotAt = useMemo(() => {
     let next = 0;
     for (const s of activeSchedules) {
