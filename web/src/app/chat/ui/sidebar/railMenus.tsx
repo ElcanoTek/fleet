@@ -245,7 +245,8 @@ export function NewMenu({
   onNewSealedChat,
 }: {
   collapsed: boolean;
-  newChatShortcut?: string;
+  // The new-chat chord: its keys as shown, and as a screen reader says them.
+  newChatShortcut?: { keys: string; spoken: string };
   sealedAvailable: boolean;
   onNewChat: () => void;
   onNewPatrol: (returnFocusTo: HTMLElement | null) => void;
@@ -294,7 +295,10 @@ export function NewMenu({
           description={tr("Talk it through with an agent.")}
           trailing={
             newChatShortcut ? (
-              <span className="text-[0.68rem] tabular-nums text-[var(--color-text-muted)] any-pointer-coarse:hidden">{newChatShortcut}</span>
+              <span className="text-[0.68rem] tabular-nums text-[var(--color-text-muted)] any-pointer-coarse:hidden">
+                <span aria-hidden="true">{newChatShortcut.keys}</span>
+                <span className="sr-only">{newChatShortcut.spoken}</span>
+              </span>
             ) : undefined
           }
           testId="new-menu-chat"

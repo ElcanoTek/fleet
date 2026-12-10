@@ -2054,7 +2054,7 @@ button {
 }
 
 /* A code block or table that scrolls sideways takes keyboard focus
-   (ScrollRegion in AssistantContent.tsx); show where it is. */
+   (shared/ui/ScrollRegion.tsx, used by AssistantContent.tsx); show where it is. */
 .assistant-markdown-pre:focus-visible,
 .assistant-markdown-table-shell:focus-visible {
   outline: 2px solid var(--color-accent);

@@ -75,13 +75,20 @@ import {
 import { ChatsMenu, NewMenu, SectionHeading } from "./sidebar/railMenus";
 import { ConversationKebab, ProjectKebab, TeamChatKebab } from "./sidebar/rowMenus";
 import { ResultTag, SearchGroup, markMatches } from "./sidebar/searchParts";
+import { spokenShortcut } from "@/app/shared/ui/KeyboardShortcutsOverlay";
 
 // How many projects the Projects section lists before "All N projects".
 const PROJECTS_SHOWN = 8;
 
-// What a platform's search shortcut says about its new-chat chord.
-function newChatChord(searchShortcut: string): string {
-  return searchShortcut.startsWith("⌘") ? "⌘⇧O" : "Ctrl+Shift+O";
+// What a platform's search shortcut says about its new-chat chord: the keys
+// as shown, and as a screen reader should say them ("⌘⇧O" has no name every
+// screen reader knows).
+function newChatChord(searchShortcut: string): { keys: string; spoken: string } {
+  const mac = searchShortcut.startsWith("⌘");
+  return {
+    keys: mac ? "⌘⇧O" : "Ctrl+Shift+O",
+    spoken: spokenShortcut([{ mod: true }, { shift: true }, { label: "O" }], mac),
+  };
 }
 
 // ── Main sidebar ─────────────────────────────────────────────────────────────

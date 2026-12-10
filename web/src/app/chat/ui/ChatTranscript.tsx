@@ -1941,7 +1941,12 @@ function UserBubble({
           {/* Keyboard hint — desktop only; phones don't have these  */}
           {/* keys and the row is tight on width.                    */}
           <span className="hidden text-[0.65rem] text-[var(--color-text-muted)] sm:inline">
-            <kbd className="font-mono">↵</kbd> {tr("to send")}
+            {/* "↵" is for the eye; a screen reader is told the key's name. */}
+            <kbd className="font-mono">
+              <span aria-hidden="true">↵</span>
+              <span className="sr-only">{tr("Enter")}</span>
+            </kbd>{" "}
+            {tr("to send")}
             <span className="opacity-60"> · </span>
             <kbd className="font-mono">{tr("Esc")}</kbd> {tr("to cancel")}
           </span>

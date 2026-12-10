@@ -77,6 +77,28 @@ describe("UserTurn", () => {
   });
 });
 
+describe("UserTurn's edit hint", () => {
+  // The hint shows "↵ to send"; a screen reader has no reliable name for the
+  // glyph, so it is hidden from one and the key is named in words instead.
+  it("names the send key in words and hides the glyph", () => {
+    render(
+      <UserTurn
+        message={turn()}
+        isLastUser
+        isStreaming={false}
+        editRequestSignal={0}
+        onResend={() => {}}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    const glyph = screen.getByText("↵");
+    expect(glyph).toHaveAttribute("aria-hidden", "true");
+    const hint = glyph.closest("kbd");
+    expect(hint).not.toBeNull();
+    expect(hint!.querySelector(".sr-only")?.textContent).toBe("Enter");
+  });
+});
+
 describe("UserTurn for a card answer the server refused", () => {
   it("says it was not sent instead of reading as submitted", () => {
     const sub = buildSubmissionMessage("c1", "go", { n: "x" });
