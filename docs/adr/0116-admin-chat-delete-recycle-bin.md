@@ -100,12 +100,16 @@ in the recycle bin. And a chat in the recycle bin, or deleted, takes no new
 queued input or input_id claim at all (`store.EnqueueInput`,
 `ClaimDirectInput`), where a claim on a deleted chat used to fail as an
 internal error. The turn that was running is stopped and waited
-for, up to 10 seconds, before the request is done. The two kinds order that
+for, up to 10 seconds, before the request is done. A turn whose reply was
+already over but which was still writing its end (its last events and its
+finish) is waited for too, without being stopped. The two kinds order that
 differently, which replaces the ordering the bullets above describe:
 
 - **`delete`** moves the chat to the bin first, then stops its work. A failed
-  move stops nothing (only a message sent while it ran is refused). The rows
-  stay, so the stopped turn's last writes land in the binned chat.
+  move leaves the running reply alone; only what tried to start a turn while
+  it ran is refused: a message sent then is answered "conversation not
+  found", and a queued message whose turn came up then is cancelled. The
+  rows stay, so the stopped turn's last writes land in the binned chat.
 - **`purge`** stops the work first, then deletes the row, so the stopped
   turn's writes land before the row goes and nothing of it still runs when
   the stash, the sandbox and the workspace are removed. A failed purge

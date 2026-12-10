@@ -47,7 +47,10 @@ import (
 //     (store.CancelConversationsQueuedWork). Then it waits, up to
 //     conversationRemovalWait, for each stopped turn to finish: a stopped turn
 //     still commits its partial history, journal and spend, and those writes
-//     must land before the rows are deleted, not fail against them.
+//     must land before the rows are deleted, not fail against them. A turn
+//     whose reply was already over but which was still writing its end (its
+//     buffer sealed, its last events and its finish to come) is not running,
+//     so it is not stopped, but it is waited for the same way.
 //  5. The store deletes the chats.
 //  6. end (deferred, so a panic cannot leave a chat unable to start a turn):
 //     the deleted chats are remembered (removedSeq), so a submission admitted
@@ -77,8 +80,11 @@ import (
 // while the turn it had stopped was still unwinding. Its two kinds order
 // step 4 differently:
 //   - "delete" moves the chat to the recycle bin first, then stops its work
-//     and waits for it, so a failed move leaves the chat running as it was;
-//     the rows stay, so the stopped turn's last writes land either way.
+//     and waits for it, so a failed move leaves the reply running as it was
+//     (only what tried to start a turn while the move ran was refused: a
+//     message sent then, and a queued one whose turn came up then, which is
+//     cancelled); the rows stay, so the stopped turn's last writes land
+//     either way.
 //   - "purge" stops the work and waits for it first, as the owner's delete
 //     does, so the stopped turn's writes land before the rows go and none of
 //     it still runs when the private stash, the sandbox and the workspace
@@ -204,8 +210,10 @@ type conversationRemoval struct {
 	ids []string
 	// confirmed is set once the chats are marked as being deleted (confirm).
 	confirmed bool
-	// running names the chats that had a turn running when they were marked.
-	running []string
+	// unfinished names the chats whose turn had not finished when they were
+	// marked: one still running, or one writing its end (its buffer sealed,
+	// its last events and its finish still to be written).
+	unfinished []string
 	// swept names the chats whose Stop sweep began (stopWork); end releases
 	// their drain hold.
 	swept []string
@@ -284,8 +292,8 @@ func (r *conversationRemoval) confirm(owned []string) {
 		}
 		ids = append(ids, id)
 		s.removing[id]++
-		if entry, ok := s.inflight[id]; ok && entry.IsRunning() {
-			r.running = append(r.running, id)
+		if entry, ok := s.inflight[id]; ok && entry.finishedAt.IsZero() {
+			r.unfinished = append(r.unfinished, id)
 		}
 	}
 	r.ids, r.confirmed = ids, true
@@ -317,14 +325,17 @@ func (r *conversationRemoval) stopWork(ctx context.Context) {
 		convID string
 		token  uint64
 	}
-	var stopped []stoppedTurn
-	for _, id := range r.running {
+	stopped := make([]stoppedTurn, 0, len(r.unfinished))
+	for _, id := range r.unfinished {
 		_, entry, running := s.beginStopSweep(id)
 		r.swept = append(r.swept, id)
 		if running {
 			entry.cancel()
-			stopped = append(stopped, stoppedTurn{id, entry.token})
 		}
+		// A turn writing its end is not running, so there is nothing to
+		// cancel, but its writes are still to come: it is waited for as well.
+		// One that is gone or finished by now is no wait (turnFinished).
+		stopped = append(stopped, stoppedTurn{id, entry.token})
 	}
 	s.cancelRemovedConversationsWork(ctx, r.ids)
 	if len(stopped) == 0 {

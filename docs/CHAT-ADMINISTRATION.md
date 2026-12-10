@@ -242,8 +242,9 @@ view and pinned notes are [ADR-0117](adr/0117-helping-a-chats-people.md)). Opera
   being written and waits for it (up to 10 seconds) before it reports done,
   and a message sent to the chat from the moment the delete starts is
   answered "conversation not found", even while the reply is still running. A move to the bin stops the work only
-  once the move has succeeded; a permanent delete stops it first, so a failed
-  one leaves the chat stopped. A delete of a chat that is changing owner
+  once the move has succeeded (a queued message whose turn comes up during
+  the move is cancelled even if the move then fails); a permanent delete
+  stops it first, so a failed one leaves the chat stopped. A delete of a chat that is changing owner
   waits for the transfer, and fails after 30 seconds with "this chat is
   changing owner; try again in a moment"
   ([ADR-0116, amendment](adr/0116-admin-chat-delete-recycle-bin.md)).

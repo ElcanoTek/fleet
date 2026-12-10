@@ -1297,6 +1297,97 @@ func TestAnAdminDeleteStopsTheChatsTurnAndWaitsForIt(t *testing.T) {
 	}
 }
 
+// heldFinishStore holds a turn's last write, the one that records it finished
+// (FinishTurn, which its buffer makes once it is sealed), until the test lets
+// it go, and records it among the admin request's writes.
+type heldFinishStore struct {
+	*adminDeleteOrderStore
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (h *heldFinishStore) FinishTurn(ctx context.Context, turnID string, status store.TurnStatus, finishedAt int64, lossy bool) error {
+	select {
+	case h.entered <- struct{}{}:
+	default:
+	}
+	<-h.release
+	h.record("finish")
+	return h.adminDeleteOrderStore.FinishTurn(ctx, turnID, status, finishedAt, lossy)
+}
+
+// TestAnAdminDeleteWaitsForATurnWritingItsEnd: a turn whose reply is over but
+// which is still writing its end (its buffer sealed, its last events and its
+// finish not yet written, which can take seconds on a slow database) did not
+// count as running, so a delete neither stopped it nor waited for it: a
+// permanent delete took the rows before those writes. A delete now waits for
+// every turn of the chat that has not finished, and stops the ones still
+// running.
+func TestAnAdminDeleteWaitsForATurnWritingItsEnd(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		kind string
+		want []string
+	}{
+		{store.AdminRequestDelete, []string{"commit", "bin", "finish"}},
+		{store.AdminRequestPurge, []string{"commit", "finish", "purge"}},
+	} {
+		t.Run(tc.kind, func(t *testing.T) {
+			t.Parallel()
+			srv, st, _, _ := adminChatsFixture(t)
+			conv, err := st.CreateConversation(t.Context(), "owner@x", "q", "victoria", "openrouter/auto", false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			eng := &gatedEngine{started: make(chan struct{}, 4), release: make(chan struct{}, 4)}
+			srv.agent = eng
+			held := &heldFinishStore{
+				adminDeleteOrderStore: &adminDeleteOrderStore{Store: st},
+				entered:               make(chan struct{}, 1),
+				release:               make(chan struct{}),
+			}
+			var once sync.Once
+			letFinish := func() { once.Do(func() { close(held.release) }) }
+			t.Cleanup(letFinish)
+			srv.store = held
+
+			go postChatJSON(t, srv, "owner@x", map[string]any{"message": "short task", "conversation_id": conv.ID})
+			<-eng.started
+			eng.release <- struct{}{}
+			select {
+			case <-held.entered:
+			case <-time.After(5 * time.Second):
+				t.Fatal("the turn never wrote its end")
+			}
+
+			req := adminRequestFor(t, st, conv.ID, tc.kind)
+			done := make(chan struct{})
+			go func() {
+				srv.ExecuteAdminRequests(context.Background())
+				close(done)
+			}()
+			select {
+			case <-done:
+				t.Fatalf("the administrator's %s was done while the chat's turn was still writing its end (store calls %v)", tc.kind, held.recorded())
+			case <-time.After(300 * time.Millisecond):
+			}
+			letFinish()
+			select {
+			case <-done:
+			case <-time.After(10 * time.Second):
+				t.Fatalf("the administrator's %s never finished", tc.kind)
+			}
+			if r, err := st.GetAdminRequest(t.Context(), req.ID); err != nil || r.State != store.AdminRequestDone {
+				t.Fatalf("the administrator's %s = %+v, %v; want it done", tc.kind, r, err)
+			}
+			if got := held.recorded(); !slices.Equal(got, tc.want) {
+				t.Fatalf("store calls: %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 // TestAnAdminDeleteWaitsForATransferUnderWay: an administrator's delete of a
 // chat that is changing owner waits for the transfer to end, as the owner's
 // delete does, instead of deleting the chat in the middle of it. A transfer
