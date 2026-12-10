@@ -10,12 +10,13 @@ import { mockChatBoot } from "./_mocks";
 //
 // It also runs axe's rules for the page's structure, which axe files under
 // "best-practice" rather than WCAG: one main and at most one banner and one
-// contentinfo, each at the top level and each landmark told apart by its
-// name, nothing outside a landmark, an h1, and no heading level skipped. A
-// dialog is part of the page it opens over, so the dialogs here are checked
-// over a page: the Patrol Launchpad's title row used to be a second banner
-// over the Patrols page, and the Prompt library a second main over Chat.
-// The rest of best-practice is not run here; web/e2e/README.md says why.
+// contentinfo; the banner, contentinfo, main and complementary landmarks not
+// inside another landmark; each landmark told apart by its name; nothing
+// outside a landmark; an h1; and no heading level skipped. A dialog is part
+// of the page it opens over, so the dialogs here are checked over a page: the
+// Patrol Launchpad's title row used to be a second banner over the Patrols
+// page, and the Prompt library a second main over Chat. The rest of
+// best-practice is not run here; web/e2e/README.md says why.
 //
 // What this does and does not prove: axe catches the mechanical failures
 // (missing names and labels, broken ARIA, contrast, landmark and heading
@@ -33,6 +34,8 @@ const STRUCTURE = [
   "landmark-banner-is-top-level",
   "landmark-contentinfo-is-top-level",
   "landmark-main-is-top-level",
+  // Deprecated in axe 4.x, so a tag never selects it; named here, it runs.
+  "landmark-complementary-is-top-level",
   "landmark-unique",
   "region",
   "page-has-heading-one",
@@ -41,14 +44,18 @@ const STRUCTURE = [
 
 async function expectNoViolations(page: Page) {
   // A dialog's entrance animation fades its text in: judge contrast once it
-  // has finished (a looping animation, a spinner, never does).
+  // has finished (a looping animation, a spinner, never does), waiting at
+  // most two seconds.
   await page.evaluate(() =>
-    Promise.allSettled(
-      document
-        .getAnimations()
-        .filter((a) => a.effect?.getTiming().iterations !== Infinity)
-        .map((a) => a.finished),
-    ),
+    Promise.race([
+      Promise.all(
+        document
+          .getAnimations()
+          .filter((a) => a.effect?.getTiming().iterations !== Infinity)
+          .map((a) => a.finished.catch(() => null)),
+      ),
+      new Promise((done) => setTimeout(done, 2_000)),
+    ]),
   );
   const results = await new AxeBuilder({ page })
     .options({
