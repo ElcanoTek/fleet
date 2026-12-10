@@ -132,6 +132,8 @@ describe("installFocusRescue", () => {
     const go = document.getElementById("go") as HTMLButtonElement;
     const stop = install(inner);
     expect(overlay.getAttribute("tabindex")).toBe("-1");
+    // No focus ring round the whole screen when it takes the focus.
+    expect(overlay.style.outlineStyle).toBe("none");
     go.focus();
     go.disabled = true;
     go.blur();
@@ -139,5 +141,14 @@ describe("installFocusRescue", () => {
     expect(document.activeElement).toBe(overlay);
     stop();
     expect(overlay.hasAttribute("tabindex")).toBe(false);
+    expect(overlay.style.outlineStyle).toBe("");
+  });
+
+  it("leaves a dialog element that is focusable already as it is", () => {
+    const { panel } = dialog();
+    const stop = install(panel);
+    expect(panel.style.outlineStyle).toBe("");
+    stop();
+    expect(panel.getAttribute("tabindex")).toBe("-1");
   });
 });

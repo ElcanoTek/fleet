@@ -94,6 +94,31 @@ describe("Button keeps the focus when it is disabled while it has it", () => {
     expect(saving).not.toHaveAttribute("disabled");
   });
 
+  it("a focus moved while the window is in the background is caught when the window has it back", () => {
+    render(<Busy />);
+    const save = screen.getByRole("button", { name: "Save" });
+    save.focus();
+    fireEvent.click(save);
+    const saving = screen.getByRole("button", { name: "Saving…" });
+    // The window blurs: still held.
+    fireEvent.focusOut(saving);
+    // A script moves the focus while the window is in the background; no
+    // blur reaches the button (the browser sent it when the window blurred).
+    const swallow = (e: Event) => {
+      if (e.target === saving) e.stopImmediatePropagation();
+    };
+    window.addEventListener("focusout", swallow, true);
+    act(() => screen.getByRole("button", { name: "Done" }).focus());
+    window.removeEventListener("focusout", swallow, true);
+    expect(saving).not.toHaveAttribute("disabled");
+    // The window has the focus back: the button no longer has it.
+    act(() => {
+      window.dispatchEvent(new FocusEvent("focus"));
+    });
+    expect(saving).toBeDisabled();
+    expect(saving).not.toHaveAttribute("aria-disabled");
+  });
+
   it("a button disabled before it has the focus is natively disabled", () => {
     render(
       <Button type="button" disabled>

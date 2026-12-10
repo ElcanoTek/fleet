@@ -18,7 +18,12 @@ import { describe, expect, it } from "vitest";
  *   the hook (the composer's Send).
  * - DialogShell and useDialogA11y put a lost focus back on the dialog
  *   (shared/ui/focusRescue.ts), whatever took it: a raw button, a field, a
- *   removed control.
+ *   removed control. Every hand-built modal is on one of them (the second
+ *   test). Flag's Radix dialogs (Dialog, AlertDialog, Sheet: the sidebar
+ *   customizer, the command menu) are not: they rely on Radix's own focus
+ *   handling, which in a modal one puts a removed control's focus back on
+ *   the dialog but not a disabled one's (the sidebar customizer's Sheet is
+ *   not modal), and they are not in the dialog stack.
  *
  * Outside a dialog, a raw control disabled while busy still drops the focus.
  * KNOWN lists those that are left, per file, and this guard fails on a new
@@ -158,7 +163,7 @@ describe("a control disabled while busy keeps the focus", () => {
     expect(found, JSON.stringify(found, null, 1)).toEqual(known);
   });
 
-  it("every modal dialog puts a lost focus back: it is DialogShell's or on useDialogA11y", () => {
+  it("every hand-built modal (aria-modal in fleet's own markup) is DialogShell's or on useDialogA11y", () => {
     const wrong: string[] = [];
     let modals = 0;
     for (const file of sources(APP_DIR)) {

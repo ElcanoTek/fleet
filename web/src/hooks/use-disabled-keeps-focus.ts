@@ -34,6 +34,10 @@ export function useDisabledKeepsFocus<
   P extends KeepFocusProps<E>,
 >(props: P, enabled = true): P {
   const [focused, setFocused] = React.useState(false)
+  // Set while the window is in the background with the button held: undoes
+  // the check below (on unmount too).
+  const stopRecheck = React.useRef<(() => void) | null>(null)
+  React.useEffect(() => () => stopRecheck.current?.(), [])
   if (!enabled) return props
   const hold = focused && Boolean(props.disabled)
   const { onFocus, onBlur, onClick } = props
@@ -46,11 +50,27 @@ export function useDisabledKeepsFocus<
       onFocus?.(event)
     },
     onBlur: (event: React.FocusEvent<E>) => {
-      // The window losing the focus blurs the button as well, but the button
-      // stays the page's active element and has the focus again when the
-      // window does: it is still held.
-      if (event.currentTarget.ownerDocument.activeElement !== event.currentTarget) {
+      const button = event.currentTarget
+      const doc = button.ownerDocument
+      if (doc.activeElement !== button) {
         setFocused(false)
+      } else if (!stopRecheck.current && doc.defaultView) {
+        // The window losing the focus blurs the button as well, but the
+        // button stays the page's active element and has the focus again
+        // when the window does: it is still held. A script can move the
+        // focus meanwhile without a blur reaching the button, so it is
+        // checked again when the window has the focus back.
+        const view = doc.defaultView
+        const recheck = () => {
+          stop()
+          if (doc.activeElement !== button) setFocused(false)
+        }
+        const stop = () => {
+          view.removeEventListener("focus", recheck)
+          stopRecheck.current = null
+        }
+        view.addEventListener("focus", recheck)
+        stopRecheck.current = stop
       }
       onBlur?.(event)
     },

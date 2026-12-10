@@ -158,9 +158,17 @@ second line, would not fit in 40% of that box).
     button would take that press. A screen reader reads the dialog's name
     again. A dialog that moves the focus somewhere better itself (the
     Launchpad's step heading) keeps that choice; only the top dialog acts.
-  - The composer's Stop goes away when the turn ends; pressed from the
-    keyboard, it hands the focus to the message field first (not when
-    pressed by touch or mouse, where that would open the on-screen keyboard).
+    A dialog element the rescue makes focusable (a full-screen backdrop)
+    draws no focus ring. Every hand-built modal is on one of the two. Flag's
+    Radix dialogs (Dialog, AlertDialog, Sheet: the sidebar customizer, the
+    command menu) are not: they rely on Radix's own focus handling, which in
+    a modal one puts a removed control's focus back on the dialog but not a
+    disabled one's, and they are not in the dialog stack.
+  - The composer's Stop goes away when the turn ends. If it has the focus
+    from the keyboard then (`:focus-visible`), whether it was pressed or the
+    turn ended by itself, it hands the focus to the message field first;
+    not when it was pressed by touch or mouse, where the field would open the
+    on-screen keyboard.
 
 ### Layers
 
@@ -284,8 +292,10 @@ see a class list built over several lines or an inline style;
   A value may be cut short where its box truncates it, or broken to fit.
 - `web/src/app/radioGroups.test.ts`: every `role="radio"` has the shared
   radio-group keys and Tab stop.
-- `web/src/app/focusKeptWhileBusy.test.ts`: every modal dialog is built on
-  `DialogShell` or `useDialogA11y` (the two that install the focus rescue),
+- `web/src/app/focusKeptWhileBusy.test.ts`: every hand-built modal (an
+  `aria-modal` in fleet's own markup) is built on `DialogShell` or
+  `useDialogA11y` (the two that install the focus rescue; Flag's Radix
+  dialogs are not checked),
   and no new raw control (a `<button>`, a field, a select, a fieldset, or a
   component that renders one) is natively disabled while busy: its `KNOWN`
   list holds the ones left, per file, and only shrinks. "Busy" is read from
@@ -338,15 +348,14 @@ see a class list built over several lines or an inline style;
 
 ## Deviations
 
-- Two `@flag/*` registry components were edited in place
-  (`web/src/components/ui/switch.tsx`: a larger touch target;
-  `web/src/components/ui/tabs.tsx`: a focus ring that renders). They are not
-  in `flag.lock`, so a later `npx shadcn add` would overwrite them; both
-  should go upstream to Flag. `button.tsx` and `switch.tsx` were edited the
-  same way to keep the focus when disabled (above), with the hook in
-  `web/src/hooks/` (the registry's `hooks` alias); the hook belongs upstream
-  in Flag's Button and Switch. `web/src/components/ui/table.tsx` was edited
-  the same way for the pinned column (above), and should go upstream too.
+- Four `@flag/*` registry components were edited in place:
+  `web/src/components/ui/switch.tsx` (a larger touch target, and keeping the
+  focus when disabled, above), `web/src/components/ui/tabs.tsx` (a focus
+  ring that renders), `web/src/components/ui/table.tsx` (the pinned column,
+  above) and `web/src/components/ui/button.tsx` (keeping the focus when
+  disabled), with the focus hook in `web/src/hooks/` (the registry's `hooks`
+  alias). They are not in `flag.lock`, so a later `npx shadcn add` would
+  overwrite them; all of it should go upstream to Flag.
 - Flag's seven overlay components (dialog, alert-dialog, sheet, popover,
   select, dropdown-menu, tooltip) were already edited in place to fleet's
   values (`z-[1100]`, `z-[1300]`) when fleet moved onto them (#2146). The

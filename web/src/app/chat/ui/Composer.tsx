@@ -490,10 +490,11 @@ export function Composer({
   const sendButton = useDisabledKeepsFocus({
     disabled: !prompt.trim() || isUploadingAttachments || shareBusy || modelError !== null,
   });
-  // Stop goes away when the turn ends. Pressed from the keyboard, it hands
-  // the focus to the message field instead of dropping it on the page; not
-  // when pressed by touch or mouse (the field would open the on-screen
-  // keyboard). A ref cleanup runs while the button is still in the page.
+  // Stop goes away when the turn ends. If it has the focus from the keyboard
+  // then (pressed, or the turn ended by itself), it hands the focus to the
+  // message field instead of dropping it on the page; not when it was
+  // pressed by touch or mouse (the field would open the on-screen keyboard).
+  // A ref cleanup runs while the button is still in the page.
   const stopButtonRef = useCallback(
     (stop: HTMLButtonElement | null) => {
       if (!stop) return;
@@ -2456,7 +2457,7 @@ export function Composer({
             ) : null}
             <button
               aria-label={tr("Send message")}
-              className={`inline-flex size-[2.1rem] shrink-0 items-center justify-center rounded-[var(--radius-pill)] transition focus-visible:outline-none focus-visible:shadow-[var(--focus-ring)] disabled:cursor-not-allowed ${
+              className={`inline-flex size-[2.1rem] shrink-0 items-center justify-center rounded-[var(--radius-pill)] transition focus-visible:outline-none focus-visible:shadow-[var(--focus-ring)] disabled:cursor-not-allowed aria-disabled:cursor-not-allowed ${
                 prompt.trim() &&
                 !isStreaming &&
                 !isUploadingAttachments &&

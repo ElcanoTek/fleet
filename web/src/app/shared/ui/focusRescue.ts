@@ -33,8 +33,16 @@ export function installFocusRescue(container: HTMLElement, isTop: () => boolean)
   // The dialog element: the container itself (DialogShell's panel) or the
   // dialog around it. It reads the dialog's name when it takes the focus.
   const dialog = container.closest<HTMLElement>(DIALOG) ?? container;
-  const addedTabIndex = !dialog.hasAttribute("tabindex");
-  if (addedTabIndex) dialog.setAttribute("tabindex", "-1");
+  // Made focusable for the rescue when it is not already, without a focus
+  // ring: the dialog element is often the full-screen backdrop, and Chromium
+  // would draw its ring round the whole screen (DialogShell's panel draws
+  // none either). The focus is on the dialog itself, not on a control.
+  const madeFocusable = !dialog.hasAttribute("tabindex");
+  const outlineStyle = dialog.style.outlineStyle;
+  if (madeFocusable) {
+    dialog.setAttribute("tabindex", "-1");
+    dialog.style.outlineStyle = "none";
+  }
 
   const nowhere = () => {
     const active = doc.activeElement;
@@ -69,6 +77,9 @@ export function installFocusRescue(container: HTMLElement, isTop: () => boolean)
     observer.disconnect();
     cancel?.();
     cancel = null;
-    if (addedTabIndex) dialog.removeAttribute("tabindex");
+    if (madeFocusable) {
+      dialog.removeAttribute("tabindex");
+      dialog.style.outlineStyle = outlineStyle;
+    }
   };
 }

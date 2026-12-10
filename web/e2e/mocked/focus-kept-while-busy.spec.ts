@@ -70,13 +70,58 @@ test("a busy Button pressed from the keyboard in a dialog keeps the focus", asyn
   expect(await focused(page)).toBe("transfer-chat-confirm");
   await expect(confirm).toHaveAttribute("aria-disabled", "true");
   await expect(confirm).toBeDisabled();
-  // A second press while busy sends nothing more.
-  await page.keyboard.press("Enter");
 
   gate.release();
   await expect(dialog.getByTestId("transfer-chat-error")).toContainText("can't take this chat");
   await expect(confirm).toBeEnabled();
   await expect(confirm).toBeFocused();
+});
+
+test("a held Button ignores every press while busy: Enter, Space, a script click and a mouse click", async ({ page }) => {
+  await boot(page);
+  const gate = hold();
+  let exports = 0;
+  // Download's own click handler has no busy check: only the hold stops a
+  // second export.
+  await page.route("**/api/conversations/own1/export**", async (r: Route) => {
+    exports++;
+    await gate.wait;
+    await r.fulfill({ status: 500, contentType: "text/plain", body: "the export failed\n" });
+  });
+  await page.goto("/chat");
+  await page.getByRole("button", { name: "Conversation options for Reklaim Opti workbench" }).click();
+  await page.getByRole("menuitem", { name: "Download chat…", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Download chat" });
+  const download = dialog.getByRole("button", { name: "Download", exact: true });
+  await tabTo(page, () => download.evaluate((el) => el === document.activeElement));
+
+  await page.keyboard.press("Enter");
+  const preparing = dialog.getByRole("button", { name: "Preparing…" });
+  await expect(preparing).toHaveAttribute("aria-disabled", "true");
+  await expect.poll(() => exports).toBe(1);
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Space");
+  await preparing.evaluate((el) => (el as HTMLButtonElement).click());
+  await page.waitForTimeout(300);
+  expect(exports).toBe(1);
+  await expect(preparing).toBeFocused();
+  // A mouse click goes through the held button (pointer-events: none) to the
+  // dialog under it, which takes the focus as a click on its text would.
+  const box = (await preparing.boundingBox())!;
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  await page.waitForTimeout(300);
+  expect(exports).toBe(1);
+  expect(await dialog.evaluate((el) => el.contains(document.activeElement))).toBe(true);
+
+  gate.release();
+  await expect(dialog.getByRole("alert")).toBeVisible();
+  // The backdrop the rescue made focusable draws no ring round the screen
+  // when it has the focus after keyboard use.
+  const ring = await dialog.evaluate((el) => {
+    (el as HTMLElement).focus();
+    return { focused: document.activeElement === el, outline: getComputedStyle(el).outlineStyle };
+  });
+  expect(ring).toEqual({ focused: true, outline: "none" });
 });
 
 test("a field disabled while its dialog is busy gives the focus back to the dialog", async ({ page }) => {
@@ -164,5 +209,27 @@ test("Send pressed from the keyboard keeps the focus, and Stop hands it to the m
   await page.keyboard.press("Enter");
   await expect(stop).toHaveCount(0);
   await expect(field).toBeFocused();
+  gate.release();
+});
+
+test("Stop pressed with the mouse leaves the message field alone", async ({ page }) => {
+  await boot(page);
+  const gate = hold();
+  await page.route("**/api/chat", async (r: Route) => {
+    await gate.wait;
+    await r.abort().catch(() => {});
+  });
+  await page.route("**/api/conversations/*/cancel", (r: Route) => r.fulfill({ json: {} }));
+  await page.goto("/chat");
+  await page.getByRole("heading", { name: /what can i help with/i }).waitFor({ timeout: 15_000 });
+  const field = page.getByRole("textbox").first();
+  await field.fill("Run the checks");
+  await page.getByRole("button", { name: "Send message" }).click();
+  const stop = page.getByRole("button", { name: "Stop generating" });
+  await stop.click();
+  await expect(stop).toHaveCount(0);
+  await page.waitForTimeout(300);
+  // On a phone, focusing the field would open the on-screen keyboard.
+  await expect(field).not.toBeFocused();
   gate.release();
 });
