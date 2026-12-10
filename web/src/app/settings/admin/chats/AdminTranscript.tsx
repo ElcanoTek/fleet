@@ -18,6 +18,7 @@ import { parseReplyMessage, parseSubmissionMessage } from "@/app/chat/ui/genui/m
 import { ADMIN_MESSAGE_KIND, APPROVAL_RESUME_KIND, CHAT_PATROL_KIND, SUMMARY_BOUNDARY } from "@/app/chat/ui/history";
 import { ReadOnlyFilesContext } from "@/app/chat/ui/LockedFiles";
 import { redactUnsharedFiles, type ReadOnlyFilePolicy } from "@/app/chat/ui/workspaceHref";
+import { usePageMemoryObject } from "@/app/shared/hooks/usePageMemory";
 import { Icon } from "@/app/shared/ui/Icon";
 
 import { formatAgo } from "../lib";
@@ -124,9 +125,22 @@ function UserRow({ row, owner }: { row: Extract<Row, { kind: "user" }>; owner: s
   );
 }
 
-function ToolRow({ row }: { row: Extract<Row, { kind: "tool" }> }) {
+function ToolRow({
+  row,
+  open,
+  onOpen,
+}: {
+  row: Extract<Row, { kind: "tool" }>;
+  open: boolean;
+  onOpen: (open: boolean) => void;
+}) {
   return (
-    <details className="group rounded-[var(--radius-md)] border border-[var(--color-border-subtle)] text-[0.75rem]" data-testid="admin-transcript-tool">
+    <details
+      open={open}
+      onToggle={(e) => onOpen(e.currentTarget.open)}
+      className="group rounded-[var(--radius-md)] border border-[var(--color-border-subtle)] text-[0.75rem]"
+      data-testid="admin-transcript-tool"
+    >
       <summary className="flex cursor-pointer list-none items-center gap-2 px-2.5 py-1.5 text-[var(--color-text-secondary)] focus-visible:outline-none focus-visible:shadow-[var(--focus-ring)] [&::-webkit-details-marker]:hidden">
         <Icon name="tools" className="size-3.5 shrink-0 text-[var(--color-text-muted)]" />
         <span className="min-w-0 flex-1 truncate">
@@ -149,6 +163,18 @@ export function AdminTranscript({ entries, owner }: { entries: TranscriptEntry[]
   const rows = useMemo(() => toRows(entries), [entries]);
   const imagePlaceholder = tr("Image kept in the owner’s workspace.");
   const policy = useMemo<ReadOnlyFilePolicy>(() => ({ mode: "withhold", imagePlaceholder }), [imagePlaceholder]);
+  // The tool rows the reader opened, kept with the open chat: a look at
+  // another tab unmounts the transcript, and the place it opens again at
+  // (ConversationFrame) is only where the reader was if the same rows are
+  // open.
+  const [openTools, setOpenTools] = usePageMemoryObject<number[]>("conversation.openTools");
+  // A row that opens already open (as it mounts) changes nothing.
+  const setToolOpen = (id: number, open: boolean) =>
+    setOpenTools((cur) => {
+      const ids = cur ?? [];
+      if (ids.includes(id) === open) return cur;
+      return open ? [...ids, id] : ids.filter((x) => x !== id);
+    });
   return (
     <ReadOnlyFilesContext.Provider value={policy}>
       <ol className="m-0 flex list-none flex-col gap-4 p-0" data-testid="admin-chat-transcript">
@@ -174,7 +200,7 @@ export function AdminTranscript({ entries, owner }: { entries: TranscriptEntry[]
             ) : row.kind === "resume" ? (
               <AutoContinueNotice text={row.text} />
             ) : row.kind === "tool" ? (
-              <ToolRow row={row} />
+              <ToolRow row={row} open={(openTools ?? []).includes(row.id)} onOpen={(open) => setToolOpen(row.id, open)} />
             ) : row.kind === "summary" ? (
               <p className="m-0 flex items-center gap-3 text-[0.72rem] text-[var(--color-text-muted)]" data-testid="admin-transcript-summary">
                 <span className="h-px flex-1 bg-[var(--color-border)]" />

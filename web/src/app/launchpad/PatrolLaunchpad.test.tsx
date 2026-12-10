@@ -581,6 +581,42 @@ describe("PatrolLaunchpad", () => {
     expect(checked).toHaveLength(1);
   });
 
+  it("keeps the custom schedule builder open across Next and Back", async () => {
+    mockApi();
+    render(<PatrolLaunchpad onClose={() => {}} />);
+    for (let i = 0; i < 4; i++) next();
+    fireEvent.click(screen.getByTestId("launchpad-goal-inbox"));
+    next();
+    await screen.findByTestId("launchpad-step-schedule");
+    // Opened on a preset schedule, left as it is.
+    fireEvent.click(screen.getByTestId("launchpad-cadence-custom"));
+    expect(screen.getByTestId("launchpad-cadence-custom").textContent).toContain("Use a preset");
+    next();
+    fireEvent.click(await screen.findByTestId("launchpad-back"));
+    await screen.findByTestId("launchpad-step-schedule");
+    expect(screen.getByTestId("launchpad-cadence-custom").textContent).toContain("Use a preset");
+    expect(screen.getByTestId("launchpad-schedule-time")).toBeTruthy();
+  });
+
+  it("keeps the builder a saved schedule opened it on while the schedule passes through a preset, and across Next and Back", async () => {
+    window.sessionStorage.setItem(
+      progressItem(),
+      JSON.stringify({ step: "schedule", goals: ["inbox"], cron: "0 7 * * 1-5", timezone: "UTC" }),
+    );
+    mockApi();
+    render(<PatrolLaunchpad onClose={() => {}} />);
+    await screen.findByTestId("launchpad-step-schedule");
+    const time = () => screen.getByTestId("launchpad-schedule-time") as HTMLInputElement;
+    // 08:00 on weekdays is the Weekday mornings preset.
+    fireEvent.change(time(), { target: { value: "08:00" } });
+    expect(time().value).toBe("08:00");
+    expect(screen.getByTestId("launchpad-cadence-custom").textContent).toContain("Use a preset");
+    next();
+    fireEvent.click(await screen.findByTestId("launchpad-back"));
+    await screen.findByTestId("launchpad-step-schedule");
+    expect(time().value).toBe("08:00");
+  });
+
   // The launch creates the chat before it arms the patrol, so a schedule the
   // server refuses must be stopped before Launch, in the person's words, not
   // after the chat exists (QA #2102 A3).
@@ -702,6 +738,32 @@ describe("PatrolLaunchpad", () => {
     await waitFor(() => expect(screen.getByTestId("launchpad-memory-add")).toBeTruthy());
     await new Promise((r) => setTimeout(r, 0));
     expect(input.value).toBe("Rule two");
+  });
+
+  // #2105 QA: Next and Back unmount a step. A rule typed on Ground rules but
+  // not added, and a save of one still on its way, outlast a look at the
+  // next step while the Launchpad is open.
+  it("keeps a rule being typed, and a save on its way, across Next and Back", async () => {
+    let release: () => void = () => {};
+    const gate = new Promise<void>((r) => (release = r));
+    const calls = mockApi({ memoryPostGate: gate });
+    window.sessionStorage.setItem(progressItem(), JSON.stringify({ step: "rules" }));
+    render(<PatrolLaunchpad onClose={() => {}} />);
+    const input = () => screen.getByTestId("launchpad-memory-input") as HTMLInputElement;
+    const add = () => screen.getByTestId("launchpad-memory-add") as HTMLButtonElement;
+    fireEvent.change(await screen.findByTestId("launchpad-memory-input"), { target: { value: "Rule one" } });
+    fireEvent.click(add());
+    await waitFor(() => expect(calls.some((c) => c.url === "/api/memories" && c.method === "POST")).toBe(true));
+    fireEvent.change(input(), { target: { value: "Rule two" } });
+    next();
+    fireEvent.click(await screen.findByTestId("launchpad-back"));
+    expect(input().value).toBe("Rule two");
+    // Still saving: not offered again.
+    fireEvent.click(add());
+    release();
+    await waitFor(() => expect(calls.some((c) => c.url === "/api/memories/m1" && c.method === "PATCH")).toBe(true));
+    expect(calls.filter((c) => c.url === "/api/memories" && c.method === "POST")).toHaveLength(1);
+    expect(input().value).toBe("Rule two");
   });
 
   it("sends a viewer with saved progress back to the preamble", async () => {

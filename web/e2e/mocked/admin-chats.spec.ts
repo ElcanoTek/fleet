@@ -80,7 +80,11 @@ for (const size of [
 
       // A message to the assistant says who sees it and that it is read.
       await page.getByRole("button", { name: "Message the assistant" }).click();
-      await expect(page.getByTestId("step-in-reach")).toContainText("The assistant reads it and replies");
+      // (The three forms stay mounted, the chosen one shown.)
+      const messageReach = page.getByTestId("step-in-message").getByTestId("step-in-reach");
+      await expect(messageReach).toBeVisible();
+      await expect(messageReach).toContainText("The assistant reads it and replies");
+      await expect(page.getByTestId("step-in-note")).toBeHidden();
       await noSidewaysScroll(page);
 
       // The other tabs.

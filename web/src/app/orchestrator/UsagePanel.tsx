@@ -22,7 +22,7 @@ import {
   type UsageReport,
 } from "@/app/shared/lib/orchestratorApi";
 import { useCancellableFetch } from "@/app/shared/hooks/useCancellableFetch";
-import { usePageMemory } from "@/app/shared/hooks/usePageMemory";
+import { usePageMemory, useReadAfterWrite } from "@/app/shared/hooks/usePageMemory";
 import {
   CacheNotRecorded,
   CacheNotRecordedNote,
@@ -255,8 +255,10 @@ function BudgetsSection() {
   );
   // An unsaved budget is kept like the report's filters, so a look at another
   // Analytics tab does not throw away what was typed; a save clears the fields
-  // it sent, unless they were edited since. The saving/deleting flags and the
-  // form error start over with the panel.
+  // it sent, unless they were edited since. The saving and deleting flags are
+  // kept too, so the panel never comes back offering to save a budget that is
+  // still being saved, or to delete one that is still being deleted. The form
+  // error starts over with the panel.
   const [scope, setScope] = usePageMemory<BudgetCreate["scope"]>("budgets.scope", "user");
   const [principal, setPrincipal] = usePageMemory<string>("budgets.principal", "");
   const [windowKind, setWindowKind] = usePageMemory<BudgetCreate["window"]>("budgets.window", "month");
@@ -264,9 +266,13 @@ function BudgetsSection() {
   const [hardUsd, setHardUsd] = usePageMemory<string>("budgets.hardUsd", "");
   const [softTokens, setSoftTokens] = usePageMemory<string>("budgets.softTokens", "");
   const [hardTokens, setHardTokens] = usePageMemory<string>("budgets.hardTokens", "");
-  const [saving, setSaving] = useState(false);
-  const [deleting, setDeleting] = useState<string | null>(null);
+  const [saving, setSaving] = usePageMemory<boolean>("budgets.saving", false);
+  // The budget being deleted, by id ("" for none).
+  const [deleting, setDeleting] = usePageMemory<string>("budgets.deleting", "");
   const [formError, setFormError] = useState<string | null>(null);
+  // A save or delete that lands after its panel closed still updates the
+  // list: the panel open by then reads it again.
+  const readAfterWrite = useReadAfterWrite("budgets.list", reload);
 
   const submit = async () => {
     if (saving) return;
@@ -310,7 +316,7 @@ function BudgetsSection() {
       setHardUsd(clearIfSent(sent.hardUsd));
       setSoftTokens(clearIfSent(sent.softTokens));
       setHardTokens(clearIfSent(sent.hardTokens));
-      await reload();
+      await readAfterWrite();
     } catch (err) {
       setFormError(errorMessage(err, tr("Failed to save budget")));
     } finally {
@@ -324,11 +330,11 @@ function BudgetsSection() {
     setDeleting(id);
     try {
       await orchestratorApi.deleteBudget(id);
-      await reload();
+      await readAfterWrite();
     } catch (err) {
       setFormError(errorMessage(err, tr("Failed to delete budget")));
     } finally {
-      setDeleting(null);
+      setDeleting("");
     }
   };
 

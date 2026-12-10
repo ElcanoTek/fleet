@@ -16,7 +16,16 @@ import { t as tr } from "@/app/lib/i18n";
 // (that opens in a new tab, but a reload or a closed dialog must not cost them
 // their answers) and come back to the same step.
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type Dispatch,
+  type SetStateAction,
+} from "react";
 import { getBootstrap } from "@/app/lib/bootstrap";
 import { navigate } from "@/app/lib/navigation";
 import { currentDefaultModel } from "@/app/lib/modelAliases";
@@ -331,6 +340,18 @@ const LAUNCH_PHASES: { id: LaunchPhase; label: string }[] = [
 export function PatrolLaunchpad({ onClose }: { onClose: () => void }) {
   const [state, setState] = useState<Saved>(loadSaved);
   const patch = useCallback((p: Partial<Saved>) => setState((s) => ({ ...s, ...p })), []);
+  // The Ground rules step's rule being typed, that its save is on its way,
+  // and the rules it saved. Next and Back unmount a step, so they are held
+  // here while the Launchpad is open (#2105 QA): a rule typed but not added
+  // is still there after a look at the next step, and a save still on its
+  // way is not offered again. Not with the progress in sessionStorage.
+  const [ruleDraft, setRuleDraft] = useState("");
+  const [ruleBusy, setRuleBusy] = useState(false);
+  const [rulesAdded, setRulesAdded] = useState<string[]>([]);
+  // Whether the Schedule step shows its custom builder, held here for the
+  // same reason. Null until it is chosen: the step then opens the builder
+  // for a schedule that is none of its presets.
+  const [scheduleCustom, setScheduleCustom] = useState<boolean | null>(null);
   const stepIndex = STEPS.findIndex((s) => s.id === state.step);
 
   // Data the steps read.
@@ -1028,6 +1049,12 @@ export function PatrolLaunchpad({ onClose }: { onClose: () => void }) {
                 workspacePersonas={workspacePersonas}
                 userPersonas={userPersonas}
                 memories={memories}
+                draft={ruleDraft}
+                setDraft={setRuleDraft}
+                busy={ruleBusy}
+                setBusy={setRuleBusy}
+                justAdded={rulesAdded}
+                setJustAdded={setRulesAdded}
                 onMemoriesChanged={() => void loadMemories()}
                 onMemoryAdded={(mem) => {
                   setState((cur) => ({ ...cur, memoriesAdded: cur.memoriesAdded + 1 }));
@@ -1062,6 +1089,8 @@ export function PatrolLaunchpad({ onClose }: { onClose: () => void }) {
                 timezone={state.timezone}
                 onCron={(cron) => patch({ cron })}
                 onTimezone={(timezone) => patch({ timezone })}
+                custom={scheduleCustom}
+                onCustom={setScheduleCustom}
                 problem={scheduleProblem}
                 refusal={
                   scheduleRefusal && scheduleRefusal.cron === state.cron && scheduleRefusal.timezone === state.timezone
@@ -1689,6 +1718,12 @@ function RulesStep({
   workspacePersonas,
   userPersonas,
   memories,
+  draft,
+  setDraft,
+  busy,
+  setBusy,
+  justAdded,
+  setJustAdded,
   onMemoriesChanged,
   onMemoryAdded,
 }: {
@@ -1698,13 +1733,17 @@ function RulesStep({
   workspacePersonas: string[];
   userPersonas: UserPersona[];
   memories: Memory[] | null;
+  // Held by the Launchpad, so they outlast this step (see there).
+  draft: string;
+  setDraft: Dispatch<SetStateAction<string>>;
+  busy: boolean;
+  setBusy: (busy: boolean) => void;
+  justAdded: string[];
+  setJustAdded: Dispatch<SetStateAction<string[]>>;
   onMemoriesChanged: () => void;
   onMemoryAdded: (mem: Memory) => void;
 }) {
-  const [draft, setDraft] = useState("");
-  const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [justAdded, setJustAdded] = useState<string[]>([]);
   const others = workspacePersonas.filter((p) => p !== defaultPersona);
 
   const add = async (content: string) => {
@@ -2019,6 +2058,8 @@ function ScheduleStep({
   onTimezone,
   problem,
   refusal,
+  custom: customChosen,
+  onCustom,
 }: {
   cron: string;
   timezone: string;
@@ -2027,8 +2068,21 @@ function ScheduleStep({
   problem: PatrolScheduleProblem | null;
   /** Why the server refused this schedule at the last launch, if it did. */
   refusal?: string;
+  /** Whether the custom builder was chosen (null: not yet), kept by the
+   *  Launchpad across Next and Back. */
+  custom: boolean | null;
+  onCustom: (custom: boolean) => void;
 }) {
-  const [custom, setCustom] = useState(() => !CADENCE_PRESETS.some((p) => p.cron === cron.trim()));
+  // Not chosen yet: the step opens the builder for a schedule that is none
+  // of the presets, as it finds it when it first shows, and keeps that while
+  // the schedule is edited (it may pass through a preset on the way).
+  const [atFirstShow] = useState(() => !CADENCE_PRESETS.some((p) => p.cron === cron.trim()));
+  const custom = customChosen ?? atFirstShow;
+  useEffect(() => {
+    if (customChosen === null) onCustom(atFirstShow);
+  }, [customChosen, atFirstShow, onCustom]);
+  const setCustom = (next: boolean | ((cur: boolean) => boolean)) =>
+    onCustom(typeof next === "function" ? next(custom) : next);
   const checked = custom ? -1 : CADENCE_PRESETS.findIndex((p) => p.cron === cron.trim());
   // "Change time zone" swaps the line it sits in for the full picker, which
   // would leave the focus nowhere: it goes to the picker's time zone field,

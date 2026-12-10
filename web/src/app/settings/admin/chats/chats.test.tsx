@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import AdminChatsPage, { formatRunTime, lineDiff, type AdminChat, type AdminPatrol } from "./page";
 import { toRows } from "./AdminTranscript";
 import { mergeLatest } from "./ChatDetail";
@@ -7,6 +7,7 @@ import { DIFF_PREVIEW_LINES } from "./PatrolPanel";
 import { attentionLabel, initials, type AdminNote, type ChatOverview } from "./api";
 import { jsonResponse } from "@/test/fetch";
 import { translate } from "@/app/lib/i18n";
+import { expectKeptAcrossTabSwitch, openTab } from "@/test/tabSwitch";
 
 // Settings → Admin → Chats (ADR-0115, ADR-0117): the overview that says who
 // needs help (counts, people, filters), one chat opened from it (the
@@ -117,8 +118,25 @@ let overviewNow: ChatOverview;
 let patrolNow: AdminPatrol;
 // What the chat's PATCH answers: by default the chat, at once.
 let patchAnswer: { status: number; body: unknown } | undefined;
+// When set, a note write waits for it before it is answered.
+let holdNoteWrite: Promise<void> | undefined;
+// When set, a new request (a message, a transfer…) waits for it before it is answered.
+let holdRequest: Promise<void> | undefined;
+// When set, a read of the chat waits for it before it is answered.
+let holdDetail: Promise<void> | undefined;
+// When set, a patrol change (not a dry run) waits for it before it is answered.
+let holdPatrolPatch: Promise<void> | undefined;
+// While set, a check of a recorded request waits for it.
+let holdPoll: Promise<void> | undefined;
+// While set, a check of a recorded request is refused.
+let pollFails = false;
+// When set, a change of the chat's settings, or a notice, waits for it before it is answered.
+let holdChatPatch: Promise<void> | undefined;
+// Entries the chat's history lists after its two messages.
+let moreHistory: unknown[];
 
 beforeEach(() => {
+  moreHistory = [];
   calls = [];
   requestPolls = [];
   note = null;
@@ -128,6 +146,13 @@ beforeEach(() => {
   overviewNow = OVERVIEW;
   patrolNow = PATROL;
   patchAnswer = undefined;
+  holdNoteWrite = undefined;
+  holdRequest = undefined;
+  holdDetail = undefined;
+  holdPatrolPatch = undefined;
+  holdPoll = undefined;
+  pollFails = false;
+  holdChatPatch = undefined;
   nav.set("");
   vi.stubGlobal(
     "fetch",
@@ -138,6 +163,7 @@ beforeEach(() => {
       if (url.startsWith("/api/admin/chat-overview")) return jsonResponse({ overview: overviewNow });
       if (url.startsWith("/api/admin/chats?")) return jsonResponse({ chats: [CHAT] });
       if (url.endsWith("/note") && method === "PUT") {
+        if (holdNoteWrite) await holdNoteWrite;
         // As the server does: a write made from another version is refused.
         const sent = JSON.parse(String(init?.body)) as { expect_version?: number };
         if (sent.expect_version !== undefined && sent.expect_version !== (note?.version ?? 0)) {
@@ -156,12 +182,14 @@ beforeEach(() => {
           entries: [
             { id: 1, created_at: NOW - 100, role: "user", type: "text", text: "what did we do on Acme?" },
             { id: 2, created_at: NOW - 90, role: "user", type: "text", kind: "admin_message", sender: "robbie@ops", text: "Publish the log." },
+            ...moreHistory,
           ],
         });
       }
-      if (url === `/api/admin/chats/${CHAT.id}` && method === "GET") {
+      if ((url === `/api/admin/chats/${CHAT.id}` || url === "/api/admin/chats/c-other") && method === "GET") {
+        if (holdDetail) await holdDetail;
         return jsonResponse({
-          chat: detailChat,
+          chat: url.endsWith("/c-other") ? { ...detailChat, id: "c-other", title: "Another chat" } : detailChat,
           patrols: [patrolNow],
           queue: [],
           actions: [{ id: 7, created_at: NOW - 30, actor: "robbie@ops", via: "cli", action: "request_message", reason: "seed the shared log" }],
@@ -173,13 +201,21 @@ beforeEach(() => {
         });
       }
       if (url.endsWith("/requests") && method === "POST") {
+        if (holdRequest) await holdRequest;
         if ((JSON.parse(String(init?.body)) as { kind: string }).kind === "purge") purged = true;
         return jsonResponse({ request: { id: "req-1", kind: "message", state: "done", input_state: "queued" } }, 202);
       }
       if (url.startsWith("/api/admin/chat-requests/")) {
+        if (holdPoll) await holdPoll;
+        if (pollFails) return new Response("", { status: 500 });
         return jsonResponse({ request: requestPolls.shift() ?? { id: "req-1", kind: "message", state: "done", input_state: "completed" } });
       }
+      if (url.endsWith("/notice") && method === "POST") {
+        if (holdChatPatch) await holdChatPatch;
+        return jsonResponse({ ok: true });
+      }
       if (url === `/api/admin/chats/${CHAT.id}` && method === "PATCH") {
+        if (holdChatPatch) await holdChatPatch;
         if (patchAnswer) return jsonResponse(patchAnswer.body, patchAnswer.status);
         return jsonResponse({ chat: CHAT });
       }
@@ -192,6 +228,7 @@ beforeEach(() => {
         if (typeof body.cron === "string" && body.cron.split(" ").length !== 5) {
           return new Response("invalid chat schedule: invalid cron expression", { status: 400 });
         }
+        if (holdPatrolPatch && !body.dry_run) await holdPatrolPatch;
         if (body.dry_run) {
           const cron = body.cron as string;
           return jsonResponse({
@@ -202,7 +239,18 @@ beforeEach(() => {
             next_runs: [1795779000, 1795865400],
           });
         }
-        return jsonResponse({ patrol: { ...PATROL } });
+        // The change lands as the server makes it: a new prompt gets a new
+        // sha256, and every change of the definition bumps def_version. (No
+        // compare-and-swap here: the tests check what was sent.)
+        if (typeof body.prompt === "string") {
+          const version = patrolNow.def_version + 1;
+          patrolNow = { ...patrolNow, prompt: body.prompt.trim(), prompt_sha256: `sha-${version}`, def_version: version };
+        } else if (typeof body.cron === "string") {
+          patrolNow = { ...patrolNow, cron: body.cron, timezone: String(body.timezone), def_version: patrolNow.def_version + 1 };
+        } else if (typeof body.status === "string") {
+          patrolNow = { ...patrolNow, status: body.status };
+        }
+        return jsonResponse({ patrol: { ...patrolNow } });
       }
       return new Response("not found", { status: 404 });
     }),
@@ -268,6 +316,30 @@ describe("overview", () => {
     const before = reads();
     await vi.advanceTimersByTimeAsync(31_000);
     await waitFor(() => expect(reads()).toBeGreaterThan(before));
+  });
+
+  it("keeps the person it unfolded while All chats, Archived or the Recycle bin is shown instead", async () => {
+    const other = { ...OVERVIEW.people[0], email: "second@client.example" };
+    overviewNow = { ...OVERVIEW, chats: 2, people: [OVERVIEW.people[0], other] };
+    render(<AdminChatsPage />);
+    await waitFor(() => expect(screen.getAllByTestId("admin-person")).toHaveLength(2));
+    const second = () => screen.getAllByTestId("admin-person")[1];
+    fireEvent.click(second());
+    expect(second().getAttribute("aria-expanded")).toBe("true");
+    // All chats and the Archived chip replace the list of people.
+    fireEvent.click(screen.getByRole("button", { name: "All chats" }));
+    await waitFor(() => expect(screen.queryByTestId("admin-person")).toBeNull());
+    fireEvent.click(screen.getByRole("button", { name: "By person" }));
+    expect(second().getAttribute("aria-expanded")).toBe("true");
+    fireEvent.click(screen.getByRole("button", { name: /Archived/ }));
+    await waitFor(() => expect(screen.queryByTestId("admin-person")).toBeNull());
+    fireEvent.click(screen.getByRole("button", { name: /Open chats/ }));
+    expect(second().getAttribute("aria-expanded")).toBe("true");
+    fireEvent.click(screen.getByRole("button", { name: /Recycle bin/ }));
+    await waitFor(() => expect(screen.queryByTestId("admin-person")).toBeNull());
+    fireEvent.click(screen.getByRole("button", { name: /Open chats/ }));
+    expect(second().getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getAllByTestId("admin-person")[0].getAttribute("aria-expanded")).toBe("false");
   });
 
   it("keeps its filters behind an open chat", async () => {
@@ -357,6 +429,16 @@ describe("a chat", () => {
     await waitFor(() => expect(calls.some((c) => c.method === "DELETE" && c.url.endsWith("/note?expect_version=4"))).toBe(true));
   });
 
+  it("Edit on the pinned note opens the note form, from a message being written too, with the cursor in it", async () => {
+    note = { text: "First.", author: "admin@x", via: "web", created_at: NOW - 600, updated_at: NOW - 600, version: 3 };
+    await openChat();
+    await screen.findByTestId("admin-note-text");
+    fireEvent.click(screen.getByRole("button", { name: "Message the assistant" }));
+    fireEvent.click(within(screen.getByTestId("admin-pinned-note")).getByRole("button", { name: "Edit" }));
+    expect(screen.getByTestId("step-in-note").closest("[hidden]")).toBeNull();
+    expect(document.activeElement).toBe(screen.getByTestId("admin-note-text"));
+  });
+
   it("says how many more cards are waiting than it lists", async () => {
     detailChat = { ...CHAT, pending_approvals: 60, attention: ["cards_waiting"], waiting_since: NOW - 3 * 3600 };
     await openChat();
@@ -408,6 +490,7 @@ describe("a chat", () => {
   });
 
   it("sends a message with a reason and follows it to the end of the turn", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
     await openChat();
     fireEvent.click(screen.getByRole("button", { name: "Message the assistant" }));
     const send = screen.getByRole("button", { name: "Send message" }) as HTMLButtonElement;
@@ -421,8 +504,36 @@ describe("a chat", () => {
     const post = calls.find((c) => c.url.endsWith("/requests"));
     expect(post?.body).toEqual({ kind: "message", message: "Publish the team log.", reason: "seed the shared log" });
     expect(await screen.findByText(/Queued in the chat/)).toBeTruthy();
-    expect(await screen.findByText(/The turn ended \(completed\)/, {}, { timeout: 6000 })).toBeTruthy();
-  }, 10000);
+    await vi.advanceTimersByTimeAsync(2100);
+    expect(await screen.findByText(/The turn is running/)).toBeTruthy();
+    await vi.advanceTimersByTimeAsync(2100);
+    expect(await screen.findByText(/The turn ended \(completed\)/)).toBeTruthy();
+  });
+
+  it("goes on following a message, and reading the chat with each step, while a note is written", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    requestPolls = [
+      { id: "req-1", kind: "message", state: "done", input_state: "running" },
+      { id: "req-1", kind: "message", state: "done", input_state: "running" },
+    ];
+    await openChat();
+    fireEvent.click(screen.getByRole("button", { name: "Message the assistant" }));
+    fireEvent.change(screen.getByTestId("admin-chat-message"), { target: { value: "Publish the team log." } });
+    fireEvent.change(screen.getByTestId("admin-chat-reason"), { target: { value: "seed the shared log" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+    expect(await screen.findByText(/Queued in the chat/)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Pin a note" }));
+    const polls = () => calls.filter((c) => c.url.startsWith("/api/admin/chat-requests/")).length;
+    await vi.advanceTimersByTimeAsync(2500);
+    await waitFor(() => expect(polls()).toBe(1));
+    await vi.advanceTimersByTimeAsync(2500);
+    await waitFor(() => expect(polls()).toBe(2));
+
+    fireEvent.click(screen.getByRole("button", { name: "Message the assistant" }));
+    await vi.advanceTimersByTimeAsync(2100);
+    expect(await screen.findByText(/The turn ended \(completed\)/)).toBeTruthy();
+  });
 
   it("takes no administrator message in a Lockdown chat, and says what to do instead", async () => {
     detailChat = { ...CHAT, lockdown: true };
@@ -445,6 +556,39 @@ describe("a chat", () => {
     fireEvent.click(stop);
     await waitFor(() => expect(calls.some((c) => c.url.endsWith("/requests"))).toBe(true));
     expect(calls.find((c) => c.url.endsWith("/requests"))?.body).toEqual({ kind: "stop", reason: "runaway loop" });
+  });
+
+  it("a stop on its way, or being followed, is there again when its form opens again", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    detailChat = { ...CHAT, turn_running: true };
+    let release = () => {};
+    holdRequest = new Promise((resolve) => (release = resolve));
+    requestPolls = [
+      { id: "req-1", kind: "stop", state: "running" },
+      { id: "req-1", kind: "stop", state: "done", result: "stopped" },
+    ];
+    await openChat();
+    const toggle = () => screen.getByTestId("admin-chat-stop");
+    fireEvent.click(await screen.findByTestId("admin-chat-stop"));
+    fireEvent.change(screen.getByTestId("admin-stop-reason"), { target: { value: "runaway loop" } });
+    fireEvent.click(screen.getByRole("button", { name: "Stop now" }));
+    await waitFor(() => expect(calls.some((c) => c.method === "POST")).toBe(true));
+    // Cancel closes the form while the stop is on its way; the form opened
+    // again shows it busy instead of offering a second Stop.
+    fireEvent.click(toggle());
+    expect(screen.queryByTestId("admin-stop-reason")).toBeNull();
+    fireEvent.click(toggle());
+    fireEvent.change(screen.getByTestId("admin-stop-reason"), { target: { value: "still looping" } });
+    expect(screen.getByRole("button", { name: "Stop now" })).toBeDisabled();
+    // When it is recorded, the open form follows it.
+    release();
+    expect(await screen.findByText(/carrying it out/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Stop now" })).toBeEnabled();
+    // Closed and opened again while it is followed, it reads the stop again.
+    fireEvent.click(toggle());
+    fireEvent.click(toggle());
+    expect(await screen.findByText("Done: stopped")).toBeTruthy();
+    expect(calls.filter((c) => c.method === "POST" && c.url.endsWith("/requests"))).toHaveLength(1);
   });
 
   it("lists what administrators have done to it", async () => {
@@ -689,6 +833,960 @@ describe("delete", () => {
     expect(screen.queryByTestId("admin-chat-panel")).toBeNull();
     fireEvent.click(screen.getByTestId("admin-chat-back"));
     await waitFor(() => expect(screen.queryByTestId("admin-chat-gone")).toBeNull());
+  });
+});
+
+// #2105 QA: an open chat shows one tab at a time, and switching tabs unmounts
+// the others, so what an administrator had typed into a form on one tab was
+// gone after a look at another. It is kept in the open chat's memory now
+// (usePageMemory), until the chat is left.
+describe("an open chat keeps what was typed while its tabs change", () => {
+  const PATROLS = /^Patrols/;
+  const ACTIVITY = /^Activity/;
+
+  it("Settings keeps the chat settings, the transfer and the reason to archive or delete", async () => {
+    await openChat("settings");
+    await expectKeptAcrossTabSwitch({
+      tab: "Settings",
+      away: ["Conversation", PATROLS, ACTIVITY],
+      controls: [
+        { testId: "admin-chat-title", value: "Renamed by an administrator" },
+        { testId: "admin-chat-model", value: "provider/other-model" },
+        { testId: "admin-chat-approvals", value: "manual" },
+        { testId: "admin-settings-reason", value: "client asked" },
+        { testId: "admin-transfer-email", value: "new@client.example" },
+        { testId: "admin-transfer-reason", value: "left the team" },
+        { testId: "admin-delete-reason", value: "project ended" },
+      ],
+    });
+    // What is kept is what is sent.
+    fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
+    await waitFor(() => expect(calls.some((c) => c.method === "PATCH")).toBe(true));
+    expect(calls.find((c) => c.method === "PATCH")?.body).toEqual({
+      reason: "client asked",
+      title: "Renamed by an administrator",
+      model: "provider/other-model",
+      approval_mode: "manual",
+    });
+  });
+
+  it("Conversation opens again where it was read, with the tool rows that were open, or at the end", async () => {
+    moreHistory = [{ id: 3, created_at: NOW - 80, role: "assistant", type: "tool_call", tool: "run_python", text: "{}" }];
+    // jsdom lays nothing out: the transcript is 1000px tall in a 200px box.
+    const tall = (value: number) =>
+      function (this: Element) {
+        return this.getAttribute("data-testid") === "admin-chat-scroll" ? value : 0;
+      };
+    const height = vi.spyOn(Element.prototype, "scrollHeight", "get").mockImplementation(tall(1000));
+    const client = vi.spyOn(Element.prototype, "clientHeight", "get").mockImplementation(tall(200));
+    try {
+      await openChat();
+      const box = () => screen.getByTestId("admin-chat-scroll");
+      await screen.findByText("what did we do on Acme?");
+      expect(box().scrollTop).toBe(1000);
+      const tool = () => screen.getByTestId("admin-transcript-tool") as HTMLDetailsElement;
+      tool().open = true;
+      fireEvent(tool(), new Event("toggle"));
+      box().scrollTop = 300;
+      openTab(PATROLS);
+      openTab("Conversation");
+      expect(box().scrollTop).toBe(300);
+      expect(tool().open).toBe(true);
+      // Read to the end: it opens at the end again.
+      box().scrollTop = 800;
+      openTab(ACTIVITY);
+      openTab("Conversation");
+      expect(box().scrollTop).toBe(1000);
+    } finally {
+      height.mockRestore();
+      client.mockRestore();
+    }
+  });
+
+  it("does not keep the title typed to delete a chat permanently", async () => {
+    await openChat("settings");
+    fireEvent.change(await screen.findByTestId("admin-delete-confirm"), { target: { value: CHAT.title } });
+    openTab("Conversation");
+    openTab("Settings");
+    expect((screen.getByTestId("admin-delete-confirm") as HTMLInputElement).value).toBe("");
+  });
+
+  it("Conversation keeps the note, the message to the assistant and the notice, each in its own form", async () => {
+    await openChat();
+    fireEvent.change(await screen.findByTestId("admin-note-text"), { target: { value: "Back at nine." } });
+    fireEvent.click(screen.getByRole("button", { name: "Message the assistant" }));
+    await expectKeptAcrossTabSwitch({
+      tab: "Conversation",
+      away: ["Settings", PATROLS, ACTIVITY],
+      controls: [
+        { testId: "admin-chat-message", value: "Publish the team log." },
+        { testId: "admin-chat-reason", value: "seed the shared log" },
+      ],
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Add a notice" }));
+    fireEvent.change(screen.getByTestId("admin-notice-text"), { target: { value: "Maintenance at noon." } });
+    openTab("Settings");
+    openTab("Conversation");
+    expect((screen.getByTestId("admin-notice-text") as HTMLInputElement).value).toBe("Maintenance at noon.");
+    // Each way of stepping in kept its own form.
+    fireEvent.click(screen.getByRole("button", { name: "Pin a note" }));
+    expect((screen.getByTestId("admin-note-text") as HTMLTextAreaElement).value).toBe("Back at nine.");
+    fireEvent.click(screen.getByRole("button", { name: "Message the assistant" }));
+    expect((screen.getByTestId("admin-chat-message") as HTMLTextAreaElement).value).toBe("Publish the team log.");
+  });
+
+  it("keeps a note draft made from an older note, warns, and still saves against that note", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    note = { text: "First.", author: "admin@x", via: "web", created_at: NOW - 600, updated_at: NOW - 600, version: 3 };
+    await openChat();
+    fireEvent.change(await screen.findByTestId("admin-note-text"), { target: { value: "First, with my addition." } });
+    openTab("Settings");
+    // Another administrator replaces the note while this one is elsewhere.
+    note = { text: "Theirs.", author: "other@x", via: "cli", created_at: NOW - 600, updated_at: NOW - 5, version: 4 };
+    await vi.advanceTimersByTimeAsync(9000);
+    openTab("Conversation");
+    expect((await screen.findByTestId("admin-note-text") as HTMLTextAreaElement).value).toBe("First, with my addition.");
+    expect(await screen.findByTestId("admin-note-stale")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("admin-note-pin"));
+    await waitFor(() => expect(calls.some((c) => c.method === "PUT")).toBe(true));
+    expect(calls.find((c) => c.method === "PUT")?.body).toEqual({ text: "First, with my addition.", expect_version: 3 });
+  });
+
+  it("a note saved while another tab is open lands in the form, without a warning", async () => {
+    let release = () => {};
+    holdNoteWrite = new Promise((resolve) => (release = resolve));
+    await openChat();
+    fireEvent.change(await screen.findByTestId("admin-note-text"), { target: { value: "Back at nine." } });
+    fireEvent.click(screen.getByTestId("admin-note-pin"));
+    await waitFor(() => expect(calls.some((c) => c.method === "PUT")).toBe(true));
+    openTab("Settings");
+    release();
+    await waitFor(() => expect(note?.version).toBe(41));
+    openTab("Conversation");
+    await screen.findByTestId("admin-pinned-note");
+    expect((screen.getByTestId("admin-note-text") as HTMLTextAreaElement).value).toBe("Back at nine.");
+    expect(screen.queryByTestId("admin-note-stale")).toBeNull();
+    // Unpinning names the note that was saved.
+    const unpin = screen.getByTestId("admin-note-unpin");
+    fireEvent.click(unpin);
+    fireEvent.click(unpin);
+    await waitFor(() => expect(calls.some((c) => c.method === "DELETE" && c.url.endsWith("/note?expect_version=41"))).toBe(true));
+  });
+
+  it("Patrols keeps the reason and the open editors, and saves against what they were opened on", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    await openChat("patrols");
+    fireEvent.click(await screen.findByRole("button", { name: "Edit instructions" }));
+    fireEvent.click(screen.getByRole("button", { name: "Change schedule" }));
+    await expectKeptAcrossTabSwitch({
+      tab: PATROLS,
+      away: ["Conversation", "Settings", ACTIVITY],
+      controls: [
+        { testId: "admin-patrol-reason", value: "log moved" },
+        { testId: "admin-patrol-prompt", value: "13. LOGGING\n- Mine." },
+        { testId: "admin-patrol-cron", value: "30 6 * * *" },
+        { testId: "admin-patrol-timezone", value: "Europe/Lisbon" },
+      ],
+    });
+
+    // The patrol changes while the administrator is on another tab: the
+    // editors are still on the versions they were opened on.
+    openTab("Conversation");
+    patrolNow = { ...PATROL, prompt: "13. LOGGING\n- Theirs.", prompt_sha256: "def456", def_version: 5 };
+    await vi.advanceTimersByTimeAsync(9000);
+    openTab(PATROLS);
+    expect((await screen.findAllByTestId("admin-patrol-stale")).length).toBe(2);
+    await waitFor(() => {
+      const dry = calls.filter((c) => c.method === "PATCH" && (c.body as { dry_run?: boolean }).dry_run);
+      expect(dry.at(-1)?.body).toMatchObject({ cron: "30 6 * * *", timezone: "Europe/Lisbon", expect_def_version: 4 });
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save instructions" }));
+    await waitFor(() => expect(calls.some((c) => c.method === "PATCH" && (c.body as { prompt?: string }).prompt)).toBe(true));
+    expect(calls.find((c) => c.method === "PATCH" && (c.body as { prompt?: string }).prompt)?.body).toEqual({
+      prompt: "13. LOGGING\n- Mine.",
+      expect_sha256: "abc123",
+      reason: "log moved",
+    });
+    // The save that lands closes its own editor; the schedule change stays,
+    // with what was typed in it (still on the version it was opened on).
+    await waitFor(() => expect(screen.queryByTestId("admin-patrol-prompt")).toBeNull());
+    expect((screen.getByTestId("admin-patrol-cron") as HTMLInputElement).value).toBe("30 6 * * *");
+  });
+
+  it("drops a settings draft once the chat's settings change, and never brings it back", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    await openChat("settings");
+    const approvals = () => screen.getByTestId("admin-chat-approvals") as HTMLSelectElement;
+    const title = () => screen.getByTestId("admin-chat-title") as HTMLInputElement;
+    // Saved: the chat is read again with the change.
+    fireEvent.change(await screen.findByTestId("admin-chat-approvals"), { target: { value: "manual" } });
+    fireEvent.change(screen.getByTestId("admin-settings-reason"), { target: { value: "client asked" } });
+    detailChat = { ...CHAT, approval_mode: "manual" };
+    fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
+    await waitFor(() => expect(calls.some((c) => c.method === "PATCH")).toBe(true));
+    await waitFor(() => expect(approvals().value).toBe("manual"));
+    // The owner turns automatic approvals back on: the form shows that, not
+    // the draft that was saved.
+    detailChat = CHAT;
+    await vi.advanceTimersByTimeAsync(9000);
+    await waitFor(() => expect(approvals().value).toBe("auto"));
+
+    // Someone else renames the chat under a draft: the draft goes, with the
+    // reason given for it, and does not come back when the old title does.
+    fireEvent.change(title(), { target: { value: "My new title" } });
+    fireEvent.change(screen.getByTestId("admin-settings-reason"), { target: { value: "fix typo" } });
+    openTab("Conversation");
+    detailChat = { ...CHAT, title: "Their title" };
+    await vi.advanceTimersByTimeAsync(9000);
+    openTab("Settings");
+    await waitFor(() => expect(title().value).toBe("Their title"));
+    expect((screen.getByTestId("admin-settings-reason") as HTMLInputElement).value).toBe("");
+    detailChat = CHAT;
+    await vi.advanceTimersByTimeAsync(9000);
+    await waitFor(() => expect(title().value).toBe(CHAT.title));
+    expect((screen.getByTestId("admin-settings-reason") as HTMLInputElement).value).toBe("");
+  });
+
+  it("shows the settings it saved until the chat is read again, not the old ones for a moment", async () => {
+    await openChat("settings");
+    const title = () => screen.getByTestId("admin-chat-title") as HTMLInputElement;
+    fireEvent.change(await screen.findByTestId("admin-chat-title"), { target: { value: "Renamed" } });
+    fireEvent.change(screen.getByTestId("admin-settings-reason"), { target: { value: "client asked" } });
+    let release = () => {};
+    holdDetail = new Promise((resolve) => (release = resolve));
+    fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
+    expect(await screen.findByText("Saved and noted in the chat.")).toBeTruthy();
+    expect(title().value).toBe("Renamed");
+    detailChat = { ...CHAT, title: "Renamed" };
+    release();
+    await waitFor(() => expect(calls.filter((c) => c.method === "GET" && c.url === `/api/admin/chats/${CHAT.id}`).length).toBeGreaterThan(1));
+    expect(title().value).toBe("Renamed");
+    // The form is the same one after the read: its status line stays.
+    await act(async () => {});
+    expect(screen.getByText("Saved and noted in the chat.")).toBeTruthy();
+  });
+
+  it("keeps a settings change typed while the save was on its way, on top of what that save left", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let release = () => {};
+    holdChatPatch = new Promise((resolve) => (release = resolve));
+    await openChat("settings");
+    const title = () => screen.getByTestId("admin-chat-title") as HTMLInputElement;
+    const model = () => screen.getByTestId("admin-chat-model") as HTMLInputElement;
+    fireEvent.change(await screen.findByTestId("admin-chat-title"), { target: { value: "Renamed" } });
+    fireEvent.change(screen.getByTestId("admin-settings-reason"), { target: { value: "client asked" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
+    await waitFor(() => expect(calls.some((c) => c.method === "PATCH")).toBe(true));
+    fireEvent.change(model(), { target: { value: "other/model" } });
+    let reread = () => {};
+    holdDetail = new Promise((resolve) => (reread = resolve));
+    detailChat = { ...CHAT, title: "Renamed" };
+    release();
+
+    // Saved, and the chat not read again yet: nothing typed is lost meanwhile.
+    expect(await screen.findByText("Saved and noted in the chat.")).toBeTruthy();
+    expect(model().value).toBe("other/model");
+    reread();
+    const reads = () => calls.filter((c) => c.method === "GET" && c.url === `/api/admin/chats/${CHAT.id}`).length;
+    await waitFor(() => expect(reads()).toBeGreaterThan(1));
+    expect(title().value).toBe("Renamed");
+    expect(model().value).toBe("other/model");
+
+    // From here it is a draft like any other: someone else's change drops
+    // it, even one back to the title from before the save.
+    detailChat = CHAT;
+    await vi.advanceTimersByTimeAsync(9000);
+    await waitFor(() => expect(title().value).toBe(CHAT.title));
+    expect(model().value).toBe(CHAT.model);
+  });
+
+  it("keeps a settings change typed during the save when the chat is read again before the save answers", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let release = () => {};
+    holdChatPatch = new Promise((resolve) => (release = resolve));
+    await openChat("settings");
+    const model = () => screen.getByTestId("admin-chat-model") as HTMLInputElement;
+    fireEvent.change(await screen.findByTestId("admin-chat-title"), { target: { value: "Renamed" } });
+    fireEvent.change(screen.getByTestId("admin-settings-reason"), { target: { value: "client asked" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
+    await waitFor(() => expect(calls.some((c) => c.method === "PATCH")).toBe(true));
+    fireEvent.change(model(), { target: { value: "other/model" } });
+
+    // The save is made, and the view's own refresh reads it before the
+    // save's answer is in.
+    detailChat = { ...CHAT, title: "Renamed" };
+    const reads = () => calls.filter((c) => c.method === "GET" && c.url === `/api/admin/chats/${CHAT.id}`).length;
+    const before = reads();
+    await vi.advanceTimersByTimeAsync(9000);
+    await waitFor(() => expect(reads()).toBeGreaterThan(before));
+    await act(async () => {});
+    expect(model().value).toBe("other/model");
+
+    // The answer lands (it clears the reason it sent), and the draft moves
+    // onto the saved settings.
+    release();
+    await waitFor(() => expect((screen.getByTestId("admin-settings-reason") as HTMLInputElement).value).toBe(""));
+    expect(model().value).toBe("other/model");
+    expect((screen.getByTestId("admin-chat-title") as HTMLInputElement).value).toBe("Renamed");
+  });
+
+  it("unpinning a note someone else replaced leaves the form empty, not with the note this form had pinned", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    await openChat();
+    const box = () => screen.getByTestId("admin-note-text") as HTMLTextAreaElement;
+    fireEvent.change(await screen.findByTestId("admin-note-text"), { target: { value: "Mine." } });
+    fireEvent.click(screen.getByTestId("admin-note-pin"));
+    await waitFor(() => expect(note?.version).toBe(41));
+    await screen.findByTestId("admin-pinned-note");
+    // Another administrator replaces it.
+    note = { text: "Theirs.", author: "other@x", via: "cli", created_at: NOW, updated_at: NOW, version: 42 };
+    await vi.advanceTimersByTimeAsync(9000);
+    await waitFor(() => expect(box().value).toBe("Theirs."));
+    expect(screen.queryByTestId("admin-note-stale")).toBeNull();
+    const unpin = screen.getByTestId("admin-note-unpin");
+    fireEvent.click(unpin);
+    fireEvent.click(unpin);
+    await waitFor(() => expect(calls.some((c) => c.method === "DELETE")).toBe(true));
+    expect(calls.find((c) => c.method === "DELETE")?.url).toContain("expect_version=42");
+    await waitFor(() => expect(screen.queryByTestId("admin-pinned-note")).toBeNull());
+    expect(box().value).toBe("");
+    expect(screen.queryByTestId("admin-note-stale")).toBeNull();
+  });
+
+  it("a patrol change still on its way is not offered again from the tab opened meanwhile", async () => {
+    let release = () => {};
+    holdPatrolPatch = new Promise((resolve) => (release = resolve));
+    await openChat("patrols");
+    fireEvent.change(await screen.findByTestId("admin-patrol-reason"), { target: { value: "client on holiday" } });
+    fireEvent.click(screen.getByRole("button", { name: "Pause" }));
+    await waitFor(() => expect(calls.some((c) => c.url.startsWith("/api/admin/patrols/"))).toBe(true));
+    openTab("Settings");
+    openTab(PATROLS);
+    expect((await screen.findByRole("button", { name: "Pause" }) as HTMLButtonElement).disabled).toBe(true);
+    release();
+    // Landed: the patrol is read again, paused, and the panel is ready for
+    // the next change.
+    await waitFor(() => expect((screen.getByRole("button", { name: "Resume" }) as HTMLButtonElement).disabled).toBe(false));
+    expect(calls.filter((c) => c.url.startsWith("/api/admin/patrols/") && c.method === "PATCH")).toHaveLength(1);
+  });
+
+  it("an instructions edit typed in while its save was on its way stays, on what the save left", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let release = () => {};
+    holdPatrolPatch = new Promise((resolve) => (release = resolve));
+    await openChat("patrols");
+    fireEvent.click(await screen.findByRole("button", { name: "Edit instructions" }));
+    const box = () => screen.getByTestId("admin-patrol-prompt") as HTMLTextAreaElement;
+    fireEvent.change(box(), { target: { value: "13. LOGGING\n- Mine." } });
+    fireEvent.change(screen.getByTestId("admin-patrol-reason"), { target: { value: "log moved" } });
+    const save = () => screen.getByRole("button", { name: "Save instructions" }) as HTMLButtonElement;
+    fireEvent.click(save());
+    await waitFor(() => expect(calls.some((c) => c.url.startsWith("/api/admin/patrols/"))).toBe(true));
+    expect(save().disabled).toBe(true);
+    fireEvent.change(box(), { target: { value: "13. LOGGING\n- Mine.\n- And more." } });
+    let reread = () => {};
+    holdDetail = new Promise((resolve) => (reread = resolve));
+    release();
+
+    // Saved: the editor stays with what was typed since, its diff is against
+    // the saved text, and it does not take its own save for someone else's,
+    // before the chat is read again or after.
+    expect(await screen.findByText("Instructions updated and noted in the chat.")).toBeTruthy();
+    expect(box().value).toBe("13. LOGGING\n- Mine.\n- And more.");
+    expect(screen.queryByTestId("admin-patrol-stale")).toBeNull();
+    holdDetail = undefined;
+    reread();
+    await waitFor(() => expect(screen.getByTestId("admin-patrol-diff").textContent).not.toContain("Offer a memory card"));
+    expect(screen.getByTestId("admin-patrol-diff").textContent).toContain("+ - And more.");
+    expect(screen.queryByTestId("admin-patrol-stale")).toBeNull();
+
+    // Its next save builds on the saved text, so the server would take it.
+    // (This one is left on its way, so the editor stays open below.)
+    holdPatrolPatch = new Promise(() => {});
+    fireEvent.change(screen.getByTestId("admin-patrol-reason"), { target: { value: "one more line" } });
+    fireEvent.click(save());
+    await waitFor(() => expect(calls.filter((c) => (c.body as { prompt?: string } | undefined)?.prompt)).toHaveLength(2));
+    expect(calls.filter((c) => (c.body as { prompt?: string } | undefined)?.prompt).at(-1)?.body).toEqual({
+      prompt: "13. LOGGING\n- Mine.\n- And more.",
+      expect_sha256: "sha-5",
+      reason: "one more line",
+    });
+
+    // Once the chat is read again, a change someone else makes warns as
+    // before, even one back to the text from before the save.
+    patrolNow = { ...patrolNow, prompt: PATROL.prompt, prompt_sha256: PATROL.prompt_sha256, def_version: 9 };
+    await vi.advanceTimersByTimeAsync(9000);
+    expect(await screen.findByTestId("admin-patrol-stale")).toBeTruthy();
+  });
+
+  it("a second instructions save sent before the chat was read again closes the editor when it lands", async () => {
+    let release = () => {};
+    holdPatrolPatch = new Promise((resolve) => (release = resolve));
+    await openChat("patrols");
+    fireEvent.click(await screen.findByRole("button", { name: "Edit instructions" }));
+    const box = () => screen.queryByTestId("admin-patrol-prompt") as HTMLTextAreaElement | null;
+    fireEvent.change(box()!, { target: { value: "13. LOGGING\n- Mine." } });
+    fireEvent.change(screen.getByTestId("admin-patrol-reason"), { target: { value: "log moved" } });
+    const save = () => screen.getByRole("button", { name: "Save instructions" }) as HTMLButtonElement;
+    fireEvent.click(save());
+    await waitFor(() => expect(calls.some((c) => (c.body as { prompt?: string } | undefined)?.prompt)).toBe(true));
+    fireEvent.change(box()!, { target: { value: "13. LOGGING\n- Mine.\n- And more." } });
+    let reread = () => {};
+    holdDetail = new Promise((resolve) => (reread = resolve));
+    release();
+    expect(await screen.findByText("Instructions updated and noted in the chat.")).toBeTruthy();
+
+    // Sent again before the chat is read again; the read lands before it.
+    let releaseSecond = () => {};
+    holdPatrolPatch = new Promise((resolve) => (releaseSecond = resolve));
+    await waitFor(() => expect(save().disabled).toBe(false));
+    fireEvent.click(save());
+    await waitFor(() => expect(calls.filter((c) => (c.body as { prompt?: string } | undefined)?.prompt)).toHaveLength(2));
+    holdDetail = undefined;
+    reread();
+    await waitFor(() => expect(screen.getByTestId("admin-patrol-diff").textContent).toContain("+ - And more."));
+    releaseSecond();
+    await waitFor(() => expect(box()).toBeNull());
+  });
+
+  it("a schedule edit typed in while a save was on its way stays, on the version that save left", async () => {
+    let release = () => {};
+    holdPatrolPatch = new Promise((resolve) => (release = resolve));
+    await openChat("patrols");
+    fireEvent.click(await screen.findByRole("button", { name: "Change schedule" }));
+    fireEvent.click(screen.getByRole("button", { name: "Edit instructions" }));
+    fireEvent.change(screen.getByTestId("admin-patrol-prompt"), { target: { value: "13. LOGGING\n- Mine." } });
+    fireEvent.change(screen.getByTestId("admin-patrol-reason"), { target: { value: "log moved" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save instructions" }));
+    await waitFor(() => expect(calls.some((c) => (c.body as { prompt?: string } | undefined)?.prompt)).toBe(true));
+    fireEvent.change(screen.getByTestId("admin-patrol-cron"), { target: { value: "30 6 * * *" } });
+    let reread = () => {};
+    holdDetail = new Promise((resolve) => (reread = resolve));
+    release();
+
+    expect(await screen.findByText("Instructions updated and noted in the chat.")).toBeTruthy();
+    expect((screen.getByTestId("admin-patrol-cron") as HTMLInputElement).value).toBe("30 6 * * *");
+    expect(screen.queryByTestId("admin-patrol-prompt")).toBeNull();
+    expect(screen.queryByTestId("admin-patrol-stale")).toBeNull();
+    holdDetail = undefined;
+    reread();
+    await waitFor(() => {
+      const dry = calls.filter((c) => c.method === "PATCH" && (c.body as { dry_run?: boolean }).dry_run);
+      expect(dry.at(-1)?.body).toMatchObject({ cron: "30 6 * * *", expect_def_version: 5 });
+    });
+    expect(screen.queryByTestId("admin-patrol-stale")).toBeNull();
+  });
+
+  it("a schedule editor opened while an instructions save was on its way moves onto the version that save left", async () => {
+    let release = () => {};
+    holdPatrolPatch = new Promise((resolve) => (release = resolve));
+    await openChat("patrols");
+    fireEvent.click(await screen.findByRole("button", { name: "Edit instructions" }));
+    fireEvent.change(screen.getByTestId("admin-patrol-prompt"), { target: { value: "13. LOGGING\n- Mine." } });
+    fireEvent.change(screen.getByTestId("admin-patrol-reason"), { target: { value: "log moved" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save instructions" }));
+    await waitFor(() => expect(calls.some((c) => (c.body as { prompt?: string } | undefined)?.prompt)).toBe(true));
+    fireEvent.click(screen.getByRole("button", { name: "Change schedule" }));
+    fireEvent.change(screen.getByTestId("admin-patrol-cron"), { target: { value: "30 6 * * *" } });
+    release();
+
+    expect(await screen.findByText("Instructions updated and noted in the chat.")).toBeTruthy();
+    await waitFor(() => {
+      const dry = calls.filter((c) => c.method === "PATCH" && (c.body as { dry_run?: boolean }).dry_run);
+      expect(dry.at(-1)?.body).toMatchObject({ cron: "30 6 * * *", expect_def_version: 5 });
+    });
+    expect(screen.queryByTestId("admin-patrol-stale")).toBeNull();
+  });
+
+  it("a schedule editor opened again while its own save was on its way is not moved onto that save", async () => {
+    let release = () => {};
+    holdPatrolPatch = new Promise((resolve) => (release = resolve));
+    await openChat("patrols");
+    fireEvent.click(await screen.findByRole("button", { name: "Change schedule" }));
+    fireEvent.change(screen.getByTestId("admin-patrol-cron"), { target: { value: "30 6 * * *" } });
+    fireEvent.change(screen.getByTestId("admin-patrol-reason"), { target: { value: "earlier" } });
+    const save = () => screen.getByRole("button", { name: "Save schedule" }) as HTMLButtonElement;
+    await waitFor(() => expect(save().disabled).toBe(false));
+    fireEvent.click(save());
+    await waitFor(() => expect(calls.some((c) => c.method === "PATCH" && !(c.body as { dry_run?: boolean }).dry_run)).toBe(true));
+    // Closed and opened again: it shows the schedule from before the save.
+    fireEvent.click(screen.getByRole("button", { name: "Cancel schedule change" }));
+    fireEvent.click(screen.getByRole("button", { name: "Change schedule" }));
+    release();
+
+    expect(await screen.findByText("Schedule changed and noted in the chat.")).toBeTruthy();
+    expect(await screen.findByTestId("admin-patrol-stale")).toBeTruthy();
+  });
+
+  it("a pause that lands leaves a schedule editor on its version when someone else changed the schedule meanwhile", async () => {
+    let release = () => {};
+    holdPatrolPatch = new Promise((resolve) => (release = resolve));
+    await openChat("patrols");
+    fireEvent.click(await screen.findByRole("button", { name: "Change schedule" }));
+    fireEvent.change(screen.getByTestId("admin-patrol-reason"), { target: { value: "client on holiday" } });
+    fireEvent.click(screen.getByRole("button", { name: "Pause" }));
+    await waitFor(() => expect(calls.some((c) => (c.body as { status?: string } | undefined)?.status === "paused")).toBe(true));
+    fireEvent.change(screen.getByTestId("admin-patrol-cron"), { target: { value: "30 6 * * *" } });
+    // Another administrator changes the schedule while the pause is on its
+    // way; a pause does not move def_version, so the newer one is theirs.
+    patrolNow = { ...PATROL, cron: "0 7 * * 1-5", def_version: 5 };
+    release();
+
+    expect(await screen.findByText("Patrol paused.")).toBeTruthy();
+    expect(await screen.findByTestId("admin-patrol-stale")).toBeTruthy();
+    await waitFor(() => {
+      const dry = calls.filter((c) => c.method === "PATCH" && (c.body as { dry_run?: boolean }).dry_run);
+      expect(dry.at(-1)?.body).toMatchObject({ cron: "30 6 * * *", expect_def_version: 4 });
+    });
+  });
+
+  it("a pause, or the other editor's save, leaves an open editor and what was typed in it", async () => {
+    await openChat("patrols");
+    fireEvent.click(await screen.findByRole("button", { name: "Edit instructions" }));
+    fireEvent.change(screen.getByTestId("admin-patrol-prompt"), { target: { value: "13. LOGGING\n- Mine." } });
+    fireEvent.click(screen.getByRole("button", { name: "Change schedule" }));
+    fireEvent.change(screen.getByTestId("admin-patrol-cron"), { target: { value: "30 6 * * *" } });
+    fireEvent.change(screen.getByTestId("admin-patrol-reason"), { target: { value: "client on holiday" } });
+    fireEvent.click(screen.getByRole("button", { name: "Pause" }));
+    expect(await screen.findByText("Patrol paused.")).toBeTruthy();
+    await screen.findByRole("button", { name: "Resume" });
+    expect((screen.getByTestId("admin-patrol-prompt") as HTMLTextAreaElement).value).toBe("13. LOGGING\n- Mine.");
+    expect((screen.getByTestId("admin-patrol-cron") as HTMLInputElement).value).toBe("30 6 * * *");
+
+    // The instructions save closes its own editor only. The schedule change
+    // stays, moved onto the version that save left.
+    fireEvent.click(screen.getByRole("button", { name: "Save instructions" }));
+    expect(await screen.findByText("Instructions updated and noted in the chat.")).toBeTruthy();
+    await waitFor(() => expect(screen.queryByTestId("admin-patrol-prompt")).toBeNull());
+    expect((screen.getByTestId("admin-patrol-cron") as HTMLInputElement).value).toBe("30 6 * * *");
+    await waitFor(() => {
+      const dry = calls.filter((c) => c.method === "PATCH" && (c.body as { dry_run?: boolean }).dry_run);
+      expect(dry.at(-1)?.body).toMatchObject({ cron: "30 6 * * *", expect_def_version: 5 });
+    });
+    expect(screen.queryByTestId("admin-patrol-stale")).toBeNull();
+  });
+
+  it("shows no editor for a patrol that ended while one was open", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    await openChat("patrols");
+    fireEvent.click(await screen.findByRole("button", { name: "Edit instructions" }));
+    fireEvent.click(screen.getByRole("button", { name: "Change schedule" }));
+    expect(screen.getByTestId("admin-patrol-prompt")).toBeTruthy();
+    patrolNow = { ...PATROL, status: "completed" };
+    await vi.advanceTimersByTimeAsync(9000); // the view's own refresh
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Cancel editing" })).toBeNull());
+    expect(screen.queryByTestId("admin-patrol-prompt")).toBeNull();
+    expect(screen.queryByTestId("admin-patrol-cron")).toBeNull();
+  });
+
+  it("an instructions save does not move a schedule editor someone else's change had already left behind", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    await openChat("patrols");
+    fireEvent.click(await screen.findByRole("button", { name: "Change schedule" }));
+    patrolNow = { ...PATROL, cron: "0 7 * * 1-5", def_version: 5 };
+    await vi.advanceTimersByTimeAsync(9000); // the view's own refresh
+    expect(await screen.findByTestId("admin-patrol-stale")).toBeTruthy();
+
+    let release = () => {};
+    holdPatrolPatch = new Promise((resolve) => (release = resolve));
+    fireEvent.click(screen.getByRole("button", { name: "Edit instructions" }));
+    fireEvent.change(screen.getByTestId("admin-patrol-prompt"), { target: { value: "13. LOGGING\n- Mine." } });
+    fireEvent.change(screen.getByTestId("admin-patrol-reason"), { target: { value: "log moved" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save instructions" }));
+    await waitFor(() => expect(calls.some((c) => (c.body as { prompt?: string } | undefined)?.prompt)).toBe(true));
+    fireEvent.change(screen.getByTestId("admin-patrol-cron"), { target: { value: "30 6 * * *" } });
+    release();
+
+    expect(await screen.findByText("Instructions updated and noted in the chat.")).toBeTruthy();
+    expect(screen.queryByTestId("admin-patrol-prompt")).toBeNull();
+    expect(screen.getByTestId("admin-patrol-stale")).toBeTruthy();
+    await waitFor(() => {
+      const dry = calls.filter((c) => c.method === "PATCH" && (c.body as { dry_run?: boolean }).dry_run);
+      expect(dry.at(-1)?.body).toMatchObject({ cron: "30 6 * * *", expect_def_version: 4 });
+    });
+  });
+
+  it("an instructions save does not move a schedule editor past a schedule change made while it was on its way", async () => {
+    let release = () => {};
+    holdPatrolPatch = new Promise((resolve) => (release = resolve));
+    await openChat("patrols");
+    fireEvent.click(await screen.findByRole("button", { name: "Change schedule" }));
+    fireEvent.click(screen.getByRole("button", { name: "Edit instructions" }));
+    fireEvent.change(screen.getByTestId("admin-patrol-prompt"), { target: { value: "13. LOGGING\n- Mine." } });
+    fireEvent.change(screen.getByTestId("admin-patrol-reason"), { target: { value: "log moved" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save instructions" }));
+    await waitFor(() => expect(calls.some((c) => (c.body as { prompt?: string } | undefined)?.prompt)).toBe(true));
+    fireEvent.change(screen.getByTestId("admin-patrol-cron"), { target: { value: "30 6 * * *" } });
+    // Someone else's schedule change lands first (v5); the save then makes v6.
+    patrolNow = { ...PATROL, cron: "0 7 * * 1-5", def_version: 5 };
+    release();
+
+    expect(await screen.findByText("Instructions updated and noted in the chat.")).toBeTruthy();
+    expect(await screen.findByTestId("admin-patrol-stale")).toBeTruthy();
+    await waitFor(() => {
+      const dry = calls.filter((c) => c.method === "PATCH" && (c.body as { dry_run?: boolean }).dry_run);
+      expect(dry.at(-1)?.body).toMatchObject({ cron: "30 6 * * *", expect_def_version: 4 });
+    });
+  });
+
+  it("an instructions editor opened again while a save was on its way is not moved onto that save", async () => {
+    let release = () => {};
+    holdPatrolPatch = new Promise((resolve) => (release = resolve));
+    await openChat("patrols");
+    fireEvent.click(await screen.findByRole("button", { name: "Edit instructions" }));
+    fireEvent.change(screen.getByTestId("admin-patrol-prompt"), { target: { value: "13. LOGGING\n- Mine." } });
+    fireEvent.change(screen.getByTestId("admin-patrol-reason"), { target: { value: "log moved" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save instructions" }));
+    await waitFor(() => expect(calls.some((c) => (c.body as { prompt?: string } | undefined)?.prompt)).toBe(true));
+    // Closed and opened again: a new edit of the text from before the save.
+    fireEvent.click(screen.getByRole("button", { name: "Cancel editing" }));
+    fireEvent.click(screen.getByRole("button", { name: "Edit instructions" }));
+    fireEvent.change(screen.getByTestId("admin-patrol-prompt"), {
+      target: { value: "13. LOGGING\n- Offer a memory card.\n- Also mine." },
+    });
+    release();
+
+    // Saving it would undo the save before it, so it warns instead.
+    expect(await screen.findByText("Instructions updated and noted in the chat.")).toBeTruthy();
+    expect(await screen.findByTestId("admin-patrol-stale")).toBeTruthy();
+    expect(screen.getByTestId("admin-patrol-diff").textContent).not.toContain("- - Mine.");
+  });
+
+  it("a request still being followed is read again and followed after a look at another tab, by one poll at a time", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    requestPolls = [
+      { id: "req-1", kind: "transfer", state: "running" },
+      { id: "req-1", kind: "transfer", state: "done", result: "handed over" },
+    ];
+    await openChat("settings");
+    fireEvent.change(await screen.findByTestId("admin-transfer-email"), { target: { value: "new@client.example" } });
+    fireEvent.change(screen.getByTestId("admin-transfer-reason"), { target: { value: "left the team" } });
+    fireEvent.click(screen.getByRole("button", { name: "Transfer" }));
+    expect(await screen.findByText("Queued in the chat (waits for any running turn)…")).toBeTruthy();
+    openTab("Conversation");
+    openTab("Settings");
+
+    expect(await screen.findByText("The server is carrying it out…")).toBeTruthy();
+    await vi.advanceTimersByTimeAsync(2100);
+    expect(await screen.findByText("Done: handed over")).toBeTruthy();
+    const polls = () => calls.filter((c) => c.url.startsWith("/api/admin/chat-requests/")).length;
+    expect(polls()).toBe(2);
+    await vi.advanceTimersByTimeAsync(6000);
+    expect(polls()).toBe(2);
+    expect(calls.filter((c) => c.method === "POST" && c.url.endsWith("/requests"))).toHaveLength(1);
+    // Done is done: a later look elsewhere does not read it again.
+    openTab("Conversation");
+    openTab("Settings");
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(polls()).toBe(2);
+    expect(screen.queryByText("Done: handed over")).toBeNull();
+  });
+
+  it("a check of a request that answers after its form closed goes no further", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    requestPolls = [
+      // The closed panel's check, answered last: done.
+      { id: "req-1", kind: "transfer", state: "done", result: "handed over" },
+      // The open panel's: still running, then done.
+      { id: "req-1", kind: "transfer", state: "running" },
+      { id: "req-1", kind: "transfer", state: "done", result: "handed over" },
+    ];
+    await openChat("settings");
+    fireEvent.change(await screen.findByTestId("admin-transfer-email"), { target: { value: "new@client.example" } });
+    fireEvent.change(screen.getByTestId("admin-transfer-reason"), { target: { value: "left the team" } });
+    fireEvent.click(screen.getByRole("button", { name: "Transfer" }));
+    expect(await screen.findByText("Queued in the chat (waits for any running turn)…")).toBeTruthy();
+    const polls = () => calls.filter((c) => c.url.startsWith("/api/admin/chat-requests/")).length;
+    let release = () => {};
+    holdPoll = new Promise((resolve) => (release = resolve));
+    await vi.advanceTimersByTimeAsync(2500);
+    expect(polls()).toBe(1);
+    // The panel closes with that check out, and the next one checks again.
+    openTab("Conversation");
+    openTab("Settings");
+    await waitFor(() => expect(polls()).toBe(2));
+    holdPoll = undefined;
+    release();
+
+    // The closed panel's answer is dropped: the open panel shows its own,
+    // and the request is still kept for the next panel, which follows it
+    // to the end after another look elsewhere.
+    expect(await screen.findByText("The server is carrying it out…")).toBeTruthy();
+    openTab("Conversation");
+    openTab("Settings");
+    expect(await screen.findByText("Done: handed over")).toBeTruthy();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(polls()).toBe(3);
+  });
+
+  it("an archive that lands keeps a reason typed while it was on its way", async () => {
+    let release = () => {};
+    holdChatPatch = new Promise((resolve) => (release = resolve));
+    await openChat("settings");
+    const reason = () => screen.getByTestId("admin-delete-reason") as HTMLInputElement;
+    fireEvent.change(await screen.findByTestId("admin-delete-reason"), { target: { value: "finished" } });
+    fireEvent.click(screen.getByTestId("admin-archive"));
+    await waitFor(() => expect(calls.some((c) => c.method === "PATCH" && (c.body as { archived?: boolean }).archived)).toBe(true));
+    fireEvent.change(reason(), { target: { value: "finished, and the client asked" } });
+    release();
+    expect(await screen.findByText("Archived and noted in the chat.")).toBeTruthy();
+    expect(reason().value).toBe("finished, and the client asked");
+  });
+
+  it("a schedule save still on its way is not offered again from the tab opened meanwhile", async () => {
+    let release = () => {};
+    holdPatrolPatch = new Promise((resolve) => (release = resolve));
+    await openChat("patrols");
+    fireEvent.click(await screen.findByRole("button", { name: "Change schedule" }));
+    fireEvent.change(screen.getByTestId("admin-patrol-cron"), { target: { value: "30 6 * * *" } });
+    fireEvent.change(screen.getByTestId("admin-patrol-reason"), { target: { value: "the team works weekends" } });
+    const save = () => screen.getByRole("button", { name: "Save schedule" }) as HTMLButtonElement;
+    await waitFor(() => expect(save().disabled).toBe(false));
+    fireEvent.click(save());
+    const saves = () => calls.filter((c) => c.method === "PATCH" && !(c.body as { dry_run?: boolean }).dry_run);
+    await waitFor(() => expect(saves()).toHaveLength(1));
+    openTab("Settings");
+    openTab(PATROLS);
+    await screen.findByRole("button", { name: "Save schedule" });
+    await waitFor(() => expect(screen.queryByText("Checking the schedule…")).toBeNull());
+    expect(save().disabled).toBe(true);
+    release();
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Save schedule" })).toBeNull());
+    expect(saves()).toHaveLength(1);
+  });
+
+  it("a check of a request that fails is said once, and not tried again after a look at another tab", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    await openChat("settings");
+    fireEvent.change(await screen.findByTestId("admin-transfer-email"), { target: { value: "new@client.example" } });
+    fireEvent.change(screen.getByTestId("admin-transfer-reason"), { target: { value: "left the team" } });
+    fireEvent.click(screen.getByRole("button", { name: "Transfer" }));
+    expect(await screen.findByText("Queued in the chat (waits for any running turn)…")).toBeTruthy();
+    pollFails = true;
+    const polls = () => calls.filter((c) => c.url.startsWith("/api/admin/chat-requests/")).length;
+    await vi.advanceTimersByTimeAsync(2500);
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toMatch(/check the request/));
+    expect(polls()).toBe(1);
+    openTab("Conversation");
+    openTab("Settings");
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(polls()).toBe(1);
+  });
+
+  it("another chat opened straight from this one starts with its own, empty forms", async () => {
+    await openChat("settings");
+    fireEvent.change(await screen.findByTestId("admin-transfer-reason"), { target: { value: "left the team" } });
+    act(() => nav.set("?chat=c-other"));
+    expect(await screen.findByText("Another chat")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("admin-tab-settings"));
+    expect((await screen.findByTestId("admin-transfer-reason") as HTMLInputElement).value).toBe("");
+  });
+
+  it("a request recorded after its form closed is followed by the form that opens next, not in the background", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let release = () => {};
+    holdRequest = new Promise((resolve) => (release = resolve));
+    requestPolls = [{ id: "req-1", kind: "transfer", state: "done", result: "handed over" }];
+    await openChat("settings");
+    fireEvent.change(await screen.findByTestId("admin-transfer-email"), { target: { value: "new@client.example" } });
+    fireEvent.change(screen.getByTestId("admin-transfer-reason"), { target: { value: "left the team" } });
+    fireEvent.click(screen.getByRole("button", { name: "Transfer" }));
+    await waitFor(() => expect(calls.some((c) => c.method === "POST")).toBe(true));
+    openTab("Conversation");
+    release();
+    const polls = () => calls.filter((c) => c.url.startsWith("/api/admin/chat-requests/")).length;
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(polls()).toBe(0);
+
+    openTab("Settings");
+    expect(await screen.findByText("Done: handed over")).toBeTruthy();
+    expect(polls()).toBe(1);
+  });
+
+  it("follows only the latest request a form sent", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    await openChat("settings");
+    fireEvent.change(await screen.findByTestId("admin-transfer-email"), { target: { value: "new@client.example" } });
+    fireEvent.change(screen.getByTestId("admin-transfer-reason"), { target: { value: "left the team" } });
+    const transfer = screen.getByRole("button", { name: "Transfer" }) as HTMLButtonElement;
+    fireEvent.click(transfer);
+    await waitFor(() => expect(calls.filter((c) => c.method === "POST")).toHaveLength(1));
+    await waitFor(() => expect(transfer.disabled).toBe(false));
+    fireEvent.click(transfer);
+    await waitFor(() => expect(calls.filter((c) => c.method === "POST")).toHaveLength(2));
+    await vi.advanceTimersByTimeAsync(2100);
+    expect(await screen.findByText("The turn ended (completed).")).toBeTruthy();
+    await vi.advanceTimersByTimeAsync(6000);
+    expect(calls.filter((c) => c.url.startsWith("/api/admin/chat-requests/"))).toHaveLength(1);
+  });
+
+  it("a note pinned from nothing warns once someone else removes it under a draft", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let release = () => {};
+    holdNoteWrite = new Promise((resolve) => (release = resolve));
+    await openChat();
+    const box = () => screen.getByTestId("admin-note-text") as HTMLTextAreaElement;
+    fireEvent.change(await screen.findByTestId("admin-note-text"), { target: { value: "Back at nine." } });
+    fireEvent.click(screen.getByTestId("admin-note-pin"));
+    await waitFor(() => expect(calls.some((c) => c.method === "PUT")).toBe(true));
+    fireEvent.change(box(), { target: { value: "Back at ten." } });
+    release();
+    await waitFor(() => expect(screen.getByTestId("admin-pinned-note").textContent).toContain("Back at nine."));
+    expect(box().value).toBe("Back at ten.");
+    expect(screen.queryByTestId("admin-note-stale")).toBeNull();
+    // Another administrator removes it: the draft no longer has a note to
+    // update, and saving it would be refused.
+    note = null;
+    await vi.advanceTimersByTimeAsync(9000);
+    expect(await screen.findByTestId("admin-note-stale")).toBeTruthy();
+    expect(box().value).toBe("Back at ten.");
+  });
+
+  // As before: a transfer or a delete that is recorded may still fail when it
+  // runs (an owner who does not exist), and its form keeps what was sent so
+  // it can be corrected and sent again.
+  it("keeps what a transfer or a delete sent after it is recorded, as before", async () => {
+    await openChat("settings");
+    fireEvent.change(await screen.findByTestId("admin-transfer-email"), { target: { value: "nwe@client.example" } });
+    fireEvent.change(screen.getByTestId("admin-transfer-reason"), { target: { value: "left the team" } });
+    fireEvent.click(screen.getByRole("button", { name: "Transfer" }));
+    await waitFor(() => expect(calls.some((c) => c.url.endsWith("/requests"))).toBe(true));
+    openTab("Conversation");
+    openTab("Settings");
+    expect((screen.getByTestId("admin-transfer-email") as HTMLInputElement).value).toBe("nwe@client.example");
+    expect((screen.getByTestId("admin-transfer-reason") as HTMLInputElement).value).toBe("left the team");
+  });
+
+  it("a form whose request is still on its way opens again busy, not ready to send it twice", async () => {
+    let release = () => {};
+    holdRequest = new Promise((resolve) => (release = resolve));
+    await openChat();
+    fireEvent.click(await screen.findByRole("button", { name: "Message the assistant" }));
+    fireEvent.change(screen.getByTestId("admin-chat-message"), { target: { value: "Publish the team log." } });
+    fireEvent.change(screen.getByTestId("admin-chat-reason"), { target: { value: "seed the shared log" } });
+    const send = () => screen.getByRole("button", { name: "Send message" }) as HTMLButtonElement;
+    fireEvent.click(send());
+    await waitFor(() => expect(calls.some((c) => c.url.endsWith("/requests"))).toBe(true));
+    openTab("Settings");
+    openTab("Conversation");
+    expect((screen.getByTestId("admin-chat-message") as HTMLTextAreaElement).value).toBe("Publish the team log.");
+    expect(send().disabled).toBe(true);
+    release();
+    // Sent: the message is cleared (the reason stays for the next one), and
+    // the form is ready again.
+    await waitFor(() => expect((screen.getByTestId("admin-chat-message") as HTMLTextAreaElement).value).toBe(""));
+    fireEvent.change(screen.getByTestId("admin-chat-message"), { target: { value: "And the summary." } });
+    expect(send().disabled).toBe(false);
+    expect(calls.filter((c) => c.url.endsWith("/requests"))).toHaveLength(1);
+  });
+
+  it("every form with a request on its way stays unable to send it again, after a look at another tab", async () => {
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    holdRequest = held;
+    holdChatPatch = held;
+    holdNoteWrite = held;
+    await openChat("settings");
+    const button = (name: string) => screen.getByRole("button", { name }) as HTMLButtonElement;
+    fireEvent.change(await screen.findByTestId("admin-chat-title"), { target: { value: "Renamed" } });
+    fireEvent.change(screen.getByTestId("admin-settings-reason"), { target: { value: "client asked" } });
+    fireEvent.click(button("Save settings"));
+    fireEvent.change(screen.getByTestId("admin-transfer-email"), { target: { value: "new@client.example" } });
+    fireEvent.change(screen.getByTestId("admin-transfer-reason"), { target: { value: "left the team" } });
+    fireEvent.click(button("Transfer"));
+    fireEvent.change(screen.getByTestId("admin-delete-reason"), { target: { value: "forked by mistake" } });
+    fireEvent.click(button("Move to recycle bin"));
+    await waitFor(() => expect(calls.filter((c) => c.method !== "GET")).toHaveLength(3));
+    openTab("Conversation");
+    fireEvent.change(await screen.findByTestId("admin-note-text"), { target: { value: "Back at nine." } });
+    fireEvent.click(screen.getByTestId("admin-note-pin"));
+    await waitFor(() => expect(calls.filter((c) => c.method !== "GET")).toHaveLength(4));
+    fireEvent.click(screen.getByRole("button", { name: "Add a notice" }));
+    fireEvent.change(screen.getByTestId("admin-notice-text"), { target: { value: "Maintenance at noon." } });
+    fireEvent.click(button("Post notice"));
+    await waitFor(() => expect(calls.some((c) => c.url.endsWith("/notice"))).toBe(true));
+
+    openTab(ACTIVITY);
+    openTab("Settings");
+    expect(button("Save settings").disabled).toBe(true);
+    expect(button("Transfer").disabled).toBe(true);
+    expect(button("Move to recycle bin").disabled).toBe(true);
+    openTab("Conversation");
+    expect(button("Post notice").disabled).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Pin a note" }));
+    expect((screen.getByTestId("admin-note-pin") as HTMLButtonElement).disabled).toBe(true);
+    release();
+    await waitFor(() => expect(screen.getByTestId("admin-pinned-note").textContent).toContain("Back at nine."));
+    fireEvent.click(screen.getByRole("button", { name: "Add a notice" }));
+    await waitFor(() => expect((screen.getByTestId("admin-notice-text") as HTMLInputElement).value).toBe(""));
+    expect(calls.filter((c) => c.method !== "GET")).toHaveLength(5);
+  });
+
+  it("keeps what was typed while a request was on its way when its answer lands", async () => {
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    holdNoteWrite = held;
+    holdRequest = held;
+    holdChatPatch = held;
+    await openChat();
+    const value = (testId: string) => (screen.getByTestId(testId) as HTMLInputElement | HTMLTextAreaElement).value;
+    const type = (testId: string, text: string) => fireEvent.change(screen.getByTestId(testId), { target: { value: text } });
+    await screen.findByTestId("admin-note-text");
+    type("admin-note-text", "Back at nine.");
+    fireEvent.click(screen.getByTestId("admin-note-pin"));
+    fireEvent.click(screen.getByRole("button", { name: "Message the assistant" }));
+    type("admin-chat-message", "Publish the team log.");
+    type("admin-chat-reason", "seed the shared log");
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+    await waitFor(() => expect(calls.filter((c) => c.method !== "GET")).toHaveLength(2));
+    type("admin-chat-message", "And the summary.");
+    fireEvent.click(screen.getByRole("button", { name: "Add a notice" }));
+    type("admin-notice-text", "Maintenance at noon.");
+    fireEvent.click(screen.getByRole("button", { name: "Post notice" }));
+    await waitFor(() => expect(calls.filter((c) => c.method !== "GET")).toHaveLength(3));
+    type("admin-notice-text", "Maintenance at one.");
+    fireEvent.click(screen.getByRole("button", { name: "Pin a note" }));
+    type("admin-note-text", "Back at ten.");
+    openTab("Settings");
+    type("admin-chat-title", "Renamed");
+    type("admin-settings-reason", "client asked");
+    fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
+    await waitFor(() => expect(calls.filter((c) => c.method !== "GET")).toHaveLength(4));
+    type("admin-settings-reason", "client asked twice");
+    release();
+
+    expect(await screen.findByText("Saved and noted in the chat.")).toBeTruthy();
+    expect(value("admin-settings-reason")).toBe("client asked twice");
+    openTab("Conversation");
+    fireEvent.click(screen.getByRole("button", { name: "Pin a note" }));
+    await waitFor(() => expect(screen.getByTestId("admin-pinned-note").textContent).toContain("Back at nine."));
+    expect(value("admin-note-text")).toBe("Back at ten.");
+    fireEvent.click(screen.getByRole("button", { name: "Message the assistant" }));
+    await waitFor(() => expect(calls.some((c) => c.url.startsWith("/api/admin/chat-requests/"))).toBe(true));
+    expect(value("admin-chat-message")).toBe("And the summary.");
+    fireEvent.click(screen.getByRole("button", { name: "Add a notice" }));
+    expect(value("admin-notice-text")).toBe("Maintenance at one.");
+  });
+
+  it("starts every form empty when the chat is opened again from the list", async () => {
+    await openChat("settings");
+    fireEvent.change(await screen.findByTestId("admin-settings-reason"), { target: { value: "client asked" } });
+    fireEvent.change(screen.getByTestId("admin-transfer-email"), { target: { value: "new@client.example" } });
+    openTab(PATROLS);
+    fireEvent.click(await screen.findByRole("button", { name: "Edit instructions" }));
+    openTab("Conversation");
+    fireEvent.change(await screen.findByTestId("admin-note-text"), { target: { value: "Back at nine." } });
+
+    fireEvent.click(screen.getByTestId("admin-chat-back"));
+    fireEvent.click(await screen.findByRole("button", { name: /Pre-Loaded Opti Workbench/ }));
+    await screen.findByTestId("admin-chat-panel");
+    expect((screen.getByTestId("admin-note-text") as HTMLTextAreaElement).value).toBe("");
+    openTab("Settings");
+    expect((screen.getByTestId("admin-settings-reason") as HTMLInputElement).value).toBe("");
+    expect((screen.getByTestId("admin-transfer-email") as HTMLInputElement).value).toBe("");
+    expect((screen.getByTestId("admin-chat-title") as HTMLInputElement).value).toBe(CHAT.title);
+    openTab(PATROLS);
+    expect(screen.queryByTestId("admin-patrol-prompt")).toBeNull();
   });
 });
 

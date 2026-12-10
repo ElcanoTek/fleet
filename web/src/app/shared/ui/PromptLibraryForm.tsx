@@ -1,6 +1,7 @@
 import { rich } from "@/app/lib/i18n/rich";
 import { t as tr } from "@/app/lib/i18n";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { usePageMemoryObject } from "@/app/shared/hooks/usePageMemory";
 import { FormFields } from "./FormFields";
 import { Icon } from "./Icon";
 import {
@@ -13,7 +14,7 @@ import {
   type PillValues,
 } from "@/app/chat/ui/protocolPills";
 import type { PromptLibraryItem } from "@/app/shared/lib/orchestratorApi";
-import { rememberPickerValues } from "@/app/shared/lib/formPickers";
+import { paletteColors, rememberPickerValues } from "@/app/shared/lib/formPickers";
 
 // A Prompt Library FORM prompt: a Git YAML prompt that declares `fields` and a
 // `promptTemplate` (docs/PROMPT-LIBRARY.md, "Form prompts"). Selecting one in
@@ -34,6 +35,12 @@ import { rememberPickerValues } from "@/app/shared/lib/formPickers";
 // dropped, so an unanswered optional field vanishes instead of leaving
 // "Deals: {deals}" in the prompt. The cards do not pass that option, so their
 // output is unchanged.
+//
+// A form shown in a list that opens one entry at a time (Settings → Prompts,
+// the pickers) unmounts when another entry is opened. Given `keepAs`, its
+// answers are kept in page memory under that name, so opening the entry
+// again finds them (docs/WEB-UI-RULES.md, "Tabs"); the caller's
+// PageMemoryProvider decides how long: the page, or the open picker.
 
 /** A library entry carrying a usable form. The server only sends `fields`
  *  and `prompt_template` for a form that validated, but the picker checks
@@ -67,11 +74,36 @@ export function libraryFormInitialValues(shape: PillFormShape): PillValues {
   return values;
 }
 
+/** Whether an answer kept from an earlier look at the prompt still fits the
+ *  field as the prompt has it now (its owner can save a new version
+ *  meanwhile): the same kind of value and, for a choice, one it still
+ *  offers. An answer that does not fit is not used: the field starts from
+ *  its default, so the preview and Use prompt never carry a value the form
+ *  cannot show. */
+function keptAnswerFits(field: PillField | undefined, value: PillFieldValue): boolean {
+  if (!field) return false;
+  switch (field.type) {
+    case "toggle":
+      return typeof value === "boolean";
+    case "number":
+      return typeof value === "number" || typeof value === "string";
+    case "daterange":
+      return typeof value === "object" && value !== null;
+    case "select":
+      return typeof value === "string" && (value === "" || (field.options ?? []).includes(value));
+    case "palette":
+      return value === "" || paletteColors(field, value) !== null;
+    default:
+      return typeof value === "string";
+  }
+}
+
 export function PromptLibraryForm({
   prompt,
   note,
   onUse,
   onValuesChange,
+  keepAs,
 }: {
   prompt: FormPromptItem;
   /** Provenance line shown beside the actions ("Tracked in prompts/…"). */
@@ -81,15 +113,37 @@ export function PromptLibraryForm({
   /** Told the form's values as they change (and once on open), for a caller
    *  that shows their effect somewhere, as the email templates' example does. */
   onValuesChange?: (values: PillValues) => void;
+  /** Keep the answers in page memory under this name (the entry's id), for
+   *  a list whose entries take turns being open. */
+  keepAs?: string;
 }) {
   const shape: PillFormShape = {
     title: prompt.name,
     fields: prompt.fields,
     promptTemplate: prompt.prompt_template,
   };
-  const [values, setValues] = useState<PillValues>(() => libraryFormInitialValues(shape));
-  const set = (key: string, value: PillFieldValue) =>
-    setValues((prev) => ({ ...prev, [key]: value }));
+  const [start] = useState<PillValues>(() => libraryFormInitialValues(shape));
+  const [local, setLocal] = useState<PillValues>(start);
+  const [kept, setKept] = usePageMemoryObject<PillValues>(`prompt-form.${keepAs ?? ""}`);
+  // Kept answers over the form's own defaults: a field the prompt has
+  // gained since (its owner saved a new version) starts from its default,
+  // and so does one whose kept answer no longer fits it.
+  const fields = prompt.fields;
+  const values = useMemo(() => {
+    if (!keepAs) return local;
+    if (!kept) return start;
+    const out: PillValues = { ...start };
+    for (const [key, value] of Object.entries(kept)) {
+      if (keptAnswerFits(fields?.find((f) => f.key === key), value)) out[key] = value;
+    }
+    return out;
+  }, [keepAs, kept, start, local, fields]);
+  const set = (key: string, value: PillFieldValue) => {
+    // Only the answers given are kept; the rest come from the defaults, the
+    // current version's included, when they are read (above).
+    if (keepAs) setKept((prev) => ({ ...prev, [key]: value }));
+    else setLocal((prev) => ({ ...prev, [key]: value }));
+  };
   useEffect(() => {
     onValuesChange?.(values);
   }, [values, onValuesChange]);

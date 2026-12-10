@@ -181,9 +181,11 @@ except while **Draft it with AI** is writing (up to about 45 seconds) or
 during the few seconds of launching. The first page also has **Maybe later**,
 which closes it too; on the pages after it, **Back** takes its place and goes
 back a page. Your answers stay in that browser tab until you launch, even if
-you close the Launchpad or reload the page; a new tab starts over. A read-only
-account sees the **Why patrol?** page with a note that it cannot save memories
-or start a patrol, and a **Got it** button instead of the rest of the wizard.
+you close the Launchpad or reload the page; a new tab starts over. A
+non-negotiable you have typed but not saved stays while you move between
+pages, until you close the Launchpad. A read-only account sees the
+**Why patrol?** page with a note that it cannot save memories or start a
+patrol, and a **Got it** button instead of the rest of the wizard.
 
 If a launch stops partway, the Launchpad shows which step failed.
 **Back to the plan**, or closing the Launchpad, removes what the launch had
@@ -224,7 +226,11 @@ Click a row to open it:
 - **Each run** shows what the patrol is asked to do every time it wakes;
   **Show full task** expands a long one.
 - **Edit schedule & task** changes the schedule, the task and the label, and
-  **Remove patrol** stops it for good and takes a second click to confirm.
+  **Remove patrol** stops it for good and takes a second click to confirm. An
+  edit you have not saved stays while you open another patrol or search the
+  list; closing its own row discards it. What you have not changed in it
+  shows the patrol as it is now, so a change made elsewhere meanwhile is
+  not undone by your save.
 
 A teammate's patrol is there to read. Its row carries its owner's initial
 and, like every row, **Open chat**; opening the row says whose it is and
@@ -343,8 +349,12 @@ width) to open **Patrols & timers**, which lists every patrol and timer
 in the chat with **Run now** and **Pause / Resume**. Expand one to change the
 approval mode, read what it does each run, **Edit schedule & task**, or
 **Remove patrol** (**Cancel timer** for a timer); removing takes a second click
-to confirm, so a patrol is never stopped by one click. **Show bar above
-composer** brings a hidden bar back. The approval mode belongs to the chat, so
+to confirm, so a patrol is never stopped by one click. An edit you have not
+saved stays while you open another patrol or the **New patrol or timer**
+form, until you collapse its card or close **Patrols & timers**; what you
+have not changed in it, the approval mode included, shows the patrol as it
+is now, so a change made elsewhere meanwhile is not undone by your save. **Show bar
+above composer** brings a hidden bar back. The approval mode belongs to the chat, so
 it applies to every patrol in it, and switching a running patrol to
 **Autonomous** from the bar asks you to confirm first.
 Choosing **⚡ Auto-approve** (in Patrols & timers, the Patrol bar, or **Approval
@@ -1140,9 +1150,13 @@ connectors by category or view the full directory grouped by category with
 **Show more** / **Show all** pagination. Search by name or keyword to find
 connectors across the directory (or within the selected category); clearing the
 search restores the currently selected view (**Popular**, **All**, or the
-active category), and clicking **Back to Popular** returns to the popular picks. If the
-connector you want is missing, use **Contact Elcano** below the search to
-request it.
+active category), and clicking **Back to Popular** returns to the popular picks. A
+**Set up…** form you have started keeps what you typed while the pills or a
+search show other connectors, apart from an **API key**, an **OAuth client
+secret** or a token, key or password the address itself asks for, which you type
+again; leaving **Settings → Connections** clears it.
+If the connector you want is missing, use **Contact Elcano** below the search
+to request it.
 
 The Tools menu opens with its search field ready: type to filter by a
 connector's name, its description, its category, or the name of one of its
@@ -1585,7 +1599,7 @@ footer of any reply to keep what the assistant just said, without composing a
 after a turn, marked **Proposed** in the manager until you accept them. Nothing
 enters memory without your say-so except what you typed yourself.
 
-Open **Memories** from **More options** (`•••`) in the composer or under **Settings → Memories**. Inside a project chat, the manager has two tabs, **My memory** and **Team learnings**. Each memory
+Open **Memories** from **More options** (`•••`) in the composer or under **Settings → Memories**. Inside a project chat, the manager has two tabs, **My memory** and **Team learnings**; a team learning you are writing or editing stays while you look at **My memory**, until you close **Memories**. Each memory
 shows where it came from (**Manual**, **Saved from chat**, or **Auto-extracted
 from chat**) and offers these actions:
 
@@ -1994,7 +2008,8 @@ under the form shows exactly what it will insert. An optional text, number or
 date field you leave empty is left out of the prompt, so there are no
 placeholders to hunt down afterwards. The finished prompt lands in
 your draft like any other, ready to read, change or attach files to before you
-send it. **Insert raw prompt** inserts the template with its `{placeholders}`
+send it. What you type into a form stays while you look at other entries,
+until you close the library or leave **Settings → Prompts**. **Insert raw prompt** inserts the template with its `{placeholders}`
 instead, if you would rather fill it in by hand.
 
 ### Creating and editing
@@ -2052,6 +2067,9 @@ template's own questions it can ask who the email goes to and how it looks:
   form takes on the look as you pick it. **Custom colors** lets you pick a
   client's header and accent colors instead, and **Recently used** brings back
   the looks you used last, so you set a client's colors once.
+
+Your answers stay while you go **Back to the rules** or look at another
+template, until you close **Email templates**.
 
 Then choose **Use prompt**. Like a library prompt, this
 only puts a request in your draft; nothing is written or sent until you send

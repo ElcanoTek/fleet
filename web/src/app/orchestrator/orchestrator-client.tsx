@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { orchestratorApi, type Task } from "@/app/shared/lib/orchestratorApi";
 import { useOrchestratorSession } from "@/app/shared/hooks/useOrchestratorSession";
 import { useDashboardData } from "@/app/shared/hooks/useDashboardData";
+import { PageMemoryProvider } from "@/app/shared/hooks/usePageMemory";
 import { useMcpServers } from "@/app/shared/hooks/useMcpServers";
 import { refreshClientConfig } from "@/app/lib/useClientConfig";
 import { ToastProvider, useToast } from "@/app/shared/ui/Toast";
@@ -753,9 +754,16 @@ export function OrchestratorClient({
 }: {
   magicLinkLoginEnabled: boolean;
 }) {
+  // Only the open tab's panel is mounted, so a choice made on a tab (the SLA
+  // window, the Upcoming week paged to) lives in the page's memory instead
+  // (usePageMemory): it is still there when the tab opens again, and a reload
+  // or leaving the page starts from the defaults. The task list's filters
+  // live in useDashboardData, above the tabs, and need none.
   return (
     <ToastProvider>
-      <OrchestratorInner magicLinkLoginEnabled={magicLinkLoginEnabled} />
+      <PageMemoryProvider>
+        <OrchestratorInner magicLinkLoginEnabled={magicLinkLoginEnabled} />
+      </PageMemoryProvider>
     </ToastProvider>
   );
 }
