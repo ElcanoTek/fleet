@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/ElcanoTek/fleet/internal/cronzone"
 	"github.com/ElcanoTek/fleet/internal/httpapi"
 	"github.com/ElcanoTek/fleet/internal/logging"
 	"github.com/ElcanoTek/fleet/internal/pgtext"
@@ -239,11 +240,13 @@ func applyTaskMutation(ctx context.Context, schedStorage *storage.Storage, t *sc
 		edit.Recurrence = req.Cron
 		edit.ScheduledFor = &next
 		// The task keeps its zone, so the report names the one the new cron
-		// is read in (an inline CRON_TZ=/TZ= prefix names its own): the
-		// model then says it, rather than leave "9:00" to read as the user's.
+		// is read in, as the schedule_task confirmation does (cronzone.Named:
+		// not for an interval, nor beside a CRON_TZ= prefix, which names its
+		// own): the model then says it, rather than leave "9:00" to read as
+		// the user's.
 		detail := "schedule " + req.Cron
-		if !strings.HasPrefix(req.Cron, "CRON_TZ=") && !strings.HasPrefix(req.Cron, "TZ=") {
-			detail += " (time zone " + loc.String() + ")"
+		if zone := cronzone.Named(req.Cron, loc.String()); zone != "" {
+			detail += " (time zone " + zone + ")"
 		}
 		changed = append(changed, detail)
 	}

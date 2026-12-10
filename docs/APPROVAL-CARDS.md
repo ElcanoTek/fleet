@@ -177,8 +177,18 @@ told the person "every weekday at 9:00" with no zone at all.
   runs (`agentcore.TaskZoneReporter`), and the confirmation after approval says
   `Schedule: recurring (cron "0 9 * * 1-5", time zone America/Sao_Paulo)`. A
   `manage_tasks` schedule change reports each task's zone the same way
-  ("schedule 0 10 * * 1-5 (time zone America/Sao_Paulo)"), and the terminal
-  client prints the zone after the cron, as `fleet sched task list` does.
+  ("schedule 0 10 * * 1-5 (time zone America/Sao_Paulo)"). All three name it
+  exactly when the card does — not for an interval, not beside a `CRON_TZ=`
+  prefix — by `cronzone.Named`, the server's twin of `cadenceZone`. The
+  terminal client prints the zone after every cron, an interval too, as
+  `fleet sched task list` does.
+- **One reading of the prefix.** `internal/cronzone` reads an inline
+  `CRON_TZ=`/`TZ=` prefix with `internal/cron`'s semantics (`Local` is the
+  schedule's own zone, an empty zone is UTC) for every server-side place that
+  names a cron's zone: the card's confirmation and the model's note,
+  `manage_tasks`, the terminal client, `fleet sched task list` and the
+  Discuss-this-run digest. Its tests mirror `cadenceZone.test.ts` and check
+  the zone it names against the zone `internal/cron` fires in.
 - **Not covered:** the `schedule_task` tool description still names no zone
   (it is the same text on every deployment), so the model learns the zone when
   the card is staged, not before it writes the cron. The headless `create_task`

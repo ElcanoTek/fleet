@@ -118,6 +118,17 @@ func TestApplyTaskMutation_LockedEditPath(t *testing.T) {
 		if want := "schedule CRON_TZ=Asia/Tokyo 0 8 * * *"; detail != want {
 			t.Fatalf("detail = %q, want %q", detail, want)
 		}
+		// An interval reads the same in every zone and names none.
+		if got, err = store.GetTask(saoPaulo.ID); err != nil {
+			t.Fatalf("reload: %v", err)
+		}
+		detail, err = applyTaskMutation(ctx, store, got, httpapi.TaskMutationRequest{Cron: "*/30 * * * *"})
+		if err != nil {
+			t.Fatalf("applyTaskMutation: %v", err)
+		}
+		if want := "schedule */30 * * * *"; detail != want {
+			t.Fatalf("detail = %q, want %q", detail, want)
+		}
 	})
 }
 

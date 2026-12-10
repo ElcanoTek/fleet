@@ -217,6 +217,19 @@ func TestApprovalSummaryLine(t *testing.T) {
 			want:    `"tokyo report" — cron CRON_TZ=Asia/Tokyo 0 9 * * *`,
 		},
 		{
+			name:    "schedule_task cron with a CRON_TZ=Local prefix runs in the task's zone",
+			tool:    "schedule_task",
+			summary: map[string]any{"name": "local report", "cron": "CRON_TZ=Local 0 9 * * *", "timezone": "America/Sao_Paulo"},
+			want:    `"local report" — cron CRON_TZ=Local 0 9 * * * America/Sao_Paulo`,
+		},
+		{
+			// As `fleet sched task list` prints it: the zone after every cron.
+			name:    "schedule_task interval cron names the zone too",
+			tool:    "schedule_task",
+			summary: map[string]any{"name": "queue check", "cron": "*/30 * * * *", "timezone": "America/Sao_Paulo"},
+			want:    `"queue check" — cron */30 * * * * America/Sao_Paulo`,
+		},
+		{
 			name:    "schedule_task cron at the cap reads as a floor",
 			tool:    "schedule_task",
 			summary: map[string]any{"name": "per-minute poll", "cron": "* * * * *", "runs_per_month": float64(1000)},

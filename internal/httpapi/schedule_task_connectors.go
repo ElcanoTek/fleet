@@ -181,16 +181,6 @@ func (a *approvalStager) attachTaskTimezone(rawInput string) (string, error) {
 	return string(out), nil
 }
 
-// scheduleTaskZone is the zone a task's cron fires in, for the confirmation:
-// "" when the cron starts with an inline CRON_TZ= or TZ= prefix, which names
-// its own zone and wins over the task's (internal/cron), else zone.
-func scheduleTaskZone(cron, zone string) string {
-	if strings.HasPrefix(cron, "CRON_TZ=") || strings.HasPrefix(cron, "TZ=") {
-		return ""
-	}
-	return zone
-}
-
 // connectorLabels renders a selection for the card / confirmation.
 func connectorLabels(connectors []TaskConnector) []string {
 	labels := make([]string, 0, len(connectors))

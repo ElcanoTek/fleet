@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/ElcanoTek/fleet/internal/cronzone"
 	"github.com/ElcanoTek/fleet/internal/tools"
 )
 
@@ -518,21 +519,22 @@ func (o *orchestrationState) checkScheduleTaskSafety(toolName, toolCallID, rawIn
 // scheduleTaskZoneNote tells the model which zone a staged recurring task's
 // cron is read in (TaskZoneReporter), so its summary names it: "every day at
 // 9:00" is a different moment in every zone, and the person may not be in the
-// workspace's. Nothing for a one-time or immediate task (a moment, not a
-// clock time), for a cron with an inline CRON_TZ=/TZ= prefix (which names its
-// own zone), or for a stager that does not know the zone.
+// workspace's. It names the zone exactly when the card does (cronzone.Named):
+// nothing for a one-time or immediate task (a moment, not a clock time), for
+// an interval such as every 30 minutes (the same everywhere), for a cron with
+// an inline CRON_TZ=/TZ= prefix (which names its own zone), or for a stager
+// that does not know the zone.
 func scheduleTaskZoneNote(sink ApprovalStager, rawInput string) string {
 	reporter, ok := sink.(TaskZoneReporter)
 	if !ok {
 		return ""
 	}
-	zone := strings.TrimSpace(reporter.StagedTaskTimezone())
 	var args struct {
 		Cron string `json:"cron"`
 	}
 	_ = json.Unmarshal([]byte(rawInput), &args)
-	cron := strings.TrimSpace(args.Cron)
-	if zone == "" || cron == "" || strings.HasPrefix(cron, "CRON_TZ=") || strings.HasPrefix(cron, "TZ=") {
+	zone := cronzone.Named(args.Cron, reporter.StagedTaskTimezone())
+	if zone == "" {
 		return ""
 	}
 	return fmt.Sprintf(" Its cron is read in the time zone %s, the zone the task is saved with (the card names it too): say that zone when you tell the user when it runs.", zone)

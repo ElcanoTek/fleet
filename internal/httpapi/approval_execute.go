@@ -11,6 +11,7 @@ import (
 
 	"github.com/ElcanoTek/fleet/internal/agent"
 	"github.com/ElcanoTek/fleet/internal/agentcore"
+	"github.com/ElcanoTek/fleet/internal/cronzone"
 	"github.com/ElcanoTek/fleet/internal/logging"
 	"github.com/ElcanoTek/fleet/internal/mcp"
 	"github.com/ElcanoTek/fleet/internal/safe"
@@ -931,12 +932,14 @@ func (s *Server) runStagedScheduleTask(ctx context.Context, approval *store.Appr
 	switch {
 	case req.Cron != "":
 		// The zone the task was saved with, so the model can say when it runs
-		// in the zone it really runs in. A CRON_TZ= prefix names its own.
+		// in the zone it really runs in. Named exactly when the card names it
+		// (cronzone.Named): not for an interval, and not beside a CRON_TZ=
+		// prefix, which names its own.
 		zone := res.Timezone
 		if zone == "" {
 			zone = req.Timezone
 		}
-		if zone = scheduleTaskZone(req.Cron, zone); zone != "" {
+		if zone = cronzone.Named(req.Cron, zone); zone != "" {
 			fmt.Fprintf(&b, "Schedule: recurring (cron %q, time zone %s)\n", req.Cron, zone)
 		} else {
 			fmt.Fprintf(&b, "Schedule: recurring (cron %q)\n", req.Cron)

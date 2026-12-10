@@ -75,6 +75,8 @@ func TestScheduleTaskGate_NamesTheZoneTheCronIsReadIn(t *testing.T) {
 	}{
 		{"a recurring task names the zone", zoneStager{sentinelStager{ret: "appr-1"}, "America/Sao_Paulo"}, `{"prompt":"digest","cron":"0 9 * * MON-FRI"}`, true},
 		{"a CRON_TZ= prefix names its own", zoneStager{sentinelStager{ret: "appr-2"}, "America/Sao_Paulo"}, `{"prompt":"digest","cron":"CRON_TZ=Asia/Tokyo 0 9 * * *"}`, false},
+		{"an interval reads the same everywhere, as on the card", zoneStager{sentinelStager{ret: "appr-5"}, "America/Sao_Paulo"}, `{"prompt":"digest","cron":"*/30 * * * *"}`, false},
+		{"a CRON_TZ=Local prefix is read in the task's zone", zoneStager{sentinelStager{ret: "appr-6"}, "America/Sao_Paulo"}, `{"prompt":"digest","cron":"CRON_TZ=Local 0 9 * * *"}`, true},
 		{"a one-time task is a moment, not a clock time", zoneStager{sentinelStager{ret: "appr-3"}, "America/Sao_Paulo"}, `{"prompt":"digest","run_at":"2026-12-11T09:00:00Z"}`, false},
 		{"a stager that does not know the zone says nothing", sentinelStager{ret: "appr-4"}, `{"prompt":"digest","cron":"0 9 * * MON-FRI"}`, false},
 	} {

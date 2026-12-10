@@ -13,6 +13,7 @@ import (
 	"unicode"
 
 	"github.com/ElcanoTek/fleet/internal/croncount"
+	"github.com/ElcanoTek/fleet/internal/cronzone"
 	"github.com/ElcanoTek/fleet/internal/truncate"
 )
 
@@ -206,9 +207,10 @@ func formatApprovalSummary(tool string, summary any) string {
 		if cron := strField(m, "cron"); cron != "" {
 			when = "cron " + cron
 			// The zone the task will be saved with, as `fleet sched task
-			// list` prints it: the same cron is a different time of day in
-			// every zone. A CRON_TZ=/TZ= prefix already names its own.
-			if zone := strField(m, "timezone"); zone != "" && !strings.HasPrefix(cron, "CRON_TZ=") && !strings.HasPrefix(cron, "TZ=") {
+			// list` prints it (beside every cron, an interval too): the same
+			// cron is a different time of day in every zone. An inline
+			// CRON_TZ=/TZ= prefix already names the zone it fires in.
+			if zone, _, fromPrefix := cronzone.FiresIn(cron, strField(m, "timezone")); zone != "" && !fromPrefix {
 				when += " " + zone
 			}
 			if n, ok := runsPerMonth(m["runs_per_month"]); ok {
