@@ -80,7 +80,20 @@ the store, admin HTTP API, operator CLI, and Admin Settings UI.
 | `simulation_or_test` | Patrols | Title or prompt indicates `[SIMULATION]`, `simulation mode`, `dry run only`, or `test run` with `>= 3` runs | `low` |
 | `repeated_skips` | Tasks | `skip_count >= 3` with `0` healthy runs | `medium` |
 
-The task signals apply to live lineages only, since only those are scanned.
+The task signals apply to live lineages only, since only those are scanned,
+and count only the runs on the lineage's **live branches**: each live
+occurrence and the occurrences its chain ran before it, walked back through
+`previous_occurrence_id` (the pointer the spawn stamps, and the one the
+breaker reads as "in a row") until a run ended before the lookback window.
+A chain restarted by a clone into the lineage is a new chain (the clone has
+no predecessor), so the failures of the chain that was paused or parked do
+not count against it, and a sweep does not flag the restarted schedule
+before it has failed itself. A `fleet sched dlq replay` continues its own
+chain, so that chain's earlier failures still count until it succeeds. Each
+step back is a primary-key lookup per row, so the walk costs the rows it
+visits; on 100,000 task rows the whole `fleet sweep` took about 0.4 s
+locally (0.2 s before branches were followed).
+
 There is no `already_parked` signal any more: a chain the breaker parked
 spends nothing and has nothing to pause, and its park stamp cannot be told
 apart from an administrator's pause. The Operations Center shows it as
@@ -119,7 +132,8 @@ flagged patrols share a conversation.
   occurrence's own task ID (not the lineage ID the sweep shows, which names
   the lineage's first occurrence). It starts a new chain in the same lineage,
   so the same working directory, but without the old chain's task memory or
-  its last run as the previous occurrence, so it is not a true resume. The
+  its last run as the previous occurrence, so it is not a true resume. Being
+  a new chain, it is not flagged for the paused chain's failures. The
   Operations Center's **Resubmit** makes a one-off run only.
 - **Per-patrol token attribution inside shared conversations**: `turn_metrics`
   is recorded per conversation; shared-conversation patrol spend is deduplicated

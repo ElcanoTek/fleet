@@ -496,24 +496,58 @@ func (s *Store) sweepRecurringTasks(ctx context.Context, opts SweepOptions, cuto
 		ownerJoin = "LEFT JOIN core.users u ON u.id = t.created_by"
 		ownerExpr = "COALESCE((ARRAY_AGG(LOWER(BTRIM(u.email)) ORDER BY t.created_at DESC) FILTER (WHERE u.email IS NOT NULL AND BTRIM(u.email) <> ''))[1], '')"
 	}
+	// The run-health counts read only the live branches: each live
+	// occurrence and the occurrences its chain ran before it, walked back
+	// through previous_occurrence_id (the pointer the spawn stamps, and the
+	// one the dead-letter breaker reads as "in a row") until a run ended
+	// before the window. A lineage can hold a stopped chain beside a live
+	// one, so counting every row would charge a chain restarted by a clone
+	// (a new chain: the clone has no predecessor) with the failures of the
+	// chain that was paused or parked, and flag it again before its first
+	// run. A replay continues its own chain, so that chain's failures count.
+	//
+	// Each step back is a primary-key lookup per row (LATERAL ... LIMIT 1;
+	// the LIMIT keeps the planner from turning the step into a hash join
+	// that scans the whole table once per step), so the walk costs the rows
+	// it visits, not chain depth times table size.
 	query := fmt.Sprintf(`
+		WITH RECURSIVE branch (id, prev) AS (
+		    SELECT t.id, t.previous_occurrence_id
+		      FROM sched.tasks t
+		     WHERE t.recurrence IS NOT NULL
+		       AND BTRIM(t.recurrence) <> ''
+		       AND `+sweepPredLive+`
+		    UNION
+		    SELECT p.id, p.previous_occurrence_id
+		      FROM branch b
+		     CROSS JOIN LATERAL (
+		           SELECT p.id, p.previous_occurrence_id
+		             FROM sched.tasks p
+		            WHERE p.id = NULLIF(b.prev, '')::uuid
+		              AND COALESCE(p.completed_at, p.started_at, p.created_at) >= $1
+		            LIMIT 1) p
+		)
 		SELECT COALESCE(NULLIF(t.lineage_id, ''), NULLIF(t.name, ''), t.id::text) AS grp,
 		       MAX(COALESCE(NULLIF(BTRIM(t.title), ''), NULLIF(BTRIM(t.name), ''), LEFT(t.prompt, 60))) AS label,
 		       %s AS owner_email,
 		       MAX(COALESCE(t.recurrence, '')) AS cron_expr,
 		       MAX(COALESCE(t.timezone, 'UTC')) AS tz,
-		       COUNT(*) FILTER (WHERE t.status = 'success'
+		       COUNT(*) FILTER (WHERE br.id IS NOT NULL
+		                          AND t.status = 'success'
 		                          AND COALESCE(t.run_outcome, 'ok') IN ('', 'ok')
 		                          AND COALESCE(t.completed_at, t.created_at) >= $1) AS ok_win,
-		       COUNT(*) FILTER (WHERE t.status IN ('error', 'dead_lettered')
+		       COUNT(*) FILTER (WHERE br.id IS NOT NULL
+		                          AND t.status IN ('error', 'dead_lettered')
 		                          AND COALESCE(t.completed_at, t.started_at, t.created_at) >= $1) AS err_win,
-		       COUNT(*) FILTER (WHERE t.status = 'success'
+		       COUNT(*) FILTER (WHERE br.id IS NOT NULL
+		                          AND t.status = 'success'
 		                          AND t.run_outcome IS NOT NULL
 		                          AND t.run_outcome NOT IN ('', 'ok')
 		                          AND COALESCE(t.completed_at, t.created_at) >= $1) AS bad_outcome_win,
-		       COALESCE(MAX(t.skip_count) FILTER (WHERE t.last_skip_at >= $1), 0) AS max_skips,
+		       COALESCE(MAX(t.skip_count) FILTER (WHERE br.id IS NOT NULL AND t.last_skip_at >= $1), 0) AS max_skips,
 		       COALESCE(FLOOR(EXTRACT(EPOCH FROM MAX(COALESCE(t.completed_at, t.started_at, t.created_at))))::bigint, 0) AS last_ts
 		  FROM sched.tasks t
+		  LEFT JOIN (SELECT DISTINCT id FROM branch) br ON br.id = t.id
 		  %s
 		 WHERE t.recurrence IS NOT NULL
 		   AND BTRIM(t.recurrence) <> ''

@@ -155,6 +155,10 @@ type sweepTaskRow struct {
 	parked    bool
 	parkWhy   string
 	runResult string // run_outcome; "" leaves it NULL
+	// newChain starts a chain of its own, as a clone into the lineage does:
+	// no previous_occurrence_id. Otherwise the row continues the chain of
+	// the row seeded before it, as the scheduler's spawn does.
+	newChain bool
 }
 
 // seedSweepLineage inserts rows oldest first, so the last row is the
@@ -163,6 +167,7 @@ func seedSweepLineage(t *testing.T, s *Store, title string, rows ...sweepTaskRow
 	t.Helper()
 	ctx := context.Background()
 	lineage := ""
+	var prev any
 	now := time.Now().UTC()
 	for i, r := range rows {
 		var id string
@@ -185,14 +190,18 @@ func seedSweepLineage(t *testing.T, s *Store, title string, rows ...sweepTaskRow
 		if r.runResult != "" {
 			outcome = r.runResult
 		}
+		if r.newChain {
+			prev = nil
+		}
 		if _, err := s.db.ExecContext(ctx, `
 			INSERT INTO sched.tasks (id, prompt, priority, status, created_at, completed_at, recurrence,
 			                         title, lineage_id, recurrence_spawned, recurrence_parked_at,
-			                         recurrence_parked_reason, run_outcome)
-			VALUES ($1, 'Pull the daily report', 0, $2, $3, $4, '0 9 * * *', $5, $6, $7, $8, $9, $10)`,
-			id, r.status, created, completed, title, lineage, r.spawned, parkedAt, parkWhy, outcome); err != nil {
+			                         recurrence_parked_reason, run_outcome, previous_occurrence_id)
+			VALUES ($1, 'Pull the daily report', 0, $2, $3, $4, '0 9 * * *', $5, $6, $7, $8, $9, $10, $11)`,
+			id, r.status, created, completed, title, lineage, r.spawned, parkedAt, parkWhy, outcome, prev); err != nil {
 			t.Fatalf("seed %s row %d: %v", title, i, err)
 		}
+		prev = id
 	}
 	return lineage
 }
@@ -336,10 +345,12 @@ func TestAdminSweepDeadWork_RecurringLineageStates(t *testing.T) {
 	cases := []struct {
 		name string
 		rows []sweepTaskRow
-		// live: some occurrence can still run or spawn, so the scan lists it
-		// (flagged high, since every live case here is failing) and counts
-		// it, and a pause stops it, cancelling that many waiting runs.
+		// live: some occurrence can still run or spawn, so the scan counts
+		// it, and a pause stops it, cancelling that many waiting runs. A live
+		// lineage is flagged (high: every failing case here is) and listed
+		// unless clean: nothing on its live branches has failed.
 		live      bool
+		clean     bool
 		cancelled int
 	}{
 		{
@@ -355,7 +366,7 @@ func TestAdminSweepDeadWork_RecurringLineageStates(t *testing.T) {
 			name: "resumed after a park, then ended on its own",
 			rows: []sweepTaskRow{
 				{status: "dead_lettered", age: 120 * h, spawned: true, parked: true, parkWhy: "two consecutive dead-letters"},
-				{status: "success", age: 48 * h, spawned: true},
+				{status: "success", age: 48 * h, spawned: true, newChain: true},
 				{status: "success", age: 24 * h, spawned: true},
 			},
 		},
@@ -363,7 +374,7 @@ func TestAdminSweepDeadWork_RecurringLineageStates(t *testing.T) {
 			name: "resumed after a park, failing again",
 			rows: []sweepTaskRow{
 				{status: "dead_lettered", age: 120 * h, spawned: true, parked: true, parkWhy: "two consecutive dead-letters"},
-				{status: "success", age: 96 * h, spawned: true, runResult: "blocked"},
+				{status: "success", age: 96 * h, spawned: true, runResult: "blocked", newChain: true},
 				{status: "success", age: 72 * h, spawned: true, runResult: "blocked"},
 				{status: "success", age: 48 * h, spawned: true, runResult: "blocked"},
 				{status: "scheduled", age: h},
@@ -379,7 +390,7 @@ func TestAdminSweepDeadWork_RecurringLineageStates(t *testing.T) {
 				{status: "error", age: 72 * h, spawned: true},
 				{status: "error", age: 60 * h, spawned: true},
 				{status: "scheduled", age: 50 * h},
-				{status: "dead_lettered", age: 30 * h, spawned: true},
+				{status: "dead_lettered", age: 30 * h, spawned: true, newChain: true},
 				{status: "dead_lettered", age: 10 * h, spawned: true, parked: true, parkWhy: "two consecutive dead-letters"},
 			},
 			live: true, cancelled: 1,
@@ -442,6 +453,45 @@ func TestAdminSweepDeadWork_RecurringLineageStates(t *testing.T) {
 			},
 			live: true,
 		},
+		{
+			// The pause cancelled the next run; a clone then restarted the
+			// schedule as a new chain in the same lineage. The paused chain's
+			// failures are not the new chain's: counted, not flagged, so a
+			// sweep does not pause the fixed schedule before its first run.
+			name: "paused, then restarted by a clone into the same lineage",
+			rows: []sweepTaskRow{
+				{status: "error", age: 72 * h, spawned: true},
+				{status: "error", age: 48 * h, spawned: true},
+				{status: "error", age: 24 * h, spawned: true},
+				with(adminParked, "cancelled", 2*h),
+				{status: "scheduled", age: 10 * time.Minute, newChain: true},
+			},
+			live: true, clean: true, cancelled: 1,
+		},
+		{
+			name: "restarted by a clone that has failed since",
+			rows: []sweepTaskRow{
+				{status: "error", age: 72 * h, spawned: true},
+				{status: "error", age: 48 * h, spawned: true},
+				{status: "error", age: 24 * h, spawned: true},
+				with(adminParked, "cancelled", 6*h),
+				{status: "error", age: 5 * h, spawned: true, newChain: true},
+				{status: "scheduled", age: h},
+			},
+			live: true, cancelled: 1,
+		},
+		{
+			// A replay continues its own chain (the replayed row keeps its
+			// predecessor), so that chain's earlier failures still count.
+			name: "parked by the breaker, then replayed",
+			rows: []sweepTaskRow{
+				{status: "error", age: 96 * h, spawned: true},
+				{status: "error", age: 72 * h, spawned: true},
+				{status: "dead_lettered", age: 48 * h, spawned: true},
+				{status: "pending", age: 24 * h},
+			},
+			live: true, cancelled: 1,
+		},
 	}
 
 	lineages := make([]string, len(cases))
@@ -462,9 +512,9 @@ func TestAdminSweepDeadWork_RecurringLineageStates(t *testing.T) {
 	}
 	for i, tc := range cases {
 		c, listed := sweepCandidateByID(rep, lineages[i])
-		switch {
-		case listed != tc.live:
-			t.Errorf("%s: listed = %v, want %v; %+v", tc.name, listed, tc.live, c)
+		switch wantListed := tc.live && !tc.clean; {
+		case listed != wantListed:
+			t.Errorf("%s: listed = %v, want %v; %+v", tc.name, listed, wantListed, c)
 		case listed && c.Severity != SweepSeverityHigh:
 			t.Errorf("%s: severity = %q, want high; %+v", tc.name, c.Severity, c.Signals)
 		}
