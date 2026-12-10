@@ -190,9 +190,10 @@ If a launch stops partway, the Launchpad shows which step failed.
 already set up (the new chat, and its patrol if one was armed) so you can try
 again. **Open the chat** keeps the chat instead: once you have opened it, it is
 yours as it is, with anything the launch had already set up in it, and the
-Launchpad never removes it. Nor does it remove a chat that has messages in it,
-for example one you have written in from your Chat list in the meantime; it
-keeps that chat and says so. If the page reloads before you choose, the
+Launchpad never removes it. Nor does it remove a chat you have used in the
+meantime, for example from your Chat list: one you have written in, or one
+where you have set a patrol or timer yourself. It keeps that chat as it is,
+patrols included, and says so. If the page reloads before you choose, the
 Launchpad brings that screen back the next time you open it in the same tab.
 
 ### The Patrols page
@@ -235,7 +236,10 @@ do each run, pick a schedule and an approval mode, optionally give it a
 label, and press **Start patrol**. Under **Runs in**, **A new chat** makes a
 chat for the patrol, named after its label, and **An existing chat** adds the
 patrol to one of your chats, beside any patrols it already has (sealed chats
-are not offered). **Use guided setup** opens the Launchpad instead. With no
+are not offered). If the patrol cannot be started in a new chat, that chat is
+removed again, unless the patrol may have started there and that could not be
+checked or undone: then the chat is kept, and the page names it so you can
+look in its **Patrols & timers**. **Use guided setup** opens the Launchpad instead. With no
 patrols yet, the page offers **Set up your first patrol** (the Launchpad) and
 **Or write one yourself** (the form).
 

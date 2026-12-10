@@ -19,9 +19,10 @@ var updateContract = flag.Bool("update", false, "rewrite testdata/contracts/patr
 // (web/src/app/shared/lib/patrolScheduleRules.ts) so they can refuse a
 // schedule before a chat is created for it; its contract test requires the
 // browser to accept exactly the schedules recorded as accepted here, and to
-// refuse each other one for the recorded rule. A change to the rules changes
-// this file, and the web test fails until the browser keeps up. Regenerate
-// after changing the rules:
+// refuse each other one for the recorded rule. An accepted one also records
+// the cadence and zone it is stored as, which the browser's patrolAsStored
+// must predict. A change to the rules changes this file, and the web test
+// fails until the browser keeps up. Regenerate after changing the rules:
 //
 //	go test -tags fleet_host_executor ./internal/store -run TestPatrolScheduleRulesContract -update
 //
@@ -44,6 +45,10 @@ func TestPatrolScheduleRulesContract(t *testing.T) {
 		Accepted bool   `json:"accepted"`
 		Rule     string `json:"rule,omitempty"`
 		Error    string `json:"error,omitempty"`
+		// What an accepted schedule is stored as: a patrol read back
+		// carries these, not what was sent.
+		StoredCron     string `json:"stored_cron,omitempty"`
+		StoredTimezone string `json:"stored_timezone,omitempty"`
 	}
 	type contract struct {
 		MinIntervalMinutes float64 `json:"min_interval_minutes"`
@@ -89,6 +94,8 @@ func TestPatrolScheduleRulesContract(t *testing.T) {
 		{"a CRON_TZ prefix and a zone: the zone wins", "CRON_TZ=Europe/Madrid 0 9 * * *", "UTC", morning},
 		{"an unknown CRON_TZ prefix under a zone is ignored", "CRON_TZ=Mars/Olympus 0 9 * * *", "UTC", morning},
 		{"a CRON_TZ prefix and no zone", "TZ=Europe/Madrid 0 9 * * *", "", morning},
+		{"a CRON_TZ prefix with spaces around it", "  CRON_TZ=Europe/Madrid   0 9 * * *  ", "Europe/Madrid", morning},
+		{"a second CRON_TZ prefix stays in the schedule", "TZ=UTC TZ=Europe/Madrid 0 9 * * *", "UTC", morning},
 		{"a short gap the window never reaches (at midnight)", "0,10,20,30,40,50,56 0,2,4,6,8,10,12,14,16,18,20,22,23 * * *", "UTC", midnight},
 		{"01:00 and 01:58, far from a clock change", "0,58 1 * * *", "America/New_York", morning},
 		{"the last second of a year", "0 0 1 1 *", "UTC", lastSec},
@@ -153,8 +160,10 @@ func TestPatrolScheduleRulesContract(t *testing.T) {
 			t.Fatal(err)
 		}
 		e := entry{Name: c.name, Cron: c.cron, Timezone: c.tz, Now: c.now, Accepted: true}
-		if _, _, _, err := validateAndComputeNextCron(c.cron, c.tz, now); err != nil {
+		if spec, zone, _, err := validateAndComputeNextCron(c.cron, c.tz, now); err != nil {
 			e.Accepted, e.Rule, e.Error = false, patrolScheduleRule(t, err), err.Error()
+		} else {
+			e.StoredCron, e.StoredTimezone = spec, zone
 		}
 		got.Cases = append(got.Cases, e)
 	}

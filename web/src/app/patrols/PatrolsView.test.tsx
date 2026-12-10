@@ -17,6 +17,7 @@ vi.mock("@/app/lib/navigation", async (original) => ({
 const api = vi.hoisted(() => ({
   createSchedule: vi.fn(),
   deleteSchedule: vi.fn(),
+  listSchedules: vi.fn(),
   runScheduleNow: vi.fn(),
   setScheduleAction: vi.fn(),
   updateSchedule: vi.fn(),
@@ -90,6 +91,8 @@ beforeEach(() => {
   };
   createChat = () => new Response(JSON.stringify({ id: "new-chat" }), { status: 200 });
   for (const fn of Object.values(api)) fn.mockReset().mockResolvedValue({ schedule: { id: "pt-new" } });
+  // A chat's patrols, as GET …/schedules lists them: none.
+  api.listSchedules.mockResolvedValue({ schedules: [] });
   navigate.mockClear();
   openPatrolWizard.mockClear();
   wizard.open = false;
@@ -522,8 +525,9 @@ describe("starting a patrol from the page", () => {
     const [conversationId, body] = api.createSchedule.mock.calls[0];
     expect(conversationId).toBe("new-chat");
     expect(body).toMatchObject({ prompt: "Check delivery and flag anything under 90%.", approval_mode: "auto", auto_approve: true });
-    // A patrol in its own new chat is that chat's only one.
-    expect(body.allow_multiple).toBeUndefined();
+    // Added, never changing in place a patrol set in the new chat from
+    // another tab in the meantime.
+    expect(body.allow_multiple).toBe(true);
     // The form closes and the list is read again.
     await waitFor(() => expect(screen.queryByRole("button", { name: "Start patrol" })).toBeNull());
   });
@@ -574,6 +578,75 @@ describe("starting a patrol from the page", () => {
     expect(await screen.findByTestId("patrols-page-error")).toHaveTextContent("Schedules are full.");
     expect(calls.some((c) => c.method === "DELETE" && c.url === "/api/conversations/new-chat")).toBe(true);
     // The form stays, with what was typed, for another try.
+    expect(screen.getByRole("button", { name: "Start patrol" })).toBeInTheDocument();
+  });
+
+  it("a refused patrol armed nothing, so the chat is taken out without looking for one", async () => {
+    const { PatrolApiError } = await import("@/app/shared/lib/patrolApi");
+    api.createSchedule.mockRejectedValueOnce(new PatrolApiError("invalid chat schedule: over the cap", 400));
+    render(<Page startAdding />);
+    await waitFor(() => expect(screen.getAllByTestId("patrol-card")).toHaveLength(3));
+    await fillAndStart();
+    await screen.findByTestId("patrols-page-error");
+    await waitFor(() => expect(calls.some((c) => c.method === "DELETE" && c.url === "/api/conversations/new-chat")).toBe(true));
+    expect(api.listSchedules).not.toHaveBeenCalled();
+    expect(api.setScheduleAction).not.toHaveBeenCalled();
+  });
+
+  // The server may arm the patrol and the answer still never arrive: where
+  // chats are soft-deleted, deleting the chat alone would leave it armed.
+  it("a patrol armed although its answer was lost is cancelled before the chat is taken out", async () => {
+    api.createSchedule.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    api.listSchedules.mockResolvedValueOnce({ schedules: [{ id: "pt-lost", kind: "patrol", status: "active" }] });
+    const order: string[] = [];
+    api.setScheduleAction.mockImplementation(async (...args: unknown[]) => {
+      order.push(`cancel ${args.join(" ")}${calls.some((c) => c.method === "DELETE") ? " after the delete" : ""}`);
+      return {};
+    });
+    render(<Page startAdding />);
+    await waitFor(() => expect(screen.getAllByTestId("patrol-card")).toHaveLength(3));
+    await fillAndStart();
+    await screen.findByTestId("patrols-page-error");
+    await waitFor(() => expect(calls.some((c) => c.method === "DELETE" && c.url === "/api/conversations/new-chat")).toBe(true));
+    expect(api.listSchedules).toHaveBeenCalledWith("new-chat");
+    expect(order).toEqual(["cancel new-chat pt-lost cancel"]);
+  });
+
+  it("a server error on the arm request may have armed the patrol, so it is cancelled before the chat is taken out", async () => {
+    const { PatrolApiError } = await import("@/app/shared/lib/patrolApi");
+    api.createSchedule.mockRejectedValueOnce(new PatrolApiError("internal error", 500));
+    api.listSchedules.mockResolvedValueOnce({ schedules: [{ id: "pt-5xx", kind: "patrol", status: "active" }] });
+    api.setScheduleAction.mockResolvedValue({});
+    render(<Page startAdding />);
+    await waitFor(() => expect(screen.getAllByTestId("patrol-card")).toHaveLength(3));
+    await fillAndStart();
+    expect(await screen.findByTestId("patrols-page-error")).toHaveTextContent("internal error");
+    await waitFor(() => expect(calls.some((c) => c.method === "DELETE" && c.url === "/api/conversations/new-chat")).toBe(true));
+    expect(api.setScheduleAction).toHaveBeenCalledWith("new-chat", "pt-5xx", "cancel");
+  });
+
+  // Where chats are soft-deleted, deleting the chat would leave a patrol in it
+  // armed, out of sight: so the chat stays, and the person is told.
+  it.each([
+    ["its patrols cannot be read", () => api.listSchedules.mockRejectedValueOnce(new Error("Failed to fetch"))],
+    [
+      "its patrol cannot be cancelled",
+      () => {
+        api.listSchedules.mockResolvedValueOnce({ schedules: [{ id: "pt-lost", kind: "patrol", status: "active" }] });
+        api.setScheduleAction.mockRejectedValueOnce(new Error("Failed to fetch"));
+      },
+    ],
+  ] as const)("keeps the chat, and says which and why, when %s", async (_, arrange) => {
+    api.createSchedule.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    arrange();
+    render(<Page startAdding />);
+    await waitFor(() => expect(screen.getAllByTestId("patrol-card")).toHaveLength(3));
+    await fillAndStart();
+    expect(await screen.findByTestId("patrols-page-error")).toHaveTextContent(
+      "The patrol may have been armed in “Recurring Patrol”, but that couldn’t be checked or undone, so the chat was kept. Open it from your Chat list and look in Patrols & timers (More options → Patrol & schedule) to keep or remove it.",
+    );
+    expect(calls.some((c) => c.method === "DELETE")).toBe(false);
+    // The form stays for another try.
     expect(screen.getByRole("button", { name: "Start patrol" })).toBeInTheDocument();
   });
 

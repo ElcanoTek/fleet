@@ -63,12 +63,15 @@ type Opts = {
   // Holds the memory POST until this resolves.
   memoryPostGate?: Promise<void>;
   // The chat a rollback reads before it removes anything
-  // (GET /api/conversations/conv-9?limit=1): its messages, name and patrols.
+  // (GET /api/conversations/conv-9?limit=1): its messages and name; and its
+  // live patrols and timers (GET /api/conversations/conv-9/schedules).
   chatHistory?: unknown[];
   chatTitle?: string;
   chatSchedules?: unknown[];
   // How many of those reads fail before one works.
   chatReadFailures?: number;
+  // How many reads of the chat's schedules fail before one works.
+  scheduleReadFailures?: number;
   // Holds that read until this resolves.
   chatReadGate?: Promise<void>;
   // The chat is already gone: that read answers 404.
@@ -77,6 +80,12 @@ type Opts = {
   cancelGate?: Promise<void>;
   // The server refuses to arm the patrol with this 400 body.
   scheduleRefusal?: string;
+  // The server arms the patrol with this status, then answers it.
+  scheduleStatus?: number;
+  // The server arms the patrol, but its reply never arrives.
+  scheduleReplyLost?: boolean;
+  // The request to arm the patrol never gets an answer.
+  hangSchedule?: boolean;
 };
 
 function mockApi(opts: Opts = {}) {
@@ -184,7 +193,17 @@ function mockApi(opts: Opts = {}) {
     if (url.endsWith("/schedules") && method === "POST" && opts.scheduleRefusal) {
       return textResponse(opts.scheduleRefusal, 400);
     }
+    if (url.endsWith("/schedules") && method === "POST" && opts.hangSchedule) return new Promise(() => {});
+    if (url.endsWith("/schedules") && method === "POST" && opts.scheduleReplyLost) throw new TypeError("Failed to fetch");
+    if (url.endsWith("/schedules") && method === "POST" && opts.scheduleStatus) return textResponse("", opts.scheduleStatus);
     if (url.endsWith("/schedules") && method === "POST") return json({ schedule: { id: "s-1" } });
+    if (url === "/api/conversations/conv-9/schedules" && method === "GET") {
+      if ((opts.scheduleReadFailures ?? 0) > 0) {
+        opts.scheduleReadFailures = (opts.scheduleReadFailures ?? 0) - 1;
+        return textResponse("", 500);
+      }
+      return json({ schedules: opts.chatSchedules ?? [] });
+    }
     if (url === "/api/conversations/conv-9/schedules/s-1" && method === "PATCH" && opts.cancelGate) {
       await opts.cancelGate;
     }
@@ -819,7 +838,7 @@ describe("PatrolLaunchpad", () => {
   it("after a reload, an unfinished launch comes back on its error screen and is cleaned up on close", async () => {
     window.sessionStorage.setItem(recoveryItem(), JSON.stringify({ conversationId: "conv-9", scheduleId: "s-1" }));
     const onClose = vi.fn();
-    const calls = mockApi();
+    const calls = mockApi({ chatSchedules: [{ id: "s-1", kind: "patrol", status: "active" }] });
     render(<PatrolLaunchpad onClose={onClose} />);
     expect((await screen.findByRole("alert")).textContent).toContain("Your last launch didn’t finish");
     fireEvent.keyDown(document, { key: "Escape" });
@@ -959,7 +978,7 @@ describe("PatrolLaunchpad", () => {
     const gate = new Promise<void>((r) => (release = r));
     window.sessionStorage.setItem(recoveryItem(), JSON.stringify({ conversationId: "conv-9", scheduleId: "s-1" }));
     const onClose = vi.fn();
-    const calls = mockApi({ cancelGate: gate });
+    const calls = mockApi({ cancelGate: gate, chatSchedules: [{ id: "s-1", kind: "patrol", status: "active" }] });
     render(<PatrolLaunchpad onClose={onClose} />);
     await screen.findByRole("alert");
     const back = screen.getByRole("button", { name: "Back to the plan" });
@@ -1011,6 +1030,264 @@ describe("PatrolLaunchpad", () => {
         "“Reminder chat” has messages in it now, so it was kept. You’ll find it in your Chat list.",
       ),
     );
+  });
+
+  // ── A rollback cancels the launch's own patrol, even when its ID never
+  // arrived, and never one the person set (follow-up to QA #2102) ──
+
+  const armBody = (calls: Call[]) =>
+    calls.find((c) => c.url === "/api/conversations/conv-9/schedules" && c.method === "POST")?.body as Record<string, string>;
+  // A live patrol as the server lists it, made from the arm request's body.
+  const patrolFrom = (id: string, body: Record<string, string>, over: Record<string, unknown> = {}) => ({
+    id,
+    kind: "patrol",
+    status: "active",
+    title: body.title,
+    prompt: body.prompt,
+    cron: body.cron,
+    timezone: body.timezone,
+    ...over,
+  });
+  const theirsKept =
+    "“Deals & inbox patrol” now has a patrol or timer you set or changed yourself, so it was kept. You’ll find it in your Chat list.";
+  const theirsKeptOwnOn =
+    "“Deals & inbox patrol” now has a patrol or timer you set or changed yourself, so it was kept, and the patrol the launch armed is still on. Open the chat to pause it from the Patrol bar.";
+
+  it.each([
+    ["its reply was lost", { scheduleReplyLost: true }],
+    ["the server failed after arming it", { scheduleStatus: 500 }],
+  ] as const)("cancels the patrol the launch armed when %s, then deletes the chat", async (_, how) => {
+    const opts: Opts = { ...how };
+    const calls = mockApi(opts);
+    await walkToLaunch(calls);
+    fireEvent.click(screen.getByTestId("launchpad-launch"));
+    await screen.findByRole("alert");
+    // The chat is new: its patrol is added, never one set there meanwhile
+    // changed in place.
+    expect((armBody(calls) as Record<string, unknown>).allow_multiple).toBe(true);
+    // The server armed it; the wizard never learned its ID.
+    opts.chatSchedules = [patrolFrom("s-7", armBody(calls))];
+    fireEvent.click(screen.getByRole("button", { name: "Back to the plan" }));
+    await screen.findByTestId("launchpad-step-launch");
+    expect(cancels(calls).map((c) => [c.url, c.body])).toEqual([["/api/conversations/conv-9/schedules/s-7", { action: "cancel" }]]);
+    expect(calls.findIndex((c) => c.method === "DELETE")).toBeGreaterThan(calls.findIndex((c) => c.method === "PATCH"));
+    expect(deletes(calls)).toHaveLength(1);
+    expect(window.sessionStorage.getItem(recoveryItem())).toBeNull();
+  });
+
+  it("after a reload while arming, finds the patrol by what it sent and cancels it", async () => {
+    const calls = mockApi({ hangSchedule: true });
+    await walkToLaunch(calls);
+    fireEvent.click(screen.getByTestId("launchpad-launch"));
+    await waitFor(() => expect(armBody(calls)).toBeTruthy());
+    const body = armBody(calls);
+    // What it asked for is saved before the request goes out.
+    expect(JSON.parse(window.sessionStorage.getItem(recoveryItem()) ?? "{}")).toMatchObject({
+      conversationId: "conv-9",
+      scheduleId: "",
+      phase: "schedule",
+      armed: { title: body.title, prompt: body.prompt, cron: body.cron, timezone: body.timezone },
+    });
+    cleanup(); // the reload
+    const onClose = vi.fn();
+    const after = mockApi({ chatSchedules: [patrolFrom("s-7", body)] });
+    render(<PatrolLaunchpad onClose={onClose} />);
+    expect((await screen.findByRole("alert")).textContent).toContain("Your last launch didn’t finish");
+    fireEvent.keyDown(document, { key: "Escape" });
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(cancels(after).map((c) => c.url)).toEqual(["/api/conversations/conv-9/schedules/s-7"]);
+    expect(deletes(after)).toHaveLength(1);
+  });
+
+  // The server stores a custom cadence without its CRON_TZ= prefix (the
+  // patrol's zone is the one the launch sends), and lists it that way.
+  it("finds the patrol it armed with a CRON_TZ= prefixed cadence, as the server stores it", async () => {
+    window.sessionStorage.setItem(
+      progressItem(),
+      JSON.stringify({ step: "launch", goals: ["inbox"], cron: "CRON_TZ=Europe/Madrid 0 9 * * 1-5", timezone: "UTC" }),
+    );
+    const opts: Opts = { scheduleReplyLost: true };
+    const calls = mockApi(opts);
+    render(<PatrolLaunchpad onClose={() => {}} />);
+    fireEvent.click(await screen.findByTestId("launchpad-launch"));
+    await screen.findByRole("alert");
+    const body = armBody(calls);
+    expect(body).toMatchObject({ cron: "CRON_TZ=Europe/Madrid 0 9 * * 1-5", timezone: "UTC" });
+    opts.chatSchedules = [patrolFrom("s-7", body, { cron: "0 9 * * 1-5" })];
+    fireEvent.click(screen.getByRole("button", { name: "Back to the plan" }));
+    await screen.findByTestId("launchpad-step-launch");
+    expect(cancels(calls).map((c) => c.url)).toEqual(["/api/conversations/conv-9/schedules/s-7"]);
+    expect(deletes(calls)).toHaveLength(1);
+  });
+
+  it("keeps a chat with a patrol the person set in it by hand, cancels nothing, and does not call it the launch's", async () => {
+    // The launch failed before arming; meanwhile, from another tab, the
+    // person set a patrol of their own in the chat (no message written).
+    const onClose = vi.fn();
+    const opts: Opts = { tools: "fail" };
+    const calls = mockApi(opts);
+    await walkToLaunch(calls, onClose);
+    fireEvent.click(screen.getByTestId("launchpad-launch"));
+    expect((await screen.findByRole("alert")).textContent).toContain("tools down");
+    opts.chatSchedules = [
+      { id: "p-1", kind: "patrol", status: "active", title: "My check", prompt: "Look at the inbox.", cron: "0 9 * * *", timezone: "UTC" },
+    ];
+    fireEvent.keyDown(document, { key: "Escape" });
+    // Their patrol is on, and theirs to keep running: nothing tells them to
+    // pause it.
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toBe(theirsKept));
+    expect(onClose).not.toHaveBeenCalled();
+    expect(cancels(calls)).toHaveLength(0);
+    expect(deletes(calls)).toHaveLength(0);
+    expect(window.sessionStorage.getItem(recoveryItem())).toBeNull();
+    // Settled: the next close just closes.
+    fireEvent.keyDown(document, { key: "Escape" });
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(deletes(calls)).toHaveLength(0);
+  });
+
+  it("keeps a chat with a timer the person set in it, and says so without calling it a patrol", async () => {
+    const opts: Opts = { tools: "fail" };
+    const calls = mockApi(opts);
+    await walkToLaunch(calls);
+    fireEvent.click(screen.getByTestId("launchpad-launch"));
+    await screen.findByRole("alert");
+    opts.chatSchedules = [{ id: "t-1", kind: "timer", status: "active", title: "Nudge", prompt: "Remind me.", timezone: "UTC" }];
+    fireEvent.click(screen.getByRole("button", { name: "Back to the plan" }));
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toBe(theirsKept));
+    expect(cancels(calls)).toHaveLength(0);
+    expect(deletes(calls)).toHaveLength(0);
+  });
+
+  it("keeps a chat with messages and a patrol the person set, without telling them to pause theirs", async () => {
+    window.sessionStorage.setItem(recoveryItem(), JSON.stringify({ conversationId: "conv-9", scheduleId: "" }));
+    const calls = mockApi({
+      chatHistory: [{ id: 1, role: "user", type: "text", content: { text: "Watch the inbox." } }],
+      chatSchedules: [{ id: "p-1", kind: "patrol", status: "active", title: "My check", prompt: "Look.", cron: "0 9 * * *", timezone: "UTC" }],
+    });
+    render(<PatrolLaunchpad onClose={() => {}} />);
+    await screen.findByRole("alert");
+    fireEvent.click(screen.getByRole("button", { name: "Back to the plan" }));
+    await waitFor(() =>
+      expect(screen.getByRole("alert").textContent).toBe(
+        "“Deals & inbox patrol” has messages in it now, so it was kept. You’ll find it in your Chat list.",
+      ),
+    );
+    expect(cancels(calls)).toHaveLength(0);
+    expect(deletes(calls)).toHaveLength(0);
+  });
+
+  it("cancels the launch's patrol by its ID even when it was changed since, then deletes the chat", async () => {
+    // A reload while the first check was being started; the person then
+    // changed the patrol's cadence from the chat. The ID is the launch's.
+    const opts: Opts = {};
+    const calls = mockApi(opts);
+    await walkToLaunch(calls);
+    fireEvent.click(screen.getByTestId("launchpad-launch"));
+    await screen.findByTestId("launchpad-done");
+    const body = armBody(calls);
+    cleanup();
+    window.sessionStorage.setItem(
+      recoveryItem(),
+      JSON.stringify({
+        conversationId: "conv-9",
+        scheduleId: "s-1",
+        phase: "first-run",
+        armed: { title: body.title, prompt: body.prompt, cron: body.cron, timezone: body.timezone },
+      }),
+    );
+    const after = mockApi({ chatSchedules: [patrolFrom("s-1", body, { cron: "0 7 * * *" })] });
+    render(<PatrolLaunchpad onClose={() => {}} />);
+    await screen.findByRole("alert");
+    fireEvent.click(screen.getByRole("button", { name: "Back to the plan" }));
+    await screen.findByTestId("launchpad-step-launch");
+    expect(cancels(after).map((c) => c.url)).toEqual(["/api/conversations/conv-9/schedules/s-1"]);
+    expect(deletes(after)).toHaveLength(1);
+  });
+
+  it("keeps the chat when two patrols both look like the launch's, since it cannot tell which is its own", async () => {
+    const opts: Opts = { scheduleReplyLost: true };
+    const calls = mockApi(opts);
+    await walkToLaunch(calls);
+    fireEvent.click(screen.getByTestId("launchpad-launch"));
+    await screen.findByRole("alert");
+    const body = armBody(calls);
+    opts.chatSchedules = [patrolFrom("s-7", body), patrolFrom("s-8", body)];
+    fireEvent.click(screen.getByRole("button", { name: "Back to the plan" }));
+    // One of the two is the launch's, and it is on.
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toBe(theirsKeptOwnOn));
+    expect(cancels(calls)).toHaveLength(0);
+    expect(deletes(calls)).toHaveLength(0);
+  });
+
+  it("after a refused arm, looks for nothing: the same patrol set by hand keeps the chat", async () => {
+    const opts: Opts = { scheduleRefusal: "invalid chat schedule: over the cap" };
+    const calls = mockApi(opts);
+    await walkToLaunch(calls);
+    fireEvent.click(screen.getByTestId("launchpad-launch"));
+    await screen.findByRole("alert");
+    // A refusal armed nothing, so there is nothing of the launch's to find.
+    expect(JSON.parse(window.sessionStorage.getItem(recoveryItem()) ?? "{}").armed).toBeUndefined();
+    // The person then set the very same patrol in the chat by hand.
+    opts.chatSchedules = [patrolFrom("p-1", armBody(calls))];
+    fireEvent.click(screen.getByRole("button", { name: "Back to the plan" }));
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toBe(theirsKept));
+    expect(cancels(calls)).toHaveLength(0);
+    expect(deletes(calls)).toHaveLength(0);
+  });
+
+  it("with only the ID saved, cancels that schedule whatever it has become, then deletes the chat", async () => {
+    // Saved by an older build: the ID, nothing of what it sent.
+    window.sessionStorage.setItem(recoveryItem(), JSON.stringify({ conversationId: "conv-9", scheduleId: "s-1" }));
+    const calls = mockApi({ chatSchedules: [{ id: "s-1", kind: "timer", status: "active", duration_seconds: 600 }] });
+    render(<PatrolLaunchpad onClose={() => {}} />);
+    await screen.findByRole("alert");
+    fireEvent.click(screen.getByRole("button", { name: "Back to the plan" }));
+    await screen.findByTestId("launchpad-step-launch");
+    expect(cancels(calls).map((c) => c.url)).toEqual(["/api/conversations/conv-9/schedules/s-1"]);
+    expect(deletes(calls)).toHaveLength(1);
+  });
+
+  it("does not cancel a launch patrol that is already off; it deletes the chat", async () => {
+    window.sessionStorage.setItem(recoveryItem(), JSON.stringify({ conversationId: "conv-9", scheduleId: "s-1" }));
+    const onClose = vi.fn();
+    // The list holds live schedules only; one that is off never counts,
+    // whoever stopped it.
+    const calls = mockApi({ chatSchedules: [{ id: "s-1", kind: "patrol", status: "cancelled" }, { id: "p-2", kind: "patrol", status: "completed" }] });
+    render(<PatrolLaunchpad onClose={onClose} />);
+    await screen.findByRole("alert");
+    fireEvent.keyDown(document, { key: "Escape" });
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(cancels(calls)).toHaveLength(0);
+    expect(deletes(calls)).toHaveLength(1);
+  });
+
+  it("says the patrol may still be on when a launch whose reply was lost cannot read the chat", async () => {
+    const opts: Opts = { scheduleReplyLost: true };
+    const calls = mockApi(opts);
+    await walkToLaunch(calls);
+    fireEvent.click(screen.getByTestId("launchpad-launch"));
+    await screen.findByRole("alert");
+    opts.chatReadFailures = 1;
+    fireEvent.click(screen.getByRole("button", { name: "Back to the plan" }));
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("Couldn’t stop the half-launched patrol."));
+    expect(cancels(calls)).toHaveLength(0);
+    expect(deletes(calls)).toHaveLength(0);
+  });
+
+  it("does not delete a chat whose patrols it could not read, and tries again on the next close", async () => {
+    const onClose = vi.fn();
+    const calls = mockApi({ tools: "fail", scheduleReadFailures: 1 });
+    await walkToLaunch(calls, onClose);
+    fireEvent.click(screen.getByTestId("launchpad-launch"));
+    await screen.findByRole("alert");
+    fireEvent.keyDown(document, { key: "Escape" });
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("Couldn’t remove the half-created patrol chat"));
+    expect(onClose).not.toHaveBeenCalled();
+    expect(deletes(calls)).toHaveLength(0);
+    fireEvent.keyDown(document, { key: "Escape" });
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(deletes(calls)).toHaveLength(1);
   });
 
   it("names an unnamed patrol 'My patrol' on the success screen, as it is saved", async () => {

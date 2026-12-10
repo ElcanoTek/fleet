@@ -225,13 +225,25 @@ the redesign needed.
   person who set a patrol up can run, pause, edit or remove it (the server's
   rule), and its instructions are sent only to them.
 - **Starting one.** **New patrol** opens a form: **Runs in** a new chat
-  (made and named for the patrol, and taken back out if the patrol cannot be
-  armed) or an existing chat (added beside the patrols already there; a
-  sealed chat is not offered), then the task, the schedule, the approval mode
-  and a label. **Use guided setup** opens the wizard
+  (made and named for the patrol) or an existing chat (a sealed chat is not
+  offered), then the task, the schedule, the approval mode and a label. The
+  patrol is always added beside any already in the chat (`allow_multiple`),
+  never changing one in place, including one set from another tab in a new
+  chat before the request lands. **Use guided setup** opens the wizard
   ([PATROL-LAUNCHPAD.md](PATROL-LAUNCHPAD.md)). With no patrols the page
   offers **Set up your first patrol** (the wizard) and **Or write one
   yourself** (the form). "Could not load" is never shown as "you have none".
+  - **A new chat whose patrol cannot be armed** is taken back out, so a retry
+    leaves no empty chat behind. A refusal (a 4xx) armed nothing, and the chat
+    is deleted. Any other failure (no answer, a 5xx) may have come after the
+    patrol was armed, so the form first lists the chat's schedules and cancels
+    every active or paused one: the chat was made by this start a moment
+    before, so what is on in it is taken for this start's. The chat is deleted
+    only when that list was read and every cancel went through. Otherwise it
+    is kept, and the page says, by the chat's name, that the patrol may have
+    been armed in it and could not be checked or undone, and to look in
+    **Patrols & timers** there; where chats are soft-deleted, deleting it
+    would have left that patrol armed until it next fired.
 
 ### Customize
 
