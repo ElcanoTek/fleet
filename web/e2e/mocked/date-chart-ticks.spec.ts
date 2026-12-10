@@ -156,7 +156,8 @@ async function expectTicksReadable(chart: Locator, what: string) {
 }
 
 // expectTip checks the open tooltip names the slot's date (a day in full, in
-// the interface language, or `title`) and the expected figure or "No
+// the interface language, its weekday capitalised as the tooltip's first
+// word: "Lun, 30 nov 2026"; or `title`) and the expected figure or "No
 // usage", lies inside the viewport, and sits beside its column: over it
 // horizontally, above or below its plot, never on it.
 async function expectTip(page: Page, lang: string, chart: Locator, slot: string, contains: string, title?: string) {
@@ -164,13 +165,12 @@ async function expectTip(page: Page, lang: string, chart: Locator, slot: string,
   await expect(tip).toBeVisible();
   const want =
     title ??
-    (await page.evaluate(
-      ([l, s]) =>
-        new Intl.DateTimeFormat(l, { weekday: "short", day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }).format(
-          Date.parse(`${s}T00:00:00Z`),
-        ),
-      [lang, slot],
-    ));
+    (await page.evaluate(([l, s]) => {
+      const day = new Intl.DateTimeFormat(l, { weekday: "short", day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }).format(
+        Date.parse(`${s}T00:00:00Z`),
+      );
+      return day.charAt(0).toLocaleUpperCase(l) + day.slice(1);
+    }, [lang, slot]));
   await expect(tip.locator(".chart-tip-title")).toHaveText(want);
   await expect(tip.getByTestId("chart-tip-body")).toContainText(contains);
   // Past its open animation (a zoom from 95%), then inside the viewport.

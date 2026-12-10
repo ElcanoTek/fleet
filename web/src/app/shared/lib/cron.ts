@@ -1,26 +1,20 @@
-import { t as tr } from "@/app/lib/i18n";
+import { formatDate, t as tr } from "@/app/lib/i18n";
 import { getLanguage } from "@/app/lib/i18n";
 // Cron expression → human-readable description. Ported verbatim (logic-for-
 // logic) from moc's assets/js/utils.js. Translates a 5-field cron expression
 // into plain English so users can verify a schedule without leaving the form.
 // Returns "" for inputs it cannot describe so callers can simply hide the line.
 
-const CRON_MONTHS = [
-  "",
-  tr("January"),
-  tr("February"),
-  tr("March"),
-  tr("April"),
-  tr("May"),
-  tr("June"),
-  tr("July"),
-  tr("August"),
-  tr("September"),
-  tr("October"),
-  tr("November"),
-  tr("December"),
-];
-const CRON_DAYS = [tr("Sunday"), tr("Monday"), tr("Tuesday"), tr("Wednesday"), tr("Thursday"), tr("Friday"), tr("Saturday")];
+// Weekday and month names as the language writes them inside a sentence,
+// which is where every description below puts them: after its time ("At
+// 09:00, Monday through Friday"), never first. Intl knows how each language
+// writes them there: "Monday" and "January" in English, "lunes" and "enero"
+// in Spanish, "segunda-feira" and "janeiro" in Portuguese. The catalog's
+// "Monday" is the name standing on its own, as a day button's label, so it
+// starts with a capital in every language ("Lunes") and is not for use here.
+// 1 January 2023 was a Sunday, so 1 + d January 2023 falls on weekday d.
+const CRON_MONTHS = ["", ...Array.from({ length: 12 }, (_, m) => formatDate(Date.UTC(2023, m, 1), { month: "long", timeZone: "UTC" }))];
+const CRON_DAYS = Array.from({ length: 7 }, (_, d) => formatDate(Date.UTC(2023, 0, 1 + d), { weekday: "long", timeZone: "UTC" }));
 const CRON_MONTH_NAMES: Record<string, number> = {
   JAN: 1, FEB: 2, MAR: 3, APR: 4, MAY: 5, JUN: 6, JUL: 7, AUG: 8, SEP: 9, OCT: 10, NOV: 11, DEC: 12,
 };

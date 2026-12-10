@@ -121,3 +121,17 @@ export function formatFixed(value: number, digits: number): string {
 export function formatDate(value: Date | number, options?: Intl.DateTimeFormatOptions): string {
   return new Intl.DateTimeFormat(language, options).format(value);
 }
+
+/**
+ * sentenceStart gives text that starts a label of its own the capital its
+ * first word takes there. Intl writes weekday and month names as the
+ * language does inside a sentence: "Monday" in English, but "lunes" and
+ * "segunda-feira" in Spanish and Portuguese, which capitalise one only where
+ * it starts the text. So a date that opens a heading, a list item or a
+ * tooltip ("Lunes, 14 dic") goes through here, and one inside a sentence
+ * ("Próxima ejecución lun, 14 dic") does not. An English date already
+ * starts with one.
+ */
+export function sentenceStart(text: string): string {
+  return text.charAt(0).toLocaleUpperCase(language) + text.slice(1);
+}

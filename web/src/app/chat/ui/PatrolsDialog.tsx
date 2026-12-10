@@ -1,4 +1,4 @@
-import { t as tr } from "@/app/lib/i18n";
+import { getLanguage, t as tr } from "@/app/lib/i18n";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Icon } from "./Icon";
@@ -126,14 +126,16 @@ function formStartFor(sc: ChatSchedule | undefined): FormStart {
 }
 
 // `deadlineSec`: a running timer's own next_run_at, when the edit keeps it.
-function formatRunOnce(seconds: number, deadlineSec?: number): string {
+// In the interface language, like the rest of the line ("Se ejecuta una vez ·
+// lun, 9:05": the weekday continues the line, so it stays lower case there).
+export function formatRunOnce(seconds: number, deadlineSec?: number): string {
   const at = new Date(deadlineSec ? deadlineSec * 1000 : Date.now() + seconds * 1000);
-  const time = at.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+  const time = at.toLocaleTimeString(getLanguage(), { hour: "numeric", minute: "2-digit" });
   const sameDay = at.toDateString() === new Date().toDateString();
   return sameDay
     ? tr("Runs once · today at {0}", [time])
     : tr("Runs once · {0}", [
-        at.toLocaleString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" }),
+        at.toLocaleString(getLanguage(), { weekday: "short", hour: "numeric", minute: "2-digit" }),
       ]);
 }
 

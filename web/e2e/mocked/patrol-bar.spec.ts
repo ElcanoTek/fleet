@@ -555,5 +555,69 @@ test.describe("a patrol in another time zone", () => {
       }
       expect(problems).toEqual([]);
     });
+
+    // A run's time is in the interface language, so it is as long as the
+    // language makes it ("15 de set. 08:00"): it stays on one line, every
+    // run's text starts at the same place, and the text keeps room to be
+    // read on a phone (about 110px at 320px wide; the longest Portuguese
+    // date takes 8px of it, so 96px is the floor).
+    test(`${lang.code}: a patrol's recent runs keep each time on one line at every width`, async ({ page }) => {
+      const runs = [
+        { at: nowSec - 3600, trigger: "schedule", outcome: "queued", run_number: 7 },
+        { at: nowSec - 3 * 86_400, trigger: "schedule", outcome: "queued", run_number: 6 },
+        { at: nowSec - 50 * 86_400, trigger: "manual", outcome: "queued", run_number: 5 },
+      ];
+      await page.clock.setFixedTime(NOW);
+      await mockChatBoot(page, { conversations: [{ id: "conv-patrol", title: "Northpeak Campaign Watch" }] });
+      const brief = { ...PRAGUE, conversation_title: "Northpeak Campaign Watch", approval_mode: "auto", mine: true, owns_chat: true };
+      await page.route("**/api/patrols", (r: Route) => r.fulfill({ json: { patrols: [brief] } }));
+      await page.route(`**/api/patrols/${PRAGUE.id}`, (r: Route) => r.fulfill({ json: { patrol: brief, runs } }));
+
+      const problems: string[] = [];
+      for (const width of [320, 390, 768, 1280]) {
+        await page.setViewportSize({ width, height: 900 });
+        await page.goto(`/patrols?lang=${lang.code}`);
+        const card = page.locator(`[data-patrol-id="${PRAGUE.id}"]`);
+        await card.locator("button[aria-expanded]").first().click();
+        const when = card.getByTestId("patrol-run-when");
+        await expect(when).toHaveCount(3, { timeout: 15_000 });
+        // Today, a weekday this week (capitalised: it starts the line), a date.
+        const want = await page.evaluate(
+          ([l, at]) => {
+            const time = (s: number) => new Date(s * 1000).toLocaleTimeString(l, { hour: "2-digit", minute: "2-digit", hour12: false });
+            const day = new Date(at[1] * 1000).toLocaleDateString(l, { weekday: "short" });
+            return [
+              `${{ en: "Today", es: "Hoy", pt: "Hoje" }[l as "en"]} ${time(at[0])}`,
+              `${day.charAt(0).toLocaleUpperCase(l) + day.slice(1)} ${time(at[1])}`,
+              `${new Date(at[2] * 1000).toLocaleDateString(l, { month: "short", day: "numeric" })} ${time(at[2])}`,
+            ];
+          },
+          [lang.code, runs.map((r) => r.at)] as const,
+        );
+        await expect(when).toHaveText(want);
+        const found = await card.getByTestId("patrol-runs").evaluate((list) => {
+          const out: string[] = [];
+          const vw = document.documentElement.clientWidth;
+          if (document.documentElement.scrollWidth > vw + 1) out.push("the page scrolls sideways");
+          const starts = new Set<number>();
+          for (const li of Array.from(list.children) as HTMLElement[]) {
+            const time = li.querySelector<HTMLElement>('[data-testid="patrol-run-when"]')!;
+            const text = time.nextElementSibling as HTMLElement;
+            const range = document.createRange();
+            range.selectNodeContents(time);
+            const lines = new Set(Array.from(range.getClientRects()).map((r) => Math.round(r.top))).size;
+            if (lines !== 1) out.push(`"${time.textContent}" takes ${lines} lines`);
+            if (time.getBoundingClientRect().right > text.getBoundingClientRect().left) out.push(`"${time.textContent}" runs into its text`);
+            if (li.getBoundingClientRect().right > vw + 1) out.push(`"${li.textContent}" is past the window`);
+            if (text.getBoundingClientRect().width < 96) out.push(`"${text.textContent}" is squeezed to ${Math.round(text.getBoundingClientRect().width)}px`);
+            starts.add(Math.round(text.getBoundingClientRect().left));
+          }
+          if (starts.size !== 1) out.push(`the runs' text starts at ${[...starts].join(", ")}px`);
+          return out;
+        });
+        for (const p of found) problems.push(`${width}px: ${p}`);
+      }
+      expect(problems).toEqual([]);
+    });
   }
 });

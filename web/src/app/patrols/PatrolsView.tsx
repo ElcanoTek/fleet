@@ -1,4 +1,4 @@
-import { t as tr } from "@/app/lib/i18n";
+import { getLanguage, sentenceStart, t as tr } from "@/app/lib/i18n";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ChatSchedule, ConversationApprovalMode } from "@/app/chat/ui/history";
 import { AutonomousRiskModal } from "@/app/chat/ui/AutonomousRiskModal";
@@ -89,18 +89,20 @@ function runText(run: PatrolRun): string {
   return tr("Stopped: the chat was no longer available");
 }
 
-/** "Today 08:00", "Wed 08:00", "Mar 3 08:00": when a run fired, in the reader's own time. */
-function runWhen(at: number, now: Date): string {
+/** "Today 08:00", "Wed 08:00", "Mar 3 08:00": when a run fired, in the reader's
+ *  own time and the interface language ("Mié 08:00": it starts its line, so a
+ *  weekday takes a capital). */
+export function runWhen(at: number, now: Date): string {
   const d = new Date(at * 1000);
-  const time = d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", hour12: false });
+  const time = d.toLocaleTimeString(getLanguage(), { hour: "2-digit", minute: "2-digit", hour12: false });
   const days = Math.round(
     (new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime() -
       new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()) /
       86_400_000,
   );
   if (days === 0) return `${tr("Today")} ${time}`;
-  if (days > 0 && days < 7) return `${d.toLocaleDateString(undefined, { weekday: "short" })} ${time}`;
-  return `${d.toLocaleDateString(undefined, { month: "short", day: "numeric" })} ${time}`;
+  if (days > 0 && days < 7) return `${sentenceStart(d.toLocaleDateString(getLanguage(), { weekday: "short" }))} ${time}`;
+  return `${d.toLocaleDateString(getLanguage(), { month: "short", day: "numeric" })} ${time}`;
 }
 
 /** The pieces of the line under a patrol's name: its rhythm (with its zone
@@ -471,9 +473,15 @@ function PatrolCard({
               ) : (detail?.runs.length ?? 0) === 0 ? (
                 <p className="m-0 text-[0.8rem] text-[var(--color-text-muted)]">{tr("No runs yet.")}</p>
               ) : (
-                <ul className="m-0 grid list-none gap-1.5 p-0" data-testid="patrol-runs">
+                // One time column for every run (subgrid): 6.5rem, or as wide
+                // as the longest time if that is wider ("17 de dez. 08:00"),
+                // so a time stays on one line and the runs still line up.
+                <ul
+                  className="m-0 grid list-none grid-cols-[auto_minmax(6.5rem,max-content)_minmax(0,1fr)] gap-x-2.5 gap-y-1.5 p-0"
+                  data-testid="patrol-runs"
+                >
                   {detail?.runs.slice(0, 5).map((run, i) => (
-                    <li key={`${run.at}-${i}`} className="flex min-w-0 items-baseline gap-2.5 text-[0.8rem]">
+                    <li key={`${run.at}-${i}`} className="col-span-full grid grid-cols-subgrid items-baseline text-[0.8rem]">
                       <span
                         aria-hidden="true"
                         className={[
@@ -481,7 +489,10 @@ function PatrolCard({
                           run.outcome === "queued" ? "bg-[var(--color-state-ok)]" : "bg-[var(--color-warning)]",
                         ].join(" ")}
                       />
-                      <span className="w-[6.5rem] shrink-0 font-[family-name:var(--font-code)] text-[0.72rem] text-[var(--color-text-muted)]">
+                      <span
+                        className="whitespace-nowrap font-[family-name:var(--font-code)] text-[0.72rem] text-[var(--color-text-muted)]"
+                        data-testid="patrol-run-when"
+                      >
                         {runWhen(run.at, nowDate)}
                       </span>
                       <span className="min-w-0 text-[var(--color-text-secondary)]">{runText(run)}</span>

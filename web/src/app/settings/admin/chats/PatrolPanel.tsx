@@ -1,4 +1,4 @@
-import { t as tr } from "@/app/lib/i18n";
+import { sentenceStart, t as tr } from "@/app/lib/i18n";
 // A patrol on Settings → Admin → Chats (ADR-0115): pause or resume it, edit
 // its instructions (compare-and-swap on the prompt's sha256, with a diff
 // before saving), or change its schedule (compare-and-swap on def_version,
@@ -273,8 +273,9 @@ function ScheduleEditor({
               : tr("No changes yet. Next runs:")}
           </p>
           <ul className="m-0 mt-1 list-none p-0 font-mono text-[0.72rem] text-[var(--color-text-secondary)]">
+            {/* Each run on a line of its own, so its weekday takes a capital ("Lun, …"). */}
             {current.runs.map((r) => (
-              <li key={r}>{formatRunTime(r, current.timezone)}</li>
+              <li key={r}>{sentenceStart(formatRunTime(r, current.timezone))}</li>
             ))}
           </ul>
           {patrol.status !== "active" ? (
