@@ -43,6 +43,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/ElcanoTek/fleet/internal/identity"
 	"github.com/ElcanoTek/fleet/internal/logging"
 	"github.com/ElcanoTek/fleet/internal/notify"
 	"github.com/ElcanoTek/fleet/internal/safe"
@@ -213,12 +214,17 @@ func (e *Enforcer) spendFor(ctx context.Context, cache spendCache, groupBy strin
 			}
 		}
 		for _, r := range append(taskRows, chatRows...) {
-			agg := buckets[r.Key]
+			// A user row is summed under its person's account key, so spend a
+			// meter holds under other capitals counts toward the account's
+			// budget (models.UsageBucketKey). principalID is looked up as
+			// stored: a user budget is saved under the account's email.
+			k := models.UsageBucketKey(groupBy, r.Key)
+			agg := buckets[k]
 			// Task rows carry TaskCostUSD, chat rows ChatCostUSD; summing both
 			// fields per row is source-agnostic and never double-counts.
 			agg[0] += r.TaskCostUSD + r.ChatCostUSD
 			agg[1] += float64(r.PromptTokens + r.CompletionTokens)
-			buckets[r.Key] = agg
+			buckets[k] = agg
 		}
 		cache[key] = buckets
 	}
@@ -257,7 +263,11 @@ func (e *Enforcer) CheckCreate(ctx context.Context, p models.BudgetPrincipals) e
 	if e == nil {
 		return nil
 	}
-	user := strings.TrimSpace(p.User)
+	// The user is matched as accounts are keyed: a user budget's principal is
+	// the account's email (ResolvePrincipal), and a create can name its user
+	// in other capitals (a chat a webhook trigger started runs as its
+	// notify_user).
+	user := identity.NormalizeEmail(p.User)
 	key := strings.TrimSpace(p.Key)
 	if user == "" && key == "" {
 		return nil

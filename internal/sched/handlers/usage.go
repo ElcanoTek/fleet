@@ -138,7 +138,7 @@ func (h *Handlers) GetUsageReport(w http.ResponseWriter, r *http.Request) {
 		sources = append(sources, "chat")
 	}
 
-	report := mergeUsage(taskRows, chatRows)
+	report := mergeUsage(groupBy, taskRows, chatRows)
 	h.labelUsageBuckets(ctx, groupBy, report)
 	sortUsageBuckets(report, groupBy)
 
@@ -211,11 +211,13 @@ func csvWindowStamp(from, to time.Time) string {
 }
 
 // mergeUsage folds the two meters' rows into one bucket list keyed on the
-// group value. Chat rows carry their spend in CostUSD/ChatCostUSD and the
-// chat-only CachedTokens; task rows carry TaskCostUSD/TaskIterations. Neither
-// side's subtotal is ever recomputed from the other — they are summed as
-// recorded.
-func mergeUsage(taskRows, chatRows []models.UsageBucket) []models.UsageBucket {
+// group value — for group_by=user the person's account key
+// (models.UsageBucketKey), so one person is one row whatever capitals a meter
+// stored their email in. Chat rows carry their spend in CostUSD/ChatCostUSD
+// and the chat-only CachedTokens; task rows carry TaskCostUSD/TaskIterations.
+// Neither side's subtotal is ever recomputed from the other — they are summed
+// as recorded.
+func mergeUsage(groupBy string, taskRows, chatRows []models.UsageBucket) []models.UsageBucket {
 	byKey := map[string]*models.UsageBucket{}
 	order := []string{}
 	get := func(key string) *models.UsageBucket {
@@ -228,7 +230,7 @@ func mergeUsage(taskRows, chatRows []models.UsageBucket) []models.UsageBucket {
 		return b
 	}
 	for _, r := range taskRows {
-		b := get(r.Key)
+		b := get(models.UsageBucketKey(groupBy, r.Key))
 		b.TaskCostUSD += r.TaskCostUSD
 		b.TaskIterations += r.TaskIterations
 		b.CostUSD += r.TaskCostUSD
@@ -236,7 +238,7 @@ func mergeUsage(taskRows, chatRows []models.UsageBucket) []models.UsageBucket {
 		b.CompletionTokens += r.CompletionTokens
 	}
 	for _, r := range chatRows {
-		b := get(r.Key)
+		b := get(models.UsageBucketKey(groupBy, r.Key))
 		b.ChatCostUSD += r.ChatCostUSD
 		b.ChatTurns += r.ChatTurns
 		b.CostUSD += r.ChatCostUSD

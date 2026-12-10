@@ -420,7 +420,12 @@ func PreviewChatScheduleCron(cronExpr, tz string, now time.Time, n int) (spec, z
 // !in.AllowMultiple, an existing active or paused recurring patrol on the same
 // conversation is updated in place so changing a patrol's cadence or prompt
 // never leaves duplicate patrols running.
+//
+// The schedule's person is stored as accounts are keyed (normalizeEmail),
+// whatever form the caller passes, and the chat's owner as the chat stores
+// its owner: its runs are that person's turns, spend and patrols list.
 func (s *Store) CreateChatSchedule(ctx context.Context, in ChatScheduleInput) (*ChatSchedule, error) {
+	in.UserEmail = normalizeEmail(in.UserEmail)
 	now := time.Now()
 	nowUnix := now.Unix()
 
@@ -474,8 +479,19 @@ func (s *Store) CreateChatSchedule(ctx context.Context, in ChatScheduleInput) (*
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	if _, err := s.lockAndVerifyOwnedOrMultiplayerTx(ctx, tx, in.UserEmail, in.ConversationID); err != nil {
+	owner, err := s.lockAndVerifyOwnedOrMultiplayerTx(ctx, tx, in.UserEmail, in.ConversationID)
+	if err != nil {
 		return nil, err
+	}
+	// The owner's schedule names the owner as the chat stores it. That is the
+	// account's key for every chat except one migration 0218 left in the form
+	// a webhook bundle wrote (an owner with a non-ASCII character, or with no
+	// account older than the chat); there a turn runs as that form and the
+	// chat's other rows carry it too, the patrol updated in place below is
+	// found by it, and the patrol is not listed for an account the chat is
+	// not given to.
+	if normalizeEmail(owner) == in.UserEmail {
+		in.UserEmail = owner
 	}
 	if archived, err := conversationArchivedTx(ctx, tx, in.ConversationID); err != nil {
 		return nil, err

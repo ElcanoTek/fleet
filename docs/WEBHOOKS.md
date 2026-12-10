@@ -48,7 +48,7 @@ SLACK_SIGNING_SECRET=…
 | Field | Required | Notes |
 |-------|----------|-------|
 | `slug` | yes | URL-safe, unique within the manifest. Forms the path segment. |
-| `notify_user` | yes | Email whose conversation store the trigger writes to. Determines whose memories/MCP opt-ins/history apply. |
+| `notify_user` | yes | Email whose conversation store the trigger writes to. Determines whose memories/MCP opt-ins/history apply. Keyed as accounts are: trimmed and lower-cased, so `Alice@Example.com` is the `alice@example.com` account (its chat list, usage row and user budgets). |
 | `hmac_secret_env` **or** `token_secret_env` | one | HMAC (GitHub-style) *or* Slack v0 signing secret — set exactly one. |
 | `hmac_header` | no | Signature header for HMAC triggers. Default `X-Hub-Signature-256`. |
 | `persona` | no | Persona for the conversation. Defaults to the server persona default. |

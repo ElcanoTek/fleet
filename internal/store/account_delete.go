@@ -369,8 +369,9 @@ func (s *Store) SweepDeletedAccountRows(ctx context.Context) (int64, error) {
 	}
 	// A participant's rows in someone else's chat: the address is compared
 	// with the chat owner's in the normalizer's form on both sides (a chat a
-	// webhook started stores its owner as configured), so the owner's own
-	// rows are never taken for a participant's.
+	// webhook started before migration 0218 may still hold its owner in the
+	// form its bundle wrote it), so the owner's own rows are never taken for a
+	// participant's.
 	//
 	// Only live rows are read — a waiting message, a pending card, a live
 	// schedule: what a later account would meet. Finished ones are the chat's

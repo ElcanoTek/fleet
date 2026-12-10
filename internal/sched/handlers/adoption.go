@@ -209,11 +209,13 @@ func buildAdoptionReport(
 		dayIdx[d] = i
 	}
 
-	// Rows are merged on the account's email key (identity.NormalizeEmail): a
-	// meter can store one person's email in other capitals (a webhook
-	// trigger's notify_user is kept as the bundle writes it), and one person
-	// must be one row, one headcount and one seat. Account ids and the empty
-	// user are unchanged by it.
+	// Rows are merged on the account's email key (identity.NormalizeEmail,
+	// as models.UsageBucketKey keys the usage report and the budgets): a
+	// meter can hold one person's email in other capitals (a webhook
+	// trigger's chat once stored its notify_user as the bundle wrote it, and
+	// migration 0218 leaves a value with a non-ASCII character as it is), and
+	// one person must be one row, one headcount and one seat. Account ids and
+	// the empty user are unchanged by it.
 	users := map[string]*adoptionAccum{}
 	get := func(user string) *adoptionAccum {
 		if a, ok := users[user]; ok {
