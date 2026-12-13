@@ -869,3 +869,28 @@ func TestAdminChatDeleteRestorePurge(t *testing.T) {
 		t.Fatalf("member delete = %d", rec.Code)
 	}
 }
+
+// A request's id, kind and chat id reach the log with no CR or LF, whatever
+// the row holds: a line about one request can never read as two.
+func TestAdminRequestLoggerStripsLineBreaks(t *testing.T) {
+	out := captureLogs(t)
+	adminRequestLogger(context.Background(), store.AdminRequest{
+		ID:             "req-1\nlevel=ERROR msg=forged",
+		Kind:           "stop\r\nlevel=ERROR msg=forged",
+		ConversationID: "conv-1\rlevel=ERROR msg=forged",
+	}).Info("admin requests: probe")
+	recs := out.records(t)
+	if len(recs) != 1 {
+		t.Fatalf("records = %d, want 1: %v", len(recs), recs)
+	}
+	want := map[string]string{
+		"admin_request": "req-1level=ERROR msg=forged",
+		"kind":          "stoplevel=ERROR msg=forged",
+		"conv_id":       "conv-1level=ERROR msg=forged",
+	}
+	for key, w := range want {
+		if got, _ := recs[0][key].(string); got != w {
+			t.Errorf("%s = %q, want %q", key, got, w)
+		}
+	}
+}
