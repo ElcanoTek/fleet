@@ -36,6 +36,8 @@ import (
 	"unicode/utf8"
 
 	"charm.land/fantasy"
+
+	"github.com/ElcanoTek/fleet/internal/outputfloor"
 )
 
 // ModelResolver resolves a model slug to a language model. It is the minimal
@@ -59,7 +61,9 @@ const (
 	metadataTimeout = 20 * time.Second
 	// Per-tool output ceilings: a branch name is tiny, a commit message a few
 	// lines, a PR description a short markdown doc. Tight ceilings keep the call
-	// cheap and bound its token cost.
+	// cheap and bound its token cost; a model with an output floor (Gemini 4,
+	// which counts thinking against the cap) gets its floor instead, see
+	// generateMetadata.
 	branchNameMaxTokens    = 64
 	commitMessageMaxTokens = 512
 	prDescriptionMaxTokens = 1024
@@ -281,16 +285,20 @@ func generateMetadata(ctx context.Context, resolver ModelResolver, modelSlug, sy
 		return "", fmt.Errorf("resolve metadata model %q: %w", modelSlug, err)
 	}
 
+	// The tight per-tool cap, raised to the RESOLVED model's output floor: the
+	// default metadata model is Gemini 4, which spends a cap under 32,768 on
+	// thinking and returns no text. The normalizers still validate whatever
+	// comes back.
+	maxTok := outputfloor.CompletionTokens(model.Model(), int64(maxOut))
 	ag := fantasy.NewAgent(model,
 		fantasy.WithSystemPrompt(sys),
 		fantasy.WithTemperature(0.1),
-		fantasy.WithMaxOutputTokens(int64(maxOut)),
+		fantasy.WithMaxOutputTokens(maxTok),
 	)
 
 	ctx, cancel := context.WithTimeout(ctx, metadataTimeout)
 	defer cancel()
 
-	maxTok := int64(maxOut)
 	result, err := ag.Generate(ctx, fantasy.AgentCall{
 		Messages:        []fantasy.Message{fantasy.NewUserMessage(userPrompt)},
 		MaxOutputTokens: &maxTok,

@@ -62,7 +62,9 @@ func (m *Manager) Summarize(ctx context.Context, in SummarizeInput) (*SummarizeR
 	}
 
 	const summarizeMaxOutputTokens int64 = 4096
-	maxTokens := summarizeMaxOutputTokens
+	// Raised to the model's output floor (Gemini 4 spends a smaller cap on
+	// thinking and returns no summary); the same value is reserved below.
+	maxTokens := agentcore.CompletionTokensForModel(modelSlug, summarizeMaxOutputTokens)
 	temp := m.config.LiveTemperature()
 
 	ag := fantasy.NewAgent(model,
