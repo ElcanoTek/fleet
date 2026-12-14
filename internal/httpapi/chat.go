@@ -504,7 +504,7 @@ func (s *Server) postChat(w http.ResponseWriter, r *http.Request) {
 	// steer-mode rows are additionally offered to the running turn's next
 	// step boundary. Explicit /cancel remains the only Stop.
 	if entry, ok := s.getInflight(conv.ID); ok && entry.IsRunning() {
-		s.handleBusySubmit(w, r, user, conv, req)
+		s.handleBusySubmit(w, r, user, conv, req, nil)
 		return
 	}
 
@@ -529,6 +529,15 @@ func (s *Server) postChat(w http.ResponseWriter, r *http.Request) {
 	if handled {
 		return
 	}
+	if direct == nil {
+		// A send with no input_id has no claim row, so the instant it is
+		// accepted is now: a Stop scope=all that covers its sender and
+		// begins while its turn is prepared refuses it at registration, as
+		// it refuses a claimed input, and counts it as stopped.
+		gen, prep := s.beginTurnPrep(conv.ID, user)
+		direct = &directClaim{sweepGen: gen, prep: prep}
+	}
+	defer s.endTurnPrep(direct.prep)
 
 	if !s.startTurn(w, r, user, conv, req, nil, releaseSlot, direct) {
 		// A concurrent submission won the registerTurn race between our busy
@@ -544,11 +553,13 @@ func (s *Server) postChat(w http.ResponseWriter, r *http.Request) {
 		// gap between the two.
 		relock := s.lockUserScopedKey(user, req)
 		defer relock()
-		if direct != nil && !s.releaseDirectInput(user, conv.ID, direct) {
+		if !s.releaseDirectInput(user, conv.ID, direct) {
 			http.Error(w, "the message could not be queued behind the running turn; send it again", http.StatusServiceUnavailable)
 			return
 		}
-		if !s.handleBusySubmit(w, r, user, conv, req) && direct != nil {
+		// Queued under the Stop generations it was accepted with: a Stop
+		// that began since covers it, though its row is new.
+		if !s.handleBusySubmit(w, r, user, conv, req, &direct.sweepGen) && direct.key != "" {
 			// The queue refused it (full, or a store error). A concurrent
 			// resend may already have been told the claim is running, so the
 			// key must not be left without an outcome: it is settled
@@ -701,7 +712,7 @@ func (s *Server) startTurn(w http.ResponseWriter, r *http.Request, user string, 
 	directInputID := ""
 	if direct != nil {
 		directInputID = direct.id
-		gate = &queuedLaunch{sweepGen: direct.sweepGen, inputKey: direct.key}
+		gate = &queuedLaunch{sweepGen: direct.sweepGen, prep: direct.prep, inputKey: direct.key}
 	}
 	reqCtx := context.Background()
 	if r != nil {
@@ -817,6 +828,10 @@ func (s *Server) startTurn(w http.ResponseWriter, r *http.Request, user string, 
 		qctx, qcancel := context.WithTimeout(context.WithoutCancel(reqCtx), 3*time.Second)
 		s.emitQueueUpdate(qctx, user, conv.ID)
 		qcancel()
+		// This claim took the place of the next input's (another sender's,
+		// or one accepted after the Stop), and no turn will tail-call the
+		// drain: kick it, or that input waits for the next submission.
+		s.rekickDrainAfter(conv.ID, 0)
 		return true
 	}
 	if !ok {

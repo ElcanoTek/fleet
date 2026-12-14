@@ -158,35 +158,41 @@ func (s *Server) claimDirectInput(w http.ResponseWriter, r *http.Request, user s
 		return nil, true
 	}
 	// The claim is an accepted input, so a Stop scope=all that begins
-	// from here on covers it the way it covers a queued row — but the
-	// Stop's queue sweep skips it (a claim is already 'running') and no
-	// turn exists yet to cancel. So it carries the same gate a drained
-	// row does: refused here if a Stop already began after acceptance,
-	// and at registration if one begins while the turn is prepared.
-	gen, stopped := s.stopGateForRow(conv.ID, row.AcceptedSeq)
+	// from here on (the owner's, or this sender's own as a participant)
+	// covers it the way it covers a queued row. But the owner's queue
+	// sweep skips it (a claim is already 'running') and no turn exists
+	// yet to cancel. So it carries the same gate a drained row does:
+	// refused here if a Stop already began after acceptance, and at
+	// registration if one begins while the turn is prepared.
+	gen, prep, stopped := s.stopGateForLaunch(conv.ID, user, row.AcceptedSeq)
 	if stopped {
 		releaseSlot()
 		s.cancelStoppedDirectInput(w, row.ID)
 		return nil, true
 	}
-	return &directClaim{id: row.ID, key: clientID, sweepGen: gen}, false
+	return &directClaim{id: row.ID, key: clientID, sweepGen: gen, prep: prep}, false
 }
 
 // maxInputIDLen bounds a caller's input_id / submission_id.
 const maxInputIDLen = 256
 
 // directClaim is a direct submission's idempotency claim as startTurn needs
-// it: the claim row, and the Stop generation read when it was accepted (the
-// registration gate refuses the launch if a Stop scope=all begins after).
+// it: the claim row, the Stop generations read when it was accepted (the
+// registration gate refuses the launch if a Stop scope=all that covers it
+// begins after), and its count as a launch being prepared. A send with no
+// input_id has no claim row (id and key empty) but is gated the same way.
 type directClaim struct {
 	id, key  string
-	sweepGen uint64
+	sweepGen stopGen
+	prep     *turnPrep
 }
 
 // cancelStoppedDirectInput settles a claim that a Stop scope=all covered
 // before its turn launched as cancelled (nothing ran), and tells the caller.
 func (s *Server) cancelStoppedDirectInput(w http.ResponseWriter, id string) {
-	s.settleDirectInput(id, "")
+	if id != "" {
+		s.settleDirectInput(id, "")
+	}
 	http.Error(w, "a Stop in this conversation cancelled this message before it started", http.StatusConflict)
 }
 

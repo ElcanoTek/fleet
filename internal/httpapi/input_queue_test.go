@@ -577,7 +577,7 @@ func TestQueue_SweptLaunchReleasesSlotBeforeQueueRefresh(t *testing.T) {
 	stall := &stalledQueueListStore{chatStore: s.store, released: &released}
 	s.store = stall
 	// A Stop began after the drain decided its row: the gate refuses it.
-	gen, _ := s.stopGateForRow(conv.ID, row.AcceptedSeq)
+	gen, _ := s.stopGateForRow(conv.ID, row.UserEmail, row.AcceptedSeq)
 	s.beginStopSweep(conv.ID)
 	defer s.endStopSweep(conv.ID)
 
@@ -740,9 +740,10 @@ func TestQueue_TerminalizeRetryRespectsLaterClaim(t *testing.T) {
 
 // TestQueue_StopSparesRowAcceptedAfterStop (#1477): a row accepted after a
 // Stop began — moments later, in the same wall-clock second — was never in
-// that Stop's swept set and must run, whether the sweep has ended (its re-kick
-// drains the row: the production path) or is still in flight when a drain
-// claims and launches it.
+// that Stop's swept set and must run, whether the sweep has ended (the drain
+// the submission kicked was held off while the sweep ran, and the sweep's end
+// replays it: the production path) or is still in flight when a drain claims
+// and launches it.
 func TestQueue_StopSparesRowAcceptedAfterStop(t *testing.T) {
 	t.Parallel()
 
@@ -776,8 +777,14 @@ func TestQueue_StopSparesRowAcceptedAfterStop(t *testing.T) {
 				t.Fatalf("row sequence %d is not after the Stop boundary %d", row0.AcceptedSeq, epoch)
 			}
 			if tc.endSweep {
-				// Ending the sweep re-kicks the drain, which claims and
+				// Every path that queues an input kicks the drain
+				// (handleBusySubmit does). The sweep holds that drain off,
+				// and ending the sweep replays it, which claims and
 				// launches the row itself.
+				s.maybeDrainQueue(conv.ID)
+				if got, err := s.store.LookupInput(t.Context(), conv.ID, "cli-q-1"); err != nil || got == nil || got.State != store.InputStateQueued {
+					t.Fatalf("drain during the sweep: row=%+v err=%v, want it held off (still queued)", got, err)
+				}
 				s.endStopSweep(conv.ID)
 			} else {
 				// The sweep is still in flight: no re-kick has fired, so

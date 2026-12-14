@@ -76,8 +76,8 @@ func TestQueue_StopGateIsExact(t *testing.T) {
 
 	st := &fakeChatStore{}
 	s := &Server{store: st}
-	if gen, stopped := s.stopGateForRow("conv-1", 1); stopped || gen != 0 {
-		t.Fatalf("never-stopped conversation gated: gen=%d stopped=%v", gen, stopped)
+	if gen, stopped := s.stopGateForRow("conv-1", "u@x.com", 1); stopped || gen.conv != 0 {
+		t.Fatalf("never-stopped conversation gated: gen=%+v stopped=%v", gen, stopped)
 	}
 	// Two rows accepted before the Stop, none after.
 	st.acceptedSeq.Store(2)
@@ -89,20 +89,20 @@ func TestQueue_StopGateIsExact(t *testing.T) {
 	if epoch != 2 {
 		t.Fatalf("Stop boundary = %d, want the counter's value 2", epoch)
 	}
-	if _, stopped := s.stopGateForRow("conv-1", epoch-1); !stopped {
+	if _, stopped := s.stopGateForRow("conv-1", "u@x.com", epoch-1); !stopped {
 		t.Fatal("row accepted before the Stop was not gated")
 	}
-	if _, stopped := s.stopGateForRow("conv-1", epoch); !stopped {
+	if _, stopped := s.stopGateForRow("conv-1", "u@x.com", epoch); !stopped {
 		t.Fatal("last row accepted before the Stop was not gated")
 	}
-	gen, stopped := s.stopGateForRow("conv-1", epoch+1)
+	gen, stopped := s.stopGateForRow("conv-1", "u@x.com", epoch+1)
 	if stopped {
 		t.Fatal("row accepted after the Stop was gated — a 202-acknowledged post-Stop input would be silently cancelled")
 	}
-	if gen != 1 {
-		t.Fatalf("post-Stop row carries generation %d, want the Stop's generation 1", gen)
+	if gen.conv != 1 {
+		t.Fatalf("post-Stop row carries generation %d, want the Stop's generation 1", gen.conv)
 	}
-	if _, stopped := s.stopGateForRow("conv-2", epoch); stopped {
+	if _, stopped := s.stopGateForRow("conv-2", "u@x.com", epoch); stopped {
 		t.Fatal("un-stopped conversation was gated")
 	}
 	// A second Stop moves the generation: the row decided above is pre-Stop
@@ -111,6 +111,69 @@ func TestQueue_StopGateIsExact(t *testing.T) {
 	defer s.endStopSweep("conv-1")
 	if _, _, _, ok, swept := s.registerTurnGated("conv-1", func() {}, nil, &queuedLaunch{rowID: "r", claimTurnID: "c", sweepGen: gen}, ""); ok || !swept {
 		t.Fatalf("registration after a later Stop: ok=%v swept=%v, want refused as swept", ok, swept)
+	}
+}
+
+// A participant's own Stop gates only that participant's inputs, by the same
+// exact comparison: their rows accepted before it are refused and the rest of
+// theirs carry its generation, so a further Stop of theirs refuses them at
+// registration. Another sender's rows, and the conversation's own Stop
+// generation, are untouched by it.
+func TestQueue_ParticipantStopGateIsExact(t *testing.T) {
+	t.Parallel()
+
+	st := &fakeChatStore{}
+	s := &Server{store: st, inflight: make(map[string]inflightEntry)}
+	st.acceptedSeq.Store(2)
+	epoch, _, running, preparing := s.beginParticipantStopSweep("conv-1", "bob@x.com")
+	if running || preparing {
+		t.Fatalf("running=%v preparing=%v, want nothing of the participant's under way", running, preparing)
+	}
+	if !s.stopSweepPending("conv-1") {
+		t.Fatal("a participant's Stop does not hold the drain off while it sweeps")
+	}
+	s.endStopSweep("conv-1")
+	if epoch != 2 {
+		t.Fatalf("Stop boundary = %d, want the counter's value 2", epoch)
+	}
+	// Any spelling of the participant's address is the same account.
+	if _, stopped := s.stopGateForRow("conv-1", "Bob@X.com", epoch); !stopped {
+		t.Fatal("the participant's row accepted before their Stop was not gated")
+	}
+	aliceGen, stopped := s.stopGateForRow("conv-1", "alice@x.com", epoch)
+	if stopped {
+		t.Fatal("another sender's row was gated by a participant's Stop")
+	}
+	if aliceGen.conv != 0 || aliceGen.senderGen != 0 {
+		t.Fatalf("another sender's row carries %+v, want no Stop generation moved", aliceGen)
+	}
+	bobGen, stopped := s.stopGateForRow("conv-1", "bob@x.com", epoch+1)
+	if stopped {
+		t.Fatal("the participant's row accepted after their Stop was gated")
+	}
+	if bobGen.conv != 0 || bobGen.senderGen != 1 {
+		t.Fatalf("participant's post-Stop row carries %+v, want conv 0 and their generation 1", bobGen)
+	}
+	// A further Stop by the participant refuses their decided launch, and
+	// only theirs, and counts the launches of theirs being prepared.
+	_, bobPrep := s.beginTurnPrep("conv-1", "bob@x.com")
+	_, alicePrep := s.beginTurnPrep("conv-1", "alice@x.com")
+	defer s.endTurnPrep(alicePrep)
+	if _, _, _, preparing := s.beginParticipantStopSweep("conv-1", "BOB@x.com"); !preparing {
+		t.Fatal("the participant's Stop did not count their launch being prepared")
+	}
+	defer s.endStopSweep("conv-1")
+	s.endTurnPrep(bobPrep)
+	s.endTurnPrep(bobPrep) // idempotent
+	if _, _, _, preparing := s.beginParticipantStopSweep("conv-1", "bob@x.com"); preparing {
+		t.Fatal("a launch that ended is still counted, or another sender's launch counted as the participant's")
+	}
+	defer s.endStopSweep("conv-1")
+	if _, _, _, ok, swept := s.registerTurnGated("conv-1", func() {}, nil, &queuedLaunch{rowID: "r", claimTurnID: "c", sweepGen: bobGen}, ""); ok || !swept {
+		t.Fatalf("participant's launch after their later Stop: ok=%v swept=%v, want refused as swept", ok, swept)
+	}
+	if _, _, _, ok, swept := s.registerTurnGated("conv-1", func() {}, nil, &queuedLaunch{rowID: "r2", claimTurnID: "c2", sweepGen: aliceGen}, ""); !ok || swept {
+		t.Fatalf("another sender's launch after a participant's Stop: ok=%v swept=%v, want registered", ok, swept)
 	}
 }
 
