@@ -197,6 +197,14 @@ log's counters for a scheduled run.
   enforced in-handler on `PermissionAdmin` — the `/sla-report` pattern (#458),
   because the browser tier can never send the admin `X-API-Key`, and the report
   is global across principals so a non-admin member gets 403.
+- `chat_completion_tokens` (#2105 QA) is a bucket's chat completion tokens,
+  beside the existing `chat_prompt_tokens`, so a bucket's tokens split
+  between tasks and chat the way its cost does (`task_cost_usd` /
+  `chat_cost_usd`): chat is `chat_prompt_tokens + chat_completion_tokens`,
+  tasks the rest of `prompt_tokens + completion_tokens`. It is summed from the
+  chat rows the report already reads (no new query, and history has it), is
+  omitted when zero like `chat_prompt_tokens`, and is in `totals` too. The CSV
+  carries neither chat token column, as before.
 - The empty bucket key is meaningful, not an error: tasks have no project
   dimension, chat turns have no API-key dimension, some rows have no creator.
 - `label` names a bucket whose key does not say who it is (#2105): the
@@ -250,12 +258,13 @@ was first an Operations Center tab; `/orchestrator?tab=usage` still
 redirects an admin here. Range
 presets (7/30/90 days) + group-by + measure (cost / tokens / cache hit %)
 controls, KPI tiles (total cost with the task/chat split, prompt/completion/
-cached tokens, cache efficiency, work units), a single-hue bar chart for entity groupings (tail folded into “Other”
-past 11 bars) or a column time series for day/week, and a full table twin so
+cached tokens, cache efficiency, work units), a bar chart for entity groupings (tail folded into “Other (n)”
+past 11 bars; see "The entity bars" below) or a column time series for day/week, and a full table twin so
 no value is gated behind the chart or hover. Built per the dataviz skill: one
 validated hue per theme (`--usage-bar`; lightness band, chroma floor, ≥3:1
-contrast checked with the palette validator for light AND dark), text in text
-tokens, hairline solid gridlines, refetches hold the previous render at
+contrast checked with the palette validator for light AND dark) for the
+columns and the Cache hit % bars, and two tones of that hue for the tasks and
+chat parts of the entity bars (below), text in text tokens, hairline solid gridlines, refetches hold the previous render at
 reduced opacity.
 
 The time series is laid out on a continuous axis (`usageTimeAxis.ts`, which
@@ -315,6 +324,112 @@ details. Only one chart shows details at a time. The tooltip only repeats
 what the table (Spend & Budgets) or the slot's accessible name already
 carries; the Adoption trends have no table, so there the slots' names are the
 text alternative.
+
+#### The entity bars
+
+Grouped by user, API key, project or model, the chart is `UsageBars.tsx`
+(#2105 QA), with its arithmetic in `usageBars.ts`. Bars are sorted largest
+first; past 11 the tail folds into one **Other (n)** bar, n the rows it
+holds. The rows are HTML in one CSS grid whose rows share its columns
+(`subgrid`), so every bar starts at the same x and its length is on one
+scale (each row was its own grid before, so the value's width moved the
+bar's start and end). Under 480px a row's name and value share a line and
+the bar takes the chart's whole width beneath them.
+
+- **Tasks and chat.** On cost and tokens each bar is two stacked parts,
+  tasks then chat: `task_cost_usd` / `chat_cost_usd`, or the chat tokens
+  (`chat_prompt_tokens + chat_completion_tokens`) against the rest. The two
+  parts are two tones of the bar's hue, `--usage-split-task` and
+  `--usage-split-chat` in `globals.css`, with a 2px surface gap between them
+  and a 4px rounded data end. Tasks take the tone farther from the surface
+  in both themes. The hue is the deployment's (the mix of `--color-primary`
+  and `--color-accent` that `--usage-bar` starts from), but the lightness is
+  fixed: each tone is an OKLCH relative colour, `oklch(from <hue> L
+  min(c, cap) h / 1)`, with its own lightness and chroma cap per theme, and
+  opaque even when a bundle's colour is translucent, because a mix toward
+  white or black cannot promise 3:1 for every brand (a yellow brand's chat
+  tone measured about 1.4:1 that way). `usageSplitContrast.test.ts`
+  measures each tone against both ends of the panel's gradient and against
+  the other, in both themes, for fleet's palette and for every hue in a sweep
+  (every 3°, at several chromas and lightnesses, plus yellow, translucent
+  yellow, teal, navy, orange, green, grey, black and white brands), and
+  checks that each tone is opaque and stays inside sRGB, where browsers agree
+  on the colour. Fleet's own palette measures at least 3.31:1 dark and
+  3.39:1 light; the worst hue in the sweep 3.15:1 dark and 3.32:1 light.
+  The relative tones sit in an `@supports` block whose test is that exact
+  form with a `color-mix()` origin, as theirs is; a browser without it keeps
+  hex fallbacks equal to fleet's own tones (the test pins that they match),
+  so its bars are fleet's colours rather than the brand's.
+  The mocked e2e checks that Chromium paints the tones the test computes,
+  for fleet's palette and a yellow brand. They stay in `--usage-bar`'s hue
+  rather than taking two of the model mix's categorical `--chart-series-*`:
+  those name series such as models, and tasks and chat are parts of one
+  row's total. The bar whose details are showing is marked with a 1px ring
+  in the muted text colour (at least 3:1 on the panel; the border tokens are
+  about 2:1), not a tint, so its tones and its muted share keep their
+  contrast (the test pins that the active row sets no background). A text legend above the bars
+  shows the tones' keys (**Tasks**, **Chat**), and the listbox is described
+  by a whole sentence beside them ("Each bar is split into tasks and
+  chat"), so the split is never colour alone. In forced colours the parts
+  are drawn in system colours, tasks solid (`CanvasText`) and chat outlined
+  (`Canvas` with a `CanvasText` edge), and the active row is a `Highlight`
+  ring. Cache hit % is a rate: one tone, no legend.
+- **Share.** The value at a bar's end is the row's total, followed by its
+  share of the range's total for the measure (`12.40 credits · 38%`), rounded
+  to a whole percent, `<1%` for a sliver that is not nothing and `>99%` for
+  one short of everything. A rate has no share, and neither does a measure
+  whose total is nothing.
+- **Details.** Only what the table does not show, in the same Flag tooltip
+  as the columns, and in each bar's accessible name: the bar's tasks and
+  chat parts as shares of it; its **Change** against the period of the
+  same length just before the report's window (in percent, in percentage
+  points on cache hit %, **▲ from zero** on cost and tokens when the same
+  rows had nothing then, and `—` on cache hit %, where a rate with no usage
+  behind it was not 0%);
+  its **Rank** among the groups with something on the measure (on cache hit
+  %, among the groups with cache figures) and, from the second bar on, the
+  share of the total the bars up to it make together; and its efficiency
+  beside the same figure across the rows that have one: **Cost per work
+  unit** (task iterations plus chat turns) for a user, key or project,
+  **Cost per 1M tokens** for a model. Usage with no price (no cost, or no
+  units or tokens to divide by) has no figure and does not count in the
+  comparison, which would otherwise pull it down. A figure with no basis is
+  left out rather than shown as 0: no change for a row with nothing on the
+  measure now and nothing then (one that had something then and nothing now
+  is down 100%), no rank for a row with nothing (they would tie), and no
+  efficiency without priced spend. Other's details say how many groups it
+  holds (**Groups**) and their ranks, and compare them together; its
+  efficiency, too, is over the folded groups that have one.
+- **The previous period** is a second `GET /admin/usage` the panel makes
+  once a report with bars is in: the same `group_by`, `from` set back by the
+  window's length and `to` at the report's `from`, both taken from the
+  report the server returned. Rows are matched on the bucket key; spend
+  under a key that has none now changes no bar. Each answer is tagged with
+  the window it was asked for, so an answer or a failure for an earlier
+  range never shows for the current one, and a report for another window
+  than the one asked for is not compared. While that report is in flight
+  the change reads `…`, and if it fails, or recorded nothing at all, the
+  details say so instead of a figure. The days named ("the previous 30
+  days") are the window's whole days: **Last 30 days** asks from midnight
+  UTC thirty days ago until now. Day and week reports make no second
+  request.
+- **Interaction.** The bars are a vertical listbox and use the columns'
+  interaction unchanged: `chartTips.tsx` is the state machine
+  `TimeColumns.tsx` had (hover, a tap kept until a tap elsewhere or a
+  scroll, `Esc`, one chart's details at a time, closed details staying
+  closed until the pointer moves to another slot), moved out of it so both
+  charts use one copy; `TimeColumns.test.tsx` passes unchanged against it.
+  The two differ only in how a pointer maps to a slot (a column's band
+  across, a bar's row and half the gap to each neighbour down) and in which
+  arrow keys move (left/right, up/down). The details point at the bar's end
+  from above its whole row, so they never cover the bar, its name or its
+  value, and they start at the row's top edge (`sideOffset` 0; the columns
+  keep Flag's 6px), so the mouse can go from a bar onto its details
+  without crossing another bar. Only the bars count as the chart: a tap on
+  the legend is a tap outside and closes the details. The mocked e2e spec `usage-bars.spec.ts` checks the layout in en,
+  es and pt at 390, 768 and 1280px with a long name and large values, hover,
+  tap (the legend included), the mouse moving onto the details, the
+  keyboard, and axe in both themes with the details open.
 
 ### The Models & Cost model mix
 
@@ -474,6 +589,17 @@ each column's name lists its segments in the tooltip's order.
   Hit Rate**. `web/src/app/orchestrator/usageCache.tsx` holds the one check,
   `bucketHasCacheData` (an absent `chat_prompt_tokens` is 0: the server omits
   it when zero). The JSON report and the CSV keep the numeric zeros.
+- **The bars' two tones are measured on fleet's own surfaces.** The tones
+  follow a bundle's primary and accent, and the test sweeps every hue, but
+  the panel they are measured against is fleet's: a bundle that also
+  repaints the background or surfaces is not re-measured. A browser without
+  relative colours shows fleet's tones whatever the brand. The legend and the
+  details carry the split in words either way.
+- **The previous period is the same length to the second, not the same
+  days.** A range runs from midnight UTC until now, so the period before it
+  starts part-way through a day: on Dec 15 at 14:00, **Last 7 days** is
+  Dec 8 00:00 to now and is compared with Nov 30 10:00 to Dec 8
+  00:00. The details name it by whole days ("the previous 7 days").
 - **Attribution is the task's at the time the iteration was first written.**
   An admin owner reassignment (`PUT /tasks/{id}/owner`, `fleet sched task
   set-owner`, with `--lineage` for unowned history) moves the reassigned

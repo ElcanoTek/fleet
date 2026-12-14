@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { contrastRatio, resolveColor } from "./cssContrast";
+import { contrastRatio, fromOklch, resolveColor, toOklch } from "./cssContrast";
 
 // The evaluator must fail loudly on anything the browser would reject, or a
 // typo'd token passes the contrast suites while the page falls back to some
@@ -77,5 +77,40 @@ describe("resolveColor", () => {
 
   it("reads #rgba with its alpha", () => {
     expect(resolveColor("#0008", {})[3]).toBeCloseTo(0x88 / 255);
+  });
+
+  it("reads a relative oklch() as CSS Color 5 computes it", () => {
+    // OKLCH of pure red is about L 0.628, C 0.258, H 29.2 (CSS Color 4's
+    // sample); its own channels give red back.
+    const [l, c, h] = toOklch([1, 0, 0]);
+    expect([l, c, h].map((x) => Number(x.toFixed(3)))).toEqual([0.628, 0.258, 29.234]);
+    const red = resolveColor("oklch(from #ff0000 l c h)", {});
+    expect(red.map((x) => Number(x.toFixed(4)))).toEqual([1, 0, 0, 1]);
+    // A fixed lightness and a chroma cap keep the hue: a grey of the same L
+    // when the cap is 0, and the origin's alpha.
+    const grey = resolveColor("oklch(from #ff000080 0.5 min(c, 0) h)", {});
+    expect(grey[0]).toBeCloseTo(grey[1], 6);
+    expect(grey[3]).toBeCloseTo(0x80 / 255);
+    expect(toOklch([grey[0], grey[1], grey[2]])[0]).toBeCloseTo(0.5, 6);
+    const capped = resolveColor("oklch(from var(--x) 0.6 min(c, 0.05) h)", { "--x": "#ff0000" });
+    const [, cc, hh] = toOklch([capped[0], capped[1], capped[2]]);
+    expect(cc).toBeCloseTo(0.05, 4);
+    expect(hh).toBeCloseTo(29.234, 1);
+    expect(toOklch(fromOklch(0.7, 0.1, 200))[2]).toBeCloseTo(200, 3);
+    // An alpha after the slash replaces the origin's.
+    expect(resolveColor("oklch(from #ff000080 0.5 min(c, 0) h / 1)", {})[3]).toBe(1);
+    expect(resolveColor("oklch(from #ff0000 l c h / 50%)", {})[3]).toBeCloseTo(0.5);
+  });
+
+  it.each([
+    // Out of sRGB: browsers map it into gamut differently.
+    "oklch(from #ff0000 0.95 c h)",
+    "oklch(from #ff0000 l c)",
+    "oklch(from #ff0000 l max(c, 0.1) h)",
+    "oklch(from #ff0000 l c h / 2)",
+    "oklch(from #ff0000 l c h / )",
+    "oklch(0.5 0.1 200)",
+  ])("rejects the relative oklch() it cannot read or the browser may map: %s", (value) => {
+    expect(() => resolveColor(value, {})).toThrow();
   });
 });

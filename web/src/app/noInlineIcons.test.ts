@@ -31,7 +31,6 @@ const ALLOWED: Record<string, { count: number; why: string }> = {
   "orchestrator/AdoptionPanel.tsx": { count: 1, why: "the per-user sparkline chart" },
   "orchestrator/SLAReportPanel.tsx": { count: 1, why: "a chart" },
   "orchestrator/TimeColumns.tsx": { count: 1, why: "the day/week column chart" },
-  "orchestrator/UsagePanel.tsx": { count: 1, why: "the bar chart" },
   "orchestrator/TaskCreateModal.tsx": { count: 1, why: "the submit spinner (motion, not an icon)" },
 };
 

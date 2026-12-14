@@ -203,8 +203,26 @@ func TestUsageReportMergesChatSource(t *testing.T) {
 	if a.TaskIterations != 1 || a.ChatTurns != 1 {
 		t.Errorf("alice unit counts wrong: %+v", a)
 	}
+	// The chat part of the tokens is kept apart, so tokens split between
+	// tasks and chat as cost does (Spend & Budgets' bars, #2105 QA): alice's
+	// 330 tokens are 110 from chat and 220 from her task.
+	if a.ChatPromptTokens != 100 || a.ChatCompletionTokens != 10 {
+		t.Errorf("alice chat token split wrong: %+v", a)
+	}
 	if rep.Totals.CostUSD != 7.0 || rep.Totals.TaskIterations != 1 || rep.Totals.ChatTurns != 3 {
 		t.Errorf("totals wrong: %+v", rep.Totals)
+	}
+	if rep.Totals.ChatPromptTokens != 500 || rep.Totals.ChatCompletionTokens != 50 {
+		t.Errorf("totals chat token split wrong: %+v", rep.Totals)
+	}
+	var raw struct {
+		Buckets []map[string]any `json:"buckets"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &raw); err != nil {
+		t.Fatalf("decode raw: %v", err)
+	}
+	if got := raw.Buckets[1]["chat_completion_tokens"]; got != float64(10) {
+		t.Errorf("chat_completion_tokens on the wire = %v, want 10", got)
 	}
 
 	t.Run("chat-side failure → 500, not a silent under-count", func(t *testing.T) {

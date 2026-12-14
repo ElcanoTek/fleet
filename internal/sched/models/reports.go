@@ -64,6 +64,10 @@ type UsageBucket struct {
 	ChatCostUSD      float64 `json:"chat_cost_usd"`
 	TaskIterations   int64   `json:"task_iterations"`
 	ChatTurns        int64   `json:"chat_turns"`
+	// ChatCompletionTokens is the completion tokens of chat turns alone, so
+	// tokens split between tasks and chat as cost does: chat is
+	// ChatPromptTokens + ChatCompletionTokens, tasks the rest.
+	ChatCompletionTokens int64 `json:"chat_completion_tokens,omitempty"`
 	// Models splits a day or week bucket by model (GET /admin/usage
 	// split=model); on the report's Totals it is the whole window's split.
 	// Omitted without split.

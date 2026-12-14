@@ -157,6 +157,25 @@
   --chart-other: #bdbcca;
   --chart-hatch-line: var(--color-text-muted);
   --chart-hatch-ground: color-mix(in srgb, var(--color-text-muted) 18%, transparent);
+  /* The two parts of a usage bar split into tasks and chat (UsageBars.tsx,
+     #2105 QA): two tones of --usage-bar's hue, not two of the categorical
+     --chart-series-* above (those name series such as models; tasks and
+     chat are parts of one row's total). Tasks take the tone farther from the
+     surface in both themes, chat the nearer one. Each must keep 3:1 against
+     both ends of the panel's surface AND against the other, whatever a
+     bundle's primary and accent are, and a mix toward white or black of a
+     bundle's colour cannot promise that (a yellow brand's chat tone fell to
+     about 1.4:1). So the hue is the bundle's and the lightness is fixed: the
+     @supports block after the light theme sets each tone as an OKLCH
+     lightness with a chroma cap, which holds 3:1 for every hue
+     (usageSplitContrast.test.ts sweeps them). These hex values are what
+     those give for fleet's own palette, for a browser without relative
+     colours, where a bundle's bars keep fleet's tones. */
+  --usage-split-task: #e1e3f9;
+  --usage-split-chat: #7677ac;
+  /* The hue both tones take: --usage-bar's mix before the light theme
+     darkens it, on whichever theme's accent :root holds. */
+  --usage-split-hue: color-mix(in srgb, var(--color-primary) 85%, var(--color-accent));
   /* Status accent pairs for chips, badges, and notice banners (see
      shared/ui/StatusChip + NoticeBanner and web/src/app/DESIGN.md).
      "-strong" anchors borders and tinted fills (via color-mix);
@@ -663,6 +682,9 @@
   /* Other, darker than every series on the light surface: normal-vision
      delta E >= 17.8, CVD >= 8.8 against all eight. */
   --chart-other: #4f4e5a;
+  /* The tasks and chat tones for the light surface (see :root). */
+  --usage-split-task: #2f2f4c;
+  --usage-split-chat: #7e7eb4;
   /* Chip/banner accent pairs: mid-tone borders, dark AA-contrast text on
      the light tinted fills — mirroring how the base status tokens above
      deepen for the light theme. */
@@ -914,6 +936,25 @@
   --color-rail-bg: #fafafd;
   --color-scrim: rgba(252, 252, 253, 0.55);
   --shadow-popover: 0 24px 60px -22px rgba(36, 27, 49, 0.2);
+}
+
+/* The usage bars' tasks and chat tones (see :root): the bundle's bar hue at
+   a fixed OKLCH lightness, its chroma capped, per theme. The lightness and
+   the cap are what keep 3:1 against the panel and between the two tones for
+   EVERY hue (usageSplitContrast.test.ts sweeps them, and keeps each inside
+   sRGB, where browsers agree on the colour). `/ 1` makes each opaque even
+   when a bundle's colour is translucent. The test names the exact form, a
+   color-mix() origin included, so a browser that cannot compute it keeps
+   the hex fallbacks rather than dropping the bars' colour. */
+@supports (color: oklch(from color-mix(in srgb, red 85%, blue) 0.5 min(c, 0.05) h / 1)) {
+  :root {
+    --usage-split-task: oklch(from var(--usage-split-hue) 0.92 min(c, 0.03) h / 1);
+    --usage-split-chat: oklch(from var(--usage-split-hue) 0.59 min(c, 0.08) h / 1);
+  }
+  :root[data-theme="light"] {
+    --usage-split-task: oklch(from var(--usage-split-hue) 0.32 min(c, 0.05) h / 1);
+    --usage-split-chat: oklch(from var(--usage-split-hue) 0.615 min(c, 0.08) h / 1);
+  }
 }
 
 @theme inline {
@@ -3291,19 +3332,61 @@ tr.sla-row-fail {
 .budget-form-grid select {
   min-width: 0;
 }
-.usage-bars {
-  display: flex;
-  flex-direction: column;
-  gap: 0.35rem;
+/* The entity bars (UsageBars.tsx): one grid whose rows share its columns
+   (subgrid), so every bar starts at the same x and the value column is as
+   wide as its widest value, and bar lengths compare. The listbox takes the
+   pointer; the rows (its options) take none, like TimeColumns' slots. */
+.usage-bars-chart {
   margin-bottom: 1rem;
+  min-width: 0;
+}
+/* The legend and its keys share the model mix's rules (.model-mix-legend,
+   .chart-key, below). */
+.usage-split-task {
+  background: var(--usage-split-task);
+}
+.usage-split-chat {
+  background: var(--usage-split-chat);
+}
+.usage-bars {
+  display: grid;
+  grid-template-columns: minmax(120px, 200px) minmax(0, 1fr) auto;
+  column-gap: 0.6rem;
+  row-gap: 0.15rem;
+  outline: none;
 }
 .usage-bar-row {
   display: grid;
-  grid-template-columns: minmax(120px, 200px) 1fr minmax(64px, auto);
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
   align-items: center;
-  gap: 0.6rem;
+  position: relative;
+  padding: 0.1rem 0;
+  border-radius: 4px;
+  pointer-events: none;
+  outline: none;
+}
+/* The details' anchor: across the bar's column, the row's whole height (an
+   absolutely positioned grid child takes its grid area as containing
+   block), at the bar's end. */
+.usage-bar-row > .chart-tip-anchor {
+  grid-column: 2;
+}
+/* The bar whose details are showing: a ring, not a tint, so the two tones
+   and the muted share keep their contrast on the row a person is reading.
+   In the muted text colour, so the ring itself keeps 3:1 on the panel (the
+   border tokens are about 2:1); keyboard focus draws the wider accent ring
+   below. */
+.usage-bar-row[data-active] {
+  outline: 1px solid var(--color-text-muted);
+  outline-offset: 1px;
+}
+.usage-bar-row:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 1px;
 }
 .usage-bar-name {
+  min-width: 0;
   font-size: 0.78rem;
   color: var(--color-text-secondary);
   white-space: nowrap;
@@ -3311,23 +3394,43 @@ tr.sla-row-fail {
   text-overflow: ellipsis;
   text-align: right;
 }
-.usage-bar-svg {
-  width: 100%;
+.usage-bar-track {
+  position: relative;
+  display: flex;
+  align-items: center;
   height: 16px;
-  display: block;
+  min-width: 0;
 }
-.usage-bar-fill {
-  fill: var(--usage-bar);
-  /* 4px rounded data-end, square at the baseline. The horizontal bar SVG is
-     non-uniformly scaled, so rx would distort — round via clip-path instead. */
+/* A bar's length; its parts share it, a 2px surface gap between them. */
+.usage-bar-stack {
+  display: flex;
+  gap: 2px;
+  height: 12px;
 }
-.usage-bar-svg .usage-bar-fill {
-  clip-path: inset(0 0 0 0 round 0 4px 4px 0);
+.usage-bar-seg {
+  flex: 1 1 0;
+  min-width: 1px;
+  height: 100%;
+}
+/* 4px rounded data end, square at the baseline. */
+.usage-bar-seg:last-child {
+  border-radius: 0 4px 4px 0;
+}
+.usage-bar-single {
+  background: var(--usage-bar);
 }
 .usage-bar-value {
   font-size: 0.78rem;
   color: var(--color-text-primary);
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.usage-bar-share {
+  color: var(--color-text-muted);
+}
+/* A column of the day/week charts and of the per-user sparkline. */
+.usage-bar-fill {
+  fill: var(--usage-bar);
 }
 .usage-columns-wrap {
   margin-bottom: 1rem;
@@ -3506,7 +3609,8 @@ tr.sla-row-fail {
   justify-content: space-between;
   gap: 0 1rem;
 }
-.model-mix-legend {
+.model-mix-legend,
+.usage-bars-legend {
   display: flex;
   flex-wrap: wrap;
   gap: 0.3rem 1rem;
@@ -3516,7 +3620,8 @@ tr.sla-row-fail {
   font-size: 0.78rem;
   color: var(--color-text-secondary);
 }
-.model-mix-legend-item {
+.model-mix-legend-item,
+.usage-bars-legend-item {
   display: flex;
   align-items: center;
   min-width: 0;
@@ -3533,6 +3638,26 @@ tr.sla-row-fail {
   .chart-stack {
     forced-color-adjust: none;
   }
+  /* The usage bars' parts in system colours: tasks solid, chat outlined,
+     so the two stay apart whatever the forced palette (a theme tone could
+     match its canvas or highlight). Their keys in the legend match. */
+  .usage-bar-seg {
+    forced-color-adjust: none;
+  }
+  .usage-split-task,
+  .usage-bar-single {
+    background: CanvasText;
+  }
+  .usage-split-chat {
+    background: Canvas;
+    box-shadow: inset 0 0 0 1px CanvasText;
+  }
+  .usage-bar-row[data-active] {
+    outline-color: Highlight;
+  }
+  .usage-bar-row:focus-visible {
+    outline-color: Highlight;
+  }
   .chart-slot-band {
     fill: Highlight;
     fill-opacity: 0.3;
@@ -3545,11 +3670,36 @@ tr.sla-row-fail {
   font-variant-numeric: tabular-nums;
 }
 @media (max-width: 720px) {
-  /* Narrower label column so the bars keep most of the width on phones;
-     names still ellipsize and carry their full text in title/aria-label. */
-  .usage-bar-row {
-    grid-template-columns: minmax(84px, 120px) 1fr minmax(56px, auto);
-    gap: 0.45rem;
+  /* Narrower label column so the bars keep most of the width; names still
+     ellipsize and carry their full text in the details and the accessible
+     name. */
+  .usage-bars {
+    grid-template-columns: minmax(84px, 120px) minmax(0, 1fr) auto;
+    column-gap: 0.45rem;
+  }
+}
+@media (max-width: 480px) {
+  /* On a phone a bar's name and value share a line and the bar takes the
+     whole width beneath them, so none of the three squeezes another. */
+  .usage-bars {
+    grid-template-columns: minmax(0, 1fr) auto;
+    row-gap: 0.35rem;
+  }
+  .usage-bar-name {
+    grid-column: 1;
+    grid-row: 1;
+    text-align: left;
+  }
+  .usage-bar-value {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  .usage-bar-track {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+  .usage-bar-row > .chart-tip-anchor {
+    grid-column: 1 / -1;
   }
 }
 

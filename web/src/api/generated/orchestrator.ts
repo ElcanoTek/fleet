@@ -3813,6 +3813,8 @@ export interface components {
             cached_tokens: number;
             /** @description Prompt tokens from chat turns alone: the denominator of the cache-hit rate. Omitted when zero. */
             chat_prompt_tokens?: number;
+            /** @description Completion tokens from chat turns alone. With chat_prompt_tokens it is the chat part of the bucket's tokens; the rest of prompt_tokens + completion_tokens is task iterations'. Omitted when zero. */
+            chat_completion_tokens?: number;
             /** @description Prompt tokens not served from the provider's prompt cache. 0 when no cache-eligible prompt tokens were metered. */
             uncached_tokens: number;
             /** @description cached_tokens as a percentage of the cache-eligible prompt tokens. 0 when there were none. */

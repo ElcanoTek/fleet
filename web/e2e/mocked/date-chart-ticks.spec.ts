@@ -107,10 +107,15 @@ async function mockAnalytics(page: Page) {
     const path = url.pathname.replace("/api/orchestrator", "");
     if (path === "/me") return route.fulfill({ json: { authenticated: true, username: "e2e", role: "admin" } });
     if (path === "/admin/usage") {
+      const groupBy = url.searchParams.get("group_by") ?? "user";
+      // The bars' previous period (by user, key, project or model): an
+      // explicit window, answered as asked, with no usage.
+      const to = url.searchParams.get("to");
+      if (to) return route.fulfill({ json: { ...usageReport(groupBy, 30), from: url.searchParams.get("from"), to, buckets: [] } });
       // The panel asks from= today minus the picked range, at midnight UTC.
       const from = Date.parse(`${url.searchParams.get("from")}T00:00:00Z`);
       const rangeDays = Math.floor((Date.now() - from) / DAY_MS);
-      return route.fulfill({ json: usageReport(url.searchParams.get("group_by") ?? "user", rangeDays) });
+      return route.fulfill({ json: usageReport(groupBy, rangeDays) });
     }
     if (path === "/admin/usage/adoption") return route.fulfill({ json: ADOPTION_REPORT });
     if (path === "/admin/budgets") return route.fulfill({ json: { budgets: [] } });
