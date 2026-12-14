@@ -22,7 +22,7 @@
 # moves codeql-action, run `PINS_ONLY=CODEQL_BUNDLE scripts/update-pins.sh`
 # and commit the result: scripts/check_codeql_bundle_test.go fails until the
 # action line here names the same commit as the workflow.
-action 915412ff23e8b7659517e607487dbeae018f2934
+action 819595899d1cfe1cc8699600736abce75d59edb3
 version 2.27.6
 actions 3cbe676d1ed731d0befbdc9fb6637c8957e8e3ac389adbc3d75a6cb9f2cc20cc
 go 518c5c2797288c133f5f55126f5f456b9f5ad059ba326413171c7bf139ad23d5

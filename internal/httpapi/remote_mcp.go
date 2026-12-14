@@ -121,6 +121,10 @@ func (s *Server) remoteMCPServers(w http.ResponseWriter, r *http.Request) {
 		if !decodeJSONBody(w, r, &req) {
 			return
 		}
+		if err := s.checkRemoteMCPNameCollision(req.Name); err != nil {
+			http.Error(w, err.Error(), http.StatusConflict)
+			return
+		}
 		clientID := req.ClientID
 		clientSecret := req.ClientSecret
 		if strings.TrimSpace(clientID) == "" && s.clientConfig != nil {

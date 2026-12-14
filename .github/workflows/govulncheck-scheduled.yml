@@ -89,6 +89,16 @@ jobs:
             cat govulncheck.err >&2 || true
             exit 1
           fi
+          # govulncheck writes the same call stack twice when two findings share
+          # it, and SARIF requires `stacks` to hold unique items: the upload
+          # step then rejects the whole file ("stacks contains duplicate item")
+          # and this report-only lane goes red. Drop exact repeats, keeping the
+          # order; nothing else in the file changes. A jq failure fails the
+          # step, so a broken file is never uploaded quietly.
+          jq '(.runs[].results[]?.stacks | arrays)
+                |= (reduce .[] as $s ([]; if index([$s]) then . else . + [$s] end))' \
+            govulncheck.sarif > govulncheck.dedup.sarif || exit 1
+          mv govulncheck.dedup.sarif govulncheck.sarif
           # Summarize to the job log so the run is readable without opening the
           # Security tab. jq ships on ubuntu-latest.
           echo "### govulncheck (main)" >> "$GITHUB_STEP_SUMMARY"
@@ -104,7 +114,7 @@ jobs:
           echo '```' >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload scan results
-        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         # Skip cleanly (rather than error "file not found") if the scan step
         # failed before govulncheck could write the SARIF.
         if: ${{ !cancelled() && hashFiles('govulncheck.sarif') != '' }}

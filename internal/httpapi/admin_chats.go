@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -229,12 +230,20 @@ func (s *Server) ExecuteAdminRequests(ctx context.Context) {
 	}
 }
 
+// adminRequestLogger is the logger for the lines about one request. The id,
+// kind and chat id come from an administrator's request or from a database
+// row, so each passes safe.LogSafe here, where it is logged, rather than
+// counting on the checks made when the request was created.
+func adminRequestLogger(ctx context.Context, r store.AdminRequest) *slog.Logger {
+	return logging.From(ctx).With("admin_request", safe.LogSafe(r.ID), "kind", safe.LogSafe(r.Kind), "conv_id", safe.LogSafe(r.ConversationID))
+}
+
 // executeAdminRequest carries out or settles one pending request. It reports
 // false when it left the request pending: another server process got there
 // first, it waits behind an earlier request for its chat, or the store
 // failed (the next pass retries).
 func (s *Server) executeAdminRequest(ctx context.Context, st adminChatStore, r store.AdminRequest) bool {
-	log := logging.From(ctx).With("admin_request", r.ID, "kind", r.Kind, "conv_id", safe.LogSafe(r.ConversationID), "actor", safe.LogSafe(r.Actor))
+	log := adminRequestLogger(ctx, r).With("actor", safe.LogSafe(r.Actor))
 	switch r.Kind {
 	case store.AdminRequestMessage:
 		row, ok, err := st.QueueAdminMessage(ctx, r.ID)
@@ -323,7 +332,7 @@ func (s *Server) holdAdminRequestLease(ctx context.Context, st adminChatStore, r
 // executeClaimedAdminRequest carries out a stop, transfer or archive this
 // process has claimed.
 func (s *Server) executeClaimedAdminRequest(ctx context.Context, st adminChatStore, r store.AdminRequest) {
-	log := logging.From(ctx).With("admin_request", r.ID, "kind", r.Kind, "conv_id", safe.LogSafe(r.ConversationID))
+	log := adminRequestLogger(ctx, r)
 	switch r.Kind {
 	case store.AdminRequestStop:
 		running := s.adminStopConversation(ctx, r.ConversationID)

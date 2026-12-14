@@ -419,7 +419,7 @@ func (s *Server) patchSharedFile(w http.ResponseWriter, r *http.Request, id stri
 		// Re-materialize under the new path. Failures self-heal on Sync.
 		lib := s.sharedFilesLibrary()
 		if err := s.unstageFreedPathLocked(r.Context(), lib, old); err != nil {
-			logging.From(r.Context()).Error("shared files: unstage old path failed", "id", id, "err", err)
+			logging.From(r.Context()).Error("shared files: unstage old path failed", "id", safe.LogSafe(id), "err", err)
 		}
 		if err := s.stageSharedFileLocked(r.Context(), lib, updated); err != nil {
 			logging.From(r.Context()).Warn("shared files: restage failed (will self-heal on the next maintenance pass)", "id", safe.LogSafe(id), "err", err)
@@ -441,7 +441,7 @@ func (s *Server) deleteSharedFile(w http.ResponseWriter, r *http.Request, id str
 		logging.From(r.Context()).Warn("shared files: unstage failed (will self-heal on the next maintenance pass)", "id", safe.LogSafe(id), "err", err)
 	}
 	if err := lib.RemoveCanonical(f.ID); err != nil {
-		logging.From(r.Context()).Error("shared files: remove canonical failed", "id", id, "err", err)
+		logging.From(r.Context()).Error("shared files: remove canonical failed", "id", safe.LogSafe(id), "err", err)
 	}
 	w.WriteHeader(http.StatusNoContent)
 }

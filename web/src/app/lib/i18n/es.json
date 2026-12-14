@@ -6754,6 +6754,7 @@
   "API key {0} is revoked or expired, so it can create no tasks and a budget on it would bound nothing": "la clave de API {0} está revocada o caducada, así que no puede crear tareas y un presupuesto sobre ella no limitaría nada",
   "Invalid JSON: {0}": "JSON no válido: {0}",
   "OIDC discovery failed: {0}": "falló el descubrimiento de OIDC: {0}",
+  "a built-in connector named {0} already exists — choose a different name": "ya existe un conector incluido llamado {0} — elige otro nombre",
   "a provider named {0} already exists": "ya existe un proveedor llamado {0}",
   "admin actor via must be {0} or {1}": "el campo via del administrador debe ser {0} o {1}",
   "apply {0}: {1}": "no se pudo aplicar {0}: {1}",
