@@ -639,7 +639,7 @@ export interface paths {
         };
         /**
          * Usage analytics — cost/token roll-up by principal, project, model, or time bucket (#601 part 1).
-         * @description Aggregates the already-persisted metering over a window: task-side from task_iterations (cost_usd, prompt/completion tokens per iteration, keyed by the created_by / created_by_key_id / model each row carries, so a deleted or pruned task's spend still counts), chat-side from the turn_metrics session log (keyed by user email, project, conversation model). Admin-only — spend data is global across all principals. Like /sla-report, the gate is enforced in-handler on the admin permission so both the admin API key and an admin-role dashboard session are accepted (#458). group_by defaults to user; from/to default to the trailing 30 days (to is exclusive; the window is clamped to 366 days). Dollar figures depend on pricing configuration (#289): native- provider runs accrue $0 unless a pricing override is set — token totals are complete regardless.
+         * @description Aggregates the already-persisted metering over a window: task-side from task_iterations (cost_usd, prompt/completion tokens per iteration, keyed by the created_by / created_by_key_id / model each row carries, so a deleted or pruned task's spend still counts), chat-side from the turn_metrics session log (keyed by user email, project, conversation model). Admin-only — spend data is global across all principals. Like /sla-report, the gate is enforced in-handler on the admin permission so both the admin API key and an admin-role dashboard session are accepted (#458). group_by defaults to user; from/to default to the trailing 30 days (to is exclusive; the window is clamped to 366 days). Dollar figures depend on pricing configuration (#289): native- provider runs accrue $0 unless a pricing override is set — token totals are complete regardless. split=model (with group_by=day or week, JSON only) adds each bucket's split by model, and the window's on totals, named and priced as the group_by=model buckets are.
          */
         get: {
             parameters: {
@@ -649,6 +649,8 @@ export interface paths {
                     from?: string;
                     /** @description Window end (exclusive), RFC 3339 or YYYY-MM-DD. Default = now. */
                     to?: string;
+                    /** @description Split each day or week bucket by this dimension (UsageBucket.models). Valid only with group_by=day or week, and only for the JSON form; omitted = no split. */
+                    split?: "model";
                 };
                 header?: never;
                 path?: never;
@@ -3782,6 +3784,11 @@ export interface components {
         UsageReport: {
             /** @enum {string} */
             group_by: "user" | "key" | "project" | "model" | "day" | "week";
+            /**
+             * @description Present when the report was asked for with split=model: every bucket, and totals, carry their split by model in `models`.
+             * @enum {string}
+             */
+            split?: "model";
             /** Format: date-time */
             from: string;
             /** Format: date-time */
@@ -3814,6 +3821,17 @@ export interface components {
             chat_cost_usd: number;
             task_iterations: number;
             chat_turns: number;
+            /** @description With split=model only: the bucket's spend split by model (on totals, the whole window's), largest token count first. Omitted otherwise. */
+            models?: components["schemas"]["UsageModelSplit"][];
+        };
+        /** @description One model's part of a day or week bucket of the usage report (split=model). `key` is the model as the group_by=model buckets name it: a task iteration's model, a chat turn's conversation model, and the empty key for task iterations with no model and chat turns whose conversation was deleted or used the default model. `cost_usd` is task and chat spend together, 0 for a zero-rated model as on its group_by=model bucket. */
+        UsageModelSplit: {
+            key: string;
+            cost_usd: number;
+            prompt_tokens: number;
+            completion_tokens: number;
+            /** @description True when these tokens recorded no cost and the server's pricing does not rate the model at $0 (a `:free` slug or a zero price in the pricing configuration), so no price was known for them (#289). A client that classifies models by its own rules, such as pinned free models, may place them differently. Omitted otherwise. */
+            unpriced?: boolean;
         };
         /** @description The GET /admin/usage/adoption response: the per-user AI-adoption read model behind the Operations Center's exec Adoption view. Aggregates the same persisted metering as /admin/usage on (user, UTC day) at once: per-user merged totals with a daily token series aligned to `days`, equal-length previous-window comparators (`prev_from` marks that window's start), a daily activity trend, and the provisioned-account roster ("who hasn't adopted yet"). `sources` lists the meters that contributed ("tasks" always; "chat" and "accounts" when their seams are wired). `note` carries the honest-scope caveats (pricing coverage #289; token volume is an adoption signal, not a performance grade). */
         AdoptionReport: {

@@ -248,8 +248,9 @@ var schemaModelRegistry = map[string]any{
 	"SLAReportTask": models.SLAReportTask{},
 	// Usage analytics (#601 part 1): GET /admin/usage returns these two
 	// reusable schemas verbatim via writeJSON.
-	"UsageReport": models.UsageReport{},
-	"UsageBucket": models.UsageBucket{},
+	"UsageReport":     models.UsageReport{},
+	"UsageBucket":     models.UsageBucket{},
+	"UsageModelSplit": models.UsageModelSplit{},
 	// Adoption analytics: GET /admin/usage/adoption returns these reusable
 	// schemas verbatim via writeJSON.
 	"AdoptionReport": models.AdoptionReport{},

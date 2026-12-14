@@ -645,6 +645,7 @@ components:
         available (#289) — token totals are complete regardless.
       properties:
         group_by: { type: string, enum: [user, key, project, model, day, week] }
+        split: { type: string, enum: [model], description: "Present when the report was asked for with split=model: every bucket, and totals, carry their split by model in `models`." }
         from: { type: string, format: date-time }
         to: { type: string, format: date-time }
         buckets:
@@ -682,7 +683,28 @@ components:
         chat_cost_usd: { type: number }
         task_iterations: { type: integer }
         chat_turns: { type: integer }
+        models:
+          type: array
+          description: "With split=model only: the bucket's spend split by model (on totals, the whole window's), largest token count first. Omitted otherwise."
+          items: { $ref: "#/components/schemas/UsageModelSplit" }
       required: [key, cost_usd, prompt_tokens, completion_tokens, cached_tokens, uncached_tokens, cache_hit_rate_pct, task_cost_usd, chat_cost_usd, task_iterations, chat_turns]
+    UsageModelSplit:
+      type: object
+      description: >-
+        One model's part of a day or week bucket of the usage report
+        (split=model). `key` is the model as the group_by=model buckets name
+        it: a task iteration's model, a chat turn's conversation model, and
+        the empty key for task iterations with no model and chat turns whose
+        conversation was deleted or used the default model. `cost_usd` is task
+        and chat spend together, 0 for a zero-rated model as on its
+        group_by=model bucket.
+      properties:
+        key: { type: string }
+        cost_usd: { type: number }
+        prompt_tokens: { type: integer }
+        completion_tokens: { type: integer }
+        unpriced: { type: boolean, description: "True when these tokens recorded no cost and the server's pricing does not rate the model at $0 (a `:free` slug or a zero price in the pricing configuration), so no price was known for them (#289). A client that classifies models by its own rules, such as pinned free models, may place them differently. Omitted otherwise." }
+      required: [key, cost_usd, prompt_tokens, completion_tokens]
     AdoptionReport:
       type: object
       description: >-

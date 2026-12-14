@@ -131,6 +131,32 @@
      up in chroma vs --color-primary and validated (dataviz skill six checks)
      against the dark surface: L in-band, C ≥ 0.10, ≥3:1 contrast. */
   --usage-bar: color-mix(in srgb, var(--color-primary) 85%, var(--color-accent));
+  /* Categorical chart palette: the identity of a series where one chart
+     shows several (the Models & Cost model mix). Flag has no chart palette
+     yet and its --chart-1..5 are brand hues that fail the dataviz checks
+     (chroma, lightness band), so these are the dataviz skill's validated
+     eight hues in its fixed order, stepped for each theme. Not themeable on
+     purpose: identity colours, like LABEL_COLORS. Validated with the skill's
+     validate_palette.js (adjacent pairs, slot 8 back to slot 1 included,
+     because the model mix wraps past eight) against both ends of the panel
+     surface: in band, chroma >= 0.10, CVD delta E >= 10.1, normal vision
+     >= 21.1, >= 3:1 on the surface. chartPalette.test.ts pins the contrast. */
+  --chart-series-1: #338ced;
+  --chart-series-2: #e76624;
+  --chart-series-3: #00a888;
+  --chart-series-4: #d28e05;
+  --chart-series-5: #e24d8b;
+  --chart-series-6: #0aac23;
+  --chart-series-7: #9887ef;
+  --chart-series-8: #eb6263;
+  /* The neutral for a chart's "Other" (the folded tail): a grey lighter
+     than every series here (darker in the light theme), so it stays apart
+     from whichever series it sits on: normal-vision delta E >= 17.5, CVD
+     >= 12.0 against all eight (validate_palette.js). The hatch for tokens
+     with no price data is in text greys, so it reads as no series either. */
+  --chart-other: #bdbcca;
+  --chart-hatch-line: var(--color-text-muted);
+  --chart-hatch-ground: color-mix(in srgb, var(--color-text-muted) 18%, transparent);
   /* Status accent pairs for chips, badges, and notice banners (see
      shared/ui/StatusChip + NoticeBanner and web/src/app/DESIGN.md).
      "-strong" anchors borders and tinted fills (via color-mix);
@@ -622,6 +648,21 @@
     color-mix(in srgb, var(--color-primary) 85%, var(--color-accent)) 70%,
     #000
   );
+  /* The categorical chart palette stepped for the light surface: the same
+     eight hues, five of them (2-5, 8) deeper than the dataviz default so every
+     slot keeps 3:1 on white and on the panel's lighter end (CVD delta E
+     >= 9.4, normal vision >= 17.6, adjacent pairs and slot 8 back to 1). */
+  --chart-series-1: #257de0;
+  --chart-series-2: #d9601c;
+  --chart-series-3: #00896e;
+  --chart-series-4: #a87400;
+  --chart-series-5: #d43f7f;
+  --chart-series-6: #008a17;
+  --chart-series-7: #6a4ce2;
+  --chart-series-8: #dc3a3b;
+  /* Other, darker than every series on the light surface: normal-vision
+     delta E >= 17.8, CVD >= 8.8 against all eight. */
+  --chart-other: #4f4e5a;
   /* Chip/banner accent pairs: mid-tone borders, dark AA-contrast text on
      the light tinted fills — mirroring how the base status tokens above
      deepen for the light theme. */
@@ -3296,7 +3337,8 @@ tr.sla-row-fail {
    is the same size at every width and a wider chart gets more date labels
    (chartAxis.ts). */
 .usage-columns,
-.adoption-trend-svg {
+.adoption-trend-svg,
+.model-mix-columns {
   width: 100%;
   display: block;
   /* A sideways drag on a phone moves along the slots; vertical scrolling
@@ -3358,13 +3400,25 @@ tr.sla-row-fail {
   grid-template-columns: minmax(0, 1fr);
   gap: 0.15rem;
 }
+/* The value keeps its width and the name takes the rest, wrapping a long
+   one (a model slug) rather than pushing the value out of the tooltip. */
 .chart-tip-figure {
   display: grid;
-  grid-template-columns: minmax(0, auto) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) auto;
   column-gap: 0.75rem;
 }
 .chart-tip-figure dt {
   color: var(--color-text-muted);
+  /* A model slug has no spaces; it breaks only where it would overflow. */
+  overflow-wrap: anywhere;
+}
+/* A name with its colour key: the key stays on the name's first line. */
+.chart-tip-keyed {
+  display: flex;
+  align-items: baseline;
+}
+.chart-tip-keyed > span:last-child {
+  min-width: 0;
 }
 .chart-tip-value {
   margin: 0;
@@ -3379,7 +3433,106 @@ tr.sla-row-fail {
   color: var(--color-text-muted);
   font-variant-numeric: tabular-nums;
 }
+/* A series' colour key beside its name, in a legend or a tooltip row: the
+   mark carries the colour, the name stays in a text colour. */
+.chart-key {
+  display: inline-block;
+  flex: none;
+  width: 0.7rem;
+  height: 0.7rem;
+  margin-right: 0.4rem;
+  border-radius: 2px;
+  vertical-align: -0.05em;
+}
+/* The Models & Cost model mix (ModelMixChart.tsx): one class per colour
+   slot, filling a column segment (SVG) and a key (HTML) alike. */
+.model-mix-0 {
+  fill: var(--chart-series-1);
+  background: var(--chart-series-1);
+}
+.model-mix-1 {
+  fill: var(--chart-series-2);
+  background: var(--chart-series-2);
+}
+.model-mix-2 {
+  fill: var(--chart-series-3);
+  background: var(--chart-series-3);
+}
+.model-mix-3 {
+  fill: var(--chart-series-4);
+  background: var(--chart-series-4);
+}
+.model-mix-4 {
+  fill: var(--chart-series-5);
+  background: var(--chart-series-5);
+}
+.model-mix-5 {
+  fill: var(--chart-series-6);
+  background: var(--chart-series-6);
+}
+.model-mix-6 {
+  fill: var(--chart-series-7);
+  background: var(--chart-series-7);
+}
+.model-mix-7 {
+  fill: var(--chart-series-8);
+  background: var(--chart-series-8);
+}
+.model-mix-other {
+  fill: var(--chart-other);
+  background: var(--chart-other);
+}
+/* Tokens with no price data: a 45° hatch, so the segment differs from
+   "Other" by texture as well as tone (the pattern is in the chart's defs). */
+.model-mix-unpriced {
+  fill: url(#model-mix-unpriced-hatch);
+  background: repeating-linear-gradient(
+    -45deg,
+    var(--chart-hatch-line) 0 1.5px,
+    var(--chart-hatch-ground) 1.5px 4px
+  );
+}
+.model-mix-hatch-ground {
+  fill: var(--chart-hatch-ground);
+}
+.model-mix-hatch-line {
+  stroke: var(--chart-hatch-line);
+  stroke-width: 1.5;
+}
+.model-mix-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0 1rem;
+}
+.model-mix-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem 1rem;
+  margin: 0 0 0.5rem;
+  padding: 0;
+  list-style: none;
+  font-size: 0.78rem;
+  color: var(--color-text-secondary);
+}
+.model-mix-legend-item {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+/* A model slug has no spaces; it breaks only where it would overflow. */
+.model-mix-legend-label {
+  min-width: 0;
+  overflow-wrap: break-word;
+}
 @media (forced-colors: active) {
+  /* A stack's segments and their keys carry a series' identity; keep their
+     colours (the 2px gaps still part the segments). */
+  .chart-key,
+  .chart-stack {
+    forced-color-adjust: none;
+  }
   .chart-slot-band {
     fill: Highlight;
     fill-opacity: 0.3;

@@ -64,6 +64,46 @@ type UsageBucket struct {
 	ChatCostUSD      float64 `json:"chat_cost_usd"`
 	TaskIterations   int64   `json:"task_iterations"`
 	ChatTurns        int64   `json:"chat_turns"`
+	// Models splits a day or week bucket by model (GET /admin/usage
+	// split=model); on the report's Totals it is the whole window's split.
+	// Omitted without split.
+	Models []UsageModelSplit `json:"models,omitempty"`
+}
+
+// UsageModelSplit is one model's part of a day or week bucket of the usage
+// report, asked for with split=model (the Models & Cost chart, #2105 QA). Key
+// is the model as the group_by=model buckets name it: a task iteration's
+// model, a chat turn's conversation model, and the empty key for iterations
+// with no model and chat turns whose conversation is gone or ran on the
+// default model. CostUSD is task and chat spend together, 0 for a zero-rated
+// model as on its group_by=model bucket. Unpriced marks tokens that recorded
+// no cost on a model the server's pricing does not rate at $0
+// (agentcore.IsZeroRatedModel: a ":free" slug or a zero price in the pricing
+// configuration), so no price was known for them (#289). The Models & Cost
+// table decides its tiers on the client, pinned free models included, and
+// the chart follows the table; the flag only says so of one bucket.
+type UsageModelSplit struct {
+	Key              string  `json:"key"`
+	CostUSD          float64 `json:"cost_usd"`
+	PromptTokens     int64   `json:"prompt_tokens"`
+	CompletionTokens int64   `json:"completion_tokens"`
+	Unpriced         bool    `json:"unpriced,omitempty"`
+}
+
+// UsageSplitRow is one meter's aggregation row on two dimensions at once —
+// the time bucket (Bucket: a day, or a week's Monday, YYYY-MM-DD) and the
+// split value (Key: the model) — the raw material of split=model. Both
+// meters return it, the chat side through ChatUsageSplitProvider; Units is
+// that meter's work unit (task iterations or chat turns) and CachedTokens is
+// chat only. Never serialized.
+type UsageSplitRow struct {
+	Bucket           string
+	Key              string
+	CostUSD          float64
+	PromptTokens     int64
+	CompletionTokens int64
+	CachedTokens     int64
+	Units            int64
 }
 
 // UsageBucketKey is the key a usage row is summed under, for group_by
@@ -90,7 +130,10 @@ func UsageBucketKey(groupBy, key string) string {
 // pricing config (#289): native-provider runs accrue $0 unless a pricing
 // override is set, so token totals are the coverage-independent signal.
 type UsageReport struct {
-	GroupBy string        `json:"group_by"`
+	GroupBy string `json:"group_by"`
+	// Split is "model" when each day or week bucket carries its per-model
+	// split (UsageBucket.Models); omitted otherwise.
+	Split   string        `json:"split,omitempty"`
 	From    time.Time     `json:"from"`
 	To      time.Time     `json:"to"`
 	Buckets []UsageBucket `json:"buckets"`

@@ -573,3 +573,168 @@ func TestMeterUserState(t *testing.T) {
 		}
 	}
 }
+
+// TestUsageReportSplitParamValidation: split= takes the closed set (model),
+// only with group_by=day|week and only as JSON, and a report whose chat side
+// is wired answers a split only with the chat side's split (never a silent
+// under-count).
+func TestUsageReportSplitParamValidation(t *testing.T) {
+	t.Parallel()
+
+	h, _ := setupTest(t)
+	do := func(query string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest("GET", "/admin/usage"+query, nil)
+		req.Header.Set("X-API-Key", "admin-key")
+		w := httptest.NewRecorder()
+		h.GetUsageReport(w, req)
+		return w
+	}
+	for _, tc := range []struct{ name, query string }{
+		{"unknown split", "?group_by=day&split=user"},
+		{"sql in split", "?group_by=day&split=model%3B--"},
+		{"split without a time grouping", "?split=model"},
+		{"split by model of a model grouping", "?group_by=model&split=model"},
+		{"split as CSV", "?group_by=week&split=model&format=csv"},
+	} {
+		t.Run(tc.name+" → 400", func(t *testing.T) {
+			if w := do(tc.query); w.Code != http.StatusBadRequest {
+				t.Fatalf("got %d, want 400 (body: %s)", w.Code, w.Body.String())
+			}
+		})
+	}
+	t.Run("an empty split is no split", func(t *testing.T) {
+		w := do("?group_by=day&split=")
+		var rep models.UsageReport
+		if err := json.Unmarshal(w.Body.Bytes(), &rep); w.Code != http.StatusOK || err != nil || rep.Split != "" {
+			t.Fatalf("got %d %+v (%v), want an unsplit report", w.Code, rep, err)
+		}
+	})
+
+	t.Run("chat wired without its split → 500", func(t *testing.T) {
+		h, _ := setupTest(t)
+		h.SetChatUsageProvider(func(context.Context, time.Time, time.Time, string) ([]models.UsageBucket, error) {
+			return nil, nil
+		})
+		req := httptest.NewRequest("GET", "/admin/usage?group_by=day&split=model", nil)
+		req.Header.Set("X-API-Key", "admin-key")
+		w := httptest.NewRecorder()
+		h.GetUsageReport(w, req)
+		if w.Code != http.StatusInternalServerError {
+			t.Fatalf("got %d, want 500", w.Code)
+		}
+		h.SetChatUsageSplitProvider(func(context.Context, time.Time, time.Time, string, string) ([]models.UsageSplitRow, error) {
+			return nil, errors.New("chat store down")
+		})
+		w = httptest.NewRecorder()
+		h.GetUsageReport(w, req)
+		if w.Code != http.StatusInternalServerError {
+			t.Fatalf("chat split failure: got %d, want 500", w.Code)
+		}
+	})
+}
+
+// TestUsageReportSplitByModel: with split=model each day bucket carries its
+// task and chat spend split by model, priced as group_by=model prices it (a
+// zero-rated model at 0), unpriced tokens marked, largest first; the bucket's
+// own figures are the day's; and totals carry the window's split.
+func TestUsageReportSplitByModel(t *testing.T) {
+	t.Cleanup(func() { agentcore.ConfigurePricing(agentcore.PricingConfig{}) })
+	agentcore.ConfigurePricing(agentcore.PricingConfig{
+		Overrides: []agentcore.PricingOverride{{Model: "free/model"}},
+	})
+
+	h, store := setupTest(t)
+	ctx := context.Background()
+	day := func(d, hour int) time.Time { return time.Date(2026, 6, d, hour, 0, 0, 0, time.UTC) }
+
+	// Task side: $2 of billed/model on June 1; a model-less iteration on June 2.
+	billed := "billed/model"
+	task := &models.Task{ID: uuid.New(), Prompt: "t", Status: models.TaskStatusSuccess, CreatedAt: time.Now().UTC(), Model: &billed}
+	bare := &models.Task{ID: uuid.New(), Prompt: "bare", Status: models.TaskStatusSuccess, CreatedAt: time.Now().UTC()}
+	for _, tk := range []*models.Task{task, bare} {
+		if err := store.DB().AddTask(ctx, tk); err != nil {
+			t.Fatalf("AddTask: %v", err)
+		}
+	}
+	for _, it := range []*models.TaskIteration{
+		{ID: uuid.New(), TaskID: task.ID, IterationNumber: 1, StartedAt: day(1, 10), CostUSD: 2, PromptTokens: 200, CompletionTokens: 20, Status: "completed"},
+		{ID: uuid.New(), TaskID: bare.ID, IterationNumber: 1, StartedAt: day(2, 10), PromptTokens: 30, CompletionTokens: 3, Status: "completed"},
+	} {
+		if err := store.DB().AddTaskIteration(ctx, it); err != nil {
+			t.Fatalf("AddTaskIteration: %v", err)
+		}
+	}
+	// Chat side: the meter's (day, model) cells as the chat store returns them.
+	h.SetChatUsageProvider(func(context.Context, time.Time, time.Time, string) ([]models.UsageBucket, error) {
+		t.Error("split=model read the unsplit chat summary")
+		return nil, nil
+	})
+	h.SetChatUsageSplitProvider(func(_ context.Context, _, _ time.Time, groupBy, split string) ([]models.UsageSplitRow, error) {
+		if groupBy != "day" || split != "model" {
+			t.Errorf("chat split called with (%q, %q), want (day, model)", groupBy, split)
+		}
+		return []models.UsageSplitRow{
+			{Bucket: "2026-06-01", Key: "billed/model", CostUSD: 1, PromptTokens: 100, CompletionTokens: 10, CachedTokens: 40, Units: 1},
+			{Bucket: "2026-06-01", Key: "free/model", CostUSD: 0.5, PromptTokens: 1000, CompletionTokens: 100, Units: 2},
+			{Bucket: "2026-06-02", Key: "", PromptTokens: 60, CompletionTokens: 6, Units: 1},
+			{Bucket: "2026-06-02", Key: "native/model", PromptTokens: 500, CompletionTokens: 50, CachedTokens: 5, Units: 3},
+		}, nil
+	})
+
+	req := httptest.NewRequest("GET", "/admin/usage?group_by=day&split=model&from=2026-06-01&to=2026-06-08", nil)
+	req.Header.Set("X-API-Key", "admin-key")
+	w := httptest.NewRecorder()
+	h.GetUsageReport(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("got %d (body: %s)", w.Code, w.Body.String())
+	}
+	var rep models.UsageReport
+	if err := json.Unmarshal(w.Body.Bytes(), &rep); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if rep.GroupBy != "day" || rep.Split != "model" || len(rep.Sources) != 2 {
+		t.Fatalf("report header = %+v", rep)
+	}
+	if len(rep.Buckets) != 2 || rep.Buckets[0].Key != "2026-06-01" || rep.Buckets[1].Key != "2026-06-02" {
+		t.Fatalf("buckets = %+v, want June 1 then June 2", rep.Buckets)
+	}
+	d1, d2 := rep.Buckets[0], rep.Buckets[1]
+	// The day's own figures, as group_by=day gives them (the zero-rated
+	// model's recorded $0.50 included, as there).
+	if d1.CostUSD != 3.5 || d1.TaskCostUSD != 2 || d1.ChatCostUSD != 1.5 || d1.PromptTokens != 1300 || d1.TaskIterations != 1 || d1.ChatTurns != 3 || d1.CachedTokens != 40 {
+		t.Errorf("June 1 = %+v", d1)
+	}
+	want1 := []models.UsageModelSplit{
+		{Key: "free/model", CostUSD: 0, PromptTokens: 1000, CompletionTokens: 100},
+		{Key: "billed/model", CostUSD: 3, PromptTokens: 300, CompletionTokens: 30},
+	}
+	want2 := []models.UsageModelSplit{
+		{Key: "native/model", PromptTokens: 500, CompletionTokens: 50, Unpriced: true},
+		{Key: "", PromptTokens: 90, CompletionTokens: 9, Unpriced: true},
+	}
+	if !equalSplits(d1.Models, want1) {
+		t.Errorf("June 1 models = %+v, want %+v", d1.Models, want1)
+	}
+	if !equalSplits(d2.Models, want2) {
+		t.Errorf("June 2 models = %+v, want %+v", d2.Models, want2)
+	}
+	wantTotals := []models.UsageModelSplit{want1[0], want2[0], want1[1], want2[1]}
+	if !equalSplits(rep.Totals.Models, wantTotals) {
+		t.Errorf("totals models = %+v, want %+v", rep.Totals.Models, wantTotals)
+	}
+	if rep.Totals.CostUSD != 3.5 || rep.Totals.PromptTokens != 1890 || rep.Totals.ChatTurns != 7 || rep.Totals.TaskIterations != 2 {
+		t.Errorf("totals = %+v", rep.Totals)
+	}
+}
+
+func equalSplits(got, want []models.UsageModelSplit) bool {
+	if len(got) != len(want) {
+		return false
+	}
+	for i := range got {
+		if got[i] != want[i] {
+			return false
+		}
+	}
+	return true
+}

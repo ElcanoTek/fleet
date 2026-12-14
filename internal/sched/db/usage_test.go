@@ -292,3 +292,117 @@ func TestTaskUsageRangeFiltering(t *testing.T) {
 		t.Errorf("want no buckets outside the range, got %+v", rows)
 	}
 }
+
+// TestTaskUsageSplit covers split=model on the task side: each (day or week,
+// model) cell, a bucket boundary on each side of Sunday→Monday midnight UTC,
+// an iteration with no model under the empty key, and both totals: a time
+// bucket's cells add up to TaskUsage's day/week bucket and a model's cells to
+// its group_by=model bucket.
+func TestTaskUsageSplit(t *testing.T) {
+	t.Parallel()
+
+	db := setupTestDB(t)
+	defer db.Close()
+	ctx := context.Background()
+	seedUsageFixture(t, db)
+
+	// The last instant of Sunday June 7 and the first of Monday June 8, on
+	// model-b; and one iteration of a task with no model.
+	modelB := "model-b"
+	edge := &models.Task{ID: uuid.New(), Prompt: "edge", Status: models.TaskStatusSuccess, CreatedAt: time.Now().UTC(), Model: &modelB}
+	bare := &models.Task{ID: uuid.New(), Prompt: "bare", Status: models.TaskStatusSuccess, CreatedAt: time.Now().UTC()}
+	for _, task := range []*models.Task{edge, bare} {
+		if err := db.AddTask(ctx, task); err != nil {
+			t.Fatalf("AddTask: %v", err)
+		}
+	}
+	for _, it := range []*models.TaskIteration{
+		{ID: uuid.New(), TaskID: edge.ID, IterationNumber: 1, StartedAt: time.Date(2026, 6, 7, 23, 59, 59, 999_000_000, time.UTC), CostUSD: 0.5, PromptTokens: 50, CompletionTokens: 5, Status: "completed"},
+		{ID: uuid.New(), TaskID: edge.ID, IterationNumber: 2, StartedAt: time.Date(2026, 6, 8, 0, 0, 0, 0, time.UTC), CostUSD: 0.25, PromptTokens: 25, CompletionTokens: 2, Status: "completed"},
+		{ID: uuid.New(), TaskID: bare.ID, IterationNumber: 1, StartedAt: time.Date(2026, 6, 2, 9, 0, 0, 0, time.UTC), PromptTokens: 7, CompletionTokens: 1, Status: "completed"},
+	} {
+		if err := db.AddTaskIteration(ctx, it); err != nil {
+			t.Fatalf("AddTaskIteration: %v", err)
+		}
+	}
+
+	type cell struct {
+		cost               float64
+		prompt, completion int64
+		units              int64
+	}
+	for _, tc := range []struct {
+		groupBy string
+		want    map[string]cell // "bucket|model"
+	}{
+		{"day", map[string]cell{
+			"2026-06-01|model-a": {1, 100, 10, 1},
+			"2026-06-02|":        {0, 7, 1, 1},
+			"2026-06-02|model-a": {2, 200, 20, 1},
+			"2026-06-07|model-b": {0.5, 50, 5, 1},
+			"2026-06-08|model-a": {8, 800, 80, 1},
+			"2026-06-08|model-b": {4.25, 425, 42, 2},
+		}},
+		{"week", map[string]cell{
+			"2026-06-01|":        {0, 7, 1, 1},
+			"2026-06-01|model-a": {3, 300, 30, 2},
+			"2026-06-01|model-b": {0.5, 50, 5, 1},
+			"2026-06-08|model-a": {8, 800, 80, 1},
+			"2026-06-08|model-b": {4.25, 425, 42, 2},
+		}},
+	} {
+		t.Run(tc.groupBy, func(t *testing.T) {
+			rows, err := db.TaskUsageSplit(ctx, usageFrom, usageTo, tc.groupBy, "model")
+			if err != nil {
+				t.Fatalf("TaskUsageSplit: %v", err)
+			}
+			got := map[string]cell{}
+			byBucket, byModel := map[string]cell{}, map[string]cell{}
+			add := func(m map[string]cell, k string, r models.UsageSplitRow) {
+				c := m[k]
+				m[k] = cell{c.cost + r.CostUSD, c.prompt + r.PromptTokens, c.completion + r.CompletionTokens, c.units + r.Units}
+			}
+			for _, r := range rows {
+				if _, dup := got[r.Bucket+"|"+r.Key]; dup {
+					t.Errorf("cell %s|%s returned twice", r.Bucket, r.Key)
+				}
+				got[r.Bucket+"|"+r.Key] = cell{r.CostUSD, r.PromptTokens, r.CompletionTokens, r.Units}
+				add(byBucket, r.Bucket, r)
+				add(byModel, r.Key, r)
+			}
+			if len(got) != len(tc.want) {
+				t.Errorf("cells = %+v, want %+v", got, tc.want)
+			}
+			for k, w := range tc.want {
+				g, ok := got[k]
+				if !ok || !almostEqual(g.cost, w.cost) || g.prompt != w.prompt || g.completion != w.completion || g.units != w.units {
+					t.Errorf("cell %s = %+v (present %v), want %+v", k, g, ok, w)
+				}
+			}
+			// The cells add up to the one-dimensional reports.
+			for dim, sums := range map[string]map[string]cell{tc.groupBy: byBucket, "model": byModel} {
+				buckets, err := db.TaskUsage(ctx, usageFrom, usageTo, dim)
+				if err != nil {
+					t.Fatalf("TaskUsage(%s): %v", dim, err)
+				}
+				if len(buckets) != len(sums) {
+					t.Errorf("group_by=%s has %d buckets, the split sums to %d", dim, len(buckets), len(sums))
+				}
+				for _, b := range buckets {
+					s := sums[b.Key]
+					if !almostEqual(s.cost, b.TaskCostUSD) || s.prompt != b.PromptTokens || s.completion != b.CompletionTokens || s.units != b.TaskIterations {
+						t.Errorf("group_by=%s bucket %q = %+v, the split sums to %+v", dim, b.Key, b, s)
+					}
+				}
+			}
+		})
+	}
+
+	t.Run("only a time bucket split by model", func(t *testing.T) {
+		for _, args := range [][2]string{{"user", "model"}, {"model", "model"}, {"day", "user"}, {"day", "model; DROP TABLE tasks"}, {"week; DROP TABLE tasks", "model"}} {
+			if _, err := db.TaskUsageSplit(ctx, usageFrom, usageTo, args[0], args[1]); err == nil {
+				t.Errorf("TaskUsageSplit(%q, %q) = nil error, want a refusal", args[0], args[1])
+			}
+		}
+	})
+}

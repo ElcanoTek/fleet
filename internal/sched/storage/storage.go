@@ -2048,6 +2048,13 @@ func (s *Storage) TaskUsage(ctx context.Context, from, to time.Time, groupBy str
 	return s.db.TaskUsage(ctx, from, to, groupBy)
 }
 
+// TaskUsageSplit aggregates the per-iteration metering over [from, to) by
+// time bucket (groupBy: day|week) and model (split) for GET /admin/usage
+// split=model. See db.TaskUsageSplit.
+func (s *Storage) TaskUsageSplit(ctx context.Context, from, to time.Time, groupBy, split string) ([]models.UsageSplitRow, error) {
+	return s.db.TaskUsageSplit(ctx, from, to, groupBy, split)
+}
+
 // TaskUsageByUserDay aggregates the per-iteration metering over [from, to) by
 // (user, UTC day) for the adoption report. See db.TaskUsageByUserDay.
 func (s *Storage) TaskUsageByUserDay(ctx context.Context, from, to time.Time) ([]models.UserDayUsage, error) {

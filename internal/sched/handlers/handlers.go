@@ -234,6 +234,13 @@ type Handlers struct {
 	// tasks only and its sources list says so. See usage.go.
 	chatUsage ChatUsageProvider
 
+	// chatUsageSplit is chatUsage's split=model form (day or week buckets
+	// split by model, the Models & Cost chart), injected by cmd/fleet via
+	// SetChatUsageSplitProvider. A report asked for with split=model while
+	// chatUsage is wired and this is not fails rather than leave chat out of
+	// the split. See usage.go.
+	chatUsageSplit ChatUsageSplitProvider
+
 	// chatUserDayUsage feeds the adoption report (GET /admin/usage/adoption)
 	// with the chat side's per-user-per-day metering, injected like chatUsage.
 	// nil → the report covers tasks only, and its sources list says so. The

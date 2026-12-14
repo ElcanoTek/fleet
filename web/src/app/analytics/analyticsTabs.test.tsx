@@ -41,6 +41,7 @@ vi.mock("@/app/shared/ui/NavRail", () => ({
 }));
 
 const usageMock = vi.fn();
+const splitMock = vi.fn();
 const adoptionMock = vi.fn();
 const budgetsMock = vi.fn();
 const createBudgetMock = vi.fn();
@@ -52,7 +53,9 @@ vi.mock("@/app/shared/lib/orchestratorApi", async (importOriginal) => {
     ...actual,
     orchestratorApi: {
       ...actual.orchestratorApi,
-      usage: (...args: unknown[]) => usageMock(...args),
+      // The model mix's split=model calls have their own mock.
+      usage: (...args: unknown[]) =>
+        (args[0] as { split?: string } | undefined)?.split ? splitMock(...args) : usageMock(...args),
       adoption: (...args: unknown[]) => adoptionMock(...args),
       budgets: (...args: unknown[]) => budgetsMock(...args),
       createBudget: (...args: unknown[]) => createBudgetMock(...args),
@@ -94,6 +97,13 @@ function usageReport(groupBy: UsageReport["group_by"]): UsageReport {
     buckets: [bucket({ key: "anthropic/claude-opus-4-6", cost_usd: 2, chat_cost_usd: 2, prompt_tokens: 100, completion_tokens: 50, chat_turns: 1 })],
     totals: bucket({ key: "TOTAL", cost_usd: 2, chat_cost_usd: 2, prompt_tokens: 100, completion_tokens: 50, chat_turns: 1 }),
   };
+}
+
+// The model mix's report: one day of one billed model.
+function modelMixReport(groupBy: UsageReport["group_by"]): UsageReport {
+  const model = { key: "anthropic/claude-opus-4-6", cost_usd: 2, prompt_tokens: 100, completion_tokens: 50 };
+  const day = bucket({ key: "2026-12-08", cost_usd: 2, chat_cost_usd: 2, prompt_tokens: 100, completion_tokens: 50, chat_turns: 1 });
+  return { ...usageReport(groupBy), split: "model", buckets: [{ ...day, models: [model] }], totals: { ...day, models: [model] } };
 }
 
 const ADOPTION_DAYS = ["2026-12-07", "2026-12-08", "2026-12-09"];
@@ -180,6 +190,8 @@ beforeEach(() => {
   window.history.replaceState(null, "", "/analytics");
   usageMock.mockReset();
   usageMock.mockImplementation(async (q: { groupBy: UsageReport["group_by"] }) => usageReport(q.groupBy));
+  splitMock.mockReset();
+  splitMock.mockImplementation(async (q: { groupBy: UsageReport["group_by"] }) => modelMixReport(q.groupBy));
   adoptionMock.mockReset();
   adoptionMock.mockResolvedValue(ADOPTION_REPORT);
   budgetsMock.mockReset();
@@ -503,7 +515,14 @@ describe("the tab-switch check", () => {
   it("every Analytics tab keeps its controls through a visit to each other tab", async () => {
     render(<AnalyticsPage />);
     const tabs = [
-      { tab: "Models & Cost", open: openModels, controls: [{ label: "Model usage window in days", value: "7" }] },
+      {
+        tab: "Models & Cost",
+        open: openModels,
+        controls: [
+          { label: "Model usage window in days", value: "7" },
+          { label: "Model mix measure", value: "cost" },
+        ],
+      },
       {
         tab: "Problem Chats & Friction",
         open: openOutliers,

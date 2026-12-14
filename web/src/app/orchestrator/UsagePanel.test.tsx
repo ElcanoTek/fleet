@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { render, screen, waitFor, cleanup, fireEvent, within } from "@testing-library/react";
-import { UsagePanel, usageSlotDetails, usageTimeAxis } from "./UsagePanel";
+import { UsagePanel, usageSlotDetails } from "./UsagePanel";
+import { usageTimeAxis } from "./usageTimeAxis";
 import type { BudgetStatus, UsageBucket, UsageReport } from "@/app/shared/lib/orchestratorApi";
 
 // UsagePanel renders the GET /admin/usage read model (#601 part 1): KPI tiles,

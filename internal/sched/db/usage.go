@@ -125,6 +125,51 @@ func (db *Database) TaskUsage(ctx context.Context, from, to time.Time, groupBy s
 	return out, rows.Err()
 }
 
+// TaskUsageSplit aggregates the same per-iteration metering as TaskUsage over
+// [from, to) on two dimensions at once: groupBy, the time bucket (day|week),
+// and split, the value each bucket is split by (model) — the Models & Cost
+// chart's model mix per day or week. Both are keys of taskUsageGroupExpr, so
+// a bucket starts where TaskUsage's day/week bucket starts and a model is
+// named as its group_by=model bucket is; only those fixed expressions reach
+// the query. Every iteration in range counts, as in TaskUsage.
+func (db *Database) TaskUsageSplit(ctx context.Context, from, to time.Time, groupBy, split string) ([]models.UsageSplitRow, error) {
+	bucketExpr, ok := taskUsageGroupExpr[groupBy]
+	if !ok || (groupBy != "day" && groupBy != "week") {
+		return nil, fmt.Errorf("invalid group_by %q for a split", groupBy)
+	}
+	splitExpr, ok := taskUsageGroupExpr[split]
+	if !ok || split != "model" {
+		return nil, fmt.Errorf("invalid split %q", split)
+	}
+	rows, err := db.conn.QueryContext(ctx, `
+		SELECT
+			`+bucketExpr+` AS bucket_key,
+			`+splitExpr+` AS split_key,
+			COALESCE(SUM(ti.cost_usd), 0)::float8,
+			COALESCE(SUM(ti.prompt_tokens), 0),
+			COALESCE(SUM(ti.completion_tokens), 0),
+			COUNT(*)
+		FROM task_iterations ti
+		WHERE ti.started_at >= $1 AND ti.started_at < $2
+		GROUP BY 1, 2
+		ORDER BY 1, 2`,
+		from.UTC(), to.UTC())
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []models.UsageSplitRow
+	for rows.Next() {
+		var r models.UsageSplitRow
+		if err := rows.Scan(&r.Bucket, &r.Key, &r.CostUSD, &r.PromptTokens, &r.CompletionTokens, &r.Units); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
 // TaskOutlierRow summarizes one high-spend, high-token, high-iteration, or
 // failing background task for /analytics.
 type TaskOutlierRow struct {
