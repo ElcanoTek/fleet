@@ -247,6 +247,23 @@ ones for the range you pick. Tokens on models marked **No price data** in the
 table count toward neither card, so when there are any a line under the cards
 says how many and what share of the volume they are.
 
+Above the table, **Model mix over time** stacks a column for each day of the
+range (for each week, named by its Monday, over 90 days), so you can see which
+models a spike went to, or how the mix moved after a change. Pick its
+**Measure**: **Tokens** stacks the five included or billed models with the
+most tokens in the range, then **Other** for the rest and, when there are any,
+**No price data**;
+**Cost (credits)** stacks the five billed models that cost the most, then
+**Other**, and leaves out included models (0 credits) and those with no price
+data. A model keeps its colour on every day and in both measures, and the
+legend above the chart names each colour. Point at or tap a column, or reach
+the chart with `Tab` and move with the arrow keys, to see that day's or week's
+models with their tokens, cost and share of the column, and the total, or
+**No usage**. On **Cost (credits)**, a day that only used included models, or
+models with no price data, has no column, and its details say **No billed
+model spent credits**. Like the table, it counts chats and background tasks
+together.
+
 **Spend & Budgets** reports usage from chats and background tasks together.
 A chat turn or task run that is stopped, reaches a limit or ends in an error
 partway still counts what it spent up to that point.

@@ -314,3 +314,122 @@ func TestUsageSummaryRangeFiltering(t *testing.T) {
 		t.Errorf("want no buckets outside the range, got %+v", rows)
 	}
 }
+
+// TestUsageSummarySplit covers split=model on the chat side: each (day or
+// week, model) cell keyed by the conversation's model, a deleted chat's and a
+// default-model chat's turns under the empty key, a bucket boundary on each
+// side of Sunday→Monday midnight UTC, and both totals: a time bucket's cells
+// add up to UsageSummary's day/week row and a model's cells to its
+// group_by=model row.
+func TestUsageSummarySplit(t *testing.T) {
+	t.Parallel()
+
+	s := newTestStore(t)
+	seedAccount(t, s, "alice@example.com", "bob@example.com")
+	ctx := context.Background()
+	seedChatUsage(t, s)
+
+	// A model-y chat whose last turn ends the last second of Sunday June 7,
+	// then is deleted; and a live model-y chat whose turn ends at the first
+	// second of Monday June 8.
+	gone, err := s.CreateConversation(ctx, "bob@example.com", "gone", "", "model-y", false)
+	if err != nil {
+		t.Fatalf("CreateConversation: %v", err)
+	}
+	live, err := s.CreateConversation(ctx, "bob@example.com", "live", "", "model-y", false)
+	if err != nil {
+		t.Fatalf("CreateConversation: %v", err)
+	}
+	for _, m := range []TurnMetric{
+		{ConversationID: gone.ID, UserEmail: "bob@example.com", CompletedAt: time.Date(2026, 6, 7, 23, 59, 59, 0, time.UTC).Unix(), CostUSD: 0.5, PromptTokens: 50, CompletionTokens: 5},
+		{ConversationID: live.ID, UserEmail: "bob@example.com", CompletedAt: time.Date(2026, 6, 8, 0, 0, 0, 0, time.UTC).Unix(), CostUSD: 0.25, PromptTokens: 25, CompletionTokens: 2},
+	} {
+		if err := s.RecordTurn(ctx, m); err != nil {
+			t.Fatalf("RecordTurn: %v", err)
+		}
+	}
+	s.softDelete = false
+	if err := s.Delete(ctx, "bob@example.com", gone.ID); err != nil {
+		t.Fatalf("Delete: %v", err)
+	}
+
+	type cell struct {
+		cost                       float64
+		prompt, completion, cached int64
+		turns                      int64
+	}
+	for _, tc := range []struct {
+		groupBy string
+		want    map[string]cell // "bucket|model"
+	}{
+		{"day", map[string]cell{
+			"2026-06-01|model-x": {1, 100, 10, 5, 1},
+			"2026-06-02|model-x": {2, 200, 20, 0, 1},
+			"2026-06-07|":        {0.5, 50, 5, 0, 1},
+			"2026-06-08|":        {4, 400, 40, 0, 1},
+			"2026-06-08|model-x": {8, 800, 80, 7, 1},
+			"2026-06-08|model-y": {0.25, 25, 2, 0, 1},
+		}},
+		{"week", map[string]cell{
+			"2026-06-01|":        {0.5, 50, 5, 0, 1},
+			"2026-06-01|model-x": {3, 300, 30, 5, 2},
+			"2026-06-08|":        {4, 400, 40, 0, 1},
+			"2026-06-08|model-x": {8, 800, 80, 7, 1},
+			"2026-06-08|model-y": {0.25, 25, 2, 0, 1},
+		}},
+	} {
+		t.Run(tc.groupBy, func(t *testing.T) {
+			rows, err := s.UsageSummarySplit(ctx, chatUsageFrom, chatUsageTo, tc.groupBy, "model")
+			if err != nil {
+				t.Fatalf("UsageSummarySplit: %v", err)
+			}
+			got := map[string]cell{}
+			byBucket, byModel := map[string]cell{}, map[string]cell{}
+			add := func(m map[string]cell, k string, r UsageSplitRow) {
+				c := m[k]
+				m[k] = cell{c.cost + r.CostUSD, c.prompt + r.PromptTokens, c.completion + r.CompletionTokens, c.cached + r.CachedTokens, c.turns + r.Units}
+			}
+			for _, r := range rows {
+				if _, dup := got[r.Bucket+"|"+r.Key]; dup {
+					t.Errorf("cell %s|%s returned twice", r.Bucket, r.Key)
+				}
+				got[r.Bucket+"|"+r.Key] = cell{r.CostUSD, r.PromptTokens, r.CompletionTokens, r.CachedTokens, r.Units}
+				add(byBucket, r.Bucket, r)
+				add(byModel, r.Key, r)
+			}
+			if len(got) != len(tc.want) {
+				t.Errorf("cells = %+v, want %+v", got, tc.want)
+			}
+			for k, w := range tc.want {
+				g, ok := got[k]
+				if !ok || !usageAlmostEqual(g.cost, w.cost) || g.prompt != w.prompt || g.completion != w.completion || g.cached != w.cached || g.turns != w.turns {
+					t.Errorf("cell %s = %+v (present %v), want %+v", k, g, ok, w)
+				}
+			}
+			// The cells add up to the one-dimensional summaries.
+			for dim, sums := range map[string]map[string]cell{tc.groupBy: byBucket, "model": byModel} {
+				summary, err := s.UsageSummary(ctx, chatUsageFrom, chatUsageTo, dim)
+				if err != nil {
+					t.Fatalf("UsageSummary(%s): %v", dim, err)
+				}
+				if len(summary) != len(sums) {
+					t.Errorf("group_by=%s has %d rows, the split sums to %d", dim, len(summary), len(sums))
+				}
+				for _, r := range summary {
+					c := sums[r.Key]
+					if !usageAlmostEqual(c.cost, r.CostUSD) || c.prompt != r.PromptTokens || c.completion != r.CompletionTokens || c.cached != r.CachedTokens || c.turns != r.Turns {
+						t.Errorf("group_by=%s row %q = %+v, the split sums to %+v", dim, r.Key, r, c)
+					}
+				}
+			}
+		})
+	}
+
+	t.Run("only a time bucket split by model", func(t *testing.T) {
+		for _, args := range [][2]string{{"user", "model"}, {"model", "model"}, {"day", "project"}, {"day", "model; DROP TABLE turn_metrics"}, {"week; DROP TABLE turn_metrics", "model"}} {
+			if _, err := s.UsageSummarySplit(ctx, chatUsageFrom, chatUsageTo, args[0], args[1]); err == nil {
+				t.Errorf("UsageSummarySplit(%q, %q) = nil error, want a refusal", args[0], args[1])
+			}
+		}
+	})
+}

@@ -1161,7 +1161,10 @@ var Operations = map[string]apispec.Operation{
 			" user; from/to default to the trailing 30 days (to is exclusive; the " +
 			"window is clamped to 366 days). Dollar figures depend on pricing " +
 			"configuration (#289): native- provider runs accrue $0 unless a pricing" +
-			" override is set — token totals are complete regardless.",
+			" override is set — token totals are complete regardless. split=model " +
+			"(with group_by=day or week, JSON only) adds each bucket's split by " +
+			"model, and the window's on totals, named and priced as the " +
+			"group_by=model buckets are.",
 		Security:   adminKeyOrSession,
 		Permission: "admin",
 		Parameters: []apispec.Parameter{
@@ -1173,6 +1176,12 @@ var Operations = map[string]apispec.Operation{
 			{Name: "from", In: "query", Description: "Window start (inclusive), RFC 3339 or YYYY-MM-DD. Default = to − 30 " +
 				"days.", Schema: apispec.Typed("string")},
 			{Name: "to", In: "query", Description: "Window end (exclusive), RFC 3339 or YYYY-MM-DD. Default = now.", Schema: apispec.Typed("string")},
+			{Name: "split", In: "query", Description: "Split each day or week bucket by this dimension " +
+				"(UsageBucket.models). Valid only with group_by=day or week, and only " +
+				"for the JSON form; omitted = no split.", Schema: &apispec.Schema{
+				Type: "string",
+				Enum: []any{"model"},
+			}},
 		},
 		Responses: []apispec.Response{
 			apispec.OK("200", "The usage report for the window.", apispec.JSON(apispec.Ref("UsageReport"))),

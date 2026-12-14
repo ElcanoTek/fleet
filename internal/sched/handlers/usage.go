@@ -32,6 +32,12 @@ var usageGroupByValues = map[string]bool{
 	"user": true, "key": true, "project": true, "model": true, "day": true, "week": true,
 }
 
+// usageSplitValues is the closed set of split= values GET /admin/usage
+// accepts, valid with group_by=day|week only. Like usageGroupByValues it is
+// the validation gate: a split value reaches SQL only as one of the DB
+// layers' fixed expressions.
+var usageSplitValues = map[string]bool{"model": true}
+
 // usageMaxWindow caps the report window so an arbitrary from= can't turn the
 // aggregation into an unbounded table scan. One year + a leap day, mirroring
 // the SLA report's clamp-don't-error convention.
@@ -54,6 +60,18 @@ type ChatUsageProvider func(ctx context.Context, from, to time.Time, groupBy str
 // ChatUsageProvider). Call before serving traffic.
 func (h *Handlers) SetChatUsageProvider(fn ChatUsageProvider) {
 	h.chatUsage = fn
+}
+
+// ChatUsageSplitProvider aggregates the chat store's turn_metrics over
+// [from, to) by time bucket (groupBy: day|week) and split value (split:
+// model) at once, for GET /admin/usage split=model. The same seam as
+// ChatUsageProvider, injected by cmd/fleet via SetChatUsageSplitProvider.
+type ChatUsageSplitProvider func(ctx context.Context, from, to time.Time, groupBy, split string) ([]models.UsageSplitRow, error)
+
+// SetChatUsageSplitProvider wires the chat side of split=model (see
+// ChatUsageSplitProvider). Call before serving traffic.
+func (h *Handlers) SetChatUsageSplitProvider(fn ChatUsageSplitProvider) {
+	h.chatUsageSplit = fn
 }
 
 // parseUsageTime accepts RFC 3339 ("2026-07-01T00:00:00Z") or a bare date
@@ -79,7 +97,8 @@ func parseUsageTime(raw string) (time.Time, bool) {
 // anyone without the admin permission.
 //
 // group_by defaults to "user"; from/to default to the trailing 30 days and
-// the window is clamped to usageMaxWindow. to is exclusive.
+// the window is clamped to usageMaxWindow. to is exclusive. split=model
+// (group_by=day|week, JSON only) adds each bucket's per-model split.
 func (h *Handlers) GetUsageReport(w http.ResponseWriter, r *http.Request) {
 	if !h.principalFromRequest(r).hasPermission(models.PermissionAdmin) {
 		writeError(w, http.StatusForbidden, "Admin access required")
@@ -93,6 +112,22 @@ func (h *Handlers) GetUsageReport(w http.ResponseWriter, r *http.Request) {
 	if !usageGroupByValues[groupBy] {
 		writeError(w, http.StatusBadRequest, "Invalid group_by (want user|key|project|model|day|week)")
 		return
+	}
+	split := strings.TrimSpace(r.URL.Query().Get("split"))
+	if split != "" {
+		if !usageSplitValues[split] {
+			writeError(w, http.StatusBadRequest, "Invalid split (want model)")
+			return
+		}
+		if groupBy != "day" && groupBy != "week" {
+			writeError(w, http.StatusBadRequest, "split=model needs group_by=day or week")
+			return
+		}
+		// The CSV has one row per bucket; a split has no column there.
+		if f := strings.TrimSpace(strings.ToLower(r.URL.Query().Get("format"))); f != "" && f != "json" {
+			writeError(w, http.StatusBadRequest, "split=model is JSON only")
+			return
+		}
 	}
 
 	to := time.Now().UTC()
@@ -122,6 +157,10 @@ func (h *Handlers) GetUsageReport(w http.ResponseWriter, r *http.Request) {
 	}
 
 	ctx := r.Context()
+	if split != "" {
+		h.writeUsageSplit(w, r, groupBy, split, from, to)
+		return
+	}
 	taskRows, err := h.storage.TaskUsage(ctx, from, to, groupBy)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "Failed to aggregate task usage")
@@ -160,6 +199,118 @@ func (h *Handlers) GetUsageReport(w http.ResponseWriter, r *http.Request) {
 	default:
 		writeError(w, http.StatusBadRequest, "Invalid format (want json|csv)")
 	}
+}
+
+// writeUsageSplit answers split=model: the day or week report, each bucket
+// with its per-model split (UsageBucket.Models) and the totals with the
+// window's. Both meters are read once on (bucket, model), and the buckets
+// are summed from those same rows by mergeUsage, so a bucket's figures are
+// the ones group_by=day|week gives and its models' tokens add up to its
+// own. A model's part is named and priced as its group_by=model bucket is:
+// the meters' model keys as they are, and a zero-rated model's cost as 0, so
+// where a zero-rated model recorded a cost the parts' costs add up to less
+// than the bucket's, as the group_by=model buckets do against the totals.
+func (h *Handlers) writeUsageSplit(w http.ResponseWriter, r *http.Request, groupBy, split string, from, to time.Time) {
+	ctx := r.Context()
+	taskCells, err := h.storage.TaskUsageSplit(ctx, from, to, groupBy, split)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "Failed to aggregate task usage")
+		return
+	}
+	sources := []string{"tasks"}
+	var chatCells []models.UsageSplitRow
+	if h.chatUsage != nil {
+		// Wired for the report but not for its split: answering without the
+		// chat side would under-count every bucket without saying so.
+		if h.chatUsageSplit == nil {
+			writeError(w, http.StatusInternalServerError, "Failed to aggregate chat usage")
+			return
+		}
+		chatCells, err = h.chatUsageSplit(ctx, from, to, groupBy, split)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "Failed to aggregate chat usage")
+			return
+		}
+		sources = append(sources, "chat")
+	}
+
+	taskRows := make([]models.UsageBucket, 0, len(taskCells))
+	for _, c := range taskCells {
+		taskRows = append(taskRows, models.UsageBucket{
+			Key: c.Bucket, TaskCostUSD: c.CostUSD, PromptTokens: c.PromptTokens,
+			CompletionTokens: c.CompletionTokens, TaskIterations: c.Units,
+		})
+	}
+	chatRows := make([]models.UsageBucket, 0, len(chatCells))
+	for _, c := range chatCells {
+		chatRows = append(chatRows, models.UsageBucket{
+			Key: c.Bucket, ChatCostUSD: c.CostUSD, PromptTokens: c.PromptTokens,
+			CompletionTokens: c.CompletionTokens, CachedTokens: c.CachedTokens, ChatTurns: c.Units,
+		})
+	}
+	report := mergeUsage(groupBy, taskRows, chatRows)
+	sortUsageBuckets(report, groupBy)
+	cells := append(append(make([]models.UsageSplitRow, 0, len(taskCells)+len(chatCells)), taskCells...), chatCells...)
+	byBucket := map[string][]models.UsageSplitRow{}
+	for _, c := range cells {
+		byBucket[c.Bucket] = append(byBucket[c.Bucket], c)
+	}
+	for i := range report {
+		report[i].Models = splitByModel(byBucket[report[i].Key])
+	}
+	totals := usageTotals(report)
+	totals.Models = splitByModel(cells)
+
+	writeJSON(w, r, http.StatusOK, &models.UsageReport{
+		GroupBy: groupBy,
+		Split:   split,
+		From:    from,
+		To:      to,
+		Buckets: report,
+		Totals:  totals,
+		Sources: sources,
+		Note:    usagePricingNote,
+	})
+}
+
+// splitByModel sums meter cells into one part per model — tokens as
+// recorded, cost 0 for a zero-rated model (as mergeUsage prices its
+// group_by=model bucket) — and marks the parts whose tokens recorded no cost
+// on a model that is not zero-rated. Largest first: tokens, then cost, then
+// the key, so the order is the same on every call.
+func splitByModel(cells []models.UsageSplitRow) []models.UsageModelSplit {
+	byKey := map[string]*models.UsageModelSplit{}
+	for _, c := range cells {
+		p, ok := byKey[c.Key]
+		if !ok {
+			p = &models.UsageModelSplit{Key: c.Key}
+			byKey[c.Key] = p
+		}
+		p.CostUSD += c.CostUSD
+		p.PromptTokens += c.PromptTokens
+		p.CompletionTokens += c.CompletionTokens
+	}
+	out := make([]models.UsageModelSplit, 0, len(byKey))
+	for _, p := range byKey {
+		zeroRated := p.Key != "" && agentcore.IsZeroRatedModel(p.Key)
+		if zeroRated {
+			p.CostUSD = 0
+		}
+		p.Unpriced = !zeroRated && p.CostUSD == 0 && p.PromptTokens+p.CompletionTokens > 0
+		out = append(out, *p)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		ti := out[i].PromptTokens + out[i].CompletionTokens
+		tj := out[j].PromptTokens + out[j].CompletionTokens
+		if ti != tj {
+			return ti > tj
+		}
+		if out[i].CostUSD != out[j].CostUSD {
+			return out[i].CostUSD > out[j].CostUSD
+		}
+		return out[i].Key < out[j].Key
+	})
+	return out
 }
 
 // writeUsageCSV streams the report as a CSV attachment — the admin "Download

@@ -394,3 +394,154 @@ describe("TimeColumns", () => {
     expect(within(tokens.parentElement as HTMLElement).queryByTestId("chart-slot-band")).toBeNull();
   });
 });
+
+// The model mix on Models & Cost (#2105 QA) gives TimeColumns stacks: each
+// slot's column is its segments, bottom first.
+describe("TimeColumns with stacked columns", () => {
+  const STACKS = [
+    null,
+    [
+      { series: "a", value: 600, className: "fill-a" },
+      { series: "b", value: 300, className: "fill-b" },
+      { series: "other", value: 300, className: "fill-other" },
+    ],
+    [
+      { series: "a", value: 0, className: "fill-a" },
+      { series: "b", value: 300, className: "fill-b" },
+    ],
+    null,
+  ];
+  const STACK_DETAILS: SlotDetails[] = [
+    { title: "Sun, Nov 29, 2026", figures: null },
+    {
+      title: "Mon, Nov 30, 2026",
+      figures: [
+        { label: "model-a", value: "600 tokens", sub: "50.0% · 1.00 credits", swatch: "fill-a" },
+        { label: "model-b", value: "300 tokens", sub: "25.0% · 0.50 credits", swatch: "fill-b" },
+        { label: "Other (2)", value: "300 tokens", sub: "25.0% · 0.10 credits", swatch: "fill-other" },
+        { label: "Total", value: "1,200 tokens" },
+      ],
+    },
+    {
+      title: "Tue, Dec 1, 2026",
+      figures: [
+        { label: "model-b", value: "300 tokens", sub: "100.0% · 0.50 credits", swatch: "fill-b" },
+        { label: "Total", value: "300 tokens" },
+      ],
+    },
+    { title: "Wed, Dec 2, 2026", figures: null },
+  ];
+
+  function renderStacked() {
+    const result = render(
+      <>
+        <p id="stack-description">Each column stacks the models.</p>
+        <TimeColumns
+          className="stacked-columns"
+          label="Tokens per day by model"
+          describedBy="stack-description"
+          keys={KEYS}
+          unit="day"
+          values={[null, 1200, 300, null]}
+          segments={STACKS}
+          details={STACK_DETAILS}
+          max={1200}
+          gridValues={[1200, 600]}
+          gridLabel={(v) => String(v)}
+          padLeft={40}
+          height={150}
+          padTop={12}
+          maxBarWidth={18}
+          fallbackWidth={440}
+          defs={<pattern id="test-hatch" />}
+        />
+      </>,
+    );
+    return { ...result, svg: laidOut(result.container, "stacked-columns") };
+  }
+
+  // A segment's path: its top and bottom y and its corner radius.
+  function extent(path: Element) {
+    const d = path.getAttribute("d") ?? "";
+    const bottom = Number(/^M[\d.]+,([\d.]+)/.exec(d)?.[1]);
+    const top = Math.min(...[...d.matchAll(/V([\d.]+)/g)].map((m) => Number(m[1])), ...[...d.matchAll(/A[\d.]+,[\d.]+ 0 0 1 [\d.]+,([\d.]+)/g)].map((m) => Number(m[1])));
+    const r = Number(/A([\d.]+),/.exec(d)?.[1] ?? 0);
+    return { top, bottom, r };
+  }
+
+  it("stacks each slot's segments bottom first, scaled to the column, with a 2px gap and only the top rounded", () => {
+    const { svg } = renderStacked();
+    const stacks = svg.querySelectorAll('[data-testid="chart-stack"]');
+    expect(stacks).toHaveLength(2);
+    const first = [...stacks[0].querySelectorAll('[data-testid="chart-segment"]')];
+    expect(first.map((p) => p.getAttribute("data-series"))).toEqual(["a", "b", "other"]);
+    expect(first.map((p) => p.getAttribute("class"))).toEqual(["fill-a", "fill-b", "fill-other"]);
+    // 150px tall, 12px above the plot and 22px under it: the plot is 116px
+    // and its baseline at y=128. The 1200 column fills it: a 600 segment is
+    // 58px, the 300 ones 29px each.
+    const [a, b, other] = first.map(extent);
+    expect(a.bottom).toBeCloseTo(128);
+    expect(a.top).toBeCloseTo(128 - 58 + 2);
+    expect(b.bottom).toBeCloseTo(128 - 58);
+    expect(b.top).toBeCloseTo(128 - 87 + 2);
+    expect(other.bottom).toBeCloseTo(128 - 87);
+    expect(other.top).toBeCloseTo(12);
+    expect([a.r, b.r, other.r]).toEqual([0, 0, 4]);
+    // A zero segment draws nothing; the one left is the top, rounded.
+    const second = [...stacks[1].querySelectorAll('[data-testid="chart-segment"]')];
+    expect(second.map((p) => p.getAttribute("data-series"))).toEqual(["b"]);
+    expect(extent(second[0])).toMatchObject({ bottom: 128, r: 4 });
+    expect(extent(second[0]).top).toBeCloseTo(128 - 29);
+    // No single column is drawn under a stack.
+    expect(svg.querySelectorAll("rect.usage-bar-fill")).toHaveLength(0);
+    expect(svg.querySelector("defs pattern#test-hatch")).not.toBeNull();
+  });
+
+  it("describes the chart and names each slot with its segments, in stack order", () => {
+    const { svg } = renderStacked();
+    expect(screen.getByRole("listbox", { name: "Tokens per day by model" })).toBe(svg);
+    expect(svg.getAttribute("aria-describedby")).toBe("stack-description");
+    expect(slots()[1].getAttribute("aria-label")).toBe(
+      "Mon, Nov 30, 2026: model-a 600 tokens (50.0% · 1.00 credits); model-b 300 tokens (25.0% · 0.50 credits); Other (2) 300 tokens (25.0% · 0.10 credits); Total 1,200 tokens",
+    );
+    expect(slots()[0].getAttribute("aria-label")).toBe("Sun, Nov 29, 2026: No usage");
+  });
+
+  it("shows a slot's segments with their colour keys on keyboard focus, hover and a tap, one tooltip at a time", () => {
+    const { svg } = renderStacked();
+    // The tab stop is the first slot with a value.
+    expect(slots().map((s) => s.getAttribute("tabindex"))).toEqual(["-1", "0", "-1", "-1"]);
+    act(() => slots()[1].focus());
+    const body = () => screen.getByTestId("chart-tip-body");
+    expect([...body().querySelectorAll("dt")].map((dt) => dt.textContent)).toEqual(["model-a", "model-b", "Other (2)", "Total"]);
+    expect([...body().querySelectorAll("dt .chart-key")].map((k) => k.getAttribute("class"))).toEqual([
+      "chart-key fill-a",
+      "chart-key fill-b",
+      "chart-key fill-other",
+    ]);
+    expect(body().querySelector(".chart-key")?.getAttribute("aria-hidden")).toBe("true");
+    fireEvent.keyDown(slots()[1], { key: "ArrowRight" });
+    expect(document.activeElement).toBe(slots()[2]);
+    expect(screen.getAllByTestId("chart-tip-body")).toHaveLength(1);
+    expect(tipText()).toContain("Tue, Dec 1, 2026");
+    fireEvent.keyDown(slots()[2], { key: "ArrowRight" });
+    expect(tipText()).toContain("No usage");
+    act(() => slots()[3].blur());
+    // Hover and a tap show the slot under the pointer.
+    fireEvent.pointerMove(svg, { pointerType: "mouse", clientX: 150 });
+    expect(screen.getAllByTestId("chart-tip-body")).toHaveLength(1);
+    expect(tipText()).toContain("Mon, Nov 30, 2026");
+    fireEvent.pointerLeave(svg, { pointerType: "mouse" });
+    fireEvent.pointerDown(svg, { pointerType: "touch", clientX: 250 });
+    expect(tipText()).toContain("Tue, Dec 1, 2026");
+  });
+
+  it("leaves a single-series chart as it was: one rounded column per slot, no stacks", () => {
+    const { container } = render(chart("single-columns", "Tokens per day"));
+    const svg = laidOut(container, "single-columns");
+    expect(svg.querySelectorAll('[data-testid="chart-stack"]')).toHaveLength(0);
+    expect(svg.querySelectorAll("rect.usage-bar-fill")).toHaveLength(2);
+    expect(svg.querySelector("defs")).toBeNull();
+    expect(svg.hasAttribute("aria-describedby")).toBe(false);
+  });
+});

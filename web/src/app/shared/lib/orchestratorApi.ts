@@ -177,6 +177,10 @@ export type SLAReport = Schemas["SLAReport"];
 export type UsageBucket = Schemas["UsageBucket"];
 export type UsageGroupBy = Schemas["UsageReport"]["group_by"];
 export type UsageReport = Schemas["UsageReport"];
+// UsageModelSplit: one model's part of a day or week bucket, asked for with
+// split=model (group_by=day|week): bucket.models, and the window's on
+// totals.models. Named and priced as the group_by=model buckets are.
+export type UsageModelSplit = Schemas["UsageModelSplit"];
 
 // AdoptionReport and friends: the GET /admin/usage/adoption response behind
 // the exec Adoption view. days is the full UTC day axis of [from, to); every
@@ -602,11 +606,16 @@ export const orchestratorApi = {
   // Usage analytics (#601 part 1): admin-only cost/token roll-up by
   // principal / project / model / time bucket over [from, to). from/to are
   // RFC 3339 or YYYY-MM-DD; both optional (default: trailing 30 days).
-  usage: (params: { groupBy?: UsageGroupBy; from?: string; to?: string } = {}, signal?: AbortSignal) => {
+  usage: (
+    params: { groupBy?: UsageGroupBy; from?: string; to?: string; split?: "model" } = {},
+    signal?: AbortSignal,
+  ) => {
     const qs = new URLSearchParams();
     if (params.groupBy) qs.set("group_by", params.groupBy);
     if (params.from) qs.set("from", params.from);
     if (params.to) qs.set("to", params.to);
+    // split=model needs group_by=day or week (the server refuses others).
+    if (params.split) qs.set("split", params.split);
     const suffix = qs.size > 0 ? `?${qs.toString()}` : "";
     return request<UsageReport>(`/admin/usage${suffix}`, withSignal(signal));
   },

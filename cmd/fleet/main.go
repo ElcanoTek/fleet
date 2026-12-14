@@ -852,6 +852,8 @@ func run() error {
 	// store's own queries rather than this plane reading the chat schema.
 	// Wire the chat side of the usage report (#601 part 1) — see wireChatUsage.
 	h.SetChatUsageProvider(chatUsage)
+	// Its split=model form (day or week buckets split by model).
+	h.SetChatUsageSplitProvider(chatUsageSplitProvider(chatStore))
 	// Per-user-per-day chat metering for the adoption report.
 	h.SetChatUserDayUsageProvider(chatUserDayUsageProvider(chatStore))
 	// Budget gate for POST /tasks + /tasks/batch and the /admin/budgets CRUD
@@ -2304,6 +2306,25 @@ func chatUsageProvider(chatStore *store.Store) handlers.ChatUsageProvider {
 				CachedTokens:     r.CachedTokens,
 				ChatTurns:        r.Turns,
 			})
+		}
+		return out, nil
+	}
+}
+
+// chatUsageSplitProvider adapts the chat store's (time bucket, model)
+// turn_metrics roll-up into the sched-side shape for GET /admin/usage
+// split=model — the same one-seam pattern as chatUsageProvider above. A
+// conversion, not a field-by-field copy: the two row types must keep the
+// same fields.
+func chatUsageSplitProvider(chatStore *store.Store) handlers.ChatUsageSplitProvider {
+	return func(ctx context.Context, from, to time.Time, groupBy, split string) ([]schedmodels.UsageSplitRow, error) {
+		rows, err := chatStore.UsageSummarySplit(ctx, from, to, groupBy, split)
+		if err != nil {
+			return nil, err
+		}
+		out := make([]schedmodels.UsageSplitRow, 0, len(rows))
+		for _, r := range rows {
+			out = append(out, schedmodels.UsageSplitRow(r))
 		}
 		return out, nil
 	}

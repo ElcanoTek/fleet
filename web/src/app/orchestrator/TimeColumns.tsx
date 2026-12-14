@@ -9,15 +9,18 @@ import {
   useState,
   type KeyboardEvent,
   type PointerEvent,
+  type ReactNode,
   type RefObject,
 } from "react";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { GRID_LABEL_GAP, dateTicks, type TimeUnit } from "./chartAxis";
 
 // TimeColumns — the day/week column chart shared by Spend & Budgets (grouped
-// by day or week) and Team Adoption's two daily trends: one thin column per
-// slot from a zero baseline, gridline values in a left gutter, and date
-// labels under the axis.
+// by day or week), Team Adoption's two daily trends and the Models & Cost
+// model mix: one thin column per slot from a zero baseline, gridline values
+// in a left gutter, and date labels under the axis. Given `segments`, a
+// column is a stack of them (the model mix): bottom first, each in its own
+// fill, a 2px surface gap between two, and only the top one rounded.
 //
 // It draws at one viewBox unit per CSS pixel: the chart measures its own
 // width, so axis text stays one size, and dateTicks fits as many date labels
@@ -42,6 +45,18 @@ export type SlotFigure = {
   spoken?: string;
   // A short line under the value: a split of it, or why it is missing.
   sub?: string;
+  // The class of a colour key drawn before the label: the figure's segment
+  // in a stacked column, so the tooltip ties each row to its fill.
+  swatch?: string;
+};
+
+// ColumnSegment is one part of a stacked column: its value, the class that
+// fills it, and the series it belongs to (stable across slots; tests and
+// the page's legend name it).
+export type ColumnSegment = {
+  series: string;
+  value: number;
+  className: string;
 };
 
 export type SlotDetails = {
@@ -74,7 +89,14 @@ export function SlotDetailsView({ details }: { details: SlotDetails }) {
         <dl className="chart-tip-figures">
           {details.figures.map((f) => (
             <div key={f.label} className="chart-tip-figure">
-              <dt>{f.label}</dt>
+              {f.swatch ? (
+                <dt className="chart-tip-keyed">
+                  <span aria-hidden="true" className={`chart-key ${f.swatch}`} />
+                  <span>{f.label}</span>
+                </dt>
+              ) : (
+                <dt>{f.label}</dt>
+              )}
               <dd className="chart-tip-value">
                 {f.spoken ? (
                   <>
@@ -123,6 +145,61 @@ function useMeasuredWidth(ref: RefObject<HTMLElement | null>, fallback: number):
   return width > 0 ? width : fallback;
 }
 
+// The surface gap between two segments of a stacked column.
+const SEGMENT_GAP = 2;
+
+// topRoundedBar is the path of a bar rounded r at its two top corners and
+// square at the baseline.
+function topRoundedBar(x: number, top: number, w: number, bottom: number, r: number): string {
+  return `M${x},${bottom}V${top + r}A${r},${r} 0 0 1 ${x + r},${top}H${x + w - r}A${r},${r} 0 0 1 ${x + w},${top + r}V${bottom}Z`;
+}
+
+// StackedColumn draws one slot's segments bottom first, scaled to the
+// column's height: a column with a value is at least 1px tall, as a single
+// column is. Each segment but the top one gives its top 2px to the gap; a
+// segment smaller than that leaves only the gap (its figures stay in the
+// slot's details).
+function StackedColumn({
+  segments,
+  x,
+  width,
+  baseline,
+  height,
+}: {
+  segments: readonly ColumnSegment[];
+  x: number;
+  width: number;
+  baseline: number;
+  height: number;
+}) {
+  const parts = segments.filter((seg) => seg.value > 0);
+  const total = parts.reduce((sum, seg) => sum + seg.value, 0);
+  if (!(total > 0) || !(height > 0)) return null;
+  // Each part's extent, bottom up: it starts where the one below ends.
+  const below = parts.map((_, k) => parts.slice(0, k).reduce((sum, seg) => sum + seg.value, 0));
+  return (
+    <g className="chart-stack" data-testid="chart-stack">
+      {parts.map((seg, k) => {
+        const segBottom = baseline - (below[k] / total) * height;
+        const segTop = baseline - ((below[k] + seg.value) / total) * height;
+        const last = k === parts.length - 1;
+        const drawnTop = last ? segTop : segTop + SEGMENT_GAP;
+        if (segBottom - drawnTop <= 0) return null;
+        const r = last ? Math.min(4, width / 2, segBottom - drawnTop) : 0;
+        return (
+          <path
+            key={seg.series}
+            d={topRoundedBar(x, drawnTop, width, segBottom, r)}
+            className={seg.className}
+            data-testid="chart-segment"
+            data-series={seg.series}
+          />
+        );
+      })}
+    </g>
+  );
+}
+
 export function TimeColumns({
   className,
   label,
@@ -138,6 +215,9 @@ export function TimeColumns({
   padTop,
   maxBarWidth,
   fallbackWidth,
+  segments,
+  defs,
+  describedBy,
 }: {
   // The <svg>'s class (its CSS and the tests find the chart by it).
   className: string;
@@ -160,6 +240,13 @@ export function TimeColumns({
   padTop: number;
   maxBarWidth: number;
   fallbackWidth: number;
+  // Each slot's stack, bottom first (null or absent: the single column of
+  // `values`). A slot's value is then its stack's total.
+  segments?: readonly (readonly ColumnSegment[] | null)[];
+  // <defs> a segment's fill refers to (a hatch pattern).
+  defs?: ReactNode;
+  // The id of the element that describes the chart (what a stack holds).
+  describedBy?: string;
 }) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const svgRef = useRef<SVGSVGElement>(null);
@@ -376,6 +463,7 @@ export function TimeColumns({
         role="listbox"
         aria-orientation="horizontal"
         aria-label={label}
+        aria-describedby={describedBy}
         // Focusable for the listbox role; Tab reaches its options instead.
         tabIndex={-1}
         viewBox={`0 0 ${W} ${H}`}
@@ -386,6 +474,7 @@ export function TimeColumns({
         onPointerLeave={onPointerLeave}
         onKeyDown={onKeyDown}
       >
+        {defs ? <defs>{defs}</defs> : null}
         <g aria-hidden="true">
           {/* Gridline values sit in the gutter left of the plot: drawn at the
               right edge they covered the newest columns. */}
@@ -418,6 +507,19 @@ export function TimeColumns({
           {values.map((v, i) => {
             if (v === null) return null;
             const h = Math.max((v / max) * plotH, v > 0 ? 1 : 0);
+            const stack = segments?.[i];
+            if (stack) {
+              return (
+                <StackedColumn
+                  key={keys[i]}
+                  segments={stack}
+                  x={padLeft + i * band + (band - barW) / 2}
+                  width={barW}
+                  baseline={baseline}
+                  height={h}
+                />
+              );
+            }
             return (
               <rect
                 key={keys[i]}

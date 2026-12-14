@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { AnalyticsPage } from "./page";
 
@@ -53,6 +53,7 @@ vi.mock("@/app/orchestrator/AdoptionPanel", () => ({
 }));
 
 const usageMock = vi.fn();
+const splitMock = vi.fn();
 const tasksMock = vi.fn();
 
 vi.mock("@/app/shared/lib/orchestratorApi", async (importOriginal) => {
@@ -61,7 +62,9 @@ vi.mock("@/app/shared/lib/orchestratorApi", async (importOriginal) => {
     ...actual,
     orchestratorApi: {
       ...actual.orchestratorApi,
-      usage: (...args: unknown[]) => usageMock(...args),
+      // The model mix's split=model calls have their own mock.
+      usage: (...args: unknown[]) =>
+        (args[0] as { split?: string } | undefined)?.split ? splitMock(...args) : usageMock(...args),
       tasks: (...args: unknown[]) => tasksMock(...args),
     },
   };
@@ -204,6 +207,9 @@ beforeEach(() => {
   window.history.replaceState(null, "", "/analytics");
   usageMock.mockReset();
   usageMock.mockResolvedValue(SAMPLE_MODEL_REPORT);
+  // No model mix unless a test gives one: nothing recorded draws no chart.
+  splitMock.mockReset();
+  splitMock.mockResolvedValue({ ...SAMPLE_MODEL_REPORT, group_by: "day", split: "model", buckets: [] });
   tasksMock.mockReset();
 
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
@@ -611,6 +617,117 @@ describe("AnalyticsPage", () => {
     } finally {
       mockUnreachable = false;
     }
+  });
+});
+
+// The model mix over time (#2105 QA): one stacked column per day of the
+// tab's range, per week over 90 days, above the table.
+describe("Models & Cost: the model mix over time", () => {
+  const split = (key: string, tokens: number, cost: number) => ({ key, cost_usd: cost, prompt_tokens: tokens, completion_tokens: 0 });
+  const day = (key: string, models: ReturnType<typeof split>[]) => ({
+    ...SAMPLE_MODEL_REPORT.totals,
+    key,
+    cost_usd: models.reduce((sum, m) => sum + m.cost_usd, 0),
+    prompt_tokens: models.reduce((sum, m) => sum + m.prompt_tokens, 0),
+    completion_tokens: 0,
+    models,
+  });
+  const MIX = {
+    ...SAMPLE_MODEL_REPORT,
+    group_by: "day" as const,
+    split: "model",
+    from: "2026-11-08T00:00:00Z",
+    to: "2026-11-11T00:00:00Z",
+    buckets: [
+      day("2026-11-08", [split("openrouter/z-ai/glm-5.1", 900, 0), split("anthropic/claude-opus-4-6", 100, 2)]),
+      day("2026-11-10", [split("anthropic/claude-opus-4-6", 300, 6)]),
+    ],
+    totals: day("TOTAL", [split("openrouter/z-ai/glm-5.1", 900, 0), split("anthropic/claude-opus-4-6", 400, 8)]),
+  };
+
+  it("fetches the tab's window by model, draws a column per day with a legend, and switches to cost", async () => {
+    splitMock.mockResolvedValue(MIX);
+    render(<AnalyticsPage />);
+    const chart = await screen.findByTestId("model-mix");
+    await waitFor(() => expect(within(chart).getAllByTestId("chart-stack")).toHaveLength(2));
+    const [query] = splitMock.mock.calls.at(-1) as [{ groupBy: string; from: string; split: string }];
+    expect(query.groupBy).toBe("day");
+    expect(query.split).toBe("model");
+    // The same window as the table's report.
+    const tableQueries = usageMock.mock.calls.map(([q]) => q as { groupBy: string; from: string });
+    expect(tableQueries.some((q) => q.groupBy === "model" && q.from === query.from)).toBe(true);
+    // Three days on the axis, one without usage; the chart is described.
+    const listbox = within(chart).getByRole("listbox");
+    expect(listbox.getAttribute("aria-label")).toBe("Tokens per day by model from 2026-11-08 to 2026-11-10; days with usage: 2 of 3");
+    expect(document.getElementById(listbox.getAttribute("aria-describedby") ?? "")?.textContent).toContain("up to five included or billed models");
+    expect(within(listbox).getAllByRole("option")).toHaveLength(3);
+    const legend = within(chart).getByRole("list", { name: "Legend" });
+    expect(within(legend).getAllByRole("listitem").map((li) => li.textContent)).toEqual([
+      "openrouter/z-ai/glm-5.1",
+      "anthropic/claude-opus-4-6",
+    ]);
+    expect(screen.queryByTestId("model-mix-cost-note")).toBeNull();
+    // The table and cards are still there.
+    expect(await screen.findByTestId("model-breakdown-table")).toBeTruthy();
+
+    fireEvent.change(within(chart).getByLabelText("Model mix measure"), { target: { value: "cost" } });
+    const costLegend = within(chart).getByRole("list", { name: "Legend" });
+    expect(within(costLegend).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["anthropic/claude-opus-4-6"]);
+    expect(within(chart).getByRole("listbox").getAttribute("aria-label")).toBe("Cost per day by model from 2026-11-08 to 2026-11-10; days with usage: 2 of 3");
+    expect(screen.getByTestId("model-mix-cost-note").textContent).toBe(SAMPLE_MODEL_REPORT.note);
+    // An included model costs nothing, so it is not stacked on Cost.
+    const series = within(chart).getAllByTestId("chart-segment").map((p) => p.getAttribute("data-series"));
+    expect(series).toEqual(["anthropic/claude-opus-4-6", "anthropic/claude-opus-4-6"]);
+  });
+
+  it("draws a column per week over 90 days, and the days on screen until the weeks arrive", async () => {
+    const WEEKS = {
+      ...MIX,
+      group_by: "week" as const,
+      from: "2026-10-12T00:00:00Z",
+      to: "2026-11-11T00:00:00Z",
+      buckets: [day("2026-11-02", MIX.totals.models)],
+    };
+    let arrive: (r: typeof WEEKS) => void = () => {};
+    splitMock.mockImplementation(async (q: { groupBy: string }) =>
+      q.groupBy === "week" ? new Promise((resolve) => (arrive = resolve)) : MIX,
+    );
+    render(<AnalyticsPage />);
+    const chart = await screen.findByTestId("model-mix");
+    await waitFor(() => expect(within(chart).getAllByTestId("chart-stack")).toHaveLength(2));
+    fireEvent.change(screen.getByLabelText("Model usage window in days"), { target: { value: "90" } });
+    await waitFor(() => expect((splitMock.mock.calls.at(-1) as [{ groupBy: string }])[0].groupBy).toBe("week"));
+    // The day report is still the one on screen, and still drawn by day.
+    const listbox = () => within(screen.getByTestId("model-mix")).getByRole("listbox");
+    expect(listbox().getAttribute("aria-label")).toBe("Tokens per day by model from 2026-11-08 to 2026-11-10; days with usage: 2 of 3");
+    act(() => arrive(WEEKS));
+    await waitFor(() =>
+      expect(listbox().getAttribute("aria-label")).toBe(
+        "Tokens per week by model from 2026-10-12 to 2026-11-09; weeks with usage: 1 of 5",
+      ),
+    );
+    expect(within(listbox()).getAllByRole("option")).toHaveLength(5);
+  });
+
+  it("draws nothing, and keeps the tab, when the report has no buckets to chart", async () => {
+    splitMock.mockResolvedValue({});
+    render(<AnalyticsPage />);
+    await screen.findByTestId("model-breakdown-table");
+    await waitFor(() => expect(splitMock).toHaveBeenCalled());
+    expect(screen.queryByTestId("model-mix")).toBeNull();
+    expect(screen.getByTestId("model-breakdown-table")).toBeTruthy();
+  });
+
+  it("draws nothing when the range recorded no usage, and says so when it cannot load", async () => {
+    render(<AnalyticsPage />);
+    await screen.findByTestId("model-breakdown-table");
+    await waitFor(() => expect(splitMock).toHaveBeenCalled());
+    expect(screen.queryByTestId("model-mix")).toBeNull();
+    cleanup();
+    splitMock.mockRejectedValue(new Error("report store offline"));
+    render(<AnalyticsPage />);
+    const chart = await screen.findByTestId("model-mix");
+    expect((await within(chart).findByRole("alert")).textContent).toContain("report store offline");
   });
 });
 

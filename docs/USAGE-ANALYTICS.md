@@ -184,6 +184,12 @@ log's counters for a scheduled run.
 `cmd/fleet` route/schema parity tests).
 
 - `group_by`: `user | key | project | model | day | week` (default `user`).
+- `split`: `model`, with `group_by=day` or `week` and the JSON form only
+  (anything else is a 400, as an unknown `group_by` is). Each time bucket then
+  carries `models`: that day's or week's cost and prompt/completion tokens per
+  model, task and chat spend together, and `totals.models` the same over the
+  window; see "The Models & Cost model mix" below. Without it the report is
+  unchanged.
 - `from`/`to`: RFC 3339 or `YYYY-MM-DD`; default trailing 30 days; `to`
   exclusive; window clamped to 366 days (the SLA report's clamp-don't-error
   convention).
@@ -252,8 +258,8 @@ contrast checked with the palette validator for light AND dark), text in text
 tokens, hairline solid gridlines, refetches hold the previous render at
 reduced opacity.
 
-The time series is laid out on a continuous axis (`usageTimeAxis` in
-`UsagePanel.tsx`): one slot per UTC day, or per Monday-started week as the
+The time series is laid out on a continuous axis (`usageTimeAxis.ts`, which
+the Models & Cost model mix shares): one slot per UTC day, or per Monday-started week as the
 server's `date_trunc('week')` buckets it, from the slot holding `from` to the
 one holding the last instant before the exclusive `to`. The API returns only
 buckets with usage, so a day or week without any is an empty slot; drawn side
@@ -280,7 +286,8 @@ label never draws wider than its budget; `chartAxis.test.ts` pins the widest
 labels each language draws. The mocked e2e specs `usage-chart-axis.spec.ts`
 and `date-chart-ticks.spec.ts` check the rendered labels in en, es and pt; the
 second at 390, 768, 1280 and 1920px, for 30 and 90 days by day and by week,
-and both Adoption trends.
+and both Adoption trends; `model-mix-chart.spec.ts` checks the model mix's
+labels at 390, 768 and 1280px.
 
 Each slot shows its details in a Flag tooltip (`@flag/tooltip`, Radix,
 collision-padded so it stays in the viewport): the date in full (a week as its
@@ -308,6 +315,110 @@ details. Only one chart shows details at a time. The tooltip only repeats
 what the table (Spend & Budgets) or the slot's accessible name already
 carries; the Adoption trends have no table, so there the slots' names are the
 text alternative.
+
+### The Models & Cost model mix
+
+Requested during the #2105 QA round: Models & Cost said which models the
+range's spend went to, but not when, so "the spike on Dec 3 was all Opus" or
+"the included-model share fell after the default model changed" could not be
+read off it. **Model mix over time** sits above the table
+(`web/src/app/analytics/ModelMixChart.tsx`, the stacking rules in
+`modelMix.ts`): one stacked column per day of the tab's range, per week (a
+Monday, the range clipped to the window, as on Spend & Budgets) over 90 days.
+
+**Server.** `GET /admin/usage?group_by=day|week&split=model` reads the same
+two sources as every other grouping, task iterations and chat turns, grouped
+by time bucket and model in one query each
+(`TaskUsageSplit` in `internal/sched/db/usage.go`, `UsageSummarySplit` in
+`internal/store/usage.go`). Both take their bucket and model SQL from the
+fixed expression maps `group_by` already uses, so the day/week boundaries
+(UTC `date_trunc`) and the model attribution (a run's model, a chat's model
+override, `""` for model-less task iterations, deleted chats and
+default-model turns) are those of `group_by=day|week` and `group_by=model`;
+the request's values only pick a map entry and never reach the SQL. The
+handler builds the time buckets from the split rows themselves
+(`writeUsageSplit`), so a bucket's tokens, iterations and turns are the sum of
+its models' by construction, and the window's per-model totals match
+`group_by=model`. Cost follows the two reports it comes from: a bucket's cost
+is the recorded cost, as on `group_by=day|week`, and a zero-rated model's part
+is 0, as on `group_by=model`, so where a zero-rated model recorded a cost the
+parts add up to less than the bucket. A part's `unpriced` flag is the
+server's view: tokens with no recorded cost on a model the server's pricing
+does not rate at $0 (`agentcore.IsZeroRatedModel`). The table's tiers are
+decided in the browser (`modelTiers.ts`: pinned free models, the `:free`
+suffix, a cost over the window, and, when any pinned model is free, an
+`openrouter/` model with no cost counted as included) and can differ from it
+either way (a $0 `openrouter/` model is often included in the table and
+`unpriced` on the server), so the
+chart takes each model's tier from the table and reads the flag only to say
+that a billed model's tokens on one day recorded no price.
+`cmd/fleet/usage_model_split_test.go` checks, on real Postgres with both
+stores, that the split's buckets and totals equal the plain `day`, `week` and
+`model` reports, across a Sunday-to-Monday boundary and with a deleted chat.
+
+**What a column stacks.** Tokens: the window's five models with the most
+tokens among those with a price (included or billed), then **Other** for the
+rest of them, then **No price data** (hatched) for the models the table marks
+so. Cost (credits): the five billed models that cost the most, then
+**Other**; included models count 0 credits, as in the table, and models with
+no price data are left out, with the report's pricing note under the chart.
+A model's tier and its name (a pinned model's label, the deleted-chats row)
+are the table's (`modelTiers.ts`, moved out of `page.tsx`), read off the
+window's totals. The **Measure** choice is kept with the tab's other choices
+while the page is open (`usePageMemory`). The details of a column list its
+segments in stack order, each with its value, share of the column and the
+other measure, then the total; an empty column says **No usage**, and a
+column with usage but nothing to stack in the measure (on Cost, a day of
+included models only) says so under its total: **No billed model spent
+credits** (on Tokens, **No tokens were recorded**).
+
+**Colour.** A model keeps its colour on every day and across the measure
+switch ("colour follows the entity"): one plan per window gives every model
+with a segment in either measure a position, and the position is its colour
+slot. The positions run: the tokens top five not in the cost top five, the
+models in both, then the cost top five not in the tokens top five, so each
+measure's models are consecutive slots and a full stack's neighbouring fills
+are neighbouring palette slots, the pairs the palette is validated on. Past
+eight positions (the two top fives sharing at most one model) the slots wrap,
+and five consecutive slots still never repeat. **Other** is a neutral grey,
+lighter than every series in the dark theme and darker in the light one, so
+it stays apart from whichever model it sits on (normal vision ΔE ≥ 17.5, CVD
+≥ 8.8 against all eight); **No price data** is a 45° hatch, so it differs
+from Other by texture, not by tone alone. A legend above the chart names
+every colour in stack order; each tooltip row has its key beside the name.
+
+A day without one of the top five models stacks the models below and above
+it side by side, and those are two or more palette slots apart. Some such
+pairs are hard to tell apart by colour alone (orange next to yellow is a ΔE
+of about 10 for normal vision and under 4 under colour-vision deficiency).
+No eight-hue palette passes the checks on every pair, so identity there does
+not rest on colour: the 2px gap parts the two segments, and a column's
+details and accessible name list its segments by name in stack order.
+
+**The palette.** Flag ships `--chart-1..5`, but they are brand hues that fail
+the dataviz checks (chroma floor, lightness band), and Flag has no
+categorical palette. So `globals.css` declares `--chart-series-1..8`: the
+dataviz skill's validated eight hues in its fixed order, with five stepped a
+shade deeper in the light theme to keep 3:1 on white. Both themes were run
+through the skill's `validate_palette.js` against both ends of the panel
+surface, adjacent pairs and slot 8 back to slot 1 included (CVD delta E
+>= 9.4, normal vision >= 17.6); `chartPalette.test.ts` pins the 3:1
+contrast of every slot, **Other** and the hatch against the panel in both
+themes. Under `forced-colors` the segments and keys keep
+their colours, and the 2px gaps still part the segments.
+
+**The chart.** `TimeColumns` gained an optional `segments` prop: a slot with
+segments draws them bottom first, scaled to its column, with a 2px surface
+gap between fills and only the top one rounded; a slot without draws the
+single column as before, so Spend & Budgets' and Team Adoption's columns are
+unchanged. Their tooltips share one change: a row's value keeps its width and
+a long name wraps (`.chart-tip-figure`), which a model slug needed on a phone
+and their short labels never show.
+The date labels, hover/tap/keyboard details (one tooltip at a time), phone
+layout and `touch-action` are therefore the same as theirs. Screen readers
+get the listbox's name (measure, unit, first and last day, how many have
+usage) and a description of what a column stacks (`aria-describedby`), and
+each column's name lists its segments in the tooltip's order.
 
 ## Honest scope
 
@@ -450,7 +561,18 @@ plus a trailing `TOTAL` row. Same admin gate + `group_by`/`from`/`to` params as 
 ## Deferred (deliberately, part 1)
 
 - Chat-side per-model attribution finer than the conversation's model override
-  (`turn_metrics` does not record the per-turn model actually used).
+  (`turn_metrics` does not record the per-turn model actually used). The
+  model mix inherits it: a chat's turns are charted under its override, or
+  under the deleted-chats and default-model row.
+- `split=model` for the CSV export, and splits by anything but model or of
+  anything but day and week: the model mix needs only this one, and a CSV
+  with one row per bucket and model is a different file shape.
+- More than five models of their own per measure: the rest fold into
+  **Other**, whose figures each column's details give; the table below lists
+  every model.
+- The categorical palette belongs in Flag: `--chart-series-1..8` and the
+  Other grey are declared in fleet's `globals.css` until Flag ships a
+  validated chart palette, and should be upstreamed there.
 
 ---
 

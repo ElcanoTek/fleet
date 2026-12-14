@@ -7,10 +7,7 @@ import { getLanguage } from "@/app/lib/i18n";
 import { t as tr } from "@/app/lib/i18n";
 import { signOutAfter } from "@/app/shared/signOut";
 import { useCallback, useMemo, useState } from "react";
-import {
-  orchestratorApi,
-  type UsageBucket,
-} from "@/app/shared/lib/orchestratorApi";
+import { orchestratorApi } from "@/app/shared/lib/orchestratorApi";
 import { useOrchestratorSession } from "@/app/shared/hooks/useOrchestratorSession";
 import { useCancellableFetch } from "@/app/shared/hooks/useCancellableFetch";
 import { PageMemoryProvider, usePageMemory } from "@/app/shared/hooks/usePageMemory";
@@ -30,6 +27,8 @@ import {
 } from "@/app/orchestrator/usageCache";
 import { AdoptionPanel } from "@/app/orchestrator/AdoptionPanel";
 import { gonePrincipalLabel } from "@/app/lib/i18n/ownedLabels";
+import { classifyModelBucket, modelDisplayName } from "./modelTiers";
+import { ModelMixChart } from "./ModelMixChart";
 import { ServerStatsView } from "@/app/settings/admin/server/page";
 import { errorMessage } from "@/app/shared/lib/errorMessage";
 import { responseErrorText } from "@/app/lib/responseError";
@@ -148,79 +147,6 @@ function currentUTCMonthStart(): string {
   const y = now.getUTCFullYear();
   const m = String(now.getUTCMonth() + 1).padStart(2, "0");
   return `${y}-${m}-01`;
-}
-
-type PinnedModelMeta = {
-  slug: string;
-  label?: string;
-  free?: boolean;
-  inputPricePerMtok?: number;
-  outputPricePerMtok?: number;
-};
-
-function modelDisplayName(
-  b: UsageBucket,
-  pinned?: ReadonlyArray<PinnedModelMeta>,
-): string {
-  if (b.key === "") {
-    return b.label
-      ? tr("{0} (deleted chats & default-model turns)", [b.label])
-      : tr("(deleted chats & default-model turns)");
-  }
-  const cleanKey = b.key.trim().toLowerCase().replace(/^openrouter\//, "");
-  const matchedPin = pinned?.find(
-    (p) => p.slug.trim().toLowerCase().replace(/^openrouter\//, "") === cleanKey,
-  );
-  if (matchedPin?.label && matchedPin.label.trim() !== "") {
-    return `${matchedPin.label.trim()} (${b.key})`;
-  }
-  return b.key;
-}
-
-function classifyModelBucket(
-  b: UsageBucket,
-  pinned: ReadonlyArray<PinnedModelMeta> | undefined,
-): "included" | "billed" | "unpriced" {
-  const rawKey = (b.key ?? "").trim().toLowerCase();
-  const cleanKey = rawKey.replace(/^openrouter\//, "");
-  const matchedPin =
-    rawKey && pinned
-      ? pinned.find(
-          (p) =>
-            p.slug.trim().toLowerCase().replace(/^openrouter\//, "") === cleanKey,
-        )
-      : undefined;
-  const isPinnedZeroRated =
-    !!matchedPin &&
-    (matchedPin.free === true ||
-      (matchedPin.inputPricePerMtok === 0 &&
-        matchedPin.outputPricePerMtok === 0));
-  if (rawKey && (cleanKey.endsWith(":free") || isPinnedZeroRated)) {
-    return "included";
-  }
-  if (b.cost_usd > 0) return "billed";
-  if (!rawKey) return "unpriced";
-  if (
-    matchedPin &&
-    ((matchedPin.inputPricePerMtok ?? 0) > 0 ||
-      (matchedPin.outputPricePerMtok ?? 0) > 0)
-  ) {
-    return "unpriced";
-  }
-  const hasFreePinned =
-    !!pinned &&
-    pinned.some(
-      (p) =>
-        p.free === true ||
-        (p.inputPricePerMtok === 0 && p.outputPricePerMtok === 0),
-    );
-  if (hasFreePinned) {
-    return rawKey.startsWith("openrouter/") ? "included" : "unpriced";
-  }
-  if (rawKey.startsWith("openrouter/")) {
-    return "included";
-  }
-  return "unpriced";
 }
 
 function MonthlyAllowanceBanner() {
@@ -775,6 +701,8 @@ function ModelUsageTab() {
       </li>
         </ul>
       </details>
+
+      <ModelMixChart rangeDays={rangeDays} pinned={pinnedModels} />
 
       {loading && !report ? (
         <div className="empty-state">

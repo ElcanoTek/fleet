@@ -138,6 +138,70 @@ func (s *Store) UsageSummary(ctx context.Context, from, to time.Time, groupBy st
 	return out, rows.Err()
 }
 
+// UsageSplitRow is one aggregated (time bucket, model) cell of chat spend for
+// UsageSummarySplit: Bucket is the day or week's start (YYYY-MM-DD) and Key
+// the model, named as UsageSummary's group_by=model rows name it. Units is
+// the cell's turn count. Its fields are those of the sched side's
+// models.UsageSplitRow, in order: cmd/fleet converts one into the other, so a
+// field added here and not there fails to compile.
+type UsageSplitRow struct {
+	Bucket           string
+	Key              string
+	CostUSD          float64
+	PromptTokens     int64
+	CompletionTokens int64
+	CachedTokens     int64
+	Units            int64
+}
+
+// UsageSummarySplit aggregates turn_metrics over [from, to) on two dimensions
+// at once: groupBy, the time bucket (day|week), and split, the value each
+// bucket is split by (model) — the Models & Cost chart's model mix per day or
+// week. Both are keys of chatUsageGroupExpr, so a bucket starts where
+// UsageSummary's day/week bucket starts and a turn's model is the one its
+// group_by=model row has (its conversation's model; the empty key when the
+// conversation is gone or uses the default model). Only those fixed
+// expressions reach the query.
+func (s *Store) UsageSummarySplit(ctx context.Context, from, to time.Time, groupBy, split string) ([]UsageSplitRow, error) {
+	bucketExpr, ok := chatUsageGroupExpr[groupBy]
+	if !ok || (groupBy != "day" && groupBy != "week") {
+		return nil, fmt.Errorf("invalid group_by %q for a split", groupBy)
+	}
+	splitExpr, ok := chatUsageGroupExpr[split]
+	if !ok || split != "model" {
+		return nil, fmt.Errorf("invalid split %q", split)
+	}
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT
+			`+bucketExpr+` AS bucket_key,
+			`+splitExpr+` AS split_key,
+			COALESCE(SUM(m.cost_usd), 0),
+			COALESCE(SUM(m.prompt_tokens), 0),
+			COALESCE(SUM(m.completion_tokens), 0),
+			COALESCE(SUM(m.cached_tokens), 0),
+			COUNT(*)
+		FROM turn_metrics m
+		LEFT JOIN conversations c ON c.id = m.conversation_id
+		WHERE m.completed_at >= $1 AND m.completed_at < $2
+		GROUP BY 1, 2
+		ORDER BY 1, 2`,
+		from.UTC().Unix(), to.UTC().Unix())
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []UsageSplitRow
+	for rows.Next() {
+		var r UsageSplitRow
+		if err := rows.Scan(&r.Bucket, &r.Key, &r.CostUSD, &r.PromptTokens, &r.CompletionTokens, &r.CachedTokens, &r.Units); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
 // ConversationOutlierRow is one high-spend, high-token, or high-friction
 // conversation surfaced on /analytics.
 type ConversationOutlierRow struct {
