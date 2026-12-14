@@ -551,6 +551,20 @@ and at most one live copy survives repeated compactions. Without it, a long
 turn answered the chat's first question instead of the one just asked
 (`internal/agentcore/turn_request_restate.go`).
 
+**A chat summary names the turn's request as its goal.** The summarizer sees
+only the dropped half, and in a chat that half is often an earlier turn's work
+while this turn's message sits in the kept tail. In a chat that runs a patrol
+the dropped half was a whole earlier patrol run, so the summary's `## Goal` was
+that run and its open steps were Next Steps, and a turn that asked for a one-off
+report ran the patrol's checks first. The engine now hands the summarizer the
+run's request (`CompactionSummarizeInput.CurrentRequest`, the same noted request
+the restatement uses), and the chat summarizer quotes it (at most 4 KiB) and is
+told to state it under `## Goal` and to file earlier turns — earlier patrol runs
+included, and a previous summary's goal — under `### Done`
+(`chatCompactionCurrentRequestAddendum`, `internal/agent/interactive.go`). A
+patrol run's own turn is unchanged in effect: its request is the run. The
+scheduled-task summarizer does not use it: its task prompt is the pinned head.
+
 **Reactive recovery recognizes relayed overflow errors.** When the provider
 rejects a prompt as too large, the round force-compacts and retries (resuming
 after the last completed tool step, never replaying one), emits

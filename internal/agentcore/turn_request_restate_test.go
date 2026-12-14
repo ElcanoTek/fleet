@@ -249,3 +249,31 @@ func TestRun_RestatesRequestSummarizedAtRoundStart(t *testing.T) {
 		}
 	}
 }
+
+// The summarizer is told the run's request even when the request survives in
+// the kept half. In a chat the dropped half is then an EARLIER turn's work —
+// in a chat that runs a patrol, a whole patrol run — and a summarizer shown
+// only that half named the earlier task as the goal in progress.
+func TestCompaction_HandsTheSummarizerTheCurrentRequest(t *testing.T) {
+	e := newMockEngine(t, &mockModel{})
+	var got []string
+	e.compactionSummarizer = func(_ context.Context, in CompactionSummarizeInput) fantasy.Message {
+		got = append(got, in.CurrentRequest)
+		return fantasy.NewUserMessage(compactionSummaryPrefix + "] earlier turn's work")
+	}
+	msgs := append([]fantasy.Message{fantasy.NewUserMessage(firstQuestion)}, assistantFiller(20, 200)...)
+	msgs = append(msgs, fantasy.NewUserMessage(latestQuestion))
+	e.noteTurnRequest(msgs)
+	msgs = append(msgs, assistantText("working on it"))
+
+	res := e.proactiveCompact(context.Background(), msgs)
+	if !res.compacted {
+		t.Fatal("expected compaction")
+	}
+	if containsUserText(res.dropped, latestQuestion) {
+		t.Fatal("test setup: the latest question must survive in the kept half")
+	}
+	if len(got) != 1 || got[0] != latestQuestion {
+		t.Fatalf("summarizer CurrentRequest = %q, want [%q]", got, latestQuestion)
+	}
+}

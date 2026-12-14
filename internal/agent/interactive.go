@@ -432,7 +432,7 @@ const interactiveForceFinalSummaryNudge = forceFinalSummaryNudge
 // brief, tagged so the cache layer treats it as a stable boundary.
 func buildInteractiveCompactionSummarizer(tc TurnConfig) func(context.Context, agentcore.CompactionSummarizeInput) fantasy.Message {
 	return func(ctx context.Context, in agentcore.CompactionSummarizeInput) fantasy.Message {
-		summary := summarizeDroppedMiddleWith(ctx, summarizerModel(in, tc.Model), in, "")
+		summary := summarizeDroppedMiddleWith(ctx, summarizerModel(in, tc.Model), in, chatCompactionCurrentRequestAddendum(in.CurrentRequest))
 		// Tag with the compaction prefix so PromptCachingStep's optional
 		// compaction-summary breakpoint can find it.
 		return fantasy.NewUserMessage(compactionSummaryPrefix + "] " + summary)
@@ -621,6 +621,38 @@ You are shown only the middle of the conversation. Its opening message — the u
 Skill files (skills/<name>/SKILL.md or user-skills/<name>/SKILL.md) are instructions the agent is following. When these messages read one, name the skill and say where the work stands against it, but do not copy, paraphrase or condense its rules: the platform attaches each skill file's full text after your summary. A line "(Skill files attached again after the new summary: …)" marks skill text that is attached again the same way; leave it out of your summary.
 
 Be specific and do not speculate. Preserve exact file paths, function names, and error messages verbatim. Aim for 300–800 words. Do NOT continue the conversation — return only the summary text, no preamble.`
+
+// chatCompactionCurrentRequestAddendum tells a chat's compaction summarizer
+// which request the turn is answering. A chat's dropped middle is often an
+// EARLIER turn's work — in a chat that runs a patrol, a whole patrol run —
+// while the user's latest message sits in the kept tail. Shown only that
+// middle, the summarizer wrote the earlier task under "## Goal" with its open
+// steps under Next Steps, and the agent then ran the patrol's checks in a
+// turn that had asked for a one-off report. Empty when the run noted no
+// request, so the summary prompt is unchanged.
+func chatCompactionCurrentRequestAddendum(request string) string {
+	request = strings.TrimSpace(request)
+	if request == "" {
+		return ""
+	}
+	if len(request) > maxSummarizerRequestBytes {
+		request = strings.ToValidUTF8(request[:maxSummarizerRequestBytes], "") + "\n…[request truncated]"
+	}
+	return chatCompactionCurrentRequestPrompt + request + "\n>>>"
+}
+
+// maxSummarizerRequestBytes bounds the request quoted to the summarizer. The
+// user's own words come first; the cut mostly trims the server-injected blocks
+// (workspace inventory, shared files) a chat message carries after them.
+const maxSummarizerRequestBytes = 4 * 1024
+
+const chatCompactionCurrentRequestPrompt = `
+
+This is a chat, so these messages can span several earlier turns: separate requests the agent already answered, some of them runs of a scheduled patrol (a user message that begins "[Scheduled patrol:"). The request the agent is working on NOW is the user's latest message, quoted below; the agent still sees it verbatim after your summary. Under "## Goal" state that request. Record an earlier turn's request and its work — an earlier patrol run's checks included — under "### Done" as finished history: never present it as the Goal, as In Progress or as a Next Step unless the latest message asks for it. This holds when a previous summary in these messages names another goal: move that goal under "### Done".
+
+Latest user message:
+<<<
+`
 
 // compactionSummarizeUpdateAddendum is appended for repeat compactions: the
 // droppable middle contains the previous summary, and the call must UPDATE it
