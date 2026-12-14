@@ -1255,7 +1255,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           # Read from web/.nvmrc so the deployed node major is declared once.
           node-version-file: web/.nvmrc
@@ -1343,7 +1343,7 @@ jobs:
           cache: false
 
       - name: Set up Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: web/.nvmrc
           cache: npm
@@ -1401,7 +1401,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           # Read from web/.nvmrc so the deployed node major is declared once.
           node-version-file: web/.nvmrc
@@ -1519,7 +1519,7 @@ jobs:
           "$GITHUB_WORKSPACE/scripts/retry.sh" --attempts 3 --delay 10 --what "go mod download (the Go module proxy)" -- go mod download
 
       - name: Set up Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           # Read from web/.nvmrc so the deployed node major is declared once.
           node-version-file: web/.nvmrc
@@ -1892,7 +1892,7 @@ jobs:
         # affected packages, and fix versions rather than only a red CI job. The
         # hashFiles guard skips this step (instead of erroring "file not found")
         # when an EARLIER step failed before grype could write the SARIF.
-        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         if: ${{ !cancelled() && hashFiles('grype-results.sarif') != '' }}
         with:
           sarif_file: 'grype-results.sarif'
@@ -1938,7 +1938,7 @@ jobs:
         run: scripts/check-grype-policy.sh grype-fleet-results.json
 
       - name: Upload control-plane Grype SARIF to the GitHub Security tab
-        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         if: ${{ !cancelled() && hashFiles('grype-fleet-results.sarif') != '' }}
         with:
           sarif_file: 'grype-fleet-results.sarif'
