@@ -1110,6 +1110,12 @@
       ]
     },
     {
+      "message": "a built-in connector named {0} already exists — choose a different name",
+      "fields": [
+        "%q"
+      ]
+    },
+    {
       "message": "a provider named {0} already exists",
       "fields": [
         "%q"

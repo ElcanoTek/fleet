@@ -89,8 +89,12 @@ func (s *Server) listMCPServerCatalog(w http.ResponseWriter, r *http.Request) {
 	if s.remoteMCP != nil && s.remoteMCP.Enabled() {
 		user := userFromCtx(r.Context())
 		if conns, err := s.remoteMCP.ConnectedServersForUser(r.Context(), user); err == nil {
+			bundledNames := s.bundledConnectorNames()
 			catalog := s.effectiveRemoteCatalog(r.Context())
 			for _, g := range agent.GroupRemoteMCPSeats(conns) {
+				if bundledNames[strings.ToLower(strings.TrimSpace(g.Name))] {
+					continue
+				}
 				servers = append(servers, s.remoteCatalogEntry(g, true, "", catalog))
 			}
 		} else {
@@ -141,7 +145,11 @@ func (s *Server) defaultEnabledOptionalMCPServers(ctx context.Context, user stri
 	}
 	if s.remoteMCP != nil && s.remoteMCP.Enabled() && user != "" {
 		if conns, err := s.remoteMCP.ConnectedServersForUser(ctx, user); err == nil {
+			bundledNames := s.bundledConnectorNames()
 			for _, g := range agent.GroupRemoteMCPSeats(conns) {
+				if bundledNames[strings.ToLower(strings.TrimSpace(g.Name))] {
+					continue
+				}
 				add(g.Name)
 			}
 		} else {
@@ -189,6 +197,46 @@ func (s *Server) connectorMeta() []clientconfig.ConnectorMeta {
 	}
 	if s.clientConfig != nil {
 		return s.clientConfig.ConnectorMeta()
+	}
+	return nil
+}
+
+// bundledConnectorNames returns the lowercased names of every connector
+// supplied by the bundle (live optional catalog, live always-on catalog, and
+// manifest-declared connectors including those awaiting setup).
+func (s *Server) bundledConnectorNames() map[string]bool {
+	names := map[string]bool{}
+	add := func(name string) {
+		if key := strings.ToLower(strings.TrimSpace(name)); key != "" {
+			names[key] = true
+		}
+	}
+	if s.agent != nil {
+		for _, info := range s.agent.MCPServerCatalog() {
+			add(info.Name)
+		}
+		if provider, ok := s.agent.(alwaysOnMCPServerCatalogProvider); ok && provider != nil {
+			for _, info := range provider.AlwaysOnMCPServerCatalog() {
+				add(info.Name)
+			}
+		}
+	}
+	for _, m := range s.connectorMeta() {
+		add(m.Name)
+	}
+	return names
+}
+
+// checkRemoteMCPNameCollision refuses a hosted connection whose name collides
+// (case-insensitively) with a bundled connector (#2237).
+func (s *Server) checkRemoteMCPNameCollision(rawName string) error {
+	trimmed := strings.TrimSpace(rawName)
+	key := strings.ToLower(trimmed)
+	if key == "" {
+		return nil
+	}
+	if s.bundledConnectorNames()[key] {
+		return fmt.Errorf("a built-in connector named %q already exists — choose a different name", trimmed)
 	}
 	return nil
 }
@@ -448,8 +496,12 @@ func (s *Server) remoteSeatCatalog(ctx context.Context, user string) map[string]
 	if s.remoteMCP == nil || !s.remoteMCP.Enabled() || user == "" {
 		return out
 	}
+	bundledNames := s.bundledConnectorNames()
 	add := func(srv store.RemoteMCPServer) {
-		key := strings.ToLower(srv.Name)
+		key := strings.ToLower(strings.TrimSpace(srv.Name))
+		if key == "" || bundledNames[key] {
+			return
+		}
 		if out[key] == nil {
 			out[key] = map[string]bool{}
 		}
@@ -657,16 +709,23 @@ func (s *Server) optionalServerWhitelist(ctx context.Context, user string) map[s
 		}
 	}
 	if s.remoteMCP != nil && s.remoteMCP.Enabled() && user != "" {
+		bundledNames := s.bundledConnectorNames()
 		if servers, err := s.remoteMCP.ListServers(ctx, user); err == nil {
 			for _, srv := range servers {
-				valid[strings.ToLower(srv.Name)] = true
+				key := strings.ToLower(strings.TrimSpace(srv.Name))
+				if key != "" && !bundledNames[key] {
+					valid[key] = true
+				}
 			}
 		} else {
 			logging.From(ctx).Error("mcp opt-in: remote server lookup failed", "user", safe.LogSafe(user), "err", safe.LogSafe(err.Error()))
 		}
 		if shared, err := s.remoteMCP.SharedWithMe(ctx, user); err == nil {
 			for _, srv := range shared {
-				valid[strings.ToLower(srv.Name)] = true
+				key := strings.ToLower(strings.TrimSpace(srv.Name))
+				if key != "" && !bundledNames[key] {
+					valid[key] = true
+				}
 			}
 		} else {
 			logging.From(ctx).Error("mcp opt-in: shared remote server lookup failed", "user", safe.LogSafe(user), "err", safe.LogSafe(err.Error()))
@@ -802,8 +861,12 @@ func (s *Server) handleConversationMCPServersGet(w http.ResponseWriter, r *http.
 	// — a lookup error never breaks the catalog.
 	if s.remoteMCP != nil && s.remoteMCP.Enabled() {
 		if conns, err := s.remoteMCP.ConnectedServersForUser(r.Context(), user); err == nil {
+			bundledNames := s.bundledConnectorNames()
 			catalog := s.effectiveRemoteCatalog(r.Context())
 			for _, g := range agent.GroupRemoteMCPSeats(conns) {
+				if bundledNames[strings.ToLower(strings.TrimSpace(g.Name))] {
+					continue
+				}
 				servers = append(servers, s.remoteCatalogEntry(g, enabled[strings.ToLower(g.Name)], conv.MCPAccounts[strings.ToLower(g.Name)], catalog))
 			}
 		} else {

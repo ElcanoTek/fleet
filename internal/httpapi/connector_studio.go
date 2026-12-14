@@ -1700,6 +1700,9 @@ func (s *Server) connectorStudioConnectMCP(ctx context.Context, user string, con
 	if !s.remoteMCPEnabled() {
 		return nil, errRemoteMCPNotConfigured
 	}
+	if err := s.checkRemoteMCPNameCollision(params.Name); err != nil {
+		return nil, err
+	}
 	convID := ""
 	if conv != nil {
 		convID = conv.ID
@@ -1799,6 +1802,9 @@ func (s *Server) connectorStudioCreateCustom(ctx context.Context, user string, c
 	}
 	if len(params.CustomTools) == 0 {
 		return nil, errNoCustomTools
+	}
+	if err := s.checkRemoteMCPNameCollision(params.Name); err != nil {
+		return nil, err
 	}
 	convID := ""
 	if conv != nil {
