@@ -314,6 +314,13 @@ type CompactionSummarizeInput struct {
 	// ceiling is exactly the leak #1118 closes. Nil means "no ceiling
 	// information" (direct-engine tests): call freely.
 	OverCeiling func() bool
+	// CurrentRequest is the request this run answers (noteTurnRequest). In a
+	// chat it is the user's latest message, which usually sits outside
+	// Droppable — in the kept tail, or restated after the summary — so a
+	// summarizer shown only the dropped middle would otherwise take an earlier
+	// turn's task (a previous patrol run, an older question) for the goal in
+	// progress. Empty when the run noted none.
+	CurrentRequest string
 }
 
 // bindRunUsage gives the engine the run's orchestration state so the
@@ -334,7 +341,7 @@ func (e *engine) compactionSummarizeInput(droppable []fantasy.Message) Compactio
 	// Skill text an earlier summary carried is attached again after this one
 	// (withSkillsReattached), so the summarizer sees only a line naming it:
 	// it neither pays for the text nor restates it.
-	in := CompactionSummarizeInput{Droppable: withoutSkillReattachBlocks(withoutGeminiSignatures(droppable)), Model: e.currentModel()}
+	in := CompactionSummarizeInput{Droppable: withoutSkillReattachBlocks(withoutGeminiSignatures(droppable)), Model: e.currentModel(), CurrentRequest: e.turnRequest}
 	orch := e.runOrch
 	if orch == nil {
 		return in

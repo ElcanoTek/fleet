@@ -5,6 +5,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"unicode/utf8"
 
 	"charm.land/fantasy"
 
@@ -131,5 +132,59 @@ func TestScheduledCompactionSummarizer_FollowsTheActiveModel(t *testing.T) {
 	configured.mu.Unlock()
 	if n != 0 {
 		t.Errorf("configured model was called %d times; a swapped run must not summarize on it", n)
+	}
+}
+
+// A chat's summarizer is told the turn's request and to file earlier turns —
+// earlier patrol runs included — as finished work, so a summary of a previous
+// patrol run does not name that run as the goal of a turn that asked for
+// something else.
+func TestInteractiveCompactionSummary_NamesTheCurrentRequestAsTheGoal(t *testing.T) {
+	model := &promptCapturingModel{itMockModel: itMockModel{generateText: "condensed"}}
+	in := agentcore.CompactionSummarizeInput{
+		Droppable: []fantasy.Message{
+			fantasy.NewUserMessage("[Scheduled patrol: Daily check (run #17)]\ncheck the overnight reports"),
+			fantasy.NewUserMessage("tool result"),
+		},
+		CurrentRequest: "please send a deals report for October 1 to December 14",
+	}
+	buildInteractiveCompactionSummarizer(TurnConfig{Model: model})(context.Background(), in)
+
+	model.pmu.Lock()
+	defer model.pmu.Unlock()
+	if len(model.systems) != 1 {
+		t.Fatalf("summarizer made %d model calls, want 1", len(model.systems))
+	}
+	sys := model.systems[0]
+	for _, want := range []string{
+		`Under "## Goal" state that request`,
+		"an earlier patrol run's checks included",
+		"<<<\nplease send a deals report for October 1 to December 14\n>>>",
+	} {
+		if !strings.Contains(sys, want) {
+			t.Errorf("chat summarizer system prompt lacks %q", want)
+		}
+	}
+}
+
+// With no request noted the chat summary prompt is the base prompt, as before.
+func TestInteractiveCompactionSummary_NoRequestLeavesThePromptUnchanged(t *testing.T) {
+	model := &promptCapturingModel{itMockModel: itMockModel{generateText: "condensed"}}
+	in := agentcore.CompactionSummarizeInput{Droppable: []fantasy.Message{fantasy.NewUserMessage("a"), fantasy.NewUserMessage("b")}, CurrentRequest: "  \n"}
+	buildInteractiveCompactionSummarizer(TurnConfig{Model: model})(context.Background(), in)
+	model.pmu.Lock()
+	defer model.pmu.Unlock()
+	if len(model.systems) != 1 || model.systems[0] != compactionSummarizeSystemPrompt {
+		t.Fatalf("system prompt = %q, want the base prompt unchanged", model.systems)
+	}
+}
+
+func TestChatCompactionCurrentRequestAddendum_BoundsTheQuote(t *testing.T) {
+	got := chatCompactionCurrentRequestAddendum(strings.Repeat("é", maxSummarizerRequestBytes))
+	if !utf8.ValidString(got) || !strings.HasSuffix(got, "…[request truncated]\n>>>") {
+		t.Fatalf("long request must be cut on a rune boundary and marked, got suffix %q", got[len(got)-40:])
+	}
+	if len(got) > len(chatCompactionCurrentRequestPrompt)+maxSummarizerRequestBytes+64 {
+		t.Fatalf("quote not bounded: %d bytes", len(got))
 	}
 }
