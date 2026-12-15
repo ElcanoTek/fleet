@@ -59,6 +59,9 @@ type SessionStartRequest struct {
 	Steps       []Step
 	Credentials Credentials
 	InspectDOM  bool
+	// HostPolicy, when set, holds every connection the session's browser
+	// opens to the starting run's network posture (see HostPolicy).
+	HostPolicy HostPolicy
 }
 
 // SessionInfo summarizes a live Co-Piloted browser session.
@@ -116,7 +119,10 @@ type LiveSession struct {
 	cancel      context.CancelFunc
 	closeProxy  func()
 	refused     *proxyRefusals // what the session's guard proxy refused
-	cmd         *exec.Cmd
+	// hostRestricted: the session's guard proxy enforces a HostPolicy, set
+	// at start for the session's whole life (see HostPolicy).
+	hostRestricted bool
+	cmd            *exec.Cmd
 }
 
 type workerCommand struct {
@@ -215,7 +221,7 @@ func (m *SessionManager) StartSession(ctx context.Context, req SessionStartReque
 
 	sessCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	refused := &proxyRefusals{}
-	proxyAddr, closeProxy, err := startSSRFGuardProxy(sessCtx, DialContext, refused)
+	proxyAddr, closeProxy, err := startSSRFGuardProxy(sessCtx, DialContext, refused, req.HostPolicy)
 	if err != nil {
 		cancel()
 		return nil, fmt.Errorf("start SSRF guard proxy: %w", err)
@@ -230,21 +236,22 @@ func (m *SessionManager) StartSession(ctx context.Context, req SessionStartReque
 
 	now := time.Now()
 	sess := &LiveSession{
-		id:          sessionID,
-		viewToken:   viewToken,
-		ownerEmail:  pgtext.EmailKey(req.OwnerEmail),
-		baseURL:     targetURL,
-		credentials: req.Credentials,
-		createdAt:   now,
-		lastActive:  now,
-		currentURL:  targetURL,
-		subscribers: make(map[chan FrameEvent]struct{}),
-		pending:     make(map[string]chan workerMessage),
-		stdin:       stdin,
-		cancel:      cancel,
-		closeProxy:  closeProxy,
-		refused:     refused,
-		cmd:         cmd,
+		id:             sessionID,
+		viewToken:      viewToken,
+		ownerEmail:     pgtext.EmailKey(req.OwnerEmail),
+		baseURL:        targetURL,
+		credentials:    req.Credentials,
+		createdAt:      now,
+		lastActive:     now,
+		currentURL:     targetURL,
+		subscribers:    make(map[chan FrameEvent]struct{}),
+		pending:        make(map[string]chan workerMessage),
+		stdin:          stdin,
+		cancel:         cancel,
+		closeProxy:     closeProxy,
+		refused:        refused,
+		hostRestricted: req.HostPolicy != nil,
+		cmd:            cmd,
 	}
 
 	go sess.readLoop(stdout)
@@ -314,6 +321,24 @@ func (m *SessionManager) PeekSession(id, ownerEmail string) (startURL, currentUR
 		return "", "", false
 	}
 	return sess.baseURL, sess.currentURL, true
+}
+
+// PeekHostRestricted reports, like PeekSession (no activity recorded),
+// whether a live session ownerEmail may use was started under a HostPolicy;
+// ok is false when there is no such session.
+func (m *SessionManager) PeekHostRestricted(id, ownerEmail string) (restricted, ok bool) {
+	m.mu.Lock()
+	sess, found := m.sessions[strings.TrimSpace(id)]
+	m.mu.Unlock()
+	if !found || sess == nil || !sess.Authorize(ownerEmail, "") {
+		return false, false
+	}
+	sess.mu.Lock()
+	defer sess.mu.Unlock()
+	if sess.closed || time.Since(sess.lastActive) > sessionIdleTTL {
+		return false, false
+	}
+	return sess.hostRestricted, true
 }
 
 // CloseSession closes and removes a session by ID.
@@ -426,6 +451,13 @@ func (s *LiveSession) UpdateCredentials(creds Credentials) {
 	}
 	s.mu.Unlock()
 }
+
+// HostRestricted reports whether the session started under a HostPolicy:
+// its guard proxy has checked every connection the browser opened, from the
+// first. A caller held to a network posture must not drive a session that
+// started without one (connector_studio's, say): its page and its open
+// connections were never checked.
+func (s *LiveSession) HostRestricted() bool { return s.hostRestricted }
 
 func (s *LiveSession) RunSteps(ctx context.Context, steps []Step, inspectDOM bool, exportState bool) (*RunResult, error) {
 	s.touch()

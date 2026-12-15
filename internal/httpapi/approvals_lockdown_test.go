@@ -13,8 +13,10 @@ import (
 	"testing"
 
 	"github.com/ElcanoTek/fleet/internal/config"
+	"github.com/ElcanoTek/fleet/internal/playwrightrunner"
 	"github.com/ElcanoTek/fleet/internal/sandbox"
 	"github.com/ElcanoTek/fleet/internal/store"
+	"github.com/ElcanoTek/fleet/internal/tools"
 )
 
 // recordingBashTaker is a fake stagedBashTaker that records which acquisition
@@ -276,6 +278,126 @@ func TestStagedBashLockdownResolution(t *testing.T) {
 			}
 			if got != tc.want {
 				t.Fatalf("stagedBashLockdown = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+// poolEngine is fakeEngine with a sandbox pool carrying a fleet-wide network
+// mode, the way agent.New builds it.
+type poolEngine struct {
+	*fakeEngine
+	pool *sandbox.Pool
+}
+
+func (e *poolEngine) SandboxPool() *sandbox.Pool { return e.pool }
+
+// TestRunStagedPlaywrightBrowserHonorsLockdown: an approved playwright_browser
+// card runs under the conversation's network posture as it is when the card
+// is approved, like approved bash: the chat's Lockdown, FLEET_LOCKDOWN_ONLY,
+// and the fleet-wide mode on the sandbox pool. The browser runs host-side, so
+// before this an Approve click opened a browser with internet access whatever
+// the posture. The refusal comes before any browser starts. A server with no
+// pool, or a conversation that cannot be resolved, fails closed.
+func TestRunStagedPlaywrightBrowserHonorsLockdown(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name         string
+		convLockdown bool
+		lockdownOnly bool
+		mode         string
+		noPool       bool
+		missingConv  bool
+		want         string
+	}{
+		{name: "lockdown conversation", convLockdown: true, want: "no network access"},
+		{name: "LockdownOnly server", lockdownOnly: true, want: "no network access"},
+		{name: "fleet-wide lockdown", mode: sandbox.NetworkModeLockdown, want: "no network access"},
+		{name: "fleet-wide allowlist", mode: sandbox.NetworkModeAllowlisted, want: "not on this run's egress allowlist"},
+		{name: "no sandbox pool fails closed", noPool: true, want: "no sandbox pool wired"},
+		{name: "unresolvable conversation fails closed", missingConv: true, want: "not found"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			st := newFakeChatStore()
+			approval := &store.Approval{
+				UserEmail:      "u@x.com",
+				ConversationID: "conv-missing",
+				ToolName:       "playwright_browser",
+				ArgsJSON:       `{"action":"run","url":"https://example.com/","steps":[{"action":"click","selector":"#go"}]}`,
+			}
+			if !tc.missingConv {
+				conv, err := st.CreateConversation(context.Background(), "u@x.com", "t", "p", "", tc.convLockdown)
+				if err != nil {
+					t.Fatalf("CreateConversation: %v", err)
+				}
+				approval.ConversationID = conv.ID
+			}
+			engine := &poolEngine{fakeEngine: &fakeEngine{}}
+			if !tc.noPool {
+				engine.pool = sandbox.NewPool(sandbox.PoolConfig{
+					Mode:                   sandbox.ModeHost,
+					DefaultNetworkMode:     tc.mode,
+					DefaultEgressAllowlist: []string{"portal.example.com"},
+				})
+				t.Cleanup(engine.pool.Close)
+			}
+			srv := New(&config.Config{LockdownOnly: tc.lockdownOnly}, engine, st)
+			_, err := srv.runStagedPlaywrightBrowser(context.Background(), approval)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("err = %v, want it to contain %q", err, tc.want)
+			}
+		})
+	}
+}
+
+// The approval stager's precheck refuses a playwright_browser call the
+// approved card is certain to fail under the network posture, so no doomed
+// card is staged (and none supersedes a pending one). Without a pool it
+// refuses nothing and leaves the executor to fail closed.
+func TestPlaywrightBrowserPrecheckFollowsTheNetworkPosture(t *testing.T) {
+	t.Parallel()
+	click := []playwrightrunner.Step{{Action: "click", Selector: "#go"}}
+	cases := []struct {
+		name         string
+		mode         string
+		convLockdown bool
+		noPool       bool
+		url          string
+		want         string
+	}{
+		{name: "allowlisted, unlisted url", mode: sandbox.NetworkModeAllowlisted, url: "https://unlisted.example.net/", want: "allowlist"},
+		{name: "allowlisted, listed url", mode: sandbox.NetworkModeAllowlisted, url: "https://portal.example.com/"},
+		{name: "lockdown conversation", convLockdown: true, url: "https://portal.example.com/", want: "no network access"},
+		{name: "open", url: "https://unlisted.example.net/"},
+		{name: "no pool", noPool: true, convLockdown: true, url: "https://unlisted.example.net/"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			st := newFakeChatStore()
+			conv, err := st.CreateConversation(context.Background(), "u@x.com", "t", "p", "", tc.convLockdown)
+			if err != nil {
+				t.Fatalf("CreateConversation: %v", err)
+			}
+			engine := &poolEngine{fakeEngine: &fakeEngine{}}
+			if !tc.noPool {
+				engine.pool = sandbox.NewPool(sandbox.PoolConfig{
+					Mode:                   sandbox.ModeHost,
+					DefaultNetworkMode:     tc.mode,
+					DefaultEgressAllowlist: []string{"portal.example.com"},
+				})
+				t.Cleanup(engine.pool.Close)
+			}
+			srv := New(&config.Config{}, engine, st)
+			err = srv.playwrightBrowserCertainRefusal(context.Background(), "u@x.com", conv.ID, tools.PlaywrightBrowserParams{Action: "run", URL: tc.url, Steps: click})
+			switch {
+			case tc.want == "" && err != nil:
+				t.Fatalf("err = %v, want none", err)
+			case tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)):
+				t.Fatalf("err = %v, want it to contain %q", err, tc.want)
 			}
 		})
 	}

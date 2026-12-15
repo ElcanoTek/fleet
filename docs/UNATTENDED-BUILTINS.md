@@ -1,22 +1,47 @@
 # Built-in tools in unattended runs
 
 What a scheduled (unattended) run gets of fleet's own host-side built-ins, and
-how a deployment narrows it. Decision record:
-[ADR-0094](adr/0094-unattended-runs-host-fetch-follows-the-sandbox.md).
+how a deployment narrows it, plus the network rule the host-side network
+tools follow in chat too. Decision records:
+[ADR-0094](adr/0094-unattended-runs-host-fetch-follows-the-sandbox.md),
+[ADR-0126](adr/0126-host-network-tools-follow-the-runs-network-posture.md).
 
 ## What shipped
 
-- **`web_fetch` follows the run's network posture.** A scheduled run's sandbox
-  is sealed unless the task sets `allow_network` (**Allow network egress** in
-  Advanced). `web_fetch` runs on the host, outside that seal, so it is now
-  registered only when the sandbox has egress:
+- **The host-side network tools follow the run's network posture**
+  (ADR-0126). `web_fetch`, `download_url` and `playwright_browser` fetch from
+  the fleet process, outside the sandbox, so each is built with the same
+  posture as the run's sandbox (`tools.HostEgress`). A scheduled run's
+  sandbox is sealed unless the task sets `allow_network` (**Allow network
+  egress** in Advanced); an interactive turn's is sealed in a Lockdown
+  conversation (or on a `FLEET_LOCKDOWN_ONLY` server); fleet-wide `lockdown` seals
+  both.
 
-  | Task `allow_network` | Fleet-wide mode | `web_fetch` |
-  |---|---|---|
-  | off (default) | any | absent |
-  | on | `lockdown` | absent |
-  | on | `allowlisted` | present, limited like the egress proxy: HTTPS on port 443 to an allowlisted host (first request and every redirect) |
-  | on | open / unset | present, unchanged |
+  | Run | Fleet-wide mode | `web_fetch` | `playwright_browser` | `download_url` |
+  |---|---|---|---|---|
+  | sealed (task without `allow_network`, Lockdown chat) | any | absent | absent | handles only |
+  | networked | `lockdown` | absent | absent | handles only |
+  | networked | `allowlisted` | allowlist | allowlist | handles, and URLs on the allowlist |
+  | networked | open / unset | unchanged | unchanged | unchanged |
+
+  "Handles only": a `fleet-download://` handle (a connector's brokered
+  download) still resolves, and so does a URL fleet serves in process (the
+  Microsoft 365 connector's attachment URL); any other URL is refused before
+  a request.
+  "Allowlist": the egress proxy's rule, HTTPS on port 443 to an allowlisted
+  host, on the first request, every redirect and every HTML-interstitial hop
+  (`download_url`); for the browser, its `url` and `goto` steps are checked up
+  front and its guard proxy checks every connection the browser opens (page,
+  subresources, redirects, clicks, the user's input in a live view) and
+  refuses plain HTTP. A live session keeps the rule it started with; under a
+  restricted posture `playwright_browser` will not drive a session started
+  without one (`connector_studio`'s), since that browser's open connections
+  were never checked.
+
+- **An approved `playwright_browser` card** runs under the conversation's
+  posture when it is approved, like approved bash: in a Lockdown
+  conversation it is refused (only `close_session` runs). A call that would
+  be refused is refused before a card is staged.
 
 - **A bundle can remove built-ins from every scheduled run:**
 
@@ -25,7 +50,8 @@ how a deployment narrows it. Decision record:
     unattended_disabled_tools: [create_task, web_fetch]
   ```
 
-  Allowed members are `create_task`, `web_fetch` and `download_url`. A member
+  Allowed members are `create_task`, `web_fetch`, `download_url` and
+  `playwright_browser` (ADR-0126). A member
   outside that set is ignored with a boot log line and fails
   `fleet validate-config`. The list wins over the task's own grants
   (`allow_task_creation`, `allow_network`).
@@ -35,8 +61,9 @@ how a deployment narrows it. Decision record:
   `unattended_disabled_tools` like the server does
   (`docs/examples/local-task.yaml`).
 
-- **Interactive chat is unchanged**: a person sees every turn, and chat's
-  approval cards are the gate there.
+- **Interactive chat keeps its own gates otherwise**: a person sees every
+  turn, and chat's approval cards are the gate there. Only the network rule
+  above applies to chat as well.
 
 - **`shared_file_write` writes as the task's owner**
   ([ADR-0114](adr/0114-chat-written-shared-files.md),
@@ -49,9 +76,11 @@ how a deployment narrows it. Decision record:
 
 ## Operator action
 
-Tasks that relied on `web_fetch` without network egress need **Allow network
-egress** turned on (and, in allowlisted mode, the sites they read on the
-allowlist). Deployments whose scheduled runs read outside email and never need
+Tasks that relied on `web_fetch` or `playwright_browser` without network
+egress need **Allow network egress** turned on (and, in allowlisted mode, the
+sites they read on the allowlist, including any host a page loads its scripts
+from). The same goes for `download_url` of an ordinary URL; Fast.io handles
+need nothing. Deployments whose scheduled runs read outside email and never need
 to spawn follow-ups or read arbitrary pages should set
 `unattended_disabled_tools: [create_task, web_fetch]`.
 
@@ -61,7 +90,13 @@ to spawn follow-ups or read arbitrary pages should set
   ask-style pause is possible but would stall every run that reaches it.
 - **`download_url` stays available by default.** It is the documented way a
   sealed run downloads Fast.io `fleet-download://` handles; removing it by
-  default would break those runs. It has the same SSRF guard as `web_fetch`.
+  default would break those runs. It has the same SSRF guard as `web_fetch`,
+  and a handle's own redirects are not held to the allowlist (the connector,
+  not the model, chose that URL).
+- **Other host-side browser paths take no posture yet:** `connector_studio`'s
+  own browser runs and saved browser connectors
+  (`internal/mcp/custom_connector.go`). `playwright_browser` refuses to drive
+  a session they started when its own run is restricted.
 - **`web_search` / `smart_search`** are untouched: they query fixed vendor
   hosts, not model-chosen URLs.
 - **Webhook-triggered chat turns and A2A** are not scheduled runs and are not

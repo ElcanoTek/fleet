@@ -15,8 +15,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ElcanoTek/fleet/internal/config"
 	"github.com/ElcanoTek/fleet/internal/playwrightrunner"
 	"github.com/ElcanoTek/fleet/internal/remotemcp"
+	"github.com/ElcanoTek/fleet/internal/sandbox"
 	"github.com/ElcanoTek/fleet/internal/store"
 	"github.com/ElcanoTek/fleet/internal/tools"
 )
@@ -212,7 +214,7 @@ func TestLiveSessionCredentialsResolveForTheSessionOrigin(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "not authorized for host") {
 		t.Fatalf("connector_studio probe_browser with url=A on a session started on B: err = %v, want the secret refused for B", err)
 	}
-	_, err = tools.RunPlaywrightBrowserForApproval(ctx, s.newPlaywrightBrowserContext(conv, user), tools.PlaywrightBrowserParams{
+	_, err = tools.RunPlaywrightBrowserForApproval(ctx, s.newPlaywrightBrowserContext(conv, user), tools.OpenHostEgress(), tools.PlaywrightBrowserParams{
 		Action:      "steps",
 		SessionID:   sessionID,
 		URL:         "https://a.example.com/login",
@@ -369,5 +371,58 @@ func TestConnectorStudioLiveSessionKeepsSecretStepsOnTheSessionOrigin(t *testing
 	}
 	if got := received["A"]; len(got) != 1 || got[0] != canary {
 		t.Errorf("origin A received %q, want exactly the vaulted password", got)
+	}
+}
+
+// TestPlaywrightBrowserRefusesASessionStartedWithoutTheAllowlist: a live
+// session connector_studio started has no network policy on its guard
+// proxy, and its browser keeps the connections it opened. Under an
+// allowlisted posture, playwright_browser must not drive it (steps or
+// snapshot): checking only connections opened from now on would leave the
+// unlisted page and its open tunnels in reach. Under open egress the same
+// call goes through, so the refusal is the posture's, not the session's.
+func TestPlaywrightBrowserRefusesASessionStartedWithoutTheAllowlist(t *testing.T) {
+	const user = "admin@example.com"
+	logPath := stubSessionWorker(t)
+	s, conv := newLiveSessionTestServer(t, user, "unused-pw-7731", "https://a.example.com", false)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	sessionID := startTestCopilotSession(ctx, t, s.newConnectorStudioHandler(conv, user), user, "https://unlisted.example.net/", false)
+	pctx := s.newPlaywrightBrowserContext(conv, user)
+	allowlisted := tools.HostEgressFor(false, sandbox.NetworkModeAllowlisted, []string{"a.example.com"})
+	extract := []playwrightrunner.Step{{Action: "extract", Selector: "body"}}
+
+	for _, params := range []tools.PlaywrightBrowserParams{
+		{Action: "steps", SessionID: sessionID, Steps: extract},
+		{Action: "snapshot", SessionID: sessionID},
+	} {
+		_, err := tools.RunPlaywrightBrowserForApproval(ctx, pctx, allowlisted, params)
+		if err == nil || !strings.Contains(err.Error(), "started without this deployment's network allowlist") {
+			t.Fatalf("allowlisted %s on a connector_studio session: err = %v, want the refusal", params.Action, err)
+		}
+	}
+	for _, cmd := range workerCommands(t, logPath) {
+		if cmd["cmd"] == "steps" || cmd["cmd"] == "snapshot" {
+			t.Fatalf("the worker received %q from a refused call", cmd["cmd"])
+		}
+	}
+
+	// The approval stager's precheck refuses the same call before a card
+	// exists, under the deployment's allowlist read from the sandbox pool.
+	pool := sandbox.NewPool(sandbox.PoolConfig{
+		Mode:                   sandbox.ModeHost,
+		DefaultNetworkMode:     sandbox.NetworkModeAllowlisted,
+		DefaultEgressAllowlist: []string{"a.example.com"},
+	})
+	t.Cleanup(pool.Close)
+	s.agent = &poolEngine{fakeEngine: &fakeEngine{}, pool: pool}
+	s.cfg = &config.Config{}
+	click := tools.PlaywrightBrowserParams{Action: "steps", SessionID: sessionID, Steps: []playwrightrunner.Step{{Action: "click", Selector: "#go"}}}
+	if err := s.playwrightBrowserCertainRefusal(ctx, user, conv.ID, click); err == nil || !strings.Contains(err.Error(), "started without this deployment's network allowlist") {
+		t.Fatalf("precheck of steps on a connector_studio session: err = %v, want the refusal", err)
+	}
+
+	if _, err := tools.RunPlaywrightBrowserForApproval(ctx, pctx, tools.OpenHostEgress(), tools.PlaywrightBrowserParams{Action: "steps", SessionID: sessionID, Steps: extract}); err != nil {
+		t.Fatalf("open-egress steps on the same session: %v", err)
 	}
 }

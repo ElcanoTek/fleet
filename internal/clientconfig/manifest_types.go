@@ -425,8 +425,8 @@ type AgentPolicy struct {
 	//	  interactive_hidden_tools: [ox_create_deal, ix_merge_deal_domains]
 	InteractiveHiddenTools []string `yaml:"interactive_hidden_tools"`
 	// UnattendedDisabledTools is an OPTIONAL list of fleet built-in names
-	// (create_task, web_fetch, download_url) removed from every unattended
-	// scheduled run, whatever the task's own grants say. Interactive chat is
+	// (create_task, web_fetch, download_url, playwright_browser) removed from
+	// every unattended scheduled run, whatever the task's own grants say. Interactive chat is
 	// unchanged. Use it for a deployment whose scheduled runs read outside
 	// input (an inbox, vendor reports) and must not spawn follow-up tasks or
 	// fetch arbitrary URLs on that input's word. See

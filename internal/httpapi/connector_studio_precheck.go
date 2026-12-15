@@ -379,6 +379,9 @@ func (s *Server) playwrightBrowserCertainRefusal(ctx context.Context, user, conv
 	if tools.ArgsCarryRedactionMarker(params) {
 		return tools.ErrRedactionMarkerArgument
 	}
+	if err := s.playwrightBrowserEgressRefusal(ctx, user, convID, params); err != nil {
+		return err
+	}
 	sessionFound := false
 	targetURL, usesSession := tools.PlaywrightCredentialTarget(params, func(sessionID string) (string, bool) {
 		// PeekSession, not GetSession: looking does not count as activity.
@@ -399,6 +402,31 @@ func (s *Server) playwrightBrowserCertainRefusal(ctx context.Context, user, conv
 		}
 	}
 	return nil
+}
+
+// playwrightBrowserEgressRefusal is the network-posture refusal the approved
+// call would get (tools.PlaywrightBrowserEgressRefusal, under the posture
+// runStagedPlaywrightBrowser computes), so a call to an unlisted host, or one
+// driving a session started without the allowlist, is refused inline rather
+// than staged as a card that fails on Approve (and supersedes a pending one).
+// When the posture cannot be read here (no pool, no conversation) it refuses
+// nothing: the executor fails closed on its own.
+func (s *Server) playwrightBrowserEgressRefusal(ctx context.Context, user, convID string, params tools.PlaywrightBrowserParams) error {
+	lockdown := s.cfg != nil && s.cfg.LockdownOnly
+	if !lockdown {
+		conv, err := s.getOwnedOrMultiplayerConversation(ctx, user, convID)
+		if err != nil || conv == nil {
+			return nil //nolint:nilerr // the executor resolves the conversation and fails closed
+		}
+		lockdown = conv.Lockdown
+	}
+	egress, ok := s.browserHostEgress(lockdown)
+	if !ok {
+		return nil
+	}
+	return tools.PlaywrightBrowserEgressRefusal(egress, params, func(sessionID string) (bool, bool) {
+		return playwrightrunner.DefaultSessionManager().PeekHostRestricted(sessionID, user)
+	})
 }
 
 // prevalidatePlaywrightBrowser refuses, before a card exists, a

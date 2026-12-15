@@ -20,7 +20,7 @@ func TestPlaywrightBrowserRefusesRedactedAndUnresolvableArguments(t *testing.T) 
 		{Action: "run", URL: "https://a.example.com/[REDACTED]"},
 		{Action: "run", URL: "https://a.example.com/", PasswordRef: "[REDACTED]"},
 	} {
-		if _, err := RunPlaywrightBrowserForApproval(ctx, PlaywrightBrowserContext{}, p); !errors.Is(err, ErrRedactionMarkerArgument) {
+		if _, err := RunPlaywrightBrowserForApproval(ctx, PlaywrightBrowserContext{}, OpenHostEgress(), p); !errors.Is(err, ErrRedactionMarkerArgument) {
 			t.Errorf("%+v: err = %v, want ErrRedactionMarkerArgument", p, err)
 		}
 	}
@@ -29,7 +29,7 @@ func TestPlaywrightBrowserRefusesRedactedAndUnresolvableArguments(t *testing.T) 
 		{Action: "run", URL: "https://a.example.com/$secret:password"},
 		{Action: "run", URL: "https://a.example.com/", Steps: []playwrightrunner.Step{{Action: "goto", Value: "https://a.example.com/$secret:password"}}},
 	} {
-		_, err := RunPlaywrightBrowserForApproval(ctx, PlaywrightBrowserContext{}, p)
+		_, err := RunPlaywrightBrowserForApproval(ctx, PlaywrightBrowserContext{}, OpenHostEgress(), p)
 		if !errors.Is(err, ErrNoVaultForSecretReference) {
 			t.Errorf("%+v: err = %v, want ErrNoVaultForSecretReference", p, err)
 		}

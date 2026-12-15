@@ -434,10 +434,12 @@ as the run's whole roster limits the task to exactly those connector tools, and
 a call to any other connector tool is refused. For file uploads, select
 **Allow network egress** in Advanced; the administrator's network policy still
 applies. The same setting decides whether a scheduled run can read web pages
-with `web_fetch`: without it, the run's tools do not include `web_fetch` at
-all, and when the administrator limits network access to a list of sites,
-`web_fetch` reaches only those sites. An administrator can also switch
-`create_task` and `web_fetch` off for every scheduled run. Working mailbox or connector calls do not prove that shell uploads can
+with `web_fetch` or use the built-in browser (`playwright_browser`): without
+it, the run's tools include neither, and `download_url` downloads only files
+a connection hands it (a Fast.io download link, say). When the administrator
+limits network access to a list of sites, all three reach only those sites.
+An administrator can also switch
+`create_task`, `web_fetch`, `download_url` and `playwright_browser` off for every scheduled run. Working mailbox or connector calls do not prove that shell uploads can
 reach the destination. A required source must still be fetched and checked by
 the running task. The block may also name the tools whose success means the
 run is done. When one of them succeeds, the run finishes without the completion

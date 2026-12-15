@@ -5,6 +5,9 @@
 - **Deciders:** fleet maintainers
 - **Amends:** [ADR-0036](0036-sandboxed-file-tools-and-host-io-exceptions.md)
   (host network / brokered fetch exception class), for scheduled runs only
+- **Amended by:** [ADR-0126](0126-host-network-tools-follow-the-runs-network-posture.md)
+  (the same rule for `download_url` and `playwright_browser`, and in
+  interactive chat)
 - **Relates to:** [ADR-0012](0012-sandbox-egress-allowlist.md),
   [ADR-0085](0085-interactive-hidden-tools.md)
 - **Design note:** [`UNATTENDED-BUILTINS.md`](../UNATTENDED-BUILTINS.md)

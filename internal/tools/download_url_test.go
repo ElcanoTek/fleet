@@ -22,7 +22,15 @@ import (
 	"sync/atomic"
 	"testing"
 	"unicode/utf8"
+
+	"github.com/ElcanoTek/fleet/internal/sandbox"
 )
+
+// runDownloadURL runs download_url's core under open egress, the posture
+// every test here that is not about the network posture runs in.
+func runDownloadURL(ctx context.Context, sb *sandbox.Sandbox, params DownloadURLParams) downloadURLResult {
+	return runDownloadURLWithEgress(ctx, sb, nil, params)
+}
 
 // downloadCtx returns a context carrying a per-conversation workspace
 // rooted in a temp dir, so downloads land somewhere t.Cleanup will

@@ -524,7 +524,8 @@ remote_mcp_catalog: []
 #                               See docs/INTERACTIVE-HIDDEN-TOOLS.md. Example:
 #                                 interactive_hidden_tools: [ox_create_deal]
 #   unattended_disabled_tools:  OPTIONAL fleet built-in names (create_task,
-#                               web_fetch, download_url) removed from every
+#                               web_fetch, download_url, playwright_browser)
+#                               removed from every
 #                               scheduled run, whatever the task's own grants.
 #                               Chat is unchanged. Any other name is refused.
 #                               See docs/UNATTENDED-BUILTINS.md. Example:

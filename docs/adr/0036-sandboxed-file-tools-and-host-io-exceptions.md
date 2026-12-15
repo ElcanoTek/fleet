@@ -2,7 +2,10 @@
 
 Status: accepted (enforces and narrows ADR-0002's blanket wording); the host
 network / brokered fetch class is narrowed for scheduled runs by
-[ADR-0094](0094-unattended-runs-host-fetch-follows-the-sandbox.md)
+[ADR-0094](0094-unattended-runs-host-fetch-follows-the-sandbox.md), and for
+every run by [ADR-0126](0126-host-network-tools-follow-the-runs-network-posture.md)
+(`web_fetch`, `download_url` and `playwright_browser` follow the run's
+network posture)
 
 ## Context
 

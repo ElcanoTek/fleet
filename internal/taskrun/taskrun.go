@@ -77,8 +77,9 @@ type taskYAML struct {
 	MaxIterations *int            `yaml:"max_iterations"`
 	MCPSelection  []mcpChoiceYAML `yaml:"mcp_selection"`
 	// AllowNetwork mirrors the task column: omitted is FALSE, so the run's
-	// sandbox is sealed and web_fetch is not registered (ADR-0094), exactly
-	// as for a task created through the API.
+	// sandbox is sealed, web_fetch and playwright_browser are not registered,
+	// and download_url fetches only connector handles (ADR-0094, ADR-0126),
+	// exactly as for a task created through the API.
 	AllowNetwork bool `yaml:"allow_network"`
 	// PrivateEmails mirrors the task column: every email the run sends stays
 	// out of the team Outbox.

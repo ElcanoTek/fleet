@@ -21,10 +21,20 @@ func TestUnattendedDisabledTools(t *testing.T) {
 		}
 	}
 	ConfigureAgentPolicy(p)
-	for name, want := range map[string]bool{"create_task": true, "web_fetch": true, "confirm_audit": false, "download_url": false} {
+	for name, want := range map[string]bool{"create_task": true, "web_fetch": true, "confirm_audit": false, "download_url": false, "playwright_browser": false} {
 		if got := UnattendedToolDisabled(name); got != want {
 			t.Errorf("UnattendedToolDisabled(%q) = %v, want %v", name, got, want)
 		}
+	}
+	// playwright_browser is removable too (ADR-0126): a networked scheduled
+	// run gets it with no approval card.
+	browser := AgentPolicy{UnattendedDisabledTools: []string{"playwright_browser"}}
+	if problems := UnattendedDisabledToolProblems(browser); len(problems) != 0 {
+		t.Fatalf("playwright_browser refused: %q", problems)
+	}
+	ConfigureAgentPolicy(browser)
+	if !UnattendedToolDisabled("playwright_browser") {
+		t.Error("playwright_browser must be disabled when the bundle names it")
 	}
 	ConfigureAgentPolicy(AgentPolicy{})
 	if UnattendedToolDisabled("create_task") {

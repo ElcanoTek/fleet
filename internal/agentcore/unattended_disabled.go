@@ -32,6 +32,9 @@ var unattendedDisableable = map[string]bool{
 	"create_task":  true,
 	"web_fetch":    true,
 	"download_url": true,
+	// playwright_browser drives a host-side browser; a networked scheduled
+	// run gets it with no approval card (ADR-0126), so a bundle can remove it.
+	"playwright_browser": true,
 }
 
 // activeUnattendedDisabled is the installed list (ConfigureAgentPolicy).

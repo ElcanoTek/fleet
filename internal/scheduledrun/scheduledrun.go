@@ -360,41 +360,33 @@ func (r *Runner) maybeAppendCreateTaskTool(ctx context.Context, base []fantasy.A
 	return out
 }
 
-// applyUnattendedBuiltinPolicy narrows a scheduled run's native built-ins to
-// what an unattended run may do on the model's word (ADR-0094):
-//
-//   - web_fetch fetches HOST-side, outside the sandbox, so it follows the
-//     sandbox's egress posture instead of bypassing it. A run whose sandbox is
-//     sealed (the default: the task did not set allow_network, or fleet-wide
-//     lockdown is on) gets no web_fetch — before this, a sealed run that read
-//     an outside email could still send data to, or take instructions from,
-//     any URL through it. A networked run in allowlisted mode gets a web_fetch
-//     held to the same allowlist as the sandbox's egress proxy. A networked
-//     run in open mode keeps it unchanged (its bash can already reach the
-//     internet). allow_network is therefore the explicit opt-in for web_fetch
-//     in scheduled runs.
-//   - Any built-in in the bundle's agent_policy.unattended_disabled_tools is
-//     removed outright, whatever the task's own grants (create_task's
-//     allow_task_creation included).
+// scheduledHostEgress is the network posture a scheduled run's HOST-side
+// network tools (web_fetch, download_url, playwright_browser) follow, from
+// the same inputs as the run's sandbox (ADR-0094, ADR-0126): sealed unless the
+// task set allow_network, sealed in fleet-wide lockdown, held to the egress
+// proxy's allowlist in allowlisted mode, open otherwise. Those tools fetch
+// outside the sandbox, so without this a sealed run that read an outside
+// email could still send data to, or take instructions from, any URL.
+// allow_network is therefore the explicit opt-in for them in scheduled runs.
+func scheduledHostEgress(task *models.Task, egressMode string, egressAllowlist []string) tools.HostEgress {
+	return tools.HostEgressFor(!task.AllowNetwork, egressMode, egressAllowlist)
+}
+
+// applyUnattendedBuiltinPolicy removes from a scheduled run's native
+// built-ins every one in the bundle's agent_policy.unattended_disabled_tools,
+// whatever the task's own grants (create_task's allow_task_creation
+// included). The network posture is not applied here: the roster is built
+// with it (scheduledHostEgress).
 //
 // Interactive chat never comes through here, so attended behavior is
 // unchanged.
-func applyUnattendedBuiltinPolicy(ctx context.Context, in []fantasy.AgentTool, task *models.Task, egressMode string, egressAllowlist []string) []fantasy.AgentTool {
-	networked := task.AllowNetwork && egressMode != sandbox.NetworkModeLockdown
+func applyUnattendedBuiltinPolicy(ctx context.Context, in []fantasy.AgentTool, task *models.Task) []fantasy.AgentTool {
 	out := make([]fantasy.AgentTool, 0, len(in))
 	for _, t := range in {
 		name := t.Info().Name
 		if agentcore.UnattendedToolDisabled(name) {
 			logging.From(ctx).Info("scheduled task: tool removed by agent_policy.unattended_disabled_tools", "task_id", task.ID, "tool", name)
 			continue
-		}
-		if name == tools.WebFetchToolName {
-			if !networked {
-				continue
-			}
-			if egressMode == sandbox.NetworkModeAllowlisted {
-				t = tools.NewWebFetchToolForHosts(egressAllowlist)
-			}
 		}
 		out = append(out, t)
 	}
@@ -989,7 +981,12 @@ func (r *Runner) runWorker(ctx context.Context, task *models.Task, extraPrompt s
 	// wired here, so browserbase_live_view falls back to the host env
 	// BROWSERBASE_API_KEY (docs/BROWSERBASE.md). Wiring the task owner's
 	// connection through is a follow-on, not a silent gap.
-	turnTools := tools.NewTurnTools(sb, nil)
+	//
+	// The host-side network tools follow the run's sandbox egress
+	// (scheduledHostEgress): absent or refusing when sealed, held to the
+	// allowlist in allowlisted mode.
+	egressMode, egressAllowlist := r.mgr.SandboxPool().EgressDefault()
+	turnTools := tools.NewTurnTools(sb, nil, scheduledHostEgress(task, egressMode, egressAllowlist))
 
 	// Drop the interactive staging-card tools (preview_email, schedule_task,
 	// suggest_advanced_model, propose_memory). Only the interactive
@@ -1004,10 +1001,9 @@ func (r *Runner) runWorker(ctx context.Context, task *models.Task, extraPrompt s
 	nativeTools := r.maybeAppendCreateTaskTool(ctx, scheduledTools, task)
 
 	// Unattended built-in policy (ADR-0094, docs/UNATTENDED-BUILTINS.md):
-	// web_fetch follows the run's sandbox egress posture, and the bundle may
-	// strip create_task / web_fetch / download_url from every scheduled run.
-	egressMode, egressAllowlist := r.mgr.SandboxPool().EgressDefault()
-	nativeTools = applyUnattendedBuiltinPolicy(ctx, nativeTools, task, egressMode, egressAllowlist)
+	// the bundle may strip create_task / web_fetch / download_url from every
+	// scheduled run.
+	nativeTools = applyUnattendedBuiltinPolicy(ctx, nativeTools, task)
 
 	// #191 git-metadata tools (suggest_branch_name / suggest_commit_message /
 	// suggest_pr_description) are wired into the SCHEDULED native set only:
