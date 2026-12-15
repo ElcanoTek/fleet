@@ -1656,7 +1656,11 @@ var Operations = map[string]apispec.Operation{
 			"both get the same 401 as a bad signature sent without a webhook key, " +
 			"whether a signature or a webhook key listing the slug was sent " +
 			"(indistinguishable, with equalized HMAC work), to prevent slug and " +
-			"kind enumeration. A leaked secret or key lets a " +
+			"kind enumeration. A signature-authorized request is deduplicated on " +
+			"its body, the bytes the signature covers: the same signed body again " +
+			"within 24 hours (a replay, whatever unsigned header changed) returns " +
+			"200 with status=duplicate and spawns no run. A webhook-key request is " +
+			"not deduplicated. A leaked secret or key lets a " +
 			"caller inject the spawned run's prompt under the template's seat " +
 			"(network/MCP/files); the sandbox remains the execution boundary. " +
 			"Rotate the secret with `fleet sched trigger rotate`.",
@@ -1666,6 +1670,12 @@ var Operations = map[string]apispec.Operation{
 		Responses: []apispec.Response{
 			apispec.OK("202", "Accepted — a run was enqueued.", apispec.JSON(apispec.Object(
 				apispec.Prop("run_id", apispec.Typed("string", "uuid")),
+			))),
+			apispec.OK("200", "Replay of a signed delivery already accepted within 24 hours: no new run.", apispec.JSON(apispec.Object(
+				apispec.Prop("status", &apispec.Schema{
+					Type:    "string",
+					Example: "duplicate",
+				}),
 			))),
 			apispec.RefResponse("400", "Error"),
 			apispec.RefResponse("401", "Error"),

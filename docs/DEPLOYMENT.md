@@ -589,6 +589,11 @@ each piece yourself):
      allowlist). A chain of only trusted addresses is treated as the TCP peer,
      and so is a chain with an unparseable entry: the walk stops there
      (fail-closed — nothing left of garbage is trusted).
+     The web listener also reads `X-Forwarded-Host` and `X-Forwarded-Proto`
+     (for redirects, the Secure cookie flag and the CSRF origin check) only
+     when `FLEET_PUBLIC_BASE_URL` is unset **and** the peer is loopback or one
+     of these proxies; from any other peer it uses the connection's own Host
+     and scheme. Set `FLEET_PUBLIC_BASE_URL` and none of this applies.
      **Without this set, `X-Forwarded-For` is never consulted**, so an untrusted
      client cannot spoof an allowlisted address via the header — you must
      explicitly opt in by naming your proxy IPs. The same setting decides the

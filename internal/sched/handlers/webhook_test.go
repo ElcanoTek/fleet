@@ -170,3 +170,87 @@ func TestHandleWebhookTrigger_Integration(t *testing.T) {
 		t.Errorf("malformed slug: got status %d, want 401", rec.Code)
 	}
 }
+
+// TestHandleWebhookTrigger_SignedReplayIsDuplicate: a captured HMAC-signed
+// request replayed to POST /triggers/{slug} spawns no second run, whatever
+// unsigned part of it the replayer changes (a delivery-id header, the
+// signature's "sha256=" prefix or hex case). A different body is a new
+// delivery. The run the first request spawned is the only one, and the
+// replay is answered 200 {"status":"duplicate"} as the email route answers a
+// redelivery.
+func TestHandleWebhookTrigger_SignedReplayIsDuplicate(t *testing.T) {
+	t.Parallel()
+
+	_, store, cleanup := setupTestHandlerWithStore(t)
+	defer cleanup()
+
+	h := New(Config{DefaultTaskModel: "test/model", Version: "0.1.0"}, store, nil)
+	r := chi.NewRouter()
+	r.Use(asSeededSession)
+	r.Post("/triggers/{slug}", h.HandleWebhookTrigger)
+
+	template := models.NewTask(models.TaskCreate{Prompt: "base prompt", TriggerType: models.TriggerTypeWebhook})
+	if _, err := store.AddTask(template); err != nil {
+		t.Fatalf("seed template task: %v", err)
+	}
+	secret := "webhook-secret-at-least-32-bytes-long!"
+	trig := &models.TaskTrigger{ID: uuid.New(), TaskID: template.ID, Slug: "replay-hook", Secret: secret}
+	if err := store.CreateTrigger(context.Background(), trig); err != nil {
+		t.Fatalf("create trigger: %v", err)
+	}
+
+	post := func(body []byte, headers map[string]string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/triggers/replay-hook", bytes.NewReader(body))
+		for k, v := range headers {
+			req.Header.Set(k, v)
+		}
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, req)
+		return rec
+	}
+	countRuns := func() int {
+		tasks, err := store.GetPendingTasks()
+		if err != nil {
+			t.Fatalf("list tasks: %v", err)
+		}
+		n := 0
+		for _, task := range tasks {
+			if task.ID != template.ID {
+				n++
+			}
+		}
+		return n
+	}
+
+	body := []byte(`{"action":"deploy"}`)
+	sig := sign(secret, body)
+	if rec := post(body, map[string]string{"X-Hub-Signature-256": sig, "X-GitHub-Delivery": "a"}); rec.Code != http.StatusAccepted {
+		t.Fatalf("first delivery: got %d, want 202 (%s)", rec.Code, rec.Body.String())
+	}
+
+	hexSig := strings.TrimPrefix(sig, "sha256=")
+	for name, hdr := range map[string]map[string]string{
+		"identical replay":           {"X-Hub-Signature-256": sig, "X-GitHub-Delivery": "a"},
+		"new X-GitHub-Delivery":      {"X-Hub-Signature-256": sig, "X-GitHub-Delivery": "b"},
+		"signature without prefix":   {"X-Hub-Signature-256": hexSig},
+		"signature in upper case":    {"X-Hub-Signature-256": "sha256=" + strings.ToUpper(hexSig)},
+		"the X-Fleet-Signature-256":  {"X-Fleet-Signature-256": sig},
+		"unsigned header added only": {"X-Hub-Signature-256": sig, "User-Agent": "replayer/1.0"},
+	} {
+		rec := post(body, hdr)
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"duplicate"`) {
+			t.Fatalf("%s: got %d %s, want 200 duplicate", name, rec.Code, rec.Body.String())
+		}
+	}
+	if n := countRuns(); n != 1 {
+		t.Fatalf("runs spawned = %d, want 1", n)
+	}
+
+	other := []byte(`{"action":"rollback"}`)
+	if rec := post(other, map[string]string{"X-Hub-Signature-256": sign(secret, other)}); rec.Code != http.StatusAccepted {
+		t.Fatalf("a different body: got %d, want 202 (%s)", rec.Code, rec.Body.String())
+	}
+	if n := countRuns(); n != 2 {
+		t.Fatalf("runs spawned = %d, want 2", n)
+	}
+}

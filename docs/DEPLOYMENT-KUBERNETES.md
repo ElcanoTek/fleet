@@ -237,6 +237,12 @@ podman backend guarantees (#796).
      with stable addresses (for example host-network pods on fixed nodes).
    - A route you add yourself straight to the orchestrator port (the public
      `/v1` API) is the same case: name the proxy that connects to it.
+   - Set `FLEET_PUBLIC_BASE_URL` (`https://fleet.example.com`) in `env`. The
+     web listener reads `X-Forwarded-Host` and `X-Forwarded-Proto` only from a
+     loopback peer or one `FLEET_TRUSTED_PROXIES` names, so behind an ingress
+     without either it sees plain HTTP: sign-in cookies lose `Secure`,
+     redirects and the OIDC callback URL use `http://`. The public origin
+     makes all of those exact.
 10. **Run `fleet validate-config`** (`kubectl -n fleet exec deploy/fleet --
     fleet validate-config`) after any config change: it runs the same
     fail-closed preflight boot does, plus everything else the verb checks.

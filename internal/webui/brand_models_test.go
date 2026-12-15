@@ -43,6 +43,19 @@ func TestThemeIsAlwaysValidCSS(t *testing.T) {
 	}
 }
 
+// The fallback redirect of a brand asset names the configured origin, never a
+// host a client picked with X-Forwarded-Host (it used to, even when the
+// deployment knew its origin).
+func TestBrandAssetFallbackIgnoresForwardedHost(t *testing.T) {
+	e := newTestEnv(t, withOrigin(testOrigin))
+	e.chat.respond = func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNotFound) }
+	r := req("GET", "/api/brand/logo", "", "X-Forwarded-Host", "evil.example", "X-Forwarded-Proto", "http")
+	r.RemoteAddr = "127.0.0.1:41000"
+	if res := e.do(r); res.StatusCode != 307 || res.Header.Get("Location") != testOrigin+"/logos/fleet-mark.svg" {
+		t.Fatalf("fallback: %d %q", res.StatusCode, res.Header.Get("Location"))
+	}
+}
+
 func TestBrandAssetsAllowlistAndFallback(t *testing.T) {
 	e := newTestEnv(t)
 	serve := func(ct string, status int) {

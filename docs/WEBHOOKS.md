@@ -118,15 +118,25 @@ counts requests (the `slug` label is populated only for configured triggers;
 
 Senders deliver at least once: Slack retries an event it did not see answered
 in time (with `X-Slack-Retry-Num`), and GitHub's **Redeliver** re-sends a
-delivery under the same `X-GitHub-Delivery` id. Each trigger therefore remembers
-the deliveries it accepted for **24 hours** and starts at most one conversation
-per delivery. A delivery is identified, per slug, by the first of:
+delivery with the same body. Each trigger therefore remembers the deliveries it
+accepted for **24 hours** and starts at most one conversation per delivery. A
+delivery is identified, per slug, only by bytes its signature covers, so a
+captured request replayed with an unsigned header changed is still the same
+delivery:
 
-1. the `X-GitHub-Delivery` header;
-2. for a Slack trigger, the payload's `event_id` (the same on every retry of
-   an Events API event, whose timestamp and signature change per attempt);
-3. otherwise the SHA-256 of the signature header plus the body — the same
-   signed request sent twice is one delivery.
+1. for a Slack trigger, the payload's `event_id` (inside the signed body, and
+   the same on every retry of an Events API event, whose timestamp and
+   signature change per attempt);
+2. for a Slack request with no `event_id`, the signed timestamp plus the body;
+3. otherwise (an HMAC trigger) the SHA-256 of the body.
+
+`X-GitHub-Delivery` is not used: GitHub does not sign it, so anyone holding one
+signed request could otherwise replay it as many times as they liked by
+changing that header. Neither is the signature header's exact spelling (the
+`sha256=` prefix is optional and the hex is case-insensitive). The consequence
+for an HMAC trigger is that two different events with byte-identical bodies
+within 24 hours count as one delivery; a sender that wants each such post to
+run must make the bodies differ (a timestamp or id field).
 
 A repeat of an accepted delivery is answered `200` with the original
 `conversation_id` (see Responses) and does not count against the per-slug rate

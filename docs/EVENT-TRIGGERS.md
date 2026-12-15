@@ -84,6 +84,22 @@ only), so a future endpoint has to state which kind it fires.
 `TestOpenAPITriggerRoutesFireOnlyTheirKind` (in `cmd/fleet`) sends a trigger of
 every other kind in `models.TriggerKinds` to every trigger endpoint in the spec.
 
+### Replays of a signed webhook-trigger request
+
+`POST /triggers/{slug}` records every signature-authorized delivery in the same
+`trigger_events` ledger the email path uses, keyed on the SHA-256 of the body
+(the bytes the HMAC covers), in the transaction that creates its run. The same
+signed body again within **24 hours** is answered **200**
+`{"status":"duplicate"}` and spawns no run, whatever unsigned part of the
+request changed (`X-GitHub-Delivery`, the signature's `sha256=` prefix or hex
+case); after 24 hours it is a new delivery and its ledger row is taken over.
+A body-only HMAC carries no timestamp or nonce, so time is the only thing that
+tells a deliberate repeat from a replay: a sender that posts byte-identical
+bodies (a fixed `{}` ping) and wants each to run should put a timestamp or id
+in the body, or use a `fleet_webhook_` key. Webhook-key requests are not
+deduplicated: the key is a credential that can send any body, so a body key
+would not bound it.
+
 ## Security controls (the email-kind policy)
 
 Configured per trigger and enforced after authentication:

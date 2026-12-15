@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/ElcanoTek/fleet/internal/agent"
+	"github.com/ElcanoTek/fleet/internal/webhooks"
 )
 
 // Webhook delivery idempotency (docs/WEBHOOKS.md, migration 098). Senders
@@ -22,8 +23,9 @@ import (
 // every green push to main is a release: a restart inside a sender's retry
 // window would otherwise forget what it had already accepted.
 
-// WebhookDeliveryTTL is how long an accepted delivery is remembered.
-const WebhookDeliveryTTL = 24 * time.Hour
+// WebhookDeliveryTTL is how long an accepted delivery is remembered: the
+// replay window both inbound webhook paths share (webhooks.ReplayWindow).
+const WebhookDeliveryTTL = webhooks.ReplayWindow
 
 // webhookClaimStaleAfter bounds an unfinished row (claimed or bound, not yet
 // completed). The claiming request gets from claim to a durable turn input

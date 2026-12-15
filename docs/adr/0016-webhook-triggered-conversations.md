@@ -113,9 +113,14 @@ redelivers on request — and each delivery used to start its own conversation
 and turn. The endpoint now claims every authenticated delivery, per slug, in a
 small `webhook_deliveries` table (migration 098) before it starts anything, and
 answers a repeat of an accepted delivery `200` with the original
-`conversation_id`. The key is `X-GitHub-Delivery`, else a Slack trigger's
-payload `event_id`, else the SHA-256 of the signature header and body; records
-are kept 24 hours and expire through the existing retention sweep. The
+`conversation_id`. The key is built only from signed bytes: a Slack trigger's
+payload `event_id`, else Slack's signed timestamp and the body, else (HMAC) the
+SHA-256 of the body. It used to prefer the unsigned `X-GitHub-Delivery` header
+(and hash the signature header as sent), which let a captured signed request
+be replayed indefinitely by varying either; both were dropped, and
+`POST /triggers/{slug}` now dedups signature-authorized deliveries on the same
+body key in its `trigger_events` ledger (`webhooks.ReplayKey`,
+`webhooks.ReplayWindow`). Records are kept 24 hours and expire through the existing retention sweep. The
 conversation is created and bound to the claim in one transaction; the
 delivery is marked complete in the same transaction that commits the turn's
 user message (the shared pre-provider commit point of the one governed turn

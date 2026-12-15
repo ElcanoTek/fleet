@@ -3272,7 +3272,7 @@ export interface paths {
         put?: never;
         /**
          * Fire a webhook-triggered task run.
-         * @description Spawns a one-shot run cloned from the trigger's template task, with the rendered prompt_template as the prompt. Authenticated SOLELY by the per-trigger HMAC-SHA256 secret over the raw body (GitHub-compatible X-Hub-Signature-256, or X-Fleet-Signature-256), OR by a typed fleet_webhook_ API key whose allowed trigger slugs include this slug (#190), sent as X-API-Key or Authorization: Bearer — never the admin API key or any other key type. A valid webhook key that does not list this slug is a definitive 403. An unknown slug and the slug of an email-kind trigger (fired only by POST /triggers/email/{slug}) both get the same 401 as a bad signature sent without a webhook key, whether a signature or a webhook key listing the slug was sent (indistinguishable, with equalized HMAC work), to prevent slug and kind enumeration. A leaked secret or key lets a caller inject the spawned run's prompt under the template's seat (network/MCP/files); the sandbox remains the execution boundary. Rotate the secret with `fleet sched trigger rotate`.
+         * @description Spawns a one-shot run cloned from the trigger's template task, with the rendered prompt_template as the prompt. Authenticated SOLELY by the per-trigger HMAC-SHA256 secret over the raw body (GitHub-compatible X-Hub-Signature-256, or X-Fleet-Signature-256), OR by a typed fleet_webhook_ API key whose allowed trigger slugs include this slug (#190), sent as X-API-Key or Authorization: Bearer — never the admin API key or any other key type. A valid webhook key that does not list this slug is a definitive 403. An unknown slug and the slug of an email-kind trigger (fired only by POST /triggers/email/{slug}) both get the same 401 as a bad signature sent without a webhook key, whether a signature or a webhook key listing the slug was sent (indistinguishable, with equalized HMAC work), to prevent slug and kind enumeration. A signature-authorized request is deduplicated on its body, the bytes the signature covers: the same signed body again within 24 hours (a replay, whatever unsigned header changed) returns 200 with status=duplicate and spawns no run. A webhook-key request is not deduplicated. A leaked secret or key lets a caller inject the spawned run's prompt under the template's seat (network/MCP/files); the sandbox remains the execution boundary. Rotate the secret with `fleet sched trigger rotate`.
          */
         post: {
             parameters: {
@@ -3289,6 +3289,18 @@ export interface paths {
                 };
             };
             responses: {
+                /** @description Replay of a signed delivery already accepted within 24 hours: no new run. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @example duplicate */
+                            status?: string;
+                        };
+                    };
+                };
                 /** @description Accepted — a run was enqueued. */
                 202: {
                     headers: {
