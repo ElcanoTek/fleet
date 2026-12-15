@@ -366,6 +366,8 @@ func csvWindowStamp(from, to time.Time) string {
 // (models.UsageBucketKey), so one person is one row whatever capitals a meter
 // stored their email in. Chat rows carry their spend in CostUSD/ChatCostUSD
 // and the chat-only CachedTokens; task rows carry TaskCostUSD/TaskIterations.
+// A chat row's tokens are also kept apart (ChatPromptTokens,
+// ChatCompletionTokens), so tokens split between tasks and chat as cost does.
 // Neither side's subtotal is ever recomputed from the other — they are summed
 // as recorded.
 func mergeUsage(groupBy string, taskRows, chatRows []models.UsageBucket) []models.UsageBucket {
@@ -396,6 +398,7 @@ func mergeUsage(groupBy string, taskRows, chatRows []models.UsageBucket) []model
 		b.PromptTokens += r.PromptTokens
 		b.ChatPromptTokens += r.PromptTokens
 		b.CompletionTokens += r.CompletionTokens
+		b.ChatCompletionTokens += r.CompletionTokens
 		b.CachedTokens += r.CachedTokens
 		if b.Label == "" {
 			b.Label = r.Label
@@ -455,6 +458,7 @@ func usageTotals(buckets []models.UsageBucket) models.UsageBucket {
 		t.CostUSD += b.CostUSD
 		t.PromptTokens += b.PromptTokens
 		t.ChatPromptTokens += b.ChatPromptTokens
+		t.ChatCompletionTokens += b.ChatCompletionTokens
 		t.CompletionTokens += b.CompletionTokens
 		t.CachedTokens += b.CachedTokens
 		t.TaskCostUSD += b.TaskCostUSD

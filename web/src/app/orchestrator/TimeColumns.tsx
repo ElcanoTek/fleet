@@ -1,19 +1,7 @@
 import { t as tr } from "@/app/lib/i18n";
-import {
-  useCallback,
-  useEffect,
-  useId,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  type KeyboardEvent,
-  type PointerEvent,
-  type ReactNode,
-  type RefObject,
-} from "react";
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { GRID_LABEL_GAP, dateTicks, type TimeUnit } from "./chartAxis";
+import { ChartTip, ChartTipAnchor, useChartTips } from "./chartTips";
 
 // TimeColumns — the day/week column chart shared by Spend & Budgets (grouped
 // by day or week), Team Adoption's two daily trends and the Models & Cost
@@ -35,7 +23,8 @@ import { GRID_LABEL_GAP, dateTicks, type TimeUnit } from "./chartAxis";
 // accessible name carries the same details, and Escape hides the tooltip.
 // Picking a slot only shows its details. The tooltip only repeats what the
 // page's table (Spend & Budgets) or the slot's accessible name already
-// gives.
+// gives. How a slot's details open and close is chartTips.tsx, shared with
+// Spend & Budgets' bars.
 
 export type SlotFigure = {
   label: string;
@@ -115,18 +104,6 @@ export function SlotDetailsView({ details }: { details: SlotDetails }) {
     </div>
   );
 }
-
-// Only one chart shows a slot's details at a time: a chart that opens its
-// tooltip (hover, tap, focus or an arrow key) tells the others ("open"),
-// which close theirs. Team Adoption's two trends sit side by side, and a
-// tapped or keyboard-focused slot would otherwise keep its details open
-// beside the other chart's. A chart whose tooltip closes with the mouse on
-// it tells every chart where the mouse rests ("closed-under").
-const tooltipOpened = new EventTarget();
-
-// What opened a slot's details, which decides what closes them.
-type ShownBy = "mouse" | "touch" | "focus";
-type Shown = { slot: number; by: ShownBy };
 
 // useMeasuredWidth is the element's content width in whole px, kept current
 // as it resizes; `fallback` until it has one (before layout, and in jsdom).
@@ -250,8 +227,6 @@ export function TimeColumns({
 }) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const svgRef = useRef<SVGSVGElement>(null);
-  const tipRef = useRef<HTMLDivElement>(null);
-  const hitRefs = useRef<(SVGRectElement | null)[]>([]);
   const W = useMeasuredWidth(wrapRef, fallbackWidth);
   const H = height;
   const n = keys.length;
@@ -265,50 +240,8 @@ export function TimeColumns({
   const ticks = useMemo(() => dateTicks({ keys, unit, plotLeft: padLeft, band, width: W }), [keys, unit, padLeft, band, W]);
   const summaries = useMemo(() => details.map(slotSummary), [details]);
 
-  // The slot whose details show, and what showed them: the latest of a
-  // mouse moving onto a slot, a tap, and keyboard focus. Event handlers read
-  // shownRef, kept in step by setShown: two pointer events can arrive before
-  // React renders the first one's update.
-  const [shown, setShownState] = useState<Shown | null>(null);
-  const shownRef = useRef<Shown | null>(null);
-  // Where the mouse is on the tooltip, while it is.
-  const onTipRef = useRef<{ x: number; y: number } | null>(null);
-  const setShown = useCallback((s: Shown | null) => {
-    shownRef.current = s;
-    // A closed tooltip has no mouse on it.
-    if (s === null) onTipRef.current = null;
-    setShownState(s);
-  }, []);
-  // The slot under the mouse, or the one it came from while it is on the
-  // tooltip. When details close with the mouse on them (this chart's or
-  // another's, see mouseRestsAt), it becomes this chart's slot beneath the
-  // mouse, or null, so a closed slot stays closed until the mouse moves to
-  // another slot.
-  const hoveredRef = useRef<number | null>(null);
-  // Escape closed the keyboard slot's details: the mouse passing over the
-  // chart does not bring them back; the next key or focus does.
-  const escapedRef = useRef(false);
-  // The slot that takes the chart's one tab stop: the last one focused, at
-  // first the first slot with a value.
-  const [tabStop, setTabStop] = useState<number | null>(null);
-  // A new axis (another range or grouping) starts with nothing selected.
-  const axisId = `${unit}:${keys[0] ?? ""}:${n}`;
-  const [shownAxis, setShownAxis] = useState(axisId);
-  if (shownAxis !== axisId) {
-    setShownAxis(axisId);
-    setShownState(null);
-    setTabStop(null);
-  }
-  useLayoutEffect(() => {
-    shownRef.current = null;
-    hoveredRef.current = null;
-    onTipRef.current = null;
-    escapedRef.current = false;
-    // A focused slot can outlive the axis (the slots are keyed by date): it
-    // keeps the tab stop.
-    const focused = hitRefs.current.findIndex((el) => el !== null && el === document.activeElement);
-    if (focused >= 0) setTabStop(focused);
-  }, [axisId]);
+  // The slots' details: hover, tap and keyboard (chartTips.tsx).
+  const firstWithValue = values.findIndex((v) => v !== null && v > 0);
   // slotAtX maps a pointer's x to the slot under it: the whole band of a
   // slot, over the chart's full height, is its target, however thin its
   // column.
@@ -322,138 +255,17 @@ export function TimeColumns({
     },
     [W, padLeft, band, n],
   );
-  // mouseRestsAt takes where the mouse rests when a tooltip closes under it.
-  // A chart may be beneath (a tooltip's edge overlaps its chart's top, and on
-  // a phone Team Adoption's lower trend reaches over the upper one): the slot
-  // beneath stays closed as one under the mouse, and a chart not beneath
-  // forgets the mouse, so the next slot it enters opens.
-  const mouseRestsAt = useCallback(
-    (x: number, y: number) => {
-      const under = document.elementsFromPoint?.(x, y) ?? [];
-      hoveredRef.current = under.some((el) => svgRef.current?.contains(el)) ? slotAtX(x) : null;
-    },
-    [slotAtX],
-  );
-  // close hides the details: Escape, a scroll, a press outside, focus
-  // leaving a keyboard slot, or another chart opening its own.
-  const close = useCallback(() => {
-    const p = onTipRef.current;
-    if (p) tooltipOpened.dispatchEvent(new CustomEvent("closed-under", { detail: p }));
-    setShown(null);
-  }, [setShown]);
-  const chartId = useId();
-  useEffect(() => {
-    const onOpened = (e: Event) => {
-      if ((e as CustomEvent<string>).detail !== chartId) close();
-    };
-    const onClosedUnder = (e: Event) => {
-      const { x, y } = (e as CustomEvent<{ x: number; y: number }>).detail;
-      mouseRestsAt(x, y);
-    };
-    tooltipOpened.addEventListener("open", onOpened);
-    tooltipOpened.addEventListener("closed-under", onClosedUnder);
-    return () => {
-      tooltipOpened.removeEventListener("open", onOpened);
-      tooltipOpened.removeEventListener("closed-under", onClosedUnder);
-    };
-  }, [chartId, close, mouseRestsAt]);
-  const show = (slot: number, by: ShownBy) => {
-    if (by === "focus") escapedRef.current = false;
-    tooltipOpened.dispatchEvent(new CustomEvent("open", { detail: chartId }));
-    setShown({ slot, by });
-  };
-  // focusedSlot is the slot with keyboard focus, or -1.
-  const focusedSlot = () => hitRefs.current.findIndex((el) => el !== null && el === document.activeElement);
-  // When the mouse leaves, the details go back to the slot with keyboard
-  // focus, if any and not closed with Escape.
-  const settle = () => {
-    const i = focusedSlot();
-    if (i >= 0 && i < n && !escapedRef.current) show(i, "focus");
-    else setShown(null);
-  };
-  const active = shown !== null && shown.slot < n ? shown.slot : null;
-  const firstWithValue = values.findIndex((v) => v !== null && v > 0);
-  const stop = tabStop !== null && tabStop < n ? tabStop : Math.max(firstWithValue, 0);
-
-  const slotAt = (e: PointerEvent<SVGSVGElement>) => slotAtX(e.clientX);
-  const inTip = (node: EventTarget | null) => node instanceof Node && !!tipRef.current?.contains(node);
-  const onPointerMove = (e: PointerEvent<SVGSVGElement>) => {
-    const i = slotAt(e);
-    if (e.pointerType === "mouse") {
-      if (i === hoveredRef.current) return;
-      hoveredRef.current = i;
-      if (i !== null) show(i, "mouse");
-      else if (shownRef.current?.by === "mouse") settle();
-    } else if (e.buttons !== 0 && i !== null && i !== shownRef.current?.slot) {
-      // A finger dragged sideways moves along the slots.
-      show(i, "touch");
-    }
-  };
-  const onPointerDown = (e: PointerEvent<SVGSVGElement>) => {
-    const i = slotAt(e);
-    if (e.pointerType === "mouse") {
-      // A click brings back details closed with Escape.
-      if (i !== null) show(i, "mouse");
-      return;
-    }
-    if (i !== null) show(i, "touch");
-    else setShown(null);
-  };
-  const onPointerLeave = (e: PointerEvent<SVGSVGElement>) => {
-    // A finger lifting also "leaves": a tapped slot stays until a tap
-    // elsewhere. The mouse may move onto the details themselves, which keep
-    // the slot they came from.
-    if (e.pointerType !== "mouse" || inTip(e.relatedTarget)) return;
-    hoveredRef.current = null;
-    if (shownRef.current?.by === "mouse") settle();
-  };
-  const onTipPointerMove = (e: PointerEvent<HTMLDivElement>) => {
-    // Not on a tooltip already closed and about to unmount.
-    if (e.pointerType === "mouse" && shownRef.current !== null) onTipRef.current = { x: e.clientX, y: e.clientY };
-  };
-  const onTipPointerLeave = (e: PointerEvent<HTMLDivElement>) => {
-    if (e.pointerType !== "mouse") return;
-    onTipRef.current = null;
-    // Back onto the chart: the slot under the mouse decides.
-    if (e.relatedTarget instanceof Node && wrapRef.current?.contains(e.relatedTarget)) return;
-    hoveredRef.current = null;
-    if (shownRef.current?.by === "mouse") settle();
-  };
-  const onKeyDown = (e: KeyboardEvent<SVGSVGElement>) => {
-    // Alt+Left (Back), Ctrl+Home and the like stay the browser's.
-    if (e.altKey || e.ctrlKey || e.metaKey) return;
-    // The slot the key is pressed on. The listbox itself takes focus only
-    // from a click; its first arrow key goes to the tab stop.
-    const on = hitRefs.current.findIndex((el) => el !== null && el === e.target);
-    if (on < 0 && (e.target !== e.currentTarget || n === 0)) return;
-    const from = on >= 0 ? on : stop;
-    let next: number;
-    switch (e.key) {
-      case "ArrowRight":
-        next = on < 0 ? from : Math.min(n - 1, from + 1);
-        break;
-      case "ArrowLeft":
-        next = on < 0 ? from : Math.max(0, from - 1);
-        break;
-      case "Home":
-        next = 0;
-        break;
-      case "End":
-        next = n - 1;
-        break;
-      case "Escape":
-        escapedRef.current = true;
-        close();
-        return;
-      default:
-        return;
-    }
-    e.preventDefault();
-    // Shown here as well: focus() on the slot that already has focus (an
-    // arrow key at either end, after Escape) fires no focus event.
-    show(next, "focus");
-    hitRefs.current[next]?.focus();
-  };
+  const tips = useChartTips({
+    count: n,
+    // A new axis (another range or grouping) starts with nothing selected.
+    axisId: `${unit}:${keys[0] ?? ""}:${n}`,
+    firstStop: Math.max(firstWithValue, 0),
+    slotAt: slotAtX,
+    surfaceRef: svgRef,
+    wrapRef,
+    orientation: "horizontal",
+  });
+  const { active, stop } = tips;
 
   return (
     <div className="time-columns" ref={wrapRef}>
@@ -469,10 +281,7 @@ export function TimeColumns({
         viewBox={`0 0 ${W} ${H}`}
         width="100%"
         height={H}
-        onPointerMove={onPointerMove}
-        onPointerDown={onPointerDown}
-        onPointerLeave={onPointerLeave}
-        onKeyDown={onKeyDown}
+        {...tips.surface}
       >
         {defs ? <defs>{defs}</defs> : null}
         <g aria-hidden="true">
@@ -554,9 +363,7 @@ export function TimeColumns({
         {keys.map((key, i) => (
           <rect
             key={key}
-            ref={(el) => {
-              hitRefs.current[i] = el;
-            }}
+            {...tips.option(i)}
             x={padLeft + i * band}
             y={padTop}
             width={band}
@@ -565,65 +372,17 @@ export function TimeColumns({
             role="option"
             aria-selected={i === stop}
             aria-label={summaries[i]}
-            tabIndex={i === stop ? 0 : -1}
             data-slot={key}
-            onFocus={() => {
-              setTabStop(i);
-              show(i, "focus");
-            }}
-            onBlur={(e) => {
-              // Focus moving to another slot shows that one instead.
-              if (hitRefs.current.some((el) => el !== null && el === e.relatedTarget)) return;
-              if (shownRef.current?.by === "focus") close();
-            }}
           />
         ))}
       </svg>
-      {/* The chart opens and closes its tooltip itself, so Radix's own
-          hover handling (and its grace area toward the trigger) is off. */}
-      <TooltipProvider delayDuration={0} disableHoverableContent>
-        <Tooltip
-          open={active !== null}
-          onOpenChange={(open) => {
-            // Radix closes on Escape, a press outside the tooltip (a press
-            // inside the chart is a tap on a slot instead), a scroll, or
-            // another tooltip opening. A slot with keyboard focus keeps its
-            // details: focusing it can scroll the page, and Escape there is
-            // handled by onKeyDown.
-            if (open) return;
-            if (shownRef.current?.by === "focus" && focusedSlot() >= 0) return;
-            close();
-          }}
-        >
-          {/* One anchor per slot: a new element makes Radix place the
-              tooltip at once, where a moved one is noticed a frame or more
-              later, so the tooltip could show one slot's details over the
-              previous slot. */}
-          <TooltipTrigger asChild key={active ?? -1}>
-            <span
-              aria-hidden="true"
-              className="chart-tip-anchor"
-              style={{ left: padLeft + (active ?? 0) * band, top: padTop, width: band, height: plotH }}
-            />
-          </TooltipTrigger>
-          {active !== null ? (
-            <TooltipContent
-              side="top"
-              collisionPadding={8}
-              className="chart-tip max-w-[min(20rem,calc(100vw-1rem))]"
-              data-testid="chart-tip"
-              ref={tipRef}
-              onPointerMove={onTipPointerMove}
-              onPointerLeave={onTipPointerLeave}
-              onPointerDownOutside={(e) => {
-                if (wrapRef.current?.contains(e.target as Node)) e.preventDefault();
-              }}
-            >
-              <SlotDetailsView details={details[active]} />
-            </TooltipContent>
-          ) : null}
-        </Tooltip>
-      </TooltipProvider>
+      <ChartTip tips={tips} content={active !== null ? <SlotDetailsView details={details[active]} /> : null}>
+        {/* One anchor per slot (see ChartTipAnchor). */}
+        <ChartTipAnchor
+          key={active ?? -1}
+          style={{ left: padLeft + (active ?? 0) * band, top: padTop, width: band, height: plotH }}
+        />
+      </ChartTip>
     </div>
   );
 }

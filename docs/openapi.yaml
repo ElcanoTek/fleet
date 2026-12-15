@@ -677,6 +677,7 @@ components:
         completion_tokens: { type: integer }
         cached_tokens: { type: integer }
         chat_prompt_tokens: { type: integer, description: "Prompt tokens from chat turns alone: the denominator of the cache-hit rate. Omitted when zero." }
+        chat_completion_tokens: { type: integer, description: "Completion tokens from chat turns alone. With chat_prompt_tokens it is the chat part of the bucket's tokens; the rest of prompt_tokens + completion_tokens is task iterations'. Omitted when zero." }
         uncached_tokens: { type: integer, description: "Prompt tokens not served from the provider's prompt cache. 0 when no cache-eligible prompt tokens were metered." }
         cache_hit_rate_pct: { type: number, description: "cached_tokens as a percentage of the cache-eligible prompt tokens. 0 when there were none." }
         task_cost_usd: { type: number }

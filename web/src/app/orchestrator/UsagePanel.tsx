@@ -37,6 +37,15 @@ import { plural } from "@/app/shared/lib/format";
 import { formatSlotDate, gridLabelGutter } from "./chartAxis";
 import { TimeColumns, type SlotDetails } from "./TimeColumns";
 import { usageTimeAxis, type UsageAxisSlot } from "./usageTimeAxis";
+import { UsageBars } from "./UsageBars";
+import {
+  bucketCacheHitPct,
+  bucketDisplayName,
+  fmtMeasure,
+  measureOf,
+  type PreviousUsage,
+  type UsageMeasure,
+} from "./usageBars";
 import { errorMessage } from "@/app/shared/lib/errorMessage";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -80,35 +89,8 @@ const GROUP_OPTIONS: { value: UsageGroupBy; label: string }[] = [
   { value: "week", label: tr("Week") },
 ];
 
-// Past this many entity buckets the tail folds into "Other" — more bars stop
-// being readable and the table below still lists every bucket.
-const MAX_BARS = 11;
-
 const compact = new Intl.NumberFormat(getLanguage(), { notation: "compact", maximumFractionDigits: 1 });
 const plain = new Intl.NumberFormat(getLanguage());
-
-// bucketDisplayName renders the empty bucket key honestly per dimension: rows
-// without a project/key/creator are real spend, not an error.
-function bucketDisplayName(b: UsageBucket, groupBy: UsageGroupBy): string {
-  if (b.key === "") {
-    switch (groupBy) {
-      case "user":
-        return tr("(unattributed)");
-      case "key":
-        return tr("(no API key)");
-      case "project":
-        return tr("(no project)");
-      case "model":
-        return tr("(deleted chats & default-model turns)");
-      default:
-        return tr("(none)");
-    }
-  }
-  if (groupBy === "project" && b.label) return b.label;
-  if (groupBy === "key") return principalName(b.key, "key", b.label, b);
-  if (groupBy === "user") return principalName(b.key, "account", b.label, b);
-  return b.key;
-}
 
 export function UsagePanel() {
   // The filters outlive a switch to another Analytics tab (usePageMemory);
@@ -134,6 +116,7 @@ export function UsagePanel() {
     }, [groupBy, rangeDays]),
     [groupBy, rangeDays],
   );
+  const previous = usePreviousPeriod(report);
 
   return (
     <div className="section" role="region" aria-labelledby="usageHeading">
@@ -230,7 +213,7 @@ export function UsagePanel() {
             <div className="table-empty">{tr("No recorded usage in this window.")}</div>
           ) : (
             <>
-              <UsageChart report={report} measure={measure} />
+              <UsageChart report={report} measure={measure} previous={previous} />
               <UsageTable report={report} />
               <CacheNotRecordedNote buckets={report.buckets} />
             </>
@@ -243,6 +226,61 @@ export function UsagePanel() {
       <BudgetsSection />
     </div>
   );
+}
+
+// previousWindow is the period of the same length just before the report's,
+// for its bars' change figures (UsageBars), or null for a day/week report or
+// one with no rows to compare.
+function previousWindow(report: UsageReport | null): { groupBy: UsageGroupBy; from: string; to: string } | null {
+  if (!report || report.group_by === "day" || report.group_by === "week" || report.buckets.length === 0) return null;
+  const from = Date.parse(report.from);
+  const to = Date.parse(report.to);
+  if (!Number.isFinite(from) || !(to > from)) return null;
+  return { groupBy: report.group_by, from: new Date(from - (to - from)).toISOString(), to: new Date(from).toISOString() };
+}
+
+// A previous-period answer, tagged with the window it was asked for, so an
+// answer (or a failure) for an older window never shows for a newer one.
+type PreviousAnswer = { key: string; report: UsageReport } | { key: string; failed: true };
+
+// usePreviousPeriod asks for the previous period's report, grouped the same
+// way, once the report is in: the change figures in the bars' details are
+// worked out here in the browser, matched on the bucket key. null for a
+// report whose chart has no bars. Until the answer for this window is in,
+// it is "loading"; a report for another window than the one asked for
+// cannot be compared, so it reads as failed.
+function usePreviousPeriod(report: UsageReport | null): PreviousUsage | null {
+  const wanted = previousWindow(report);
+  const key = wanted ? `${wanted.groupBy}|${wanted.from}|${wanted.to}` : "";
+  const { data } = useCancellableFetch(
+    useCallback(
+      (signal: AbortSignal): Promise<PreviousAnswer> => {
+        const [groupBy, from, to] = key.split("|");
+        return orchestratorApi.usage({ groupBy: groupBy as UsageGroupBy, from, to }, signal).then(
+          (r) => ({ key, report: r }),
+          (err: unknown) => {
+            // A superseded request is the hook's to drop.
+            if (signal.aborted) throw err;
+            return { key, failed: true as const };
+          },
+        );
+      },
+      [key],
+    ),
+    [key],
+    { enabled: key !== "" },
+  );
+  return useMemo((): PreviousUsage | null => {
+    if (key === "") return null;
+    if (!data || data.key !== key) return { state: "loading" };
+    if ("failed" in data) return { state: "failed" };
+    const [groupBy, from, to] = key.split("|");
+    const r = data.report;
+    if (r.group_by !== groupBy || Date.parse(r.from) !== Date.parse(from) || Date.parse(r.to) !== Date.parse(to)) {
+      return { state: "failed" };
+    }
+    return { state: "ready", report: r };
+  }, [key, data]);
 }
 
 // BudgetsSection — per-principal rolling budgets (#601 part 2) that gate task
@@ -554,21 +592,11 @@ function budgetState(b: BudgetStatus): BudgetState {
   return b.soft_alerted ? "alerted" : "ok";
 }
 
-type UsageMeasure = "cost" | "tokens" | "cache";
-
 function bucketUncachedTokens(b: UsageBucket): number {
   if (typeof b.uncached_tokens === "number") {
     return b.uncached_tokens;
   }
   return Math.max(0, bucketChatPromptTokens(b) - b.cached_tokens);
-}
-
-function bucketCacheHitPct(b: UsageBucket): number {
-  if (typeof b.cache_hit_rate_pct === "number") {
-    return b.cache_hit_rate_pct;
-  }
-  const denom = bucketChatPromptTokens(b);
-  return denom > 0 ? (b.cached_tokens / denom) * 100 : 0;
 }
 
 // UsageTotals — the KPI row: combined spend (with the per-source split as the
@@ -629,99 +657,24 @@ function UsageTotals({ report }: { report: UsageReport }) {
   );
 }
 
-function measureOf(b: UsageBucket, measure: UsageMeasure): number {
-  if (measure === "cost") return b.cost_usd;
-  if (measure === "cache") return bucketCacheHitPct(b);
-  return b.prompt_tokens + b.completion_tokens;
-}
+// What the bars' change figures say when there is no previous report to
+// compare with.
+const NO_PREVIOUS: PreviousUsage = { state: "failed" };
 
-function fmtMeasure(v: number, measure: UsageMeasure): string {
-  if (measure === "cost") return formatCredits(v);
-  if (measure === "cache") return `${formatFixed(v, 1)}%`;
-  return compact.format(v);
-}
-
-function UsageChart({ report, measure }: { report: UsageReport; measure: UsageMeasure }) {
+function UsageChart({
+  report,
+  measure,
+  previous,
+}: {
+  report: UsageReport;
+  measure: UsageMeasure;
+  previous: PreviousUsage | null;
+}) {
   const timeSeries = report.group_by === "day" || report.group_by === "week";
   return timeSeries ? (
     <UsageColumns report={report} measure={measure} />
   ) : (
-    <UsageBars report={report} measure={measure} />
-  );
-}
-
-// UsageBars — horizontal bars for the entity groupings (user/key/project/
-// model). One hue; the category label wears text tokens beside the mark, the
-// value is direct-labeled at the bar tip. Buckets past MAX_BARS fold into
-// "Other" (the table below still lists every bucket).
-function UsageBars({ report, measure }: { report: UsageReport; measure: UsageMeasure }) {
-  // On the cache measure a row with no cache data is not a 0.0% bar: it sorts
-  // after every measured row and shows CacheNotRecorded.
-  const notRecorded = (b: UsageBucket) => measure === "cache" && !bucketHasCacheData(b);
-  const rank = (b: UsageBucket) => (notRecorded(b) ? -1 : measureOf(b, measure));
-  const sorted = [...report.buckets].sort((a, b) => rank(b) - rank(a));
-  const shown = sorted.slice(0, MAX_BARS);
-  const tail = sorted.slice(MAX_BARS);
-  const rows = shown.map((b) => ({
-    name: bucketDisplayName(b, report.group_by),
-    value: measureOf(b, measure),
-    notRecorded: notRecorded(b),
-    reason: cacheNotRecordedTitle(b),
-  }));
-  if (tail.length > 0) {
-    let otherValue = 0;
-    if (measure === "cache") {
-      const tailCached = tail.reduce((sum, b) => sum + b.cached_tokens, 0);
-      const tailPrompt = tail.reduce((sum, b) => sum + bucketChatPromptTokens(b), 0);
-      otherValue = tailPrompt > 0 ? Math.min(100, (tailCached / tailPrompt) * 100) : 0;
-    } else {
-      otherValue = tail.reduce((sum, b) => sum + measureOf(b, measure), 0);
-    }
-    rows.push({
-      name: tr("Other ({0})", [tail.length]),
-      value: otherValue,
-      notRecorded: tail.every(notRecorded),
-      reason: tail.map(cacheNotRecordedTitle).find((r) => r !== undefined),
-    });
-  }
-  const max = measure === "cache" ? 100 : Math.max(...rows.map((r) => r.value), 0) || 1;
-  return (
-    <div className="usage-bars" data-testid="usage-bars">
-      {rows.map((r) => (
-        <div
-          key={r.name}
-          className="usage-bar-row"
-          title={`${r.name}: ${r.notRecorded ? (r.reason ?? tr("Not recorded")) : fmtMeasure(r.value, measure)}`}
-        >
-          <span className="usage-bar-name" title={r.name}>
-            {r.name}
-          </span>
-          <svg
-            className="usage-bar-svg"
-            role="img"
-            aria-label={
-              r.notRecorded ? tr("{0}: cache not recorded", [r.name]) : `${r.name}: ${fmtMeasure(r.value, measure)}`
-            }
-            viewBox="0 0 100 16"
-            preserveAspectRatio="none"
-          >
-            {/* Square at the baseline, 4px-rounded data end. viewBox is
-                non-uniformly scaled, so the rounding is applied via CSS
-                (clip-path) rather than path arcs. */}
-            <rect
-              x="0"
-              y="2"
-              width={Math.max((r.value / max) * 100, r.value > 0 ? 0.75 : 0)}
-              height="12"
-              className="usage-bar-fill"
-            />
-          </svg>
-          <span className="usage-bar-value">
-            {r.notRecorded ? <CacheNotRecorded /> : fmtMeasure(r.value, measure)}
-          </span>
-        </div>
-      ))}
-    </div>
+    <UsageBars report={report} measure={measure} previous={previous ?? NO_PREVIOUS} />
   );
 }
 

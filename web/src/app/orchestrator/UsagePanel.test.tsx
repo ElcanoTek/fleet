@@ -53,6 +53,14 @@ function report(overrides: Partial<UsageReport>): UsageReport {
   };
 }
 
+// barHeads is each bar's accessible name up to its details: the row, then
+// its value (and share).
+function barHeads(bars: HTMLElement): string[] {
+  return within(bars)
+    .getAllByRole("option")
+    .map((o) => (o.getAttribute("aria-label") ?? "").split(": ")[0]);
+}
+
 function mockReport(r: UsageReport) {
   usage.mockReset();
   usage.mockResolvedValue(r);
@@ -204,11 +212,11 @@ describe("UsagePanel (#601)", () => {
     // cache was not recorded (task-only spend).
     fireEvent.change(screen.getByLabelText("Chart measure"), { target: { value: "cache" } });
     const bars = await screen.findByTestId("usage-bars");
-    expect(within(bars).getAllByRole("img").map((img) => img.getAttribute("aria-label"))).toEqual([
-      "alice@example.com: 40.0%",
-      `(deleted account) · ${goneID}: cache not recorded`,
-      "(deleted account) · dave@example.com: cache not recorded",
-      "(no account) · hook@example.com: cache not recorded",
+    expect(barHeads(bars)).toEqual([
+      "alice@example.com, 40.0%",
+      `(deleted account) · ${goneID}, cache not recorded`,
+      "(deleted account) · dave@example.com, cache not recorded",
+      "(no account) · hook@example.com, cache not recorded",
     ]);
   });
 
@@ -273,10 +281,10 @@ describe("UsagePanel (#601)", () => {
     fireEvent.change(screen.getByLabelText("Chart measure"), { target: { value: "cache" } });
     const bars = await screen.findByTestId("usage-bars");
     // The measured row comes first; the others are not 0.0% bars.
-    expect(within(bars).getAllByRole("img").map((img) => img.getAttribute("aria-label"))).toEqual([
-      "alice@example.com: 40.0%",
-      "ci@example.com: cache not recorded",
-      "bob@example.com: cache not recorded",
+    expect(barHeads(bars)).toEqual([
+      "alice@example.com, 40.0%",
+      "ci@example.com, cache not recorded",
+      "bob@example.com, cache not recorded",
     ]);
     const values = [...bars.querySelectorAll(".usage-bar-value")].map((v) => v.textContent);
     expect(values).toEqual(["40.0%", "—Not recorded", "—Not recorded"]);
@@ -302,8 +310,8 @@ describe("UsagePanel (#601)", () => {
     render(<UsagePanel />);
     await screen.findByTestId("usage-bars");
     fireEvent.change(screen.getByLabelText("Chart measure"), { target: { value: "cache" } });
-    expect(await screen.findByRole("img", { name: "Other (3): cache not recorded" })).toBeTruthy();
-    expect(screen.getAllByRole("img", { name: /: 50\.0%$/ })).toHaveLength(11);
+    expect(await screen.findByRole("option", { name: /^Other \(3\), cache not recorded/ })).toBeTruthy();
+    expect(screen.getAllByRole("option", { name: /^user\d+@example\.com, 50\.0%/ })).toHaveLength(11);
   });
 
   it("shows cache efficiency as not recorded when the window has no chat", async () => {
@@ -620,7 +628,94 @@ describe("UsagePanel (#601)", () => {
     fireEvent.change(screen.getByLabelText("Chart measure"), {
       target: { value: "cache" },
     });
-    expect(screen.getByRole("img", { name: "Other (3): 0.8%" })).toBeTruthy();
+    expect(screen.getByRole("option", { name: /^Other \(3\), 0\.8%/ })).toBeTruthy();
+  });
+});
+
+// #2105 QA: a bar's details compare it with the previous period of the same
+// length. The panel asks for that period's report, grouped the same way,
+// once the report is in, and matches its rows on the bucket key.
+describe("UsagePanel previous period", () => {
+  const now = report({
+    group_by: "user",
+    from: "2026-06-01T00:00:00Z",
+    to: "2026-07-01T12:00:00Z",
+    buckets: [bucket({ key: "alice@example.com", cost_usd: 3, task_cost_usd: 3, task_iterations: 3 })],
+  });
+  const then = report({
+    group_by: "user",
+    from: "2026-05-01T12:00:00Z",
+    to: "2026-06-01T00:00:00Z",
+    buckets: [bucket({ key: "alice@example.com", cost_usd: 2, task_cost_usd: 2, task_iterations: 1 })],
+  });
+
+  it("asks for the window just before the report's, of the same length, and compares the bars with it", async () => {
+    mockReport(now);
+    usage.mockImplementation((params: { to?: string }) => Promise.resolve(params.to ? then : now));
+    render(<UsagePanel />);
+    await waitFor(() =>
+      expect(usage).toHaveBeenCalledWith(
+        { groupBy: "user", from: "2026-05-01T12:00:00.000Z", to: "2026-06-01T00:00:00.000Z" },
+        expect.any(AbortSignal),
+      ),
+    );
+    await waitFor(() =>
+      expect(screen.getByRole("option", { name: /^alice@example\.com, 3\.00 credits, 100% of the total: / }).getAttribute("aria-label")).toContain(
+        "Change up by 50% (vs the previous 30 days (2.00 credits))",
+      ),
+    );
+    // By day or week there are no bars to compare, and no second request.
+    const calls = usage.mock.calls.length;
+    usage.mockImplementation(() => Promise.resolve(report({ group_by: "day", buckets: [bucket({ key: "2026-06-03", cost_usd: 1 })] })));
+    fireEvent.change(screen.getByLabelText("Usage grouping dimension"), { target: { value: "day" } });
+    await waitFor(() => expect(document.querySelector("svg.usage-columns")).not.toBeNull());
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(usage.mock.calls.slice(calls)).toEqual([[expect.objectContaining({ groupBy: "day" }), expect.any(AbortSignal)]]);
+    expect(usage.mock.calls.slice(calls)[0][0]).not.toHaveProperty("to");
+  });
+
+  it("says the comparison could not be loaded when that request fails", async () => {
+    mockReport(now);
+    usage.mockImplementation((params: { to?: string }) => (params.to ? Promise.reject(new Error("boom")) : Promise.resolve(now)));
+    render(<UsagePanel />);
+    await waitFor(() =>
+      expect(screen.getByRole("option", { name: /^alice/ }).getAttribute("aria-label")).toContain(
+        "Change Not available (The previous 30 days could not be loaded)",
+      ),
+    );
+  });
+
+  it("does not compare with a report for another window than the one it asked for", async () => {
+    mockReport(now);
+    usage.mockImplementation((params: { to?: string }) =>
+      Promise.resolve(params.to ? { ...then, from: "2026-04-01T00:00:00Z", to: "2026-05-01T00:00:00Z" } : now),
+    );
+    render(<UsagePanel />);
+    await waitFor(() =>
+      expect(screen.getByRole("option", { name: /^alice/ }).getAttribute("aria-label")).toContain(
+        "Change Not available (The previous 30 days could not be loaded)",
+      ),
+    );
+  });
+
+  it("shows a failure only for the window it belongs to", async () => {
+    mockReport(now);
+    usage.mockImplementation((params: { to?: string }) => (params.to ? Promise.reject(new Error("boom")) : Promise.resolve(now)));
+    render(<UsagePanel />);
+    await waitFor(() =>
+      expect(screen.getByRole("option", { name: /^alice/ }).getAttribute("aria-label")).toContain("could not be loaded"),
+    );
+    // Another range: its own previous period is still on its way.
+    const later = { ...now, from: "2026-06-24T00:00:00Z" };
+    usage.mockImplementation((params: { to?: string }) => (params.to ? new Promise(() => {}) : Promise.resolve(later)));
+    fireEvent.change(screen.getByLabelText("Usage window in days"), { target: { value: "7" } });
+    const labels: string[] = [];
+    await waitFor(() => {
+      const label = screen.getByRole("option", { name: /^alice/ }).getAttribute("aria-label") ?? "";
+      labels.push(label);
+      expect(label).toContain("Comparing with the previous 7 days");
+    });
+    expect(labels.filter((l) => l.includes("previous 7 days") && l.includes("could not be loaded"))).toEqual([]);
   });
 });
 

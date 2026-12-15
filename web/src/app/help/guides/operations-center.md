@@ -278,7 +278,29 @@ iterations and chat turns, or **No usage**. With the keyboard, `Tab` to the
 chart, then move from column to column with the left and right arrow keys,
 or `Home` and `End` for the first and last; `Esc` hides the details. The **Tokens per
 day** and **Active users per day** charts on **Team Adoption** work the same
-way and show each day's tokens and active users. The tiles show
+way and show each day's tokens and active users.
+Grouped by user, API key, project or model, the chart draws one bar per group,
+largest first; after the first eleven, the rest are combined into one bar,
+**Other**, with how many groups it holds in brackets, such as **Other (3)**
+(the table still lists every group). On cost and tokens each bar is split into
+two shades of one colour, tasks then chat, which a legend above the bars
+names, and the figure at its end is the group's total with its share of the
+range's total, such as **12.40 credits · 38%** (cache hit % has no split and
+no share). Point at a bar or tap it to see what the table does not show: how
+much of the bar is tasks and how much chat, how it changed against the period
+of the same length just before the range (for example **▲ 42%** against what
+the same group spent then, or **▲ from zero** when it had nothing then), its rank and
+how much of the total the bars up to it make together, and its cost per work
+unit (for a model, its cost per million tokens) beside the same figure across
+the groups with a cost. On tokens the change and the shares are in tokens; on
+cache hit % the change is in percentage points and the rank counts only the
+groups with cache figures. A figure with nothing to work it out from is left
+out, and when the earlier period cannot be loaded or recorded nothing, the
+details say so. **Other**'s details say how many groups it holds and compare
+them together. With the keyboard, `Tab` to the chart, then move from bar to
+bar with the up and down arrow keys, or `Home` and `End` for the first and
+last; `Esc` hides the details.
+The tiles show
 total cost split between tasks and chat, prompt and completion tokens,
 **Cache efficiency** (cached against
 uncached chat prompt tokens) and work units (task iterations plus chat
