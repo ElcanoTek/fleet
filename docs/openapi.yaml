@@ -1438,6 +1438,15 @@ paths:
             type: string
             enum:
               - model
+        - name: format
+          in: query
+          description: json (default) or csv (one row per bucket, as an attachment). csv cannot be combined with split.
+          schema:
+            type: string
+            enum:
+              - json
+              - csv
+            default: json
       responses:
         "200":
           description: The usage report for the window.
@@ -2125,6 +2134,70 @@ paths:
         - scopedApiKey: []
         - elcanoAuthCookie: []
       x-fleet-permission: view_tasks
+      parameters:
+        - name: limit
+          in: query
+          description: Page size.
+          schema:
+            type: integer
+            default: 50
+            minimum: 1
+            maximum: 500
+        - name: offset
+          in: query
+          description: Rows to skip.
+          schema:
+            type: integer
+            default: 0
+            minimum: 0
+        - name: status
+          in: query
+          description: Only tasks in this status.
+          schema:
+            type: string
+        - name: q
+          in: query
+          description: Search, case-insensitive. A full task ID matches that task; otherwise every word (or "quoted phrase") must appear in the title, prompt, description, name, ID, a tag, or the creator's username.
+          schema:
+            type: string
+        - name: scheduled_only
+          in: query
+          description: "true: only tasks with a scheduled time or a recurrence."
+          schema:
+            type: boolean
+        - name: has_description
+          in: query
+          description: "true: only tasks with a description."
+          schema:
+            type: boolean
+        - name: tag
+          in: query
+          description: Only tasks carrying this tag; repeat it for tasks carrying every one of them.
+          schema:
+            type: array
+            items:
+              type: string
+        - name: source_task_id
+          in: query
+          description: Only the re-runs and clones of this task.
+          schema:
+            type: string
+            format: uuid
+        - name: completed_today
+          in: query
+          description: "true: only tasks completed today (the UTC day)."
+          schema:
+            type: boolean
+        - name: completed_status
+          in: query
+          description: "With completed_today=true: only these terminal statuses, one or a comma-separated list (e.g. error,dead_lettered)."
+          schema:
+            type: string
+        - name: created_by
+          in: query
+          description: "Only tasks created by this user: a user ID, or me. Never widens what the caller may list."
+          schema:
+            type: string
       responses:
         "200":
           description: OK

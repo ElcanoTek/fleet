@@ -651,6 +651,8 @@ export interface paths {
                     to?: string;
                     /** @description Split each day or week bucket by this dimension (UsageBucket.models). Valid only with group_by=day or week, and only for the JSON form; omitted = no split. */
                     split?: "model";
+                    /** @description json (default) or csv (one row per bucket, as an attachment). csv cannot be combined with split. */
+                    format?: "json" | "csv";
                 };
                 header?: never;
                 path?: never;
@@ -1838,7 +1840,30 @@ export interface paths {
         /** List tasks. Visibility is own-rows for principals without a fleet-wide grant (#1082): a non-admin user or scoped API key lists only tasks it created; the admin key, PermissionAdmin carriers, and view_all_logs holders list every task. The same scope applies to the single-task reads, export, and the upcoming projection. */
         get: {
             parameters: {
-                query?: never;
+                query?: {
+                    /** @description Page size. */
+                    limit?: number;
+                    /** @description Rows to skip. */
+                    offset?: number;
+                    /** @description Only tasks in this status. */
+                    status?: string;
+                    /** @description Search, case-insensitive. A full task ID matches that task; otherwise every word (or "quoted phrase") must appear in the title, prompt, description, name, ID, a tag, or the creator's username. */
+                    q?: string;
+                    /** @description true: only tasks with a scheduled time or a recurrence. */
+                    scheduled_only?: boolean;
+                    /** @description true: only tasks with a description. */
+                    has_description?: boolean;
+                    /** @description Only tasks carrying this tag; repeat it for tasks carrying every one of them. */
+                    tag?: string[];
+                    /** @description Only the re-runs and clones of this task. */
+                    source_task_id?: string;
+                    /** @description true: only tasks completed today (the UTC day). */
+                    completed_today?: boolean;
+                    /** @description With completed_today=true: only these terminal statuses, one or a comma-separated list (e.g. error,dead_lettered). */
+                    completed_status?: string;
+                    /** @description Only tasks created by this user: a user ID, or me. Never widens what the caller may list. */
+                    created_by?: string;
+                };
                 header?: never;
                 path?: never;
                 cookie?: never;

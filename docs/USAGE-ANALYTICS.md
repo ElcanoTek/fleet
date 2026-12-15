@@ -487,6 +487,16 @@ column with usage but nothing to stack in the measure (on Cost, a day of
 included models only) says so under its total: **No billed model spent
 credits** (on Tokens, **No tokens were recorded**).
 
+**A report without the split.** The browser reaches the report through the
+gateway, which forwards only the query parameters it lists for the route
+(`orchQueryPolicy` in `internal/webui/orchestrator_mount.go`). The list once
+left out `split`, so the browser got the plain day report and the chart said
+no tokens were recorded over a range the table showed millions for. The
+gateway forwards it now, and tests in `cmd/fleet` hold the list to the route's
+contract (docs/HTTP-CONTRACTS.md). A report whose days have usage but no split
+(`split` is not `model`) shows **Could not load model usage: the report is
+not split by model.** rather than an empty chart.
+
 **Colour.** A model keeps its colour on every day and across the measure
 switch ("colour follows the entity"): one plan per window gives every model
 with a segment in either measure a position, and the position is its colour

@@ -157,6 +157,36 @@ var Operations = map[string]apispec.Operation{
 			"reads, export, and the upcoming projection.",
 		Security:   adminScopedOrSession,
 		Permission: "view_tasks",
+		Parameters: []apispec.Parameter{
+			{Name: "limit", In: "query", Description: "Page size.", Schema: &apispec.Schema{
+				Type:    "integer",
+				Default: 50,
+				Minimum: 1,
+				Maximum: 500,
+			}},
+			{Name: "offset", In: "query", Description: "Rows to skip.", Schema: &apispec.Schema{
+				Type:    "integer",
+				Default: 0,
+				Minimum: 0,
+			}},
+			{Name: "status", In: "query", Description: "Only tasks in this status.", Schema: apispec.Typed("string")},
+			{Name: "q", In: "query", Description: "Search, case-insensitive. A full task ID matches " +
+				"that task; otherwise every word (or \"quoted phrase\") must appear in " +
+				"the title, prompt, description, name, ID, a tag, or the creator's " +
+				"username.", Schema: apispec.Typed("string")},
+			{Name: "scheduled_only", In: "query", Description: "true: only tasks with a scheduled time " +
+				"or a recurrence.", Schema: apispec.Typed("boolean")},
+			{Name: "has_description", In: "query", Description: "true: only tasks with a description.", Schema: apispec.Typed("boolean")},
+			{Name: "tag", In: "query", Description: "Only tasks carrying this tag; repeat it for tasks " +
+				"carrying every one of them.", Schema: apispec.ArrayOf(apispec.Typed("string"))},
+			{Name: "source_task_id", In: "query", Description: "Only the re-runs and clones of this task.", Schema: apispec.Typed("string", "uuid")},
+			{Name: "completed_today", In: "query", Description: "true: only tasks completed today (the UTC day).", Schema: apispec.Typed("boolean")},
+			{Name: "completed_status", In: "query", Description: "With completed_today=true: only these " +
+				"terminal statuses, one or a comma-separated list (e.g. " +
+				"error,dead_lettered).", Schema: apispec.Typed("string")},
+			{Name: "created_by", In: "query", Description: "Only tasks created by this user: a user " +
+				"ID, or me. Never widens what the caller may list.", Schema: apispec.Typed("string")},
+		},
 		Responses: []apispec.Response{
 			apispec.OK("200", "OK", apispec.JSON(apispec.ArrayOf(apispec.Ref("Task")))),
 		},
@@ -1181,6 +1211,12 @@ var Operations = map[string]apispec.Operation{
 				"for the JSON form; omitted = no split.", Schema: &apispec.Schema{
 				Type: "string",
 				Enum: []any{"model"},
+			}},
+			{Name: "format", In: "query", Description: "json (default) or csv (one row per bucket, as an " +
+				"attachment). csv cannot be combined with split.", Schema: &apispec.Schema{
+				Type:    "string",
+				Enum:    []any{"json", "csv"},
+				Default: "json",
 			}},
 		},
 		Responses: []apispec.Response{
