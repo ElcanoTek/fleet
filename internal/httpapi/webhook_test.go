@@ -35,7 +35,7 @@ const (
 func newWebhookServer(t *testing.T, engine turnEngine, st chatStore) *Server {
 	t.Helper()
 	t.Setenv(webhookSecretEnv, "hmac-signing-secret")
-	t.Setenv(slackSecretEnv, "slack-signing-secret")
+	t.Setenv(slackSecretEnv, slackTestSecret)
 	srv := newDefaultChatServer(t, engine, st)
 	srv.clientConfig = &clientconfig.Bundle{
 		WebhookTriggers: []clientconfig.WebhookTriggerDef{
@@ -196,8 +196,13 @@ func hmacSig(secret string, body []byte) string {
 	return "sha256=" + hex.EncodeToString(mac.Sum(nil))
 }
 
-func slackSign(secret, ts string, body []byte) string {
-	mac := hmac.New(sha256.New, []byte(secret))
+// slackTestSecret is the "slack" trigger's signing secret in newWebhookServer.
+const slackTestSecret = "slack-signing-secret"
+
+// slackSign signs body as Slack would for the "slack" trigger: v0 over the
+// timestamp and body under slackTestSecret.
+func slackSign(ts string, body []byte) string {
+	mac := hmac.New(sha256.New, []byte(slackTestSecret))
 	mac.Write([]byte("v0:" + ts + ":"))
 	mac.Write(body)
 	return "v0=" + hex.EncodeToString(mac.Sum(nil))
@@ -503,7 +508,7 @@ func TestWebhookSlackSignatureAndChallenge(t *testing.T) {
 	challengeBody := []byte(`{"type":"url_verification","challenge":"abc123"}`)
 	w := postWebhook(t, srv, "slack", challengeBody, map[string]string{
 		"X-Slack-Request-Timestamp": ts,
-		"X-Slack-Signature":         slackSign("slack-signing-secret", ts, challengeBody),
+		"X-Slack-Signature":         slackSign(ts, challengeBody),
 	})
 	if w.Code != http.StatusOK {
 		t.Fatalf("challenge status %d, want 200: %s", w.Code, w.Body.String())
@@ -526,7 +531,7 @@ func TestWebhookSlackSignatureAndChallenge(t *testing.T) {
 	ts2 := strconv.FormatInt(time.Now().Unix(), 10)
 	w2 := postWebhook(t, srv, "slack", eventBody, map[string]string{
 		"X-Slack-Request-Timestamp": ts2,
-		"X-Slack-Signature":         slackSign("slack-signing-secret", ts2, eventBody),
+		"X-Slack-Signature":         slackSign(ts2, eventBody),
 	})
 	if w2.Code != http.StatusAccepted {
 		t.Fatalf("slack event status %d, want 202: %s", w2.Code, w2.Body.String())
@@ -650,7 +655,7 @@ func TestWebhookSlackRequestWithoutEventIDKeyedOnSignedTimestamp(t *testing.T) {
 	send := func(ts string, extra map[string]string) *httptest.ResponseRecorder {
 		hdr := map[string]string{
 			"X-Slack-Request-Timestamp": ts,
-			"X-Slack-Signature":         slackSign("slack-signing-secret", ts, body),
+			"X-Slack-Signature":         slackSign(ts, body),
 		}
 		for k, v := range extra {
 			hdr[k] = v
@@ -679,7 +684,7 @@ func TestWebhookSlackRetryIsDuplicate(t *testing.T) {
 	send := func(body []byte, ts string, retry string) *httptest.ResponseRecorder {
 		hdr := map[string]string{
 			"X-Slack-Request-Timestamp": ts,
-			"X-Slack-Signature":         slackSign("slack-signing-secret", ts, body),
+			"X-Slack-Signature":         slackSign(ts, body),
 		}
 		if retry != "" {
 			hdr["X-Slack-Retry-Num"] = retry
