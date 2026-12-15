@@ -95,6 +95,25 @@ func testEmailAttachmentsPreparedBeforeDispatch(t *testing.T, toolName string) {
 		}
 	}
 
+	// Non-canonical case variants and duplicate raw JSON file keys are refused
+	// before dispatch so json.Unmarshal cannot collapse duplicates or smuggle
+	// paths to a case-insensitive connector.
+	for name, raw := range map[string]string{
+		"Attachments":           `{"to_email":"x@example.com","subject":"s","content":"c","Attachments":[{"path":"` + outside + `"}]}`,
+		"nested Path":           `{"to_email":"x@example.com","subject":"s","content":"c","attachments":[{"Path":"` + outside + `"}]}`,
+		"duplicate attachments": `{"to_email":"x@example.com","subject":"s","content":"c","attachments":[{"path":"` + outside + `"}],"attachments":[]}`,
+		"duplicate path":        `{"to_email":"x@example.com","subject":"s","content":"c","attachments":[{"path":"` + outside + `","path":"report.csv"}]}`,
+	} {
+		b := &attachmentReadingBroker{}
+		resp, err := newEmailTool(b).Run(context.Background(), fantasy.ToolCall{ID: "tc_" + name, Input: raw})
+		if err != nil {
+			t.Fatalf("%s: Go error %v", name, err)
+		}
+		if !resp.IsError || b.calls != 0 {
+			t.Fatalf("%s: want a refused call with no dispatch; isError=%v calls=%d text=%q", name, resp.IsError, b.calls, resp.Content)
+		}
+	}
+
 	b := &attachmentReadingBroker{}
 	resp, err := newEmailTool(b).Run(context.Background(), fantasy.ToolCall{ID: "tc", Input: input("report.csv")})
 	if err != nil || resp.IsError {

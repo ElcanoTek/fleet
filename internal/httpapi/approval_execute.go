@@ -326,7 +326,13 @@ func (s *Server) runStagedTool(ctx context.Context, approval *store.Approval) (t
 // name the owner's private upload instead. The copies are private and outside
 // the workspace, so the view is needed only while they are made.
 func (s *Server) snapshotApprovalEmailAttachments(ctx context.Context, approval *store.Approval, args map[string]any) (func(), error) {
-	if !tools.HasEmailAttachments(args) {
+	if err := tools.ValidateRawEmailFileArgs(approval.ArgsJSON); err != nil {
+		return nil, err
+	}
+	if err := tools.ValidateEmailFileArgsMap(args); err != nil {
+		return nil, err
+	}
+	if !tools.HasEmailFileArgs(args) {
 		return func() {}, nil
 	}
 	restore, err := s.isolateApprovalWorkspace(ctx, approval)
@@ -334,6 +340,9 @@ func (s *Server) snapshotApprovalEmailAttachments(ctx context.Context, approval 
 		return nil, err
 	}
 	defer restore()
+	if err := tools.MaterializeContentFileMap(approval.ConversationID, args); err != nil {
+		return nil, err
+	}
 	return tools.SnapshotEmailAttachments(approval.ConversationID, args, s.outboundAttachmentStagingDir())
 }
 

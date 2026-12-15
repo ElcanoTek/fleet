@@ -347,6 +347,26 @@ func TestRunStagedToolRechecksAttachmentsOfEveryEmailSend(t *testing.T) {
 			if strings.HasPrefix(copyPath, root) || filepath.Base(copyPath) != "report.csv" {
 				t.Fatalf("attachment path %q should name a private copy of report.csv outside the workspace", copyPath)
 			}
+
+			for name, raw := range map[string]string{
+				"Attachments":           `{"to":["a@b.com"],"subject":"s","template_id":"t","Attachments":[{"path":"` + secret + `"}]}`,
+				"Content_File":          `{"to":["a@b.com"],"subject":"s","template_id":"t","Content_File":"` + secret + `"}`,
+				"nested Path":           `{"to":["a@b.com"],"subject":"s","template_id":"t","attachments":[{"Path":"` + secret + `"}]}`,
+				"nested file outside":   `{"to":["a@b.com"],"subject":"s","template_id":"t","inline_attachments":[{"cid":"x","file":"` + secret + `"}]}`,
+				"duplicate attachments": `{"to":["a@b.com"],"subject":"s","template_id":"t","attachments":[{"path":"` + secret + `"}],"attachments":[]}`,
+				"blank content_file":    `{"to":["a@b.com"],"subject":"s","template_id":"t","content":"<p>shown</p>","content_file":"  "}`,
+			} {
+				badBroker := &snapshotBroker{text: `{"ok":true}`}
+				badSrv := New(&config.Config{EmailAttachmentDir: t.TempDir()}, &approvalEngine{fakeEngine: &fakeEngine{}, broker: badBroker, catalog: catalog}, st)
+				if _, err := badSrv.runStagedTool(context.Background(), &store.Approval{
+					UserEmail:      "u@x.com",
+					ConversationID: conv.ID,
+					ToolName:       "mcp_sendgrid_" + tool,
+					ArgsJSON:       raw,
+				}); err == nil || badBroker.tool != "" {
+					t.Fatalf("%s: err = %v, dispatched to %q with %#v; want refusal before connector", name, err, badBroker.tool, badBroker.args)
+				}
+			}
 		})
 	}
 }

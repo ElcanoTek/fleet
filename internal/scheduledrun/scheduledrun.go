@@ -2163,13 +2163,17 @@ func derefInt(p *int) int {
 	return *p
 }
 
-// scheduledEmailAttachmentSnapshotter binds tools.SnapshotEmailAttachmentsInDir
-// to one scheduled run: workDir is the run's effective working directory (the
-// one configureRunWorkspace bound, which its sandbox mounts), and the copies
-// are staged under the host-side outbound attachment directory.
+// scheduledEmailAttachmentSnapshotter binds tools.MaterializeContentFileMapInDir
+// and tools.SnapshotEmailAttachmentsInDir to one scheduled run: workDir is the
+// run's effective working directory (the one configureRunWorkspace bound, which
+// its sandbox mounts), and the copies are staged under the host-side outbound
+// attachment directory.
 func scheduledEmailAttachmentSnapshotter(workspaceRoot, workDir, emailAttachmentDir string) func(map[string]any) (func(), error) {
 	staging := tools.OutboundAttachmentStagingDir(emailAttachmentDir)
 	return func(args map[string]any) (func(), error) {
+		if err := tools.MaterializeContentFileMapInDir(workspaceRoot, workDir, args); err != nil {
+			return func() {}, err
+		}
 		return tools.SnapshotEmailAttachmentsInDir(workspaceRoot, workDir, args, staging)
 	}
 }
