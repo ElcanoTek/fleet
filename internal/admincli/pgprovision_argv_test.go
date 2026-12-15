@@ -5,12 +5,16 @@ package admincli
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // pgArgvBox is a scratch PATH whose psql records what it was given: its argv
@@ -195,7 +199,7 @@ func TestPgDSNRefusesUnsplittableDSN(t *testing.T) {
 	if _, err := os.Stat(b.argv); err == nil {
 		t.Error("psql ran with a DSN that could not be split from its password")
 	}
-	if !strings.Contains(stderr, "refusing a connection string") || strings.Contains(stdout+stderr, "placeholder") {
+	if !strings.Contains(stderr, "refusing the connection string") || strings.Contains(stdout+stderr, "placeholder") {
 		t.Errorf("refusal output:\nstdout: %s\nstderr: %s", stdout, stderr)
 	}
 }
@@ -304,5 +308,144 @@ func TestDBScriptsKeepDSNsOffClientArgv(t *testing.T) {
 	}
 	if strings.Contains(src, `env "${envs[@]}"`) {
 		t.Error("upgrade-from-release.sh passes the fleet environment (DATABASE_URL and its password) on env(1)'s argv")
+	}
+}
+
+// pgSplit runs fleet_pg_dsn_split on dsn: ok, the stripped DSN and the
+// password, or the refusal's reason.
+func pgSplit(t *testing.T, lib, dsn string) (ok bool, stripped, pass, why string) {
+	t.Helper()
+	out, err := exec.Command("bash", "-c", `. "$1"; if fleet_pg_dsn_split "$2"; then printf 'ok\0%s\0%s' "$REPLY_PG_DSN" "$REPLY_PG_PASS"; else printf 'no\0%s' "$REPLY_PG_WHY"; fi`, "_", lib, dsn).Output()
+	if err != nil {
+		t.Fatalf("fleet_pg_dsn_split(%q): %v", dsn, err)
+	}
+	f := strings.Split(string(out), "\x00")
+	if f[0] == "ok" {
+		return true, f[1], f[2], ""
+	}
+	return false, "", "", f[1]
+}
+
+// TestPgDSNSplitRefusesWhatItCannotSplit: a DSN whose password the splitter
+// cannot separate without guessing (libpq and pgx read it differently, or it
+// is malformed) is refused, so it never reaches a client's argv whole or
+// half-stripped, and the reason never quotes the password.
+func TestPgDSNSplitRefusesWhatItCannotSplit(t *testing.T) {
+	t.Parallel()
+
+	if _, err := exec.LookPath("bash"); err != nil {
+		t.Skip("bash not available")
+	}
+	lib := filepath.Join(repoRootFromTest(t), "scripts", "lib", "pgprovision.sh")
+	for _, dsn := range []string{
+		"postgres://fleet:Abc/Def@db.example:5432/fleet",                  // "/" in the password: libpq reads no userinfo
+		"postgres://fleet:p@ssSecret@db.example:5432/fleet",               // a second "@"
+		"postgres://fleet:pa?ss@h/fleet",                                  // "?" in the userinfo
+		"postgres://fleet@h/fleet?application_name=app#1&password=Secret", // "#": pgx reads a fragment
+		"postgres://fleet@h/fleet?sslmode=require&password=sec#ret",       // "#" inside the password
+		"postgres://fleet:100%secret@db.example/fleet",                    // malformed escape
+		"postgres://fleet:pw%00x@db.example/fleet",                        // %00
+		"postgres://fleet:my secret@db.example/fleet",                     // unencoded space
+		"postgres://fleet@h/fleet?password=a+Secret",                      // "+": pgx space, libpq plus
+		"postgres://fleet@h/fleet?password=a=Secret",                      // a second "="
+		"postgres://fleet@h/fleet?password",                               // no "="
+		"postgres://fleet:Secret@h/fleet?sslmode=require&",                // empty parameter
+		"postgres://fleet:Secret@h/fleet?sslpassword=Secret",              // sslpassword
+		"host=h sslpassword=Secret password=Secret",                       // sslpassword
+		"host=h user=fleet password='Secret dbname=fleet",                 // unclosed quote
+		"host=h Password=Secret",                                          // not a libpq keyword
+		"Postgres://fleet:Secret@h/fleet?sslmode=disable",                 // libpq's prefix is case-sensitive
+		"Postgres://fleet:Secret@h/fleet",                                 // read as a database name by libpq
+	} {
+		// The runner: psql never starts, and nothing it prints holds the
+		// password.
+		b := newPgArgvBox(t, "0", "")
+		stdout, stderr, code := b.run(t, `fleet_pg_dsn psql "$1" -c "SELECT 1"`, "", dsn)
+		if code != 2 {
+			t.Errorf("fleet_pg_dsn(%q): status %d, want 2", dsn, code)
+		}
+		if _, err := os.Stat(b.argv); err == nil {
+			t.Errorf("fleet_pg_dsn(%q) ran psql with argv %q", dsn, b.argvOf(t))
+		}
+		if strings.Contains(stdout+stderr, "Secret") || strings.Contains(stdout+stderr, "secret") {
+			t.Errorf("fleet_pg_dsn(%q) printed the password:\n%s%s", dsn, stdout, stderr)
+		}
+		ok, stripped, _, why := pgSplit(t, lib, dsn)
+		if ok {
+			t.Errorf("fleet_pg_dsn_split(%q) accepted it as %q", dsn, stripped)
+			continue
+		}
+		if why == "" || strings.Contains(why, "Secret") || strings.Contains(why, "secret") {
+			t.Errorf("fleet_pg_dsn_split(%q) refused with reason %q", dsn, why)
+		}
+	}
+}
+
+// TestPgDSNSplitAgreesWithPgx: for every DSN the splitter accepts, pgx (what
+// fleet itself connects with) reads the splitter's password from the
+// original DSN, no password from the stripped one, and everything else (host,
+// port, database, user, runtime parameters, fallbacks) the same from both.
+// libpq's reading is pinned against the real server by
+// TestExternalSchemaPrivilegeCheck.
+func TestPgDSNSplitAgreesWithPgx(t *testing.T) {
+	if _, err := exec.LookPath("bash"); err != nil {
+		t.Skip("bash not available")
+	}
+	// No password from the environment or a passfile, so a stripped DSN
+	// reads as having none.
+	t.Setenv("PGPASSWORD", "")
+	t.Setenv("PGPASSFILE", filepath.Join(t.TempDir(), "none"))
+	t.Setenv("PGSERVICEFILE", filepath.Join(t.TempDir(), "none"))
+	lib := filepath.Join(repoRootFromTest(t), "scripts", "lib", "pgprovision.sh")
+	for _, tc := range []struct{ dsn, pass string }{
+		{"postgres://fleet:pl%40ce%3Aho%2Fld@db.example:5432/fleet?sslmode=require", "pl@ce:ho/ld"},
+		{"postgresql://fleet:Ab:c%25d@db.example/fleet?sslmode=disable&application_name=bootstrap", "Ab:c%d"},
+		{"postgres://fleet@h/fleet?sslmode=disable&password=plac%26holder", "plac&holder"},
+		{"postgres://fleet:first@h/fleet?password=last&sslmode=disable", "last"},
+		{"postgres://fleet:x%2By@h1:5432,h2:5433/fleet?sslmode=disable", "x+y"},
+		{"postgres://fleet:pw@[::1]:5432/fleet?sslmode=disable", "pw"},
+		{"postgres://fleet@h/fleet?sslmode=disable", ""},
+		{"postgres://fleet:@h/fleet?sslmode=disable", ""},
+		{"host=db.example user=fleet password=s3cr3t://pw dbname=fleet sslmode=disable", "s3cr3t://pw"},
+		{"host=h user=fleet password=s3cr3t application_name=https://fleet.example sslmode=disable", "s3cr3t"},
+		{`host=h user=fleet password="quoted" dbname=fleet sslmode=disable`, `"quoted"`},
+		{`host=h application_name="app password=pw2 dbname=fleet" sslmode=disable`, "pw2"},
+		{`host=h user=fleet password='kv plac\'e\\holder' dbname=fleet sslmode=disable`, `kv plac'e\holder`},
+		{`host=h user=fleet password = spaced\ pw dbname=fleet sslmode=disable`, "spaced pw"},
+	} {
+		ok, stripped, pass, why := pgSplit(t, lib, tc.dsn)
+		if !ok {
+			t.Errorf("fleet_pg_dsn_split(%q) refused it: %s", tc.dsn, why)
+			continue
+		}
+		if pass != tc.pass {
+			t.Errorf("fleet_pg_dsn_split(%q) password = %q, want %q", tc.dsn, pass, tc.pass)
+		}
+		orig, err := pgconn.ParseConfig(tc.dsn)
+		if err != nil {
+			t.Errorf("pgx cannot read %q: %v", tc.dsn, err)
+			continue
+		}
+		bare, err := pgconn.ParseConfig(stripped)
+		if err != nil {
+			t.Errorf("pgx cannot read the stripped %q: %v", stripped, err)
+			continue
+		}
+		if orig.Password != pass {
+			t.Errorf("%q: pgx reads password %q, the splitter %q", tc.dsn, orig.Password, pass)
+		}
+		if bare.Password != "" {
+			t.Errorf("%q: the stripped DSN %q still carries a password for pgx", tc.dsn, stripped)
+		}
+		describe := func(c *pgconn.Config) string {
+			hosts := make([]string, 0, len(c.Fallbacks))
+			for _, f := range c.Fallbacks {
+				hosts = append(hosts, f.Host+":"+strconv.Itoa(int(f.Port)))
+			}
+			return fmt.Sprintf("host=%s port=%d db=%s user=%s params=%v fallbacks=%v", c.Host, c.Port, c.Database, c.User, c.RuntimeParams, hosts)
+		}
+		if a, b := describe(orig), describe(bare); a != b {
+			t.Errorf("%q: pgx reads the original as %s but the stripped %q as %s", tc.dsn, a, stripped, b)
+		}
 	}
 }
