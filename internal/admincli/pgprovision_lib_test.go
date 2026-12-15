@@ -95,11 +95,12 @@ func (b *pgProvisionBox) requireStderrInMemory(t *testing.T) {
 // password replaced by the plan's placeholder, whatever the password holds
 // (gen_pass's letters and digits, or an env-file password with any character
 // but "@", "/" and a line break, regex metacharacters and awk's "&" and "\"
-// included).
+// included). A single quote never gets this far: fleet_role_db_sql refuses
+// it (TestProvisionSQLValidatesItsInputs).
 func TestPsqlProvisionNeverPrintsPasswords(t *testing.T) {
 	t.Parallel()
 
-	special := `p.*+?[x](y){2}|^$&\1\\'"%s`
+	special := `p.*+?[x](y){2}|^$&\1\\"%s`
 	for _, tc := range []struct{ name, pw string }{
 		{"gen_pass", "Q7xR2mT9kLp4Vb8NcZ1wHs6J"},
 		{"env-file characters", special},

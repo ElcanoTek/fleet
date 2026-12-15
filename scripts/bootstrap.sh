@@ -1490,7 +1490,7 @@ if [[ "$POSTGRES_MODE" == "local" ]]; then
     if [[ "$DRY_RUN" == "1" ]]; then
       info "[dry-run] would validate the adopted DSN with: psql '<dsn>' -c 'SELECT 1', then check the role may create the chat, core and sched schemas"
     else
-      psql -v ON_ERROR_STOP=1 "$DB_URL" -c "SELECT 1" >/dev/null \
+      fleet_pg_dsn psql "$DB_URL" -v ON_ERROR_STOP=1 -c "SELECT 1" >/dev/null \
         || die "adopted DSN failed SELECT 1 — supply the existing role's working DSN in DATABASE_URL (this script never rotates its password)"
       require_schema_privilege "$DB_URL" "the adopted DATABASE_URL"
       ok "database adopted (existing role/database, SELECT 1 ok, may create the chat, core and sched schemas; password untouched)"
@@ -1505,12 +1505,13 @@ if [[ "$POSTGRES_MODE" == "local" ]]; then
         die "the database password (in the env file's DATABASE_URL) contains a single quote, which the provisioning SQL cannot carry; set a password without one."
       fi
     fi
-    PSQL_SQL="$(fleet_role_db_sql "$FLEET_DB_USER" "$FLEET_DB_PASSWORD" "$FLEET_DB_NAME")"
     PSQL_PLAN="$(fleet_role_db_sql "$FLEET_DB_USER" "$FLEET_DB_PW_PLACEHOLDER" "$FLEET_DB_NAME")"
     if [[ "$DRY_RUN" == "1" ]]; then
       info "[dry-run] would run as postgres:"
       printf '%s\n' "$PSQL_PLAN" | sed 's/^/    /'
     else
+      PSQL_SQL="$(fleet_role_db_sql "$FLEET_DB_USER" "$FLEET_DB_PASSWORD" "$FLEET_DB_NAME")" \
+        || die "could not build the role/database provisioning SQL"
       printf '%s\n' "$PSQL_SQL" | fleet_psql_provision "$FLEET_DB_PASSWORD" \
         || die "role/database provisioning failed"
     fi
@@ -1536,12 +1537,13 @@ else
     # chat and sched schemas in a database the superuser owns.
     _role_db="$(fleet_dsn_role_db "$DB_URL")" \
       || die "FLEET_DB_SUPERUSER_URL needs a DATABASE_URL of the form postgres://<role>:…@host/<database> with a lower-case role and database name"
-    SU_SQL="$(fleet_external_db_sql "${_role_db%% *}" "${_role_db#* }")"
+    SU_SQL="$(fleet_external_db_sql "${_role_db%% *}" "${_role_db#* }")" \
+      || die "could not build the superuser provisioning SQL"
     if [[ "$DRY_RUN" == "1" ]]; then
       info "[dry-run] would run as FLEET_DB_SUPERUSER_URL:"
       printf '%s\n' "$SU_SQL" | sed 's/^/    /'
     else
-      printf '%s\n' "$SU_SQL" | psql -v ON_ERROR_STOP=1 "$FLEET_DB_SUPERUSER_URL" >/dev/null \
+      printf '%s\n' "$SU_SQL" | fleet_pg_dsn psql "$FLEET_DB_SUPERUSER_URL" -v ON_ERROR_STOP=1 >/dev/null \
         || die "superuser provisioning failed"
     fi
     unset _role_db
@@ -1549,7 +1551,7 @@ else
   if [[ "$DRY_RUN" == "1" ]]; then
     info "[dry-run] would run: psql '<dsn>' -c 'SELECT 1', then check the role may create the chat, core and sched schemas"
   else
-    psql -v ON_ERROR_STOP=1 "$DB_URL" -c "SELECT 1" >/dev/null || die "DATABASE_URL failed SELECT 1"
+    fleet_pg_dsn psql "$DB_URL" -v ON_ERROR_STOP=1 -c "SELECT 1" >/dev/null || die "DATABASE_URL failed SELECT 1"
     # fleet's stores create their schemas (chat, sched) on first start; a role
     # without CREATE on the database would pass SELECT 1 here and then fail
     # at boot. Refuse now instead.

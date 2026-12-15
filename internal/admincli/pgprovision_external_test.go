@@ -36,7 +36,10 @@ func TestExternalSchemaPrivilegeCheck(t *testing.T) {
 	// once the database holding its grants and schemas is gone, and testdb
 	// may drop that in the background after the test — so the test drops
 	// its database itself, then the role.
-	const role, pw = "fleet_extpriv_role", "placeholder-not-a-secret"
+	// The password needs percent-encoding in the DSN ("@", ":", "/", "%"),
+	// so the checks below prove fleet_pg_dsn hands psql the password libpq
+	// would have decoded from the URL.
+	const role, pw = "fleet_extpriv_role", "placeholder:not/a@secret%"
 	_, _ = admin.ExecContext(ctx, "DROP ROLE IF EXISTS "+role)
 	if _, err := admin.ExecContext(ctx, "CREATE ROLE "+role+" LOGIN PASSWORD '"+pw+"'"); err != nil {
 		if strings.Contains(err.Error(), "42501") {
@@ -67,6 +70,7 @@ func TestExternalSchemaPrivilegeCheck(t *testing.T) {
 	roleDSN := u.String()
 
 	lib := filepath.Join(repoRootFromTest(t), "scripts", "lib", "pgprovision.sh")
+	requirePgDSNConnectsAs(t, lib, roleDSN, role)
 	roleDB, err := sql.Open("pgx", roleDSN)
 	if err != nil {
 		t.Fatal(err)
@@ -175,6 +179,17 @@ func TestExternalSchemaPrivilegeCheck(t *testing.T) {
 	}
 	if out, err := runGate("DATABASE_URL"); err == nil || !strings.Contains(out, "removed two-database layout") {
 		t.Fatalf("the gate did not refuse a legacy store in public: %v: %s", err, out)
+	}
+}
+
+// requirePgDSNConnectsAs runs bootstrap's SELECT 1 the way bootstrap does,
+// through fleet_pg_dsn: the password off psql's argv and in its PGPASSWORD
+// must authenticate as role.
+func requirePgDSNConnectsAs(t *testing.T, lib, dsn, role string) {
+	t.Helper()
+	out, err := exec.Command("bash", "-c", `. "$1"; fleet_pg_dsn psql "$2" -XAtq -v ON_ERROR_STOP=1 -c "SELECT current_user"`, "_", lib, dsn).CombinedOutput()
+	if err != nil || strings.TrimSpace(string(out)) != role {
+		t.Fatalf("fleet_pg_dsn psql as the role = %q (%v), want %q", out, err, role)
 	}
 }
 
