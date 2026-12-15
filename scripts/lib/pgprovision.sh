@@ -247,6 +247,14 @@ fleet_pg_dsn_strict_decode() {
   REPLY_PG_DECODED="$out"
 }
 
+# fleet_pg_dsn_no_service_password PASSWORD SERVICE — return 1, with the
+# reason in REPLY_PG_WHY, when both are set (fleet_pg_dsn_split explains why).
+fleet_pg_dsn_no_service_password() {
+  [[ -n "$1" && -n "$2" ]] || return 0
+  REPLY_PG_WHY='a password together with a connection service (service= or PGSERVICE): the service file'"'"'s password would win once the password leaves the connection string; drop one of them'
+  return 1
+}
+
 # fleet_pg_dsn_split DSN — split DSN into the DSN without its password
 # (REPLY_PG_DSN) and the password (REPLY_PG_PASS, decoded, "" for none), or
 # return 1 with the reason in REPLY_PG_WHY. Values are never in the reason.
@@ -271,11 +279,19 @@ fleet_pg_dsn_strict_decode() {
 #     quote, or an sslpassword, is refused;
 #   - anything else is a bare database name, passed as is, unless it holds
 #     "://" or "@" (a URI libpq would not recognise as one), which is refused.
+#
+# A password together with a connection service (a service keyword or
+# parameter, or PGSERVICE in the environment) is refused too: libpq ranks a
+# connection-string value over the service file and the service file over
+# the environment, so once the password moved to PGPASSWORD a password in the
+# service file would win, and a DSN that works would be rejected (or worse,
+# another credential used). Keeping the password on top would need it on
+# argv or in a rewritten service file on disk, which is what this avoids.
 fleet_pg_dsn_split() {
   local LC_ALL=C dsn="$1" REPLY_PG_DECODED=""
   REPLY_PG_DSN="" REPLY_PG_PASS="" REPLY_PG_WHY=""
   if [[ "$dsn" == postgres://* || "$dsn" == postgresql://* ]]; then
-    local prefix="${dsn%%://*}://" rest="${dsn#*://}" auth hostpart path query="" userinfo="" user="" pass="" have_query=0
+    local prefix="${dsn%%://*}://" rest="${dsn#*://}" auth hostpart path query="" userinfo="" user="" pass="" have_query=0 service="${PGSERVICE:-}"
     if [[ "$rest" == *"#"* || "$rest" == *[[:space:][:cntrl:]]* ]]; then
       REPLY_PG_WHY='a "#", a space or a control character in the URL (percent-encode it)'
       return 1
@@ -342,6 +358,7 @@ fleet_pg_dsn_split() {
             fleet_pg_dsn_strict_decode "$v" || return 1
             pass="$REPLY_PG_DECODED"
             ;;
+          service) service=1; kept+=("$p") ;;
           *) kept+=("$p") ;;
         esac
       done
@@ -350,6 +367,7 @@ fleet_pg_dsn_split() {
         REPLY_PG_DSN+="?${kept[*]}"
       fi
     fi
+    fleet_pg_dsn_no_service_password "$pass" "$service" || return 1
     REPLY_PG_PASS="$pass"
     return 0
   fi
@@ -363,7 +381,7 @@ fleet_pg_dsn_split() {
     return 0
   fi
 
-  local i=0 n=${#dsn} start key val ch pass="" ws=$' \t\n\r\v\f'
+  local i=0 n=${#dsn} start key val ch pass="" service="${PGSERVICE:-}" ws=$' \t\n\r\v\f'
   local -a kept=()
   while :; do
     while (( i < n )) && [[ "$ws" == *"${dsn:i:1}"* ]]; do i=$(( i + 1 )); done
@@ -418,9 +436,11 @@ fleet_pg_dsn_split() {
         return 1
         ;;
       password) pass="$val" ;;
+      service) service=1; kept+=("${dsn:start:i-start}") ;;
       *) kept+=("${dsn:start:i-start}") ;;
     esac
   done
+  fleet_pg_dsn_no_service_password "$pass" "$service" || return 1
   local IFS=' '
   REPLY_PG_DSN="${kept[*]}"
   REPLY_PG_PASS="$pass"

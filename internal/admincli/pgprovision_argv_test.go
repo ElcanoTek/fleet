@@ -356,6 +356,9 @@ func TestPgDSNSplitRefusesWhatItCannotSplit(t *testing.T) {
 		"host=h Password=Secret",                                          // not a libpq keyword
 		"Postgres://fleet:Secret@h/fleet?sslmode=disable",                 // libpq's prefix is case-sensitive
 		"Postgres://fleet:Secret@h/fleet",                                 // read as a database name by libpq
+		"host=h service=prod password=Secret",                             // the service file's password would win
+		"postgres://fleet:Secret@h/fleet?service=prod",                    // the same, as a URL
+		"postgres://fleet@h/fleet?%73ervice=prod&password=Secret",         // the same, key percent-encoded
 	} {
 		// The runner: psql never starts, and nothing it prints holds the
 		// password.
@@ -447,5 +450,40 @@ func TestPgDSNSplitAgreesWithPgx(t *testing.T) {
 		if a, b := describe(orig), describe(bare); a != b {
 			t.Errorf("%q: pgx reads the original as %s but the stripped %q as %s", tc.dsn, a, stripped, b)
 		}
+	}
+}
+
+// TestPgDSNRefusesPasswordWithEnvService: with PGSERVICE set, a DSN carrying
+// a password is refused (libpq would let the service file's password beat
+// PGPASSWORD), while one without a password still runs as the caller's.
+func TestPgDSNRefusesPasswordWithEnvService(t *testing.T) {
+	t.Parallel()
+
+	b := newPgArgvBox(t, "0", "")
+	lib := filepath.Join(repoRootFromTest(t), "scripts", "lib", "pgprovision.sh")
+	run := func(dsn string) (string, int) {
+		cmd := exec.Command("bash", "-c", `. "$1"; fleet_pg_dsn psql "$2" -c "SELECT 1"`, "_", lib, dsn)
+		cmd.Env = []string{"PATH=" + b.path, "PGSERVICE=prod"}
+		out, err := cmd.CombinedOutput()
+		var ee *exec.ExitError
+		if errors.As(err, &ee) {
+			return string(out), ee.ExitCode()
+		} else if err != nil {
+			t.Fatal(err)
+		}
+		return string(out), 0
+	}
+	out, code := run("postgres://fleet:Secret@h/fleet?sslmode=disable")
+	if code != 2 || !strings.Contains(out, "connection service") || strings.Contains(out, "Secret") {
+		t.Errorf("PGSERVICE and a password: status %d, output %q", code, out)
+	}
+	if _, err := os.Stat(b.argv); err == nil {
+		t.Error("psql ran with a password the service file would override")
+	}
+	if out, code := run("postgres://fleet@h/fleet?sslmode=disable"); code != 0 {
+		t.Errorf("PGSERVICE and no password: status %d, output %q", code, out)
+	}
+	if got := b.pgpasswordOf(t); got != "unset" {
+		t.Errorf("psql's PGPASSWORD = %q, want unset", got)
 	}
 }
