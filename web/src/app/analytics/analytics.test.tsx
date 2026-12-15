@@ -718,6 +718,25 @@ describe("Models & Cost: the model mix over time", () => {
     expect(screen.getByTestId("model-breakdown-table")).toBeTruthy();
   });
 
+  it("says the report is not split by model, not that no tokens were recorded, when its days have usage but no split", async () => {
+    // What the page got while the browser gateway dropped split=model: the
+    // plain day report, its buckets and totals with no models.
+    splitMock.mockResolvedValue({
+      ...MIX,
+      split: undefined,
+      buckets: MIX.buckets.map((b) => ({ ...b, models: undefined })),
+      totals: { ...MIX.totals, models: undefined },
+    });
+    render(<AnalyticsPage />);
+    const chart = await screen.findByTestId("model-mix");
+    expect((await within(chart).findByRole("alert")).textContent).toBe(
+      "Could not load model usage: the report is not split by model.",
+    );
+    expect(within(chart).queryByTestId("model-mix-nothing")).toBeNull();
+    expect(within(chart).queryByRole("listbox")).toBeNull();
+    expect(screen.getByTestId("model-breakdown-table")).toBeTruthy();
+  });
+
   it("draws nothing when the range recorded no usage, and says so when it cannot load", async () => {
     render(<AnalyticsPage />);
     await screen.findByTestId("model-breakdown-table");

@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/go-chi/chi/v5"
@@ -34,13 +35,23 @@ type routeFinder interface {
 //   - a route not listed forwards the query verbatim, exactly as /v1 does. These
 //     are the routes the browser never had a row for.
 //
-// TestOrchestratorQueryPolicyNamesRealRoutes (cmd/fleet) holds every key to a
-// route the real router registers, so a rename cannot silently drop a policy.
+// A parameter missing from a listed route's list never reaches its handler
+// from the browser: the page gets the answer to a different question and
+// nothing fails (Models & Cost's model mix lost split=model that way, and the
+// Upcoming tab its until=). So the lists are held to the orchestrator's
+// contract by tests in cmd/fleet: TestOrchestratorQueryPolicyNamesRealRoutes
+// holds every key to a route the real router registers, so a rename cannot
+// silently drop a policy; TestOrchestratorQueryPolicyMatchesTheContract
+// requires every query parameter a listed route's handler reads to be
+// declared in internal/apispec/orchestrator, and every one declared to be
+// forwarded here or named, with its reason, as one the browser alias drops;
+// TestBrowserAliasForwardsTheDeclaredQuery sends them all through the real
+// public tree.
 var orchQueryPolicy = map[string][]string{
 	"GET /admin/budgets":                 nil,
 	"POST /admin/budgets":                nil,
 	"DELETE /admin/budgets/{budget_id}":  nil,
-	"GET /admin/usage":                   {"group_by", "from", "to", "format"},
+	"GET /admin/usage":                   {"group_by", "from", "to", "format", "split"},
 	"GET /admin/usage/adoption":          {"from", "to", "format"},
 	"GET /api/config":                    nil,
 	"GET /api/me":                        nil,
@@ -55,12 +66,12 @@ var orchQueryPolicy = map[string][]string{
 	"GET /sla-report":                    {"days"},
 	"GET /stats":                         nil,
 	"GET /task-templates":                nil,
-	"GET /tasks":                         {"limit", "offset", "status", "q", "scheduled_only", "completed_today", "completed_status", "created_by", "tag"},
+	"GET /tasks":                         {"limit", "offset", "status", "q", "scheduled_only", "completed_today", "completed_status", "created_by", "tag", "has_description", "source_task_id"},
 	"POST /tasks":                        nil,
 	"POST /tasks/estimate":               nil,
 	"GET /tasks/recipients":              nil,
 	"GET /tasks/tags":                    nil,
-	"GET /tasks/upcoming":                {"limit"},
+	"GET /tasks/upcoming":                {"limit", "until"},
 	"GET /tasks/{task_id}":               nil,
 	"PUT /tasks/{task_id}":               nil,
 	"DELETE /tasks/{task_id}":            nil,
@@ -76,6 +87,16 @@ func OrchestratorQueryPolicyRoutes() []string {
 	out := make([]string, 0, len(orchQueryPolicy))
 	for k := range orchQueryPolicy {
 		out = append(out, k)
+	}
+	return out
+}
+
+// OrchestratorQueryPolicy is a copy of the policy: for each listed route, the
+// query parameters the browser alias forwards (for the contract tests).
+func OrchestratorQueryPolicy() map[string][]string {
+	out := make(map[string][]string, len(orchQueryPolicy))
+	for k, v := range orchQueryPolicy {
+		out[k] = slices.Clone(v)
 	}
 	return out
 }

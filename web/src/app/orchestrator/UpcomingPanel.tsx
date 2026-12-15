@@ -16,8 +16,10 @@ import { Button } from "@/components/ui/button";
 
 // UpcomingPanel — the Operations Center "Upcoming" tab (Scheduler UX 2.0, #504):
 // a forward-looking timeline of the next scheduled runs, grouped by calendar
-// day. Each recurring task contributes up to its next few cron occurrences and
-// each one-shot its single scheduled time, computed server-side by
+// day. Each recurring task contributes its cron occurrences in the next
+// HORIZON_DAYS days (GET /tasks/upcoming?until=; the server stops a task at
+// 366 and the feed at the limit asked for, docs/RECURRENCE-END.md) and each
+// one-shot its single scheduled time, computed server-side by
 // GET /tasks/upcoming (cron.Next in the task's timezone). Read-only: it answers
 // "what is fleet about to do?" without opening each task.
 

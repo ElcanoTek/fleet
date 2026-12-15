@@ -262,7 +262,10 @@ models with their tokens, cost and share of the column, and the total, or
 **No usage**. On **Cost (credits)**, a day that only used included models, or
 models with no price data, has no column, and its details say **No billed
 model spent credits**. Like the table, it counts chats and background tasks
-together.
+together. If the report comes back with usage but without each day's models,
+the chart says **Could not load model usage: the report is not split by
+model.** instead of claiming no tokens were recorded; the table under it is a
+separate report and can still show the range's usage.
 
 **Spend & Budgets** reports usage from chats and background tasks together.
 A chat turn or task run that is stopped, reaches a limit or ends in an error
