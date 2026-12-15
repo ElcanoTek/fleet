@@ -35,7 +35,16 @@ The generator works out these parts itself, so nobody writes them:
 These parts are still written by hand, and other tests check them:
 
 - **The catalog entries:** summary, description, security, permission, query
-  parameters and bodies.
+  parameters and bodies. Query parameters are checked on the routes whose
+  browser query the gateway filters (`orchQueryPolicy` in
+  `internal/webui/orchestrator_mount.go`), because a parameter missing there
+  never reaches the handler from the browser and nothing fails:
+  - `TestOrchestratorQueryPolicyMatchesTheContract` requires every query
+    parameter such a route's handler reads (found in its source) to be
+    declared, and every declared one to be forwarded, or named in the test
+    with the reason the browser must not send it.
+  - `TestBrowserAliasForwardsTheDeclaredQuery` sends every declared
+    parameter through the real public tree and checks what reaches the route.
 - **The base document,** including the component schemas. These checks cover
   it:
   - `TestOpenAPISchemaDrift` compares component properties, `required` and
@@ -57,6 +66,9 @@ These parts are still written by hand, and other tests check them:
    `schemaModelRegistry`.
 3. Run `make api-contracts` and commit `docs/openapi.yaml` and
    `web/src/api/generated/` with the change.
+4. A new query parameter goes in the operation's `Parameters`. If
+   `orchQueryPolicy` lists the route, add the parameter to its list too, or
+   the browser's requests reach the handler without it.
 
 Never edit `docs/openapi.yaml` or `web/src/api/generated/` by hand.
 `TestOpenAPIGenerated` (in `make test` and the `go` CI job) and the
