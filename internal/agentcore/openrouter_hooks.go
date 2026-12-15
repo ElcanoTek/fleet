@@ -241,7 +241,6 @@ func openRouterExtraContent(choice openaisdk.ChatCompletionChoice) []fantasy.Con
 type openRouterReasoningState struct {
 	metadata       *openai.ResponsesReasoningMetadata
 	googleMetadata *google.ReasoningMetadata
-	googleText     string
 	genericText    string
 	format         string
 }
@@ -408,7 +407,6 @@ func startGoogleReasoningDetail(
 		return nil, true
 	}
 	gmeta := state.ensureGoogleMetadata()
-	state.googleText = detail.Text
 	ctx[openRouterReasoningStartedKey] = state
 	if !yield(fantasy.StreamPart{
 		Type:             fantasy.StreamPartTypeReasoningStart,
@@ -438,12 +436,13 @@ func continueOpenRouterReasoningDetail(
 		state.format = detail.Format
 	}
 
+	effectiveFormat := cmp.Or(detail.Format, state.format)
 	switch {
-	case isResponsesReasoningFormat(detail.Format):
+	case isResponsesReasoningFormat(effectiveFormat):
 		return continueResponsesReasoningDetail(state, detail, partID, yield, ctx)
-	case strings.HasPrefix(detail.Format, "anthropic-claude"):
+	case strings.HasPrefix(effectiveFormat, "anthropic-claude"):
 		return continueAnthropicReasoningDetail(state, detail, partID, yield, ctx)
-	case strings.HasPrefix(detail.Format, "google-gemini"):
+	case strings.HasPrefix(effectiveFormat, "google-gemini"):
 		return continueGoogleReasoningDetail(state, detail, partID, yield, ctx)
 	default:
 		if piece := cmp.Or(detail.Text, detail.Summary); piece != "" {
@@ -547,7 +546,6 @@ func continueGoogleReasoningDetail(
 	gmeta := state.ensureGoogleMetadata()
 	switch detail.Type {
 	case "reasoning.text":
-		state.googleText += detail.Text
 		ctx[openRouterReasoningStartedKey] = state
 		if detail.Text != "" {
 			if !yield(fantasy.StreamPart{Type: fantasy.StreamPartTypeReasoningDelta, ID: partID, Delta: detail.Text}) {
@@ -942,8 +940,35 @@ func serializeResponsesReasoningDetails(metadata *openai.ResponsesReasoningMetad
 	return details
 }
 
+type openRouterReasoningExtra struct {
+	details       []openrouter.ReasoningDetail
+	reasoningText []string
+}
+
+func (a *openRouterReasoningExtra) add(details []openrouter.ReasoningDetail, text string, includeText bool) {
+	a.details = append(a.details, details...)
+	if includeText && text != "" {
+		a.reasoningText = append(a.reasoningText, text)
+	}
+}
+
+func (a *openRouterReasoningExtra) apply(assistantMsg *openaisdk.ChatCompletionAssistantMessageParam) {
+	if len(a.details) == 0 {
+		return
+	}
+	data, _ := json.Marshal(a.details)
+	reasoningDetailsMap := []map[string]any{}
+	_ = json.Unmarshal(data, &reasoningDetailsMap)
+	extra := map[string]any{"reasoning_details": reasoningDetailsMap}
+	if len(a.reasoningText) > 0 {
+		extra["reasoning"] = strings.Join(a.reasoningText, "\n")
+	}
+	assistantMsg.SetExtraFields(extra)
+}
+
 func applyOpenRouterAssistantReasoning(
 	assistantMsg *openaisdk.ChatCompletionAssistantMessageParam,
+	acc *openRouterReasoningExtra,
 	reasoningPart fantasy.ReasoningPart,
 	normalizedModel string,
 	cacheControl *anthropic.CacheControl,
@@ -962,15 +987,8 @@ func applyOpenRouterAssistantReasoning(
 			})
 		}
 	}
-	setReasoningDetailsField := func(details []openrouter.ReasoningDetail, includeText bool) {
-		data, _ := json.Marshal(details)
-		reasoningDetailsMap := []map[string]any{}
-		_ = json.Unmarshal(data, &reasoningDetailsMap)
-		extra := map[string]any{"reasoning_details": reasoningDetailsMap}
-		if includeText {
-			extra["reasoning"] = reasoningPart.Text
-		}
-		assistantMsg.SetExtraFields(extra)
+	addReasoningDetails := func(details []openrouter.ReasoningDetail, includeText bool) {
+		acc.add(details, reasoningPart.Text, includeText)
 	}
 
 	switch {
@@ -980,7 +998,7 @@ func applyOpenRouterAssistantReasoning(
 			setInlineThoughtFallback(true)
 			return
 		}
-		setReasoningDetailsField([]openrouter.ReasoningDetail{{
+		addReasoningDetails([]openrouter.ReasoningDetail{{
 			Format:    "anthropic-claude-v1",
 			Type:      "reasoning.text",
 			Text:      reasoningPart.Text,
@@ -993,7 +1011,7 @@ func applyOpenRouterAssistantReasoning(
 			setInlineThoughtFallback(false)
 			return
 		}
-		setReasoningDetailsField(serializeResponsesReasoningDetails(metadata, "openai-responses-v1"), false)
+		addReasoningDetails(serializeResponsesReasoningDetails(metadata, "openai-responses-v1"), false)
 
 	case strings.HasPrefix(normalizedModel, "x-ai/") || strings.HasPrefix(normalizedModel, "xai/"):
 		metadata := openai.GetReasoningMetadata(reasoningPart.Options())
@@ -1001,7 +1019,7 @@ func applyOpenRouterAssistantReasoning(
 			setInlineThoughtFallback(false)
 			return
 		}
-		setReasoningDetailsField(serializeResponsesReasoningDetails(metadata, "xai-responses-v1"), false)
+		addReasoningDetails(serializeResponsesReasoningDetails(metadata, "xai-responses-v1"), false)
 
 	case strings.HasPrefix(normalizedModel, "google/"):
 		metadata := google.GetReasoningMetadata(reasoningPart.Options())
@@ -1023,10 +1041,10 @@ func applyOpenRouterAssistantReasoning(
 			Data:   metadata.Signature,
 			ID:     metadata.ToolID,
 		})
-		setReasoningDetailsField(details, false)
+		addReasoningDetails(details, false)
 
 	default:
-		setReasoningDetailsField([]openrouter.ReasoningDetail{{
+		addReasoningDetails([]openrouter.ReasoningDetail{{
 			Type:   "reasoning.text",
 			Text:   reasoningPart.Text,
 			Format: "unknown",
@@ -1055,6 +1073,7 @@ func openRouterAssistantMessage(msg fantasy.Message, normalizedModel string) (*o
 	}
 
 	assistantMsg := openaisdk.ChatCompletionAssistantMessageParam{Role: "assistant"}
+	var reasoningAcc openRouterReasoningExtra
 	for i, c := range msg.Content {
 		isLastPart := i == len(msg.Content)-1
 		cacheControl := anthropic.GetCacheControl(c.Options())
@@ -1092,7 +1111,7 @@ func openRouterAssistantMessage(msg fantasy.Message, normalizedModel string) (*o
 				})
 				continue
 			}
-			applyOpenRouterAssistantReasoning(&assistantMsg, reasoningPart, normalizedModel, cacheControl)
+			applyOpenRouterAssistantReasoning(&assistantMsg, &reasoningAcc, reasoningPart, normalizedModel, cacheControl)
 
 		case fantasy.ContentTypeToolCall:
 			toolCallPart, ok := fantasy.AsContentType[fantasy.ToolCallPart](c)
@@ -1124,6 +1143,7 @@ func openRouterAssistantMessage(msg fantasy.Message, normalizedModel string) (*o
 			// Other content part kinds are not valid inside assistant messages.
 		}
 	}
+	reasoningAcc.apply(&assistantMsg)
 
 	if !openai.HasVisibleAssistantContent(&assistantMsg) {
 		warnings = append(warnings, fantasy.CallWarning{

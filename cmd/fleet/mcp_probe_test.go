@@ -303,3 +303,36 @@ func loadCatalogForTest(t *testing.T, dir string) map[string]config.MCPServerCon
 	}
 	return b.MCPServerConfigs()
 }
+
+//nolint:paralleltest // mutates process CWD and FLEET_* env vars.
+func TestMCPTestVerb_AnchorsSharedWorkspaceToServiceHome(t *testing.T) {
+	dummy := dummyServerPath(t)
+	bundle := mcpTestBundle(t, `mcp_servers:
+  - name: dummy
+    type: stdio
+    command: python3
+    args: ["`+dummy+`"]
+    always: true
+`)
+	serviceHome := t.TempDir()
+	envFile := filepath.Join(t.TempDir(), "fleet.env")
+	if err := os.WriteFile(envFile, []byte(""), 0o600); err != nil {
+		t.Fatalf("write env file: %v", err)
+	}
+
+	t.Setenv("FLEET_SERVICE_HOME", serviceHome)
+	t.Setenv("FLEET_ENV_FILE", envFile)
+	t.Setenv("FLEET_WORKSPACE_ROOT", "")
+	t.Chdir(bundle)
+
+	if code := runMCPTest([]string{"--all", "--json", "--bundle-path", bundle}); code != 0 {
+		t.Fatalf("runMCPTest exit code = %d, want 0", code)
+	}
+	if _, err := os.Stat(filepath.Join(bundle, "workspace")); !os.IsNotExist(err) {
+		t.Errorf("bundle/workspace was created inside client bundle dir (err=%v); must use service home instead", err)
+	}
+	wantShared := filepath.Join(serviceHome, "workspace", "mcp-shared")
+	if info, err := os.Stat(wantShared); err != nil || !info.IsDir() {
+		t.Errorf("expected shared MCP workspace at %s (err=%v)", wantShared, err)
+	}
+}

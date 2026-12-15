@@ -176,12 +176,43 @@ var ambientOpenAIEnv = map[string]string{
 
 func TestOpenAISDKTypesReachTheConfiguredEndpoint(t *testing.T) {
 	cases := []struct {
-		name       string
-		cfg        func(base string) ProviderConfig
-		model      string
-		wantAuth   string // the Authorization header
-		wantAPIKey string // the Api-Key header (azure's)
+		name               string
+		cfg                func(base string) ProviderConfig
+		model              string
+		wantAuth           string // the Authorization header
+		wantAPIKey         string // the Api-Key header (azure's)
+		wantPath           string // defaults to /v1/chat/completions
+		openRouterOverride bool
 	}{
+		{
+			name: "openrouter sends its key and strips host OPENAI_* env",
+			cfg: func(_ string) ProviderConfig {
+				return ProviderConfig{Name: "or", Type: ProviderTypeOpenRouter, APIKey: "sk-or-configured"}
+			},
+			model: "openai/gpt-6-luna", wantAuth: "Bearer sk-or-configured",
+			wantPath: "/api/v1/chat/completions", openRouterOverride: true,
+		},
+		{
+			name: "openai sends its key to the overridden base and strips host OPENAI_* env",
+			cfg: func(base string) ProviderConfig {
+				return ProviderConfig{Name: "oa", Type: ProviderTypeOpenAI, APIKey: "sk-openai-configured", BaseURL: base}
+			},
+			model: "gpt-6", wantAuth: "Bearer sk-openai-configured",
+		},
+		{
+			name: "ollama without a key sends placeholder and strips host OPENAI_* env",
+			cfg: func(base string) ProviderConfig {
+				return ProviderConfig{Name: "local", Type: ProviderTypeOllama, BaseURL: base}
+			},
+			model: "qwen3", wantAuth: "Bearer ollama",
+		},
+		{
+			name: "ollama with a key sends it and strips host OPENAI_* env",
+			cfg: func(base string) ProviderConfig {
+				return ProviderConfig{Name: "remote", Type: ProviderTypeOllama, APIKey: "sk-ollama", BaseURL: base}
+			},
+			model: "qwen3", wantAuth: "Bearer sk-ollama",
+		},
 		{
 			name: "openaicompat without a key sends none",
 			cfg: func(base string) ProviderConfig {
@@ -232,6 +263,9 @@ func TestOpenAISDKTypesReachTheConfiguredEndpoint(t *testing.T) {
 					}
 				}
 				srv, calls := chatCompletionServer(t)
+				if tc.openRouterOverride {
+					t.Setenv(openRouterBaseURLOverrideEnv, srv.URL)
+				}
 				generated, streamed := callBothWays(t, tc.cfg(srv.URL+"/v1"), tc.model)
 				if generated != "pong" || streamed != "pong" {
 					t.Fatalf("Generate text = %q, Stream text = %q, want pong for both", generated, streamed)
@@ -240,9 +274,13 @@ func TestOpenAISDKTypesReachTheConfiguredEndpoint(t *testing.T) {
 				if len(paths) != 2 {
 					t.Fatalf("paths = %v, want one Generate and one Stream call", paths)
 				}
+				wantPath := tc.wantPath
+				if wantPath == "" {
+					wantPath = "/v1/chat/completions"
+				}
 				for i, h := range headers {
-					if paths[i] != "/v1/chat/completions" {
-						t.Errorf("call %d went to %q, want /v1/chat/completions", i, paths[i])
+					if paths[i] != wantPath {
+						t.Errorf("call %d went to %q, want %s", i, paths[i], wantPath)
 					}
 					if got := h.Get("Authorization"); got != tc.wantAuth {
 						t.Errorf("call %d: Authorization = %q, want %q", i, got, tc.wantAuth)
