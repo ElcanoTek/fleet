@@ -212,7 +212,7 @@ func TestLiveSessionCredentialsResolveForTheSessionOrigin(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "not authorized for host") {
 		t.Fatalf("connector_studio probe_browser with url=A on a session started on B: err = %v, want the secret refused for B", err)
 	}
-	_, err = tools.RunPlaywrightBrowserForApproval(ctx, s.newPlaywrightBrowserContext(conv, user), tools.PlaywrightBrowserParams{
+	_, err = tools.RunPlaywrightBrowserForApproval(ctx, s.newPlaywrightBrowserContext(conv, user), tools.OpenHostEgress(), tools.PlaywrightBrowserParams{
 		Action:      "steps",
 		SessionID:   sessionID,
 		URL:         "https://a.example.com/login",

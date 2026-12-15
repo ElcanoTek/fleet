@@ -502,7 +502,12 @@ rail to a strip of icons. Under them:
 - The **+** opens a menu: **New chat**, **New patrol** (the
   [Patrol Launchpad](#patrol-launchpad-your-first-patrol-step-by-step)),
   **New background task**, **New project** and, where your deployment offers
-  it, **New sealed chat** (a chat in Lockdown mode).
+  it, **New sealed chat** (a chat in Lockdown mode). A sealed chat has no
+  network access: the assistant cannot read web pages or use its built-in
+  browser there, and downloads only files a connection hands it (a Fast.io
+  download link, say). Where your administrator limits network access to a
+  list of sites, every chat's web reads, downloads and built-in browser reach
+  only those sites.
 
 Next come the top items, which stay in view above your lists: **Patrols**
 (the [Patrols page](#the-patrols-page)), **Background tasks** (formerly the

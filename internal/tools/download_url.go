@@ -119,10 +119,17 @@ type downloadURLResult struct {
 // resolution that keeps signed URLs out of the model's reach) — but the
 // fetched bytes land on disk through the sandbox FileOp seam (#1083), so the
 // tool performs no host file I/O. A nil sandbox fails closed.
-func NewDownloadURLTool(sb *sandbox.Sandbox) fantasy.AgentTool {
+//
+// egress is the run's network posture (ADR-0126). A fleet-download:// handle
+// is a connector's brokered download, resolved whatever the posture: it is
+// how a sealed run receives a connector's file. Any other URL follows egress
+// on the first request, every redirect and every interstitial hop, so a
+// sealed run refuses it and an allowlisted run reaches only allowlisted
+// HTTPS hosts.
+func NewDownloadURLTool(sb *sandbox.Sandbox, egress HostEgress) fantasy.AgentTool {
 	return fantasy.NewAgentTool("download_url", downloadURLDescription,
 		func(ctx context.Context, params DownloadURLParams, _ fantasy.ToolCall) (fantasy.ToolResponse, error) {
-			payload := runDownloadURL(ctx, sb, params)
+			payload := runDownloadURLWithEgress(ctx, sb, egress.urlPolicy(), params)
 			body, err := json.Marshal(payload)
 			if err != nil {
 				return fantasy.NewTextErrorResponse(err.Error()), nil
@@ -134,10 +141,12 @@ func NewDownloadURLTool(sb *sandbox.Sandbox) fantasy.AgentTool {
 		})
 }
 
-// runDownloadURL is the testable core: validate → fetch → sandboxed write.
-// It always returns a populated downloadURLResult — the caller decides
-// how to surface success vs error.
-func runDownloadURL(ctx context.Context, sb *sandbox.Sandbox, params DownloadURLParams) downloadURLResult {
+// runDownloadURLWithEgress is the testable core: validate → fetch →
+// sandboxed write. allowURL is the run's network posture as a per-URL check
+// (HostEgress.urlPolicy; nil when egress is open), applied to every URL but a
+// fleet-download handle's. It always returns a populated downloadURLResult —
+// the caller decides how to surface success vs error.
+func runDownloadURLWithEgress(ctx context.Context, sb *sandbox.Sandbox, allowURL func(*url.URL) error, params DownloadURLParams) downloadURLResult {
 	displayURL := strings.TrimSpace(params.URL)
 	res := downloadURLResult{URL: displayURL}
 
@@ -163,6 +172,10 @@ func runDownloadURL(ctx context.Context, sb *sandbox.Sandbox, params DownloadURL
 		res.Error = fmt.Sprintf("invalid url: only http/https URLs or fleet-download handles are supported (got %q)", displayURL)
 		return res
 	}
+	// The run's network posture, for every URL but a handle's (see
+	// NewDownloadURLTool): checked before the first request and before each
+	// redirect and interstitial hop below.
+	checkHop := downloadHopPolicy(protected, allowURL)
 
 	dir, err := resolveDownloadDir(ctx, params.OutputDir)
 	if err != nil {
@@ -205,6 +218,9 @@ func runDownloadURL(ctx context.Context, sb *sandbox.Sandbox, params DownloadURL
 			if len(via) >= 10 {
 				return fmt.Errorf("stopped after 10 redirects")
 			}
+			if err := checkHop(req.URL); err != nil {
+				return fmt.Errorf("redirect: %w", err)
+			}
 			return nil
 		},
 	}
@@ -217,6 +233,9 @@ func runDownloadURL(ctx context.Context, sb *sandbox.Sandbox, params DownloadURL
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
 		if err != nil {
 			return nil, fmt.Errorf("build request: %w", err)
+		}
+		if err := checkHop(req.URL); err != nil {
+			return nil, err
 		}
 		req.Header.Set("User-Agent", BrowserUserAgent)
 		req.Header.Set("Accept", "*/*")
@@ -358,6 +377,17 @@ func runDownloadURL(ctx context.Context, sb *sandbox.Sandbox, params DownloadURL
 	res.SizeBytes = size
 	res.SHA256 = digest
 	return res
+}
+
+// downloadHopPolicy is the check download_url applies before every request it
+// makes: none for a fleet-download handle (the connector chose that URL and
+// its redirects, not the model) or under open egress, else the run's
+// allowURL.
+func downloadHopPolicy(protected bool, allowURL func(*url.URL) error) func(*url.URL) error {
+	if protected || allowURL == nil {
+		return func(*url.URL) error { return nil }
+	}
+	return allowURL
 }
 
 // followInterstitials follows an HTML interstitial (an email click-tracker's

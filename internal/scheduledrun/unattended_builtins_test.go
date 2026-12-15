@@ -32,12 +32,15 @@ func unattendedBase() []fantasy.AgentTool {
 	}
 }
 
-// web_fetch runs host-side, so in an unattended run it follows the sandbox's
-// egress posture instead of bypassing it (ADR-0094): absent when the sandbox
-// is sealed, held to the allowlist in allowlisted mode, unchanged when egress
-// is open. Before this, a sealed scheduled run that read an outside email
-// still had web_fetch, an open channel to any URL.
-func TestApplyUnattendedBuiltinPolicy_WebFetchFollowsEgress(t *testing.T) {
+// The host-side network tools run outside the sandbox, so in an unattended
+// run they follow the sandbox's egress posture instead of bypassing it
+// (ADR-0094, ADR-0126). The roster is built the way runWorker builds it. A
+// sealed run (no allow_network, or fleet-wide lockdown) gets neither web_fetch
+// nor playwright_browser, and its download_url refuses outside URLs; an
+// allowlisted run's tools are held to the allowlist; an open run's are
+// unchanged. Before this, a sealed or allowlisted run still had
+// playwright_browser and download_url with unrestricted host egress.
+func TestScheduledHostNetworkToolsFollowEgress(t *testing.T) {
 	t.Cleanup(func() { agentcore.ConfigureAgentPolicy(agentcore.AgentPolicy{}) })
 	agentcore.ConfigureAgentPolicy(agentcore.AgentPolicy{})
 
@@ -45,34 +48,44 @@ func TestApplyUnattendedBuiltinPolicy_WebFetchFollowsEgress(t *testing.T) {
 		name         string
 		allowNetwork bool
 		mode         string
-		wantFetch    bool
+		wantSealed   bool
 		wantLimited  bool
 	}{
-		{name: "sealed by default", allowNetwork: false, mode: "", wantFetch: false},
-		{name: "sealed even in open mode", allowNetwork: false, mode: sandbox.NetworkModeOpen, wantFetch: false},
-		{name: "networked, open mode", allowNetwork: true, mode: sandbox.NetworkModeOpen, wantFetch: true},
-		{name: "networked, default mode", allowNetwork: true, mode: "", wantFetch: true},
-		{name: "networked, lockdown", allowNetwork: true, mode: sandbox.NetworkModeLockdown, wantFetch: false},
-		{name: "networked, allowlisted", allowNetwork: true, mode: sandbox.NetworkModeAllowlisted, wantFetch: true, wantLimited: true},
+		{name: "sealed by default", allowNetwork: false, mode: "", wantSealed: true},
+		{name: "sealed even in open mode", allowNetwork: false, mode: sandbox.NetworkModeOpen, wantSealed: true},
+		{name: "sealed in allowlisted mode", allowNetwork: false, mode: sandbox.NetworkModeAllowlisted, wantSealed: true},
+		{name: "networked, open mode", allowNetwork: true, mode: sandbox.NetworkModeOpen},
+		{name: "networked, default mode", allowNetwork: true, mode: ""},
+		{name: "networked, lockdown", allowNetwork: true, mode: sandbox.NetworkModeLockdown, wantSealed: true},
+		{name: "networked, allowlisted", allowNetwork: true, mode: sandbox.NetworkModeAllowlisted, wantLimited: true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			task := &models.Task{ID: uuid.New(), AllowNetwork: tc.allowNetwork}
-			got := toolNames(applyUnattendedBuiltinPolicy(context.Background(), unattendedBase(), task, tc.mode, []string{"reports.example.com"}))
-			if _, ok := got["noop"]; !ok {
+			egress := scheduledHostEgress(task, tc.mode, []string{"reports.example.com"})
+			roster := tools.ExcludeInteractiveOnly(tools.NewTurnTools(nil, nil, egress).Tools)
+			got := toolNames(applyUnattendedBuiltinPolicy(context.Background(), roster, task))
+
+			if egress.Sealed() != tc.wantSealed {
+				t.Fatalf("Sealed() = %v, want %v", egress.Sealed(), tc.wantSealed)
+			}
+			for _, name := range []string{tools.WebFetchToolName, tools.PlaywrightBrowserToolName} {
+				if _, ok := got[name]; ok == tc.wantSealed {
+					t.Errorf("%s present = %v in a run with sealed = %v", name, ok, tc.wantSealed)
+				}
+			}
+			// download_url's sealed and allowlisted behavior is pinned in
+			// internal/tools (TestDownloadURL_*), with a real sandbox.
+			if _, ok := got["download_url"]; !ok {
+				t.Fatal("download_url stays in every posture: it resolves fleet-download handles")
+			}
+			if _, ok := got["bash"]; !ok {
 				t.Fatal("unrelated tools must be kept")
 			}
-			if _, ok := got[tools.CreateTaskToolName]; !ok {
-				t.Fatal("create_task is governed by the task's own grant here, not by egress")
-			}
-			fetch, ok := got[tools.WebFetchToolName]
-			if ok != tc.wantFetch {
-				t.Fatalf("web_fetch present = %v, want %v", ok, tc.wantFetch)
-			}
-			if !tc.wantLimited || !ok {
+			if !tc.wantLimited {
 				return
 			}
-			resp, err := fetch.Run(context.Background(), fantasy.ToolCall{Input: `{"url":"https://elsewhere.example.net/"}`})
+			resp, err := got[tools.WebFetchToolName].Run(context.Background(), fantasy.ToolCall{Input: `{"url":"https://elsewhere.example.net/"}`})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -92,7 +105,7 @@ func TestApplyUnattendedBuiltinPolicy_BundleCanDropBuiltins(t *testing.T) {
 		UnattendedDisabledTools: []string{"create_task", "web_fetch"},
 	})
 	task := &models.Task{ID: uuid.New(), AllowNetwork: true, AllowTaskCreation: true}
-	got := toolNames(applyUnattendedBuiltinPolicy(context.Background(), unattendedBase(), task, sandbox.NetworkModeOpen, nil))
+	got := toolNames(applyUnattendedBuiltinPolicy(context.Background(), unattendedBase(), task))
 	if _, ok := got[tools.CreateTaskToolName]; ok {
 		t.Error("create_task must be removed when the bundle disables it")
 	}

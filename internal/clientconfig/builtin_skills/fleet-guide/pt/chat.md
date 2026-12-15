@@ -116,7 +116,7 @@ No topo estão o logótipo e o nome da sua implementação, uma roda dentada que
 
 - **Pesquisar**, a que também se chega com `⌘K` ou `Ctrl K`, pesquisa em toda a barra de uma vez (consulte **Pesquisar na barra**, por baixo da tabela).
 - O **lápis** inicia um novo chat.
-- O **+** abre um menu: **Novo chat**, **Nova patrulha** (o [Painel de lançamento de patrulhas](#patrol-launchpad-your-first-patrol-step-by-step)), **Nova tarefa em segundo plano**, **Novo projeto** e, onde a sua implementação o oferece, **Novo chat isolado** (um chat em modo Lockdown).
+- O **+** abre um menu: **Novo chat**, **Nova patrulha** (o [Painel de lançamento de patrulhas](#patrol-launchpad-your-first-patrol-step-by-step)), **Nova tarefa em segundo plano**, **Novo projeto** e, onde a sua implementação o oferece, **Novo chat isolado** (um chat em modo Lockdown). Um chat isolado não tem acesso à rede: o assistente não consegue ler páginas web nem usar o seu navegador integrado, e só transfere ficheiros que uma ligação lhe entrega (uma ligação de transferência do Fast.io, por exemplo). Onde o seu administrador limita o acesso à rede a uma lista de sites, as leituras web, as transferências e o navegador integrado de qualquer chat só acedem a esses sites.
 
 Seguem-se os itens do topo, que ficam à vista por cima das suas listas: **Patrulhas** (a [página Patrulhas](#the-patrols-page)), **Tarefas em segundo plano** (anteriormente chamado Centro de operações) e o que decidir manter aí, como um painel (consulte [Personalizar a barra lateral](#customizing-your-sidebar)). Por baixo estão as suas listas:
 

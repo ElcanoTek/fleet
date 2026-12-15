@@ -63,15 +63,21 @@ func ExcludeInteractiveOnly(all []fantasy.AgentTool) []fantasy.AgentTool {
 // the sandbox FileOp seam in #1083) bound to sb. With a nil sb those entries
 // keep their schemas but fail closed when invoked — there is no
 // host-execution fallback.
-func baseTools(sb *sandbox.Sandbox) []fantasy.AgentTool {
-	return []fantasy.AgentTool{
+//
+// The host-side network tools (web_fetch, download_url, playwright_browser)
+// are bound to egress, the run's network posture (ADR-0126): a sealed run is
+// offered neither web_fetch nor playwright_browser, and download_url refuses
+// every URL but a fleet-download:// handle; an allowlisted run's three tools
+// reach only what the sandbox's egress proxy would.
+func baseTools(sb *sandbox.Sandbox, egress HostEgress) []fantasy.AgentTool {
+	out := []fantasy.AgentTool{
 		NewBashTool(sb),
 		NewViewFileTool(sb),
 		NewWriteFileTool(sb),
 		NewEditFileTool(sb),
 		NewTaskTrackerTool(),
-		NewWebFetchTool(),
-		NewDownloadURLTool(sb),
+		newWebFetchTool(egress.urlPolicy()),
+		NewDownloadURLTool(sb, egress),
 		NewSmartSearchTool(),
 		NewPreviewEmailTool(),
 		NewScheduleTaskTool(),
@@ -86,19 +92,32 @@ func baseTools(sb *sandbox.Sandbox) []fantasy.AgentTool {
 		NewPersonaStudioTool(),
 		NewEnableMCPConnectorsTool(),
 		NewConnectorStudioTool(),
-		NewPlaywrightBrowserTool(),
+		NewPlaywrightBrowserTool(egress),
 		NewSharedFileWriteTool(sb),
 	}
+	if !egress.Sealed() {
+		return out
+	}
+	kept := out[:0]
+	for _, t := range out {
+		switch t.Info().Name {
+		case WebFetchToolName, PlaywrightBrowserToolName:
+			continue
+		}
+		kept = append(kept, t)
+	}
+	return kept
 }
 
 // DefaultTools returns the native roster with every sandbox-bound entry bound
-// to a nil sandbox: the same names and schemas a turn advertises, none of the
-// sandbox-bound ones runnable (they fail closed). No production path uses it —
-// turns build their tools with [NewTurnTools] — but tests here and in
+// to a nil sandbox and open egress: the same names and schemas an open turn
+// advertises, none of the sandbox-bound ones runnable (they fail closed). No
+// production path uses it — turns build their tools with [NewTurnTools] —
+// but tests here and in
 // internal/agent need the roster without a sandbox, and a cross-package test
 // helper has to be exported.
 func DefaultTools() []fantasy.AgentTool {
-	return baseTools(nil)
+	return baseTools(nil, OpenHostEgress())
 }
 
 // NewTurnTools constructs the per-turn tool bundle, with bash and
@@ -114,8 +133,10 @@ func DefaultTools() []fantasy.AgentTool {
 // browserbaseKey unseals the running user's Browserbase connector credential and
 // is nil unless one is genuinely reachable for this turn; a non-nil value is what
 // registers browserbase_live_view, with the host env key as the fallback.
-func NewTurnTools(sb *sandbox.Sandbox, browserbaseKey BrowserbaseKeyFunc) TurnTools {
-	turn := baseTools(sb)
+// egress is the turn's network posture, from the same inputs as its sandbox
+// ([HostEgressFor]); the host-side network tools follow it.
+func NewTurnTools(sb *sandbox.Sandbox, browserbaseKey BrowserbaseKeyFunc, egress HostEgress) TurnTools {
+	turn := baseTools(sb, egress)
 	if t := NewBrowserbaseLiveViewTool(browserbaseKey); t != nil {
 		turn = append(turn, t)
 	}

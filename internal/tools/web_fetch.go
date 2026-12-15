@@ -54,9 +54,9 @@ type webFetchTool struct {
 	client      *http.Client
 	rateLimiter *rateLimiter
 	// allowURL, when non-nil, is the egress policy this instance must honor
-	// (NewWebFetchToolForHosts): the first URL and every redirect hop are
-	// refused when it returns an error. nil = no policy beyond the SSRF guard
-	// (the interactive default).
+	// (HostEgress.CheckURL in an allowlisted run): the first URL and every
+	// redirect hop are refused when it returns an error. nil = no policy
+	// beyond the SSRF guard (open egress).
 	allowURL func(u *neturl.URL) error
 }
 
@@ -157,17 +157,19 @@ func FetchURLForContext(ctx context.Context, url string) (string, error) {
 	return content, nil
 }
 
-// NewWebFetchTool returns web_fetch with no host policy beyond the SSRF guard
-// (interactive chat, and scheduled runs whose sandbox egress is open).
+// NewWebFetchTool returns web_fetch with no host policy beyond the SSRF guard:
+// the open-egress instance. A turn's roster builds web_fetch from the turn's
+// HostEgress instead (baseTools), which omits it when the run is sealed.
 func NewWebFetchTool() fantasy.AgentTool {
 	return newWebFetchTool(nil)
 }
 
 // NewWebFetchToolForHosts is web_fetch held to an egress host allowlist (the
 // fleet-wide allowlisted network mode's list, same entry syntax: exact hosts
-// and "*."-prefixed wildcards). web_fetch runs HOST-side, outside the
-// sandbox's egress proxy, so without this a scheduled run in allowlisted mode
-// could fetch any public host through it. The request URL and every redirect
+// and "*."-prefixed wildcards): the instance an allowlisted run's roster
+// gets. web_fetch runs HOST-side, outside the sandbox's egress proxy, so
+// without this a run in allowlisted mode could fetch any public host through
+// it. The request URL and every redirect
 // hop must match; an empty allowlist refuses everything. The SSRF guard still
 // applies underneath.
 func NewWebFetchToolForHosts(allowlist []string) fantasy.AgentTool {

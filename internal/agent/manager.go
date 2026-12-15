@@ -1496,6 +1496,17 @@ func (m *Manager) OpenApprovalMCPScope(ctx context.Context, selection agentcore.
 // approved-bash execution path (runStagedBash).
 func (m *Manager) SandboxPool() *sandbox.Pool { return m.sandboxPool }
 
+// TurnHostEgress is the network posture of an interactive turn's HOST-side
+// network tools (web_fetch, download_url, playwright_browser), from the same
+// inputs as its sandbox (takeTurnSandboxFrom): lockdown is the conversation's
+// Lockdown mode, and the fleet-wide mode and allowlist come from the pool. A
+// staged call that runs after approval uses it too, with the conversation's
+// lockdown as it is when the call runs (ADR-0126).
+func (m *Manager) TurnHostEgress(lockdown bool) tools.HostEgress {
+	mode, allowlist := m.sandboxPool.EgressDefault()
+	return tools.HostEgressFor(lockdown, mode, allowlist)
+}
+
 // Close releases MCP subprocesses and reaps any pooled sandboxes.
 func (m *Manager) Close() error {
 	if m.sandboxPool != nil {
@@ -2071,7 +2082,10 @@ func (m *Manager) RunTurn(ctx context.Context, in TurnInput, sink EventSink) (*T
 			PersonaPolicy: m.personaPolicy(persona),
 		})
 	}
-	turnTools := tools.NewTurnTools(sb, m.browserbaseKeyFunc(ctx, in.UserEmail, in.OptionalMCPServersEnabled))
+	// The host-side network tools follow the same posture as the turn's
+	// sandbox (takeTurnSandbox): a Lockdown conversation or fleet-wide
+	// lockdown seals them, allowlisted mode holds them to the allowlist.
+	turnTools := tools.NewTurnTools(sb, m.browserbaseKeyFunc(ctx, in.UserEmail, in.OptionalMCPServersEnabled), m.TurnHostEgress(in.Lockdown))
 	turnTools.Tools = filterNativeToolsByOptIn(turnTools.Tools, in.OptionalMCPServersEnabled)
 	enableConnectorsWired := enableConnectorsWiredForTurn(ctx, in)
 	if !enableConnectorsWired {

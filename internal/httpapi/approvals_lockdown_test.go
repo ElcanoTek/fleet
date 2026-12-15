@@ -280,3 +280,48 @@ func TestStagedBashLockdownResolution(t *testing.T) {
 		})
 	}
 }
+
+// TestRunStagedPlaywrightBrowserHonorsLockdown: an approved playwright_browser
+// card runs under the conversation's network posture as it is when the card
+// is approved, like approved bash. The browser runs host-side, so before this
+// an Approve click on a Lockdown conversation's card opened a browser with
+// internet access. The refusal comes before any browser starts.
+func TestRunStagedPlaywrightBrowserHonorsLockdown(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name         string
+		convLockdown bool
+		lockdownOnly bool
+		missingConv  bool
+		want         string
+	}{
+		{name: "lockdown conversation", convLockdown: true, want: "no network access"},
+		{name: "LockdownOnly server", lockdownOnly: true, want: "no network access"},
+		{name: "unresolvable conversation fails closed", missingConv: true, want: "not found"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			st := newFakeChatStore()
+			approval := &store.Approval{
+				UserEmail:      "u@x.com",
+				ConversationID: "conv-missing",
+				ToolName:       "playwright_browser",
+				ArgsJSON:       `{"action":"run","url":"https://example.com/","steps":[{"action":"click","selector":"#go"}]}`,
+			}
+			if !tc.missingConv {
+				conv, err := st.CreateConversation(context.Background(), "u@x.com", "t", "p", "", tc.convLockdown)
+				if err != nil {
+					t.Fatalf("CreateConversation: %v", err)
+				}
+				approval.ConversationID = conv.ID
+			}
+			srv := New(&config.Config{LockdownOnly: tc.lockdownOnly}, &fakeEngine{}, st)
+			_, err := srv.runStagedPlaywrightBrowser(context.Background(), approval)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("err = %v, want it to contain %q", err, tc.want)
+			}
+		})
+	}
+}

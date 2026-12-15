@@ -22,7 +22,7 @@ func TestPlaywrightBrowserAcceptsItsAliases(t *testing.T) {
 		"": "URL must use https://", "snapshot": "browser session not found",
 	}
 	for action, want := range cases {
-		_, err := RunPlaywrightBrowserForApproval(ctx, PlaywrightBrowserContext{}, PlaywrightBrowserParams{
+		_, err := RunPlaywrightBrowserForApproval(ctx, PlaywrightBrowserContext{}, OpenHostEgress(), PlaywrightBrowserParams{
 			Action: action, URL: "http://a.example.com/", SessionID: "no-such-session",
 			Steps: []playwrightrunner.Step{{Action: "click", Selector: "#go"}},
 		})
@@ -30,7 +30,7 @@ func TestPlaywrightBrowserAcceptsItsAliases(t *testing.T) {
 			t.Errorf("action %q: err = %v, want it to reach the action (%q)", action, err, want)
 		}
 	}
-	if _, err := RunPlaywrightBrowserForApproval(ctx, PlaywrightBrowserContext{}, PlaywrightBrowserParams{Action: "teleport"}); err == nil || !strings.Contains(err.Error(), "unsupported playwright_browser action") {
+	if _, err := RunPlaywrightBrowserForApproval(ctx, PlaywrightBrowserContext{}, OpenHostEgress(), PlaywrightBrowserParams{Action: "teleport"}); err == nil || !strings.Contains(err.Error(), "unsupported playwright_browser action") {
 		t.Errorf("an unknown action: err = %v, want unsupported", err)
 	}
 }

@@ -605,7 +605,20 @@ func (s *Server) runStagedPlaywrightBrowser(ctx context.Context, approval *store
 		conv, _ = s.getOwnedOrMultiplayerConversation(ctx, approval.UserEmail, approval.ConversationID)
 	}
 	pctx := s.newPlaywrightBrowserContext(conv, approval.UserEmail)
-	return tools.RunPlaywrightBrowserForApproval(ctx, pctx, params)
+	// The browser runs host-side, outside the sandbox, so it follows the
+	// conversation's network posture as it is now, like approved bash does
+	// (takeApprovalSandbox): an Approve click cannot lift a Lockdown seal or
+	// the fleet-wide allowlist (ADR-0126).
+	lockdown, err := s.stagedBashLockdown(ctx, approval)
+	if err != nil {
+		return "", err
+	}
+	var mode string
+	var allowlist []string
+	if s.agent != nil {
+		mode, allowlist = s.agent.SandboxPool().EgressDefault()
+	}
+	return tools.RunPlaywrightBrowserForApproval(ctx, pctx, tools.HostEgressFor(lockdown, mode, allowlist), params)
 }
 
 func (s *Server) runStagedConnectorStudio(ctx context.Context, approval *store.Approval) (string, error) {

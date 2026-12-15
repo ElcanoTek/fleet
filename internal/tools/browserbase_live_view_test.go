@@ -59,7 +59,7 @@ func TestBrowserbaseLiveViewNotRegisteredWithoutKey(t *testing.T) {
 	if tool := NewBrowserbaseLiveViewTool(nil); tool != nil {
 		t.Fatal("no env key and no connector: the tool must not be registered")
 	}
-	if hasLiveViewTool(NewTurnTools(nil, nil).Tools) {
+	if hasLiveViewTool(NewTurnTools(nil, nil, OpenHostEgress()).Tools) {
 		t.Error("the per-turn roster must omit the tool when no key is reachable")
 	}
 
@@ -71,7 +71,7 @@ func TestBrowserbaseLiveViewNotRegisteredWithoutKey(t *testing.T) {
 	if got := tool.Info().Name; got != "browserbase_live_view" {
 		t.Errorf("tool name = %q", got)
 	}
-	turn := NewTurnTools(nil, nil).Tools
+	turn := NewTurnTools(nil, nil, OpenHostEgress()).Tools
 	if !hasLiveViewTool(turn) {
 		t.Error("the per-turn roster must include the tool when a key is reachable")
 	}

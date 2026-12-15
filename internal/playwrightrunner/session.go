@@ -59,6 +59,9 @@ type SessionStartRequest struct {
 	Steps       []Step
 	Credentials Credentials
 	InspectDOM  bool
+	// HostPolicy, when set, holds every connection the session's browser
+	// opens to the starting run's network posture (see HostPolicy).
+	HostPolicy HostPolicy
 }
 
 // SessionInfo summarizes a live Co-Piloted browser session.
@@ -115,7 +118,8 @@ type LiveSession struct {
 	stdin       io.WriteCloser
 	cancel      context.CancelFunc
 	closeProxy  func()
-	refused     *proxyRefusals // what the session's guard proxy refused
+	refused     *proxyRefusals  // what the session's guard proxy refused
+	hosts       *hostPolicyGate // the network posture the guard proxy enforces
 	cmd         *exec.Cmd
 }
 
@@ -215,7 +219,8 @@ func (m *SessionManager) StartSession(ctx context.Context, req SessionStartReque
 
 	sessCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	refused := &proxyRefusals{}
-	proxyAddr, closeProxy, err := startSSRFGuardProxy(sessCtx, DialContext, refused)
+	hosts := newHostPolicyGate(req.HostPolicy)
+	proxyAddr, closeProxy, err := startSSRFGuardProxy(sessCtx, hosts.dial(DialContext), refused)
 	if err != nil {
 		cancel()
 		return nil, fmt.Errorf("start SSRF guard proxy: %w", err)
@@ -244,6 +249,7 @@ func (m *SessionManager) StartSession(ctx context.Context, req SessionStartReque
 		cancel:      cancel,
 		closeProxy:  closeProxy,
 		refused:     refused,
+		hosts:       hosts,
 		cmd:         cmd,
 	}
 
@@ -425,6 +431,17 @@ func (s *LiveSession) UpdateCredentials(creds Credentials) {
 		s.credentials.StorageState = creds.StorageState
 	}
 	s.mu.Unlock()
+}
+
+// RestrictHosts holds the session's browser to p from now on: every
+// connection it opens, the user's own input in the live view included. A call
+// made under a restricted network posture applies it before driving a session
+// that may have been started under another (by connector_studio, say). A nil
+// p changes nothing: a session is never loosened.
+func (s *LiveSession) RestrictHosts(p HostPolicy) {
+	if s.hosts != nil {
+		s.hosts.set(p)
+	}
 }
 
 func (s *LiveSession) RunSteps(ctx context.Context, steps []Step, inspectDOM bool, exportState bool) (*RunResult, error) {

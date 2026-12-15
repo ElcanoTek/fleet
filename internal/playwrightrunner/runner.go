@@ -81,6 +81,9 @@ type RunRequest struct {
 	InspectDOM     bool           `json:"inspect_dom,omitempty"`
 	ExportState    bool           `json:"export_state,omitempty"`
 	Timeout        time.Duration  `json:"-"`
+	// HostPolicy, when set, holds every connection the browser opens to the
+	// run's network posture (see HostPolicy).
+	HostPolicy HostPolicy `json:"-"`
 }
 
 // DOMElement summarizes an interactive element or table discovered on the page.
@@ -355,7 +358,7 @@ func Run(ctx context.Context, req RunRequest) (*RunResult, error) {
 	}
 
 	refused := &proxyRefusals{}
-	proxyAddr, closeProxy, err := startSSRFGuardProxy(runCtx, DialContext, refused)
+	proxyAddr, closeProxy, err := startSSRFGuardProxy(runCtx, newHostPolicyGate(req.HostPolicy).dial(DialContext), refused)
 	if err != nil {
 		return nil, fmt.Errorf("start SSRF guard proxy: %w", err)
 	}
@@ -525,6 +528,7 @@ type proxyRefusal struct {
 	host    string // host:port as the browser asked for it
 	blocked bool   // the guard refused the address; false means the dial failed
 	reason  string // why the dial failed, in words (dialFailureReason)
+	policy  string // the run's HostPolicy refused it, and why
 }
 
 const maxProxyRefusals = 32
@@ -542,7 +546,7 @@ func (p *proxyRefusals) add(host string, err error) {
 			break
 		}
 	}
-	p.list = append(p.list, proxyRefusal{seq: p.seq, host: host, blocked: errors.Is(err, errBlockedAddress), reason: dialFailureReason(err)})
+	p.list = append(p.list, proxyRefusal{seq: p.seq, host: host, blocked: errors.Is(err, errBlockedAddress), reason: dialFailureReason(err), policy: hostPolicyRefusal(err)})
 	if len(p.list) > maxProxyRefusals {
 		p.list = p.list[len(p.list)-maxProxyRefusals:]
 	}
@@ -637,6 +641,9 @@ func proxyHostPort(host, scheme string) string {
 }
 
 func (r proxyRefusal) describe() string {
+	if r.policy != "" {
+		return r.policy
+	}
 	if r.blocked {
 		hostOnly, _, _ := net.SplitHostPort(r.host)
 		if net.ParseIP(hostOnly) != nil {
@@ -675,8 +682,8 @@ func dialFailureReason(err error) string {
 // guardRefusalResponse is the status and body the proxy answers a refused
 // upstream with; a plain-HTTP page shows the body to the reader.
 func guardRefusalResponse(host string, err error) (int, string) {
-	r := proxyRefusal{host: host, blocked: errors.Is(err, errBlockedAddress), reason: dialFailureReason(err)}
-	if r.blocked {
+	r := proxyRefusal{host: host, blocked: errors.Is(err, errBlockedAddress), reason: dialFailureReason(err), policy: hostPolicyRefusal(err)}
+	if r.blocked || r.policy != "" {
 		return http.StatusForbidden, "Blocked by Fleet: " + r.describe() + "."
 	}
 	return http.StatusBadGateway, r.describe() + "."

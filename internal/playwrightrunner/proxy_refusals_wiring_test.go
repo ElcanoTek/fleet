@@ -4,6 +4,7 @@ package playwrightrunner
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -62,6 +63,33 @@ func TestRefusedTunnelErrorsNameTheHostEndToEnd(t *testing.T) {
 	}
 
 	info, err := NewSessionManager().StartSession(ctx, SessionStartRequest{OwnerEmail: "alice@example.com", URL: "https://127.0.0.1:9/"})
+	if err == nil {
+		t.Fatalf("StartSession succeeded (%s), want the refused tunnel", info.ID)
+	}
+	if !strings.HasPrefix(err.Error(), want) {
+		t.Errorf("StartSession error = %v\nwant it to start with %q", err, want)
+	}
+}
+
+// TestHostPolicyRefusalsEndToEnd: Run and a live session start both pass
+// their HostPolicy to the guard proxy, so the browser's refused tunnel comes
+// back naming the policy's reason. Dropping HostPolicy from either path
+// fails it (the stub's request would then go on to the SSRF guard's dial).
+func TestHostPolicyRefusalsEndToEnd(t *testing.T) {
+	stubBrowserWorker(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	policy := func(hostport string) error {
+		return errors.New(hostport + " refused: the host is not on this deployment's network allowlist")
+	}
+	const want = "Page.goto: net::ERR_TUNNEL_CONNECTION_FAILED at https://unlisted.example.net/ (unlisted.example.net:443 refused: the host is not on this deployment's network allowlist)\nCall log:"
+
+	_, err := Run(ctx, RunRequest{URL: "https://unlisted.example.net/", HostPolicy: policy})
+	if err == nil || !strings.HasPrefix(err.Error(), want) {
+		t.Errorf("Run error = %v\nwant it to start with %q", err, want)
+	}
+
+	info, err := NewSessionManager().StartSession(ctx, SessionStartRequest{OwnerEmail: "alice@example.com", URL: "https://unlisted.example.net/", HostPolicy: policy})
 	if err == nil {
 		t.Fatalf("StartSession succeeded (%s), want the refused tunnel", info.ID)
 	}
