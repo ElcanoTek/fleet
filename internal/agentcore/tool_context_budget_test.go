@@ -1,10 +1,16 @@
 package agentcore
 
 import (
+	"bytes"
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/crc32"
+	"image"
+	"image/color"
+	"image/png"
 	"math"
 	"strings"
 	"sync"
@@ -493,5 +499,94 @@ func TestInnerReducerRunningTotalMatchesFreshEstimate(t *testing.T) {
 	n, unchanged := compactOldToolResults(msgs, toolNames, remaining, remaining+1, innerResultEvictedBytes)
 	if n != 0 || unchanged != remaining {
 		t.Fatalf("no-op pass drifted the total: n=%d total %d -> %d", n, remaining, unchanged)
+	}
+}
+
+// makeLargePNG builds a valid PNG of dimensions w x h padded with an ancillary
+// chunk to at least minBytes, reproducing multi-megabyte Retina screenshots
+// (up to loadImageAttachments' 8 MiB limit) without slow pixel compression.
+func makeLargePNG(t *testing.T, w, h, minBytes int) []byte {
+	t.Helper()
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	img.SetRGBA(0, 0, color.RGBA{R: 12, G: 34, B: 56, A: 255})
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatalf("png.Encode: %v", err)
+	}
+	raw := buf.Bytes()
+	if len(raw) >= minBytes {
+		return raw
+	}
+	const iendLen = 12
+	padLen := minBytes - len(raw)
+	var out bytes.Buffer
+	out.Write(raw[:len(raw)-iendLen])
+	chunkType := []byte("tEXt")
+	payload := append([]byte("comment\x00"), bytes.Repeat([]byte("x"), padLen)...)
+	_ = binary.Write(&out, binary.BigEndian, uint32(len(payload)))
+	out.Write(chunkType)
+	out.Write(payload)
+	crc := crc32.NewIEEE()
+	_, _ = crc.Write(chunkType)
+	_, _ = crc.Write(payload)
+	_ = binary.Write(&out, binary.BigEndian, crc.Sum32())
+	out.Write(raw[len(raw)-iendLen:])
+	return out.Bytes()
+}
+
+// TestImageFilePartDoesNotOverflowContextBudget reproduces the production
+// failure where a single 2.7 MB PNG screenshot (well within the 8 MiB upload
+// limit) was counted as ~944K base64 text tokens, tripping
+// ErrInnerContextBudgetExceeded on a 1,048,576-token vision model while PDFs
+// continue to be budgeted by base64 wire size.
+func TestImageFilePartDoesNotOverflowContextBudget(t *testing.T) {
+	pngBytes := makeLargePNG(t, 2560, 1440, 2_700_000)
+
+	imgMsg := fantasy.Message{
+		Role: fantasy.MessageRoleUser,
+		Content: []fantasy.MessagePart{
+			fantasy.TextPart{Text: "check this screenshot"},
+			fantasy.FilePart{Filename: "image.png", MediaType: "image/png", Data: pngBytes},
+		},
+	}
+	imgTokens := estimateModelMessagesTokens([]fantasy.Message{imgMsg})
+	if imgTokens < mediaCacheTokens || imgTokens > 6000 {
+		t.Fatalf("2.7 MB 2560x1440 PNG estimated at %d tokens, want vision tile range [%d, 6000]", imgTokens, mediaCacheTokens)
+	}
+
+	// Unrecognized raster format (e.g. WebP) falls back to bounded vision tiles.
+	webpMsg := fantasy.Message{
+		Role: fantasy.MessageRoleUser,
+		Content: []fantasy.MessagePart{
+			fantasy.FilePart{Filename: "shot.webp", MediaType: "image/webp", Data: make([]byte, 3_000_000)},
+		},
+	}
+	if webpTokens := estimateModelMessagesTokens([]fantasy.Message{webpMsg}); webpTokens < mediaCacheTokens || webpTokens > 6000 {
+		t.Fatalf("3 MB WebP estimated at %d tokens, want bounded vision fallback [%d, 6000]", webpTokens, mediaCacheTokens)
+	}
+
+	// Non-image FilePart (PDF) still budgets full base64 wire expansion.
+	pdfMsg := fantasy.Message{
+		Role: fantasy.MessageRoleUser,
+		Content: []fantasy.MessagePart{
+			fantasy.FilePart{Filename: "report.pdf", MediaType: "application/pdf", Data: make([]byte, 600_000)},
+		},
+	}
+	if pdfTokens := estimateModelMessagesTokens([]fantasy.Message{pdfMsg}); pdfTokens < 150_000 {
+		t.Fatalf("600 KB PDF estimated at %d tokens, want base64 wire estimate >= 150000", pdfTokens)
+	}
+
+	// End-to-end modelContextBudgetStep on a default-window model must succeed with a 2.7 MB screenshot.
+	step := modelContextBudgetStep(
+		modelContextPrefixBudget{systemTokens: 12_000, toolTokens: 8_000, systemPrompt: "sys"},
+		16_384,
+		nil,
+	)
+	_, _, err := step(context.Background(), fantasy.PrepareStepFunctionOptions{
+		Model:    &successiveToolBudgetModel{slug: "nvidia/nemotron-3.5-super-vl"},
+		Messages: []fantasy.Message{fantasy.NewSystemMessage("sys"), imgMsg},
+	})
+	if err != nil {
+		t.Fatalf("modelContextBudgetStep rejected 2.7 MB screenshot: %v", err)
 	}
 }

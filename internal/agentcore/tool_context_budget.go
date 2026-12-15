@@ -1,12 +1,19 @@
 package agentcore
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image"
 	"strconv"
 	"strings"
+
+	// Register stdlib raster header decoders for image.DecodeConfig.
+	_ "image/gif"
+	_ "image/jpeg"
+	_ "image/png"
 
 	"charm.land/fantasy"
 	"charm.land/fantasy/providers/anthropic"
@@ -28,6 +35,20 @@ const (
 	innerInputEvictedBytes        = 512
 	messageFramingTokens          = 4
 	partFramingTokens             = 2
+
+	// Multimodal providers downscale raster images into bounded vision tiles
+	// (OpenAI/xAI fit within 2048x2048 at 512px tiles, 85 + 170/tile; Anthropic
+	// fits within 1568px, ~1600 max; Gemini bills ~258/tile) rather than
+	// tokenizing raw base64 bytes as text. Using 258 tokens per 512px tile
+	// inside a 2048x2048 box (floored at mediaCacheTokens, max 16 tiles = 4213
+	// tokens) conservatively upper-bounds all three families without treating a
+	// 2.7 MB screenshot (within the 8 MiB upload limit) as ~944K text tokens.
+	visionMaxBoxPx            = 2048
+	visionTilePx              = 512
+	visionBaseTokens          = 85
+	visionTokensPerTile       = 258
+	visionMaxTilesPerSide     = visionMaxBoxPx / visionTilePx
+	visionFallbackImageTokens = visionBaseTokens + visionMaxTilesPerSide*visionMaxTilesPerSide*visionTokensPerTile
 )
 
 // ErrInnerContextBudgetExceeded prevents a provider request when system prompt,
@@ -273,14 +294,46 @@ func estimateModelMessagesTokens(messages []fantasy.Message) int {
 				continue
 			}
 			if p, ok := fantasy.AsMessagePart[fantasy.FilePart](part); ok {
-				// Providers encode binary files as base64 on the wire. Account for
-				// that expansion rather than treating raw bytes as prompt bytes.
-				encodedDataBytes := ((len(p.Data) + 2) / 3) * 4
-				total += estimatedTokensForBytes(len(p.Filename) + encodedDataBytes + len(p.MediaType))
+				total += estimateFilePartTokens(p)
 			}
 		}
 	}
 	return total
+}
+
+func estimateFilePartTokens(p fantasy.FilePart) int {
+	metaTokens := estimatedTokensForBytes(len(p.Filename) + len(p.MediaType))
+	mt := strings.ToLower(strings.TrimSpace(p.MediaType))
+	if strings.HasPrefix(mt, "image/") && mt != "image/svg+xml" {
+		return metaTokens + estimateVisionImageTokens(p.Data)
+	}
+	// Non-image binary files (such as PDFs or audio) are budgeted at their
+	// base64 wire expansion.
+	encodedDataBytes := ((len(p.Data) + 2) / 3) * 4
+	return estimatedTokensForBytes(len(p.Filename) + encodedDataBytes + len(p.MediaType))
+}
+
+func estimateVisionImageTokens(data []byte) int {
+	if len(data) == 0 {
+		return mediaCacheTokens
+	}
+	cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil || cfg.Width <= 0 || cfg.Height <= 0 {
+		return visionFallbackImageTokens
+	}
+	w, h := cfg.Width, cfg.Height
+	if w > visionMaxBoxPx || h > visionMaxBoxPx {
+		if w >= h {
+			h = max(1, (h*visionMaxBoxPx)/w)
+			w = visionMaxBoxPx
+		} else {
+			w = max(1, (w*visionMaxBoxPx)/h)
+			h = visionMaxBoxPx
+		}
+	}
+	tilesX := min(visionMaxTilesPerSide, (w+visionTilePx-1)/visionTilePx)
+	tilesY := min(visionMaxTilesPerSide, (h+visionTilePx-1)/visionTilePx)
+	return max(mediaCacheTokens, visionBaseTokens+tilesX*tilesY*visionTokensPerTile)
 }
 
 // Fantasy prepends WithSystemPrompt to PrepareStep.Options.Messages. Reserve
