@@ -109,6 +109,19 @@ export function ModelMixChart({
   }
   // Nothing recorded in the range: the table below says so.
   if (!recorded) return null;
+  // Usage, but not split by model: the report answers another question (the
+  // browser gateway once dropped split=model). There is nothing to stack, and
+  // saying no tokens were recorded would be false.
+  if (report.split !== "model") {
+    return (
+      <div className="model-mix" data-testid="model-mix">
+        {controls}
+        <div className="table-error" role="alert" data-testid="model-mix-unsplit">
+          {tr("Could not load model usage: the report is not split by model.")}
+        </div>
+      </div>
+    );
+  }
 
   const values = columns.map((c) => c.total);
   const peak = Math.max(0, ...values.map((v) => v ?? 0));

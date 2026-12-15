@@ -5681,6 +5681,7 @@
   "Each column stacks the credits of up to five billed models, those that cost the most in this range. The other billed models are grouped as Other. Included models count 0 credits, and models with no price data are left out.": "Cada coluna empilha os créditos de até cinco modelos faturados, os que mais custaram neste intervalo. Os restantes modelos faturados são agrupados em Outros. Os modelos incluídos contam 0 créditos e os modelos sem dados de preços não são mostrados.",
   "No billed model spent credits in this range.": "Nenhum modelo faturado gastou créditos neste intervalo.",
   "No tokens were recorded in this range.": "Não foram registados tokens neste intervalo.",
+  "Could not load model usage: the report is not split by model.": "Não foi possível carregar a utilização de modelos: o relatório não está repartido por modelo.",
   "{0} person": "{0} pessoa",
   "{0} present (deep run skipped)": "{0} presente (verificação aprofundada omitida)",
   "{0} prompt · {1} completion": "{0} do prompt · {1} da resposta",
