@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"time"
 
 	"github.com/ElcanoTek/fleet/internal/logging"
 	"github.com/ElcanoTek/fleet/internal/pgtext"
@@ -184,6 +185,45 @@ func (db *Database) RecordTriggerEventTx(ctx context.Context, tx *sql.Tx, ev *mo
 	if err == sql.ErrNoRows {
 		// Conflict: the event was already recorded — a duplicate delivery.
 		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// RecordWebhookDeliveryTx records a signed webhook delivery inside tx, already
+// linked to the run it starts (ev.RunID), as the replay ledger of
+// POST /triggers/{slug}. It is RecordTriggerEventTx with a window: a key
+// recorded less than window ago is a replay (recorded=false, nothing written),
+// while a key recorded longer ago is a new delivery and its row is taken over
+// (run_id and created_at replaced), so a sender that legitimately posts the
+// same signed body again after the window is served instead of being refused
+// forever. A body-only HMAC carries no timestamp or nonce, so time is the only
+// thing that tells a repeat from a replay (webhooks.ReplayWindow).
+//
+// The concurrency contract is RecordTriggerEventTx's: a concurrent record of
+// the same key waits for tx, then records if tx rolled back or reports
+// recorded=false if tx committed (the committed row is inside the window).
+func (db *Database) RecordWebhookDeliveryTx(ctx context.Context, tx *sql.Tx, ev *models.TriggerEvent, window time.Duration) (bool, error) {
+	if ev.ID == uuid.Nil {
+		ev.ID = uuid.New()
+	}
+	var runID uuid.NullUUID
+	if ev.RunID != nil {
+		runID = uuid.NullUUID{UUID: *ev.RunID, Valid: true}
+	}
+	row := tx.QueryRowContext(ctx, `
+		INSERT INTO trigger_events (id, trigger_id, idempotency_key, run_id)
+		VALUES ($1, $2, $3, $4)
+		ON CONFLICT (trigger_id, idempotency_key) DO UPDATE
+		   SET run_id = EXCLUDED.run_id, created_at = now()
+		 WHERE trigger_events.created_at < now() - $5::bigint * interval '1 microsecond'
+		RETURNING id, created_at`,
+		ev.ID, ev.TriggerID, ev.IdempotencyKey, runID, window.Microseconds())
+	err := row.Scan(&ev.ID, &ev.CreatedAt)
+	if err == sql.ErrNoRows {
+		return false, nil // recorded within the window: a replay
 	}
 	if err != nil {
 		return false, err

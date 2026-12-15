@@ -79,7 +79,7 @@ func TestTriggerCRUDAndSpawn(t *testing.T) {
 	}
 
 	// SpawnWebhookRun clones the template into a fresh claimable run.
-	runID, err := store.SpawnWebhookRun(ctx, trig, "rendered prompt")
+	runID, _, err := store.SpawnWebhookRun(ctx, trig, "rendered prompt", "")
 	if err != nil {
 		t.Fatalf("spawn: %v", err)
 	}
@@ -104,7 +104,7 @@ func TestTriggerCRUDAndSpawn(t *testing.T) {
 	}
 
 	// Empty rendered prompt falls back to the template task's own prompt.
-	fallbackID, err := store.SpawnWebhookRun(ctx, trig, "")
+	fallbackID, _, err := store.SpawnWebhookRun(ctx, trig, "", "")
 	if err != nil {
 		t.Fatalf("spawn fallback: %v", err)
 	}
@@ -326,7 +326,7 @@ func TestSpawnWebhookRun_PreservesConnectorBehavior(t *testing.T) {
 	task := seedTemplateTask(t, store, mcp, cred)
 	trig := &models.TaskTrigger{TaskID: task.ID}
 
-	runID, err := store.SpawnWebhookRun(context.Background(), trig, "prompt")
+	runID, _, err := store.SpawnWebhookRun(context.Background(), trig, "prompt", "")
 	if err != nil {
 		t.Fatalf("SpawnWebhookRun: %v", err)
 	}
@@ -360,7 +360,7 @@ func TestSpawnTriggerRun_CarriesRunIfGate(t *testing.T) {
 	}
 	trig := &models.TaskTrigger{TaskID: template.ID}
 
-	runID, err := store.SpawnWebhookRun(context.Background(), trig, "prompt")
+	runID, _, err := store.SpawnWebhookRun(context.Background(), trig, "prompt", "")
 	if err != nil {
 		t.Fatalf("SpawnWebhookRun: %v", err)
 	}
@@ -376,5 +376,73 @@ func TestSpawnTriggerRun_CarriesRunIfGate(t *testing.T) {
 	}
 	if run.ScheduledFor == nil {
 		t.Error("gated spawned run must have scheduled_for set so the scheduler evaluates its gate")
+	}
+}
+
+// TestSpawnWebhookRun_ReplayLedger pins the replay ledger of a signed webhook
+// delivery: the first delivery of a key creates a run and records it, a
+// repeat inside webhooks.ReplayWindow is a duplicate that creates nothing,
+// the same key on another trigger is its own delivery, a repeat after the
+// window is a new delivery (the row is taken over and names the new run),
+// and an empty key (a webhook-key caller) is never recorded.
+func TestSpawnWebhookRun_ReplayLedger(t *testing.T) {
+	t.Parallel()
+
+	store, _ := newTestStore(t)
+	ctx := context.Background()
+
+	newTrigger := func(slug string) *models.TaskTrigger {
+		template := models.NewTask(models.TaskCreate{Prompt: "template", TriggerType: models.TriggerTypeWebhook})
+		if _, err := store.AddTask(template); err != nil {
+			t.Fatalf("add template: %v", err)
+		}
+		trig := &models.TaskTrigger{ID: uuid.New(), TaskID: template.ID, Slug: slug, Secret: "secret-value-at-least-32-bytes-long!"}
+		if err := store.CreateTrigger(ctx, trig); err != nil {
+			t.Fatalf("create trigger: %v", err)
+		}
+		return trig
+	}
+	trig, other := newTrigger("ledger-hook"), newTrigger("ledger-other")
+	const key = "body:0123"
+
+	first, dup, err := store.SpawnWebhookRun(ctx, trig, "p", key)
+	if err != nil || dup || first == uuid.Nil {
+		t.Fatalf("first delivery: run=%v duplicate=%v err=%v", first, dup, err)
+	}
+	if ev, err := store.GetTriggerEventByKey(ctx, trig.ID, key); err != nil || ev.RunID == nil || *ev.RunID != first {
+		t.Fatalf("ledger row after first delivery: %+v, %v; want run %v", ev, err, first)
+	}
+
+	replay, dup, err := store.SpawnWebhookRun(ctx, trig, "p", key)
+	if err != nil || !dup || replay != uuid.Nil {
+		t.Fatalf("replay within window: run=%v duplicate=%v err=%v, want duplicate", replay, dup, err)
+	}
+
+	if id, dup, err := store.SpawnWebhookRun(ctx, other, "p", key); err != nil || dup || id == uuid.Nil {
+		t.Fatalf("same key on another trigger: run=%v duplicate=%v err=%v, want a new run", id, dup, err)
+	}
+
+	// Age the recorded delivery past the window: the next one is new.
+	if _, err := store.DB().Conn().ExecContext(ctx,
+		`UPDATE trigger_events SET created_at = now() - interval '25 hours' WHERE trigger_id = $1 AND idempotency_key = $2`,
+		trig.ID, key); err != nil {
+		t.Fatalf("age ledger row: %v", err)
+	}
+	later, dup, err := store.SpawnWebhookRun(ctx, trig, "p", key)
+	if err != nil || dup || later == uuid.Nil || later == first {
+		t.Fatalf("delivery after window: run=%v duplicate=%v err=%v, want a new run", later, dup, err)
+	}
+	if ev, err := store.GetTriggerEventByKey(ctx, trig.ID, key); err != nil || ev.RunID == nil || *ev.RunID != later {
+		t.Fatalf("ledger row after window: %+v, %v; want run %v", ev, err, later)
+	}
+
+	// No key: two identical spawns are two runs and nothing is recorded.
+	a, _, errA := store.SpawnWebhookRun(ctx, other, "p", "")
+	b, _, errB := store.SpawnWebhookRun(ctx, other, "p", "")
+	if errA != nil || errB != nil || a == b {
+		t.Fatalf("unkeyed spawns: %v %v (%v, %v), want two runs", a, b, errA, errB)
+	}
+	if _, err := store.GetTriggerEventByKey(ctx, other.ID, ""); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("unkeyed spawn recorded a ledger row: %v", err)
 	}
 }

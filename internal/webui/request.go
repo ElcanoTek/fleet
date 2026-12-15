@@ -5,16 +5,18 @@ package webui
 
 import (
 	"encoding/json"
+	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strconv"
 	"strings"
 )
 
-// requestProto is the scheme the browser used: X-Forwarded-Proto (Caddy sets
-// it) or the connection's own.
-func requestProto(r *http.Request) string {
-	if p := r.Header.Get("X-Forwarded-Proto"); p != "" {
+// requestProto is the scheme the browser used: X-Forwarded-Proto when a
+// proxy we trust set it (forwardedByTrustedProxy), else the connection's own.
+func (g *Gateway) requestProto(r *http.Request) string {
+	if p := r.Header.Get("X-Forwarded-Proto"); p != "" && g.forwardedByTrustedProxy(r) {
 		return p
 	}
 	if r.TLS != nil {
@@ -23,22 +25,46 @@ func requestProto(r *http.Request) string {
 	return "http"
 }
 
-// requestHost is X-Forwarded-Host, then Host.
-func requestHost(r *http.Request) string {
-	if h := r.Header.Get("X-Forwarded-Host"); h != "" {
+// requestHost is X-Forwarded-Host when a proxy we trust set it
+// (forwardedByTrustedProxy), else Host.
+func (g *Gateway) requestHost(r *http.Request) string {
+	if h := r.Header.Get("X-Forwarded-Host"); h != "" && g.forwardedByTrustedProxy(r) {
 		return h
 	}
 	return r.Host
 }
 
+// forwardedByTrustedProxy reports whether r's X-Forwarded-* headers can be
+// believed: the TCP peer is loopback (Caddy on the box, the Vite dev server,
+// an SSH tunnel) or one of FLEET_TRUSTED_PROXIES, the same proxies whose
+// X-Forwarded-For names the client. A client that reaches the listener
+// directly sets those headers to whatever it likes, so from any other peer
+// they are ignored and the connection's own Host and scheme are used.
+//
+// Only the no-PublicOrigin paths consult this (local dev, or a deployment
+// that left FLEET_PUBLIC_BASE_URL unset): a configured origin always wins.
+func (g *Gateway) forwardedByTrustedProxy(r *http.Request) bool {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		host = r.RemoteAddr
+	}
+	peer, err := netip.ParseAddr(host)
+	if err != nil {
+		return false
+	}
+	peer = peer.Unmap()
+	return peer.IsLoopback() || g.cfg.TrustedProxies.Trusts(peer)
+}
+
 // redirectURL resolves pathAndQuery against the configured canonical origin,
 // falling back to the forwarded headers only when none is configured (local
 // dev). X-Forwarded-* is client-supplied unless a proxy overwrites it, so it
-// must never pick the redirect host on a deployment that knows its origin.
+// must never pick the redirect host on a deployment that knows its origin,
+// and is read at all only from a trusted proxy (forwardedByTrustedProxy).
 func (g *Gateway) redirectURL(r *http.Request, pathAndQuery string) string {
 	base := g.cfg.PublicOrigin
 	if base == nil {
-		base = &url.URL{Scheme: requestProto(r), Host: requestHost(r)}
+		base = &url.URL{Scheme: g.requestProto(r), Host: g.requestHost(r)}
 	}
 	ref, err := url.Parse(pathAndQuery)
 	if err != nil {
@@ -53,7 +79,7 @@ func (g *Gateway) secureRequest(r *http.Request) bool {
 	if g.cfg.PublicOrigin != nil {
 		return g.cfg.PublicOrigin.Scheme == "https"
 	}
-	return requestProto(r) == "https"
+	return g.requestProto(r) == "https"
 }
 
 // writeJSON writes v with status. JSON-only responses from the gateway itself

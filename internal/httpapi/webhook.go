@@ -2,8 +2,6 @@ package httpapi
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -485,39 +483,31 @@ func (s *Server) abandonWebhookConversation(slug, deliveryKey, token, ownTurnID 
 	return completed, err
 }
 
-// webhookDeliveryKey names one delivery for the per-slug idempotency claim, in
-// order of preference:
+// webhookDeliveryKey names one delivery for the per-slug idempotency claim.
+// It is built only from bytes the verified signature covers
+// (webhooks.ReplayKey), so a captured request replayed with an unsigned header
+// changed is still the same delivery:
 //
-//   - X-GitHub-Delivery — GitHub's per-delivery GUID, kept on redelivery;
-//   - a Slack trigger's payload event_id — the same on every retry of an
-//     Events API event (those carry X-Slack-Retry-Num; their signature and
-//     timestamp change per attempt, so the body hash below would not match);
-//   - otherwise the SHA-256 of the signature header and the body, so the same
-//     signed request delivered twice is one delivery.
+//   - a Slack trigger's payload event_id, which is inside the signed body and
+//     the same on every retry of an Events API event (those carry
+//     X-Slack-Retry-Num with a fresh timestamp and signature, so the request
+//     key below would not match);
+//   - a Slack request with no event_id: its signed timestamp and the body;
+//   - otherwise (a body-only HMAC) the body.
 //
-// The value is hashed so a sender-chosen id has a bounded size in the table.
+// X-GitHub-Delivery is deliberately not used: GitHub does not sign it, so
+// whoever holds one signed request could mint any number of "new" deliveries
+// by changing it (a GitHub Redeliver re-sends the same body, so the body key
+// still recognises it). The value is hashed so a sender-chosen id has a
+// bounded size in the table.
 func webhookDeliveryKey(r *http.Request, body []byte, payload map[string]any, trig clientconfig.WebhookTriggerDef) string {
-	hashed := func(source string, parts ...[]byte) string {
-		h := sha256.New()
-		for i, p := range parts {
-			if i > 0 {
-				h.Write([]byte{0})
-			}
-			h.Write(p)
-		}
-		return source + ":" + hex.EncodeToString(h.Sum(nil))
+	if !trig.UsesSlack() {
+		return webhooks.HMACReplayKey(body)
 	}
-	if id := strings.TrimSpace(r.Header.Get("X-GitHub-Delivery")); id != "" {
-		return hashed("github", []byte(id))
+	if id, _ := payload["event_id"].(string); strings.TrimSpace(id) != "" {
+		return webhooks.ReplayKey("slack", []byte(strings.TrimSpace(id)))
 	}
-	sigHeader := trig.SignatureHeader()
-	if trig.UsesSlack() {
-		if id, _ := payload["event_id"].(string); strings.TrimSpace(id) != "" {
-			return hashed("slack", []byte(strings.TrimSpace(id)))
-		}
-		sigHeader = "X-Slack-Signature"
-	}
-	return hashed("body", []byte(r.Header.Get(sigHeader)), body)
+	return webhooks.ReplayKey("slack-request", []byte(r.Header.Get("X-Slack-Request-Timestamp")), body)
 }
 
 // verifyWebhookSignature reports whether the request carries a valid signature

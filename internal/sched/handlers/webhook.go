@@ -143,10 +143,26 @@ func (h *Handlers) HandleWebhookTrigger(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	runID, err := h.storage.SpawnWebhookRun(r.Context(), trig, prompt)
+	// Replay deduplication (webhooks.ReplayWindow). A signature-authorized
+	// request is keyed on the bytes its HMAC covers, the body, so a captured
+	// request replayed with any unsigned part changed (a delivery-id header,
+	// the signature's "sha256=" prefix or hex case) is still the delivery that
+	// already ran, and spawns nothing. A caller authorized by a slug-scoped
+	// webhook key presents a credential, not a captured signature: it can send
+	// any body it likes, so a body key would not bound it and would only refuse
+	// its deliberate repeats; it is not deduplicated, as before.
+	replayKey := ""
+	if !authorizedByKey {
+		replayKey = webhooks.HMACReplayKey(body)
+	}
+	runID, duplicate, err := h.storage.SpawnWebhookRun(r.Context(), trig, prompt, replayKey)
 	if err != nil {
 		logging.From(r.Context()).Error("webhook trigger enqueue error", "slug", safe.LogSafe(slug), "err", err)
 		writeError(w, http.StatusInternalServerError, "internal error")
+		return
+	}
+	if duplicate {
+		writeJSON(w, r, http.StatusOK, map[string]string{"status": "duplicate"})
 		return
 	}
 

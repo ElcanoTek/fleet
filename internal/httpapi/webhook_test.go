@@ -594,39 +594,78 @@ func TestWebhookDuplicateDeliveryStartsOneConversation(t *testing.T) {
 	}
 }
 
-// Deliveries are told apart by X-GitHub-Delivery: two deliveries of the same
-// body under different ids are two events; the same id repeated is one, even
-// though nothing else identifies it.
-func TestWebhookGitHubDeliveryIDs(t *testing.T) {
+// A captured signed request replayed with an unsigned header changed is the
+// same delivery. The signature covers the body only, so X-GitHub-Delivery, the
+// signature header's spelling ("sha256=" prefix, hex case) and any other
+// header can be varied by whoever holds the request; none of them may make a
+// replay look like a new delivery. A different body is a different delivery.
+func TestWebhookReplayWithMutatedUnsignedHeadersIsDuplicate(t *testing.T) {
 	st := newFakeChatStore()
 	srv := newWebhookServer(t, &fakeEngine{}, st)
 
 	body := []byte(`{"title":"same body"}`)
 	sig := hmacSig("hmac-signing-secret", body)
-	send := func(id string) *httptest.ResponseRecorder {
-		return postWebhook(t, srv, "gh", body, map[string]string{"X-Hub-Signature-256": sig, "X-GitHub-Delivery": id})
+	first := postWebhook(t, srv, "gh", body, map[string]string{"X-Hub-Signature-256": sig, "X-GitHub-Delivery": "11111111-aaaa"})
+	if first.Code != http.StatusAccepted {
+		t.Fatalf("first delivery: status %d, want 202: %s", first.Code, first.Body.String())
 	}
-	a := send("11111111-aaaa")
-	b := send("22222222-bbbb")
-	if a.Code != http.StatusAccepted || b.Code != http.StatusAccepted {
-		t.Fatalf("distinct delivery ids: statuses %d, %d, want 202, 202", a.Code, b.Code)
+	conv, _ := webhookResult(t, first)
+
+	hexSig := strings.TrimPrefix(sig, "sha256=")
+	for name, hdr := range map[string]map[string]string{
+		"new X-GitHub-Delivery":     {"X-Hub-Signature-256": sig, "X-GitHub-Delivery": "22222222-bbbb"},
+		"no X-GitHub-Delivery":      {"X-Hub-Signature-256": sig},
+		"signature without prefix":  {"X-Hub-Signature-256": hexSig, "X-GitHub-Delivery": "33333333-cccc"},
+		"signature in upper case":   {"X-Hub-Signature-256": "sha256=" + strings.ToUpper(hexSig)},
+		"a GitHub Redeliver (same)": {"X-Hub-Signature-256": sig, "X-GitHub-Delivery": "11111111-aaaa"},
+	} {
+		w := postWebhook(t, srv, "gh", body, hdr)
+		if w.Code != http.StatusOK {
+			t.Fatalf("%s: status %d, want 200 duplicate: %s", name, w.Code, w.Body.String())
+		}
+		if got, dup := webhookResult(t, w); got != conv || !dup {
+			t.Fatalf("%s: answered %q duplicate=%v, want %q", name, got, dup, conv)
+		}
 	}
-	convA, _ := webhookResult(t, a)
-	convB, _ := webhookResult(t, b)
-	if convA == convB {
-		t.Fatalf("distinct deliveries shared conversation %q", convA)
-	}
-	again := send("11111111-aaaa")
-	if again.Code != http.StatusOK {
-		t.Fatalf("redelivery: status %d, want 200: %s", again.Code, again.Body.String())
-	}
-	if conv, dup := webhookResult(t, again); conv != convA || !dup {
-		t.Fatalf("redelivery answered %q duplicate=%v, want %q", conv, dup, convA)
+
+	other := []byte(`{"title":"another body"}`)
+	if w := postWebhook(t, srv, "gh", other, map[string]string{"X-Hub-Signature-256": hmacSig("hmac-signing-secret", other)}); w.Code != http.StatusAccepted {
+		t.Fatalf("a different body: status %d, want 202: %s", w.Code, w.Body.String())
 	}
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	if st.created != 2 {
 		t.Fatalf("CreateConversation calls = %d, want 2", st.created)
+	}
+}
+
+// A Slack request with no event_id is keyed on what its signature covers,
+// the timestamp and the body: a replay inside the replay window is one
+// delivery whatever else changes, and a fresh signed timestamp is another.
+func TestWebhookSlackRequestWithoutEventIDKeyedOnSignedTimestamp(t *testing.T) {
+	st := newFakeChatStore()
+	srv := newWebhookServer(t, &fakeEngine{}, st)
+
+	body := []byte(`{"event":{"text":"no event id"}}`)
+	send := func(ts string, extra map[string]string) *httptest.ResponseRecorder {
+		hdr := map[string]string{
+			"X-Slack-Request-Timestamp": ts,
+			"X-Slack-Signature":         slackSign("slack-signing-secret", ts, body),
+		}
+		for k, v := range extra {
+			hdr[k] = v
+		}
+		return postWebhook(t, srv, "slack", body, hdr)
+	}
+	ts := strconv.FormatInt(time.Now().Unix(), 10)
+	if w := send(ts, nil); w.Code != http.StatusAccepted {
+		t.Fatalf("first: status %d, want 202: %s", w.Code, w.Body.String())
+	}
+	if w := send(ts, map[string]string{"X-GitHub-Delivery": "spoofed", "X-Slack-Retry-Num": "1"}); w.Code != http.StatusOK {
+		t.Fatalf("replay with unsigned headers changed: status %d, want 200: %s", w.Code, w.Body.String())
+	}
+	if w := send(strconv.FormatInt(time.Now().Unix()+1, 10), nil); w.Code != http.StatusAccepted {
+		t.Fatalf("a newly signed request: status %d, want 202: %s", w.Code, w.Body.String())
 	}
 }
 

@@ -367,8 +367,15 @@ func TestRedirectURIRules(t *testing.T) {
 	}
 	// Local dev: the forwarded host.
 	e = newTestEnv(t, withOIDC(&OIDCConfig{Issuer: idp.srv.URL, ClientID: "c", ClientSecret: "s"}))
-	if got := e.g.redirectURI(req("GET", "/", "", "X-Forwarded-Host", "dev.example", "X-Forwarded-Proto", "https")); got != "https://dev.example/api/auth/oidc/callback" {
+	dev := req("GET", "/", "", "X-Forwarded-Host", "dev.example", "X-Forwarded-Proto", "https")
+	dev.RemoteAddr = "127.0.0.1:41000"
+	if got := e.g.redirectURI(dev); got != "https://dev.example/api/auth/oidc/callback" {
 		t.Fatalf("%q", got)
+	}
+	// From a peer that is not a trusted proxy the forwarded host is ignored.
+	dev.RemoteAddr = "203.0.113.9:5000"
+	if got := e.g.redirectURI(dev); got != "http://fleet.example.com/api/auth/oidc/callback" {
+		t.Fatalf("untrusted peer: %q", got)
 	}
 }
 

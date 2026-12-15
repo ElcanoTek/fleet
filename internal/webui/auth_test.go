@@ -195,11 +195,27 @@ func TestRedirectURLPrefersCanonicalOriginOverForwardedHeaders(t *testing.T) {
 	if e.g.secureRequest(req("GET", "/", "", "X-Forwarded-Proto", "https")) {
 		t.Fatal("plain-http origin reported secure")
 	}
-	// No origin: forwarded headers, then the connection.
+	// No origin: forwarded headers from a proxy we trust (loopback, or
+	// FLEET_TRUSTED_PROXIES), then the connection.
 	e = newTestEnv(t)
 	r = req("GET", "/chat", "", "X-Forwarded-Host", "proxy.example", "X-Forwarded-Proto", "https")
+	r.RemoteAddr = "127.0.0.1:41000"
 	if got := e.g.redirectURL(r, "/login"); got != "https://proxy.example/login" || !e.g.secureRequest(r) {
 		t.Fatalf("%q", got)
+	}
+	r.RemoteAddr = "[::1]:41000"
+	if got := e.g.redirectURL(r, "/login"); got != "https://proxy.example/login" {
+		t.Fatalf("[::1] proxy: %q", got)
+	}
+	// A client that reaches the listener directly cannot pick the redirect
+	// host or the Secure decision with forwarded headers.
+	r.RemoteAddr = "203.0.113.9:5000"
+	if got := e.g.redirectURL(r, "/login"); got != "http://fleet.example.com/login" || e.g.secureRequest(r) {
+		t.Fatalf("direct client steered the redirect: %q secure=%v", got, e.g.secureRequest(r))
+	}
+	// ...unless it is a configured trusted proxy.
+	if got := newTestEnv(t, withTrustedProxies("203.0.113.9")).g.redirectURL(r, "/login"); got != "https://proxy.example/login" {
+		t.Fatalf("trusted proxy: %q", got)
 	}
 	if got := e.g.redirectURL(req("GET", "/chat", ""), "/login"); got != "http://fleet.example.com/login" {
 		t.Fatalf("%q", got)

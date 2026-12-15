@@ -108,7 +108,7 @@ func TestSpawnTriggerRun_CarriesDefinitionFields(t *testing.T) {
 	}
 	trig := &models.TaskTrigger{TaskID: template.ID}
 
-	runID, err := store.SpawnWebhookRun(context.Background(), trig, "rendered")
+	runID, _, err := store.SpawnWebhookRun(context.Background(), trig, "rendered", "")
 	if err != nil {
 		t.Fatalf("SpawnWebhookRun: %v", err)
 	}

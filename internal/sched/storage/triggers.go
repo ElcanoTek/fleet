@@ -8,6 +8,7 @@ import (
 
 	"github.com/ElcanoTek/fleet/internal/pgtext"
 	"github.com/ElcanoTek/fleet/internal/sched/models"
+	"github.com/ElcanoTek/fleet/internal/webhooks"
 	"github.com/google/uuid"
 )
 
@@ -203,17 +204,54 @@ func (s *Storage) buildTriggerRun(ctx context.Context, trigger *models.TaskTrigg
 // template task, with the rendered prompt substituted (#177). Behavior is
 // unchanged: the spawned run inherits the template's MCP selection (its
 // historical connector subset). A trigger of another kind is refused.
-func (s *Storage) SpawnWebhookRun(ctx context.Context, trigger *models.TaskTrigger, prompt string) (uuid.UUID, error) {
+//
+// replayKey, when not empty, is the delivery's replay key (built from the
+// bytes its signature covers, webhooks.HMACReplayKey): it is recorded in
+// trigger_events in the same transaction that creates the run, so a replay of
+// a delivery accepted within webhooks.ReplayWindow returns duplicate=true and
+// creates nothing, and a delivery whose run is not created leaves no record
+// (the sender's retry runs). An empty replayKey (a caller authorized by a
+// slug-scoped webhook key, which holds a credential rather than a captured
+// signature) records nothing, as before.
+func (s *Storage) SpawnWebhookRun(ctx context.Context, trigger *models.TaskTrigger, prompt, replayKey string) (runID uuid.UUID, duplicate bool, err error) {
 	run, err := s.buildTriggerRun(ctx, trigger, models.TriggerKindWebhook, prompt, connectorsMCPOnly)
 	if err != nil {
-		return uuid.Nil, err
+		return uuid.Nil, false, err
 	}
 	// Route every spawned run through the same schema/contract gate as public
 	// enqueue paths. Event triggers must not create a task the API would reject.
-	if _, err := s.AddTaskWithContext(ctx, run); err != nil {
-		return uuid.Nil, fmt.Errorf("create trigger run: %w", err)
+	if replayKey == "" {
+		if _, err := s.AddTaskWithContext(ctx, run); err != nil {
+			return uuid.Nil, false, fmt.Errorf("create trigger run: %w", err)
+		}
+		return run.ID, false, nil
 	}
-	return run.ID, nil
+	if err := validateStoredOutputContract(run); err != nil {
+		return uuid.Nil, false, fmt.Errorf("create trigger run: %w", err)
+	}
+	tx, err := s.db.BeginTx(ctx)
+	if err != nil {
+		return uuid.Nil, false, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	// The delivery goes first: its unique key is where concurrent replays of
+	// one request meet, so a replay is turned away before a task row is written.
+	ev := &models.TriggerEvent{TriggerID: trigger.ID, IdempotencyKey: replayKey, RunID: &run.ID}
+	recorded, err := s.db.RecordWebhookDeliveryTx(ctx, tx, ev, webhooks.ReplayWindow)
+	if err != nil {
+		return uuid.Nil, false, fmt.Errorf("record webhook delivery: %w", err)
+	}
+	if !recorded {
+		return uuid.Nil, true, nil
+	}
+	if err := s.addTaskInTx(ctx, tx, run); err != nil {
+		return uuid.Nil, false, fmt.Errorf("create trigger run: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return uuid.Nil, false, fmt.Errorf("create trigger run: %w", err)
+	}
+	return run.ID, false, nil
 }
 
 // SpawnEmailRun creates one fresh run from an email trigger's template (#511)

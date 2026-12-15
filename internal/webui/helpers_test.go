@@ -10,6 +10,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -20,6 +21,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/ElcanoTek/fleet/internal/httpmw"
 	"github.com/ElcanoTek/fleet/internal/principal"
 	"github.com/ElcanoTek/fleet/internal/websession"
 )
@@ -131,6 +133,17 @@ type envOpt func(*Config, *Options)
 
 func withOrigin(o string) envOpt {
 	return func(c *Config, _ *Options) { c.PublicOrigin = parseOrigin(o) }
+}
+
+// withTrustedProxies sets FLEET_TRUSTED_PROXIES.
+func withTrustedProxies(ips ...string) envOpt {
+	return func(c *Config, _ *Options) {
+		parsed := make([]net.IP, 0, len(ips))
+		for _, ip := range ips {
+			parsed = append(parsed, net.ParseIP(ip))
+		}
+		c.TrustedProxies = httpmw.NewTrustedProxies(parsed)
+	}
 }
 
 func withOIDC(o *OIDCConfig) envOpt { return func(c *Config, _ *Options) { c.OIDC = o } }

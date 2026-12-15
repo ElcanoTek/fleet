@@ -26,9 +26,14 @@ import (
 //     because a victim's browser talking to the real deployment sends the
 //     deployment's Host, never loopback; X-Forwarded-Host is deliberately
 //     ignored here.
-//  3. With no canonical origin (local dev): X-Forwarded-Host, then Host.
+//  3. With no canonical origin (local dev): X-Forwarded-Host when a trusted
+//     proxy sent it (forwardedByTrustedProxy), then Host.
 //
-// Missing or malformed Origin is rejected. It returns false after writing the
+// On an https deployment (an https PublicOrigin, or with none the request's
+// own scheme) shapes 1 and 3 also require an https Origin: a page served
+// over plain HTTP on the deployment's host is one a network attacker can
+// write, so its POST is not the deployment's own. Missing or malformed
+// Origin is rejected. It returns false after writing the
 // 403 {"error":"forbidden"} the Next tier answered with (no reason leaked; the
 // reason is logged).
 func (g *Gateway) verifyOrigin(w http.ResponseWriter, r *http.Request) bool {
@@ -52,13 +57,16 @@ func (g *Gateway) originRejection(r *http.Request) string {
 	}
 	expected := canonicalHost
 	if expected == "" {
-		expected = requestHost(r)
+		expected = g.requestHost(r)
 	}
 	u, err := url.Parse(origin)
 	if err != nil || u.Scheme == "" || u.Host == "" {
 		return "malformed Origin header"
 	}
 	if u.Host == expected {
+		if g.secureRequest(r) && u.Scheme != "https" {
+			return "origin scheme " + u.Scheme + " on an https deployment"
+		}
 		return ""
 	}
 	if canonicalHost != "" && u.Host == r.Host && isLoopbackHost(r.Host) {

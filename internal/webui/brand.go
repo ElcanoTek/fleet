@@ -173,7 +173,7 @@ func (g *Gateway) registerBrand(mux *http.ServeMux) {
 // passthrough, and falling back (307) to fleet's own asset on anything else.
 // The image streams through; nothing is buffered.
 func (g *Gateway) brandAsset(w http.ResponseWriter, r *http.Request, target string, allowed map[string]bool, fallback, csp string) {
-	fallbackURL := requestOriginURL(r, fallback)
+	fallbackURL := g.redirectURL(r, fallback)
 	if g.chat == nil {
 		temporaryRedirect(w, fallbackURL)
 		return
@@ -234,12 +234,6 @@ func (b *brandWriter) Write(p []byte) (int, error) {
 		return len(p), nil
 	}
 	return b.w.Write(p)
-}
-
-// requestOriginURL is `new URL(path, request.url)`: the fallback asset on the
-// origin the request reached.
-func requestOriginURL(r *http.Request, path string) string {
-	return requestProto(r) + "://" + requestHost(r) + path
 }
 
 // serveManifest is the PWA manifest, resolved per request from the bundle so

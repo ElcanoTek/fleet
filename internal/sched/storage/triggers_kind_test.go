@@ -99,7 +99,8 @@ func TestSpawnTriggerRun_RefusesATriggerOfAnotherKind(t *testing.T) {
 		spawn func(*models.TaskTrigger) (uuid.UUID, error)
 	}{
 		{"SpawnWebhookRun", models.TriggerKindWebhook, func(tr *models.TaskTrigger) (uuid.UUID, error) {
-			return store.SpawnWebhookRun(ctx, tr, "prompt")
+			id, _, err := store.SpawnWebhookRun(ctx, tr, "prompt", "")
+			return id, err
 		}},
 		{"SpawnEmailRun (opted out)", models.TriggerKindEmail, func(tr *models.TaskTrigger) (uuid.UUID, error) {
 			id, _, err := store.SpawnEmailRun(ctx, tr, &models.TriggerEvent{IdempotencyKey: tr.Slug}, "prompt", false)
