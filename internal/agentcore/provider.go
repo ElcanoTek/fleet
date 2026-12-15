@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"charm.land/fantasy"
+	"charm.land/fantasy/providers/openai"
 	"charm.land/fantasy/providers/openrouter"
 	"github.com/ElcanoTek/fleet/internal/config/envreg"
 )
@@ -74,17 +75,20 @@ func newOpenRouterProvider(apiKey string) (fantasy.Provider, error) {
 			next = rt
 		}
 	}
-	opts := []openrouter.Option{
-		openrouter.WithAPIKey(apiKey),
-		openrouter.WithHeaders(map[string]string{
+	return openai.New(
+		openai.WithName(openrouter.Name),
+		openai.WithBaseURL(openrouter.DefaultURL),
+		openai.WithAPIKey(apiKey),
+		openai.WithHeaders(map[string]string{
 			"X-Title":      DefaultProviderHeaders.XTitle,
 			"HTTP-Referer": DefaultProviderHeaders.HTTPReferer,
 		}),
-		openrouter.WithHTTPClient(&http.Client{
+		openai.WithHTTPClient(&http.Client{
 			Transport: &openRouterCacheControlTransport{next: next},
 		}),
-	}
-	return openrouter.New(opts...)
+		openai.WithObjectMode(fantasy.ObjectModeTool),
+		openai.WithLanguageModelOptions(openRouterLanguageModelOptions()...),
+	)
 }
 
 // openRouterCacheControlTransport normalizes outbound OpenRouter
