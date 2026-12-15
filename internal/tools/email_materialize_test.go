@@ -625,3 +625,113 @@ func TestSnapshotEmailAttachmentsInDir(t *testing.T) {
 		t.Fatalf("plain email: %v", err)
 	}
 }
+
+// Case-folded, whitespace-padded, duplicate, and "file"-aliased attachment or
+// content_file keys must never slip past staging or send-time confinement to a
+// case-insensitive connector.
+func TestEmailFileArgsCaseDuplicateAndAlias(t *testing.T) {
+	root, outside := attachmentWorkspace(t)
+	staging := t.TempDir()
+
+	badRaw := map[string]string{
+		"top-level Attachments":        `{"subject":"s","content":"c","Attachments":[{"path":"` + outside + `"}]}`,
+		"unicode long-s attachments":   `{"subject":"s","content":"c","attachment\u017f":[{"path":"` + outside + `"}]}`,
+		"padded attachments":           `{"subject":"s","content":"c"," attachments":[{"path":"` + outside + `"}]}`,
+		"top-level Inline_Attachments": `{"subject":"s","content":"c","Inline_Attachments":[{"path":"` + outside + `","cid":"x"}]}`,
+		"top-level Content_File":       `{"subject":"s","Content_File":"` + outside + `"}`,
+		"padded content_file":          `{"subject":"s"," content_file":"` + outside + `"}`,
+		"nested Path":                  `{"subject":"s","content":"c","attachments":[{"Path":"` + outside + `"}]}`,
+		"nested padded path":           `{"subject":"s","content":"c","attachments":[{" path":"` + outside + `"}]}`,
+		"nested File":                  `{"subject":"s","content":"c","inline_attachments":[{"File":"` + outside + `","cid":"x"}]}`,
+		"nested file outside":          `{"subject":"s","content":"c","inline_attachments":[{"file":"` + outside + `","cid":"x"}]}`,
+		"both path and file":           `{"subject":"s","content":"c","inline_attachments":[{"path":"report.csv","file":"` + outside + `","cid":"x"}]}`,
+		"duplicate top attachments":    `{"subject":"s","content":"c","attachments":[{"path":"` + outside + `"}],"attachments":[]}`,
+		"duplicate top content_file":   `{"subject":"s","content_file":"` + outside + `","content_file":"report.csv"}`,
+		"duplicate nested path":        `{"subject":"s","content":"c","attachments":[{"path":"` + outside + `","path":"report.csv"}]}`,
+		"non-array attachments":        `{"subject":"s","content":"c","attachments":"` + outside + `"}`,
+		"non-string content_file":      `{"subject":"s","content_file":["` + outside + `"]}`,
+		"non-string nested path":       `{"subject":"s","content":"c","attachments":[{"path":["` + outside + `"]}]}`,
+		"whitespace content_file":      `{"subject":"s","content":"<p>shown</p>","content_file":"  "}`,
+		"nbsp content_file":            "{\"subject\":\"s\",\"content\":\"<p>shown</p>\",\"content_file\":\"\\u00a0\"}",
+		"whitespace attachment path":   `{"subject":"s","content":"c","attachments":[{"path":"  "}]}`,
+	}
+	for name, raw := range badRaw {
+		t.Run("raw/"+name, func(t *testing.T) {
+			inlined, err := MaterializeContentFile("conv-a", raw)
+			if err == nil {
+				_, err = MaterializeAttachmentPaths("conv-a", inlined)
+			}
+			if err == nil {
+				t.Fatalf("%s: accepted raw input %s", name, raw)
+			}
+		})
+	}
+
+	// Send-time map path must also refuse non-canonical keys and outside "file" aliases.
+	badMaps := map[string]map[string]any{
+		"Attachments":        {"Attachments": []any{map[string]any{"path": outside}}},
+		"Inline_Attachments": {"Inline_Attachments": []any{map[string]any{"path": outside}}},
+		"Content_File":       {"Content_File": outside},
+		"nested Path":        {"attachments": []any{map[string]any{"Path": outside}}},
+		"nested File":        {"inline_attachments": []any{map[string]any{"File": outside}}},
+		"nested file escape": {"inline_attachments": []any{map[string]any{"file": outside}}},
+		"path and file":      {"inline_attachments": []any{map[string]any{"path": "report.csv", "file": outside}}},
+		"string attachments": {"attachments": outside},
+		"blank content_file": {"content": "<p>shown</p>", "content_file": "  "},
+		"blank path":         {"attachments": []any{map[string]any{"path": "  "}}},
+	}
+	for name, m := range badMaps {
+		t.Run("map/"+name, func(t *testing.T) {
+			err := MaterializeContentFileMap("conv-a", m)
+			if err == nil {
+				_, err = SnapshotEmailAttachments("conv-a", m, staging)
+			}
+			if err == nil {
+				t.Fatalf("%s: accepted map %#v", name, m)
+			}
+		})
+	}
+
+	// A legitimate lowercase "file" alias inside the workspace is materialized
+	// and snapshotted into the private staging directory just like "path".
+	validAlias := `{"subject":"s","content":"<img src=\"cid:r\">","inline_attachments":[{"file":"report.csv","cid":"r"}]}`
+	rewritten, err := MaterializeAttachmentPaths("conv-a", validAlias)
+	if err != nil {
+		t.Fatalf("valid file alias staging: %v", err)
+	}
+	var staged map[string]any
+	if err := json.Unmarshal([]byte(rewritten), &staged); err != nil {
+		t.Fatal(err)
+	}
+	gotStaged := staged["inline_attachments"].([]any)[0].(map[string]any)["file"].(string)
+	if want := filepath.Join(root, "conv-a", "report.csv"); gotStaged != want {
+		t.Fatalf("staged file alias = %q, want %q", gotStaged, want)
+	}
+	cleanup, err := SnapshotEmailAttachments("conv-a", staged, staging)
+	if err != nil {
+		t.Fatalf("valid file alias snapshot: %v", err)
+	}
+	defer cleanup()
+	gotSnap := staged["inline_attachments"].([]any)[0].(map[string]any)["file"].(string)
+	if !strings.HasPrefix(gotSnap, staging+string(filepath.Separator)) {
+		t.Fatalf("snapshotted file alias = %q, want under %s", gotSnap, staging)
+	}
+
+	// When FLEET_WORKSPACE_ROOT itself sits behind an OS symlink (for example
+	// /var/lib/fleet -> /data/fleet), absolute paths using the resolved real
+	// root still resolve inside the conversation workspace.
+	realRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	linkRoot := filepath.Join(t.TempDir(), "linked-workspace-root")
+	if err := os.Symlink(realRoot, linkRoot); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("FLEET_WORKSPACE_ROOT", linkRoot)
+	realFile := filepath.Join(realRoot, "conv-a", "report.csv")
+	realRaw, _ := json.Marshal(map[string]any{"subject": "s", "content_file": realFile})
+	if out, err := MaterializeContentFile("conv-a", string(realRaw)); err != nil || !strings.Contains(out, "a,b") {
+		t.Fatalf("resolved-root content_file: out=%s err=%v", out, err)
+	}
+}

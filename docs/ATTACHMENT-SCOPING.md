@@ -264,23 +264,33 @@ fleet writes. See ADR-0058; do not add `NOT NULL DEFAULT ''` to this column.
 
 ## Outgoing email attachments
 
-An email tool's `attachments` and `inline_attachments` name files by path.
-The email tools are `send_email`, `preview_email` and every outbound send,
-`send_template_email` included (`agentcore.HasEmailFileArguments`, the one
-predicate staging and every dispatch use). Those paths are confined to the
-sending conversation in two steps (`internal/tools/email_materialize.go`):
+An email tool's `content_file`, `attachments` and `inline_attachments` name
+files by path. The email tools are `send_email`, `preview_email` and every
+outbound send, `send_template_email` included (`agentcore.HasEmailFileArguments`,
+the one predicate staging and every dispatch use). Every file-bearing key
+(`content_file`, `attachments`, `inline_attachments`, and nested attachment
+`path` or `file`) must use its exact lowercase name without surrounding
+whitespace or duplicate keys; `content_file` and attachment paths must be
+strings (`attachments` and `inline_attachments` must be JSON arrays, an entry
+cannot specify both `path` and `file`, and whitespace-only values are refused)
+so a case-insensitive or non-stripping connector cannot read an unchecked file.
+Those paths are confined to the sending run in two steps
+(`internal/tools/email_materialize.go`):
 
-- **When a card is staged**, every path must lie in the conversation's own
-  workspace directory or the staged shared-file library (`shared/<name>`). A
-  file that already exists is resolved through its links and must still land
-  there and be a regular file. A file that does not exist yet is accepted
-  here and checked at send time.
-- **Right before the connector is called**, `SnapshotEmailAttachments`
-  resolves each path again, opens it through `os.Root`, requires a regular
-  file on the opened descriptor, and copies it (30 MiB in total per email)
-  into a private directory under `<EMAIL_ATTACHMENT_DIR>/outbound/`, which no
-  sandbox mounts. The connector is given the copies, which are removed once
-  the call has finished.
+- **When a card is staged**, `content_file` is read (up to 10 MiB, regular file
+  only, inlined into `content` with `content_file` deleted) and every
+  attachment path must lie in the conversation's own workspace directory or the
+  staged shared-file library (`shared/<name>`). A file that already exists is
+  resolved through its links and must still land there and be a regular file.
+  An attachment that does not exist yet is accepted here and checked at send
+  time.
+- **Right before the connector is called**, any remaining `content_file` is
+  inlined under the same workspace/shared-library containment and
+  `SnapshotEmailAttachments` resolves each attachment path again, opens it
+  through `os.Root`, requires a regular file on the opened descriptor, and
+  copies it (30 MiB in total per email) into a private directory under
+  `<EMAIL_ATTACHMENT_DIR>/outbound/`, which no sandbox mounts. The connector is
+  given the copies, which are removed once the call has finished.
 
 The second step runs for every email dispatch in a chat turn, whether or not
 a card was shown: an approved card (httpapi `runStagedTool`), and a call that
@@ -289,8 +299,9 @@ self-addressed patrol email (`agentcore.Deps.PrepareEmailAttachments`, which
 the chat driver binds to the conversation). A path outside the conversation's workspace and
 the shared library refuses the send.
 
-Scheduled task runs take the same step, anchored to the run's working
-directory instead of a conversation (`SnapshotEmailAttachmentsInDir`, bound in
+Scheduled task runs take the same `content_file` and attachment steps, anchored
+to the run's working directory instead of a conversation
+(`MaterializeContentFileMapInDir` and `SnapshotEmailAttachmentsInDir`, bound in
 `internal/scheduledrun`): the job's own directory (`tasks/<lineage>/`, the only
 part of the workspace root its sandbox mounts, ADR-0097) or the shared-file
 library, which that sandbox also mounts and reaches through the job
@@ -304,9 +315,10 @@ The content is copied when the email is sent, so a file changed between
 staging a card and approving it is sent as it is at approval time. The card
 does not record a hash of the bytes.
 
-An attachment item is either an object with a `path` (`{"path": "logo.png",
-"cid": "logo"}`) or a bare path string (`"report.xlsx"`). Both shapes are
-checked, copied and rewritten the same way, and each keeps its shape.
+An attachment item is either an object with a `path` (or the inline `file`
+alias, `{"path": "logo.png", "cid": "logo"}`) or a bare path string
+(`"report.xlsx"`). Both shapes are checked, copied and rewritten the same way,
+and each keeps its shape.
 
 **The copies are named by absolute path, and the connector must be allowed to
 read them.** The connector is an MCP subprocess with its own working directory
@@ -324,11 +336,10 @@ not the attachment directory around it (uploads, downloads), and a connector
 whose bundle entry does not admit the workspace root gains nothing. Until both
 fixes shipped, a scheduled email with an attachment failed with "Inline
 attachment file not found". What it does not do: the copies sit in
-randomly named directories that exist only for the duration of one send, but
-a connector that admits the outbound directory could, while a send is in
-flight, read another send's copy if a model named that exact path in an
-argument the snapshot does not rewrite (such as a `content_file` the connector
-reads itself).
+randomly named directories that exist only for the duration of one send, so a
+connector that admits the outbound directory could still, while another send is
+in flight, read that send's copy through a non-send tool argument that fleet
+does not rewrite.
 
 ## What this does not fix
 

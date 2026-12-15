@@ -804,6 +804,11 @@ func (m *mcpTool) Run(ctx context.Context, params fantasy.ToolCall) (fantasy.Too
 		hooks:   m.hooks,
 		journal: m.journal,
 		validate: func() (string, bool) {
+			if m.prepareEmail != nil && HasEmailFileArguments(toolName) {
+				if err := tools.ValidateRawEmailFileArgs(params.Input); err != nil {
+					return fmt.Sprintf("invalid arguments: %v", err), false
+				}
+			}
 			if err := json.Unmarshal([]byte(params.Input), &args); err != nil {
 				return fmt.Sprintf("invalid arguments: %v", err), false
 			}

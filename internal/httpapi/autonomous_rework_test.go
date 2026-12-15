@@ -553,13 +553,19 @@ func TestPrevalidateEmail_NeverSendsTheBodyToAUserConnectedServer(t *testing.T) 
 	}
 }
 
-// An email argument spelled other than its exact lowercase name ("CC", " cc",
-// "Attachments") is still that field to a connector that decodes arguments
-// ignoring case, as Go's encoding/json does, but the self-email check reads
-// recipients, headers and files by their exact names. Such a call is not
-// provably self-addressed, so it stages a card in an Autonomous chat and in a
-// patrol turn alike; the same call with exact names runs without one.
+// An email argument spelled other than its exact lowercase name ("CC", " cc")
+// is still that field to a connector that decodes arguments ignoring case, as
+// Go's encoding/json does, while the self-email check reads recipients and
+// headers by their exact names. Header/recipient variants stage a card in an
+// Autonomous chat and in a patrol turn alike; file-bearing argument variants
+// ("Attachments", "Content_File", nested "Path"/"File", duplicate keys, or
+// outside "file" aliases) are refused outright before a card is even created.
 func TestIsSelfAddressedOwnerEmail_NonCanonicalKeyStagesACard(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("FLEET_WORKSPACE_ROOT", root)
+	if err := os.MkdirAll(filepath.Join(root, "conv_email_key_case"), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	modes := []struct {
 		name      string
 		inputKind string
@@ -569,7 +575,7 @@ func TestIsSelfAddressedOwnerEmail_NonCanonicalKeyStagesACard(t *testing.T) {
 		{"autonomous chat", "", store.ConversationApprovalAutonomous, agentcore.RecordedSentinel},
 		{"patrol", agent.InputKindChatPatrol, store.ConversationApprovalManual, agentcore.PreApprovedSentinel},
 	}
-	cases := []struct {
+	stageCardCases := []struct {
 		name string
 		args string
 	}{
@@ -580,8 +586,18 @@ func TestIsSelfAddressedOwnerEmail_NonCanonicalKeyStagesACard(t *testing.T) {
 		{"Sender", `{"to":["alice@example.com"],"Sender":"spoof@example.com","subject":"Hi","content":"<p>x</p>"}`},
 		{"To beside to_email", `{"to_email":"alice@example.com","To":["bob@example.com"],"subject":"Hi","content":"<p>x</p>"}`},
 		{"padded cc", `{"to":["alice@example.com"]," cc":["bob@example.com"],"subject":"Hi","content":"<p>x</p>"}`},
+	}
+	refusedFileCases := []struct {
+		name string
+		args string
+	}{
 		{"Attachments", `{"to":["alice@example.com"],"subject":"Hi","content":"<p>x</p>","Attachments":[{"filename":"passwd","path":"/etc/passwd"}]}`},
+		{"Inline_Attachments", `{"to":["alice@example.com"],"subject":"Hi","content":"<p>x</p>","Inline_Attachments":[{"cid":"x","path":"/etc/passwd"}]}`},
 		{"Content_File", `{"to":["alice@example.com"],"subject":"Hi","content":"<p>x</p>","Content_File":"/etc/passwd"}`},
+		{"nested Path", `{"to":["alice@example.com"],"subject":"Hi","content":"<p>x</p>","attachments":[{"filename":"passwd","Path":"/etc/passwd"}]}`},
+		{"nested File", `{"to":["alice@example.com"],"subject":"Hi","content":"<p>x</p>","inline_attachments":[{"cid":"x","File":"/etc/passwd"}]}`},
+		{"nested file outside", `{"to":["alice@example.com"],"subject":"Hi","content":"<p>x</p>","inline_attachments":[{"cid":"x","file":"/etc/passwd"}]}`},
+		{"duplicate attachments", `{"to":["alice@example.com"],"subject":"Hi","content":"<p>x</p>","attachments":[{"path":"/etc/passwd"}],"attachments":[]}`},
 	}
 	for _, m := range modes {
 		a := &approvalStager{
@@ -597,13 +613,19 @@ func TestIsSelfAddressedOwnerEmail_NonCanonicalKeyStagesACard(t *testing.T) {
 		if got, err := a.Stage("mcp_ses_outbound_send_email", "call_canonical", canonical); err != nil || got != m.noCard {
 			t.Fatalf("%s: self email with exact names = (%q, %v), want %q", m.name, got, err, m.noCard)
 		}
-		for _, c := range cases {
+		for _, c := range stageCardCases {
 			got, err := a.Stage("mcp_ses_outbound_send_email", "call_"+c.name, c.args)
 			if err != nil {
 				t.Fatalf("%s %s: unexpected error: %v", m.name, c.name, err)
 			}
 			if got == agentcore.RecordedSentinel || got == agentcore.PreApprovedSentinel {
 				t.Errorf("%s %s: ran without an approval card: got %q", m.name, c.name, got)
+			}
+		}
+		for _, c := range refusedFileCases {
+			got, err := a.Stage("mcp_ses_outbound_send_email", "call_refused_"+c.name, c.args)
+			if err == nil {
+				t.Errorf("%s %s: expected refusal error, got sentinel/card %q", m.name, c.name, got)
 			}
 		}
 	}
