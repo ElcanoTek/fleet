@@ -282,7 +282,7 @@ func boundTerminalPrompt(model fantasy.LanguageModel, systemPrompt string, messa
 	msgs := cloneFantasyMessages(messages)
 	toolNames := toolNamesByCallID(msgs)
 	reduceHistoricalPayloadsToHardCap(msgs, toolNames)
-	tokens := estimateBudgetMessagesTokens(msgs, prefix)
+	tokens := estimateBudgetMessagesTokensForModel(msgs, prefix, slugOf(model))
 	if tokens > accounting.messageTarget {
 		_, tokens = compactOldToolResults(msgs, toolNames, tokens, accounting.messageTarget, innerResultPreviewBytes)
 	}

@@ -44,11 +44,22 @@ const (
 	// tokens) conservatively upper-bounds all three families without treating a
 	// 2.7 MB screenshot (within the 8 MiB upload limit) as ~944K text tokens.
 	visionMaxBoxPx            = 2048
+	visionOpenAIShortSidePx   = 768
 	visionTilePx              = 512
 	visionBaseTokens          = 85
 	visionTokensPerTile       = 258
 	visionMaxTilesPerSide     = visionMaxBoxPx / visionTilePx
 	visionFallbackImageTokens = visionBaseTokens + visionMaxTilesPerSide*visionMaxTilesPerSide*visionTokensPerTile
+
+	// OpenAI's gpt-4o-mini inflates image token counts ~33.33x relative to
+	// gpt-4o so per-image dollar pricing stays constant against its lower text
+	// rate: 2,833 base tokens plus 5,667 tokens per 512px tile after fitting
+	// within 2048x2048 and scaling the shortest side down to 768px (max 4x2 = 8
+	// tiles = 48,169 tokens).
+	gpt4oMiniVisionBaseTokens     = 2833
+	gpt4oMiniVisionTokensPerTile  = 5667
+	gpt4oMiniVisionMaxTiles       = (visionMaxBoxPx / visionTilePx) * ((visionOpenAIShortSidePx + visionTilePx - 1) / visionTilePx)
+	gpt4oMiniVisionFallbackTokens = gpt4oMiniVisionBaseTokens + gpt4oMiniVisionMaxTiles*gpt4oMiniVisionTokensPerTile
 )
 
 // ErrInnerContextBudgetExceeded prevents a provider request when system prompt,
@@ -156,7 +167,7 @@ func modelContextBudgetStep(prefix modelContextPrefixBudget, maxCompletionTokens
 				accounting.completionTokens, accounting.providerTokens)
 		}
 
-		beforeMessages := estimateBudgetMessagesTokens(opts.Messages, prefix)
+		beforeMessages := estimateBudgetMessagesTokensForModel(opts.Messages, prefix, modelSlug)
 		beforeTotal := beforeMessages + accounting.reservedTokens()
 		recordInnerContextMetrics(modelSlug, "before", beforeTotal, window)
 		recordInnerContextMetrics(modelSlug, "target", accounting.messageTarget, window)
@@ -167,7 +178,7 @@ func modelContextBudgetStep(prefix modelContextPrefixBudget, maxCompletionTokens
 		messages := cloneFantasyMessages(opts.Messages)
 		toolNames := toolNamesByCallID(messages)
 		reduction := reduceHistoricalPayloadsToHardCap(messages, toolNames)
-		messageTokens := estimateBudgetMessagesTokens(messages, prefix)
+		messageTokens := estimateBudgetMessagesTokensForModel(messages, prefix, modelSlug)
 
 		if messageTokens > accounting.messageTarget {
 			var n int
@@ -253,6 +264,10 @@ func estimatedTokensForBytes(n int) int {
 // separately; any system-role message in history is additional provider input
 // and must still be counted here.
 func estimateModelMessagesTokens(messages []fantasy.Message) int {
+	return estimateModelMessagesTokensForModel(messages, "")
+}
+
+func estimateModelMessagesTokensForModel(messages []fantasy.Message, modelSlug string) int {
 	total := 0
 	for _, message := range messages {
 		total += messageFramingTokens
@@ -294,18 +309,18 @@ func estimateModelMessagesTokens(messages []fantasy.Message) int {
 				continue
 			}
 			if p, ok := fantasy.AsMessagePart[fantasy.FilePart](part); ok {
-				total += estimateFilePartTokens(p)
+				total += estimateFilePartTokens(p, modelSlug)
 			}
 		}
 	}
 	return total
 }
 
-func estimateFilePartTokens(p fantasy.FilePart) int {
+func estimateFilePartTokens(p fantasy.FilePart, modelSlug string) int {
 	metaTokens := estimatedTokensForBytes(len(p.Filename) + len(p.MediaType))
 	mt := strings.ToLower(strings.TrimSpace(p.MediaType))
 	if strings.HasPrefix(mt, "image/") && mt != "image/svg+xml" {
-		return metaTokens + estimateVisionImageTokens(p.Data)
+		return metaTokens + estimateVisionImageTokens(p, modelSlug)
 	}
 	// Non-image binary files (such as PDFs or audio) are budgeted at their
 	// base64 wire expansion.
@@ -313,27 +328,90 @@ func estimateFilePartTokens(p fantasy.FilePart) int {
 	return estimatedTokensForBytes(len(p.Filename) + encodedDataBytes + len(p.MediaType))
 }
 
-func estimateVisionImageTokens(data []byte) int {
-	if len(data) == 0 {
+func estimateVisionImageTokens(p fantasy.FilePart, modelSlug string) int {
+	detail := filePartImageDetail(p)
+	if isGPT4oMiniModel(modelSlug) {
+		if detail == "low" || len(p.Data) == 0 {
+			return gpt4oMiniVisionBaseTokens
+		}
+		cfg, _, err := image.DecodeConfig(bytes.NewReader(p.Data))
+		if err != nil || cfg.Width <= 0 || cfg.Height <= 0 {
+			return gpt4oMiniVisionFallbackTokens
+		}
+		tiles := openAIHighDetailTiles(cfg.Width, cfg.Height)
+		return gpt4oMiniVisionBaseTokens + tiles*gpt4oMiniVisionTokensPerTile
+	}
+	if detail == "low" && isOpenAIModelSlug(modelSlug) {
+		return visionBaseTokens
+	}
+	if len(p.Data) == 0 {
 		return mediaCacheTokens
 	}
-	cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
+	cfg, _, err := image.DecodeConfig(bytes.NewReader(p.Data))
 	if err != nil || cfg.Width <= 0 || cfg.Height <= 0 {
 		return visionFallbackImageTokens
 	}
-	w, h := cfg.Width, cfg.Height
-	if w > visionMaxBoxPx || h > visionMaxBoxPx {
-		if w >= h {
-			h = max(1, (h*visionMaxBoxPx)/w)
-			w = visionMaxBoxPx
-		} else {
-			w = max(1, (w*visionMaxBoxPx)/h)
-			h = visionMaxBoxPx
-		}
-	}
+	w, h := fitWithinBox(cfg.Width, cfg.Height, visionMaxBoxPx)
 	tilesX := min(visionMaxTilesPerSide, (w+visionTilePx-1)/visionTilePx)
 	tilesY := min(visionMaxTilesPerSide, (h+visionTilePx-1)/visionTilePx)
 	return max(mediaCacheTokens, visionBaseTokens+tilesX*tilesY*visionTokensPerTile)
+}
+
+func fitWithinBox(w, h, maxSide int) (int, int) {
+	if w > maxSide || h > maxSide {
+		if w >= h {
+			h = min(maxSide, max(1, (h*maxSide+w-1)/w))
+			w = maxSide
+		} else {
+			w = min(maxSide, max(1, (w*maxSide+h-1)/h))
+			h = maxSide
+		}
+	}
+	return w, h
+}
+
+func openAIHighDetailTiles(width, height int) int {
+	w, h := fitWithinBox(width, height, visionMaxBoxPx)
+	if w > visionOpenAIShortSidePx && h > visionOpenAIShortSidePx {
+		if w >= h {
+			w = min(visionMaxBoxPx, max(1, (w*visionOpenAIShortSidePx+h-1)/h))
+			h = visionOpenAIShortSidePx
+		} else {
+			h = min(visionMaxBoxPx, max(1, (h*visionOpenAIShortSidePx+w-1)/w))
+			w = visionOpenAIShortSidePx
+		}
+	}
+	tilesX := max(1, (w+visionTilePx-1)/visionTilePx)
+	tilesY := max(1, (h+visionTilePx-1)/visionTilePx)
+	return tilesX * tilesY
+}
+
+func filePartImageDetail(p fantasy.FilePart) string {
+	for _, raw := range p.ProviderOptions {
+		if opt, ok := raw.(*openai.ProviderFileOptions); ok && opt != nil && opt.ImageDetail != "" {
+			return strings.ToLower(strings.TrimSpace(opt.ImageDetail))
+		}
+	}
+	return ""
+}
+
+func isGPT4oMiniModel(modelSlug string) bool {
+	return strings.Contains(strings.ToLower(strings.TrimSpace(modelSlug)), "gpt-4o-mini")
+}
+
+func isOpenAIModelSlug(modelSlug string) bool {
+	m := strings.ToLower(strings.TrimSpace(modelSlug))
+	if i := strings.LastIndexByte(m, '/'); i >= 0 {
+		if m[:i] == "openai" {
+			return true
+		}
+		m = m[i+1:]
+	}
+	return strings.HasPrefix(m, "gpt-") ||
+		strings.HasPrefix(m, "chatgpt-") ||
+		strings.HasPrefix(m, "o1") ||
+		strings.HasPrefix(m, "o3") ||
+		strings.HasPrefix(m, "o4")
 }
 
 // Fantasy prepends WithSystemPrompt to PrepareStep.Options.Messages. Reserve
@@ -341,7 +419,11 @@ func estimateVisionImageTokens(data []byte) int {
 // copy from history accounting so it is counted once—not twice. A user-supplied
 // later system-role message does not match and remains fully counted.
 func estimateBudgetMessagesTokens(messages []fantasy.Message, prefix modelContextPrefixBudget) int {
-	total := estimateModelMessagesTokens(messages)
+	return estimateBudgetMessagesTokensForModel(messages, prefix, "")
+}
+
+func estimateBudgetMessagesTokensForModel(messages []fantasy.Message, prefix modelContextPrefixBudget, modelSlug string) int {
+	total := estimateModelMessagesTokensForModel(messages, modelSlug)
 	if len(messages) == 0 || prefix.systemPrompt == "" || messages[0].Role != fantasy.MessageRoleSystem || len(messages[0].Content) != 1 {
 		return total
 	}
@@ -349,7 +431,7 @@ func estimateBudgetMessagesTokens(messages []fantasy.Message, prefix modelContex
 	if !ok || text.Text != prefix.systemPrompt {
 		return total
 	}
-	return max(0, total-estimateModelMessagesTokens(messages[:1]))
+	return max(0, total-estimateModelMessagesTokensForModel(messages[:1], modelSlug))
 }
 
 func estimateToolResultTokens(output fantasy.ToolResultOutputContent) int {

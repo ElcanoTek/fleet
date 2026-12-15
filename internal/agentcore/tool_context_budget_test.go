@@ -20,6 +20,7 @@ import (
 	"charm.land/fantasy/providers/anthropic"
 	"charm.land/fantasy/providers/google"
 	"charm.land/fantasy/providers/openai"
+	"charm.land/fantasy/providers/openrouter"
 )
 
 type successiveToolBudgetModel struct {
@@ -588,5 +589,117 @@ func TestImageFilePartDoesNotOverflowContextBudget(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatalf("modelContextBudgetStep rejected 2.7 MB screenshot: %v", err)
+	}
+}
+
+func TestGPT4oMiniVisionTokenBudgetAndDetailOptions(t *testing.T) {
+	png1024 := makeLargePNG(t, 1024, 1024, 0)
+	part := fantasy.FilePart{Filename: "square.png", MediaType: "image/png", Data: png1024}
+
+	// OpenAI charges 2,833 base + 4 * 5,667 = 25,501 image tokens for a 1024x1024
+	// high/auto-detail image on gpt-4o-mini (scaled to 768x768 -> 2x2 tiles).
+	if got, want := estimateVisionImageTokens(part, "openai/gpt-4o-mini"), 25_501; got != want {
+		t.Fatalf("gpt-4o-mini 1024x1024 high/auto detail = %d tokens, want %d", got, want)
+	}
+	if got, want := estimateVisionImageTokens(part, "gpt-4o-mini-2024-07-18"), 25_501; got != want {
+		t.Fatalf("gpt-4o-mini-2024-07-18 1024x1024 = %d tokens, want %d", got, want)
+	}
+
+	// Explicit low detail via OpenRouter or OpenAI ProviderFileOptions drops to base cost.
+	lowPart := fantasy.FilePart{
+		Filename:  "square.png",
+		MediaType: "image/png",
+		Data:      png1024,
+		ProviderOptions: fantasy.ProviderOptions{
+			openrouter.Name: &openai.ProviderFileOptions{ImageDetail: "low"},
+		},
+	}
+	if got, want := estimateVisionImageTokens(lowPart, "openai/gpt-4o-mini"), gpt4oMiniVisionBaseTokens; got != want {
+		t.Fatalf("gpt-4o-mini low detail = %d tokens, want %d", got, want)
+	}
+	if got, want := estimateVisionImageTokens(lowPart, "openai/gpt-4o"), visionBaseTokens; got != want {
+		t.Fatalf("gpt-4o low detail = %d tokens, want %d", got, want)
+	}
+	// Non-OpenAI models ignore OpenAI ImageDetail options and retain their tile bound.
+	if got := estimateVisionImageTokens(lowPart, "google/gemini-4-hydrogen"); got < mediaCacheTokens {
+		t.Fatalf("gemini with stale OpenAI low-detail option = %d tokens, want >= %d", got, mediaCacheTokens)
+	}
+
+	miniModel := &providerNamedModel{
+		LanguageModel:       &successiveToolBudgetModel{slug: "openai/gpt-4o-mini"},
+		providerName:        "openai",
+		providerType:        ProviderTypeOpenAI,
+		contextWindowTokens: 128_000,
+	}
+	prefix := modelContextPrefixBudget{systemTokens: 8_000, toolTokens: 6_000, systemPrompt: "sys"}
+	step := modelContextBudgetStep(prefix, 16_384, nil)
+
+	// Three 1024x1024 attachments (~76.5K image tokens) plus a 60 KB historical tool
+	// result (~15K tokens) exceed gpt-4o-mini's ~91.2K message target on a 128K
+	// window and must trigger tool-result reduction instead of slipping past.
+	reducible := []fantasy.Message{
+		fantasy.NewSystemMessage("sys"),
+		{
+			Role: fantasy.MessageRoleAssistant,
+			Content: []fantasy.MessagePart{
+				fantasy.ToolCallPart{ToolCallID: "c1", ToolName: "fetch_report", Input: `{}`},
+			},
+		},
+		{
+			Role: fantasy.MessageRoleTool,
+			Content: []fantasy.MessagePart{
+				fantasy.ToolResultPart{
+					ToolCallID: "c1",
+					Output:     fantasy.ToolResultOutputContentText{Text: strings.Repeat("r", 60_000)},
+				},
+			},
+		},
+		{
+			Role: fantasy.MessageRoleUser,
+			Content: []fantasy.MessagePart{
+				fantasy.TextPart{Text: "compare these three charts"},
+				part,
+				part,
+				part,
+			},
+		},
+	}
+	_, res, err := step(context.Background(), fantasy.PrepareStepFunctionOptions{
+		Model:    miniModel,
+		Messages: reducible,
+	})
+	if err != nil {
+		t.Fatalf("modelContextBudgetStep failed on reducible gpt-4o-mini prompt: %v", err)
+	}
+	if len(res.Messages) == 0 {
+		t.Fatal("expected modelContextBudgetStep to compact historical tool output for gpt-4o-mini, got unreduced prompt")
+	}
+
+	// Four 1024x1024 attachments (~102K irreducible image tokens) exceed the 128K
+	// target (~91.2K) and must fail closed with ErrInnerContextBudgetExceeded.
+	irreducible := []fantasy.Message{
+		fantasy.NewSystemMessage("sys"),
+		{
+			Role: fantasy.MessageRoleUser,
+			Content: []fantasy.MessagePart{
+				part,
+				part,
+				part,
+				part,
+			},
+		},
+	}
+	_, _, err = step(context.Background(), fantasy.PrepareStepFunctionOptions{
+		Model:    miniModel,
+		Messages: irreducible,
+	})
+	if !errors.Is(err, ErrInnerContextBudgetExceeded) {
+		t.Fatalf("expected ErrInnerContextBudgetExceeded for 4x 1024x1024 images on 128K gpt-4o-mini, got %v", err)
+	}
+
+	// Engine pre-round request estimator must also reflect active model vision costs.
+	eng := &engine{model: miniModel, modelContextPrefix: prefix}
+	if got := eng.estimateRequestTokens(irreducible); got < 100_000 {
+		t.Fatalf("engine.estimateRequestTokens on gpt-4o-mini = %d, want >= 100000", got)
 	}
 }
