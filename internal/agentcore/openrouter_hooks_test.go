@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"charm.land/fantasy"
+	"charm.land/fantasy/providers/anthropic"
 	"charm.land/fantasy/providers/google"
 	"charm.land/fantasy/providers/openai"
 	openaisdk "github.com/charmbracelet/openai-go"
@@ -557,5 +558,99 @@ func TestOpenRouterStreamExtra_ClosesReasoningOnFinish(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestOpenRouterToPrompt_MultiBlockReasoningPreservesAllBlocks(t *testing.T) {
+	t.Parallel()
+
+	msg := fantasy.Message{
+		Role: fantasy.MessageRoleAssistant,
+		Content: []fantasy.MessagePart{
+			fantasy.ReasoningPart{
+				Text: "first thought",
+				ProviderOptions: fantasy.ProviderOptions{
+					anthropic.Name: &anthropic.ReasoningOptionMetadata{Signature: "sig_block_1"},
+				},
+			},
+			fantasy.ReasoningPart{
+				Text: "second thought",
+				ProviderOptions: fantasy.ProviderOptions{
+					anthropic.Name: &anthropic.ReasoningOptionMetadata{Signature: "sig_block_2"},
+				},
+			},
+			fantasy.ToolCallPart{
+				ToolCallID: "call_1",
+				ToolName:   "lookup",
+				Input:      `{"q":"test"}`,
+			},
+		},
+	}
+
+	params, warnings := openRouterToPrompt(fantasy.Prompt{msg}, "openrouter", "anthropic/claude-fable-5.2")
+	if len(warnings) != 0 {
+		t.Fatalf("unexpected warnings: %+v", warnings)
+	}
+	if len(params) != 1 {
+		t.Fatalf("params len = %d, want 1", len(params))
+	}
+	raw, err := json.Marshal(params[0])
+	if err != nil {
+		t.Fatalf("marshal param: %v", err)
+	}
+	var decoded struct {
+		Reasoning        string `json:"reasoning"`
+		ReasoningDetails []struct {
+			Text      string `json:"text"`
+			Signature string `json:"signature"`
+		} `json:"reasoning_details"`
+	}
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		t.Fatalf("unmarshal param: %v", err)
+	}
+	if len(decoded.ReasoningDetails) != 2 {
+		t.Fatalf("reasoning_details len = %d, want 2 (raw=%s)", len(decoded.ReasoningDetails), string(raw))
+	}
+	if decoded.ReasoningDetails[0].Signature != "sig_block_1" || decoded.ReasoningDetails[1].Signature != "sig_block_2" {
+		t.Errorf("signatures = %+v, want sig_block_1 then sig_block_2", decoded.ReasoningDetails)
+	}
+	if decoded.Reasoning != "first thought\nsecond thought" {
+		t.Errorf("reasoning = %q, want %q", decoded.Reasoning, "first thought\nsecond thought")
+	}
+}
+
+func TestOpenRouterStreamExtra_ContinuationOmittingFormatInheritsStateFormat(t *testing.T) {
+	t.Parallel()
+
+	ctx := map[string]any{}
+	var parts []fantasy.StreamPart
+	yield := func(part fantasy.StreamPart) bool {
+		parts = append(parts, part)
+		return true
+	}
+
+	chunk1 := mustOpenRouterChunk(t, `{"id":"c1","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"role":"assistant","reasoning_details":[{"type":"reasoning.text","format":"anthropic-claude-v1","text":"thinking","index":0}]},"finish_reason":null}]}`)
+	var ok bool
+	ctx, ok = openRouterStreamExtra(chunk1, yield, ctx)
+	if !ok {
+		t.Fatal("chunk1 returned false")
+	}
+
+	// Continuation chunk omits "format" while delivering the closing signature.
+	chunk2 := mustOpenRouterChunk(t, `{"id":"c1","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"reasoning_details":[{"type":"reasoning.text","signature":"sig_inherited","index":0}]},"finish_reason":null}]}`)
+	ctx, ok = openRouterStreamExtra(chunk2, yield, ctx)
+	if !ok {
+		t.Fatal("chunk2 returned false")
+	}
+	if extractOpenRouterReasoningState(ctx) != nil {
+		t.Fatal("expected reasoning state to close on signature chunk omitting format")
+	}
+	last := parts[len(parts)-1]
+	if last.Type != fantasy.StreamPartTypeReasoningEnd {
+		t.Fatalf("last part = %+v, want ReasoningEnd", last)
+	}
+	meta := anthropic.GetReasoningMetadata(fantasy.ProviderOptions(last.ProviderMetadata))
+	if meta == nil || meta.Signature != "sig_inherited" {
+		t.Fatalf("signature metadata = %+v, want sig_inherited", meta)
 	}
 }

@@ -42,10 +42,13 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 
+	"github.com/ElcanoTek/fleet/internal/admincli"
 	"github.com/ElcanoTek/fleet/internal/agentcore"
 	"github.com/ElcanoTek/fleet/internal/clientconfig"
 	"github.com/ElcanoTek/fleet/internal/config"
@@ -140,6 +143,12 @@ func runMCPTest(args []string) int {
 		fmt.Fprintf(os.Stderr, "load config: %v\n", err)
 		return 1
 	}
+	// Anchor FLEET_WORKSPACE_ROOT to the service's working directory
+	// (FLEET_SERVICE_HOME / /var/lib/fleet when present) rather than the
+	// operator's current shell directory, so both ${FLEET_WORKSPACE_ROOT} and
+	// ${FLEET_WORKSPACE} match a real boot instead of creating root-owned
+	// ./workspace/mcp-shared inside /opt/fleet/client.
+	_ = os.Setenv("FLEET_WORKSPACE_ROOT", admincli.ResolveServiceWorkspaceRoot())
 	// The SAME resolved catalog a boot registers: enable gate applied, env
 	// interpolated, stdio Dir pinned to the bundle root.
 	catalog := bundle.MCPServerConfigs()
@@ -247,6 +256,57 @@ func deepFailed(res mcpTestResult) bool {
 	return false
 }
 
+// probeSharedMCPWorkspaceDir resolves <workspaceRoot>/mcp-shared against the
+// service's workspace root (never a relative ./workspace inside the operator's
+// current shell directory) and creates it if absent. When run as root under a
+// non-root service home (such as /var/lib/fleet owned by fleet), newly created
+// directories inherit that owner so root never plants unreadable root-owned
+// directories in the service workspace.
+func probeSharedMCPWorkspaceDir() string {
+	root := admincli.ResolveServiceWorkspaceRoot()
+	if abs, err := filepath.Abs(root); err == nil {
+		root = abs
+	}
+	shared := agentcore.SharedMCPWorkspaceBase(root)
+
+	_, rootErr := os.Stat(root)
+	_, sharedErr := os.Stat(shared)
+	if sharedErr == nil {
+		return shared
+	}
+
+	ownerUID, ownerGID, adoptOwner := probeWorkspaceOwner(root)
+	if err := os.MkdirAll(shared, 0o750); err != nil {
+		return shared
+	}
+	if adoptOwner {
+		if os.IsNotExist(rootErr) {
+			_ = os.Chown(root, ownerUID, ownerGID)
+		}
+		if os.IsNotExist(sharedErr) {
+			_ = os.Chown(shared, ownerUID, ownerGID)
+		}
+	}
+	return shared
+}
+
+func probeWorkspaceOwner(root string) (uid, gid int, ok bool) {
+	if os.Geteuid() != 0 {
+		return 0, 0, false
+	}
+	for _, candidate := range []string{root, filepath.Dir(root)} {
+		fi, err := os.Stat(candidate)
+		if err != nil {
+			continue
+		}
+		st, valid := fi.Sys().(*syscall.Stat_t)
+		if valid && st.Uid != 0 {
+			return int(st.Uid), int(st.Gid), true
+		}
+	}
+	return 0, 0, false
+}
+
 func probeBundleServer(name string, spec config.MCPServerConfig, timeout time.Duration, deep bool) mcpTestResult {
 	res := mcpTestResult{Server: name, Type: spec.Type, Optional: spec.Optional, ToolCount: -1}
 	if res.Type == "" {
@@ -271,7 +331,7 @@ func probeBundleServer(name string, spec config.MCPServerConfig, timeout time.Du
 		// Same shared dir the boot spawn uses, for both the token
 		// substitution and the cwd — `fleet mcp test` exists to reproduce a
 		// real boot, so it must not launch the server anywhere else.
-		shared := agentcore.SharedMCPWorkspaceDir(context.Background())
+		shared := probeSharedMCPWorkspaceDir()
 		// The boot-time shared spawn's exact env: the one token helper with
 		// no task identity and no signed-in user, so the probe env matches
 		// production.

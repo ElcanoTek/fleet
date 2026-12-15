@@ -711,3 +711,58 @@ func TestRetryLoggerRecordsToSession(t *testing.T) {
 		t.Errorf("expected 2 system_retry log entries, got %d", seen)
 	}
 }
+
+type captureEventObserver struct {
+	events []struct {
+		typ     string
+		payload map[string]any
+	}
+}
+
+func (c *captureEventObserver) Observe(eventType string, payload map[string]any) {
+	c.events = append(c.events, struct {
+		typ     string
+		payload map[string]any
+	}{typ: eventType, payload: payload})
+}
+
+func TestRetryAndFailoverPathsRedactProviderErrorMessage(t *testing.T) {
+	secretToken := "sk-proj-" + strings.Repeat("A1b2", 12)
+	pe := &fantasy.ProviderError{
+		StatusCode: http.StatusBadGateway,
+		Title:      "Bad Gateway",
+		Message:    "upstream rejected Authorization: Bearer " + secretToken,
+	}
+
+	session := NewLogSession()
+	newRetryLogger(context.Background(), session)(pe, 250)
+
+	primary := &namedMockModel{name: "primary-model"}
+	fallback := &namedMockModel{name: "fallback-model"}
+	e := newMockEngine(t, primary)
+	e.logSession = session
+	e.fallbackModel = fallback
+
+	e.logStreamBlipRetry(pe, nil)
+	e.logFallbackSwap(streamErrorStreamBlip, pe)
+
+	if len(session.Messages) != 3 {
+		t.Fatalf("session messages = %d, want 3", len(session.Messages))
+	}
+	for i, m := range session.Messages {
+		if strings.Contains(m.Content, secretToken) {
+			t.Errorf("session message %d leaked secret token: %s", i, m.Content)
+		}
+	}
+
+	obs := &captureEventObserver{}
+	sink := newStreamSink(obs)
+	emitTurnRetry(sink, pe, 250, nil)
+	if len(obs.events) != 1 || obs.events[0].typ != "turn.retry" {
+		t.Fatalf("events = %+v, want one turn.retry", obs.events)
+	}
+	msg, _ := obs.events[0].payload["message"].(string)
+	if strings.Contains(msg, secretToken) {
+		t.Errorf("turn.retry SSE payload leaked secret token: %s", msg)
+	}
+}

@@ -565,13 +565,14 @@ func newRetryLogger(ctx context.Context, session *LogSession) fantasy.OnRetryCal
 			title = fantasy.ErrorTitleForStatusCode(status)
 		}
 		rounded := delay.Round(10 * time.Millisecond)
-		logging.From(ctx).Warn("🔁 LLM retry", "status", status, "title", title, "delay", rounded, "provider_message", summarizeForConsole(err.Message))
+		redacted := toolRedactor().Redact(err.Message)
+		logging.From(ctx).Warn("🔁 LLM retry", "status", status, "title", title, "delay", rounded, "provider_message", summarizeForConsole(redacted))
 		if session == nil {
 			return
 		}
 		msgType := messageTypeSystemRetry
 		note := fmt.Sprintf("[retry] status=%d title=%q delay=%s msg=%q",
-			status, title, rounded, summarizeForLog(err.Message, 500))
+			status, title, rounded, summarizeForLog(redacted, 500))
 		session.AddMessageWithMetadata(roleUser, note, nil, nil, &msgType, nil, nil, "")
 	}
 }
@@ -586,7 +587,7 @@ func (e *engine) logStreamBlipRetry(providerErr *fantasy.ProviderError, cause er
 	body := ""
 	if providerErr != nil {
 		status = providerErr.StatusCode
-		body = summarizeForConsole(providerErr.Message)
+		body = summarizeForConsole(toolRedactor().Redact(providerErr.Message))
 	}
 	msgType := messageTypeSystemRetry
 	note := fmt.Sprintf("[stream-blip-retry] status=%d delay=%s msg=%q",
@@ -620,7 +621,7 @@ func (e *engine) logFallbackSwap(reason streamErrorClass, providerErr *fantasy.P
 	body := ""
 	if providerErr != nil {
 		status = providerErr.StatusCode
-		body = summarizeForConsole(providerErr.Message)
+		body = summarizeForConsole(toolRedactor().Redact(providerErr.Message))
 	}
 	e.log().Warn("⚠️ Primary model failed; swapping to fallback", "reason", reason, "status", status, "fallback_model", e.fallbackModel.Model())
 	if e.logSession == nil {
@@ -688,7 +689,7 @@ func emitTurnRetry(sink *streamSink, providerErr *fantasy.ProviderError, delay t
 		}
 		payload["status_code"] = providerErr.StatusCode
 		payload["title"] = title
-		payload["message"] = summarizeForConsole(providerErr.Message)
+		payload["message"] = summarizeForConsole(toolRedactor().Redact(providerErr.Message))
 	}
 	if timeout, promptTokens, ok := firstChunkTimeoutDetail(cause); ok {
 		// The watchdog wording is for a silence the MODEL owns. When the

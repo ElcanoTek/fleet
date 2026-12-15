@@ -406,7 +406,10 @@ func buildProvider(cfg ProviderConfig) (fantasy.Provider, error) {
 		}
 		return anthropic.New(opts...)
 	case ProviderTypeOpenAI:
-		opts := []openai.Option{openai.WithAPIKey(cfg.APIKey)}
+		opts := []openai.Option{
+			openai.WithAPIKey(key),
+			openai.WithSDKOptions(providerOwnedOpenAIOptions(key)...),
+		}
 		if base != "" {
 			opts = append(opts, openai.WithBaseURL(base))
 		}
@@ -423,7 +426,11 @@ func buildProvider(cfg ProviderConfig) (fantasy.Provider, error) {
 		if key == "" {
 			key = "ollama"
 		}
-		return openai.New(openai.WithAPIKey(key), openai.WithBaseURL(base))
+		return openai.New(
+			openai.WithAPIKey(key),
+			openai.WithBaseURL(base),
+			openai.WithSDKOptions(providerOwnedOpenAIOptions(key)...),
+		)
 	case ProviderTypeOpenAICompat:
 		opts := []openaicompat.Option{
 			openaicompat.WithBaseURL(base),

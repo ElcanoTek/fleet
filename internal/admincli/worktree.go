@@ -122,6 +122,13 @@ func worktreePrune(argv []string) int {
 	return 0
 }
 
+// ResolveServiceWorkspaceRoot returns the workspace root the service uses on
+// this host (FLEET_WORKSPACE_ROOT from the environment or deployment env file,
+// else ./workspace, anchored against the service home when it exists).
+func ResolveServiceWorkspaceRoot() string {
+	return resolveWorkspaceRoot("")
+}
+
 // resolveWorkspaceRoot is the --workspace flag when given, else the root the
 // server uses as far as an operator command can tell, so the CLI and the
 // server's in-process sweep agree about which tree they act on. A login shell

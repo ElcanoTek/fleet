@@ -69,7 +69,8 @@ func openRouterBaseURLOverride() string {
 // them to the override origin — the provider boundary is the one and only thing
 // stubbed.
 func newOpenRouterProvider(apiKey string) (fantasy.Provider, error) {
-	next := http.DefaultTransport
+	key := strings.TrimSpace(apiKey)
+	next := anthropicTransport()
 	if override := openRouterBaseURLOverride(); override != "" {
 		if rt, err := newBaseURLRewriteTransport(override); err == nil {
 			next = rt
@@ -78,7 +79,7 @@ func newOpenRouterProvider(apiKey string) (fantasy.Provider, error) {
 	return openai.New(
 		openai.WithName(openrouter.Name),
 		openai.WithBaseURL(openrouter.DefaultURL),
-		openai.WithAPIKey(apiKey),
+		openai.WithAPIKey(key),
 		openai.WithHeaders(map[string]string{
 			"X-Title":      DefaultProviderHeaders.XTitle,
 			"HTTP-Referer": DefaultProviderHeaders.HTTPReferer,
@@ -88,6 +89,7 @@ func newOpenRouterProvider(apiKey string) (fantasy.Provider, error) {
 		}),
 		openai.WithObjectMode(fantasy.ObjectModeTool),
 		openai.WithLanguageModelOptions(openRouterLanguageModelOptions()...),
+		openai.WithSDKOptions(providerOwnedOpenAIOptions(key)...),
 	)
 }
 
