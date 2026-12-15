@@ -42,13 +42,21 @@ allowlisted deployment's runs could reach any host through them.
    `playwright_browser` checks its `url` and `goto` steps up front, and its
    guard proxy, which every browser connection already goes through, checks
    each connection (page, subresources, redirects, clicks, the user's own
-   input in a live view) before it dials. A live session a restricted call
-   drives is held to that rule from then on; a session is never loosened.
+   input in a live view) before it dials, and refuses plain-HTTP requests
+   outright (the check sees host:port only, so `http://<listed>:443/` would
+   otherwise pass). A live session keeps the rule it started with for its
+   whole life. Under a restricted posture `playwright_browser` refuses to
+   drive (steps, snapshot) a session that started without one, such as
+   `connector_studio`'s: its page and the connections its browser keeps open
+   were never checked, and a rule applied later would not reach them.
 4. **An approved `playwright_browser` card** runs under the conversation's
    posture as it is when the card is approved, like approved bash
    (`takeApprovalSandbox`). A sealed posture refuses every action but
    `close_session`.
 5. Open egress is unchanged.
+6. `agent_policy.unattended_disabled_tools` may also name
+   `playwright_browser`: a networked scheduled run gets it with no approval
+   card, so a bundle can remove it from every scheduled run like `web_fetch`.
 
 ## Consequences
 
@@ -59,6 +67,11 @@ allowlisted deployment's runs could reach any host through them.
 - In allowlisted mode, the three tools reach only allowlisted HTTPS hosts. A
   page whose scripts, fonts or images come from unlisted hosts renders
   without them.
+- A `fleet-download://` handle is exempt in every posture, its redirects
+  included. A handle is minted only from a `fast_io` connector's `download`
+  result, and connectors are host-brokered in every posture (ADR-0036): the
+  URL comes from the connector, not the model, so the handle opens no channel
+  that connector does not already have.
 - Not covered (each is a separate host-side path, unchanged here):
   `connector_studio`'s own browser runs and saved browser connectors
   (`internal/mcp/custom_connector.go`) do not pass a posture;

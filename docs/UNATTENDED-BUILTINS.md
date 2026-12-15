@@ -30,8 +30,11 @@ tools follow in chat too. Decision records:
   host, on the first request, every redirect and every HTML-interstitial hop
   (`download_url`); for the browser, its `url` and `goto` steps are checked up
   front and its guard proxy checks every connection the browser opens (page,
-  subresources, redirects, clicks, the user's input in a live view). A live
-  session a restricted call drives stays held to the rule.
+  subresources, redirects, clicks, the user's input in a live view) and
+  refuses plain HTTP. A live session keeps the rule it started with; under a
+  restricted posture `playwright_browser` will not drive a session started
+  without one (`connector_studio`'s), since that browser's open connections
+  were never checked.
 
 - **An approved `playwright_browser` card** runs under the conversation's
   posture when it is approved, like approved bash: in a Lockdown
@@ -44,7 +47,8 @@ tools follow in chat too. Decision records:
     unattended_disabled_tools: [create_task, web_fetch]
   ```
 
-  Allowed members are `create_task`, `web_fetch` and `download_url`. A member
+  Allowed members are `create_task`, `web_fetch`, `download_url` and
+  `playwright_browser` (ADR-0126). A member
   outside that set is ignored with a boot log line and fails
   `fleet validate-config`. The list wins over the task's own grants
   (`allow_task_creation`, `allow_network`).
@@ -88,8 +92,8 @@ to spawn follow-ups or read arbitrary pages should set
   not the model, chose that URL).
 - **Other host-side browser paths take no posture yet:** `connector_studio`'s
   own browser runs and saved browser connectors
-  (`internal/mcp/custom_connector.go`). `playwright_browser` holds a session
-  they started once it drives it.
+  (`internal/mcp/custom_connector.go`). `playwright_browser` refuses to drive
+  a session they started when its own run is restricted.
 - **`web_search` / `smart_search`** are untouched: they query fixed vendor
   hosts, not model-chosen URLs.
 - **Webhook-triggered chat turns and A2A** are not scheduled runs and are not

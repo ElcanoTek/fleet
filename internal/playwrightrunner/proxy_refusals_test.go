@@ -31,7 +31,7 @@ func TestGuardProxyExplainsRefusals(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	refused := &proxyRefusals{}
-	addr, closeProxy, err := startSSRFGuardProxy(ctx, dial, refused)
+	addr, closeProxy, err := startSSRFGuardProxy(ctx, dial, refused, nil)
 	if err != nil {
 		t.Fatalf("start proxy: %v", err)
 	}
@@ -162,7 +162,7 @@ func TestGuardProxyDoesNotRecordAbandonedRequests(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	refused := &proxyRefusals{}
-	addr, closeProxy, err := startSSRFGuardProxy(ctx, dial, refused)
+	addr, closeProxy, err := startSSRFGuardProxy(ctx, dial, refused, nil)
 	if err != nil {
 		t.Fatalf("start proxy: %v", err)
 	}

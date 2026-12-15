@@ -613,11 +613,17 @@ func (s *Server) runStagedPlaywrightBrowser(ctx context.Context, approval *store
 	if err != nil {
 		return "", err
 	}
-	var mode string
-	var allowlist []string
+	// The fleet-wide mode and allowlist live on the sandbox pool, as for
+	// approved bash; without one the posture is unknown, so fail closed like
+	// takeApprovalSandbox rather than read a missing pool as open egress.
+	var pool *sandbox.Pool
 	if s.agent != nil {
-		mode, allowlist = s.agent.SandboxPool().EgressDefault()
+		pool = s.agent.SandboxPool()
 	}
+	if pool == nil {
+		return "", fmt.Errorf("approval handler: no sandbox pool wired (chat-server boot misconfigured?)")
+	}
+	mode, allowlist := pool.EgressDefault()
 	return tools.RunPlaywrightBrowserForApproval(ctx, pctx, tools.HostEgressFor(lockdown, mode, allowlist), params)
 }
 

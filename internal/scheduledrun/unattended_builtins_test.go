@@ -25,6 +25,7 @@ func toolNames(ts []fantasy.AgentTool) map[string]fantasy.AgentTool {
 func unattendedBase() []fantasy.AgentTool {
 	return []fantasy.AgentTool{
 		tools.NewWebFetchTool(),
+		tools.NewPlaywrightBrowserTool(tools.OpenHostEgress()),
 		tools.NewCreateTaskTool(tools.CreateTaskConfig{Enqueuer: stubEnqueuer{}}),
 		fantasy.NewAgentTool("noop", "noop", func(_ context.Context, _ struct{}, _ fantasy.ToolCall) (fantasy.ToolResponse, error) {
 			return fantasy.NewTextResponse("ok"), nil
@@ -102,7 +103,7 @@ func TestScheduledHostNetworkToolsFollowEgress(t *testing.T) {
 func TestApplyUnattendedBuiltinPolicy_BundleCanDropBuiltins(t *testing.T) {
 	t.Cleanup(func() { agentcore.ConfigureAgentPolicy(agentcore.AgentPolicy{}) })
 	agentcore.ConfigureAgentPolicy(agentcore.AgentPolicy{
-		UnattendedDisabledTools: []string{"create_task", "web_fetch"},
+		UnattendedDisabledTools: []string{"create_task", "web_fetch", "playwright_browser"},
 	})
 	task := &models.Task{ID: uuid.New(), AllowNetwork: true, AllowTaskCreation: true}
 	got := toolNames(applyUnattendedBuiltinPolicy(context.Background(), unattendedBase(), task))
@@ -111,6 +112,9 @@ func TestApplyUnattendedBuiltinPolicy_BundleCanDropBuiltins(t *testing.T) {
 	}
 	if _, ok := got[tools.WebFetchToolName]; ok {
 		t.Error("web_fetch must be removed when the bundle disables it")
+	}
+	if _, ok := got[tools.PlaywrightBrowserToolName]; ok {
+		t.Error("playwright_browser must be removed when the bundle disables it")
 	}
 	if _, ok := got["noop"]; !ok {
 		t.Error("unrelated tools must be kept")

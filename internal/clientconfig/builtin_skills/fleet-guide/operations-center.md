@@ -436,7 +436,7 @@ it, the run's tools include neither, and `download_url` downloads only files
 a connection hands it (a Fast.io download link, say). When the administrator
 limits network access to a list of sites, all three reach only those sites.
 An administrator can also switch
-`create_task` and `web_fetch` off for every scheduled run. Working mailbox or connector calls do not prove that shell uploads can
+`create_task`, `web_fetch`, `download_url` and `playwright_browser` off for every scheduled run. Working mailbox or connector calls do not prove that shell uploads can
 reach the destination. A required source must still be fetched and checked by
 the running task. The block may also name the tools whose success means the
 run is done. When one of them succeeds, the run finishes without the completion

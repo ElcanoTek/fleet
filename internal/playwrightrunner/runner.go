@@ -358,7 +358,7 @@ func Run(ctx context.Context, req RunRequest) (*RunResult, error) {
 	}
 
 	refused := &proxyRefusals{}
-	proxyAddr, closeProxy, err := startSSRFGuardProxy(runCtx, newHostPolicyGate(req.HostPolicy).dial(DialContext), refused)
+	proxyAddr, closeProxy, err := startSSRFGuardProxy(runCtx, DialContext, refused, req.HostPolicy)
 	if err != nil {
 		return nil, fmt.Errorf("start SSRF guard proxy: %w", err)
 	}
@@ -691,8 +691,11 @@ func guardRefusalResponse(host string, err error) (int, string) {
 
 // startSSRFGuardProxy starts an ephemeral loopback HTTP + CONNECT proxy that
 // dials every upstream address through dial (which enforces netguard.IsBlockedIP)
-// and records what it refused in refused (which may be nil).
-func startSSRFGuardProxy(ctx context.Context, dial func(ctx context.Context, network, addr string) (net.Conn, error), refused *proxyRefusals) (string, func(), error) {
+// and records what it refused in refused (which may be nil). A non-nil policy
+// is checked before every dial, and plain-HTTP requests are then refused
+// outright (see HostPolicy).
+func startSSRFGuardProxy(ctx context.Context, dial func(ctx context.Context, network, addr string) (net.Conn, error), refused *proxyRefusals, policy HostPolicy) (string, func(), error) {
+	dial = policyDial(policy, dial)
 	ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", "127.0.0.1:0")
 	if err != nil {
 		return "", nil, err
@@ -710,6 +713,17 @@ func startSSRFGuardProxy(ctx context.Context, dial func(ctx context.Context, net
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.Method == http.MethodConnect {
 				handleProxyConnect(w, r, dial, refused)
+				return
+			}
+			if policy != nil {
+				host := r.Host
+				if r.URL != nil && r.URL.Host != "" {
+					host = proxyHostPort(r.URL.Host, r.URL.Scheme)
+				}
+				refusal := &hostPolicyError{err: errPlainHTTPRefused}
+				refused.add(host, refusal)
+				code, body := guardRefusalResponse(host, refusal)
+				http.Error(w, body, code)
 				return
 			}
 			handleProxyHTTP(w, r, transport, refused)

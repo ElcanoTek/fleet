@@ -166,6 +166,23 @@ func checkBrowserTargets(egress HostEgress, params PlaywrightBrowserParams) erro
 	return nil
 }
 
+// errSessionUnrestricted refuses to drive, under a restricted posture, a live
+// session that started without one.
+var errSessionUnrestricted = errors.New("this live browser session was started without this deployment's network allowlist (by connector studio, say), so it cannot be used here: start a new one with playwright_browser action='start_session'")
+
+// checkSessionEgress refuses steps or a snapshot on a live session whose
+// browser was not held to a network posture from its start, when this call
+// is. The session's page, and the connections its browser keeps open, were
+// never checked, and a rule applied now would not reach those connections.
+// Sessions started under the posture are held to it from their first
+// connection (fleet-wide mode cannot change while a session lives).
+func checkSessionEgress(egress HostEgress, sess *playwrightrunner.LiveSession) error {
+	if egress.Restricted() && !sess.HostRestricted() {
+		return errSessionUnrestricted
+	}
+	return nil
+}
+
 func executePlaywrightBrowserTool(ctx context.Context, egress HostEgress, params PlaywrightBrowserParams) (any, error) {
 	if ArgsCarryRedactionMarker(params) {
 		return nil, ErrRedactionMarkerArgument
@@ -261,7 +278,9 @@ func executePlaywrightBrowserTool(ctx context.Context, egress HostEgress, params
 		if err != nil {
 			return nil, err
 		}
-		sess.RestrictHosts(hostPolicy)
+		if err := checkSessionEgress(egress, sess); err != nil {
+			return nil, err
+		}
 		res, err := sess.Snapshot(ctx, params.InspectDOM, false)
 		if err != nil {
 			return nil, err
@@ -276,7 +295,9 @@ func executePlaywrightBrowserTool(ctx context.Context, egress HostEgress, params
 		if err != nil {
 			return nil, err
 		}
-		sess.RestrictHosts(hostPolicy)
+		if err := checkSessionEgress(egress, sess); err != nil {
+			return nil, err
+		}
 		if creds.Username != "" || creds.Password != "" || creds.Secret != "" {
 			sess.UpdateCredentials(creds)
 		}

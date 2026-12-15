@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"net"
-	"sync/atomic"
 )
 
 // HostPolicy decides whether the browser may open a connection to hostport,
@@ -12,8 +11,11 @@ import (
 // target, or a plain-HTTP request's host with its default port). It runs
 // before the SSRF guard's dial, on every connection: the page, its
 // subresources, redirects, clicks and the user's own input in a live view
-// alike. A nil policy admits every address the SSRF guard does. The caller
-// owns the rule; playwright_browser builds it from the run's network posture
+// alike. With a policy set the proxy also refuses plain-HTTP requests
+// (errPlainHTTPRefused). A nil policy admits every address the SSRF guard
+// does. A live session keeps the policy it started with for its whole life:
+// a session is never tightened or loosened later, because the browser keeps
+// open connections the new rule would never see. The caller owns the rule; playwright_browser builds it from the run's network posture
 // (tools.HostEgress, ADR-0126).
 type HostPolicy func(hostport string) error
 
@@ -24,33 +26,22 @@ type hostPolicyError struct{ err error }
 func (e *hostPolicyError) Error() string { return e.err.Error() }
 func (e *hostPolicyError) Unwrap() error { return e.err }
 
-// hostPolicyGate is the HostPolicy one guard proxy enforces. A live session
-// keeps its gate, so a later call made under a restricted posture can hold
-// the session's browser to it from then on (LiveSession.RestrictHosts).
-type hostPolicyGate struct {
-	policy atomic.Pointer[HostPolicy]
-}
+// errPlainHTTPRefused refuses a plain-HTTP request under a HostPolicy. The
+// policy is checked on host:port, after the URL's scheme is gone, so the
+// guard proxy refuses cleartext requests itself, as the sandbox's egress
+// proxy does: an allowlist names hosts reachable over HTTPS, and
+// http://<listed-host>:443/ must not slip through as port 443.
+var errPlainHTTPRefused = errors.New("plain HTTP refused: this run's network allowlist permits HTTPS only")
 
-func newHostPolicyGate(p HostPolicy) *hostPolicyGate {
-	g := &hostPolicyGate{}
-	g.set(p)
-	return g
-}
-
-func (g *hostPolicyGate) set(p HostPolicy) {
-	if p == nil {
-		return
+// policyDial returns next with policy checked first; next itself when policy
+// is nil.
+func policyDial(policy HostPolicy, next func(ctx context.Context, network, addr string) (net.Conn, error)) func(ctx context.Context, network, addr string) (net.Conn, error) {
+	if policy == nil {
+		return next
 	}
-	g.policy.Store(&p)
-}
-
-// dial returns next with the gate's policy checked first.
-func (g *hostPolicyGate) dial(next func(ctx context.Context, network, addr string) (net.Conn, error)) func(ctx context.Context, network, addr string) (net.Conn, error) {
 	return func(ctx context.Context, network, addr string) (net.Conn, error) {
-		if p := g.policy.Load(); p != nil {
-			if err := (*p)(addr); err != nil {
-				return nil, &hostPolicyError{err: err}
-			}
+		if err := policy(addr); err != nil {
+			return nil, &hostPolicyError{err: err}
 		}
 		return next(ctx, network, addr)
 	}

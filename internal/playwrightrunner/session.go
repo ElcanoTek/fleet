@@ -118,9 +118,11 @@ type LiveSession struct {
 	stdin       io.WriteCloser
 	cancel      context.CancelFunc
 	closeProxy  func()
-	refused     *proxyRefusals  // what the session's guard proxy refused
-	hosts       *hostPolicyGate // the network posture the guard proxy enforces
-	cmd         *exec.Cmd
+	refused     *proxyRefusals // what the session's guard proxy refused
+	// hostRestricted: the session's guard proxy enforces a HostPolicy, set
+	// at start for the session's whole life (see HostPolicy).
+	hostRestricted bool
+	cmd            *exec.Cmd
 }
 
 type workerCommand struct {
@@ -219,8 +221,7 @@ func (m *SessionManager) StartSession(ctx context.Context, req SessionStartReque
 
 	sessCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	refused := &proxyRefusals{}
-	hosts := newHostPolicyGate(req.HostPolicy)
-	proxyAddr, closeProxy, err := startSSRFGuardProxy(sessCtx, hosts.dial(DialContext), refused)
+	proxyAddr, closeProxy, err := startSSRFGuardProxy(sessCtx, DialContext, refused, req.HostPolicy)
 	if err != nil {
 		cancel()
 		return nil, fmt.Errorf("start SSRF guard proxy: %w", err)
@@ -235,22 +236,22 @@ func (m *SessionManager) StartSession(ctx context.Context, req SessionStartReque
 
 	now := time.Now()
 	sess := &LiveSession{
-		id:          sessionID,
-		viewToken:   viewToken,
-		ownerEmail:  pgtext.EmailKey(req.OwnerEmail),
-		baseURL:     targetURL,
-		credentials: req.Credentials,
-		createdAt:   now,
-		lastActive:  now,
-		currentURL:  targetURL,
-		subscribers: make(map[chan FrameEvent]struct{}),
-		pending:     make(map[string]chan workerMessage),
-		stdin:       stdin,
-		cancel:      cancel,
-		closeProxy:  closeProxy,
-		refused:     refused,
-		hosts:       hosts,
-		cmd:         cmd,
+		id:             sessionID,
+		viewToken:      viewToken,
+		ownerEmail:     pgtext.EmailKey(req.OwnerEmail),
+		baseURL:        targetURL,
+		credentials:    req.Credentials,
+		createdAt:      now,
+		lastActive:     now,
+		currentURL:     targetURL,
+		subscribers:    make(map[chan FrameEvent]struct{}),
+		pending:        make(map[string]chan workerMessage),
+		stdin:          stdin,
+		cancel:         cancel,
+		closeProxy:     closeProxy,
+		refused:        refused,
+		hostRestricted: req.HostPolicy != nil,
+		cmd:            cmd,
 	}
 
 	go sess.readLoop(stdout)
@@ -433,16 +434,12 @@ func (s *LiveSession) UpdateCredentials(creds Credentials) {
 	s.mu.Unlock()
 }
 
-// RestrictHosts holds the session's browser to p from now on: every
-// connection it opens, the user's own input in the live view included. A call
-// made under a restricted network posture applies it before driving a session
-// that may have been started under another (by connector_studio, say). A nil
-// p changes nothing: a session is never loosened.
-func (s *LiveSession) RestrictHosts(p HostPolicy) {
-	if s.hosts != nil {
-		s.hosts.set(p)
-	}
-}
+// HostRestricted reports whether the session started under a HostPolicy:
+// its guard proxy has checked every connection the browser opened, from the
+// first. A caller held to a network posture must not drive a session that
+// started without one (connector_studio's, say): its page and its open
+// connections were never checked.
+func (s *LiveSession) HostRestricted() bool { return s.hostRestricted }
 
 func (s *LiveSession) RunSteps(ctx context.Context, steps []Step, inspectDOM bool, exportState bool) (*RunResult, error) {
 	s.touch()

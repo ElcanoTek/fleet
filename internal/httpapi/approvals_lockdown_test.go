@@ -281,11 +281,22 @@ func TestStagedBashLockdownResolution(t *testing.T) {
 	}
 }
 
+// poolEngine is fakeEngine with a sandbox pool carrying a fleet-wide network
+// mode, the way agent.New builds it.
+type poolEngine struct {
+	*fakeEngine
+	pool *sandbox.Pool
+}
+
+func (e *poolEngine) SandboxPool() *sandbox.Pool { return e.pool }
+
 // TestRunStagedPlaywrightBrowserHonorsLockdown: an approved playwright_browser
 // card runs under the conversation's network posture as it is when the card
-// is approved, like approved bash. The browser runs host-side, so before this
-// an Approve click on a Lockdown conversation's card opened a browser with
-// internet access. The refusal comes before any browser starts.
+// is approved, like approved bash: the chat's Lockdown, FLEET_LOCKDOWN_ONLY,
+// and the fleet-wide mode on the sandbox pool. The browser runs host-side, so
+// before this an Approve click opened a browser with internet access whatever
+// the posture. The refusal comes before any browser starts. A server with no
+// pool, or a conversation that cannot be resolved, fails closed.
 func TestRunStagedPlaywrightBrowserHonorsLockdown(t *testing.T) {
 	t.Parallel()
 
@@ -293,11 +304,16 @@ func TestRunStagedPlaywrightBrowserHonorsLockdown(t *testing.T) {
 		name         string
 		convLockdown bool
 		lockdownOnly bool
+		mode         string
+		noPool       bool
 		missingConv  bool
 		want         string
 	}{
 		{name: "lockdown conversation", convLockdown: true, want: "no network access"},
 		{name: "LockdownOnly server", lockdownOnly: true, want: "no network access"},
+		{name: "fleet-wide lockdown", mode: sandbox.NetworkModeLockdown, want: "no network access"},
+		{name: "fleet-wide allowlist", mode: sandbox.NetworkModeAllowlisted, want: "not on this run's egress allowlist"},
+		{name: "no sandbox pool fails closed", noPool: true, want: "no sandbox pool wired"},
 		{name: "unresolvable conversation fails closed", missingConv: true, want: "not found"},
 	}
 	for _, tc := range cases {
@@ -317,7 +333,16 @@ func TestRunStagedPlaywrightBrowserHonorsLockdown(t *testing.T) {
 				}
 				approval.ConversationID = conv.ID
 			}
-			srv := New(&config.Config{LockdownOnly: tc.lockdownOnly}, &fakeEngine{}, st)
+			engine := &poolEngine{fakeEngine: &fakeEngine{}}
+			if !tc.noPool {
+				engine.pool = sandbox.NewPool(sandbox.PoolConfig{
+					Mode:                   sandbox.ModeHost,
+					DefaultNetworkMode:     tc.mode,
+					DefaultEgressAllowlist: []string{"portal.example.com"},
+				})
+				t.Cleanup(engine.pool.Close)
+			}
+			srv := New(&config.Config{LockdownOnly: tc.lockdownOnly}, engine, st)
 			_, err := srv.runStagedPlaywrightBrowser(context.Background(), approval)
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("err = %v, want it to contain %q", err, tc.want)
