@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"mime"
 	"net"
 	"net/http"
 	"net/url"
@@ -195,6 +196,67 @@ func buildContentDisposition(filename string) string {
 	return fmt.Sprintf(`attachment; filename="%s"; filename*=UTF-8''%s`, asciiFallback, encoded)
 }
 
+// attachmentCSP is the Content-Security-Policy on every /attachment
+// response. /attachment is mounted on the public tree, outside the web
+// gateway's decorate(), so nothing else gives it a policy: "sandbox" puts the
+// document in an opaque origin with scripts disabled even if a browser does
+// render it, and default-src 'none' / frame-ancestors 'none' stop it loading
+// anything or being framed.
+const attachmentCSP = "default-src 'none'; sandbox; frame-ancestors 'none'"
+
+// hardenAttachmentHeaders makes an /attachment response safe to serve on the
+// Fleet web origin whatever the attachment contains: the bytes come from a
+// mail sender or a document author, not from Fleet. It sets the sandboxing
+// CSP and nosniff, downgrades a Content-Type a browser would execute or
+// render as a document to application/octet-stream, and forces any
+// Content-Disposition to "attachment" (keeping its filename). Both the
+// handler that fetches from Graph and the parent's broker proxy call it, so
+// the policy holds on either deployment shape.
+func hardenAttachmentHeaders(h http.Header) {
+	h.Set("Content-Security-Policy", attachmentCSP)
+	h.Set("X-Content-Type-Options", "nosniff")
+	if ct := h.Get("Content-Type"); ct != "" && isActiveBrowserContentType(ct) {
+		h.Set("Content-Type", "application/octet-stream")
+	}
+	if cd := h.Get("Content-Disposition"); cd != "" {
+		h.Set("Content-Disposition", buildContentDisposition(filenameFromContentDisposition(cd)))
+	}
+}
+
+// isActiveBrowserContentType reports whether a browser could run script from
+// a response of this type, or render it as a document that can: HTML, XHTML,
+// SVG and every other XML type (XSLT, RSS), XSL, and JavaScript. A type that
+// does not parse is treated as active, since a browser may still sniff it.
+func isActiveBrowserContentType(contentType string) bool {
+	mediaType, _, err := mime.ParseMediaType(contentType)
+	if err != nil {
+		return true
+	}
+	switch mediaType {
+	case "text/html", "application/xhtml+xml", "image/svg+xml",
+		"text/xml", "application/xml", "text/xsl",
+		"text/javascript", "application/javascript", "application/x-javascript",
+		"text/ecmascript", "application/ecmascript", "text/jscript":
+		return true
+	}
+	return strings.HasSuffix(mediaType, "+xml") || strings.HasSuffix(mediaType, "/xml")
+}
+
+// filenameFromContentDisposition returns the filename an upstream
+// Content-Disposition names (filename* preferred, as mime decodes it), or ""
+// when it names none or does not parse. The disposition type itself
+// ("inline", "attachment") is deliberately discarded.
+func filenameFromContentDisposition(cd string) string {
+	if strings.TrimSpace(cd) == "" {
+		return ""
+	}
+	_, params, err := mime.ParseMediaType(cd)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(params["filename"])
+}
+
 func inferFilenameFromTarget(target string) string {
 	pathPart := target
 	if q := strings.IndexByte(pathPart, '?'); q >= 0 {
@@ -221,6 +283,7 @@ func (h *Handler) handleAttachment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
+	hardenAttachmentHeaders(w.Header())
 	ticketID := strings.TrimSpace(r.URL.Query().Get("t"))
 	if ticketID == "" {
 		writeJSON(w, http.StatusUnauthorized, map[string]any{
@@ -288,24 +351,22 @@ func (h *Handler) handleAttachment(w http.ResponseWriter, r *http.Request) {
 		contentType = ticket.ContentType
 	}
 	w.Header().Set("Content-Type", contentType)
-	w.Header().Set("X-Content-Type-Options", "nosniff")
 	if cl := resp.Header.Get("Content-Length"); cl != "" {
 		w.Header().Set("Content-Length", cl)
 	}
 
-	upstreamCD := resp.Header.Get("Content-Disposition")
-	switch {
-	case ticket.Filename != "":
-		w.Header().Set("Content-Disposition", buildContentDisposition(ticket.Filename))
-	case upstreamCD != "":
-		w.Header().Set("Content-Disposition", upstreamCD)
-	default:
-		if inferred := inferFilenameFromTarget(ticket.Target); inferred != "" {
-			w.Header().Set("Content-Disposition", buildContentDisposition(inferred))
-		} else {
-			w.Header().Set("Content-Disposition", "attachment")
-		}
+	// The upstream disposition is used only as a filename source: Graph or
+	// SharePoint may answer "inline", and an inline response on the Fleet
+	// origin is exactly what hardenAttachmentHeaders exists to prevent.
+	filename := ticket.Filename
+	if filename == "" {
+		filename = filenameFromContentDisposition(resp.Header.Get("Content-Disposition"))
 	}
+	if filename == "" {
+		filename = inferFilenameFromTarget(ticket.Target)
+	}
+	w.Header().Set("Content-Disposition", buildContentDisposition(filename))
+	hardenAttachmentHeaders(w.Header())
 
 	w.WriteHeader(resp.StatusCode)
 	_, _ = io.Copy(w, resp.Body)
@@ -425,6 +486,12 @@ func NewUnixSocketAttachmentProxy(socketPath string) http.Handler {
 			if val := resp.Header.Get(hdr); val != "" {
 				w.Header().Set(hdr, val)
 			}
+		}
+		if r.URL.Path == "/attachment" {
+			// The parent is the process that answers the browser, so it
+			// enforces the attachment policy itself rather than trusting
+			// whatever headers the broker child sent.
+			hardenAttachmentHeaders(w.Header())
 		}
 		w.WriteHeader(resp.StatusCode)
 		_, _ = io.Copy(w, resp.Body)
