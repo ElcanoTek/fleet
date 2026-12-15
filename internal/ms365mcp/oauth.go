@@ -10,6 +10,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strings"
 	"sync"
@@ -32,7 +33,7 @@ var defaultLoopbackRedirectPatterns = []string{
 }
 
 type pkceEntry struct {
-	clientIP            string
+	clientIP            string // the pkceClientKey bucket, not the raw address
 	state               string
 	clientCodeChallenge string
 	serverCodeVerifier  string
@@ -89,49 +90,98 @@ func (p *pkceStore) sweepLocked(now time.Time) {
 	p.entries = kept
 }
 
+// pkceClientKey is the quota bucket a pending authorization flow counts
+// against. An IPv4 client is its own address. An IPv6 client is its /64: a
+// single subscriber or host is routinely handed a whole /64 and can rotate
+// through its 2^64 addresses at will, so keying on the exact address would
+// give one caller an unlimited number of per-client quotas. An IPv4-mapped
+// IPv6 address is unmapped first. A value that is not an IP address (no
+// RemoteAddr in tests, an unusual proxy) is used as it stands.
+func pkceClientKey(clientIP string) string {
+	clientIP = strings.TrimSpace(clientIP)
+	addr, err := netip.ParseAddr(clientIP)
+	if err != nil {
+		return clientIP
+	}
+	addr = addr.Unmap().WithZone("")
+	if addr.Is4() {
+		return addr.String()
+	}
+	return netip.PrefixFrom(addr, 64).Masked().String()
+}
+
 func (p *pkceStore) put(clientIP, state, clientCodeChallenge, serverCodeVerifier, scope string) bool {
+	clientKey := pkceClientKey(clientIP)
 	now := time.Now()
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
 	p.sweepLocked(now)
-	for i := range p.entries {
-		if p.entries[i].clientCodeChallenge == clientCodeChallenge ||
-			(state != "" && p.entries[i].state == state && p.entries[i].clientIP == clientIP) {
-			p.entries[i] = pkceEntry{
-				clientIP:            clientIP,
-				state:               state,
-				clientCodeChallenge: clientCodeChallenge,
-				serverCodeVerifier:  serverCodeVerifier,
-				scope:               scope,
-				createdAt:           now,
-			}
-			return true
-		}
-	}
-	if clientIP != "" {
-		perIP := 0
-		for _, e := range p.entries {
-			if e.clientIP == clientIP {
-				perIP++
-			}
-		}
-		if perIP >= pkceStoreMaxPerIP {
-			return false
-		}
-	}
-	if len(p.entries) >= pkceStoreMaxEntries {
-		return false
-	}
-	p.entries = append(p.entries, pkceEntry{
-		clientIP:            clientIP,
+	entry := pkceEntry{
+		clientIP:            clientKey,
 		state:               state,
 		clientCodeChallenge: clientCodeChallenge,
 		serverCodeVerifier:  serverCodeVerifier,
 		scope:               scope,
 		createdAt:           now,
-	})
+	}
+	for i := range p.entries {
+		if p.entries[i].clientCodeChallenge == clientCodeChallenge ||
+			(state != "" && p.entries[i].state == state && p.entries[i].clientIP == clientKey) {
+			p.entries[i] = entry
+			return true
+		}
+	}
+	if clientKey != "" {
+		perClient := 0
+		for _, e := range p.entries {
+			if e.clientIP == clientKey {
+				perClient++
+			}
+		}
+		if perClient >= pkceStoreMaxPerIP {
+			return false
+		}
+	}
+	if len(p.entries) >= pkceStoreMaxEntries {
+		p.evictForLocked(clientKey)
+	}
+	p.entries = append(p.entries, entry)
 	return true
+}
+
+// evictForLocked frees one slot in a full store for a new flow from
+// clientKey by dropping the oldest pending flow of the client holding the
+// most of them (the caller's own oldest when it is among the largest). The
+// global cap therefore never refuses a newcomer: callers who spread a flood
+// across many subnets displace their own flows first, and a client with one
+// pending sign-in loses it only once every other client is down to one too.
+// The per-client cap above still bounds what any single bucket can hold.
+func (p *pkceStore) evictForLocked(clientKey string) {
+	counts := make(map[string]int, len(p.entries))
+	for _, e := range p.entries {
+		counts[e.clientIP]++
+	}
+	largest := 0
+	for _, n := range counts {
+		largest = max(largest, n)
+	}
+	// The caller's own bucket goes first when it is among the largest;
+	// otherwise the oldest flow across every largest bucket.
+	ownBucket := counts[clientKey] == largest
+	oldest := -1
+	for i, e := range p.entries {
+		if ownBucket && e.clientIP != clientKey || counts[e.clientIP] != largest {
+			continue
+		}
+		if oldest < 0 || e.createdAt.Before(p.entries[oldest].createdAt) {
+			oldest = i
+		}
+	}
+	if oldest < 0 {
+		return
+	}
+	p.entries = append(p.entries[:oldest], p.entries[oldest+1:]...)
 }
 
 func (p *pkceStore) lookupMatchingVerifier(clientCodeVerifier string) (string, string, bool) {
