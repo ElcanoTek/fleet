@@ -25,7 +25,9 @@ tools follow in chat too. Decision records:
   | networked | open / unset | unchanged | unchanged | unchanged |
 
   "Handles only": a `fleet-download://` handle (a connector's brokered
-  download) still resolves; any other URL is refused before a request.
+  download) still resolves, and so does a URL fleet serves in process (the
+  Microsoft 365 connector's attachment URL); any other URL is refused before
+  a request.
   "Allowlist": the egress proxy's rule, HTTPS on port 443 to an allowlisted
   host, on the first request, every redirect and every HTML-interstitial hop
   (`download_url`); for the browser, its `url` and `goto` steps are checked up
@@ -38,7 +40,8 @@ tools follow in chat too. Decision records:
 
 - **An approved `playwright_browser` card** runs under the conversation's
   posture when it is approved, like approved bash: in a Lockdown
-  conversation it is refused (only `close_session` runs).
+  conversation it is refused (only `close_session` runs). A call that would
+  be refused is refused before a card is staged.
 
 - **A bundle can remove built-ins from every scheduled run:**
 

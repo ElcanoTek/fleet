@@ -613,18 +613,30 @@ func (s *Server) runStagedPlaywrightBrowser(ctx context.Context, approval *store
 	if err != nil {
 		return "", err
 	}
-	// The fleet-wide mode and allowlist live on the sandbox pool, as for
-	// approved bash; without one the posture is unknown, so fail closed like
+	// Without a pool the posture is unknown: fail closed like
 	// takeApprovalSandbox rather than read a missing pool as open egress.
+	egress, ok := s.browserHostEgress(lockdown)
+	if !ok {
+		return "", fmt.Errorf("approval handler: no sandbox pool wired (chat-server boot misconfigured?)")
+	}
+	return tools.RunPlaywrightBrowserForApproval(ctx, pctx, egress, params)
+}
+
+// browserHostEgress is the network posture a playwright_browser call runs
+// under outside a turn (an approved card, the stager's precheck): lockdown is
+// the conversation's, and the fleet-wide mode and allowlist come from the
+// sandbox pool, as for approved bash (ADR-0126). ok is false without a pool,
+// when the posture is unknown.
+func (s *Server) browserHostEgress(lockdown bool) (egress tools.HostEgress, ok bool) {
 	var pool *sandbox.Pool
 	if s.agent != nil {
 		pool = s.agent.SandboxPool()
 	}
 	if pool == nil {
-		return "", fmt.Errorf("approval handler: no sandbox pool wired (chat-server boot misconfigured?)")
+		return tools.HostEgress{}, false
 	}
 	mode, allowlist := pool.EgressDefault()
-	return tools.RunPlaywrightBrowserForApproval(ctx, pctx, tools.HostEgressFor(lockdown, mode, allowlist), params)
+	return tools.HostEgressFor(lockdown, mode, allowlist), true
 }
 
 func (s *Server) runStagedConnectorStudio(ctx context.Context, approval *store.Approval) (string, error) {

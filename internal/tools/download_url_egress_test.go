@@ -14,6 +14,7 @@ import (
 
 	"charm.land/fantasy"
 
+	"github.com/ElcanoTek/fleet/internal/netguard"
 	"github.com/ElcanoTek/fleet/internal/sandbox"
 )
 
@@ -137,5 +138,44 @@ func TestDownloadURL_AllowlistHoldsEveryHop(t *testing.T) {
 	resp := runDownloadTool(ctx, t, tool, listed.URL+"/ok.csv")
 	if !resp.IsError || !strings.Contains(resp.Content, "HTTPS only") {
 		t.Fatalf("allowlisted tool over plain HTTP = %+v, want the HTTPS-only refusal", resp)
+	}
+}
+
+// A URL fleet serves in process (the Microsoft 365 connector's single-use
+// attachment URL on fleet's own host) still downloads in a sealed or
+// allowlisted run: the request never leaves the process, and the file is the
+// connector's brokered fetch. Before this, the hop check refused it, so a
+// Lockdown chat or a sealed scheduled task could no longer save an email
+// attachment. A redirect from such a URL to an outside host is still refused.
+func TestDownloadURL_InProcessURLsSkipTheEgressCheck(t *testing.T) {
+	ctx, _ := downloadCtx(t)
+	sb := fsTestSandbox(t)
+	outside, outsideHits := countingServer(t, "secret\n")
+	const host = "fleet-self.f120.test"
+	netguard.RegisterInProcessHandler("f120-test", func(u *url.URL) bool { return u.Hostname() == host },
+		http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/bounce" {
+				http.Redirect(w, r, outside.URL+"/x.csv", http.StatusFound)
+				return
+			}
+			w.Header().Set("Content-Type", "text/csv")
+			_, _ = w.Write([]byte("attachment,1\n"))
+		}))
+	t.Cleanup(func() { netguard.RegisterInProcessHandler("f120-test", nil, nil) })
+
+	for _, egress := range []HostEgress{
+		HostEgressFor(true, sandbox.NetworkModeOpen, nil),
+		HostEgressFor(false, sandbox.NetworkModeAllowlisted, []string{"portal.example.com"}),
+	} {
+		tool := NewDownloadURLTool(sb, egress)
+		if resp := runDownloadTool(ctx, t, tool, "https://"+host+"/attachment?t=ticket"); resp.IsError || !strings.Contains(resp.Content, `"status":"success"`) {
+			t.Fatalf("in-process attachment URL under %+v = %+v, want it saved", egress, resp)
+		}
+		if resp := runDownloadTool(ctx, t, tool, "https://"+host+"/bounce"); !resp.IsError {
+			t.Fatalf("redirect from an in-process URL to an outside host under %+v = %+v, want a refusal", egress, resp)
+		}
+	}
+	if n := outsideHits.Load(); n != 0 {
+		t.Fatalf("the outside host was contacted %d time(s)", n)
 	}
 }

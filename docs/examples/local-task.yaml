@@ -22,8 +22,10 @@ max_iterations: 15
 
 # Optional: give the run's sandbox outbound network (default false = sealed),
 # the same setting as "Allow network egress" on a scheduled task. It also
-# decides whether the run gets `web_fetch` (docs/UNATTENDED-BUILTINS.md); the
-# fleet-wide network mode still applies.
+# decides whether the run gets `web_fetch` and `playwright_browser`, and
+# whether `download_url` may fetch outside URLs (without it, only files a
+# connector hands it) (docs/UNATTENDED-BUILTINS.md, ADR-0126); the fleet-wide
+# network mode still applies.
 # allow_network: true
 
 # Optional: pre-declare MCP servers (and per-server credential accounts) the task

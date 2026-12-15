@@ -382,12 +382,21 @@ func runDownloadURLWithEgress(ctx context.Context, sb *sandbox.Sandbox, allowURL
 // downloadHopPolicy is the check download_url applies before every request it
 // makes: none for a fleet-download handle (the connector chose that URL and
 // its redirects, not the model) or under open egress, else the run's
-// allowURL.
+// allowURL. A hop fleet serves in process (netguard.ServedInProcess: the
+// Microsoft 365 connector's single-use attachment URL on fleet's own host)
+// is not checked either: it never leaves the process, and the file it
+// streams is the connector's brokered fetch, like a handle's. The check is
+// per hop, so a redirect from such a URL to an outside host is still held.
 func downloadHopPolicy(protected bool, allowURL func(*url.URL) error) func(*url.URL) error {
 	if protected || allowURL == nil {
 		return func(*url.URL) error { return nil }
 	}
-	return allowURL
+	return func(u *url.URL) error {
+		if netguard.ServedInProcess(u) {
+			return nil
+		}
+		return allowURL(u)
+	}
 }
 
 // followInterstitials follows an HTML interstitial (an email click-tracker's

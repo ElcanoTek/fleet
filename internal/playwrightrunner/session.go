@@ -323,6 +323,24 @@ func (m *SessionManager) PeekSession(id, ownerEmail string) (startURL, currentUR
 	return sess.baseURL, sess.currentURL, true
 }
 
+// PeekHostRestricted reports, like PeekSession (no activity recorded),
+// whether a live session ownerEmail may use was started under a HostPolicy;
+// ok is false when there is no such session.
+func (m *SessionManager) PeekHostRestricted(id, ownerEmail string) (restricted, ok bool) {
+	m.mu.Lock()
+	sess, found := m.sessions[strings.TrimSpace(id)]
+	m.mu.Unlock()
+	if !found || sess == nil || !sess.Authorize(ownerEmail, "") {
+		return false, false
+	}
+	sess.mu.Lock()
+	defer sess.mu.Unlock()
+	if sess.closed || time.Since(sess.lastActive) > sessionIdleTTL {
+		return false, false
+	}
+	return sess.hostRestricted, true
+}
+
 // CloseSession closes and removes a session by ID.
 func (m *SessionManager) CloseSession(id string, ownerEmail string, viewToken string) error {
 	sess, err := m.GetSession(id, ownerEmail, viewToken)

@@ -176,10 +176,11 @@ type AgentPolicy struct {
 	// tools, as before.
 	InteractiveHiddenTools []string
 	// UnattendedDisabledTools names fleet built-ins (create_task, web_fetch,
-	// download_url) removed from every unattended scheduled run regardless of
-	// the task's own grants (unattended_disabled.go, ADR-0094). Interactive
-	// chat is unchanged. Empty = scheduled runs keep the built-ins their task
-	// and network posture allow, as before.
+	// download_url, playwright_browser) removed from every unattended
+	// scheduled run regardless of the task's own grants
+	// (unattended_disabled.go, ADR-0094, ADR-0126). Interactive chat is
+	// unchanged. Empty = scheduled runs keep the built-ins their task and
+	// network posture allow, as before.
 	UnattendedDisabledTools []string
 }
 

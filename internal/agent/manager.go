@@ -1499,10 +1499,14 @@ func (m *Manager) SandboxPool() *sandbox.Pool { return m.sandboxPool }
 // TurnHostEgress is the network posture of an interactive turn's HOST-side
 // network tools (web_fetch, download_url, playwright_browser), from the same
 // inputs as its sandbox (takeTurnSandboxFrom): lockdown is the conversation's
-// Lockdown mode, and the fleet-wide mode and allowlist come from the pool. A
-// staged call that runs after approval uses it too, with the conversation's
-// lockdown as it is when the call runs (ADR-0126).
+// Lockdown mode, and the fleet-wide mode and allowlist come from the pool.
+// Without a pool the fleet-wide mode is unknown, so the posture is sealed
+// rather than open. (An approved card computes the same posture from the
+// same inputs in httpapi's browserHostEgress, ADR-0126.)
 func (m *Manager) TurnHostEgress(lockdown bool) tools.HostEgress {
+	if m.sandboxPool == nil {
+		return tools.HostEgress{}
+	}
 	mode, allowlist := m.sandboxPool.EgressDefault()
 	return tools.HostEgressFor(lockdown, mode, allowlist)
 }

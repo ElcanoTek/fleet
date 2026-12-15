@@ -51,8 +51,11 @@ allowlisted deployment's runs could reach any host through them.
    were never checked, and a rule applied later would not reach them.
 4. **An approved `playwright_browser` card** runs under the conversation's
    posture as it is when the card is approved, like approved bash
-   (`takeApprovalSandbox`). A sealed posture refuses every action but
-   `close_session`.
+   (`takeApprovalSandbox`); with no sandbox pool it fails closed. A sealed
+   posture refuses every action but `close_session`. The approval stager's
+   precheck applies the same refusal before a card exists, so a call to an
+   unlisted host (or one driving a session started without the allowlist)
+   is refused inline instead of staged as a card that fails on Approve.
 5. Open egress is unchanged.
 6. `agent_policy.unattended_disabled_tools` may also name
    `playwright_browser`: a networked scheduled run gets it with no approval
@@ -72,6 +75,11 @@ allowlisted deployment's runs could reach any host through them.
   result, and connectors are host-brokered in every posture (ADR-0036): the
   URL comes from the connector, not the model, so the handle opens no channel
   that connector does not already have.
+- A URL fleet serves in process (`netguard.ServedInProcess`: the Microsoft
+  365 connector's single-use attachment URL on fleet's own host) is exempt
+  too, hop by hop: it never leaves the process, and the file is that
+  connector's brokered Graph fetch. A redirect from it to an outside host is
+  still checked.
 - Not covered (each is a separate host-side path, unchanged here):
   `connector_studio`'s own browser runs and saved browser connectors
   (`internal/mcp/custom_connector.go`) do not pass a posture;

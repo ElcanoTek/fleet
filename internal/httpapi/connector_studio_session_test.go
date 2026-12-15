@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ElcanoTek/fleet/internal/config"
 	"github.com/ElcanoTek/fleet/internal/playwrightrunner"
 	"github.com/ElcanoTek/fleet/internal/remotemcp"
 	"github.com/ElcanoTek/fleet/internal/sandbox"
@@ -404,6 +405,21 @@ func TestPlaywrightBrowserRefusesASessionStartedWithoutTheAllowlist(t *testing.T
 		if cmd["cmd"] == "steps" || cmd["cmd"] == "snapshot" {
 			t.Fatalf("the worker received %q from a refused call", cmd["cmd"])
 		}
+	}
+
+	// The approval stager's precheck refuses the same call before a card
+	// exists, under the deployment's allowlist read from the sandbox pool.
+	pool := sandbox.NewPool(sandbox.PoolConfig{
+		Mode:                   sandbox.ModeHost,
+		DefaultNetworkMode:     sandbox.NetworkModeAllowlisted,
+		DefaultEgressAllowlist: []string{"a.example.com"},
+	})
+	t.Cleanup(pool.Close)
+	s.agent = &poolEngine{fakeEngine: &fakeEngine{}, pool: pool}
+	s.cfg = &config.Config{}
+	click := tools.PlaywrightBrowserParams{Action: "steps", SessionID: sessionID, Steps: []playwrightrunner.Step{{Action: "click", Selector: "#go"}}}
+	if err := s.playwrightBrowserCertainRefusal(ctx, user, conv.ID, click); err == nil || !strings.Contains(err.Error(), "started without this deployment's network allowlist") {
+		t.Fatalf("precheck of steps on a connector_studio session: err = %v, want the refusal", err)
 	}
 
 	if _, err := tools.RunPlaywrightBrowserForApproval(ctx, pctx, tools.OpenHostEgress(), tools.PlaywrightBrowserParams{Action: "steps", SessionID: sessionID, Steps: extract}); err != nil {

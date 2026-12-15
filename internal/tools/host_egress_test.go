@@ -186,3 +186,45 @@ func TestPlaywrightBrowserFollowsHostEgress(t *testing.T) {
 		}
 	}
 }
+
+// PlaywrightBrowserEgressRefusal checks only what an action opens: url for
+// run and start_session, goto steps for those and steps. A url left on
+// close_session or snapshot is not opened, so it is not refused; before this,
+// a sealed run that passed one could not close its own session. A session
+// started without the allowlist is refused for steps and snapshot.
+func TestPlaywrightBrowserEgressRefusalChecksWhatTheActionOpens(t *testing.T) {
+	sealed := HostEgressFor(true, sandbox.NetworkModeOpen, nil)
+	listed := HostEgressFor(false, sandbox.NetworkModeAllowlisted, []string{"portal.example.com"})
+	unlisted := "https://evil.example.net/"
+	gotoUnlisted := []playwrightrunner.Step{{Action: "goto", Value: unlisted}}
+	unrestricted := func(string) (bool, bool) { return false, true }
+	restricted := func(string) (bool, bool) { return true, true }
+
+	cases := []struct {
+		name    string
+		egress  HostEgress
+		params  PlaywrightBrowserParams
+		session func(string) (bool, bool)
+		want    string // "" = no refusal
+	}{
+		{"sealed close_session with a url", sealed, PlaywrightBrowserParams{Action: "close_session", SessionID: "s", URL: unlisted}, nil, ""},
+		{"sealed snapshot", sealed, PlaywrightBrowserParams{Action: "snapshot", SessionID: "s"}, nil, "no network access"},
+		{"allowlisted snapshot with a url", listed, PlaywrightBrowserParams{Action: "snapshot", SessionID: "s", URL: unlisted}, restricted, ""},
+		{"allowlisted run to an unlisted url", listed, PlaywrightBrowserParams{Action: "run", URL: unlisted}, nil, "allowlist"},
+		{"allowlisted start_session to an unlisted url", listed, PlaywrightBrowserParams{Action: "start_session", URL: unlisted}, nil, "allowlist"},
+		{"allowlisted steps with an unlisted goto", listed, PlaywrightBrowserParams{Action: "steps", SessionID: "s", Steps: gotoUnlisted}, restricted, "allowlist"},
+		{"allowlisted run to a listed url", listed, PlaywrightBrowserParams{Action: "run", URL: "https://portal.example.com/"}, nil, ""},
+		{"allowlisted steps on an unrestricted session", listed, PlaywrightBrowserParams{Action: "steps", SessionID: "s"}, unrestricted, "started without"},
+		{"allowlisted snapshot on an unrestricted session", listed, PlaywrightBrowserParams{Action: "snapshot", SessionID: "s"}, unrestricted, "started without"},
+		{"open steps on an unrestricted session", OpenHostEgress(), PlaywrightBrowserParams{Action: "steps", SessionID: "s"}, unrestricted, ""},
+	}
+	for _, tc := range cases {
+		err := PlaywrightBrowserEgressRefusal(tc.egress, tc.params, tc.session)
+		switch {
+		case tc.want == "" && err != nil:
+			t.Errorf("%s: err = %v, want none", tc.name, err)
+		case tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)):
+			t.Errorf("%s: err = %v, want it to contain %q", tc.name, err, tc.want)
+		}
+	}
+}

@@ -67,6 +67,14 @@ func matchInProcessHandler(u *url.URL) http.Handler {
 	return nil
 }
 
+// ServedInProcess reports whether a request to u would be answered by a
+// registered in-process handler (WrapRoundTripper) rather than dialed: such a
+// request never leaves the fleet process, so a network posture that governs
+// outbound connections has nothing to hold it to.
+func ServedInProcess(u *url.URL) bool {
+	return matchInProcessHandler(u) != nil
+}
+
 // WrapRoundTripper wraps base so requests matching a registered in-process
 // handler are served directly in memory via a streaming pipe without dialing
 // the network or buffering the response body. All other requests delegate to

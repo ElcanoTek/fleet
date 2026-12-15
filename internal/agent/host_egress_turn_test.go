@@ -73,3 +73,12 @@ func TestManagerRunTurn_HostNetworkToolsFollowNetworkPosture(t *testing.T) {
 		})
 	}
 }
+
+// Without a sandbox pool the fleet-wide mode is unknown, so a turn's host
+// network tools are sealed, not open.
+func TestTurnHostEgressWithoutAPoolIsSealed(t *testing.T) {
+	t.Parallel()
+	if got := (&Manager{}).TurnHostEgress(false); !got.Sealed() {
+		t.Fatalf("TurnHostEgress with no pool = %+v, want sealed", got)
+	}
+}

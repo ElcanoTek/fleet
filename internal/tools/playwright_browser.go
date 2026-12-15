@@ -136,15 +136,49 @@ func PlaywrightBrowserActions() map[string]string {
 // errBrowserSealed refuses the browser in a run with no outside network.
 var errBrowserSealed = fmt.Errorf("playwright_browser is unavailable: %w", errEgressSealed)
 
+// PlaywrightBrowserEgressRefusal returns the refusal playwright_browser gives
+// a call under egress before any browser work, or nil: the executor applies
+// it, and so does the approval stager's precheck, so a call the executor is
+// certain to refuse never becomes a card. sessionHostRestricted, when not
+// nil, reports for a live session the caller may use whether it started
+// under a restricted posture (ok false: no such session; the executor's own
+// lookup reports that).
+func PlaywrightBrowserEgressRefusal(egress HostEgress, params PlaywrightBrowserParams, sessionHostRestricted func(sessionID string) (restricted, ok bool)) error {
+	action := NormalizePlaywrightBrowserAction(params.Action)
+	// A sealed run may only close a session; anything else would open (or
+	// drive) a host-side browser with internet access.
+	if egress.Sealed() && action != "close_session" {
+		return errBrowserSealed
+	}
+	if err := checkBrowserTargets(egress, action, params); err != nil {
+		return err
+	}
+	if egress.Restricted() && (action == "steps" || action == "snapshot") && sessionHostRestricted != nil {
+		if restricted, ok := sessionHostRestricted(params.SessionID); ok && !restricted {
+			return errSessionUnrestricted
+		}
+	}
+	return nil
+}
+
 // checkBrowserTargets refuses, before any browser starts, a call whose url or
 // goto step the run's network posture would refuse: a clear error up front.
-// The guard proxy's HostPolicy is what holds every later connection (a click,
-// a redirect, a subresource) to the same rule.
-func checkBrowserTargets(egress HostEgress, params PlaywrightBrowserParams) error {
+// Only what the action opens is checked: url for run and start_session, goto
+// steps for those and steps; snapshot and close_session open nothing. The
+// guard proxy's HostPolicy is what holds every later connection (a click, a
+// redirect, a subresource) to the same rule.
+func checkBrowserTargets(egress HostEgress, action string, params PlaywrightBrowserParams) error {
 	if !egress.Restricted() {
 		return nil
 	}
-	targets := []string{params.URL}
+	var targets []string
+	switch action {
+	case "run", "start_session":
+		targets = append(targets, params.URL)
+	case "steps":
+	default:
+		return nil
+	}
 	for _, st := range params.Steps {
 		if strings.EqualFold(strings.TrimSpace(st.Action), "goto") {
 			targets = append(targets, st.Value, st.Selector)
@@ -188,12 +222,9 @@ func executePlaywrightBrowserTool(ctx context.Context, egress HostEgress, params
 		return nil, ErrRedactionMarkerArgument
 	}
 	action := NormalizePlaywrightBrowserAction(params.Action)
-	// A sealed run may only close a session; anything else would open (or
-	// drive) a host-side browser with internet access.
-	if egress.Sealed() && action != "close_session" {
-		return nil, errBrowserSealed
-	}
-	if err := checkBrowserTargets(egress, params); err != nil {
+	// The session check needs the session itself; the steps and snapshot
+	// branches make it (checkSessionEgress) on the one they drive.
+	if err := PlaywrightBrowserEgressRefusal(egress, params, nil); err != nil {
 		return nil, err
 	}
 	hostPolicy := egress.browserHostPolicy()
