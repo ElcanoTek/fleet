@@ -81,6 +81,8 @@ var caseFoldAllowed = map[string]string{
 	"internal/store/access_provisioning.go.applyExternalTeamTx: strings.EqualFold(strings.TrimSpace(cur.String), team)":                 foldTeam,
 	"internal/store/users.go.SetOwnTeam: strings.EqualFold(cur.TeamID, team)":                                                           foldTeam,
 	"internal/store/users.go.unshareOnTeamChangeTx: strings.EqualFold(old, newTeam)":                                                    foldTeam,
+	"internal/tools/email_materialize.go.canonicalAttachmentPathKey: strings.EqualFold(trimmed, canon)":                                 "a JSON field name in an email attachment object, read in every spelling encoding/json accepts",
+	"internal/tools/email_materialize.go.canonicalEmailFileKey: strings.EqualFold(trimmed, canon)":                                      "a JSON field name in an email tool's arguments, read in every spelling encoding/json accepts",
 	"internal/tools/fs.go.runEditFile: strings.EqualFold(strings.TrimSpace(params.ExpectedHash), sandbox.ExpectAbsent)":                 "a file hash or its \"absent\" keyword",
 	"internal/webpush/webpush.go.hasPrefixFold: strings.EqualFold(s[:len(prefix)], prefix)":                                             "a URI scheme prefix (mailto:, https:)",
 }
