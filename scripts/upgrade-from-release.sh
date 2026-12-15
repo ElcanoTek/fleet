@@ -32,6 +32,9 @@ OLD_FLEET="$(readlink -f "$1")"
 NEW_FLEET="$(readlink -f "$2")"
 ADMIN_DSN="$3"
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# fleet_pg_dsn: psql and pg_dump without the DSN's password on their argv.
+# shellcheck source=lib/pgprovision.sh
+. "$REPO_ROOT/scripts/lib/pgprovision.sh"
 
 CHAT_PORT="${CHAT_PORT:-18480}"
 ORCH_PORT="${ORCH_PORT:-18400}"
@@ -52,6 +55,8 @@ dsn_for() {
 }
 
 # pg TOOL DB ARGS... — psql or pg_dump against DB, locally or in the container.
+# Locally the password goes to the tool in its environment, never its argv,
+# and its stderr is redacted (fleet_pg_dsn).
 pg() {
   local tool="$1" db="$2"
   shift 2
@@ -60,7 +65,7 @@ pg() {
     user="$(sed -E 's#^postgres(ql)?://([^:@/]+).*#\2#' <<<"$ADMIN_DSN")"
     docker exec -i "$FLEET_UPGRADE_PG_CONTAINER" "$tool" -U "$user" -d "$db" "$@"
   else
-    "$tool" "$(dsn_for "$db")" "$@"
+    fleet_pg_dsn "$tool" "$(dsn_for "$db")" "$@"
   fi
 }
 sql() { pg psql "$1" -X -v ON_ERROR_STOP=1 -qAt -c "$2"; }
@@ -121,7 +126,9 @@ run_fleet() {
   shift 2
   local -a envs
   mapfile -t envs < <(fleet_env "$db")
-  (cd "$WORK" && env "${envs[@]}" FLEET_ROOT="$WORK/no-checkout" "$bin" "$@")
+  # Exported in the subshell, not passed to env(1): DATABASE_URL carries the
+  # password, and env's argv is as readable as psql's.
+  (cd "$WORK" && export "${envs[@]}" FLEET_ROOT="$WORK/no-checkout" && exec "$bin" "$@")
 }
 
 wait_http() { # URL SECONDS
@@ -138,7 +145,7 @@ wait_http() { # URL SECONDS
 boot() {
   local -a envs
   mapfile -t envs < <(fleet_env "$2")
-  (cd "$WORK" && exec env "${envs[@]}" "$1") >"$LOGS/$3.log" 2>&1 &
+  (cd "$WORK" && export "${envs[@]}" && exec "$1") >"$LOGS/$3.log" 2>&1 &
   SERVER_PID=$!
   # /readyz: booted and its databases answer (not /healthz, which reports
   # model-provider state).

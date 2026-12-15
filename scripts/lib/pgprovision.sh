@@ -2,7 +2,7 @@
 # scripts/lib/pgprovision.sh — the local Postgres role + database bootstrap
 # provisions, without ever printing its password.
 #
-# Sourced (not executed). Sourced by bootstrap.sh only.
+# Sourced (not executed), by bootstrap.sh and upgrade-from-release.sh.
 #
 # On an installed box the password is the live one, read back out of the env
 # file's DSN, so neither the --dry-run plan nor a failed real run may show it:
@@ -13,6 +13,13 @@
 # Never traced, whoever sources this: `set -x` would print the password these functions take.
 { set +x; } 2>/dev/null
 
+# fleet_split_dsn_password_vars (fleet_pg_dsn) lives in idle.sh, the parser
+# `fleet update` already reads DSNs with.
+if ! declare -F fleet_split_dsn_password_vars >/dev/null; then
+  # shellcheck source=idle.sh
+  . "${BASH_SOURCE[0]%/*}/idle.sh"
+fi
+
 # What the plan and a redacted psql error show in place of the password.
 FLEET_DB_PW_PLACEHOLDER='<db password>'
 
@@ -20,7 +27,22 @@ FLEET_DB_PW_PLACEHOLDER='<db password>'
 # database: CREATE ROLE if missing, ALTER it to PASSWORD, CREATE DATABASE if
 # missing. Called with the real password to provision, and with a placeholder
 # for the plan.
+#
+# It checks what it quotes itself rather than trusting every caller to: the
+# names go unquoted into the SQL, so each must be a lower-case plain
+# identifier, and a single quote in PASSWORD would end its literal early
+# (and psql's error would then quote the rest of the password as a token
+# the redaction cannot recognise). Either refuses with status 1 and no SQL.
 fleet_role_db_sql() {
+  local LC_ALL=C ident='^[a-z_][a-z0-9_]*$'
+  if [[ ! "$1" =~ $ident || ! "$3" =~ $ident ]]; then
+    printf '%s\n' "fleet_role_db_sql: the role and database must be lower-case plain identifiers ([a-z_][a-z0-9_]*)" >&2
+    return 1
+  fi
+  if [[ "$2" == *"'"* ]]; then
+    printf '%s\n' "fleet_role_db_sql: the password contains a single quote, which its SQL literal cannot carry" >&2
+    return 1
+  fi
   cat <<SQL
 SELECT 'CREATE ROLE ${1} LOGIN PASSWORD ''${2}'''
  WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname='${1}')\gexec
@@ -108,9 +130,14 @@ fleet_dsn_is_local_default() {
 # fleet_external_db_sql ROLE DATABASE — the superuser SQL external mode runs
 # with FLEET_DB_SUPERUSER_URL: create the database when missing, and grant
 # the role CONNECT + CREATE on it, so it can create the chat, core and sched
-# schemas even in a database the superuser owns. Names are validated by
-# fleet_dsn_role_db.
+# schemas even in a database the superuser owns. Names come from
+# fleet_dsn_role_db, and are checked again here, where they are quoted.
 fleet_external_db_sql() {
+  local LC_ALL=C ident='^[a-z_][a-z0-9_]*$'
+  if [[ ! "$1" =~ $ident || ! "$2" =~ $ident ]]; then
+    printf '%s\n' "fleet_external_db_sql: the role and database must be lower-case plain identifiers ([a-z_][a-z0-9_]*)" >&2
+    return 1
+  fi
   cat <<SQL
 SELECT 'CREATE DATABASE "${2}"'
  WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname='${2}')\gexec
@@ -134,7 +161,7 @@ SQL
 #      role; what was found (up to five "x is owned by y") is printed.
 fleet_db_store_readiness() {
   local out legacy create owned sep=$'\x1f'
-  out="$(psql -X -v ON_ERROR_STOP=1 -tAq -F "$sep" "$1" -c "SELECT
+  out="$(fleet_pg_dsn psql "$1" -X -v ON_ERROR_STOP=1 -tAq -F "$sep" -c "SELECT
       EXISTS (SELECT 1 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace pn ON pn.oid = c.relnamespace
               WHERE pn.nspname = 'public' AND c.relname = 'schema_migrations' AND c.relkind IN ('r', 'p')),
       bool_and(n.oid IS NOT NULL OR has_database_privilege(current_database(), 'CREATE')),
@@ -203,6 +230,48 @@ fleet_psql_provision() {
   err="$(runuser -u postgres -- psql -v ON_ERROR_STOP=1 -v VERBOSITY=terse 2>&1 >/dev/null)" || rc=$?
   if (( rc != 0 )); then
     printf '%s\n' "$err" | FLEET_REDACT_DB_PW="$1" fleet_redact_db_password >&2 || true
+  fi
+  return "$rc"
+}
+
+# fleet_pg_dsn TOOL DSN [ARGS...] — run a libpq client (psql, pg_dump,
+# pg_isready) against DSN without its password on the command line, and
+# return the client's status. Its stdout and stdin pass straight through.
+#
+# A command line is world-readable (/proc/PID/cmdline, ps) for as long as the
+# process runs, so the DSN the client gets is the one with its password
+# stripped (fleet_split_dsn_password_vars: a URL's userinfo password and every
+# ?password= parameter, or a key=value password token), and the password
+# goes to the client alone as PGPASSWORD, in its environment, which only its
+# owner and root can read. No temp file: a PGPASSFILE would outlive a SIGTERM
+# or SIGKILL, which skip an EXIT trap. A DSN carrying no password leaves the
+# client's environment as the caller's (its PGPASSWORD or ~/.pgpass apply,
+# as before).
+#
+# The client's stderr is captured in memory and shown on stderr through
+# fleet_redact_db_password once it exits, so a password that reaches an
+# error message anyway is shown as the placeholder.
+#
+# A DSN the parser cannot read without guessing (an sslpassword, or a
+# malformed key=value string) is refused with status 2 and never run, rather
+# than passed on the command line whole.
+fleet_pg_dsn() {
+  local tool="$1" dsn="$2" REPLY_PASS="" REPLY_REDACTED="" err rc=0
+  shift 2
+  fleet_split_dsn_password_vars "$dsn"
+  if [[ -z "$REPLY_REDACTED" ]]; then
+    printf '%s\n' "${tool}: refusing a connection string that cannot be split from its password (an sslpassword, or a malformed key=value DSN); use a postgres:// URL" >&2
+    return 2
+  fi
+  {
+    if [[ -n "$REPLY_PASS" ]]; then
+      err="$(PGPASSWORD="$REPLY_PASS" "$tool" -d "$REPLY_REDACTED" "$@" 2>&1 >&3 3>&-)" || rc=$?
+    else
+      err="$("$tool" -d "$REPLY_REDACTED" "$@" 2>&1 >&3 3>&-)" || rc=$?
+    fi
+  } 3>&1
+  if [[ -n "$err" ]]; then
+    printf '%s\n' "$err" | FLEET_REDACT_DB_PW="$REPLY_PASS" fleet_redact_db_password >&2 || true
   fi
   return "$rc"
 }
