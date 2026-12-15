@@ -885,6 +885,11 @@ func TestClientServer_RemoteScopeValidation(t *testing.T) {
 			spec: ScopeSpec{Remote: &RemoteScopeSpec{UserEmail: "u@example.com", FilterEnabled: true, Exact: true}},
 			want: "exact remote seats require account pins",
 		},
+		{
+			name: "egress allowlist without the allowlisted posture",
+			spec: ScopeSpec{Remote: &RemoteScopeSpec{UserEmail: "u@example.com", HostEgress: "open", HostEgressAllowlist: []string{"portal.example.com"}}},
+			want: "a host egress allowlist requires the allowlisted posture",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

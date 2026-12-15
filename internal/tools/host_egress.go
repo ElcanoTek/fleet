@@ -7,6 +7,7 @@ import (
 	neturl "net/url"
 	"strings"
 
+	"github.com/ElcanoTek/fleet/internal/playwrightrunner"
 	"github.com/ElcanoTek/fleet/internal/sandbox"
 )
 
@@ -88,12 +89,13 @@ func (e HostEgress) urlPolicy() func(*neturl.URL) error {
 	return e.CheckURL
 }
 
-// browserHostPolicy is the check playwright_browser's guard proxy applies to
+// BrowserHostPolicy is the check a host-side browser's guard proxy applies to
 // every connection the browser opens, given as host:port: nil when open. It
 // is the egress proxy's rule for a connection: port 443 to an allowlisted
 // host. A browser asks the proxy for plain-HTTP pages on port 80, which the
-// sandbox's proxy does not carry either.
-func (e HostEgress) browserHostPolicy() func(hostport string) error {
+// sandbox's proxy does not carry either. playwright_browser, connector_studio
+// and saved browser connectors all run their Chromium under it.
+func (e HostEgress) BrowserHostPolicy() playwrightrunner.HostPolicy {
 	if e.open {
 		return nil
 	}
@@ -115,4 +117,71 @@ func (e HostEgress) browserHostPolicy() func(hostport string) error {
 		}
 		return nil
 	}
+}
+
+// Host egress postures as they cross a process boundary (the MCP broker's
+// remote scope, ADR-0127). Anything else, the empty string included, reads
+// back as sealed, so a peer that does not send one fails closed.
+const (
+	HostEgressPostureOpen        = "open"
+	HostEgressPostureAllowlisted = "allowlisted"
+	HostEgressPostureSealed      = "sealed"
+)
+
+// Posture is e as plain data: one of the HostEgressPosture* names and, when
+// allowlisted, the allowlist. HostEgressFromPosture reverses it.
+func (e HostEgress) Posture() (posture string, allowlist []string) {
+	switch {
+	case e.open:
+		return HostEgressPostureOpen, nil
+	case e.allowlisted:
+		return HostEgressPostureAllowlisted, append([]string(nil), e.allowlist...)
+	default:
+		return HostEgressPostureSealed, nil
+	}
+}
+
+// HostEgressFromPosture rebuilds the HostEgress that Posture described. An
+// unknown or empty posture is sealed.
+func HostEgressFromPosture(posture string, allowlist []string) HostEgress {
+	switch posture {
+	case HostEgressPostureOpen:
+		return OpenHostEgress()
+	case HostEgressPostureAllowlisted:
+		return HostEgress{allowlisted: true, allowlist: append([]string(nil), allowlist...)}
+	default:
+		return HostEgress{}
+	}
+}
+
+// CheckBrowserTargets refuses, before any browser starts, a browser call
+// whose start URL or goto step this posture would refuse: a clear error up
+// front, where the guard proxy (BrowserHostPolicy) would only make the page
+// fail to load. urls are the call's start URLs; only the goto steps of steps
+// are read. A value that is not an absolute URL is skipped: URL validation and
+// the worker reject it. Under open egress it refuses nothing.
+func CheckBrowserTargets(e HostEgress, urls []string, steps []playwrightrunner.Step) error {
+	if !e.Restricted() {
+		return nil
+	}
+	targets := append([]string(nil), urls...)
+	for _, st := range steps {
+		if strings.EqualFold(strings.TrimSpace(st.Action), "goto") {
+			targets = append(targets, st.Value, st.Selector)
+		}
+	}
+	for _, raw := range targets {
+		raw = strings.TrimSpace(raw)
+		if raw == "" {
+			continue
+		}
+		u, err := neturl.Parse(raw)
+		if err != nil || u.Hostname() == "" {
+			continue
+		}
+		if err := e.CheckURL(u); err != nil {
+			return err
+		}
+	}
+	return nil
 }

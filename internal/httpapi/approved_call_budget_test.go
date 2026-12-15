@@ -18,6 +18,7 @@ import (
 	"github.com/ElcanoTek/fleet/internal/mcp"
 	"github.com/ElcanoTek/fleet/internal/mcpbroker"
 	"github.com/ElcanoTek/fleet/internal/store"
+	"github.com/ElcanoTek/fleet/internal/tools"
 )
 
 // These tests cover the approved-call budget (docs/APPROVED-CALL-BUDGET.md):
@@ -98,7 +99,7 @@ type budgetEngine struct {
 
 func (e *budgetEngine) MCPBroker() agentcore.MCPBroker { return e.broker }
 func (e *budgetEngine) MCPCatalog() []mcp.ServerTool   { return e.catalog }
-func (e *budgetEngine) OpenApprovalRemoteMCPScope(context.Context, string, string, string) (*agent.RemoteMCPOverlay, error) {
+func (e *budgetEngine) OpenApprovalRemoteMCPScope(context.Context, string, string, string, tools.HostEgress) (*agent.RemoteMCPOverlay, error) {
 	return nil, nil
 }
 

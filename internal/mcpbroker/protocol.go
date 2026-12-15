@@ -171,13 +171,22 @@ type ScopeUser struct {
 // name, never a credential. A name without an entry mounts its default seat.
 // Exact makes the labels literal ("" = the unlabeled seat) so approval
 // re-execution reopens the very seat a card recorded.
+//
+// HostEgress and HostEgressAllowlist carry the run's network posture
+// (tools.HostEgress.Posture: "open", "allowlisted" with its allowlist, or
+// "sealed"), which the child's saved browser connectors follow (ADR-0127).
+// Anything else, an absent value included, is sealed in the child. The child
+// holds no network mode of its own, so it applies the posture as sent, as
+// the parent's own playwright_browser does.
 type RemoteScopeSpec struct {
-	UserEmail     string            `json:"userEmail"`
-	FilterEnabled bool              `json:"filterEnabled,omitempty"`
-	Enabled       []string          `json:"enabled,omitempty"`
-	Shadowed      []string          `json:"shadowed,omitempty"`
-	Accounts      map[string]string `json:"accounts,omitempty"`
-	Exact         bool              `json:"exact,omitempty"`
+	UserEmail           string            `json:"userEmail"`
+	FilterEnabled       bool              `json:"filterEnabled,omitempty"`
+	Enabled             []string          `json:"enabled,omitempty"`
+	Shadowed            []string          `json:"shadowed,omitempty"`
+	Accounts            map[string]string `json:"accounts,omitempty"`
+	Exact               bool              `json:"exact,omitempty"`
+	HostEgress          string            `json:"hostEgress,omitempty"`
+	HostEgressAllowlist []string          `json:"hostEgressAllowlist,omitempty"`
 }
 
 // ReloadSummary is the public, transport-neutral shape of an MCP catalog

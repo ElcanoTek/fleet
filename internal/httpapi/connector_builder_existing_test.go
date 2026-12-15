@@ -63,7 +63,7 @@ func TestConnectorBuilderOffersTheExistingConnection(t *testing.T) {
 	conv, _ := chatSt.CreateConversation(context.Background(), alice, "Connect the-internet", "default", "", false)
 	s := &Server{store: chatSt, remoteMCP: rmcp}
 
-	res, err := s.newConnectorStudioHandler(conv, alice)(context.Background(), tools.ConnectorStudioParams{
+	res, err := s.newConnectorStudioHandler(conv, alice)(context.Background(), tools.OpenHostEgress(), tools.ConnectorStudioParams{
 		Action: tools.ConnectorStudioActionSearchCatalog,
 		Query:  "the-internet.herokuapp.com",
 	})
@@ -144,7 +144,7 @@ func TestConnectorBuilderOffersTheExistingConnection(t *testing.T) {
 		// is the one mounted.
 		bobsHidden := func(t *testing.T) any {
 			t.Helper()
-			res, err := s.newConnectorStudioHandler(conv, alice)(context.Background(), tools.ConnectorStudioParams{
+			res, err := s.newConnectorStudioHandler(conv, alice)(context.Background(), tools.OpenHostEgress(), tools.ConnectorStudioParams{
 				Action: tools.ConnectorStudioActionSearchCatalog,
 				Query:  "herokuapp_portal",
 			})
@@ -233,7 +233,7 @@ func checkExistingConnectionGuidance(t *testing.T) {
 		}
 	}
 
-	desc := tools.NewConnectorStudioTool().Info().Description
+	desc := tools.NewConnectorStudioTool(tools.OpenHostEgress()).Info().Description
 	for _, want := range []string{
 		"existing_connections", "do not build another one silently", "use it as is",
 		"same 'name' and 'account'", "in place", "share_scope='everyone' keeps or makes it shared", "none of the owner's credentials", "a change of transport, scheme, host or port drops them", "'hidden_by'", "when its status is 'connected'", "'needs_reauth'",
@@ -287,7 +287,7 @@ func checkDuplicateSharedConnections(t *testing.T, s *Server, conv *store.Conver
 		}
 		memStore.shares[id] = []string{store.GranteeEveryone}
 	}
-	res, err := s.newConnectorStudioHandler(conv, alice)(context.Background(), tools.ConnectorStudioParams{
+	res, err := s.newConnectorStudioHandler(conv, alice)(context.Background(), tools.OpenHostEgress(), tools.ConnectorStudioParams{
 		Action: tools.ConnectorStudioActionSearchCatalog,
 		Query:  "dup_portal",
 	})
@@ -315,7 +315,7 @@ func checkDuplicateSharedConnections(t *testing.T, s *Server, conv *store.Conver
 // cannot be read.
 func checkUnreadableShares(t *testing.T, chatSt *fakeChatStore, conv *store.Conversation, memStore *memRemoteMCPStore, alice string) {
 	s := &Server{store: chatSt, remoteMCP: remotemcp.NewService(sharesErrStore{memStore}, remotemcp.Config{PublicBaseURL: "https://fleet.example.com"})}
-	res, err := s.newConnectorStudioHandler(conv, alice)(context.Background(), tools.ConnectorStudioParams{
+	res, err := s.newConnectorStudioHandler(conv, alice)(context.Background(), tools.OpenHostEgress(), tools.ConnectorStudioParams{
 		Action: tools.ConnectorStudioActionSearchCatalog,
 		Query:  "the_internet_api",
 	})
@@ -338,7 +338,7 @@ func checkHiddenSharedRowHasNoHint(t *testing.T, s *Server, conv *store.Conversa
 	t.Helper()
 	// A hidden row's sign-in state is not alice's to act on: no hint.
 	memStore.servers["srv-bob-1"].Status = store.RemoteMCPStatusLoginRequired
-	res, err := s.newConnectorStudioHandler(conv, alice)(context.Background(), tools.ConnectorStudioParams{
+	res, err := s.newConnectorStudioHandler(conv, alice)(context.Background(), tools.OpenHostEgress(), tools.ConnectorStudioParams{
 		Action: tools.ConnectorStudioActionSearchCatalog,
 		Query:  "herokuapp_portal",
 	})

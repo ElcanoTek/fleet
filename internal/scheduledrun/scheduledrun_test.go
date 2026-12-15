@@ -1137,3 +1137,30 @@ func TestWithSkippedRemoteNoticeIsBounded(t *testing.T) {
 		t.Errorf("rendering the notice changed the overlay's skip list (%d entries)", len(ov.Skipped))
 	}
 }
+
+// A scheduled run's remote overlay carries the run's network posture, which
+// the owner's saved browser connectors follow (ADR-0127): sealed unless the
+// task set allow_network, as for the run's host-side network tools
+// (scheduledHostEgress pins the fleet-wide modes). Before this the overlay
+// carried none, so a sealed task's saved browser connector browsed anywhere.
+func TestBuildTaskRemoteOverlayCarriesTheRunsPosture(t *testing.T) {
+	t.Parallel()
+	ownerID := uuid.New()
+	for _, allowNetwork := range []bool{false, true} {
+		var got agent.RemoteMCPSelection
+		r := &Runner{
+			ownerEmail: func(context.Context, uuid.UUID) (string, error) { return "owner@example.com", nil },
+			openRemoteMCPOverlay: func(_ context.Context, _ string, _ map[string]bool, sel agent.RemoteMCPSelection) (*agent.RemoteMCPOverlay, error) {
+				got = sel
+				return &agent.RemoteMCPOverlay{}, nil
+			},
+		}
+		task := &models.Task{ID: uuid.New(), CreatedBy: &ownerID, AllowNetwork: allowNetwork}
+		if _, err := r.buildTaskRemoteOverlay(context.Background(), task, nil); err != nil {
+			t.Fatalf("buildTaskRemoteOverlay: %v", err)
+		}
+		if got.Egress.Sealed() == allowNetwork {
+			t.Errorf("allow_network=%v: overlay posture sealed=%v, want %v", allowNetwork, got.Egress.Sealed(), !allowNetwork)
+		}
+	}
+}

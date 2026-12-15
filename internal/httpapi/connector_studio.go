@@ -1086,17 +1086,28 @@ func (s *Server) newPlaywrightBrowserContext(conv *store.Conversation, user stri
 	}
 }
 
-// newConnectorStudioHandler binds connector_studio to the turn's user and conversation.
+// newConnectorStudioHandler binds connector_studio to the turn's user and
+// conversation. Each call brings its network posture (egress): the turn's, or
+// the staging conversation's for an approved card (runStagedConnectorStudio).
 func (s *Server) newConnectorStudioHandler(conv *store.Conversation, user string) tools.ConnectorStudioHandler {
 	convID := ""
 	if conv != nil {
 		convID = conv.ID
 	}
-	return func(ctx context.Context, params tools.ConnectorStudioParams) (any, error) {
+	return func(ctx context.Context, egress tools.HostEgress, params tools.ConnectorStudioParams) (any, error) {
 		// A value copied out of an earlier, redacted call (a header, a
 		// custom tool's body, a step) would be sent or typed as "[REDACTED]".
 		if tools.ArgsCarryRedactionMarker(params) {
 			return nil, tools.ErrRedactionMarkerArgument
+		}
+		// The probes and browsers below run on the host, outside the
+		// sandbox, so the run's network posture is applied here (ADR-0127):
+		// sealed refuses every action, allowlisted refuses an unlisted
+		// target before any request or browser.
+		if err := tools.ConnectorStudioEgressRefusal(egress, params, func(sessionID string) (bool, bool) {
+			return playwrightrunner.DefaultSessionManager().PeekHostRestricted(sessionID, user)
+		}); err != nil {
+			return nil, err
 		}
 		// A test_call belongs to create_custom_connector only; on any other
 		// action (search_catalog, which stages no card, included) it is refused
@@ -1110,17 +1121,17 @@ func (s *Server) newConnectorStudioHandler(conv *store.Conversation, user string
 		case tools.ConnectorStudioActionSearchCatalog:
 			return s.connectorStudioSearchCatalog(ctx, user, params.Query)
 		case tools.ConnectorStudioActionProbeHTTP:
-			return s.connectorStudioProbeHTTP(ctx, user, convID, params)
+			return s.connectorStudioProbeHTTP(ctx, egress, user, convID, params)
 		case tools.ConnectorStudioActionProbeBrowser:
-			return s.connectorStudioProbeBrowser(ctx, user, convID, params)
+			return s.connectorStudioProbeBrowser(ctx, egress, user, convID, params)
 		case tools.ConnectorStudioActionStartCopilotSession:
-			return s.connectorStudioStartCopilotSession(ctx, user, convID, params)
+			return s.connectorStudioStartCopilotSession(ctx, egress, user, convID, params)
 		case tools.ConnectorStudioActionConnectMCP:
 			return s.connectorStudioConnectMCP(ctx, user, conv, params)
 		case tools.ConnectorStudioActionCreateCustom:
 			return s.connectorStudioCreateCustomCall(ctx, user, conv, params)
 		case tools.ConnectorStudioActionTestCustomTool:
-			return s.connectorStudioTestCustomTool(ctx, user, params)
+			return s.connectorStudioTestCustomTool(ctx, egress, user, params)
 		default:
 			return nil, fmt.Errorf("unsupported action %q", params.Action)
 		}
@@ -1324,9 +1335,41 @@ func (s *Server) safeProbeHTTPClient() *http.Client {
 	return mcpoauth.SafeHTTPClient(25 * time.Second)
 }
 
-func (s *Server) connectorStudioProbeHTTP(ctx context.Context, user, convID string, params tools.ConnectorStudioParams) (any, error) {
+// probeHTTPClientUnder is client with every redirect also held to egress
+// (ADR-0127). The SSRF-safe clients refuse redirects already; this keeps the
+// posture on a hop whatever client is configured. Open egress returns client
+// itself.
+func probeHTTPClientUnder(client *http.Client, egress tools.HostEgress) *http.Client {
+	if !egress.Restricted() {
+		return client
+	}
+	held := *client
+	next := client.CheckRedirect
+	held.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if err := egress.CheckURL(req.URL); err != nil {
+			return err
+		}
+		if next != nil {
+			return next(req, via)
+		}
+		if len(via) >= 10 {
+			return errors.New("stopped after 10 redirects")
+		}
+		return nil
+	}
+	return &held
+}
+
+func (s *Server) connectorStudioProbeHTTP(ctx context.Context, egress tools.HostEgress, user, convID string, params tools.ConnectorStudioParams) (any, error) {
 	method, targetURL, err := probeHTTPTarget(params, s.allowInsecureHTTP())
 	if err != nil {
+		return nil, err
+	}
+	// The URL as it will be requested, after validation: the posture's rule
+	// applies to it, not only to the argument as written.
+	if u, perr := url.Parse(targetURL); perr != nil {
+		return nil, fmt.Errorf("probe_http url: %w", perr)
+	} else if err := egress.CheckURL(u); err != nil {
 		return nil, err
 	}
 
@@ -1376,7 +1419,7 @@ func (s *Server) connectorStudioProbeHTTP(ctx context.Context, user, convID stri
 		}
 	}
 
-	resp, err := s.safeProbeHTTPClient().Do(req) // #nosec G704 — reqURL is validated via mcpoauth.ValidateServerURL and dialed via safeProbeHTTPClient
+	resp, err := probeHTTPClientUnder(s.safeProbeHTTPClient(), egress).Do(req) // #nosec G704 — reqURL is validated via mcpoauth.ValidateServerURL and dialed via safeProbeHTTPClient
 	if err != nil {
 		return nil, fmt.Errorf("probe request failed: %s", agentcore.RedactSecrets(err.Error()))
 	}
@@ -1524,7 +1567,7 @@ func (s *Server) resolvePlaywrightCredentials(ctx context.Context, user, convID,
 	}, nil
 }
 
-func (s *Server) connectorStudioProbeBrowser(ctx context.Context, user, convID string, params tools.ConnectorStudioParams) (any, error) {
+func (s *Server) connectorStudioProbeBrowser(ctx context.Context, egress tools.HostEgress, user, convID string, params tools.ConnectorStudioParams) (any, error) {
 	sessionID := strings.TrimSpace(params.SessionID)
 	var sess *playwrightrunner.LiveSession
 	if sessionID != "" {
@@ -1532,6 +1575,10 @@ func (s *Server) connectorStudioProbeBrowser(ctx context.Context, user, convID s
 		sess, serr = playwrightrunner.DefaultSessionManager().GetSession(sessionID, user, "")
 		if serr != nil {
 			return nil, serr
+		}
+		// The handler's precheck peeks; this is the session the call drives.
+		if err := tools.CheckSessionEgress(egress, sess); err != nil {
+			return nil, err
 		}
 	}
 	cleanURL := strings.TrimSpace(params.URL)
@@ -1587,10 +1634,11 @@ func (s *Server) connectorStudioProbeBrowser(ctx context.Context, user, convID s
 		Credentials:    creds,
 		InspectDOM:     inspectDOM,
 		CaptureNetwork: captureNet,
+		HostPolicy:     egress.BrowserHostPolicy(),
 	})
 }
 
-func (s *Server) connectorStudioStartCopilotSession(ctx context.Context, user, convID string, params tools.ConnectorStudioParams) (any, error) {
+func (s *Server) connectorStudioStartCopilotSession(ctx context.Context, egress tools.HostEgress, user, convID string, params tools.ConnectorStudioParams) (any, error) {
 	cleanURL, err := playwrightrunner.ValidateTargetURL(params.URL, s.allowInsecureHTTP())
 	if err != nil {
 		return nil, err
@@ -1605,6 +1653,9 @@ func (s *Server) connectorStudioStartCopilotSession(ctx context.Context, user, c
 		Steps:       params.Steps,
 		Credentials: creds,
 		InspectDOM:  true,
+		// The session keeps this policy for its whole life, the user's own
+		// input in the live view included (playwrightrunner.HostPolicy).
+		HostPolicy: egress.BrowserHostPolicy(),
 	})
 	if err != nil {
 		return nil, err
@@ -2006,7 +2057,7 @@ func (s *Server) checkCustomToolTestReadOnly(ctx context.Context, ov *agent.Remo
 	return nil
 }
 
-func (s *Server) connectorStudioTestCustomTool(ctx context.Context, user string, params tools.ConnectorStudioParams) (any, error) {
+func (s *Server) connectorStudioTestCustomTool(ctx context.Context, egress tools.HostEgress, user string, params tools.ConnectorStudioParams) (any, error) {
 	if !s.remoteMCPEnabled() {
 		return nil, errRemoteMCPNotConfigured
 	}
@@ -2023,7 +2074,10 @@ func (s *Server) connectorStudioTestCustomTool(ctx context.Context, user string,
 		accounts = map[string]string{wantName: wantAcct}
 	}
 
-	ov, err := agent.BuildRemoteMCPOverlay(ctx, s.remoteMCP, user, nil, agent.RemoteMCPEnabledOnly([]string{wantName}, accounts))
+	// The saved connector's browser tools run under the call's posture.
+	sel := agent.RemoteMCPEnabledOnly([]string{wantName}, accounts)
+	sel.Egress = egress
+	ov, err := agent.BuildRemoteMCPOverlay(ctx, s.remoteMCP, user, nil, sel)
 	if err != nil {
 		return nil, fmt.Errorf("mount custom connector %q: %s", wantName, agentcore.RedactSecrets(err.Error()))
 	}

@@ -106,7 +106,7 @@ func newLiveSessionTestServer(t *testing.T, user, password, confirmedOrigin stri
 // its session must fail, or a stub that never took over would pass as a skip.
 func startTestCopilotSession(ctx context.Context, t *testing.T, h tools.ConnectorStudioHandler, user, url string, allowSkip bool) string {
 	t.Helper()
-	started, err := h(ctx, tools.ConnectorStudioParams{Action: tools.ConnectorStudioActionStartCopilotSession, URL: url})
+	started, err := h(ctx, tools.OpenHostEgress(), tools.ConnectorStudioParams{Action: tools.ConnectorStudioActionStartCopilotSession, URL: url})
 	if err != nil {
 		if reason := liveBrowserSkipReason(err); allowSkip && reason != "" {
 			t.Skipf("skipping: %s: %v", reason, err)
@@ -155,7 +155,7 @@ func TestConnectorStudioLiveSessionHandsStepsOverWithPlaceholders(t *testing.T) 
 	h := s.newConnectorStudioHandler(conv, user)
 	sessionID := startTestCopilotSession(ctx, t, h, user, "https://a.example.com/login", false)
 
-	if _, err := h(ctx, tools.ConnectorStudioParams{
+	if _, err := h(ctx, tools.OpenHostEgress(), tools.ConnectorStudioParams{
 		Action:      tools.ConnectorStudioActionProbeBrowser,
 		SessionID:   sessionID,
 		PasswordRef: "$secret:password",
@@ -204,7 +204,7 @@ func TestLiveSessionCredentialsResolveForTheSessionOrigin(t *testing.T) {
 	sessionID := startTestCopilotSession(ctx, t, h, user, "https://b.example.com/form", false)
 	fill := []playwrightrunner.Step{{Action: "fill", Selector: "#pw", Value: "{{PASSWORD}}"}}
 
-	_, err := h(ctx, tools.ConnectorStudioParams{
+	_, err := h(ctx, tools.OpenHostEgress(), tools.ConnectorStudioParams{
 		Action:      tools.ConnectorStudioActionProbeBrowser,
 		SessionID:   sessionID,
 		URL:         "https://a.example.com/login",
@@ -226,7 +226,7 @@ func TestLiveSessionCredentialsResolveForTheSessionOrigin(t *testing.T) {
 	}
 	// A later call without credential refs must not find the password bound
 	// to the session either.
-	if _, err := h(ctx, tools.ConnectorStudioParams{
+	if _, err := h(ctx, tools.OpenHostEgress(), tools.ConnectorStudioParams{
 		Action:    tools.ConnectorStudioActionProbeBrowser,
 		SessionID: sessionID,
 		Steps:     fill,
@@ -324,7 +324,7 @@ func TestConnectorStudioLiveSessionKeepsSecretStepsOnTheSessionOrigin(t *testing
 		}
 	}
 	probe := func(steps []playwrightrunner.Step) error {
-		_, err := h(ctx, tools.ConnectorStudioParams{
+		_, err := h(ctx, tools.OpenHostEgress(), tools.ConnectorStudioParams{
 			Action:      tools.ConnectorStudioActionProbeBrowser,
 			SessionID:   sessionID,
 			PasswordRef: "$secret:password",

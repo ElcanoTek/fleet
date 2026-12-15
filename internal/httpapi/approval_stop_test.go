@@ -18,6 +18,7 @@ import (
 	"github.com/ElcanoTek/fleet/internal/mcp"
 	"github.com/ElcanoTek/fleet/internal/mcpbroker"
 	"github.com/ElcanoTek/fleet/internal/store"
+	"github.com/ElcanoTek/fleet/internal/tools"
 )
 
 // These tests cover stopping a running approved call
@@ -607,7 +608,7 @@ type closeHookEngine struct {
 
 func (e *closeHookEngine) MCPBroker() agentcore.MCPBroker { return nil }
 func (e *closeHookEngine) MCPCatalog() []mcp.ServerTool   { return nil }
-func (e *closeHookEngine) OpenApprovalRemoteMCPScope(context.Context, string, string, string) (*agent.RemoteMCPOverlay, error) {
+func (e *closeHookEngine) OpenApprovalRemoteMCPScope(context.Context, string, string, string, tools.HostEgress) (*agent.RemoteMCPOverlay, error) {
 	return nil, nil
 }
 
@@ -668,7 +669,7 @@ type openHookEngine struct {
 
 func (e *openHookEngine) MCPBroker() agentcore.MCPBroker { return nil }
 func (e *openHookEngine) MCPCatalog() []mcp.ServerTool   { return nil }
-func (e *openHookEngine) OpenApprovalRemoteMCPScope(context.Context, string, string, string) (*agent.RemoteMCPOverlay, error) {
+func (e *openHookEngine) OpenApprovalRemoteMCPScope(context.Context, string, string, string, tools.HostEgress) (*agent.RemoteMCPOverlay, error) {
 	return nil, nil
 }
 

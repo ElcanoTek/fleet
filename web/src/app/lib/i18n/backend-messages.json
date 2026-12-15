@@ -502,6 +502,7 @@
     "split=model needs group_by=day or week",
     "staged path is occupied by a non-regular file",
     "state must be attention, running, patrols, noted or archived",
+    "stopped after 10 redirects",
     "store returned nil approval",
     "store unavailable",
     "stored notification secrets cannot be decrypted (was FLEET_MCP_OAUTH_ENCRYPTION_KEY rotated?)",
@@ -2944,6 +2945,12 @@
       "message": "probe_http only supports read-only GET or HEAD requests (got {0}); save mutating methods as custom connector tools so they route through the approval gate",
       "fields": [
         "%q"
+      ]
+    },
+    {
+      "message": "probe_http url: {0}",
+      "fields": [
+        "%w"
       ]
     },
     {

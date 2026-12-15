@@ -23,6 +23,7 @@ import (
 	"github.com/ElcanoTek/fleet/internal/ratelimit"
 	"github.com/ElcanoTek/fleet/internal/sandbox"
 	"github.com/ElcanoTek/fleet/internal/store"
+	"github.com/ElcanoTek/fleet/internal/tools"
 )
 
 // gatedEngine blocks each RunTurn until the test releases it, honoring the
@@ -117,7 +118,7 @@ func (f *gatedEngine) SuggestPatrolDraft(context.Context, agent.PatrolDraftInput
 }
 func (f *gatedEngine) MCPBroker() agentcore.MCPBroker { return nil }
 func (f *gatedEngine) MCPCatalog() []mcp.ServerTool   { return nil }
-func (f *gatedEngine) OpenApprovalRemoteMCPScope(context.Context, string, string, string) (*agent.RemoteMCPOverlay, error) {
+func (f *gatedEngine) OpenApprovalRemoteMCPScope(context.Context, string, string, string, tools.HostEgress) (*agent.RemoteMCPOverlay, error) {
 	return nil, nil
 }
 

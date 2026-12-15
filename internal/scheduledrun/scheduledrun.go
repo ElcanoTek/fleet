@@ -361,7 +361,8 @@ func (r *Runner) maybeAppendCreateTaskTool(ctx context.Context, base []fantasy.A
 }
 
 // scheduledHostEgress is the network posture a scheduled run's HOST-side
-// network tools (web_fetch, download_url, playwright_browser) follow, from
+// network tools (web_fetch, download_url, playwright_browser, and the owner's
+// saved browser connectors) follow, from
 // the same inputs as the run's sandbox (ADR-0094, ADR-0126): sealed unless the
 // task set allow_network, sealed in fleet-wide lockdown, held to the egress
 // proxy's allowlist in allowlisted mode, open otherwise. Those tools fetch
@@ -1363,6 +1364,16 @@ func (r *Runner) buildTaskRemoteOverlay(ctx context.Context, task *models.Task, 
 	if len(remotePins) > 0 {
 		sel.Accounts = remotePins
 	}
+	// Saved browser connectors follow the run's network posture, the same
+	// one its host-side network tools get (ADR-0127).
+	// Without a manager (no pool) the fleet-wide mode reads as unset, as it
+	// does for the run's roster.
+	var pool *sandbox.Pool
+	if r.mgr != nil {
+		pool = r.mgr.SandboxPool()
+	}
+	egressMode, egressAllowlist := pool.EgressDefault()
+	sel.Egress = scheduledHostEgress(task, egressMode, egressAllowlist)
 	var overlay *agent.RemoteMCPOverlay
 	if r.openRemoteMCPOverlay != nil {
 		overlay, err = r.openRemoteMCPOverlay(ctx, email, shadowed, sel)

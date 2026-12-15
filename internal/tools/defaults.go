@@ -64,11 +64,12 @@ func ExcludeInteractiveOnly(all []fantasy.AgentTool) []fantasy.AgentTool {
 // keep their schemas but fail closed when invoked — there is no
 // host-execution fallback.
 //
-// The host-side network tools (web_fetch, download_url, playwright_browser)
-// are bound to egress, the run's network posture (ADR-0126): a sealed run is
-// offered neither web_fetch nor playwright_browser, and download_url refuses
-// every URL but a fleet-download:// handle; an allowlisted run's three tools
-// reach only what the sandbox's egress proxy would.
+// The host-side network tools (web_fetch, download_url, playwright_browser,
+// connector_studio) are bound to egress, the run's network posture
+// (ADR-0126, ADR-0127): a sealed run is offered none of web_fetch,
+// playwright_browser and connector_studio, and download_url refuses every URL
+// but a fleet-download:// handle; an allowlisted run's tools reach only what
+// the sandbox's egress proxy would.
 func baseTools(sb *sandbox.Sandbox, egress HostEgress) []fantasy.AgentTool {
 	out := []fantasy.AgentTool{
 		NewBashTool(sb),
@@ -91,7 +92,7 @@ func baseTools(sb *sandbox.Sandbox, egress HostEgress) []fantasy.AgentTool {
 		NewChatPatrolTool(),
 		NewPersonaStudioTool(),
 		NewEnableMCPConnectorsTool(),
-		NewConnectorStudioTool(),
+		NewConnectorStudioTool(egress),
 		NewPlaywrightBrowserTool(egress),
 		NewSharedFileWriteTool(sb),
 	}
@@ -101,7 +102,7 @@ func baseTools(sb *sandbox.Sandbox, egress HostEgress) []fantasy.AgentTool {
 	kept := out[:0]
 	for _, t := range out {
 		switch t.Info().Name {
-		case WebFetchToolName, PlaywrightBrowserToolName:
+		case WebFetchToolName, PlaywrightBrowserToolName, ConnectorStudioToolName:
 			continue
 		}
 		kept = append(kept, t)

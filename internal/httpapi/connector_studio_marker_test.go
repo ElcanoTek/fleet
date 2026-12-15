@@ -19,7 +19,7 @@ func TestConnectorStudioRefusesRedactedArguments(t *testing.T) {
 		{Action: "create_custom_connector", Name: "x", URL: "https://a.example.com/", CustomTools: []tools.ConnectorStudioToolSpec{{Name: "t", URL: "https://a.example.com/", Body: `{"key":"[REDACTED]"}`}}},
 		{Action: "connect_mcp", URL: "https://a.example.com/mcp", APIKeyPrefix: "[REDACTED] "},
 	} {
-		if _, err := h(context.Background(), p); !errors.Is(err, tools.ErrRedactionMarkerArgument) {
+		if _, err := h(context.Background(), tools.OpenHostEgress(), p); !errors.Is(err, tools.ErrRedactionMarkerArgument) {
 			t.Errorf("%s: err = %v, want ErrRedactionMarkerArgument", p.Action, err)
 		}
 	}

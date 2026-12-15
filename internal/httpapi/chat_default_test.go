@@ -24,6 +24,7 @@ import (
 	"github.com/ElcanoTek/fleet/internal/pgtext"
 	"github.com/ElcanoTek/fleet/internal/sandbox"
 	"github.com/ElcanoTek/fleet/internal/store"
+	"github.com/ElcanoTek/fleet/internal/tools"
 )
 
 // This file is the always-on (provider-free, DB-free) coverage issue #49 asks
@@ -130,7 +131,7 @@ func (f *fakeEngine) SuggestPatrolDraft(context.Context, agent.PatrolDraftInput)
 }
 func (f *fakeEngine) MCPBroker() agentcore.MCPBroker { return nil }
 func (f *fakeEngine) MCPCatalog() []mcp.ServerTool   { return nil }
-func (f *fakeEngine) OpenApprovalRemoteMCPScope(context.Context, string, string, string) (*agent.RemoteMCPOverlay, error) {
+func (f *fakeEngine) OpenApprovalRemoteMCPScope(context.Context, string, string, string, tools.HostEgress) (*agent.RemoteMCPOverlay, error) {
 	return nil, nil
 }
 

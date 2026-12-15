@@ -218,7 +218,7 @@ func TestTestCustomToolHandlerRefusesTheSameTool(t *testing.T) {
 	t.Parallel()
 
 	_, _, s := newPrecheckStager(t)
-	_, err := s.connectorStudioTestCustomTool(context.Background(), precheckUser, tools.ConnectorStudioParams{Action: tools.ConnectorStudioActionTestCustomTool, Name: "acme_portal", ToolName: "login"})
+	_, err := s.connectorStudioTestCustomTool(context.Background(), tools.OpenHostEgress(), precheckUser, tools.ConnectorStudioParams{Action: tools.ConnectorStudioActionTestCustomTool, Name: "acme_portal", ToolName: "login"})
 	if err == nil || !strings.Contains(err.Error(), "call mcp_acme_portal_login directly") {
 		t.Fatalf("handler err = %v; want the test_custom_tool refusal", err)
 	}

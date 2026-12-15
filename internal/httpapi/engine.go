@@ -7,6 +7,7 @@ import (
 	"github.com/ElcanoTek/fleet/internal/agentcore"
 	"github.com/ElcanoTek/fleet/internal/mcp"
 	"github.com/ElcanoTek/fleet/internal/sandbox"
+	"github.com/ElcanoTek/fleet/internal/tools"
 )
 
 // turnEngine is the interactive agent engine the HTTP layer drives. It is the
@@ -74,7 +75,7 @@ type turnEngine interface {
 	// OpenApprovalRemoteMCPScope is the hosted-connection counterpart (#988):
 	// it reopens exactly the {connection, account} seat a card recorded. nil,
 	// nil when remote MCP is not wired.
-	OpenApprovalRemoteMCPScope(ctx context.Context, email, server, account string) (*agent.RemoteMCPOverlay, error)
+	OpenApprovalRemoteMCPScope(ctx context.Context, email, server, account string, egress tools.HostEgress) (*agent.RemoteMCPOverlay, error)
 	// SandboxPool exposes the per-turn sandbox warm pool for the out-of-band
 	// approved-bash execution path (runStagedBash).
 	SandboxPool() *sandbox.Pool

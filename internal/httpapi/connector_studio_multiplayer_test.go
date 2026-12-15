@@ -75,7 +75,7 @@ func (c *mpConnectorChat) view(user string) *store.Conversation {
 // save runs an approved create_custom_connector as user on view.
 func (c *mpConnectorChat) save(view *store.Conversation, user, name, account string) {
 	c.t.Helper()
-	if _, err := c.s.newConnectorStudioHandler(view, user)(context.Background(), tools.ConnectorStudioParams{
+	if _, err := c.s.newConnectorStudioHandler(view, user)(context.Background(), tools.OpenHostEgress(), tools.ConnectorStudioParams{
 		Action:    tools.ConnectorStudioActionCreateCustom,
 		Name:      name,
 		Account:   account,

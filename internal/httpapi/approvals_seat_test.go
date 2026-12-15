@@ -10,6 +10,7 @@ import (
 	"github.com/ElcanoTek/fleet/internal/agentcore"
 	"github.com/ElcanoTek/fleet/internal/mcp"
 	"github.com/ElcanoTek/fleet/internal/store"
+	"github.com/ElcanoTek/fleet/internal/tools"
 )
 
 // An approval card outlives the turn scope that staged it. These tests cover
@@ -31,7 +32,7 @@ type scopedApprovalEngine struct {
 
 func (e *scopedApprovalEngine) MCPBroker() agentcore.MCPBroker { return e.shared }
 func (e *scopedApprovalEngine) MCPCatalog() []mcp.ServerTool   { return e.catalog }
-func (e *scopedApprovalEngine) OpenApprovalRemoteMCPScope(context.Context, string, string, string) (*agent.RemoteMCPOverlay, error) {
+func (e *scopedApprovalEngine) OpenApprovalRemoteMCPScope(context.Context, string, string, string, tools.HostEgress) (*agent.RemoteMCPOverlay, error) {
 	return nil, nil
 }
 
