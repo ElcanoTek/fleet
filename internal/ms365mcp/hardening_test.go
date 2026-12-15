@@ -3,6 +3,7 @@ package ms365mcp
 import (
 	"fmt"
 	"io"
+	"mime"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -281,5 +282,143 @@ func TestPKCEStoreFloodAcrossSubnetsCannotLockOutSignIn(t *testing.T) {
 	}
 	if got, _, ok := p.lookupMatchingVerifier(newcomer); !ok || got != "srv-new" {
 		t.Fatalf("newcomer flow not stored: ok=%v got=%q", ok, got)
+	}
+}
+
+// TestBuildContentDispositionRoundTrips pins that the header Fleet builds is
+// one a standards parser (mime, and so the browser and download_url) reads
+// back to the same filename: tspecials such as ':' '@' '=' in a non-ASCII
+// name must be percent-encoded in filename*, or the whole header is invalid.
+func TestBuildContentDispositionRoundTrips(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{
+		"plain.pdf",
+		"RE: Café.eml",
+		"a=b ü@c.txt",
+		"Q3 & Q4 + $ ü (final).pdf",
+		"日本語.docx",
+		"semi;colon ü,comma.txt",
+		"quote\" é.txt",
+	} {
+		cd := buildContentDisposition(name)
+		disp, params, err := mime.ParseMediaType(cd)
+		if err != nil {
+			t.Errorf("buildContentDisposition(%q) = %q does not parse: %v", name, cd, err)
+			continue
+		}
+		want := strings.ReplaceAll(name, `"`, "_")
+		if disp != "attachment" || params["filename"] != want {
+			t.Errorf("buildContentDisposition(%q) = %q parses to %q filename=%q, want attachment filename=%q", name, cd, disp, params["filename"], want)
+		}
+	}
+}
+
+func TestAttachmentNonASCIIFilenameWithTSpecialsSurvives(t *testing.T) {
+	t.Parallel()
+	upstream := newUpstreamAttachmentServer(t, map[string]string{"Content-Type": "message/rfc822"})
+	h := NewHandler(Config{
+		ClientID:     "client-123",
+		PublicURL:    "https://fleet.example.com",
+		GraphBaseURL: upstream.URL + "/v1.0",
+		HTTPClient:   upstream.Client(),
+	})
+	id, err := h.tickets.Issue("graph-token", "/me/messages/m1/attachments/a1/$value", 60, "RE: Café.eml", "message/rfc822")
+	if err != nil {
+		t.Fatalf("Issue: %v", err)
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "https://fleet.example.com/attachment?t="+id, nil))
+	_, params, err := mime.ParseMediaType(rec.Header().Get("Content-Disposition"))
+	if err != nil || params["filename"] != "RE: Café.eml" {
+		t.Fatalf("Content-Disposition = %q (err %v), want filename RE: Café.eml", rec.Header().Get("Content-Disposition"), err)
+	}
+}
+
+// TestEveryWHATWGJavaScriptTypeIsDowngraded covers the full list of
+// JavaScript MIME type essences browsers execute from <script src> under
+// nosniff (https://mimesniff.spec.whatwg.org/#javascript-mime-type).
+func TestEveryWHATWGJavaScriptTypeIsDowngraded(t *testing.T) {
+	t.Parallel()
+	for _, ct := range []string{
+		"application/ecmascript", "application/javascript", "application/x-ecmascript",
+		"application/x-javascript", "text/ecmascript", "text/javascript",
+		"text/javascript1.0", "text/javascript1.1", "text/javascript1.2", "text/javascript1.3",
+		"text/javascript1.4", "text/javascript1.5", "text/jscript", "text/livescript",
+		"text/x-ecmascript", "text/x-javascript", "TEXT/X-JavaScript; charset=utf-8",
+	} {
+		if !isActiveBrowserContentType(ct) {
+			t.Errorf("isActiveBrowserContentType(%q) = false, want true", ct)
+		}
+	}
+	for _, ct := range []string{"application/pdf", "image/png", "text/plain", "text/csv", "application/json"} {
+		if isActiveBrowserContentType(ct) {
+			t.Errorf("isActiveBrowserContentType(%q) = true, want false", ct)
+		}
+	}
+	// End to end: the probed type is the sender-controlled path.
+	upstream := newUpstreamAttachmentServer(t, map[string]string{"Content-Type": "application/octet-stream"})
+	h := NewHandler(Config{
+		ClientID:     "client-123",
+		PublicURL:    "https://fleet.example.com",
+		GraphBaseURL: upstream.URL + "/v1.0",
+		HTTPClient:   upstream.Client(),
+	})
+	id, err := h.tickets.Issue("graph-token", "/me/messages/m1/attachments/a1/$value", 60, "x.js", "text/x-javascript")
+	if err != nil {
+		t.Fatalf("Issue: %v", err)
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "https://fleet.example.com/attachment?t="+id, nil))
+	assertAttachmentHeaders(t, rec.Header(), "application/octet-stream", `attachment; filename="x.js"`)
+}
+
+// TestBrokerProxiedAttachmentWithoutHeadersIsStillADownload: a broker child
+// that answers 200 with neither Content-Type nor Content-Disposition must not
+// leave the parent serving a sniffed type inline.
+func TestBrokerProxiedAttachmentWithoutHeadersIsStillADownload(t *testing.T) {
+	t.Parallel()
+	sockPath := filepath.Join(t.TempDir(), "attachment.sock")
+	ln, err := net.Listen("unix", sockPath)
+	if err != nil {
+		t.Fatalf("Listen unix: %v", err)
+	}
+	brokerSrv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("t") == "bad" {
+			// An error answer keeps its type and is not turned into a download.
+			writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "invalid_ticket"})
+			return
+		}
+		w.Header()["Content-Type"] = nil // stop net/http sniffing one on the child side
+		_, _ = io.WriteString(w, "<html><script>alert(1)</script></html>")
+	})}
+	t.Cleanup(func() { _ = brokerSrv.Close() })
+	go func() { _ = brokerSrv.Serve(ln) }()
+
+	parent := NewHandler(Config{
+		ClientID:                "client-123",
+		PublicURL:               "https://fleet.example.com",
+		DisableAuthenticatedMCP: true,
+		AttachmentProxy:         NewUnixSocketAttachmentProxy(sockPath),
+	})
+	rec := httptest.NewRecorder()
+	parent.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "https://fleet.example.com/attachment?t=any", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d: %s", rec.Code, rec.Body.String())
+	}
+	assertAttachmentHeaders(t, rec.Header(), "application/octet-stream", "attachment")
+
+	errRec := httptest.NewRecorder()
+	parent.ServeHTTP(errRec, httptest.NewRequest(http.MethodGet, "https://fleet.example.com/attachment?t=bad", nil))
+	if errRec.Code != http.StatusUnauthorized {
+		t.Fatalf("error status = %d", errRec.Code)
+	}
+	if got := errRec.Header().Get("Content-Disposition"); got != "" {
+		t.Errorf("error response Content-Disposition = %q, want none", got)
+	}
+	if got := errRec.Header().Get("Content-Type"); got != "application/json" {
+		t.Errorf("error response Content-Type = %q, want application/json", got)
+	}
+	if got := errRec.Header().Get("Content-Security-Policy"); !strings.Contains(got, "sandbox") {
+		t.Errorf("error response Content-Security-Policy = %q, want sandbox", got)
 	}
 }
