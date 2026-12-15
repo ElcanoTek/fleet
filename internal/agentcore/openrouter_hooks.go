@@ -242,12 +242,17 @@ type openRouterReasoningState struct {
 	metadata       *openai.ResponsesReasoningMetadata
 	googleMetadata *google.ReasoningMetadata
 	googleText     string
+	genericText    string
 	format         string
 }
 
 func (s *openRouterReasoningState) ensureResponsesMetadata() *openai.ResponsesReasoningMetadata {
 	if s.metadata == nil {
 		s.metadata = &openai.ResponsesReasoningMetadata{}
+		if s.genericText != "" {
+			s.metadata.Summary = []string{s.genericText}
+			s.genericText = ""
+		}
 	}
 	return s.metadata
 }
@@ -322,6 +327,7 @@ func startOpenRouterReasoningDetail(
 		return nil, false
 	}
 	if delta := cmp.Or(detail.Text, detail.Summary); delta != "" {
+		state.genericText = delta
 		if !yield(fantasy.StreamPart{Type: fantasy.StreamPartTypeReasoningDelta, ID: partID, Delta: delta}) {
 			return nil, false
 		}
@@ -441,9 +447,10 @@ func continueOpenRouterReasoningDetail(
 		return continueGoogleReasoningDetail(state, detail, partID, yield, ctx)
 	default:
 		if piece := cmp.Or(detail.Text, detail.Summary); piece != "" {
-			if state.metadata == nil && state.googleMetadata == nil {
-				meta := state.ensureResponsesMetadata()
-				_ = appendResponsesReasoningPiece(meta, detail.Index, piece)
+			if state.metadata != nil {
+				_ = appendResponsesReasoningPiece(state.metadata, detail.Index, piece)
+			} else if state.googleMetadata == nil {
+				state.genericText += piece
 			}
 			if !yield(fantasy.StreamPart{Type: fantasy.StreamPartTypeReasoningDelta, ID: partID, Delta: piece}) {
 				return nil, false

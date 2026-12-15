@@ -182,8 +182,96 @@ func TestOpenRouterProvider_GrokMixedReasoningStreamDoesNotPanic(t *testing.T) {
 	if !strings.Contains(step2Body, `"xai-responses-v1"`) || !strings.Contains(step2Body, `"enc_grok_payload_abc"`) {
 		t.Errorf("step 2 outbound body did not preserve xai-responses-v1 encrypted reasoning for x-ai/grok-4.7:\n%s", step2Body)
 	}
+	if !strings.Contains(step2Body, "Redoing the Venustas spend check") {
+		t.Errorf("step 2 outbound body lost chunk 1 summary text before format transition:\n%s", step2Body)
+	}
 	if strings.Contains(step2Body, `"format":"unknown"`) {
 		t.Errorf("step 2 outbound body fell back to format=unknown for x-ai/grok-4.7:\n%s", step2Body)
+	}
+}
+
+// TestOpenRouterProvider_GrokUnknownFormatPreservesAllChunks verifies that an
+// x-ai/* stream whose reasoning chunks never transition to xai-responses-v1
+// (staying on an unrecognized format across 3+ chunks) keeps ProviderMetadata
+// unset so Step 2 replays the complete reasoning text via the <thoughts>
+// fallback rather than truncating to only the second chunk.
+func TestOpenRouterProvider_GrokUnknownFormatPreservesAllChunks(t *testing.T) {
+	var (
+		mu       sync.Mutex
+		requests [][]byte
+		callNum  int
+	)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/models") {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"data":[]}`))
+			return
+		}
+		body, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		requests = append(requests, body)
+		callNum++
+		n := callNum
+		mu.Unlock()
+
+		if n == 1 {
+			writeSSEChunks(w,
+				`{"id":"gen-u1","object":"chat.completion.chunk","model":"x-ai/grok-4.7","choices":[{"index":0,"delta":{"role":"assistant","reasoning_details":[{"type":"reasoning.text","format":"unknown","text":"first chunk ","index":0}]},"finish_reason":null}]}`,
+				`{"id":"gen-u1","object":"chat.completion.chunk","model":"x-ai/grok-4.7","choices":[{"index":0,"delta":{"reasoning_details":[{"type":"reasoning.text","format":"unknown","text":"second chunk ","index":0}]},"finish_reason":null}]}`,
+				`{"id":"gen-u1","object":"chat.completion.chunk","model":"x-ai/grok-4.7","choices":[{"index":0,"delta":{"reasoning_details":[{"type":"reasoning.text","format":"unknown","text":"third chunk","index":0}]},"finish_reason":null}]}`,
+				`{"id":"gen-u1","object":"chat.completion.chunk","model":"x-ai/grok-4.7","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_u1","type":"function","function":{"name":"echo_stub","arguments":"{\"msg\":\"check\"}"}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":20,"completion_tokens":15,"total_tokens":35}}`,
+			)
+			return
+		}
+		writeSSEChunks(w,
+			`{"id":"gen-u2","object":"chat.completion.chunk","model":"x-ai/grok-4.7","choices":[{"index":0,"delta":{"role":"assistant","content":"Done."},"finish_reason":"stop"}],"usage":{"prompt_tokens":30,"completion_tokens":5,"total_tokens":35}}`,
+		)
+	}))
+	defer srv.Close()
+
+	t.Setenv(openRouterBaseURLOverrideEnv, srv.URL)
+
+	provider, err := newOpenRouterProvider("test-openrouter-key")
+	if err != nil {
+		t.Fatalf("newOpenRouterProvider: %v", err)
+	}
+	model, err := provider.LanguageModel(context.Background(), "x-ai/grok-4.7")
+	if err != nil {
+		t.Fatalf("LanguageModel: %v", err)
+	}
+
+	type echoArgs struct {
+		Msg string `json:"msg"`
+	}
+	echoTool := fantasy.NewAgentTool("echo_stub", "echoes input", func(_ context.Context, in echoArgs, _ fantasy.ToolCall) (fantasy.ToolResponse, error) {
+		return fantasy.NewTextResponse("ok:" + in.Msg), nil
+	})
+
+	_, err = Run(
+		context.Background(),
+		ModeInteractive,
+		RunConfig{
+			ConversationID: "conv-grok-unknown-format",
+			NativeTools:    []fantasy.AgentTool{echoTool},
+		},
+		Deps{
+			Model:  model,
+			Input:  stubInput{system: "sys", user: "run check", label: "unknown-format"},
+			Policy: passPolicy{},
+		},
+	)
+	if err != nil {
+		t.Fatalf("Run failed: %v", err)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(requests) < 2 {
+		t.Fatalf("captured %d requests, want 2", len(requests))
+	}
+	step2Body := string(requests[1])
+	if !strings.Contains(step2Body, "<thoughts>first chunk second chunk third chunk</thoughts>") {
+		t.Errorf("step 2 outbound body did not preserve all 3 unknown-format reasoning chunks:\n%s", step2Body)
 	}
 }
 
