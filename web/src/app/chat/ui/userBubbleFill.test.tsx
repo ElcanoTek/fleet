@@ -53,6 +53,10 @@ describe("the user's bubble is filled with the brand's measured pair", () => {
     const codeRule = css.match(/\.user-bubble \.assistant-markdown-code-inline \{[^}]*\}/)?.[0] ?? "";
     expect(codeRule).toContain("background: transparent");
     expect(css).toMatch(/\.user-bubble \.assistant-markdown-pre \.assistant-markdown-code-inline \{[^}]*box-shadow: none/);
+    // A diff fence renders DiffBlock, not the pre wrapper: it takes the same
+    // neutral surface, so its toolbar and hunk colors read as they do anywhere.
+    expect(css).toMatch(/\.user-bubble \.diff-block-wrapper \{[^}]*background: var\(--color-surface-1\)[^}]*color: var\(--color-text-primary\)/);
+    expect(css).toMatch(/\.user-bubble \.workspace-image-error \{[^}]*color: inherit/);
     // A fenced code block keeps its own readable surface.
     expect(css).toMatch(/\.user-bubble \.assistant-markdown-pre-wrapper,[\s\S]*?background: var\(--color-surface-1\);[\s\S]*?color: var\(--color-text-primary\);/);
   });

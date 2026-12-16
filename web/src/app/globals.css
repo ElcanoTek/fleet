@@ -2352,7 +2352,7 @@ button {
    The markdown inside was colored for an ordinary surface (accent links,
    muted table headers, overlay-tinted code), which would sink into the fill,
    so everything written on the fill takes the bubble's foreground instead;
-   a fenced code block keeps its own readable surface. */
+   a fenced code block or diff keeps its own readable surface. */
 .user-bubble .assistant-markdown-p,
 .user-bubble .assistant-markdown-ul,
 .user-bubble .assistant-markdown-ol,
@@ -2390,12 +2390,18 @@ button {
   border-bottom-color: color-mix(in srgb, var(--color-on-primary-fill) 30%, transparent);
 }
 .user-bubble .assistant-markdown-pre-wrapper,
-.user-bubble .assistant-markdown-pre {
+.user-bubble .assistant-markdown-pre,
+.user-bubble .diff-block-wrapper {
   background: var(--color-surface-1);
   color: var(--color-text-primary);
 }
 .user-bubble .assistant-markdown-pre-wrapper .assistant-markdown-pre {
   background: transparent;
+}
+/* WorkspaceImage's "couldn't load image" note sits on the fill itself. */
+.user-bubble .workspace-image-error {
+  color: inherit;
+  border-color: color-mix(in srgb, var(--color-on-primary-fill) 55%, transparent);
 }
 /* A fence with no language renders its <code> with the inline class; inside
    the block's own surface it takes no chip outline. */

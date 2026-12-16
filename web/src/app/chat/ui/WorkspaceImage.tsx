@@ -35,7 +35,7 @@ export const WorkspaceImage = memo(function WorkspaceImage({
   const [errored, setErrored] = useState(false);
   if (errored) {
     return (
-      <span className="my-2 inline-block rounded-md border border-dashed border-[var(--color-border-strong)] px-2 py-1 text-[0.72rem] text-[var(--color-text-muted)]">
+      <span className="workspace-image-error my-2 inline-block rounded-md border border-dashed border-[var(--color-border-strong)] px-2 py-1 text-[0.72rem] text-[var(--color-text-muted)]">
         {rich("couldn’t load image: {0}", alt || src)}
       </span>
     );
