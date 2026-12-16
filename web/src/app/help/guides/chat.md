@@ -1877,7 +1877,9 @@ unless an administrator has enabled **Multiplayer team chats by default** in
 case new unfiled or team-project chats (outside Lockdown mode) created by team
 members start in **Multiplayer mode** automatically (chats created inside a
 personal project stay private until Multiplayer mode is turned on in the Share
-dialog). When Multiplayer mode is on:
+dialog). A branch is never shared automatically: it always starts as **Only
+you**, even when the chat you branched was shared or in Multiplayer mode, until
+you share it yourself. When Multiplayer mode is on:
 
 - Teammates (and anyone else added to the chat) see it in the rail, among
   their **Chats** by default, with the green dot of a Multiplayer chat, can

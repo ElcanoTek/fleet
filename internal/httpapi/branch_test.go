@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/ElcanoTek/fleet/internal/agent"
+	"github.com/ElcanoTek/fleet/internal/store"
 )
 
 // TestConversationBranch_EndToEnd drives the #454 flow through the mux: the
@@ -109,5 +111,141 @@ func TestConversationBranch_EndToEnd(t *testing.T) {
 	_ = json.Unmarshal(bget.Body.Bytes(), &bResp)
 	if len(bResp.History) != 2 {
 		t.Errorf("branch history len = %d, want 2", len(bResp.History))
+	}
+}
+
+// With team_chats_shared_by_default on, a NEW chat starts in Multiplayer mode,
+// but a branch starts "Only you": the default is for new chats, and a branch
+// stays private until its owner shares it (ADR-0057 §5). That holds for the
+// owner's branch of a private chat (in a team project or unfiled) and of their
+// own Multiplayer chat, and for a teammate's branch of a team-shared chat,
+// which is filed into the team project.
+func TestBranchStartsPrivateWithTeamChatsSharedByDefault(t *testing.T) {
+	t.Parallel()
+
+	f := newTeamHTTPFixture(t)
+	f.srv.cfg.SetTeamChatsSharedByDefault(true)
+	h := f.srv.Routes()
+
+	// The default is live on this server: a chat alice creates starts shared.
+	w := do(t, h, http.MethodPost, "/conversations", map[string]any{"title": "Fresh"}, "alice@x.com")
+	if w.Code != http.StatusOK {
+		t.Fatalf("create: %d %s", w.Code, w.Body.String())
+	}
+	if fresh := decode[store.Conversation](t, w); !fresh.Multiplayer {
+		t.Fatalf("a new chat must start in Multiplayer mode with the default on, got %+v", fresh)
+	}
+
+	newChat := func(title, projectID string) string {
+		t.Helper()
+		c, err := f.st.CreateConversation(f.ctx, "alice@x.com", title, "victoria", "", false)
+		if err != nil {
+			t.Fatalf("CreateConversation: %v", err)
+		}
+		if projectID != "" {
+			if err := f.st.SetConversationProject(f.ctx, "alice@x.com", c.ID, projectID); err != nil {
+				t.Fatalf("SetConversationProject: %v", err)
+			}
+		}
+		if _, err := f.st.AppendHistory(f.ctx, c.ID, []agent.HistoryEntry{
+			{Role: "user", Type: "text", Content: json.RawMessage(`{"text":"only for me"}`)},
+			{Role: "assistant", Type: "text", Content: json.RawMessage(`{"text":"noted"}`)},
+		}); err != nil {
+			t.Fatalf("AppendHistory: %v", err)
+		}
+		return c.ID
+	}
+	inProject := newChat("Private in project", f.project.ID)
+	unfiled := newChat("Private unfiled", "")
+	multiplayer := newChat("Alice live", "")
+	if _, err := f.st.SetConversationMultiplayer(f.ctx, "alice@x.com", multiplayer, true, nil, nil); err != nil {
+		t.Fatalf("SetConversationMultiplayer: %v", err)
+	}
+
+	for _, tc := range []struct {
+		name, brancher, source, other, wantProject string
+	}{
+		{"owner, private chat in a team project", "alice@x.com", inProject, "bob@x.com", f.project.ID},
+		{"owner, private unfiled chat", "alice@x.com", unfiled, "bob@x.com", ""},
+		{"owner, own Multiplayer chat", "alice@x.com", multiplayer, "bob@x.com", ""},
+		{"teammate, team-shared chat", "bob@x.com", f.chat.ID, "alice@x.com", f.project.ID},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			msgs, err := f.st.LoadHistory(f.ctx, tc.source)
+			if err != nil || len(msgs) == 0 {
+				t.Fatalf("LoadHistory: %v (%d)", err, len(msgs))
+			}
+			body, _ := json.Marshal(map[string]any{"branch_point_message_id": msgs[len(msgs)-1].ID})
+			w := convSub(t, f.srv, "POST", tc.brancher, tc.source, "branch", string(body))
+			if w.Code != http.StatusCreated {
+				t.Fatalf("branch: %d %s", w.Code, w.Body.String())
+			}
+			br := decode[store.Conversation](t, w)
+			if br.ProjectID != tc.wantProject {
+				t.Fatalf("branch project = %q, want %q", br.ProjectID, tc.wantProject)
+			}
+			if br.Multiplayer || br.TeamVisible {
+				t.Errorf("branch response: multiplayer=%v team_visible=%v, want both false", br.Multiplayer, br.TeamVisible)
+			}
+			stored, err := f.st.Get(f.ctx, tc.brancher, br.ID)
+			if err != nil || stored == nil {
+				t.Fatalf("Get branch: %v, %v", stored, err)
+			}
+			if stored.Multiplayer || stored.TeamVisible {
+				t.Errorf("stored branch: multiplayer=%v team_visible=%v, want both false", stored.Multiplayer, stored.TeamVisible)
+			}
+			// The other teammate cannot open it, read it through the team
+			// view, or find it among the chats shared with them.
+			if w := convSub(t, f.srv, "GET", tc.other, br.ID, "", ""); w.Code != http.StatusNotFound {
+				t.Errorf("%s GET branch: %d, want 404", tc.other, w.Code)
+			}
+			if w := convSub(t, f.srv, "GET", tc.other, br.ID, "team-view", ""); w.Code != http.StatusNotFound {
+				t.Errorf("%s team-view of branch: %d, want 404", tc.other, w.Code)
+			}
+			if w := do(t, h, http.MethodGet, "/conversations?scope=shared", nil, tc.other); w.Code != http.StatusOK || strings.Contains(w.Body.String(), br.ID) {
+				t.Errorf("%s shared list: %d, lists the branch: %v", tc.other, w.Code, strings.Contains(w.Body.String(), br.ID))
+			}
+		})
+	}
+}
+
+// The branch response's source_still_shared is what every later read of the
+// branch reports (GetBranchOrigin: can the brancher still team-view the
+// source?), not a constant. A participant invited into a Multiplayer chat
+// from another team reached the source through the Multiplayer door and
+// cannot team-view it, so the link back may open it live but never offers the
+// read-only view.
+func TestBranchResponseReportsSourceStillSharedAsReadsDo(t *testing.T) {
+	t.Parallel()
+
+	f := newTeamHTTPFixture(t)
+	if _, err := f.st.SetConversationMultiplayer(f.ctx, "alice@x.com", f.chat.ID, true, []string{"zoe@x.com"}, nil); err != nil {
+		t.Fatalf("SetConversationMultiplayer: %v", err)
+	}
+	msgs, err := f.st.LoadHistory(f.ctx, f.chat.ID)
+	if err != nil || len(msgs) == 0 {
+		t.Fatalf("LoadHistory: %v", err)
+	}
+	body, _ := json.Marshal(map[string]any{"branch_point_message_id": msgs[len(msgs)-1].ID})
+
+	for _, tc := range []struct {
+		who       string
+		wantStill bool
+	}{
+		{"zoe@x.com", false}, // invited from another team: the Multiplayer door only
+		{"bob@x.com", true},  // a teammate: the team door too
+	} {
+		w := convSub(t, f.srv, "POST", tc.who, f.chat.ID, "branch", string(body))
+		if w.Code != http.StatusCreated {
+			t.Fatalf("%s branch: %d %s", tc.who, w.Code, w.Body.String())
+		}
+		br := decode[store.Conversation](t, w)
+		if br.BranchOrigin == nil || !br.BranchOrigin.SourceMultiplayer || br.BranchOrigin.SourceStillShared != tc.wantStill {
+			t.Errorf("%s branch response origin = %+v, want source_multiplayer and source_still_shared=%v", tc.who, br.BranchOrigin, tc.wantStill)
+		}
+		o, err := f.st.GetBranchOrigin(f.ctx, tc.who, br.ID)
+		if err != nil || o == nil || o.SourceStillShared != tc.wantStill {
+			t.Errorf("%s GetBranchOrigin = %+v, %v; want source_still_shared=%v", tc.who, o, err, tc.wantStill)
+		}
 	}
 }

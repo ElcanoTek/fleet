@@ -174,6 +174,13 @@ Operators can enable **Multiplayer team chats by default** via
 - Conversations created by teamless users or inside a private personal project
   remain private by default until the owner explicitly turns Multiplayer mode on
   in the Share dialog.
+- A **branch** is not a new chat for this setting: it always starts private
+  ("Only you"), whatever the source's sharing was — the owner's branch of an
+  "Only you" chat or of their own Multiplayer chat, and a teammate's branch
+  filed into a team project, alike. A branch is a copy the brancher owns,
+  private until they share it
+  ([ADR-0057](adr/0057-team-shared-chats-live-in-team-shared-projects.md) §5);
+  `POST /conversations/{id}/branch` never applies the default.
 - Owners can still turn Multiplayer mode off or remove specific participants on
   any individual chat.
 

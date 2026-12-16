@@ -241,12 +241,14 @@ func (s *Server) handleConversationShareWithTeam(w http.ResponseWriter, r *http.
 	})
 }
 
-// autoShareNewConversationIfConfigured marks a newly created or branched
-// non-lockdown conversation as Multiplayer (and team-visible when on a team)
-// when the instance has FLEET_TEAM_CHATS_SHARED_BY_DEFAULT /
+// autoShareNewConversationIfConfigured marks a newly created non-lockdown
+// conversation as Multiplayer (and team-visible when on a team) when the
+// instance has FLEET_TEAM_CHATS_SHARED_BY_DEFAULT /
 // team_chats_shared_by_default enabled and the user belongs to a team. It is
 // best-effort: a conversation created inside a personal project or by a
-// teamless user stays private without failing creation.
+// teamless user stays private without failing creation. Chat creation is its
+// only caller; a branch is not a new chat here and starts private
+// (handleConversationBranch).
 func (s *Server) autoShareNewConversationIfConfigured(ctx context.Context, user string, conv *store.Conversation) {
 	if conv == nil || conv.Lockdown || s.cfg == nil || !s.cfg.LiveTeamChatsSharedByDefault() {
 		return
