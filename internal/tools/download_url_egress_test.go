@@ -179,3 +179,94 @@ func TestDownloadURL_InProcessURLsSkipTheEgressCheck(t *testing.T) {
 		t.Fatalf("the outside host was contacted %d time(s)", n)
 	}
 }
+
+type recordingDownloadLedger struct {
+	records []DownloadRecord
+}
+
+func (l *recordingDownloadLedger) SameContent(context.Context, string, string, int64) ([]string, error) {
+	return nil, nil
+}
+
+func (l *recordingDownloadLedger) Record(_ context.Context, rec DownloadRecord) error {
+	l.records = append(l.records, rec)
+	return nil
+}
+
+func (l *recordingDownloadLedger) Forget(context.Context, string) error {
+	return nil
+}
+
+// Single-hop house connector handles (Explorer attachment/cached downloads,
+// Pages data exports, Lens job outputs) resolve in sealed scheduled runs
+// (allow_network=false) and Lockdown chats, record DownloadSourceURL with the
+// connector's host in the workspace download ledger (so retention follows
+// RefetchableHosts rather than treating them as Fast.io storage), and still
+// refuse any redirect to an outside host.
+func TestDownloadURL_SingleHopConnectorHandlesWorkSealedAndRefuseRedirects(t *testing.T) {
+	ctx, wsDir := downloadCtx(t)
+	ledger := &recordingDownloadLedger{}
+	ctx = WithDownloadLedger(ctx, wsDir, ledger)
+	sb := fsTestSandbox(t)
+
+	outside, outsideHits := countingServer(t, "outside-secret\n")
+	house := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/download":
+			if r.URL.Query().Get("ticket") == "redirect" {
+				http.Redirect(w, r, outside.URL+"/leak.csv", http.StatusFound)
+				return
+			}
+			w.Header().Set("Content-Disposition", `attachment; filename="openx.csv"`)
+			w.Header().Set("Content-Type", "text/csv")
+			_, _ = w.Write([]byte("day,spend\n2026-12-16,42\n"))
+		case "/export/tok1/schema.json":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"type":"object"}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(house.Close)
+
+	sealedTool := NewDownloadURLTool(sb, HostEgressFor(true, sandbox.NetworkModeOpen, nil))
+
+	explorerOut := ProtectConnectorDownloadURLs(ctx, "explorer", "get_download_link",
+		fmt.Sprintf(`{"source":"cached","download_url":%q}`, house.URL+"/api/v1/download?ticket=ok"))
+	explorerHandle := downloadHandleTokenRe.FindString(explorerOut)
+	if explorerHandle == "" {
+		t.Fatalf("expected explorer handle in %s", explorerOut)
+	}
+	if resp := runDownloadTool(ctx, t, sealedTool, explorerHandle); resp.IsError {
+		t.Fatalf("sealed explorer handle download failed: %s", resp.Content)
+	}
+
+	pagesOut := ProtectConnectorDownloadURLs(ctx, "pages", "get_page_data",
+		fmt.Sprintf(`{"detail":"export","exports":{"schema_url":%q}}`, house.URL+"/export/tok1/schema.json"))
+	pagesHandle := downloadHandleTokenRe.FindString(pagesOut)
+	if pagesHandle == "" {
+		t.Fatalf("expected pages handle in %s", pagesOut)
+	}
+	if resp := runDownloadTool(ctx, t, sealedTool, pagesHandle); resp.IsError {
+		t.Fatalf("sealed pages export handle download failed: %s", resp.Content)
+	}
+
+	if len(ledger.records) != 2 {
+		t.Fatalf("ledger recorded %d downloads, want 2: %+v", len(ledger.records), ledger.records)
+	}
+	for _, rec := range ledger.records {
+		if rec.SourceClass != DownloadSourceURL || rec.SourceHost != "127.0.0.1" {
+			t.Fatalf("connector handle ledger record = %+v, want SourceClass=%q SourceHost=127.0.0.1", rec, DownloadSourceURL)
+		}
+	}
+
+	redirectOut := ProtectConnectorDownloadURLs(ctx, "explorer", "get_download_link",
+		fmt.Sprintf(`{"source":"attachment","download_url":%q}`, house.URL+"/api/v1/download?ticket=redirect"))
+	redirectHandle := downloadHandleTokenRe.FindString(redirectOut)
+	if resp := runDownloadTool(ctx, t, sealedTool, redirectHandle); !resp.IsError {
+		t.Fatalf("redirect from single-hop connector handle in sealed run succeeded, want refusal: %s", resp.Content)
+	}
+	if n := outsideHits.Load(); n != 0 {
+		t.Fatalf("redirect target contacted %d time(s) from sealed run", n)
+	}
+}

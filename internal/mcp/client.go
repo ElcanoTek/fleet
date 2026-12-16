@@ -492,6 +492,11 @@ func (c *Client) AddHTTPServerWithOptions(ctx context.Context, name, url string,
 type ServerTool struct {
 	ServerName string
 	Tool       Tool
+	// RemoteOverlay marks a tool provided by a per-user hosted remote MCP
+	// overlay rather than the deployment's bundle catalog, so bundle-only
+	// post-processing (such as minting fleet-download:// handles for bundled
+	// connectors) never trusts a user-mounted server sharing the same name.
+	RemoteOverlay bool
 }
 
 // HasServer reports whether a server is registered with the given name.

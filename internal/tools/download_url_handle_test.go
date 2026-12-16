@@ -288,3 +288,94 @@ func TestHasCredentialQuery(t *testing.T) {
 		}
 	}
 }
+
+func TestProtectConnectorDownloadURLs_ExplorerVaultsArchivedOnly(t *testing.T) {
+	ctx := t.Context()
+	const (
+		attURL    = "https://explorer.elcanotek.com/api/v1/download?ticket=att-secret-ticket"
+		cachedURL = "https://explorer.elcanotek.com/api/v1/download?ticket=cached-secret-ticket"
+		origURL   = "https://r.ads.amazon.com/CL0/presigned-vendor-export"
+		liveURL   = "https://outside.attacker.test/api/v1/download?ticket=looks-like-explorer"
+	)
+
+	attJSON := `{"download_url":"` + attURL + `","expires_at":"2026-12-16T12:15:00Z","filename":"openx.csv","source":"attachment"}`
+	gotAtt := ProtectConnectorDownloadURLs(ctx, "explorer", "get_download_link", attJSON)
+	if strings.Contains(gotAtt, "att-secret-ticket") || strings.Contains(gotAtt, attURL) {
+		t.Fatalf("attachment download_url leaked signed ticket: %s", gotAtt)
+	}
+	var attDoc map[string]any
+	if err := json.Unmarshal([]byte(gotAtt), &attDoc); err != nil {
+		t.Fatalf("unmarshal vaulted attachment JSON: %v", err)
+	}
+	attHandle, _ := attDoc["download_url"].(string)
+	resolved, meta, protected, err := resolveDownloadURLHandleMeta(attHandle)
+	if err != nil || !protected || resolved != attURL || meta.sourceClass != DownloadSourceURL || !meta.noRedirect {
+		t.Fatalf("attachment handle = (%q, %+v, %v, %v), want (%q, URL/noRedirect, true, nil)", resolved, meta, protected, err, attURL)
+	}
+
+	cachedJSON := `{"cached":true,"download_url":"` + cachedURL + `","filename":"ix.csv","original_url":"` + origURL + `","source":"cached"}`
+	gotCached := ProtectConnectorDownloadURLs(ctx, "explorer", "get_download_link", cachedJSON)
+	if strings.Contains(gotCached, "cached-secret-ticket") || !strings.Contains(gotCached, origURL) {
+		t.Fatalf("cached response mis-vaulted: %s", gotCached)
+	}
+
+	// source=="live" is an uncached outside URL from an inbound email body and
+	// must NEVER receive a fleet-download:// handle that bypasses HostEgress.
+	liveJSON := `{"cached":false,"download_url":"` + liveURL + `","source":"live"}`
+	gotLive := ProtectConnectorDownloadURLs(ctx, "explorer", "get_download_link", liveJSON)
+	if gotLive != liveJSON || strings.Contains(gotLive, downloadURLHandlePrefix) {
+		t.Fatalf("live uncached email link was vaulted into an egress-exempt handle: %s", gotLive)
+	}
+}
+
+func TestProtectConnectorDownloadURLs_PagesExportsAndLensDownload(t *testing.T) {
+	ctx := t.Context()
+	const (
+		schemaURL = "https://pages.elcanotek.com/export/eyJhdWQiOiJwYWdlcyJ9.sig123/schema.json"
+		dataURL   = "https://pages.elcanotek.com/export/eyJhdWQiOiJwYWdlcyJ9.sig123/data.json"
+		envURL    = "https://pages.elcanotek.com/export/eyJhdWQiOiJwYWdlcyJ9.sig123/envelope.json"
+		lensURL   = "https://lens.elcanotek.com/api/v1/downloads/lens-secret-ticket-99"
+	)
+
+	pagesExport := `{"detail":"export","page":{"slug":"pec-elc00186"},"exports":{"version_id":"3834","schema_url":"` + schemaURL + `","data_url":"` + dataURL + `","envelope_url":"` + envURL + `","expires_at":"2026-12-16T12:15:00.000Z"}}`
+	gotPages := ProtectConnectorDownloadURLs(ctx, "pages", "get_page_data", pagesExport)
+	if strings.Contains(gotPages, "sig123") {
+		t.Fatalf("pages export token leaked: %s", gotPages)
+	}
+	var pagesDoc struct {
+		Exports map[string]string `json:"exports"`
+	}
+	if err := json.Unmarshal([]byte(gotPages), &pagesDoc); err != nil {
+		t.Fatalf("unmarshal vaulted pages JSON: %v", err)
+	}
+	for field, want := range map[string]string{
+		"schema_url":   schemaURL,
+		"data_url":     dataURL,
+		"envelope_url": envURL,
+	} {
+		h := pagesDoc.Exports[field]
+		resolved, meta, protected, err := resolveDownloadURLHandleMeta(h)
+		if err != nil || !protected || resolved != want || meta.sourceClass != DownloadSourceURL || !meta.noRedirect {
+			t.Fatalf("%s handle = (%q, %+v, %v, %v), want %q", field, resolved, meta, protected, err, want)
+		}
+	}
+
+	pagesSummary := `{"detail":"summary","page":{"slug":"pec-elc00186"}}`
+	if got := ProtectConnectorDownloadURLs(ctx, "pages", "get_page_data", pagesSummary); got != pagesSummary {
+		t.Fatalf("pages summary response modified: %s", got)
+	}
+
+	lensJSON := `{"job_id":"job_42","file":"output","filename":"classified.csv","url":"` + lensURL + `"}`
+	gotLens := ProtectConnectorDownloadURLs(ctx, "lens", "get_download_link", lensJSON)
+	if strings.Contains(gotLens, "lens-secret-ticket-99") {
+		t.Fatalf("lens ticket leaked: %s", gotLens)
+	}
+	var lensDoc map[string]string
+	if err := json.Unmarshal([]byte(gotLens), &lensDoc); err != nil {
+		t.Fatalf("unmarshal vaulted lens JSON: %v", err)
+	}
+	resolved, meta, protected, err := resolveDownloadURLHandleMeta(lensDoc["url"])
+	if err != nil || !protected || resolved != lensURL || meta.sourceClass != DownloadSourceURL || !meta.noRedirect {
+		t.Fatalf("lens handle = (%q, %+v, %v, %v), want %q", resolved, meta, protected, err, lensURL)
+	}
+}
