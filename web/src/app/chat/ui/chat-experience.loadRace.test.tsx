@@ -249,4 +249,66 @@ describe("loadConversation supersession (#2043)", () => {
     await waitFor(() => expect(screen.queryByText("Loading conversation...")).not.toBeInTheDocument());
     expect(headerTitle()).toHaveTextContent("Beta chat");
   });
+
+  // QA #2101 F1: until the chat being opened is on screen, the composer still
+  // belongs to the chat being left, so nothing can be sent from it.
+  it("sends nothing to the chat being left while the next one loads", async () => {
+    mockBackend();
+    render(<ChatExperience initialUserEmail="user@example.com" />);
+    await waitFor(() => expect(headerTitle()).toHaveTextContent("Alpha chat"));
+    key("j"); // Alpha
+    key("j"); // Beta
+    key("Enter");
+    await waitFor(() => expect(held.some((d) => d.url === "/api/conversations/conv-b")).toBe(true));
+
+    const composer = () => screen.getByRole("textbox", { name: /message/i });
+    fireEvent.change(composer(), { target: { value: "meant for Beta" } });
+    fireEvent.keyDown(composer(), { key: "Enter" });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 50));
+    });
+    expect(chatBodies).toEqual([]);
+    expect(composer()).toHaveAttribute("readonly");
+
+    await release("/api/conversations/conv-b");
+    await waitFor(() => expect(headerTitle()).toHaveTextContent("Beta chat"));
+    expect(composer()).not.toHaveAttribute("readonly");
+    fireEvent.change(composer(), { target: { value: "meant for Beta" } });
+    fireEvent.keyDown(composer(), { key: "Enter" });
+    await waitFor(() => expect(chatBodies.length).toBe(1), { timeout: 5000 });
+    expect(chatBodies[0].conversation_id).toBe("conv-b");
+  }, 15000);
+
+  it("reloading the open chat leaves its composer usable", async () => {
+    mockBackend(/^\/api\/conversations\/(conv-a)$/);
+    render(<ChatExperience initialUserEmail="user@example.com" />);
+    await release("/api/conversations/conv-a"); // the boot restore
+    await waitFor(() => expect(headerTitle()).toHaveTextContent("Alpha chat"));
+    key("j"); // Alpha, the open chat
+    key("Enter");
+    await waitFor(() => expect(held.some((d) => d.url === "/api/conversations/conv-a")).toBe(true));
+    expect(screen.getByRole("textbox", { name: /message/i })).not.toHaveAttribute("readonly");
+    await release("/api/conversations/conv-a");
+  });
+
+  it("New chat while another chat loads gives the composer back at once", async () => {
+    mockBackend();
+    render(<ChatExperience initialUserEmail="user@example.com" />);
+    await waitFor(() => expect(headerTitle()).toHaveTextContent("Alpha chat"));
+    key("j"); // Alpha
+    key("j"); // Beta
+    key("Enter");
+    await waitFor(() => expect(held.some((d) => d.url === "/api/conversations/conv-b")).toBe(true));
+    expect(screen.getByRole("textbox", { name: /message/i })).toHaveAttribute("readonly");
+
+    fireEvent.click(screen.getByTestId("new-menu-button"));
+    fireEvent.click(await screen.findByTestId("new-menu-chat"));
+    await waitFor(() =>
+      expect(screen.getByRole("textbox", { name: /message/i })).not.toHaveAttribute("readonly"),
+    );
+    // Beta answering late neither opens it nor pauses the composer again.
+    await release("/api/conversations/conv-b");
+    expect(screen.queryByTitle("Click to rename")).toBeNull();
+    expect(screen.getByRole("textbox", { name: /message/i })).not.toHaveAttribute("readonly");
+  });
 });

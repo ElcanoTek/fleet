@@ -1290,6 +1290,11 @@ export function ChatExperience({
   // loadConversationGenRef while a navigation is still in flight, which is
   // how the tab-return refresh knows to stay out of its way.
   const loadConversationSettledGenRef = useRef(0);
+  // True from a click that opens another chat until that chat is on screen
+  // (or the open is given up). All that time the composer still belongs to
+  // the chat being left, so sends pause (sendsPaused): a message typed in
+  // that window went to the old chat, with its persona and model.
+  const [openingChat, setOpeningChat] = useState(false);
 
   // The very first mount of a session races the client-config fetch: state
   // seeds from the compiled-in fallback before the workspace's tier pair is
@@ -3225,7 +3230,10 @@ export function ChatExperience({
       // finally no longer owns the spinner — and it fetches nothing itself.
       // Without this, opening a live chat while another was loading left
       // "Loading conversation..." up for good.
-      if (claimsView) setIsLoadingHistory(false);
+      if (claimsView) {
+        setIsLoadingHistory(false);
+        setOpeningChat(false);
+      }
       settleNavigation();
       return;
     }
@@ -3244,6 +3252,11 @@ export function ChatExperience({
     // on screen, so it must NOT flash the blocking spinner — it swaps in the
     // fresh server copy underneath the rendered messages.
     if (!options.background) setIsLoadingHistory(true);
+    // A navigation to another chat pauses sends until that chat is on
+    // screen; reloading the open chat leaves the composer as it is.
+    if (claimsView) {
+      setOpeningChat(conversationId !== activeConversationIdRef.current);
+    }
     try {
       // A navigation starts over with the newest window; any other load
       // re-reads exactly what is held (historyReadQuery).
@@ -3603,6 +3616,7 @@ export function ChatExperience({
     } finally {
       // A superseded load leaves the spinner to the load that replaced it.
       if (!options.background && isCurrentLoad()) setIsLoadingHistory(false);
+      if (claimsView && isCurrentLoad()) setOpeningChat(false);
       settleNavigation();
     }
 
@@ -4245,6 +4259,34 @@ export function ChatExperience({
     }
   };
 
+  // claimViewForNewChat starts the navigation to a chat that does not exist
+  // yet (a branch, a project's New chat) at the click: the pane says it is
+  // loading and sends pause (openingChat) while the chat is created, set up
+  // and listed, not only once loadConversation runs. The old chat's composer
+  // used to stay live through those requests, so a message typed right after
+  // the click went to the old chat. stillCurrent() is false once the user
+  // has gone somewhere else meanwhile (another chat, New chat), and the new
+  // chat is then not opened over them; release() hands the pane back when
+  // nothing was opened, and does nothing once a newer navigation owns it.
+  const claimViewForNewChat = () => {
+    loadConversationGenRef.current += 1;
+    const gen = loadConversationGenRef.current;
+    const draftGen = newChatDraftGenRef.current;
+    setIsLoadingHistory(true);
+    setOpeningChat(true);
+    return {
+      stillCurrent: () =>
+        loadConversationGenRef.current === gen &&
+        newChatDraftGenRef.current === draftGen,
+      release: () => {
+        if (loadConversationGenRef.current !== gen) return;
+        loadConversationSettledGenRef.current = gen;
+        setIsLoadingHistory(false);
+        setOpeningChat(false);
+      },
+    };
+  };
+
   // branchFromMessage forks the active conversation at a chosen PERSISTED message
   // into a new independent thread (#454), then opens it. The Branch button only
   // renders for messages carrying a dbId (persisted), so message.dbId is present
@@ -4256,6 +4298,7 @@ export function ChatExperience({
     if (!parentId || !message.dbId) return;
     const branchUrl = conversationApiUrl(parentId, "/branch");
     if (!branchUrl) return;
+    const view = claimViewForNewChat();
     try {
       const response = await fetch(branchUrl, {
         method: "POST",
@@ -4269,9 +4312,11 @@ export function ChatExperience({
       const branch = (await response.json()) as { id?: string };
       if (!branch.id) return;
       await refreshConversations();
-      await loadConversation(branch.id);
+      if (view.stillCurrent()) await loadConversation(branch.id);
     } catch (err) {
       console.error("branch error:", err);
+    } finally {
+      view.release();
     }
   };
 
@@ -4294,11 +4339,14 @@ export function ChatExperience({
   // server validates membership and inherits the project's defaults +
   // curated connector selection — then opens it.
   // afterCreate runs once the conversation exists and before it opens — the
-  // project home's "New chat · Shared with <team>" shares it there.
+  // project home's "New chat · Shared with <team>" shares it there. The view
+  // is claimed at the click (claimViewForNewChat), so nothing typed before
+  // the new chat is open can go to the chat that was open before.
   const startProjectChat = async (
     projectID: string,
     afterCreate?: (conversationId: string) => Promise<void>,
   ) => {
+    const view = claimViewForNewChat();
     try {
       const response = await fetch("/api/conversations", {
         method: "POST",
@@ -4321,9 +4369,11 @@ export function ChatExperience({
       setProjectsModal(null);
       if (afterCreate) await afterCreate(conv.id);
       await refreshConversations();
-      await loadConversation(conv.id);
+      if (view.stillCurrent()) await loadConversation(conv.id);
     } catch (err) {
       console.error("project chat error:", err);
+    } finally {
+      view.release();
     }
   };
 
@@ -5264,6 +5314,10 @@ export function ChatExperience({
     creatingShareOrigin !== null &&
     activeConversationId === creatingShareOrigin.activeId &&
     draftKey === creatingShareOrigin.draftKey;
+  // The composer and every other way to send (cards, starters, pills) pause
+  // while the view is between two chats: this draft's conversation being
+  // created for sharing, or another chat opening (openingChat).
+  const sendsPaused = creatingShareForCurrentView || openingChat;
   const openShareFromComposer = async function openShareFromComposerNow(): Promise<void> {
     if (activeConversation) {
       openShareDialog(activeConversation);
@@ -6063,6 +6117,9 @@ export function ChatExperience({
     const lockdown =
       serverConfig.lockdownAvailable && (explicit || serverConfig.lockdownOnly);
     setPendingLockdown(lockdown);
+    // The empty chat is the composer's own: a chat still opening (and not
+    // opened over this one, since the draft generation moves) pauses nothing.
+    setOpeningChat(false);
     newChatDraftGenRef.current += 1;
     const nextDraft = `__draft_${newChatDraftGenRef.current}__`;
     draftKeyRef.current = nextDraft;
@@ -9298,13 +9355,13 @@ export function ChatExperience({
               submissions={dashboardGenUi?.submissions ?? new Map()}
               replies={dashboardGenUi?.replies ?? new Map()}
               onSubmit={(text, onUnsent, onHeld, stillHeld, model) => {
-                if (creatingShareForCurrentView) return Promise.resolve(false);
+                if (sendsPaused) return Promise.resolve(false);
                 return submitPrompt(text, { fromCard: true, onUnsent, onHeld, stillHeld, model });
               }}
               onResumeHeld={resumeHeldCardSend}
               updatePrefs={updateBoardPrefs}
               onStarter={(text) => {
-                if (creatingShareForCurrentView) return;
+                if (sendsPaused) return;
                 setPrompt(text);
                 setDashboardPane("chat");
                 window.setTimeout(() => promptRef.current?.focus(), 60);
@@ -9349,11 +9406,11 @@ export function ChatExperience({
               pills={pills}
               activePillId={activePillId}
               setActivePillId={(id) => {
-                if (creatingShareForCurrentView) return;
+                if (sendsPaused) return;
                 setActivePillId(id);
               }}
               submitPrompt={async (text, opts) => {
-                if (creatingShareForCurrentView) return false;
+                if (sendsPaused) return false;
                 const targetConv = realConvId(currentConvKey) ?? currentConvKey;
                 const ok = await submitPrompt(text, opts);
                 if (ok) {
@@ -9363,7 +9420,7 @@ export function ChatExperience({
               }}
               resumeHeldCardSend={resumeHeldCardSend}
               setPrompt={(next) => {
-                if (creatingShareForCurrentView) return;
+                if (sendsPaused) return;
                 setPrompt(next);
               }}
               isSummarizing={isSummarizing && summarizeConvId === activeConversationId}
@@ -9578,13 +9635,13 @@ export function ChatExperience({
                 onUndoHidePatrolBar={undoHidePatrolBar}
                 prompt={prompt}
                 setPrompt={(next) => {
-                  if (creatingShareForCurrentView) return;
+                  if (sendsPaused) return;
                   setPrompt(next);
                 }}
                 promptPlaceholder={promptPlaceholder}
                 promptRef={promptRef}
                 submitPrompt={async (text) => {
-                  if (creatingShareForCurrentView) return false;
+                  if (sendsPaused) return false;
                   const targetConv = realConvId(currentConvKey) ?? currentConvKey;
                   const ok = await submitPrompt(text);
                   if (ok) {
@@ -9666,7 +9723,7 @@ export function ChatExperience({
                     : null)
                 }
                 shareTeam={activeChatTeamAudience}
-                shareBusy={creatingShareForCurrentView}
+                shareBusy={sendsPaused}
                 onOpenMemories={memories.openMemoryManager}
                 showDetails={showStats}
                 onToggleShowDetails={toggleShowStats}

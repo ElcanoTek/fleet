@@ -825,6 +825,8 @@ The toolbar beneath the message box keeps everyday controls upfront and groups s
 | More options (`•••`) | Opens a labeled menu organized into three groups: **Prompt library**, **Email templates** (only when your deployment has any), **Persona** (active on any new or empty chat before the first message is sent, and shown disabled with *"Personas can only be changed in a new chat"* once chatting has started), and **Memories**; **Share this chat**, **Patrol & schedule**, **Approval mode** (**Manual**, **Auto-approve**, or **Autonomous**), and **Summarize earlier messages** (once a conversation has messages, showing how full the chat is); and **Show details**, **Dashboard view**, and **Send on Enter**. When a non-default persona, a patrol schedule, sharing (**Multiplayer**, team sharing, or a public link), **Auto-approve**, or **Autonomous** is active, **More options** shows an accent dot, and on desktop screens a quick status pill or indicator also appears directly on the toolbar so you can see or change it in one click. |
 | Send | At the far right. While the assistant is working it becomes **Stop**. |
 
+While a chat you picked is still opening (from the sidebar, **New chat** in a project, or **Branch** under a reply), the message box and its controls wait until that chat is on screen, so nothing you type in that moment goes to the chat you are leaving.
+
 ### Dashboard view
 
 Dashboard view turns a conversation into a live board: the assistant's charts,
