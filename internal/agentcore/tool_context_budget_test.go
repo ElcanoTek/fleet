@@ -1,10 +1,16 @@
 package agentcore
 
 import (
+	"bytes"
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/crc32"
+	"image"
+	"image/color"
+	"image/png"
 	"math"
 	"strings"
 	"sync"
@@ -14,6 +20,7 @@ import (
 	"charm.land/fantasy/providers/anthropic"
 	"charm.land/fantasy/providers/google"
 	"charm.land/fantasy/providers/openai"
+	"charm.land/fantasy/providers/openrouter"
 )
 
 type successiveToolBudgetModel struct {
@@ -493,5 +500,206 @@ func TestInnerReducerRunningTotalMatchesFreshEstimate(t *testing.T) {
 	n, unchanged := compactOldToolResults(msgs, toolNames, remaining, remaining+1, innerResultEvictedBytes)
 	if n != 0 || unchanged != remaining {
 		t.Fatalf("no-op pass drifted the total: n=%d total %d -> %d", n, remaining, unchanged)
+	}
+}
+
+// makeLargePNG builds a valid PNG of dimensions w x h padded with an ancillary
+// chunk to at least minBytes, reproducing multi-megabyte Retina screenshots
+// (up to loadImageAttachments' 8 MiB limit) without slow pixel compression.
+func makeLargePNG(t *testing.T, w, h, minBytes int) []byte {
+	t.Helper()
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	img.SetRGBA(0, 0, color.RGBA{R: 12, G: 34, B: 56, A: 255})
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatalf("png.Encode: %v", err)
+	}
+	raw := buf.Bytes()
+	if len(raw) >= minBytes {
+		return raw
+	}
+	const iendLen = 12
+	padLen := minBytes - len(raw)
+	var out bytes.Buffer
+	out.Write(raw[:len(raw)-iendLen])
+	chunkType := []byte("tEXt")
+	payload := append([]byte("comment\x00"), bytes.Repeat([]byte("x"), padLen)...)
+	_ = binary.Write(&out, binary.BigEndian, uint32(len(payload)))
+	out.Write(chunkType)
+	out.Write(payload)
+	crc := crc32.NewIEEE()
+	_, _ = crc.Write(chunkType)
+	_, _ = crc.Write(payload)
+	_ = binary.Write(&out, binary.BigEndian, crc.Sum32())
+	out.Write(raw[len(raw)-iendLen:])
+	return out.Bytes()
+}
+
+// TestImageFilePartDoesNotOverflowContextBudget reproduces the production
+// failure where a single 2.7 MB PNG screenshot (well within the 8 MiB upload
+// limit) was counted as ~944K base64 text tokens, tripping
+// ErrInnerContextBudgetExceeded on a 1,048,576-token vision model while PDFs
+// continue to be budgeted by base64 wire size.
+func TestImageFilePartDoesNotOverflowContextBudget(t *testing.T) {
+	pngBytes := makeLargePNG(t, 2560, 1440, 2_700_000)
+
+	imgMsg := fantasy.Message{
+		Role: fantasy.MessageRoleUser,
+		Content: []fantasy.MessagePart{
+			fantasy.TextPart{Text: "check this screenshot"},
+			fantasy.FilePart{Filename: "image.png", MediaType: "image/png", Data: pngBytes},
+		},
+	}
+	imgTokens := estimateModelMessagesTokens([]fantasy.Message{imgMsg})
+	if imgTokens < mediaCacheTokens || imgTokens > 6000 {
+		t.Fatalf("2.7 MB 2560x1440 PNG estimated at %d tokens, want vision tile range [%d, 6000]", imgTokens, mediaCacheTokens)
+	}
+
+	// Unrecognized raster format (e.g. WebP) falls back to bounded vision tiles.
+	webpMsg := fantasy.Message{
+		Role: fantasy.MessageRoleUser,
+		Content: []fantasy.MessagePart{
+			fantasy.FilePart{Filename: "shot.webp", MediaType: "image/webp", Data: make([]byte, 3_000_000)},
+		},
+	}
+	if webpTokens := estimateModelMessagesTokens([]fantasy.Message{webpMsg}); webpTokens < mediaCacheTokens || webpTokens > 6000 {
+		t.Fatalf("3 MB WebP estimated at %d tokens, want bounded vision fallback [%d, 6000]", webpTokens, mediaCacheTokens)
+	}
+
+	// Non-image FilePart (PDF) still budgets full base64 wire expansion.
+	pdfMsg := fantasy.Message{
+		Role: fantasy.MessageRoleUser,
+		Content: []fantasy.MessagePart{
+			fantasy.FilePart{Filename: "report.pdf", MediaType: "application/pdf", Data: make([]byte, 600_000)},
+		},
+	}
+	if pdfTokens := estimateModelMessagesTokens([]fantasy.Message{pdfMsg}); pdfTokens < 150_000 {
+		t.Fatalf("600 KB PDF estimated at %d tokens, want base64 wire estimate >= 150000", pdfTokens)
+	}
+
+	// End-to-end modelContextBudgetStep on a default-window model must succeed with a 2.7 MB screenshot.
+	step := modelContextBudgetStep(
+		modelContextPrefixBudget{systemTokens: 12_000, toolTokens: 8_000, systemPrompt: "sys"},
+		16_384,
+		nil,
+	)
+	_, _, err := step(context.Background(), fantasy.PrepareStepFunctionOptions{
+		Model:    &successiveToolBudgetModel{slug: "nvidia/nemotron-3.5-super-vl"},
+		Messages: []fantasy.Message{fantasy.NewSystemMessage("sys"), imgMsg},
+	})
+	if err != nil {
+		t.Fatalf("modelContextBudgetStep rejected 2.7 MB screenshot: %v", err)
+	}
+}
+
+func TestGPT4oMiniVisionTokenBudgetAndDetailOptions(t *testing.T) {
+	png1024 := makeLargePNG(t, 1024, 1024, 0)
+	part := fantasy.FilePart{Filename: "square.png", MediaType: "image/png", Data: png1024}
+
+	// OpenAI charges 2,833 base + 4 * 5,667 = 25,501 image tokens for a 1024x1024
+	// high/auto-detail image on gpt-4o-mini (scaled to 768x768 -> 2x2 tiles).
+	if got, want := estimateVisionImageTokens(part, "openai/gpt-4o-mini"), 25_501; got != want {
+		t.Fatalf("gpt-4o-mini 1024x1024 high/auto detail = %d tokens, want %d", got, want)
+	}
+	if got, want := estimateVisionImageTokens(part, "gpt-4o-mini-2024-07-18"), 25_501; got != want {
+		t.Fatalf("gpt-4o-mini-2024-07-18 1024x1024 = %d tokens, want %d", got, want)
+	}
+
+	// Explicit low detail via OpenRouter or OpenAI ProviderFileOptions drops to base cost.
+	lowPart := fantasy.FilePart{
+		Filename:  "square.png",
+		MediaType: "image/png",
+		Data:      png1024,
+		ProviderOptions: fantasy.ProviderOptions{
+			openrouter.Name: &openai.ProviderFileOptions{ImageDetail: "low"},
+		},
+	}
+	if got, want := estimateVisionImageTokens(lowPart, "openai/gpt-4o-mini"), gpt4oMiniVisionBaseTokens; got != want {
+		t.Fatalf("gpt-4o-mini low detail = %d tokens, want %d", got, want)
+	}
+	if got, want := estimateVisionImageTokens(lowPart, "openai/gpt-4o"), visionBaseTokens; got != want {
+		t.Fatalf("gpt-4o low detail = %d tokens, want %d", got, want)
+	}
+	// Non-OpenAI models ignore OpenAI ImageDetail options and retain their tile bound.
+	if got := estimateVisionImageTokens(lowPart, "google/gemini-4-hydrogen"); got < mediaCacheTokens {
+		t.Fatalf("gemini with stale OpenAI low-detail option = %d tokens, want >= %d", got, mediaCacheTokens)
+	}
+
+	miniModel := &providerNamedModel{
+		LanguageModel:       &successiveToolBudgetModel{slug: "openai/gpt-4o-mini"},
+		providerName:        "openai",
+		providerType:        ProviderTypeOpenAI,
+		contextWindowTokens: 128_000,
+	}
+	prefix := modelContextPrefixBudget{systemTokens: 8_000, toolTokens: 6_000, systemPrompt: "sys"}
+	step := modelContextBudgetStep(prefix, 16_384, nil)
+
+	// Three 1024x1024 attachments (~76.5K image tokens) plus a 60 KB historical tool
+	// result (~15K tokens) exceed gpt-4o-mini's ~91.2K message target on a 128K
+	// window and must trigger tool-result reduction instead of slipping past.
+	reducible := []fantasy.Message{
+		fantasy.NewSystemMessage("sys"),
+		{
+			Role: fantasy.MessageRoleAssistant,
+			Content: []fantasy.MessagePart{
+				fantasy.ToolCallPart{ToolCallID: "c1", ToolName: "fetch_report", Input: `{}`},
+			},
+		},
+		{
+			Role: fantasy.MessageRoleTool,
+			Content: []fantasy.MessagePart{
+				fantasy.ToolResultPart{
+					ToolCallID: "c1",
+					Output:     fantasy.ToolResultOutputContentText{Text: strings.Repeat("r", 60_000)},
+				},
+			},
+		},
+		{
+			Role: fantasy.MessageRoleUser,
+			Content: []fantasy.MessagePart{
+				fantasy.TextPart{Text: "compare these three charts"},
+				part,
+				part,
+				part,
+			},
+		},
+	}
+	_, res, err := step(context.Background(), fantasy.PrepareStepFunctionOptions{
+		Model:    miniModel,
+		Messages: reducible,
+	})
+	if err != nil {
+		t.Fatalf("modelContextBudgetStep failed on reducible gpt-4o-mini prompt: %v", err)
+	}
+	if len(res.Messages) == 0 {
+		t.Fatal("expected modelContextBudgetStep to compact historical tool output for gpt-4o-mini, got unreduced prompt")
+	}
+
+	// Four 1024x1024 attachments (~102K irreducible image tokens) exceed the 128K
+	// target (~91.2K) and must fail closed with ErrInnerContextBudgetExceeded.
+	irreducible := []fantasy.Message{
+		fantasy.NewSystemMessage("sys"),
+		{
+			Role: fantasy.MessageRoleUser,
+			Content: []fantasy.MessagePart{
+				part,
+				part,
+				part,
+				part,
+			},
+		},
+	}
+	_, _, err = step(context.Background(), fantasy.PrepareStepFunctionOptions{
+		Model:    miniModel,
+		Messages: irreducible,
+	})
+	if !errors.Is(err, ErrInnerContextBudgetExceeded) {
+		t.Fatalf("expected ErrInnerContextBudgetExceeded for 4x 1024x1024 images on 128K gpt-4o-mini, got %v", err)
+	}
+
+	// Engine pre-round request estimator must also reflect active model vision costs.
+	eng := &engine{model: miniModel, modelContextPrefix: prefix}
+	if got := eng.estimateRequestTokens(irreducible); got < 100_000 {
+		t.Fatalf("engine.estimateRequestTokens on gpt-4o-mini = %d, want >= 100000", got)
 	}
 }

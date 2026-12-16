@@ -308,11 +308,11 @@ func tailOutgrowsMarkedPrefix(msgs []fantasy.Message, last, extraPrefix int) boo
 
 // mediaCacheTokens is what tailOutgrowsMarkedPrefix counts for an image or
 // other file part, about what Gemini bills for one image (a few hundred to
-// about a thousand tokens). estimateModelMessagesTokens counts its base64
-// length, an overflow guard's overcount that would make one attached
-// screenshot outweigh a whole system prompt and drop the marker a short chat
-// needs. A long PDF is counted low instead, which keeps the marker, as before
-// this rule.
+// about a thousand tokens). Non-image FileParts (such as long PDFs) and media
+// tool results are budgeted higher in estimateModelMessagesTokens as an
+// overflow guard; counting every media item at mediaCacheTokens here keeps a
+// single attachment or screenshot tool result from outweighing a system prompt
+// and dropping the explicit cache marker a short chat needs.
 const mediaCacheTokens = 1000
 
 // cacheWeightTokens is estimateModelMessagesTokens with every file part and

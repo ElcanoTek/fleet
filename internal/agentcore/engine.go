@@ -800,7 +800,11 @@ const windowCompactionMinGainFraction = 0.05
 //
 // skillBudget is the bytes of skill text the summary may carry
 // (skillReattachBudget for the run's model).
-func windowCompactionFutile(messages []fantasy.Message, skillBudget int) bool {
+func windowCompactionFutile(messages []fantasy.Message, skillBudget int, modelSlug ...string) bool {
+	slug := ""
+	if len(modelSlug) > 0 {
+		slug = modelSlug[0]
+	}
 	head, midpoint, ok := proactiveSplit(messages)
 	if !ok {
 		return false
@@ -810,7 +814,7 @@ func windowCompactionFutile(messages []fantasy.Message, skillBudget int) bool {
 	// misjudge either side of the cut.
 	sent := cloneFantasyMessages(messages[head:])
 	reduceHistoricalPayloadsToHardCap(sent, toolNamesByCallID(sent))
-	total := estimateModelMessagesTokens(sent)
+	total := estimateModelMessagesTokensForModel(sent, slug)
 	if total <= 0 {
 		return false
 	}
@@ -819,7 +823,7 @@ func windowCompactionFutile(messages []fantasy.Message, skillBudget int) bool {
 	// carrying a long skill would look worth compacting forever. Only the text
 	// it would really carry counts, so a copy the kept part makes redundant
 	// still counts as gain.
-	gain := estimateModelMessagesTokens(sent[:midpoint]) - skillReattachTokens(sent[:midpoint], sent[midpoint:], skillBudget)
+	gain := estimateModelMessagesTokensForModel(sent[:midpoint], slug) - skillReattachTokens(sent[:midpoint], sent[midpoint:], skillBudget)
 	return float64(gain) < windowCompactionMinGainFraction*float64(total)
 }
 
@@ -866,8 +870,12 @@ func estimateMessageTokens(m fantasy.Message) int {
 // carrying ~850K tokens of tool results look small enough to skip, until every
 // model rejected it as over-window.
 func (e *engine) estimateRequestTokens(messages []fantasy.Message) int {
+	return e.estimateRequestTokensForSlug(messages, slugOf(e.currentModel()))
+}
+
+func (e *engine) estimateRequestTokensForSlug(messages []fantasy.Message, modelSlug string) int {
 	prefix := e.modelContextPrefix
-	return estimateBudgetMessagesTokens(messages, prefix) + prefix.systemTokens + prefix.toolTokens
+	return estimateBudgetMessagesTokensForModel(messages, prefix, modelSlug) + prefix.systemTokens + prefix.toolTokens
 }
 
 // contextPressureResult carries a pre-round context-pressure check's outcome
@@ -921,7 +929,7 @@ func (e *engine) checkContextPressure(ctx context.Context, messages []fantasy.Me
 	// elision sizes itself differently for each (elideBeforeSummary).
 	measured := used > 0
 	if used <= 0 {
-		used = e.estimateRequestTokens(messages)
+		used = e.estimateRequestTokensForSlug(messages, slugOf(activeModel))
 	}
 	if used <= 0 {
 		return out
@@ -1026,7 +1034,7 @@ func (e *engine) checkContextPressure(ctx context.Context, messages []fantasy.Me
 			}
 		}
 		res := proactiveCompactResult{messages: messages}
-		if !windowCompactionFutile(messages, skillReattachBudget(e.currentModel())) {
+		if !windowCompactionFutile(messages, skillReattachBudget(e.currentModel()), slugOf(activeModel)) {
 			res = e.proactiveCompactKeeping(ctx, summarize, messages)
 		}
 		if res.compacted {
@@ -1897,9 +1905,12 @@ func (r *roundState) estimatePromptTokens(messages []fantasy.Message) int {
 		promptTokens = r.orch.lastStepInputTokens()
 	}
 	if promptTokens <= 0 && r.engine != nil {
-		if r.engine.logSession != nil && r.engine.logSession.LastStepPromptTokens > 0 {
+		switch {
+		case r.engine.logSession != nil && r.engine.logSession.LastStepPromptTokens > 0:
 			promptTokens = r.engine.logSession.LastStepPromptTokens
-		} else {
+		case r.activeModelSlug != "":
+			promptTokens = r.engine.estimateRequestTokensForSlug(messages, r.activeModelSlug)
+		default:
 			promptTokens = r.engine.estimateRequestTokens(messages)
 		}
 	}
