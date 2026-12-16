@@ -31,9 +31,23 @@ describe("the user's bubble is filled with the brand's measured pair", () => {
 
   it("globals.css recolors the markdown written on the fill", () => {
     const css = readFileSync(join(__dirname, "..", "..", "globals.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
-    for (const cls of ["p", "li", "link", "code-inline", "strong", "th", "td", "quote", "h1", "h2", "h3"]) {
-      expect(css).toMatch(new RegExp(`\\.user-bubble \\.assistant-markdown-${cls}[,\\s{]`));
+    // Every markdown class that sets its own text color would otherwise paint
+    // an ordinary-surface color on the fill (a list at ~2.25:1 in fleet light),
+    // so each needs a .user-bubble override, derived here rather than listed so
+    // a new colored class cannot slip past. The fenced block's internals are
+    // exempt: they sit on the block's own surface-1, not on the fill.
+    const ON_FENCED_SURFACE = new Set(["code-block", "pre-lang", "pre-copy"]);
+    const colored = new Set<string>();
+    for (const m of css.matchAll(/([^{}]+)\{([^}]*)\}/g)) {
+      if (!/(^|;|\s)color:/.test(m[2])) continue;
+      if (m[1].includes(".user-bubble")) continue;
+      for (const c of m[1].matchAll(/\.assistant-markdown-([a-z0-9-]+)/g)) colored.add(c[1]);
     }
+    expect(colored.size).toBeGreaterThan(8); // guards a broken parse
+    const missing = [...colored].filter(
+      (cls) => !ON_FENCED_SURFACE.has(cls) && !new RegExp(`\\.user-bubble \\.assistant-markdown-${cls}[,:\\s{]`).test(css),
+    );
+    expect(missing).toEqual([]);
     // Inline code keeps the bubble's measured ground: a tint toward the text
     // color would drop the chip below 4.5:1.
     const codeRule = css.match(/\.user-bubble \.assistant-markdown-code-inline \{[^}]*\}/)?.[0] ?? "";

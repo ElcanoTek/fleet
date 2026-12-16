@@ -2354,6 +2354,8 @@ button {
    so everything written on the fill takes the bubble's foreground instead;
    a fenced code block keeps its own readable surface. */
 .user-bubble .assistant-markdown-p,
+.user-bubble .assistant-markdown-ul,
+.user-bubble .assistant-markdown-ol,
 .user-bubble .assistant-markdown-li,
 .user-bubble .assistant-markdown-h1,
 .user-bubble .assistant-markdown-h2,
