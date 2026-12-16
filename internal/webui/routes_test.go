@@ -257,6 +257,45 @@ func TestQueryForwardingIsPerRoute(t *testing.T) {
 	}
 }
 
+// TestConversationLabelFilterReachesTheChatServer: the label filter of the
+// chat list (#258) and of the all_matching bulk delete (#279) reaches the chat
+// server. The bulk delete without it matched every chat the unfiltered mode
+// does, so ?label=zz removed chats that do not carry zz.
+func TestConversationLabelFilterReachesTheChatServer(t *testing.T) {
+	e := newTestEnv(t)
+	for _, c := range []struct{ target, want string }{
+		{"/api/conversations?label=zz", "/conversations?label=zz"},
+		{"/api/conversations?label=a&label=&label=b%20c&x=1", "/conversations?label=a&label=b+c"},
+		{"/api/conversations?archived=true&label=a", "/conversations?archived=true&label=a"},
+		{"/api/conversations?label=a&archived=1", "/conversations?label=a"},
+		// The team and shared reads take no label: they are other lists.
+		{"/api/conversations?scope=team&label=a", "/conversations?scope=team"},
+		{"/api/conversations?scope=shared&label=a", "/conversations?scope=shared"},
+	} {
+		e.do(signedIn(t, req("GET", c.target, "")))
+		if got := e.chat.last(t).URI; got != c.want {
+			t.Errorf("GET %s → %q, want %q", c.target, got, c.want)
+		}
+	}
+
+	body := `{"all_matching":true,"confirm":true}`
+	for _, c := range []struct{ target, want string }{
+		{"/api/conversations?label=zz", "/conversations?label=zz"},
+		{"/api/conversations?label=a%26b&x=1", "/conversations?label=a%26b"},
+		{"/api/conversations?label=", "/conversations"},
+		{"/api/conversations", "/conversations"},
+	} {
+		res := e.do(signedIn(t, req("DELETE", c.target, body, "Origin", "http://fleet.example.com")))
+		if res.StatusCode != http.StatusOK {
+			t.Fatalf("DELETE %s status %d", c.target, res.StatusCode)
+		}
+		got := e.chat.last(t)
+		if got.Method != "DELETE" || got.URI != c.want || got.Body != body {
+			t.Errorf("DELETE %s → %s %q body %q, want DELETE %q body %q", c.target, got.Method, got.URI, got.Body, c.want, body)
+		}
+	}
+}
+
 func TestBodyRules(t *testing.T) {
 	e := newTestEnv(t)
 	origin := []string{"Origin", "http://fleet.example.com"}

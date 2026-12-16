@@ -300,6 +300,9 @@ func chatRoutes() []chatRoute {
 		{"POST /api/chat/autonomous-accept", fixed("/chat/autonomous-accept"), jsonBodyIfAny, textJSON},
 
 		// ── conversations ──
+		// The list: scope=team and scope=shared are reads of their own that
+		// take nothing else; the caller's own chats take archived=true and
+		// label= (repeatable: a chat must carry every label named, #258).
 		{"GET /api/conversations", func(r *http.Request) string {
 			q := r.URL.Query()
 			switch {
@@ -307,13 +310,26 @@ func chatRoutes() []chatRoute {
 				return "/conversations?scope=team"
 			case q.Get("scope") == "shared":
 				return "/conversations?scope=shared"
-			case q.Get("archived") == "true":
-				return "/conversations?archived=true"
+			}
+			var params []string
+			if q.Get("archived") == "true" {
+				params = append(params, "archived=true")
+			}
+			if labels := passThroughQuery(r, "label"); labels != "" {
+				params = append(params, labels[1:])
+			}
+			if len(params) > 0 {
+				return "/conversations?" + strings.Join(params, "&")
 			}
 			return "/conversations"
 		}, noBody, textJSON},
 		{"POST /api/conversations", fixed("/conversations"), jsonBodyIfAny, textJSON},
-		{"DELETE /api/conversations", fixed("/conversations"), jsonBodyIfAny, textJSON},
+		// The bulk delete's all_matching mode takes its filter from label=
+		// (#279); without it the delete matches every chat the unfiltered
+		// mode does (each unpinned chat of the caller's outside a project).
+		{"DELETE /api/conversations", func(r *http.Request) string {
+			return "/conversations" + passThroughQuery(r, "label")
+		}, jsonBodyIfAny, textJSON},
 		{"PATCH /api/conversations/bulk", fixed("/conversations/bulk"), jsonBodyIfAny, textJSON},
 		{"GET /api/conversations/order", fixed("/conversations/order"), noBody, textJSON},
 		{"PUT /api/conversations/order", fixed("/conversations/order"), jsonBodyIfAny, textJSON},
