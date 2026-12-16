@@ -118,8 +118,9 @@ func TestConversationBranch_EndToEnd(t *testing.T) {
 // but a branch starts "Only you": the default is for new chats, and a branch
 // stays private until its owner shares it (ADR-0057 §5). That holds for the
 // owner's branch of a private chat (in a team project or unfiled) and of their
-// own Multiplayer chat, and for a teammate's branch of a team-shared chat,
-// which is filed into the team project.
+// own Multiplayer chat, for a teammate's branch of a team-shared chat, which is
+// filed into the team project, and for the branch of a participant invited
+// into a Multiplayer chat from another team.
 func TestBranchStartsPrivateWithTeamChatsSharedByDefault(t *testing.T) {
 	t.Parallel()
 
@@ -161,14 +162,29 @@ func TestBranchStartsPrivateWithTeamChatsSharedByDefault(t *testing.T) {
 	if _, err := f.st.SetConversationMultiplayer(f.ctx, "alice@x.com", multiplayer, true, nil, nil); err != nil {
 		t.Fatalf("SetConversationMultiplayer: %v", err)
 	}
+	// zoe (team ops) is added to this Multiplayer chat by name; yan is her
+	// teammate on ops.
+	invited := newChat("Alice live, zoe invited", "")
+	if _, err := f.st.SetConversationMultiplayer(f.ctx, "alice@x.com", invited, true, []string{"zoe@x.com"}, nil); err != nil {
+		t.Fatalf("SetConversationMultiplayer: %v", err)
+	}
+	if _, err := f.st.CreateUser(f.ctx, "yan@x.com", "pw-123456"); err != nil {
+		t.Fatalf("CreateUser: %v", err)
+	}
+	ops := "ops"
+	if _, err := f.st.SetUserRoleTeam(f.ctx, "yan@x.com", nil, &ops); err != nil {
+		t.Fatalf("SetUserRoleTeam: %v", err)
+	}
 
 	for _, tc := range []struct {
-		name, brancher, source, other, wantProject string
+		name, brancher, source, wantProject string
+		others                              []string
 	}{
-		{"owner, private chat in a team project", "alice@x.com", inProject, "bob@x.com", f.project.ID},
-		{"owner, private unfiled chat", "alice@x.com", unfiled, "bob@x.com", ""},
-		{"owner, own Multiplayer chat", "alice@x.com", multiplayer, "bob@x.com", ""},
-		{"teammate, team-shared chat", "bob@x.com", f.chat.ID, "alice@x.com", f.project.ID},
+		{"owner, private chat in a team project", "alice@x.com", inProject, f.project.ID, []string{"bob@x.com"}},
+		{"owner, private unfiled chat", "alice@x.com", unfiled, "", []string{"bob@x.com"}},
+		{"owner, own Multiplayer chat", "alice@x.com", multiplayer, "", []string{"bob@x.com"}},
+		{"teammate, team-shared chat", "bob@x.com", f.chat.ID, f.project.ID, []string{"alice@x.com"}},
+		{"invited participant from another team, Multiplayer chat", "zoe@x.com", invited, "", []string{"alice@x.com", "bob@x.com", "yan@x.com"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			msgs, err := f.st.LoadHistory(f.ctx, tc.source)
@@ -194,16 +210,19 @@ func TestBranchStartsPrivateWithTeamChatsSharedByDefault(t *testing.T) {
 			if stored.Multiplayer || stored.TeamVisible {
 				t.Errorf("stored branch: multiplayer=%v team_visible=%v, want both false", stored.Multiplayer, stored.TeamVisible)
 			}
-			// The other teammate cannot open it, read it through the team
-			// view, or find it among the chats shared with them.
-			if w := convSub(t, f.srv, "GET", tc.other, br.ID, "", ""); w.Code != http.StatusNotFound {
-				t.Errorf("%s GET branch: %d, want 404", tc.other, w.Code)
-			}
-			if w := convSub(t, f.srv, "GET", tc.other, br.ID, "team-view", ""); w.Code != http.StatusNotFound {
-				t.Errorf("%s team-view of branch: %d, want 404", tc.other, w.Code)
-			}
-			if w := do(t, h, http.MethodGet, "/conversations?scope=shared", nil, tc.other); w.Code != http.StatusOK || strings.Contains(w.Body.String(), br.ID) {
-				t.Errorf("%s shared list: %d, lists the branch: %v", tc.other, w.Code, strings.Contains(w.Body.String(), br.ID))
+			// Nobody else — the source's owner, a teammate of either side —
+			// can open it, read it through the team view, or find it among
+			// the chats shared with them.
+			for _, other := range tc.others {
+				if w := convSub(t, f.srv, "GET", other, br.ID, "", ""); w.Code != http.StatusNotFound {
+					t.Errorf("%s GET branch: %d, want 404", other, w.Code)
+				}
+				if w := convSub(t, f.srv, "GET", other, br.ID, "team-view", ""); w.Code != http.StatusNotFound {
+					t.Errorf("%s team-view of branch: %d, want 404", other, w.Code)
+				}
+				if w := do(t, h, http.MethodGet, "/conversations?scope=shared", nil, other); w.Code != http.StatusOK || strings.Contains(w.Body.String(), br.ID) {
+					t.Errorf("%s shared list: %d, lists the branch: %v", other, w.Code, strings.Contains(w.Body.String(), br.ID))
+				}
 			}
 		})
 	}
