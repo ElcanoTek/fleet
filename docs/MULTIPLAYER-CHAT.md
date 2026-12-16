@@ -119,7 +119,10 @@ When an allowed participant submits `POST /chat` on a multiplayer conversation:
   the viewer's own, compared case-insensitively (`isResendablePrompt`): a
   Multiplayer chat stamps the owner's turns too, so an empty sender is not the
   test. The server cannot tell a re-send from a message the owner typed, which
-  is why the gate is in the client.
+  is why the gate is in the client. The web offers Edit, Retry, Regenerate and
+  Retry with to the owner only, and `/truncate` is the owner's alone: anyone
+  else, a participant included, gets a 404 and nothing in the chat changes,
+  its auto-submit countdowns included.
 - **Participant redaction:** Non-owner participants never receive the owner's
   `optional_mcp_servers_enabled`, `mcp_accounts`, `labels`, `share_token`,
   `parent_conversation_id`, or `auto_approve` on `store.Conversation` JSON
