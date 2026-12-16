@@ -33,6 +33,7 @@ import (
 	"github.com/ElcanoTek/fleet/internal/mcpbroker"
 	"github.com/ElcanoTek/fleet/internal/secretbox"
 	"github.com/ElcanoTek/fleet/internal/store"
+	"github.com/ElcanoTek/fleet/internal/tools"
 	"github.com/google/uuid"
 )
 
@@ -460,6 +461,13 @@ func (b *brokerBackend) OpenScope(ctx context.Context, spec mcpbroker.ScopeSpec)
 	return id, authz.filterTools(describeTools(client)), skipped, nil
 }
 
+// remoteScopeEgress is the network posture the parent sent for a remote scope,
+// which the scope's saved browser connectors follow (ADR-0127). An absent or
+// unknown posture is sealed.
+func remoteScopeEgress(spec mcpbroker.RemoteScopeSpec) tools.HostEgress {
+	return tools.HostEgressFromPosture(spec.HostEgress, spec.HostEgressAllowlist)
+}
+
 func (b *brokerBackend) openRemoteScope(ctx context.Context, spec mcpbroker.RemoteScopeSpec, policy *mcpbroker.ScopePolicy) (string, []mcpbroker.ToolDescriptor, []mcpbroker.SkippedServer, error) {
 	if b.remoteMCP == nil {
 		return "", nil, nil, errors.New("remote MCP OAuth is not configured in broker")
@@ -468,7 +476,11 @@ func (b *brokerBackend) openRemoteScope(ctx context.Context, spec mcpbroker.Remo
 	for _, name := range spec.Shadowed {
 		shadowed[name] = true
 	}
-	sel := agent.RemoteMCPSelection{Filter: spec.FilterEnabled, Exact: spec.Exact}
+	sel := agent.RemoteMCPSelection{
+		Filter: spec.FilterEnabled,
+		Exact:  spec.Exact,
+		Egress: remoteScopeEgress(spec),
+	}
 	if spec.FilterEnabled {
 		sel.Enabled = make(map[string]bool, len(spec.Enabled))
 		for _, name := range spec.Enabled {

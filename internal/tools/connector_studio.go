@@ -181,8 +181,60 @@ func CheckConnectorStudioTestCall(rawInput string) error {
 }
 
 // ConnectorStudioHandler executes connector_studio actions for the turn's user.
-// Injected onto the turn context by httpapi.
-type ConnectorStudioHandler func(ctx context.Context, params ConnectorStudioParams) (any, error)
+// Injected onto the turn context by httpapi. egress is the network posture
+// the call runs under (ADR-0127): the turn's, handed over by the tool, or the
+// staging conversation's when an approved card runs. The handler applies
+// ConnectorStudioEgressRefusal and holds its browser runs, live sessions and
+// probes to egress.
+type ConnectorStudioHandler func(ctx context.Context, egress HostEgress, params ConnectorStudioParams) (any, error)
+
+// errConnectorStudioSealed refuses connector_studio in a run with no outside
+// network: every action builds, probes or tests a connection to a site.
+var errConnectorStudioSealed = fmt.Errorf("connector_studio is unavailable: %w", errEgressSealed)
+
+// ConnectorStudioEgressRefusal returns the refusal connector_studio gives a
+// call under egress before any work, or nil (ADR-0127). The handler applies
+// it, and so does the approval stager's precheck, so a call the executor is
+// certain to refuse never becomes a card.
+//
+//   - sealed: every action (the tool is not offered there at all).
+//   - allowlisted: probe_http's url, and probe_browser's and
+//     start_copilot_session's url and goto steps, must be HTTPS to an
+//     allowlisted host; probe_browser may not drive a live session that
+//     started without the allowlist (sessionHostRestricted reports that for a
+//     session the caller may use; ok false: no such session, which the
+//     executor's own lookup reports). The handler also holds every browser
+//     connection to the allowlist (BrowserHostPolicy) and probe_http's
+//     redirects, and saved connectors' browser tools follow it when tested.
+//
+// connect_mcp, create_custom_connector and test_custom_tool reach a site only
+// through the connector itself, which is brokered like every connector
+// (ADR-0036); a saved browser connector's runs follow the posture of the run
+// that calls it.
+func ConnectorStudioEgressRefusal(egress HostEgress, params ConnectorStudioParams, sessionHostRestricted func(sessionID string) (restricted, ok bool)) error {
+	if egress.Sealed() {
+		return errConnectorStudioSealed
+	}
+	if !egress.Restricted() {
+		return nil
+	}
+	switch NormalizeConnectorStudioAction(params.Action) {
+	case ConnectorStudioActionProbeHTTP:
+		return CheckBrowserTargets(egress, []string{params.URL}, nil)
+	case ConnectorStudioActionStartCopilotSession:
+		return CheckBrowserTargets(egress, []string{params.URL}, params.Steps)
+	case ConnectorStudioActionProbeBrowser:
+		if err := CheckBrowserTargets(egress, []string{params.URL}, params.Steps); err != nil {
+			return err
+		}
+		if sid := strings.TrimSpace(params.SessionID); sid != "" && sessionHostRestricted != nil {
+			if restricted, ok := sessionHostRestricted(sid); ok && !restricted {
+				return errSessionUnrestricted
+			}
+		}
+	}
+	return nil
+}
 
 type connectorStudioHandlerKey struct{}
 
@@ -225,8 +277,12 @@ Credential & Scope Rules:
 - Every connector created by 'connector_studio' is saved in Settings → Connections, enabled for the current chat immediately, and works in Chat and Scheduled Tasks.
 - To verify a connector as you save it, give 'create_custom_connector' a 'test_call' ({tool_name, tool_args}) naming one of the tools it defines, a login included: the one approval card then covers the save and that single test run, and both results come back together. That approval covers only this one run; later calls of the connector's tools are approved as they would be without it (by default, a tool that changes something asks each time).`
 
-// NewConnectorStudioTool constructs the interactive connector_studio tool.
-func NewConnectorStudioTool() fantasy.AgentTool {
+// NewConnectorStudioTool constructs the interactive connector_studio tool,
+// held to the run's network posture (ADR-0127): its probes and browsers run on
+// the host, outside the sandbox, so the handler gets egress with every call. A
+// sealed run is not offered the tool at all (baseTools); this instance
+// refuses there too, so a mis-wired roster still fails closed.
+func NewConnectorStudioTool(egress HostEgress) fantasy.AgentTool {
 	return fantasy.NewAgentTool(
 		ConnectorStudioToolName,
 		connectorStudioDescription,
@@ -238,11 +294,14 @@ func NewConnectorStudioTool() fantasy.AgentTool {
 				), nil
 			}
 			params.Action = action
+			if egress.Sealed() {
+				return fantasy.NewTextErrorResponse(errConnectorStudioSealed.Error()), nil
+			}
 			h := connectorStudioHandlerFromContext(ctx)
 			if h == nil {
 				return fantasy.NewTextErrorResponse("connector_studio is only available in interactive chat conversations"), nil
 			}
-			res, err := h(ctx, params)
+			res, err := h(ctx, egress, params)
 			if err != nil {
 				return fantasy.NewTextErrorResponse(err.Error()), nil
 			}

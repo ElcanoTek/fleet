@@ -4,7 +4,8 @@ What a scheduled (unattended) run gets of fleet's own host-side built-ins, and
 how a deployment narrows it, plus the network rule the host-side network
 tools follow in chat too. Decision records:
 [ADR-0094](adr/0094-unattended-runs-host-fetch-follows-the-sandbox.md),
-[ADR-0126](adr/0126-host-network-tools-follow-the-runs-network-posture.md).
+[ADR-0126](adr/0126-host-network-tools-follow-the-runs-network-posture.md),
+[ADR-0127](adr/0127-connector-studio-and-saved-browser-connectors-follow-the-runs-network-posture.md).
 
 ## What shipped
 
@@ -35,13 +36,25 @@ tools follow in chat too. Decision records:
   subresources, redirects, clicks, the user's input in a live view) and
   refuses plain HTTP. A live session keeps the rule it started with; under a
   restricted posture `playwright_browser` will not drive a session started
-  without one (`connector_studio`'s), since that browser's open connections
-  were never checked.
+  without one, since that browser's open connections were never checked.
 
-- **An approved `playwright_browser` card** runs under the conversation's
-  posture when it is approved, like approved bash: in a Lockdown
-  conversation it is refused (only `close_session` runs). A call that would
-  be refused is refused before a card is staged.
+- **`connector_studio` and saved browser connectors follow the same posture**
+  (ADR-0127). Sealed: `connector_studio` is not offered (an approved card is
+  refused), and a saved browser connector's tools refuse before a browser
+  starts. Allowlisted: `probe_http` checks its URL and every redirect;
+  `probe_browser` and `start_copilot_session` check their URL and `goto`
+  steps up front and run their browser behind the guard proxy's allowlist
+  check, which a live session keeps for its whole life; `probe_browser` will
+  not drive a session started without the allowlist; saved browser
+  connectors' browsers get the same guard proxy check. A saved connector
+  takes the posture of the run that calls it (chat turn, scheduled run,
+  approved call, `test_custom_tool`), carried to the MCP broker child with
+  the remote scope; a scope without one is sealed.
+
+- **An approved `playwright_browser` or `connector_studio` card** runs under
+  the conversation's posture when it is approved, like approved bash: in a
+  Lockdown conversation it is refused (for the browser, only `close_session`
+  runs). A call that would be refused is refused before a card is staged.
 
 - **A bundle can remove built-ins from every scheduled run:**
 
@@ -76,8 +89,8 @@ tools follow in chat too. Decision records:
 
 ## Operator action
 
-Tasks that relied on `web_fetch` or `playwright_browser` without network
-egress need **Allow network egress** turned on (and, in allowlisted mode, the
+Tasks that relied on `web_fetch`, `playwright_browser` or a saved browser
+connector without network egress need **Allow network egress** turned on (and, in allowlisted mode, the
 sites they read on the allowlist, including any host a page loads its scripts
 from). The same goes for `download_url` of an ordinary URL; Fast.io handles
 need nothing. Deployments whose scheduled runs read outside email and never need
@@ -93,10 +106,9 @@ to spawn follow-ups or read arbitrary pages should set
   default would break those runs. It has the same SSRF guard as `web_fetch`,
   and a handle's own redirects are not held to the allowlist (the connector,
   not the model, chose that URL).
-- **Other host-side browser paths take no posture yet:** `connector_studio`'s
-  own browser runs and saved browser connectors
-  (`internal/mcp/custom_connector.go`). `playwright_browser` refuses to drive
-  a session they started when its own run is restricted.
+- **Saved `http_tools` connectors, `connect_mcp` and remote MCP servers are
+  not held to the posture:** they are connectors, host-brokered in every
+  posture (ADR-0036) and each approved when saved or connected (ADR-0127).
 - **`web_search` / `smart_search`** are untouched: they query fixed vendor
   hosts, not model-chosen URLs.
 - **Webhook-triggered chat turns and A2A** are not scheduled runs and are not

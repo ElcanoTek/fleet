@@ -240,13 +240,18 @@ func (r *productionMCPRuntime) openRemoteOverlay(ctx context.Context, email stri
 			accounts[name] = account
 		}
 	}
+	// The run's network posture crosses as plain data: the child's saved
+	// browser connectors follow it (ADR-0127).
+	posture, allowlist := sel.Egress.Posture()
 	scope, err := r.client.OpenScope(ctx, mcpbroker.ScopeSpec{Remote: &mcpbroker.RemoteScopeSpec{
-		UserEmail:     email,
-		FilterEnabled: sel.Filter,
-		Enabled:       enabled,
-		Shadowed:      sortedEnabledNames(shadowed),
-		Accounts:      accounts,
-		Exact:         sel.Exact,
+		UserEmail:           email,
+		FilterEnabled:       sel.Filter,
+		Enabled:             enabled,
+		Shadowed:            sortedEnabledNames(shadowed),
+		Accounts:            accounts,
+		Exact:               sel.Exact,
+		HostEgress:          posture,
+		HostEgressAllowlist: allowlist,
 	}})
 	if err != nil {
 		return nil, err

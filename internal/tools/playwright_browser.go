@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	neturl "net/url"
 	"strings"
 
 	"charm.land/fantasy"
@@ -168,49 +167,28 @@ func PlaywrightBrowserEgressRefusal(egress HostEgress, params PlaywrightBrowserP
 // guard proxy's HostPolicy is what holds every later connection (a click, a
 // redirect, a subresource) to the same rule.
 func checkBrowserTargets(egress HostEgress, action string, params PlaywrightBrowserParams) error {
-	if !egress.Restricted() {
-		return nil
-	}
-	var targets []string
 	switch action {
 	case "run", "start_session":
-		targets = append(targets, params.URL)
+		return CheckBrowserTargets(egress, []string{params.URL}, params.Steps)
 	case "steps":
+		return CheckBrowserTargets(egress, nil, params.Steps)
 	default:
 		return nil
 	}
-	for _, st := range params.Steps {
-		if strings.EqualFold(strings.TrimSpace(st.Action), "goto") {
-			targets = append(targets, st.Value, st.Selector)
-		}
-	}
-	for _, raw := range targets {
-		raw = strings.TrimSpace(raw)
-		if raw == "" {
-			continue
-		}
-		u, err := neturl.Parse(raw)
-		if err != nil || u.Hostname() == "" {
-			continue // not an absolute URL; ValidateTargetURL / the worker reject it
-		}
-		if err := egress.CheckURL(u); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 // errSessionUnrestricted refuses to drive, under a restricted posture, a live
 // session that started without one.
-var errSessionUnrestricted = errors.New("this live browser session was started without this deployment's network allowlist (by connector studio, say), so it cannot be used here: start a new one with playwright_browser action='start_session'")
+var errSessionUnrestricted = errors.New("this live browser session was started without this deployment's network allowlist, so it cannot be used here: start a new one with playwright_browser action='start_session'")
 
-// checkSessionEgress refuses steps or a snapshot on a live session whose
+// CheckSessionEgress refuses steps or a snapshot on a live session whose
 // browser was not held to a network posture from its start, when this call
 // is. The session's page, and the connections its browser keeps open, were
 // never checked, and a rule applied now would not reach those connections.
 // Sessions started under the posture are held to it from their first
 // connection (fleet-wide mode cannot change while a session lives).
-func checkSessionEgress(egress HostEgress, sess *playwrightrunner.LiveSession) error {
+// playwright_browser and connector_studio's probe_browser both apply it.
+func CheckSessionEgress(egress HostEgress, sess *playwrightrunner.LiveSession) error {
 	if egress.Restricted() && !sess.HostRestricted() {
 		return errSessionUnrestricted
 	}
@@ -227,7 +205,7 @@ func executePlaywrightBrowserTool(ctx context.Context, egress HostEgress, params
 	if err := PlaywrightBrowserEgressRefusal(egress, params, nil); err != nil {
 		return nil, err
 	}
-	hostPolicy := egress.browserHostPolicy()
+	hostPolicy := egress.BrowserHostPolicy()
 	pctx := playwrightBrowserContextFrom(ctx)
 	if pctx.ResolveSecret == nil && ArgsCarryVaultReference(params) {
 		return nil, ErrNoVaultForSecretReference
@@ -309,7 +287,7 @@ func executePlaywrightBrowserTool(ctx context.Context, egress HostEgress, params
 		if err != nil {
 			return nil, err
 		}
-		if err := checkSessionEgress(egress, sess); err != nil {
+		if err := CheckSessionEgress(egress, sess); err != nil {
 			return nil, err
 		}
 		res, err := sess.Snapshot(ctx, params.InspectDOM, false)
@@ -326,7 +304,7 @@ func executePlaywrightBrowserTool(ctx context.Context, egress HostEgress, params
 		if err != nil {
 			return nil, err
 		}
-		if err := checkSessionEgress(egress, sess); err != nil {
+		if err := CheckSessionEgress(egress, sess); err != nil {
 			return nil, err
 		}
 		if creds.Username != "" || creds.Password != "" || creds.Secret != "" {

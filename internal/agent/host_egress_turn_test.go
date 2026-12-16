@@ -11,12 +11,15 @@ import (
 )
 
 // An interactive turn's host-side network tools follow the same posture as
-// its sandbox (ADR-0126), driven through the real Manager.RunTurn against the
-// fake LLM. A Lockdown conversation's turn is offered neither web_fetch nor
-// playwright_browser, and its download_url refuses an outside URL; under a
-// fleet-wide allowlist, download_url refuses an unlisted host. Before this,
-// RunTurn built every turn's tools with unrestricted host egress, so a
-// Lockdown chat could fetch any URL from the host with no approval.
+// its sandbox (ADR-0126, ADR-0127), driven through the real Manager.RunTurn
+// against the fake LLM. A Lockdown conversation's turn is offered none of
+// web_fetch, playwright_browser and connector_studio, and its download_url
+// refuses an outside URL; under a fleet-wide allowlist, download_url refuses
+// an unlisted host. The turn's saved browser connectors (its remote MCP
+// overlay) are opened under the same posture. Before ADR-0126, RunTurn built
+// every turn's tools with unrestricted host egress; before ADR-0127 a
+// Lockdown turn was still offered connector_studio, and the overlay carried
+// no posture.
 func TestManagerRunTurn_HostNetworkToolsFollowNetworkPosture(t *testing.T) {
 	const model = "anthropic/claude-opus-4.8"
 	cases := []struct {
@@ -51,15 +54,26 @@ func TestManagerRunTurn_HostNetworkToolsFollowNetworkPosture(t *testing.T) {
 				DefaultEgressAllowlist: []string{"reports.example.com"},
 			})
 			t.Cleanup(mgr.sandboxPool.Close)
+			var overlaySel []RemoteMCPSelection
+			mgr.openRemoteMCPOverlay = func(_ context.Context, _ string, _ map[string]bool, sel RemoteMCPSelection) (*RemoteMCPOverlay, error) {
+				overlaySel = append(overlaySel, sel)
+				return &RemoteMCPOverlay{}, nil
+			}
 
 			ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 			defer cancel()
 			sink := &recordingSink{}
-			if _, err := mgr.RunTurn(ctx, TurnInput{UserMessage: "fetch the report", Model: model, Lockdown: tc.lockdown}, sink); err != nil {
+			if _, err := mgr.RunTurn(ctx, TurnInput{UserMessage: "fetch the report", Model: model, Lockdown: tc.lockdown, UserEmail: "alice@example.com"}, sink); err != nil {
 				t.Fatalf("RunTurn: %v", err)
 			}
 
-			for _, name := range []string{tools.WebFetchToolName, tools.PlaywrightBrowserToolName} {
+			if len(overlaySel) != 1 {
+				t.Fatalf("remote overlay opened %d times, want once", len(overlaySel))
+			}
+			if got := overlaySel[0].Egress; got.Restricted() != true || got.Sealed() == tc.wantOffered {
+				t.Errorf("remote overlay posture: sealed=%v restricted=%v, want the turn's (sealed=%v)", got.Sealed(), got.Restricted(), !tc.wantOffered)
+			}
+			for _, name := range []string{tools.WebFetchToolName, tools.PlaywrightBrowserToolName, tools.ConnectorStudioToolName} {
 				if got := fake.SawTool("__default__", name); got != tc.wantOffered {
 					t.Errorf("%s advertised = %v, want %v", name, got, tc.wantOffered)
 				}

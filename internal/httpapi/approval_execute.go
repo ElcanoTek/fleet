@@ -416,7 +416,7 @@ func (s *Server) approvalMCPScope(ctx context.Context, approval *store.Approval)
 	// exact {connection, account} — never the bundle scope, which does not
 	// know the name and would fail the approval as an unknown server.
 	if s.isRemoteConnectionName(ctx, approval.UserEmail, approval.MCPServer) {
-		overlay, err := s.agent.OpenApprovalRemoteMCPScope(ctx, approval.UserEmail, approval.MCPServer, approval.MCPAccount)
+		overlay, err := s.agent.OpenApprovalRemoteMCPScope(ctx, approval.UserEmail, approval.MCPServer, approval.MCPAccount, s.approvalHostEgress(ctx, approval))
 		if err != nil {
 			return nil, nil, nil, fmt.Errorf("open approval MCP scope for %s: %w", approvalSeatLabel(approval), err)
 		}
@@ -460,6 +460,24 @@ func (s *Server) approvalMCPScope(ctx context.Context, approval *store.Approval)
 		}
 	}
 	return scope.Broker, scope.Catalog, release, nil
+}
+
+// approvalHostEgress is the network posture an approved hosted-connection call
+// runs its saved browser tools under (ADR-0127): the staging conversation's
+// as it is now, like an approved browser card. When it cannot be read (the
+// conversation is gone, no sandbox pool) it is sealed: only a saved browser
+// connector's tools refuse then, as their browser would open a channel the
+// conversation may be denied; every other connection runs as before.
+func (s *Server) approvalHostEgress(ctx context.Context, approval *store.Approval) tools.HostEgress {
+	lockdown, err := s.stagedBashLockdown(ctx, approval)
+	if err != nil {
+		return tools.HostEgress{}
+	}
+	egress, ok := s.browserHostEgress(lockdown)
+	if !ok {
+		return tools.HostEgress{}
+	}
+	return egress
 }
 
 // isRemoteConnectionName reports whether server names one of the user's
@@ -649,6 +667,18 @@ func (s *Server) runStagedConnectorStudio(ctx context.Context, approval *store.A
 		conv, _ = s.getOwnedOrMultiplayerConversation(ctx, approval.UserEmail, approval.ConversationID)
 	}
 	handler := s.newConnectorStudioHandler(conv, approval.UserEmail)
+	// Its probes and browsers run host-side, so the card runs under the
+	// conversation's network posture as it is now, like an approved browser
+	// card (runStagedPlaywrightBrowser): an Approve click cannot lift a
+	// Lockdown seal or the fleet-wide allowlist (ADR-0127).
+	lockdown, err := s.stagedBashLockdown(ctx, approval)
+	if err != nil {
+		return "", err
+	}
+	egress, ok := s.browserHostEgress(lockdown)
+	if !ok {
+		return "", fmt.Errorf("approval handler: no sandbox pool wired (chat-server boot misconfigured?)")
+	}
 	if params.TestCall != nil {
 		// A save that carries its one test run (connector_studio_testcall.go).
 		// Re-decoded keeping numbers as written: the test's arguments run
@@ -657,9 +687,9 @@ func (s *Server) runStagedConnectorStudio(ctx context.Context, approval *store.A
 		if err != nil {
 			return "", fmt.Errorf("parse connector_studio args: %w", err)
 		}
-		return s.runStagedConnectorSaveAndTest(ctx, approval, exact, handler)
+		return s.runStagedConnectorSaveAndTest(ctx, approval, exact, egress, handler)
 	}
-	res, err := handler(ctx, params)
+	res, err := handler(ctx, egress, params)
 	if err != nil {
 		return "", err
 	}

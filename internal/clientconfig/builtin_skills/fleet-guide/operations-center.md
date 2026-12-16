@@ -436,8 +436,10 @@ a call to any other connector tool is refused. For file uploads, select
 applies. The same setting decides whether a scheduled run can read web pages
 with `web_fetch` or use the built-in browser (`playwright_browser`): without
 it, the run's tools include neither, and `download_url` downloads only files
-a connection hands it (a Fast.io download link, say). When the administrator
-limits network access to a list of sites, all three reach only those sites.
+a connection hands it (a Fast.io download link, say). Your saved browser
+connectors follow the same setting: without it they do not run. When the
+administrator limits network access to a list of sites, all of these reach
+only those sites.
 An administrator can also switch
 `create_task`, `web_fetch`, `download_url` and `playwright_browser` off for every scheduled run. Working mailbox or connector calls do not prove that shell uploads can
 reach the destination. A required source must still be fetched and checked by

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	neturl "net/url"
+	"slices"
 	"strings"
 	"testing"
 
@@ -70,14 +71,14 @@ func TestHostEgressFor(t *testing.T) {
 // connection: port 443 to an allowlisted host. A sealed run refuses every
 // connection; open egress installs no check at all.
 func TestHostEgressBrowserHostPolicy(t *testing.T) {
-	if OpenHostEgress().browserHostPolicy() != nil {
+	if OpenHostEgress().BrowserHostPolicy() != nil {
 		t.Fatal("open egress must not install a browser host policy")
 	}
-	sealed := HostEgressFor(true, "", nil).browserHostPolicy()
+	sealed := HostEgressFor(true, "", nil).BrowserHostPolicy()
 	if sealed == nil || sealed("reports.example.com:443") == nil {
 		t.Fatal("a sealed run's browser must be refused every connection")
 	}
-	policy := HostEgressFor(false, sandbox.NetworkModeAllowlisted, []string{"*.example.com"}).browserHostPolicy()
+	policy := HostEgressFor(false, sandbox.NetworkModeAllowlisted, []string{"*.example.com"}).BrowserHostPolicy()
 	for hostport, wantOK := range map[string]bool{
 		"api.example.com:443":     true,
 		"example.com:443":         true,
@@ -104,15 +105,17 @@ func rosterByName(ts []fantasy.AgentTool) map[string]fantasy.AgentTool {
 	return out
 }
 
-// A turn's roster follows the turn's network posture (ADR-0126). Sealed (an
-// interactive Lockdown conversation, a scheduled task without allow_network,
-// fleet-wide lockdown): no web_fetch and no playwright_browser, while
-// download_url stays for fleet-download handles. Allowlisted: all three
-// present, web_fetch held to the allowlist. Before this, NewTurnTools took no
-// posture at all, so every turn got all three with unrestricted host egress.
+// A turn's roster follows the turn's network posture (ADR-0126, ADR-0127).
+// Sealed (an interactive Lockdown conversation, a scheduled task without
+// allow_network, fleet-wide lockdown): no web_fetch, no playwright_browser
+// and no connector_studio, while download_url stays for fleet-download
+// handles. Allowlisted: all of them present, web_fetch held to the
+// allowlist. Before ADR-0126, NewTurnTools took no posture at all; before
+// ADR-0127 a sealed turn still got connector_studio, whose probes and
+// browsers run on the host.
 func TestNewTurnToolsFollowsHostEgress(t *testing.T) {
 	sealed := rosterByName(NewTurnTools(nil, nil, HostEgressFor(true, sandbox.NetworkModeOpen, nil)).Tools)
-	for _, name := range []string{WebFetchToolName, PlaywrightBrowserToolName} {
+	for _, name := range []string{WebFetchToolName, PlaywrightBrowserToolName, ConnectorStudioToolName} {
 		if _, ok := sealed[name]; ok {
 			t.Errorf("a sealed turn must not be offered %s", name)
 		}
@@ -122,13 +125,13 @@ func TestNewTurnToolsFollowsHostEgress(t *testing.T) {
 	}
 
 	open := rosterByName(NewTurnTools(nil, nil, OpenHostEgress()).Tools)
-	for _, name := range []string{WebFetchToolName, PlaywrightBrowserToolName, "download_url"} {
+	for _, name := range []string{WebFetchToolName, PlaywrightBrowserToolName, ConnectorStudioToolName, "download_url"} {
 		if _, ok := open[name]; !ok {
 			t.Errorf("an open turn must be offered %s", name)
 		}
 	}
-	if len(open)-len(sealed) != 2 {
-		t.Errorf("sealed roster differs from open by %d tools, want exactly web_fetch and playwright_browser", len(open)-len(sealed))
+	if len(open)-len(sealed) != 3 {
+		t.Errorf("sealed roster differs from open by %d tools, want exactly web_fetch, playwright_browser and connector_studio", len(open)-len(sealed))
 	}
 
 	allowlisted := rosterByName(NewTurnTools(nil, nil, HostEgressFor(false, sandbox.NetworkModeAllowlisted, []string{"reports.example.com"})).Tools)
@@ -145,6 +148,9 @@ func TestNewTurnToolsFollowsHostEgress(t *testing.T) {
 	}
 	if _, ok := allowlisted[PlaywrightBrowserToolName]; !ok {
 		t.Fatal("an allowlisted turn keeps playwright_browser")
+	}
+	if _, ok := allowlisted[ConnectorStudioToolName]; !ok {
+		t.Fatal("an allowlisted turn keeps connector_studio")
 	}
 }
 
@@ -225,6 +231,98 @@ func TestPlaywrightBrowserEgressRefusalChecksWhatTheActionOpens(t *testing.T) {
 			t.Errorf("%s: err = %v, want none", tc.name, err)
 		case tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)):
 			t.Errorf("%s: err = %v, want it to contain %q", tc.name, err, tc.want)
+		}
+	}
+}
+
+// connector_studio's refusal under the run's posture, before any work
+// (ADR-0127): sealed refuses every action; allowlisted refuses an unlisted
+// probe_http url, an unlisted start or goto target of a browser action, and a
+// probe_browser on a live session that started without the allowlist, and
+// leaves the brokered actions (connect_mcp, saves, saved-tool tests) alone.
+func TestConnectorStudioEgressRefusal(t *testing.T) {
+	t.Parallel()
+	sealed := HostEgressFor(true, "", nil)
+	allowlisted := HostEgressFor(false, sandbox.NetworkModeAllowlisted, []string{"portal.example.com"})
+	unrestrictedSession := func(string) (bool, bool) { return false, true }
+	restrictedSession := func(string) (bool, bool) { return true, true }
+	goUnlisted := []playwrightrunner.Step{{Action: "goto", Value: "https://unlisted.invalid/"}}
+	cases := []struct {
+		name    string
+		egress  HostEgress
+		params  ConnectorStudioParams
+		session func(string) (bool, bool)
+		want    string
+	}{
+		{name: "sealed catalog search", egress: sealed, params: ConnectorStudioParams{Action: "search_catalog"}, want: "no network access"},
+		{name: "sealed connect_mcp", egress: sealed, params: ConnectorStudioParams{Action: "connect_mcp", URL: "https://portal.example.com/mcp"}, want: "no network access"},
+		{name: "allowlisted unlisted probe_http", egress: allowlisted, params: ConnectorStudioParams{Action: "probe_http", URL: "https://unlisted.invalid/"}, want: "allowlist"},
+		{name: "allowlisted plain-http probe_http", egress: allowlisted, params: ConnectorStudioParams{Action: "probe_http", URL: "http://portal.example.com/"}, want: "HTTPS only"},
+		{name: "allowlisted listed probe_http", egress: allowlisted, params: ConnectorStudioParams{Action: "probe_http", URL: "https://portal.example.com/api"}},
+		{name: "allowlisted unlisted live session", egress: allowlisted, params: ConnectorStudioParams{Action: "start_copilot_session", URL: "https://unlisted.invalid/"}, want: "allowlist"},
+		{name: "allowlisted live session goto", egress: allowlisted, params: ConnectorStudioParams{Action: "live_view", URL: "https://portal.example.com/", Steps: goUnlisted}, want: "allowlist"},
+		{name: "allowlisted probe_browser goto", egress: allowlisted, params: ConnectorStudioParams{Action: "probe_browser", URL: "https://portal.example.com/", Steps: goUnlisted}, want: "allowlist"},
+		{name: "allowlisted probe on an unrestricted session", egress: allowlisted, params: ConnectorStudioParams{Action: "probe_browser", SessionID: "s1"}, session: unrestrictedSession, want: "started without"},
+		{name: "allowlisted probe on a restricted session", egress: allowlisted, params: ConnectorStudioParams{Action: "probe_browser", SessionID: "s1"}, session: restrictedSession},
+		{name: "allowlisted connect_mcp is brokered", egress: allowlisted, params: ConnectorStudioParams{Action: "connect_mcp", URL: "https://unlisted.invalid/mcp"}},
+		{name: "open", egress: OpenHostEgress(), params: ConnectorStudioParams{Action: "probe_http", URL: "https://unlisted.invalid/"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			err := ConnectorStudioEgressRefusal(tc.egress, tc.params, tc.session)
+			switch {
+			case tc.want == "" && err != nil:
+				t.Fatalf("err = %v, want none", err)
+			case tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)):
+				t.Fatalf("err = %v, want it to contain %q", err, tc.want)
+			}
+		})
+	}
+}
+
+// A connector_studio instance built for a sealed run refuses before it looks
+// for its handler, so a mis-wired roster still fails closed; any other
+// posture hands the handler the posture it was built with.
+func TestConnectorStudioToolHandsItsPostureToTheHandler(t *testing.T) {
+	t.Parallel()
+	var got []HostEgress
+	ctx := WithConnectorStudioHandler(context.Background(), func(_ context.Context, egress HostEgress, _ ConnectorStudioParams) (any, error) {
+		got = append(got, egress)
+		return map[string]any{"ok": true}, nil
+	})
+	call := fantasy.ToolCall{Input: `{"action":"search_catalog","query":"acme"}`}
+
+	resp, err := NewConnectorStudioTool(HostEgressFor(true, "", nil)).Run(ctx, call)
+	if err != nil || !resp.IsError || !strings.Contains(resp.Content, "no network access") {
+		t.Fatalf("sealed connector_studio = (%+v, %v), want the no-network refusal", resp, err)
+	}
+	if len(got) != 0 {
+		t.Fatal("a sealed connector_studio reached its handler")
+	}
+	allowlisted := HostEgressFor(false, sandbox.NetworkModeAllowlisted, []string{"portal.example.com"})
+	if resp, err := NewConnectorStudioTool(allowlisted).Run(ctx, call); err != nil || resp.IsError {
+		t.Fatalf("allowlisted connector_studio = (%+v, %v)", resp, err)
+	}
+	if len(got) != 1 || got[0].Sealed() || !got[0].Restricted() {
+		t.Fatalf("handler got posture %+v, want the allowlisted one", got)
+	}
+}
+
+// Posture is HostEgress as plain data for the MCP broker's wire; it reads back
+// unchanged, and an unknown or empty posture is sealed.
+func TestHostEgressPostureRoundTrip(t *testing.T) {
+	t.Parallel()
+	for _, e := range []HostEgress{OpenHostEgress(), HostEgressFor(true, "", nil), HostEgressFor(false, sandbox.NetworkModeAllowlisted, []string{"*.example.com"})} {
+		p, list := e.Posture()
+		back := HostEgressFromPosture(p, list)
+		if back.Sealed() != e.Sealed() || back.Restricted() != e.Restricted() || !slices.Equal(back.allowlist, e.allowlist) {
+			t.Errorf("posture %q %v read back as %+v, want %+v", p, list, back, e)
+		}
+	}
+	for _, p := range []string{"", "lockdown", "Open"} {
+		if !HostEgressFromPosture(p, nil).Sealed() {
+			t.Errorf("posture %q is not sealed", p)
 		}
 	}
 }

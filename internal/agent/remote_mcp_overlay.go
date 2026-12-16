@@ -173,6 +173,14 @@ type RemoteMCPSelection struct {
 	// then the UNLABELED seat, not the default. Approval re-execution uses it
 	// to reopen the seat a card recorded even if the default has since moved.
 	Exact bool
+	// Egress is the network posture of the run the overlay serves. A saved
+	// browser ("playwright") connector drives a host-side Chromium, outside
+	// the sandbox, so its tools follow it as playwright_browser does
+	// (ADR-0127): sealed refuses every call before a browser starts, and
+	// allowlisted holds every connection the browser opens to the allowlist.
+	// The zero value is sealed, so a caller that does not say otherwise fails
+	// closed; only saved browser connectors read it.
+	Egress tools.HostEgress
 }
 
 // wants reports whether sel mounts the connection name at all. The persisted
@@ -1003,7 +1011,7 @@ func BuildRemoteMCPOverlay(ctx context.Context, resolver RemoteMCPResolver, emai
 			continue
 		}
 		if conn.Transport == "http_tools" || conn.Transport == "playwright" {
-			if cerr := mountCustomRemoteConnector(client, regName, conn, bearer, httpClient); cerr != nil {
+			if cerr := mountCustomRemoteConnector(client, regName, conn, bearer, httpClient, sel.Egress); cerr != nil {
 				logging.From(ctx).Warn("remote-mcp: skipping custom connector", "reg_name", regName, "user", email, "reason", connectFailureReason(bearer, cerr))
 				overlay.skipConn(conn, SkipReasonUnknown)
 				continue
@@ -1071,7 +1079,7 @@ func BuildRemoteMCPOverlay(ctx context.Context, resolver RemoteMCPResolver, emai
 	return overlay, nil
 }
 
-func mountCustomRemoteConnector(client *mcp.Client, regName string, conn RemoteMCPConn, bearer string, httpClient *http.Client) error {
+func mountCustomRemoteConnector(client *mcp.Client, regName string, conn RemoteMCPConn, bearer string, httpClient *http.Client, egress tools.HostEgress) error {
 	if len(conn.CustomTools) == 0 {
 		return errors.New("custom connector has no tools defined")
 	}
@@ -1107,7 +1115,7 @@ func mountCustomRemoteConnector(client *mcp.Client, regName string, conn RemoteM
 				InputSchema: decodeCustomToolSchema(ct.InputSchema),
 			})
 		}
-		return client.AddPlaywrightToolsOnServer(regName, specs)
+		return client.AddPlaywrightToolsOnServer(regName, specs, playwrightEgress(egress))
 	}
 
 	specs := make([]mcp.HTTPToolSpec, 0, len(conn.CustomTools))
@@ -1142,6 +1150,20 @@ func mountCustomRemoteConnector(client *mcp.Client, regName string, conn RemoteM
 	}
 	return client.AddHTTPToolsOnServer(regName, specs, httpClient)
 }
+
+// playwrightEgress is the run's posture as a saved browser connector's
+// transport applies it: a refusal before any browser when sealed, else the
+// guard proxy's policy for every connection (nil when open).
+func playwrightEgress(egress tools.HostEgress) mcp.PlaywrightEgress {
+	if egress.Sealed() {
+		return mcp.PlaywrightEgress{Refusal: errSavedBrowserSealed}
+	}
+	return mcp.PlaywrightEgress{HostPolicy: egress.BrowserHostPolicy()}
+}
+
+// errSavedBrowserSealed refuses a saved browser connector's tool in a run
+// with no outside network.
+var errSavedBrowserSealed = errors.New("this saved browser connector is unavailable: this conversation or task has no network access (Lockdown mode, or a scheduled task without network egress), so its browser cannot open outside sites")
 
 func decodeCustomToolSchema(raw json.RawMessage) map[string]interface{} {
 	if len(raw) == 0 {

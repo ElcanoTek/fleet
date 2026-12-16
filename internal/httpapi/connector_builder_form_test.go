@@ -53,7 +53,7 @@ func TestConnectorBuilderCredentialsFormCarriesTheSiteURL(t *testing.T) {
 	}
 
 	for name, desc := range map[string]string{
-		"connector_studio":   tools.NewConnectorStudioTool().Info().Description,
+		"connector_studio":   tools.NewConnectorStudioTool(tools.OpenHostEgress()).Info().Description,
 		"playwright_browser": tools.NewPlaywrightBrowserTool(tools.OpenHostEgress()).Info().Description,
 	} {
 		for _, want := range []string{"'portal_url'", "format='url'", "submission", "does not count"} {

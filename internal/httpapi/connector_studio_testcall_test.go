@@ -13,8 +13,10 @@ import (
 
 	"github.com/ElcanoTek/fleet/internal/agent"
 	"github.com/ElcanoTek/fleet/internal/agentcore"
+	"github.com/ElcanoTek/fleet/internal/config"
 	"github.com/ElcanoTek/fleet/internal/mcp"
 	"github.com/ElcanoTek/fleet/internal/remotemcp"
+	"github.com/ElcanoTek/fleet/internal/sandbox"
 	"github.com/ElcanoTek/fleet/internal/store"
 	"github.com/ElcanoTek/fleet/internal/tools"
 )
@@ -30,22 +32,28 @@ import (
 type saveAndTestEngine struct {
 	*fakeEngine
 	rmcp    *remotemcp.Service
+	pool    *sandbox.Pool    // the fleet-wide network mode an approved card reads
 	catalog []mcp.ServerTool // the bundle's servers
 	mu      sync.Mutex
 	opened  []string
+	egress  []tools.HostEgress // the posture each reopened seat was given
 }
 
 func (e *saveAndTestEngine) MCPCatalog() []mcp.ServerTool { return e.catalog }
 
-func (e *saveAndTestEngine) OpenApprovalRemoteMCPScope(ctx context.Context, email, server, account string) (*agent.RemoteMCPOverlay, error) {
+func (e *saveAndTestEngine) SandboxPool() *sandbox.Pool { return e.pool }
+
+func (e *saveAndTestEngine) OpenApprovalRemoteMCPScope(ctx context.Context, email, server, account string, egress tools.HostEgress) (*agent.RemoteMCPOverlay, error) {
 	e.mu.Lock()
 	e.opened = append(e.opened, server+"/"+account)
+	e.egress = append(e.egress, egress)
 	e.mu.Unlock()
 	return agent.BuildRemoteMCPOverlay(ctx, e.rmcp, email, nil, agent.RemoteMCPSelection{
 		Filter:   true,
 		Enabled:  map[string]bool{server: true},
 		Accounts: map[string]string{server: account},
 		Exact:    true,
+		Egress:   egress,
 	})
 }
 
@@ -111,8 +119,12 @@ func newSaveAndTestFixture(t *testing.T) *saveAndTestFixture {
 	})
 	f.st = &saveAndTestStore{fakeChatStore: newFakeChatStore()}
 	f.conv, _ = f.st.CreateConversation(context.Background(), saveTestUser, "Build Connector", "default", "", false)
-	f.engine = &saveAndTestEngine{fakeEngine: &fakeEngine{}, rmcp: rmcp}
-	f.s = &Server{store: f.st, remoteMCP: rmcp, agent: f.engine, sessionApprovals: NewSessionApprovalRegistry()}
+	// An open deployment: an approved connector_studio card reads the
+	// fleet-wide network mode from the sandbox pool (ADR-0127).
+	pool := sandbox.NewPool(sandbox.PoolConfig{Mode: sandbox.ModeHost})
+	t.Cleanup(pool.Close)
+	f.engine = &saveAndTestEngine{fakeEngine: &fakeEngine{}, rmcp: rmcp, pool: pool}
+	f.s = &Server{cfg: &config.Config{}, store: f.st, remoteMCP: rmcp, agent: f.engine, sessionApprovals: NewSessionApprovalRegistry()}
 	f.s.uiSecrets.put(saveTestUser, f.conv.ID, "api_key", "sk-live-secret-token-777")
 	f.s.uiSecrets.allowOrigin(saveTestUser, f.conv.ID, f.upstream.URL)
 	return f
@@ -401,7 +413,7 @@ func TestSaveAndTest_UncardedSaveDoesNotRunTheTest(t *testing.T) {
 	if err := json.Unmarshal([]byte(f.args(`"test_call":{"tool_name":"archive_item","tool_args":{"id":"c-1"}}`)), &p); err != nil {
 		t.Fatal(err)
 	}
-	res, err := f.s.newConnectorStudioHandler(f.conv, saveTestUser)(context.Background(), p)
+	res, err := f.s.newConnectorStudioHandler(f.conv, saveTestUser)(context.Background(), tools.OpenHostEgress(), p)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -528,7 +540,7 @@ func TestSaveAndTest_CardHidesANumericCredential(t *testing.T) {
 func TestSaveAndTest_TestCallOnAnotherActionIsRefused(t *testing.T) {
 	t.Parallel()
 	f := newSaveAndTestFixture(t)
-	_, err := f.s.newConnectorStudioHandler(f.conv, saveTestUser)(context.Background(), tools.ConnectorStudioParams{
+	_, err := f.s.newConnectorStudioHandler(f.conv, saveTestUser)(context.Background(), tools.OpenHostEgress(), tools.ConnectorStudioParams{
 		Action: tools.ConnectorStudioActionSearchCatalog, Query: "acme",
 		TestCall: &tools.ConnectorStudioTestCall{ToolName: "x"},
 	})
@@ -546,5 +558,32 @@ func TestSaveAndTest_CardHidesACredentialUsedAsAKey(t *testing.T) {
 	raws, _ := summarizeApprovalInput(tools.ConnectorStudioToolName, raw, "", true)["raw_args"].([]map[string]string)
 	if len(raws) != 2 || strings.Contains(raws[1]["value"], "plain-pw-xx") {
 		t.Fatalf("Details = %v, want the credential key hidden", raws)
+	}
+}
+
+// The test call reopens the saved connection under the conversation's network
+// posture as it is when the card is approved (ADR-0127), so a saved browser
+// connector's test run follows the allowlist (or the Lockdown seal) like any
+// other host-side browser. Here the deployment is allowlisted: the seat is
+// reopened under the allowlist, not with open egress.
+func TestSaveAndTest_TestCallRunsUnderTheConversationsPosture(t *testing.T) {
+	t.Parallel()
+	f := newSaveAndTestFixture(t)
+	pool := sandbox.NewPool(sandbox.PoolConfig{
+		Mode:                   sandbox.ModeHost,
+		DefaultNetworkMode:     sandbox.NetworkModeAllowlisted,
+		DefaultEgressAllowlist: []string{"portal.example.com"},
+	})
+	t.Cleanup(pool.Close)
+	f.engine.pool = pool
+	reply := f.run(t, f.args(`"test_call":{"tool_name":"list_campaigns"}`))
+	if reply["is_err"] != false {
+		t.Fatalf("reply = %#v, want a success (an http_tools connector is brokered: the allowlist does not apply to it)", reply)
+	}
+	if len(f.engine.egress) != 1 {
+		t.Fatalf("reopened seats = %d, want the one test call", len(f.engine.egress))
+	}
+	if e := f.engine.egress[0]; e.Sealed() || !e.Restricted() || e.BrowserHostPolicy()("other.example.com:443") == nil {
+		t.Fatalf("the test call's seat was reopened under %+v, want the deployment's allowlist", e)
 	}
 }

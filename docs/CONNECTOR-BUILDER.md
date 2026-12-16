@@ -62,6 +62,11 @@ Every `connector_studio` action except `search_catalog` stages an approval card,
 - The seat is opened as for an approved direct call of the tool: by the connection's name and account, so the connection Settings → Connections would mount under that name (the user's own, or one shared with them when theirs is switched off) is the one that runs, as it would for a direct call.
 - Not done: a test call's server is not told about a describer card (none was approved for it). Stop and progress (`critical_tool_stop`, `critical_tool_progress`) apply only to the bundle's `critical_tools` suffixes, which a test cannot name (a login tool that is critical only per run, through its fill/click steps, can be one). `connect_mcp` takes no `test_call`: an MCP server's tools are not known until it is connected.
 
+### 1.5 The Run's Network Posture (ADR-0127)
+
+- `connector_studio`'s probes and browsers, and every saved `playwright` connector, run on the host, outside the sandbox, so they follow the run's network posture as `playwright_browser` does ([UNATTENDED-BUILTINS.md](UNATTENDED-BUILTINS.md)). In a Lockdown conversation (or under `FLEET_LOCKDOWN_ONLY` or fleet-wide lockdown) `connector_studio` is not offered, an approved card is refused, and a saved browser connector's tools refuse before a browser starts. On an allowlisted deployment `probe_http` reaches only allowlisted HTTPS hosts (its redirects too), `probe_browser` and Co-Pilot sessions check their URL and `goto` steps up front and keep the allowlist on every browser connection (a live session for its whole life), and saved browser connectors' browsers get the same check. A saved browser connector takes the posture of the run that calls it: a chat turn, a scheduled run (sealed unless **Allow network egress**), an approved call or test call, or `test_custom_tool` (`TestRunStagedConnectorStudioHonorsLockdown`, `TestConnectorStudioProbeBrowserHoldsEveryConnectionToTheAllowlist`, `TestConnectorStudioLiveSessionsFollowTheNetworkPosture`, `TestConnectorStudioProbeHTTPFollowsTheAllowlist`, `TestSavedBrowserConnectorFollowsTheRunsNetworkPosture`).
+- Saved `http_tools` connectors and `connect_mcp` are unchanged: they are connectors, brokered host-side in every posture (ADR-0036).
+
 ---
 
 ## 2. Scope & Deviations

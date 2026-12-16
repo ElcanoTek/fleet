@@ -17,6 +17,8 @@ import (
 	"github.com/ElcanoTek/fleet/internal/config/envreg"
 	"github.com/ElcanoTek/fleet/internal/mcp"
 	"github.com/ElcanoTek/fleet/internal/remotemcp"
+	"github.com/ElcanoTek/fleet/internal/sandbox"
+	"github.com/ElcanoTek/fleet/internal/tools"
 )
 
 const fakeProductionBrokerScript = `
@@ -35,9 +37,9 @@ for line in sys.stdin:
         spec = req.get("scopeSpec", {})
         remote = spec.get("remote")
         if remote is not None:
-            if remote == {"userEmail":"scheduled@example.com", "shadowed":["demo"]}:
+            if remote == {"userEmail":"scheduled@example.com", "shadowed":["demo"], "hostEgress":"sealed"}:
                 resp["scope"] = "scheduled-remote-scope"
-            elif remote != {"userEmail":"user@example.com", "filterEnabled":True, "enabled":["alpha","zeta"], "shadowed":["base","demo"]}:
+            elif remote != {"userEmail":"user@example.com", "filterEnabled":True, "enabled":["alpha","zeta"], "shadowed":["base","demo"], "hostEgress":"allowlisted", "hostEgressAllowlist":["portal.example.com"]}:
                 resp["err"] = "remote scope metadata mismatch"
             else:
                 resp["scope"] = "remote-scope"
@@ -167,7 +169,14 @@ func assertProductionRemoteOverlay(t *testing.T, runtime *productionMCPRuntime) 
 		context.Background(),
 		"user@example.com",
 		map[string]bool{"demo": true, "ignored": false, "base": true},
-		agent.RemoteMCPSelection{Filter: true, Enabled: map[string]bool{"zeta": true, "off": false, "alpha": true}},
+		// The run's network posture crosses to the child, whose saved browser
+		// connectors follow it (ADR-0127); the scheduled selection below
+		// leaves it zero, which crosses as sealed.
+		agent.RemoteMCPSelection{
+			Filter:  true,
+			Enabled: map[string]bool{"zeta": true, "off": false, "alpha": true},
+			Egress:  tools.HostEgressFor(false, sandbox.NetworkModeAllowlisted, []string{"portal.example.com"}),
+		},
 	)
 	if err != nil {
 		t.Fatalf("open remote overlay: %v", err)

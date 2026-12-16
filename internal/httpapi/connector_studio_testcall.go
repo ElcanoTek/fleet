@@ -227,7 +227,7 @@ func compactJSON(v any) string {
 // saved tool would (runConnectorTestCall). A failed test fails the approval,
 // so the card and the turn that carries on both read it, and the text says
 // the connector was saved.
-func (s *Server) runStagedConnectorSaveAndTest(ctx context.Context, approval *store.Approval, params tools.ConnectorStudioParams, handler tools.ConnectorStudioHandler) (string, error) {
+func (s *Server) runStagedConnectorSaveAndTest(ctx context.Context, approval *store.Approval, params tools.ConnectorStudioParams, egress tools.HostEgress, handler tools.ConnectorStudioHandler) (string, error) {
 	// Checked again here: the arguments waited in a row while a person read
 	// the card. Nothing is saved for a test that could not run.
 	if err := params.CheckTestCall(); err != nil {
@@ -253,7 +253,7 @@ func (s *Server) runStagedConnectorSaveAndTest(ctx context.Context, approval *st
 	tc := *params.TestCall
 	save := params
 	save.TestCall = nil
-	res, err := handler(ctx, save)
+	res, err := handler(ctx, egress, save)
 	if err != nil {
 		return "", err
 	}

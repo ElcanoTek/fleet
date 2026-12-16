@@ -441,6 +441,9 @@ func validateScopeSpec(spec ScopeSpec) error {
 	if spec.Remote.Exact && len(spec.Remote.Accounts) == 0 {
 		return errors.New("mcpbroker: exact remote seats require account pins")
 	}
+	if len(spec.Remote.HostEgressAllowlist) != 0 && spec.Remote.HostEgress != "allowlisted" {
+		return errors.New("mcpbroker: a host egress allowlist requires the allowlisted posture")
+	}
 	return nil
 }
 

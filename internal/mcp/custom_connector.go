@@ -89,9 +89,23 @@ type PlaywrightToolSpec struct {
 	InputSchema map[string]interface{}
 }
 
+// PlaywrightEgress is the network posture a saved browser connector's runs
+// follow: its Chromium runs on the host, outside the sandbox (ADR-0127). The
+// caller builds it from the run's posture (agent.RemoteMCPSelection.Egress).
+type PlaywrightEgress struct {
+	// Refusal, when set, refuses every call before a browser starts: the run
+	// has no outside network.
+	Refusal error
+	// HostPolicy, when set, is checked by the guard proxy on every connection
+	// the browser opens (playwrightrunner.HostPolicy); nil admits every
+	// address the SSRF guard does.
+	HostPolicy playwrightrunner.HostPolicy
+}
+
 // AddPlaywrightToolsOnServer registers declarative Playwright browser tools
-// under a named server so they appear as mcp_<serverName>_<toolName>.
-func (c *Client) AddPlaywrightToolsOnServer(serverName string, specs []PlaywrightToolSpec) error {
+// under a named server so they appear as mcp_<serverName>_<toolName>. Every
+// call of them runs under egress.
+func (c *Client) AddPlaywrightToolsOnServer(serverName string, specs []PlaywrightToolSpec, egress PlaywrightEgress) error {
 	serverName = strings.TrimSpace(serverName)
 	if serverName == "" {
 		return fmt.Errorf("server name is required")
@@ -107,7 +121,7 @@ func (c *Client) AddPlaywrightToolsOnServer(serverName string, specs []Playwrigh
 		_ = existing.transport.Close()
 	}
 
-	tr := &playwrightToolTransport{tools: make(map[string]PlaywrightToolSpec, len(specs))}
+	tr := &playwrightToolTransport{tools: make(map[string]PlaywrightToolSpec, len(specs)), egress: egress}
 	server := &Server{
 		name:      serverName,
 		transport: tr,
@@ -177,8 +191,9 @@ func IsPlaywrightToolSpecCritical(spec PlaywrightToolSpec) bool {
 }
 
 type playwrightToolTransport struct {
-	mu    sync.RWMutex
-	tools map[string]PlaywrightToolSpec
+	mu     sync.RWMutex
+	tools  map[string]PlaywrightToolSpec
+	egress PlaywrightEgress
 }
 
 func (t *playwrightToolTransport) Call(ctx context.Context, method string, params interface{}) (json.RawMessage, error) {
@@ -213,6 +228,11 @@ func (t *playwrightToolTransport) Call(ctx context.Context, method string, param
 			Content: []ContentBlock{{Type: "text", Text: redact.VaultReferenceArgumentRefusal}},
 			IsError: true,
 		})
+	case t.egress.Refusal != nil:
+		return json.Marshal(&ToolResult{
+			Content: []ContentBlock{{Type: "text", Text: t.egress.Refusal.Error()}},
+			IsError: true,
+		})
 	}
 
 	runRes, err := playwrightrunner.Run(ctx, playwrightrunner.RunRequest{
@@ -220,6 +240,7 @@ func (t *playwrightToolTransport) Call(ctx context.Context, method string, param
 		Steps:       spec.Steps,
 		Credentials: spec.Credentials,
 		Args:        args,
+		HostPolicy:  t.egress.HostPolicy,
 	})
 	if err != nil {
 		return json.Marshal(&ToolResult{

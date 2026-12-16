@@ -61,7 +61,7 @@ func TestConnectorStudioEveryoneShareSurvivesFailedAttempt(t *testing.T) {
 			s.uiSecrets.setAllowEveryone(user, conv.ID, true) // the user chose "everyone" in the form
 
 			h := s.newConnectorStudioHandler(conv, user)
-			_, err := h(context.Background(), tc.params)
+			_, err := h(context.Background(), tools.OpenHostEgress(), tc.params)
 			if err == nil {
 				t.Fatal("first attempt succeeded; the case needs it to fail after the share check")
 			}

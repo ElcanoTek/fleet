@@ -30,7 +30,7 @@ func TestConnectorStudioSaveSaysCreatedOrUpdated(t *testing.T) {
 		for _, tn := range toolNames {
 			specs = append(specs, tools.ConnectorStudioToolSpec{Name: tn, Method: "GET", URL: "https://the-internet.example.com/" + tn})
 		}
-		res, err := h(context.Background(), tools.ConnectorStudioParams{
+		res, err := h(context.Background(), tools.OpenHostEgress(), tools.ConnectorStudioParams{
 			Action:      tools.ConnectorStudioActionCreateCustom,
 			Name:        name,
 			URL:         "https://the-internet.example.com",

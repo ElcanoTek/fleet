@@ -13,6 +13,7 @@ import (
 	"github.com/ElcanoTek/fleet/internal/agentcore"
 	"github.com/ElcanoTek/fleet/internal/mcp"
 	"github.com/ElcanoTek/fleet/internal/sandbox"
+	"github.com/ElcanoTek/fleet/internal/tools"
 )
 
 // fakeTurnEngine is a turnEngine that blocks RunTurn until the turn context is
@@ -94,7 +95,7 @@ func (f *fakeTurnEngine) SuggestLibraryPrompt(_ context.Context, in agent.Librar
 }
 func (f *fakeTurnEngine) MCPBroker() agentcore.MCPBroker { return nil }
 func (f *fakeTurnEngine) MCPCatalog() []mcp.ServerTool   { return nil }
-func (f *fakeTurnEngine) OpenApprovalRemoteMCPScope(context.Context, string, string, string) (*agent.RemoteMCPOverlay, error) {
+func (f *fakeTurnEngine) OpenApprovalRemoteMCPScope(context.Context, string, string, string, tools.HostEgress) (*agent.RemoteMCPOverlay, error) {
 	return nil, nil
 }
 

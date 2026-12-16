@@ -19,6 +19,7 @@ import (
 	"github.com/ElcanoTek/fleet/internal/mcp"
 	"github.com/ElcanoTek/fleet/internal/mcpbroker"
 	"github.com/ElcanoTek/fleet/internal/testdb/fleetdb"
+	"github.com/ElcanoTek/fleet/internal/tools"
 )
 
 const brokerScopeServerScript = `
@@ -501,5 +502,56 @@ func TestBrokerBackend_ReloadRefreshesFutureScopesAndPreservesActiveScope(t *tes
 	}
 	if strings.TrimSpace(newText) != "reloaded-seat|<unset>|<unset>" {
 		t.Fatalf("new scope did not use reloaded bases: %q", newText)
+	}
+}
+
+// TestBrokerBackend_RemoteScopeSavedBrowserConnectorFollowsPosture: the
+// child mounts a user's saved browser connector under the network posture the
+// parent sent with the remote scope (ADR-0127). A scope opened without one (an
+// older parent, a forgotten field) is sealed: the tool refuses before any
+// browser starts. Before this the child mounted saved browser tools with no
+// posture at all, so a Lockdown conversation's or a sealed task's saved
+// browser connector drove a host-side browser anywhere.
+func TestBrokerBackend_RemoteScopeSavedBrowserConnectorFollowsPosture(t *testing.T) {
+	t.Parallel()
+
+	b := newBrokerBackendForScopeTest(t)
+	b.remoteMCP = &brokerRemoteResolver{conns: []agent.RemoteMCPConn{{
+		ID: "portal-id", Name: "portal", URL: "https://portal.example.com/", Transport: "playwright",
+		CustomTools: []agent.RemoteMCPCustomTool{{Name: "read_page", Steps: []agent.RemoteMCPCustomStep{{Action: "extract", Selector: "body"}}}},
+	}}}
+	t.Cleanup(func() { _ = b.Close() })
+
+	id, _, _, err := b.OpenScope(context.Background(), mcpbroker.ScopeSpec{
+		Remote: &mcpbroker.RemoteScopeSpec{UserEmail: "user@example.com"},
+	})
+	if err != nil {
+		t.Fatalf("OpenScope: %v", err)
+	}
+	t.Cleanup(func() { _ = b.CloseScope(context.Background(), id) })
+	text, isError, err := b.CallMCPInScope(context.Background(), id, "portal", "read_page", nil)
+	if err != nil || !isError || !strings.Contains(text, "no network access") {
+		t.Fatalf("saved browser tool in a scope without a posture = (%q, %v, %v), want the sealed refusal", text, isError, err)
+	}
+}
+
+// The posture as the child reads it from the wire: what the parent's
+// tools.HostEgress.Posture sends comes back unchanged, and anything else is
+// sealed.
+func TestRemoteScopeEgressDecodesThePostureOrSeals(t *testing.T) {
+	t.Parallel()
+	allowlisted := tools.HostEgressFor(false, "allowlisted", []string{"portal.example.com"})
+	posture, list := allowlisted.Posture()
+	got := remoteScopeEgress(mcpbroker.RemoteScopeSpec{HostEgress: posture, HostEgressAllowlist: list})
+	if got.Sealed() || !got.Restricted() || got.BrowserHostPolicy()("portal.example.com:443") != nil || got.BrowserHostPolicy()("other.example.com:443") == nil {
+		t.Fatalf("allowlisted posture did not round-trip: %+v", got)
+	}
+	if open := remoteScopeEgress(mcpbroker.RemoteScopeSpec{HostEgress: tools.HostEgressPostureOpen}); open.Restricted() {
+		t.Fatal("the open posture decoded as restricted")
+	}
+	for _, p := range []string{"", "sealed", "lockdown", "OPEN"} {
+		if e := remoteScopeEgress(mcpbroker.RemoteScopeSpec{HostEgress: p}); !e.Sealed() {
+			t.Errorf("posture %q decoded as not sealed", p)
+		}
 	}
 }

@@ -118,6 +118,9 @@ func (s *Server) connectorStudioCertainRefusal(ctx context.Context, user, convID
 	if tools.ArgsCarryRedactionMarker(params) {
 		return tools.ErrRedactionMarkerArgument
 	}
+	if err := s.connectorStudioEgressRefusal(ctx, user, convID, params); err != nil {
+		return err
+	}
 	switch tools.NormalizeConnectorStudioAction(params.Action) {
 	case tools.ConnectorStudioActionProbeHTTP:
 		_, targetURL, err := probeHTTPTarget(params, s.allowInsecureHTTP())
@@ -156,6 +159,26 @@ func (s *Server) connectorStudioCertainRefusal(ctx context.Context, user, convID
 		return s.customToolTestStageRefusal(ctx, user, convID, params, keptCards)
 	}
 	return nil
+}
+
+// connectorStudioEgressRefusal is the network-posture refusal the approved
+// call would get (tools.ConnectorStudioEgressRefusal, under the posture
+// runStagedConnectorStudio computes), so a probe of an unlisted host, or any
+// call in a Lockdown conversation, is refused inline rather than staged as a
+// card that fails on Approve. When the posture cannot be read here (no pool,
+// no conversation) it refuses nothing: the executor fails closed on its own.
+func (s *Server) connectorStudioEgressRefusal(ctx context.Context, user, convID string, params tools.ConnectorStudioParams) error {
+	if _, ok := s.browserHostEgress(false); !ok {
+		return nil
+	}
+	lockdown, ok := s.stagingConversationLockdown(ctx, user, convID)
+	if !ok {
+		return nil
+	}
+	egress, _ := s.browserHostEgress(lockdown)
+	return tools.ConnectorStudioEgressRefusal(egress, params, func(sessionID string) (bool, bool) {
+		return playwrightrunner.DefaultSessionManager().PeekHostRestricted(sessionID, user)
+	})
 }
 
 // customToolTestStageRefusal refuses a test_custom_tool call for a saved
@@ -412,13 +435,9 @@ func (s *Server) playwrightBrowserCertainRefusal(ctx context.Context, user, conv
 // When the posture cannot be read here (no pool, no conversation) it refuses
 // nothing: the executor fails closed on its own.
 func (s *Server) playwrightBrowserEgressRefusal(ctx context.Context, user, convID string, params tools.PlaywrightBrowserParams) error {
-	lockdown := s.cfg != nil && s.cfg.LockdownOnly
-	if !lockdown {
-		conv, err := s.getOwnedOrMultiplayerConversation(ctx, user, convID)
-		if err != nil || conv == nil {
-			return nil //nolint:nilerr // the executor resolves the conversation and fails closed
-		}
-		lockdown = conv.Lockdown
+	lockdown, ok := s.stagingConversationLockdown(ctx, user, convID)
+	if !ok {
+		return nil
 	}
 	egress, ok := s.browserHostEgress(lockdown)
 	if !ok {
@@ -427,6 +446,24 @@ func (s *Server) playwrightBrowserEgressRefusal(ctx context.Context, user, convI
 	return tools.PlaywrightBrowserEgressRefusal(egress, params, func(sessionID string) (bool, bool) {
 		return playwrightrunner.DefaultSessionManager().PeekHostRestricted(sessionID, user)
 	})
+}
+
+// stagingConversationLockdown is the staging conversation's Lockdown state as
+// the approval stager's prechecks read it: FLEET_LOCKDOWN_ONLY, else the
+// conversation's own flag. ok is false when the conversation cannot be read;
+// the executor resolves it again and fails closed (stagedBashLockdown).
+func (s *Server) stagingConversationLockdown(ctx context.Context, user, convID string) (lockdown, ok bool) {
+	if s.cfg != nil && s.cfg.LockdownOnly {
+		return true, true
+	}
+	if s.store == nil {
+		return false, false
+	}
+	conv, err := s.getOwnedOrMultiplayerConversation(ctx, user, convID)
+	if err != nil || conv == nil {
+		return false, false
+	}
+	return conv.Lockdown, true
 }
 
 // prevalidatePlaywrightBrowser refuses, before a card exists, a

@@ -8,6 +8,8 @@
   and from scheduled runs to interactive chat and approved browser cards),
   [ADR-0036](0036-sandboxed-file-tools-and-host-io-exceptions.md) (the host
   network / brokered fetch exception class)
+- **Amended by:** [ADR-0127](0127-connector-studio-and-saved-browser-connectors-follow-the-runs-network-posture.md)
+  (`connector_studio` and saved browser connectors follow the posture too)
 - **Relates to:** [ADR-0012](0012-sandbox-egress-allowlist.md)
 - **Design note:** [`UNATTENDED-BUILTINS.md`](../UNATTENDED-BUILTINS.md)
 
@@ -82,6 +84,7 @@ allowlisted deployment's runs could reach any host through them.
   still checked.
 - Not covered (each is a separate host-side path, unchanged here):
   `connector_studio`'s own browser runs and saved browser connectors
-  (`internal/mcp/custom_connector.go`) do not pass a posture;
+  (`internal/mcp/custom_connector.go`) do not pass a posture (since covered by
+  ADR-0127);
   `browserbase_live_view` and `smart_search` call fixed vendor APIs; the
   composer's `@url` context fetch is the user's own action.

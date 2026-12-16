@@ -1497,7 +1497,8 @@ func (m *Manager) OpenApprovalMCPScope(ctx context.Context, selection agentcore.
 func (m *Manager) SandboxPool() *sandbox.Pool { return m.sandboxPool }
 
 // TurnHostEgress is the network posture of an interactive turn's HOST-side
-// network tools (web_fetch, download_url, playwright_browser), from the same
+// network tools (web_fetch, download_url, playwright_browser,
+// connector_studio, and saved browser connectors), from the same
 // inputs as its sandbox (takeTurnSandboxFrom): lockdown is the conversation's
 // Lockdown mode, and the fleet-wide mode and allowlist come from the pool.
 // Without a pool the fleet-wide mode is unknown, so the posture is sealed
@@ -1758,7 +1759,11 @@ func (m *Manager) openRemoteOverlay(ctx context.Context, email string, baseCatal
 // that no longer resolves (disconnected, needs re-auth, removed) yields an
 // error naming it, so the approval fails closed rather than running as a
 // different account. The caller owns the returned overlay and MUST Close it.
-func (m *Manager) OpenApprovalRemoteMCPScope(ctx context.Context, email, server, account string) (*RemoteMCPOverlay, error) {
+//
+// egress is the network posture the approved call runs under (the staging
+// conversation's, as it is now): a saved browser connector's tools follow it
+// (ADR-0127).
+func (m *Manager) OpenApprovalRemoteMCPScope(ctx context.Context, email, server, account string, egress tools.HostEgress) (*RemoteMCPOverlay, error) {
 	if m.openRemoteMCPOverlay == nil && m.remoteMCP == nil {
 		return nil, nil
 	}
@@ -1767,6 +1772,7 @@ func (m *Manager) OpenApprovalRemoteMCPScope(ctx context.Context, email, server,
 		Enabled:  map[string]bool{server: true},
 		Accounts: map[string]string{server: account},
 		Exact:    true,
+		Egress:   egress,
 	}
 	overlay, err := m.openRemoteOverlay(ctx, email, m.mcpCatalogSnapshot(), sel)
 	if err != nil {
@@ -1940,7 +1946,11 @@ func (m *Manager) openTurnRemoteOverlay(ctx context.Context, in TurnInput, turnC
 		// The conversation's seat overrides (and, for bundled names, the user's
 		// connections-page default) ride in MCPAccountDefaults; a remote name
 		// without an entry mounts its default seat (#988).
-		ov, oerr := m.openRemoteOverlay(ctx, in.UserEmail, turnCatalog, RemoteMCPEnabledOnly(in.OptionalMCPServersEnabled, in.MCPAccountDefaults))
+		// Saved browser connectors follow the turn's network posture, the
+		// same one its host-side network tools get (ADR-0127).
+		sel := RemoteMCPEnabledOnly(in.OptionalMCPServersEnabled, in.MCPAccountDefaults)
+		sel.Egress = m.TurnHostEgress(in.Lockdown)
+		ov, oerr := m.openRemoteOverlay(ctx, in.UserEmail, turnCatalog, sel)
 		if oerr != nil {
 			logging.From(ctx).Warn("RunTurn: remote-mcp overlay unavailable", "user", safe.LogSafe(in.UserEmail), "err", oerr)
 		} else if ov != nil {
