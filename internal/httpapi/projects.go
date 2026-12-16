@@ -1122,9 +1122,12 @@ func (s *Server) projectMyState(w http.ResponseWriter, r *http.Request, p *store
 // its writer manages their own entries, and the project owner manages all of
 // them. Members are peers otherwise — a shared learning nobody can correct is
 // worse than one anybody can, but "anybody edits anybody" is not a model a
-// team can reason about, so the rule is one line: yours, or yours to own.
+// team can reason about, so the rule is one line: yours, or yours to own. A
+// learning whose writer's account was deleted (AuthorDeleted) has no writer,
+// so only the owner manages it.
 func mayManageProjectMemory(p *store.Project, m *store.Memory, user string) bool {
-	return pgtext.SameEmail(m.UserEmail, user) || pgtext.SameEmail(p.OwnerEmail, user)
+	isWriter := !m.AuthorDeleted && m.UserEmail != "" && pgtext.SameEmail(m.UserEmail, user)
+	return isWriter || pgtext.SameEmail(p.OwnerEmail, user)
 }
 
 // projectMemoryPermitted resolves memID within the project and enforces

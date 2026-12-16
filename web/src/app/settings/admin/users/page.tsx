@@ -1410,7 +1410,7 @@ export default function AdminUsersPage() {
                   names what to transfer — so say that here too, where the
                   admin decides. */}
               <p className="mt-2 text-[0.7rem] leading-[1.5] text-[var(--color-text-muted)]">
-                {tr("Deleting removes their chats, memories, connected MCP servers (and stored credentials), connector settings, skills, personal projects, API keys and uploaded files. Projects they share with a team are kept — transfer those first, from the project’s settings.")}
+                {tr("Deleting removes their chats, personal memories, connected MCP servers (and stored credentials), connector settings, skills, personal projects, API keys and uploaded files. Team learnings they wrote in other people’s projects stay in those projects. Projects they share with a team are kept — transfer those first, from the project’s settings.")}
               </p>
             </div>
           ) : null}

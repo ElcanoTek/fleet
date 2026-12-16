@@ -258,9 +258,13 @@ type AccountDeletionSummary struct {
 	Conversations int
 	// OwnedProjects is every project the account owns.
 	OwnedProjects int
-	// Memories is the account's own memories plus the shared memories of the
-	// projects it owns.
+	// Memories is the account's personal memories plus the shared memories
+	// of the projects it owns.
 	Memories int
+	// KeptTeamLearnings is the team learnings the account wrote in projects
+	// other people own. They are not deleted: they stay in those projects,
+	// written by a deleted account (releasedMemoryAuthor).
+	KeptTeamLearnings int
 	// RemoteMCPServers is the remote MCP connections the account added.
 	RemoteMCPServers int
 }
@@ -278,12 +282,14 @@ func (s *Store) AccountDeletionSummary(ctx context.Context, email string) (Accou
 		`SELECT u.id::text, u.role,
 		        (SELECT count(*) FROM chat.conversations WHERE user_email = u.email),
 		        (SELECT count(*) FROM chat.projects WHERE owner_email = u.email),
-		        (SELECT count(*) FROM chat.memories
-		          WHERE user_email = u.email
-		             OR project_id IN (SELECT id FROM chat.projects WHERE owner_email = u.email)),
+		        (SELECT count(*) FROM chat.memories m
+		          WHERE (m.user_email = u.email AND NOT `+memoryInOthersProject+`)
+		             OR m.project_id IN (SELECT id FROM chat.projects WHERE owner_email = u.email)),
+		        (SELECT count(*) FROM chat.memories m
+		          WHERE m.user_email = u.email AND `+memoryInOthersProject+`),
 		        (SELECT count(*) FROM chat.remote_mcp_servers WHERE user_email = u.email)
 		   FROM core.users u WHERE u.email = $1`, sum.Email).
-		Scan(&sum.ID, &sum.Role, &sum.Conversations, &sum.OwnedProjects, &sum.Memories, &sum.RemoteMCPServers)
+		Scan(&sum.ID, &sum.Role, &sum.Conversations, &sum.OwnedProjects, &sum.Memories, &sum.KeptTeamLearnings, &sum.RemoteMCPServers)
 	if errors.Is(err, sql.ErrNoRows) {
 		return sum, ErrUserNotFound
 	}

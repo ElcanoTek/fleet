@@ -165,8 +165,8 @@ advises on each demoted split admin, unknown role and duplicate username in it.
   `accountdelete.Delete`, so they delete the same things, and a later account
   created under the same email starts with none of them:
   - in the database (`store.DeleteUser`, one transaction): the account row,
-    its chats, memories, connectors with their stored sign-ins, connector
-    preferences, skills (team-visible ones too), personas, personal projects,
+    its chats, personal memories, connectors with their stored sign-ins,
+    connector preferences, skills (team-visible ones too), personas, personal projects,
     chat orders, sidebar layout and pins; its queued messages, approvals,
     schedules and auto-submit countdowns in other people's chats; its place
     in their multiplayer lists; its Autonomous-mode acceptance, browser push
@@ -174,8 +174,13 @@ advises on each demoted split admin, unknown role and duplicate username in it.
     sign-in session generations (which ends its fleet sessions from central
     Auth) and its private prompts. Its workspace-shared prompts stay readable
     by everyone, shown as **Shared by a deleted account** (`owner_deleted`
-    in the API), and only admins can edit them. Chat-administration work the
-    account asked for and no server has picked up is cancelled: a pending
+    in the API), and only admins can edit them. The team learnings it wrote
+    in projects other people own stay in those projects, written by no
+    account (`author_deleted` in the API, with an empty `user_email`; the
+    project home shows **(deleted account)**), and only the project's owner
+    can change them; learnings in its own projects go with those projects.
+    Chat-administration work the account asked for and no server has picked
+    up is cancelled: a pending
     request fails with a fixed reason and a queued admin-mode message it
     sent is cancelled; a request a server is already carrying out, and an
     admin-mode turn already running, finish as usual

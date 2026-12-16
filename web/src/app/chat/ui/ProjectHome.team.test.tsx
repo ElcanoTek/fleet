@@ -361,6 +361,44 @@ describe("ProjectHome — Team learnings (D2)", () => {
     expect(within(rows[1]).queryByRole("img", { name: "Pinned" })).toBeNull();
   });
 
+  it("names a writer whose account was deleted as a deleted account, and only the owner manages the entry", async () => {
+    const kept = {
+      "/memories": {
+        memories: [
+          {
+            id: "m1",
+            content: "quote spreads in bps",
+            user_email: "",
+            author_deleted: true,
+            created_at: 1767225600,
+          },
+        ],
+      },
+    };
+    mockRoutes(kept);
+    renderHome();
+    let panel = await screen.findByTestId("team-learnings");
+    let row = rowFor(panel, "quote spreads in bps");
+    expect(row).toHaveTextContent("(deleted account) · ");
+    expect(row).not.toHaveTextContent("unknown");
+    // The owner still manages it, and the delete confirm names the writer
+    // the same way.
+    openRowMenu(row);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Delete" }));
+    const dialog = await screen.findByRole("dialog", {
+      name: "Delete this team learning for good?",
+    });
+    expect(dialog).toHaveTextContent("Written by (deleted account).");
+    cleanup();
+
+    // A member is not its writer, so the row offers them no actions.
+    mockRoutes(kept);
+    renderHome({ userEmail: "bob@x.com", isOwner: false });
+    panel = await screen.findByTestId("team-learnings");
+    row = rowFor(panel, "quote spreads in bps");
+    expect(within(row).queryByRole("button", { name: /^Actions for/ })).toBeNull();
+  });
+
   it("says where a learning comes from when there are none", async () => {
     mockRoutes({ "/memories": { memories: [] } });
     renderHome();

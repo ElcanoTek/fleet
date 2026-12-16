@@ -776,7 +776,10 @@ func lockMemoryActorTx(ctx context.Context, tx *sql.Tx, projectID, memoryID, act
 		}
 		return err
 	}
-	if actor == "" || normalizeEmail(author) == normalizeEmail(actor) || normalizeEmail(owner) == normalizeEmail(actor) {
+	// A learning whose writer's account was deleted has no writer
+	// (releasedMemoryAuthor): only the owner may change it.
+	isAuthor := author != releasedMemoryAuthor && normalizeEmail(author) == normalizeEmail(actor)
+	if actor == "" || isAuthor || normalizeEmail(owner) == normalizeEmail(actor) {
 		return nil
 	}
 	return ErrMemoryNotPermitted

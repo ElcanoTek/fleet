@@ -666,8 +666,10 @@ Otherwise, renaming a team here keeps everything shared with it shared with
 the renamed team; a new team that later takes the old name starts with
 nothing shared.
 **Delete user** in a person's row removes their account with their chats,
-memories, connected MCP servers, connector settings, skills, personal
-projects, API keys and uploaded files. Their requests, replies and approved
+personal memories, connected MCP servers, connector settings, skills, personal
+projects, API keys and uploaded files. Team learnings they wrote in other
+people's projects stay in those projects, with **(deleted account)** as the
+writer. Their requests, replies and approved
 actions in progress are stopped first (an action someone approved in one of
 their chats too); if any is still running after about 15 seconds, nothing is
 deleted and the page says to try again. When the account is deleted but a step
@@ -1694,7 +1696,9 @@ good. Then, top to bottom:
 Permissions in one line: **members manage their own learnings; the owner manages
 all of them.** Retire is the polite default when a learning stops being true. It
 stops being given to the assistant, and the record of what was learned and by
-whom survives.
+whom survives. When an administrator deletes the account of someone who wrote a
+learning in your project, the learning stays, with **(deleted account)** as its
+writer, and only the owner can change it.
 
 > **What belongs in team learnings.** The same test as personal memory, applied
 > to the team: rules and context, not data. "The client wants deal names shown

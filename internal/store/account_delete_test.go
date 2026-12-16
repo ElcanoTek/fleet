@@ -158,7 +158,11 @@ var accountColumns = map[string]accountColumnRule{
 	"chat.conversation_order.user_email": {kind: "deleted",
 		seed: `INSERT INTO chat.conversation_order (user_email, scope, conversation_ids, updated_at) VALUES ($1, 'recent', '[]', 1)`},
 	"chat.conversations.user_email": {kind: "deleted"}, // accountSeedParents: guard-own
-	"chat.memories.user_email":      {kind: "deleted"}, // accountSeedParents: guard-mem
+	// Personal memories go (accountSeedParents: guard-mem); a team learning in
+	// a teammate's project stays, written by no account (releasedMemoryAuthor).
+	"chat.memories.user_email": {kind: "deleted",
+		seed: `INSERT INTO chat.projects (id, owner_email, name, team_id, created_at, updated_at) VALUES ('guard-mate-learn-proj', $2, 'p', 't', 1, 1);
+		       INSERT INTO chat.memories (id, user_email, project_id, content, created_at, updated_at) VALUES ('guard-learning', $1, 'guard-mate-learn-proj', 'l', 1, 1)`},
 	"chat.memory_entities.user_email": {kind: "deleted",
 		seed: `INSERT INTO chat.memory_entities (id, user_email, name, name_norm, created_at) VALUES ('guard-ent', $1, 'n', 'n', 1)`},
 	"chat.memory_relations.user_email": {kind: "deleted",
@@ -574,8 +578,8 @@ func TestDeleteUserPreflight(t *testing.T) {
 }
 
 // AccountDeletionSummary counts what DeleteUser would remove — the account's
-// conversations, owned projects, its memories and its projects' shared ones —
-// and changes nothing.
+// conversations, owned projects, its personal memories and its projects'
+// shared ones — and the team learnings it keeps, and changes nothing.
 func TestAccountDeletionSummary(t *testing.T) {
 	t.Parallel()
 	s := newTestStore(t)
@@ -606,6 +610,15 @@ func TestAccountDeletionSummary(t *testing.T) {
 	if _, err := s.CreateMemory(ctx, other, "someone else's memory", "manual", ""); err != nil {
 		t.Fatal(err)
 	}
+	// A team learning the account wrote in someone else's project is kept
+	// (DeleteUser releases it), so it is counted apart.
+	others, err := s.CreateProject(ctx, &Project{OwnerEmail: other, Name: "theirs"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CreateProjectMemory(ctx, others.ID, owner, "a learning in their project", ""); err != nil {
+		t.Fatal(err)
+	}
 	got, err := s.AccountDeletionSummary(ctx, " Owner@X.com ")
 	if err != nil {
 		t.Fatal(err)
@@ -614,7 +627,7 @@ func TestAccountDeletionSummary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := AccountDeletionSummary{ID: id, Email: owner, Role: got.Role, Conversations: 2, OwnedProjects: 1, Memories: 2}
+	want := AccountDeletionSummary{ID: id, Email: owner, Role: got.Role, Conversations: 2, OwnedProjects: 1, Memories: 2, KeptTeamLearnings: 1}
 	if got != want {
 		t.Errorf("summary = %+v, want %+v", got, want)
 	}
