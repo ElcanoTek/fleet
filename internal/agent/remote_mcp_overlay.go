@@ -1063,6 +1063,7 @@ func BuildRemoteMCPOverlay(ctx context.Context, resolver RemoteMCPResolver, emai
 
 	overlay.Catalog = client.GetAllTools()
 	for i := range overlay.Catalog {
+		overlay.Catalog[i].RemoteOverlay = true
 		ann := overlay.Catalog[i].Tool.Annotations
 		if ann != nil && ann.DestructiveHint != nil && *ann.DestructiveHint {
 			overlay.Catalog[i].Tool.Critical = true
@@ -1246,12 +1247,21 @@ func (o *RemoteMCPOverlay) SeatSelection() agentcore.MCPSelection {
 // the approval stager rebind so staging resolves remote tools against the
 // same composite the loop dispatches on. An inactive overlay returns the base
 // unchanged.
+func markOverlayTools(cat []mcp.ServerTool) []mcp.ServerTool {
+	out := make([]mcp.ServerTool, len(cat))
+	copy(out, cat)
+	for i := range out {
+		out[i].RemoteOverlay = true
+	}
+	return out
+}
+
 func (o *RemoteMCPOverlay) ComposeWith(baseBroker agentcore.MCPBroker, baseCatalog []mcp.ServerTool) (agentcore.MCPBroker, []mcp.ServerTool) {
 	if !o.Active() {
 		return baseBroker, baseCatalog
 	}
 	merged := append([]mcp.ServerTool(nil), baseCatalog...)
-	merged = append(merged, o.Catalog...)
+	merged = append(merged, markOverlayTools(o.Catalog)...)
 	if baseBroker == nil {
 		return o.CallBroker(), merged
 	}
@@ -1300,7 +1310,7 @@ func ApplyMCPOverlayWithBase(
 		base:           baseBroker,
 	}
 	merged := append([]mcp.ServerTool(nil), baseCatalog...)
-	merged = append(merged, overlay.Catalog...)
+	merged = append(merged, markOverlayTools(overlay.Catalog)...)
 	deps.MCPCatalog = merged
 }
 

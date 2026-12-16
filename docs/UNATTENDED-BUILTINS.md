@@ -24,8 +24,9 @@ tools follow in chat too. Decision records:
   | networked | `allowlisted` | allowlist | allowlist | handles, and URLs on the allowlist |
   | networked | open / unset | unchanged | unchanged | unchanged |
 
-  "Handles only": a `fleet-download://` handle (a connector's brokered
-  download) still resolves, and so does a URL fleet serves in process (the
+  "Handles only": a `fleet-download://` handle (a bundled connector's brokered
+  download: `fast_io`, `explorer` `attachment`/`cached`, `pages` `exports`, or
+  `lens`) still resolves, and so does a URL fleet serves in process (the
   Microsoft 365 connector's attachment URL); any other URL is refused before
   a request.
   "Allowlist": the egress proxy's rule, HTTPS on port 443 to an allowlisted
@@ -79,8 +80,10 @@ tools follow in chat too. Decision records:
 Tasks that relied on `web_fetch` or `playwright_browser` without network
 egress need **Allow network egress** turned on (and, in allowlisted mode, the
 sites they read on the allowlist, including any host a page loads its scripts
-from). The same goes for `download_url` of an ordinary URL; Fast.io handles
-need nothing. Deployments whose scheduled runs read outside email and never need
+from). The same goes for `download_url` of an ordinary URL (including an
+uncached `source: "live"` link from an inbound email); brokered connector
+handles (`fast_io`, `explorer` `attachment`/`cached`, `pages` `exports`,
+`lens`) need nothing. Deployments whose scheduled runs read outside email and never need
 to spawn follow-ups or read arbitrary pages should set
 `unattended_disabled_tools: [create_task, web_fetch]`.
 

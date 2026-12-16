@@ -451,6 +451,7 @@ func buildFantasyTools(
 		mt := &mcpTool{
 			serverName:        st.ServerName,
 			tool:              st.Tool,
+			remoteOverlay:     st.RemoteOverlay,
 			broker:            broker,
 			policy:            policy,
 			hooks:             cfg.hooks,
@@ -738,6 +739,9 @@ type mcpTool struct {
 	// hiddenSuffixes is the run's RunConfig.HiddenToolSuffixes, the call
 	// gate Run checks first (interactive_hidden.go). nil = none.
 	hiddenSuffixes []string
+	// remoteOverlay is true when this tool comes from a user's hosted remote
+	// MCP overlay rather than the deployment's bundle catalog.
+	remoteOverlay bool
 }
 
 func (m *mcpTool) Name() string {
@@ -911,14 +915,15 @@ func (m *mcpTool) call(ctx context.Context, toolName string, params fantasy.Tool
 		errText, _ = governToolOutput(ctx, toolName, errText)
 		return toolCallOutcome{resp: fantasy.NewTextErrorResponse(errText), failed: true}
 	}
-	// Fast.io returns short-lived bearer URLs from download.file-url/zip-url.
-	// Vault them before the generic secret scrubber sees `token=...`: redaction
-	// alone makes the documented mcp_fast_io_download -> download_url chain
-	// unusable, while passing the raw token through would leak direct file access
-	// into provider context and logs. The model receives only an opaque handle;
-	// download_url redeems it inside this process.
-	if !isErr && m.serverName == mcpServerFastIO && m.tool.Name == "download" {
-		resultText = tools.ProtectFastIODownloadURLs(ctx, resultText)
+	// Bundled file/archive connectors (Fast.io, Explorer, Pages, Lens) return
+	// short-lived bearer download URLs intended for download_url. Vault them
+	// into opaque fleet-download:// handles before secret redaction and before
+	// the response enters provider context, SSE streams, or logs, so sealed
+	// scheduled runs and Lockdown chats can fetch brokered connector files
+	// without opening arbitrary URL egress or trusting a user-mounted remote
+	// overlay server sharing the same registration name.
+	if !isErr && !m.remoteOverlay {
+		resultText = tools.ProtectConnectorDownloadURLs(ctx, m.serverName, m.tool.Name, resultText)
 	}
 	// Scrub/screen/cap MCP output before it is recorded, returned to the model,
 	// or streamed/persisted downstream.

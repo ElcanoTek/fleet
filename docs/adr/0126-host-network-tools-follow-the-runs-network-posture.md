@@ -70,11 +70,17 @@ allowlisted deployment's runs could reach any host through them.
 - In allowlisted mode, the three tools reach only allowlisted HTTPS hosts. A
   page whose scripts, fonts or images come from unlisted hosts renders
   without them.
-- A `fleet-download://` handle is exempt in every posture, its redirects
-  included. A handle is minted only from a `fast_io` connector's `download`
-  result, and connectors are host-brokered in every posture (ADR-0036): the
-  URL comes from the connector, not the model, so the handle opens no channel
-  that connector does not already have.
+- A `fleet-download://` handle is exempt in every posture. A handle is minted
+  only from a bundled connector's brokered file response (`fast_io` `download`,
+  `explorer` `get_download_link` for `attachment` and `cached` items, `pages`
+  `get_page_data` `exports`, and `lens` `get_download_link`; never for a
+  user-mounted remote overlay server or an uncached `source: "live"` email
+  link), and connectors are host-brokered in every posture (ADR-0036): the URL
+  comes from the connector, not the model, so the handle opens no channel that
+  connector does not already have. Fast.io handles also allow Fast.io's CDN
+  redirects; the single-origin house connectors (`explorer`, `pages`, `lens`)
+  exempt only the initial brokered hop and hold any redirect to the run's
+  posture.
 - A URL fleet serves in process (`netguard.ServedInProcess`: the Microsoft
   365 connector's single-use attachment URL on fleet's own host) is exempt
   too, hop by hop: it never leaves the process, and the file is that

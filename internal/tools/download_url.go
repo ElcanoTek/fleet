@@ -160,7 +160,7 @@ func runDownloadURLWithEgress(ctx context.Context, sb *sandbox.Sandbox, allowURL
 		res.Error = "url is required"
 		return res
 	}
-	raw, protected, err := resolveDownloadURLHandle(displayURL)
+	raw, handleMeta, protected, err := resolveDownloadURLHandleMeta(displayURL)
 	if err != nil {
 		res.Status = downloadStatusError
 		res.Error = err.Error()
@@ -174,8 +174,11 @@ func runDownloadURLWithEgress(ctx context.Context, sb *sandbox.Sandbox, allowURL
 	}
 	// The run's network posture, for every URL but a handle's (see
 	// NewDownloadURLTool): checked before the first request and before each
-	// redirect and interstitial hop below.
+	// redirect and interstitial hop below. Single-hop connector handles
+	// (noRedirect: Explorer, Pages, Lens) exempt only the initial brokered
+	// request and still hold any redirect to allowURL.
 	checkHop := downloadHopPolicy(protected, allowURL)
+	checkRedirectHop := downloadHopPolicy(handleMeta.redirectProtected(protected), allowURL)
 
 	dir, err := resolveDownloadDir(ctx, params.OutputDir)
 	if err != nil {
@@ -218,7 +221,7 @@ func runDownloadURLWithEgress(ctx context.Context, sb *sandbox.Sandbox, allowURL
 			if len(via) >= 10 {
 				return fmt.Errorf("stopped after 10 redirects")
 			}
-			if err := checkHop(req.URL); err != nil {
+			if err := checkRedirectHop(req.URL); err != nil {
 				return fmt.Errorf("redirect: %w", err)
 			}
 			return nil
@@ -369,7 +372,7 @@ func runDownloadURLWithEgress(ctx context.Context, sb *sandbox.Sandbox, allowURL
 	// A new file, or one just hashed and found identical to this body:
 	// either way its bytes are this download's, so it is recorded (and a
 	// reused file counts as used now).
-	res.Note = ledger.saved(ctx, target, size, digest, protected, parsed.Hostname())
+	res.Note = ledger.saved(ctx, target, size, digest, handleMeta.fastIOSource(protected), parsed.Hostname())
 
 	res.Status = downloadStatusSuccess
 	res.Filename = filepath.Base(validOut)
