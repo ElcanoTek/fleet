@@ -131,7 +131,7 @@ export function MessageMinimap({
                 className={[
                   "h-[2.5px] rounded-full transition-all duration-150",
                   active
-                    ? "w-6 bg-[var(--color-text-primary)]"
+                    ? "w-6 bg-[var(--color-primary-fill)]"
                     : hot
                       ? "w-5 bg-[var(--color-text-secondary)]"
                       : "w-3 bg-[color-mix(in_srgb,var(--color-text-muted)_45%,transparent)] group-focus-visible/dash:w-5 group-focus-visible/dash:bg-[var(--color-accent)]",

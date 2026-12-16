@@ -227,7 +227,7 @@ function ReadOnlyUserTextBubble({ text }: { text: string }) {
       <div
         id={bubbleId}
         data-testid="readonly-user-bubble"
-        className="whitespace-pre-wrap [overflow-wrap:anywhere] rounded-[1rem] bg-[var(--color-overlay-soft)] px-4 py-2.5 text-[0.9375rem] leading-[1.55]"
+        className="user-bubble whitespace-pre-wrap [overflow-wrap:anywhere] rounded-[1rem] bg-[var(--color-primary-fill)] px-4 py-2.5 text-[0.9375rem] leading-[1.55] text-[var(--color-on-primary-fill)]"
       >
         {displayed}
       </div>
