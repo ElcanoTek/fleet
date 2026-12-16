@@ -134,7 +134,13 @@ func (s *Server) handleConversationBranch(w http.ResponseWriter, r *http.Request
 		// message of this source, so it is a real source id.)
 		branch.BranchOrigin = s.carrySharedFilesIntoBranch(r.Context(), shared, branch, body.BranchPointMessageID)
 	}
-	s.autoShareNewConversationIfConfigured(r.Context(), user, branch)
+	// No autoShareNewConversationIfConfigured here: a branch starts as "Only
+	// you" whatever its source was and whatever team_chats_shared_by_default
+	// says. The per-instance default is for NEW chats (docs/MULTIPLAYER-CHAT.md);
+	// a branch is a copy of a conversation whose sharing someone already
+	// chose, and it stays private until its owner shares it (ADR-0057 §5) —
+	// the branch of an "Only you" chat must not come out as a Multiplayer chat
+	// the team can open, nor a teammate's branch filed into a team project.
 	writeJSONStatus(w, r, http.StatusCreated, branch)
 }
 
@@ -173,7 +179,6 @@ func (s *Server) carrySharedFilesIntoBranch(ctx context.Context, src *store.Team
 		CopiedFiles:          []store.BranchFile{},
 		WithheldFiles:        []string{},
 		SourceMaxMessageID:   sourceHighWater,
-		SourceStillShared:    true,
 	}
 	// The branch is already committed, so everything below runs on a context
 	// detached from the request's cancellation, bounded on its own: a client
@@ -246,9 +251,17 @@ func (s *Server) carrySharedFilesIntoBranch(ctx context.Context, src *store.Team
 	if err := s.store.RecordBranchOrigin(recordCtx, branch.ID, origin); err != nil {
 		logging.From(ctx).Error("branch files: record origin failed", "branch_id", safe.LogSafe(branch.ID), "err", safe.LogSafe(err.Error()))
 	}
-	// Computed per read, like GetBranchOrigin does: whether the banner's
-	// link back opens the source live. A failed read answers false — the
-	// link then falls back to the read-only view, never to a wider door.
+	// Both computed per read, exactly as GetBranchOrigin does, so the POST
+	// answer and every later read of the branch agree: whether the brancher
+	// can still team-view the source (the banner's read-only link back), and
+	// whether the link opens it live instead. The brancher reached the source
+	// through one door or the other, not necessarily the team one — an
+	// invited Multiplayer participant from another team cannot team-view it.
+	// A failed read answers false: the link then narrows (live → read-only →
+	// none), never widens.
+	if ok, err := s.store.CanTeamRead(recordCtx, branch.UserEmail, src.ID); err == nil {
+		origin.SourceStillShared = ok
+	}
 	if mp, err := s.store.GetMultiplayerConversation(recordCtx, branch.UserEmail, src.ID); err == nil {
 		origin.SourceMultiplayer = mp != nil
 	}
