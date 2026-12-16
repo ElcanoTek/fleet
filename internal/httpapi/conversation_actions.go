@@ -465,7 +465,19 @@ func (s *Server) handleConversationDelete(w http.ResponseWriter, r *http.Request
 // so the next turn regenerates the assistant tail from scratch.
 // With ?mode=edit_last we drop the latest user turn too, which is
 // what the edit-and-resend flow needs.
+//
+// Only the chat's owner may truncate it, as only the owner is offered Edit
+// and Retry (docs/MULTIPLAYER-CHAT.md, "No re-send of a teammate's turn"); a
+// Multiplayer participant gets the same 404 as anyone else. The ownership
+// check comes first, because the truncate looks up the chat's user messages
+// and cancels its auto-submit countdowns before it deletes anything: a caller
+// who may not truncate the chat gets the 404 and changes nothing in it.
+// TruncateAfter checks ownership again before it deletes, for a chat handed
+// to someone else in between.
 func (s *Server) handleConversationTruncate(w http.ResponseWriter, r *http.Request, user, id string) {
+	if _, ok := s.conversationOr404(w, r, user, id, false, "conversation not found"); !ok {
+		return
+	}
 	mode := r.URL.Query().Get("mode")
 	var pivot int64
 	var err error
