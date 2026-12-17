@@ -171,9 +171,9 @@ type streamSink struct {
 	outOfRoster *outOfRoster
 	// isCritical is the run's own audit-gate classification (the bundle's
 	// critical_tools plus connector tools marked critical for this run,
-	// orchestrationState.isRunCriticalTool). tool.call frames carry it as
-	// "critical", so a Send now never cuts off a write the turn is running
-	// (docs/INPUT-QUEUE.md, "Send now interrupts"). nil: frames omit it.
+	// orchestrationState.isRunCriticalTool). A critical call's tool.call frame
+	// carries "critical": true, so a Send now never cuts off a write the turn
+	// is running (docs/INPUT-QUEUE.md, "Send now interrupts").
 	isCritical func(toolName string) bool
 
 	mu sync.Mutex
@@ -327,12 +327,21 @@ func (s *streamSink) onToolCall(id, name, input string) {
 		s.logSession.AddToolCall(id, name, input)
 	}
 	payload := map[string]any{evtFieldID: id, evtFieldName: name, evtFieldInput: input}
-	if s.isCritical != nil {
-		// A deferred tool reached through the tool_call bridge is classified
-		// by the tool it runs.
-		payload["critical"] = s.isCritical(bridgedToolName(name, input))
+	// Only a critical call carries the field, so every other frame (and the
+	// chat stream contract) is unchanged. A deferred tool reached through the
+	// tool_call bridge is classified by the tool it runs.
+	if s.isCritical != nil && s.isCritical(bridgedToolName(name, input)) {
+		payload["critical"] = true
 	}
 	s.emit("tool.call", payload)
+}
+
+// classifyCriticalBy makes tool.call frames carry the run's own critical
+// classification (o.isRunCriticalTool); a nil o leaves frames unstamped.
+func (s *streamSink) classifyCriticalBy(o *orchestrationState) {
+	if o != nil {
+		s.isCritical = o.isRunCriticalTool
+	}
 }
 
 // onToolResult forwards (truncated) + records (full) a tool result.

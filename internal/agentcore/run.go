@@ -671,9 +671,7 @@ func Run(ctx context.Context, mode Mode, cfg RunConfig, deps Deps) (result Resul
 	sink := newStreamSink(deps.Observer, panicAttribution)
 	sink.logSession = logSession
 	sink.outOfRoster = eng.outOfRoster
-	if usageOrch != nil {
-		sink.isCritical = usageOrch.isRunCriticalTool
-	}
+	sink.classifyCriticalBy(usageOrch)
 	// Auxiliary model-call metering (#1118). Two seams, both capability
 	// closures over usageOrch (the state itself never escapes Run), so every
 	// model call an aux path makes on behalf of this run lands in the SAME

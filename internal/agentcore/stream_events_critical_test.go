@@ -27,8 +27,12 @@ func TestOnToolCall_StampsTheRunsCriticalClassification(t *testing.T) {
 		t.Fatalf("events = %d, want %d", len(obs.events), len(want))
 	}
 	for i, w := range want {
-		if got, _ := obs.events[i]["critical"].(bool); got != w {
-			t.Fatalf("event %d critical = %v, want %v", i, got, w)
+		v, has := obs.events[i]["critical"]
+		if w && v != true {
+			t.Fatalf("event %d critical = %v, want true", i, v)
+		}
+		if !w && has {
+			t.Fatalf("event %d carries critical: a non-critical frame is unchanged", i)
 		}
 	}
 

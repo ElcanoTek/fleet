@@ -381,9 +381,10 @@ func (b *turnBuffer) noteCriticalCall(event string, payload any) {
 		delete(b.criticalCalls, id)
 		return
 	}
-	// The engine stamps the run's own classification on the frame (the
-	// bundle's critical_tools plus connector tools marked critical for this
-	// run); a frame without it falls back to the global policy.
+	// The engine stamps "critical": true on a call the run classifies as
+	// critical (the bundle's critical_tools plus connector tools marked
+	// critical for this run). A frame without the stamp falls back to the
+	// global policy, which is a subset of the run's classification.
 	critical, stamped := m["critical"].(bool)
 	if !stamped {
 		name, _ := m["name"].(string)
