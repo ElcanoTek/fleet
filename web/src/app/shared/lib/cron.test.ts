@@ -96,19 +96,19 @@ describe("a list in a description, in each interface language", () => {
     en: [
       "At 09:00, only on Monday, Wednesday, and Friday",
       "At 13:00, only on Monday and Thursday",
-      "At 09:00, 13:00, and 17:00",
+      "At 09:00, at 13:00, and at 17:00",
       "At 09:00, on the 1st of the month, in January, April, and July",
     ],
     es: [
       "A las 09:00, solo: lunes, miércoles y viernes",
       "A las 13:00, solo: lunes y jueves",
-      "A las 09:00, 13:00 y 17:00",
+      "A las 09:00, a las 13:00 y a las 17:00",
       "A las 09:00, el 1 de cada mes, en enero, abril y julio",
     ],
     pt: [
       "Às 09:00, apenas: segunda-feira, quarta-feira e sexta-feira",
       "Às 13:00, apenas: segunda-feira e quinta-feira",
-      "Às 09:00, 13:00 e 17:00",
+      "Às 09:00, às 13:00 e às 17:00",
       "Às 09:00, no dia 1 de cada mês, em janeiro, abril e julho",
     ],
   };

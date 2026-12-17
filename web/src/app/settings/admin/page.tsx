@@ -83,6 +83,7 @@ function healthItems(d: HealthSummary): AdminStat[] {
     {
       title: tr("LLM today"),
       value: formatCredits(d.llm.cost_today_usd, 2),
+      // never-one: {1} is an average to three decimals ("0.012"), which reads plural.
       sub: tr(d.llm.calls_today === 1 ? "1 call · {1} credits/call" : "{0} calls · {1} credits/call", [d.llm.calls_today, formatFixed(d.llm.avg_cost_per_call, 3)]),
     },
     { title: tr("Active chats"), value: String(d.conversations_active) },

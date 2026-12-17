@@ -43,7 +43,7 @@ export function ComposerCapacityNotice({ isStreaming, atTop }: { isStreaming: bo
           <Icon name="alert-triangle" className="mt-[0.1rem] size-[0.8rem] shrink-0 text-[var(--color-danger-strong)]" />
           <span>
             {reading.total === 1
-              ? tr("The one agent is busy, so a message sent now may be turned away. If it is, wait a minute and send it again.")
+              ? tr("The agent is busy, so a message sent now may be turned away. If it is, wait a minute and send it again.")
               : tr(
                   "All {0} agents are busy, so a message sent now may be turned away. If it is, wait a minute and send it again.",
                   [reading.total],

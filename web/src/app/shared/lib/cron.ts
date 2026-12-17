@@ -1,4 +1,4 @@
-import { formatDate, formatList, t as tr } from "@/app/lib/i18n";
+import { formatDate, formatList, sentenceStart, t as tr } from "@/app/lib/i18n";
 import { getLanguage } from "@/app/lib/i18n";
 // Cron expression → human-readable description. Ported verbatim (logic-for-
 // logic) from moc's assets/js/utils.js. Translates a 5-field cron expression
@@ -63,9 +63,10 @@ function describeTime(minute: string, hour: string): string {
   }
   if (minStep && hourIsNum) {
     const h = parseInt(hour, 10);
-    return h === 1
-      ? tr("Every {0} minutes between 01:00 and 01:59", [minStep[1]])
-      : tr("Every {0} minutes between {1}:00 and {2}:59", [minStep[1], pad(h), pad(h)]);
+    // never-one: the step is 2 or more here; a step of 1 is every minute, above.
+    if (h === 1) return tr("Every {0} minutes between 01:00 and 01:59", [minStep[1]]);
+    // never-one: the step is 2 or more here, as above.
+    return tr("Every {0} minutes between {1}:00 and {2}:59", [minStep[1], pad(h), pad(h)]);
   }
   if (minIsNum && hourStep) {
     if (parseInt(hourStep[1], 10) === 1) return tr("At minute {0} of every hour", [parseInt(minute, 10)]);
@@ -82,8 +83,14 @@ function describeTime(minute: string, hour: string): string {
   }
   if (minIsNum && /^\d+(,\d+)+$/.test(hour)) {
     const m = parseInt(minute, 10);
-    const stamps = hour.split(",").map((h) => `${pad(parseInt(h, 10))}:${pad(m)}`);
-    return tr("At {0}", [formatList(stamps)]);
+    // Each time takes its own article in Spanish and Portuguese ("a la
+    // 01:05 y a las 13:05", "à 01:05 e às 13:05"), so each is a phrase of
+    // its own and the list starts the sentence.
+    const stamps = hour.split(",").map((part) => {
+      const h = parseInt(part, 10);
+      return tr(h === 1 ? "at 01:{1}" : "at {0}:{1}", [pad(h), pad(m)]);
+    });
+    return sentenceStart(formatList(stamps));
   }
   if (/^\d+(,\d+)+$/.test(minute) && hour === "*") {
     const mins = minute.split(",").map((m) => parseInt(m, 10));
@@ -99,9 +106,12 @@ function describeDom(dom: string): string {
   const range = dom.match(/^(\d+)-(\d+)$/);
   if (range) return tr("on day {0} through {1} of the month", [range[1], range[2]]);
   if (/^\d+(,\d+)+$/.test(dom)) {
-    // A list is plural: "on days 1 and 15", "los días 1 y 15", "nos dias 1 e 15".
-    const days = dom.split(",").map((d) => String(parseInt(d, 10)));
-    return tr("on days {0} of the month", [formatList(days)]);
+    // A list is plural in Spanish and Portuguese ("los días 1 y 15", "nos
+    // dias 1 e 15"), so it has a message of its own: "of each month" tells
+    // it apart from the one day's "of the month" in the catalog, which keys
+    // messages by their English.
+    const days = dom.split(",").map((d) => ordinal(parseInt(d, 10)));
+    return tr("on the {0} of each month", [formatList(days)]);
   }
   const step = dom.match(/^\*\/(\d+)$/);
   if (step) return parseInt(step[1], 10) === 1 ? tr("every day") : tr("every {0} days", [step[1]]);

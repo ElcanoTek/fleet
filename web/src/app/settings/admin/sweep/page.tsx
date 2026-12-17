@@ -249,7 +249,7 @@ export default function AdminSweepPage() {
       const msg = [
         totalPaused === 1 ? tr("Paused 1 item.") : tr("Paused {0} items.", [totalPaused]),
         totalFailed === 0 ? "" : totalFailed === 1 ? tr("1 could not be paused.") : tr("{0} could not be paused.", [totalFailed]),
-        totalPinned === 1 ? tr("Pinned 1 note.") : tr("Pinned {0} notes.", [totalPinned]),
+        totalPinned === 0 ? "" : totalPinned === 1 ? tr("Pinned 1 note.") : tr("Pinned {0} notes.", [totalPinned]),
       ].filter(Boolean).join(" ");
       setPauseFeedback({ text: msg, error: totalFailed > 0 });
       setSelected(new Set());

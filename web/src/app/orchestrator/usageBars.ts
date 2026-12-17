@@ -389,7 +389,7 @@ export function usageBarRows(report: UsageReport, measure: UsageMeasure, previou
         if (top !== null) {
           sub =
             measure === "tokens"
-              ? tr("the top {0} are {1} of all tokens", [formatNumber(place), top])
+              ? tr("the top {0} are {1} of all tokens", [formatNumber(place), top]) // never-one: {1} is a share ("40%"), not a count.
               : tr("the top {0} are {1} of the total cost", [formatNumber(place), top]);
         }
       }

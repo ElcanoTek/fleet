@@ -41,13 +41,13 @@ type DoctorReport = {
   checks: DoctorCheck[];
 };
 
-// formatGeneratedAt renders the report's timestamp in the operator's locale so
-// a report kept on screen after a failed re-run is visibly the OLD one.
 /** "1 failing" / "3 failing": the noun agrees with the count ("1 fallo"). */
 function failingText(n: number): string {
   return n === 1 ? tr("1 failing") : tr("{0} failing", [n]);
 }
 
+// formatGeneratedAt renders the report's timestamp in the operator's locale so
+// a report kept on screen after a failed re-run is visibly the OLD one.
 function formatGeneratedAt(iso: string): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso;

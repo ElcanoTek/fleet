@@ -3389,6 +3389,7 @@ function ConnectionsPageInner() {
                           {tr("Explore by category")}
                         </h4>
                         <p className="mb-0 mt-0.5 text-[0.74rem] text-[var(--color-text-muted)]">
+        {/* never-one: categories.length > 1 here, and each category holds at least one connector. */}
         {rich("Browse {0} connectors across {1} categories.", thirdParty.length, categories.length)}
       </p>
                       </div>

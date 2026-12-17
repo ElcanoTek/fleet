@@ -26,12 +26,14 @@ const DOT_CLASS: Record<CapacityTone, string> = {
   full: "bg-[var(--color-danger-strong)]",
 };
 
-/** The one-line status: what the button says and a screen reader announces. */
-// Each count picks its whole label, so "busy" and "free" agree with it in
-// Spanish and Portuguese ("1 de 4 agentes ocupado", "2 de 4 … ocupados"),
-// and a pool of one is not "all 1 agents".
+/**
+ * The one-line status: what the button says and a screen reader announces.
+ * Each count picks its whole label, so "busy" and "free" agree with it in
+ * Spanish and Portuguese ("1 agente ocupado de 4", "2 de 4 agentes
+ * ocupados"), and a pool of one is not "all 1 agents".
+ */
 export function capacitySummary(c: AgentCapacity): string {
-  if (c.total === 1) return c.available <= 0 ? tr("The one agent is busy") : tr("The one agent is free");
+  if (c.total === 1) return c.available <= 0 ? tr("The agent is busy") : tr("The agent is free");
   if (c.available <= 0) return tr("All {0} agents busy", [c.total]);
   if (c.in_use === 0) return tr("All {0} agents free", [c.total]);
   return c.in_use === 1 ? tr("1 of {1} agents busy", [c.in_use, c.total]) : tr("{0} of {1} agents busy", [c.in_use, c.total]);

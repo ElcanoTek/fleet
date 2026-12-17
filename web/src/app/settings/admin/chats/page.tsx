@@ -228,6 +228,7 @@ function Overview({ version, onOpen }: { version: number; onOpen: (id: string) =
             />
             {overview.people_truncated ? (
               <p className="mb-0 mt-3 text-[0.78rem] text-[var(--color-text-muted)]" role="status" data-testid="admin-people-truncated">
+                {/* never-one: the list is cut only past the server's cap, AdminOverviewPeopleLimit (2000). */}
                 {tr("Only the first {0} people are listed; the counts above cover everyone. Search or shorten the period to find the rest.", [overview.people.length])}
               </p>
             ) : null}

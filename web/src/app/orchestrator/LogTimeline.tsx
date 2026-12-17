@@ -46,11 +46,6 @@ const HIGHLIGHT_MAX_CHARS = 60_000;
 
 // ── code and output blocks ───────────────────────────────────────────────────
 
-/**
- * Clamped shows the first `maxLines` lines of a long block with a control to
- * reveal the rest. Long python cells and protocol files are the common case:
- * the head is what a reader scans, the tail is one click away.
- */
 /** "Showing 3 of 12 messages": the verb and participle agree with the shown
  * count, the noun with the total. */
 function showingOfText(shown: number, total: number): string {
@@ -58,6 +53,11 @@ function showingOfText(shown: number, total: number): string {
   return total === 1 ? tr("Showing {0} of 1 message", [shown]) : tr("Showing {0} of {1} messages", [shown, total]);
 }
 
+/**
+ * Clamped shows the first `maxLines` lines of a long block with a control to
+ * reveal the rest. Long python cells and protocol files are the common case:
+ * the head is what a reader scans, the tail is one click away.
+ */
 function useClamp(text: string, maxLines: number) {
   const [all, setAll] = useState(false);
   const lines = useMemo(() => text.split("\n"), [text]);

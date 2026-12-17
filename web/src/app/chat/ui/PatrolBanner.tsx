@@ -53,17 +53,19 @@ function cronCadence(cron: string): string {
   if (stepHours) return tr("Every {0}h", [stepHours[1]]);
   const stepMins = cron.match(/^\*\/(\d+) \* \* \* \*$/);
   if (stepMins) return tr("Every {0}m", [stepMins[1]]);
+  // One o'clock takes the singular article in Spanish and Portuguese ("a la
+  // 01:30", "à 01:30"), so hour 1 has messages of its own.
   const daily = cron.match(/^(\d+) (\d+) \* \* \*$/);
   if (daily) {
     const hh = daily[2].padStart(2, "0");
     const mm = daily[1].padStart(2, "0");
-    return tr("Daily at {0}:{1}", [hh, mm]);
+    return tr(hh === "01" ? "Daily at 01:{1}" : "Daily at {0}:{1}", [hh, mm]);
   }
   const weekdays = cron.match(/^(\d+) (\d+) \* \* (?:1-5|MON-FRI)$/i);
   if (weekdays) {
     const hh = weekdays[2].padStart(2, "0");
     const mm = weekdays[1].padStart(2, "0");
-    return tr("Weekdays at {0}:{1}", [hh, mm]);
+    return tr(hh === "01" ? "Weekdays at 01:{1}" : "Weekdays at {0}:{1}", [hh, mm]);
   }
   return (
     describeCronExpressionShort(cron) ||

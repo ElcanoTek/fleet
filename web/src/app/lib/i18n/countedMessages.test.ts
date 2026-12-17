@@ -26,6 +26,9 @@ async function modules(lang: string) {
     er: await import("@/app/shared/lib/emailTemplateRules"),
     al: await import("@/app/settings/admin/lib"),
     cr: await import("@/app/shared/lib/credits"),
+    pb: await import("@/app/chat/ui/PatrolBanner"),
+    pd: await import("@/app/chat/ui/PatrolsDialog"),
+    i18n: await import("@/app/lib/i18n"),
   };
 }
 type Modules = Awaited<ReturnType<typeof modules>>;
@@ -33,6 +36,8 @@ type Modules = Awaited<ReturnType<typeof modules>>;
 const base = { memories: 0, chats: 3, members: 2, team_shared_chats: 0 };
 const capacity = (inUse: number) => ({ total: 4, in_use: inUse, available: 4 - inUse, scheduled: 0, interactive: inUse, scheduled_max: 2 });
 const now = () => Math.floor(Date.now() / 1000);
+type Cadence = Parameters<Modules["pb"]["formatScheduleCadence"]>[0];
+const cadence = (cron: string) => ({ kind: "patrol", cron }) as Cadence;
 
 const families: [string, (m: Modules) => unknown[], Record<"en" | "es" | "pt", unknown[]>][] = [
   [
@@ -94,20 +99,27 @@ const families: [string, (m: Modules) => unknown[], Record<"en" | "es" | "pt", u
     },
   ],
   [
-    "agents busy",
-    (m) => [m.cap.capacitySummary(capacity(1)), m.cap.capacitySummary(capacity(2))],
+    "agents busy, and a pool of one",
+    (m) => [
+      m.cap.capacitySummary(capacity(1)),
+      m.cap.capacitySummary(capacity(2)),
+      m.cap.capacitySummary({ ...capacity(1), total: 1, available: 0 }),
+    ],
     {
       en: [
         "1 of 4 agents busy",
         "2 of 4 agents busy",
+        "The agent is busy",
       ],
       es: [
-        "1 de 4 agentes ocupado",
+        "1 agente ocupado de 4",
         "2 de 4 agentes ocupados",
+        "El agente está ocupado",
       ],
       pt: [
-        "1 de 4 agentes ocupado",
+        "1 agente ocupado de 4",
         "2 de 4 agentes ocupados",
+        "O agente está ocupado",
       ],
     },
   ],
@@ -180,11 +192,11 @@ const families: [string, (m: Modules) => unknown[], Record<"en" | "es" | "pt", u
         "2 of 3 files shared",
       ],
       es: [
-        "1 de 3 archivos compartido",
+        "1 archivo compartido de 3",
         "2 de 3 archivos compartidos",
       ],
       pt: [
-        "1 de 3 ficheiros partilhado",
+        "1 ficheiro partilhado de 3",
         "2 de 3 ficheiros partilhados",
       ],
     },
@@ -208,6 +220,24 @@ const families: [string, (m: Modules) => unknown[], Record<"en" | "es" | "pt", u
     },
   ],
   [
+    "connections switched on, of a total (the Tools library)",
+    (m) => [m.i18n.t("1 of {1} on", [1, 3]), m.i18n.t("{0} of {1} on", [2, 3])],
+    {
+      en: [
+        "1 of 3 on",
+        "2 of 3 on",
+      ],
+      es: [
+        "1 de 3 activada",
+        "2 de 3 activadas",
+      ],
+      pt: [
+        "1 de 3 ativada",
+        "2 de 3 ativadas",
+      ],
+    },
+  ],
+  [
     "active and pinned memories",
     (m) => [m.mm.activeCountText(1, 1), m.mm.activeCountText(2, 2)],
     {
@@ -227,34 +257,73 @@ const families: [string, (m: Modules) => unknown[], Record<"en" | "es" | "pt", u
   ],
   [
     "a schedule: lists, one o'clock and steps of 1",
-    (m) => ["0,30 * * * *", "0 9 1,15 * *", "30 1 * * *", "*/1 * * * *", "0 9 */1 * *", "* 1 * * *", "15 1-5 * * *"].map((c) => m.cron.describeCronExpression(c)),
+    (m) => [
+      "0,30 * * * *", "0 9 1,15 * *", "0 9 15 * *", "30 1 * * *", "5 1,13 * * *", "5 13,1 * * *",
+      "*/1 * * * *", "0 9 */1 * *", "* 1 * * *", "*/5 1 * * *", "15 1-5 * * *",
+    ].map((c) => m.cron.describeCronExpression(c)),
     {
       en: [
         "At minutes 0 and 30 of every hour",
-        "At 09:00, on days 1 and 15 of the month",
+        "At 09:00, on the 1st and 15th of each month",
+        "At 09:00, on the 15th of the month",
         "At 01:30",
+        "At 01:05 and at 13:05",
+        "At 13:05 and at 01:05",
         "Every minute",
         "At 09:00, every day",
         "Every minute between 01:00 and 01:59",
+        "Every 5 minutes between 01:00 and 01:59",
         "At minute 15 past every hour from 01:00 through 05:59",
       ],
       es: [
         "En los minutos 0 y 30 de cada hora",
         "A las 09:00, los días 1 y 15 de cada mes",
+        "A las 09:00, el 15 de cada mes",
         "A la 01:30",
+        "A la 01:05 y a las 13:05",
+        "A las 13:05 y a la 01:05",
         "Cada minuto",
         "A las 09:00, cada día",
         "Cada minuto entre la 01:00 y la 01:59",
+        "Cada 5 minutos entre la 01:00 y la 01:59",
         "En el minuto 15 de cada hora desde la 01:00 hasta las 05:59",
       ],
       pt: [
         "Nos minutos 0 e 30 de cada hora",
         "Às 09:00, nos dias 1 e 15 de cada mês",
+        "Às 09:00, no dia 15 de cada mês",
         "À 01:30",
+        "À 01:05 e às 13:05",
+        "Às 13:05 e à 01:05",
         "A cada minuto",
         "Às 09:00, todos os dias",
         "A cada minuto entre a 01:00 e a 01:59",
+        "A cada 5 minutos entre a 01:00 e a 01:59",
         "No minuto 15 de cada hora, da 01:00 às 05:59",
+      ],
+    },
+  ],
+  [
+    "a patrol's cadence at one o'clock and at another hour",
+    (m) => ["30 1 * * *", "30 1 * * 1-5", "30 13 * * *", "30 13 * * 1-5"].map((c) => m.pb.formatScheduleCadence(cadence(c))),
+    {
+      en: [
+        "Daily at 01:30",
+        "Weekdays at 01:30",
+        "Daily at 13:30",
+        "Weekdays at 13:30",
+      ],
+      es: [
+        "Cada día a la 01:30",
+        "De lunes a viernes a la 01:30",
+        "Cada día a las 13:30",
+        "De lunes a viernes a las 13:30",
+      ],
+      pt: [
+        "Todos os dias à 01:30",
+        "De segunda a sexta à 01:30",
+        "Todos os dias às 13:30",
+        "De segunda a sexta às 13:30",
       ],
     },
   ],
@@ -322,5 +391,26 @@ describe("a counted message agrees with its count, in each language", () => {
     it.each(["en", "es", "pt"] as const)("%s", async (lang) => {
       expect(render(await modules(lang))).toEqual(expected[lang]);
     });
+  });
+});
+
+describe("a one-shot timer due today takes the hour's article", () => {
+  afterEach(() => vi.useRealTimers());
+  // 00:30 local: one o'clock and 13:00 are both still today.
+  const at = (hour: number) => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 5, 10, 0, 30));
+    return (hour * 60 + 5 - 30) * 60;
+  };
+  const time = (hour: number, lang: string) => new Date(2026, 5, 10, hour, 5).toLocaleTimeString(lang, { hour: "numeric", minute: "2-digit" });
+  it.each([
+    ["en", "Runs once · today at {t1}", "Runs once · today at {t13}"],
+    ["es", "Se ejecuta una vez · hoy a la {t1}", "Se ejecuta una vez · hoy a las {t13}"],
+    ["pt", "Executa uma vez · hoje à {t1}", "Executa uma vez · hoje às {t13}"],
+  ] as const)("%s", async (lang, one, other) => {
+    const m = await modules(lang);
+    const fill = (text: string) => text.replace("{t1}", time(1, lang)).replace("{t13}", time(13, lang));
+    expect(m.pd.formatRunOnce(at(1))).toBe(fill(one));
+    expect(m.pd.formatRunOnce(at(13))).toBe(fill(other));
   });
 });

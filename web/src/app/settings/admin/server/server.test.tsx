@@ -270,6 +270,10 @@ describe("AdminServerPage", () => {
     expect(preview).toHaveTextContent("the count at 7 days isn't known until it runs");
     expect(preview).not.toHaveTextContent("A cleanup at 7 days would remove");
 
+    // A cutoff of 1 day has messages of its own (it read "at 1 days").
+    fireEvent.change(screen.getByLabelText(/Cutoff/), { target: { value: "1" } });
+    expect(preview).toHaveTextContent("At the default 30-day cutoff a cleanup would remove 7 conversations; the count at 1 day isn't known until it runs.");
+
     fireEvent.change(screen.getByLabelText(/Cutoff/), { target: { value: "30" } });
     expect(preview).toHaveTextContent("A cleanup at 30 days would remove 7 conversations");
   });

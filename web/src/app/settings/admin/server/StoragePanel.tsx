@@ -244,8 +244,11 @@ export function StoragePanel({ allowCleanup = true }: { allowCleanup?: boolean }
                 {tr("Permanently deletes chats with no activity for longer than the number of days below, and uploaded files that old that no remaining chat or live task uses. Pinned, archived, project and Multiplayer chats, chats shared by link or with your team, and chats with a patrol or timer are always kept.")}{" "}
                 <span data-testid="storage-cleanup-preview">
                   {previewAtDefault
+                    // never-one: days is the server's default cutoff here, a fixed 30 (storageCleanupDefaultDays).
                     ? tr(data.reclaimable_conversations === 1 ? "A cleanup at {0} days would remove {1} conversation." : "A cleanup at {0} days would remove {1} conversations.", [days, data.reclaimable_conversations])
-                    : tr(data.reclaimable_conversations === 1 ? "At the default {0}-day cutoff a cleanup would remove {1} conversation; the count at {2} days isn't known until it runs." : "At the default {0}-day cutoff a cleanup would remove {1} conversations; the count at {2} days isn't known until it runs.", [data.default_days, data.reclaimable_conversations, days])}
+                    : days === 1
+                      ? tr(data.reclaimable_conversations === 1 ? "At the default {0}-day cutoff a cleanup would remove 1 conversation; the count at 1 day isn't known until it runs." : "At the default {0}-day cutoff a cleanup would remove {1} conversations; the count at 1 day isn't known until it runs.", [data.default_days, data.reclaimable_conversations])
+                      : tr(data.reclaimable_conversations === 1 ? "At the default {0}-day cutoff a cleanup would remove 1 conversation; the count at {2} days isn't known until it runs." : "At the default {0}-day cutoff a cleanup would remove {1} conversations; the count at {2} days isn't known until it runs.", [data.default_days, data.reclaimable_conversations, days])}
                 </span>
               </p>
               <div className="flex flex-wrap items-center gap-3">

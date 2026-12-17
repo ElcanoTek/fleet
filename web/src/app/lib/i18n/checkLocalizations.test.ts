@@ -90,6 +90,8 @@ const catalog = (language: "es" | "pt") => JSON.stringify({
   "Paused {0} item(s)": language === "es" ? "Se pausaron {0} elemento(s)" : "{0} item(ns) pausado(s)",
   "Window: {0} · {1}": language === "es" ? "Periodo: {0} · {1}" : "Período: {0} · {1}",
   "{0} members can open it": language === "es" ? "Los miembros de {0} pueden abrirlo" : "Os membros de {0} podem abri-lo",
+  "1 person": language === "es" ? "1 persona" : "1 pessoa",
+  "{0} people": language === "es" ? "{0} personas" : "{0} pessoas",
 });
 const countFiles: Record<string, string> = {
   "src/app/lib/i18n/es.json": catalog("es"),
@@ -109,6 +111,30 @@ const countFiles: Record<string, string> = {
     'import { t } from "@/app/lib/i18n";',
     'export const c = (n: number) => (n === 1 ? t("Delete") : t("Paused {0} item(s)", [n]));',
   ].join("\n"),
+  // Choices that do not choose the count they look at.
+  "src/app/refuse/other-count.tsx": [
+    'import { t } from "@/app/lib/i18n";',
+    'export const g = (page: number, n: number) => (page === 1 ? t("{0} files", [n]) : t("Delete"));',
+  ].join("\n"),
+  "src/app/refuse/no-return.tsx": [
+    'import { t } from "@/app/lib/i18n";',
+    "export function h(n: number) {",
+    '  if (n === 1) console.log("one");',
+    '  return t("{0} files", [n]);',
+    "}",
+  ].join("\n"),
+  "src/app/refuse/same.tsx": [
+    'import { t } from "@/app/lib/i18n";',
+    'export const i = (n: number) => (n === 1 ? t("{0} files", [n]) : t("{0} files", [n]));',
+  ].join("\n"),
+  "src/app/refuse/template.tsx": [
+    'import { t } from "@/app/lib/i18n";',
+    'export const j = (n: number) => t("{0} files", [`${n}`]);',
+  ].join("\n"),
+  "src/app/refuse/people.tsx": [
+    'import { t } from "@/app/lib/i18n";',
+    'export const k = (n: number) => t("{0} people", [n]);',
+  ].join("\n"),
   "src/app/refuse/marker.tsx": [
     'import { t } from "@/app/lib/i18n";',
     "// never-one: nothing below puts a count before a plural noun.",
@@ -127,6 +153,16 @@ const countFiles: Record<string, string> = {
     'export const d = t("{0} files", [20]);',
     'export const e = (n: number) => t("Window: {0} · {1}", [t("Delete"), plural(n, "file")]);',
     'export const f = (team: string) => t("{0} members can open it", [team]);',
+    'export const g = (d: { files: number }) => (d.files === 1 ? t("1 file") : t("{0} files", [d.files]));',
+    "export function h(rows: string[]) {",
+    "  const count = rows.length;",
+    '  return count === 1 ? t("1 file") : t("{0} files", [String(rows.length)]);',
+    "}",
+    "export function i(n: number) {",
+    '  if (n === 1) throw new Error("one file");',
+    '  return t("{0} files", [`${n}`]);',
+    "}",
+    'export const j = (n: number) => (n > 1 ? t("{0} people", [n]) : t("1 person"));',
   ].join("\n"),
 };
 for (const [file, text] of Object.entries(countFiles)) {
@@ -135,15 +171,25 @@ for (const [file, text] of Object.entries(countFiles)) {
 }
 
 describe("check-localizations, counted messages", () => {
-  it("refuses a message written once for every count, plural() inside a sentence, a hedged plural and a stray never-one marker", () => {
+  const everyCount = (site: string, noun: string) =>
+    `${site}: "${noun}" puts a count before "${noun}" for every count, so Spanish and Portuguese cannot make its words agree with 1; choose the message by comparing that count with 1 (n === 1 ? t("1 …") : t("{0} …", [n])), or mark a count that is never 1 with // never-one: <reason>`;
+  it("refuses a message written once for every count, a choice that does not choose its count, plural() inside a sentence, a hedged plural and a stray never-one marker", () => {
     const run = spawnSync(process.execPath, [join(WEB, "tools/check-localizations.cjs"), countRoot], { encoding: "utf8" });
     expect(run.status).toBe(1);
     expect(run.stderr.trim().split("\n").sort()).toEqual([
-      'src/app/refuse/counted.tsx:2: "{0} files" puts a count before "{0} files" for every count, so Spanish and Portuguese cannot make its words agree with 1; choose the message by count (n === 1 ? t("1 …") : t("{0} …", [n])), or mark a count that is never 1 with // never-one: <reason>',
+      everyCount("src/app/refuse/counted.tsx:2", "{0} files"),
       'src/app/refuse/hedge.tsx:2: es hedges a plural in "Se pausaron {0} elemento(s)"; choose the message by count instead',
       'src/app/refuse/hedge.tsx:2: pt hedges a plural in "{0} item(ns) pausado(s)"; choose the message by count instead',
       "src/app/refuse/marker.tsx:2: a // never-one: marker with no message under it that puts a count before a plural noun; remove it",
+      // An earlier if that does not return chooses nothing.
+      everyCount("src/app/refuse/no-return.tsx:4", "{0} files"),
+      // page === 1 compares another count.
+      everyCount("src/app/refuse/other-count.tsx:2", "{0} files"),
+      everyCount("src/app/refuse/people.tsx:2", "{0} people"),
       'src/app/refuse/plural.tsx:3: "{0} will become Only you" puts plural()\'s "N things" into a sentence at {0}, where Spanish and Portuguese words around it cannot agree with the count; choose the whole message by count, or keep the phrase a label between separators',
+      'src/app/refuse/same.tsx:2: "{0} files" is chosen for a count of 1 yet still says "{0} files"; write the one-form with 1 ("1 …")',
+      // `${n}` is the count, not text.
+      everyCount("src/app/refuse/template.tsx:2", "{0} files"),
     ]);
   }, 30_000);
 });
