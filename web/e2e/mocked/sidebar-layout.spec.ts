@@ -906,6 +906,33 @@ test("the sidebar over a dashboard is a modal drawer: Escape closes it, not the 
   await expect(page.getByTestId("rail-expand")).toBeFocused();
 });
 
+test("over a dashboard, a focus moved before the opening sidebar's first frame stays where it was moved", async ({ page }) => {
+  await setup(page);
+  await page.goto("/chat?c=c2");
+  await page.getByTestId("dashboard-enter").click();
+  await expect(page.getByTestId("dashboard-hud")).toBeVisible();
+  // Open the drawer and move the focus to a chat row's ⋯ in one task, so no
+  // animation frame comes between: what Enter on the expand button and a few
+  // quick Tabs do on a busy machine (a voice-control or macro tool sends
+  // them that fast). Only microtasks are awaited, for React to commit the
+  // open.
+  const moved = await page.evaluate(async () => {
+    document.querySelector<HTMLElement>('[data-testid="rail-expand"]')!.click();
+    let row: HTMLElement | null = null;
+    for (let i = 0; i < 20 && !row; i++) {
+      await Promise.resolve();
+      row = document.querySelector<HTMLElement>('[data-dashboard-rail-wrapper] button[aria-label^="Conversation options for "]');
+    }
+    row?.focus();
+    return document.activeElement === row ? row!.getAttribute("aria-label") : null;
+  });
+  expect(moved).toMatch(/^Conversation options for /);
+  await expect(page.getByTestId("dashboard-rail-scrim")).toBeVisible();
+  // Let the drawer's frame come and go: the focus stays on the row.
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+  expect(await page.evaluate(() => document.activeElement?.getAttribute("aria-label") ?? null)).toBe(moved);
+});
+
 test("over a dashboard, the sidebar's menus open in front of it", async ({ page }) => {
   await setup(page);
   await page.goto("/chat?c=c2");

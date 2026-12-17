@@ -78,6 +78,9 @@ async function expectCompactSentence(dialog: Locator) {
 // on the text itself: an item's own box keeps the list's width even when
 // its text runs past it).
 async function expectWarningList(dialog: Locator) {
+  // Measured once the counts have landed: until then the first warning is
+  // "Counting the chats in it…", and Delete project waits for them.
+  await expect(dialog.getByRole("button", { name: "Delete project", exact: true })).toBeEnabled();
   await expect(dialog.getByRole("listitem")).toHaveCount(3);
   const inside = await dialog.evaluate((panel) => {
     const box = panel.getBoundingClientRect();
