@@ -185,7 +185,7 @@ describe("AdminServerPage", () => {
     fireEvent.click(run);
     await waitFor(() => expect(posts()).toHaveLength(1));
     expect(await screen.findByTestId("storage-cleanup-result")).toHaveTextContent(
-      "Removed 7 conversations, 3 workspace dirs, 1 file",
+      "Removed 7 conversations, 3 workspace dirs, and 1 file",
     );
   });
 
@@ -270,6 +270,10 @@ describe("AdminServerPage", () => {
     expect(preview).toHaveTextContent("the count at 7 days isn't known until it runs");
     expect(preview).not.toHaveTextContent("A cleanup at 7 days would remove");
 
+    // A cutoff of 1 day has messages of its own (it read "at 1 days").
+    fireEvent.change(screen.getByLabelText(/Cutoff/), { target: { value: "1" } });
+    expect(preview).toHaveTextContent("At the default 30-day cutoff a cleanup would remove 7 conversations; the count at 1 day isn't known until it runs.");
+
     fireEvent.change(screen.getByLabelText(/Cutoff/), { target: { value: "30" } });
     expect(preview).toHaveTextContent("A cleanup at 30 days would remove 7 conversations");
   });
@@ -287,7 +291,7 @@ describe("AdminServerPage", () => {
     render(<ServerStatsView allowCleanup={false} />);
 
     const agentPanel = await screen.findByTestId("server-agent-stats-panel");
-    expect(agentPanel).toHaveTextContent("2 chat · 1 task bots");
+    expect(agentPanel).toHaveTextContent("2 chat · 1 task bot");
     expect(agentPanel).toHaveTextContent("420");
     expect(agentPanel).toHaveTextContent("3,100 total tool calls logged");
 

@@ -215,7 +215,9 @@ export function ChatsMenu({
               danger
               icon={<Icon name="trash" className="size-4" />}
               testId="delete-temporary-chats"
-              description={tr("Keeps pinned, filed, shared and patrol chats. Temporary chats go after {0} days without activity anyway.", [ttlDays])}
+              description={ttlDays === 1
+                ? tr("Keeps pinned, filed, shared and patrol chats. Temporary chats go after 1 day without activity anyway.")
+                : tr("Keeps pinned, filed, shared and patrol chats. Temporary chats go after {0} days without activity anyway.", [ttlDays])}
               onClick={() => {
                 close();
                 onDeleteTemporary();

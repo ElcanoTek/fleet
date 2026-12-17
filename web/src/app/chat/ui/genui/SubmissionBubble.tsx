@@ -1,4 +1,3 @@
-import { rich } from "@/app/lib/i18n/rich";
 import { t as tr } from "@/app/lib/i18n";
 // The user-side bubble for a card submission. The message itself is the
 // machine-readable "[UI submission] card=… action=…" + JSON the model reads;
@@ -101,7 +100,7 @@ export function SubmissionBubble({
       ) : null}
       {entries.length > 12 ? (
         <div className="mt-1 text-[0.72rem] text-[var(--color-text-muted)]">
-        {rich("+{0} more field(s)", entries.length - 12)}
+        {entries.length - 12 === 1 ? tr("+1 more field") : tr("+{0} more fields", [entries.length - 12])}
       </div>
       ) : null}
       <button

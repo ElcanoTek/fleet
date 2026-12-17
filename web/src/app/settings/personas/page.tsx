@@ -633,7 +633,7 @@ export default function PersonasPage() {
 
         {pending.length > 0 ? (
           <p className="mb-2 text-[0.76rem] text-[var(--color-text-secondary)]">
-        {rich("{0} waiting for your review.", pending.length === 1 ? tr("1 draft is") : tr("{0} drafts are", [pending.length]))}
+        {pending.length === 1 ? tr("1 draft is waiting for your review.") : tr("{0} drafts are waiting for your review.", [pending.length])}
       </p>
         ) : null}
 

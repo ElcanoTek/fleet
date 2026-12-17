@@ -169,7 +169,8 @@ export type MixColumn = {
 const plain = new Intl.NumberFormat(getLanguage());
 
 export function formatMixValue(v: number, measure: MixMeasure): string {
-  return measure === "cost" ? formatCredits(v) : tr("{0} tokens", [plain.format(v)]);
+  if (measure === "cost") return formatCredits(v);
+  return v === 1 ? tr("1 token") : tr("{0} tokens", [plain.format(v)]);
 }
 
 type Part = {

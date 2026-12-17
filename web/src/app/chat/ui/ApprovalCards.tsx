@@ -34,6 +34,7 @@ import {
   resultCardFromOutcome,
 } from "./history";
 import {
+  coversOnlyText,
   leftOutOf,
   narrowedApproveLabel,
   narrowedSummary,
@@ -1430,7 +1431,7 @@ function GenericActionCard({
             <p data-testid="approval-narrow-scope" className="text-[0.72rem] text-[var(--color-card-text-muted)]">
               {narrowing.approved.length === 0
                 ? tr("Nothing is selected, so this declines the action.")
-                : tr("Covers only the {0} selected; {1} left out of the call.", [narrowing.approved.length, narrowing.total - narrowing.approved.length])}
+                : coversOnlyText(narrowing.approved.length, narrowing.total - narrowing.approved.length)}
             </p>
           ) : null}
           <ApprovalSeatBadge server={approval.mcpServer} account={approval.mcpAccount} action="run" />
@@ -2065,7 +2066,7 @@ function ManageTasksCard({
             {match.join("; ")}
             {s.max_tasks ? (
               <span className="text-[var(--color-card-text-muted)]">
-        {rich("(refused above {0} matches)", s.max_tasks)}
+        {s.max_tasks === 1 ? tr("(refused above 1 match)") : tr("(refused above {0} matches)", [s.max_tasks])}
       </span>
             ) : null}
           </div>

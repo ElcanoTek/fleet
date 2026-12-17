@@ -41,6 +41,11 @@ type DoctorReport = {
   checks: DoctorCheck[];
 };
 
+/** "1 failing" / "3 failing": the noun agrees with the count ("1 fallo"). */
+function failingText(n: number): string {
+  return n === 1 ? tr("1 failing") : tr("{0} failing", [n]);
+}
+
 // formatGeneratedAt renders the report's timestamp in the operator's locale so
 // a report kept on screen after a failed re-run is visibly the OLD one.
 function formatGeneratedAt(iso: string): string {
@@ -120,8 +125,8 @@ export default function AdminDoctorPage() {
         <div className="mb-3 flex flex-wrap items-center gap-2">
           <h3 className="m-0 text-[0.98rem] font-semibold text-[var(--color-text-primary)]">{tr("Server health")}</h3>
           {report ? (
-            <ConnBadge variant={report.healthy ? "success" : "warn"} title={tr("{0} failing / {1} warnings", [report.summary.fail, report.summary.warn])}>
-              {report.healthy ? tr("healthy") : tr("{0} failing", [report.summary.fail])}
+            <ConnBadge variant={report.healthy ? "success" : "warn"} title={`${failingText(report.summary.fail)} / ${tr(report.summary.warn === 1 ? "{0} warning" : "{0} warnings", [report.summary.warn])}`}>
+              {report.healthy ? tr("healthy") : failingText(report.summary.fail)}
             </ConnBadge>
           ) : null}
           {report ? (
@@ -182,8 +187,12 @@ export default function AdminDoctorPage() {
             {attention.length > 0 ? (
               <NoticeBanner tone={report.healthy ? "warning" : "danger"} data-testid="doctor-attention">
                 {report.summary.fail > 0
-                  ? tr("{0} check(s) failing — run “sudo fleet doctor” on the box to repair.", [report.summary.fail])
-                  : tr("{0} warning(s) — review below.", [report.summary.warn])}
+                  ? report.summary.fail === 1
+                    ? tr("1 check failing — run “sudo fleet doctor” on the box to repair.")
+                    : tr("{0} checks failing — run “sudo fleet doctor” on the box to repair.", [report.summary.fail])
+                  : report.summary.warn === 1
+                    ? tr("1 warning — review below.")
+                    : tr("{0} warnings — review below.", [report.summary.warn])}
               </NoticeBanner>
             ) : null}
             <ul className="m-0 mt-2 grid list-none gap-0 p-0">

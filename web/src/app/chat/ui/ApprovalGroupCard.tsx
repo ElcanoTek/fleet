@@ -269,7 +269,7 @@ export function ApprovalGroupCard({
       if (data.resume === true) onResumeExpected?.(anyExecuting);
       if (failures.length > 0) {
         setSubmitError(
-          tr("{0} not decided ({1}).", [failures.length === 1 ? tr("One action was") : tr("{0} actions were", [failures.length]), failures.join("; ")]),
+          tr(failures.length === 1 ? "One action was not decided ({1})." : "{0} actions were not decided ({1}).", [failures.length, failures.join("; ")]),
         );
       }
     } catch (err) {
@@ -293,7 +293,7 @@ export function ApprovalGroupCard({
       <div className="mb-2 flex min-w-0 items-center gap-2">
         <span aria-hidden>🛠️</span>
         <span data-testid="approval-group-title" className="min-w-0 break-words font-medium">
-        {rich("{0} actions to approve", approvals.length)}
+        {approvals.length === 1 ? tr("1 action to approve") : tr("{0} actions to approve", [approvals.length])}
       </span>
       </div>
 

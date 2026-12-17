@@ -118,6 +118,7 @@ export function FileUpload({
       }
       setLimitError(
         overflow > 0
+          // never-one: maxFiles is DEFAULT_MAX_FILES (10); no caller sets another.
           ? tr(overflow === 1 ? "Up to {0} files per task — {1} file was not added." : "Up to {0} files per task — {1} files were not added.", [maxFiles, overflow])
           : "",
       );
@@ -195,6 +196,7 @@ export function FileUpload({
           {tr("Attach files")}
         </button>
         <span className="file-attach-hint">
+        {/* never-one: maxFiles is DEFAULT_MAX_FILES (10); no caller sets another. */}
         {rich("or drag anywhere onto this dialog — {0} per file, up to {1} files", formatFileSize(maxFileBytes, 0), maxFiles)}
       </span>
         <input

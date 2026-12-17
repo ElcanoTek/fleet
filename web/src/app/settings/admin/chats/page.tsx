@@ -228,6 +228,7 @@ function Overview({ version, onOpen }: { version: number; onOpen: (id: string) =
             />
             {overview.people_truncated ? (
               <p className="mb-0 mt-3 text-[0.78rem] text-[var(--color-text-muted)]" role="status" data-testid="admin-people-truncated">
+                {/* never-one: the list is cut only past the server's cap, AdminOverviewPeopleLimit (2000). */}
                 {tr("Only the first {0} people are listed; the counts above cover everyone. Search or shorten the period to find the rest.", [overview.people.length])}
               </p>
             ) : null}
@@ -344,7 +345,7 @@ function PeopleList({
                       ? p.chats === 1
                         ? tr("1 chat · active {0}", [formatAgo(p.last_active)])
                         : tr("{0} chats · active {1}", [p.chats, formatAgo(p.last_active)])
-                      : tr("{0} of {1} chats · active {2}", [shown, p.chats, formatAgo(p.last_active)])}
+                      : tr(p.chats === 1 ? "{0} of 1 chat · active {2}" : "{0} of {1} chats · active {2}", [shown, p.chats, formatAgo(p.last_active)])}
                   </span>
                   {p.attention > 0 ? <ConnBadge variant="warn">{p.attention === 1 ? tr("1 needs attention") : tr("{0} need attention", [p.attention])}</ConnBadge> : null}
                   {p.running > 0 ? <ConnBadge variant="success">{tr("{0} running", [p.running])}</ConnBadge> : null}

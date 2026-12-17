@@ -485,6 +485,18 @@ function MonthlyAllowanceBanner() {
   );
 }
 
+// A row's frustration signals: one label per count, each agreeing with it
+// ("1 dificultad", "2 dificultades").
+function signalsText(frustrated: number, struggles: number, upgrades: number, long: boolean): string {
+  return [
+    frustrated === 1 ? tr("1 frustrated") : tr("{0} frustrated", [frustrated]),
+    struggles === 1 ? tr("1 struggle") : tr("{0} struggles", [struggles]),
+    long
+      ? upgrades === 1 ? tr("1 model upgrade") : tr("{0} model upgrades", [upgrades])
+      : upgrades === 1 ? tr("1 upgrade") : tr("{0} upgrades", [upgrades]),
+  ].join(" · ");
+}
+
 const MODEL_RANGES = [
   { value: 7, label: tr("Last 7 days") },
   { value: 30, label: tr("Last 30 days") },
@@ -622,14 +634,14 @@ function ModelUsageTab() {
           </div>
           <div className="mt-2 flex items-baseline gap-3">
             <span className="font-[family-name:var(--font-code)] text-[1.4rem] font-bold text-[var(--color-text-primary)]">
-        {rich("{0} tokens", fmtTokens(includedTokens))}
+        {includedTokens === 1 ? tr("1 token") : tr("{0} tokens", [fmtTokens(includedTokens)])}
       </span>
             <span className="text-[0.82rem] text-[var(--color-text-secondary)]">
         {rich("({0}% of workspace volume)", formatFixed(includedPct, 1))}
       </span>
           </div>
           <p className="mt-1 text-[0.78rem] text-[var(--color-text-secondary)]">
-        {rich("{0} · {1} chat turns & task iterations absorbed at no direct cost", tr(includedBuckets.length === 1 ? "{0} model" : "{0} models", [includedBuckets.length]), plain.format(includedRuns))}
+        {tr(includedRuns === 1 ? "{0} · 1 chat turn or task iteration absorbed at no direct cost" : "{0} · {1} chat turns & task iterations absorbed at no direct cost", [tr(includedBuckets.length === 1 ? "{0} model" : "{0} models", [includedBuckets.length]), plain.format(includedRuns)])}
       </p>
         </Card>
 
@@ -646,14 +658,14 @@ function ModelUsageTab() {
           </div>
           <div className="mt-2 flex items-baseline gap-3">
             <span className="font-[family-name:var(--font-code)] text-[1.4rem] font-bold text-[var(--color-text-primary)]">
-        {rich("{0} tokens", fmtTokens(billedTokens))}
+        {billedTokens === 1 ? tr("1 token") : tr("{0} tokens", [fmtTokens(billedTokens)])}
       </span>
             <span className="text-[0.82rem] text-[var(--color-text-secondary)]">
         {rich("({0}% of workspace volume)", formatFixed(billedPct, 1))}
       </span>
           </div>
           <p className="mt-1 text-[0.78rem] text-[var(--color-text-secondary)]">
-        {rich("{0} · {1} chat turns & task iterations on metered models", tr(billedBuckets.length === 1 ? "{0} model" : "{0} models", [billedBuckets.length]), plain.format(billedRuns))}
+        {tr(billedRuns === 1 ? "{0} · 1 chat turn or task iteration on metered models" : "{0} · {1} chat turns & task iterations on metered models", [tr(billedBuckets.length === 1 ? "{0} model" : "{0} models", [billedBuckets.length]), plain.format(billedRuns)])}
       </p>
         </Card>
       </div>
@@ -663,7 +675,9 @@ function ModelUsageTab() {
           className="-mt-2 mb-4 text-[0.78rem] text-[var(--color-text-secondary)]"
           data-testid="tier-unpriced-note"
         >
-          {rich("{0} tokens ({1}% of workspace volume) ran on models marked {2} in the table below, so neither card counts them.", fmtTokens(unpricedTokens), formatFixed(unpricedPct, 1), <strong>{tr("No price data")}</strong>)}
+          {unpricedTokens === 1
+            ? rich("1 token ({1}% of workspace volume) ran on a model marked {2} in the table below, so neither card counts it.", fmtTokens(unpricedTokens), formatFixed(unpricedPct, 1), <strong>{tr("No price data")}</strong>)
+            : rich("{0} tokens ({1}% of workspace volume) ran on models marked {2} in the table below, so neither card counts them.", fmtTokens(unpricedTokens), formatFixed(unpricedPct, 1), <strong>{tr("No price data")}</strong>)}
         </p>
       ) : null}
 
@@ -711,6 +725,7 @@ function ModelUsageTab() {
       ) : buckets.length === 0 ? (
         <div className="empty-state" data-testid="model-usage-empty">
           <p>
+        {/* never-one: the range is one of MODEL_RANGES (7, 30, 90 days). */}
         {rich("No model usage recorded in the last {0} days.", rangeDays)}
       </p>
         </div>
@@ -1117,13 +1132,13 @@ function OutliersAndFrictionTab() {
                     </TableCell>
                     <TableCell
                       className="num text-right text-[0.75rem] tabular-nums"
-                      title={tr("{0} frustrated · {1} struggles · {2} model upgrades", [c.frustrated_messages, c.struggle_signals, c.advanced_switches])}
+                      title={signalsText(c.frustrated_messages, c.struggle_signals, c.advanced_switches, true)}
                     >
                       {c.frustrated_messages +
                         c.struggle_signals +
                         c.advanced_switches >
                       0
-                        ? tr(c.advanced_switches === 1 ? "{0} frustrated · {1} struggles · {2} upgrade" : "{0} frustrated · {1} struggles · {2} upgrades", [c.frustrated_messages, c.struggle_signals, c.advanced_switches])
+                        ? signalsText(c.frustrated_messages, c.struggle_signals, c.advanced_switches, false)
                         : "—"}
                     </TableCell>
                     <TableCell className="num text-right tabular-nums">{formatCredits(c.cost_usd)}</TableCell>

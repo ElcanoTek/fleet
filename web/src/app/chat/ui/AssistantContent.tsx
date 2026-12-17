@@ -1,4 +1,3 @@
-import { rich } from "@/app/lib/i18n/rich";
 import { t as tr } from "@/app/lib/i18n";
 import { getLanguage } from "@/app/lib/i18n";
 // Assistant markdown renderer, extracted verbatim from chat-experience.tsx
@@ -721,7 +720,7 @@ function InlineHtmlPreview({
           <span className="thinking-dot" />
         </span>
         <span>
-        {rich("Building HTML preview ({0} chars so far)…", html.length.toLocaleString(getLanguage()))}
+        {html.length === 1 ? tr("Building HTML preview (1 char so far)…") : tr("Building HTML preview ({0} chars so far)…", [html.length.toLocaleString(getLanguage())])}
       </span>
       </div>
     );

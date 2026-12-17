@@ -891,6 +891,7 @@ function AddShortcut({
           type="button"
           disabled={disabled}
           data-testid="sidebar-add-shortcut"
+          // never-one: MAX_ITEMS is 60.
           title={disabled ? tr("The sidebar is full ({0} items).", [MAX_ITEMS]) : undefined}
           className={ADD_BUTTON}
         >

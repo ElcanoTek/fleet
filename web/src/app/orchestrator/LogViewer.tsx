@@ -731,7 +731,7 @@ function LiveTaskView({
             >
               <span className="live-progress-copy">
                 <span className="live-progress-meta">
-        {rich("Progress · {0}/{1} done", checklist.summary.done, checklist.summary.total)}
+        {tr(checklist.summary.done === 1 ? "Progress · 1/{1} done" : "Progress · {0}/{1} done", [checklist.summary.done, checklist.summary.total])}
       </span>
                 <span className="live-progress-active">
                   {checklist.activeTask || tr("Plan complete")}
@@ -1261,8 +1261,8 @@ function SLADetail({ task }: { task: Task }) {
   const pct = expected > 0 ? Math.min((actualMin / expected) * 100, 200) : 0;
   const label =
     actualSecs > 0
-      ? tr("{0}m / {1}m expected", [formatFixed(actualMin, 1), expected])
-      : tr("{0}m expected (not yet complete)", [expected]);
+      ? tr(expected === 1 ? "{0}m / 1m expected" : "{0}m / {1}m expected", [formatFixed(actualMin, 1), expected])
+      : expected === 1 ? tr("1m expected (not yet complete)") : tr("{0}m expected (not yet complete)", [expected]);
 
   return (
     <div className="sla-detail" data-testid="sla-detail" data-sla-tone={tone}>

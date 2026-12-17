@@ -42,7 +42,7 @@ export function BulkBar({
     <div className={railCollapsed ? "sm:hidden" : ""}>
       <div className="mb-1.5 flex items-center gap-2 rounded-[var(--radius-md)] border border-[var(--color-border-strong)] bg-[var(--color-surface-2)] py-[0.4rem] pl-[0.65rem] pr-[0.3rem] motion-safe:animate-pop-up">
         <span className="min-w-0 flex-1 text-[0.8rem] font-medium tabular-nums text-[var(--color-text-primary)]">
-          {rich("{0} selected", selectedIds.size)}
+          {selectedIds.size === 1 ? tr("1 selected") : tr("{0} selected", [selectedIds.size])}
         </span>
         <div className="flex items-center gap-[0.15rem]">
           <button
@@ -110,6 +110,7 @@ export function BulkBar({
       </div>
       {largeSelection ? (
         <p className="mb-1.5 text-[0.6875rem] text-[var(--color-danger)]">
+          {/* never-one: shown past 50 selected. */}
           {rich("Selecting {0} conversations — large bulk deletes are permanent.", selectedIds.size)}
         </p>
       ) : null}

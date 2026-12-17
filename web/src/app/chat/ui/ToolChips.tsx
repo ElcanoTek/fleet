@@ -965,7 +965,7 @@ function TaskTrackerResult({ result }: { result: Record<string, unknown> }) {
       </span>
         {done ? (
           <span style={{ color: "var(--color-success)" }}>
-        {rich("✓ {0} done", done)}
+        {done === 1 ? tr("✓ 1 done") : tr("✓ {0} done", [done])}
       </span>
         ) : null}
         {inProgress ? (
@@ -974,7 +974,7 @@ function TaskTrackerResult({ result }: { result: Record<string, unknown> }) {
       </span>
         ) : null}
         {todo ? <span>
-        {rich("○ {0} todo", todo)}
+        {todo === 1 ? tr("○ 1 todo") : tr("○ {0} todo", [todo])}
       </span> : null}
       </div>
       {tasks.length > 0 ? <TaskList tasks={tasks} /> : null}

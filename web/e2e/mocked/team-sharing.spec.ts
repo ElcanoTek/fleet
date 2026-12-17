@@ -101,7 +101,7 @@ test("the Share dialog holds both audiences and only offers the team inside a te
   // Project chats live under their project in the rail, collapsed by default.
   const expandProject = async (name: string, chats: number) => {
     await rail
-      .getByRole("button", { name: `Project ${name} (${chats} chats)` })
+      .getByRole("button", { name: chats === 1 ? `Project ${name} (1 chat)` : `Project ${name} (${chats} chats)` })
       .click();
   };
   const openShare = async (title: string) => {

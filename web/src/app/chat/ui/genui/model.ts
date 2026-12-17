@@ -606,8 +606,8 @@ export function checkField(c: Component, v: unknown): string {
   switch (c.type) {
     case "text_input": {
       const s = String(v);
-      if (typeof c.min_length === "number" && s.length < c.min_length) return tr("At least {0} characters", [c.min_length]);
-      if (typeof c.max_length === "number" && s.length > c.max_length) return tr("At most {0} characters", [c.max_length]);
+      if (typeof c.min_length === "number" && s.length < c.min_length) return c.min_length === 1 ? tr("At least 1 character") : tr("At least {0} characters", [c.min_length]);
+      if (typeof c.max_length === "number" && s.length > c.max_length) return c.max_length === 1 ? tr("At most 1 character") : tr("At most {0} characters", [c.max_length]);
       if (c.format === "email" && !EMAIL_RE.test(s.trim())) return tr("Enter an email address");
       if (c.format === "url" && !isWebUrl(s.trim())) return tr("Enter a URL (https://…)");
       return "";
@@ -631,13 +631,13 @@ export function checkField(c: Component, v: unknown): string {
       return "";
     }
     case "multi_select":
-      if (typeof c.max_items === "number" && Array.isArray(v) && v.length > c.max_items) return tr("At most {0} items", [c.max_items]);
+      if (typeof c.max_items === "number" && Array.isArray(v) && v.length > c.max_items) return c.max_items === 1 ? tr("At most 1 item") : tr("At most {0} items", [c.max_items]);
       return "";
     case "list_input": {
       // The protocol cap applies even when the card sets no max_items: a
       // paste must not become an unbounded user turn.
       const cap = Math.min(typeof c.max_items === "number" ? c.max_items : MAX_LIST_ITEMS, MAX_LIST_ITEMS);
-      if (Array.isArray(v) && v.length > cap) return tr("At most {0} items", [cap.toLocaleString(getLanguage())]);
+      if (Array.isArray(v) && v.length > cap) return cap === 1 ? tr("At most 1 item") : tr("At most {0} items", [cap.toLocaleString(getLanguage())]);
       return "";
     }
     case "date":

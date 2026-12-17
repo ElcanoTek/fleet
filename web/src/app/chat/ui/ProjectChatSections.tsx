@@ -11,9 +11,9 @@ import { primaryButtonClass } from "./ProjectGettingStarted";
 import {
   fetchConversationOutputs,
   formatDay,
+  sharedFilesStopText,
   type ViewerBranch,
 } from "./teamSharing";
-import { plural } from "@/app/shared/lib/format";
 import { participantReplyStopsText, participantReplying, useRunningReplies } from "./runningReplies";
 
 // The project home's two chat lists (Fleet Projects sharing, decisions #18–
@@ -314,7 +314,7 @@ export function YourChatsSection({
         {chats.length > 0 ? <span className={countClass}>{chats.length}</span> : null}
         {teamName && chats.length > 0 ? (
           <span className="text-[0.74rem] text-[var(--color-text-muted)]">
-        {rich("{0} of {1} shared with {2}", sharedCount, chats.length, teamName)}
+        {rich(sharedCount === 1 ? "1 of {1} shared with {2}" : "{0} of {1} shared with {2}", sharedCount, chats.length, teamName)}
       </span>
         ) : null}
         <span className="flex-1" />
@@ -431,7 +431,7 @@ export function YourChatsSection({
               : unshare.files === undefined
                 ? tr("Its shared files will stop being shared too.")
                 : unshare.files > 0
-                  ? tr("{0} will stop being shared too.", [plural(unshare.files, "shared file", "shared files")])
+                  ? sharedFilesStopText(unshare.files)
                   : tr("It has no shared files."))}
       </p>
           <p className="m-0">

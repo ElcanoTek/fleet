@@ -1,6 +1,6 @@
 import { rich } from "@/app/lib/i18n/rich";
 import { getLanguage } from "@/app/lib/i18n";
-import { t as tr } from "@/app/lib/i18n";
+import { formatNumber, t as tr } from "@/app/lib/i18n";
 // Small presentational chips and badges extracted from chat-experience.tsx
 // (slice 4 of #169). These are the glanceable, self-contained bits of chrome
 // the chat surface scatters around the transcript and composer — model-row
@@ -172,7 +172,7 @@ export function TurnSummaryChip({
   }
   const tokens = summary.promptTokens + summary.completionTokens;
   if (tokens > 0) parts.push(<span key="tokens">
-        {rich("{0} tokens", formatTokens(tokens))}
+        {tokens === 1 ? tr("1 token") : tr("{0} tokens", [formatTokens(tokens)])}
       </span>);
   const pct = cachedPercent(summary);
   if (pct !== null) parts.push(<span key="cached">
@@ -281,7 +281,9 @@ export function SummaryBanner({
               onClick={onToggleExpand}
               aria-expanded={summaryExpanded}
             >
-              {summaryExpanded ? tr("Collapse earlier {0}", [plural(collapsedRangeCount, "turn")]) : tr("Show earlier {0}", [plural(collapsedRangeCount, "turn")])}
+              {summaryExpanded
+                ? collapsedRangeCount === 1 ? tr("Collapse 1 earlier turn") : tr("Collapse {0} earlier turns", [formatNumber(collapsedRangeCount)])
+                : collapsedRangeCount === 1 ? tr("Show 1 earlier turn") : tr("Show {0} earlier turns", [formatNumber(collapsedRangeCount)])}
             </button>
           ) : null}
           {onResummarize ? (

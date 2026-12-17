@@ -969,7 +969,7 @@ export function ConversationSidebar({
             <button
               type="button"
               aria-expanded={expanded}
-              aria-label={tr("Project {0} ({1} chats)", [project.name, chats.length])}
+              aria-label={chats.length === 1 ? tr("Project {0} (1 chat)", [project.name]) : tr("Project {0} ({1} chats)", [project.name, chats.length])}
               title={expanded ? tr("Hide this project's chats") : tr("Show this project's chats")}
               data-testid="project-fold"
               className="hit-area-touch group/fold relative ml-1 inline-flex size-7 shrink-0 items-center justify-center rounded-md transition hover:bg-[var(--rail-hover)] focus-visible:outline-none focus-visible:shadow-[var(--focus-ring)]"
@@ -1168,6 +1168,7 @@ export function ConversationSidebar({
               className="mt-0.5 inline-flex min-h-8 items-center rounded-md px-2.5 text-[0.8rem] text-[var(--color-link)] transition hover:bg-[var(--rail-hover)] focus-visible:outline-none focus-visible:shadow-[var(--focus-ring)] any-pointer-coarse:min-h-11"
               onClick={() => setShowAllProjects(!allProjectsShown)}
             >
+              {/* never-one: shown past PROJECTS_SHOWN (8) projects. */}
               {allProjectsShown ? tr("Show fewer") : tr("All {0} projects", [projectTree.length])}
             </button>
           ) : null}

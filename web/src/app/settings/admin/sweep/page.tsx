@@ -245,14 +245,12 @@ export default function AdminSweepPage() {
           totalPinned += res.results.filter((r) => r.note_pinned).length;
         }
       }
-      const msg =
-        totalFailed > 0
-          ? tr("Paused {0} item(s) ({1} failed, {2} note(s) pinned).", [
-              totalPaused,
-              totalFailed,
-              totalPinned,
-            ])
-          : tr("Paused {0} item(s) ({1} note(s) pinned).", [totalPaused, totalPinned]);
+      // A sentence per count, each agreeing with its own.
+      const msg = [
+        totalPaused === 1 ? tr("Paused 1 item.") : tr("Paused {0} items.", [totalPaused]),
+        totalFailed === 0 ? "" : totalFailed === 1 ? tr("1 could not be paused.") : tr("{0} could not be paused.", [totalFailed]),
+        totalPinned === 0 ? "" : totalPinned === 1 ? tr("Pinned 1 note.") : tr("Pinned {0} notes.", [totalPinned]),
+      ].filter(Boolean).join(" ");
       setPauseFeedback({ text: msg, error: totalFailed > 0 });
       setSelected(new Set());
       reloadSweep();
@@ -360,6 +358,7 @@ export default function AdminSweepPage() {
           ) : candidates.length === 0 ? (
             <div className="rounded-md border border-[var(--color-border)] bg-[var(--color-surface-1)] p-4">
               <p className="m-0 text-sm text-[var(--color-text-muted)]">
+                {/* never-one: the window is 7, 14 or 30 days. */}
                 {tr(
                   "No dead, failing, or high-burn patrols or recurring tasks found in the last {0} days.",
                   [days],
@@ -601,7 +600,7 @@ export default function AdminSweepPage() {
 
       {selectedCandidates.length > 0 ? (
         <SetSection
-          title={tr("Pause {0} selected item(s)", [selectedCandidates.length])}
+          title={selectedCandidates.length === 1 ? tr("Pause 1 selected item") : tr("Pause {0} selected items", [selectedCandidates.length])}
           intro={tr(
             "Every pause is recorded in the admin audit log. For patrols, you can pin a polite note above the user's chat explaining the pause and reminding them about credits and usage limits.",
           )}
@@ -658,7 +657,7 @@ export default function AdminSweepPage() {
               >
                 {pausing
                   ? tr("Pausing…")
-                  : tr("Pause {0} selected", [selectedCandidates.length])}
+                  : selectedCandidates.length === 1 ? tr("Pause 1 selected") : tr("Pause {0} selected", [selectedCandidates.length])}
               </Button>
               <Button type="button" variant="ghost" size="sm" onClick={clearSelection}>
                 {tr("Cancel")}

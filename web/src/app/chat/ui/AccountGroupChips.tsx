@@ -57,6 +57,7 @@ function chipNote(
   }
   if (block?.reason === "cap") {
     notes.push(
+      // never-one: {1} is MAX_ACCOUNTS_PER_CONNECTOR (6).
       tr("This would put {0} past {1} accounts, the most one chat can use.", [
         name(block.server),
         MAX_ACCOUNTS_PER_CONNECTOR,

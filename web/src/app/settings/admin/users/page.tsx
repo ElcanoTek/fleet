@@ -139,6 +139,11 @@ const opsScopeOf = (u: AdminUser): OpsScope => {
   return LEGACY_OPS_SCOPE[u.ops_center_role ?? ""] ?? "none";
 };
 
+/** "1 admin" / "3 admin": the noun agrees with its count ("1 administrador"). */
+function adminCountText(n: number): string {
+  return n === 1 ? tr("1 admin") : tr("{0} admin", [n]);
+}
+
 function PermissionFields({
   role,
   opsScope,
@@ -1124,9 +1129,13 @@ export default function AdminUsersPage() {
             </p>
           ) : null}
           <p className="mb-2 text-[0.72rem] text-[var(--color-text-muted)]">
-        {rich("{0} · {1} admin · {2}", filtersActive
-              ? tr(allRows.length === 1 ? "{0} of {1} account" : "{0} of {1} accounts", [rows.length, allRows.length])
-              : tr(rows.length === 1 ? "{0} account" : "{0} accounts", [rows.length]), allRows.filter((r) => r.account?.role === "admin").length, tr(teams.length === 1 ? "{0} team" : "{0} teams", [teams.length]))}
+        {[
+          filtersActive
+            ? tr(allRows.length === 1 ? "{0} of {1} account" : "{0} of {1} accounts", [rows.length, allRows.length])
+            : tr(rows.length === 1 ? "{0} account" : "{0} accounts", [rows.length]),
+          adminCountText(allRows.filter((r) => r.account?.role === "admin").length),
+          tr(teams.length === 1 ? "{0} team" : "{0} teams", [teams.length]),
+        ].join(" · ")}
       </p>
 
           <Table

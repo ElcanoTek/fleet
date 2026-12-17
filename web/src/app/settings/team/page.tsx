@@ -1,5 +1,5 @@
 import { rich } from "@/app/lib/i18n/rich";
-import { t as tr } from "@/app/lib/i18n";
+import { formatNumber, t as tr } from "@/app/lib/i18n";
 // Settings → Team (#1157) — the member-facing half of team membership.
 //
 // Teams were writable only from Settings → Admin → Users, so on a box whose
@@ -41,7 +41,6 @@ import { errorMessage } from "@/app/shared/lib/errorMessage";
 import { useCancellableFetch } from "@/app/shared/hooks/useCancellableFetch";
 import { invalidateMe } from "@/app/shared/lib/account";
 import { redirectToLogin } from "@/app/settings/lib/getGated";
-import { plural } from "@/app/shared/lib/format";
 
 export type Me = {
   email: string;
@@ -307,12 +306,15 @@ function LeaveTeamConfirm({
   onCancel: () => void;
   onConfirm: () => void;
 }) {
-  const projects =
+  // One sentence per count, so its noun agrees ("1 proyecto compartido").
+  const loseProjects =
     sharedProjects === undefined
-      ? tr("any project shared with it")
+      ? tr("You’ll lose access to any project shared with it.")
       : sharedProjects === 0
-        ? tr("any project shared with it (there are none right now)")
-        : plural(sharedProjects, "team-shared project");
+        ? tr("You’ll lose access to any project shared with it (there are none right now).")
+        : sharedProjects === 1
+          ? tr("You’ll lose access to 1 team-shared project.")
+          : tr("You’ll lose access to {0} team-shared projects.", [formatNumber(sharedProjects)]);
   return (
     <DialogShell
       label={tr("Leave {0}?", [team])}
@@ -327,7 +329,7 @@ function LeaveTeamConfirm({
       <div id="leave-team-body">
       <ul className="mb-4 grid list-disc gap-[0.35rem] pl-[1.1rem] text-[0.85rem] leading-[1.55] text-[var(--color-text-secondary)]">
         <li>
-        {rich("You’ll lose access to {0}.", projects)}
+        {loseProjects}
       </li>
         {sharedChats === undefined || sharedChats > 0 ? (
           <li>

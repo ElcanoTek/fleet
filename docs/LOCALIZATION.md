@@ -178,6 +178,41 @@ zone's canonical name or a wall clock's digits, carries a
 `// machine-format: <reason>` comment on its line or just above it; the
 check also fails on such a marker with no formatter under it.
 
+A count decides the words around it in Spanish and Portuguese: the noun, its
+article and adjectives, the participle and the verb ("1 chat compartido
+pasará", "2 chats compartidos pasarán"). English often shows only the noun's
+"s", so a message written once for every count reads wrong at 1 or at 2
+("2 chats compartidos pasará a Solo tú"). Choose the whole message by its
+count, with the literal 1 in the one-form (`n === 1 ? t("1 shared chat will
+become Only you") : t("{0} shared chats will become Only you",
+[formatNumber(n)])`). A sentence with two counts has a message for each
+combination, or splits into labels joined with `" · "`, so each count picks
+its own words. `plural()` (`shared/lib/format`) writes a counted noun ("1
+chat", "2 chats") as a label: put it alone or between separators, never into
+a sentence whose other words would have to agree with it. A list fills a
+plural message ("At minutes {0} of every hour", "on the {0} of each month"),
+and one o'clock takes the singular article ("a la 01:30", "à 01:30"), so a
+time after "at" has a message for hour 1, and each time in a list carries
+its own ("a la 01:05 y a las 13:05"). The check fails on a message whose
+English puts a placeholder before a plural noun (`"{0} files"`, `"of {1}
+chats"`, `"{0} people"`) unless that placeholder's count is compared with 1
+around the call: in a `?:` or `&&` around it or inside its message, an `if`
+around it, or an earlier `if (…) return` (or `throw`) in its blocks. The
+comparison has to name the count the placeholder shows (the same variable,
+property chain or element, through formatters and the variable it was set
+from), so `page === 1 ? t("{0} files", [n])` fails. It also fails on a
+one-form that still puts the placeholder before the plural noun; on
+`plural()` filling a placeholder that has words beside it; and on a
+translation that hedges a plural (`tarea(s)`, `cartão(ões)`). A count that
+is never 1 (a fixed option list, a constant, a branch past a threshold)
+carries a `// never-one: <reason>` comment (`{/* never-one: <reason> */}` in
+JSX) on the call's line or just above it; the check also fails on such a
+marker with no counted message under it. The check reads the source, not values: a
+count that arrives through a function's return, a helper that calls
+`plural()` for its caller, and a participle that only Spanish and Portuguese
+show (`"{0} selected"`, "{0} seleccionados") are not caught, so pin those
+with a test at 1 and at 2.
+
 Go's `TestCoreMetadataLocalizations`
 covers the built-in catalog, skills and default bundle. When HTTP errors
 change, run `cd web && npm run gen:localizations` to regenerate the known

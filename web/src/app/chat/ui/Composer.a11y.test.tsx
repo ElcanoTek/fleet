@@ -646,7 +646,7 @@ describe("Composer — tools popover search and grouping", () => {
     fireEvent.change(search, { target: { value: "clone" } });
     expect(screen.getByTestId("chat-tools-row-ix")).toHaveTextContent("↳ ix_clone_deal");
     expect(screen.getByTestId("chat-mcp-all-actions")).toHaveTextContent("1 result · 2 on");
-    expect(screen.getByRole("button", { name: "All 1 on" })).toHaveAttribute("title", "Applies to 1 connection shown");
+    expect(screen.getByRole("button", { name: "Turn it on" })).toHaveAttribute("title", "Applies to 1 connection shown");
   });
 
   it("admins get Set up › which opens the library on that connection", () => {

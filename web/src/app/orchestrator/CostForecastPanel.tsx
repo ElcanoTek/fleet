@@ -24,6 +24,7 @@ export function CostForecastPanel({ forecast }: { forecast: CostForecast }) {
         <dd>{forecast.model}</dd>
         <dt>{tr("Estimated prompt")}</dt>
         <dd>
+          {/* never-one: a prompt with the system prompt and tools is thousands of tokens. */}
           {tr("{0} tokens (system {1} + tools {2})", [forecast.estimated_prompt_tokens.toLocaleString(getLanguage()), forecast.system_prompt_tokens.toLocaleString(getLanguage()), forecast.tool_definitions_tokens.toLocaleString(getLanguage())])}
         </dd>
         <dt>{tr("Max iterations")}</dt>

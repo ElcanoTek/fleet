@@ -275,7 +275,10 @@ export function summarizeValue(v: unknown): string {
     if (Array.isArray(o.include) || Array.isArray(o.exclude)) {
       const inc = Array.isArray(o.include) ? o.include.length : 0;
       const exc = Array.isArray(o.exclude) ? o.exclude.length : 0;
-      return tr("{0} included · {1} excluded", [inc, exc]);
+      return [
+        inc === 1 ? tr("1 included") : tr("{0} included", [inc]),
+        exc === 1 ? tr("1 excluded") : tr("{0} excluded", [exc]),
+      ].join(" · ");
     }
   }
   return "…";

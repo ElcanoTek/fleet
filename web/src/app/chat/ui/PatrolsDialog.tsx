@@ -132,6 +132,11 @@ export function formatRunOnce(seconds: number, deadlineSec?: number): string {
   const at = new Date(deadlineSec ? deadlineSec * 1000 : Date.now() + seconds * 1000);
   const time = at.toLocaleTimeString(getLanguage(), { hour: "numeric", minute: "2-digit" });
   const sameDay = at.toDateString() === new Date().toDateString();
+  // One o'clock takes the singular article in Spanish and Portuguese ("hoy a
+  // la 1:05", "hoje à 1:05"), every other hour the plural ("a las 13:05").
+  // English reads the same either way, and the catalog keys messages by
+  // their English, so one o'clock's message shows the time as {1}.
+  if (sameDay && at.getHours() === 1) return tr("Runs once · today at {1}", ["", time]);
   return sameDay
     ? tr("Runs once · today at {0}", [time])
     : tr("Runs once · {0}", [

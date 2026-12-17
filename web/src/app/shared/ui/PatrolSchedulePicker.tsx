@@ -253,6 +253,7 @@ export function PatrolSchedulePicker({
             >
               {MINUTE_INTERVAL_OPTIONS.map((mins) => (
                 <NativeSelectOption key={mins} value={mins}>
+                  {/* never-one: MINUTE_INTERVAL_OPTIONS are 5 to 30. */}
                   {tr("Every {0} minutes", [mins])}
                 </NativeSelectOption>
               ))}

@@ -38,13 +38,32 @@ export function narrowedApproveLabel(approved: number, total: number, whole = tr
 
 /** "3 of 5 selected": the live count shown above the rows. */
 export function selectedCountText(approved: number, total: number): string {
-  return tr("{0} of {1} selected", [approved, total]);
+  return approved === 1 ? tr("1 of {1} selected", [approved, total]) : tr("{0} of {1} selected", [approved, total]);
 }
 
 /** A settled card's line for a narrowed approval: "Approved 3 of 5 · 2 left out". */
 export function narrowedSummary(n: ApprovalNarrowed): string {
-  const left = n.staged.length - n.approved.length;
-  return tr("Approved {0} of {1} · {2} left out", [n.approved.length, n.staged.length, left]);
+  // Two counts, two labels: each participle agrees with its own count.
+  const approved = n.approved.length;
+  const left = n.staged.length - approved;
+  return [
+    approved === 1 ? tr("Approved 1 of {1}", [approved, n.staged.length]) : tr("Approved {0} of {1}", [approved, n.staged.length]),
+    left === 1 ? tr("1 left out") : tr("{0} left out", [left]),
+  ].join(" · ");
+}
+
+/** The pending card's scope line for a narrowed call: "Covers only the 3
+ * selected; 2 left out of the call." Each count picks its own form, so the
+ * Spanish and Portuguese articles, participles and verbs agree with it. */
+export function coversOnlyText(approved: number, left: number): string {
+  if (approved === 1) {
+    return left === 1
+      ? tr("Covers only the 1 selected; 1 left out of the call.")
+      : tr("Covers only the 1 selected; {1} left out of the call.", [approved, left]);
+  }
+  return left === 1
+    ? tr("Covers only the {0} selected; 1 left out of the call.", [approved, left])
+    : tr("Covers only the {0} selected; {1} left out of the call.", [approved, left]);
 }
 
 /** The staged values a narrowed approval left out, as a set (for "Left out" rows). */

@@ -7205,7 +7205,7 @@ export function ChatExperience({
       }
       const cadenceDesc = input.cron
         ? tr("cron \"{0}\" (timezone \"{1}\"{2})", [input.cron, input.timezone || "UTC", input.title ? tr(", title \"{0}\"", [input.title]) : ""])
-        : tr("a one-shot timer in {0} seconds{1}", [input.durationSeconds ?? 1800, input.title ? tr(" (title \"{0}\")", [input.title]) : ""]);
+        : tr(input.durationSeconds === 1 ? "a one-shot timer in 1 second{1}" : "a one-shot timer in {0} seconds{1}", [input.durationSeconds ?? 1800, input.title ? tr(" (title \"{0}\")", [input.title]) : ""]);
       const synthesized = tr("{0}\n\nPlease also set up an in-chat patrol using `chat_patrol` ({1}) with those instructions so this chat keeps checking automatically.", [input.prompt, cadenceDesc]);
       await submitPrompt(synthesized);
       return true;

@@ -105,12 +105,35 @@ describe("Settings → Admin → Task sweep", () => {
 
     fireEvent.click(screen.getByTestId("admin-sweep-pause-selected"));
     await waitFor(() => {
-      expect(screen.getByText(/Paused 1 item\(s\) \(1 note\(s\) pinned\)/)).toBeTruthy();
+      expect(screen.getByText(/Paused 1 item\. Pinned 1 note\./)).toBeTruthy();
     });
 
     const pauseCall = fetchMock.mock.calls.find(
       (c) => String(c[0]).startsWith("/api/admin/sweep/pause") && c[1]?.method === "POST",
     );
     expect(pauseCall).toBeTruthy();
+  });
+
+  it("says nothing about notes when none was pinned", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockImplementation(async (url: string, init?: RequestInit) => {
+      if (String(url).startsWith("/api/admin/sweep/pause") && init?.method === "POST") {
+        return jsonResponse({
+          paused_count: 1,
+          failed_count: 0,
+          results: [{ kind: "patrol", id: REPORT.candidates[0].id, title: "Recurring Patrol", paused: true, note_pinned: false }],
+        });
+      }
+      if (String(url).startsWith("/api/admin/sweep")) return jsonResponse(REPORT);
+      return jsonResponse({}, 404);
+    }));
+
+    render(<AdminSweepPage />);
+    await waitFor(() => expect(screen.getByTestId("admin-sweep-table")).toBeTruthy());
+    fireEvent.click(screen.getByText("Select all flagged"));
+    await waitFor(() => expect(screen.getByTestId("admin-sweep-note")).toBeTruthy());
+    fireEvent.click(screen.getByTestId("admin-sweep-pause-selected"));
+
+    const feedback = await screen.findByText(/^Paused 1 item\.$/);
+    expect(feedback.textContent).not.toMatch(/Pinned/);
   });
 });

@@ -3100,7 +3100,7 @@ function ConnectionsPageInner() {
                 onClick={() => setCatalogOpen((v) => !v)}
                 className={btnClass({ sm: true, reveal: true })}
               >
-                {catalogOpen ? tr("Hide") : tr("Browse all {0}", [catalog.third_party.length])}
+                {catalogOpen ? tr("Hide") : catalog.third_party.length === 1 ? tr("Browse 1 connection") : tr("Browse all {0}", [catalog.third_party.length])}
               </button>
             </div>
             <p className="mb-0 mt-[0.35rem] text-[0.78rem] leading-[1.55] text-[var(--color-text-muted)]">
@@ -3362,7 +3362,7 @@ function ConnectionsPageInner() {
                       }
                       className={btnClass({ sm: true })}
                     >
-        {rich("Show more ({0} remaining)", remainingDirHits)}
+        {remainingDirHits === 1 ? tr("Show more (1 remaining)") : tr("Show more ({0} remaining)", [remainingDirHits])}
       </button>
                     {remainingDirHits > DIRECTORY_PAGE_SIZE ? (
                       <button
@@ -3389,6 +3389,7 @@ function ConnectionsPageInner() {
                           {tr("Explore by category")}
                         </h4>
                         <p className="mb-0 mt-0.5 text-[0.74rem] text-[var(--color-text-muted)]">
+        {/* never-one: categories.length > 1 here, and each category holds at least one connector. */}
         {rich("Browse {0} connectors across {1} categories.", thirdParty.length, categories.length)}
       </p>
                       </div>
@@ -3478,7 +3479,9 @@ function ConnectionsPageInner() {
             <div>
               <h3 className="m-0 text-[1rem] font-semibold">{tr("Included with your workspace")}</h3>
               <p className="mb-0 mt-1 text-[0.78rem] text-[var(--color-text-muted)]">
-        {rich("All {0} connections. Changes apply to your chats. Scheduled tasks keep the connections they were set up with.", catalog.bundled.length)}
+        {catalog.bundled.length === 1
+          ? tr("1 connection. Changes apply to your chats. Scheduled tasks keep the connections they were set up with.")
+          : tr("All {0} connections. Changes apply to your chats. Scheduled tasks keep the connections they were set up with.", [catalog.bundled.length])}
       </p>
             </div>
             <CloseButton label={tr("Close")} onClick={() => setBundledDialogOpen(false)} />

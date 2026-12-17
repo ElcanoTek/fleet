@@ -1,4 +1,3 @@
-import { rich } from "@/app/lib/i18n/rich";
 import { t as tr } from "@/app/lib/i18n";
 import { signOutAfter } from "@/app/shared/signOut";
 import { useEffect, useRef, useState } from "react";
@@ -636,7 +635,7 @@ function OrchestratorInner({
                     other tabs fetch once and carry their own Refresh button,
                     so the note is true only here. */}
                     <p className="refresh-note">
-                      {rich("Auto-refresh every {0} seconds", dashboard.refreshSeconds)}
+                      {dashboard.refreshSeconds === 1 ? tr("Auto-refresh every second") : tr("Auto-refresh every {0} seconds", [dashboard.refreshSeconds])}
                     </p>
                   </TabsContent>
                 </div>

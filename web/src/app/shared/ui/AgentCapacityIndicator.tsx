@@ -26,11 +26,17 @@ const DOT_CLASS: Record<CapacityTone, string> = {
   full: "bg-[var(--color-danger-strong)]",
 };
 
-/** The one-line status: what the button says and a screen reader announces. */
+/**
+ * The one-line status: what the button says and a screen reader announces.
+ * Each count picks its whole label, so "busy" and "free" agree with it in
+ * Spanish and Portuguese ("1 agente ocupado de 4", "2 de 4 agentes
+ * ocupados"), and a pool of one is not "all 1 agents".
+ */
 export function capacitySummary(c: AgentCapacity): string {
+  if (c.total === 1) return c.available <= 0 ? tr("The agent is busy") : tr("The agent is free");
   if (c.available <= 0) return tr("All {0} agents busy", [c.total]);
   if (c.in_use === 0) return tr("All {0} agents free", [c.total]);
-  return tr("{0} of {1} agents busy", [c.in_use, c.total]);
+  return c.in_use === 1 ? tr("1 of {1} agents busy", [c.in_use, c.total]) : tr("{0} of {1} agents busy", [c.in_use, c.total]);
 }
 
 export function AgentCapacityIndicator({ collapsed }: { collapsed: boolean }) {
@@ -78,7 +84,7 @@ export function AgentCapacityIndicator({ collapsed }: { collapsed: boolean }) {
               collapsed && "sm:sr-only",
             )}
           >
-            {tr("{0} free", [reading.available])}
+            {reading.available === 1 ? tr("1 free") : tr("{0} free", [reading.available])}
           </span>
           {collapsed ? (
             <span className="hidden shrink-0 tabular-nums text-[0.66rem] leading-none text-[var(--color-text-muted)] sm:inline">
@@ -130,10 +136,14 @@ function CapacityDetails({ reading, tone }: { reading: AgentCapacity; tone: Capa
       <p className="m-0 text-[0.78rem] leading-snug text-[var(--color-text-muted)]">
         {reservedForChat > 0
           ? tr(
-              "This workspace runs up to {0} agents at once, shared by chats and background tasks. Background tasks can use up to {1}; the rest are kept for chats.",
+              reading.total === 1
+                ? "This workspace runs 1 agent at a time, shared by chats and background tasks. Background tasks can use up to {1}; the rest are kept for chats."
+                : "This workspace runs up to {0} agents at once, shared by chats and background tasks. Background tasks can use up to {1}; the rest are kept for chats.",
               [reading.total, reading.scheduled_max],
             )
-          : tr("This workspace runs up to {0} agents at once, shared by chats and background tasks.", [reading.total])}
+          : reading.total === 1
+            ? tr("This workspace runs 1 agent at a time, shared by chats and background tasks.")
+            : tr("This workspace runs up to {0} agents at once, shared by chats and background tasks.", [reading.total])}
       </p>
       <p className="m-0 text-[0.78rem] leading-snug text-[var(--color-text-muted)]">
         {tone === "full"

@@ -59,7 +59,7 @@ describe("AdminDoctorPage", () => {
     render(<AdminDoctorPage />);
 
     const panel = await screen.findByTestId("doctor-panel");
-    expect(screen.getByTestId("doctor-attention")).toHaveTextContent("1 check(s) failing");
+    expect(screen.getByTestId("doctor-attention")).toHaveTextContent("1 check failing");
     expect(panel).toHaveTextContent("subuid range");
     expect(panel).toHaveTextContent("run on the box: sudo fleet doctor");
     expect(panel).toHaveTextContent("consider: sudo fleet cleanup");

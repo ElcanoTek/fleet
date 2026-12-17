@@ -1,5 +1,5 @@
 import { rich } from "@/app/lib/i18n/rich";
-import { t as tr } from "@/app/lib/i18n";
+import { formatNumber, t as tr } from "@/app/lib/i18n";
 import { useEffect, useId, useRef, useState } from "react";
 import { CloseButton } from "@/app/shared/ui/CloseButton";
 import { DialogShell } from "@/app/shared/ui/DialogShell";
@@ -11,7 +11,6 @@ import { useChatToast } from "./ChatToasts";
 import { LockGlyph } from "./ShareGlyphs";
 import { ProjectVisibilityChoice } from "./NewProjectDialog";
 import type { Project } from "./ProjectsModal";
-import { plural } from "@/app/shared/lib/format";
 
 // Project settings (B26–B31, decisions #48–#51). OWNER only: the gear on the
 // project home and the rail project menu are the two ways in, and both are
@@ -49,20 +48,36 @@ export type ProjectImpact = {
 export function makePrivateImpactText(impact: ProjectImpact | null): string {
   if (!impact)
     return tr("Shared chats will become Only you, and chats from teammates will move to their unfiled chats, where they can expire. We couldn’t count them.");
+  // Each clause is written whole for its count, so its verb, participle and
+  // pronoun agree with it in Spanish and Portuguese ("1 chat compartido
+  // pasará", "2 chats compartidos pasarán"), which English's "will become"
+  // does not show. A second count in a clause (the teammates the chats come
+  // from) is a counted noun of its own, which agrees on its own.
   const parts: string[] = [];
-  if (impact.team_shared_chats > 0)
+  const shared = impact.team_shared_chats;
+  if (shared > 0)
     parts.push(
-      tr("{0} will become Only you", [plural(impact.team_shared_chats, "shared chat", "shared chats")]),
+      shared === 1
+        ? tr("1 shared chat will become Only you")
+        : tr("{0} shared chats will become Only you", [formatNumber(shared)]),
     );
   const mates = impact.chats_from_teammates;
   const people = impact.teammates_with_chats;
-  if (typeof mates === "number" && mates > 0)
+  if (typeof mates === "number" && mates > 0) {
+    // Each count picks its own words: the chats' count the verb and pronoun
+    // ("se moverá" / "se moverán"), the teammates' count its noun. One chat
+    // comes from one teammate.
+    const known = typeof people === "number" && people > 0;
     parts.push(
-      tr("{0} from {1} will move to their unfiled chats, where they can expire", [plural(mates, "chat", "chats"), typeof people === "number" && people > 0
-          ? plural(people, "teammate", "teammates")
-          : tr("teammates")]),
+      mates === 1
+        ? tr("1 chat from 1 teammate will move to their unfiled chats, where it can expire")
+        : !known
+          ? tr("{0} chats from teammates will move to their unfiled chats, where they can expire", [formatNumber(mates)])
+          : people === 1
+            ? tr("{0} chats from 1 teammate will move to their unfiled chats, where they can expire", [formatNumber(mates)])
+            : tr("{0} chats from {1} teammates will move to their unfiled chats, where they can expire", [formatNumber(mates), formatNumber(people)]),
     );
-  else if (typeof mates !== "number")
+  } else if (typeof mates !== "number")
     // An older server, or a count it could not work out: say so rather than
     // letting a missing field read as "no teammates' chats move".
     parts.push(
@@ -83,11 +98,17 @@ export function deleteChatsText(impact: ProjectImpact | null): string {
   if (!impact || !Number.isFinite(impact.chats) || !Number.isFinite(impact.members))
     return tr("Every chat in it leaves the project and becomes temporary. They expire unless someone pins them.");
   if (impact.chats === 0) return tr("No chats are filed in it, so none become temporary.");
-  return tr("{0} from {1} leave the project and become temporary. They expire unless someone pins them.", [plural(impact.chats, "chat", "chats"), plural(
-    Math.max(impact.members, 1),
-    "person",
-    "people",
-  )]);
+  // The chats' count picks the verbs and pronouns ("sale", "salen"), the
+  // people's count its noun ("1 persona", "3 personas").
+  const people = Math.max(impact.members, 1);
+  if (impact.chats === 1) {
+    return people === 1
+      ? tr("1 chat from 1 person leaves the project and becomes temporary. It expires unless someone pins it.")
+      : tr("1 chat from {1} people leaves the project and becomes temporary. It expires unless someone pins it.", [impact.chats, formatNumber(people)]);
+  }
+  return people === 1
+    ? tr("{0} chats from 1 person leave the project and become temporary. They expire unless someone pins them.", [formatNumber(impact.chats)])
+    : tr("{0} chats from {1} people leave the project and become temporary. They expire unless someone pins them.", [formatNumber(impact.chats), formatNumber(people)]);
 }
 
 // The /impact read both delete confirms (settings panel, rail kebab) and the

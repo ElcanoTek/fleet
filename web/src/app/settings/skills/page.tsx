@@ -751,7 +751,7 @@ export default function SkillsPage() {
           className="mb-[0.35rem]"
           value={query}
           onChange={setQuery}
-          placeholder={tr("Search {0} skills…", [skills?.length ?? 0])}
+          placeholder={skills?.length === 1 ? tr("Search 1 skill…") : tr("Search {0} skills…", [skills?.length ?? 0])}
           label={tr("Search workspace skills")}
         />
         {skills === null ? (

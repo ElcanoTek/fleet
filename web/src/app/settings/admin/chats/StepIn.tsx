@@ -364,6 +364,7 @@ function NoteForm({ chat, note, onChanged }: { chat: AdminChat; note: AdminNote 
         hint={
           tooLong ? (
             <span id={hintId} className="min-w-0 flex-[1_1_auto] text-right text-[0.72rem] text-[var(--color-danger)]">
+              {/* never-one: NOTE_MAX is 2000. */}
               {tr("A note is at most {0} characters.", [NOTE_MAX])}
             </span>
           ) : (

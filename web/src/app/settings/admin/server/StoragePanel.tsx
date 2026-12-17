@@ -1,5 +1,5 @@
 import { responseErrorText } from "@/app/lib/responseError";
-import { t as tr } from "@/app/lib/i18n";
+import { formatList, t as tr } from "@/app/lib/i18n";
 // Storage panel for Settings → Admin → Server: byte accounting for the
 // fleet data trees (chat attachment uploads, orchestrator temp uploads,
 // per-conversation workspaces), the largest workspaces with owner/pinned
@@ -61,6 +61,13 @@ type CleanupResponse = {
 // Above this share of the disk, the panel's tone flips to a warning so the
 // operator notices before boxdoctor starts failing health checks (85/95%).
 const CHAT_DATA_WARN_FRACTION = 0.5;
+
+/** "12 conversations (3 pinned)": each count picks its own form, so the
+ * noun and the participle agree with it ("1 conversación (1 fijada)"). */
+function conversationsPinnedText(total: number, pinned: number): string {
+  if (total === 1) return pinned === 1 ? tr("1 conversation (1 pinned)") : tr("1 conversation ({1} pinned)", [total, pinned]);
+  return pinned === 1 ? tr("{0} conversations (1 pinned)", [total]) : tr("{0} conversations ({1} pinned)", [total, pinned]);
+}
 
 export function StoragePanel({ allowCleanup = true }: { allowCleanup?: boolean } = {}) {
   const [data, setData] = useState<StorageResponse | null>(null);
@@ -125,10 +132,13 @@ export function StoragePanel({ allowCleanup = true }: { allowCleanup?: boolean }
       }
       const out = (await res.json()) as CleanupResponse;
       setResult(
-        tr("Removed {0}, {1}, {2} — {3} freed.", [
-          plural(out.deleted_conversations, "conversation"),
-          plural(out.removed_workspaces, "workspace dir"),
-          plural(out.removed_upload_files + out.removed_temp_files, "file"),
+        // The counts are a list, in the language's own commas and "and".
+        tr("Removed {0} — {1} freed.", [
+          formatList([
+            plural(out.deleted_conversations, "conversation"),
+            plural(out.removed_workspaces, "workspace dir"),
+            plural(out.removed_upload_files + out.removed_temp_files, "file"),
+          ]),
           formatBytes(out.bytes_freed),
         ]),
       );
@@ -164,17 +174,17 @@ export function StoragePanel({ allowCleanup = true }: { allowCleanup?: boolean }
         {
           title: tr("Attachment uploads"),
           value: formatBytes(data.uploads.bytes),
-          sub: tr("{0} files", [data.uploads.files]),
+          sub: plural(data.uploads.files, "file"),
         },
         {
           title: tr("Task file uploads"),
           value: formatBytes(data.temp_uploads.bytes),
-          sub: tr("{0} files", [data.temp_uploads.files]),
+          sub: plural(data.temp_uploads.files, "file"),
         },
         {
           title: tr("Workspaces"),
           value: formatBytes(data.workspaces.bytes),
-          sub: tr("{0} conversations ({1} pinned)", [data.conversations_total, data.conversations_pinned]),
+          sub: conversationsPinnedText(data.conversations_total, data.conversations_pinned),
         },
       ]
     : [];
@@ -234,8 +244,11 @@ export function StoragePanel({ allowCleanup = true }: { allowCleanup?: boolean }
                 {tr("Permanently deletes chats with no activity for longer than the number of days below, and uploaded files that old that no remaining chat or live task uses. Pinned, archived, project and Multiplayer chats, chats shared by link or with your team, and chats with a patrol or timer are always kept.")}{" "}
                 <span data-testid="storage-cleanup-preview">
                   {previewAtDefault
+                    // never-one: days is the server's default cutoff here, a fixed 30 (storageCleanupDefaultDays).
                     ? tr(data.reclaimable_conversations === 1 ? "A cleanup at {0} days would remove {1} conversation." : "A cleanup at {0} days would remove {1} conversations.", [days, data.reclaimable_conversations])
-                    : tr(data.reclaimable_conversations === 1 ? "At the default {0}-day cutoff a cleanup would remove {1} conversation; the count at {2} days isn't known until it runs." : "At the default {0}-day cutoff a cleanup would remove {1} conversations; the count at {2} days isn't known until it runs.", [data.default_days, data.reclaimable_conversations, days])}
+                    : days === 1
+                      ? tr(data.reclaimable_conversations === 1 ? "At the default {0}-day cutoff a cleanup would remove 1 conversation; the count at 1 day isn't known until it runs." : "At the default {0}-day cutoff a cleanup would remove {1} conversations; the count at 1 day isn't known until it runs.", [data.default_days, data.reclaimable_conversations])
+                      : tr(data.reclaimable_conversations === 1 ? "At the default {0}-day cutoff a cleanup would remove 1 conversation; the count at {2} days isn't known until it runs." : "At the default {0}-day cutoff a cleanup would remove {1} conversations; the count at {2} days isn't known until it runs.", [data.default_days, data.reclaimable_conversations, days])}
                 </span>
               </p>
               <div className="flex flex-wrap items-center gap-3">
