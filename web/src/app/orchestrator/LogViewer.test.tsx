@@ -1,8 +1,9 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, render, screen, waitFor, within, cleanup, fireEvent } from "@testing-library/react";
 import { LogViewer } from "./LogViewer";
+import { TaskStatusBadge } from "./taskDisplay";
 import { OrchestratorError } from "@/app/shared/lib/orchestratorApi";
-import type { LogSession, Task } from "@/app/shared/lib/orchestratorApi";
+import type { LogSession, Task, TaskStreamFrame } from "@/app/shared/lib/orchestratorApi";
 
 // LogViewer renders a scheduled task's stored log. #271 adds inline rendering of
 // agent-generated images: a relative workspace path in the log markdown is
@@ -100,12 +101,15 @@ describe("LogViewer live stream reconnect", () => {
   ])("does not retry a %i and says why", async (status, message) => {
     vi.useFakeTimers();
     streamTaskActivity.mockRejectedValue(new OrchestratorError("stream failed", status));
-    render(<LogViewer task={LIVE} onClose={() => {}} />);
+    const onRunEnded = vi.fn();
+    render(<LogViewer task={LIVE} onClose={() => {}} onRunEnded={onRunEnded} />);
     await act(async () => {
       await vi.advanceTimersByTimeAsync(30_000);
     });
     expect(streamTaskActivity).toHaveBeenCalledTimes(1);
     expect(screen.getByText(`Live stream error: ${message}`)).toBeTruthy();
+    // Fetching the task again would meet the same refusal.
+    expect(onRunEnded).not.toHaveBeenCalled();
   });
 
   it("rides out a brief 404 while the run registers its stream, then gives up", async () => {
@@ -123,15 +127,21 @@ describe("LogViewer live stream reconnect", () => {
     expect(screen.queryByText(/no longer available/)).toBeNull();
   });
 
-  it("ends the watch after a run of 404s", async () => {
+  // The server answers 404 for a task with no run in flight that has not
+  // ended, too (a retry waiting out its backoff, a woken task): the task as
+  // the window opened it says "running", so the parent fetches it again.
+  it("ends the watch after a run of 404s and has the task fetched again", async () => {
     vi.useFakeTimers();
     streamTaskActivity.mockRejectedValue(new OrchestratorError("not found", 404));
-    render(<LogViewer task={LIVE} onClose={() => {}} />);
+    const onRunEnded = vi.fn();
+    render(<LogViewer task={LIVE} onClose={() => {}} onRunEnded={onRunEnded} />);
     await act(async () => {
       await vi.advanceTimersByTimeAsync(60_000);
     });
     expect(streamTaskActivity).toHaveBeenCalledTimes(5);
     expect(screen.getByText("Live stream error: This run is no longer available.")).toBeTruthy();
+    expect(onRunEnded).toHaveBeenCalledTimes(1);
+    expect(onRunEnded).toHaveBeenCalledWith(TASK_ID);
   });
 
   it.each([503, 429, 408])("keeps retrying a %i with backoff", async (status) => {
@@ -157,6 +167,119 @@ describe("LogViewer live stream reconnect", () => {
       await vi.advanceTimersByTimeAsync(10_000);
     });
     expect(streamTaskActivity.mock.calls.length).toBeGreaterThan(2);
+  });
+});
+
+// The live view names the run's state twice, in its header chip and in the
+// summary's Status row. The task it opened with still reads "running" after
+// the run ends, so both follow the stream, through the one run-state mapping:
+// succeeded, stopped, sleeping and paused take the colour of the task status
+// they end in, so a sleeping run is calm rather than the red of a failure, and
+// failed is the error colour whatever the task becomes (#2102 QA follow-ups).
+describe("LogViewer live run status", () => {
+  const LIVE: Task = { ...TASK, status: "running" };
+  let sendFrame: (frame: TaskStreamFrame) => void = () => {};
+
+  beforeEach(() => {
+    // jsdom has no scrollIntoView; the live view calls it on new activity.
+    Element.prototype.scrollIntoView = vi.fn();
+    sendFrame = () => {};
+    streamTaskActivity.mockReset();
+    streamTaskActivity.mockImplementation((_id: string, onFrame: (f: TaskStreamFrame) => void) => {
+      sendFrame = onFrame;
+      return new Promise<void>(() => {}); // a live stream stays open
+    });
+  });
+
+  afterEach(() => streamTaskActivity.mockReset());
+
+  // The live view opens its stream in an effect, which can run after the
+  // dialog is already on screen; a frame sent before then is lost, so wait
+  // for the subscription first.
+  async function send(frame: TaskStreamFrame) {
+    await waitFor(() => expect(streamTaskActivity).toHaveBeenCalled());
+    act(() => sendFrame(frame));
+  }
+
+  // tone is the colour family a chip draws with: the status token its classes
+  // name.
+  function tone(el: HTMLElement): string | undefined {
+    return /--color-status-([a-z]+)-border/.exec(el.className)?.[1];
+  }
+
+  it.each([
+    ["succeeded", "success", "success"],
+    ["stopped", "cancelled", "cancelled"],
+    ["sleeping", "paused_awaiting_wake", "leased"],
+    ["paused", "paused_awaiting_input", "warning"],
+  ])(
+    "shows a run that ended %s in the header and the summary, coloured like a %s task",
+    async (word, taskStatus, colour) => {
+      render(<LogViewer task={LIVE} onClose={() => {}} />);
+      expect(screen.getByTestId("live-run-status").textContent).toBe("running");
+      expect(screen.getByTestId("summary-run-status").textContent).toBe("running");
+
+      await send({ type: "status", status: word });
+
+      await waitFor(() => expect(screen.getByTestId("live-run-status").textContent).toBe(word));
+      const chip = screen.getByTestId("live-run-status");
+      const summary = screen.getByTestId("summary-run-status");
+      expect(summary.textContent).toBe(word);
+      expect(within(screen.getByTestId("task-summary")).queryByText("running")).toBeNull();
+      expect(tone(chip)).toBe(colour);
+      expect(tone(summary)).toBe(colour);
+      // The same colour as the task's own badge once the board shows the end.
+      const { container } = render(<TaskStatusBadge task={{ ...TASK, status: taskStatus as Task["status"] }} />);
+      expect(tone(container.firstElementChild as HTMLElement)).toBe(colour);
+    },
+  );
+
+  // A failed run's task can become error, dead_lettered, or scheduled for a
+  // retry: the chip cannot know which, and says failed in the error colour.
+  it("shows a failed run in the header and the summary in the error colour", async () => {
+    render(<LogViewer task={LIVE} onClose={() => {}} />);
+
+    await send({ type: "status", status: "failed" });
+
+    await waitFor(() => expect(screen.getByTestId("live-run-status").textContent).toBe("failed"));
+    expect(screen.getByTestId("summary-run-status").textContent).toBe("failed");
+    expect(tone(screen.getByTestId("live-run-status"))).toBe("error");
+    expect(tone(screen.getByTestId("summary-run-status"))).toBe("error");
+  });
+
+  it("says leased until the run starts, then running", async () => {
+    render(<LogViewer task={{ ...TASK, status: "leased" }} onClose={() => {}} />);
+    expect(screen.getByTestId("live-run-status").textContent).toBe("leased");
+    expect(screen.getByTestId("summary-run-status").textContent).toBe("leased");
+
+    await send({ type: "status", status: "running" });
+
+    await waitFor(() => expect(screen.getByTestId("live-run-status").textContent).toBe("running"));
+    expect(screen.getByTestId("summary-run-status").textContent).toBe("running");
+  });
+
+  it("does not leave a call reading Running… once the run has ended", async () => {
+    render(<LogViewer task={LIVE} onClose={() => {}} />);
+    await send({ type: "tool_call", call_id: "c1", name: "bash", input: '{"command":"sleep 600"}' });
+    expect(await screen.findByText("Running…")).toBeTruthy();
+
+    act(() => sendFrame({ type: "status", status: "stopped", stopped_by: "ana@example.com" }));
+
+    await waitFor(() => expect(screen.getByTestId("live-run-status").textContent).toBe("stopped"));
+    expect(screen.getAllByTestId("live-tool-entry")).toHaveLength(1);
+    expect(screen.queryByText("Running…")).toBeNull();
+  });
+
+  it("says the run ended, not that it is waiting, when it ends with no activity", async () => {
+    render(<LogViewer task={LIVE} onClose={() => {}} />);
+    expect(screen.getByText("Waiting for activity…")).toBeTruthy();
+
+    await send({ type: "status", status: "failed" });
+
+    expect(await screen.findByTestId("live-no-activity")).toHaveTextContent(
+      "The run ended with no activity to show.",
+    );
+    expect(screen.queryByText("Waiting for activity…")).toBeNull();
   });
 });
 

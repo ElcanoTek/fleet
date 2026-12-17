@@ -185,6 +185,8 @@ describe.each(["en", "es", "pt"] as const)("%s", (lang) => {
       streamTaskActivity.mockImplementation(async (_id: string, onFrame: (f: TaskStreamFrame) => void) => onFrame(frame));
       render(<LogViewer task={{ ...SLEEPER, status: "running" }} onClose={() => {}} />);
       await waitFor(() => expect(screen.getByTestId("live-run-status").textContent).toBe(shown));
+      // The summary's Status row says the same, in the same words.
+      expect(screen.getByTestId("summary-run-status").textContent).toBe(shown);
       if (frame.type === "status" && frame.stopped_by) {
         // The stopper is a summary row of its own, not part of the chip.
         const row = screen.getByTestId("stopped-by").closest(".task-summary-item");

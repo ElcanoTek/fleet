@@ -25,7 +25,7 @@ import { TaskCreateModal } from "./TaskCreateModal";
 import { LogViewer } from "./LogViewer";
 import { SLAReportPanel } from "./SLAReportPanel";
 import { UpcomingPanel } from "./UpcomingPanel";
-import { taskRunLabel } from "./taskDisplay";
+import { isLive, taskRunLabel } from "./taskDisplay";
 import { errorMessage } from "@/app/shared/lib/errorMessage";
 import { useRouter } from "@/app/lib/navigation";
 import { Button } from "@/components/ui/button";
@@ -199,6 +199,13 @@ function OrchestratorInner({
   // The board reloads too, so its row and counters catch up now rather than at
   // the next poll. A failed fetch leaves the live view, which already shows how
   // the run ended.
+  //
+  // The task fetched after the end can be live again: a new run under the same
+  // id (a retry, a wake, a recovered lease) is already under way. The live view
+  // that watched the old run has stopped listening, so the task's liveRun count
+  // moves on and the live view attaches to the new run. Counted per task, so a
+  // late answer for a task the modal has left cannot reset another's view.
+  const [liveRuns, setLiveRuns] = useState<Record<string, number>>({});
   const refreshEndedRun = (taskId: string) => {
     const boardAtEnd = dashboard.tasks;
     void dashboard.reload();
@@ -206,6 +213,9 @@ function OrchestratorInner({
       (fresh) => {
         setLogTask((current) => (current?.id === taskId ? fresh : current));
         setEndedRun({ id: taskId, board: boardAtEnd });
+        if (isLive(fresh.status)) {
+          setLiveRuns((runs) => ({ ...runs, [taskId]: (runs[taskId] ?? 0) + 1 }));
+        }
       },
       () => {},
     );
@@ -744,6 +754,7 @@ function OrchestratorInner({
         onSelectTask={setLogTask}
         onDelete={readOnly ? undefined : setDeleteTask}
         onRunEnded={refreshEndedRun}
+        liveRun={liveLogTask ? (liveRuns[liveLogTask.id] ?? 0) : 0}
       />
     </div>
   );

@@ -121,11 +121,16 @@ export function runStateTone(state: string): RunTone {
       return "run-assigned";
     // A sleeping self-wake task is calm, not a warning: it re-queues itself
     // (docs/SELF-WAKE.md), unlike paused_awaiting_input which needs a human.
+    // "sleeping" and "paused" are the live task stream's words for those two
+    // ends of a run (internal/runner terminalStreamStatus), so the live view's
+    // chip reads in the same colour as the task's badge.
     case "leased":
     case "paused_awaiting_wake":
+    case "sleeping":
       return "run-leased";
     case "dead_lettered":
     case "paused_awaiting_input":
+    case "paused":
       return "run-warning";
     // A success whose completion clause recorded a blocked outcome: it did its
     // job and decided not to publish, which must not read as the same green.

@@ -39,7 +39,8 @@ this is the fleet port of that proven design.
 ## Where the guarantee lives
 
 The gate sits inside `db.ClaimNextPendingTask` — the **only** pending→active
-transition in fleet (retry/recovery/resume paths all re-queue to `pending`, so
+transition in fleet (recovery and resume re-queue to `pending`, and a retry
+waits out its backoff in `scheduled` and is promoted to `pending` when due, so
 every path back to execution re-passes it):
 
 1. The candidate SELECT filters out pending tasks whose key is visibly held by

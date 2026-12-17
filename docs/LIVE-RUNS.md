@@ -26,7 +26,42 @@ for both interactive chat and scheduled tasks (#508).
   capped at 20,000 characters per entry; the most recent 1,000 entries stay in
   the DOM. Finished tasks keep the
   existing persisted-log view; the stream replay's terminal frame now reports
-  the task's REAL outcome (previously hardcoded `succeeded`).
+  the task's REAL outcome (previously hardcoded `succeeded`). The header chip
+  and the summary's Status row both show the run's state as the stream last
+  reported it (`leased` for a task opened before its run started, until the
+  run's opening `running` frame, then how it ended: `succeeded`, `failed`,
+  `stopped`, `sleeping` or `paused`), through the one run-state mapping
+  (`runStateTone`): `succeeded`, `stopped`, `sleeping` and `paused` take the
+  colour of the task status they end in (`SUCCESS`, `CANCELLED`,
+  `PAUSED_AWAITING_WAKE`, `PAUSED_AWAITING_INPUT`); `failed` is the error
+  colour whatever the task becomes (`ERROR`, `DEAD_LETTERED`, or `SCHEDULED`
+  for a retry waiting out its backoff). That holds until the finished record
+  replaces the live view. A call still open when the run ended loses its
+  "Running…" pill.
+- **No run in flight**: the stream replays a stored log only for a task whose
+  run has ended (it finished, or parked). A task with no run in flight that
+  has not ended (pending, scheduled, a retry waiting out its backoff, a woken
+  task, a leased run that has not opened its stream yet, or a running row
+  after a restart, until its lease is recovered) answers `404`, as a run about
+  to start does; a sealed buffer still kept for such a task is an earlier
+  attempt's and is not served either. Before, the stored log of the earlier
+  attempt was replayed with a closing `succeeded`, so a watcher of a retry was
+  told it had succeeded. The handler reads the row again before that 404, so a
+  run that ends between the row's read and the stream lookup is served its
+  sealed stream. The live view rides out a few 404s (about 12 seconds), then
+  has the task fetched again. When the task fetched after a run ended is
+  running again (a new run under the same id, or a row still reading running
+  with no run in flight), the live view clears what it showed and attaches
+  again, in the same dialog: focus and the screen reader's place stay put
+  (remounting the dialog handed focus to Stop run). For a row stuck in
+  running that cycle repeats about every 12 seconds until its lease is
+  recovered; it rests while the tab is hidden and resumes when it is shown,
+  as the board's poll does (#2004).
+- **Event ids across runs**: each run's stream numbers its events from the
+  wall clock in microseconds at registration (or past the previous run's last
+  id, if that is later), so ids of two runs of the same task never overlap. A
+  client that reconnects with the last id it saw of an ended run gets the next
+  run's first events instead of skipping as many as it had seen.
 - **Live progress checklist (#518)**: when the agent maintains a plan via the
   `task_tracker` tool, the live view renders it as a todo→done checklist — a
   sticky top "Progress" panel showing the latest snapshot plus readable inline
