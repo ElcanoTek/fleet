@@ -60,6 +60,17 @@ describe("user bubble tint", () => {
     );
   });
 
+  it("softens non-Markdown muted text in the bubble only toward the body color", () => {
+    for (const token of ["muted", "subtle", "secondary"]) {
+      expect(css).toContain(
+        `.user-bubble [class*="text-[var(--color-text-${token})]"]:not(:hover) {\n  color: color-mix(in srgb, var(--color-text-primary) 50%, var(--color-text-${token}));`,
+      );
+    }
+    // The card-answer bubbles really paint muted text inside .user-bubble.
+    const sub = readFileSync(resolve(__dirname, "genui/SubmissionBubble.tsx"), "utf8");
+    expect(sub).toContain("text-[var(--color-text-muted)]");
+  });
+
   it("every user bubble carries the hook", () => {
     for (const file of [
       "ChatTranscript.tsx",

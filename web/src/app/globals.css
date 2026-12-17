@@ -2391,6 +2391,22 @@ button {
   color: var(--color-text-primary);
 }
 
+/* Non-Markdown text in a user bubble (card answers: the action name, field
+   labels, "Show what was sent", a reply's caption) is painted with the
+   muted/subtle/secondary tokens directly, which the tint pushes below AA
+   (muted: ~4.27:1 on the default light palette). There it is a half-and-half
+   mix with the body text color: still visibly softer, >= 6.2:1 on every
+   bundle's tint. */
+.user-bubble [class*="text-[var(--color-text-muted)]"]:not(:hover) {
+  color: color-mix(in srgb, var(--color-text-primary) 50%, var(--color-text-muted));
+}
+.user-bubble [class*="text-[var(--color-text-subtle)]"]:not(:hover) {
+  color: color-mix(in srgb, var(--color-text-primary) 50%, var(--color-text-subtle));
+}
+.user-bubble [class*="text-[var(--color-text-secondary)]"]:not(:hover) {
+  color: color-mix(in srgb, var(--color-text-primary) 50%, var(--color-text-secondary));
+}
+
 .assistant-markdown-link:focus-visible {
   outline: none;
   box-shadow: var(--focus-ring);
