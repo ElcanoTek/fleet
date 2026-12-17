@@ -1,5 +1,5 @@
 import { t as tr } from "@/app/lib/i18n";
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { Icon } from "@/app/shared/ui/Icon";
 import { RAIL_ICON_BUTTON_CLASS } from "@/app/shared/ui/railStyles";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -23,10 +23,17 @@ const LABEL = "text-[0.68rem] font-semibold uppercase tracking-[0.08em] text-[va
 
 export function CustomizeButton({ collapsed }: { collapsed: boolean }) {
   const [open, setOpen] = useState(false);
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
+  // Set when "More options" hands over to the full panel: the popover then
+  // leaves the focus where the panel has put it, instead of taking it back to
+  // the gear a moment later (Radix returns it on a timer, after the panel has
+  // already moved it in). The panel returns it to the gear when it closes.
+  const handedOverRef = useRef(false);
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         <button
+          ref={triggerRef}
           type="button"
           data-testid="customize-sidebar-button"
           aria-label={tr("Customize sidebar")}
@@ -47,11 +54,17 @@ export function CustomizeButton({ collapsed }: { collapsed: boolean }) {
           data-testid="customize-popover"
           aria-label={tr("Customize sidebar")}
           className="flex max-h-[min(38rem,var(--radix-popover-content-available-height))] w-[20rem] flex-col gap-0 p-0"
+          onCloseAutoFocus={(e) => {
+            if (!handedOverRef.current) return;
+            handedOverRef.current = false;
+            e.preventDefault();
+          }}
         >
           <QuickCustomize
             onMore={() => {
+              handedOverRef.current = true;
               setOpen(false);
-              openSidebarCustomizer();
+              openSidebarCustomizer(triggerRef.current);
             }}
           />
         </PopoverContent>

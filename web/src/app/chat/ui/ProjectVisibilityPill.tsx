@@ -42,8 +42,13 @@ export function ProjectVisibilityPill({
         setOpen(false);
       }
     };
+    // preventDefault says this Escape is used, so chat's own Escape
+    // shortcuts (leave dashboard view, close the sidebar) skip it: one
+    // Escape closes one layer (docs/WEB-UI-RULES.md, "Keyboard and focus").
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      e.preventDefault();
+      setOpen(false);
     };
     document.addEventListener("mousedown", onDown);
     document.addEventListener("keydown", onKey);

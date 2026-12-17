@@ -313,8 +313,35 @@ they see).
   while nothing that owns Enter has focus, focus stays where it is so Enter
   opens the chat under the list cursor. The sidebar and that Enter use one
   test (`web/src/app/shared/ui/interactiveTarget.ts`).
-- Escape closes the top layer only: a menu or dialog over the sidebar closes
-  by itself.
+- **One Escape closes one layer, the one on top.** A menu, popover, panel or
+  dialog over a sidebar (the drawer over a dashboard, the phone drawer, the
+  640–900px overlay), or an inline editor, closes by itself, and the sidebar
+  stays open with the focus back on the control that opened the layer; the
+  next Escape is the sidebar's. Over a dashboard, it never also leaves the
+  view. Two halves keep it:
+  - A layer that closes on Escape marks the key used: `preventDefault`
+    (Radix does; so do `Menu`, `useDialogA11y`, the rename fields, the
+    composer's pickers), or it stops the key outright (`DialogShell`).
+  - Anything under a layer skips a used key (`event.defaultPrevented`):
+    chat's Escape shortcuts (`useKeyboardShortcuts` skips every
+    default-prevented key, for every binding), NavRail's drawers,
+    `DialogShell` under a stacked dialog. These listen in the bubble phase,
+    on `window` or `document`, so the layers have had the key first. A
+    capture-phase listener hears the key before any layer, so the one that
+    must (`ChatReorderList`, which stops the key for its mode) leaves it to a
+    layer that has the focus. A look for an open `[role="dialog"]` made in
+    the bubble phase is no guard: the layer this Escape closed has already
+    left the page.
+  Chat's own Escapes take their turn in one list (`chat-experience.tsx`,
+  "shortcut catalog"): select mode, the drawer over a dashboard, a focused
+  dashboard panel, then the view, then the phone drawer; each claims the key
+  only when it has something to close.
+- Closing a layer hands the focus back to what opened it. A `Menu` closed by
+  one of its items puts the focus on its own button first, as its Escape
+  does, so a dialog or panel the item opened takes that button as the place
+  to return to (the item itself leaves the page with the menu). The
+  Customize panel, a sheet with no trigger, is told its opener
+  (`openSidebarCustomizer(opener)`) and returns the focus there.
 - A group of `role="radio"` buttons takes its keys and its one Tab stop from
   `web/src/app/shared/ui/radioGroupKeys.ts`: the arrows move and check; in a
   group whose choice is saved at once (`RADIO_MANUAL`) they only move the
@@ -584,6 +611,17 @@ see a class list built over several lines or an inline style;
   the end (`requestFollowBottom`).
 
 ### Guard tests
+
+- `web/e2e/mocked/escape-one-layer.spec.ts`: on each sidebar that floats over
+  the page (the drawer over a dashboard at 1360px, the phone drawer at 390px,
+  the overlay at 800px), each layer opened from it (the account menu, the
+  gear's popover, the Customize panel with the focus on its select, on
+  **Done**, and opened from **More options**): one Escape closes that layer
+  only, the focus is back on its opener, and the next Escape closes the
+  sidebar. Also the Customize panel's close button and **Done** by keyboard,
+  and the dialogs opened from the sidebar's menus. A new layer over a sidebar
+  gets a row there. `useKeyboardShortcuts.test.ts` pins the hook's rule for
+  every binding; `Menu.test.tsx` the menu's hand-back.
 
 - `web/src/app/layoutDefaults.test.ts`: the four defaults exist, no grid in
   `globals.css` goes without declared columns, label titles do not break

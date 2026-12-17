@@ -133,10 +133,21 @@ export function ChatReorderList({
   // Escape leaves the mode, as Done does — and only that: it is taken in the
   // capture phase and stopped, so the rail's own Escape (collapse the
   // overlay, close the sidebar) does not also fire. During a drag it puts
-  // the row back instead, and the mode stays.
+  // the row back instead, and the mode stays. A menu, popover or dialog
+  // opened over the rail while the mode is on (the account menu, the
+  // Customize gear) is nearer still: with the focus in one, its Escape is
+  // left to it, and the mode stays for the next. Being first to hear the
+  // key, this listener sees that layer still open.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
+      const active = document.activeElement;
+      if (
+        active instanceof Element &&
+        !(rootRef.current?.contains(active) ?? false) &&
+        active.closest('[role="menu"], [role="dialog"], [role="alertdialog"], [role="listbox"]')
+      )
+        return;
       e.stopPropagation();
       e.preventDefault();
       if (dragRef.current) cancelDrag();

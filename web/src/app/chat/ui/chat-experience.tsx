@@ -191,7 +191,7 @@ const ARCHIVE_REREAD_RETRY_MS = [2_000, 5_000, 15_000];
 import { expiresInDays, retentionPolicy, useNowSeconds } from "./chatRetention";
 import { WithheldFilesContext } from "./LockedFiles";
 import { DownloadChatDialog, type DownloadOptions } from "./DownloadChatDialog";
-import { useRailCollapse, keepFocusForDrawerShortcut, type RailCollapse } from "@/app/shared/ui/NavRail";
+import { useRailCollapse, keepFocusForDrawerShortcut, sidebarIsPhoneDrawer, type RailCollapse } from "@/app/shared/ui/NavRail";
 import { isInteractiveTarget } from "@/app/shared/ui/interactiveTarget";
 import { loadWorkspaceModelCatalog } from "@/app/shared/lib/workspaceModels";
 import {
@@ -4656,9 +4656,12 @@ export function ChatExperience({
   );
 
   // The sidebar slid in over a dashboard is a modal
-  // drawer: focus moves into it, Tab stays inside it, Escape closes it (and
-  // only it — captured before dashboard view's own Escape, which would leave
-  // the view), and closing hands focus back to what opened it.
+  // drawer: focus moves into it, Tab stays inside it, Escape closes it, and
+  // closing hands focus back to what opened it. Its Escape is a shortcut
+  // below (search "the drawer over a dashboard"), not this listener's: this
+  // one runs in the capture phase, before a menu, popover or panel opened
+  // from the drawer has had the key, so it could not tell an Escape that
+  // layer will use from one that is the drawer's.
   const dashboardRailRef = useRef<HTMLDivElement | null>(null);
   const dashboardRailOpen = dashboardActive && sidebarOpen;
   useEffect(() => {
@@ -4685,8 +4688,9 @@ export function ChatExperience({
     const onKey = (e: KeyboardEvent) => {
       const rail = dashboardRailRef.current;
       if (!rail) return;
-      // A menu or dialog opened from the rail is portaled out of it and owns
-      // its own keys.
+      if (e.key !== "Tab") return;
+      // A menu or dialog opened from the rail is portaled out of it and runs
+      // its own trap.
       const active = document.activeElement;
       if (
         active instanceof Element &&
@@ -4694,13 +4698,6 @@ export function ChatExperience({
         active.closest('[role="menu"], [role="dialog"], [role="alertdialog"], [role="listbox"]')
       )
         return;
-      if (e.key === "Escape") {
-        e.preventDefault();
-        e.stopImmediatePropagation();
-        setSidebarOpen(false);
-        return;
-      }
-      if (e.key !== "Tab") return;
       const items = focusables();
       if (items.length === 0) return;
       const first = items[0];
@@ -4737,7 +4734,7 @@ export function ChatExperience({
         }
       });
     };
-  }, [dashboardRailOpen, setSidebarOpen]);
+  }, [dashboardRailOpen]);
 
   // A teammate's branch (B20): the banner, and the outputs its transcript
   // names that were NOT shared at branch time — those render as locked names,
@@ -6274,7 +6271,8 @@ export function ChatExperience({
   const closeOverlays = useCallback(() => {
     // Escape collapses whatever transient surface is open. The search and
     // shortcut overlays also carry their own focus-independent Escape listeners
-    // (they're mounted-while-open), so this is the catch-all for the sidebar.
+    // (they're mounted-while-open), so this is the catch-all for the phone
+    // drawer (its binding below says when).
     setShortcutsOpen(false);
     setSidebarOpen(false);
   }, [setShortcutsOpen, setSidebarOpen]);
@@ -6353,20 +6351,15 @@ export function ChatExperience({
     void copyRichText(text, body ? serializeElementForClipboard(body) : null);
   }, [lastAssistantMessageId, messages]);
 
-  // Multi-select keyboard support (#279): Escape exits select mode (clearing
-  // the selection); Delete / Backspace (when not typing in an input) opens the
-  // bulk-delete confirm modal. The 3-second countdown is enforced inside the
-  // modal. Skipped when a transient overlay (search / shortcuts / pending
-  // single-delete) is open so the keystroke is handled by that surface instead.
+  // Multi-select keyboard support (#279): Delete / Backspace (when not typing
+  // in an input) opens the bulk-delete confirm modal. The 3-second countdown is
+  // enforced inside the modal. Skipped when a transient overlay (search /
+  // shortcuts / pending single-delete) is open so the keystroke is handled by
+  // that surface instead. Escape, which leaves select mode, is a shortcut
+  // below, so it takes its turn among chat's other Escapes.
   useEffect(() => {
     if (!selectMode) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        setSelectMode(false);
-        setSelectedIds(new Set());
-        return;
-      }
       if (e.key === "Delete" || e.key === "Backspace") {
         if (selectedIds.size === 0) return;
         const target = e.target as HTMLElement | null;
@@ -6430,6 +6423,35 @@ export function ChatExperience({
         shift: true,
         allowInInput: true,
         handler: () => clearConversation(),
+      },
+      // ── Escape: one press closes one layer, the nearest
+      // (docs/WEB-UI-RULES.md, "Keyboard and focus"). A menu, popover, panel
+      // or dialog open on top, or an inline editor, has used the key already
+      // when it gets here (the hook skips a default-prevented key), so these
+      // run only when nothing above them did, in this order: select mode, the
+      // drawer over a dashboard, Shift+Esc, a focused dashboard panel then
+      // the view itself, and the phone drawer.
+      {
+        // Escape leaves select mode (#279), clearing the selection. Its bar
+        // is in the sidebar, so it goes before the sidebar does.
+        key: "Escape",
+        shift: false,
+        allowInInput: true,
+        enabled: selectMode,
+        handler: () => {
+          setSelectMode(false);
+          setSelectedIds(new Set());
+        },
+      },
+      {
+        // The drawer over a dashboard (the effect above "the sidebar slid in
+        // over a dashboard") closes on Escape, Shift held or not, and leaves
+        // the view on: it goes before dashboard view's own Escape, which would
+        // leave the view, and before Shift+Esc, whose composer is behind it.
+        key: "Escape",
+        allowInInput: true,
+        enabled: dashboardRailOpen,
+        handler: () => setSidebarOpen(false),
       },
       {
         // Focus the composer from anywhere: Shift+Esc (the ChatGPT chord —
@@ -6547,8 +6569,11 @@ export function ChatExperience({
       },
       {
         // In dashboard view, Esc closes a focused panel, then leaves the
-        // view. Not while typing (the composer keeps its own Escape), and not
-        // while a dialog or menu owns the keyboard.
+        // view. Not while typing (the composer keeps its own Escape), and
+        // never for an Escape a dialog or menu on top has used: that one
+        // closes, and the view stays. That is the hook's default-prevented
+        // rule, not a look for an open [role=dialog] here: by the time this
+        // runs, the layer the Escape closed is already gone from the page.
         key: "Escape",
         shift: false,
         enabled: dashboardActive && listNavActive,
@@ -6557,12 +6582,6 @@ export function ChatExperience({
         // guide says so); there it never leaves the view.
         allowInInput: true,
         when: (e) => {
-          if (
-            document.querySelector(
-              '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]',
-            )
-          )
-            return false;
           const t = e.target;
           const typing =
             t instanceof HTMLElement &&
@@ -6579,9 +6598,15 @@ export function ChatExperience({
         },
       },
       {
+        // The phone drawer. Only while it is open and is a drawer: a binding
+        // that claimed every Escape (as this one did) left none for the
+        // 640–900px overlay sidebar's own Escape (NavRail), which yields to an
+        // Escape something else has used.
         key: "Escape",
         shift: false,
         allowInInput: true,
+        enabled: sidebarOpen,
+        when: () => sidebarIsPhoneDrawer(),
         handler: closeOverlays,
       },
     ],
@@ -6593,6 +6618,9 @@ export function ChatExperience({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [
       closeOverlays,
+      selectMode,
+      dashboardRailOpen,
+      sidebarOpen,
       listNavActive,
       focusedConv,
       moveFocus,

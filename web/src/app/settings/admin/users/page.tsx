@@ -652,8 +652,11 @@ export default function AdminUsersPage() {
       }
       setMenu(null);
     };
+    // Used, so the sidebar under the page (NavRail's drawers) leaves it be.
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setMenu(null);
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      e.preventDefault();
+      setMenu(null);
     };
     document.addEventListener("click", close);
     document.addEventListener("keydown", onKey);

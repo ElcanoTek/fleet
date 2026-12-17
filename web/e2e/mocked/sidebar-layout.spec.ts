@@ -964,8 +964,12 @@ test("over a dashboard, the sidebar's menus open in front of it", async ({ page 
   await expect(page.getByTestId("sidebar-customizer")).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(page.getByTestId("sidebar-customizer")).toBeHidden();
+  // That Escape closed the panel only: the sidebar is still open over the
+  // board, with the focus back on the button that opened the panel
+  // (escape-one-layer.spec.ts has every case).
+  await expect(page.getByTestId("dashboard-rail-scrim")).toBeVisible();
+  await expect(page.getByTestId("account-menu-button")).toBeFocused();
   // A chat row's ⋯ menu too.
-  if (!(await page.getByTestId("dashboard-rail-scrim").isVisible())) await openDrawer();
   const kebab = page.getByRole("button", { name: /^Conversation options for / }).first();
   await kebab.focus();
   await page.keyboard.press("Enter");

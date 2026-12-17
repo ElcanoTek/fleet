@@ -15,7 +15,12 @@ export function useDialogDismiss(open: boolean, onDismiss: () => void) {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
       // Let a nested control (a select's dropdown, an inline confirm) answer
-      // Escape first — they stop propagation when they consume it.
+      // Escape first — they stop propagation when they consume it, or mark it
+      // used with preventDefault (a combobox closing its list, a Radix
+      // popover or tooltip, a useDialogA11y dialog stacked on this one, all
+      // of which hear the key before this bubble-phase listener). One Escape
+      // closes one layer (docs/WEB-UI-RULES.md, "Keyboard and focus").
+      if (e.defaultPrevented) return;
       e.stopPropagation();
       onDismiss();
     };

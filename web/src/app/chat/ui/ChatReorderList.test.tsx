@@ -166,6 +166,32 @@ describe("ChatReorderList", () => {
     }
   });
 
+  it("leaves the Escape of a menu opened over the rail to that menu, and stays on", () => {
+    // One Escape closes one layer: the account menu (or the Customize gear's
+    // popover) opened while the mode is on closes, and the mode waits for the
+    // next Escape.
+    const onDone = vi.fn();
+    render(<ChatReorderList label="Pinned chats, in order" hint="Set the order." chats={chats} onReorder={() => {}} onDone={onDone} />);
+    const menu = document.createElement("div");
+    menu.setAttribute("role", "menu");
+    const item = document.createElement("button");
+    menu.appendChild(item);
+    document.body.appendChild(menu);
+    const menuEscape = vi.fn();
+    menu.addEventListener("keydown", menuEscape);
+    try {
+      item.focus();
+      fireEvent.keyDown(item, { key: "Escape" });
+      expect(menuEscape).toHaveBeenCalledTimes(1);
+      expect(onDone).not.toHaveBeenCalled();
+      menu.remove();
+      fireEvent.keyDown(document.body, { key: "Escape" });
+      expect(onDone).toHaveBeenCalledTimes(1);
+    } finally {
+      menu.remove();
+    }
+  });
+
   it("puts the focus on the list on entry, and keeps it on a live arrow after a move", async () => {
     const { rerender } = render(<ChatReorderList label="Pinned chats, in order" hint="Set the order." chats={chats} onReorder={() => {}} onDone={() => {}} />);
     // Alpha's up arrow is disabled, so its down arrow is the first control.

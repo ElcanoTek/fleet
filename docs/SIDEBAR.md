@@ -123,7 +123,9 @@ the redesign needed.
   drawer: focus moves into it (to its first control, a frame after it opens,
   unless the focus has already moved by then), Tab stays inside, Escape
   closes it (and only it, not the view), and focus returns to what opened
-  it. It does not change the person's own collapsed or expanded choice,
+  it. A menu, popover or the Customize panel opened from it takes its own
+  Escape first and the sidebar stays open; the next Escape closes the
+  sidebar (one Escape, one layer: `docs/WEB-UI-RULES.md`). It does not change the person's own collapsed or expanded choice,
   which is for the chat view.
   On a phone the dashboard header keeps its **Show sidebar** button.
 
@@ -273,7 +275,11 @@ the redesign needed.
   for Pinned, Projects and Chats; where teammates' shared chats go; **Group
   chats by date**; **Status on rows**); and **Density**. An administrator
   sees **My sidebar / Workspace default**; the second goes to **Settings →
-  Admin → Sidebar**.
+  Admin → Sidebar**. Escape, its close button and **Done** close it, and the
+  focus goes back to what opened it: the account menu's button, or the gear
+  for **More options** (or, if that is no longer on screen, the sidebar's
+  first control). A focus the person moved to the sidebar while the panel
+  was open stays where it is.
 - **The start page** (once "Home") is where fleet opens. It is the last chat
   the person had open until they choose one: a top item, something pinned, or
   any chat, dashboard or project from its `⋯` menu (**Set as start page**).

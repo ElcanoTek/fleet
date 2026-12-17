@@ -164,6 +164,25 @@ describe("DialogShell", () => {
     expect(onOuter).toHaveBeenCalledTimes(1);
   });
 
+  it("leaves an Escape a control inside it has used: that control closes, the dialog stays", () => {
+    // A combobox closing its list, a Radix popover or tooltip, a dialog on
+    // the other stack on top: they mark the Escape used (preventDefault)
+    // rather than stop it. One Escape closes one layer.
+    const onDismiss = vi.fn();
+    const onListEscape = vi.fn((e: { preventDefault: () => void }) => e.preventDefault());
+    render(
+      <DialogShell label="Settings" scrimLabel="Close settings" onDismiss={onDismiss}>
+        <input aria-label="Model" role="combobox" aria-expanded="true" aria-controls="models" onKeyDown={onListEscape} />
+      </DialogShell>,
+    );
+    fireEvent.keyDown(screen.getByRole("combobox", { name: "Model" }), { key: "Escape" });
+    expect(onListEscape).toHaveBeenCalledTimes(1);
+    expect(onDismiss).not.toHaveBeenCalled();
+    // With nothing inside left to use it, the next Escape is the dialog's.
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(onDismiss).toHaveBeenCalledTimes(1);
+  });
+
   // Every layer is a stacking-layer token at or above the dialog layer, so a
   // dialog covers the sidebar where it floats over the page, with no layer
   // to ask for (layers.test.ts keeps the tokens in that order).

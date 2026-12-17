@@ -157,6 +157,43 @@ describe("useKeyboardShortcuts", () => {
     input.remove();
   });
 
+  it("runs no shortcut for a key something nearer the focus has already used", () => {
+    // What Radix does when Escape closes a menu, popover or panel, and what an
+    // inline editor does when Escape cancels it: preventDefault, then the key
+    // goes on to window. Chat's Escape shortcuts (close the sidebar, leave
+    // dashboard view) must not close a second layer with it.
+    const escape = vi.fn();
+    const when = vi.fn(() => true);
+    renderHook(() =>
+      useKeyboardShortcuts([{ key: "Escape", allowInInput: true, when, handler: escape }]),
+    );
+    const layer = document.createElement("div");
+    layer.setAttribute("role", "dialog");
+    document.body.appendChild(layer);
+    // A layer that used the key: it says so, and goes away.
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || !layer.isConnected) return;
+      event.preventDefault();
+      layer.remove();
+    };
+    document.addEventListener("keydown", closeOnEscape, true);
+    try {
+      act(() => {
+        layer.dispatchEvent(keyEvent({ key: "Escape" }));
+      });
+      expect(escape).not.toHaveBeenCalled();
+      expect(when).not.toHaveBeenCalled();
+      // The next Escape, with no layer left to use it, is the shortcut's.
+      act(() => {
+        document.body.dispatchEvent(keyEvent({ key: "Escape" }));
+      });
+      expect(escape).toHaveBeenCalledTimes(1);
+    } finally {
+      document.removeEventListener("keydown", closeOnEscape, true);
+      layer.remove();
+    }
+  });
+
   it("only fires the first matching shortcut when several would match", () => {
     const first = vi.fn();
     const second = vi.fn();

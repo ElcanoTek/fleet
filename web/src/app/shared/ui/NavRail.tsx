@@ -148,6 +148,16 @@ function overlayFocusables(container: HTMLElement): HTMLElement[] {
   ).filter((el) => el instanceof HTMLElement && el.offsetParent !== null);
 }
 
+// True while the sidebar is the phone drawer: below Tailwind's sm (40rem,
+// which follows the reader's font size), the width the drawer's own key
+// handling below uses. Where there is no matchMedia (jsdom) the answer is the
+// stylesheet's own base layout, which is the drawer. Chat's Escape shortcut
+// asks it, so that Escape claims the key only when there is a drawer to close.
+export function sidebarIsPhoneDrawer(): boolean {
+  if (typeof window === "undefined" || typeof window.matchMedia !== "function") return true;
+  return window.matchMedia("(width < 40rem)").matches;
+}
+
 // Chat's "j" / "k" shortcut opens the phone drawer to show the list cursor,
 // and its Enter opens the chat under that cursor, but only while no control
 // has focus. The shortcut calls this just before it opens the drawer (not
@@ -322,7 +332,10 @@ export function NavRail({
 
   // Modal-drawer keyboard behavior while the narrow overlay is up, on ONE
   // window listener:
-  //   - Escape dismisses the overlay and returns focus to the toggle.
+  //   - Escape dismisses the overlay and returns focus to the toggle, unless
+  //     something on top of it has used that Escape already (defaultPrevented:
+  //     a menu, popover or panel opened from the overlay closing itself, as
+  //     the phone drawer's handler above checks too). One Escape, one layer.
   //   - Tab cycles within the rail's own controls (the Tab trap).
   // Both live here rather than as an onKeyDown on the <aside> below. <aside> is
   // a `complementary` landmark — a non-interactive element — and hanging key
@@ -339,6 +352,8 @@ export function NavRail({
     if (!overlay) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
+        if (e.defaultPrevented) return;
+        e.preventDefault();
         setCollapsed(true);
         collapseToggleRef.current?.focus();
         return;
