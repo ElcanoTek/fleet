@@ -65,7 +65,6 @@ export function StatsGrid({ stats, activeFilter, onFilter }: StatsGridProps) {
           key={card.label}
           className={`stat-card stat-card-static stat-tone-${card.tone}${card.live ? " live" : ""}`}
           data-testid={`stat-${card.tone}`}
-          aria-label={card.label}
         >
           <span className="stat-card-head">
             <span className={`stat-dot ${card.tone}`} aria-hidden="true" />

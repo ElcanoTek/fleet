@@ -351,19 +351,19 @@ export function YourChatsSection({
                     {c.multiplayer ? (
                       <span
                         title={tr("Multiplayer mode — teammates can join and chat live")}
-                        aria-label={tr("Multiplayer mode — teammates can join and chat live")}
                         className="shrink-0 rounded-full bg-[color-mix(in_srgb,var(--color-accent)_16%,transparent)] px-1.5 py-px text-[0.62rem] font-medium text-[var(--color-accent)]"
                       >
-                        {tr("Live")}
+                        <span aria-hidden="true">{tr("Live")}</span>
+                        <span className="sr-only"> {tr("Multiplayer mode — teammates can join and chat live")}</span>
                       </span>
                     ) : null}
                     {c.share_token ? (
                       <span
                         title={tr("Shared by link — anyone with the link")}
-                        aria-label={tr("Shared by link — anyone with the link")}
                         className="shrink-0 text-[var(--color-accent)]"
                       >
                         <ShareGlyph className="size-3" />
+                        <span className="sr-only"> {tr("Shared by link — anyone with the link")}</span>
                       </span>
                     ) : null}
                   </span>

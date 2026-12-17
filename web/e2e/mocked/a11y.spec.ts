@@ -18,6 +18,14 @@ import { mockChatBoot } from "./_mocks";
 // page, and the Prompt library a second main over Chat. The rest of
 // best-practice is not run here; web/e2e/README.md says why.
 //
+// One rule is held to more than its violations. axe's aria-prohibited-attr
+// is a violation only when the element has no text; an aria-label on a role-
+// less <div>, <span>, <label> or <p> that has text, where ARIA prohibits it
+// and screen readers skip it or read it inconsistently, is "needs review",
+// which a check of violations lets through. expectNoViolations fails on that
+// rule's needs-review too. src/app/ariaLabelNeedsRole.test.ts pins it in the
+// source for every page.
+//
 // What this does and does not prove: axe catches the mechanical failures
 // (missing names and labels, broken ARIA, contrast, landmark and heading
 // structure). It cannot judge reading order, focus management or whether a
@@ -65,9 +73,10 @@ async function expectNoViolations(page: Page): Promise<AxeResults> {
       rules: Object.fromEntries(STRUCTURE.map((id) => [id, { enabled: true }])),
     })
     .analyze();
-  const summary = results.violations.map(
-    (v) => `${v.id} (${v.impact}): ${v.help} — ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`,
-  );
+  const summary = [
+    ...results.violations,
+    ...results.incomplete.filter((r) => r.id === "aria-prohibited-attr"),
+  ].map((v) => `${v.id} (${v.impact}): ${v.help} — ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`);
   expect(summary, summary.join("\n")).toEqual([]);
   return results;
 }
@@ -123,14 +132,52 @@ const SLEEPING = [
   },
 ];
 
+// The first task's run: two tool calls, so its log draws the overview strip.
+const RUN_LOG = {
+  id: "sess-1",
+  title: "Optimization run",
+  messages: [
+    { id: "u1", role: "user", content: "Run the optimization protocol", created_at: 1752500000 },
+    {
+      id: "a1",
+      role: "assistant",
+      content: "",
+      created_at: 1752500001,
+      tool_calls: [
+        { id: "c1", name: "run_python", arguments: JSON.stringify({ code: "print(len(rows))" }) },
+        { id: "c2", name: "bash", arguments: JSON.stringify({ command: "ls sources" }) },
+      ],
+    },
+    {
+      id: "t1",
+      role: "tool",
+      tool_call_id: "c1",
+      content: JSON.stringify({ status: "success", output: "1293", stdout: "1293\n", stderr: "", error: "" }),
+      created_at: 1752500002,
+    },
+    {
+      id: "t2",
+      role: "tool",
+      tool_call_id: "c2",
+      content: JSON.stringify({ command: "ls sources", exit_code: 0, stdout: "magnite.csv\n", stderr: "" }),
+      created_at: 1752500003,
+    },
+    { id: "a2", role: "assistant", content: "Counted 1293 rows.", created_at: 1752500004 },
+  ],
+};
+
 async function mockTasksPage(page: Page) {
   await mockChatBoot(page);
   await page.route("**/api/orchestrator/**", (r: Route) => {
     const url = new URL(r.request().url());
     const path = url.pathname.replace("/api/orchestrator", "");
     if (path === "/me") return r.fulfill({ json: { authenticated: true, username: "e2e" } });
+    // With the agent pool, so the stat row leads with its two cards.
     if (path === "/stats")
-      return r.fulfill({ json: { pending_tasks: 3, running_tasks: 0, completed_tasks_today: 4, failed_tasks_today: 1 } });
+      return r.fulfill({
+        json: { pending_tasks: 3, running_tasks: 0, completed_tasks_today: 4, failed_tasks_today: 1, agent_slots: 4, active_agents: 1 },
+      });
+    if (path.startsWith("/logs/")) return r.fulfill({ json: RUN_LOG });
     if (path === "/config") return r.fulfill({ json: { timezone: "UTC" } });
     if (path === "/tasks/tags")
       return r.fulfill({ json: [{ tag: "ops", task_count: 1 }, { tag: "billing", task_count: 1 }] });
@@ -275,6 +322,10 @@ for (const scheme of ["light", "dark"] as const) {
           await expect(tasks).toHaveCount(TASKS.length, { timeout: 15_000 });
           await expect(page.getByTestId("sleeping-task-row")).toHaveCount(SLEEPING.length);
           await expect(page.locator(".tasks-pagination")).toBeInViewport();
+          // The agent-pool cards, which once carried an aria-label on a
+          // plain <div> (the Card), are on the page axe checks.
+          await expect(page.getByTestId("stat-slots")).toBeVisible();
+          await expect(page.getByTestId("stat-agents")).toBeVisible();
           const results = await expectNoViolations(page);
           for (const rule of ["nested-interactive", "label-content-name-mismatch"]) {
             const checked = passedNodes(results, rule);
@@ -287,6 +338,25 @@ for (const scheme of ["light", "dark"] as const) {
         }
       });
     }
+
+    // A run's log over Background tasks. Its overview strip, a row of step
+    // buttons, was a <div> named by an aria-label, which ARIA does not allow
+    // on an element with no role (axe: aria-prohibited-attr, needs review);
+    // it is a group now. In English and Spanish, as the name is translated.
+    test("a task's log over /orchestrator has no axe violations in en and es", async ({ page, context }) => {
+      await loginViaCookie(context);
+      await mockTasksPage(page);
+      for (const [lang, overview] of [["en", "Run overview"], ["es", "Resumen de la ejecución"]] as const) {
+        await page.goto(`/orchestrator?lang=${lang}`);
+        await page.locator("#tasksTable").getByText("Run the optimization protocol").click();
+        const strip = page.getByRole("group", { name: overview });
+        await expect(strip).toBeVisible({ timeout: 15_000 });
+        await expect(strip).toHaveAttribute("data-testid", "log-step-strip");
+        const results = await expectNoViolations(page);
+        const checked = passedNodes(results, "aria-prohibited-attr");
+        expect(checked.filter((html) => html.includes('data-testid="log-step-strip"')), lang).toHaveLength(1);
+      }
+    });
   });
 }
 

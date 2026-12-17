@@ -350,6 +350,11 @@ describe("ShareDialog — A4: team project, not shared", () => {
     expect(boxes).toHaveLength(2);
     boxes.forEach((b) => expect(b).toBeChecked());
     expect(within(group).getByText(/412\.0 KB ·/)).toBeInTheDocument();
+    // Each checkbox is named by its file, size and date: the name is on the
+    // checkbox, not on its <label> (src/app/ariaLabelNeedsRole.test.ts).
+    expect(boxes[1]).toHaveAccessibleName(/^pacing_notes\.json, 38\.0 KB, \S.*$/);
+    expect(boxes[1]).toHaveAttribute("aria-label", expect.stringMatching(/^pacing_notes\.json, 38\.0 KB, \S/));
+    expect(boxes[1].closest("label")).not.toHaveAttribute("aria-label");
     fireEvent.click(within(group).getByRole("checkbox", { name: /pacing_notes\.json/ }));
     expect(screen.getByText("Includes 1 file")).toBeInTheDocument();
     await act(async () => {

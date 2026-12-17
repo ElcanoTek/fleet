@@ -558,11 +558,11 @@ export function ShareDialog({
               return (
                 <label
                   key={f.path}
-                  aria-label={`${f.name}, ${formatBytes(f.size)}, ${formatDay(f.modified_at)}`}
                   className="flex cursor-pointer items-center gap-2.5 rounded-[var(--radius-md)] px-2 py-1.5 hover:bg-[var(--color-overlay-soft)]"
                 >
                   <input
                     type="checkbox"
+                    aria-label={`${f.name}, ${formatBytes(f.size)}, ${formatDay(f.modified_at)}`}
                     checked={checked}
                     onChange={() =>
                       setUnchecked(

@@ -12,7 +12,7 @@ import { t as tr } from "@/app/lib/i18n";
 // byte-identical to the in-module originals.
 
 import type { ReactNode } from "react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { type ModelTier } from "@/app/lib/modelAliases";
 import {
   formatContextUsage,
@@ -253,6 +253,18 @@ export function SummaryBanner({
   isSummarizing: boolean;
 }) {
   const meta = message.summaryMeta;
+  // Who summarized, what it cost, how much it condensed: each only when
+  // known, with a separator between two, never before the first.
+  const caption: ReactNode[] = [];
+  if (meta?.model) {
+    caption.push(
+      <>
+        {tr("Summarized by")}{" "}<span className="font-medium">{shortModelName(meta.model)}</span>
+      </>,
+    );
+  }
+  if (meta?.costUsd && meta.costUsd > 0) caption.push(formatCredits(meta.costUsd));
+  if (meta?.promptTokens) caption.push(<>{meta.promptTokens.toLocaleString(getLanguage())} {tr("prompt tokens condensed")}</>);
   return (
     <div className="rounded-[0.85rem] border border-[var(--color-border-strong)] bg-[var(--color-overlay-soft)] p-3 sm:p-4">
       <div className="flex items-center justify-between gap-2 pb-2">
@@ -289,9 +301,12 @@ export function SummaryBanner({
       </div>
       {meta?.model || (meta?.costUsd ?? 0) > 0 ? (
         <p className="mt-2 text-[0.65rem] text-[var(--color-text-muted)] tabular-nums">
-          {meta?.model ? <>{tr("Summarized by")}{" "}<span className="font-medium">{shortModelName(meta.model)}</span></> : null}
-          {meta?.costUsd && meta.costUsd > 0 ? <> · {formatCredits(meta.costUsd)}</> : null}
-          {meta?.promptTokens ? <> · {meta.promptTokens.toLocaleString(getLanguage())} {tr("prompt tokens condensed")}</> : null}
+          {caption.map((part, i) => (
+            <Fragment key={i}>
+              {i > 0 ? " · " : null}
+              {part}
+            </Fragment>
+          ))}
         </p>
       ) : null}
     </div>
@@ -360,18 +375,15 @@ export function ConversationTotalsChip({
     <div className="flex flex-col items-end gap-0.5">
       <p
         className="text-[0.7rem] text-[var(--color-text-muted)] tabular-nums text-right"
-        aria-label={tr("Conversation totals")}
         title={tr("Cumulative cost, token-weighted cache-hit rate, and context-window usage across this chat.")}
       >
+        <span className="sr-only">{tr("Conversation totals")}: </span>
         {parts.slice(0, -1).join(" · ")}
-        {usage ? (
-          <>
-            {parts.length > 1 ? " · " : ""}
-            <span style={{ color: contextColor }}>{parts[parts.length - 1]}</span>
-          </>
-        ) : (
-          parts[parts.length - 1]
-        )}
+        {/* The last part is the context usage when there is one; either way
+            a separator goes before it (without usage the turn count used to
+            run into the cache rate: "40% cached1 turn"). */}
+        {parts.length > 1 ? " · " : ""}
+        {usage ? <span style={{ color: contextColor }}>{parts[parts.length - 1]}</span> : parts[parts.length - 1]}
       </p>
       {shouldShowDegradationCaption(usage) ? (
         <p

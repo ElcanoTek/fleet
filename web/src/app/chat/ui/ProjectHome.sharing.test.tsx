@@ -352,6 +352,22 @@ describe("Your chats", () => {
     ).toBeInTheDocument();
   });
 
+  // The Live chip and the link glyph say what they mean in the row's name;
+  // an aria-label on their plain <span>s was one a screen reader may skip
+  // (src/app/ariaLabelNeedsRole.test.ts).
+  it("names a live, link-shared chat's row with what its chip and glyph mean", async () => {
+    mockApi(DONE);
+    renderHome({ chats: [chat("c1", "Spread study", { multiplayer: true, share_token: "tok" })] });
+    const row = (await screen.findByText("Spread study")).closest(
+      "[data-testid=project-chat-row]",
+    ) as HTMLElement;
+    const open = within(row).getByRole("button", { name: /^Spread study/ });
+    expect(open).toHaveAccessibleName(
+      /^Spread study ?Multiplayer mode — teammates can join and chat live ?Shared by link — anyone with the link$/,
+    );
+    expect(within(open).getByText("Live")).toHaveAttribute("aria-hidden", "true");
+  });
+
   it("has no New chat menu without a team", async () => {
     mockApi(DONE);
     const { props } = renderHome({ project: PERSONAL, myTeam: "" });

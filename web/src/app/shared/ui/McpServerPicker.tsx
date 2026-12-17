@@ -123,7 +123,6 @@ export function McpServerPicker({ mode, servers, selection, onChange, disabled }
                     tone="success"
                     className="mcp-server-picker__connected shrink-0"
                     testId={`mcp-remote-${server.name}`}
-                    aria-label={tr("{0} (connected, auto-available)", [server.name])}
                   >
                     {tr("Connected")}
                   </StatusChip>

@@ -1817,11 +1817,9 @@ function Tabs({ c }: { c: Component }) {
               ) : null}
               {t.label}
               {n > 0 ? (
-                <span
-                  className="rounded-full bg-[color-mix(in_srgb,var(--color-danger-strong)_15%,transparent)] px-1.5 text-[0.65rem] text-[var(--color-danger-soft)]"
-                  aria-label={tr("{0} to fix", [n])}
-                >
-                  {n}
+                <span className="rounded-full bg-[color-mix(in_srgb,var(--color-danger-strong)_15%,transparent)] px-1.5 text-[0.65rem] text-[var(--color-danger-soft)]">
+                  <span aria-hidden="true">{n}</span>
+                  <span className="sr-only"> {tr("{0} to fix", [n])}</span>
                 </span>
               ) : null}
             </button>
@@ -2145,6 +2143,7 @@ function StatusList({ c }: { c: Component }) {
         return (
           <li key={i} className="flex min-w-0 items-start gap-2" data-status={str(it.status)}>
             <span
+              role="img"
               aria-label={s.label}
               className="mt-0.5 inline-flex size-4 shrink-0 items-center justify-center rounded-full border text-[0.65rem] font-semibold"
               style={{ color: s.color, borderColor: s.color }}
