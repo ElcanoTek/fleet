@@ -59,3 +59,24 @@ func TestScrubLineMatchesTheEncodedFormOnly(t *testing.T) {
 		t.Fatalf("logfmt: %s", got)
 	}
 }
+
+// TestScrubLine_NumericLiteralInsideJSONNumberStaysValidJSON pins that even
+// when a genuinely registered secret is all digits (e.g. a numeric credential),
+// matching it inside an unquoted JSON number quotes the scrubbed token rather
+// than emitting bare `"elapsed":9[REDACTED]00` (which breaks JSON validity and
+// withholds the entire log line in logging.scrubWriter).
+func TestScrubLine_NumericLiteralInsideJSONNumberStaysValidJSON(t *testing.T) {
+	r := NewRedactor(nil)
+	r.AddLiteral("12345678")
+	line := `{"level":"INFO","msg":"runner: task completed","elapsed":91234567800,"ok_num":42}` + "\n"
+	got := r.ScrubLine(line, true)
+	if strings.Contains(got, "12345678") {
+		t.Fatalf("numeric secret leaked: %s", got)
+	}
+	if !json.Valid([]byte(got)) {
+		t.Fatalf("scrubbed JSON line became invalid JSON: %s", got)
+	}
+	if !strings.Contains(got, `"ok_num":42`) || !strings.Contains(got, `"msg":"runner: task completed"`) {
+		t.Fatalf("untouched fields changed: %s", got)
+	}
+}

@@ -120,6 +120,10 @@ func TestRedactor_RegisterEnvLiterals(t *testing.T) {
 	r := NewRedactor(nil)
 	r.RegisterEnvLiterals([]string{
 		"OPENROUTER_API_KEY=or-novel-abc12345",
+		"FLEET_MAX_TOTAL_TOKENS=10000000", // token-budget metric knob → must NOT be registered
+		"LLM_MAX_TOKENS=16384000",
+		"FLEET_CONTEXT_RESEND_BUDGET_TOKENS=80000000",
+		"FLEET_DEFAULT_THINKING_BUDGET_TOKENS=12000000",
 		"PATH=/usr/bin:/bin", // not a secret name → must NOT be registered
 		"HOME=/root",
 	})
@@ -128,6 +132,27 @@ func TestRedactor_RegisterEnvLiterals(t *testing.T) {
 	}
 	if got := r.Redact("path is /usr/bin:/bin"); !strings.Contains(got, "/usr/bin:/bin") {
 		t.Errorf("PATH was wrongly redacted as a literal: %q", got)
+	}
+	for _, metricVal := range []string{"10000000", "16384000", "80000000", "12000000"} {
+		if got := r.Redact("elapsed=" + metricVal + "000"); !strings.Contains(got, metricVal) {
+			t.Errorf("token-budget knob value %q was wrongly registered as a secret literal: %q", metricVal, got)
+		}
+	}
+	for _, nonSecret := range []string{
+		"FLEET_MAX_TOTAL_TOKENS",
+		"MAX_TOTAL_TOKENS",
+		"LLM_MAX_TOKENS",
+		"FLEET_DEFAULT_THINKING_BUDGET_TOKENS",
+		"FLEET_CONTEXT_RESEND_BUDGET_TOKENS",
+	} {
+		if IsSecretEnvName(nonSecret) {
+			t.Errorf("IsSecretEnvName(%q) = true, want false for token-budget setting", nonSecret)
+		}
+	}
+	for _, realSecret := range []string{"GH_TOKEN", "FAST_IO_MCP_TOKEN", "API_TOKEN_NUM", "FLEET_DRAIN_OWNER_TOKEN"} {
+		if !IsSecretEnvName(realSecret) {
+			t.Errorf("IsSecretEnvName(%q) = false, want true", realSecret)
+		}
 	}
 }
 
