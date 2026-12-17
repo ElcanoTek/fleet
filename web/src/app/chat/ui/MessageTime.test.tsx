@@ -9,14 +9,16 @@ import type { Message } from "./history";
 const at = new Date(2026, 10, 24, 15, 5, 9).getTime();
 
 describe("formatMessageTime", () => {
-  it("shows the time alone for a message from today", () => {
+  it("shows the day as well as the time for a message from today", () => {
     const now = new Date(2026, 10, 24, 18, 0).getTime();
     const text = formatMessageTime(at, now);
     expect(text).toMatch(/3:05|15:05/);
-    expect(text).not.toMatch(/24|Nov|2026/);
+    expect(text).toMatch(/24/);
+    expect(text).not.toMatch(/2026/);
+    expect(text).toBe(formatMessageTime(at, new Date(2026, 10, 25, 9, 0).getTime()));
   });
 
-  it("adds the day for another day of this year, and the year for another year", () => {
+  it("shows the day for another day of this year, and the year for another year", () => {
     const nextDay = formatMessageTime(at, new Date(2026, 10, 25, 9, 0).getTime());
     expect(nextDay).toMatch(/24/);
     expect(nextDay).toMatch(/3:05|15:05/);

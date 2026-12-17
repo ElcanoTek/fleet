@@ -806,9 +806,9 @@ your eye lands on the answer and then on anything that needs you:
 Copying from a conversation—either by highlighting text and pressing `Ctrl+C` / `⌘C`, or by pressing **Copy** (`Y` for the last reply)—strips Fleet's background and theme colors so pasted text does not carry a highlight into Teams, Outlook, Word, or Docs. Plain prose pastes as unstyled text; headings, bold, lists, links, and tables paste with clean formatting in rich-text apps and as plain text (or raw Markdown for **Copy** / `Y`) in plain-text editors. Replies that include an HTML preview fall back to raw Markdown so the preview source is kept, and code or diff **Copy** buttons always copy plain text.
 
 Every message has a small time underneath it: when you sent it, when a patrol
-or timer turn started, and when a reply was finished. A message from today shows
-the time alone; an older one adds the day, and the year once it is from another
-year. Hover the time for the full date, the seconds and the time zone. Times are
+or timer turn started, and when a reply was finished. It always shows the day
+with the time, today included, so a patrol run you read later says which day it
+ran; the year is added once it is from another year. Hover the time for the full date, the seconds and the time zone. Times are
 shown in your own time zone. A message you sent while another turn was still
 running shows when the assistant started on it, and a reply that is still being
 written has no time yet. A message the assistant took into a turn that was
