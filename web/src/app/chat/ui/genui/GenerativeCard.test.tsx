@@ -1845,6 +1845,42 @@ describe("thirteenth Codex pass", () => {
   });
 });
 
+// A glyph's or a count's spoken words are an image's name or text, not an
+// aria-label on a plain <span> (src/app/ariaLabelNeedsRole.test.ts).
+describe("spoken names of glyphs and counts", () => {
+  it("names a check list's status glyphs by their status", () => {
+    const s = spec({
+      title: "S",
+      components: [{ type: "status_list", items: [{ status: "pass", label: "a" }, { status: "fail", label: "b" }] }],
+    });
+    render(<GenerativeCard cardId="glyphs" spec={s} onSubmit={() => {}} />);
+    expect(screen.getByRole("img", { name: "Pass" })).toHaveTextContent("✓");
+    expect(screen.getByRole("img", { name: "Fail" })).toHaveTextContent("✗");
+  });
+
+  it("speaks a tab's count of fields to fix as words", () => {
+    const s = spec({
+      title: "T",
+      components: [
+        {
+          type: "tabs",
+          tabs: [
+            { label: "First", children: [{ type: "text", text: "hello" }] },
+            { label: "Second", children: [{ type: "text_input", id: "deep", label: "Deep" }] },
+          ],
+        },
+      ],
+      field_errors: [{ field: "deep", message: "Not allowed" }],
+      actions: [{ id: "go", label: "Go" }],
+    });
+    render(<GenerativeCard cardId="tabcount" spec={s} onSubmit={() => {}} />);
+    // jsdom sees no CSS, so it runs the words together where a browser puts
+    // a space (the count is a flex item).
+    expect(screen.getByRole("tab", { name: /^Second ?1 to fix$/ })).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "First" })).toBeTruthy();
+  });
+});
+
 describe("fourteenth Codex pass", () => {
   it("treats a whitespace-only label as no label (the id still names the control)", () => {
     const s = spec({ title: "W", components: [{ type: "text_input", id: "company", label: "   " }], actions: [{ id: "go", label: "Go" }] });

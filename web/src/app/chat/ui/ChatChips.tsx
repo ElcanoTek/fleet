@@ -360,9 +360,9 @@ export function ConversationTotalsChip({
     <div className="flex flex-col items-end gap-0.5">
       <p
         className="text-[0.7rem] text-[var(--color-text-muted)] tabular-nums text-right"
-        aria-label={tr("Conversation totals")}
         title={tr("Cumulative cost, token-weighted cache-hit rate, and context-window usage across this chat.")}
       >
+        <span className="sr-only">{tr("Conversation totals")}: </span>
         {parts.slice(0, -1).join(" · ")}
         {usage ? (
           <>

@@ -66,6 +66,29 @@ describe("FileUpload", () => {
     expect(names).toEqual(["stored-data.json"]);
   });
 
+  // The … and ✓ are images named by the status: an aria-label on a plain
+  // <span> is one a screen reader may skip (src/app/ariaLabelNeedsRole.test.ts).
+  it("names the uploading and uploaded glyphs for a screen reader", async () => {
+    let handle: FileUploadHandle | null = null;
+    const { container } = render(<Harness onHandle={(h) => (handle = h)} />);
+    const input = container.querySelector('input[type="file"]') as HTMLInputElement;
+    fireEvent.change(input, { target: { files: [makeFile("data.json", 50)] } });
+    await waitFor(() => screen.getByText("data.json"));
+
+    let finish: (v: { filename: string }) => void = () => {};
+    let uploading: Promise<string[]> = Promise.resolve([]);
+    act(() => {
+      uploading = handle!.uploadAll(() => new Promise((resolve) => (finish = resolve)));
+    });
+    expect(await screen.findByRole("img", { name: "Uploading" })).toHaveTextContent("…");
+    await act(async () => {
+      finish({ filename: "stored-data.json" });
+      await uploading;
+    });
+    expect(screen.getByRole("img", { name: "Uploaded" })).toHaveTextContent("✓");
+    expect(screen.queryByRole("img", { name: "Uploading" })).not.toBeInTheDocument();
+  });
+
   it("names the overflow visibly when a batch exceeds the 10-file cap (adds what fits)", async () => {
     const { container } = render(<Harness />);
     const input = container.querySelector('input[type="file"]') as HTMLInputElement;

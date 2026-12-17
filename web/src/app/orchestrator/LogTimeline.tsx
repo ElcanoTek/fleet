@@ -668,7 +668,7 @@ function StepStrip({ items, onJump }: { items: TimelineItem[]; onJump: (key: str
   const ticks = items.filter((it) => it.kind === "tool" || (it.kind === "event" && STRIP_GAP_TAGS.has(it.event.tag)));
   if (ticks.filter((t) => t.kind === "tool").length < 2) return null;
   return (
-    <div className="lt-strip" data-testid="log-step-strip" aria-label={tr("Run overview")}>
+    <div className="lt-strip" data-testid="log-step-strip" role="group" aria-label={tr("Run overview")}>
       {ticks.map((it) => {
         if (it.kind !== "tool") return <span key={it.key} className="lt-strip-gap" title={it.kind === "event" ? it.event.title : undefined} />;
         const meta = toolMeta(it.tool.name);

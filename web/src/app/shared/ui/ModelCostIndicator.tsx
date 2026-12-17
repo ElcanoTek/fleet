@@ -33,7 +33,6 @@ export function ModelCostIndicator({
       <span
         className={`model-cost model-cost-free${className ? ` ${className}` : ""}`}
         title={tr("Free")}
-        aria-label={tr("Free")}
         data-cost-tier="free"
       >
         {tr("Free")}

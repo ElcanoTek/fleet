@@ -264,7 +264,6 @@ export function SavePromptDialog({
                 className="grid grid-cols-1 gap-2 sm:grid-cols-2"
               >
                 <label
-                  aria-label={tr("Prompt Library workflow")}
                   className={`flex cursor-pointer items-start gap-2 rounded-md border px-3 py-2 text-xs ${
                     targetKind === "prompt"
                       ? "border-[var(--color-accent)] bg-[color-mix(in_srgb,var(--color-accent)_10%,var(--color-surface-2))]"
@@ -282,7 +281,6 @@ export function SavePromptDialog({
                   {tr("Prompt Library workflow — Pick from the book icon in Chat & Background tasks")}
                 </label>
                 <label
-                  aria-label={tr("Agent Skill")}
                   className={`flex cursor-pointer items-start gap-2 rounded-md border px-3 py-2 text-xs ${
                     targetKind === "skill"
                       ? "border-[var(--color-accent)] bg-[color-mix(in_srgb,var(--color-accent)_10%,var(--color-surface-2))]"

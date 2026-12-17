@@ -225,12 +225,12 @@ export function FileUpload({
             {entry.error ? <span className="file-item-error-text">{entry.error}</span> : null}
             <span className="file-item-spacer" />
             {entry.status === "uploading" ? (
-              <span className="file-item-status-icon" aria-label={tr("Uploading")}>
+              <span className="file-item-status-icon" role="img" aria-label={tr("Uploading")}>
                 …
               </span>
             ) : null}
             {entry.status === "uploaded" ? (
-              <span className="file-item-status-icon uploaded-icon" aria-label={tr("Uploaded")}>
+              <span className="file-item-status-icon uploaded-icon" role="img" aria-label={tr("Uploaded")}>
                 ✓
               </span>
             ) : null}

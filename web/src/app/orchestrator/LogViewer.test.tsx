@@ -847,7 +847,10 @@ describe("LogViewer transcript timeline", () => {
     try {
       mockSession(TIMELINE_SESSION);
       render(<LogViewer task={DONE_TASK} onClose={() => {}} />);
-      const strip = await screen.findByTestId("log-step-strip");
+      // The strip is a group of buttons named Run overview (a role-less
+      // <div> could not be named: src/app/ariaLabelNeedsRole.test.ts).
+      const strip = await screen.findByRole("group", { name: "Run overview" });
+      expect(strip).toHaveAttribute("data-testid", "log-step-strip");
       fireEvent.click(within(strip).getByRole("button", { name: "Step 2: bash" }));
       await waitFor(() =>
         expect(screen.getAllByTestId("log-tool-step")[1]).toHaveTextContent("magnite.csv"),

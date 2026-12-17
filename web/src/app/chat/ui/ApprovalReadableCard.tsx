@@ -87,7 +87,7 @@ function CardItem({ item, leftOut = false }: { item: ApprovalCardItem; leftOut?:
               {c.before !== undefined ? (
                 <>
                   <span className="line-through decoration-[var(--color-card-text-muted)]">{c.before || tr("(empty)")}</span>
-                  <span aria-label={tr("changes to")} className="mx-1 text-[var(--color-card-text-muted)]">
+                  <span role="img" aria-label={tr("changes to")} className="mx-1 text-[var(--color-card-text-muted)]">
                     →
                   </span>
                 </>
@@ -249,7 +249,7 @@ export function ChangeValue({ before, after, align = "right" }: { before?: strin
       {before !== undefined ? (
         <>
           <span className="text-[var(--color-card-text-muted)]">{before || tr("(empty)")}</span>
-          <span aria-label={tr("changes to")} className="mx-1.5 text-[var(--color-card-text-muted)]">
+          <span role="img" aria-label={tr("changes to")} className="mx-1.5 text-[var(--color-card-text-muted)]">
             →
           </span>
         </>

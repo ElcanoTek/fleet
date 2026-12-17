@@ -365,6 +365,28 @@ see a class list built over several lines or an inline style;
   allows two h1s, and it is a known gap.
 - axe checks both in `web/e2e/mocked/a11y.spec.ts` (Guard tests, below).
 
+### Spoken names
+
+- `aria-label` and `aria-labelledby` go only on an element with a role that
+  may be named. A `<div>`, `<span>`, `<label>`, `<p>` or `<kbd>` with no role
+  (and Flag's `Card`, `Badge`, `Label` and the other components that render
+  one) may not be named: screen readers may skip such a label or read it in
+  place of the text, each in its own way. The #2102 QA round found fifteen:
+  a stat card, the → between two values, an upload's ✓, a check list's ✓ and
+  ✗, a radio's and a checkbox's `<label>`, a model's "Free", a run's step
+  strip, a tab's count of fields to fix, a chat row's Live chip and link
+  glyph, a chat's totals line; the guard below found a connection's
+  "Connected" chip. The words go where a screen reader reads them: a
+  role (`group` for a set of controls, `img` for a glyph that means
+  something), text (an `sr-only` span beside an `aria-hidden` glyph, which
+  changes nothing on screen), the control itself (the `<input>`, not its
+  `<label>`), or nowhere when the label only repeated the visible text.
+  In a chat, the clean copy (`web/src/app/shared/lib/cleanCopy.ts`) leaves
+  out `aria-hidden` and `sr-only` content, so a glyph that belongs in copied
+  text (the → in an approval card) is an `img`, not hidden.
+- axe reports such a label only as "needs review" when the element has text,
+  so `web/e2e/mocked/a11y.spec.ts` fails on that rule's needs-review too.
+
 ### Tabs
 
 - Flag's `<TabsContent>` mounts only the open tab's panel, so a hidden tab
@@ -579,6 +601,18 @@ see a class list built over several lines or an inline style;
   names, nothing outside a landmark, an h1, no skipped heading level) with
   the WCAG ones, on its pages and with the Launchpad and the Prompt library
   open over a page.
+- `web/src/app/ariaLabelNeedsRole.test.ts`: no `aria-label` or
+  `aria-labelledby` in fleet's source (Flag's `components/ui` aside) on a
+  role-less element that may not be named, on one with a role that may not
+  be (`presentation`, `paragraph`, …), or on a component listed as rendering
+  one, unless it is given a role; exceptions go in its `ALLOWED` map with the
+  reason, and it has none. It parses the source (a role or label passed in an
+  object-literal spread counts; one in a spread variable is not seen), and a
+  second check fails when a `components/ui` component that hands its props to
+  such an element is missing from its list. `web/e2e/mocked/a11y.spec.ts`
+  fails on `aria-prohibited-attr`'s needs-review as well as its violations,
+  over every page it checks, among them Background tasks with its agent-pool
+  stat cards and a task's log with its overview strip.
 - `web/src/app/tabPanels.test.ts`: every file that renders tab panels
   (`<TabsContent>`, `role="tab"`) is listed, either with the page that owns
   its `PageMemoryProvider` and the test that runs `expectKeptAcrossTabSwitch`

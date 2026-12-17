@@ -59,6 +59,10 @@ describe("the readable approval card", () => {
     expect(link).toHaveAttribute("rel", "noopener noreferrer");
     // A record with one change shows it on its row: before → after.
     expect(within(items[0]).getByTestId("approval-card-change")).toHaveTextContent("Floor: $2.00→$2.50");
+    // The arrow is an image a screen reader reads as "changes to" (an
+    // aria-label on a plain <span> is one it may skip:
+    // src/app/ariaLabelNeedsRole.test.ts).
+    expect(within(items[0]).getByRole("img", { name: "changes to" })).toHaveTextContent("→");
     expect(within(items[0]).getByTestId("approval-card-flag")).toHaveTextContent("Deal is Active");
     // Several rows list as label … value.
     expect(within(items[1]).getByTestId("approval-card-change")).toHaveTextContent("End date2027-01-31");
