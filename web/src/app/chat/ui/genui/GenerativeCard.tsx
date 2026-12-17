@@ -1352,6 +1352,9 @@ function CardBody({
   // back to the originating action when the user backs out.
   const confirmId = confirmingVisible?.id ?? null;
   const confirmYesRef = useRef<HTMLButtonElement | null>(null);
+  // The action's own confirm text describes the inline confirm, so a screen
+  // reader reads it with the focused Yes button (QA #2102).
+  const confirmTextId = useId();
   const refocusRef = useRef<string | null>(null);
   useEffect(() => {
     if (confirmId) {
@@ -1534,8 +1537,8 @@ function CardBody({
               </div>
             ) : null}
             {!locked && confirmingVisible ? (
-              <div className="flex flex-wrap items-center gap-2" role="alertdialog" aria-label={tr("Confirm")}>
-                <span className="text-[0.78rem]">{confirmingVisible.confirm}</span>
+              <div className="flex flex-wrap items-center gap-2" role="alertdialog" aria-label={tr("Confirm")} aria-describedby={confirmTextId}>
+                <span id={confirmTextId} className="text-[0.78rem]">{confirmingVisible.confirm}</span>
                 <button
                   ref={confirmYesRef}
                   type="button"

@@ -551,6 +551,14 @@ func (s *Server) conversationByID(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Which of the caller's chats have a turn running (handleRunningTurns):
+	// GET /conversations/inflight, a reserved pseudo-id like "order". The
+	// per-chat probe is /conversations/{id}/inflight.
+	if rest == "inflight" && r.Method == http.MethodGet {
+		s.handleRunningTurns(w, r)
+		return
+	}
+
 	// Approval resolution lives at /conversations/{id}/approvals/{approvalId}.
 	if sub == "approvals" && subArg != "" {
 		// Stop a running approved call (docs/APPROVAL-STOP.md):

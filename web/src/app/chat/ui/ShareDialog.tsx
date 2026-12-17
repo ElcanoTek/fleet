@@ -58,6 +58,7 @@ import { DialogShell } from "@/app/shared/ui/DialogShell";
 import { CloseButton } from "@/app/shared/ui/CloseButton";
 import { copyText } from "@/app/shared/lib/clipboard";
 import { conversationApiUrl } from "@/app/lib/conversationApiUrl";
+import { participantReplyStopsText, participantReplying, useRunningReplies } from "./runningReplies";
 
 // ── shared button looks (live Fleet tokens only) ─────────────────────────
 const FOCUS =
@@ -383,6 +384,17 @@ export function ShareDialog({
 
   // A5b.
   const [confirmStop, setConfirmStop] = useState(false);
+  // Stopping sharing turns Multiplayer off, which stops a reply a
+  // participant started (runningReplies.ts): the confirm names them.
+  const stopReplies = useRunningReplies(confirmStop && Boolean(conversationId));
+  const stopReplyNote = participantReplyStopsText(
+    participantReplying(
+      stopReplies.running,
+      conversationId,
+      liveMp?.owner_email || conversation?.user_email || "",
+    ),
+  );
+  const stopBodyId = useId();
   // Public-link row: collapsed unless a link already exists (#03).
   const [linkOpen, setLinkOpen] = useState(Boolean(token));
   const [confirmStopLink, setConfirmStopLink] = useState(false);
@@ -869,8 +881,10 @@ export function ShareDialog({
               <div
                 role="alertdialog"
                 aria-label={tr("Stop sharing")}
+                aria-describedby={stopBodyId}
                 className="flex flex-col gap-2.5 rounded-[var(--radius-md)] border border-[var(--color-danger-border)] bg-[color-mix(in_srgb,var(--color-danger)_8%,transparent)] p-3"
               >
+                <div id={stopBodyId}>
                 <p className="m-0 text-[0.8125rem] leading-[1.5] text-[var(--color-text-primary)]">
         {rich("Stop sharing with your team? {0}", outputsStatus === "loading"
                     ? tr("Counting shared files…")
@@ -880,17 +894,24 @@ export function ShareDialog({
                         ? tr("{0} will stop being shared too.", [plural(files.shared_count, "shared file", "shared files")])
                         : tr("Teammates lose access right away."))}
       </p>
+                {/* Always there, and polite: the server's answer lands after
+                    the confirm opened, and is read out then. Empty, it takes
+                    no room. */}
+                <p aria-live="polite" data-testid="stop-sharing-replying" className="m-0 mt-1.5 text-[0.8125rem] leading-[1.5] text-[var(--color-text-primary)] empty:mt-0">
+                  {stopReplyNote || null}
+                </p>
+                </div>
                 <div className="flex flex-wrap gap-2">
                   <button
                     type="button"
                     // The sentence above names the count it stops; the
                     // confirm waits for it (a failed count still allows it,
                     // with the honest no-number sentence).
-                    disabled={working || outputsStatus === "loading"}
+                    disabled={working || outputsStatus === "loading" || !stopReplies.settled}
                     onClick={() => void stopSharing(conversation)}
                     className={`inline-flex min-h-[1.875rem] items-center rounded-[var(--radius-md)] border border-[var(--color-danger)] bg-[var(--color-danger)] px-3.5 text-[0.78rem] font-semibold text-[var(--color-surface-1)] transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-60 ${FOCUS}`}
                   >
-                    {tr("Stop sharing")}
+                    {stopReplies.settled ? tr("Stop sharing") : tr("Checking…")}
                   </button>
                   <button
                     type="button"

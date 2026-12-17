@@ -3550,6 +3550,9 @@ function ConnectionsPageInner() {
               label={tr("Connect {0}?", [consentFor.entry.display_name])}
               scrimLabel={tr("Dismiss the {0} connect dialog", [consentFor.entry.display_name])}
               onDismiss={() => setConsentFor(null)}
+              // Who operates the endpoint and what it receives is what the
+              // consent is for: it is read out when the dialog opens.
+              describedBy="connect-consent-warning"
               className="max-w-md p-5"
             >
               <div className="mb-2 flex items-center gap-2">
@@ -3562,7 +3565,7 @@ function ConnectionsPageInner() {
                   {provenanceBadge(consentFor.entry.provenance).label}
                 </ConnBadge>
               </div>
-              <p className="mb-3 text-[0.8125rem] text-[var(--color-text-secondary)]">
+              <p id="connect-consent-warning" className="mb-3 text-[0.8125rem] text-[var(--color-text-secondary)]">
         {rich("This endpoint is operated by {0}{1} Once connected, it receives your tool calls (which can include parts of your conversations){2}{3}.", <strong className="text-[var(--color-text-primary)]">
                   {consentFor.entry.vendor || tr("an unnamed operator")}
                 </strong>, provenanceBadge(consentFor.entry.provenance).label ===

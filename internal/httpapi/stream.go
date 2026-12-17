@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 
 	"github.com/ElcanoTek/fleet/internal/logging"
@@ -203,6 +204,61 @@ func (s *Server) handleInflight(w http.ResponseWriter, r *http.Request, convID s
 		probe["submission_id"] = entry.submissionID
 	}
 	writeJSON(w, r, probe)
+}
+
+// runningTurn is one row of GET /conversations/inflight.
+type runningTurn struct {
+	ID string `json:"id"`
+	// StartedBy is whose turn it is (the turn's sender); omitted for a turn
+	// with no sender, such as a webhook's.
+	StartedBy string `json:"started_by,omitempty"`
+}
+
+// handleRunningTurns answers GET /conversations/inflight: which of the
+// caller's OWN conversations have a turn running now, and whose turn each is.
+//
+// The owner's confirmations need it. Deleting a chat stops whatever turn is
+// running in it, and every way the owner ends a Multiplayer participant's
+// access (archive, stop sharing, moving the chat) also stops a turn that
+// participant started (enforceMultiplayerRevocation). One read answers a
+// confirmation of any size (a bulk delete of hundreds of chats included),
+// and covers a turn the browser is not following: one started on another
+// device, or by a participant. Only chats the caller owns are listed, so it
+// says nothing about a chat the caller only takes part in; the owner already
+// sees each participant's messages, so started_by tells them nothing new.
+func (s *Server) handleRunningTurns(w http.ResponseWriter, r *http.Request) {
+	user := userFromCtx(r.Context())
+	startedBy := map[string]string{}
+	s.inflightMu.Lock()
+	for id, e := range s.inflight {
+		if !e.IsRunning() {
+			continue
+		}
+		sender := ""
+		if e.steer != nil {
+			sender = e.steer.user
+		}
+		startedBy[id] = sender
+	}
+	s.inflightMu.Unlock()
+
+	out := []runningTurn{}
+	if len(startedBy) > 0 {
+		ids := make([]string, 0, len(startedBy))
+		for id := range startedBy {
+			ids = append(ids, id)
+		}
+		owned, err := s.store.OwnedConversationIDs(r.Context(), user, ids)
+		if err != nil {
+			writeInternalError(w, r, err)
+			return
+		}
+		slices.Sort(owned)
+		for _, id := range owned {
+			out = append(out, runningTurn{ID: id, StartedBy: startedBy[id]})
+		}
+	}
+	writeJSON(w, r, map[string]any{"conversations": out})
 }
 
 // parseLastEventID extracts the `Last-Event-ID` header, falling back

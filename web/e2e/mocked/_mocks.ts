@@ -228,6 +228,10 @@ export async function mockChatBoot(page: Routes, opts: ChatBootOptions = {}) {
       >);
     return r.fulfill({ json: { conversation: found, history: [] } });
   });
+  // Which of the caller's chats are replying, read by the delete, archive and
+  // stop-sharing confirmations: none by default. Registered after the generic
+  // /conversations/* route above, which would otherwise answer it as a chat.
+  await page.route("**/api/conversations/inflight", (r: Route) => r.fulfill({ json: { conversations: [] } }));
   await page.route("**/api/model-rankings", (r: Route) => r.fulfill({ json: { rankings: [] } }));
   await page.route("**/api/model-catalog", (r: Route) => r.fulfill({ json: { models: [] } }));
   await page.route("**/api/model-check**", (r: Route) => r.fulfill({ json: { ok: true } }));

@@ -778,6 +778,7 @@ export function ProjectHome({
               onShare={(c) => void shareFromHere(c)}
               onUnshare={(c) => void unshareFromHere(c)}
               onMoreOptions={(id) => onOpenShareDialog?.(id)}
+              userEmail={userEmail}
             />
 
             {teamShared ? (

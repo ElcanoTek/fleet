@@ -439,3 +439,68 @@ func TestStreamEndpoint_ReplaysFromLastEventID(t *testing.T) {
 	delete(s.inflight, conv.ID)
 	s.inflightMu.Unlock()
 }
+
+// GET /conversations/inflight lists the caller's OWN chats with a turn
+// running, and whose turn each is: the owner's delete, archive and
+// stop-sharing confirmations name a reply they stop from it, whatever the
+// size of the selection and wherever the reply was started. A participant
+// is never told about a chat they only take part in, and an ended turn is
+// listed to nobody.
+func TestRunningTurnsEndpoint_ListsTheCallersOwnChatsOnly(t *testing.T) {
+	t.Parallel()
+
+	s, conv, eng := participantQueueFixture(t)
+	// The participant has an idle chat of their own.
+	if _, err := s.concreteStore(t).CreateConversation(t.Context(), mpParticipant, "mine", "victoria", "openrouter/auto", false); err != nil {
+		t.Fatal(err)
+	}
+	listAs := func(user string) []map[string]any {
+		t.Helper()
+		rr := do(t, s.Routes(), http.MethodGet, "/conversations/inflight", nil, user)
+		if rr.Code != http.StatusOK {
+			t.Fatalf("running turns as %s: status %d body=%s", user, rr.Code, rr.Body.String())
+		}
+		var body struct {
+			Conversations []map[string]any `json:"conversations"`
+		}
+		if err := json.Unmarshal(rr.Body.Bytes(), &body); err != nil {
+			t.Fatalf("decode: %v (%s)", err, rr.Body.String())
+		}
+		if body.Conversations == nil {
+			t.Fatalf("conversations is not a list: %s", rr.Body.String())
+		}
+		return body.Conversations
+	}
+
+	// Nothing running: an empty list, for everyone.
+	if got := listAs(mpOwner); len(got) != 0 {
+		t.Fatalf("owner's list with nothing running = %v, want empty", got)
+	}
+
+	// The participant's turn in the owner's chat: the owner sees it, named.
+	go postChatJSON(t, s, mpParticipant, map[string]any{"message": "long task", "conversation_id": conv.ID})
+	<-eng.started
+	got := listAs(mpOwner)
+	if len(got) != 1 || got[0]["id"] != conv.ID || got[0]["started_by"] != mpParticipant {
+		t.Fatalf("owner's list during the participant's turn = %v, want [{id: %s, started_by: %s}]", got, conv.ID, mpParticipant)
+	}
+	// The participant takes part in that chat but does not own it.
+	if got := listAs(mpParticipant); len(got) != 0 {
+		t.Fatalf("participant's list = %v, want empty: the chat is not theirs", got)
+	}
+	// Nor does anyone else hear of it.
+	if got := listAs("carol@x.com"); len(got) != 0 {
+		t.Fatalf("a stranger's list = %v, want empty", got)
+	}
+	eng.release <- struct{}{}
+	waitFor(t, "the participant's turn to end", func() bool { return len(listAs(mpOwner)) == 0 })
+
+	// The owner's own turn names the owner.
+	go postChatJSON(t, s, mpOwner, map[string]any{"message": "my task", "conversation_id": conv.ID})
+	<-eng.started
+	if got := listAs(mpOwner); len(got) != 1 || got[0]["started_by"] != mpOwner {
+		t.Fatalf("owner's list during their own turn = %v, want started_by=%s", got, mpOwner)
+	}
+	eng.release <- struct{}{}
+	waitFor(t, "the owner's turn to end", func() bool { return len(listAs(mpOwner)) == 0 })
+}

@@ -1,5 +1,5 @@
 import { t as tr } from "@/app/lib/i18n";
-import type { ReactNode } from "react";
+import { useId, type ReactNode } from "react";
 import { DialogShell } from "@/app/shared/ui/DialogShell";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -25,7 +25,11 @@ import { Button } from "@/components/ui/button";
 // shapes are still reachable, and no confirm's copy changed.
 //
 // Two shapes, one primitive:
-//   • titled     — pass `title`; it is the accessible name (h2 + aria-label).
+//   • titled     — pass `title`; it is the accessible name (h2 + aria-label),
+//                  and the body is the dialog's description
+//                  (aria-describedby, wired here), so a screen reader reads
+//                  what the confirm warns about when it opens, not only its
+//                  title (QA #2102).
 //   • untitled   — pass `bodyId`; the body copy IS the accessible name
 //                  (aria-labelledby). Copy that was written as a confirm
 //                  question already reads as one, and inventing a heading for
@@ -80,10 +84,14 @@ export function ConfirmDialog({
   // Rich visual title; the plain title remains the dialog and scrim name.
   titleContent?: ReactNode;
 }) {
+  const generatedId = useId();
+  // A titled confirm's body describes it; an untitled one's names it.
+  const describedId = title && children ? `${generatedId}-body` : undefined;
   return (
     <DialogShell
       label={title}
       labelledBy={title ? undefined : bodyId}
+      describedBy={describedId}
       scrimLabel={cancelAriaLabel ?? (title ? tr("Cancel: {0}", [title]) : tr("Cancel"))}
       onDismiss={onCancel}
       layer={layer}
@@ -102,7 +110,7 @@ export function ConfirmDialog({
         // and chips into separate rows, leaving punctuation on its own line.
         // Multi-paragraph confirms get spacing only between their paragraphs.
         <div
-          id={title ? undefined : bodyId}
+          id={title ? describedId : bodyId}
           className="mb-4 text-[0.875rem] leading-[1.6] text-[var(--color-text-secondary)] [&>p+p]:mt-[0.4rem]"
         >
           {children}
@@ -173,6 +181,18 @@ export function NameChip({
         {icon}
         <span className="min-w-0 truncate">{children}</span>
       </Badge>{suffix}
+    </span>
+  );
+}
+
+// ReplyLine is the sentence naming a reply the action stops, at the end of a
+// confirmation's copy. It is always there, and polite: the server's answer
+// lands after the dialog opened (runningReplies.ts), and a live region that
+// already exists is read out when its text lands. Empty, it takes no room.
+export function ReplyLine({ note, testId }: { note?: string; testId: string }) {
+  return (
+    <span aria-live="polite" data-testid={testId}>
+      {note ? ` ${note}` : null}
     </span>
   );
 }

@@ -6,7 +6,7 @@ import { t as tr } from "@/app/lib/i18n";
 // the open project's team learnings) and the project picker for "Move to
 // team learnings", built on the standard .picker-modal sheet/dialog shell.
 
-import { useMemo, useRef, useState } from "react";
+import { useId, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { CloseButton } from "@/app/shared/ui/CloseButton";
 import { Icon } from "@/app/shared/ui/Icon";
@@ -463,6 +463,9 @@ export function MemoryPromoteDialog({
 }) {
   const panelRef = useRef<HTMLDivElement | null>(null);
   useDialogA11y(true, panelRef, onCancel);
+  // What the move does (the memory leaves you, the project's members see
+  // it) is read out when the panel opens.
+  const descriptionId = useId();
 
   const modalContent = (
     <div className="scrim fixed inset-0 z-[1210] flex items-stretch justify-center p-0 sm:items-center sm:p-4">
@@ -479,6 +482,7 @@ export function MemoryPromoteDialog({
         role="dialog"
         aria-modal="true"
         aria-label={tr("Move to team learnings")}
+        aria-describedby={descriptionId}
         className="picker-modal relative z-10 outline-none sm:max-w-[26rem]"
       >
         <div className="picker-modal__head">
@@ -487,7 +491,7 @@ export function MemoryPromoteDialog({
           </span>
           <div className="min-w-0 flex-1">
             <h2 className="picker-modal__title">{tr("Move to team learnings")}</h2>
-            <p className="m-0 text-[0.75rem] leading-[1.35] text-[var(--color-text-subtle)]">
+            <p id={descriptionId} className="m-0 text-[0.75rem] leading-[1.35] text-[var(--color-text-subtle)]">
               {tr("Pick the project this belongs to. It leaves your personal memory and every member of that project sees it.")}
             </p>
           </div>

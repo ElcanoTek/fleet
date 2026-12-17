@@ -423,6 +423,45 @@ describe("Your chats", () => {
     );
   });
 
+  // Going back to Only you turns Multiplayer off, so a reply a participant
+  // started stops (enforceMultiplayerRevocation): the confirm names them,
+  // from the server's started_by, and reads it out when it opens (QA #2102).
+  it("switching back to Only you names the participant whose running reply stops", async () => {
+    mockApi({
+      ...DONE,
+      "/conversations/c1/outputs": { outputs: [], total: 0, shared_count: 0, team_visible: true },
+      "/api/conversations/inflight": { conversations: [{ id: "c1", started_by: "bob@x.com" }] },
+    });
+    renderHome({ chats: [chat("c1", "Spread study", { team_visible: true, multiplayer: true })] });
+    fireEvent.click(await screen.findByRole("button", { name: "Who can see this chat: quant" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: /^Only you/ }));
+    const confirm = await screen.findByTestId("row-unshare-confirm");
+    // A polite live region, there from the start, so the line is read out
+    // when the server's answer lands.
+    const line = within(confirm).getByTestId("row-unshare-replying");
+    expect(line).toHaveAttribute("aria-live", "polite");
+    await waitFor(() =>
+      expect(line).toHaveTextContent(
+        "This chat is still replying to bob@x.com, and that reply stops when they lose access.",
+      ),
+    );
+    expect(document.getElementById(confirm.getAttribute("aria-describedby") ?? "")).toContainElement(line);
+    cleanup();
+
+    // The owner's own reply keeps running: nothing about it.
+    mockApi({
+      ...DONE,
+      "/conversations/c1/outputs": { outputs: [], total: 0, shared_count: 0, team_visible: true },
+      "/api/conversations/inflight": { conversations: [{ id: "c1", started_by: "alice@x.com" }] },
+    });
+    renderHome({ chats: [chat("c1", "Spread study", { team_visible: true, multiplayer: true })] });
+    fireEvent.click(await screen.findByRole("button", { name: "Who can see this chat: quant" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: /^Only you/ }));
+    const again = await screen.findByTestId("row-unshare-confirm");
+    await waitFor(() => expect(within(again).getByRole("button", { name: "Stop sharing" })).toBeEnabled());
+    expect(within(again).getByTestId("row-unshare-replying")).toBeEmptyDOMElement();
+  });
+
   it("a count read for an earlier opening never settles a re-opened confirm", async () => {
     const held: Array<(r: Response) => void> = [];
     vi.stubGlobal(

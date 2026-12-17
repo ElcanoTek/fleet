@@ -41,6 +41,9 @@ export function TransferChatDialog({
   const inputRef = useRef<HTMLInputElement | null>(null);
   const inputId = useId();
   const errorId = useId();
+  // What the transfer does (and, once done, what it did) is the dialog's
+  // description, read out when it opens (QA #2102).
+  const consequencesId = useId();
   const target = email.trim();
 
   const submit = async () => {
@@ -87,6 +90,7 @@ export function TransferChatDialog({
         label={tr("Chat transferred")}
         scrimLabel={tr("Close transfer ownership")}
         onDismiss={onClose}
+        describedBy={consequencesId}
         className="max-w-[28rem] p-5"
         testId="transfer-chat-done"
       >
@@ -94,7 +98,7 @@ export function TransferChatDialog({
           <h2 className="text-[1rem] font-semibold text-[var(--color-text-primary)]">
             {tr("Chat transferred")}
           </h2>
-          <p className="text-[0.875rem] leading-[1.6] text-[var(--color-text-secondary)]">
+          <p id={consequencesId} className="text-[0.875rem] leading-[1.6] text-[var(--color-text-secondary)]">
             {rich(
               "{0} now belongs to {1}.",
               <strong>&quot;{title}&quot;</strong>,
@@ -123,6 +127,7 @@ export function TransferChatDialog({
       }}
       className="max-w-[30rem] p-5"
       initialFocusRef={inputRef}
+      describedBy={consequencesId}
       testId="transfer-chat-dialog"
     >
       <form
@@ -168,7 +173,7 @@ export function TransferChatDialog({
           </p>
         </div>
 
-        <ul className="grid list-disc gap-1.5 pl-5 text-[0.8125rem] leading-[1.55] text-[var(--color-text-secondary)]">
+        <ul id={consequencesId} className="grid list-disc gap-1.5 pl-5 text-[0.8125rem] leading-[1.55] text-[var(--color-text-secondary)]">
           <li>{tr("They get everything in the chat: the messages, the files and the dashboard.")}</li>
           <li>
             {tr(

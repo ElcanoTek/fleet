@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { ConfirmDialog, NameChip } from "./ConfirmDialog";
 import { DeleteProjectConfirmDialog } from "./DeleteProjectConfirmDialog";
 
@@ -34,6 +34,30 @@ describe("ConfirmDialog", () => {
       "id",
       "body-1",
     );
+  });
+
+  // A titled confirm's body is its description: a screen reader reads what
+  // the confirm warns about when it opens, not only its title (QA #2102).
+  // An untitled one's body is already its name, so it is not repeated.
+  it("is described by its body when titled", () => {
+    render(
+      <ConfirmDialog title="Stop sharing?" confirmLabel="Stop sharing" onCancel={() => {}} onConfirm={() => {}}>
+        <p>Teammates lose access right away.</p>
+        <p>A reply stops too.</p>
+      </ConfirmDialog>,
+    );
+    const dialog = screen.getByRole("dialog", { name: "Stop sharing?" });
+    const described = document.getElementById(dialog.getAttribute("aria-describedby") ?? "");
+    expect(described).toHaveTextContent("Teammates lose access right away.A reply stops too.");
+    expect(described).not.toHaveTextContent("Stop sharing?");
+    cleanup();
+
+    render(
+      <ConfirmDialog bodyId="body-x" confirmLabel="Do it" onCancel={() => {}} onConfirm={() => {}}>
+        Really do the thing?
+      </ConfirmDialog>,
+    );
+    expect(screen.getByRole("dialog")).not.toHaveAttribute("aria-describedby");
   });
 
   it("cancels from the button and from the scrim, and confirms from the confirm button", () => {
@@ -226,6 +250,11 @@ describe("DeleteProjectConfirmDialog", () => {
     );
     expect(dialog).toHaveTextContent("Team learnings (4) are lost.");
     expect(dialog).toHaveTextContent("Instructions and sharing are removed.");
+    // What the delete loses is the dialog's description, read out when it
+    // opens (QA #2102).
+    const described = document.getElementById(dialog.getAttribute("aria-describedby") ?? "");
+    expect(described).toHaveTextContent("Team learnings (4) are lost.");
+    expect(described).toHaveTextContent("3 chats from 2 people leave the project");
     expect(screen.getByRole("link", { name: "Export first" })).toHaveAttribute(
       "href",
       "/api/projects/p1/export",

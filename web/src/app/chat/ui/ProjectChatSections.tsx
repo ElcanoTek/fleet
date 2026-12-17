@@ -2,7 +2,7 @@ import { rich } from "@/app/lib/i18n/rich";
 import { t as tr } from "@/app/lib/i18n";
 import { useRef, useState, type RefObject } from "react";
 import { Menu, MenuItem, MenuSeparator } from "@/app/shared/ui/Menu";
-import { ConfirmDialog, NameChip } from "./ConfirmDialog";
+import { ConfirmDialog, NameChip, ReplyLine } from "./ConfirmDialog";
 import { Icon } from "./Icon";
 import { ShareGlyph, TeamGlyph } from "./ShareGlyphs";
 import { stripMarkdown } from "./formatters";
@@ -14,6 +14,7 @@ import {
   type ViewerBranch,
 } from "./teamSharing";
 import { plural } from "@/app/shared/lib/format";
+import { participantReplyStopsText, participantReplying, useRunningReplies } from "./runningReplies";
 
 // The project home's two chat lists (Fleet Projects sharing, decisions #18–
 // #21):
@@ -245,6 +246,7 @@ export function YourChatsSection({
   onShare,
   onUnshare,
   onMoreOptions,
+  userEmail = "",
 }: {
   chats: ProjectChatEntry[];
   visibleChats: ProjectChatEntry[];
@@ -263,6 +265,9 @@ export function YourChatsSection({
   // Called after the owner confirmed; `sharedFiles` is the count quoted.
   onUnshare: (chat: ProjectChatEntry) => void;
   onMoreOptions: (id: string) => void;
+  // The viewer, who owns these chats: stopping sharing turns Multiplayer
+  // off, and a reply someone else started stops with it.
+  userEmail?: string;
 }) {
   const sharedCount = chats.filter((c) => c.team_visible).length;
   // The confirm before a chat goes back to Only you: the chat, and how many
@@ -276,6 +281,13 @@ export function YourChatsSection({
     files: number | null | undefined;
     req: object;
   } | null>(null);
+
+  // Whose reply, if anyone else's, stops when the chat stops being shared
+  // (runningReplies.ts).
+  const unshareReplies = useRunningReplies(Boolean(unshare));
+  const unshareReplyNote = unshare
+    ? participantReplyStopsText(participantReplying(unshareReplies.running, unshare.chat.id, userEmail))
+    : "";
 
   const requestUnshare = (chat: ProjectChatEntry) => {
     const req = {};
@@ -401,10 +413,10 @@ export function YourChatsSection({
               </NameChip>
             </>
           }
-          confirmLabel={tr("Stop sharing")}
+          confirmLabel={unshareReplies.settled ? tr("Stop sharing") : tr("Checking…")}
           cancelLabel={tr("Keep sharing")}
           confirmTone="danger"
-          busy={unshare.files === null}
+          busy={unshare.files === null || !unshareReplies.settled}
           testId="row-unshare-confirm"
           onCancel={() => setUnshare(null)}
           onConfirm={() => {
@@ -422,7 +434,10 @@ export function YourChatsSection({
                   ? tr("{0} will stop being shared too.", [plural(unshare.files, "shared file", "shared files")])
                   : tr("It has no shared files."))}
       </p>
-          <p className="m-0">{tr("Teammates who branched it keep their copies.")}</p>
+          <p className="m-0">
+            {tr("Teammates who branched it keep their copies.")}
+            <ReplyLine testId="row-unshare-replying" note={unshareReplyNote} />
+          </p>
         </ConfirmDialog>
       ) : null}
     </section>

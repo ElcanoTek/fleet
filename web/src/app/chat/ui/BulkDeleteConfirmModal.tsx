@@ -1,6 +1,6 @@
 import { rich, richList } from "@/app/lib/i18n/rich";
 import { t as tr } from "@/app/lib/i18n";
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { DialogShell } from "@/app/shared/ui/DialogShell";
 import { Button } from "@/components/ui/button";
 import { TeamChip } from "./MoveChatConfirmDialog";
@@ -86,6 +86,7 @@ export function BulkDeleteConfirmModal({
   count,
   sharedLoss,
   replyNote,
+  checkingReplies = false,
   scheduleNote,
   onCancel,
   onConfirm,
@@ -98,6 +99,10 @@ export function BulkDeleteConfirmModal({
   // delete stops those replies (bulkDeleteStopsRepliesText); empty when none
   // is.
   replyNote?: string;
+  // The server has not yet said which of the chats are still replying
+  // (runningReplies.ts, bounded by its deadline): the delete waits for it, as
+  // it waits for the shared-file count.
+  checkingReplies?: boolean;
   // Says that the selection's patrols and timers stop with it
   // (bulkDeleteStopsSchedulesText); empty when none of the chats has one.
   scheduleNote?: string;
@@ -120,36 +125,43 @@ export function BulkDeleteConfirmModal({
 
   // Held until the shared-file count is known (or known to have failed), so
   // the confirm never fires over copy that is still missing its number.
-  const ready = remaining <= 0 && sharedFiles !== undefined;
+  const ready = remaining <= 0 && sharedFiles !== undefined && !checkingReplies;
   // The heading is also the dialog's accessible name, so it is built once.
   const heading = tr("Delete {0}?", [plural(count, "conversation")]);
+  // Everything the confirm warns about is its description, read out when it
+  // opens.
+  const bodyId = `${useId()}-body`;
 
   return (
     <DialogShell
       label={heading}
       scrimLabel={tr("Close bulk delete confirmation")}
       onDismiss={onCancel}
+      describedBy={bodyId}
       className="max-w-[26rem] p-5"
     >
       <h2 className="mb-1 text-[1rem] font-semibold text-[var(--color-text-primary)]">
         {heading}
       </h2>
+      <div id={bodyId}>
       <p className="mb-4 text-[0.875rem] leading-[1.6] text-[var(--color-text-secondary)]">
         {tr(count === 1 ? "{0} conversation will be removed. This cannot be undone." : "{0} conversations will be removed. This cannot be undone.", [count])}
       </p>
       {sharedIds ? (
         <SharedLossCopy groups={groups} total={count} files={sharedFiles} />
       ) : null}
-      {replyNote ? (
-        <p data-testid="bulk-delete-replying" className="mb-4 text-[0.875rem] leading-[1.6] text-[var(--color-text-secondary)]">
-          {replyNote}
-        </p>
-      ) : null}
+      {/* Always there, and polite: the server says which chats are replying
+          after the dialog opened, and a live region that already exists is
+          read out when its text lands. Empty, it takes no room. */}
+      <p aria-live="polite" data-testid="bulk-delete-replying" className="mb-4 text-[0.875rem] leading-[1.6] text-[var(--color-text-secondary)] empty:mb-0">
+        {replyNote || null}
+      </p>
       {scheduleNote ? (
         <p data-testid="bulk-delete-schedules" className="mb-4 text-[0.875rem] leading-[1.6] text-[var(--color-text-secondary)]">
           {scheduleNote}
         </p>
       ) : null}
+      </div>
       <div className="flex items-center justify-end gap-2">
         <Button
           type="button"

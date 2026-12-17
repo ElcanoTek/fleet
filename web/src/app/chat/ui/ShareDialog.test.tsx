@@ -468,16 +468,82 @@ describe("ShareDialog — A5: shared", () => {
     expect(props.onStopSharingWithTeam).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole("button", { name: "Stop sharing" }));
+    // The confirm waits for the server to say whether a participant's reply
+    // is running (runningReplies.ts), as it waits for the file count, and
+    // says so.
+    const stop = await within(screen.getByRole("alertdialog")).findByRole("button", {
+      name: "Stop sharing",
+    });
+    await waitFor(() => expect(stop).toBeEnabled());
     await act(async () => {
-      fireEvent.click(
-        within(screen.getByRole("alertdialog")).getByRole("button", {
-          name: "Stop sharing",
-        }),
-      );
+      fireEvent.click(stop);
     });
     expect(props.onStopSharingWithTeam).toHaveBeenCalledWith(
       expect.objectContaining({ id: "c1" }),
     );
+  });
+
+  // Stopping sharing turns Multiplayer off, so a reply a participant started
+  // stops (enforceMultiplayerRevocation). The confirm names them, from the
+  // server's started_by, and its description carries it.
+  it("A5b names the Multiplayer participant whose running reply stops (QA #2102)", async () => {
+    let release: () => void = () => {};
+    let held = Promise.resolve();
+    const replyingTo = (startedBy: string) =>
+      vi.fn(async (url: string) => {
+        if (url === "/api/conversations/inflight") {
+          await held;
+          return new Response(JSON.stringify({ conversations: [{ id: "c1", started_by: startedBy }] }), { status: 200 });
+        }
+        return new Response(JSON.stringify({}), { status: 404 });
+      });
+    const room = conversation({ project_id: "p1", team_visible: true, multiplayer: true, user_email: "owner@example.com" });
+    vi.stubGlobal("fetch", replyingTo("ana@example.com"));
+    held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    try {
+      renderDialog({
+        conversation: room,
+        project: teamProject,
+        loadOutputs: vi.fn(async () => three()),
+      });
+      await screen.findByTestId("share-file-line");
+      fireEvent.click(screen.getByRole("button", { name: "Stop sharing" }));
+      const confirm = screen.getByRole("alertdialog", { name: "Stop sharing" });
+      // Before the answer: the polite live region is there, empty, and the
+      // confirm waits, saying why.
+      const line = within(confirm).getByTestId("stop-sharing-replying");
+      expect(line).toHaveAttribute("aria-live", "polite");
+      expect(line).toBeEmptyDOMElement();
+      expect(within(confirm).getByRole("button", { name: "Checking…" })).toBeDisabled();
+      release();
+      await waitFor(() =>
+        expect(line).toHaveTextContent(
+          "This chat is still replying to ana@example.com, and that reply stops when they lose access.",
+        ),
+      );
+      const described = document.getElementById(confirm.getAttribute("aria-describedby") ?? "");
+      expect(described).toContainElement(line);
+      expect(described).toHaveTextContent("Stop sharing with your team? 3 shared files will stop being shared too.");
+      cleanup();
+
+      // The owner's own reply keeps running: nothing to say.
+      held = Promise.resolve();
+      vi.stubGlobal("fetch", replyingTo("owner@example.com"));
+      renderDialog({
+        conversation: room,
+        project: teamProject,
+        loadOutputs: vi.fn(async () => three()),
+      });
+      await screen.findByTestId("share-file-line");
+      fireEvent.click(screen.getByRole("button", { name: "Stop sharing" }));
+      const again = screen.getByRole("alertdialog", { name: "Stop sharing" });
+      await waitFor(() => expect(within(again).getByRole("button", { name: "Stop sharing" })).toBeEnabled());
+      expect(within(again).getByTestId("stop-sharing-replying")).toBeEmptyDOMElement();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("A5b with no shared files says teammates lose access", async () => {
@@ -507,7 +573,7 @@ describe("ShareDialog — A5: shared", () => {
     expect(confirm).toHaveTextContent("Stop sharing with your team? Counting shared files…");
     // Not the zero-file sentence while the count is unknown.
     expect(confirm).not.toHaveTextContent("Teammates lose access right away.");
-    const stop = within(confirm).getByRole("button", { name: "Stop sharing" });
+    const stop = await within(confirm).findByRole("button", { name: "Stop sharing" });
     expect(stop).toBeDisabled();
     fireEvent.click(stop);
     expect(props.onStopSharingWithTeam).not.toHaveBeenCalled();
