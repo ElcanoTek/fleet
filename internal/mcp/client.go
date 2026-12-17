@@ -24,8 +24,13 @@ import (
 )
 
 const (
-	// DefaultMCPHTTPTimeout is the default timeout for HTTP requests to MCP servers
-	DefaultMCPHTTPTimeout = 2 * time.Minute
+	// DefaultMCPHTTPTimeout is the fallback timeout for HTTP requests to MCP
+	// servers when the caller supplies no context deadline. Sized to match the
+	// agent loop's 5-minute toolCallTimeout (above Explorer's 240s
+	// EXPLORER_API_MAX_SECONDS), while calls carrying an explicit context
+	// deadline (WithCallTimeout, approved cards, long batches) honor their own
+	// deadline instead of being cut short by a fixed http.Client.Timeout.
+	DefaultMCPHTTPTimeout = 5 * time.Minute
 
 	// MaxToolsPerServer bounds the number of tools a single MCP server may
 	// advertise in tools/list so an untrusted connector cannot flood catalog
@@ -1402,12 +1407,19 @@ type HTTPTransport struct {
 	sessionID            string // MCP session ID captured from initialize response
 }
 
+// defaultMCPHTTPTimeout is DefaultMCPHTTPTimeout as a var so tests can shrink
+// the deadline-free fallback without waiting minutes.
+var defaultMCPHTTPTimeout = DefaultMCPHTTPTimeout
+
 func NewHTTPTransportWithHeaders(url string, headers map[string]string) *HTTPTransport {
 	return &HTTPTransport{
 		url:     url,
 		headers: headers,
 		client: &http.Client{
-			Timeout: DefaultMCPHTTPTimeout,
+			// Per-request deadlines ride httpReq's context (either the caller's
+			// deadline from WithCallTimeout / approved-card budget, or the
+			// DefaultMCPHTTPTimeout fallback applied in Call and Notify) so a
+			// fixed Client.Timeout never truncates a longer caller budget.
 			// headers may carry a resolved bearer/API key; never forward it to
 			// a host a 30x names (stdlib only strips Authorization/Cookie).
 			CheckRedirect: stripHeadersOnCrossOriginRedirect,
@@ -1416,6 +1428,11 @@ func NewHTTPTransportWithHeaders(url string, headers map[string]string) *HTTPTra
 }
 
 func (t *HTTPTransport) Call(ctx context.Context, method string, params interface{}) (json.RawMessage, error) {
+	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, defaultMCPHTTPTimeout)
+		defer cancel()
+	}
 	t.mu.Lock()
 	t.nextID++
 	id := t.nextID
@@ -1508,6 +1525,11 @@ func (t *HTTPTransport) Call(ctx context.Context, method string, params interfac
 // Notify POSTs a JSON-RPC notification (no id) and discards the (typically
 // empty / 202 Accepted) response. Used for notifications/initialized.
 func (t *HTTPTransport) Notify(ctx context.Context, method string, params interface{}) error {
+	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, defaultMCPHTTPTimeout)
+		defer cancel()
+	}
 	t.mu.Lock()
 	sessionID := t.sessionID
 	t.mu.Unlock()

@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 )
@@ -89,5 +91,52 @@ func TestCallTool_ExpiredWhileQueuedIsNotSent(t *testing.T) {
 	}
 	if tr.calls != 0 {
 		t.Fatalf("transport was called %d time(s) on an expired context", tr.calls)
+	}
+}
+
+// TestHTTPTransport_HonorsLongerCallerDeadlineAndFallback pins the root fix for
+// HTTP MCP servers (such as Explorer's 240s EXPLORER_API_MAX_SECONDS or long
+// batch calls): a caller context carrying a deadline longer than the fallback
+// defaultMCPHTTPTimeout runs to completion instead of being cut short by a
+// fixed http.Client.Timeout, while a deadline-free context still gets the
+// fallback timeout.
+func TestHTTPTransport_HonorsLongerCallerDeadlineAndFallback(t *testing.T) {
+	orig := defaultMCPHTTPTimeout
+	defaultMCPHTTPTimeout = 40 * time.Millisecond
+	t.Cleanup(func() { defaultMCPHTTPTimeout = orig })
+
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			ID any `json:"id"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		select {
+		case <-time.After(90 * time.Millisecond):
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"jsonrpc": "2.0",
+				"id":      req.ID,
+				"result":  map[string]any{"content": []map[string]any{{"type": "text", "text": "ok"}}},
+			})
+		case <-r.Context().Done():
+		}
+	}))
+	defer ts.Close()
+
+	tr := NewHTTPTransportWithHeaders(ts.URL, nil)
+
+	// 1. No caller deadline -> fallback defaultMCPHTTPTimeout bounds the call.
+	if _, err := tr.Call(context.Background(), "tools/call", map[string]any{"name": "search_emails"}); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("deadline-free call err = %v; want context.DeadlineExceeded from fallback timeout", err)
+	}
+
+	// 2. Explicit WithCallTimeout longer than fallback -> runs past 40ms and succeeds.
+	srv := &Server{name: "explorer", transport: tr}
+	res, err := srv.callTool(WithCallTimeout(context.Background(), 500*time.Millisecond), "search_emails", nil)
+	if err != nil {
+		t.Fatalf("callTool with 500ms budget failed early: %v", err)
+	}
+	if len(res.Content) != 1 || res.Content[0].Text != "ok" {
+		t.Fatalf("unexpected tool result: %+v", res)
 	}
 }
