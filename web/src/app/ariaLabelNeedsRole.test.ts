@@ -1,5 +1,5 @@
-import { readFileSync, readdirSync, statSync } from "node:fs";
-import { join, relative } from "node:path";
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { dirname, join, relative, resolve } from "node:path";
 
 import { parseSync } from "vite";
 import { describe, expect, it } from "vitest";
@@ -32,13 +32,17 @@ import { describe, expect, it } from "vitest";
  * This guard finds aria-label and aria-labelledby on such an element in src/
  * (Flag's registry code in components/ui is Flag's), on an element whose role
  * ARIA does not let be named either (presentation, paragraph, …), and on the
- * components below that render such an element and pass the attribute on to
- * it, unless the element is given a role. A role or label passed in a spread
- * is seen when the spread is an object literal ({...(c ? { role: "group",
- * "aria-label": x } : {})}), not when it is a variable. ALLOWED lists the
- * places where a label stays on purpose, and why; it is compared exactly.
- * web/e2e/mocked/a11y.spec.ts fails on aria-prohibited-attr's "needs review"
- * too, on the pages it checks.
+ * components listed below, found through the file's imports, that render
+ * such an element and pass the attribute on to it, unless the element is
+ * given a role. ALLOWED lists the places where a label stays on purpose, and
+ * why; it is compared exactly. web/e2e/mocked/a11y.spec.ts fails on
+ * aria-prohibited-attr's "needs review" too, on the pages it checks.
+ *
+ * What it does not see: a role or label in a spread of a variable (an object
+ * literal, {...(c ? { role: "group", "aria-label": x } : {})}, is read); a
+ * component that passes its props to such an element further down than its
+ * first; and a Radix or other package part imported from the package itself
+ * rather than through components/ui.
  */
 
 const SRC_DIR = join(import.meta.dirname ?? __dirname, "..");
@@ -62,60 +66,71 @@ const UNNAMEABLE_ROLES = new Set([
   "presentation", "strong", "subscript", "suggestion", "superscript",
 ]);
 
-// Components (matched by name) that render such an element and pass
-// aria-label on to it, with the element. The second check below finds every
-// components/ui component whose own markup starts with one; the Radix and
-// cmdk parts, Badge (its element is a variable) and fleet's own are listed by
-// hand.
-const UNNAMEABLE_COMPONENTS: Record<string, string> = {
-  AlertDescription: "div",
-  AlertDialogDescription: "p (Radix AlertDialog.Description)",
-  AlertDialogFooter: "div",
-  AlertDialogHeader: "div",
-  AlertDialogMedia: "div",
-  AlertTitle: "div",
-  Avatar: "span (Radix Avatar.Root)",
-  AvatarBadge: "span",
-  AvatarFallback: "span (Radix Avatar.Fallback)",
-  AvatarGroup: "div",
-  AvatarGroupCount: "div",
-  Badge: "span, unless asChild",
-  Card: "div",
-  CardAction: "div",
-  CardContent: "div",
-  CardDescription: "div",
-  CardFooter: "div",
-  CardHeader: "div",
-  CardTitle: "div",
-  CommandEmpty: "div (cmdk Command.Empty)",
-  CommandSeparator: 'div role="none"',
-  CommandShortcut: "span",
-  DialogDescription: "p (Radix Dialog.Description)",
-  DialogFooter: "div",
-  DialogHeader: "div",
-  DropdownMenuLabel: "div (Radix DropdownMenu.Label)",
-  DropdownMenuShortcut: "span",
-  EmptyState: "div",
-  EmptyStateActions: "div",
-  EmptyStateDescription: "div",
-  EmptyStateIcon: "div",
-  EmptyStateTitle: "div",
-  Kbd: "kbd",
-  KbdGroup: "kbd",
-  Label: "label (Radix Label.Root)",
-  PopoverDescription: "p",
-  PopoverHeader: "div",
-  PopoverTitle: "div",
-  ScrollArea: "div (Radix ScrollArea.Root)",
-  SelectLabel: "div (Radix Select.Label)",
-  SheetDescription: "p (Radix Dialog.Description)",
-  SheetFooter: "div",
-  SheetHeader: "div",
-  Skeleton: "div",
-  TableCaption: "caption",
-  Tabs: "div (Radix Tabs.Root)",
-  // fleet's own
-  StatusChip: "span (a Badge; shared/ui/StatusChip.tsx)",
+// Components that render such an element and pass aria-label on to it, by
+// the module that exports them (relative to src, no extension) and with the
+// element. A tag counts when it is imported from that module, under any local
+// name ({ Avatar as FlagAvatar }, or UI.Card from import * as UI). A role
+// passed in makes the element nameable, except where cmdk sets its own after
+// the props (roleDropped); Flag's Separator is role="none" unless it is
+// decorative={false}. The second check below finds every component in src
+// whose markup starts with such an element and hands it its rest props; the
+// Radix and cmdk parts and Badge (its element is a variable) are listed by
+// hand, and the third fails on a listed name its module no longer exports.
+type Entry = string | { renders: string; roleDropped?: true; nameableWhenFalse?: string };
+const UNNAMEABLE_COMPONENTS: Record<string, Record<string, Entry>> = {
+  "components/ui/alert": { AlertTitle: "div", AlertDescription: "div" },
+  "components/ui/alert-dialog": {
+    AlertDialogHeader: "div",
+    AlertDialogFooter: "div",
+    AlertDialogMedia: "div",
+    AlertDialogDescription: "p (Radix AlertDialog.Description)",
+  },
+  "components/ui/avatar": {
+    Avatar: "span (Radix Avatar.Root)",
+    AvatarFallback: "span (Radix Avatar.Fallback)",
+    AvatarBadge: "span",
+    AvatarGroup: "div",
+    AvatarGroupCount: "div",
+  },
+  "components/ui/badge": { Badge: "span, unless asChild" },
+  "components/ui/card": {
+    Card: "div",
+    CardHeader: "div",
+    CardTitle: "div",
+    CardDescription: "div",
+    CardAction: "div",
+    CardContent: "div",
+    CardFooter: "div",
+  },
+  "components/ui/command": {
+    Command: "div (cmdk Command)",
+    CommandEmpty: { renders: 'div role="presentation" (cmdk Command.Empty)', roleDropped: true },
+    CommandGroup: { renders: 'div role="presentation" (cmdk Command.Group; its heading names the group inside)', roleDropped: true },
+    CommandSeparator: 'div role="none"',
+    CommandShortcut: "span",
+  },
+  "components/ui/dialog": { DialogHeader: "div", DialogFooter: "div", DialogDescription: "p (Radix Dialog.Description)" },
+  "components/ui/dropdown-menu": { DropdownMenuLabel: "div (Radix DropdownMenu.Label)", DropdownMenuShortcut: "span" },
+  "components/ui/empty-state": {
+    EmptyState: "div",
+    EmptyStateIcon: "div",
+    EmptyStateTitle: "div",
+    EmptyStateDescription: "div",
+    EmptyStateActions: "div",
+  },
+  "components/ui/kbd": { Kbd: "kbd", KbdGroup: "kbd" },
+  "components/ui/label": { Label: "label (Radix Label.Root)" },
+  "components/ui/popover": { PopoverHeader: "div", PopoverTitle: "div", PopoverDescription: "p" },
+  "components/ui/scroll-area": { ScrollArea: "div (Radix ScrollArea.Root)" },
+  "components/ui/select": { SelectLabel: "div (Radix Select.Label)" },
+  "components/ui/separator": {
+    Separator: { renders: 'div role="none" (Radix Separator; Flag\'s is decorative by default)', nameableWhenFalse: "decorative" },
+  },
+  "components/ui/sheet": { SheetHeader: "div", SheetFooter: "div", SheetDescription: "p (Radix Dialog.Description)" },
+  "components/ui/skeleton": { Skeleton: "div" },
+  "components/ui/table": { TableCaption: "caption" },
+  "components/ui/tabs": { Tabs: "div (Radix Tabs.Root)" },
+  "app/shared/ui/StatusChip": { StatusChip: "span (a Badge)" },
 };
 
 // "path (relative to src) <Tag>" → how many may carry a label anyway, and why.
@@ -180,16 +195,20 @@ function literalString(v: Node | null | undefined): string | undefined {
   return undefined;
 }
 
-// attributesOf reads an opening tag's attribute names and its role: a string
-// when written as one, "?" when computed.
-function attributesOf(opening: Node): { names: Set<string>; role?: string } {
+// attributesOf reads an opening tag's attribute names, its role (a string
+// when written as one, "?" when computed) and the props written as {false}.
+function attributesOf(opening: Node): { names: Set<string>; role?: string; falses: Set<string> } {
   const names = new Set<string>();
+  const falses = new Set<string>();
   let role: string | undefined;
   for (const attr of opening.attributes as Node[]) {
     if (attr.type === "JSXAttribute") {
       const name = jsxName(attr.name as Node);
       names.add(name);
       if (name === "role") role = literalString(attr.value as Node) ?? "?";
+      const value = attr.value as Node | null;
+      const expression = value?.type === "JSXExpressionContainer" ? (value.expression as Node) : undefined;
+      if (expression?.type === "Literal" && expression.value === false) falses.add(name);
     } else if (attr.type === "JSXSpreadAttribute") {
       for (const obj of spreadObjects(attr.argument as Node)) {
         for (const prop of obj.properties as Node[]) {
@@ -202,17 +221,122 @@ function attributesOf(opening: Node): { names: Set<string>; role?: string } {
       }
     }
   }
-  return { names, role };
+  return { names, role, falses };
 }
 
-function sources(dir: string, out: string[] = []): string[] {
+// moduleOf turns an import's source into the module's path relative to src,
+// without extension ("@/components/ui/card", "./StatusChip"), or null for a
+// package.
+function moduleOf(file: string, source: string): string | null {
+  let path: string;
+  if (source.startsWith("@/")) path = source.slice(2);
+  else if (source.startsWith(".")) path = relative(SRC_DIR, resolve(dirname(file), source)).split("\\").join("/");
+  else return null;
+  return path.replace(/\.tsx?$/, "");
+}
+
+// importsOf maps each name a file imports to its module and exported name
+// ("*" for a namespace import).
+function importsOf(file: string, program: Node): Map<string, { module: string; name: string }> {
+  const out = new Map<string, { module: string; name: string }>();
+  for (const decl of program.body as Node[]) {
+    if (decl.type !== "ImportDeclaration") continue;
+    const module = moduleOf(file, (decl.source as Node).value as string);
+    if (!module) continue;
+    for (const spec of decl.specifiers as Node[]) {
+      const local = (spec.local as Node).name as string;
+      if (spec.type === "ImportSpecifier") {
+        const imported = spec.imported as Node;
+        out.set(local, { module, name: (imported.name ?? imported.value) as string });
+      } else if (spec.type === "ImportDefaultSpecifier") out.set(local, { module, name: "default" });
+      else if (spec.type === "ImportNamespaceSpecifier") out.set(local, { module, name: "*" });
+    }
+  }
+  return out;
+}
+
+// listedComponent finds the list entry a JSX tag renders, through the file's
+// imports: <Card>, <FlagCard> for { Card as FlagCard }, <UI.Card> for
+// import * as UI.
+function listedComponent(
+  tag: Node,
+  imports: Map<string, { module: string; name: string }>,
+): { key: string; entry: Entry } | undefined {
+  let found: { module: string; name: string } | undefined;
+  if (tag.type === "JSXIdentifier") found = imports.get(tag.name as string);
+  else if (tag.type === "JSXMemberExpression" && (tag.object as Node).type === "JSXIdentifier") {
+    const ns = imports.get((tag.object as Node).name as string);
+    if (ns?.name === "*") found = { module: ns.module, name: (tag.property as Node).name as string };
+  }
+  const entry = found ? UNNAMEABLE_COMPONENTS[found.module]?.[found.name] : undefined;
+  return found && entry !== undefined ? { key: `${found.module}#${found.name}`, entry } : undefined;
+}
+
+// unnameable says whether an opening tag renders an element that may not be
+// named, given what was written on it.
+function unnameable(
+  opening: Node,
+  attrs: { names: Set<string>; role?: string; falses: Set<string> },
+  imports: Map<string, { module: string; name: string }>,
+): boolean {
+  const tag = jsxName(opening.name as Node);
+  const listed = listedComponent(opening.name as Node, imports);
+  if (listed) {
+    const entry = listed.entry;
+    if (typeof entry !== "string" && entry.roleDropped) return true;
+    if (typeof entry !== "string" && entry.nameableWhenFalse && attrs.falses.has(entry.nameableWhenFalse)) return false;
+    if (listed.key === "components/ui/badge#Badge" && attrs.names.has("asChild")) return false;
+    return attrs.role === undefined || UNNAMEABLE_ROLES.has(attrs.role);
+  }
+  if (attrs.role !== undefined) return UNNAMEABLE_ROLES.has(attrs.role);
+  return /^[a-z]/.test(tag) && (UNNAMEABLE_TAGS.has(tag) || (tag === "a" && !attrs.names.has("href")));
+}
+
+// componentsOf lists a file's components: a capitalised function declaration,
+// or a capitalised const set to an arrow or function expression (also inside
+// forwardRef(…) or memo(…)).
+function componentsOf(program: Node): Array<{ name: string; fn: Node }> {
+  const out: Array<{ name: string; fn: Node }> = [];
+  walk(program, (n) => {
+    if (n.type === "FunctionDeclaration" && n.id) {
+      out.push({ name: (n.id as Node).name as string, fn: n });
+    } else if (n.type === "VariableDeclarator" && (n.id as Node).type === "Identifier" && n.init) {
+      let init = n.init as Node;
+      if (init.type === "CallExpression" && (init.arguments as Node[])[0]) init = (init.arguments as Node[])[0];
+      if (init.type === "ArrowFunctionExpression" || init.type === "FunctionExpression") {
+        out.push({ name: (n.id as Node).name as string, fn: init });
+      }
+    }
+  });
+  return out.filter((c) => /^[A-Z]/.test(c.name));
+}
+
+// exportsOf lists the names a module exports.
+function exportsOf(program: Node): Set<string> {
+  const out = new Set<string>();
+  for (const decl of program.body as Node[]) {
+    if (decl.type !== "ExportNamedDeclaration") continue;
+    for (const spec of (decl.specifiers as Node[]) ?? []) {
+      const exported = spec.exported as Node;
+      out.add((exported.name ?? exported.value) as string);
+    }
+    const d = decl.declaration as Node | null;
+    if (d?.type === "FunctionDeclaration" && d.id) out.add((d.id as Node).name as string);
+    if (d?.type === "VariableDeclaration") {
+      for (const v of d.declarations as Node[]) if ((v.id as Node).type === "Identifier") out.add((v.id as Node).name as string);
+    }
+  }
+  return out;
+}
+
+function sources(dir: string, withUi = false, out: string[] = []): string[] {
   for (const name of readdirSync(dir)) {
     const path = join(dir, name);
     if (statSync(path).isDirectory()) {
-      // Flag's registry code, generated API types, the vendored highlighter
-      // and fonts.
-      if (path === UI_DIR || ["generated", "highlight", "fonts"].includes(name)) continue;
-      sources(path, out);
+      // Flag's registry code (unless asked for), generated API types, the
+      // vendored highlighter and fonts.
+      if ((path === UI_DIR && !withUi) || ["generated", "highlight", "fonts"].includes(name)) continue;
+      sources(path, withUi, out);
     } else if (/\.tsx$/.test(name) && !/\.test\.tsx$/.test(name)) {
       out.push(path);
     }
@@ -232,20 +356,17 @@ describe("aria-label goes only on an element that has a role", () => {
     for (const file of sources(SRC_DIR)) {
       const rel = relative(SRC_DIR, file).split("\\").join("/");
       const { code, program } = parse(file);
+      const imports = importsOf(file, program);
       walk(program, (n) => {
         if (n.type !== "JSXOpeningElement") return;
-        const { names, role } = attributesOf(n);
-        if (!names.has("aria-label") && !names.has("aria-labelledby")) return;
+        const attrs = attributesOf(n);
+        if (!attrs.names.has("aria-label") && !attrs.names.has("aria-labelledby")) return;
         labelled += 1;
+        if (!unnameable(n, attrs, imports)) return;
         const tag = jsxName(n.name as Node);
-        const unnamedElement = /^[a-z]/.test(tag)
-          ? UNNAMEABLE_TAGS.has(tag) || (tag === "a" && !names.has("href"))
-          : Object.hasOwn(UNNAMEABLE_COMPONENTS, tag) && !names.has("asChild");
-        const wrong = role === undefined ? unnamedElement : UNNAMEABLE_ROLES.has(role);
-        if (!wrong) return;
         const key = `${rel} <${tag}>`;
         found[key] = (found[key] ?? 0) + 1;
-        where.push(`${rel}:${lineOf(code, n.start)} <${tag}${role ? ` role="${role}"` : ""}>`);
+        where.push(`${rel}:${lineOf(code, n.start)} <${tag}${attrs.role ? ` role="${attrs.role}"` : ""}>`);
       });
     }
     // The scan reached the app's labels, rather than passing on nothing.
@@ -254,34 +375,47 @@ describe("aria-label goes only on an element that has a role", () => {
     expect(found, where.join("\n")).toEqual(expected);
   });
 
-  it("lists every components/ui component whose markup starts with such an element", () => {
+  it("lists every component whose markup starts with such an element and gets its rest props", () => {
     const missing: string[] = [];
-    for (const name of readdirSync(UI_DIR)) {
-      if (!/\.tsx$/.test(name) || /\.test\.tsx$/.test(name)) continue;
-      const { program } = parse(join(UI_DIR, name));
-      walk(program, (n) => {
-        if (n.type !== "FunctionDeclaration") return;
-        const fn = (n.id as Node | null)?.name as string | undefined;
-        if (!fn || !/^[A-Z]/.test(fn)) return;
-        // The first element the component writes is the one its props reach.
+    let components = 0;
+    for (const file of sources(SRC_DIR, true)) {
+      const module = relative(SRC_DIR, file).split("\\").join("/").replace(/\.tsx$/, "");
+      const { program } = parse(file);
+      const imports = importsOf(file, program);
+      for (const { name, fn } of componentsOf(program)) {
+        components += 1;
+        // The first element the component writes is the one its props reach…
         let first: Node | undefined;
-        walk(n.body, (m) => {
+        walk(fn.body, (m) => {
           if (m.type === "JSXOpeningElement" && (!first || m.start < first.start)) first = m;
         });
-        if (!first) return;
+        if (!first) continue;
         // …and only if it is given the component's rest props: { a, ...props }.
-        const param = (n.params as Node[])[0];
+        const param = (fn.params as Node[])[0];
         const rest = param?.type === "ObjectPattern" ? (param.properties as Node[]).find((p) => p.type === "RestElement") : undefined;
         const restName = (rest?.argument as Node | undefined)?.name;
         const passesProps = (first.attributes as Node[]).some(
           (a) => a.type === "JSXSpreadAttribute" && (a.argument as Node).type === "Identifier" && (a.argument as Node).name === restName,
         );
-        const tag = jsxName(first.name as Node);
-        const { role } = attributesOf(first);
-        const unnameable = role === undefined ? UNNAMEABLE_TAGS.has(tag) : UNNAMEABLE_ROLES.has(role);
-        if (restName && passesProps && unnameable && !Object.hasOwn(UNNAMEABLE_COMPONENTS, fn)) missing.push(`${name}: ${fn} <${tag}>`);
-      });
+        if (!restName || !passesProps) continue;
+        const attrs = attributesOf(first);
+        // The role the component writes, as if a caller wrote no role of its own.
+        if (unnameable(first, attrs, imports) && UNNAMEABLE_COMPONENTS[module]?.[name] === undefined) {
+          missing.push(`${module}: ${name} <${jsxName(first.name as Node)}>`);
+        }
+      }
     }
+    expect(components).toBeGreaterThan(500);
     expect(missing).toEqual([]);
+  });
+
+  it("lists only names their module still exports", () => {
+    const stale: string[] = [];
+    for (const [module, entries] of Object.entries(UNNAMEABLE_COMPONENTS)) {
+      const file = join(SRC_DIR, `${module}.tsx`);
+      const exported = existsSync(file) ? exportsOf(parse(file).program) : new Set<string>();
+      for (const name of Object.keys(entries)) if (!exported.has(name)) stale.push(`${module}#${name}`);
+    }
+    expect(stale).toEqual([]);
   });
 });

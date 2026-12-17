@@ -605,11 +605,15 @@ see a class list built over several lines or an inline style;
   `aria-labelledby` in fleet's source (Flag's `components/ui` aside) on a
   role-less element that may not be named, on one with a role that may not
   be (`presentation`, `paragraph`, …), or on a component listed as rendering
-  one, unless it is given a role; exceptions go in its `ALLOWED` map with the
-  reason, and it has none. It parses the source (a role or label passed in an
-  object-literal spread counts; one in a spread variable is not seen), and a
-  second check fails when a `components/ui` component that hands its props to
-  such an element is missing from its list. `web/e2e/mocked/a11y.spec.ts`
+  one (found through the file's imports, under any local name), unless it is
+  given a role; exceptions go in its `ALLOWED` map with the reason, and it has
+  none. cmdk's `CommandGroup` and `CommandEmpty` replace a role passed in, so
+  they may never be named; Flag's `Separator` may be once it is
+  `decorative={false}`. It parses the source (a role or label passed in an
+  object-literal spread counts; one in a spread variable is not seen). A
+  second check fails when a component anywhere in `src` that hands its rest
+  props to such an element as its first is missing from the list, and a
+  third when a listed name is no longer exported. `web/e2e/mocked/a11y.spec.ts`
   fails on `aria-prohibited-attr`'s needs-review as well as its violations,
   over every page it checks, among them Background tasks with its agent-pool
   stat cards and a task's log with its overview strip.
