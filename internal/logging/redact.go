@@ -503,35 +503,11 @@ func keepUnderSecretKey(key string, v any) bool {
 	return false
 }
 
-// metricKeys are the exact keys (separators removed, lowercased) whose
-// NUMBER may be logged although the key names a secret marker: the token
-// counts and budgets fleet itself logs and returns (prompt_tokens,
-// max_total_tokens, …). It is an exact allowlist, never a suffix rule: a
-// suffix like "_num", "_length" or "_size" let api_key_num, password_length
-// and credential_size through verbatim (#2074 review). A new metric under a
-// secret-looking key is redacted until it is listed here.
-var metricKeys = func() map[string]bool {
-	m := map[string]bool{}
-	for _, k := range []string{
-		"tokens", "token_count", "token_ttl",
-		"prompt_tokens", "completion_tokens", "total_tokens", "cached_tokens",
-		"uncached_tokens", "input_tokens", "output_tokens", "reasoning_tokens",
-		"cache_creation_tokens", "cache_read_tokens", "context_window_tokens",
-		"max_tokens", "max_completion_tokens", "max_total_tokens", "fleet_max_total_tokens",
-		"budget_tokens", "hard_tokens", "soft_tokens", "used_tokens", "prev_tokens",
-		"avg_prompt_tokens", "avg_completion_tokens",
-		"input_cost_per_million_tokens", "output_cost_per_million_tokens",
-		"cache_read_cost_per_million_tokens", "cache_write_cost_per_million_tokens",
-	} {
-		m[keySeparators.Replace(k)] = true
-	}
-	return m
-}()
-
-// metricKey reports a key on the metricKeys allowlist, matched on the key
-// lowercased with its separators removed (prompt_tokens, promptTokens).
+// metricKey reports a key on redact.IsMetricKey's exact token-count/budget
+// allowlist (prompt_tokens, promptTokens, FLEET_MAX_TOTAL_TOKENS). Kept as an
+// exact allowlist, never a "_num"/"_length"/"_size" suffix rule (#2074 review).
 func metricKey(key string) bool {
-	return metricKeys[keySeparators.Replace(strings.ToLower(key))]
+	return redact.IsMetricKey(key)
 }
 
 // errorText is err.Error() with a nil-pointer error guarded, so a typed-nil

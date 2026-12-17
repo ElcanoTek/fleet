@@ -338,15 +338,7 @@ func (r *Redactor) ScrubLine(line string, jsonEncoding bool) string {
 	switch {
 	case len(present) == 0:
 	case jsonEncoding:
-		// A JSON form never matches JSON syntax: its quotes and backslashes
-		// are escaped exactly as inside a string.
-		for _, form := range present {
-			if reserved[form] {
-				out = replaceOutsideJSONKey(out, form)
-				continue
-			}
-			out = strings.ReplaceAll(out, form, placeholder)
-		}
+		out = scrubJSONLine(out, present, reserved)
 	default:
 		out = scrubLogfmtFields(out, present, reserved)
 	}
@@ -394,6 +386,127 @@ func scrubLogfmtFields(line string, forms []string, reserved map[string]bool) st
 	}
 	b.WriteString(line[last:])
 	return b.String()
+}
+
+// scrubJSONLine replaces forms inside JSON string literals and bare JSON
+// primitives (such as unquoted numbers), never across JSON structural syntax.
+// When a registered literal (for instance an all-digit secret) matches inside
+// an unquoted JSON number (`"elapsed":12345678000`), replacing it bare would
+// produce `"elapsed":[REDACTED]000` — invalid JSON that forces scrubWriter to
+// withhold the entire log record. Wrapping a scrubbed bare primitive in quotes
+// (`"elapsed":"[REDACTED]000"`) redacts the literal while keeping the record
+// valid JSON. Malformed lines with unclosed strings fall back to raw
+// replacement so a registered literal is never left unredacted.
+func scrubJSONLine(line string, forms []string, reserved map[string]bool) string {
+	spans, ok := jsonTokenSpans(line)
+	if !ok {
+		out := line
+		for _, form := range forms {
+			if reserved[form] {
+				out = replaceOutsideJSONKey(out, form)
+				continue
+			}
+			out = strings.ReplaceAll(out, form, placeholder)
+		}
+		return out
+	}
+	var b strings.Builder
+	b.Grow(len(line) + 16)
+	last := 0
+	for _, sp := range spans {
+		tok := line[sp.start:sp.end]
+		replaced := tok
+		for _, form := range forms {
+			if sp.quoted && sp.isKey && reserved[form] && replaced == form {
+				continue
+			}
+			replaced = strings.ReplaceAll(replaced, form, placeholder)
+		}
+		b.WriteString(line[last:sp.start])
+		if !sp.quoted && replaced != tok {
+			b.WriteByte('"')
+			b.WriteString(replaced)
+			b.WriteByte('"')
+		} else {
+			b.WriteString(replaced)
+		}
+		last = sp.end
+	}
+	b.WriteString(line[last:])
+	return b.String()
+}
+
+type jsonTokenSpan struct {
+	start, end int
+	quoted     bool
+	isKey      bool
+}
+
+func jsonTokenSpans(line string) ([]jsonTokenSpan, bool) {
+	var spans []jsonTokenSpan
+	n := len(line)
+	prevNonWS := func(pos int) byte {
+		for k := pos - 1; k >= 0; k-- {
+			switch line[k] {
+			case ' ', '\t', '\r', '\n':
+			default:
+				return line[k]
+			}
+		}
+		return 0
+	}
+	nextNonWS := func(pos int) byte {
+		for k := pos; k < n; k++ {
+			switch line[k] {
+			case ' ', '\t', '\r', '\n':
+			default:
+				return line[k]
+			}
+		}
+		return 0
+	}
+	for i := 0; i < n; {
+		c := line[i]
+		if c == '"' {
+			j := i + 1
+			closed := false
+			for j < n {
+				if line[j] == '\\' {
+					j += 2
+					continue
+				}
+				if line[j] == '"' {
+					closed = true
+					break
+				}
+				j++
+			}
+			if !closed {
+				return nil, false
+			}
+			p := prevNonWS(i)
+			nx := nextNonWS(j + 1)
+			isKey := (p == '{' || p == ',') && nx == ':'
+			spans = append(spans, jsonTokenSpan{start: i + 1, end: j, quoted: true, isKey: isKey})
+			i = j + 1
+			continue
+		}
+		if isJSONBareByte(c) {
+			j := i + 1
+			for j < n && isJSONBareByte(line[j]) {
+				j++
+			}
+			spans = append(spans, jsonTokenSpan{start: i, end: j, quoted: false})
+			i = j
+			continue
+		}
+		i++
+	}
+	return spans, true
+}
+
+func isJSONBareByte(c byte) bool {
+	return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '.' || c == '+' || c == '-'
 }
 
 // replaceOutsideJSONKey replaces every occurrence of key in a JSON line
@@ -791,13 +904,54 @@ func (r *Redactor) redactPlain(input string) string {
 // so ordinary long values (PATH, URLs) are not blanket-redacted.
 var secretEnvNamePattern = regexp.MustCompile(`(?i)(KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|API_?KEY)`)
 
+// metricKeySeparators are dropped from a key before it is matched against
+// metricKeys, so snake_case, camelCase, kebab-case and dotted names match one
+// entry.
+var metricKeySeparators = strings.NewReplacer("-", "", "_", "", ".", "", " ", "")
+
+// metricKeys are the exact keys (separators removed, lowercased) that name
+// token counts, token budgets, or per-million-token pricing rather than
+// credentials — even though their names contain the substring "TOKEN". Kept as
+// an exact allowlist (never a generic "_num"/"_length"/"_size" suffix rule,
+// #2074 review) and shared by logging's attribute scrubber, IsSecretEnvName,
+// RegisterEnvLiterals, and `fleet env show` so integer settings like
+// FLEET_MAX_TOTAL_TOKENS=10000000 are neither masked as secrets nor registered
+// as literal scrub targets.
+var metricKeys = func() map[string]bool {
+	m := map[string]bool{}
+	for _, k := range []string{
+		"tokens", "token_count", "token_ttl",
+		"prompt_tokens", "completion_tokens", "total_tokens", "cached_tokens",
+		"uncached_tokens", "input_tokens", "output_tokens", "reasoning_tokens",
+		"cache_creation_tokens", "cache_read_tokens", "context_window_tokens",
+		"max_tokens", "llm_max_tokens", "max_completion_tokens", "max_total_tokens", "fleet_max_total_tokens",
+		"budget_tokens", "thinking_budget_tokens", "default_thinking_budget_tokens", "fleet_default_thinking_budget_tokens",
+		"context_resend_budget_tokens", "fleet_context_resend_budget_tokens",
+		"hard_tokens", "soft_tokens", "used_tokens", "prev_tokens",
+		"avg_prompt_tokens", "avg_completion_tokens",
+		"input_cost_per_million_tokens", "output_cost_per_million_tokens",
+		"cache_read_cost_per_million_tokens", "cache_write_cost_per_million_tokens",
+	} {
+		m[metricKeySeparators.Replace(k)] = true
+	}
+	return m
+}()
+
+// IsMetricKey reports whether key is on the exact token-count/budget allowlist,
+// matched lowercased with separators removed (prompt_tokens, promptTokens,
+// FLEET_MAX_TOTAL_TOKENS).
+func IsMetricKey(key string) bool {
+	return metricKeys[metricKeySeparators.Replace(strings.ToLower(key))]
+}
+
 // IsSecretEnvName reports whether an env-var NAME denotes a credential whose
 // value must never be echoed. It is the single name-based heuristic — the same
 // one RegisterEnvLiterals uses to seed the scrubber — exported so CLI surfaces
 // that render env files (`fleet env show`) mask by the identical rule instead
-// of growing a second, drifting copy.
+// of growing a second, drifting copy. Exact token-count and budget knobs on
+// IsMetricKey (such as FLEET_MAX_TOTAL_TOKENS) are configuration, not secrets.
 func IsSecretEnvName(name string) bool {
-	return secretEnvNamePattern.MatchString(name)
+	return secretEnvNamePattern.MatchString(name) && !IsMetricKey(name)
 }
 
 // pathElementPattern matches one absolute filesystem path built only from the
@@ -835,7 +989,7 @@ func (r *Redactor) RegisterEnvLiterals(environ []string) {
 			continue
 		}
 		name, val := kv[:eq], kv[eq+1:]
-		if secretEnvNamePattern.MatchString(name) {
+		if IsSecretEnvName(name) {
 			r.AddLiteral(val)
 		}
 	}
