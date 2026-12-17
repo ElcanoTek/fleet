@@ -33,6 +33,11 @@
   "accepted": [
     {
       "rule": "go/request-forgery",
+      "file": "internal/mcp/httptool.go",
+      "reason": "executeHTTPTool executes operator-declared inline http_tools from manifest.yaml. validateFixedURLOrigin refuses any {param} placeholder in the URL scheme or authority (host/port), so callers can only substitute into the path and query; substituteTokens(substModeURL) percent-encodes every substituted value; newHTTPToolClient dials through httpToolDialContext (which refuses loopback, RFC1918, ULA, link-local/metadata, and other internal IPs on the initial dial and every redirect hop) and strips credential headers on cross-origin redirects (stripHeadersOnCrossOriginRedirect); and response bodies are bounded by httpResponseCaptureCap. The finding surfaced on main after #2441 added a direct-MCP approval-alert path reaching the broker's CallMCP interface."
+    },
+    {
+      "rule": "go/request-forgery",
       "file": "internal/tools/web_fetch.go",
       "reason": "FetchURLForContext is the deliberate @url composer-handle fetch — a user-requested outbound GET is the feature, so the taint is by design. It dials through newSSRFGuardedDialer(), whose net.Dialer.Control hook runs after DNS resolution on EVERY dial and refuses netguard.IsBlockedIP: loopback, RFC1918, ULA, link-local (incl. 169.254.169.254), multicast, unspecified, RFC 6598 CGNAT (the Alibaba/Oracle 100.100.100.x metadata range), TEST-NET, RFC 2544 and 240.0.0.0/4. IPv4-mapped IPv6 is normalized first and a nil IP fails closed. Because the check is per-dial rather than per-save, DNS rebinding is closed too, and redirect hops re-dial through the same hook. http.Transport refuses any scheme but http/https, Go's 10-redirect cap applies, and the body is capped at 5 MiB. internal/netguard is the single source of truth with a 24-case regression matrix in netguard_test.go."
     },
