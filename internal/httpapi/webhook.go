@@ -335,7 +335,7 @@ func (s *Server) postWebhook(w http.ResponseWriter, r *http.Request) {
 	// The root span starts before turn.started (as on the /chat path), so the
 	// frame names the trace; runTurnAsync ends it.
 	turnCtx = startChatTurnSpan(turnCtx, conv.ID, turnID)
-	turnStarted := map[string]any{"turn_id": turnID, "persona": conv.Persona}
+	turnStarted := map[string]any{"turn_id": turnID, "persona": s.turnStartedPersona(conv)}
 	if traceID := telemetry.TraceID(turnCtx); traceID != "" {
 		turnStarted["trace_id"] = traceID
 	}

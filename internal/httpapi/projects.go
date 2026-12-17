@@ -97,7 +97,7 @@ func (s *Server) projects(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, r, map[string]any{"projects": list})
 	case http.MethodPost:
 		var req projectRequest
-		if !decodeJSONBody(w, r, &req) {
+		if !decodeJSONBody(w, r, &req) || !s.checkProjectDefaults(w, r, user, &req) {
 			return
 		}
 		p := &store.Project{OwnerEmail: user, MCPServers: req.MCPServers}
@@ -204,7 +204,7 @@ func (s *Server) projectByID(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, r, p)
 	case http.MethodPatch:
 		var req projectRequest
-		if !decodeJSONBody(w, r, &req) {
+		if !decodeJSONBody(w, r, &req) || !s.checkProjectDefaults(w, r, user, &req) {
 			return
 		}
 		patch := store.ProjectPatch{
@@ -1388,10 +1388,81 @@ func (s *Server) projectTurnContext(ctx context.Context, user string, conv *stor
 	return proj.Instructions, bullets
 }
 
+// maxNamedUnknownConnectors bounds how many refused connector names a 400
+// from checkProjectDefaults quotes; the rest are marked with an ellipsis.
+const maxNamedUnknownConnectors = 5
+
+// checkProjectDefaults holds a project's chat defaults, as the owner saves
+// them, to the rules a chat's own persona, model and connectors follow, so a
+// default is one a new chat in the project can run. Only the fields the
+// request sends are checked; values are normalized in req. false = already
+// responded (400).
+//
+//   - default_persona: checkConversationPersona, for the caller — a user:
+//     reference must be one of their own active personas, a bundle persona
+//     one the bundle ships, stored under its catalog name. "" clears it.
+//   - default_model: a chat's model is not checked against a catalog (the
+//     providers' catalogs change while the server runs), only against the
+//     lockdown allow-list when the chat is a lockdown chat. Where every chat
+//     is one (FLEET_LOCKDOWN_ONLY), a default that list refuses is refused
+//     here too; anywhere else it is kept, and a lockdown chat skips it.
+//   - mcp_servers: normalizeOptionalServerNames, and a name the caller could
+//     not switch on in a chat (optionalServerWhitelistComplete) is refused,
+//     naming it. When a hosted-connection lookup failed, a name outside the
+//     set may be one of the caller's hosted connections, so the names are
+//     kept as normalized rather than refused or dropped; a chat that inherits
+//     the list keeps only the names its creator can switch on.
+//
+// A project saved before these checks may still hold a value they refuse, and
+// a valid one can stop applying (a persona leaves the bundle, a member lacks
+// the owner's user: persona or connector): createConversationForRequest skips
+// such a default rather than failing the chat.
+func (s *Server) checkProjectDefaults(w http.ResponseWriter, r *http.Request, user string, req *projectRequest) bool {
+	if req.DefaultPersona != nil {
+		persona, err := s.checkConversationPersona(r.Context(), user, strings.TrimSpace(*req.DefaultPersona))
+		if err != nil {
+			s.userPersonaError(w, r, err)
+			return false
+		}
+		req.DefaultPersona = &persona
+	}
+	if req.DefaultModel != nil {
+		model := strings.TrimSpace(*req.DefaultModel)
+		if model != "" && s.cfg.LockdownOnly && !s.cfg.LockdownAllows(model) {
+			http.Error(w, "model not allowed in lockdown mode", http.StatusBadRequest)
+			return false
+		}
+		req.DefaultModel = &model
+	}
+	if req.MCPServers != nil {
+		names := normalizeOptionalServerNames(req.MCPServers)
+		if valid, complete := s.optionalServerWhitelistComplete(r.Context(), user); complete {
+			var unknown []string
+			for _, n := range names {
+				if valid[n] {
+					continue
+				}
+				if len(unknown) == maxNamedUnknownConnectors {
+					unknown = append(unknown, "…")
+					break
+				}
+				unknown = append(unknown, quoteClientValue(n))
+			}
+			if len(unknown) > 0 {
+				http.Error(w, fmt.Sprintf("unknown connectors in mcp_servers: %s", strings.Join(unknown, ", ")), http.StatusBadRequest)
+				return false
+			}
+		}
+		req.MCPServers = names
+	}
+	return true
+}
+
 // createConversationForRequest is the create-path split (#509): project-bound
 // creation validates membership + inherits the project's defaults where the
-// request left them blank; otherwise the plain create. false = already
-// responded.
+// request left them blank; otherwise the plain create. A project default that
+// does not apply to this chat is skipped for the normal default rather than
+// failing the create (see checkProjectDefaults). false = already responded.
 func (s *Server) createConversationForRequest(w http.ResponseWriter, r *http.Request, user, projectID, title, persona, model string, lockdown bool) (*store.Conversation, bool) {
 	var (
 		conv *store.Conversation
@@ -1402,24 +1473,39 @@ func (s *Server) createConversationForRequest(w http.ResponseWriter, r *http.Req
 		if p == nil {
 			return nil, false
 		}
-		if persona == "" && p.DefaultPersona != "" && s.checkConversationPersona(r.Context(), user, p.DefaultPersona) == nil {
-			persona = p.DefaultPersona
+		if persona == "" && p.DefaultPersona != "" {
+			if def, cerr := s.checkConversationPersona(r.Context(), user, p.DefaultPersona); cerr == nil {
+				persona = def
+			} else if s.bundlePersonaMissing(p.DefaultPersona) && !s.bundlePersonaRunsDefault(p.DefaultPersona) {
+				// A missing persona the manifest sets a tool policy for is
+				// kept, as before (its turns fail until its file is back),
+				// rather than starting the chat on the default persona's
+				// tools: the rule resolveTurnPersona follows.
+				persona = strings.TrimSpace(p.DefaultPersona)
+			}
 		}
 		if persona == "" {
 			persona = s.cfg.PersonaDefault
 		}
-		if model == "" {
+		// A request's own model was held to the lockdown allow-list by the
+		// caller; a project default the list refuses is skipped, so the
+		// lockdown chat starts on the lockdown default (where
+		// reconcileLockdownModelCtx also moves a lockdown chat whose model
+		// left the list) instead of not starting at all.
+		if model == "" && p.DefaultModel != "" && (!lockdown || s.cfg.LockdownAllows(p.DefaultModel)) {
 			model = p.DefaultModel
-		}
-		if lockdown && model != "" && !s.cfg.LockdownAllows(model) {
-			http.Error(w, "project default model not allowed in lockdown mode", http.StatusBadRequest)
-			return nil, false
 		}
 		if model == "" && !lockdown {
 			model = agentcore.CurrentDefaultModel()
 		}
-		mcpServers := p.MCPServers
-		if len(mcpServers) == 0 {
+		// A curated list replaces the creator's default-on connectors, even
+		// when none of its names is one they can switch on (the chat then
+		// starts with none, as before); only a project without a list gives
+		// them their defaults.
+		var mcpServers []string
+		if len(p.MCPServers) > 0 {
+			mcpServers = cleanOptionalServerNames(p.MCPServers, s.optionalServerWhitelist(r.Context(), user))
+		} else {
 			mcpServers = s.defaultEnabledOptionalMCPServers(r.Context(), user)
 		}
 		conv, err = s.store.CreateProjectConversation(r.Context(), user, title, persona, model, lockdown, p.ID, mcpServers)

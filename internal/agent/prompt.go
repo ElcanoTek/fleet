@@ -477,6 +477,19 @@ func (m *Manager) ListPersonas() ([]string, error) {
 	return names, nil
 }
 
+// PersonaFileName is the file a turn reads for persona from the personas
+// directory (buildSystemPrompt): the name with ".yaml" appended unless it
+// already ends in it, in any case, and without any directory part. The name
+// before that suffix is how ListPersonas lists the file, so the HTTP layer can
+// tell, before a turn, whether the turn would find the persona.
+func PersonaFileName(persona string) string {
+	file := persona
+	if !strings.HasSuffix(strings.ToLower(file), ".yaml") {
+		file += ".yaml"
+	}
+	return filepath.Base(file)
+}
+
 // ── system-prompt composition ──
 
 // buildSystemPrompt composes the system prompt for a single turn:
@@ -524,16 +537,13 @@ func (m *Manager) buildSystemPrompt(persona string, layer *UserPersonaLayer, con
 	sb.WriteString("\n\n")
 
 	// 2. persona
-	personaFile := persona
-	if !strings.HasSuffix(strings.ToLower(personaFile), ".yaml") {
-		personaFile += ".yaml"
-	}
-	// filepath.Base strips any directory components a caller-supplied persona name
-	// might smuggle in, confining the read to personasDir (a trusted config dir).
-	// The filepath.IsLocal check makes that confinement explicit and is the
-	// barrier CodeQL's path-injection query recognizes, clearing the read below on
-	// rescan; Base always yields a single component, so a valid persona passes.
-	personaBase := filepath.Base(personaFile)
+	// PersonaFileName's filepath.Base strips any directory components a
+	// caller-supplied persona name might smuggle in, confining the read to
+	// personasDir (a trusted config dir). The filepath.IsLocal check makes that
+	// confinement explicit and is the barrier CodeQL's path-injection query
+	// recognizes, clearing the read below on rescan; Base always yields a single
+	// component, so a valid persona passes.
+	personaBase := PersonaFileName(persona)
 	if !filepath.IsLocal(personaBase) {
 		return "", fmt.Errorf("invalid persona name %q", persona)
 	}
@@ -542,7 +552,7 @@ func (m *Manager) buildSystemPrompt(persona string, layer *UserPersonaLayer, con
 	if err != nil {
 		return "", fmt.Errorf("read persona %s: %w", persona, err)
 	}
-	fmt.Fprintf(&sb, "---\n\n# Persona: %s\n\n", strings.TrimSuffix(filepath.Base(personaFile), ".yaml"))
+	fmt.Fprintf(&sb, "---\n\n# Persona: %s\n\n", strings.TrimSuffix(personaBase, ".yaml"))
 	sb.Write(personaContent)
 	sb.WriteString("\n\n")
 	writeUserPersonaLayer(&sb, layer)

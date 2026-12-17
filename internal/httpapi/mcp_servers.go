@@ -702,7 +702,18 @@ func primaryMCPAccount(value string) string {
 // Best-effort on the remote legs — a lookup failure degrades to whatever did
 // resolve rather than failing the caller's request.
 func (s *Server) optionalServerWhitelist(ctx context.Context, user string) map[string]bool {
+	valid, _ := s.optionalServerWhitelistComplete(ctx, user)
+	return valid
+}
+
+// optionalServerWhitelistComplete is optionalServerWhitelist plus whether
+// every lookup behind it succeeded: false when a hosted-connection lookup
+// failed, so a name missing from the set may still be one of the caller's
+// hosted connections. A caller that refuses names outside the set needs that
+// answer; one that drops them (the pickers) does not.
+func (s *Server) optionalServerWhitelistComplete(ctx context.Context, user string) (map[string]bool, bool) {
 	valid := make(map[string]bool)
+	complete := true
 	if s.agent != nil {
 		for _, info := range s.agent.MCPServerCatalog() {
 			valid[strings.ToLower(info.Name)] = true
@@ -718,6 +729,7 @@ func (s *Server) optionalServerWhitelist(ctx context.Context, user string) map[s
 				}
 			}
 		} else {
+			complete = false
 			logging.From(ctx).Error("mcp opt-in: remote server lookup failed", "user", safe.LogSafe(user), "err", safe.LogSafe(err.Error()))
 		}
 		if shared, err := s.remoteMCP.SharedWithMe(ctx, user); err == nil {
@@ -728,10 +740,47 @@ func (s *Server) optionalServerWhitelist(ctx context.Context, user string) map[s
 				}
 			}
 		} else {
+			complete = false
 			logging.From(ctx).Error("mcp opt-in: shared remote server lookup failed", "user", safe.LogSafe(user), "err", safe.LogSafe(err.Error()))
 		}
 	}
-	return valid
+	return valid, complete
+}
+
+// normalizeOptionalServerNames is the canonical spelling of an
+// optional-connector list: each name trimmed and lowercased (the whitelist's
+// keys), blanks and duplicates removed, sorted. Never nil, so an empty result
+// still reads as "none" rather than "unset".
+func normalizeOptionalServerNames(names []string) []string {
+	seen := make(map[string]bool, len(names))
+	clean := make([]string, 0, len(names))
+	for _, n := range names {
+		n = strings.ToLower(strings.TrimSpace(n))
+		if n == "" || seen[n] {
+			continue
+		}
+		seen[n] = true
+		clean = append(clean, n)
+	}
+	sort.Strings(clean)
+	return clean
+}
+
+// cleanOptionalServerNames is a chat's opt-in list as the server stores it:
+// normalizeOptionalServerNames, then only the names in valid
+// (optionalServerWhitelist), the rest dropped. Every list a chat starts from
+// goes through it: the pre-chat picker's (seedConversationMCP), the Tools
+// picker's (POST /conversations/{id}/mcp-servers), and a project's curated
+// list when a chat inherits it. Never nil.
+func cleanOptionalServerNames(names []string, valid map[string]bool) []string {
+	norm := normalizeOptionalServerNames(names)
+	clean := norm[:0]
+	for _, n := range norm {
+		if valid[n] {
+			clean = append(clean, n)
+		}
+	}
+	return clean
 }
 
 // effectiveOptionalMCPServersForCaller returns the conversation's enabled
@@ -910,17 +959,7 @@ func (s *Server) handleConversationMCPServersSet(w http.ResponseWriter, r *http.
 	// the caller's remote servers) so a bad frontend can't persist
 	// garbage. Dedup + sort for a canonical payload.
 	valid := s.optionalServerWhitelist(r.Context(), user)
-	seen := make(map[string]bool, len(req.EnabledOptional))
-	clean := make([]string, 0, len(req.EnabledOptional))
-	for _, n := range req.EnabledOptional {
-		n = strings.ToLower(strings.TrimSpace(n))
-		if n == "" || !valid[n] || seen[n] {
-			continue
-		}
-		seen[n] = true
-		clean = append(clean, n)
-	}
-	sort.Strings(clean)
+	clean := cleanOptionalServerNames(req.EnabledOptional, valid)
 	ownerEmail := convOwnerEmail(conv, user)
 	isOwner := conv == nil || conv.UserEmail == "" || pgtext.SameEmail(conv.UserEmail, user)
 	callerEmail := strings.TrimSpace(user)

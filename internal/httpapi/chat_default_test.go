@@ -42,6 +42,7 @@ type fakeEngine struct {
 	mu              sync.Mutex
 	lastHistory     []agent.HistoryEntry
 	lastModel       string
+	lastPersona     string
 	lastUserEmail   string
 	lastSenderEmail string
 	lastMCPUser     agentcore.MCPUserIdentity
@@ -59,6 +60,7 @@ func (f *fakeEngine) RunTurn(ctx context.Context, in TurnInput, sink agent.Event
 	f.mu.Lock()
 	f.lastHistory = in.History
 	f.lastModel = in.Model
+	f.lastPersona = in.Persona
 	f.lastUserEmail = in.UserEmail
 	f.lastSenderEmail = in.SenderEmail
 	f.lastMCPUser = in.MCPUser

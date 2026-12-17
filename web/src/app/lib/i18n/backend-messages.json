@@ -437,7 +437,6 @@
     "private cannot be combined with a narrowed approval",
     "private goes with an approval; to decline, send approved false without it",
     "private values must be true or false",
-    "project default model not allowed in lockdown mode",
     "project id required",
     "project instructions too long (≤8000 chars)",
     "project name required (≤128 chars)",
@@ -1007,6 +1006,13 @@
     },
     {
       "message": "{0}: persona {1} is awaiting approval on Settings → Personas",
+      "fields": [
+        "%w",
+        "%q"
+      ]
+    },
+    {
+      "message": "{0}: persona {1} is not a workspace persona",
       "fields": [
         "%w",
         "%q"
@@ -3613,6 +3619,12 @@
       "message": "unknown connector {0}",
       "fields": [
         "%q"
+      ]
+    },
+    {
+      "message": "unknown connectors in mcp_servers: {0}",
+      "fields": [
+        "%s"
       ]
     },
     {

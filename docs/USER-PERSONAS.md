@@ -59,9 +59,36 @@ against the **conversation owner's** rows:
   deployment default persona instead of failing the turn. `agent.RunTurn` also
   refuses to read a `user:` reference as a file name, as a backstop.
 
-New conversations (`POST /chat` first message, `POST /conversations`) refuse a
-`user:` persona that is not one of the caller's **active** personas (400).
-Bundle persona names are not newly validated — that behaviour is unchanged.
+New conversations (`POST /chat` first message, `POST /conversations`, and the
+persona a first message sets on an empty chat) refuse a `user:` persona that
+is not one of the caller's **active** personas (400). A bundle persona follows
+one rule at creation and at every turn (`httpapi.checkBundlePersona`): the
+name is accepted when the file a turn would load for it
+(`agent.PersonaFileName`) is one the bundle ships, so every form the turn
+loads works — `code-reviewer`, `code-reviewer.yaml`, `sub/code-reviewer`,
+`personas/code-reviewer.yaml` ([AGENT-RUNTIME.md](AGENT-RUNTIME.md)) — and
+the chat stores the file's catalog name (`code-reviewer`). Any other name is
+refused (400, `persona "<name>" is not a workspace persona`). The deployment
+default always passes, as given. A project's `default_persona` is checked the
+same way when the owner saves it
+([PROJECTS.md](PROJECTS.md#inheritance-at-conversation-creation)). With no
+engine wired, or a persona list that is empty or cannot be read, bundle names
+are not checked and are stored as given.
+
+Before this check an unknown bundle name was stored and every turn of the
+chat failed reading its file. A chat that holds such a name (stored before
+the check, imported, or one whose persona the bundle has dropped since) now
+runs its turns on the deployment default persona
+(`httpapi.bundlePersonaRunsDefault`, used by `resolveTurnPersona`), and its
+`turn.started` frame names the default persona; the `conversation` frame
+still names the stored one. It does **not** fall back when the bundle
+manifest's `personas:` block sets that persona a tool policy that narrows
+anything (Gate-4, `agent.Manager.PersonaPolicy`): running it on the default
+persona would give the chat the default persona's tools instead of its own,
+so its turns keep failing, as before, until the persona file is back. It
+does not fall back either when the missing
+persona is the deployment default itself (there is nothing to fall back to)
+or when the persona list cannot be read.
 
 Patrols need nothing extra: a patrol turn is a turn on its conversation, so it
 runs as that conversation's persona.

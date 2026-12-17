@@ -1069,7 +1069,10 @@ the composer's persona menu (inside **More options** `•••`).
   **Delete** leaves those chats in place; they continue on the workspace default
   persona.
 - **Workspace personas** lists your deployment's personas: **Start chat** on
-  one, or **Customize** to start your own persona from it.
+  one, or **Customize** to start your own persona from it. If your deployment
+  stops offering one, chats that used it continue on the workspace default
+  persona, unless your deployment gave that persona its own tool limits: then
+  each message in those chats fails until the persona is offered again.
 
 For Bento presentations, your deployment can supply a default branded starter.
 Ask for a different theme or a blank deck whenever you prefer; the starter's

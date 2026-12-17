@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -255,6 +256,29 @@ func TestBuildSystemPrompt_UnknownPersona(t *testing.T) {
 	_, err := m.buildSystemPrompt("nope-does-not-exist", nil, "test-conv", nil, "", nil, nil, nil, hostedMCPRoster{}, nil)
 	if err == nil {
 		t.Fatal("expected error for unknown persona")
+	}
+}
+
+// PersonaFileName is what the HTTP layer uses to tell, before a turn, whether
+// the turn will find a chat's persona; its stem must be listed exactly when
+// buildSystemPrompt reads the persona.
+func TestPersonaFileName_MatchesWhatTheTurnReads(t *testing.T) {
+	m := fixtureManager(t)
+	names, err := m.ListPersonas()
+	if err != nil {
+		t.Fatalf("ListPersonas: %v", err)
+	}
+	for _, persona := range []string{"victoria", "victoria.yaml", "nested/victoria", "ghost", "../../../etc/passwd"} {
+		file := PersonaFileName(persona)
+		listed := slices.Contains(names, file[:len(file)-len(".yaml")])
+		_, err := m.buildSystemPrompt(persona, nil, "test-conv", nil, "", nil, nil, nil, hostedMCPRoster{}, nil)
+		if listed != (err == nil) {
+			t.Errorf("%q: file %q listed=%v, but buildSystemPrompt err=%v", persona, file, listed, err)
+		}
+	}
+	got, err := m.buildSystemPrompt("victoria.yaml", nil, "test-conv", nil, "", nil, nil, nil, hostedMCPRoster{}, nil)
+	if err != nil || !strings.Contains(got, "# Persona: victoria\n") {
+		t.Errorf("persona header for victoria.yaml: err=%v", err)
 	}
 }
 

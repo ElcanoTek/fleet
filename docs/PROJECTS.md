@@ -58,6 +58,39 @@ members and team-shared projects in one transaction.
   conversation-level opt-in),
 - the conversation's `project_id` binding (set once at creation).
 
+The defaults follow the rules a chat's own persona, model and connectors
+follow (`checkProjectDefaults`, on `POST /projects` and `PATCH
+/projects/{id}`; only the fields a request sends are checked):
+
+- `default_persona` must be a persona the bundle ships (any form a turn
+  loads; it is saved under its catalog name) or one of the owner's own active
+  `user:` personas, as for a new chat; anything else is a `400` and nothing is
+  saved. `""` clears it.
+- `default_model` is not checked against a model catalog, because a chat's
+  model is not either (providers' catalogs change while the server runs).
+  The one rule a chat's model has is the lockdown allow-list, for a lockdown
+  chat: on a box where every chat is one (`FLEET_LOCKDOWN_ONLY`), a default
+  the list refuses is a `400` ("model not allowed in lockdown mode").
+- `mcp_servers` is saved lowercased, deduplicated and sorted, and every name
+  must be an optional connector the owner could switch on in a chat (the
+  bundle's catalog plus their own and shared hosted connections): a name that
+  is not is a `400` naming it (`unknown connectors in mcp_servers: …`), and
+  nothing is saved. When the lookup of the owner's hosted connections fails,
+  a name outside the bundle's catalog cannot be told apart from one of them,
+  so the names are saved as sent (normalized) rather than refused or dropped.
+
+A new chat skips a default that does not apply to it and takes the normal
+default instead of failing: a persona the bundle does not ship (a project
+saved before these checks, or a persona the bundle dropped since), a `user:`
+persona that does not resolve among the personas of the person starting the
+chat (a member does not get the owner's), a default model a lockdown chat may
+not use (the chat starts on the lockdown default; before, its creation was
+refused), and connector names that person could not switch on (dropped, as
+the Tools picker drops them). A curated list still replaces the person's
+default-on connectors when none of its names is left for them: the chat then
+starts with no optional connectors, as before. Only a project with no list
+gives a new chat the person's default-on connectors.
+
 Every turn in a project conversation then injects:
 
 - a `## Project Instructions` system-prompt section (the standing
