@@ -4613,7 +4613,17 @@ export function ChatExperience({
           'button:not([disabled]), input:not([disabled]), select:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])',
         ) ?? [],
       ).filter((el) => el.offsetParent !== null);
-    const frame = requestAnimationFrame(() => focusables()[0]?.focus());
+    // A frame later, once the open sidebar has drawn its controls, the first
+    // one takes the focus. Only if the focus is still where it was when the
+    // drawer opened, or nowhere: a focus moved in that frame (a quick Tab, a
+    // voice-control or macro tool's keys, a script) is the person's, and
+    // taking it back would send their next key to the wrong control. As
+    // NavRail's phone drawer and focusRescue.ts do.
+    const frame = requestAnimationFrame(() => {
+      const at = document.activeElement;
+      if (at !== null && at !== document.body && at !== document.documentElement && at !== opener) return;
+      focusables()[0]?.focus();
+    });
     const onKey = (e: KeyboardEvent) => {
       const rail = dashboardRailRef.current;
       if (!rail) return;

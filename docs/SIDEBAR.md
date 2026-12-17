@@ -120,9 +120,11 @@ the redesign needed.
   sidebar. From 640px up it now keeps the icon strip beside the board, so
   there is always a way back to a chat; the strip's expand button slides the
   whole sidebar in over the board with a scrim. That slide-over is a modal
-  drawer: focus moves into it, Tab stays inside, Escape closes it (and only
-  it, not the view), and focus returns to what opened it. It does not change
-  the person's own collapsed or expanded choice, which is for the chat view.
+  drawer: focus moves into it (to its first control, a frame after it opens,
+  unless the focus has already moved by then), Tab stays inside, Escape
+  closes it (and only it, not the view), and focus returns to what opened
+  it. It does not change the person's own collapsed or expanded choice,
+  which is for the chat view.
   On a phone the dashboard header keeps its **Show sidebar** button.
 
 ### What it lists

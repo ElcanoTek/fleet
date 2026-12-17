@@ -895,12 +895,42 @@ test("the sidebar over a dashboard is a modal drawer: Escape closes it, not the 
   // Opened, the whole sidebar slides in over the board, above a scrim.
   await expect(page.getByTestId("search-input")).toBeVisible();
   await expect(page.getByTestId("dashboard-rail-scrim")).toBeVisible();
-  await expect.poll(() => page.evaluate(() => document.activeElement?.closest("[data-dashboard-rail-wrapper]") !== null)).toBe(true);
+  // The focus moves into it, to its first control (the Customize gear). The
+  // button that opened it stays in it as its Collapse button, so the focus
+  // being somewhere in the drawer would not show the move.
+  await expect(page.getByTestId("customize-sidebar-button")).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(page.getByTestId("search-input")).toBeHidden();
   await expect(page.getByTestId("dashboard-rail-scrim")).toHaveCount(0);
   await expect(page.getByTestId("dashboard-hud")).toBeVisible();
   await expect(page.getByTestId("rail-expand")).toBeFocused();
+});
+
+test("over a dashboard, a focus moved before the opening sidebar's first frame stays where it was moved", async ({ page }) => {
+  await setup(page);
+  await page.goto("/chat?c=c2");
+  await page.getByTestId("dashboard-enter").click();
+  await expect(page.getByTestId("dashboard-hud")).toBeVisible();
+  // Open the drawer and move the focus to a chat row's ⋯ in one task, so no
+  // animation frame comes between: what Enter on the expand button and a few
+  // quick Tabs do on a busy machine (a voice-control or macro tool sends
+  // them that fast). Only microtasks are awaited, for React to commit the
+  // open.
+  const moved = await page.evaluate(async () => {
+    document.querySelector<HTMLElement>('[data-testid="rail-expand"]')!.click();
+    let row: HTMLElement | null = null;
+    for (let i = 0; i < 20 && !row; i++) {
+      await Promise.resolve();
+      row = document.querySelector<HTMLElement>('[data-dashboard-rail-wrapper] button[aria-label^="Conversation options for "]');
+    }
+    row?.focus();
+    return document.activeElement === row ? row!.getAttribute("aria-label") : null;
+  });
+  expect(moved).toMatch(/^Conversation options for /);
+  await expect(page.getByTestId("dashboard-rail-scrim")).toBeVisible();
+  // Let the drawer's frame come and go: the focus stays on the row.
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+  expect(await page.evaluate(() => document.activeElement?.getAttribute("aria-label") ?? null)).toBe(moved);
 });
 
 test("over a dashboard, the sidebar's menus open in front of it", async ({ page }) => {
@@ -911,6 +941,11 @@ test("over a dashboard, the sidebar's menus open in front of it", async ({ page 
   const openDrawer = async () => {
     await page.getByTestId("rail-expand").click();
     await expect(page.getByTestId("dashboard-rail-scrim")).toBeVisible();
+    // The drawer puts the focus on its first control (the Customize gear) a
+    // frame after it opens. Wait for that frame: a focus given to a chat row
+    // before it would be moved to the gear, and Enter would then open the
+    // Customize popover instead of the row's menu.
+    await expect(page.getByTestId("customize-sidebar-button")).toBeFocused();
   };
   await openDrawer();
   // What a person sees at a menu's centre is the menu, not the drawer or its scrim.

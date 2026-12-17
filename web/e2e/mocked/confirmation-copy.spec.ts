@@ -63,12 +63,35 @@ async function expectInlineChips(dialog: Locator, count: number) {
     expect(chip.suffixOnSameLine).toBe(true);
     expect(chip.fits).toBe(true);
   }
-  const copy = dialog.locator("#move-chat-confirm-body, #rail-delete-project-body");
-  if (await copy.count()) {
-    await expect(copy).toHaveCSS("display", "block");
-    // Sentence copy should stay compact even at phone widths.
-    expect((await copy.boundingBox())!.height).toBeLessThan(190);
-  }
+}
+
+// B32/B35: the move and remove confirmations say it in one sentence, which
+// stays a compact paragraph even at phone widths.
+async function expectCompactSentence(dialog: Locator) {
+  const sentence = dialog.getByTestId("move-chat-confirm-body");
+  await expect(sentence).toHaveCSS("display", "block");
+  expect((await sentence.boundingBox())!.height).toBeLessThan(190);
+}
+
+// B29: the rail's Delete project confirmation lists what is lost, three
+// warnings, each one's text drawn inside the dialog at this width (measured
+// on the text itself: an item's own box keeps the list's width even when
+// its text runs past it).
+async function expectWarningList(dialog: Locator) {
+  // Measured once the counts have landed: until then the first warning is
+  // "Counting the chats in it…", and Delete project waits for them.
+  await expect(dialog.getByRole("button", { name: "Delete project", exact: true })).toBeEnabled();
+  await expect(dialog.getByRole("listitem")).toHaveCount(3);
+  const inside = await dialog.evaluate((panel) => {
+    const box = panel.getBoundingClientRect();
+    return Array.from(panel.querySelectorAll("li")).map((item) => {
+      const range = document.createRange();
+      range.selectNodeContents(item);
+      const text = range.getBoundingClientRect();
+      return text.width > 0 && text.left >= box.left && text.right <= box.right;
+    });
+  });
+  expect(inside).toEqual([true, true, true]);
 }
 
 for (const width of [1280, 390]) {
@@ -120,6 +143,8 @@ for (const width of [1280, 390]) {
         await page.setViewportSize({ width, height: 900 });
         await expect(dialog).toHaveCSS("opacity", "1");
         await expectInlineChips(dialog, chipCount);
+        if (action === "move" || action === "remove") await expectCompactSentence(dialog);
+        if (action === "delete") await expectWarningList(dialog);
         await page.screenshot({ path: `/tmp/fleet-confirm-${action}-${width}.png`, animations: "disabled" });
         await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
         await expect(dialog).toBeHidden();
