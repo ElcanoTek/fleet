@@ -34,10 +34,10 @@ func (b *lockedBuffer) String() string {
 	return b.buf.String()
 }
 
-// The records a run writes after it starts — here the reportStatus failure
-// when the run's lease is not held — carry the run's correlation, run_id
-// included, so a retry of the same task is told apart from the attempt
-// before it (#2052).
+// The records a run writes after it starts — here the refused start report
+// when the run's lease is not held, after which the run ends without running
+// (endUnstartedRun) — carry the run's correlation, run_id included, so a retry
+// of the same task is told apart from the attempt before it (#2052).
 func TestReportStatusFailureRecordCarriesRunID(t *testing.T) {
 	var logs lockedBuffer
 	prev := slog.Default()
@@ -47,7 +47,7 @@ func TestReportStatusFailureRecordCarriesRunID(t *testing.T) {
 	store := newTestStore(t)
 	task := seedPending(t, store, 1)[0]
 	runner := TaskRunnerFunc(func(context.Context, *models.Task) (*models.LogSession, error) {
-		return nil, errors.New("not reached for the assertion")
+		return nil, errors.New("not reached: a run whose lease is not held never starts")
 	})
 	pool := NewPool(store, runner, Config{MaxConcurrentAgents: 1, PollInterval: time.Hour, LeaseRenewInterval: time.Hour})
 
@@ -57,7 +57,7 @@ func TestReportStatusFailureRecordCarriesRunID(t *testing.T) {
 
 	var found bool
 	for _, line := range strings.Split(logs.String(), "\n") {
-		if !strings.Contains(line, "runner: failed to report running for task") {
+		if !strings.Contains(line, "runner: the task is no longer this run's") {
 			continue
 		}
 		found = true
@@ -66,10 +66,10 @@ func TestReportStatusFailureRecordCarriesRunID(t *testing.T) {
 			t.Fatalf("record is not JSON: %v: %s", err, line)
 		}
 		if rec["run_id"] != token.String() || rec["task_id"] != task.ID.String() {
-			t.Fatalf("reportStatus-failure record run_id=%v task_id=%v, want %s / %s: %s", rec["run_id"], rec["task_id"], token, task.ID, line)
+			t.Fatalf("not-started record run_id=%v task_id=%v, want %s / %s: %s", rec["run_id"], rec["task_id"], token, task.ID, line)
 		}
 	}
 	if !found {
-		t.Fatalf("no reportStatus-failure record; log:\n%s", logs.String())
+		t.Fatalf("no not-started record; log:\n%s", logs.String())
 	}
 }

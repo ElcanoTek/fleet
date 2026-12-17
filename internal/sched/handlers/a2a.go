@@ -954,7 +954,7 @@ func (h *Handlers) a2aCancelTask(w http.ResponseWriter, r *http.Request, p princ
 	// Stopped like DELETE /tasks/{id} (#508): the row is cancelled with the
 	// attribution, and a run this process is executing is interrupted.
 	who := p.stopLabel()
-	cancelled, interrupted, err := h.storage.StopTask(task.ID, who, "stopped by "+who)
+	cancelled, interrupted, err := h.storage.StopTask(task.ID, who, "")
 	if err != nil {
 		if strings.Contains(err.Error(), "cannot cancel") {
 			a2aWrite(w, r, a2abridge.NewErrorResponse(req.ID, wire.ErrTaskNotCancelable,

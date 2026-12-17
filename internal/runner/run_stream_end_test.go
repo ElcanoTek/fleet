@@ -199,8 +199,8 @@ func TestRunStreamEndsOnceOnEveryExitPath(t *testing.T) {
 	// with the attribution, then the live run is interrupted.
 	stop := func(t *testing.T, pool *Pool, store *storage.Storage, id uuid.UUID) {
 		t.Helper()
-		store.SetRunStopper(pool.StopTask)
-		if _, interrupted, err := store.StopTask(id, "alice", "stopped by alice"); err != nil || !interrupted {
+		store.SetRunStopper(pool.InterruptRun)
+		if _, interrupted, err := store.StopTask(id, "alice", ""); err != nil || !interrupted {
 			t.Errorf("StopTask: interrupted %v, err %v; want the run found and interrupted", interrupted, err)
 		}
 	}

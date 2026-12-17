@@ -68,7 +68,7 @@ func TestChatStopInterruptsTheRunningTask(t *testing.T) {
 		DrainGrace: -1,
 	})
 	// What cmd/fleet wires beside SetLeaseHolder.
-	store.SetRunStopper(pool.StopTask)
+	store.SetRunStopper(pool.InterruptRun)
 	poolCtx, stopPool := context.WithCancel(ctx)
 	poolDone := make(chan struct{})
 	go func() { pool.Run(poolCtx); close(poolDone) }()

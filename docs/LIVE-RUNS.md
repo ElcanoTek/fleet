@@ -80,12 +80,13 @@ for both interactive chat and scheduled tasks (#508).
   Anything else is `failed`: a retry, and a run whose outcome is not its own
   to report (its lease was lost, or its write never landed, and lease
   recovery then dead-letters it, or re-queues it when the write asked for
-  another run). Every stop made through fleet interrupts the run at once and
-  ends `stopped` (see **Stop with attribution** below). Only a cancel the
-  running process did not make (the row changed by another process, or by
-  hand in the database) leaves the run going until its next lease renewal
-  notices (90 s by default), and its stream then ends `failed` while the task
-  reads `CANCELLED`. Before, a run that panicked sealed its stream with no
+  another run). Every stop made through fleet ends the run `stopped` (see
+  **Stop with attribution** below), and so does any cancel that lands before
+  the run starts. Only a cancel the running process did not make (the row
+  changed by another process, or by hand in the database) on a run already
+  under way leaves the run going until its next lease renewal notices (90 s
+  by default), and its stream then ends `failed` while the task reads
+  `CANCELLED`. Before, a run that panicked sealed its stream with no
   closing frame, so the live view attached again every 500 ms until the buffer
   was evicted two minutes later, and a park the database refused still said
   `sleeping`.
@@ -109,15 +110,19 @@ for both interactive chat and scheduled tasks (#508).
   `{"status":"stopped","stopped_by":…}` frame. A2A `CancelTask` and chat's
   `manage_tasks` stop (approved on a **Change a task** card) stop a task the
   same way: all three go through one call, `storage.StopTask`, which cancels
-  the row and then interrupts the run if this process is executing it. A chat
-  stop is attributed to the person who approved it (`"stopped from chat by
-  <email>"` on the record, their email as `stopped_by`). Before (found in the
-  #2102 QA round), the chat stop only cancelled the row: the run kept going,
-  tool calls and emails included, until its next lease renewal, then ended as
-  a lost lease (`failed`, "recovery re-queued the task") on a `CANCELLED` row.
-  The Stop button appears on the live view for admins and for the task's
-  creator (the server enforces ownership and never lets a member stop a
-  teammate's task). Stop means only "stop
+  the row and then interrupts the run if this process is executing it. A run
+  the pool claimed but had not started tracking when the stop landed finds its
+  row cancelled as it starts, and ends `stopped` without running, attributed
+  from the record. A chat stop is attributed to the person who approved it
+  (`"stopped from chat by <email>"` on the record, their email as
+  `stopped_by`). Before (found in the #2102 QA round), the chat stop only
+  cancelled the row: the run kept going, tool calls and emails included, until
+  its next lease renewal, then ended as a lost lease (`failed`, "recovery
+  re-queued the task") on a `CANCELLED` row; and a run claimed in the instant
+  before any stop could reach it ran on until its next lease renewal or its
+  end. The Stop button appears on the live
+  view for admins and for the task's creator (the server enforces ownership
+  and never lets a member stop a teammate's task). Stop means only "stop
   something that could still run": a row already in ANY terminal status —
   `dead_lettered` included since #1268, because cancelling a quarantined run
   would silently destroy the replay it is being kept for — is refused with a

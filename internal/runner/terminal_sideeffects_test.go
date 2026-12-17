@@ -14,7 +14,7 @@ import (
 
 // TestNoSuccessSideEffectsWhenTerminalWriteFails pins the #580 fix on the
 // success branch: when the terminal success write is rejected (an operator
-// cancel cleared the lease in the window before StopTask records its marker),
+// cancel cleared the lease in the window before InterruptRun records its marker),
 // the run must fire NO success notification and NO email reply — the DB says
 // cancelled, and the external world must agree.
 func TestNoSuccessSideEffectsWhenTerminalWriteFails(t *testing.T) {
@@ -67,7 +67,7 @@ func TestNoSuccessSideEffectsWhenTerminalWriteFails(t *testing.T) {
 
 	<-started
 	// Operator cancel wins the race: the row flips to cancelled and the lease
-	// is cleared, but StopTask's in-process marker is deliberately NOT set —
+	// is cleared, but InterruptRun's in-process marker is deliberately NOT set —
 	// the small window #580 describes. The run then takes the success branch
 	// and its terminal write must fail.
 	if _, err := store.CancelTaskAtomic(runID, "stopped by test"); err != nil {
@@ -175,7 +175,7 @@ func TestSuccessSideEffectsFireWhenTerminalWriteLands(t *testing.T) {
 // recovery re-queues a task and the SAME pool re-claims it (a fresh token), the
 // stale goroutine's cleanup defer must NOT delete the fresh claim's active-map
 // entry — otherwise the live run loses stillOwns fencing (its real terminal
-// write is skipped), lease renewal, and StopTask reachability.
+// write is skipped), lease renewal, and InterruptRun reachability.
 func TestStaleGoroutineCleanupPreservesFreshClaim(t *testing.T) {
 	t.Parallel()
 

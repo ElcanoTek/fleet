@@ -1005,7 +1005,7 @@ func run() error {
 	// (DELETE /tasks/{id}, A2A CancelTask, chat's manage_tasks stop — all
 	// through schedStorage.StopTask) interrupts the governed run at its next
 	// checkpoint, with who-stopped-it attribution on the terminal record.
-	schedStorage.SetRunStopper(pool.StopTask)
+	schedStorage.SetRunStopper(pool.InterruptRun)
 
 	// Wire the live SSE run-log stream (#200): GET /tasks/{id}/stream attaches a
 	// client to the pool's per-task event buffer for an in-progress task. The two

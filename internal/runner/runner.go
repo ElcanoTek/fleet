@@ -247,7 +247,7 @@ type Pool struct {
 
 	// active tracks tasks currently executing (lease token + the per-task
 	// cancel an operator Stop fires, #508) for lease renewal / stillOwns /
-	// StopTask. mu also guards taskCancel and stopRequested.
+	// InterruptRun. mu also guards taskCancel and stopRequested.
 	mu     sync.Mutex
 	active map[uuid.UUID]activeRun
 	// pauseRequested records the QUESTION a running task's agent posed via `ask`
@@ -272,7 +272,7 @@ type Pool struct {
 	// its own process's sweep the moment the database answers. mu guards it.
 	heldTokens map[uuid.UUID]struct{}
 	// stopRequested records WHO asked a task to stop (task ID → operator
-	// label) between StopTask firing the cancel and executeTask classifying
+	// label) between InterruptRun firing the cancel and executeTask classifying
 	// the outcome — the marker that routes the run to the "stopped" terminal
 	// branch instead of retry/dead-letter (and instead of the shutdown
 	// "interrupted" label).
@@ -303,6 +303,11 @@ type Pool struct {
 	// beforeSuccessCommit is a package-private deterministic test seam at the
 	// post-stillOwns/pre-transaction boundary. Production leaves it nil.
 	beforeSuccessCommit func(*models.Task, uuid.UUID)
+
+	// afterClaim is a package-private deterministic test seam between a
+	// claim's commit and the run's entry in active, the window in which a
+	// stop's InterruptRun cannot reach the run yet. Production leaves it nil.
+	afterClaim func(*models.Task, uuid.UUID)
 
 	// afterOutcomeAttempt is a package-private test seam: it sees each outcome
 	// write attempt's error (nil when the write landed) and returns the error
@@ -585,14 +590,20 @@ type activeRun struct {
 	cancelCause context.CancelCauseFunc
 }
 
-// StopTask requests an operator stop of one running task (#508): it records
+// InterruptRun is the in-process half of an operator stop (#508): it records
 // who asked (the attribution executeTask writes into the terminal record) and
 // cancels that task's context. The run halts at the governed loop's next
 // checkpoint — an in-flight sandbox exec is killed via its context, the
 // sandbox/MCP client are returned by the existing defers, and the partial
 // session log still persists (submitLog is lease-free). Returns false when
 // the task is not executing in this process.
-func (p *Pool) StopTask(taskID uuid.UUID, who string) bool {
+//
+// Only storage.StopTask may call it, once the row's cancel has landed:
+// cmd/fleet registers it there (Storage.SetRunStopper), and
+// TestEveryStopGoesThroughStopTask keeps every other production reference
+// out. Alone it would end the run while the row still reads running with
+// its lease held, and lease recovery would run the task again.
+func (p *Pool) InterruptRun(taskID uuid.UUID, who string) bool {
 	p.mu.Lock()
 	entry, ok := p.active[taskID]
 	if ok {
@@ -723,11 +734,14 @@ func (p *Pool) tryClaim(ctx, taskCtx context.Context) {
 		// clobber a fresh claim's state. It is both the active-map generation and
 		// the persisted lease owner.
 		// Per-task cancellable context derived from the pool-wide taskCtx: a
-		// shutdown still cancels every task, and StopTask (#508) can now cancel
+		// shutdown still cancels every task, and InterruptRun (#508) can cancel
 		// exactly one without touching its neighbors. WithCancelCause so the
 		// lease-lost paths (#1116) can attribute their cancellation; the plain
 		// cancel wrapper keeps the historical context.Canceled cause for
 		// stop/ask/wake and the exit-path release.
+		if p.afterClaim != nil {
+			p.afterClaim(task, token)
+		}
 		runTaskCtx, cancelTaskCause := context.WithCancelCause(taskCtx)
 		cancelTask := func() { cancelTaskCause(nil) }
 		p.mu.Lock()
@@ -760,7 +774,7 @@ func (p *Pool) tryClaim(ctx, taskCtx context.Context) {
 				// recovery + in-process re-claim, active[task.ID] belongs to
 				// the fresh claim (a new token) — an unguarded delete here
 				// would defeat stillOwns' fencing for the live run, stop its
-				// lease renewal, and orphan StopTask.
+				// lease renewal, and orphan InterruptRun.
 				if cur, ok := p.active[task.ID]; ok && cur.token == token {
 					delete(p.active, task.ID)
 					delete(p.stopRequested, task.ID)
@@ -824,7 +838,7 @@ func (p *Pool) tryClaim(ctx, taskCtx context.Context) {
 			})
 			// Run on the decoupled per-task context (not the claim ctx) so a
 			// shutdown lets this task finish naturally up to the grace period
-			// and an operator StopTask halts only this task.
+			// and an operator stop (InterruptRun) halts only this task.
 			p.executeTask(runTaskCtx, task, token, run)
 		}(task, token, release)
 		// Loop to claim another task if a slot is still free (drains a burst).
@@ -896,6 +910,12 @@ func (p *Pool) executeTask(taskCtx context.Context, task *models.Task, token uui
 
 	// Report running (sets StartedAt + renews lease).
 	if _, err := p.reportStatus(context.WithoutCancel(taskCtx), task.ID, token, models.TaskStatusRunning, "Starting task execution"); err != nil {
+		if errors.Is(err, storage.ErrTaskLeaseNotHeld) {
+			// The row is no longer this claim's: nothing of the run may
+			// happen (endUnstartedRun).
+			runSpanErr = p.endUnstartedRun(taskCtx, task, run, start)
+			return
+		}
 		logging.From(taskCtx).Error("runner: failed to report running for task", "task_id", task.ID, "err", err)
 	}
 	// Resumed-after-ask (#510): the run injects the pending Q&A from the
@@ -908,7 +928,7 @@ func (p *Pool) executeTask(taskCtx context.Context, task *models.Task, token uui
 
 	session, runErr := p.runner.Run(runCtx, task)
 
-	// Operator stop (#508): consume the attribution marker StopTask recorded
+	// Operator stop (#508): consume the attribution marker InterruptRun recorded
 	// BEFORE classifying the outcome. This must come first — the scheduled
 	// driver surfaces a cancelled run as an ErrRunCancelled-wrapped error
 	// (#1105; it used to return nil, which mislabeled the stop as success), and
@@ -1137,6 +1157,48 @@ func (p *Pool) finishLeaseLost(ctx context.Context, task *models.Task, session *
 	msg := "Task run cancelled: this run's lease was lost (recovery re-queued the task; a fresh attempt owns it now)"
 	p.submitLog(ctx, task, session, msg)
 	logging.From(ctx).Warn("runner: task run cancelled after lease loss", "task_id", task.ID, "elapsed", time.Since(start).Round(time.Second))
+}
+
+// endUnstartedRun ends a claimed run whose row was no longer this claim's when
+// it was about to start, without running it, and returns the run span's error.
+//
+// The usual way here is a stop that landed between the claim's commit and the
+// run's entry in active: storage.StopTask cancelled the row, clearing the
+// lease, and its InterruptRun found nothing to interrupt yet. Running the agent
+// anyway, as the runner once did after logging the refused start report, gave
+// a stopped task its whole run of tool calls and emails, up to the next lease
+// renewal or the end of the run, and a live view that ended "failed" while the
+// row read cancelled. So the run ends stopped, attributed to who stopped it:
+// from InterruptRun's marker when the stop came after the run was tracked, else
+// from the cancel's record (storage.StoppedBy). A row that is not cancelled was
+// taken by lease recovery, and the run ends as a lost lease.
+func (p *Pool) endUnstartedRun(ctx context.Context, task *models.Task, run *runStream, start time.Time) error {
+	logging.From(ctx).Warn("runner: the task is no longer this run's (stopped or recovered before it started); not running it", "task_id", task.ID)
+	p.mu.Lock()
+	stoppedBy, stopped := p.stopRequested[task.ID]
+	delete(p.stopRequested, task.ID)
+	p.mu.Unlock()
+	if !stopped {
+		row, err := p.store.GetTaskWithContext(context.WithoutCancel(ctx), task.ID)
+		if err != nil {
+			logging.From(ctx).Warn("runner: could not read a task whose run lost its lease before it started", "task_id", task.ID, "err", err)
+		}
+		if row != nil && row.Status == models.TaskStatusCancelled {
+			stopped, stoppedBy = true, "operator"
+			if row.Result != nil {
+				if who, ok := storage.StoppedBy(*row.Result); ok {
+					stoppedBy = who
+				}
+			}
+		}
+	}
+	if stopped {
+		run.stopped, run.stoppedBy = true, stoppedBy
+		p.finishStopped(ctx, task, nil, stoppedBy, start)
+		return nil
+	}
+	p.finishLeaseLost(ctx, task, nil, start)
+	return errTaskLeaseLost
 }
 
 // finishSuccess commits the successful terminal transition: it persists the

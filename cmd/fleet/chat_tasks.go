@@ -78,7 +78,7 @@ func taskManagerProvider(schedStorage *storage.Storage) func(context.Context, ht
 				// running task is interrupted at its next checkpoint and
 				// ends "stopped by" the approving person, not left running
 				// until its lease renewal notices the cancel.
-				if _, _, err := schedStorage.StopTask(t.ID, req.RequestedBy, "stopped from chat by "+req.RequestedBy); err != nil {
+				if _, _, err := schedStorage.StopTask(t.ID, req.RequestedBy, "chat"); err != nil {
 					res.Skipped = append(res.Skipped, httpapi.TaskMutationEntry{ID: t.ID.String(), Label: label, Detail: taskMutationFailure(ctx, err)})
 					continue
 				}

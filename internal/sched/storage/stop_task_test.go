@@ -45,7 +45,7 @@ func TestStopTask(t *testing.T) {
 		t.Fatalf("AddTask: %v", err)
 	}
 
-	got, interrupted, err := store.StopTask(running.ID, "alice@example.com", "stopped from chat by alice@example.com")
+	got, interrupted, err := store.StopTask(running.ID, "alice@example.com", "chat")
 	if err != nil {
 		t.Fatalf("StopTask: %v", err)
 	}
@@ -67,7 +67,7 @@ func TestStopTask(t *testing.T) {
 	}
 
 	// A refused cancel (the task has already finished) interrupts nothing.
-	if _, _, err := store.StopTask(running.ID, "bob@example.com", "stopped by bob@example.com"); err == nil || !strings.Contains(err.Error(), "cannot cancel") {
+	if _, _, err := store.StopTask(running.ID, "bob@example.com", ""); err == nil || !strings.Contains(err.Error(), "cannot cancel") {
 		t.Fatalf("stopping a cancelled task: err = %v, want the cannot-cancel refusal", err)
 	}
 	if len(calls) != 1 {
@@ -80,24 +80,52 @@ func TestStopTask(t *testing.T) {
 	if _, err := store.AddTask(pending); err != nil {
 		t.Fatalf("AddTask: %v", err)
 	}
-	got, interrupted, err = store.StopTask(pending.ID, "carol@example.com", "stopped by carol@example.com")
-	if err != nil || interrupted || got.Status != models.TaskStatusCancelled {
-		t.Fatalf("StopTask with no stopper = %v, interrupted %v, err %v; want the row cancelled and no run interrupted", got, interrupted, err)
+	got, interrupted, err = store.StopTask(pending.ID, "carol@example.com", "")
+	if err != nil || interrupted || got.Status != models.TaskStatusCancelled || got.Result == nil || *got.Result != "stopped by carol@example.com" {
+		t.Fatalf("StopTask with no stopper = %v, interrupted %v, err %v; want the row cancelled, attributed, and no run interrupted", got, interrupted, err)
 	}
 	if len(calls) != 1 {
 		t.Fatalf("an unregistered stopper was called: %+v", calls)
 	}
 }
 
-// TestOnlyStopTaskCancelsATask keeps every stop on the one path. Cancelling
-// the row alone (CancelTaskAtomic) leaves a run this process is executing
-// going, its tool calls, MCP calls and emails included, until its next lease
-// renewal finds the lease gone; the run then ends as a lost lease, "failed"
-// on a cancelled row. Chat's manage_tasks stop did exactly that while the
-// orchestrator's DELETE /tasks/{id} and A2A CancelTask each paired the cancel
-// with the interrupt by hand. So no production code but StopTask refers to
-// CancelTaskAtomic; a new way to stop a task calls StopTask.
-func TestOnlyStopTaskCancelsATask(t *testing.T) {
+// StoppedBy reads back who a stop's record names, and nothing from a Result
+// no stop wrote. The runner relies on it for a run whose stop landed before
+// the pool tracked it.
+func TestStoppedBy(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		who, via string
+	}{
+		{"alice@example.com", ""},
+		{"alice@example.com", "chat"},
+		{"api-key:nightly reports", ""},
+		{"admin", ""},
+	} {
+		if got, ok := StoppedBy(stopAttribution(tc.who, tc.via)); !ok || got != tc.who {
+			t.Errorf("StoppedBy(%q) = %q, %v; want %q", stopAttribution(tc.who, tc.via), got, ok, tc.who)
+		}
+	}
+	for _, result := range []string{"", "Task completed successfully", "stopped", "stopped by ", "stopped from chat", "stopped from chat by "} {
+		if got, ok := StoppedBy(result); ok {
+			t.Errorf("StoppedBy(%q) = %q, want no stopper", result, got)
+		}
+	}
+}
+
+// TestEveryStopGoesThroughStopTask keeps both halves of a stop on the one
+// path. Cancelling the row alone (CancelTaskAtomic) leaves a run this process
+// is executing going, its tool calls, MCP calls and emails included, until its
+// next lease renewal finds the lease gone; the run then ends as a lost lease,
+// "failed" on a cancelled row. Chat's manage_tasks stop did exactly that while
+// the orchestrator's DELETE /tasks/{id} and A2A CancelTask each paired the
+// cancel with the interrupt by hand. Interrupting the run alone
+// (runner.Pool.InterruptRun) ends it while the row still reads running with its
+// lease held, and lease recovery runs the task again. So no production code
+// but StopTask refers to CancelTaskAtomic, and none but cmd/fleet's
+// registration (Storage.SetRunStopper) refers to InterruptRun; a new way to
+// stop a task calls StopTask.
+func TestEveryStopGoesThroughStopTask(t *testing.T) {
 	t.Parallel()
 
 	_, thisFile, _, ok := runtime.Caller(0)
@@ -109,6 +137,24 @@ func TestOnlyStopTaskCancelsATask(t *testing.T) {
 	root := filepath.Clean(filepath.Join(pkgDir, "..", "..", ".."))
 	if _, err := os.Stat(filepath.Join(root, "go.mod")); err != nil {
 		t.Fatalf("module root %s: %v", root, err)
+	}
+	// Each half of a stop: the methods that define or are its one caller
+	// (package dir → method names), the one file allowed to refer to it from
+	// outside them, and what to do instead.
+	halves := map[string]struct {
+		defs  map[string][]string
+		file  string
+		fixIt string
+	}{
+		"CancelTaskAtomic": {
+			defs:  map[string][]string{pkgDir: {"CancelTaskAtomic", "StopTask"}},
+			fixIt: "stop a task with Storage.StopTask, which also interrupts the run this process is executing",
+		},
+		"InterruptRun": {
+			defs:  map[string][]string{filepath.Join(root, "internal", "runner"): {"InterruptRun"}},
+			file:  filepath.Join("cmd", "fleet", "main.go"),
+			fixIt: "stop a task with Storage.StopTask, which cancels the row first; only cmd/fleet registers InterruptRun (SetRunStopper)",
+		},
 	}
 
 	var found []string
@@ -131,24 +177,27 @@ func TestOnlyStopTaskCancelsATask(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		if !bytes.Contains(src, []byte("CancelTaskAtomic")) {
+		if !bytes.Contains(src, []byte("CancelTaskAtomic")) && !bytes.Contains(src, []byte("InterruptRun")) {
 			return nil
 		}
 		file, err := parser.ParseFile(fset, path, src, parser.SkipObjectResolution)
 		if err != nil {
 			return err
 		}
+		rel, _ := filepath.Rel(root, path)
 		ast.Inspect(file, func(n ast.Node) bool {
 			switch n := n.(type) {
 			case *ast.FuncDecl:
-				// The definition itself, and StopTask, the one caller.
-				if n.Recv != nil && (n.Name.Name == "CancelTaskAtomic" || n.Name.Name == "StopTask") && filepath.Dir(path) == pkgDir {
-					return false
+				for _, half := range halves {
+					for _, name := range half.defs[filepath.Dir(path)] {
+						if n.Recv != nil && n.Name.Name == name {
+							return false
+						}
+					}
 				}
 			case *ast.SelectorExpr:
-				if n.Sel.Name == "CancelTaskAtomic" {
-					rel, _ := filepath.Rel(root, path)
-					found = append(found, rel+":"+strings.TrimPrefix(fset.Position(n.Pos()).String(), path+":"))
+				if half, ok := halves[n.Sel.Name]; ok && rel != half.file {
+					found = append(found, rel+":"+strings.TrimPrefix(fset.Position(n.Pos()).String(), path+":")+" refers to "+n.Sel.Name+": "+half.fixIt)
 				}
 			}
 			return true
@@ -158,7 +207,7 @@ func TestOnlyStopTaskCancelsATask(t *testing.T) {
 	if err != nil {
 		t.Fatalf("walk %s: %v", root, err)
 	}
-	for _, at := range found {
-		t.Errorf("%s refers to CancelTaskAtomic: stop a task with Storage.StopTask, which also interrupts the run this process is executing", at)
+	for _, f := range found {
+		t.Error(f)
 	}
 }

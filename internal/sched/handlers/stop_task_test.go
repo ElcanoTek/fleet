@@ -24,7 +24,7 @@ type runStopperCall struct {
 }
 
 // recordRunStopper registers a run stopper on store that records each call and
-// reports a live run interrupted, standing in for the runner pool's StopTask.
+// reports a live run interrupted, standing in for the runner pool's InterruptRun.
 func recordRunStopper(store *storage.Storage) func() []runStopperCall {
 	var mu sync.Mutex
 	var calls []runStopperCall

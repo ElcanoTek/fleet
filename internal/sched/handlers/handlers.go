@@ -1670,7 +1670,7 @@ func (h *Handlers) CancelTask(w http.ResponseWriter, r *http.Request) {
 	// task running nowhere (pending) or in a prior process's orphaned lease
 	// simply stays cancelled in the DB.
 	who := p.stopLabel()
-	task, interrupted, err := h.storage.StopTask(taskID, who, "stopped by "+who)
+	task, interrupted, err := h.storage.StopTask(taskID, who, "")
 	if err != nil {
 		if strings.Contains(err.Error(), "cannot cancel") {
 			writeError(w, http.StatusBadRequest, err.Error())

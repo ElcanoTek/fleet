@@ -905,7 +905,7 @@ func (s *Storage) DeleteTask(ctx context.Context, taskID uuid.UUID) (bool, error
 //
 // It is the database half of StopTask, and only StopTask calls it outside
 // tests: cancelling the row alone leaves a run in this process going until its
-// next lease renewal (TestOnlyStopTaskCancelsATask pins this).
+// next lease renewal (TestEveryStopGoesThroughStopTask pins this).
 func (s *Storage) CancelTaskAtomic(taskID uuid.UUID, reason string) (*models.Task, error) {
 	ctx := context.Background()
 	tx, err := s.db.BeginTx(ctx)
@@ -952,8 +952,10 @@ func (s *Storage) CancelTaskAtomic(taskID uuid.UUID, reason string) (*models.Tas
 }
 
 // SetRunStopper registers the interrupt for a run executing in this process:
-// the runner pool's StopTask, wired by cmd/fleet like SetLeaseHolder. StopTask
-// calls it once the cancel has landed. Safe to call at any time; nil
+// the runner pool's InterruptRun, wired by cmd/fleet like SetLeaseHolder.
+// StopTask calls it once the cancel has landed; nothing else may, because an
+// interrupt without the cancel leaves the row running with its lease held, and
+// lease recovery would run the task again. Safe to call at any time; nil
 // unregisters.
 func (s *Storage) SetRunStopper(stop func(taskID uuid.UUID, who string) bool) {
 	if stop == nil {
@@ -963,10 +965,10 @@ func (s *Storage) SetRunStopper(stop func(taskID uuid.UUID, who string) bool) {
 	s.runStopper.Store(&stop)
 }
 
-// StopTask stops a task (#508): it cancels the row with reason as its
-// attribution (CancelTaskAtomic), then interrupts the run executing it in this
-// process, if there is one, on behalf of who (SetRunStopper). It reports
-// whether a live run was interrupted.
+// StopTask stops a task (#508): it cancels the row, recording who stopped it
+// (and through what, via: "" for the task surfaces, "chat" for chat), then
+// interrupts the run executing it in this process, if there is one, on behalf
+// of who (SetRunStopper). It reports whether a live run was interrupted.
 //
 // It is the one way to stop a task, whoever asks: DELETE /tasks/{id}, A2A
 // CancelTask and chat's manage_tasks stop all come here. Cancelling the row
@@ -978,11 +980,17 @@ func (s *Storage) SetRunStopper(stop func(taskID uuid.UUID, who string) bool) {
 // ends "stopped by <who>".
 //
 // The cancel is written first, so a refused cancel (the task has already
-// finished) interrupts nothing. A run this process does not hold (no stopper
-// is registered, or the lease belongs to a process that is gone) is fenced by
-// the lease the cancel cleared, at its next renewal.
-func (s *Storage) StopTask(taskID uuid.UUID, who, reason string) (*models.Task, bool, error) {
-	task, err := s.CancelTaskAtomic(taskID, reason)
+// finished) interrupts nothing, and a run claimed in the instant before the
+// pool tracks it, which the interrupt cannot reach yet, finds its row cancelled
+// when it starts and ends stopped without running (the runner reads who from
+// the record, StoppedBy). A run this process does not hold (no stopper is
+// registered, or another process holds the lease) is fenced by the lease the
+// cancel cleared, at its next renewal.
+func (s *Storage) StopTask(taskID uuid.UUID, who, via string) (*models.Task, bool, error) {
+	if strings.TrimSpace(who) == "" {
+		who = "operator"
+	}
+	task, err := s.CancelTaskAtomic(taskID, stopAttribution(who, via))
 	if err != nil {
 		return nil, false, err
 	}
@@ -991,6 +999,34 @@ func (s *Storage) StopTask(taskID uuid.UUID, who, reason string) (*models.Task, 
 		return task, false, nil
 	}
 	return task, (*stop)(taskID, who), nil
+}
+
+// stopAttribution is the record StopTask writes on a stopped task's Result:
+// "stopped by <who>", or "stopped from <via> by <who>" for a stop made
+// somewhere other than the task surfaces. StoppedBy reads it back.
+func stopAttribution(who, via string) string {
+	if via == "" {
+		return "stopped by " + who
+	}
+	return "stopped from " + via + " by " + who
+}
+
+// StoppedBy returns who stopped a task, read from the record StopTask wrote on
+// its Result; ok is false for a Result no stop wrote.
+func StoppedBy(result string) (who string, ok bool) {
+	rest, ok := strings.CutPrefix(result, "stopped ")
+	if !ok {
+		return "", false
+	}
+	if who, ok := strings.CutPrefix(rest, "by "); ok && who != "" {
+		return who, true
+	}
+	if from, ok := strings.CutPrefix(rest, "from "); ok {
+		if _, who, ok := strings.Cut(from, " by "); ok && who != "" {
+			return who, true
+		}
+	}
+	return "", false
 }
 
 // TaskEdit carries the user-editable fields of a task.

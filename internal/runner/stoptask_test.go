@@ -13,7 +13,7 @@ import (
 
 // TestStopTaskInterruptsAndAttributes exercises the #508 operator stop:
 // storage.StopTask flips the row (with attribution) and, through the pool's
-// StopTask registered as its run stopper, interrupts the live run; the pool
+// InterruptRun registered as its run stopper, interrupts the live run; the pool
 // then persists the partial transcript and does NOT retry, dead-letter, or
 // clobber the cancelled status — and the SSE stream's terminal frame reports
 // "stopped" with the who.
@@ -54,8 +54,8 @@ func TestStopTaskInterruptsAndAttributes(t *testing.T) {
 	// Every stop's sequence (storage.StopTask, with the pool's interrupt
 	// registered as cmd/fleet registers it): DB cancel with attribution, then
 	// interrupt.
-	store.SetRunStopper(pool.StopTask)
-	if _, interrupted, err := store.StopTask(taskID, "alice", "stopped by alice"); err != nil || !interrupted {
+	store.SetRunStopper(pool.InterruptRun)
+	if _, interrupted, err := store.StopTask(taskID, "alice", ""); err != nil || !interrupted {
 		t.Fatalf("StopTask: interrupted %v, err %v; want the running task found and interrupted", interrupted, err)
 	}
 
@@ -86,8 +86,8 @@ func TestStopTaskInterruptsAndAttributes(t *testing.T) {
 		t.Fatalf("run count = %d; stop must not trigger a re-run", ran)
 	}
 
-	// StopTask on a task that is no longer active reports false.
-	waitFor(t, time.Second, func() bool { return !pool.StopTask(taskID, "bob") })
+	// InterruptRun on a task that is no longer active reports false.
+	waitFor(t, time.Second, func() bool { return !pool.InterruptRun(taskID, "bob") })
 }
 
 // TestShutdownCancelNotMislabeledSuccess pins the #508 classification fix: a
