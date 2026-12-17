@@ -192,10 +192,17 @@ already produced stays in the conversation.
 
 - **Never cut a write mid-flight.** If the turn is running a critical
   (audit-gated) tool call itself (Auto-approve / Autonomous run those inside
-  the turn), the stop waits for that call to return
-  (`turnBuffer.criticalCallInFlight`, which tracks `tool.call`/`tool.result`
-  frames, reading a `tool_call` bridge call's real name from its input), then
-  stops the turn: the answer is `after_write`. Every other kind of work
+  the turn), the stop waits for that call to return, then stops the turn: the
+  answer is `after_write`. The engine stamps every `tool.call` frame with the
+  run's own classification (`"critical"`, from
+  `orchestrationState.isRunCriticalTool`: the bundle's critical_tools plus
+  connector tools marked critical for this run, a `tool_call` bridge call
+  classified by the tool it runs); `turnBuffer` tracks those calls until their
+  `tool.result`. The "no write running" check and the cancel are one step
+  under the buffer's lock (`cancelUnlessCriticalCall`), the lock a `tool.call`
+  frame takes to register a write, so a write cannot start between them: it
+  registered first and the stop waits, or the context is cancelled before it
+  is dispatched. Every other kind of work
   (reports, run_python, streaming text) stops at once. A call approved on a
   card already runs detached from the turn, so stopping the turn never touches
   it. The wait is bounded just past the longest an approved MCP call may run.

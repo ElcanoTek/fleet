@@ -169,6 +169,12 @@ type streamSink struct {
 	// outOfRoster supplies a refused out-of-roster call's explanation (#1744).
 	// nil when unset (nil-safe).
 	outOfRoster *outOfRoster
+	// isCritical is the run's own audit-gate classification (the bundle's
+	// critical_tools plus connector tools marked critical for this run,
+	// orchestrationState.isRunCriticalTool). tool.call frames carry it as
+	// "critical", so a Send now never cuts off a write the turn is running
+	// (docs/INPUT-QUEUE.md, "Send now interrupts"). nil: frames omit it.
+	isCritical func(toolName string) bool
 
 	mu sync.Mutex
 	// entries is the ordered accumulation of this run's reasoning / text /
@@ -320,7 +326,13 @@ func (s *streamSink) onToolCall(id, name, input string) {
 	if s.logSession != nil {
 		s.logSession.AddToolCall(id, name, input)
 	}
-	s.emit("tool.call", map[string]any{evtFieldID: id, evtFieldName: name, evtFieldInput: input})
+	payload := map[string]any{evtFieldID: id, evtFieldName: name, evtFieldInput: input}
+	if s.isCritical != nil {
+		// A deferred tool reached through the tool_call bridge is classified
+		// by the tool it runs.
+		payload["critical"] = s.isCritical(bridgedToolName(name, input))
+	}
+	s.emit("tool.call", payload)
 }
 
 // onToolResult forwards (truncated) + records (full) a tool result.

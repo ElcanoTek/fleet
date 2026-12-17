@@ -295,3 +295,37 @@ func TestSendNow_DoesNotStopATurnThatAlreadyTookTheRow(t *testing.T) {
 	}
 	eng.release <- struct{}{}
 }
+
+func TestCriticalCallInFlight_TrustsTheEnginesStamp(t *testing.T) {
+	t.Parallel()
+
+	buf := newTurnBuffer("c1", "t1")
+	// A connector write marked critical for this run only: not in any global
+	// suffix list, stamped by the engine.
+	buf.Emit("tool.call", map[string]any{"id": "w1", "name": "mcp_custom_write_floor", "input": `{}`, "critical": true})
+	if !buf.criticalCallInFlight() {
+		t.Fatal("a call the engine stamped critical is in flight")
+	}
+	buf.Emit("tool.result", map[string]any{"id": "w1", "name": "mcp_custom_write_floor", "text": "ok"})
+	buf.Emit("tool.call", map[string]any{"id": "r1", "name": "mcp_custom_read", "input": `{}`, "critical": false})
+	if buf.criticalCallInFlight() {
+		t.Fatal("a call stamped non-critical is not a write")
+	}
+}
+
+func TestCancelUnlessCriticalCall_NeverCancelsDuringAWrite(t *testing.T) {
+	t.Parallel()
+
+	buf := newTurnBuffer("c1", "t1")
+	var cancelled atomic.Int32
+	cancel := func() { cancelled.Add(1) }
+
+	buf.Emit("tool.call", map[string]any{"id": "w1", "name": "x", "input": `{}`, "critical": true})
+	if buf.cancelUnlessCriticalCall(cancel) || cancelled.Load() != 0 {
+		t.Fatal("the turn was cancelled while its write was running")
+	}
+	buf.Emit("tool.result", map[string]any{"id": "w1", "name": "x", "text": "ok"})
+	if !buf.cancelUnlessCriticalCall(cancel) || cancelled.Load() != 1 {
+		t.Fatal("with no write running the turn is cancelled")
+	}
+}

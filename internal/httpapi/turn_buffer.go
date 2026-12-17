@@ -381,18 +381,41 @@ func (b *turnBuffer) noteCriticalCall(event string, payload any) {
 		delete(b.criticalCalls, id)
 		return
 	}
-	name, _ := m["name"].(string)
-	input, _ := m["input"].(string)
-	// A deferred tool reached through the tool_call bridge is named
-	// "tool_call" on the frame; its real name is in the input.
-	name = agentcore.BridgedToolName(name, input)
-	if name == "" || !agentcore.IsCriticalTool(name) {
+	// The engine stamps the run's own classification on the frame (the
+	// bundle's critical_tools plus connector tools marked critical for this
+	// run); a frame without it falls back to the global policy.
+	critical, stamped := m["critical"].(bool)
+	if !stamped {
+		name, _ := m["name"].(string)
+		input, _ := m["input"].(string)
+		// A deferred tool reached through the tool_call bridge is named
+		// "tool_call" on the frame; its real name is in the input.
+		name = agentcore.BridgedToolName(name, input)
+		critical = name != "" && agentcore.IsCriticalTool(name)
+	}
+	if !critical {
 		return
 	}
 	if b.criticalCalls == nil {
 		b.criticalCalls = make(map[string]struct{})
 	}
 	b.criticalCalls[id] = struct{}{}
+}
+
+// cancelUnlessCriticalCall cancels the turn (cancel) unless one of its
+// critical calls is in flight, and reports whether it cancelled. The check and
+// the cancel happen under the same lock a tool.call frame takes to register a
+// critical call, so a write cannot start between them: either it registered
+// first (and the caller waits for it), or the turn's context is cancelled
+// before that write is dispatched.
+func (b *turnBuffer) cancelUnlessCriticalCall(cancel func()) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if len(b.criticalCalls) > 0 {
+		return false
+	}
+	cancel()
+	return true
 }
 
 // criticalCallInFlight reports whether one of the turn's critical tool calls

@@ -1103,14 +1103,15 @@ func (s *Server) interruptForSendNow(ctx context.Context, user, convID, inputID 
 	if !s.inputStillQueued(ctx, user, convID, inputID) {
 		return sendNowNoInterrupt
 	}
-	if entry.buf != nil && entry.buf.criticalCallInFlight() {
-		go s.interruptAfterCriticalCalls(convID, entry.turnID, entry.buf)
-		return sendNowAfterWrite
-	}
-	if s.cancelTurnIfRunning(convID, entry.turnID) {
+	switch s.stopTurnUnlessWriting(convID, entry.turnID) {
+	case stopDone:
 		return sendNowInterrupted
+	case stopWriteInFlight:
+		go s.interruptAfterCriticalCalls(convID, entry.turnID)
+		return sendNowAfterWrite
+	default:
+		return sendNowNoInterrupt
 	}
-	return sendNowNoInterrupt
 }
 
 // inputStillQueued reports whether inputID is still waiting in convID's
@@ -1132,33 +1133,48 @@ func (s *Server) inputStillQueued(ctx context.Context, user, convID, inputID str
 // interruptAfterCriticalCalls waits for the turn's critical calls to return,
 // then stops the turn if it is still the one running. A turn that ends on its
 // own first needs nothing: its completion tail drains the promoted row.
-func (s *Server) interruptAfterCriticalCalls(convID, turnID string, buf *turnBuffer) {
+func (s *Server) interruptAfterCriticalCalls(convID, turnID string) {
 	deadline := time.Now().Add(sendNowWriteWaitMax)
 	ticker := time.NewTicker(sendNowWritePoll)
 	defer ticker.Stop()
-	for buf.criticalCallInFlight() {
+	for {
+		<-ticker.C
+		if s.stopTurnUnlessWriting(convID, turnID) != stopWriteInFlight {
+			return
+		}
 		if time.Now().After(deadline) || s.shuttingDown.Load() {
 			return
 		}
-		entry, ok := s.getInflight(convID)
-		if !ok || entry.turnID != turnID || !entry.IsRunning() {
-			return
-		}
-		<-ticker.C
 	}
-	s.cancelTurnIfRunning(convID, turnID)
 }
 
-// cancelTurnIfRunning cancels convID's turn only while it is turnID and can
-// still be stopped (it has not emitted a terminal frame), without waiting for
-// the turn to confirm. A turn id is never reused, so a successor is never hit.
-func (s *Server) cancelTurnIfRunning(convID, turnID string) bool {
+// What one attempt to stop a turn for Send now did.
+type stopAttempt int
+
+const (
+	stopGone          stopAttempt = iota // not running (or a different turn): nothing to stop
+	stopDone                             // the turn was cancelled
+	stopWriteInFlight                    // a critical call is running: try again once it returns
+)
+
+// stopTurnUnlessWriting cancels convID's turn only while it is turnID, can
+// still be stopped (no terminal frame yet) and runs no critical call. The
+// write check and the cancel are one step under the turn buffer's lock
+// (cancelUnlessCriticalCall), so a write cannot start between them. A turn id
+// is never reused, so a successor is never hit.
+func (s *Server) stopTurnUnlessWriting(convID, turnID string) stopAttempt {
 	entry, ok := s.getInflight(convID)
 	if !ok || entry.turnID != turnID || !entry.stoppable() {
-		return false
+		return stopGone
 	}
-	entry.cancel()
-	return true
+	if entry.buf == nil {
+		entry.cancel()
+		return stopDone
+	}
+	if entry.buf.cancelUnlessCriticalCall(entry.cancel) {
+		return stopDone
+	}
+	return stopWriteInFlight
 }
 
 // steerSourceOrNil avoids the typed-nil interface trap: a nil *steerMailbox
