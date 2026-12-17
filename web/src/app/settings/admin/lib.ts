@@ -61,7 +61,10 @@ export function formatAgo(unixSeconds: number): string {
   if (seconds < 60) return tr("{0}s ago", [seconds]);
   if (seconds < 3600) return tr("{0}m ago", [Math.floor(seconds / 60)]);
   if (seconds < 86400) return tr("{0}h ago", [Math.floor(seconds / 3600)]);
-  return tr("{0}d ago", [Math.floor(seconds / 86400)]);
+  const days = Math.floor(seconds / 86400);
+  // Spanish and Portuguese spell the unit out ("hace 2 días"), so one day is
+  // a message of its own ("hace 1 día").
+  return days === 1 ? tr("1d ago") : tr("{0}d ago", [days]);
 }
 
 // Spend is shown in credits, never with a currency symbol (shared/lib/credits.ts).

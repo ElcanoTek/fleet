@@ -185,7 +185,7 @@ describe("AdminServerPage", () => {
     fireEvent.click(run);
     await waitFor(() => expect(posts()).toHaveLength(1));
     expect(await screen.findByTestId("storage-cleanup-result")).toHaveTextContent(
-      "Removed 7 conversations, 3 workspace dirs, 1 file",
+      "Removed 7 conversations, 3 workspace dirs, and 1 file",
     );
   });
 
@@ -287,7 +287,7 @@ describe("AdminServerPage", () => {
     render(<ServerStatsView allowCleanup={false} />);
 
     const agentPanel = await screen.findByTestId("server-agent-stats-panel");
-    expect(agentPanel).toHaveTextContent("2 chat · 1 task bots");
+    expect(agentPanel).toHaveTextContent("2 chat · 1 task bot");
     expect(agentPanel).toHaveTextContent("420");
     expect(agentPanel).toHaveTextContent("3,100 total tool calls logged");
 

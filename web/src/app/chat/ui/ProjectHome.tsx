@@ -1,5 +1,5 @@
 import { rich } from "@/app/lib/i18n/rich";
-import { t as tr } from "@/app/lib/i18n";
+import { formatNumber, t as tr } from "@/app/lib/i18n";
 import { gonePrincipalLabel } from "@/app/lib/i18n/ownedLabels";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { Menu, MenuItem, MenuSeparator } from "@/app/shared/ui/Menu";
@@ -16,7 +16,6 @@ import {
   updateProjectMyState,
   type ProjectMyState,
 } from "./teamSharing";
-import { plural } from "@/app/shared/lib/format";
 import { ProjectVisibilityPill } from "./ProjectVisibilityPill";
 import {
   buildGettingStarted,
@@ -474,9 +473,11 @@ export function ProjectHome({
       const r = await shareChatWithTeam(chat.id, false);
       const n = r.shared_files;
       notify({
-        message: tr("“{0}” is Only you again{1}", [title, n > 0
-            ? tr(", and {0} stopped being shared.", [plural(n, "shared file", "shared files")])
-            : "."]),
+        message: n === 1
+          ? tr("“{0}” is Only you again, and 1 shared file stopped being shared.", [title])
+          : n > 0
+            ? tr("“{0}” is Only you again, and {1} shared files stopped being shared.", [title, formatNumber(n)])
+            : tr("“{0}” is Only you again.", [title]),
       });
       patchChatShared(chat.id, false);
     } catch (err) {

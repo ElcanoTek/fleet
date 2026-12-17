@@ -553,7 +553,7 @@ describe("AnalyticsPage", () => {
     expect(convLink).toBeTruthy();
     expect(convLink.closest("a")?.getAttribute("href")).toBe("/chat?c=11111111-2222-3333-4444-555555555555");
     expect(within(convTable).getByText("Patrol")).toBeTruthy();
-    expect(within(convTable).getByText("0 frustrated · 1 struggles · 0 upgrades")).toBeTruthy();
+    expect(within(convTable).getByText("0 frustrated · 1 struggle · 0 upgrades")).toBeTruthy();
 
     const taskTable = await screen.findByTestId("outliers-tasks-table");
     expect(within(taskTable).getByText("Morning Executive Brief")).toBeTruthy();

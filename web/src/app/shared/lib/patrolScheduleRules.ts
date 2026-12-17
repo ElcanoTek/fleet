@@ -485,6 +485,7 @@ export function describePatrolScheduleProblem(p: PatrolScheduleProblem): string 
     case "never":
       return tr("This schedule never runs: no date matches it (for example, February 30).");
     case "cadence":
+      // never-one: PATROL_MIN_INTERVAL_MINUTES is 5.
       return tr("A patrol can run at most once every {0} minutes, and this schedule runs more often.", [PATROL_MIN_INTERVAL_MINUTES]);
     case "prefix-zone":
       return tr("“{0}”, the time zone the CRON_TZ= prefix names, isn't one the server recognizes. Use an IANA name such as America/New_York.", [p.zone]);

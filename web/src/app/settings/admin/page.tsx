@@ -79,11 +79,11 @@ const REFRESH_MS = 10_000;
 function healthItems(d: HealthSummary): AdminStat[] {
   const items: AdminStat[] = [
     { title: tr("Version"), value: d.fleet_version, sub: tr("up {0}", [formatUptime(d.uptime_seconds)]) },
-    { title: tr("DB pool"), value: `${d.db.in_use}/${d.db.pool_size}`, sub: tr("{0} idle", [d.db.idle]) },
+    { title: tr("DB pool"), value: `${d.db.in_use}/${d.db.pool_size}`, sub: d.db.idle === 1 ? tr("1 idle") : tr("{0} idle", [d.db.idle]) },
     {
       title: tr("LLM today"),
       value: formatCredits(d.llm.cost_today_usd, 2),
-      sub: tr("{0} calls · {1} credits/call", [d.llm.calls_today, formatFixed(d.llm.avg_cost_per_call, 3)]),
+      sub: tr(d.llm.calls_today === 1 ? "1 call · {1} credits/call" : "{0} calls · {1} credits/call", [d.llm.calls_today, formatFixed(d.llm.avg_cost_per_call, 3)]),
     },
     { title: tr("Active chats"), value: String(d.conversations_active) },
   ];
@@ -100,7 +100,7 @@ function healthItems(d: HealthSummary): AdminStat[] {
       {
         title: tr("Tasks today"),
         value: `${d.workers.completed_today} ✓`,
-        sub: tr("{0} failed", [d.workers.failed_today]),
+        sub: d.workers.failed_today === 1 ? tr("1 failed") : tr("{0} failed", [d.workers.failed_today]),
       },
     );
   } else {
@@ -112,6 +112,7 @@ function healthItems(d: HealthSummary): AdminStat[] {
       value: d.sandbox_pool ? `${d.sandbox_pool.available}/${d.sandbox_pool.size}` : "—",
       sub: d.sandbox_pool ? tr("ready / size") : tr("not configured"),
     },
+    // never-one: a running Go server has dozens of goroutines.
     { title: tr("Runtime"), value: `${d.memory_mb} MB`, sub: tr("{0} goroutines", [d.goroutines]) },
   );
   // Disk. `shedding` is the one state worth spelling out rather than showing a

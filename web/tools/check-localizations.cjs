@@ -199,6 +199,113 @@ const commaJoin = (node) => ts.isCallExpression(node) && ts.isPropertyAccessExpr
 const allButLast = (node) => ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) &&
   node.expression.name.text === "slice" && node.arguments.length === 2 &&
   node.arguments[0].getText() === "0" && node.arguments[1].getText() === "-1";
+// A count decides the words around it in Spanish and Portuguese: the noun,
+// its article and adjectives, the participle and the verb ("1 chat
+// compartido pasará", "2 chats compartidos pasarán"). English often shows
+// only the noun's "s", so a message written once for every count read "2
+// chats compartidos pasará a Solo tú" and "1 conversa … serão movidos" (QA
+// #2102). So a message is chosen by its count, whole: `n === 1 ? t("1 chat
+// left") : t("{0} chats left", [n])`. The check fails on:
+//  - a message whose English puts a placeholder before a plural noun ("{0}
+//    files", "{0} shared files", "of {1} chats") when nothing around the
+//    call compares a count with 1 (a ?: or && around it or its message, an
+//    if around it, or an earlier `if (…) return` in its blocks). A count
+//    that is never 1 (a fixed option list, a constant, a branch past a
+//    threshold) carries a "// never-one: <reason>" comment (in JSX,
+//    {/* never-one: <reason> */}) on the call's line or in the comment lines
+//    just above it;
+//  - plural() (shared/lib/format), which writes "1 chat" / "2 chats", filling
+//    a placeholder that has words beside it: the phrase is a label, so it
+//    goes between separators (" · ", brackets, ", ", ": ") or alone, never
+//    into a sentence whose other words would have to agree with it;
+//  - a translation that hedges a plural ("tarea(s)", "fijada(s)",
+//    "cartão(ões)") in a message with a placeholder.
+// The check reads the source, not values: a count that arrives through a
+// function's return, or a helper that calls plural() for its caller, is not
+// followed.
+const COUNT_CHOICE = /[!=]==?\s*["'`]?1(?![\d.])|(?<![\d.])1["'`]?\s*[!=]==?|>\s*1(?![\d.])|>=\s*2(?![\d.])|<\s*2(?![\d.])|<=\s*1(?![\d.])/;
+const NEVER_ONE = /(?:\/\/|\/\*)\s*never-one:\s*\S/;
+// English words that end in "s" and are not a plural noun.
+const NOT_PLURAL = new Set(["ms", "pts", "is", "was", "has", "does", "its", "this", "as", "us", "plus", "minus", "status", "always", "across", "less", "unless", "thus", "previous", "various", "bonus", "series", "news", "yes", "his", "hers", "ours", "yours", "theirs", "whereas", "perhaps", "afterwards", "towards", "sometimes"]);
+const COUNTED_NOUN = /\{(\d+)\}((?:[^\S\n]+(?:[a-z]+(?:-[a-z]+)?))*?)[^\S\n]+([a-z]+(?:-[a-z]+)?s)\b/g;
+function countedNouns(source) {
+  const found = [];
+  for (const m of source.matchAll(COUNTED_NOUN)) {
+    const between = m[2].trim().split(/\s+/).filter(Boolean);
+    if (between.length > 2) continue;
+    if (between.some((w) => NOT_PLURAL.has(w) || /^(?:and|or|to|in|for|from|with|at|by|on|per|the|a|an)$/.test(w))) continue;
+    const noun = m[3];
+    if (NOT_PLURAL.has(noun) || /(?:ss|us|is)$/.test(noun)) continue;
+    found.push({ index: Number(m[1]), text: `{${m[1]}}${m[2]} ${noun}` });
+  }
+  return found;
+}
+// notCount: a value that is plainly not a number: text, an element, a
+// translated phrase, or a name (a team, a person, a project, a model), as a
+// variable, a property or a call (fieldLabel(…), quoted(…)) names it.
+const NAME_LIKE = /(?:name|email|team|title|label|owner|who|person|user|pick|project|persona|model|quoted)$/i;
+function notCount(value) {
+  if (!value) return false;
+  while (ts.isParenthesizedExpression(value) || ts.isAsExpression(value) || ts.isNonNullExpression(value)) value = value.expression;
+  if (ts.isStringLiteralLike(value) || ts.isTemplateExpression(value) || ts.isJsxElement(value) || ts.isJsxSelfClosingElement(value) || ts.isJsxFragment(value)) return true;
+  if (ts.isCallExpression(value) && /^(?:t|tr|rich|bundleText)$/.test(value.expression.getText())) return true;
+  const named = ts.isCallExpression(value) ? value.expression : value;
+  const name = ts.isPropertyAccessExpression(named) ? named.name.text : ts.isIdentifier(named) ? named.text : "";
+  return NAME_LIKE.test(name);
+}
+const HEDGED_PLURAL = /[\p{L}]\((?:s|es|ns|as|os|ões)\)/u;
+// countChosen: something around `node`, in its function, compares a count
+// with 1 before it is reached.
+function countChosen(node) {
+  for (let at = node; at.parent; at = at.parent) {
+    const p = at.parent;
+    if (ts.isConditionalExpression(p) && p.condition !== at && COUNT_CHOICE.test(p.condition.getText())) return true;
+    if (ts.isIfStatement(p) && p.expression !== at && COUNT_CHOICE.test(p.expression.getText())) return true;
+    if (ts.isBinaryExpression(p) && p.right === at && (p.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken ||
+      p.operatorToken.kind === ts.SyntaxKind.BarBarToken) && COUNT_CHOICE.test(p.left.getText())) return true;
+    if (ts.isBlock(p) || ts.isSourceFile(p) || ts.isCaseClause(p) || ts.isDefaultClause(p)) {
+      for (const st of p.statements) {
+        if (st === at) break;
+        if (ts.isIfStatement(st) && COUNT_CHOICE.test(st.expression.getText())) return true;
+      }
+    }
+    if (ts.isFunctionLike(p) || ts.isSourceFile(p)) return false;
+  }
+  return false;
+}
+// literalNodes: the string literals a message argument can be, as literals()
+// finds them, so each one's own ?: can be read.
+function literalNodes(node, seen = new Set()) {
+  if (!node || seen.has(node)) return [];
+  const visited = new Set(seen).add(node);
+  if (ts.isStringLiteralLike(node)) return [node];
+  if (ts.isParenthesizedExpression(node) || ts.isAsExpression(node) || ts.isSatisfiesExpression(node)) return literalNodes(node.expression, visited);
+  if (ts.isConditionalExpression(node)) return [...literalNodes(node.whenTrue, visited), ...literalNodes(node.whenFalse, visited)];
+  if (ts.isArrayLiteralExpression(node)) return node.elements.flatMap((el) => literalNodes(el, visited));
+  if (ts.isElementAccessExpression(node)) return literalNodes(node.expression, visited);
+  if (ts.isIdentifier(node)) {
+    const declarations = checker.getSymbolAtLocation(node)?.declarations ?? [];
+    return declarations.flatMap((declaration) => ts.isVariableDeclaration(declaration) ? literalNodes(declaration.initializer, visited) : []);
+  }
+  return [];
+}
+// pluralPhrase: a value that is plural()'s "N things", directly, through ?:
+// or parentheses, or from a const set from one.
+function pluralPhrase(node, seen = new Set()) {
+  if (!node || seen.has(node)) return false;
+  const visited = new Set(seen).add(node);
+  if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "plural") return true;
+  if (ts.isParenthesizedExpression(node) || ts.isAsExpression(node)) return pluralPhrase(node.expression, visited);
+  if (ts.isConditionalExpression(node)) return pluralPhrase(node.whenTrue, visited) || pluralPhrase(node.whenFalse, visited);
+  if (ts.isIdentifier(node)) {
+    const declarations = checker.getSymbolAtLocation(node)?.declarations ?? [];
+    return declarations.some((d) => ts.isVariableDeclaration(d) && !!d.parent && (d.parent.flags & ts.NodeFlags.Const) !== 0 && pluralPhrase(d.initializer, visited));
+  }
+  return false;
+}
+// A label's edges: the start or end of the message, or a separator.
+const LABEL_BEFORE = /(?:^|[·(:,—–]\s*|\(\s*)$/;
+const LABEL_AFTER = /^(?:$|\s*[·),;:.—–])/;
 // Attributes a person reads or hears are words too: a tooltip (title, and
 // the data-tip, data-tip-top and data-tip-bottom attributes globals.css
 // shows), a spoken name, description or value (aria-*), a placeholder, an
@@ -484,12 +591,14 @@ for (const file of files) {
   // comment on a formatter's line or in the comment lines just above it, or -1.
   const lines = sourceFile.text.split("\n");
   const usedMarkers = new Set();
-  const machineFormatMarker = (node) => {
+  const markerAbove = (node, marker) => {
     let line = sourceFile.getLineAndCharacterOfPosition(node.getStart()).line;
-    if (MACHINE_FORMAT.test(lines[line])) return line;
-    while (--line >= 0 && /^\s*\/\//.test(lines[line])) if (MACHINE_FORMAT.test(lines[line])) return line;
+    if (marker.test(lines[line])) return line;
+    while (--line >= 0 && /^\s*(?:\/\/|\{?\/\*)/.test(lines[line])) if (marker.test(lines[line])) return line;
     return -1;
   };
+  const machineFormatMarker = (node) => markerAbove(node, MACHINE_FORMAT);
+  const usedNeverOne = new Set();
   function visit(node) {
     if (!registry) {
       if (ts.isJsxText(node) && shownWords(node.text) && !machineText(node)) {
@@ -534,6 +643,35 @@ for (const file of files) {
       }
     }
     if (ts.isCallExpression(node) && /^(?:t|tr|rich|bundleText)$/.test(node.expression.getText(sourceFile))) {
+      const callee = node.expression.getText(sourceFile);
+      const values = callee === "rich" ? node.arguments.slice(1)
+        : node.arguments[1] && ts.isArrayLiteralExpression(node.arguments[1]) ? [...node.arguments[1].elements] : [];
+      for (const literal of literalNodes(node.arguments[0])) {
+        const source = literal.text;
+        if (!/\{\d+\}/.test(source)) continue;
+        const noun = countedNouns(source).find((n) => !notCount(values[n.index]));
+        if (noun && !countChosen(literal) && !countChosen(node)) {
+          const marker = markerAbove(node, NEVER_ONE);
+          if (marker >= 0) usedNeverOne.add(marker);
+          else untranslated(node, `${JSON.stringify(source)} puts a count before "${noun.text}" for every count, so Spanish and Portuguese cannot make its words agree with 1; choose the message by count (n === 1 ? t("1 …") : t("{0} …", [n])), or mark a count that is never 1 with // never-one: <reason>`);
+        }
+        values.forEach((value, index) => {
+          if (!pluralPhrase(value)) return;
+          for (const m of source.matchAll(new RegExp(`\\{${index}\\}`, "g"))) {
+            const before = source.slice(0, m.index);
+            const after = source.slice(m.index + m[0].length);
+            if (!LABEL_BEFORE.test(before) || !LABEL_AFTER.test(after)) {
+              untranslated(node, `${JSON.stringify(source)} puts plural()'s "N things" into a sentence at {${index}}, where Spanish and Portuguese words around it cannot agree with the count; choose the whole message by count, or keep the phrase a label between separators`);
+              break;
+            }
+          }
+        });
+        for (const [language, catalog] of catalogs) {
+          if (typeof catalog[source] === "string" && HEDGED_PLURAL.test(catalog[source].replace(/https?\(s\)/g, ""))) {
+            untranslated(node, `${language} hedges a plural in ${JSON.stringify(catalog[source])}; choose the message by count instead`);
+          }
+        }
+      }
       for (const source of literals(node.arguments[0])) {
         if (!source.trim()) continue;
         if (LIST_GLUE.test(source)) untranslated(node, `${JSON.stringify(source)} glues a list by hand; use formatList (lib/i18n) or richList (lib/i18n/rich)`);
@@ -550,6 +688,9 @@ for (const file of files) {
   lines.forEach((text, line) => {
     if (MACHINE_FORMAT.test(text) && !usedMarkers.has(line)) {
       failures.push(`${path.relative(root, file)}:${line + 1}: a // machine-format: marker with no formatter under it that names another locale; remove it`);
+    }
+    if (NEVER_ONE.test(text) && !usedNeverOne.has(line)) {
+      failures.push(`${path.relative(root, file)}:${line + 1}: a // never-one: marker with no message under it that puts a count before a plural noun; remove it`);
     }
   });
 }

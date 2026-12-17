@@ -25,5 +25,7 @@ export function formatCreditAmount(value: number | null | undefined, digits?: nu
 
 // formatCredits renders the amount with its unit ("1,234.50 credits").
 export function formatCredits(value: number | null | undefined, digits?: number): string {
+  // Shown with no decimals, 1 is singular ("1 crédito"); "1.00 credits" is not.
+  if (digits === 0 && Math.round(value ?? 0) === 1) return tr("1 credit");
   return tr("{0} credits", [formatCreditAmount(value, digits)]);
 }

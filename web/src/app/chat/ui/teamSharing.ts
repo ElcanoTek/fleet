@@ -1,5 +1,5 @@
 import { localizeError } from "@/app/lib/i18n/errors";
-import { t as tr } from "@/app/lib/i18n";
+import { formatNumber, t as tr } from "@/app/lib/i18n";
 import { getLanguage } from "@/app/lib/i18n";
 // Shared types and fetch helpers for team sharing with files (docs/TEAM-SHARING.md).
 //
@@ -342,9 +342,26 @@ function sharedToastText(
   team: string,
   sharedFiles: number,
 ): string {
-  const head = tr("“{0}” is shared with {1}", [title, team]);
-  if (sharedFiles > 0) return tr("{0}, with {1}.", [head, filesLabel(sharedFiles)]);
-  return tr("{0}. Files it creates will be shared too.", [head]);
+  if (sharedFiles === 1) return tr("“{0}” is shared with {1}, with 1 file.", [title, team]);
+  if (sharedFiles > 0) return tr("“{0}” is shared with {1}, with {2} files.", [title, team, formatNumber(sharedFiles)]);
+  return tr("“{0}” is shared with {1}. Files it creates will be shared too.", [title, team]);
+}
+
+/** "3 shared files will stop being shared too." — the line an unshare
+ * confirm adds when the chat has shared files: one sentence per count, so
+ * its verb agrees with it in Spanish and Portuguese. */
+export function sharedFilesStopText(n: number): string {
+  return n === 1
+    ? tr("1 shared file will stop being shared too.")
+    : tr("{0} shared files will stop being shared too.", [formatNumber(n)]);
+}
+
+/** "3 of 4 files shared" — how many of a chat's files are shared. Each count
+ * picks its form: the participle agrees with the shared count, the noun
+ * with the total. */
+export function sharedOfTotalText(shared: number, total: number): string {
+  if (total === 1) return shared === 1 ? tr("The file is shared") : tr("The file is not shared");
+  return shared === 1 ? tr("1 of {1} files shared", [shared, formatNumber(total)]) : tr("{0} of {1} files shared", [formatNumber(shared), formatNumber(total)]);
 }
 
 /**

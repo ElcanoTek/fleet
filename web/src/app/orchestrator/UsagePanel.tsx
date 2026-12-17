@@ -134,6 +134,7 @@ export function UsagePanel() {
           >
             {RANGE_OPTIONS.map((d) => (
               <NativeSelectOption key={d} value={d}>
+                {/* never-one: RANGE_OPTIONS are 7, 30 and 90 days. */}
                 {tr("Last {0} days", [d])}
               </NativeSelectOption>
             ))}
@@ -650,7 +651,10 @@ function UsageTotals({ report }: { report: UsageReport }) {
         <span className="usage-tile-label">{tr("Work units")}</span>
         <span className="usage-tile-value">{compact.format(t.task_iterations + t.chat_turns)}</span>
         <span className="usage-tile-sub">
-        {rich("{0} task iterations · {1} chat turns", compact.format(t.task_iterations), compact.format(t.chat_turns))}
+        {[
+          t.task_iterations === 1 ? tr("1 task iteration") : tr("{0} task iterations", [compact.format(t.task_iterations)]),
+          t.chat_turns === 1 ? tr("1 chat turn") : tr("{0} chat turns", [compact.format(t.chat_turns)]),
+        ].join(" · ")}
       </span>
       </Card>
     </div>

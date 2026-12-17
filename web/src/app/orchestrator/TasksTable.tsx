@@ -708,7 +708,11 @@ export function TasksTable({
       <div className="tasks-pagination" role="navigation" aria-label={tr("Tasks pagination")}>
         <div className="pagination-info">
           <span>
-            {total > 0 ? tr("Showing {0}-{1} of {2} tasks", [start, end, total]) : tr("Showing 0 of 0 tasks")}
+            {total === 0
+              ? tr("Showing 0 of 0 tasks")
+              : start === end
+                ? tr("Showing task {0} of {2}", [start, end, total])
+                : tr("Showing {0}-{1} of {2} tasks", [start, end, total]) /* never-one: two positions, so 2 or more tasks */}
           </span>
         </div>
         <div className="pagination-controls">

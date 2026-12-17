@@ -84,6 +84,12 @@ export function countOn(rows: readonly PickerConnector[]): number {
   return rows.filter(isOn).length;
 }
 
+/** "1 on" / "3 on": how many connections are switched on, a label of its own
+ * so its participle agrees with its count ("1 activada", "3 activadas"). */
+export function onCountText(n: number): string {
+  return n === 1 ? tr("1 on") : tr("{0} on", [n]);
+}
+
 export function toolCountLabel(n: number): string {
   return tr(n === 1 ? "{0} tool" : "{0} tools", [n]);
 }

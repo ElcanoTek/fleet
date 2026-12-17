@@ -84,7 +84,7 @@ test("the System checks page renders box checks with fix commands for failures",
   await expect(panel).toContainText("chat database");
   await expect(panel).toContainText("subuid range");
   await expect(panel).toContainText("run on the box: sudo fleet doctor");
-  await expect(page.getByTestId("doctor-attention")).toContainText("1 check(s) failing");
+  await expect(page.getByTestId("doctor-attention")).toContainText("1 check failing");
   await expect(page.getByText("1 failing")).toBeVisible();
 });
 

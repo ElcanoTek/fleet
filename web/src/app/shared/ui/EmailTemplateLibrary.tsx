@@ -453,12 +453,16 @@ export function EmailTemplateLibrary({ onInsert, renderTrigger, returnFocusRef }
                           <h4 className={`${KICKER} mt-5`}>{tr("Whole email")}</h4>
                           <ul className="m-0 mt-2 grid list-disc gap-1 pl-5 text-xs leading-relaxed text-[var(--color-text-secondary)]">
                             {selected.max_words ? (
-                              <li>{tr("Up to {0} words of prose. Numbers in cards and tables are not counted.", [selected.max_words])}</li>
+                              <li>
+                                {selected.max_words === 1
+                                  ? tr("Up to 1 word of prose. Numbers in cards and tables are not counted.")
+                                  : tr("Up to {0} words of prose. Numbers in cards and tables are not counted.", [selected.max_words])}
+                              </li>
                             ) : null}
                             {selected.subject.instruction ? (
                               <li>
                                 {selected.subject.max_chars
-                                  ? tr("Subject, up to {0} characters: {1}", [selected.subject.max_chars, selected.subject.instruction])
+                                  ? tr(selected.subject.max_chars === 1 ? "Subject, up to 1 character: {1}" : "Subject, up to {0} characters: {1}", [selected.subject.max_chars, selected.subject.instruction])
                                   : tr("Subject: {0}", [selected.subject.instruction])}
                               </li>
                             ) : null}

@@ -1,4 +1,4 @@
-import { t as tr } from "@/app/lib/i18n";
+import { formatNumber, t as tr } from "@/app/lib/i18n";
 import { rich } from "@/app/lib/i18n/rich";
 // The completed card read from the call's own result
 // (docs/APPROVAL-RESULT-CARDS.md). A bundle that lists a critical tool in
@@ -33,7 +33,6 @@ import {
   RecordBox,
   RecordLink,
 } from "./ApprovalReadableCard";
-import { plural } from "@/app/shared/lib/format";
 
 type Tone = { border: string; bg: string; tint: string; fg: string; icon: string | null };
 
@@ -124,12 +123,16 @@ export function retryFailedPrompt(approval: Approval, keys: string[]): string {
   if (remainingAfterStop(approval, keys)) {
     // A call the person stopped part way (docs/APPROVAL-STOP.md): the keys
     // are the items it never reached.
+    // One sentence per count: its verbs and pronouns agree with it.
     const list = keys.map((k) => JSON.stringify(k)).join(", ");
-    return tr("Run the remaining {0} of the approved {1} call (approval_id={2}) that were not run because I stopped it: {3}. Run only {4}, and stage the run for my approval.", [plural(n, "item"), approval.tool, approval.id, list, n === 1 ? tr("this one") : tr("these")]);
+    return n === 1
+      ? tr("Run the remaining 1 item of the approved {1} call (approval_id={2}) that was not run because I stopped it: {3}. Run only this one, and stage the run for my approval.", [n, approval.tool, approval.id, list])
+      : tr("Run the remaining {0} items of the approved {1} call (approval_id={2}) that were not run because I stopped it: {3}. Run only these, and stage the run for my approval.", [formatNumber(n), approval.tool, approval.id, list]);
   }
-  const what = plural(n, "failed item");
   const list = keys.map((k) => JSON.stringify(k)).join(", ");
-  return tr("Retry the {0} from the approved {1} call (approval_id={2}): {3}. Retry only {4}, and stage the retry for my approval.", [what, approval.tool, approval.id, list, n === 1 ? tr("this one") : tr("these")]);
+  return n === 1
+    ? tr("Retry the 1 failed item from the approved {1} call (approval_id={2}): {3}. Retry only this one, and stage the retry for my approval.", [n, approval.tool, approval.id, list])
+    : tr("Retry the {0} failed items from the approved {1} call (approval_id={2}): {3}. Retry only these, and stage the retry for my approval.", [formatNumber(n), approval.tool, approval.id, list]);
 }
 
 // remainingAfterStop reports whether a retry of `keys` is "the rest of a
@@ -417,7 +420,7 @@ export function ApprovalResultCardView({
                 : retry === "sending"
                   ? tr("Asking…")
                   : remainingAfterStop(approval, retryKeys)
-                    ? tr("Run the remaining {0}", [retryKeys.length])
+                    ? retryKeys.length === 1 ? tr("Run the remaining one") : tr("Run the remaining {0}", [retryKeys.length])
                     : tr("Retry failed ({0})", [retryKeys.length])}
             </button>
           ) : null}

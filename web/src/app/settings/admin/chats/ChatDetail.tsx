@@ -474,7 +474,7 @@ function AttentionCallout({ chat, cards }: { chat: AdminChat; cards: PendingCard
           </ul>
           {chat.pending_approvals > cards.length ? (
             <p className="mb-0 mt-1.5 text-[0.75rem] text-[var(--color-text-muted)]" data-testid="attention-more-cards">
-              {tr("These are the {0} that have waited longest; {1} more are waiting.", [cards.length, chat.pending_approvals - cards.length])}
+              {tr(chat.pending_approvals - cards.length === 1 ? "These are the {0} that have waited longest; 1 more is waiting." : "These are the {0} that have waited longest; {1} more are waiting.", [cards.length, chat.pending_approvals - cards.length])}
             </p>
           ) : null}
         </>

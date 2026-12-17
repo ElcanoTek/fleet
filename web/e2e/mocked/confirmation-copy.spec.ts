@@ -108,7 +108,7 @@ for (const width of [1280, 390]) {
         let dialog: Locator;
         let chipCount = 2;
         if (action === "move" || action === "remove") {
-          await page.getByRole("button", { name: "Project Research (1 chats)", exact: true }).click();
+          await page.getByRole("button", { name: "Project Research (1 chat)", exact: true }).click();
           await page.getByRole("button", { name: "Conversation options for Shared findings" }).click();
           await page.getByRole("menuitem", { name: "Move to project", exact: true }).click();
           await page.getByRole("menuitem", { name: action === "move" ? "Drafts" : "Remove from project", exact: true }).click();

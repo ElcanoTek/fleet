@@ -1,9 +1,8 @@
-import { t as tr } from "@/app/lib/i18n";
+import { formatNumber, t as tr } from "@/app/lib/i18n";
 import { useEffect, useState } from "react";
 import { ConfirmDialog, NameChip, ReplyLine } from "./ConfirmDialog";
 import { TeamGlyph } from "./ShareGlyphs";
 import { fetchConversationOutputs } from "./teamSharing";
-import { plural } from "@/app/shared/lib/format";
 import { participantReplyStopsText, participantReplying, useRunningReplies } from "./runningReplies";
 
 // The confirmations the chat rail needs before a chat changes where it lives
@@ -148,17 +147,16 @@ function useSharedFileCount(
   return state && state.id === conversationId ? state.count : undefined;
 }
 
-/** "1 shared file" / "3 shared files". */
-function sharedFilesLabel(n: number): string {
-  return plural(n, "shared file", "shared files");
-}
-
 // ", along with 3 shared files" — empty for 0, unnumbered when unknown.
+// Each count is its own phrase, so "its" and the noun agree with it in
+// Spanish and Portuguese ("su archivo compartido", "sus 3 archivos").
 function alongWith(count: number | null | undefined, its = false): string {
   if (count === 0) return "";
-  const pre = its ? tr("its ") : "";
-  if (typeof count !== "number") return tr(", along with {0}shared files", [pre]);
-  return tr(", along with {0}{1}", [pre, sharedFilesLabel(count)]);
+  if (typeof count !== "number") return its ? tr(", along with its shared files") : tr(", along with shared files");
+  if (count === 1) return its ? tr(", along with its 1 shared file") : tr(", along with 1 shared file");
+  return its
+    ? tr(", along with its {0} shared files", [formatNumber(count)])
+    : tr(", along with {0} shared files", [formatNumber(count)]);
 }
 
 function quoted(title?: string): string {
@@ -352,7 +350,7 @@ export function SharedChatLossConfirmDialog({
           {count === 0
             ? ""
             : typeof count === "number"
-              ? tr(" and its {0}", [sharedFilesLabel(count)])
+              ? count === 1 ? tr(" and its 1 shared file") : tr(" and its {0} shared files", [formatNumber(count)])
               : tr(" and its shared files")}
           {tr(". Teammates who branched it keep their copies.")}
           {replyLine}

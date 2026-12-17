@@ -1,11 +1,10 @@
 import { rich, richList } from "@/app/lib/i18n/rich";
-import { t as tr } from "@/app/lib/i18n";
+import { formatNumber, t as tr } from "@/app/lib/i18n";
 import { useEffect, useId, useState } from "react";
 import { DialogShell } from "@/app/shared/ui/DialogShell";
 import { Button } from "@/components/ui/button";
 import { TeamChip } from "./MoveChatConfirmDialog";
 import { fetchConversationOutputs } from "./teamSharing";
-import { plural } from "@/app/shared/lib/format";
 
 // BulkDeleteConfirmModal is the multi-select bulk-delete confirmation (#279).
 // It shows the exact selection count and disables the confirm button for a
@@ -127,7 +126,7 @@ export function BulkDeleteConfirmModal({
   // the confirm never fires over copy that is still missing its number.
   const ready = remaining <= 0 && sharedFiles !== undefined && !checkingReplies;
   // The heading is also the dialog's accessible name, so it is built once.
-  const heading = tr("Delete {0}?", [plural(count, "conversation")]);
+  const heading = count === 1 ? tr("Delete 1 conversation?") : tr("Delete {0} conversations?", [formatNumber(count)]);
   // Everything the confirm warns about is its description, read out when it
   // opens.
   const bodyId = `${useId()}-body`;
@@ -219,33 +218,40 @@ function SharedLossCopy({
   const lossMessages = {
     "oneTeams": [
         "They lose access to it. Teammates who branched it keep their copies.",
-        "They lose access to it and its {1}. Teammates who branched it keep their copies.",
+        "They lose access to it and its 1 shared file. Teammates who branched it keep their copies.",
+        "They lose access to it and its {1} shared files. Teammates who branched it keep their copies.",
         "They lose access to it and its shared files. Teammates who branched it keep their copies."
     ],
     "oneTeam": [
         "{0} loses access to it. Teammates who branched it keep their copies.",
-        "{0} loses access to it and its {1}. Teammates who branched it keep their copies.",
+        "{0} loses access to it and its 1 shared file. Teammates who branched it keep their copies.",
+        "{0} loses access to it and its {1} shared files. Teammates who branched it keep their copies.",
         "{0} loses access to it and its shared files. Teammates who branched it keep their copies."
     ],
     "manyTeams": [
         "They lose access to them. Teammates who branched them keep their copies.",
-        "They lose access to them and their {1}. Teammates who branched them keep their copies.",
+        "They lose access to them and their 1 shared file. Teammates who branched them keep their copies.",
+        "They lose access to them and their {1} shared files. Teammates who branched them keep their copies.",
         "They lose access to them and their shared files. Teammates who branched them keep their copies."
     ],
     "manyTeam": [
         "{0} loses access to them. Teammates who branched them keep their copies.",
-        "{0} loses access to them and their {1}. Teammates who branched them keep their copies.",
+        "{0} loses access to them and their 1 shared file. Teammates who branched them keep their copies.",
+        "{0} loses access to them and their {1} shared files. Teammates who branched them keep their copies.",
         "{0} loses access to them and their shared files. Teammates who branched them keep their copies."
     ]
 };
   const loss = shared === 1
     ? groups.length > 1 ? lossMessages.oneTeams : lossMessages.oneTeam
     : groups.length > 1 ? lossMessages.manyTeams : lossMessages.manyTeam;
-  const fileMode = files === 0 ? 0 : typeof files === "number" ? 1 : 2;
+  // A count of shared files picks its own sentence, so "its/their" and the
+  // noun agree with it in Spanish and Portuguese ("su archivo compartido",
+  // "sus 5 archivos compartidos").
+  const fileMode = files === 0 ? 0 : files === 1 ? 1 : typeof files === "number" ? 2 : 3;
   return (
     <p data-testid="bulk-delete-shared-loss" className="mb-4 text-[0.875rem] leading-[1.6] text-[var(--color-text-secondary)]">
       {lead}{" "}
-      {rich(loss[fileMode], <TeamChip team={first.team} />, typeof files === "number" ? plural(files, "shared file", "shared files") : "")}
+      {rich(loss[fileMode], <TeamChip team={first.team} />, typeof files === "number" ? formatNumber(files) : "")}
     </p>
   );
 }

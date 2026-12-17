@@ -1,4 +1,3 @@
-import { rich } from "@/app/lib/i18n/rich";
 import { t as tr } from "@/app/lib/i18n";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -20,6 +19,7 @@ import {
   libraryBulkScope,
   matchAll,
   matchesStatus,
+  onCountText,
   statusKicker,
   statusText,
   toolCountLabel,
@@ -226,7 +226,7 @@ export function ToolsLibrary({
           <div className="flex min-h-8 min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-0.5">
             <h2 className="m-0 text-[1.0625rem] font-semibold text-[var(--color-text-primary)]">{tr("Tools & connections")}</h2>
             <span className="text-[0.8rem] tabular-nums text-[var(--color-text-subtle)]">
-        {rich("{0} of {1} on", countOn(servers), servers.length)}
+        {countOn(servers) === 1 ? tr("1 of {1} on", [1, servers.length]) : tr("{0} of {1} on", [countOn(servers), servers.length])}
       </span>
             {isAdmin ? (
               <a
@@ -311,7 +311,10 @@ export function ToolsLibrary({
                   {(catObj ? catObj.name : tr("All connections")) + (statusObj ? ` · ${statusObj.label}` : "")}
                 </div>
                 <div className="mt-0.5 text-[0.78rem] text-[var(--color-text-subtle)]">
-                  {tr(flat.length === 1 ? "{0} connection · {1} on" : "{0} connections · {1} on", [flat.length, flat.filter(isOn).length])}
+                  {[
+                    tr(flat.length === 1 ? "{0} connection" : "{0} connections", [flat.length]),
+                    onCountText(flat.filter(isOn).length),
+                  ].join(" · ")}
                   {q ? tr(" · matching ‘{0}’", [q]) : ""}
                 </div>
               </div>

@@ -1,5 +1,4 @@
 import { Icon } from "@/app/shared/ui/Icon";
-import { rich } from "@/app/lib/i18n/rich";
 import { t as tr } from "@/app/lib/i18n";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { validateFile } from "@/app/shared/lib/validation";
@@ -195,7 +194,9 @@ export function FileUpload({
           {tr("Attach files")}
         </button>
         <span className="file-attach-hint">
-        {rich("or drag anywhere onto this dialog — {0} per file, up to {1} files", formatFileSize(maxFileBytes, 0), maxFiles)}
+        {maxFiles === 1
+          ? tr("or drag anywhere onto this dialog — {0} per file, up to 1 file", [formatFileSize(maxFileBytes, 0)])
+          : tr("or drag anywhere onto this dialog — {0} per file, up to {1} files", [formatFileSize(maxFileBytes, 0), maxFiles])}
       </span>
         <input
           ref={inputRef}

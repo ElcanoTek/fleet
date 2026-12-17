@@ -133,6 +133,7 @@ export function AdoptionPanel() {
           >
             {RANGE_OPTIONS.map((d) => (
               <NativeSelectOption key={d} value={d}>
+                {/* never-one: RANGE_OPTIONS are 7, 30 and 90 days. */}
                 {tr("Last {0} days", [d])}
               </NativeSelectOption>
             ))}
@@ -214,7 +215,7 @@ function AdoptionTotalsTiles({ report }: { report: AdoptionReport }) {
         </span>
         <span className="usage-tile-sub">
           {seatsKnown
-            ? tr("of {0} seats · {1}% adoption", [plain.format(t.registered_users), adoptionPct])
+            ? tr(t.registered_users === 1 ? "of 1 seat · {1}% adoption" : "of {0} seats · {1}% adoption", [plain.format(t.registered_users), adoptionPct])
             : tr("seat roster unavailable")}
         </span>
       </Card>
@@ -238,7 +239,10 @@ function AdoptionTotalsTiles({ report }: { report: AdoptionReport }) {
           <CreditsValue value={t.cost_usd} /> <DeltaChip cur={t.cost_usd} prev={t.prev_cost_usd} what={tr("spend")} />
         </span>
         <span className="usage-tile-sub">
-        {rich("{0} task iterations · {1} chat turns", compact.format(t.task_iterations), compact.format(t.chat_turns))}
+        {[
+          t.task_iterations === 1 ? tr("1 task iteration") : tr("{0} task iterations", [compact.format(t.task_iterations)]),
+          t.chat_turns === 1 ? tr("1 chat turn") : tr("{0} chat turns", [compact.format(t.chat_turns)]),
+        ].join(" · ")}
       </span>
       </Card>
     </div>
@@ -322,7 +326,7 @@ function TrendColumns({
       <h3 className="usage-subheading">{title}</h3>
       <TimeColumns
         className="adoption-trend-svg"
-        label={tr("{0}, {1} days, peak {2}", [title, days.length, fmt(peak)])}
+        label={tr(days.length === 1 ? "{0}, 1 day, peak {2}" : "{0}, {1} days, peak {2}", [title, days.length, fmt(peak)])}
         keys={days}
         unit="day"
         values={values}
@@ -364,7 +368,7 @@ function Sparkline({ user, days }: { user: AdoptionUser; days: string[] }) {
     <svg
       className="adoption-spark"
       role="img"
-      aria-label={tr("Daily tokens for {0}: active {1} of {2} days", [adoptionUserName(user), user.active_days, days.length])}
+      aria-label={tr(days.length === 1 ? "Daily tokens for {0}: active {1} of 1 day" : "Daily tokens for {0}: active {1} of {2} days", [adoptionUserName(user), user.active_days, days.length])}
       viewBox={`0 0 ${W} ${H}`}
       preserveAspectRatio="none"
     >

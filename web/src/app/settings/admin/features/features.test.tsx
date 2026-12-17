@@ -334,7 +334,7 @@ describe("FeaturesAdminPage", () => {
     const controls = screen.getByTestId("model-rollout-controls");
     await waitFor(() =>
       expect(controls).toHaveTextContent(
-        "Preview: 9 chats (6 active chats notified) · 4 scheduled tasks (4 recurring) would be updated.",
+        "Preview: this would update 9 chats (6 active chats notified) · 4 scheduled tasks (4 recurring).",
       ),
     );
 

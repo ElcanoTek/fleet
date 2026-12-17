@@ -105,7 +105,7 @@ describe("Settings → Admin → Task sweep", () => {
 
     fireEvent.click(screen.getByTestId("admin-sweep-pause-selected"));
     await waitFor(() => {
-      expect(screen.getByText(/Paused 1 item\(s\) \(1 note\(s\) pinned\)/)).toBeTruthy();
+      expect(screen.getByText(/Paused 1 item\. Pinned 1 note\./)).toBeTruthy();
     });
 
     const pauseCall = fetchMock.mock.calls.find(

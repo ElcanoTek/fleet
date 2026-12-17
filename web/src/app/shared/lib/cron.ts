@@ -48,26 +48,37 @@ function describeTime(minute: string, hour: string): string {
     const m = parseInt(minute, 10);
     const h = parseInt(hour, 10);
     if (m < 0 || m > 59 || h < 0 || h > 23) throw new Error("time out of range");
-    return tr("At {0}:{1}", [pad(h), pad(m)]);
+    // One o'clock takes the singular article in Spanish and Portuguese
+    // ("a la 01:30", "à 01:30"), so hour 1 has messages of its own.
+    return tr(h === 1 ? "At 01:{1}" : "At {0}:{1}", [pad(h), pad(m)]);
   }
   if (minute === "*" && hour === "*") return tr("Every minute");
-  if (minStep && hour === "*") return tr("Every {0} minutes", [minStep[1]]);
+  // A step of 1 is every minute (hour, day): "every 1 minutes" is no sentence.
+  const minEvery = minStep !== null && parseInt(minStep[1], 10) === 1;
+  if (minStep && hour === "*") return parseInt(minStep[1], 10) === 1 ? tr("Every minute") : tr("Every {0} minutes", [minStep[1]]);
   if (minIsNum && hour === "*") return tr("At minute {0} of every hour", [parseInt(minute, 10)]);
-  if (minute === "*" && hourIsNum) {
+  if ((minute === "*" || minEvery) && hourIsNum) {
     const h = parseInt(hour, 10);
-    return tr("Every minute between {0}:00 and {1}:59", [pad(h), pad(h)]);
+    return h === 1 ? tr("Every minute between 01:00 and 01:59") : tr("Every minute between {0}:00 and {1}:59", [pad(h), pad(h)]);
   }
   if (minStep && hourIsNum) {
     const h = parseInt(hour, 10);
-    return tr("Every {0} minutes between {1}:00 and {2}:59", [minStep[1], pad(h), pad(h)]);
+    return h === 1
+      ? tr("Every {0} minutes between 01:00 and 01:59", [minStep[1]])
+      : tr("Every {0} minutes between {1}:00 and {2}:59", [minStep[1], pad(h), pad(h)]);
   }
   if (minIsNum && hourStep) {
+    if (parseInt(hourStep[1], 10) === 1) return tr("At minute {0} of every hour", [parseInt(minute, 10)]);
     return tr("At minute {0} past every {1} hour", [parseInt(minute, 10), ordinal(parseInt(hourStep[1], 10))]);
   }
   if (minIsNum && hourRange) {
     const h1 = parseInt(hourRange[1], 10);
     const h2 = parseInt(hourRange[2], 10);
-    return tr("At minute {0} past every hour from {1}:00 through {2}:59", [parseInt(minute, 10), pad(h1), pad(h2)]);
+    const values = [parseInt(minute, 10), pad(h1), pad(h2)];
+    if (h1 === 1 && h2 === 1) return tr("At minute {0} past every hour from 01:00 through 01:59", values);
+    if (h1 === 1) return tr("At minute {0} past every hour from 01:00 through {2}:59", values);
+    if (h2 === 1) return tr("At minute {0} past every hour from {1}:00 through 01:59", values);
+    return tr("At minute {0} past every hour from {1}:00 through {2}:59", values);
   }
   if (minIsNum && /^\d+(,\d+)+$/.test(hour)) {
     const m = parseInt(minute, 10);
@@ -76,7 +87,8 @@ function describeTime(minute: string, hour: string): string {
   }
   if (/^\d+(,\d+)+$/.test(minute) && hour === "*") {
     const mins = minute.split(",").map((m) => parseInt(m, 10));
-    return tr("At minute {0} of every hour", [formatList(mins.map(String))]);
+    // A list is plural: "At minutes 0 and 30", "En los minutos 0 y 30".
+    return tr("At minutes {0} of every hour", [formatList(mins.map(String))]);
   }
   return tr("At minute {0} of hour {1}", [minute, hour]);
 }
@@ -87,11 +99,12 @@ function describeDom(dom: string): string {
   const range = dom.match(/^(\d+)-(\d+)$/);
   if (range) return tr("on day {0} through {1} of the month", [range[1], range[2]]);
   if (/^\d+(,\d+)+$/.test(dom)) {
-    const days = dom.split(",").map((d) => ordinal(parseInt(d, 10)));
-    return tr("on the {0} of the month", [formatList(days)]);
+    // A list is plural: "on days 1 and 15", "los días 1 y 15", "nos dias 1 e 15".
+    const days = dom.split(",").map((d) => String(parseInt(d, 10)));
+    return tr("on days {0} of the month", [formatList(days)]);
   }
   const step = dom.match(/^\*\/(\d+)$/);
-  if (step) return tr("every {0} days", [step[1]]);
+  if (step) return parseInt(step[1], 10) === 1 ? tr("every day") : tr("every {0} days", [step[1]]);
   return tr("on day-of-month {0}", [dom]);
 }
 
@@ -107,7 +120,7 @@ function describeDow(dow: string): string {
     return tr("only on {0}", [formatList(days)]);
   }
   const step = dow.match(/^\*\/(\d+)$/);
-  if (step) return tr("every {0} days of the week", [step[1]]);
+  if (step) return parseInt(step[1], 10) === 1 ? tr("every day of the week") : tr("every {0} days of the week", [step[1]]);
   const upper = dow.toUpperCase();
   if (CRON_DAY_NAMES[upper] !== undefined) return tr("only on {0}", [CRON_DAYS[CRON_DAY_NAMES[upper]]]);
   if (/^[A-Za-z]+-[A-Za-z]+$/.test(dow)) {

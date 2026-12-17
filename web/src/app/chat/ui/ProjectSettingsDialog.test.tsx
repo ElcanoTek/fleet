@@ -119,7 +119,7 @@ describe("ProjectSettingsDialog", () => {
     fireEvent.click(screen.getByRole("radio", { name: /Only you/ }));
     await waitFor(() =>
       expect(screen.getByRole("dialog")).toHaveTextContent(
-        "2 shared chats will become Only you, and 1 chat from 1 teammate will move to their unfiled chats, where they can expire.",
+        "2 shared chats will become Only you, and 1 chat from 1 teammate will move to their unfiled chats, where it can expire.",
       ),
     );
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
@@ -402,16 +402,17 @@ describe("what making a project private costs, in each language", () => {
 
   // Two clauses with subjects of their own, not a list: Spanish and
   // Portuguese keep the comma before "y" and "e" there.
+  // Each clause agrees with its own count (FU-47): "2 … pasarán", "1 … se moverá".
   it.each([
-    ["en", "will become Only you, and 1 chat from 1 teammate will move"],
-    ["es", "pasará a Solo tú, y 1 chat de 1 compañero de equipo"],
-    ["pt", "passará a Apenas para si, e 1 conversa de 1 colega de equipa"],
+    ["en", "2 shared chats will become Only you, and 1 chat from 1 teammate will move to their unfiled chats, where it can expire."],
+    ["es", "2 chats compartidos pasarán a Solo tú, y 1 chat de 1 compañero de equipo se moverá a sus chats sin proyecto, donde puede caducar."],
+    ["pt", "2 chats partilhados passarão a Apenas para si, e 1 chat de 1 colega de equipa será movido para os seus chats sem projeto, onde poderá expirar."],
   ])("%s", async (lang, joined) => {
     window.history.replaceState(null, "", `/?lang=${lang}`);
     vi.resetModules();
     const { makePrivateImpactText } = await import("./ProjectSettingsDialog");
     const text = makePrivateImpactText({ memories: 0, chats: 3, members: 2, team_shared_chats: 2, chats_from_teammates: 1, teammates_with_chats: 1 });
-    expect(text).toContain(joined);
+    expect(text).toBe(joined);
     expect(text).toMatch(/\.$/);
     expect(text).not.toMatch(/\.\.$/);
   });

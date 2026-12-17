@@ -1,6 +1,6 @@
 import { formatCredits } from "@/app/shared/lib/credits";
 import { rich } from "@/app/lib/i18n/rich";
-import { formatList, t as tr } from "@/app/lib/i18n";
+import { formatList, formatNumber, t as tr } from "@/app/lib/i18n";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
   CostForecast,
@@ -1016,11 +1016,12 @@ export function TaskCreateModal({
         fileCount === 0
       ? tr("Sandbox only — no tools")
       : [
-          alwaysOnServers > 0 ? tr("{0} always on", [alwaysOnServers]) : "",
-          remoteServers > 0 ? tr("{0} connected", [remoteServers]) : "",
-          enabledServers > 0 ? tr("{0} selected", [enabledServers]) : "",
+          // Each count is its own label: the participle agrees with it.
+          alwaysOnServers > 0 ? alwaysOnServers === 1 ? tr("1 always on") : tr("{0} always on", [alwaysOnServers]) : "",
+          remoteServers > 0 ? remoteServers === 1 ? tr("1 connected") : tr("{0} connected", [remoteServers]) : "",
+          enabledServers > 0 ? enabledServers === 1 ? tr("1 selected") : tr("{0} selected", [enabledServers]) : "",
           unavailableAlwaysOnServers > 0
-            ? tr("{0} unavailable", [unavailableAlwaysOnServers])
+            ? unavailableAlwaysOnServers === 1 ? tr("1 unavailable") : tr("{0} unavailable", [unavailableAlwaysOnServers])
             : "",
           fileCount > 0 ? plural(fileCount, "file") : "",
         ]
@@ -1161,6 +1162,7 @@ export function TaskCreateModal({
     });
     const next: Record<string, string> = { ...(validation.errors as Record<string, string>) };
     if (title.trim().length > TITLE_MAX_LENGTH)
+      // never-one: TITLE_MAX_LENGTH is 120.
       next.title = tr("Title cannot exceed {0} characters.", [TITLE_MAX_LENGTH]);
     if (scheduleMode === "once" && !scheduledDate) next.scheduled_for = tr("Pick a date and time.");
     if (scheduleMode === "repeat" && !recurrence.trim())
@@ -1384,7 +1386,7 @@ export function TaskCreateModal({
     : errorCount > 0
       ? {
           className: "task-footer-status task-footer-status--error",
-          text: tr("Fix {0} above", [plural(errorCount, "field")]),
+          text: errorCount === 1 ? tr("Fix 1 field above") : tr("Fix {0} fields above", [formatNumber(errorCount)]),
         }
       : promptEmpty
         ? { className: "task-footer-status", text: tr("Add a prompt to launch") }
@@ -1676,7 +1678,7 @@ export function TaskCreateModal({
                 right={
                   contextCount > 0 ? (
                     <span className="task-count-chip">
-        {rich("{0} set", contextCount)}
+        {contextCount === 1 ? tr("1 set") : tr("{0} set", [contextCount])}
       </span>
                   ) : undefined
                 }
@@ -2135,7 +2137,7 @@ export function TaskCreateModal({
                 right={
                   advancedCount > 0 ? (
                     <span className="task-count-chip">
-        {rich("{0} set", advancedCount)}
+        {advancedCount === 1 ? tr("1 set") : tr("{0} set", [advancedCount])}
       </span>
                   ) : undefined
                 }

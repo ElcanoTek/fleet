@@ -49,7 +49,9 @@ export function RetentionNotices({
           role="status"
           className="m-0 px-1.5 py-1 text-[var(--color-text-secondary)]"
         >
-          {tr("You have {0} temporary chats. Past {1}, the least recently active are deleted first.", [temporaryCount, cap])}
+          {temporaryCount === 1
+            ? tr("You have 1 temporary chat. Past {1}, the least recently active are deleted first.", [temporaryCount, cap])
+            : tr("You have {0} temporary chats. Past {1}, the least recently active are deleted first.", [temporaryCount, cap])}
         </p>
       ) : null}
     </div>

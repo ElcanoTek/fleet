@@ -1273,6 +1273,7 @@ export function ChatTranscript({
                               {message.contextPressure ? (
                                 <div
                                   className="flex flex-wrap items-center gap-2 rounded-[0.75rem] border border-[var(--color-warning-border)] bg-[var(--color-overlay-soft)] px-3 py-2 text-[0.75rem] text-[var(--color-text-secondary)]"
+                                  // never-one: a context window is thousands of tokens.
                                   title={tr("{0} of {1} tokens", [message.contextPressure.usedTokens.toLocaleString(getLanguage()), message.contextPressure.windowSize.toLocaleString(getLanguage())])}
                                 >
                                   <span className="inline-block size-1.5 shrink-0 rounded-full bg-[var(--color-warning)]" />
@@ -2040,6 +2041,7 @@ function UserBubble({
             >
               {expanded
                 ? tr("Show less")
+                // never-one: collapsible past USER_BUBBLE_COLLAPSE_CHARS (4000).
                 : tr("Show full message ({0} chars)", [message.content.length.toLocaleString(getLanguage())])}
             </button>
           ) : null}

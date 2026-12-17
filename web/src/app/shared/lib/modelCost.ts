@@ -97,6 +97,7 @@ export function tierForBlendedPrice(perMillion: number): ModelCostTier {
 export function formatBlendedPrice(perMillion: number): string {
   if (perMillion === 0) return "free";
   const decimals = perMillion < 1 ? 3 : 2;
+  // never-one: written with decimals ("1.00"), which takes the plural.
   return tr("{0} credits/M tokens", [formatFixed(perMillion, decimals)]);
 }
 

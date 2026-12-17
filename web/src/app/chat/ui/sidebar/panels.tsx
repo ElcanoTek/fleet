@@ -138,6 +138,7 @@ export function LabelsPanel({
           asserts the field is still focused when the panel opens. */}
       <input
         className="rounded-[0.4rem] border border-[var(--color-accent)] bg-[var(--color-surface-1)] px-2 py-1.5 text-[0.8125rem] text-[var(--color-text-primary)] outline-none disabled:cursor-not-allowed disabled:opacity-60"
+        // never-one: MAX_LABELS is 10.
         placeholder={atMax ? tr("Max {0} labels", [MAX_LABELS]) : tr("Add a label…")}
         maxLength={MAX_LABEL_LEN}
         disabled={atMax}

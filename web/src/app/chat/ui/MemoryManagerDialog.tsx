@@ -1,5 +1,4 @@
 import { memoryKindLabel } from "@/app/lib/i18n/ownedLabels";
-import { rich } from "@/app/lib/i18n/rich";
 import { getLanguage } from "@/app/lib/i18n";
 import { t as tr } from "@/app/lib/i18n";
 // MemoryManagerDialog — chat's "Memories" modal (personal list and
@@ -35,6 +34,13 @@ const MEMORY_FILTERS: { id: MemoryFilter; label: string }[] = [
   { id: "active", label: tr("Active") },
   { id: "retired", label: tr("Retired") },
 ];
+
+/** The heading's count: "3 active · 1 pinned". Each count picks its own
+ * label, so the participle agrees with it ("1 activo", "3 activos"). */
+export function activeCountText(active: number, pinned: number): string {
+  const pinnedText = pinned <= 0 ? "" : pinned === 1 ? tr(" · 1 pinned") : tr(" · {0} pinned", [pinned]);
+  return active === 1 ? tr("1 active{1}", [active, pinnedText]) : tr("{0} active{1}", [active, pinnedText]);
+}
 
 export function MemoryManagerDialog({
   mem,
@@ -142,7 +148,7 @@ export function MemoryManagerDialog({
               <h2 className="picker-modal__title">{tr("Memories")}</h2>
               {!isTeamView ? (
                 <span className="text-[0.78rem] tabular-nums text-[var(--color-text-subtle)]">
-        {rich("{0} active{1}", activeCount, pinnedCount > 0 ? tr(" · {0} pinned", [pinnedCount]) : "")}
+        {activeCountText(activeCount, pinnedCount)}
       </span>
               ) : null}
             </div>

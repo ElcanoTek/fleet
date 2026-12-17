@@ -1,7 +1,7 @@
 import { errorMessage } from "@/app/shared/lib/errorMessage";
 import { responseErrorText } from "@/app/lib/responseError";
 import { rich } from "@/app/lib/i18n/rich";
-import { t as tr } from "@/app/lib/i18n";
+import { formatNumber, t as tr } from "@/app/lib/i18n";
 // The Share dialog (ADR-0057; docs/TEAM-SHARING.md "Share dialog").
 //
 // One team block, always first, and one public-link row below it. The team
@@ -44,15 +44,15 @@ import { formatBytes } from "./formatters";
 import { useChatToast } from "./ChatToasts";
 import {
   fetchConversationOutputs,
-  filesLabel,
   formatDay,
+  sharedFilesStopText,
+  sharedOfTotalText,
   sharedToast,
   teamLinkUrl,
   type ConversationOutputs,
   type OutputChecklist,
   type ShareWithTeamResult,
 } from "./teamSharing";
-import { plural } from "@/app/shared/lib/format";
 import { useEffect, useId, useState } from "react";
 import { DialogShell } from "@/app/shared/ui/DialogShell";
 import { CloseButton } from "@/app/shared/ui/CloseButton";
@@ -532,9 +532,9 @@ export function ShareDialog({
           {files.total > 0 ? (
             <>
               <span>
-        {rich("Includes {0}", filesLabel(
-                  files.outputs.length - effectiveUnchecked.length,
-                ))}
+        {files.outputs.length - effectiveUnchecked.length === 1
+                  ? tr("Includes 1 file")
+                  : tr("Includes {0} files", [formatNumber(files.outputs.length - effectiveUnchecked.length)])}
       </span>
               <span
                 aria-hidden="true"
@@ -828,7 +828,7 @@ export function ShareDialog({
                     {files.total > 0 ? (
                       <>
                         <span>
-        {rich("{0} of {1} shared", Math.min(files.shared_count, files.total), filesLabel(files.total))}
+        {sharedOfTotalText(Math.min(files.shared_count, files.total), files.total)}
       </span>
                         {project ? (
                           <>
@@ -891,7 +891,7 @@ export function ShareDialog({
                     : outputsStatus === "failed" || !files
                       ? tr("Its shared files will stop being shared too.")
                       : files.shared_count > 0
-                        ? tr("{0} will stop being shared too.", [plural(files.shared_count, "shared file", "shared files")])
+                        ? sharedFilesStopText(files.shared_count)
                         : tr("Teammates lose access right away."))}
       </p>
                 {/* Always there, and polite: the server's answer lands after

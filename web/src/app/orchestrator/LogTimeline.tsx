@@ -51,6 +51,13 @@ const HIGHLIGHT_MAX_CHARS = 60_000;
  * reveal the rest. Long python cells and protocol files are the common case:
  * the head is what a reader scans, the tail is one click away.
  */
+/** "Showing 3 of 12 messages": the verb and participle agree with the shown
+ * count, the noun with the total. */
+function showingOfText(shown: number, total: number): string {
+  if (shown === 1) return total === 1 ? tr("Showing 1 of 1 message") : tr("Showing 1 of {1} messages", [shown, total]);
+  return total === 1 ? tr("Showing {0} of 1 message", [shown]) : tr("Showing {0} of {1} messages", [shown, total]);
+}
+
 function useClamp(text: string, maxLines: number) {
   const [all, setAll] = useState(false);
   const lines = useMemo(() => text.split("\n"), [text]);
@@ -59,6 +66,7 @@ function useClamp(text: string, maxLines: number) {
   const toggle =
     lines.length > maxLines ? (
       <button type="button" className="lt-clamp-toggle" onClick={() => setAll((v) => !v)}>
+        {/* never-one: shown only past maxLines lines, so at least 2. */}
         {all ? tr("Show less") : tr("Show all {0} lines", [lines.length.toLocaleString(getLanguage())])}
       </button>
     ) : null;
@@ -539,7 +547,7 @@ function PromptCard({ msg }: { msg: LogMessage }) {
       <header className="lt-prompt-head">
         <span className="lt-prompt-title">{tr("Task prompt")}</span>
         <span className="lt-prompt-meta">
-        {rich("{0} characters{1}", content.length.toLocaleString(getLanguage()), msg.created_at ? ` · ${clock(msg.created_at)}` : "")}
+        {tr(content.length === 1 ? "1 character{1}" : "{0} characters{1}", [content.length.toLocaleString(getLanguage()), msg.created_at ? ` · ${clock(msg.created_at)}` : ""])}
       </span>
         {long ? (
           <button
@@ -585,9 +593,9 @@ function AssistantCard({ msg, final, taskId }: { msg: LogMessage; final: boolean
 }
 
 const EVENT_FIELD_LABEL: Record<string, (v: string) => string> = {
-  removed_turns: (v) => tr("{0} turns summarized", [v]),
-  elided_results: (v) => tr("{0} results trimmed", [v]),
-  used: (v) => tr("{0} tokens resent", [Number(v).toLocaleString(getLanguage())]),
+  removed_turns: (v) => (v === "1" ? tr("1 turn summarized") : tr("{0} turns summarized", [v])),
+  elided_results: (v) => (v === "1" ? tr("1 result trimmed") : tr("{0} results trimmed", [v])),
+  used: (v) => (v === "1" ? tr("1 token resent") : tr("{0} tokens resent", [Number(v).toLocaleString(getLanguage())])),
   trigger: compactionTriggerLabel,
   effective_budget: (v) => tr("budget {0}", [Number(v).toLocaleString(getLanguage())]),
   raised_budget: (v) => tr("budget raised to {0}", [Number(v).toLocaleString(getLanguage())]),
@@ -817,7 +825,7 @@ function Filters({
         </div>
       ))}
       <div className="log-filters-shown">
-        {selected.size === 0 && !query ? tr("Showing all {0} messages", [total]) : tr("Showing {0} of {1} messages", [shown, total])}
+        {selected.size === 0 && !query ? total === 1 ? tr("Showing 1 message") : tr("Showing all {0} messages", [total]) : showingOfText(shown, total)}
       </div>
     </div>
   );

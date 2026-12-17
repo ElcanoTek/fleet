@@ -256,7 +256,9 @@ export function PatrolPanel({ patrol, onDone }: { patrol: AdminPatrol; onDone: (
               ))}
               {preview.more > 0 ? (
                 <div className="mt-1 text-[var(--color-text-muted)]" data-testid="admin-patrol-diff-more">
-                  {tr("… and {0} more lines not shown. The whole change is saved.", [preview.more])}
+                  {preview.more === 1
+                    ? tr("… and 1 more line not shown. The whole change is saved.")
+                    : tr("… and {0} more lines not shown. The whole change is saved.", [preview.more])}
                 </div>
               ) : null}
             </pre>

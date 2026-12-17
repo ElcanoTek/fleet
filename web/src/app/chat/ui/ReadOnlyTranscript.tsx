@@ -243,6 +243,7 @@ function ReadOnlyUserTextBubble({ text }: { text: string }) {
           >
             {expanded
               ? tr("Show less")
+              // never-one: collapsible past USER_BUBBLE_COLLAPSE_CHARS (4000).
               : tr("Show full message ({0} chars)", [text.length.toLocaleString(getLanguage())])}
           </button>
         </div>

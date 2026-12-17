@@ -419,7 +419,7 @@ export function SeatMenu({
                           ? undefined
                           : isSel
                             ? tr("At least one account stays on. Use the switch to turn the connector off.")
-                            : tr("Up to {0} accounts at once.", [MAX_ACCOUNTS_PER_CONNECTOR])
+                            : tr("Up to {0} accounts at once.", [MAX_ACCOUNTS_PER_CONNECTOR]) // never-one: MAX_ACCOUNTS_PER_CONNECTOR is 6.
                       }
                       className={`flex items-center gap-2 rounded-[0.45rem] px-[0.55rem] py-[0.35rem] text-[0.78rem] any-pointer-coarse:min-h-11 ${
                         isLocked && !isSel ? "cursor-not-allowed opacity-55" : "cursor-pointer"
@@ -454,6 +454,7 @@ export function SeatMenu({
               </div>
               {several && atCap ? (
                 <div className="shrink-0 px-[0.55rem] pb-[0.15rem] pt-[0.3rem] text-[0.66rem] text-[var(--color-text-subtle)]">
+                  {/* never-one: MAX_ACCOUNTS_PER_CONNECTOR is 6. */}
                   {tr("Up to {0} accounts at once.", [MAX_ACCOUNTS_PER_CONNECTOR])}
                 </div>
               ) : null}

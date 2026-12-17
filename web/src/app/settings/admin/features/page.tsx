@@ -301,6 +301,39 @@ type RolloutUiStatus =
   | { state: "ok"; message: string }
   | { state: "err"; message: string; retryBody?: Record<string, unknown> };
 
+// A rollout's counts, each label written whole for its count so the noun,
+// the participle and the count in brackets agree in Spanish and Portuguese.
+// The bracketed count is at most the first, so one chat has one notified.
+function rolloutChatsText(chats: number, notified: number, applied: boolean): string {
+  if (applied) {
+    if (notified > 0) {
+      if (chats === 1) return tr("1 chat updated (1 notified)");
+      return notified === 1 ? tr("{0} chats updated (1 notified)", [chats]) : tr("{0} chats updated ({1} notified)", [chats, notified]);
+    }
+    return chats === 1 ? tr("1 chat updated") : tr("{0} chats updated", [chats]);
+  }
+  if (notified > 0) {
+    if (chats === 1) return tr("1 chat (1 active chat notified)");
+    return notified === 1 ? tr("{0} chats (1 active chat notified)", [chats]) : tr("{0} chats ({1} active chats notified)", [chats, notified]);
+  }
+  return chats === 1 ? tr("1 chat") : tr("{0} chats", [chats]);
+}
+
+function rolloutTasksText(tasks: number, recurring: number, applied: boolean): string {
+  if (applied) {
+    if (recurring > 0) {
+      if (tasks === 1) return tr("1 scheduled task updated (1 recurring)");
+      return recurring === 1 ? tr("{0} scheduled tasks updated (1 recurring)", [tasks]) : tr("{0} scheduled tasks updated ({1} recurring)", [tasks, recurring]);
+    }
+    return tasks === 1 ? tr("1 scheduled task updated") : tr("{0} scheduled tasks updated", [tasks]);
+  }
+  if (recurring > 0) {
+    if (tasks === 1) return tr("1 scheduled task (1 recurring)");
+    return recurring === 1 ? tr("{0} scheduled tasks (1 recurring)", [tasks]) : tr("{0} scheduled tasks ({1} recurring)", [tasks, recurring]);
+  }
+  return tasks === 1 ? tr("1 scheduled task") : tr("{0} scheduled tasks", [tasks]);
+}
+
 function formatModelRolloutSummary(r: ModelRolloutSummary): string {
   const lockdownExcluded = Boolean(r.primary_model) && r.lockdown_included === false;
   if (r.dry_run) {
@@ -310,24 +343,16 @@ function formatModelRolloutSummary(r: ModelRolloutSummary): string {
         : tr("Preview: all existing chats and scheduled tasks are already on the current tiers.");
     }
     const parts: string[] = [];
-    if (r.primary_model) {
-      parts.push(
-        r.chats_notified > 0
-          ? tr("{0} chats ({1} active chats notified)", [r.chats_updated, r.chats_notified])
-          : tr("{0} chats", [r.chats_updated]),
-      );
-    }
+    if (r.primary_model) parts.push(rolloutChatsText(r.chats_updated, r.chats_notified, false));
     if (r.task_model !== undefined || r.fallback_model !== undefined) {
-      parts.push(
-        r.tasks_recurring_updated > 0
-          ? tr("{0} scheduled tasks ({1} recurring)", [r.tasks_updated, r.tasks_recurring_updated])
-          : tr("{0} scheduled tasks", [r.tasks_updated]),
-      );
+      parts.push(rolloutTasksText(r.tasks_updated, r.tasks_recurring_updated, false));
     }
     if (lockdownExcluded) {
       parts.push(tr("lockdown chats excluded"));
     }
-    return tr("Preview: {0} would be updated.", [parts.join(" · ")]);
+    // The counts are the object, not the subject: the verb does not change
+    // with them in any language.
+    return tr("Preview: this would update {0}.", [parts.join(" · ")]);
   }
   if (r.chats_updated === 0 && r.tasks_updated === 0) {
     return lockdownExcluded
@@ -335,19 +360,9 @@ function formatModelRolloutSummary(r: ModelRolloutSummary): string {
       : tr("All existing chats and scheduled tasks are already on the current tiers.");
   }
   const parts: string[] = [];
-  if (r.primary_model || r.chats_updated > 0) {
-    parts.push(
-      r.chats_notified > 0
-        ? tr("{0} chats updated ({1} notified)", [r.chats_updated, r.chats_notified])
-        : tr("{0} chats updated", [r.chats_updated]),
-    );
-  }
+  if (r.primary_model || r.chats_updated > 0) parts.push(rolloutChatsText(r.chats_updated, r.chats_notified, true));
   if (r.task_model !== undefined || r.fallback_model !== undefined || r.tasks_updated > 0) {
-    parts.push(
-      r.tasks_recurring_updated > 0
-        ? tr("{0} scheduled tasks updated ({1} recurring)", [r.tasks_updated, r.tasks_recurring_updated])
-        : tr("{0} scheduled tasks updated", [r.tasks_updated]),
-    );
+    parts.push(rolloutTasksText(r.tasks_updated, r.tasks_recurring_updated, true));
   }
   if (lockdownExcluded) {
     parts.push(tr("lockdown chats excluded"));
@@ -903,6 +918,7 @@ function DecisionModelControl({
         <option value="~typesafe/jev-latest">{tr("Jev, newest release (recommended)")}</option>
         {options.map((m) => (
           <option key={m.id} value={m.id}>
+            {/* never-one: written with decimals ("1.000"), which takes the plural. */}
             {tr("{0} · {1} credits/M in", [m.name, formatFixed(m.input_per_million, 3)])}
           </option>
         ))}

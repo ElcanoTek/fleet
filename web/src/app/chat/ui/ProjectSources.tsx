@@ -320,7 +320,7 @@ export function ProjectSources({
     const showVis = g.mine && Boolean(teamName);
     const canToggle = g.mine && g.team_visible && Boolean(teamName);
     const count = g.mine
-      ? `${filesLabel(g.file_count)}${g.team_visible && teamName ? tr(" · {0} shared", [g.shared_count]) : ""}`
+      ? `${filesLabel(g.file_count)}${g.team_visible && teamName ? (g.shared_count === 1 ? tr(" · 1 shared") : tr(" · {0} shared", [g.shared_count])) : ""}`
       : filesLabel(files.length);
     const note =
       g.mine && teamName && !g.team_visible

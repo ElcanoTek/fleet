@@ -188,17 +188,22 @@ export function ServerStatsView({ allowCleanup = true }: { allowCleanup?: boolea
         {
           title: tr("Total active agents"),
           value: plain.format(ag.active_agents_total),
-          sub: tr("{0} chat · {1} task bots", [ag.active_chat_turns, ag.running_tasks]),
+          sub: tr(ag.running_tasks === 1 ? "{0} chat · 1 task bot" : "{0} chat · {1} task bots", [ag.active_chat_turns, ag.running_tasks]),
         },
         {
           title: tr("Live chat agents"),
           value: plain.format(ag.active_chat_turns),
-          sub: tr("{0} active chats in 24h", [plain.format(ag.active_conversations_24h)]),
+          sub: ag.active_conversations_24h === 1 ? tr("1 active chat in 24h") : tr("{0} active chats in 24h", [plain.format(ag.active_conversations_24h)]),
         },
         {
           title: tr("Scheduled task bots"),
           value: plain.format(ag.running_tasks),
-          sub: tr("{0} queued · {1} completed today · {2} failed", [ag.queued_tasks, ag.completed_tasks_today, ag.failed_tasks_today]),
+          // One label per count, so each participle agrees with its own.
+          sub: [
+            tr("{0} queued", [ag.queued_tasks]),
+            ag.completed_tasks_today === 1 ? tr("1 completed today") : tr("{0} completed today", [ag.completed_tasks_today]),
+            ag.failed_tasks_today === 1 ? tr("1 failed") : tr("{0} failed", [ag.failed_tasks_today]),
+          ].join(" · "),
         },
       ]
     : [];
@@ -208,7 +213,7 @@ export function ServerStatsView({ allowCleanup = true }: { allowCleanup?: boolea
         {
           title: tr("Tool executions (24h)"),
           value: plain.format(ag.tool_calls_24h),
-          sub: tr("{0} total tool calls logged", [plain.format(ag.tool_calls_total)]),
+          sub: ag.tool_calls_total === 1 ? tr("1 tool call logged in total") : tr("{0} total tool calls logged", [plain.format(ag.tool_calls_total)]),
         },
         {
           title: tr("LLM calls today"),
@@ -223,7 +228,12 @@ export function ServerStatsView({ allowCleanup = true }: { allowCleanup?: boolea
         {
           title: tr("DB pool & runtime"),
           value: tr("{0} / {1} DB conns", [ag.db_pool_in_use, ag.db_pool_size]),
-          sub: tr("{0}/{1} MCP connectors · {2} goroutines · {3} MB heap", [ag.mcp_servers_enabled, ag.mcp_servers_total, ag.goroutines, formatFixed(ag.process_memory_mb, 1)]),
+          sub: [
+            tr(ag.mcp_servers_total === 1 ? "{0}/1 MCP connector" : "{0}/{1} MCP connectors", [ag.mcp_servers_enabled, ag.mcp_servers_total]),
+            // never-one: a running Go server has dozens of goroutines.
+            tr("{0} goroutines", [ag.goroutines]),
+            tr("{0} MB heap", [formatFixed(ag.process_memory_mb, 1)]),
+          ].join(" · "),
         },
       ]
     : [];
@@ -233,7 +243,7 @@ export function ServerStatsView({ allowCleanup = true }: { allowCleanup?: boolea
         {
           title: "CPU",
           value: stats.cpu.usage_percent === null ? tr("Sampling…") : `${formatFixed(stats.cpu.usage_percent, 1)}%`,
-          sub: tr("{0} logical cores", [stats.cpu.cores]),
+          sub: stats.cpu.cores === 1 ? tr("1 logical core") : tr("{0} logical cores", [stats.cpu.cores]),
         },
         { title: tr("Load"), value: formatFixed(stats.cpu.load_1, 2), sub: tr("{0} / {1} (5m / 15m)", [formatFixed(stats.cpu.load_5, 2), formatFixed(stats.cpu.load_15, 2)]) },
         { title: tr("Host uptime"), value: formatUptime(stats.uptime_seconds) },
@@ -278,7 +288,7 @@ export function ServerStatsView({ allowCleanup = true }: { allowCleanup?: boolea
           {stats ? (
             <ConnBadge variant={ag.active_agents_total > 0 ? "success" : "neutral"}>
               {ag.active_agents_total > 0
-                ? tr("{0} active now", [ag.active_agents_total])
+                ? ag.active_agents_total === 1 ? tr("1 active now") : tr("{0} active now", [ag.active_agents_total])
                 : tr("idle")}
             </ConnBadge>
           ) : null}

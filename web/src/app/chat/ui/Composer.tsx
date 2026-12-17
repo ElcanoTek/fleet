@@ -1843,7 +1843,7 @@ export function Composer({
                             </span>
                             <span className="inline-flex shrink-0 items-center gap-1 text-[0.7rem] font-medium text-[var(--color-text-muted)]">
                               {armedPatrolCount > 0
-                                ? tr("{0} active", [armedPatrolCount])
+                                ? armedPatrolCount === 1 ? tr("1 active") : tr("{0} active", [armedPatrolCount])
                                 : activePatrolCount > 0
                                   ? tr("Paused")
                                   : tr("Set up")}

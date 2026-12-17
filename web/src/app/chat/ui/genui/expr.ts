@@ -246,7 +246,8 @@ class Parser {
         }
         this.expect(")");
         if (args.length < arity[0] || (arity[1] >= 0 && args.length > arity[1])) {
-          throw new ExprError(tr("{0}() takes {1}{2} argument(s), got {3}", [t.text, arity[0], arity[1] < 0 ? "+" : arity[1] !== arity[0] ? `-${arity[1]}` : "", args.length]));
+          const span = arity[1] < 0 ? "+" : arity[1] !== arity[0] ? `-${arity[1]}` : "";
+          throw new ExprError(tr(arity[0] === 1 && span === "" ? "{0}() takes 1 argument, got {3}" : "{0}() takes {1}{2} arguments, got {3}", [t.text, arity[0], span, args.length]));
         }
         return { t: "call", fn: t.text, args };
       }
@@ -271,6 +272,7 @@ export function parseExpr(src: string): Node {
   if (hit) return hit;
   try {
     if (!src.trim()) throw new ExprError(tr("empty expression"));
+    // never-one: MAX_EXPR_LEN is 500.
     if (src.length > MAX_EXPR_LEN) throw new ExprError(tr("expression longer than {0} characters", [MAX_EXPR_LEN]));
     const node = new Parser(lex(src)).parseAll();
     if (cache.size > 2000) cache.clear();

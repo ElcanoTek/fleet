@@ -68,6 +68,7 @@ export function SLAReportPanel() {
           >
             {WINDOW_OPTIONS.map((d) => (
               <NativeSelectOption key={d} value={d}>
+                {/* never-one: WINDOW_OPTIONS are 7, 14 and 30 days. */}
                 {tr("Last {0} days", [d])}
               </NativeSelectOption>
             ))}

@@ -29,7 +29,9 @@ export function ExpiringChatBanner({
         {daysLeft <= 1
           ? tr("This temporary chat will be deleted within a day.")
           : tr("This temporary chat will be deleted in {0} days.", [daysLeft])}{" "}
-        {tr("Sending a message keeps it for another {0} days; pinning keeps it for good.", [ttlDays])}
+        {ttlDays === 1
+          ? tr("Sending a message keeps it for 1 more day; pinning keeps it for good.")
+          : tr("Sending a message keeps it for another {0} days; pinning keeps it for good.", [ttlDays])}
       </span>
       <button
         type="button"

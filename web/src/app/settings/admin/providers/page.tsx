@@ -252,9 +252,11 @@ function contextWindowWarning(raw: string): string | null {
   const n = Number(raw.trim());
   if (!(n > 0)) return null;
   if (n < SMALL_CONTEXT_WINDOW) {
+    // never-one: SMALL_CONTEXT_WINDOW is 35000.
     return tr("Below about {0} tokens a turn usually cannot fit fleet's tools and reply; for Ollama, raise num_ctx on the server.", [SMALL_CONTEXT_WINDOW.toLocaleString(getLanguage())]);
   }
   if (n < TIGHT_CONTEXT_WINDOW) {
+    // never-one: TIGHT_CONTEXT_WINDOW is 64000.
     return tr("Below about {0} tokens little room is left for the conversation itself once fleet's tools and reply are reserved.", [TIGHT_CONTEXT_WINDOW.toLocaleString(getLanguage())]);
   }
   return null;
@@ -315,6 +317,7 @@ function validateDraft(d: Draft, editingHasKey: boolean): string | null {
       return tr("Context window must be a positive whole number of tokens.");
     }
     if (Number(w) > MAX_CONTEXT_WINDOW) {
+      // never-one: MAX_CONTEXT_WINDOW is 2147483647.
       return tr("Context window must be at most {0} tokens.", [MAX_CONTEXT_WINDOW.toLocaleString(getLanguage())]);
     }
     if (d.enabled && !w) {

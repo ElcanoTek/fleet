@@ -229,7 +229,8 @@ export function toolCallSummary(name: string, args: Record<string, unknown> | nu
     const list = Array.isArray(args.task_list) ? (args.task_list as Array<Record<string, unknown>>) : [];
     if (list.length === 0) return cmd;
     const done = list.filter((t) => t && t.status === "done").length;
-    return tr("{0} · {1} items · {2} done", [cmd, list.length, done]);
+    // Each count is a label of its own, so its noun and participle agree.
+    return [cmd, tr(list.length === 1 ? "{0} item" : "{0} items", [list.length]), done === 1 ? tr("1 done") : tr("{0} done", [done])].join(" · ");
   }
   if (name === "confirm_audit") {
     const verdict = args.success === false ? tr("abort") : tr("pass");
@@ -342,7 +343,7 @@ function jsonHeadline(obj: Record<string, unknown>): string {
   }
   if (typeof obj.matches_found === "number") bits.push(tr(obj.matches_found === 1 ? "{0} match" : "{0} matches", [obj.matches_found]));
   else if (typeof obj.match_count === "number") bits.push(tr(obj.match_count === 1 ? "{0} match" : "{0} matches", [obj.match_count]));
-  if (typeof obj.emails_scanned === "number") bits.push(tr("{0} scanned", [obj.emails_scanned]));
+  if (typeof obj.emails_scanned === "number") bits.push(obj.emails_scanned === 1 ? tr("1 scanned") : tr("{0} scanned", [obj.emails_scanned]));
   if (typeof obj.saved_to === "string") bits.push(tr("saved {0}", [obj.saved_to.split("/").pop()]));
   if (typeof obj.size_bytes === "number" && bits.length > 0) bits.push(formatBytes(obj.size_bytes));
   if (typeof obj.message_id === "string" && bits.length === 0) bits.push(tr("sent · {0}", [truncate(obj.message_id, 40)]));

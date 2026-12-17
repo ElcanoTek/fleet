@@ -14,6 +14,7 @@ import {
   toolCountLabel,
   type PickerCategory,
   type PickerConnector,
+  onCountText,
 } from "./toolsPicker";
 import { AccountGroupChips } from "./AccountGroupChips";
 import type { AccountGroups } from "./accountGroups";
@@ -262,7 +263,7 @@ export function ToolsPopover({
         data-testid="chat-mcp-all-actions"
       >
         <span className="min-w-0 flex-1 truncate text-[0.75rem] tabular-nums text-[var(--color-text-subtle)]">
-          {q ? tr(resultCount === 1 ? "{0} result · {1} on" : "{0} results · {1} on", [resultCount, onCount]) : tr("{0} on", [onCount])}
+          {q ? [resultCount === 1 ? tr("1 result") : tr("{0} results", [resultCount]), onCountText(onCount)].join(" · ") : onCountText(onCount)}
         </span>
         {n > 0 ? (
           <>
@@ -275,7 +276,7 @@ export function ToolsPopover({
                 if (scopeOn !== n) onSetEnabled(scope, true);
               }}
             >
-              {q ? tr("All {0} on", [n]) : tr("All on")}
+              {q ? (n === 1 ? tr("Turn it on") : tr("All {0} on", [n])) : tr("All on")}
             </button>
             <button
               type="button"
@@ -286,7 +287,7 @@ export function ToolsPopover({
                 if (scopeOn !== 0) onSetEnabled(scope, false);
               }}
             >
-              {q ? tr("All {0} off", [n]) : tr("All off")}
+              {q ? (n === 1 ? tr("Turn it off") : tr("All {0} off", [n])) : tr("All off")}
             </button>
           </>
         ) : null}
