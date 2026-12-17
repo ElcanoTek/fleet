@@ -57,4 +57,13 @@ describe("QueuedInputs Send now", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "Send now" })).toBeInTheDocument());
     expect(screen.getByRole("status")).toHaveTextContent("Victoria will read this at the next step");
   });
+
+  it("goes back to waiting when nothing was stopped (another person's turn)", async () => {
+    render(
+      <QueuedInputs items={[row()]} onRemove={() => {}} onSendNow={async () => "none" as const} assistantName="Victoria" />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Send now" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Remove from queue" })).toBeInTheDocument());
+    expect(screen.getByRole("status")).toHaveTextContent("Victoria will read this at the next step");
+  });
 });

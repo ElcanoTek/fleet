@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -58,6 +59,13 @@ type steerMailbox struct {
 	// account is under way (registerTurnGated, accountGate).
 	owner string
 	slot  chan agentcore.SteerMessage
+
+	// mu guards stopping and serializes it with Acknowledge's durable flip:
+	// once stopAccepting returns, no steer can be injected into this turn
+	// (a Send now is stopping it, docs/INPUT-QUEUE.md "Send now interrupts"),
+	// so a row offered to it stays queued and drains as the next turn.
+	mu       sync.Mutex
+	stopping bool
 }
 
 func newSteerMailbox(st chatStore, user, convID, turnID string, buf *turnBuffer) *steerMailbox {
@@ -75,8 +83,28 @@ func (m *steerMailbox) offer(id, text string) {
 	}
 }
 
+// stopAccepting makes the turn take no more steers: a pending offer is
+// dropped (its row stays queued) and every later Poll and Acknowledge refuses.
+// It waits for an Acknowledge already flipping a row, so when it returns that
+// row is either injected or still queued for good.
+func (m *steerMailbox) stopAccepting() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.stopping = true
+	select {
+	case <-m.slot:
+	default:
+	}
+}
+
 // Poll implements agentcore.SteerSource.
 func (m *steerMailbox) Poll() (agentcore.SteerMessage, bool) {
+	m.mu.Lock()
+	stopping := m.stopping
+	m.mu.Unlock()
+	if stopping {
+		return agentcore.SteerMessage{}, false
+	}
 	select {
 	case msg := <-m.slot:
 		return msg, true
@@ -90,6 +118,11 @@ func (m *steerMailbox) Poll() (agentcore.SteerMessage, bool) {
 // race with remove/cancel refuses injection — the message is gone, not
 // silently injected after the user deleted it.
 func (m *steerMailbox) Acknowledge(ctx context.Context, id string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.stopping {
+		return fmt.Errorf("input %s was not injected: a Send now is stopping this turn", id)
+	}
 	actx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
 	ok, err := m.store.MarkInputInjected(actx, id, m.turnID)
@@ -988,7 +1021,7 @@ func (s *Server) handleQueueRoutes(w http.ResponseWriter, r *http.Request, user,
 		// not stop is left running and the row only moves to the head.
 		interrupt := sendNowNoInterrupt
 		if entry, running := s.getInflight(convID); running && entry.IsRunning() && mayInterruptTurn(conv, entry, user) {
-			interrupt = s.interruptForSendNow(convID, entry)
+			interrupt = s.interruptForSendNow(r.Context(), user, convID, inputID, entry)
 		}
 		// Not interrupted: offer the promoted row to the steer boundary too
 		// (the queued->injected flip still gates on the boundary's
@@ -1058,7 +1091,18 @@ func mayInterruptTurn(conv *store.Conversation, entry inflightEntry, user string
 // streaming text) stops at once. A call approved on a card already runs
 // detached from the turn (docs/APPROVED-CALL-BUDGET.md), so stopping the turn
 // never touches it.
-func (s *Server) interruptForSendNow(convID string, entry inflightEntry) string {
+//
+// The turn first stops taking steers (stopAccepting), so the promoted row can
+// never be injected into the turn being stopped, where a cancelled turn would
+// complete it unanswered. If the turn had already taken the row in, it is not
+// stopped: it is answering that row.
+func (s *Server) interruptForSendNow(ctx context.Context, user, convID, inputID string, entry inflightEntry) string {
+	if entry.steer != nil {
+		entry.steer.stopAccepting()
+	}
+	if !s.inputStillQueued(ctx, user, convID, inputID) {
+		return sendNowNoInterrupt
+	}
 	if entry.buf != nil && entry.buf.criticalCallInFlight() {
 		go s.interruptAfterCriticalCalls(convID, entry.turnID, entry.buf)
 		return sendNowAfterWrite
@@ -1067,6 +1111,22 @@ func (s *Server) interruptForSendNow(convID string, entry inflightEntry) string 
 		return sendNowInterrupted
 	}
 	return sendNowNoInterrupt
+}
+
+// inputStillQueued reports whether inputID is still waiting in convID's
+// queue (not injected into a turn, claimed or finished). A failed read
+// answers true: the interrupt goes ahead, as it would have without the check.
+func (s *Server) inputStillQueued(ctx context.Context, user, convID, inputID string) bool {
+	items, err := s.store.ListQueuedInputs(ctx, user, convID)
+	if err != nil {
+		return true
+	}
+	for _, it := range items {
+		if it.ID == inputID {
+			return it.State == store.InputStateQueued
+		}
+	}
+	return false
 }
 
 // interruptAfterCriticalCalls waits for the turn's critical calls to return,

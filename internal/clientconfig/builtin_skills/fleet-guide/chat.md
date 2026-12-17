@@ -1949,12 +1949,22 @@ that way after a reload. A turn the platform ends early is marked the same way:
 one that reaches the per-turn time limit (4 hours by default) or cost or
 token ceiling, or one a server restart cut off partway, which also carries a
 note saying so.
-Typing and sending while a turn is running does not interrupt it: your message
-waits in a small queue under the composer, with **Send now** to move it to the
-front and a control to remove it. Queued messages run in order once the current
-turn finishes, each appearing on screen as its own turn, and the queue survives a
-reload or a switch to another chat. **Stop** also cancels the messages waiting in
-the queue, so nothing runs after it.
+Typing and sending while a turn is running does not stop it: the assistant
+reads your message at its next step and takes it into account, and the message
+appears in the conversation where it was read. Until then it waits under the
+composer with a line saying what will happen to it ("will read this at the next
+step", or "Runs after this answer" for a message with attachments, which waits
+for the current answer to finish). A message the turn has not read when it ends
+runs as the next turn, and waiting messages survive a reload or a switch to
+another chat.
+
+**Send now** on a waiting message stops the current answer and sends that
+message right away ("Sending now…"); whatever the assistant already found or
+wrote stays on screen. If the assistant is in the middle of an approved change
+on a connected platform (a deal or floor update, for example), that one change
+finishes first, so nothing is left half-done ("Finishing a change, then
+sending"). The cross removes a waiting message. **Stop** ends the answer and
+also cancels the messages waiting in the queue, so nothing runs after it.
 
 In a Multiplayer chat, **Stop** reaches only what is yours to stop. The owner's
 **Stop** ends the running turn, whoever sent it, and cancels every queued

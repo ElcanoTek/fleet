@@ -241,3 +241,57 @@ func TestCriticalCallInFlight_SeesABridgedWrite(t *testing.T) {
 		t.Fatal("a read call is not a write; none is in flight once the write returned")
 	}
 }
+
+func TestSteerMailbox_StopAcceptingRefusesInjection(t *testing.T) {
+	t.Parallel()
+
+	// No store: a stopping mailbox must refuse before it ever writes.
+	m := newSteerMailbox(nil, "a@x.com", "c1", "t1", nil)
+	m.offer("row-1", "use 13")
+	m.stopAccepting()
+	if _, ok := m.Poll(); ok {
+		t.Fatal("a pending offer is dropped once the turn stops taking steers")
+	}
+	if err := m.Acknowledge(context.Background(), "row-1"); err == nil {
+		t.Fatal("a stopping turn refuses to inject a steer it already polled")
+	}
+}
+
+func TestSendNow_DoesNotStopATurnThatAlreadyTookTheRow(t *testing.T) {
+	t.Parallel()
+
+	s := serverFixture(t)
+	seedUsers(t, s, "erin@x.com")
+	const user = "erin@x.com"
+	conv, err := s.store.CreateConversation(t.Context(), user, "q", "victoria", "openrouter/auto", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	eng := &gatedEngine{started: make(chan struct{}, 4), release: make(chan struct{}, 4)}
+	s.agent = eng
+
+	go postChatJSON(t, s, user, map[string]any{"message": "long report", "conversation_id": conv.ID})
+	<-eng.started
+
+	w := postChatJSON(t, s, user, map[string]any{"message": "also add Q4", "conversation_id": conv.ID, "mode": "queue", "input_id": "q-inj"})
+	if w.Code != http.StatusAccepted {
+		t.Fatalf("queue submit: %d %s", w.Code, w.Body.String())
+	}
+	rowID := queuedRowID(t, s, user, conv.ID, "q-inj")
+	entry, ok := s.getInflight(conv.ID)
+	if !ok {
+		t.Fatal("no running turn")
+	}
+	// The turn takes the row in before Send now acts.
+	if ok, err := s.store.MarkInputInjected(t.Context(), rowID, entry.turnID); err != nil || !ok {
+		t.Fatalf("inject: %v %v", ok, err)
+	}
+	if got := s.interruptForSendNow(t.Context(), user, conv.ID, rowID, entry); got != sendNowNoInterrupt {
+		t.Fatalf("interrupt = %q, want %q: the turn is answering the row", got, sendNowNoInterrupt)
+	}
+	time.Sleep(30 * time.Millisecond)
+	if eng.cancelled.Load() != 0 {
+		t.Fatal("the turn that took the row in was stopped")
+	}
+	eng.release <- struct{}{}
+}

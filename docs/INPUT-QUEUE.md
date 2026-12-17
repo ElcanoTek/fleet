@@ -199,6 +199,13 @@ already produced stays in the conversation.
   (reports, run_python, streaming text) stops at once. A call approved on a
   card already runs detached from the turn, so stopping the turn never touches
   it. The wait is bounded just past the longest an approved MCP call may run.
+- **The promoted row is never injected into the turn being stopped.** Before
+  it stops the turn, Send now makes it take no more steers
+  (`steerMailbox.stopAccepting`, serialized with Acknowledge's durable flip),
+  so the row stays queued and drains as the next turn; a cancelled turn
+  would otherwise complete an injected row unanswered. If the turn had
+  already taken the row in, it is not stopped (the answer is `none`): it is
+  answering that row.
 - **Who may interrupt**: the conversation's owner (as with Stop), and in a
   Multiplayer chat the sender of the running turn; anyone else's Send now only
   moves their row to the head.

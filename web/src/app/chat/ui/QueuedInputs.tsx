@@ -78,9 +78,11 @@ export function QueuedInputs({
     void Promise.resolve(onSendNow(id)).then((result) => {
       setSending((s) => {
         if (!(id in s)) return s;
-        // No answer (a failed request): drop the pending state so the row
-        // offers Send now again.
-        if (result === undefined) {
+        // No answer (a failed request), or "none": nothing was stopped (in a
+        // Multiplayer chat, another person's turn keeps running and the row
+        // only moved up). Drop the pending state so the row says it is
+        // waiting and offers its controls again.
+        if (result === undefined || result === "none") {
           const { [id]: _dropped, ...rest } = s;
           return rest;
         }
