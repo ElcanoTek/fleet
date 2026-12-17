@@ -20,14 +20,20 @@
 //   Tab carries on from it. Not out of a dialog or a field being typed in.
 // - Arriving on a page (a fresh load, another guide) jumps; moving within the
 //   page glides, unless the person asks for reduced motion.
-// - Opening another guide, or a #fragment no heading has, starts the new page
-//   at its top. Within a page, a #fragment no heading has does nothing.
+// - A #fragment no heading has does nothing. (A new page starts at its top
+//   either way: the shell does that, usePageStartsAtTop, in a layout effect
+//   that runs before this passive one.)
 // - The page's fonts can arrive after the jump and re-wrap the text above the
 //   section; it is aligned once more then, unless the person has started to
 //   scroll or type.
+//
+// The shell renders <SectionFromHash>, a leaf that draws nothing, rather than
+// calling the hook itself: the navigation count changes on every #fragment
+// link, and only this leaf needs to re-render for it, not the sidebar and the
+// top bar.
 
 import { useEffect, useRef, type RefObject } from "react";
-import { useNavigationCount } from "@/app/lib/navigation";
+import { useNavigationCount, usePathname } from "@/app/lib/navigation";
 
 /** The h2/h3 under `root` whose id the #fragment names, if there is one. */
 export function sectionFor(root: ParentNode, hash: string): HTMLElement | null {
@@ -86,10 +92,7 @@ export function useSectionFromHash(scrollerRef: RefObject<HTMLElement | null>, p
     // development double run): both are an arrival.
     const arrived = !before || before.page !== page || before.navigation === navigation;
     const target = sectionFor(scroller, window.location.hash);
-    if (!target) {
-      if (arrived) scroller.scrollTop = 0;
-      return;
-    }
+    if (!target) return;
     const glide = !arrived && !prefersReducedMotion();
     target.scrollIntoView?.({ block: "start", behavior: glide ? "smooth" : "instant" });
     if (mayTakeFocus()) target.focus({ preventScroll: true });
@@ -112,4 +115,10 @@ export function useSectionFromHash(scrollerRef: RefObject<HTMLElement | null>, p
     });
     return stop;
   }, [scrollerRef, page, navigation]);
+}
+
+/** SectionFromHash — useSectionFromHash for the current page, as a leaf that renders nothing. */
+export function SectionFromHash({ scrollerRef }: { scrollerRef: RefObject<HTMLElement | null> }): null {
+  useSectionFromHash(scrollerRef, usePathname());
+  return null;
 }

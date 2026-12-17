@@ -16,17 +16,22 @@ import { t as tr } from "@/app/lib/i18n";
 // "Operations Center"/"Back to chat" pills); pages now own only their
 // .set-section content.
 
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { usePathname } from "@/app/lib/navigation";
 import { useRailCollapse } from "@/app/shared/ui/NavRail";
 import { AppSidebar } from "@/app/shared/sidebar/AppSidebar";
 import { PageTopBar } from "@/app/shared/ui/PageTopBar";
+import { usePageStartsAtTop } from "@/app/shared/ui/usePageStartsAtTop";
 import { SetNav } from "./SetNav";
 
 export default function SettingsLayout({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const collapse = useRailCollapse();
+  // The shell stays mounted across the sections, and so does <main>'s
+  // scroll: a section opened from the sub-nav starts at its top.
+  const mainRef = useRef<HTMLElement>(null);
+  usePageStartsAtTop(mainRef);
 
   return (
     <div className="grid h-[100dvh] grid-cols-[minmax(0,1fr)] overflow-hidden text-[var(--color-text-primary)] sm:grid-cols-[auto_minmax(0,1fr)]">
@@ -48,7 +53,7 @@ export default function SettingsLayout({ children }: { children: ReactNode }) {
             disappear across navigations, resizing the centered wrap and making
             the sub-nav + content jump. Reserving the gutter keeps every
             section at the same width. */}
-        <main className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]">
+        <main ref={mainRef} className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]">
           <div className="mx-auto flex w-full max-w-[74rem] items-start gap-9 px-6 pb-14 pt-7 max-[900px]:flex-col max-[900px]:gap-5">
             <SetNav />
             <div

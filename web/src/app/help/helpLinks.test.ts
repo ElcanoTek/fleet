@@ -41,27 +41,34 @@ function sources(dir: string, out: Set<string>): Set<string> {
   return out;
 }
 
-// /help/<guide>#<anchor>, or /help#<anchor> (the index, which has no sections).
-const SECTION_LINK = /\/help(?:\/([a-z0-9-]+))?#([A-Za-z0-9%._~-]+)/g;
+// /help/<guide>#<anchor>, or /help#<anchor> (the index, which has no
+// sections), as a path of its own: not another site's /help
+// (https://support.example.com/help#faq) or another path ending in /help.
+// The classes are wider than a slug, so /help/Chat or an uppercase anchor is
+// reported rather than skipped; a sentence's full stop after a link is not
+// part of it.
+const SECTION_LINK = /(?<![\w.-])\/help(?:\/([\w-]+))?#([\w%.~-]+)/g;
 
 type Link = { file: string; guide: string | undefined; anchor: string };
+
+function linksIn(text: string): Omit<Link, "file">[] {
+  return [...text.matchAll(SECTION_LINK)].map((match) => {
+    let anchor = match[2].replace(/\.+$/, "");
+    try {
+      anchor = decodeURIComponent(anchor);
+    } catch {
+      // A malformed escape is a broken link: kept as written, it matches no id.
+    }
+    return { guide: match[1], anchor };
+  });
+}
 
 function sectionLinks(): Link[] {
   const files = new Set<string>();
   for (const root of ROOTS) sources(join(REPO, root), files);
-  const links: Link[] = [];
-  for (const file of files) {
-    for (const match of readFileSync(file, "utf8").matchAll(SECTION_LINK)) {
-      let anchor = match[2];
-      try {
-        anchor = decodeURIComponent(anchor);
-      } catch {
-        // A malformed escape is a broken link: kept as written, it matches no id.
-      }
-      links.push({ file: relative(REPO, file), guide: match[1], anchor });
-    }
-  }
-  return links;
+  return [...files].flatMap((file) =>
+    linksIn(readFileSync(file, "utf8")).map((link) => ({ file: relative(REPO, file), ...link })),
+  );
 }
 
 describe("links to a guide's section", () => {
@@ -73,6 +80,20 @@ describe("links to a guide's section", () => {
       guide: "chat",
       anchor: "in-chat-patrols-and-timers",
     });
+  });
+
+  it("are told apart from other sites' /help and from the sentence around them", () => {
+    expect(linksIn("see https://support.example.com/help#faq or /docs/help#x")).toEqual([]);
+    expect(linksIn("See /help/chat#7-memory-and-projects.")).toEqual([
+      { guide: "chat", anchor: "7-memory-and-projects" },
+    ]);
+    expect(linksIn('href="/help/Chat#Run-States" and /help#top')).toEqual([
+      { guide: "Chat", anchor: "Run-States" },
+      { guide: undefined, anchor: "top" },
+    ]);
+    expect(linksIn("[Run states](/help/operations-center#4-run-states)")).toEqual([
+      { guide: "operations-center", anchor: "4-run-states" },
+    ]);
   });
 
   for (const { value: language } of LANGUAGES) {

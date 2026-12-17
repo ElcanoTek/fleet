@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { useRef } from "react";
-import { navigate } from "@/app/lib/navigation";
-import { sectionFor, useSectionFromHash } from "./useSectionFromHash";
+import { navigate, usePathname } from "@/app/lib/navigation";
+import { usePageStartsAtTop } from "@/app/shared/ui/usePageStartsAtTop";
+import { SectionFromHash, sectionFor, useSectionFromHash } from "./useSectionFromHash";
 
 // The scroller and headings a guide page has, without the shell around them.
 function Guide({ page, ids = ["one", "two"] }: { page: string; ids?: string[] }) {
@@ -93,19 +94,11 @@ describe("useSectionFromHash", () => {
     expect(scrolled.map((s) => s.id)).toEqual(["two", "two"]);
   });
 
-  it("starts another page at its top, or at its section when the link names one", () => {
-    window.history.replaceState(null, "", "/help/chat");
+  it("opens another page at the section its link names, without gliding there", () => {
     const { rerender } = render(<Guide page="/help/chat" />);
-    const scroller = screen.getByTestId("scroller");
-    scroller.scrollTop = 900;
-    window.history.pushState(null, "", "/help/operations-center");
+    window.history.pushState(null, "", "/help/operations-center#three");
     rerender(<Guide page="/help/operations-center" ids={["three"]} />);
-    expect(scroller.scrollTop).toBe(0);
-    expect(scrolled).toEqual([]);
-
-    window.history.pushState(null, "", "/help/chat#two");
-    rerender(<Guide page="/help/chat" />);
-    expect(scrolled).toEqual([{ id: "two", options: { block: "start", behavior: "instant" } }]);
+    expect(scrolled).toEqual([{ id: "three", options: { block: "start", behavior: "instant" } }]);
   });
 
   it("does nothing harmful for a fragment no heading has", () => {
@@ -116,7 +109,7 @@ describe("useSectionFromHash", () => {
       expect(document.activeElement).toBe(document.body);
       unmount();
     }
-    // Within a page it leaves the scroll where it is; a page it opens starts at the top.
+    // Within a page it leaves the scroll where it is.
     window.history.replaceState(null, "", "/help/chat");
     render(<Guide page="/help/chat" />);
     const scroller = screen.getByTestId("scroller");
@@ -183,6 +176,49 @@ describe("useSectionFromHash", () => {
       await fontsDone();
       expect(scrolled.map((s) => s.id)).toEqual(["two"]);
     });
+  });
+});
+
+// The help shell as it is put together: the page reset (a layout effect in
+// the shell) runs before the section's jump (a passive effect in a leaf), so
+// a link to another guide's section is not undone by the reset.
+describe("in a shell that starts each page at its top", () => {
+  function Shell() {
+    const ref = useRef<HTMLElement>(null);
+    usePageStartsAtTop(ref);
+    const ids = usePathname() === "/help/chat" ? ["one", "two"] : ["three"];
+    return (
+      <>
+        <SectionFromHash scrollerRef={ref} />
+        <main ref={ref} data-testid="scroller">
+          {ids.map((id) => (
+            <h2 key={id} id={id} tabIndex={-1}>
+              {id}
+            </h2>
+          ))}
+        </main>
+      </>
+    );
+  }
+
+  it("opens another guide at its top, or at the section its link names", () => {
+    const at: number[] = [];
+    vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(function (this: Element) {
+      scrolled.push({ id: this.id, options: undefined });
+      at.push(this.closest("main")?.scrollTop ?? -1);
+    });
+    render(<Shell />);
+    const scroller = screen.getByTestId("scroller");
+    scroller.scrollTop = 900;
+    act(() => navigate("/help/operations-center"));
+    expect(scroller.scrollTop).toBe(0);
+    expect(scrolled).toEqual([]);
+
+    scroller.scrollTop = 700;
+    act(() => navigate("/help/chat#two"));
+    expect(scrolled.map((s) => s.id)).toEqual(["two"]);
+    expect(at).toEqual([0]);
+    expect(document.activeElement).toBe(screen.getByRole("heading", { name: "two" }));
   });
 });
 

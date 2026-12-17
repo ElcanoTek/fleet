@@ -1,6 +1,7 @@
 import { test, expect } from "@playwright/test";
 import type { BrowserContext, Page, Route } from "@playwright/test";
 import { loginViaCookie } from "./_session";
+import { mockChatBoot } from "./_mocks";
 
 // A link to a section of a guide (/help/chat#in-chat-patrols-and-timers) opens
 // the guide AT that section, however the person got there: typed or
@@ -22,28 +23,17 @@ const LANGUAGES = [
 ] as const;
 
 // The shell's reads, on the context, so the tab the Launchpad opens gets them
-// too (page.route covers one page only).
+// too (page.route covers one page only); then the Launchpad's and the
+// sidebar's own.
 async function mockShell(context: BrowserContext) {
+  await mockChatBoot(context);
   const json = (body: unknown) => (r: Route) => r.fulfill({ json: body });
-  await context.route("**/api/session", json({ email: "e2e@example.com" }));
-  await context.route("**/api/version", json({ build_id: "test" }));
-  await context.route("**/api/client-config", json({}));
-  await context.route("**/api/push/vapid-public-key", (r) =>
-    r.fulfill({ status: 501, json: { error: "not configured" } }),
-  );
-  await context.route("**/api/admin/settings", (r) => r.fulfill({ status: 403, body: "forbidden" }));
-  await context.route("**/api/agent-capacity", json({ total: 8, in_use: 0, available: 8 }));
   await context.route("**/api/me", json({ email: "e2e@example.com", role: "member" }));
-  await context.route("**/api/personas", json({ personas: ["assistant"], default: "assistant", user_personas: [] }));
-  await context.route("**/api/server-config", json({ lockdown_available: false, lockdown_only: false, lockdown_allowed_models: [] }));
-  await context.route("**/api/mcp-servers", json({ servers: [] }));
   await context.route("**/api/memories", json({ memories: [] }));
   await context.route("**/api/patrols", json({ patrols: [] }));
-  await context.route("**/api/conversations", json({ conversations: [] }));
-  await context.route("**/api/conversations?*", json({ conversations: [] }));
-  await context.route("**/api/conversations/order", json({ orders: {} }));
   await context.route("**/api/projects", json({ projects: [] }));
   await context.route("**/api/sidebar", json({ layout: null, workspace_default: null }));
+  await context.route("**/api/conversations/order", json({ orders: {} }));
 }
 
 // How far below the top bar's bottom edge the element's top is. (An id can
