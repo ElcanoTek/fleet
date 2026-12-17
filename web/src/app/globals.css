@@ -3887,10 +3887,12 @@ tr.sla-row-fail {
   font-size: 0.85rem;
   color: var(--color-text-muted);
 }
+/* A run's name wraps, all of it shown: the List view is where a name the
+   Week board clamps to two lines is read whole, on a touch screen too, where
+   a tooltip never shows (#2102 QA, FU-38). */
 .upcoming-run-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  min-width: 0;
+  overflow-wrap: anywhere;
   font-size: 0.9rem;
 }
 /* .upcoming-run-kind renders through shared/ui/StatusChip; only its phone
@@ -4372,6 +4374,20 @@ tr.sla-row-fail {
 }
 :root[data-theme="light"] .task-tag-chip-active {
   background: color-mix(in srgb, var(--chip) 30%, white);
+}
+/* A chip that shows all of its tag rather than cutting it short: the filter
+   bar's, which says what the board is filtered by, and a task summary's
+   (.task-summary-tag). A tooltip never shows on a touch screen, so these are
+   where a tag cut short on a row's chip is read whole (#2102 QA, FU-38). A
+   tag is one unbroken word (letters, digits, '-' and '.'), so it breaks
+   anywhere it has to. */
+.task-tag-chip-whole,
+.task-summary-tag {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: start;
+  line-height: 1.25;
 }
 /* The select and the chips it fills sit on one line until the chips need
    more room, at which point they wrap under it rather than squeezing the
@@ -7027,7 +7043,35 @@ select.mcp-server-picker__account-select {
   max-height: calc(100dvh - 16rem);
   min-height: 20rem;
 }
+/* The record's title names the task, with all of its title (up to 120
+   characters): it wraps rather than being cut short, since a tooltip never
+   shows on a touch screen (#2102 QA, FU-38). Its only neighbour is the close
+   button, in a row that does not wrap, so it may be narrower than its
+   longest word, which then breaks at the row's edge; the button keeps its
+   corner, level with the title's first line (WEB-UI-RULES, Heading rows). */
+.modal-log > .modal-header:has(> .modal-log-title) {
+  align-items: flex-start;
+  gap: 0.75rem;
+}
 .modal-log-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding-top: 0.25rem;
+  font-size: 1rem;
+  font-weight: 600;
+  line-height: 1.5;
+}
+/* The task's prompt card on its own, where no stored transcript leads with
+   it: first in the live view, and after "No transcript available". */
+.log-task-prompt {
+  margin-bottom: 0.6rem;
+}
+.table-empty + .log-task-prompt {
+  margin-bottom: 0;
+}
+/* The live view's title is ours ("Live activity") with its status chip, on
+   one line. */
+.live-activity-title {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -7068,6 +7112,32 @@ select.mcp-server-picker__account-select {
   display: inline-flex;
   align-items: center;
   min-height: 1.4rem;
+}
+/* A task's tags, each whole (.task-summary-tag, with the filter bar's chip
+   above), in the colours of the board's chips; not buttons here. */
+.task-summary-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.task-summary-tag {
+  min-width: 0;
+  padding: 0.18rem 0.5rem;
+  font-size: 0.7rem;
+  font-weight: 500;
+  border: 1px solid color-mix(in srgb, var(--chip) 38%, transparent);
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--chip) 12%, transparent);
+  color: color-mix(in srgb, var(--chip) 72%, white);
+}
+:root[data-theme="light"] .task-summary-tag {
+  border-color: color-mix(in srgb, var(--chip) 48%, white);
+  background: color-mix(in srgb, var(--chip) 14%, white);
+  color: color-mix(in srgb, var(--chip) 42%, #15110e);
 }
 
 /* Status + Resubmit/Download row. */
@@ -7451,6 +7521,20 @@ select.mcp-server-picker__account-select {
   white-space: nowrap;
   font-size: 0.78rem;
   color: var(--color-text-secondary);
+}
+/* An open step's row shows its tool's whole name and its whole summary. A
+   closed row cuts them short, the name with its tooltip, which a touch
+   screen never shows (#2102 QA, FU-38): the tap that opens the step is the
+   one that reads them. */
+.lt-step--open .lt-step-name,
+.lt-step--open .lt-step-summary {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.lt-step--open .lt-step-name {
+  flex-shrink: 1;
+  min-width: 0;
+  flex-wrap: wrap;
 }
 .lt-step-meta {
   flex: 0 0 auto;

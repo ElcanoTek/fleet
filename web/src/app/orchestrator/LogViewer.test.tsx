@@ -234,6 +234,20 @@ describe("LogViewer live run status", () => {
     },
   );
 
+  // The live view named its task's prompt only in its title's tooltip,
+  // which a touch screen never shows (#2102 QA, FU-38): the prompt is its
+  // first card now, as in the stored transcript.
+  it("shows the task's prompt as the live view's first card, not in a tooltip", () => {
+    render(<LogViewer task={LIVE} onClose={() => {}} />);
+    const body = screen.getByTestId("live-activity-body");
+    const prompt = within(body).getByTestId("log-task-prompt");
+    expect(prompt).toHaveTextContent(TASK.prompt!);
+    expect(body.firstElementChild?.contains(prompt)).toBe(true);
+    const title = screen.getByRole("heading", { level: 3 });
+    expect(title.getAttribute("title")).toBeNull();
+    expect(title.className).toBe("live-activity-title");
+  });
+
   // A failed run's task can become error, dead_lettered, or scheduled for a
   // retry: the chip cannot know which, and says failed in the error colour.
   it("shows a failed run in the header and the summary in the error colour", async () => {
@@ -429,10 +443,62 @@ describe("LogViewer task-detail modal", () => {
     mockSession(RICH_SESSION);
     render(<LogViewer task={DONE_TASK} onClose={() => {}} />);
     const summary = await screen.findByTestId("task-summary");
-    expect(summary).toHaveTextContent("11111111…");
+    expect(within(summary).getByTestId("summary-task-id")).toHaveTextContent(TASK_ID);
     expect(summary).toHaveTextContent("success");
     expect(summary).toHaveTextContent("junhao");
     expect(summary).toHaveTextContent(/9:00 AM · Sat, Sun/);
+    // No tags, no Tags row.
+    expect(within(summary).queryByTestId("summary-tags")).toBeNull();
+  });
+
+  // The row and the card cut a long tag, a long creator and the ID short,
+  // with the rest in a tooltip a touch screen never shows (#2102 QA, FU-38):
+  // the summary is where they are read whole, as text and with no tooltip.
+  it("lists every tag, the whole creator and the whole ID in the summary", async () => {
+    mockSession(RICH_SESSION);
+    const longTag = "weekly-pacing-summary-for-every-emea-and-apac-client-account";
+    const creator = "someone.with.a.long.address@subsidiary.example-corporation.com";
+    render(
+      <LogViewer task={{ ...DONE_TASK, created_by_username: creator, tags: ["finance", longTag] }} onClose={() => {}} />,
+    );
+    const summary = await screen.findByTestId("task-summary");
+    const tags = within(summary).getByTestId("summary-tags");
+    expect(tags.tagName).toBe("UL");
+    const items = within(tags).getAllByRole("listitem");
+    expect(items.map((li) => li.textContent)).toEqual(["finance", longTag]);
+    for (const li of items) {
+      expect(li.className).toBe("task-summary-tag");
+      expect(li.getAttribute("title")).toBeNull();
+      expect(li.querySelector(".truncate")).toBeNull();
+      // The board's chip colour for the same tag.
+      expect(li.style.getPropertyValue("--chip")).not.toBe("");
+    }
+    // Under its own label.
+    expect(tags.closest(".task-summary-item")?.querySelector(".task-summary-label")?.textContent).toBe("Tags");
+    expect(within(summary).getByTestId("summary-created-by")).toHaveTextContent(creator);
+    const id = within(summary).getByTestId("summary-task-id");
+    expect(id.textContent).toBe(TASK_ID);
+    expect(id.getAttribute("title")).toBeNull();
+  });
+
+  it("titles the record with all of the task's title", async () => {
+    mockSession(RICH_SESSION);
+    const title = "Quarterly margin review for every Southern Cone advertiser, their agencies and the regional finance team in Buenos Aires";
+    expect(title).toHaveLength(120);
+    render(<LogViewer task={{ ...DONE_TASK, title }} onClose={() => {}} />);
+    const heading = await screen.findByRole("heading", { level: 3, name: `Task: ${title}` });
+    expect(heading.className).toBe("modal-log-title");
+  });
+
+  it("shows the task's prompt in a record with no transcript", async () => {
+    mockSession({ id: "sess", messages: [] } as unknown as LogSession);
+    taskLogs.mockReset();
+    taskLogs.mockRejectedValue(new OrchestratorError("Logs not found for this task", 404));
+    render(<LogViewer task={DONE_TASK} onClose={() => {}} />);
+    expect(await screen.findByText("No transcript available for this task.")).toBeTruthy();
+    const prompt = screen.getByTestId("log-task-prompt");
+    expect(prompt).toHaveTextContent("Task prompt");
+    expect(prompt).toHaveTextContent(DONE_TASK.prompt!);
   });
 
   it("says a stopped schedule stopped, and why", async () => {

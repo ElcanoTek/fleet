@@ -140,8 +140,10 @@ the task's name, the row's first line, and press `Enter`.
 Where the list is too narrow for its table (on a phone or a tablet, in a
 small window, or beside a wide sidebar), each task is a card instead, with
 the same buttons. A card leaves out when the task was created and by whom;
-the task's summary shows both. In the table, a creator's name may be cut
-short; open the task to read all of it in its summary.
+the task's summary shows both. A creator's name may be cut short in the
+table, and a long tag on its chip; open the task to read both in full in its
+summary, which also lists the task's tags and its whole ID. A tag you filter
+by shows in full in the filter bar.
 
 A repeating task that runs at a set time of day names the time zone it runs in
 under its schedule — for example **🔄 9:00 AM · Mon–Fri** with
@@ -540,12 +542,14 @@ start page, so open the task from the board from there.
 The transcript reads as a timeline. Each tool call is one row with its result
 folded in. The row shows a step number, an icon and colour for the kind of tool
 (Python, shell, files, email, outbound send, audit, plan, other connectors),
-a one-line summary, and Done or Failed. Click a row to open it. Python and
+a one-line summary, and Done or Failed. Click a row to open it; an open row
+shows the tool's whole name and summary. Python and
 shell steps show their code highlighted and their output as terminal text.
 Other tools show their arguments as labelled rows and their result as
 formatted JSON. A failed step shows its error line even when it is closed. Long code
 and output show their first lines with **Show all**. The task prompt is clipped
-behind **Show full prompt**. The runtime's own notes appear as slim rows between
+behind **Show full prompt**; a task that has not run yet has no transcript and
+shows its prompt the same way. The runtime's own notes appear as slim rows between
 steps: a context checkpoint, history compacted, older tool results trimmed
 (their long output shortened to a preview so the run resends less), or context
 budget raised (the run fetched data again that was trimmed or summarized
@@ -558,7 +562,7 @@ filter chips (**Errors**, each tool, each model) narrow the timeline, and
 **Expand all** / **Collapse all** open or close every step.
 
 For a **running** task the same view attaches live, streaming each step as it
-happens, in the same step rows. When the run maintains a plan,
+happens, in the same step rows, under the task's prompt. When the run maintains a plan,
 the live view shows it as a checklist ticking from to-do to done. A **Stop run**
 button is there if a live run needs halting; the record will note who stopped it.
 When the run ends, the status beside the view's title and in the task's summary

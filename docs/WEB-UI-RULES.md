@@ -192,9 +192,10 @@ controls, every control stays in view:
   anywhere it has to (`overflow-wrap: anywhere`); a creator wraps anywhere
   and is cut short past two lines (one line cut an everyday address short up
   to 1366px), with all of it in its tooltip and in the task's summary; a tag
-  chip cuts its tag short with an ellipsis (on a span inside it: the chip is
-  a flex box, where `text-overflow` does not reach its text) and holds it in
-  its tooltip.
+  chip on a row or a card cuts its tag short with an ellipsis (on a span
+  inside it: the chip is a flex box, where `text-overflow` does not reach its
+  text) and holds it in its tooltip, and the task's summary lists every tag
+  whole (below).
 - Our own words wrap between words, never inside one, and never cut: a
   status or an SLA pill wraps (a status shown as its name, in English, after
   an underscore; an SLA ratio around its slash, each number kept with its
@@ -219,6 +220,37 @@ controls, every control stays in view:
   query on the list, not the window, since a wide sidebar narrows it too):
   on a phone or a tablet, at 1024px with the sidebar open, at 1280px with it
   at its widest.
+
+### A value cut short
+
+Added after the #2102 QA round (follow-up FU-38). A tooltip (`title`) needs
+a pointer that hovers, and a touch screen never shows one. Background tasks'
+tag chips cut a long tag short with the rest in a tooltip, and so did the
+filter bar's chip once the tag was the board's filter; the task's summary did
+not list its tags, so on a phone a 60-character tag could not be read at all.
+A value cut short with its whole text in a tooltip also shows all of it
+without one: in full elsewhere on the same screen, in the details one tap
+away, or it stops being cut short.
+
+- Background tasks: a task's summary lists its tags (each whole, in its
+  chip's colour), its whole creator and its whole ID; the filter bar's chip
+  shows a tag whole, wrapping; a record's title shows the task's whole title
+  and wraps; the live view, and a record with no transcript, show the task's
+  prompt as their first card (the title's tooltip held it); an open step's
+  row shows its tool's whole name and summary; and Upcoming's List view
+  shows each run's whole name, which the Week board clamps to two lines.
+- Elsewhere a value that had only its tooltip now wraps: a project's name in
+  its home's heading (the sidebar's row cuts it short and opens it), an
+  attachment's name in the composer, an address in a recipient picker, a
+  task's owner in the Task sweep, and an image's name in an admin's view of
+  a chat.
+- `web/src/app/cutShortValues.test.ts` (below) lists every element cut short
+  under a tooltip with where a touch screen shows its whole value. Its "not
+  yet" entries are what is left: a chat's title (the sidebar, the chat's
+  header and the dashboard cut it short, and only its owner's rename field
+  holds it whole), a queued message, and an account group's, an account's
+  and an MCP catalog chip's names, whose tooltips hold a reason rather than
+  the name.
 
 ### Clickable rows and cards
 
@@ -627,6 +659,21 @@ see a class list built over several lines or an inline style;
   time across the width where the list turns into cards and the one where a
   status may wrap; and checks that a status and a zone that may wrap have the
   accessible name, and copy with a real Ctrl+C, as one word.
+- `web/src/app/cutShortValues.test.ts`: reads the source. Every element cut
+  short (`truncate`, `text-ellipsis`, `line-clamp-*`, or a class whose rule
+  in `globals.css` sets `text-overflow: ellipsis` or a line clamp) that
+  carries a `title`, or sits in an element that does, is listed in its
+  `ALLOWED` map per file and tag, with where a touch screen shows the whole
+  value ("shown:"), why there is no value to show ("not a value:"), or that
+  there is none yet ("not yet:"); it is compared exactly. It does not see a
+  class list built outside the `className` attribute, a title in a spread, a
+  value cut short in code (`id.slice(0, 8)`), or one with no tooltip at all.
+  `web/e2e/mocked/task-tags-readable.spec.ts`: Background tasks at 320 and
+  390px with touch, in English, Spanish and Portuguese, with a 60-character
+  tag, a long creator and a 120-character title: by tapping alone, the
+  task's summary shows every tag, the creator and the ID whole and in view,
+  the record's title shows the whole title, a record with no transcript
+  shows the prompt, and the filter bar's chip shows the tag whole.
 - `web/src/app/radioGroups.test.ts`: every `role="radio"` has the shared
   radio-group keys and Tab stop.
 - `web/src/app/clickableRows.test.ts`: no element in fleet's source wears

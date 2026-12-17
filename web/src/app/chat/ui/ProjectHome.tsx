@@ -682,7 +682,14 @@ export function ProjectHome({
               name="briefcase"
               className="size-5 shrink-0 text-[var(--color-accent)]"
             />
-            <h1 className="min-w-0 flex-1 basis-[9rem] truncate text-[1.35rem] font-semibold text-[var(--color-text-primary)] sm:flex-initial sm:basis-auto">
+            {/* The whole name, wrapping: the sidebar's project row cuts it
+                short and opens this page to read it, on a touch screen too,
+                where its tooltip never shows (#2102 QA, FU-38). Its own
+                width first (flex-auto), so a name too long for the rest of
+                the line takes a line of its own rather than a narrow column
+                beside the pill; a value heading, max-w-full, so only a word
+                wider than the row breaks (WEB-UI-RULES, Heading rows). */}
+            <h1 className="max-w-full flex-auto text-[1.35rem] font-semibold text-[var(--color-text-primary)] sm:flex-initial">
               {project.name}
             </h1>
             {project.pinned ? (

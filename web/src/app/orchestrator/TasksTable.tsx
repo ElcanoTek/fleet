@@ -360,19 +360,21 @@ export function TasksTable({
                 ))}
               </NativeSelect>
               {filters.tags.length > 0 ? (
+                // A tag the board is filtered by shows all of itself: this is
+                // where a tag cut short on a row's chip is read in full once
+                // it is picked, on a phone too, where a tooltip never shows.
                 <span className="tag-filter-chips" data-testid="tag-filter-chips">
                   {filters.tags.map((tag) => (
                     <button
                       key={tag}
                       type="button"
-                      className="task-tag-chip task-tag-chip-active"
+                      className="task-tag-chip task-tag-chip-active task-tag-chip-whole"
                       style={labelChipStyle(tag)}
                       aria-label={tr("Stop filtering by tag {0}", [tag])}
-                      title={tag}
                       onClick={() => toggleTag(tag)}
                     >
-                      <span className="truncate">{tag}</span>
-                      <Icon name="close" className="size-3" />
+                      <span className="min-w-0">{tag}</span>
+                      <Icon name="close" className="size-3 shrink-0" />
                     </button>
                   ))}
                 </span>
@@ -882,7 +884,10 @@ function TaskTagChips({
         return (
           // A chip shows at most 12rem of its tag, cut short with an ellipsis
           // (on the span: the chip is a flex box, where text-overflow does
-          // not reach its text); the title holds all of it.
+          // not reach its text); the title holds all of it for a pointer.
+          // A touch screen shows no tooltip: there the task's summary (the
+          // task's name opens it) lists every tag whole, and so does the
+          // filter bar's chip once this one is pressed.
           <button
             key={tag}
             type="button"

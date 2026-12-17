@@ -119,11 +119,11 @@ export function RecipientPicker({
               key={email}
               className="inline-flex max-w-full items-center gap-1 rounded-full border border-[var(--color-accent)] bg-[var(--color-surface-2)] py-0.5 pl-2.5 pr-1 text-[0.78rem] text-[var(--color-text-primary)]"
             >
-              <span className="truncate">{email}</span>
+              <span className="min-w-0 [overflow-wrap:anywhere]">{email}</span>
               <button
                 type="button"
                 aria-label={tr("Remove {0}", [email])}
-                className="inline-flex size-5 items-center justify-center rounded-full text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)]"
+                className="inline-flex size-5 shrink-0 items-center justify-center rounded-full text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)]"
                 onClick={() => set(chosen.filter((e) => e !== email))}
               >
                 <Icon name="close" className="size-3" />
@@ -193,7 +193,7 @@ export function RecipientPicker({
                 onClick={() => add(email)}
               >
                 <Icon name="plus" className="size-3 shrink-0" />
-                <span className="truncate">{email}</span>
+                <span className="min-w-0 [overflow-wrap:anywhere]">{email}</span>
               </button>
             ))}
             {suggestions.length > SUGGESTIONS_SHOWN ? (
