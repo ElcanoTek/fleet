@@ -18,12 +18,15 @@ import (
 	"github.com/ElcanoTek/fleet/internal/mcp"
 	"github.com/ElcanoTek/fleet/internal/safe"
 	"github.com/ElcanoTek/fleet/internal/store"
+	"github.com/ElcanoTek/fleet/internal/tools"
 )
 
 const (
-	approvalAlertTimeout       = 30 * time.Second
-	approvalAlertTitleMaxRunes = 120
-	approvalAlertPruneLimit    = 256
+	approvalAlertPerRuleTimeout = 15 * time.Second
+	approvalAlertMinTotalBudget = 30 * time.Second
+	approvalAlertMaxTotalBudget = 60 * time.Second
+	approvalAlertTitleMaxRunes  = 120
+	approvalAlertPruneLimit     = 256
 )
 
 // ApprovalAlertContext is the template data passed to manifest approval_alerts[]
@@ -35,6 +38,8 @@ const (
 type ApprovalAlertContext struct {
 	UserEmail         string
 	OwnerEmail        string
+	RecipientEmail    string
+	Participants      string
 	ConversationID    string
 	ConversationTitle string
 	ChatURL           string
@@ -170,6 +175,7 @@ func (s *Server) fireApprovalAlerts(approval *store.Approval, ownerEmail, convTi
 	if strings.TrimSpace(ownerEmail) == "" {
 		ownerEmail = approval.UserEmail
 	}
+	var roster []string
 	if s.store != nil && approval.ConversationID != "" {
 		// Best-effort refresh of the conversation title if it was updated after
 		// turn start (e.g. auto-titled on the first message).
@@ -178,10 +184,16 @@ func (s *Server) fireApprovalAlerts(approval *store.Approval, ownerEmail, convTi
 				convTitle = conv.Title
 			}
 		}
+		if members, err := s.store.ListMultiplayerRoster(context.Background(), ownerEmail, approval.ConversationID); err == nil && len(members) > 0 {
+			roster = members
+		}
 	}
+	participants := mergeAlertParticipants(ownerEmail, approval.UserEmail, roster)
 	alertCtx := ApprovalAlertContext{
 		UserEmail:         approval.UserEmail,
 		OwnerEmail:        ownerEmail,
+		RecipientEmail:    approval.UserEmail,
+		Participants:      strings.Join(participants, ", "),
 		ConversationID:    approval.ConversationID,
 		ConversationTitle: formatApprovalAlertTitle(convTitle),
 		ChatURL:           s.approvalAlertChatURL(approval.ConversationID),
@@ -191,19 +203,68 @@ func (s *Server) fireApprovalAlerts(approval *store.Approval, ownerEmail, convTi
 		AppName:           s.approvalAlertAppName(),
 	}
 	rules := append([]clientconfig.ApprovalAlertRule(nil), s.clientConfig.ApprovalAlerts...)
+	totalBudget := time.Duration(len(rules)) * approvalAlertPerRuleTimeout
+	if totalBudget < approvalAlertMinTotalBudget {
+		totalBudget = approvalAlertMinTotalBudget
+	}
+	if totalBudget > approvalAlertMaxTotalBudget {
+		totalBudget = approvalAlertMaxTotalBudget
+	}
 	send := func() {
-		ctx, cancel := context.WithTimeout(detachedCtx(alertCtx.UserEmail, alertCtx.ConversationID, ""), approvalAlertTimeout)
+		ctx, cancel := context.WithTimeout(detachedCtx(alertCtx.UserEmail, alertCtx.ConversationID, ""), totalBudget)
 		defer cancel()
-		s.dispatchApprovalAlerts(ctx, rules, alertCtx)
+		s.dispatchApprovalAlerts(ctx, rules, alertCtx, participants)
 	}
 	s.background.Go("httpapi.approval_alert", send)
+}
+
+func mergeAlertParticipants(ownerEmail, actorEmail string, roster []string) []string {
+	seen := make(map[string]bool, len(roster)+2)
+	out := make([]string, 0, len(roster)+2)
+	add := func(email string) {
+		e := strings.TrimSpace(email)
+		if e == "" {
+			return
+		}
+		key := strings.ToLower(e)
+		if seen[key] {
+			return
+		}
+		seen[key] = true
+		out = append(out, e)
+	}
+	add(ownerEmail)
+	add(actorEmail)
+	for _, m := range roster {
+		add(m)
+	}
+	return out
+}
+
+func recipientsForAlertRule(rule clientconfig.ApprovalAlertRule, data ApprovalAlertContext, participants []string) (recipients []string, channelOnce bool) {
+	switch rule.EffectiveAudience() {
+	case clientconfig.ApprovalAlertAudienceOnce:
+		return []string{data.UserEmail}, true
+	case clientconfig.ApprovalAlertAudienceOwner:
+		if strings.TrimSpace(data.OwnerEmail) != "" {
+			return []string{data.OwnerEmail}, false
+		}
+		return []string{data.UserEmail}, false
+	case clientconfig.ApprovalAlertAudienceParticipants:
+		if len(participants) > 0 {
+			return participants, false
+		}
+		return mergeAlertParticipants(data.OwnerEmail, data.UserEmail, nil), false
+	default:
+		return []string{data.UserEmail}, false
+	}
 }
 
 func (s *Server) approvalAlertEnvLookup(key string) string {
 	if s.approvalAlertEnv != nil {
 		return s.approvalAlertEnv(key)
 	}
-	return envreg.Get(key)
+	return envreg.Unregistered(key)
 }
 
 func (s *Server) bundleDeclaresMCPServer(name string) bool {
@@ -230,8 +291,9 @@ func catalogHasServer(catalog []mcp.ServerTool, regServer string) bool {
 // dispatchApprovalAlerts evaluates rules in manifest order, calling each
 // eligible rule's MCP tool directly via the host-side broker or the user's
 // remote MCP overlay. Errors are logged and never propagate to approval staging.
-func (s *Server) dispatchApprovalAlerts(ctx context.Context, rules []clientconfig.ApprovalAlertRule, data ApprovalAlertContext) {
+func (s *Server) dispatchApprovalAlerts(ctx context.Context, rules []clientconfig.ApprovalAlertRule, data ApprovalAlertContext, participants []string) {
 	log := logging.From(ctx)
+	handledRecipients := map[string]bool{}
 	for i := range rules {
 		rule := rules[i]
 		if !rule.IsEnabled() {
@@ -241,59 +303,80 @@ func (s *Server) dispatchApprovalAlerts(ctx context.Context, rules []clientconfi
 			continue
 		}
 
+		recipients, channelOnce := recipientsForAlertRule(rule, data, participants)
 		cooldown := rule.EffectiveCooldown()
-		key := approvalAlertKey(rule.Name, data.UserEmail, data.ConversationID)
-		allowed, token := s.approvalAlertCooldown.reserve(key, cooldown)
-		if !allowed {
-			// A stop_on_success rule that already fired within the cooldown
-			// window must still stop fallback rules so a multi-card batch does
-			// not spill over into a secondary channel.
-			if rule.StopOnSuccess {
-				return
+		for _, recipient := range recipients {
+			recipientKey := strings.ToLower(strings.TrimSpace(recipient))
+			if !channelOnce && handledRecipients[recipientKey] {
+				continue
 			}
-			continue
-		}
+			cooldownTarget := recipient
+			if channelOnce {
+				cooldownTarget = "*"
+			}
+			key := approvalAlertKey(rule.Name, cooldownTarget, data.ConversationID)
+			allowed, token := s.approvalAlertCooldown.reserve(key, cooldown)
+			if !allowed {
+				// A stop_on_success rule that already fired within the cooldown
+				// window must still stop fallback rules so a multi-card batch does
+				// not spill over into a secondary channel.
+				if rule.StopOnSuccess {
+					if channelOnce {
+						return
+					}
+					handledRecipients[recipientKey] = true
+				}
+				continue
+			}
 
-		renderedArgs, err := renderApprovalAlertArgs(rule.Args, data)
-		if err != nil {
-			s.approvalAlertCooldown.release(key, token)
-			log.Error("approval alert: template render failed",
-				"rule", safe.LogSafe(rule.Name),
-				"conv_id", safe.LogSafe(data.ConversationID),
-				"approval_id", safe.LogSafe(data.ApprovalID),
-				"err", safe.LogSafe(err.Error()))
-			continue
-		}
+			deliveryData := data
+			deliveryData.RecipientEmail = recipient
+			renderedArgs, err := renderApprovalAlertArgs(rule.Args, deliveryData)
+			if err != nil {
+				s.approvalAlertCooldown.release(key, token)
+				log.Error("approval alert: template render failed",
+					"rule", safe.LogSafe(rule.Name),
+					"conv_id", safe.LogSafe(data.ConversationID),
+					"approval_id", safe.LogSafe(data.ApprovalID),
+					"err", safe.LogSafe(err.Error()))
+				continue
+			}
 
-		sent, skipped, err := s.sendApprovalAlertViaMCP(ctx, rule, data.UserEmail, renderedArgs)
-		if err != nil {
-			s.approvalAlertCooldown.release(key, token)
-			log.Warn("approval alert: MCP call failed",
+			ruleCtx, ruleCancel := context.WithTimeout(ctx, approvalAlertPerRuleTimeout)
+			sent, skipped, err := s.sendApprovalAlertViaMCP(ruleCtx, rule, recipient, renderedArgs)
+			ruleCancel()
+			if err != nil {
+				s.approvalAlertCooldown.release(key, token)
+				log.Warn("approval alert: MCP call failed",
+					"rule", safe.LogSafe(rule.Name),
+					"server", safe.LogSafe(rule.Server),
+					"tool", safe.LogSafe(rule.Tool),
+					"conv_id", safe.LogSafe(data.ConversationID),
+					"approval_id", safe.LogSafe(data.ApprovalID),
+					"err", safe.LogSafe(agentcore.RedactSecrets(err.Error())))
+				continue
+			}
+			if skipped || !sent {
+				s.approvalAlertCooldown.release(key, token)
+				log.Debug("approval alert: target MCP server not active; skipping rule",
+					"rule", safe.LogSafe(rule.Name),
+					"server", safe.LogSafe(rule.Server),
+					"conv_id", safe.LogSafe(data.ConversationID))
+				continue
+			}
+
+			log.Info("approval alert: sent",
 				"rule", safe.LogSafe(rule.Name),
 				"server", safe.LogSafe(rule.Server),
 				"tool", safe.LogSafe(rule.Tool),
 				"conv_id", safe.LogSafe(data.ConversationID),
-				"approval_id", safe.LogSafe(data.ApprovalID),
-				"err", safe.LogSafe(agentcore.RedactSecrets(err.Error())))
-			continue
-		}
-		if skipped || !sent {
-			s.approvalAlertCooldown.release(key, token)
-			log.Debug("approval alert: target MCP server not active; skipping rule",
-				"rule", safe.LogSafe(rule.Name),
-				"server", safe.LogSafe(rule.Server),
-				"conv_id", safe.LogSafe(data.ConversationID))
-			continue
-		}
-
-		log.Info("approval alert: sent",
-			"rule", safe.LogSafe(rule.Name),
-			"server", safe.LogSafe(rule.Server),
-			"tool", safe.LogSafe(rule.Tool),
-			"conv_id", safe.LogSafe(data.ConversationID),
-			"approval_id", safe.LogSafe(data.ApprovalID))
-		if rule.StopOnSuccess {
-			return
+				"approval_id", safe.LogSafe(data.ApprovalID))
+			if rule.StopOnSuccess {
+				if channelOnce {
+					return
+				}
+				handledRecipients[recipientKey] = true
+			}
 		}
 	}
 }
@@ -318,12 +401,35 @@ func (s *Server) sendApprovalAlertViaMCP(
 		if s.agent == nil {
 			return false, true, nil
 		}
-		broker := s.agent.MCPBroker()
-		if broker == nil {
-			return false, true, nil
-		}
 		regServer := agentcore.RegisteredMCPName(rule.Server, rule.Account)
-		if !catalogHasServer(s.agent.MCPCatalog(), regServer) {
+		broker := s.agent.MCPBroker()
+		catalog := s.agent.MCPCatalog()
+		var release func()
+		// Open a selection-specific scope when a named account is requested (or
+		// whenever the engine supplies one) so named seats are registered
+		// instead of silently skipped on the default-seat catalog.
+		if rule.Account != "" {
+			scope, err := s.agent.OpenApprovalMCPScope(ctx, agentcore.MCPSelection{{
+				Server:  rule.Server,
+				Account: rule.Account,
+			}}, "", agentcore.NewMCPUserIdentity(userEmail))
+			if err != nil {
+				return false, false, err
+			}
+			if scope != nil {
+				broker = scope.Broker
+				catalog = scope.Catalog
+				release = func() {
+					closeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), approvalScopeCloseTimeout)
+					defer cancel()
+					_ = scope.Close(closeCtx)
+				}
+			}
+		}
+		if release != nil {
+			defer release()
+		}
+		if broker == nil || !catalogHasServer(catalog, regServer) {
 			return false, true, nil
 		}
 		text, isErr, callErr := broker.CallMCP(ctx, regServer, rule.Tool, args)
@@ -336,39 +442,35 @@ func (s *Server) sendApprovalAlertViaMCP(
 		return true, false, nil
 
 	case clientconfig.ApprovalAlertSourceRemote:
-		if s.remoteMCP == nil || !s.remoteMCP.Enabled() || strings.TrimSpace(userEmail) == "" {
+		if s.agent == nil || strings.TrimSpace(userEmail) == "" {
 			return false, true, nil
 		}
-		var accounts map[string]string
-		if rule.Account != "" {
-			accounts = map[string]string{rule.Server: rule.Account}
-		}
-		sel := agent.RemoteMCPEnabledOnly([]string{rule.Server}, accounts)
-		ov, err := agent.BuildRemoteMCPOverlay(ctx, s.remoteMCP, userEmail, nil, sel)
+		// Route remote alerts through the engine's broker-owned remote scope
+		// boundary (AGENTS.md: credentials stay out-of-process in the broker,
+		// never executed in-process on the HTTP server).
+		ov, err := s.agent.OpenApprovalRemoteMCPScope(ctx, userEmail, rule.Server, rule.Account, tools.HostEgress{})
 		if err != nil {
 			return false, false, err
 		}
-		if ov == nil || !ov.Active() || ov.Client == nil {
+		if ov == nil || !ov.Active() {
 			return false, true, nil
 		}
 		defer ov.Close()
 
+		broker := ov.CallBroker()
+		if broker == nil {
+			return false, true, nil
+		}
 		regName := findRemoteAlertServer(ov, rule.Server, rule.Account)
 		if regName == "" {
 			return false, true, nil
 		}
-		res, err := ov.Client.CallToolOn(ctx, regName, rule.Tool, args)
-		if err != nil {
-			return false, false, err
+		text, isErr, callErr := broker.CallMCP(ctx, regName, rule.Tool, args)
+		if callErr != nil {
+			return false, false, callErr
 		}
-		if res != nil && res.IsError {
-			var parts []string
-			for _, b := range res.Content {
-				if t := strings.TrimSpace(b.Text); t != "" {
-					parts = append(parts, t)
-				}
-			}
-			return false, false, fmt.Errorf("tool returned error: %s", strings.Join(parts, "; "))
+		if isErr {
+			return false, false, fmt.Errorf("tool returned error: %s", strings.TrimSpace(text))
 		}
 		return true, false, nil
 

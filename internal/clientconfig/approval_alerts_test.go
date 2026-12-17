@@ -84,6 +84,51 @@ approval_alerts:
 	}
 }
 
+func TestApprovalAlertsSurviveScrubConnectorRuntimeDefinitions(t *testing.T) {
+	t.Setenv("SCRUB_ALERT_GATE", "on")
+	armEnvFile(t, "")
+	dir := writeManifest(t, `
+mcp_servers:
+  - name: ses_outbound
+    display_name: "Email"
+    description: "Outbound email."
+    command: python3
+    args: ["mcp/ses_sender.py"]
+    enabled_env: ["SCRUB_ALERT_GATE"]
+    tools:
+      - send_email
+approval_alerts:
+  - name: auto-email
+    enabled_env: ["SCRUB_ALERT_GATE"]
+    server: ses_outbound
+    tool: send_email
+    args:
+      to_email: "{{.UserEmail}}"
+  - name: auto-slack
+    server: slack
+    tool: slack_send_message
+    args:
+      message: "hi"
+`)
+	b, err := Load(dir)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	// Simulate production startup scrubbing connector definitions & parent env.
+	b.ScrubConnectorRuntimeDefinitions()
+	t.Setenv("SCRUB_ALERT_GATE", "")
+
+	if b.ApprovalAlerts[0].EffectiveSource() != ApprovalAlertSourceBundle {
+		t.Errorf("auto-email source after scrub = %q, want bundle", b.ApprovalAlerts[0].EffectiveSource())
+	}
+	if !b.ApprovalAlerts[0].EnvGateSatisfied(func(string) string { return "" }) {
+		t.Errorf("auto-email EnvGateSatisfied after scrub = false, want true (pinned before scrub)")
+	}
+	if b.ApprovalAlerts[1].EffectiveSource() != ApprovalAlertSourceRemote {
+		t.Errorf("auto-slack source after scrub = %q, want remote", b.ApprovalAlerts[1].EffectiveSource())
+	}
+}
+
 func TestApprovalAlertsValidationErrors(t *testing.T) {
 	cases := []struct {
 		name     string

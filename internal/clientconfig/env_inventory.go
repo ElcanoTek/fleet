@@ -4,6 +4,8 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+
+	"github.com/ElcanoTek/fleet/internal/config/envreg"
 )
 
 // EnvVarNames returns every process-env var name the manifest references —
@@ -231,6 +233,7 @@ func (b *Bundle) ScrubConnectorRuntimeDefinitions() {
 	if !b.connectorMetaPinned {
 		b.PinConnectorMetadata()
 	}
+	b.pinApprovalAlertEnvGates(envreg.Unregistered)
 	for i := range b.MCPCatalog {
 		b.MCPCatalog[i] = ServerDef{}
 	}

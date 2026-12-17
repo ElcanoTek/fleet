@@ -23,6 +23,21 @@ const (
 	ApprovalAlertSourceRemote = "remote"
 )
 
+// ApprovalAlertAudience constants control who an approval_alerts[] rule alerts
+// when a blocking approval card is staged (including in Multiplayer chats).
+const (
+	// ApprovalAlertAudienceActor alerts only the user whose turn staged the card.
+	ApprovalAlertAudienceActor = "actor"
+	// ApprovalAlertAudienceOwner alerts only the conversation owner.
+	ApprovalAlertAudienceOwner = "owner"
+	// ApprovalAlertAudienceParticipants alerts the conversation owner and every
+	// active Multiplayer participant (deduplicated; identical to actor in 1:1 chats).
+	ApprovalAlertAudienceParticipants = "participants"
+	// ApprovalAlertAudienceOnce fires once per conversation cooldown window
+	// regardless of participant count — suited to shared team channels (e.g. Slack).
+	ApprovalAlertAudienceOnce = "once"
+)
+
 // ApprovalAlertRule declares one deterministic, direct-MCP alert fired by fleet
 // whenever a blocking approval card is staged for a user (docs/APPROVAL-ALERTS.md).
 //
@@ -62,11 +77,21 @@ type ApprovalAlertRule struct {
 	// StopOnSuccess stops evaluating subsequent rules once this rule delivers
 	// successfully — useful for "Slack first, fall back to email" chains.
 	StopOnSuccess bool `yaml:"stop_on_success"`
+	// Audience controls who is alerted when a card is staged: "actor" (default),
+	// "owner", "participants" (owner + all Multiplayer participants), or "once"
+	// (single delivery per cooldown window, ideal for a shared Slack channel).
+	Audience string `yaml:"audience"`
 	// Args is the tool argument map passed to Server/Tool. String values (at
 	// top level or inside nested maps/slices) are rendered as Go text/templates
 	// against the approval alert context; booleans, numbers, and other scalar
 	// values are passed through with their native JSON types.
 	Args map[string]any `yaml:"args"`
+
+	// envGatePinned caches EnvGateSatisfied before
+	// Bundle.ScrubConnectorRuntimeDefinitions strips connector env vars from
+	// the parent process environment (so an enabled_env reusing a connector
+	// credential stays accurate in production). Nil until pinned.
+	envGatePinned *bool
 }
 
 // IsEnabled reports whether the rule is statically enabled (nil defaults true).
@@ -83,6 +108,16 @@ func (r ApprovalAlertRule) EffectiveSource() string {
 	return s
 }
 
+// EffectiveAudience returns the normalized audience ("actor", "owner",
+// "participants", or "once"). Empty defaults to "actor".
+func (r ApprovalAlertRule) EffectiveAudience() string {
+	a := strings.ToLower(strings.TrimSpace(r.Audience))
+	if a == "" {
+		return ApprovalAlertAudienceActor
+	}
+	return a
+}
+
 // EffectiveCooldown returns the per-(rule, user, conversation) cooldown window.
 func (r ApprovalAlertRule) EffectiveCooldown() time.Duration {
 	if r.CooldownSeconds == nil {
@@ -95,14 +130,31 @@ func (r ApprovalAlertRule) EffectiveCooldown() time.Duration {
 }
 
 // EnvGateSatisfied reports whether every env var named in EnabledEnv is set
-// and non-empty according to lookup.
+// and non-empty according to lookup. When PinApprovalAlertEnvGates has already
+// snapshotted the gate prior to parent env scrubbing, the pinned verdict wins.
 func (r ApprovalAlertRule) EnvGateSatisfied(lookup func(string) string) bool {
+	if r.envGatePinned != nil {
+		return *r.envGatePinned
+	}
 	for _, k := range r.EnabledEnv {
 		if strings.TrimSpace(lookup(strings.TrimSpace(k))) == "" {
 			return false
 		}
 	}
 	return true
+}
+
+// pinApprovalAlertEnvGates snapshots each rule's enabled_env verdict while
+// connector env vars are still present in the parent process environment.
+func (b *Bundle) pinApprovalAlertEnvGates(lookup func(string) string) {
+	for i := range b.ApprovalAlerts {
+		r := &b.ApprovalAlerts[i]
+		if len(r.EnabledEnv) == 0 || r.envGatePinned != nil {
+			continue
+		}
+		ok := r.EnvGateSatisfied(lookup)
+		r.envGatePinned = &ok
+	}
 }
 
 // validateApprovalAlerts checks every approval_alerts[] rule at bundle load
@@ -148,6 +200,16 @@ func (b *Bundle) validateApprovalAlerts() error {
 			return fmt.Errorf("approval_alerts[%q]: unknown source %q (want auto|bundle|remote)", r.Name, r.Source)
 		}
 
+		aud := strings.ToLower(strings.TrimSpace(r.Audience))
+		switch aud {
+		case "", ApprovalAlertAudienceActor:
+			r.Audience = ApprovalAlertAudienceActor
+		case ApprovalAlertAudienceOwner, ApprovalAlertAudienceParticipants, ApprovalAlertAudienceOnce:
+			r.Audience = aud
+		default:
+			return fmt.Errorf("approval_alerts[%q]: unknown audience %q (want actor|owner|participants|once)", r.Name, r.Audience)
+		}
+
 		if r.CooldownSeconds != nil && *r.CooldownSeconds < 0 {
 			return fmt.Errorf("approval_alerts[%q]: cooldown_seconds must not be negative (got %d)", r.Name, *r.CooldownSeconds)
 		}
@@ -164,10 +226,20 @@ func (b *Bundle) validateApprovalAlerts() error {
 		}
 
 		srv, inBundle := bundleServers[r.Server]
+		if r.Source == ApprovalAlertSourceAuto {
+			// Resolve auto while MCPCatalog is intact so production parent-side
+			// ScrubConnectorRuntimeDefinitions (which nils MCPCatalog) cannot
+			// misroute a bundle connector like ses_outbound as remote.
+			if inBundle {
+				r.Source = ApprovalAlertSourceBundle
+			} else {
+				r.Source = ApprovalAlertSourceRemote
+			}
+		}
 		if r.Source == ApprovalAlertSourceBundle && !inBundle {
 			return fmt.Errorf("approval_alerts[%q]: source is %q but server %q is not declared in mcp_servers", r.Name, ApprovalAlertSourceBundle, r.Server)
 		}
-		if (r.Source == ApprovalAlertSourceBundle || (r.Source == ApprovalAlertSourceAuto && inBundle)) && srv != nil && len(srv.Tools) > 0 {
+		if r.Source == ApprovalAlertSourceBundle && srv != nil && len(srv.Tools) > 0 {
 			if !slices.Contains(srv.Tools, r.Tool) {
 				return fmt.Errorf("approval_alerts[%q]: tool %q is not in mcp_servers[%q].tools allowlist", r.Name, r.Tool, r.Server)
 			}

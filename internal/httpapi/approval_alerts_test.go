@@ -11,12 +11,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ElcanoTek/fleet/internal/agent"
 	"github.com/ElcanoTek/fleet/internal/agentcore"
 	"github.com/ElcanoTek/fleet/internal/clientconfig"
 	"github.com/ElcanoTek/fleet/internal/config"
 	"github.com/ElcanoTek/fleet/internal/mcp"
 	"github.com/ElcanoTek/fleet/internal/remotemcp"
 	"github.com/ElcanoTek/fleet/internal/store"
+	"github.com/ElcanoTek/fleet/internal/tools"
 )
 
 type alertRecordingBroker struct {
@@ -50,14 +52,28 @@ func (b *alertRecordingBroker) snapshot() []alertBrokerCall {
 
 type alertFakeEngine struct {
 	*fakeEngine
-	broker  agentcore.MCPBroker
-	catalog []mcp.ServerTool
+	broker      agentcore.MCPBroker
+	catalog     []mcp.ServerTool
+	remoteScope func(ctx context.Context, userEmail, server, account string, egress tools.HostEgress) (*agent.RemoteMCPOverlay, error)
+	bundleScope func(ctx context.Context, sel agentcore.MCPSelection, workspace string, user agentcore.MCPUserIdentity) (*agent.MCPScope, error)
 }
 
 func (e *alertFakeEngine) MCPBroker() agentcore.MCPBroker { return e.broker }
 func (e *alertFakeEngine) MCPCatalog() []mcp.ServerTool   { return e.catalog }
+func (e *alertFakeEngine) OpenApprovalRemoteMCPScope(ctx context.Context, userEmail, server, account string, egress tools.HostEgress) (*agent.RemoteMCPOverlay, error) {
+	if e.remoteScope != nil {
+		return e.remoteScope(ctx, userEmail, server, account, egress)
+	}
+	return nil, nil
+}
+func (e *alertFakeEngine) OpenApprovalMCPScope(ctx context.Context, sel agentcore.MCPSelection, workspace string, user agentcore.MCPUserIdentity) (*agent.MCPScope, error) {
+	if e.bundleScope != nil {
+		return e.bundleScope(ctx, sel, workspace, user)
+	}
+	return nil, nil
+}
 
-func newAlertEngine(broker agentcore.MCPBroker, catalog []mcp.ServerTool) turnEngine {
+func newAlertEngine(broker agentcore.MCPBroker, catalog []mcp.ServerTool) *alertFakeEngine {
 	return &alertFakeEngine{fakeEngine: &fakeEngine{}, broker: broker, catalog: catalog}
 }
 
@@ -117,7 +133,7 @@ func TestApprovalAlerts_BundleMCPDirectDispatchAndCooldown(t *testing.T) {
 		ToolLabel:         formatApprovalAlertToolLabel(ap1.ToolName, ap1.MCPServer),
 		ApprovalID:        ap1.ID,
 		AppName:           srv.approvalAlertAppName(),
-	})
+	}, nil)
 
 	// Second card within cooldown window must be suppressed.
 	srv.dispatchApprovalAlerts(context.Background(), srv.clientConfig.ApprovalAlerts, ApprovalAlertContext{
@@ -130,7 +146,7 @@ func TestApprovalAlerts_BundleMCPDirectDispatchAndCooldown(t *testing.T) {
 		ToolLabel:         formatApprovalAlertToolLabel(ap1.ToolName, ap1.MCPServer),
 		ApprovalID:        "ap-2",
 		AppName:           srv.approvalAlertAppName(),
-	})
+	}, nil)
 
 	calls := broker.snapshot()
 	if len(calls) != 1 {
@@ -168,7 +184,7 @@ func TestApprovalAlerts_BundleMCPDirectDispatchAndCooldown(t *testing.T) {
 		ToolLabel:         formatApprovalAlertToolLabel(ap1.ToolName, ap1.MCPServer),
 		ApprovalID:        "ap-3",
 		AppName:           srv.approvalAlertAppName(),
-	})
+	}, nil)
 	if got := len(broker.snapshot()); got != 2 {
 		t.Fatalf("after cooldown got %d broker calls, want 2", got)
 	}
@@ -252,6 +268,15 @@ func TestApprovalAlerts_StopOnSuccessAndFallbackChain(t *testing.T) {
 	mgr := newAlertEngine(broker, []mcp.ServerTool{
 		{ServerName: "ses_outbound", Tool: mcp.Tool{Name: "send_email"}},
 	})
+	mgr.remoteScope = func(ctx context.Context, userEmail, server, account string, egress tools.HostEgress) (*agent.RemoteMCPOverlay, error) {
+		var accounts map[string]string
+		if account != "" {
+			accounts = map[string]string{server: account}
+		}
+		sel := agent.RemoteMCPEnabledOnly([]string{server}, accounts)
+		sel.Egress = egress
+		return agent.BuildRemoteMCPOverlay(ctx, rmcp, userEmail, nil, sel)
+	}
 	zero := 0
 	rules := []clientconfig.ApprovalAlertRule{
 		{
@@ -304,7 +329,7 @@ func TestApprovalAlerts_StopOnSuccessAndFallbackChain(t *testing.T) {
 		UserEmail:      "alice@example.com",
 		ConversationID: "c-alice",
 		ChatURL:        "https://fleet.example.com/chat?c=c-alice",
-	})
+	}, nil)
 	mu.Lock()
 	gotSlack := len(remoteCalls)
 	mu.Unlock()
@@ -320,7 +345,7 @@ func TestApprovalAlerts_StopOnSuccessAndFallbackChain(t *testing.T) {
 		UserEmail:      "bob@example.com",
 		ConversationID: "c-bob",
 		ChatURL:        "https://fleet.example.com/chat?c=c-bob",
-	})
+	}, nil)
 	if gotEmail := len(broker.snapshot()); gotEmail != 1 {
 		t.Fatalf("bob email calls = %d, want 1 (fallback when Slack is not connected)", gotEmail)
 	}
@@ -371,9 +396,60 @@ func TestApprovalAlerts_FailureReleasesCooldownForRetry(t *testing.T) {
 		ChatURL:        "https://fleet.example.com/chat?c=c1",
 	}
 	// First attempt fails -> cooldown must be released so second attempt runs.
-	srv.dispatchApprovalAlerts(context.Background(), rules, data)
-	srv.dispatchApprovalAlerts(context.Background(), rules, data)
+	srv.dispatchApprovalAlerts(context.Background(), rules, data, nil)
+	srv.dispatchApprovalAlerts(context.Background(), rules, data, nil)
 	if got := len(broker.snapshot()); got != 2 {
 		t.Fatalf("calls = %d, want 2 (failure should release cooldown)", got)
+	}
+}
+
+func TestApprovalAlerts_MultiplayerParticipantsAndChannelOnce(t *testing.T) {
+	t.Parallel()
+
+	broker := &alertRecordingBroker{}
+	mgr := newAlertEngine(broker, []mcp.ServerTool{
+		{ServerName: "ses_outbound", Tool: mcp.Tool{Name: "send_email"}},
+	})
+	zero := 0
+	rules := []clientconfig.ApprovalAlertRule{
+		{
+			Name:            "email-participants",
+			Server:          "ses_outbound",
+			Source:          clientconfig.ApprovalAlertSourceBundle,
+			Tool:            "send_email",
+			Audience:        clientconfig.ApprovalAlertAudienceParticipants,
+			CooldownSeconds: &zero,
+			Args: map[string]any{
+				"to_email": "{{.RecipientEmail}}",
+				"subject":  "Action needed ({{.Participants}})",
+				"content":  "Open {{.ChatURL}}",
+			},
+		},
+	}
+	srv := &Server{
+		cfg:          &config.Config{PublicBaseURL: "https://fleet.example.com"},
+		clientConfig: &clientconfig.Bundle{ApprovalAlerts: rules},
+		agent:        mgr,
+	}
+	participants := mergeAlertParticipants("owner@example.com", "alice@example.com", []string{"bob@example.com", "alice@example.com"})
+	data := ApprovalAlertContext{
+		UserEmail:      "alice@example.com",
+		OwnerEmail:     "owner@example.com",
+		Participants:   strings.Join(participants, ", "),
+		ConversationID: "mp-1",
+		ChatURL:        "https://fleet.example.com/chat?c=mp-1",
+	}
+	srv.dispatchApprovalAlerts(context.Background(), rules, data, participants)
+
+	calls := broker.snapshot()
+	if len(calls) != 3 {
+		t.Fatalf("got %d calls, want 3 (owner + alice + bob, deduplicated)", len(calls))
+	}
+	gotTo := []string{calls[0].Args["to_email"].(string), calls[1].Args["to_email"].(string), calls[2].Args["to_email"].(string)}
+	wantTo := []string{"owner@example.com", "alice@example.com", "bob@example.com"}
+	for i := range wantTo {
+		if gotTo[i] != wantTo[i] {
+			t.Errorf("recipient[%d] = %q, want %q", i, gotTo[i], wantTo[i])
+		}
 	}
 }

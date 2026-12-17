@@ -28,20 +28,25 @@ approval_alerts:
     server: slack
     source: remote
     tool: slack_send_message
+    audience: once
     stop_on_success: true
     args:
+      # Accepts a Slack channel ID (C...) or a Slack user ID (U...) for a DM.
       channel_id: "${FLEET_APPROVAL_ALERT_SLACK_CHANNEL:-}"
       message: "*Action needed in {{.AppName}}* — {{.UserEmail}} has an approval waiting ({{.ToolLabel}}) in *{{.ConversationTitle}}*.\n<{{.ChatURL}}|Open chat to review>"
 
   # 2) Default outbound email alert via the bundle's ses_outbound connector.
   #    Stays dark automatically when ses_outbound is not configured on the box.
+  #    audience: participants alerts the owner in 1:1 chats and every active
+  #    participant in Multiplayer chats (switch to actor or owner if preferred).
   #    private: true keeps personal approval notices out of the shared Outbox.
   - name: email-owner
     server: ses_outbound
     source: bundle
     tool: send_email
+    audience: participants
     args:
-      to_email: "{{.UserEmail}}"
+      to_email: "{{.RecipientEmail}}"
       subject: "[{{.AppName}}] Action needed: approval waiting"
       content: |
         Action is needed in {{.AppName}} before your conversation can continue.
@@ -66,6 +71,7 @@ approval_alerts:
 | `tool` | yes | — | Bare MCP tool name to invoke on `server` (e.g. `send_email`, `slack_send_message`). |
 | `cooldown_seconds` | no | `60` | Per-`(rule, user, conversation)` dedup window. Prevents a batch of cards staged in one turn from sending a burst of alerts. `0` disables cooldown. |
 | `stop_on_success` | no | `false` | When `true`, stops evaluating later rules once this rule delivers (or while it is within its cooldown window after a recent delivery). |
+| `audience` | no | `actor` | Who to alert: `actor` (user whose turn staged the card), `owner` (conversation owner), `participants` (owner + all active Multiplayer participants), or `once` (one delivery per conversation cooldown window, ideal for a shared Slack channel). |
 | `args` | yes | — | Tool argument map. String values (including inside nested maps/slices) are rendered as Go `text/template`s; booleans, numbers, and other scalar types are preserved as native JSON values. |
 
 ### Template variables
@@ -75,8 +81,10 @@ syntax-checked at bundle load time by `fleet validate-config`):
 
 | Variable | Value |
 |---|---|
-| `{{.UserEmail}}` | Email of the user who needs to act on the approval card. |
+| `{{.UserEmail}}` | Email of the user whose turn staged the approval card. |
 | `{{.OwnerEmail}}` | Conversation owner's email (same as `UserEmail` outside Multiplayer chats). |
+| `{{.RecipientEmail}}` | Specific recipient being alerted for this delivery (varies per participant when `audience: participants`). |
+| `{{.Participants}}` | Comma-separated list of active conversation participants (owner + Multiplayer roster). |
 | `{{.ConversationID}}` | Conversation UUID. |
 | `{{.ConversationTitle}}` | Conversation title (whitespace-collapsed, capped at 120 chars; defaults to `"Untitled conversation"`). |
 | `{{.ChatURL}}` | Deep link to the conversation (`<FLEET_PUBLIC_BASE_URL or FLEET_PUBLIC_URL>/chat?c=<id>`, or `/chat?c=<id>` when no public URL is set). |
