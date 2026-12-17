@@ -67,7 +67,7 @@ var storageWritesOutsideTheGates = map[string]string{
 	"BulkUpdateScheduledTaskModel": "admin-only route (AdminAuthMiddleware) that rewrites the model slug only",
 	"SpawnWebhookRun":              "a trigger run copies its template, whose definition was written through the gates; triggers are created only by the operator CLI",
 	"SpawnEmailRun":                "a trigger run copies its template, whose definition was written through the gates; triggers are created only by the operator CLI. It also records the inbound email's trigger event, which writes no task field",
-	"CancelTaskAtomic":             "stops a task: its status, no definition field",
+	"StopTask":                     "stops a task: its status, no definition field, and the run this process is executing",
 	"DeleteTask":                   "removes a task",
 	"ResumeTask":                   "hands a paused run its answer: status and pending_answer, no definition field",
 	"WakeTaskByEvent":              "wakes a task parked on an event: its wake columns, no definition field",
@@ -101,7 +101,8 @@ var storageReads = map[string]string{
 
 // storageForbidden are storage methods no handler may use, whatever the gate.
 var storageForbidden = map[string]string{
-	"DB": "returns the raw database handle, whose writes skip the storage layer and every gate",
+	"DB":               "returns the raw database handle, whose writes skip the storage layer and every gate",
+	"CancelTaskAtomic": "cancels the row but leaves the run this process is executing going until its next lease renewal; stop a task with StopTask",
 }
 
 // gateExemptFunctions are functions allowed to refer to a seam, or to

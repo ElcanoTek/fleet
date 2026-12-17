@@ -194,15 +194,14 @@ func TestRunStreamEndsOnceOnEveryExitPath(t *testing.T) {
 	session := func(tk *models.Task) *models.LogSession {
 		return &models.LogSession{ID: "s-" + tk.ID.String(), Messages: []models.LogMessage{{ID: "a1", Role: "assistant", Content: "Report sent."}}}
 	}
-	// stop is the cancel handler's sequence: the row is cancelled with the
-	// attribution, then the live run is interrupted.
+	// stop is every stop's sequence, storage.StopTask with this pool's
+	// interrupt registered as cmd/fleet registers it: the row is cancelled
+	// with the attribution, then the live run is interrupted.
 	stop := func(t *testing.T, pool *Pool, store *storage.Storage, id uuid.UUID) {
 		t.Helper()
-		if _, err := store.CancelTaskAtomic(id, "stopped by alice"); err != nil {
-			t.Errorf("CancelTaskAtomic: %v", err)
-		}
-		if !pool.StopTask(id, "alice") {
-			t.Error("StopTask did not find the run")
+		store.SetRunStopper(pool.StopTask)
+		if _, interrupted, err := store.StopTask(id, "alice", "stopped by alice"); err != nil || !interrupted {
+			t.Errorf("StopTask: interrupted %v, err %v; want the run found and interrupted", interrupted, err)
 		}
 	}
 

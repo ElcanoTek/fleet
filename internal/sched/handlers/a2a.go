@@ -10,10 +10,11 @@ package handlers
 // This is an I/O ADAPTER over the task seams this package already guards —
 // SendMessage is createTaskGoverned (the same pipeline as POST /tasks),
 // GetTask/ListTasks are the ADR-0043-scoped reads, CancelTask is
-// CancelTaskAtomic + the live-run stopper, streaming polls the task row (the
-// DB is the source of truth; see docs/A2A.md for why the in-memory run-log
-// buffer is not merged in). It never runs a model and never touches
-// agentcore, so the one-governed-loop conformance map is unchanged.
+// storage.StopTask (the row's cancel + the live-run interrupt), streaming
+// polls the task row (the DB is the source of truth; see docs/A2A.md for why
+// the in-memory run-log buffer is not merged in). It never runs a model and
+// never touches agentcore, so the one-governed-loop conformance map is
+// unchanged.
 //
 // Auth is per JSON-RPC method, in-handler: the route multiplexes reads and
 // writes over POST, so the HTTP-verb-based key gating (TypeAllowsMethod) that
@@ -950,8 +951,10 @@ func (h *Handlers) a2aCancelTask(w http.ResponseWriter, r *http.Request, p princ
 		return
 	}
 
+	// Stopped like DELETE /tasks/{id} (#508): the row is cancelled with the
+	// attribution, and a run this process is executing is interrupted.
 	who := p.stopLabel()
-	cancelled, err := h.storage.CancelTaskAtomic(task.ID, "stopped by "+who)
+	cancelled, interrupted, err := h.storage.StopTask(task.ID, who, "stopped by "+who)
 	if err != nil {
 		if strings.Contains(err.Error(), "cannot cancel") {
 			a2aWrite(w, r, a2abridge.NewErrorResponse(req.ID, wire.ErrTaskNotCancelable,
@@ -965,8 +968,7 @@ func (h *Handlers) a2aCancelTask(w http.ResponseWriter, r *http.Request, p princ
 		a2aWrite(w, r, a2abridge.NewErrorResponse(req.ID, wire.ErrInternalError, "failed to cancel the task", nil))
 		return
 	}
-	// Interrupt a live in-process run, exactly like DELETE /tasks/{id} (#508).
-	if h.taskStopper != nil && h.taskStopper(task.ID, who) {
+	if interrupted {
 		logging.From(r.Context()).Info("Task cancelled via A2A (live run interrupted)", "task_id", task.ID, "stopped_by", safe.LogSafe(who))
 	} else {
 		logging.From(r.Context()).Info("Task cancelled via A2A", "task_id", task.ID, "stopped_by", safe.LogSafe(who))

@@ -11,11 +11,12 @@ import (
 	"github.com/ElcanoTek/fleet/internal/sched/models"
 )
 
-// TestStopTaskInterruptsAndAttributes exercises the #508 operator stop: the
-// cancel handler flips the row (with attribution) and StopTask interrupts the
-// live run; the pool then persists the partial transcript and does NOT retry,
-// dead-letter, or clobber the cancelled status — and the SSE stream's terminal
-// frame reports "stopped" with the who.
+// TestStopTaskInterruptsAndAttributes exercises the #508 operator stop:
+// storage.StopTask flips the row (with attribution) and, through the pool's
+// StopTask registered as its run stopper, interrupts the live run; the pool
+// then persists the partial transcript and does NOT retry, dead-letter, or
+// clobber the cancelled status — and the SSE stream's terminal frame reports
+// "stopped" with the who.
 func TestStopTaskInterruptsAndAttributes(t *testing.T) {
 	t.Parallel()
 
@@ -50,12 +51,12 @@ func TestStopTaskInterruptsAndAttributes(t *testing.T) {
 	}
 	_ = buf
 
-	// The handler-path sequence: DB cancel with attribution, then interrupt.
-	if _, err := store.CancelTaskAtomic(taskID, "stopped by alice"); err != nil {
-		t.Fatalf("CancelTaskAtomic: %v", err)
-	}
-	if !pool.StopTask(taskID, "alice") {
-		t.Fatal("StopTask should find the running task")
+	// Every stop's sequence (storage.StopTask, with the pool's interrupt
+	// registered as cmd/fleet registers it): DB cancel with attribution, then
+	// interrupt.
+	store.SetRunStopper(pool.StopTask)
+	if _, interrupted, err := store.StopTask(taskID, "alice", "stopped by alice"); err != nil || !interrupted {
+		t.Fatalf("StopTask: interrupted %v, err %v; want the running task found and interrupted", interrupted, err)
 	}
 
 	// The run unblocks on ctx cancel; the pool persists the log and returns.

@@ -74,7 +74,11 @@ func taskManagerProvider(schedStorage *storage.Storage) func(context.Context, ht
 					})
 					continue
 				}
-				if _, err := schedStorage.CancelTaskAtomic(t.ID, "stopped from chat by "+req.RequestedBy); err != nil {
+				// The same stop as the Background tasks page's (#508): a
+				// running task is interrupted at its next checkpoint and
+				// ends "stopped by" the approving person, not left running
+				// until its lease renewal notices the cancel.
+				if _, _, err := schedStorage.StopTask(t.ID, req.RequestedBy, "stopped from chat by "+req.RequestedBy); err != nil {
 					res.Skipped = append(res.Skipped, httpapi.TaskMutationEntry{ID: t.ID.String(), Label: label, Detail: taskMutationFailure(ctx, err)})
 					continue
 				}

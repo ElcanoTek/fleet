@@ -221,11 +221,6 @@ type Handlers struct {
 	// a runner) → no check. See mcp_selection_check.go.
 	mcpSelectionCheck func(ctx context.Context, task *models.Task) error
 
-	// taskStopper interrupts a task executing in THIS process (#508) —
-	// injected from the runner pool via SetTaskStopper (mirrors
-	// SetTaskStreamProvider). nil = cancel stays a DB-only transition.
-	taskStopper func(taskID uuid.UUID, who string) bool
-
 	// chatUsage aggregates the chat store's turn_metrics for the usage report
 	// (#601) — injected by cmd/fleet via SetChatUsageProvider. It is chat's own
 	// usage data read through the chat store's queries, an in-process data
@@ -1668,9 +1663,14 @@ func (h *Handlers) CancelTask(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Atomic cancel with WHO-stopped-it attribution (#508): the reason lands on
-	// the task's terminal record, so an operator stop is auditable.
+	// the task's terminal record, so an operator stop is auditable. StopTask
+	// then interrupts the live run if this process is executing it: the
+	// governed loop halts at its next checkpoint, the sandbox/MCP client are
+	// released by the run's defers, and the partial transcript persists. A
+	// task running nowhere (pending) or in a prior process's orphaned lease
+	// simply stays cancelled in the DB.
 	who := p.stopLabel()
-	task, err := h.storage.CancelTaskAtomic(taskID, "stopped by "+who)
+	task, interrupted, err := h.storage.StopTask(taskID, who, "stopped by "+who)
 	if err != nil {
 		if strings.Contains(err.Error(), "cannot cancel") {
 			writeError(w, http.StatusBadRequest, err.Error())
@@ -1684,12 +1684,7 @@ func (h *Handlers) CancelTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// If the task is executing in THIS process, interrupt the live run (#508):
-	// the governed loop halts at its next checkpoint, the sandbox/MCP client are
-	// released by the run's defers, and the partial transcript persists. A task
-	// running nowhere (pending) or in a prior process's orphaned lease simply
-	// stays cancelled in the DB, exactly as before.
-	if h.taskStopper != nil && h.taskStopper(taskID, who) {
+	if interrupted {
 		logging.From(r.Context()).Info("Task cancelled (live run interrupted)", "task_id", taskID, "stopped_by", safe.LogSafe(who))
 	} else {
 		logging.From(r.Context()).Info("Task cancelled", "task_id", taskID, "stopped_by", safe.LogSafe(who))

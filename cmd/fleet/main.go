@@ -1001,6 +1001,11 @@ func run() error {
 	// row a run in this process still holds — one retrying its outcome write
 	// through a database outage that outlasted its lease (runner outcome.go).
 	schedStorage.SetLeaseHolder(pool.HeldLeaseTokens)
+	// Live-run take-over (#508): stopping a task this process is executing
+	// (DELETE /tasks/{id}, A2A CancelTask, chat's manage_tasks stop — all
+	// through schedStorage.StopTask) interrupts the governed run at its next
+	// checkpoint, with who-stopped-it attribution on the terminal record.
+	schedStorage.SetRunStopper(pool.StopTask)
 
 	// Wire the live SSE run-log stream (#200): GET /tasks/{id}/stream attaches a
 	// client to the pool's per-task event buffer for an in-progress task. The two
@@ -1011,10 +1016,6 @@ func run() error {
 	h.SetTaskStreamProvider(func(taskID uuid.UUID) (handlers.TaskStream, bool) {
 		return registry.Lookup(taskID)
 	})
-	// Live-run take-over (#508): DELETE /tasks/{id} on a task executing in this
-	// process now interrupts the governed run at its next checkpoint, with
-	// who-stopped-it attribution on the terminal record.
-	h.SetTaskStopper(pool.StopTask)
 	// Immediate dispatch for synchronous creates (#1279): a create/resume/wake
 	// that lands a task in pending wakes the pool's claim loop instead of
 	// waiting out the poll tick — an A2A blocking send holds its caller on the

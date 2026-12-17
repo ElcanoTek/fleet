@@ -101,6 +101,9 @@ type Storage struct {
 	// (SetLeaseHolder); lease recovery through this Storage never touches a
 	// row leased by one of them. nil = none known.
 	leaseHolder atomic.Pointer[func() []string]
+	// runStopper interrupts a run executing in this process (SetRunStopper);
+	// StopTask calls it once the cancel lands. nil = none in this process.
+	runStopper atomic.Pointer[func(taskID uuid.UUID, who string) bool]
 }
 
 // New creates a new Storage instance.
@@ -899,6 +902,10 @@ func (s *Storage) DeleteTask(ctx context.Context, taskID uuid.UUID) (bool, error
 // the cancel silently destroyed that (#1268). A quarantined row that should
 // simply go away is removed with DeleteTask, which says so; the error below
 // names both options rather than leaving the operator with a bare refusal.
+//
+// It is the database half of StopTask, and only StopTask calls it outside
+// tests: cancelling the row alone leaves a run in this process going until its
+// next lease renewal (TestOnlyStopTaskCancelsATask pins this).
 func (s *Storage) CancelTaskAtomic(taskID uuid.UUID, reason string) (*models.Task, error) {
 	ctx := context.Background()
 	tx, err := s.db.BeginTx(ctx)
@@ -942,6 +949,48 @@ func (s *Storage) CancelTaskAtomic(taskID uuid.UUID, reason string) (*models.Tas
 		return nil, err
 	}
 	return task, nil
+}
+
+// SetRunStopper registers the interrupt for a run executing in this process:
+// the runner pool's StopTask, wired by cmd/fleet like SetLeaseHolder. StopTask
+// calls it once the cancel has landed. Safe to call at any time; nil
+// unregisters.
+func (s *Storage) SetRunStopper(stop func(taskID uuid.UUID, who string) bool) {
+	if stop == nil {
+		s.runStopper.Store(nil)
+		return
+	}
+	s.runStopper.Store(&stop)
+}
+
+// StopTask stops a task (#508): it cancels the row with reason as its
+// attribution (CancelTaskAtomic), then interrupts the run executing it in this
+// process, if there is one, on behalf of who (SetRunStopper). It reports
+// whether a live run was interrupted.
+//
+// It is the one way to stop a task, whoever asks: DELETE /tasks/{id}, A2A
+// CancelTask and chat's manage_tasks stop all come here. Cancelling the row
+// alone, as chat's stop once did, left the run going, its tool calls, MCP
+// calls and emails included, until its next lease renewal found the lease gone
+// (90 s by default). The run then ended as a lost lease: its transcript said
+// recovery had re-queued the task and its live view said "failed", while the
+// row read cancelled. Interrupted, the run halts at its next checkpoint and
+// ends "stopped by <who>".
+//
+// The cancel is written first, so a refused cancel (the task has already
+// finished) interrupts nothing. A run this process does not hold (no stopper
+// is registered, or the lease belongs to a process that is gone) is fenced by
+// the lease the cancel cleared, at its next renewal.
+func (s *Storage) StopTask(taskID uuid.UUID, who, reason string) (*models.Task, bool, error) {
+	task, err := s.CancelTaskAtomic(taskID, reason)
+	if err != nil {
+		return nil, false, err
+	}
+	stop := s.runStopper.Load()
+	if stop == nil {
+		return task, false, nil
+	}
+	return task, (*stop)(taskID, who), nil
 }
 
 // TaskEdit carries the user-editable fields of a task.
