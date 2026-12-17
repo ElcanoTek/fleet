@@ -53,7 +53,7 @@ func TestReportStatusFailureRecordCarriesRunID(t *testing.T) {
 
 	// A token that does not hold the task's lease: reporting "running" fails.
 	token := uuid.New()
-	pool.executeTask(context.Background(), task, token)
+	pool.executeTask(context.Background(), task, token, pool.openRunStream(task.ID))
 
 	var found bool
 	for _, line := range strings.Split(logs.String(), "\n") {

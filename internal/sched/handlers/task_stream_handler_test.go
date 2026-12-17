@@ -183,7 +183,7 @@ func TestStreamTaskLogs_FallbackToStoredLog(t *testing.T) {
 }
 
 // TestStreamEndStatus: a row that records how its last run ended maps to the
-// word that run's last frame used (runner terminalStreamStatus), so a replay
+// word that run's last frame used (runner runEndWord), so a replay
 // reads as the live stream did; a parked task replayed as "succeeded" showed
 // a sleeping run as finished. Every finished status maps, so a new one cannot
 // fall through to "no run ended", and a row whose run is still to come or

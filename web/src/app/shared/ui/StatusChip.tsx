@@ -5,7 +5,7 @@ import { cn } from "@/lib/utils";
 
 // Task statuses and the live task stream's own words (running, succeeded,
 // failed, stopped, paused, and sleeping: the last frame of a run that put
-// itself to sleep, internal/runner terminalStreamStatus).
+// itself to sleep, internal/runner runEndWord).
 const RUN_STATE_LABELS: Readonly<Record<string, string>> = {
   pending: t("pending"), scheduled: t("scheduled"), assigned: t("assigned"),
   leased: t("leased"), running: t("running"), proposed: t("proposed"),
@@ -122,7 +122,7 @@ export function runStateTone(state: string): RunTone {
     // A sleeping self-wake task is calm, not a warning: it re-queues itself
     // (docs/SELF-WAKE.md), unlike paused_awaiting_input which needs a human.
     // "sleeping" and "paused" are the live task stream's words for those two
-    // ends of a run (internal/runner terminalStreamStatus), so the live view's
+    // ends of a run (internal/runner runEndWord), so the live view's
     // chip reads in the same colour as the task's badge.
     case "leased":
     case "paused_awaiting_wake":

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { runStateTone } from "./StatusChip";
 
 // The live task stream names a run's end in its own words (internal/runner
-// terminalStreamStatus: succeeded, failed, stopped, sleeping, paused), and the
+// runEndWord: succeeded, failed, stopped, sleeping, paused), and the
 // live view's chip shows them on the shared run-state chip. succeeded,
 // stopped, sleeping and paused take the colour of the task status they end in
 // (success, cancelled, paused_awaiting_wake, paused_awaiting_input), so the

@@ -28,6 +28,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/ElcanoTek/fleet/internal/agentcore"
+	"github.com/ElcanoTek/fleet/internal/sched/models"
 )
 
 // taskStreamRetainTTL is how long a finished task's buffer stays in the registry
@@ -403,6 +404,110 @@ type TaskStream interface {
 	// not been sealed): the handler serves a sealed one only for a row whose
 	// run has ended, never as the stream of a run still to come.
 	InFlight() bool
+}
+
+// runStream is one claimed run's live stream and what its end frame is decided
+// from. tryClaim opens it before the run and ends it after everything the run
+// does, a recovered panic's outcome write included (endRunStream), so every way
+// a run ends closes its stream the same way: its outcome recorded, then one end
+// frame, then the seal.
+type runStream struct {
+	buf *taskStreamBuffer
+	// recorded is the status this run's recorded outcome left the task in
+	// (recordOutcome notes it when a write lands); "" while there is none.
+	recorded models.TaskStatus
+	// stopped and stoppedBy carry the operator stop (#508) the run consumed.
+	stopped   bool
+	stoppedBy string
+	// costUSD is what the run spent, for the end frame.
+	costUSD float64
+}
+
+// runStreamKey carries a run's stream on its contexts.
+type runStreamKey struct{}
+
+// withRunStream puts the run's stream on ctx, so that recordOutcome notes on
+// it the outcome every landed write records, whichever path wrote it.
+func withRunStream(ctx context.Context, run *runStream) context.Context {
+	return context.WithValue(ctx, runStreamKey{}, run)
+}
+
+// runStreamFrom returns the run's stream ctx carries, nil if none.
+func runStreamFrom(ctx context.Context) *runStream {
+	run, _ := ctx.Value(runStreamKey{}).(*runStream)
+	return run
+}
+
+// openRunStream registers the live buffer of a run that is about to start.
+func (p *Pool) openRunStream(taskID uuid.UUID) *runStream {
+	return &runStream{buf: p.streams.register(taskID)}
+}
+
+// endRunStream writes a run's end frame and seals its stream; the registry then
+// retains it briefly for late joiners. tryClaim defers it before its panic
+// recovery, so it runs once the run's outcome is recorded, whichever way the
+// run ended: an attached client always reads how the run ended, in the word the
+// task's stored outcome maps to, before EOF. (A run that panicked used to seal
+// its stream with no end frame — the frame's defer was registered after the
+// run — and the Operations Center's live view polled it until it was evicted.)
+// The handler relies on the same order: it serves a sealed stream only for a
+// row that records how its run ended.
+func (p *Pool) endRunStream(task *models.Task, token uuid.UUID, run *runStream) {
+	stopped, stoppedBy := run.stopped, run.stoppedBy
+	if !stopped {
+		// An operator stop the run did not consume: it panicked first, or the
+		// stop came in after it read its markers. The marker stays until
+		// tryClaim's cleanup, which runs after this.
+		p.mu.Lock()
+		if cur, ok := p.active[task.ID]; ok && cur.token == token {
+			stoppedBy, stopped = p.stopRequested[task.ID]
+		}
+		p.mu.Unlock()
+	}
+	word := runEndWord(run.recorded, stopped)
+	frame := map[string]any{
+		"type": "status", "status": word, "task_id": task.ID.String(), "cost_usd": run.costUSD,
+	}
+	if word == "stopped" {
+		frame["stopped_by"] = stoppedBy
+	}
+	run.buf.Emit("status", frame)
+	p.streams.release(task.ID, run.buf)
+}
+
+// runEndWord is the word a run's end frame says. For an outcome the run
+// recorded, it is the word for the status that outcome left the task in — the
+// word a replay of the stored log ends with (handlers.streamEndStatus) — and
+// "failed" for a failure that sends the task to run again (SCHEDULED), which
+// the stream cannot tell from one that ends it. A run that recorded no outcome
+// was stopped by an operator, whose stop recorded the task cancelled, or did
+// not finish: its lease was lost (the task's next state belongs to whoever
+// holds it now), its outcome write never landed (lease recovery dead-letters
+// it, or re-queues it when the write asked for another run), or it panicked
+// and its error could not be recorded. A cancel that bypasses this pool's
+// StopTask (another replica's, or the chat manage_tasks stop) reaches the run
+// as a lost lease at its next renewal, so it reads "failed" while the task is
+// CANCELLED. Fail closed: no run reads "succeeded", "sleeping" or "paused"
+// unless that write landed.
+func runEndWord(recorded models.TaskStatus, stopped bool) string {
+	switch recorded {
+	case models.TaskStatusSuccess:
+		return "succeeded"
+	case models.TaskStatusPausedAwaitingWake:
+		return "sleeping"
+	case models.TaskStatusPausedAwaitingInput:
+		return "paused"
+	case models.TaskStatusCancelled:
+		return "stopped"
+	case "":
+		if stopped {
+			return "stopped"
+		}
+		return "failed"
+	default:
+		// ERROR, DEAD_LETTERED, and SCHEDULED for a retry.
+		return "failed"
+	}
 }
 
 // Compile-time assertions: a buffer is both an Observer (the run tees into it) and

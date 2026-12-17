@@ -775,22 +775,35 @@ func (p *Pool) tryClaim(ctx, taskCtx context.Context) {
 				p.mu.Unlock()
 				release() // release AFTER cleanup
 			}()
+			// The run's live stream (#200). Its end is deferred here, before
+			// the recoverer below, so it runs after it: whichever way the run
+			// ends — a return, a failure, a stop, a park, a lost lease, a
+			// shutdown or a panic — its outcome is recorded first, then one
+			// end frame says how it ended, then the stream seals
+			// (endRunStream).
+			run := p.openRunStream(task.ID)
+			defer p.endRunStream(task, token, run)
 			// Recover so a panic in task execution fails only this task, not the
 			// whole single-host process. Registered last → runs first on unwind:
 			// mark the task errored (if still owned) so it isn't stuck running
-			// until lease expiry, then the cleanup defers free the slot. The
-			// Sentry capture ships only a value-free panic class with task_id /
-			// model / attempt tags. A recovered value may contain connector
-			// credentials, so it never crosses the telemetry seam (#193, #795).
+			// until lease expiry, then the stream ends and the cleanup defers
+			// free the slot. The Sentry capture ships only a value-free panic
+			// class with task_id / model / attempt tags. A recovered value may
+			// contain connector credentials, so it never crosses the telemetry
+			// seam (#193, #795).
 			// observability.CapturePanicClass is a cheap no-op when FLEET_SENTRY_DSN
 			// is unset (the SDK checks internally), so the default config pays
 			// nothing for the call.
 			// The incident line carries task_id/run_id like every other line
 			// of this run (#2052): executeTask attributes its own context the
 			// same way, but this recoverer sits above it.
-			runLogCtx := logging.WithTask(ctx, task.ID.String(), token.String())
+			// The panic's outcome is noted on the run's stream like any other.
+			runLogCtx := withRunStream(logging.WithTask(ctx, task.ID.String(), token.String()), run)
 			defer safe.RecoverContext(runLogCtx, "runner.worker", func(val any) {
-				if p.stillOwns(task.ID, token) {
+				// Not when the run recorded its outcome before it panicked:
+				// that outcome stands, and its write released the lease this
+				// one would need.
+				if run.recorded == "" && p.stillOwns(task.ID, token) {
 					// Recorded like every other outcome (outcome.go): a panic
 					// is terminal, and a failed write must not hand the task
 					// to lease recovery to run again.
@@ -812,7 +825,7 @@ func (p *Pool) tryClaim(ctx, taskCtx context.Context) {
 			// Run on the decoupled per-task context (not the claim ctx) so a
 			// shutdown lets this task finish naturally up to the grace period
 			// and an operator StopTask halts only this task.
-			p.executeTask(runTaskCtx, task, token)
+			p.executeTask(runTaskCtx, task, token, run)
 		}(task, token, release)
 		// Loop to claim another task if a slot is still free (drains a burst).
 	}
@@ -822,9 +835,12 @@ func (p *Pool) tryClaim(ctx, taskCtx context.Context) {
 // its terminal status + log directly to storage. taskCtx is the decoupled
 // task-execution context (cancelled only on grace expiry / ForceCancel), NOT the
 // claim ctx; status/log writes use a background context so they still land during
-// shutdown after taskCtx is cancelled.
-func (p *Pool) executeTask(taskCtx context.Context, task *models.Task, token uuid.UUID) {
+// shutdown after taskCtx is cancelled. run is the run's live stream, which the
+// caller opened and ends (tryClaim): executeTask tees the run into it, and
+// every outcome the run records is noted on it.
+func (p *Pool) executeTask(taskCtx context.Context, task *models.Task, token uuid.UUID, run *runStream) {
 	start := time.Now()
+	taskCtx = withRunStream(taskCtx, run)
 
 	// Per-task wall-clock ceiling (#724): bound this run's TOTAL elapsed time.
 	// The iteration cap and cost/token ceilings bound loop progress, but a
@@ -868,18 +884,12 @@ func (p *Pool) executeTask(taskCtx context.Context, task *models.Task, token uui
 		"attempt": strconv.Itoa(task.AttemptCount),
 	})
 
-	// Register a live SSE buffer so GET /tasks/{id}/stream can attach + tail this
-	// run (#200). The buffer is tee'd into the run's Observer event stream via
-	// taskCtx below, sealed after the run, and retained briefly for late joiners.
-	// It is purely in-memory and additive — the authoritative log is still written
-	// to storage by submitLog at completion exactly as before.
-	buf := p.streams.register(task.ID)
-	// Seal + retain the buffer no matter how executeTask returns (including a panic
-	// in the run, which safe.Recover in tryClaim catches AFTER this defer seals the
-	// buffer) so attached clients always see EOF rather than hanging. release is
-	// idempotent, so the explicit terminal-status seal below is the normal path and
-	// this defer is the safety net.
-	defer p.streams.release(task.ID, buf)
+	// The live SSE buffer GET /tasks/{id}/stream attaches to and tails (#200). It
+	// is tee'd into the run's Observer event stream via taskCtx below; tryClaim
+	// ends it after the run (endRunStream) and the registry retains it briefly
+	// for late joiners. It is purely in-memory and additive — the authoritative
+	// log is still written to storage by submitLog at completion exactly as before.
+	buf := run.buf
 	buf.Emit("status", map[string]any{
 		"type": "status", "status": "running", "task_id": task.ID.String(),
 	})
@@ -925,28 +935,12 @@ func (p *Pool) executeTask(taskCtx context.Context, task *models.Task, token uui
 		captureRunFailure(taskCtx, task, model, runErr)
 	}
 
-	// Emit a terminal lifecycle status (the always-last frame). The deferred release
-	// seals the buffer so attached clients see EOF; the registry retains it briefly.
-	// Fail closed until the success transaction actually returns a landed row.
-	// This also keeps a panic in terminal bookkeeping from emitting false success
-	// while deferred cleanup seals the stream.
-	termStatus := terminalStreamStatus(wasWakeParked, wasPaused, wasStopped)
-	var costUSD float64
+	// What the stream's end frame reports besides the outcome the paths below
+	// record: the run's spend, and the operator stop it consumed.
 	if session != nil {
-		costUSD = session.Cost
+		run.costUSD = session.Cost
 	}
-	terminalFrame := map[string]any{
-		"type": "status", "status": termStatus, "task_id": task.ID.String(), "cost_usd": costUSD,
-	}
-	if wasStopped {
-		terminalFrame["stopped_by"] = stoppedBy
-	}
-	// Emit only when this worker's terminal path has finished. In particular, a
-	// structured run must not tell an attached client "succeeded" before the
-	// lease-checked output_json+success transaction has committed. This defer was
-	// registered after the stream-release defer, so it remains the always-last
-	// frame and is delivered immediately before EOF.
-	defer func() { buf.Emit("status", terminalFrame) }()
+	run.stopped, run.stoppedBy = wasStopped, stoppedBy
 
 	if wasWakeParked {
 		p.parkForWake(taskCtx, task, session, wakeSpec, token, start)
@@ -969,7 +963,6 @@ func (p *Pool) executeTask(taskCtx context.Context, task *models.Task, token uui
 		// The span records the lease loss: this stale run's outcome is not
 		// written, so it must not be exported as a success.
 		runSpanErr = errTaskLeaseLost
-		terminalFrame["status"] = "failed"
 		logging.From(runCtx).Warn("runner: task lease no longer held (recovered); skipping terminal write", "task_id", task.ID)
 		return
 	}
@@ -1027,7 +1020,7 @@ func (p *Pool) executeTask(taskCtx context.Context, task *models.Task, token uui
 	case runErr != nil:
 		p.handleRunFailure(taskCtx, task, session, runErr, token, start)
 	default:
-		p.finishSuccess(taskCtx, task, session, outputJSON, artifactColl, token, start, terminalFrame)
+		p.finishSuccess(taskCtx, task, session, outputJSON, artifactColl, token, start)
 	}
 }
 
@@ -1150,10 +1143,10 @@ func (p *Pool) finishLeaseLost(ctx context.Context, task *models.Task, session *
 // published-artifact manifest under the held lease, atomically commits
 // output_json + success through recordOutcome (retried while the run keeps
 // its lease, idempotent on read-back), and fires the success side effects ONLY
-// when the terminal write actually landed (#580). terminalFrame is
-// executeTask's deferred terminal SSE frame — it is flipped to "succeeded"
-// only after the success transaction lands (fail closed).
-func (p *Pool) finishSuccess(ctx context.Context, task *models.Task, session *models.LogSession, outputJSON json.RawMessage, artifactColl *scheduledrun.ArtifactCollector, token uuid.UUID, start time.Time, terminalFrame map[string]any) {
+// when the terminal write actually landed (#580). The run's stream ends
+// "succeeded" only once that write has landed (recordOutcome notes it; fail
+// closed).
+func (p *Pool) finishSuccess(ctx context.Context, task *models.Task, session *models.LogSession, outputJSON json.RawMessage, artifactColl *scheduledrun.ArtifactCollector, token uuid.UUID, start time.Time) {
 	// Persist the published-artifact manifest (#204) under the held lease,
 	// before the terminal success clears it. No-op when nothing was published.
 	p.recordArtifactsForLease(ctx, task.ID, token, artifactColl.Marshal())
@@ -1168,7 +1161,6 @@ func (p *Pool) finishSuccess(ctx context.Context, task *models.Task, session *mo
 		},
 	})
 	if result != outcomeLanded {
-		terminalFrame["status"] = "failed"
 		logging.From(ctx).Error("runner: failed to commit success for task; suppressing success side effects", "task_id", task.ID, "result", result.String(), "err", err)
 		// Never borrow a success row to justify this run's notification/session
 		// side effects: only a landed write (or a read-back finding this run's
@@ -1202,9 +1194,6 @@ func (p *Pool) finishSuccess(ctx context.Context, task *models.Task, session *mo
 		}
 		return
 	}
-	if landedTask != nil {
-		terminalFrame["status"] = "succeeded"
-	}
 	p.submitLog(ctx, task, session, "")
 	logging.From(ctx).Info("runner: task completed", "task_id", task.ID, "elapsed", time.Since(start).Round(time.Second))
 	// Terminal success side effects fire ONLY when the terminal write landed
@@ -1227,22 +1216,6 @@ func (p *Pool) finishSuccess(ctx context.Context, task *models.Task, session *mo
 		// the result. Off-thread, no-op unless the run came from an email trigger.
 		p.maybeReplyToEmailEvent(task, session)
 	}
-}
-
-// terminalStreamStatus picks the terminal lifecycle frame's status label from
-// the run's park/stop markers (extracted to keep executeTask under gocyclo).
-// Fail closed to "failed": the success path overwrites it only after the
-// success transaction returns a landed row.
-func terminalStreamStatus(wasWakeParked, wasPaused, wasStopped bool) string {
-	switch {
-	case wasWakeParked:
-		return "sleeping"
-	case wasPaused:
-		return "paused"
-	case wasStopped:
-		return "stopped"
-	}
-	return "failed"
 }
 
 func runEligibleForStructuredCommit(runErr error, wasPaused, wasStopped bool, contextErr error) bool {

@@ -14,6 +14,13 @@ for both interactive chat and scheduled tasks (#508).
   `Cancelled`.
 - **Take-over**: Stop, then send — a new message on the same conversation
   cancels and replaces the in-flight turn server-side.
+- **One terminal frame per turn**: a turn that panics ends with `turn.error`,
+  unless it had already emitted its own terminal frame (the panic came in the
+  post-turn work: the tool ledger, the title, memory indexing, escalation).
+  That frame then stays the turn's last, and the turn is recorded with it.
+  Before, a second `turn.error` followed `turn.completed`: the client marked
+  the finished reply failed, and the turn was recorded as an error although
+  its history had committed complete.
 
 ## Scheduled tasks (what #508 added)
 
@@ -62,6 +69,25 @@ for both interactive chat and scheduled tasks (#508).
   id, if that is later), so ids of two runs of the same task never overlap. A
   client that reconnects with the last id it saw of an ended run gets the next
   run's first events instead of skipping as many as it had seen.
+- **Every run ends its stream once**: however a run ends (it succeeds, fails,
+  is retried, parks, is stopped, times out, is interrupted by a shutdown, loses
+  its lease, or panics), the runner records its outcome first, then emits
+  exactly one closing `status` frame, then seals the stream. The worker that
+  claimed the run does this after the run and after its panic recovery, so no
+  exit path skips it. The word comes from the outcome the run recorded, the
+  same word a replay of the stored log ends with: `succeeded`, `sleeping` or
+  `paused` only once that write landed, and `stopped` for an operator stop.
+  Anything else is `failed`: a retry, and a run whose outcome is not its own
+  to report (its lease was lost, or its write never landed, and lease
+  recovery then dead-letters it, or re-queues it when the write asked for
+  another run). One stop is the exception: a cancel that does not go through
+  this process's pool (one made on another replica, or the chat
+  `manage_tasks` stop, which only cancels the row) leaves the run going until
+  its next lease renewal notices (90 s by default), and its stream then ends
+  `failed` while the task reads `CANCELLED`. Before, a run that panicked
+  sealed its stream with no closing frame, so the live view attached again
+  every 500 ms until the buffer was evicted two minutes later, and a park the
+  database refused still said `sleeping`.
 - **Live progress checklist (#518)**: when the agent maintains a plan via the
   `task_tracker` tool, the live view renders it as a todo→done checklist — a
   sticky top "Progress" panel showing the latest snapshot plus readable inline
