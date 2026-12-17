@@ -52,7 +52,7 @@ import { TeamGlyph } from "./ShareGlyphs";
 import { ChatReorderList, ReorderDoneButton } from "./ChatReorderList";
 import { RowStatus, type RowStatusInput } from "@/app/shared/sidebar/RowStatus";
 import { openPatrolWizard } from "@/app/launchpad/patrolWizard";
-import { sectionOf, topItems, updateSection, type SectionId } from "@/app/shared/sidebar/layout";
+import { sectionOf, topItems, updateSection, type SectionId, type SidebarItem } from "@/app/shared/sidebar/layout";
 import { updateSidebarLayout, useSidebar } from "@/app/shared/sidebar/store";
 import {
   SidebarTargetsContext,
@@ -1439,6 +1439,18 @@ export function ConversationSidebar({
       return true;
     },
   };
+  // Whether the search results draw a row (and so its rename field) for a
+  // kept chat or project: the search looks everywhere, the top included.
+  const listedInResults = (item: SidebarItem): boolean => {
+    if (!searching) return false;
+    const ref = item.ref ?? "";
+    if (item.kind === "project") return matchingProjects.some((p) => p.id === ref);
+    if (item.kind !== "chat") return false;
+    return (
+      filteredConversations.some((c) => c.id === ref) ||
+      matchingProjectTree.some((g) => expandedProjects.has(g.project.id) && g.chats.some((c) => c.id === ref))
+    );
+  };
   const sidebarTargets: SidebarTargets = {
     activeConversationId: openConversationId,
     activeProjectId: openProjectId,
@@ -1512,6 +1524,10 @@ export function ConversationSidebar({
     // chat or project is listed only at the top, so its field is drawn there.
     editorFor: (item) => {
       const ref = item.ref ?? "";
+      // While a search lists it, its result row draws the field: one field
+      // only, or the two would take the focus from each other (and the blur
+      // of the first would end the rename).
+      if (listedInResults(item)) return undefined;
       if (item.kind === "chat" && editingId === ref) {
         const c = conversations.find((x) => x.id === ref);
         if (!c) return undefined;

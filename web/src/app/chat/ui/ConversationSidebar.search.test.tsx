@@ -1276,6 +1276,23 @@ describe("ConversationSidebar — the ⋯ menus keep one order", () => {
     expect(onRenameProject).toHaveBeenCalledWith("p-2", "Runbooks");
   });
 
+  it("Rename while a search lists the kept chat: one field, in the results, that stays open to type in", async () => {
+    const renameConversation = vi.fn(async () => {});
+    await renderRail(keepAtTop(BUILTIN_LAYOUT, { kind: "chat", ref: "own-1", title: "Budget pacing review" }), {
+      query: "budget",
+      overrides: { teamSharedConversations: [], renameConversation },
+    });
+    const nav = screen.getByTestId("rail-nav");
+    fireEvent.click(within(nav).getByRole("button", { name: "Conversation options for Budget pacing review" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Rename" }));
+    const fields = await screen.findAllByRole("textbox", { name: "Rename Budget pacing review" });
+    expect(fields).toHaveLength(1);
+    expect(within(nav).queryByRole("textbox")).toBeNull();
+    fireEvent.change(fields[0], { target: { value: "Budget review" } });
+    fireEvent.keyDown(fields[0], { key: "Enter" });
+    expect(renameConversation).toHaveBeenCalledWith("own-1", "Budget review");
+  });
+
   it("Patrols and Background tasks keep no menu; a page kept at the top gets the short one", async () => {
     await renderRail(keepAtTop(BUILTIN_LAYOUT, { kind: "page", ref: "help", title: "Guides" }), {
       overrides: { teamSharedConversations: [] },
