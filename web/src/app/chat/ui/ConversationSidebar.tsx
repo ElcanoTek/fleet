@@ -73,6 +73,7 @@ import {
   STATUS_YIELDS_TO_ACTIONS,
 } from "./sidebar/classes";
 import { ChatsMenu, NewMenu, SectionHeading } from "./sidebar/railMenus";
+import { TopRenameInput } from "./sidebar/TopRenameInput";
 import { ConversationKebab, ProjectKebab, TeamChatKebab } from "./sidebar/rowMenus";
 import { ResultTag, SearchGroup, markMatches } from "./sidebar/searchParts";
 import { spokenShortcut } from "@/app/shared/ui/KeyboardShortcutsOverlay";
@@ -377,6 +378,12 @@ export function ConversationSidebar({
   // The project being renamed inline (menu → Rename), mirroring the chat
   // rows' editingId.
   const [renamingProjectId, setRenamingProjectId] = useState<string | null>(null);
+  // Rename started from a kept row's menu at the top of the sidebar: its own
+  // state, so the field is drawn at the top and only there, whatever list
+  // also shows that chat or project (a search, a label filter, an expanded
+  // project), each of which draws its rows' fields from editingId and
+  // renamingProjectId.
+  const [topRename, setTopRename] = useState<{ kind: "chat" | "project"; ref: string } | null>(null);
   // Same story as the chat rows' rename field: it opens from the project menu
   // and must take focus. Only one renames at a time, so one ref is enough.
   const projectRenameInputRef = useRef<HTMLInputElement | null>(null);
@@ -704,7 +711,7 @@ export function ConversationSidebar({
     setEditingId(null);
   };
 
-  const rowKebab = (conversation: ConversationSummary): ReactNode => (
+  const rowKebab = (conversation: ConversationSummary, opts: { onRename?: () => void } = {}): ReactNode => (
     <ConversationKebab
       conversation={conversation}
       allLabelNames={allLabelNames}
@@ -712,7 +719,7 @@ export function ConversationSidebar({
       hasPatrol={isPatrol(conversation.id)}
       readOnly={readOnly}
       onPin={() => void togglePin(conversation)}
-      onRename={() => setEditingId(conversation.id)}
+      onRename={opts.onRename ?? (() => setEditingId(conversation.id))}
       onDownload={() => void downloadConversation(conversation)}
       onPromote={() => void promoteConversation(conversation)}
       onSavePrompt={() => savePromptFromConversation(conversation)}
@@ -787,6 +794,14 @@ export function ConversationSidebar({
   // A teammate's chat: the same row, with its owner's initial and a menu of
   // what a viewer can do with someone else's chat. Not selectable: it is not
   // the person's to delete, pin in bulk or label.
+  const teamKebab = (c: ConversationSummary): ReactNode => (
+    <TeamChatKebab
+      conversation={c}
+      onPin={canPinTeamChats ? () => void togglePin(c) : undefined}
+      onDownload={c.multiplayer ? () => void downloadConversation(c) : undefined}
+      onTransfer={canTransferTeamChats ? () => openTransferDialog(c) : undefined}
+    />
+  );
   const renderTeamRow = (c: ConversationSummary, opts: { inResults?: boolean; icon?: string } = {}) => (
     <ChatRow
       key={c.id}
@@ -804,14 +819,7 @@ export function ConversationSidebar({
         if (onSelectTeamSharedConversation) onSelectTeamSharedConversation(c);
         else void loadConversation(c.id);
       }}
-      kebab={
-        <TeamChatKebab
-          conversation={c}
-          onPin={canPinTeamChats ? () => void togglePin(c) : undefined}
-          onDownload={c.multiplayer ? () => void downloadConversation(c) : undefined}
-          onTransfer={canTransferTeamChats ? () => openTransferDialog(c) : undefined}
-        />
-      }
+      kebab={teamKebab(c)}
     />
   );
   const renderChat = (c: ConversationSummary, icon?: string) =>
@@ -829,6 +837,46 @@ export function ConversationSidebar({
   // chat, not just the row: dropping onto an expanded project's list is the
   // natural gesture.
   const expandProject = (id: string) => setExpandedProjects((s) => (s.has(id) ? s : new Set(s).add(id)));
+  // A project's ⋯ menu: on its row under Projects or Pinned, and on its row at
+  // the top of the sidebar when the person keeps it there (the same menu, so
+  // "Remove from the top" is where "Move to the top" was). The row passes
+  // what only it can do: unfold the project when it opens, and reorder the
+  // chats it lists.
+  const projectKebab = (
+    project: Project,
+    opts: { onOpen?: () => void; onReorder?: () => void; onRename?: () => void } = {},
+  ): ReactNode => (
+    <ProjectKebab
+      projectId={project.id}
+      projectName={project.name}
+      pinned={Boolean(project.pinned)}
+      isOwner={project.owner_email === userEmail}
+      readOnly={readOnly}
+      onOpen={() => {
+        opts.onOpen?.();
+        setSidebarOpen(false);
+        onOpenProjectHome(project.id);
+      }}
+      onNewChat={() => {
+        setSidebarOpen(false);
+        onNewChatInProject?.(project.id);
+      }}
+      onEdit={() => {
+        setSidebarOpen(false);
+        onOpenProjectHome(project.id, true);
+      }}
+      // Project sharing lives in settings ("Who can see it"), so
+      // Share opens the same dialog.
+      onShare={() => {
+        setSidebarOpen(false);
+        onOpenProjectHome(project.id, true);
+      }}
+      onPin={() => onPinProject(project.id, !project.pinned)}
+      onRename={opts.onRename ?? (() => setRenamingProjectId(project.id))}
+      onDelete={() => onDeleteProject(project.id)}
+      onReorder={opts.onReorder}
+    />
+  );
   const renderProject = ({ project, chats }: { project: Project; chats: ConversationSummary[] }) => {
     const expanded = expandedProjects.has(project.id);
     const dropReady = dragOverProject === project.id;
@@ -974,42 +1022,16 @@ export function ConversationSidebar({
             </button>
             {teamShared ? <span className="sr-only">{teamSharedLabel}</span> : null}
             <div className="absolute inset-y-0 right-1 flex items-center">
-              <ProjectKebab
-                projectId={project.id}
-                projectName={project.name}
-                pinned={Boolean(project.pinned)}
-                isOwner={project.owner_email === userEmail}
-                readOnly={readOnly}
-                onOpen={() => {
-                  expandProject(project.id);
-                  openHome();
-                }}
-                onNewChat={() => {
-                  setSidebarOpen(false);
-                  onNewChatInProject?.(project.id);
-                }}
-                onEdit={() => {
-                  setSidebarOpen(false);
-                  onOpenProjectHome(project.id, true);
-                }}
-                // Project sharing lives in settings ("Who can see it"), so
-                // Share opens the same dialog.
-                onShare={() => {
-                  setSidebarOpen(false);
-                  onOpenProjectHome(project.id, true);
-                }}
-                onPin={() => onPinProject(project.id, !project.pinned)}
-                onRename={() => setRenamingProjectId(project.id)}
-                onDelete={() => onDeleteProject(project.id)}
-                onReorder={
+              {projectKebab(project, {
+                onOpen: () => expandProject(project.id),
+                onReorder:
                   reorderable(chats.length) && !selecting
                     ? () => {
                         expandProject(project.id);
                         setReorderScope(projectOrderScope(project.id));
                       }
-                    : undefined
-                }
-              />
+                    : undefined,
+              })}
             </div>
           </div>
         )}
@@ -1473,6 +1495,62 @@ export function ConversationSidebar({
         return true;
       }
       return false;
+    },
+    // A chat or project kept at the top has the ⋯ menu it has in its own
+    // list (docs/SIDEBAR.md), with "Remove from the top" in it. An archived
+    // chat, or one not loaded yet, gets the rail's short menu instead.
+    menuFor: (item) => {
+      const ref = item.ref ?? "";
+      if (item.kind === "project") {
+        const project = projects.find((p) => p.id === ref);
+        return project ? projectKebab(project, { onRename: () => setTopRename({ kind: "project", ref }) }) : undefined;
+      }
+      if (item.kind !== "chat") return undefined;
+      const own = conversations.find((c) => c.id === ref);
+      const team = teamSharedConversations.find((c) => c.id === ref);
+      const c = own ?? team;
+      if (!c) return undefined;
+      const teammates =
+        !own || (c.user_email && c.user_email.trim().toLowerCase() !== userEmail.trim().toLowerCase());
+      return teammates ? teamKebab(c) : rowKebab(c, { onRename: () => setTopRename({ kind: "chat", ref }) });
+    },
+    // Rename from that menu (topRename): the field is drawn on the top row,
+    // and only there.
+    editorFor: (item) => {
+      const ref = item.ref ?? "";
+      if (!topRename || topRename.kind !== item.kind || topRename.ref !== ref) return undefined;
+      if (item.kind === "chat") {
+        const c = conversations.find((x) => x.id === ref);
+        if (!c) return undefined;
+        return (
+          <TopRenameInput
+            label={tr("Rename {0}", [c.title])}
+            value={c.title}
+            onCommit={(title) => {
+              const trimmed = title.trim();
+              if (trimmed) void renameConversation(ref, trimmed);
+              setTopRename(null);
+            }}
+            onCancel={() => setTopRename(null)}
+          />
+        );
+      }
+      if (item.kind === "project") {
+        const project = projects.find((p) => p.id === ref);
+        if (!project) return undefined;
+        return (
+          <TopRenameInput
+            label={tr("Rename project {0}", [project.name])}
+            value={project.name}
+            onCommit={(name) => {
+              onRenameProject(ref, name);
+              setTopRename(null);
+            }}
+            onCancel={() => setTopRename(null)}
+          />
+        );
+      }
+      return undefined;
     },
   };
 

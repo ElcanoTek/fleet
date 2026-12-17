@@ -105,7 +105,12 @@ async function shot(page: Page, name: string) {
 }
 
 function railNames(page: Page) {
-  return page.getByTestId("rail-nav").locator(":scope > a, :scope > button").allInnerTexts();
+  // A kept shortcut sits in a row with its ⋯ button beside it; the built-in
+  // rows are the nav's own children.
+  return page
+    .getByTestId("rail-nav")
+    .locator(':scope > a, :scope > button, :scope > [data-testid="rail-shortcut-row"] > a')
+    .allInnerTexts();
 }
 
 // An entry of the Add / Pin picker (a searchable list). Scoped to the list:

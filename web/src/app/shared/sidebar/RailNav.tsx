@@ -18,6 +18,8 @@ import { RowStatus } from "./RowStatus";
 import { useSidebar } from "./store";
 import { patrolsByConversation, useFallbackTargets, usePatrols, useSidebarTargets } from "./targets";
 import { useIsAdmin } from "@/app/settings/useIsAdmin";
+import { ROW_CLEAR_FOR_ACTIONS, STATUS_YIELDS_TO_ACTIONS } from "@/app/chat/ui/sidebar/classes";
+import { TopItemMenu } from "./TopItemMenu";
 import type { RailView } from "@/app/shared/ui/NavRail";
 
 // RailNav — the top of the sidebar, in the person's own order
@@ -180,25 +182,46 @@ export function RailNav({
   };
 
   const renderShortcut = (item: SidebarItem) => {
+    // Renaming it from its menu: the row is its rename field until done.
+    const editor = targets?.editorFor?.(item);
+    if (editor) {
+      return (
+        <div key={item.id} data-testid="rail-shortcut-row">
+          {editor}
+        </div>
+      );
+    }
     const patrol = item.kind === "chat" ? patrols.get(item.ref ?? "") : undefined;
     const title = itemName(item, targets?.titleFor(item));
     const kind = kindName(item, Boolean(patrol));
     const active = isActive(item);
     const unavailable = targets?.availability(item) === "no";
     const tip = unavailable ? tr("{0} — not available to you", [title]) : `${title} · ${kind}`;
+    // The ⋯ menu it has in its own list (Chat provides it), else the short
+    // one: either way "Remove from the top" is on the row itself
+    // (docs/SIDEBAR.md). A collapsed rail shows icons only, so no menu there.
+    const menu = targets?.menuFor?.(item) ?? <TopItemMenu item={item} title={title} />;
+    const status = homeMark(item) ??
+      (patrol ? (
+        <span className={["ml-auto inline-flex shrink-0", collapsed ? "sm:hidden" : ""].join(" ")}>
+          <RowStatus status={{ patrol: { status: patrol.status, nextRunAt: patrol.next_run_at } }} now={now} />
+        </span>
+      ) : null);
     const body = (
       <>
         {icon(item, active, Boolean(patrol))}
         <RailLabel title={title} collapsed={collapsed} />
-        {homeMark(item) ??
-          (patrol ? (
-            <span className={["ml-auto inline-flex shrink-0", collapsed ? "sm:hidden" : ""].join(" ")}>
-              <RowStatus status={{ patrol: { status: patrol.status, nextRunAt: patrol.next_run_at } }} now={now} />
-            </span>
-          ) : null)}
+        {/* The status steps aside while the ⋯ button shows, as on the lists' rows. */}
+        {status ? <span className={["ml-auto inline-flex shrink-0", STATUS_YIELDS_TO_ACTIONS].join(" ")}>{status}</span> : null}
       </>
     );
-    const className = [navItemClass(active, collapsed), unavailable ? "opacity-55" : ""].join(" ");
+    const className = [
+      navItemClass(active, collapsed),
+      // Room for the ⋯ button; a collapsed rail is icons only on a wide
+      // screen, where the button is hidden, but still full rows on a phone.
+      collapsed ? "max-sm:pr-11" : ROW_CLEAR_FOR_ACTIONS,
+      unavailable ? "opacity-55" : "",
+    ].join(" ");
     const common = {
       "data-testid": "rail-shortcut",
       "data-shortcut-kind": item.kind,
@@ -207,16 +230,25 @@ export function RailNav({
       title: !collapsed ? (unavailable ? tip : `${title} · ${kind}`) : undefined,
       className,
     };
+    // The row and its ⋯ button side by side in one hover group: the button is
+    // not inside the link, so opening the menu never follows it.
+    const withMenu = (link: ReactNode) => (
+      <div key={item.id} data-testid="rail-shortcut-row" className="group relative">
+        {link}
+        <div className={["absolute inset-y-0 right-1 flex items-center", collapsed ? "sm:hidden" : ""].join(" ")}>
+          {menu}
+        </div>
+      </div>
+    );
     if (item.kind === "page") {
-      return (
-        <Link key={item.id} href={shortcutHref(item)} {...common} onClick={onNavigate}>
+      return withMenu(
+        <Link href={shortcutHref(item)} {...common} onClick={onNavigate}>
           {body}
-        </Link>
+        </Link>,
       );
     }
-    return (
+    return withMenu(
       <a
-        key={item.id}
         href={shortcutHref(item)}
         {...common}
         onClick={(e) => {
@@ -232,7 +264,7 @@ export function RailNav({
         }}
       >
         {body}
-      </a>
+      </a>,
     );
   };
 
