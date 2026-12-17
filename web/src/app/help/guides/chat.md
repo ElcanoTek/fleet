@@ -1448,6 +1448,16 @@ browser gets **your** notifications: if someone else turned them on in it, or
 they are no longer on record for you, it reads off, and you can turn it on
 again.
 
+Your deployment can also send **out-of-band approval alerts** — for example, an
+email or a Slack message — whenever a blocking approval card is waiting for your
+decision. These alerts are sent directly by Fleet without running the assistant,
+include a link back to the conversation and the action waiting on you (never the
+staged arguments), and use a short per-conversation cooldown (60 seconds by
+default) so a batch of cards staged together sends one alert instead of several.
+Which channels are active depends on how your deployment is configured (and, for
+a per-user channel like Slack, whether you have connected it under **Settings →
+Connections**).
+
 A deployment can also **group** chosen actions (booking the same plan in
 several external systems, for example): when the assistant asks for two or
 more of them in one reply, they arrive as one card titled **N actions to

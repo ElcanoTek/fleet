@@ -125,6 +125,9 @@ func (b *Bundle) validate() error {
 	if err := b.validateWebhookTriggers(); err != nil {
 		return err
 	}
+	if err := b.validateApprovalAlerts(); err != nil {
+		return err
+	}
 	if err := b.validateRemoteMCPCatalog(); err != nil {
 		return err
 	}

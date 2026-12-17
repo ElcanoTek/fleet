@@ -107,6 +107,10 @@ type approvalStager struct {
 	// nil = feature off.
 	push *webpush.Service
 	// bg tracks the detached push send so shutdown waits for it rather than
+	// fireAlert invokes the server's declarative approval_alerts[] rules
+	// (docs/APPROVAL-ALERTS.md) whenever a blocking approval card is staged.
+	// nil in struct-literal tests that do not test alert delivery.
+	fireAlert func(*store.Approval)
 	// dropping a notification mid-flight. nil is fine (promote_task's stager, and
 	// tests that construct a stager directly): the send then runs untracked, which
 	// is the pre-existing behavior and touches no store.
@@ -1466,6 +1470,9 @@ func (a *approvalStager) stage(toolName, toolCallID, rawInput string, critical b
 	}
 	a.emitUserScoped("tool.approval_required", reqEv)
 	a.firePushNotification(toolName)
+	if a.fireAlert != nil {
+		a.fireAlert(approval)
+	}
 	return approval.ID, nil
 }
 

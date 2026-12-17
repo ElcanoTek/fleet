@@ -298,6 +298,13 @@ type Server struct {
 	// 501 and the approval-staged push trigger is a no-op.
 	push *webpush.Service
 
+	// approvalAlertCooldown deduplicates burst direct-MCP approval alerts
+	// (docs/APPROVAL-ALERTS.md). Zero-value safe for struct-literal tests.
+	approvalAlertCooldown approvalAlertCooldown
+	// approvalAlertEnv overrides os.Getenv for approval_alerts[].enabled_env
+	// in unit tests so tests can run in parallel without mutating process env.
+	approvalAlertEnv func(string) string
+
 	// sessionApprovals holds per-conversation batch pre-approvals (#300): in-memory,
 	// session-scoped policies consulted by approvalStager.Stage before staging a card.
 	sessionApprovals *SessionApprovalRegistry
