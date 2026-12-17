@@ -1448,6 +1448,14 @@ describe("PatrolLaunchpad", () => {
 describe("PatrolLaunchpad keyboard and focus", () => {
   const panel = () => screen.getByTestId("patrol-launchpad");
   const focused = () => document.activeElement as HTMLElement;
+  // Waits for the focus to land on the element with this test id. A screen
+  // that a reply from the server (or a reload's recovery) brings up takes the
+  // focus in an effect of the render that shows it, and React runs that
+  // effect in a later task than the render. findBy* resolves on the render
+  // itself, and on a busy runner the 0 ms timer Testing Library waits on
+  // before handing back can run before that task: read at once, the focus is
+  // still where it was (on the dialog itself, after a reload).
+  const focusLandsOn = (testId: string) => waitFor(() => expect(focused()).toBe(screen.getByTestId(testId)));
   // The focus is inside the dialog, on the heading of the step on screen.
   const expectOnHeading = (title: string) => {
     expect(panel().contains(focused())).toBe(true);
@@ -1503,7 +1511,7 @@ describe("PatrolLaunchpad keyboard and focus", () => {
     press(screen.getByTestId("launchpad-launch"));
     expect(focused()).toBe(screen.getByTestId("launchpad-launching"));
     await screen.findByTestId("launchpad-done");
-    expect(focused()).toBe(screen.getByTestId("launchpad-open"));
+    await focusLandsOn("launchpad-open");
   });
 
   it("keeps the focus in the dialog through a failed launch and the way back to the plan", async () => {
@@ -1547,7 +1555,7 @@ describe("PatrolLaunchpad keyboard and focus", () => {
     mockApi();
     render(<PatrolLaunchpad onClose={() => {}} />);
     await screen.findByRole("alert");
-    expect(focused()).toBe(screen.getByTestId("launchpad-launching"));
+    await focusLandsOn("launchpad-launching");
   });
 
   it("makes the rhythm cards one radio group: one Tab stop, arrows, Home and End", async () => {

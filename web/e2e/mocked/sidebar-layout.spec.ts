@@ -895,7 +895,10 @@ test("the sidebar over a dashboard is a modal drawer: Escape closes it, not the 
   // Opened, the whole sidebar slides in over the board, above a scrim.
   await expect(page.getByTestId("search-input")).toBeVisible();
   await expect(page.getByTestId("dashboard-rail-scrim")).toBeVisible();
-  await expect.poll(() => page.evaluate(() => document.activeElement?.closest("[data-dashboard-rail-wrapper]") !== null)).toBe(true);
+  // The focus moves into it, to its first control (the Customize gear). The
+  // button that opened it stays in it as its Collapse button, so the focus
+  // being somewhere in the drawer would not show the move.
+  await expect(page.getByTestId("customize-sidebar-button")).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(page.getByTestId("search-input")).toBeHidden();
   await expect(page.getByTestId("dashboard-rail-scrim")).toHaveCount(0);
@@ -911,6 +914,11 @@ test("over a dashboard, the sidebar's menus open in front of it", async ({ page 
   const openDrawer = async () => {
     await page.getByTestId("rail-expand").click();
     await expect(page.getByTestId("dashboard-rail-scrim")).toBeVisible();
+    // The drawer puts the focus on its first control (the Customize gear) a
+    // frame after it opens. Wait for that frame: a focus given to a chat row
+    // before it would be moved to the gear, and Enter would then open the
+    // Customize popover instead of the row's menu.
+    await expect(page.getByTestId("customize-sidebar-button")).toBeFocused();
   };
   await openDrawer();
   // What a person sees at a menu's centre is the menu, not the drawer or its scrim.
