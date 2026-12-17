@@ -2002,6 +2002,10 @@ function UserBubble({
           <span>{message.senderEmail}</span>
         </div>
       ) : null}
+      {/* The bubble is filled with the brand's measured fill pair
+          (--color-primary-fill / --color-on-primary-fill, DESIGN.md) so the
+          user's own turns stand out when scrolling back through a long chat;
+          .user-bubble in globals.css recolors the markdown inside it. */}
       {/* [overflow-wrap:anywhere] (not Tailwind's break-words = break-word)
           lets the bubble's intrinsic min-width drop to a single character,
           so a pasted long URL/token wraps inside the max-w-[88%] cap
@@ -2012,7 +2016,7 @@ function UserBubble({
         // element (QA finding #6).
         id={bubbleId}
         data-testid="user-message-bubble"
-        className="min-w-0 [overflow-wrap:anywhere] rounded-[1.1rem] bg-[var(--chat-bubble-user)] px-3 py-2.5 text-[0.875rem] leading-[1.55] text-[var(--color-text-primary)] sm:rounded-[1.25rem] sm:px-4 sm:py-3 sm:text-[0.9375rem] sm:leading-[1.65]"
+        className="user-bubble min-w-0 [overflow-wrap:anywhere] rounded-[1.1rem] bg-[var(--color-primary-fill)] px-3 py-2.5 text-[0.875rem] leading-[1.55] text-[var(--color-on-primary-fill)] sm:rounded-[1.25rem] sm:px-4 sm:py-3 sm:text-[0.9375rem] sm:leading-[1.65]"
       >
         <MessageMarkdown content={displayedContent} />
       </div>
