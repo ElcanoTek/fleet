@@ -201,9 +201,9 @@ Cada respuesta del asistente sigue un orden fijo, de arriba abajo, para que veas
 Copiar desde una conversación—ya sea seleccionando texto y pulsando `Ctrl+C` / `⌘C`, o pulsando **Copiar** (`Y` para la última respuesta)—elimina el fondo y los colores del tema de Fleet para que el texto pegado no arrastre un resaltado en Teams, Outlook, Word o Docs. El texto sin formato se pega sin estilos; los títulos, negritas, listas, enlaces y tablas se pegan con formato limpio en editores enriquecidos y como texto plano (o Markdown sin formato al usar **Copiar** / `Y`) en editores de texto plano. Las respuestas que incluyen una vista previa HTML recurren a Markdown sin formato para conservar el código fuente de la vista previa, y los botones **Copiar** de bloques de código o diferencias siempre copian texto plano.
 
 Cada mensaje lleva debajo una hora pequeña: cuándo lo enviaste, cuándo empezó un
-turno de patrulla o de temporizador y cuándo se terminó una respuesta. Un mensaje
-de hoy muestra solo la hora; uno anterior añade el día, y el año cuando es de otro
-año. Pasa el cursor sobre la hora para ver la fecha completa, los segundos y la
+turno de patrulla o de temporizador y cuándo se terminó una respuesta. Siempre
+muestra el día junto a la hora, también hoy, para que una ejecución de patrulla
+que leas más tarde diga qué día se hizo; el año se añade cuando es de otro año. Pasa el cursor sobre la hora para ver la fecha completa, los segundos y la
 zona horaria. Las horas se muestran en tu propia zona horaria. Un mensaje que
 enviaste mientras otro turno seguía en curso muestra cuándo empezó el asistente
 con él, y una respuesta que aún se está escribiendo todavía no tiene hora. Un

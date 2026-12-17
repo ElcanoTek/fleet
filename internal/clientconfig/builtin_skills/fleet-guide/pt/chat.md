@@ -202,8 +202,9 @@ Copiar de uma conversa—seja ao selecionar texto e premir `Ctrl+C` / `⌘C`, ou
 
 Cada mensagem tem por baixo uma hora pequena: quando a enviou, quando começou
 um turno de patrulha ou de temporizador e quando uma resposta ficou concluída.
-Uma mensagem de hoje mostra só a hora; uma mais antiga acrescenta o dia, e o ano
-quando é de outro ano. Passe o cursor sobre a hora para ver a data completa, os
+Mostra sempre o dia junto à hora, também hoje, para que uma execução de patrulha
+que leia mais tarde diga em que dia correu; o ano é acrescentado quando é de
+outro ano. Passe o cursor sobre a hora para ver a data completa, os
 segundos e o fuso horário. As horas são mostradas no seu próprio fuso horário. Uma
 mensagem que enviou enquanto outro turno ainda decorria mostra quando o
 assistente começou a tratá-la, e uma resposta que ainda está a ser escrita ainda
