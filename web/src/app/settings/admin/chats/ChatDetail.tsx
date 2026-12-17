@@ -1,4 +1,4 @@
-import { t as tr } from "@/app/lib/i18n";
+import { formatList, getLanguage, t as tr } from "@/app/lib/i18n";
 // One chat on Settings → Admin → Chats: who owns it and what it is waiting
 // on, the conversation as its owner sees it (read-only), the ways an
 // administrator can step in, its patrols, its settings, and the record of
@@ -326,7 +326,7 @@ function ChatHeader({ chat, onChanged }: { chat: AdminChat; onChanged: () => voi
       </div>
       {chat.multiplayer && (chat.participants?.length ?? 0) > 0 ? (
         <p className="mb-0 mt-2 text-[0.75rem] text-[var(--color-text-muted)] [overflow-wrap:anywhere]">
-          {tr("Multiplayer with {0}", [(chat.participants ?? []).join(", ")])}
+          {tr("Multiplayer with {0}", [formatList(chat.participants ?? [])])}
         </p>
       ) : null}
       {stopping ? <StopForm chat={chat} onDone={onChanged} /> : null}
@@ -384,7 +384,7 @@ export function ChatBadges({ chat }: { chat: AdminChat }) {
       {chat.archived ? <ConnBadge>{tr("archived")}</ConnBadge> : null}
       {chat.lockdown ? <ConnBadge variant="overridden">{tr("Lockdown")}</ConnBadge> : null}
       {chat.purges_at ? (
-        <ConnBadge variant="warn">{tr("deleted · gone {0}", [new Date(chat.purges_at * 1000).toLocaleDateString()])}</ConnBadge>
+        <ConnBadge variant="warn">{tr("deleted · gone {0}", [new Date(chat.purges_at * 1000).toLocaleDateString(getLanguage())])}</ConnBadge>
       ) : null}
     </>
   );

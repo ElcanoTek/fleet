@@ -819,7 +819,7 @@ export default function SkillsPage() {
                 {s.declared_allowed_tools && s.declared_allowed_tools.length > 0 ? (
                   <p className="mb-0 mt-[0.15rem] text-[0.6875rem] text-[var(--color-text-muted)]">
                     <span className="uppercase tracking-wide">{tr("Declared tools")}</span>{" "}
-                    {s.declared_allowed_tools.join(", ")}{" "}
+                    <span translate="no">{s.declared_allowed_tools.join(", ")}</span>{" "}
                     <span title={tr("Declared for review only — fleet does not enforce a skill's allowed-tools. The real limits are the sandbox, MCP allowlist, and approval gate.")}>
                       {tr("(advisory)")}
                     </span>

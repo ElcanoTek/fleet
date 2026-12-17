@@ -1,7 +1,7 @@
 import { responseErrorText } from "@/app/lib/responseError";
 import { localizeError } from "@/app/lib/i18n/errors";
 import { rich } from "@/app/lib/i18n/rich";
-import { t as tr } from "@/app/lib/i18n";
+import { formatList, t as tr } from "@/app/lib/i18n";
 // The delete-refusal notice for Settings → Admin → Users.
 //
 // `DELETE /admin/users/{email}` fails closed with a 409 when the account still
@@ -103,7 +103,7 @@ export function DeleteRefusal({
         </div>
       ) : namesOnly.length > 0 ? (
         <p className="m-0 text-[var(--color-text-muted)] [overflow-wrap:anywhere]">
-        {rich("Transfer {0} from the project’s settings dialog, then delete the account.", namesOnly.join(", "))}
+        {rich("Transfer {0} from the project’s settings dialog, then delete the account.", formatList(namesOnly))}
       </p>
       ) : null}
     </NoticeBanner>

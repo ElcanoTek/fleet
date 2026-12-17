@@ -641,6 +641,36 @@ describe("TaskCreateModal — dirty-close guard", () => {
   });
 });
 
+// QA #2102 follow-up: the guard glued what would be lost with ", " and a
+// translated ", and", so two things read "the prompt, and the advanced
+// settings" in English; each language writes its own list now.
+describe("TaskCreateModal — what the dirty-close guard names, in each language", () => {
+  for (const [lang, lost] of [
+    ["en", "You have unsaved changes — the prompt and the advanced settings will be lost if you close."],
+    ["es", "Tienes cambios sin guardar: perderás la instrucción y la configuración avanzada si cierras."],
+    ["pt", "Tem alterações por guardar: perderá a instrução e as definições avançadas se fechar."],
+  ] as const) {
+    it(lang, async () => {
+      window.history.replaceState(null, "", `/?lang=${lang}`);
+      vi.resetModules();
+      try {
+        const { TaskCreateModal: Localized } = await import("./TaskCreateModal");
+        const { translate } = await import("@/app/lib/i18n");
+        taskTemplates.mockResolvedValue([]);
+        render(<Localized open servers={SERVERS} onClose={vi.fn()} onCreated={vi.fn()} />);
+        fireEvent.change(screen.getByLabelText(translate(lang, "Prompt")), { target: { value: "Do the thing" } });
+        fireEvent.click(screen.getByRole("button", { name: new RegExp(translate(lang, "Advanced")) }));
+        fireEvent.change(screen.getByLabelText(translate(lang, "Thinking budget")), { target: { value: "8192" } });
+        fireEvent.click(screen.getByRole("button", { name: translate(lang, "Cancel") }));
+        expect(screen.getByText(lost)).toBeInTheDocument();
+      } finally {
+        window.history.replaceState(null, "", "/");
+        vi.resetModules();
+      }
+    });
+  }
+});
+
 describe("TaskCreateModal — create path", () => {
   it("starts operator-default connectors on and submits the visible selection", async () => {
     createTask.mockResolvedValue({ id: "t-1" });

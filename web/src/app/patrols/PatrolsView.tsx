@@ -370,7 +370,7 @@ function PatrolCard({
           <div className="flex min-w-0 flex-wrap items-center gap-2 max-sm:basis-full">
           <span
             data-testid="patrol-next"
-            title={!paused && nextAt > 0 ? new Date(nextAt * 1000).toLocaleString() : undefined}
+            title={!paused && nextAt > 0 ? new Date(nextAt * 1000).toLocaleString(getLanguage()) : undefined}
             className="font-[family-name:var(--font-code)] text-[0.75rem] text-[var(--color-text-secondary)] sm:min-w-[3.5rem] sm:text-right"
           >
             {next}

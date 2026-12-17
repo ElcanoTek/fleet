@@ -1,4 +1,4 @@
-import { rich } from "@/app/lib/i18n/rich";
+import { rich, richList } from "@/app/lib/i18n/rich";
 import { t as tr } from "@/app/lib/i18n";
 import { useEffect, useState } from "react";
 import { DialogShell } from "@/app/shared/ui/DialogShell";
@@ -200,12 +200,10 @@ function SharedLossCopy({
   const firstCount = first.conversationIds.length;
   const lead = total === 1
     ? rich("This conversation is shared with {0}.", <TeamChip team={first.team} />)
-    : <>{rich(firstCount === 1 ? "{0} of these is shared with {1}" : "{0} of these are shared with {1}", firstCount, <TeamChip team={first.team} />)}{groups.slice(1).map((group, index) => (
-      <span key={group.team ?? ""}>
-        {index === groups.length - 2 ? tr(" and ") : ", "}
-        {rich("{0} with {1}", group.conversationIds.length, <TeamChip team={group.team} />)}
-      </span>
-    ))}.</>;
+    : <>{richList([
+      rich(firstCount === 1 ? "{0} of these is shared with {1}" : "{0} of these are shared with {1}", firstCount, <TeamChip team={first.team} />),
+      ...groups.slice(1).map((group) => rich("{0} with {1}", group.conversationIds.length, <TeamChip team={group.team} />)),
+    ])}.</>;
   const lossMessages = {
     "oneTeams": [
         "They lose access to it. Teammates who branched it keep their copies.",

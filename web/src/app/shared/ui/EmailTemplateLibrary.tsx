@@ -1,4 +1,4 @@
-import { t as tr } from "@/app/lib/i18n";
+import { getLanguage, t as tr } from "@/app/lib/i18n";
 import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { CloseButton } from "./CloseButton";
@@ -60,7 +60,7 @@ export function newTemplatePrompt(): string {
 export function templateProvenance(template: EmailTemplate): string {
   if (template.source !== "team") return tr("Tracked in {0}", [template.path]);
   const day = template.created_at ? new Date(template.created_at) : null;
-  const date = day && !Number.isNaN(day.getTime()) ? day.toLocaleDateString() : "";
+  const date = day && !Number.isNaN(day.getTime()) ? day.toLocaleDateString(getLanguage()) : "";
   if (template.created_by && date) return tr("Added by {0} on {1}", [template.created_by, date]);
   if (template.created_by) return tr("Added by {0}", [template.created_by]);
   return tr("Added by your team");

@@ -312,6 +312,7 @@ const yearFormatters = new Map<string, Intl.DateTimeFormat>();
 function horizonYear(from: Date, zone: string): number {
   let fmt = yearFormatters.get(zone);
   if (!fmt) {
+    // machine-format: read back as a number, never shown; plain digits.
     fmt = new Intl.DateTimeFormat("en-US", { timeZone: zone, year: "numeric" });
     yearFormatters.set(zone, fmt);
   }

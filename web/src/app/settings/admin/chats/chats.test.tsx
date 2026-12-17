@@ -8,6 +8,7 @@ import { attentionLabel, initials, type AdminNote, type ChatOverview } from "./a
 import { jsonResponse } from "@/test/fetch";
 import { translate } from "@/app/lib/i18n";
 import { expectKeptAcrossTabSwitch, openTab } from "@/test/tabSwitch";
+import { useBrowserLocale } from "@/test/browserLocale";
 
 // Settings → Admin → Chats (ADR-0115, ADR-0117): the overview that says who
 // needs help (counts, people, filters), one chat opened from it (the
@@ -736,6 +737,44 @@ describe("patrol schedule refusal", () => {
         const status = await screen.findByText(shown);
         expect(status.textContent).not.toMatch(/field|range|invalid/);
         expect((screen.getByRole("button", { name: translate(lang, "Save schedule") }) as HTMLButtonElement).disabled).toBe(true);
+      } finally {
+        window.history.replaceState(null, "", "/");
+        vi.resetModules();
+      }
+    });
+  }
+});
+
+// QA #2102 follow-up: the day a chat in the recycle bin is deleted for good
+// was written in the browser's language, not the page's (a Spanish page in a
+// German browser read "24.12.2026"), and a Multiplayer chat's people were
+// listed with commas alone, without the language's "and".
+describe("a chat's dates and people, in each interface language", () => {
+  for (const [lang, people, badge, panel] of [
+    ["en", "Multiplayer with ana@example.com, bo@example.com, and cy@example.com", "deleted · gone 12/24/2026", "deleted for good on 12/24/2026"],
+    ["es", "Chat colaborativo con ana@example.com, bo@example.com y cy@example.com", "eliminado · se borra el 24/12/2026", "se elimina definitivamente el 24/12/2026"],
+    ["pt", "Chat colaborativo com ana@example.com, bo@example.com e cy@example.com", "excluído · apagado em 24/12/2026", "excluído definitivamente em 24/12/2026"],
+  ] as const) {
+    it(`${lang}, in a German browser`, async () => {
+      useBrowserLocale("de-DE");
+      detailChat = {
+        ...CHAT,
+        multiplayer: true,
+        participants: ["ana@example.com", "bo@example.com", "cy@example.com"],
+        deleted_at: NOW - 60,
+        purges_at: Date.UTC(2026, 11, 24, 12) / 1000,
+      };
+      window.history.replaceState(null, "", `/?lang=${lang}`);
+      vi.resetModules();
+      try {
+        const { default: Localized } = await import("./page");
+        render(<Localized />);
+        fireEvent.click(await screen.findByRole("button", { name: /Pre-Loaded Opti Workbench/ }));
+        const chat = await screen.findByTestId("admin-chat-panel");
+        expect(within(chat).getByText(badge)).toBeTruthy();
+        expect(within(chat).getByText(people)).toBeTruthy();
+        fireEvent.click(screen.getByTestId("admin-tab-settings"));
+        expect(await within(chat).findByText(panel)).toBeTruthy();
       } finally {
         window.history.replaceState(null, "", "/");
         vi.resetModules();

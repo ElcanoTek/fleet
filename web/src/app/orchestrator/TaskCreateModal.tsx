@@ -1,6 +1,6 @@
 import { formatCredits } from "@/app/shared/lib/credits";
 import { rich } from "@/app/lib/i18n/rich";
-import { t as tr } from "@/app/lib/i18n";
+import { formatList, t as tr } from "@/app/lib/i18n";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
   CostForecast,
@@ -1041,10 +1041,7 @@ export function TaskCreateModal({
     dirtyParts.push(plural(enabledServers, "enabled server"));
   if (fileCount > 0) dirtyParts.push(plural(fileCount, "attachment"));
   if (advancedCount > 0) dirtyParts.push(tr("the advanced settings"));
-  const dirtyList =
-    dirtyParts.length <= 1
-      ? (dirtyParts[0] ?? tr("your changes"))
-      : tr("{0}, and {1}", [dirtyParts.slice(0, -1).join(", "), dirtyParts[dirtyParts.length - 1]]);
+  const dirtyList = dirtyParts.length > 0 ? formatList(dirtyParts) : tr("your changes");
 
   // ── Field helpers ─────────────────────────────────────────────────────────
 

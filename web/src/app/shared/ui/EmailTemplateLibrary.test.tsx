@@ -9,6 +9,7 @@ import {
   useHasEmailTemplates,
 } from "./EmailTemplateLibrary";
 import { orchestratorApi, type EmailTemplate } from "@/app/shared/lib/orchestratorApi";
+import { useBrowserLocale } from "@/test/browserLocale";
 
 vi.mock("@/app/shared/lib/orchestratorApi", () => ({
   orchestratorApi: { emailTemplates: vi.fn(), emailTemplate: vi.fn() },
@@ -276,5 +277,27 @@ describe("useHasEmailTemplates", () => {
     const again = renderHook(() => useHasEmailTemplates(true));
     await waitFor(() => expect(orchestratorApi.emailTemplates).toHaveBeenCalledTimes(2));
     expect(again.result.current).toBe(false);
+  });
+});
+
+// QA #2102 follow-up: the day a team template was added was written in the
+// browser's language, not the page's: a Spanish page in a German browser
+// read "el 24.11.2026".
+describe("the day a template was added, in each interface language", () => {
+  afterEach(() => {
+    window.history.replaceState(null, "", "/");
+    vi.resetModules();
+  });
+
+  it.each([
+    ["en", "Added by jeanne@example.com on 11/24/2026"],
+    ["es", "Añadida por jeanne@example.com el 24/11/2026"],
+    ["pt", "Adicionado por jeanne@example.com em 24/11/2026"],
+  ])("%s, in a German browser", async (language, expected) => {
+    useBrowserLocale("de-DE");
+    window.history.replaceState(null, "", `/?lang=${language}`);
+    vi.resetModules();
+    const { templateProvenance: provenance } = await import("./EmailTemplateLibrary");
+    expect(provenance({ ...brief, source: "team", created_by: "jeanne@example.com", created_at: "2026-11-24T12:00:00Z" })).toBe(expected);
   });
 });

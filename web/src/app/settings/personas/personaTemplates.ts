@@ -86,6 +86,7 @@ export function slugify(displayName: string): string {
 /** The viewer's IANA zone, for new patrol rows (UTC when unavailable). */
 export function browserTimeZone(): string {
   try {
+    // machine-format: reads the browser's zone only; nothing is formatted.
     return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
   } catch {
     return "UTC";

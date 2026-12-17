@@ -385,3 +385,29 @@ describe("ProjectSettingsDialog", () => {
     expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
   });
 });
+
+// The two clauses of what unsharing costs are one message, worded by each
+// language, not glued with a translated ", and " (QA #2102 follow-up), so
+// Spanish and Portuguese put no comma before "y" and "e".
+describe("what making a project private costs, in each language", () => {
+  afterEach(() => {
+    window.history.replaceState(null, "", "/");
+    vi.resetModules();
+  });
+
+  // Two clauses with subjects of their own, not a list: Spanish and
+  // Portuguese keep the comma before "y" and "e" there.
+  it.each([
+    ["en", "will become Only you, and 1 chat from 1 teammate will move"],
+    ["es", "pasará a Solo tú, y 1 chat de 1 compañero de equipo"],
+    ["pt", "passará a Apenas para si, e 1 conversa de 1 colega de equipa"],
+  ])("%s", async (lang, joined) => {
+    window.history.replaceState(null, "", `/?lang=${lang}`);
+    vi.resetModules();
+    const { makePrivateImpactText } = await import("./ProjectSettingsDialog");
+    const text = makePrivateImpactText({ memories: 0, chats: 3, members: 2, team_shared_chats: 2, chats_from_teammates: 1, teammates_with_chats: 1 });
+    expect(text).toContain(joined);
+    expect(text).toMatch(/\.$/);
+    expect(text).not.toMatch(/\.\.$/);
+  });
+});

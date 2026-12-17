@@ -41,8 +41,10 @@ Unknown tool errors and interpolated details remain literal, so a refusal
 whose detail is another library's text is worded by fleet instead: a cron
 expression the server refuses is described by the chat-schedule store, field
 by field (`internal/cron`'s `ParseError` says what it found), never in the
-parser's English. Dates and numbers use the selected locale at display
-boundaries.
+parser's English. Dates, times, numbers, time zone abbreviations and lists
+use the selected language at display boundaries, not the browser's own
+language: a Spanish page in a German browser shows 24/12/2026, never
+24.12.2026, and lists a schedule's days as "lunes, miércoles y viernes".
 
 Browser push notifications translate the fixed task and approval prefixes.
 An already registered service worker receives the preference and keeps it
@@ -126,6 +128,29 @@ another message, or text that arrives through a variable. It skips Flag's
 registry copies in `web/src/components/ui/`: their text is left to upstream
 Flag and is not edited here, so an English word there (such as a dialog's
 screen-reader "Close") is fixed in Flag.
+
+Format a date, time or number in the interface language: pass `getLanguage()`
+as the locale of `toLocaleString`, `toLocaleDateString`, `toLocaleTimeString`
+and every `Intl` formatter, or use `formatNumber`, `formatFixed` and
+`formatDate` from `lib/i18n`. A call that names no locale uses the browser's
+language, which need not be the page's. Write a list a person reads with
+`formatList` (`richList` from `lib/i18n/rich` when its items are React nodes):
+each language has its own commas and "and" ("Monday, Wednesday, and Friday",
+"lunes, miércoles y viernes", "segunda-feira, quarta-feira e sexta-feira"),
+which a ", " join and a translated ", and " get wrong. Two clauses with
+subjects of their own are not a list: they are one message
+(`"{0}, and {1}."`), which Spanish and Portuguese write with a comma before
+"y" and "e". The check fails on a formatter that does not name the
+interface language (`getLanguage()` however it is imported, or a constant, a
+parameter's default, a property or a binding set from it), on list glue as a
+message (`" and "`, `", and "`, `" or "`, `"{0} and {1}"`), on a list cut
+before its last item to glue one in (`.slice(0, -1).join(", ")`), and on a
+`.join(", ")` rendered as a JSX child outside machine text or
+`translate="no"` (identifiers such as tool names keep their commas there).
+A formatter whose output code reads back and never shows, such as a time
+zone's canonical name or a wall clock's digits, carries a
+`// machine-format: <reason>` comment on its line or just above it; the
+check also fails on such a marker with no formatter under it.
 
 Go's `TestCoreMetadataLocalizations`
 covers the built-in catalog, skills and default bundle. When HTTP errors

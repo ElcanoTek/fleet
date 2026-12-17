@@ -122,6 +122,38 @@ export function formatDate(value: Date | number, options?: Intl.DateTimeFormatOp
   return new Intl.DateTimeFormat(language, options).format(value);
 }
 
+const listFormats = new Map<Intl.ListFormatType, Intl.ListFormat>();
+function listFormat(type: Intl.ListFormatType): Intl.ListFormat {
+  let format = listFormats.get(type);
+  if (!format) listFormats.set(type, (format = new Intl.ListFormat(language, { type })));
+  return format;
+}
+
+/**
+ * formatList writes a list the way the interface language does: "Monday,
+ * Wednesday, and Friday" in English, "lunes, miércoles y viernes" in Spanish
+ * and "segunda-feira, quarta-feira e sexta-feira" in Portuguese, with no
+ * comma before the last item there, and Spanish's "e" before an "i" sound.
+ * Commas and a translated "and" glued by hand got that wrong in at least one
+ * of them, so a list a person reads in a sentence is written here.
+ */
+export function formatList(items: readonly string[], type: Intl.ListFormatType = "conjunction"): string {
+  return listFormat(type).format(items);
+}
+
+/** The same list in pieces, for rich.tsx's richList to put React nodes in:
+ * an "element" part's value is the index of the item it stands for. The
+ * items are laid out as neutral placeholders ("x0", "x1", …), because a
+ * Spanish joiner reads the next word: "y" turns to "e" before an "i" sound
+ * and "o" to "u" before an "o" sound or an "8" or "11", which a bare index
+ * would trigger ("7 u 8"). A node's words are not known here, so its list
+ * takes the plain "y" and "o". */
+export function formatListParts(count: number, type: Intl.ListFormatType = "conjunction"): { type: "element" | "literal"; value: string }[] {
+  return listFormat(type)
+    .formatToParts(Array.from({ length: count }, (_, i) => `x${i}`))
+    .map((part) => (part.type === "element" ? { type: "element", value: part.value.slice(1) } : part));
+}
+
 /**
  * sentenceStart gives text that starts a label of its own the capital its
  * first word takes there. Intl writes weekday and month names as the

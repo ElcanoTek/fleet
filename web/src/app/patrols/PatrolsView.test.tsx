@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { useState } from "react";
 import { PatrolsView } from "./PatrolsView";
 import { refreshPatrols, resetPatrolCacheForTests, type PatrolBrief } from "@/app/shared/sidebar/targets";
+import { useBrowserLocale } from "@/test/browserLocale";
 
 // The Patrols page (docs/SIDEBAR.md): the person's patrols and the ones
 // teammates run in chats shared with them, steered and started from one
@@ -915,4 +916,28 @@ describe("starting a patrol from the page", () => {
     fireEvent.click(screen.getByTestId("patrols-guided"));
     expect(openPatrolWizard).toHaveBeenCalledTimes(1);
   });
+});
+
+// QA #2102 follow-up: the next run's full date and time, on hover over the
+// countdown, was written in the browser's language, not the page's.
+describe("the next run's date on hover, in each interface language", () => {
+  for (const lang of ["en", "es", "pt"] as const) {
+    it(`${lang}, in a German browser`, async () => {
+      useBrowserLocale("de-DE");
+      window.history.replaceState(null, "", `/?lang=${lang}`);
+      vi.resetModules();
+      try {
+        const { PatrolsView: Localized } = await import("./PatrolsView");
+        render(<Localized adding={false} setAdding={() => {}} />);
+        await waitFor(() => expect(screen.getAllByTestId("patrol-card")).toHaveLength(3));
+        const at = new Date(MINE.next_run_at! * 1000);
+        const title = within(card("pt-1")).getByTestId("patrol-next").getAttribute("title");
+        expect(title).toBe(at.toLocaleString(lang));
+        expect(title).not.toBe(at.toLocaleString("de-DE"));
+      } finally {
+        window.history.replaceState(null, "", "/");
+        vi.resetModules();
+      }
+    });
+  }
 });

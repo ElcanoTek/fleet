@@ -108,6 +108,8 @@ function wallClockFormatter(timeZone: string): Intl.DateTimeFormat | null {
   let fmt = wallClockFormatters.get(timeZone);
   if (fmt === undefined) {
     try {
+      // machine-format: read back as numbers with formatToParts, never
+      // shown; a fixed locale keeps the parts and digits the same for all.
       fmt = new Intl.DateTimeFormat("en-US", {
         timeZone,
         hourCycle: "h23",

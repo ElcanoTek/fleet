@@ -111,26 +111,38 @@ describe("BulkDeleteConfirmModal", () => {
     );
   });
 
-  it("lists three teams with commas", async () => {
-    stubOutputs({ a: 0, b: 0, c: 0 });
-    render(
-      <BulkDeleteConfirmModal
-        count={3}
-        sharedLoss={[
-          { conversationIds: ["a"], team: "Quant" },
-          { conversationIds: ["b"], team: "Ops" },
-          { conversationIds: ["c"], team: "Risk" },
-        ]}
-        onCancel={() => {}}
-        onConfirm={() => {}}
-      />,
-    );
-    await waitFor(() =>
-      expect(screen.getByTestId("bulk-delete-shared-loss")).toHaveTextContent(
-        "1 of these is shared with Quant, 1 with Ops and 1 with Risk. They lose access to them. Teammates who branched them keep their copies.",
-      ),
-    );
-  });
+  // QA #2102 follow-up: the teams were glued with ", " and a translated
+  // " and "; each interface language writes its own list now.
+  for (const [lang, lead] of [
+    ["en", "1 of these is shared with Quant, 1 with Ops, and 1 with Risk."],
+    ["es", "1 de estas está compartida con Quant, 1 con Ops y 1 con Risk."],
+    ["pt", "1 destas está partilhada com Quant, 1 com Ops e 1 com Risk."],
+  ] as const) {
+    it(`lists three teams as ${lang} writes a list`, async () => {
+      window.history.replaceState(null, "", `/?lang=${lang}`);
+      vi.resetModules();
+      try {
+        const { BulkDeleteConfirmModal: Localized } = await import("./BulkDeleteConfirmModal");
+        stubOutputs({ a: 0, b: 0, c: 0 });
+        render(
+          <Localized
+            count={3}
+            sharedLoss={[
+              { conversationIds: ["a"], team: "Quant" },
+              { conversationIds: ["b"], team: "Ops" },
+              { conversationIds: ["c"], team: "Risk" },
+            ]}
+            onCancel={() => {}}
+            onConfirm={() => {}}
+          />,
+        );
+        await waitFor(() => expect(screen.getByTestId("bulk-delete-shared-loss").textContent).toContain(lead));
+      } finally {
+        window.history.replaceState(null, "", "/");
+        vi.resetModules();
+      }
+    });
+  }
 
   it("counts with bounded concurrency", async () => {
     let inFlight = 0;
