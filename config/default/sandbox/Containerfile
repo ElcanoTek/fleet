@@ -121,7 +121,7 @@ RUN microdnf upgrade -y \
 # dnf inside the built image.
 COPY requirements.txt /tmp/fleet-sandbox-requirements.txt
 RUN python3 -m pip install --no-cache-dir --break-system-packages --upgrade \
-        --require-hashes --no-deps -r /tmp/fleet-sandbox-requirements.txt \
+        --ignore-installed --require-hashes --no-deps -r /tmp/fleet-sandbox-requirements.txt \
     && rm -f /tmp/fleet-sandbox-requirements.txt \
     && rpm -e --nodeps python3-pip python3-pillow python3-pypdf python3-soupsieve python3-pygments python3-tornado \
     && rm -rf /root/.cache/pip \
