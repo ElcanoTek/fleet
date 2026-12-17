@@ -1363,7 +1363,15 @@ func (s *Server) runTurnAsync(
 	// seal the buffer and the user sees an error instead of a stuck "Thinking…".
 	defer safe.RecoverContext(turnCtx, "httpapi.runTurnAsync", func(any) {
 		turnErr = errTurnPanicked
-		buf.Emit("turn.error", map[string]any{"message": errTurnFailed.Error()})
+		// One terminal frame per turn. A panic after the turn already
+		// emitted its own (in the post-turn work: the ledger, the title,
+		// memory indexing, escalation) leaves that frame the turn's last: a
+		// second one would mark a reply the user saw finish as failed, and
+		// Finish, which records the LAST terminal frame, would store the turn
+		// as an error although its history committed complete.
+		if buf.terminalOutcome() == "" {
+			buf.Emit("turn.error", map[string]any{"message": errTurnFailed.Error()})
+		}
 	})
 
 	// Mock mode: short-circuit the LLM loop with a scripted stream for

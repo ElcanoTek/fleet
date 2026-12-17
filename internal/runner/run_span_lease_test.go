@@ -26,7 +26,7 @@ func TestTaskRunSpanRecordsLeaseLossOnStaleRun(t *testing.T) {
 
 	// Not registered in the pool's active map: stillOwns is false, as after a
 	// lease recovery re-claimed the task under a new token.
-	pool.executeTask(context.Background(), task, uuid.New())
+	pool.executeTask(context.Background(), task, uuid.New(), pool.openRunStream(task.ID))
 
 	spantest.AssertStatus(t, sr.EndedNamed(t, "task.run"), codes.Error, "")
 	sr.AssertAllEnded(t)

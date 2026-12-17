@@ -75,7 +75,8 @@ them).
   only SPAWN runs; wiring a trigger to `POST /tasks/{id}/wake` (event-driven
   standing watches without an operator in the loop) is a natural follow-on.
 - `wake_cycles` cap is a constant (100), not configurable.
-- The stream's terminal frame for a parking run is `sleeping`, and a replay
+- The stream's terminal frame for a parking run is `sleeping` once its park
+  is recorded (a park the database refuses ends `failed`), and a replay
   of a sleeping task's stored log ends with `sleeping` too (an ask-paused one
   with `paused`). The Operations Center's live view shows it in the calm colour
   of the task's `PAUSED_AWAITING_WAKE` badge; clients that don't know the

@@ -125,7 +125,7 @@ func (h *Handlers) StreamTaskLogs(w http.ResponseWriter, r *http.Request) {
 }
 
 // streamEndStatus maps a row that records how its last run ended onto the
-// word that run's last stream frame used (runner terminalStreamStatus):
+// word that run's last stream frame used (runner runEndWord):
 // succeeded, failed, stopped, or, for a run that parked, sleeping or paused.
 // So a client that attaches after the run ended reads what one that watched
 // it read. ok is false for a row whose run is still to come or under way.

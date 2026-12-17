@@ -143,8 +143,18 @@ func (r outcomeResult) String() string {
 // recordOutcome stamps the run as finished and applies w until it lands, the
 // lease is genuinely gone, the database refuses it for good, or shutdown ends
 // the retries (see the file comment). It returns the row the write (or the
-// read-back) produced when it landed.
+// read-back) produced when it landed. A landed outcome is noted on the run's
+// stream (ctx carries it), whose end frame reports it (endRunStream).
 func (p *Pool) recordOutcome(ctx context.Context, taskID, token uuid.UUID, w outcomeWrite) (*models.Task, outcomeResult, error) {
+	row, result, err := p.writeOutcome(ctx, taskID, token, w)
+	if run := runStreamFrom(ctx); run != nil && result == outcomeLanded {
+		run.recorded = w.status
+	}
+	return row, result, err
+}
+
+// writeOutcome is recordOutcome's write: the finished stamp, then the attempts.
+func (p *Pool) writeOutcome(ctx context.Context, taskID, token uuid.UUID, w outcomeWrite) (*models.Task, outcomeResult, error) {
 	lg := logging.From(ctx)
 	marked := false
 	if w.rerun {
