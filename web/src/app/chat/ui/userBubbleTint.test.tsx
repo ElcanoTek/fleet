@@ -10,12 +10,16 @@ const css = readFileSync(resolve(__dirname, "../../globals.css"), "utf8");
 
 describe("user bubble tint", () => {
   it("tints --color-primary in both themes instead of a fixed wash", () => {
-    const values = [...css.matchAll(/--chat-bubble-user:\s*([^;]+);/g)].map((m) => m[1].trim());
+    const values = [...css.matchAll(/--chat-bubble-user:\s*([^;]+);/g)].map(
+      (m) => m[1].trim(),
+    );
     expect(values).toEqual([
       "color-mix(in srgb, var(--color-primary) 22%, transparent)",
       "color-mix(in srgb, var(--color-primary) 14%, transparent)",
     ]);
-    expect(css).not.toMatch(/--color-on-primary-fill\)\s*;?\s*}\s*\.user-bubble/);
+    expect(css).not.toMatch(
+      /--color-on-primary-fill\)\s*;?\s*}\s*\.user-bubble/,
+    );
   });
 
   it("keeps links in the bubble at the body text color", () => {
@@ -24,10 +28,42 @@ describe("user bubble tint", () => {
     );
   });
 
+  it("keeps every written element at the body text color and code blocks on a solid surface", () => {
+    for (const el of [
+      "p",
+      "ul",
+      "ol",
+      "li",
+      "quote",
+      "h1",
+      "h2",
+      "h3",
+      "strong",
+      "em",
+      "th",
+      "td",
+      "code-inline",
+    ]) {
+      expect(css).toContain(`.assistant-markdown-${el},`.replace(/,$/, ""));
+    }
+    expect(css).toMatch(
+      /\.user-bubble\s*:is\([^)]*\.assistant-markdown-th[^)]*\)\s*\{\s*color: var\(--color-text-primary\);/,
+    );
+    expect(css).toMatch(
+      /\.user-bubble \.assistant-markdown-pre \{\s*background: var\(--color-surface-1\);/,
+    );
+  });
+
   it("every user bubble carries the hook", () => {
-    for (const file of ["ChatTranscript.tsx", "ReadOnlyTranscript.tsx", "genui/SubmissionBubble.tsx"]) {
+    for (const file of [
+      "ChatTranscript.tsx",
+      "ReadOnlyTranscript.tsx",
+      "genui/SubmissionBubble.tsx",
+    ]) {
       const src = readFileSync(resolve(__dirname, file), "utf8");
-      const bubbles = src.match(/className="[^"]*bg-\[var\(--chat-bubble-user\)\][^"]*"/g) ?? [];
+      const bubbles =
+        src.match(/className="[^"]*bg-\[var\(--chat-bubble-user\)\][^"]*"/g) ??
+        [];
       const textBubbles = bubbles.filter((c) => !c.includes("ring-1")); // the edit textarea has no markdown
       expect(textBubbles.length).toBeGreaterThan(0);
       for (const c of textBubbles) expect(c).toContain("user-bubble");

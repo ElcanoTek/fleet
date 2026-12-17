@@ -2353,6 +2353,35 @@ button {
   color: var(--color-text-primary);
 }
 
+/* The same tint also costs the secondary/muted text the transcript uses for
+   paragraphs, lists, quotes and table headers/cells (muted table headers fall
+   to ~4.27:1 on the default light palette). Everything written in the user's
+   bubble uses the body text color, which passes AA on every bundle's tint. */
+.user-bubble
+  :is(
+    .assistant-markdown-p,
+    .assistant-markdown-ul,
+    .assistant-markdown-ol,
+    .assistant-markdown-li,
+    .assistant-markdown-quote,
+    .assistant-markdown-h1,
+    .assistant-markdown-h2,
+    .assistant-markdown-h3,
+    .assistant-markdown-strong,
+    .assistant-markdown-em,
+    .assistant-markdown-th,
+    .assistant-markdown-td,
+    .assistant-markdown-code-inline
+  ) {
+  color: var(--color-text-primary);
+}
+
+/* A fenced block's wash is translucent: inside the bubble it gets a solid
+   surface so its text and syntax colors read exactly as they do elsewhere. */
+.user-bubble .assistant-markdown-pre {
+  background: var(--color-surface-1);
+}
+
 .assistant-markdown-link:focus-visible {
   outline: none;
   box-shadow: var(--focus-ring);
