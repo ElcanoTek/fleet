@@ -133,7 +133,7 @@ func TestApprovalAlerts_BundleMCPDirectDispatchAndCooldown(t *testing.T) {
 		ToolLabel:         formatApprovalAlertToolLabel(ap1.ToolName, ap1.MCPServer),
 		ApprovalID:        ap1.ID,
 		AppName:           srv.approvalAlertAppName(),
-	}, nil)
+	}, nil, tools.HostEgress{})
 
 	// Second card within cooldown window must be suppressed.
 	srv.dispatchApprovalAlerts(context.Background(), srv.clientConfig.ApprovalAlerts, ApprovalAlertContext{
@@ -146,7 +146,7 @@ func TestApprovalAlerts_BundleMCPDirectDispatchAndCooldown(t *testing.T) {
 		ToolLabel:         formatApprovalAlertToolLabel(ap1.ToolName, ap1.MCPServer),
 		ApprovalID:        "ap-2",
 		AppName:           srv.approvalAlertAppName(),
-	}, nil)
+	}, nil, tools.HostEgress{})
 
 	calls := broker.snapshot()
 	if len(calls) != 1 {
@@ -184,7 +184,7 @@ func TestApprovalAlerts_BundleMCPDirectDispatchAndCooldown(t *testing.T) {
 		ToolLabel:         formatApprovalAlertToolLabel(ap1.ToolName, ap1.MCPServer),
 		ApprovalID:        "ap-3",
 		AppName:           srv.approvalAlertAppName(),
-	}, nil)
+	}, nil, tools.HostEgress{})
 	if got := len(broker.snapshot()); got != 2 {
 		t.Fatalf("after cooldown got %d broker calls, want 2", got)
 	}
@@ -329,7 +329,7 @@ func TestApprovalAlerts_StopOnSuccessAndFallbackChain(t *testing.T) {
 		UserEmail:      "alice@example.com",
 		ConversationID: "c-alice",
 		ChatURL:        "https://fleet.example.com/chat?c=c-alice",
-	}, nil)
+	}, nil, tools.HostEgress{})
 	mu.Lock()
 	gotSlack := len(remoteCalls)
 	mu.Unlock()
@@ -345,7 +345,7 @@ func TestApprovalAlerts_StopOnSuccessAndFallbackChain(t *testing.T) {
 		UserEmail:      "bob@example.com",
 		ConversationID: "c-bob",
 		ChatURL:        "https://fleet.example.com/chat?c=c-bob",
-	}, nil)
+	}, nil, tools.HostEgress{})
 	if gotEmail := len(broker.snapshot()); gotEmail != 1 {
 		t.Fatalf("bob email calls = %d, want 1 (fallback when Slack is not connected)", gotEmail)
 	}
@@ -396,8 +396,8 @@ func TestApprovalAlerts_FailureReleasesCooldownForRetry(t *testing.T) {
 		ChatURL:        "https://fleet.example.com/chat?c=c1",
 	}
 	// First attempt fails -> cooldown must be released so second attempt runs.
-	srv.dispatchApprovalAlerts(context.Background(), rules, data, nil)
-	srv.dispatchApprovalAlerts(context.Background(), rules, data, nil)
+	srv.dispatchApprovalAlerts(context.Background(), rules, data, nil, tools.HostEgress{})
+	srv.dispatchApprovalAlerts(context.Background(), rules, data, nil, tools.HostEgress{})
 	if got := len(broker.snapshot()); got != 2 {
 		t.Fatalf("calls = %d, want 2 (failure should release cooldown)", got)
 	}
@@ -439,7 +439,7 @@ func TestApprovalAlerts_MultiplayerParticipantsAndChannelOnce(t *testing.T) {
 		ConversationID: "mp-1",
 		ChatURL:        "https://fleet.example.com/chat?c=mp-1",
 	}
-	srv.dispatchApprovalAlerts(context.Background(), rules, data, participants)
+	srv.dispatchApprovalAlerts(context.Background(), rules, data, participants, tools.HostEgress{})
 
 	calls := broker.snapshot()
 	if len(calls) != 3 {

@@ -204,7 +204,8 @@ func (s *Server) fireApprovalAlerts(approval *store.Approval, ownerEmail, convTi
 			ApprovalID:        ap.ID,
 			AppName:           s.approvalAlertAppName(),
 		}
-		s.dispatchApprovalAlerts(ctx, rules, alertCtx, participants)
+		egress := s.approvalHostEgress(ctx, &ap)
+		s.dispatchApprovalAlerts(ctx, rules, alertCtx, participants, egress)
 	}
 	s.background.Go("httpapi.approval_alert", send)
 }
@@ -322,7 +323,7 @@ func catalogHasServer(catalog []mcp.ServerTool, regServer string) bool {
 // dispatchApprovalAlerts evaluates rules in manifest order, calling each
 // eligible rule's MCP tool directly via the host-side broker or the user's
 // remote MCP overlay. Errors are logged and never propagate to approval staging.
-func (s *Server) dispatchApprovalAlerts(ctx context.Context, rules []clientconfig.ApprovalAlertRule, data ApprovalAlertContext, participants []string) {
+func (s *Server) dispatchApprovalAlerts(ctx context.Context, rules []clientconfig.ApprovalAlertRule, data ApprovalAlertContext, participants []string, egress tools.HostEgress) {
 	log := logging.From(ctx)
 	handledRecipients := map[string]bool{}
 	for i := range rules {
@@ -374,7 +375,7 @@ func (s *Server) dispatchApprovalAlerts(ctx context.Context, rules []clientconfi
 			}
 
 			ruleCtx, ruleCancel := context.WithTimeout(ctx, approvalAlertPerRuleTimeout)
-			sent, skipped, err := s.sendApprovalAlertViaMCP(ruleCtx, rule, recipient, renderedArgs)
+			sent, skipped, err := s.sendApprovalAlertViaMCP(ruleCtx, rule, recipient, renderedArgs, egress)
 			ruleCancel()
 			if err != nil {
 				s.approvalAlertCooldown.release(key, token)
@@ -417,6 +418,7 @@ func (s *Server) sendApprovalAlertViaMCP(
 	rule clientconfig.ApprovalAlertRule,
 	userEmail string,
 	args map[string]any,
+	egress tools.HostEgress,
 ) (sent bool, skipped bool, err error) {
 	source := rule.EffectiveSource()
 	if source == clientconfig.ApprovalAlertSourceAuto {
@@ -487,7 +489,7 @@ func (s *Server) sendApprovalAlertViaMCP(
 		// Route remote alerts through the engine's broker-owned remote scope
 		// boundary (AGENTS.md: credentials stay out-of-process in the broker,
 		// never executed in-process on the HTTP server).
-		ov, err := s.agent.OpenApprovalRemoteMCPScope(ctx, userEmail, rule.Server, account, tools.HostEgress{})
+		ov, err := s.agent.OpenApprovalRemoteMCPScope(ctx, userEmail, rule.Server, account, egress)
 		if err != nil {
 			return false, false, err
 		}
@@ -526,6 +528,7 @@ func (s *Server) defaultRemoteAlertAccount(ctx context.Context, userEmail, serve
 	if err != nil {
 		return ""
 	}
+	hasUnlabeled := false
 	fallback := ""
 	hasFallback := false
 	for _, c := range conns {
@@ -535,10 +538,16 @@ func (s *Server) defaultRemoteAlertAccount(ctx context.Context, userEmail, serve
 		if c.Default {
 			return c.Account
 		}
+		if c.Account == "" {
+			hasUnlabeled = true
+		}
 		if !hasFallback {
 			fallback = c.Account
 			hasFallback = true
 		}
+	}
+	if hasUnlabeled {
+		return ""
 	}
 	return fallback
 }
