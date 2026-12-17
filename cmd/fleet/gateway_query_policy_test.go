@@ -327,27 +327,15 @@ type queryReads struct {
 
 func loadHandlerSource(t *testing.T) *handlerSource {
 	t.Helper()
-	_, thisFile, _, _ := runtime.Caller(0)
-	dir := filepath.Join(filepath.Dir(thisFile), "..", "..", "internal", "sched", "handlers")
-	files, err := filepath.Glob(filepath.Join(dir, "*.go"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	fset, files := parseGoPackage(t, "internal/sched/handlers")
 	s := &handlerSource{
-		fset:    token.NewFileSet(),
+		fset:    fset,
 		funcs:   map[string]*ast.FuncDecl{},
 		methods: map[string][]*ast.FuncDecl{},
 		consts:  map[string]string{},
 		imports: map[*ast.FuncDecl]map[string]string{},
 	}
-	for _, path := range files {
-		if strings.HasSuffix(path, "_test.go") {
-			continue
-		}
-		f, err := parser.ParseFile(s.fset, path, nil, parser.SkipObjectResolution)
-		if err != nil {
-			t.Fatal(err)
-		}
+	for _, f := range files {
 		imports := map[string]string{}
 		for _, imp := range f.Imports {
 			p, _ := strconv.Unquote(imp.Path.Value)
@@ -357,36 +345,67 @@ func loadHandlerSource(t *testing.T) *handlerSource {
 			}
 			imports[name] = p
 		}
+		addStringConsts(f, s.consts)
 		for _, d := range f.Decls {
-			switch d := d.(type) {
-			case *ast.FuncDecl:
+			if d, ok := d.(*ast.FuncDecl); ok {
 				s.imports[d] = imports
 				if d.Recv == nil {
 					s.funcs[d.Name.Name] = d
 				} else {
 					s.methods[d.Name.Name] = append(s.methods[d.Name.Name], d)
 				}
-			case *ast.GenDecl:
-				if d.Tok != token.CONST {
-					continue
-				}
-				for _, spec := range d.Specs {
-					vs := spec.(*ast.ValueSpec)
-					for i, n := range vs.Names {
-						if i < len(vs.Values) {
-							if lit, ok := vs.Values[i].(*ast.BasicLit); ok && lit.Kind == token.STRING {
-								s.consts[n.Name], _ = strconv.Unquote(lit.Value)
-							}
-						}
+			}
+		}
+	}
+	if len(s.methods) < 50 {
+		t.Fatalf("parsed %d methods from internal/sched/handlers; the package looks missing", len(s.methods))
+	}
+	return s
+}
+
+// parseGoPackage parses the Go files of the package at rel (from the
+// repository root), its tests left out.
+func parseGoPackage(t *testing.T, rel string) (*token.FileSet, []*ast.File) {
+	t.Helper()
+	_, thisFile, _, _ := runtime.Caller(0)
+	dir := filepath.Join(filepath.Dir(thisFile), "..", "..", filepath.FromSlash(rel))
+	paths, err := filepath.Glob(filepath.Join(dir, "*.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fset := token.NewFileSet()
+	var files []*ast.File
+	for _, path := range paths {
+		if strings.HasSuffix(path, "_test.go") {
+			continue
+		}
+		f, err := parser.ParseFile(fset, path, nil, parser.SkipObjectResolution)
+		if err != nil {
+			t.Fatal(err)
+		}
+		files = append(files, f)
+	}
+	return fset, files
+}
+
+// addStringConsts records f's top-level string constants in consts.
+func addStringConsts(f *ast.File, consts map[string]string) {
+	for _, d := range f.Decls {
+		gd, ok := d.(*ast.GenDecl)
+		if !ok || gd.Tok != token.CONST {
+			continue
+		}
+		for _, spec := range gd.Specs {
+			vs := spec.(*ast.ValueSpec)
+			for i, n := range vs.Names {
+				if i < len(vs.Values) {
+					if lit, ok := vs.Values[i].(*ast.BasicLit); ok && lit.Kind == token.STRING {
+						consts[n.Name], _ = strconv.Unquote(lit.Value)
 					}
 				}
 			}
 		}
 	}
-	if len(s.methods) < 50 {
-		t.Fatalf("parsed %d methods from %s; the package looks missing", len(s.methods), dir)
-	}
-	return s
 }
 
 // method is the method name of the receiver type recv (T or *T).

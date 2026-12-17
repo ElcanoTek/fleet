@@ -50,8 +50,8 @@ type chatStore interface {
 	OwnsConversations(ctx context.Context, userEmail string, ids []string) (bool, error)
 	OwnedConversationIDs(ctx context.Context, userEmail string, ids []string) ([]string, error)
 	DeleteByIDs(ctx context.Context, userEmail string, ids []string) (int, error)
-	MatchingConversationIDs(ctx context.Context, userEmail, label string) ([]string, error)
-	DeleteAllMatching(ctx context.Context, userEmail, label string, ids []string) ([]string, error)
+	MatchingConversationIDs(ctx context.Context, userEmail string, labels []string) ([]string, error)
+	DeleteAllMatching(ctx context.Context, userEmail string, labels, ids []string) ([]string, error)
 	BulkPatch(ctx context.Context, userEmail string, ids []string, pinned *bool, labels []string) (int, error)
 	SetPinned(ctx context.Context, userEmail, convID string, pinned bool) error
 	SetSharedPin(ctx context.Context, userEmail, convID string, pinned bool) error
