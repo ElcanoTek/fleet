@@ -201,6 +201,19 @@ describe("Customize — Pinned", () => {
 });
 
 describe("Customize — Lists", () => {
+  it("names a list as it is typed, and Enter shows the stored name with the focus kept in the field", () => {
+    render(<Editor start={BUILTIN_LAYOUT} />);
+    const name = within(section("Lists")).getByRole("textbox", { name: "Name for Chats" });
+    name.focus();
+    fireEvent.change(name, { target: { value: "  My chats " } });
+    expect(latest.sections.find((s) => s.id === "chats")?.label).toBe("My chats");
+    fireEvent.keyDown(name, { key: "Enter" });
+    // The name as stored, and the focus where it was: blurring left it on
+    // the page, so the next Tab started from its top.
+    expect((name as HTMLInputElement).value).toBe("My chats");
+    expect(document.activeElement).toBe(name);
+  });
+
   it("orders, folds and hides Pinned, Projects and Chats", () => {
     render(<Editor start={BUILTIN_LAYOUT} />);
     const lists = section("Lists");

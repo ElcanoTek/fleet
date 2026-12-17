@@ -1,3 +1,5 @@
+import { readFileSync, readdirSync, statSync } from "node:fs";
+import { join, relative } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { renderHook, cleanup, act } from "@testing-library/react";
 import { useLayoutEffect } from "react";
@@ -256,5 +258,49 @@ describe("useKeyboardShortcuts", () => {
       window.dispatchEvent(keyEvent({ key: "?" }, document.body));
     });
     expect(handler).not.toHaveBeenCalled();
+  });
+});
+
+// A key used before it reaches the window runs no shortcut, so a control that
+// uses a shortcut's key for itself takes it from the shortcut. cmdk's menus
+// use Ctrl+N/P/J/K to move their highlight (its "vim bindings"), and
+// Ctrl+K is search, from anywhere: each cmdk menu in the app turns them off.
+describe("cmdk menus leave the shortcuts' keys alone", () => {
+  const APP_DIR = join(import.meta.dirname ?? __dirname, "..", "..");
+  function sources(dir: string): string[] {
+    return readdirSync(dir).flatMap((name) => {
+      const path = join(dir, name);
+      if (statSync(path).isDirectory()) return sources(path);
+      return /\.tsx$/.test(name) && !/\.test\.tsx$/.test(name) ? [path] : [];
+    });
+  }
+
+  // The opening tag from `start`: up to the first ">" outside braces (a
+  // prop's arrow function has one inside).
+  function openingTag(text: string, start: number): string {
+    let depth = 0;
+    for (let i = start; i < text.length; i++) {
+      if (text[i] === "{") depth++;
+      else if (text[i] === "}") depth--;
+      else if (text[i] === ">" && depth === 0) return text.slice(start, i + 1);
+    }
+    return text.slice(start);
+  }
+
+  it("has every <Command> turn off cmdk's Ctrl+N/P/J/K", () => {
+    const menus: string[] = [];
+    const missing: string[] = [];
+    for (const path of sources(APP_DIR)) {
+      const text = readFileSync(path, "utf8");
+      if (!/from "@\/components\/ui\/command"|from "cmdk"/.test(text)) continue;
+      for (const match of text.matchAll(/<Command(?=[\s>])/g)) {
+        const at = `${relative(APP_DIR, path)}:${text.slice(0, match.index).split("\n").length}`;
+        menus.push(at);
+        if (!/vimBindings=\{false\}/.test(openingTag(text, match.index))) missing.push(at);
+      }
+    }
+    // The scan finds the Customize panel's two pickers, so it is reading the code.
+    expect(menus.length).toBeGreaterThanOrEqual(2);
+    expect(missing).toEqual([]);
   });
 });

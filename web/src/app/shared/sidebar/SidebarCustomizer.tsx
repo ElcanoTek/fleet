@@ -1,8 +1,10 @@
 import { t as tr } from "@/app/lib/i18n";
+import { useRef } from "react";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { useIsAdmin } from "@/app/settings/useIsAdmin";
 import { Button } from "@/components/ui/button";
 import { CloseButton } from "@/app/shared/ui/CloseButton";
+import { passEscapeToFocusedLayer } from "@/app/shared/ui/escapeLayers";
 import { Link } from "@/app/lib/Link";
 import { SidebarEditor } from "./SidebarEditor";
 import { useCustomizeAccess } from "./useCanCustomize";
@@ -58,6 +60,7 @@ function returnFocusAfterClose(opener: HTMLElement | null) {
 
 export function SidebarCustomizer() {
   const open = useSidebarCustomizerOpen();
+  const contentRef = useRef<HTMLDivElement | null>(null);
   const { layout, source, status, saving, saveError, workspace } = useSidebar();
   const isAdmin = useIsAdmin() === "admin";
   const { canCustomize, account, retry: retryAccount } = useCustomizeAccess();
@@ -74,6 +77,11 @@ export function SidebarCustomizer() {
           // Non-modal: a click on the rail (to try a shortcut) must not close
           // the panel. Escape and the close button still do.
           onInteractOutside={(e) => e.preventDefault()}
+          // So a menu or dialog opened from the sidebar on top of it, which
+          // holds the focus, takes its own Escape, and the panel stays for
+          // the next one. Radix asks the panel first (escapeLayers.ts).
+          ref={contentRef}
+          onEscapeKeyDown={(e) => passEscapeToFocusedLayer(e, contentRef.current)}
           // Radix calls this a moment after the panel has gone (a timer).
           onCloseAutoFocus={(e) => {
             e.preventDefault();

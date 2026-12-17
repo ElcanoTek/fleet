@@ -193,6 +193,7 @@ import { WithheldFilesContext } from "./LockedFiles";
 import { DownloadChatDialog, type DownloadOptions } from "./DownloadChatDialog";
 import { useRailCollapse, keepFocusForDrawerShortcut, sidebarIsPhoneDrawer, type RailCollapse } from "@/app/shared/ui/NavRail";
 import { isInteractiveTarget } from "@/app/shared/ui/interactiveTarget";
+import { useFocusBackAfterEdit } from "@/app/shared/ui/focusAfterEdit";
 import { loadWorkspaceModelCatalog } from "@/app/shared/lib/workspaceModels";
 import {
   catalogModelSlug,
@@ -848,6 +849,10 @@ export function ChatExperience({
   useEffect(() => {
     if (isRenamingTitle) renameTitleInputRef.current?.focus();
   }, [isRenamingTitle]);
+  // And back to the title when Enter or Escape ends it: the field goes, and
+  // the focus would otherwise go with it, to the page (focusAfterEdit.ts).
+  const titleButtonRef = useRef<HTMLButtonElement | null>(null);
+  const titleFocusBack = useFocusBackAfterEdit(isRenamingTitle, () => titleButtonRef.current);
   const [confirmBulkDelete, setConfirmBulkDelete] = useState(false);
   const [confirmSummarize, setConfirmSummarize] = useState(false);
   // Multi-select bulk operations (#279). selectedIds is the set of checked
@@ -9301,9 +9306,11 @@ export function ChatExperience({
                   onKeyDown={(e) => {
                     if (e.key === "Enter") {
                       e.preventDefault();
+                      titleFocusBack();
                       e.currentTarget.blur();
                     } else if (e.key === "Escape") {
                       e.preventDefault();
+                      titleFocusBack();
                       setRenamingTitleDraft(null);
                     }
                   }}
@@ -9312,6 +9319,7 @@ export function ChatExperience({
               ) : isActiveConversationOwner ? (
                 <h2 className="min-w-0">
                   <button
+                    ref={titleButtonRef}
                     type="button"
                     title={tr("Click to rename")}
                     onClick={() => setRenamingTitleDraft(title)}

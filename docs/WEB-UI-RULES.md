@@ -321,7 +321,9 @@ they see).
   view. Two halves keep it:
   - A layer that closes on Escape marks the key used: `preventDefault`
     (Radix does; so do `Menu`, `useDialogA11y`, the rename fields, the
-    composer's pickers), or it stops the key outright (`DialogShell`).
+    composer's skill popover and `ToolsPopover`), or it stops the key
+    outright (`DialogShell`, and the composer's model, Tools, persona and
+    More pickers, whose React handlers only call `stopPropagation`).
   - Anything under a layer skips a used key (`event.defaultPrevented`):
     chat's Escape shortcuts (`useKeyboardShortcuts` skips every
     default-prevented key, for every binding), NavRail's drawers,
@@ -332,6 +334,18 @@ they see).
     layer that has the focus. A look for an open `[role="dialog"]` made in
     the bubble phase is no guard: the layer this Escape closed has already
     left the page.
+  - One layer sits under others and still hears the key first: the
+    Customize panel, a Radix sheet that stays open while the sidebar beside
+    it is used (Radix listens on the document, capture phase). While the
+    focus is in a menu or dialog outside it, or on a control whose popup is
+    open, it keeps itself open and passes the key on
+    (`passEscapeToFocusedLayer`, `web/src/app/shared/ui/escapeLayers.ts`).
+    It can only stay open by `preventDefault`, so the layer that holds the
+    focus reads the key with `escapeUsed`, which counts a passed-on key as
+    its own; handlers further down still see a used key. A new Radix layer
+    that stays open while the focus is elsewhere (`modal={false}`,
+    `onInteractOutside`, `onFocusOutside`) does the same:
+    `escapeLayers.test.ts` fails until it does.
   Chat's own Escapes take their turn in one list (`chat-experience.tsx`,
   "shortcut catalog"): select mode, the drawer over a dashboard, a focused
   dashboard panel, then the view, then the phone drawer; each claims the key
@@ -342,6 +356,19 @@ they see).
   to return to (the item itself leaves the page with the menu). The
   Customize panel, a sheet with no trigger, is told its opener
   (`openSidebarCustomizer(opener)`) and returns the focus there.
+- An inline editor that goes away when the edit ends (a rename field, a
+  message being edited) would take the focus with it, to the page. Ended
+  from the keyboard or its own buttons, it hands the focus back
+  (`web/src/app/shared/ui/focusAfterEdit.ts`): the sidebar's rename field
+  (`RenameInput`) to its row's ⋯ button, or the row; the chat's title, the
+  admin team rename and the message editor to the control the edit started
+  from (`useFocusBackAfterEdit`). An edit that ended because the focus went
+  elsewhere leaves it there. A field that stays (the Customize panel's
+  names) keeps the focus on Enter rather than blurring.
+- A control that uses a shortcut's key for itself takes it from the
+  shortcut (a used key runs none). cmdk menus use `Ctrl+N/P/J/K` to move
+  their highlight, and `Ctrl+K` is search from anywhere, so every `<Command>`
+  sets `vimBindings={false}` (`useKeyboardShortcuts.test.ts` checks).
 - A group of `role="radio"` buttons takes its keys and its one Tab stop from
   `web/src/app/shared/ui/radioGroupKeys.ts`: the arrows move and check; in a
   group whose choice is saved at once (`RADIO_MANUAL`) they only move the
@@ -618,10 +645,15 @@ see a class list built over several lines or an inline style;
   gear's popover, the Customize panel with the focus on its select, on
   **Done**, and opened from **More options**): one Escape closes that layer
   only, the focus is back on its opener, and the next Escape closes the
-  sidebar. Also the Customize panel's close button and **Done** by keyboard,
-  and the dialogs opened from the sidebar's menus. A new layer over a sidebar
-  gets a row there. `useKeyboardShortcuts.test.ts` pins the hook's rule for
-  every binding; `Menu.test.tsx` the menu's hand-back.
+  sidebar. Also a chat's rename field, the Customize panel's close button
+  and **Done** by keyboard, the dialogs opened from the sidebar's menus, a
+  menu, `DialogShell` and `useDialogA11y` dialog opened from the sidebar over
+  the open Customize panel (in chat view and over a dashboard), and the
+  inline editors ended by Enter or Escape. A new layer over a sidebar gets a
+  row there. `useKeyboardShortcuts.test.ts` pins the hook's rule for every
+  binding and the cmdk menus' keys; `Menu.test.tsx` the menu's hand-back;
+  `escapeLayers.test.ts` that each Radix layer that stays open beside the
+  page passes Escape on.
 
 - `web/src/app/layoutDefaults.test.ts`: the four defaults exist, no grid in
   `globals.css` goes without declared columns, label titles do not break

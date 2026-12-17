@@ -125,8 +125,9 @@ the redesign needed.
   closes it (and only it, not the view), and focus returns to what opened
   it. A menu, popover or the Customize panel opened from it takes its own
   Escape first and the sidebar stays open; the next Escape closes the
-  sidebar (one Escape, one layer: `docs/WEB-UI-RULES.md`). It does not change the person's own collapsed or expanded choice,
-  which is for the chat view.
+  sidebar (one Escape, one layer: `docs/WEB-UI-RULES.md`). It does not
+  change the person's own collapsed or expanded choice, which is for the
+  chat view.
   On a phone the dashboard header keeps its **Show sidebar** button.
 
 ### What it lists
@@ -279,7 +280,10 @@ the redesign needed.
   focus goes back to what opened it: the account menu's button, or the gear
   for **More options** (or, if that is no longer on screen, the sidebar's
   first control). A focus the person moved to the sidebar while the panel
-  was open stays where it is.
+  was open stays where it is. A menu or dialog opened from the sidebar while
+  the panel is open closes on its own Escape and the panel stays, for the
+  next one (`passEscapeToFocusedLayer`, `docs/WEB-UI-RULES.md`). In the
+  panel's **Add** and **Pin** pickers `Ctrl`/`⌘` + `K` still goes to search.
 - **The start page** (once "Home") is where fleet opens. It is the last chat
   the person had open until they choose one: a top item, something pinned, or
   any chat, dashboard or project from its `⋯` menu (**Set as start page**).

@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { useRef, useState } from "react";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { DialogShell } from "./DialogShell";
+import { passEscapeToFocusedLayer } from "./escapeLayers";
 
 // DialogShell is the one modal-dialog base for the chat and settings surfaces
 // (QA finding B-2, widened to every modal). The defect it fixes is a
@@ -181,6 +182,32 @@ describe("DialogShell", () => {
     // With nothing inside left to use it, the next Escape is the dialog's.
     fireEvent.keyDown(document, { key: "Escape" });
     expect(onDismiss).toHaveBeenCalledTimes(1);
+  });
+
+  it("closes on an Escape the Customize panel under it passed on", () => {
+    // The panel is a Radix layer that stays open beside the page and hears
+    // Escape first; with the focus in this dialog it keeps itself open and
+    // passes the key on (escapeLayers.ts). Here a capture listener on the
+    // document stands in for it.
+    const onDismiss = vi.fn();
+    const panel = document.createElement("div");
+    document.body.append(panel);
+    const underneath = (e: KeyboardEvent) => passEscapeToFocusedLayer(e, panel);
+    document.addEventListener("keydown", underneath, true);
+    try {
+      render(
+        <DialogShell label="Delete chat?" scrimLabel="Close" onDismiss={onDismiss}>
+          <button type="button">Cancel</button>
+        </DialogShell>,
+      );
+      const cancel = screen.getByRole("button", { name: "Cancel" });
+      cancel.focus();
+      fireEvent.keyDown(cancel, { key: "Escape" });
+      expect(onDismiss).toHaveBeenCalledTimes(1);
+    } finally {
+      document.removeEventListener("keydown", underneath, true);
+      panel.remove();
+    }
   });
 
   // Every layer is a stacking-layer token at or above the dialog layer, so a

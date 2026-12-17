@@ -18,6 +18,7 @@ import { t as tr } from "@/app/lib/i18n";
 // originals are removed from chat-experience to keep one definition each).
 import { Children, lazy, memo, Suspense, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Dispatch, ReactNode, RefObject, SetStateAction } from "react";
+import { useFocusBackAfterEdit } from "@/app/shared/ui/focusAfterEdit";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { LoadingLogo } from "./LoadingLogo";
 import { EmptyStatePrompts, ProtocolPillForm } from "./EmptyStatePrompts";
@@ -1878,6 +1879,12 @@ function UserBubble({
   }, [editing]);
 
   const startEdit = () => setEditing(true);
+  // Ended from the keyboard or its own buttons, the editor hands the focus
+  // back to Edit: it goes, and the focus would go with it, to the page
+  // (focusAfterEdit.ts). A resend starts a new turn, which hides Edit until
+  // it is done: the focus is left where it is then.
+  const editButtonRef = useRef<HTMLButtonElement | null>(null);
+  const editFocusBack = useFocusBackAfterEdit(editing, () => editButtonRef.current);
 
   // React to the keyboard `e` shortcut: enter edit mode when the parent bumps
   // editRequestSignal. Gated the same way the Edit button is (last user turn,
@@ -1893,10 +1900,12 @@ function UserBubble({
   }
 
   const cancelEdit = () => {
+    editFocusBack();
     setEditing(false);
     setDraft(message.content);
   };
   const saveEdit = () => {
+    editFocusBack();
     if (!draft.trim() || draft === message.content) {
       cancelEdit();
       return;
@@ -2045,6 +2054,7 @@ function UserBubble({
           ) : null}
           {isLastUser && !isStreaming ? (
             <button
+              ref={editButtonRef}
               type="button"
               aria-label={tr("Edit")}
               title={tr("Edit message")}

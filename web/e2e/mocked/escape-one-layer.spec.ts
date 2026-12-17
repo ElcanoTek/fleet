@@ -1,4 +1,4 @@
-import { test, expect, type Page, type Route } from "@playwright/test";
+import { test, expect, type Locator, type Page, type Route } from "@playwright/test";
 import { loginViaCookie } from "./_session";
 import { mockChatBoot } from "./_mocks";
 
@@ -24,7 +24,7 @@ test.beforeEach(async ({ context }) => {
   await loginViaCookie(context);
 });
 
-async function boot(page: Page, width: number, path: string) {
+async function boot(page: Page, width: number, path: string, routes?: (page: Page) => Promise<unknown>) {
   await page.setViewportSize({ width, height: 860 });
   await mockChatBoot(page, { conversations: CONVERSATIONS });
   await page.route("**/api/me", (r: Route) => r.fulfill({ json: { email: "e2e@example.com", role: "member" } }));
@@ -34,6 +34,8 @@ async function boot(page: Page, width: number, path: string) {
       ? r.fulfill({ json: { layout: null, workspace_default: null } })
       : r.fulfill({ json: { layout: r.request().postDataJSON() } }),
   );
+  // A test's own routes go last: Playwright asks the latest first.
+  await routes?.(page);
   await page.goto(path);
 }
 
@@ -102,7 +104,7 @@ type Layer = {
   // Opens the layer from inside the open sidebar, moves the focus where the
   // case puts it, and returns the test id (or role) of the control the focus
   // must come back to.
-  open: (page: Page) => Promise<{ isOpen: () => Promise<void>; isClosed: () => Promise<void>; opener: string }>;
+  open: (page: Page) => Promise<{ isOpen: () => Promise<void>; isClosed: () => Promise<void>; opener: string | Locator }>;
 };
 
 const panel = (page: Page) => page.getByTestId("sidebar-customizer");
@@ -155,6 +157,24 @@ const LAYERS: Layer[] = [
     },
   },
   {
+    // Not a layer drawn over the sidebar, but one Escape is used by it all
+    // the same: it ends the rename, and the field gives the focus back to
+    // the row's ⋯ button, where Rename was chosen.
+    name: "a chat's rename field",
+    open: async (page) => {
+      const kebab = page.getByRole("button", { name: "Conversation options for Revenue board" });
+      await kebab.click();
+      await page.getByRole("menuitem", { name: /^Rename/ }).click();
+      const field = page.getByRole("textbox", { name: "Rename Revenue board" });
+      await expect(field).toBeFocused();
+      return {
+        isOpen: () => expect(field).toBeVisible(),
+        isClosed: () => expect(field).toHaveCount(0),
+        opener: kebab,
+      };
+    },
+  },
+  {
     name: "the Customize panel, with the focus on its start-page select",
     open: async (page) => {
       await openPanelFromAccountMenu(page);
@@ -194,7 +214,7 @@ for (const drawer of DRAWERS) {
         await drawer.expectOpen(page, true);
         // Radix hands the focus back after the layer unmounts (a timer):
         // wait for it rather than read it at once.
-        await expect(page.getByTestId(opened.opener)).toBeFocused();
+        await expect(typeof opened.opener === "string" ? page.getByTestId(opened.opener) : opened.opener).toBeFocused();
 
         // The next Escape is the sidebar's.
         await page.keyboard.press("Escape");
@@ -283,4 +303,131 @@ test.describe("a dialog opened from a sidebar menu", () => {
       await expect(button).toBeFocused();
     });
   }
+});
+
+// The Customize panel stays open beside the page while the sidebar is used
+// (it is not modal), so a menu or dialog can open from the sidebar on top of
+// it. That layer, holding the focus, takes the Escape; the panel stays for
+// the next one. The panel is a Radix layer and hears Escape before the menu
+// or dialog does, so it closed instead (a chat's Delete…: the panel behind
+// closed and the dialog stayed), or with it (a menu, Download chat…).
+test.describe("a layer opened from the sidebar over the open Customize panel", () => {
+  const places = [
+    { name: "in chat view", path: "/chat", drawer: null },
+    { name: "over a dashboard", path: "/chat?c=c2", drawer: DRAWERS[0] },
+  ];
+  const rowMenu = (page: Page) => page.getByRole("button", { name: "Conversation options for Revenue board" });
+  const layers = [
+    {
+      name: "a chat's menu",
+      open: async (page: Page) => {
+        await rowMenu(page).click();
+        const menu = page.getByRole("menu");
+        await expect(menu.locator(":focus")).toHaveCount(1);
+        return menu;
+      },
+    },
+    {
+      name: "a chat's Delete… dialog",
+      open: async (page: Page) => {
+        await rowMenu(page).click();
+        await page.getByRole("menuitem", { name: /^Delete…/ }).click();
+        const dialog = page.getByRole("dialog", { name: "Delete chat?" });
+        await expect.poll(() => dialog.evaluate((el) => el.contains(document.activeElement))).toBe(true);
+        return dialog;
+      },
+    },
+    {
+      name: "a chat's Download chat… dialog",
+      open: async (page: Page) => {
+        await rowMenu(page).click();
+        await page.getByRole("menuitem", { name: /^Download chat…/ }).click();
+        const dialog = page.getByRole("dialog", { name: "Download chat" });
+        await expect.poll(() => dialog.evaluate((el) => el.contains(document.activeElement))).toBe(true);
+        return dialog;
+      },
+    },
+  ];
+  for (const place of places) {
+    for (const layer of layers) {
+      test(`${place.name}, one Escape in ${layer.name} closes only it, and the panel stays`, async ({ page }) => {
+        await boot(page, 1360, place.path);
+        if (place.drawer) await place.drawer.open(page);
+        await openPanelFromAccountMenu(page);
+        const opened = await layer.open(page);
+
+        await page.keyboard.press("Escape");
+        await expect(opened).toHaveCount(0);
+        await expect(panel(page)).toBeVisible();
+        await expect(rowMenu(page)).toBeFocused();
+        if (place.drawer) await place.drawer.expectOpen(page, true);
+
+        // The next Escape is the panel's, and the one after, the drawer's.
+        await page.keyboard.press("Escape");
+        await expect(panel(page)).toHaveCount(0);
+        if (place.drawer) {
+          await place.drawer.expectOpen(page, true);
+          await page.keyboard.press("Escape");
+          await place.drawer.expectOpen(page, false);
+        }
+      });
+    }
+  }
+});
+
+// An inline editor that goes away when Enter or Escape ends the edit hands the
+// focus back to what it was opened from; it used to go with the editor, to
+// the page, so the next Tab started from the top.
+test.describe("an inline editor ended from the keyboard hands the focus back", () => {
+  for (const key of ["Escape", "Enter"]) {
+    test(`a sidebar chat's rename field, ended by ${key}, to the row's ⋯ button`, async ({ page }) => {
+      await boot(page, 1360, "/chat");
+      const kebab = page.getByRole("button", { name: "Conversation options for Revenue board" });
+      await kebab.click();
+      await page.getByRole("menuitem", { name: /^Rename/ }).click();
+      const field = page.getByRole("textbox", { name: "Rename Revenue board" });
+      await expect(field).toBeFocused();
+      await page.keyboard.press(key);
+      await expect(field).toHaveCount(0);
+      await expect(kebab).toBeFocused();
+    });
+
+    test(`the chat's title, ended by ${key}, to the title`, async ({ page }) => {
+      await boot(page, 1360, "/chat?c=c2");
+      const title = page.getByRole("button", { name: "Revenue board", description: "Click to rename" });
+      await title.click();
+      const field = page.getByRole("textbox", { name: "Rename chat" });
+      await expect(field).toBeFocused();
+      await page.keyboard.press(key);
+      await expect(field).toHaveCount(0);
+      await expect(title).toBeFocused();
+    });
+  }
+
+  test("a message being edited, ended by Escape, to its Edit button", async ({ page }) => {
+    const history = (p: Page) => p.route(/\/api\/conversations\/c1(?:\?|$)/, (r: Route) =>
+      r.request().method() !== "GET"
+        ? r.fulfill({ json: {} })
+        : r.fulfill({
+            json: {
+              conversation: { id: "c1", title: "Q3 pipeline review", persona: "default", model: "test-model", pinned: true },
+              history: [
+                { id: 1, role: "user", type: "text", content: { text: "Pull the pipeline", sender_email: "e2e@example.com" } },
+                { id: 2, role: "assistant", type: "text", content: { text: "Here it is." } },
+                { id: 3, role: "assistant", type: "turn_summary", content: { cost_usd: 0.001 } },
+              ],
+              pending_approvals: [],
+              resolved_approvals: [],
+              pending_memory_proposals: [],
+            },
+          }),
+    );
+    await boot(page, 1360, "/chat?c=c1", history);
+    const edit = page.getByRole("button", { name: "Edit", exact: true });
+    await edit.click();
+    await expect(page.getByRole("button", { name: "Resend" })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("button", { name: "Resend" })).toHaveCount(0);
+    await expect(edit).toBeFocused();
+  });
 });

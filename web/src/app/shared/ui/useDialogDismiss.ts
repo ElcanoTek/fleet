@@ -8,6 +8,7 @@
 // is here is the part that is cheap, correct, and independently useful.
 
 import { useEffect } from "react";
+import { escapeUsed } from "./escapeLayers";
 
 export function useDialogDismiss(open: boolean, onDismiss: () => void) {
   useEffect(() => {
@@ -19,8 +20,10 @@ export function useDialogDismiss(open: boolean, onDismiss: () => void) {
       // used with preventDefault (a combobox closing its list, a Radix
       // popover or tooltip, a useDialogA11y dialog stacked on this one, all
       // of which hear the key before this bubble-phase listener). One Escape
-      // closes one layer (docs/WEB-UI-RULES.md, "Keyboard and focus").
-      if (e.defaultPrevented) return;
+      // closes one layer (docs/WEB-UI-RULES.md, "Keyboard and focus"). A key
+      // the Customize panel under this dialog passed on is not used: the
+      // panel heard it first and left it to the dialog (escapeLayers.ts).
+      if (escapeUsed(e)) return;
       e.stopPropagation();
       onDismiss();
     };
