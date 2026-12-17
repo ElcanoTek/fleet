@@ -318,11 +318,13 @@ function LeaveTeamConfirm({
       label={tr("Leave {0}?", [team])}
       scrimLabel={tr("Cancel leaving the team")}
       onDismiss={onCancel}
+      describedBy="leave-team-body"
       className="max-w-[26rem] p-5"
     >
       <h2 className="mb-2 text-[1rem] font-semibold text-[var(--color-text-primary)]">
         {rich("Leave {0}?", team)}
       </h2>
+      <div id="leave-team-body">
       <ul className="mb-4 grid list-disc gap-[0.35rem] pl-[1.1rem] text-[0.85rem] leading-[1.55] text-[var(--color-text-secondary)]">
         <li>
         {rich("You’ll lose access to {0}.", projects)}
@@ -346,6 +348,7 @@ function LeaveTeamConfirm({
           {tr("We couldn’t work out the exact numbers just now, so they aren’t shown above.")}
         </p>
       ) : null}
+      </div>
       <div className="flex items-center justify-end gap-2">
         <Button
           type="button"

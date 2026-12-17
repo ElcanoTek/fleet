@@ -1,5 +1,5 @@
 import { t as tr } from "@/app/lib/i18n";
-import { useCallback, useRef } from "react";
+import { useCallback, useId, useRef } from "react";
 import { Button } from "@/components/ui/button";
 import { useDialogA11y } from "./useDialogA11y";
 
@@ -57,6 +57,9 @@ export function ConfirmDialog({
   busy = false,
 }: ConfirmDialogProps) {
   const overlayRef = useRef<HTMLDivElement | null>(null);
+  // The message describes the dialog, so a screen reader reads what the
+  // confirm is about to do when it opens, not only its title (QA #2102).
+  const messageId = `${useId()}-message`;
   const safeActionRef = useRef<HTMLButtonElement | null>(null);
   const isAlert = !onCancel;
   // Escape: cancels a confirm, acknowledges an alert (its only action), and is
@@ -80,6 +83,7 @@ export function ConfirmDialog({
       role="dialog"
       aria-modal="true"
       aria-label={title}
+      aria-describedby={messageId}
       aria-busy={busy || undefined}
     >
       <div className={`modal ${isAlert ? "alert-modal" : "confirm-modal"}`}>
@@ -87,7 +91,7 @@ export function ConfirmDialog({
           <h3>{title}</h3>
         </div>
         <div className="modal-body">
-          <p>{message}</p>
+          <p id={messageId}>{message}</p>
           <div className="modal-actions">
             {onCancel ? (
               <Button

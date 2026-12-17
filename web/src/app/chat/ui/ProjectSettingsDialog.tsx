@@ -479,12 +479,13 @@ export function ProjectSettingsDialog({
         <div
           role="alertdialog"
           aria-label={tr("Delete {0}?", [short])}
+          aria-describedby="project-settings-delete-body"
           className="grid gap-2.5 rounded-[var(--radius-lg)] border border-[var(--color-danger-border)] bg-[color-mix(in_srgb,var(--color-danger)_8%,transparent)] p-3"
         >
           <span className="text-[0.85rem] font-semibold text-[var(--color-text-primary)]">
         {rich("Delete {0}?", short)}
       </span>
-          <ul className="m-0 grid list-disc gap-1 pl-[1.1rem] text-[0.8rem] leading-[1.5] text-[var(--color-text-secondary)]">
+          <ul id="project-settings-delete-body" className="m-0 grid list-disc gap-1 pl-[1.1rem] text-[0.8rem] leading-[1.5] text-[var(--color-text-secondary)]">
             <li>
               {impactState.settled
                 ? deleteChatsText(impactState.impact)

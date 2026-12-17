@@ -204,6 +204,12 @@ import { PageTopBar } from "@/app/shared/ui/PageTopBar";
 import { BulkDeleteConfirmModal, type BulkSharedLoss } from "./BulkDeleteConfirmModal";
 import { bulkDeleteStopsSchedulesText, chatScheduleCount, deleteStopsSchedulesText, type ChatScheduleCount } from "./chatDeleteSchedules";
 import { bulkDeleteStopsRepliesText, deleteStopsReplyText } from "./chatDeleteReplies";
+import {
+  isReplying,
+  participantReplyStopsText,
+  participantReplying,
+  useRunningReplies,
+} from "./runningReplies";
 import { ChatSchedulesContext } from "./chatPatrolCard";
 import { DeleteProjectConfirmDialog } from "./DeleteProjectConfirmDialog";
 import {
@@ -5888,18 +5894,50 @@ export function ChatExperience({
     ? deleteStopsSchedulesText(scheduleCountFor(pendingDeleteConversation.id))
     : "";
   // What deleting a chat stops of a reply still being written in it
-  // (chatDeleteReplies.ts): the chats this page follows a turn in, the same
-  // set that draws a row's pulsing dot.
+  // (chatDeleteReplies.ts). Each delete confirmation asks the server which of
+  // the caller's chats are replying when it opens (runningReplies.ts), so it
+  // also names a reply this page is not following: one started on another
+  // device, or by a Multiplayer participant. The server's answer wins; when it
+  // gives none, the chats this page follows a turn in (the rows' pulsing dot)
+  // stand in. Until the answer lands (at most RUNNING_REPLIES_DEADLINE_MS) the
+  // delete waits.
+  const pendingDeleteReplies = useRunningReplies(Boolean(pendingDeleteConversation));
   const pendingDeleteReplyNote = pendingDeleteConversation
-    ? deleteStopsReplyText(streamingConvs.has(pendingDeleteConversation.id))
+    ? deleteStopsReplyText(isReplying(pendingDeleteConversation.id, pendingDeleteReplies.running, streamingConvs))
     : "";
   // "Delete temporary chats": the replies still being written in the chats
   // it deletes (deleteAllUnpinnedScope.ts, the predicate its count uses).
+  const deleteTemporaryReplies = useRunningReplies(confirmBulkDelete);
   const deleteTemporaryReplyNote = (() => {
     if (!confirmBulkDelete) return "";
     const doomed = conversations.filter((c) => deletedByDeleteAllUnpinned(c, scheduleKindByConv));
-    return bulkDeleteStopsRepliesText(doomed.length, doomed.filter((c) => streamingConvs.has(c.id)).length);
+    return bulkDeleteStopsRepliesText(
+      doomed.length,
+      doomed.filter((c) => isReplying(c.id, deleteTemporaryReplies.running, streamingConvs)).length,
+    );
   })();
+  // "Delete selected": the same, over the selection.
+  const bulkDeleteReplies = useRunningReplies(bulkDeleteConfirm);
+  const bulkDeleteReplyNote = bulkDeleteConfirm
+    ? bulkDeleteStopsRepliesText(
+        selectedIds.size,
+        [...selectedIds].filter((id) => isReplying(id, bulkDeleteReplies.running, streamingConvs)).length,
+      )
+    : "";
+  // Archiving a Multiplayer chat ends its participants' access, which stops
+  // a reply one of them started (enforceMultiplayerRevocation); the owner's
+  // own reply keeps running. The archive confirmation asks whose reply is
+  // running and names that participant.
+  const archiveReplies = useRunningReplies(Boolean(pendingSharedArchive));
+  const archiveReplyNote = pendingSharedArchive
+    ? participantReplyStopsText(
+        participantReplying(
+          archiveReplies.running,
+          pendingSharedArchive.id,
+          pendingSharedArchive.user_email || userEmail,
+        ),
+      )
+    : "";
 
   // bulkSharedLoss is the team-shared part of the multi-select: deleting
   // those ends each team's access just as a single delete does (B33), so the
@@ -5926,13 +5964,16 @@ export function ChatExperience({
 
   // requestArchive is what the rail and the `a` shortcut call. Archiving a
   // SHARED chat ends its teammates' access, so it asks first (B34) with the
-  // shared-file count; a private chat archives straight away, as before, and
-  // unarchiving never asks (it comes back as Only you).
+  // shared-file count. A Multiplayer chat asks too, even one not shared with
+  // a team (its owner has none): archiving turns Multiplayer off, its
+  // participants lose access, and a reply one of them started stops. A
+  // private chat archives straight away, as before, and unarchiving never
+  // asks (it comes back as Only you).
   const requestArchive = async (
     conversation: ConversationSummary,
     archived: boolean,
   ) => {
-    if (archived && conversation.team_visible) {
+    if (archived && (conversation.team_visible || conversation.multiplayer)) {
       setPendingSharedArchive(conversation);
       return;
     }
@@ -8564,11 +8605,13 @@ export function ChatExperience({
             label={tr("Delete all temporary chats?")}
             scrimLabel={tr("Close delete-all confirmation")}
             onDismiss={() => setConfirmBulkDelete(false)}
+            describedBy="delete-temporary-body"
             className="max-w-[26rem] p-5"
           >
             <h2 className="mb-1 text-[1rem] font-semibold text-[var(--color-text-primary)]">
               {tr("Delete all temporary chats?")}
             </h2>
+            <div id="delete-temporary-body">
             <p className="mb-4 text-[0.875rem] leading-[1.6] text-[var(--color-text-secondary)]">
               {/* Counts what the server actually deletes: unpinned chats
                   that are NOT filed in a project. Filing is a keep state —
@@ -8578,11 +8621,14 @@ export function ChatExperience({
                   never happens. */}
               {tr(countDeletedByDeleteAllUnpinned(conversations, scheduleKindByConv) === 1 ? "{0} temporary conversation will be deleted. Pinned chats, chats in a project, shared chats and chats with a patrol or timer are kept. This can't be undone." : "{0} temporary conversations will be deleted. Pinned chats, chats in a project, shared chats and chats with a patrol or timer are kept. This can't be undone.", [countDeletedByDeleteAllUnpinned(conversations, scheduleKindByConv)])}
             </p>
-            {deleteTemporaryReplyNote ? (
-              <p data-testid="delete-temporary-replying" className="mb-4 text-[0.875rem] leading-[1.6] text-[var(--color-text-secondary)]">
-                {deleteTemporaryReplyNote}
-              </p>
-            ) : null}
+            {/* Always there, and polite: the line arrives after the dialog
+                opened (the server is asked then), and a live region that
+                already exists is read out when its text lands. Empty, it
+                takes no room. */}
+            <p aria-live="polite" data-testid="delete-temporary-replying" className="mb-4 text-[0.875rem] leading-[1.6] text-[var(--color-text-secondary)] empty:mb-0">
+              {deleteTemporaryReplyNote || null}
+            </p>
+            </div>
             <div className="flex items-center justify-end gap-2">
               <button
                 type="button"
@@ -8592,7 +8638,11 @@ export function ChatExperience({
                 {tr("Cancel")}</button>
               <button
                 type="button"
-                className="rounded-[var(--radius-md)] bg-[var(--color-danger)] px-4 py-2 text-[0.8125rem] font-medium text-[var(--color-surface-1)] transition hover:opacity-90"
+                // Waits for the server to say which of the chats are still
+                // replying (bounded by RUNNING_REPLIES_DEADLINE_MS), so the line
+                // above is complete before anything is deleted.
+                disabled={!deleteTemporaryReplies.settled}
+                className="rounded-[var(--radius-md)] bg-[var(--color-danger)] px-4 py-2 text-[0.8125rem] font-medium text-[var(--color-surface-1)] transition enabled:hover:opacity-90 disabled:opacity-50"
                 onClick={() => {
                   setConfirmBulkDelete(false);
                   // Reports its own failure via the rail toast (see
@@ -8600,7 +8650,7 @@ export function ChatExperience({
                   void deleteAllUnpinned();
                 }}
               >
-                {tr("Delete all")}
+                {deleteTemporaryReplies.settled ? tr("Delete all") : tr("Checking…")}
               </button>
             </div>
           </DialogShell>
@@ -8614,10 +8664,8 @@ export function ChatExperience({
           <BulkDeleteConfirmModal
             count={selectedIds.size}
             sharedLoss={bulkSharedLoss()}
-            replyNote={bulkDeleteStopsRepliesText(
-              selectedIds.size,
-              [...selectedIds].filter((id) => streamingConvs.has(id)).length,
-            )}
+            replyNote={bulkDeleteReplyNote}
+            checkingReplies={!bulkDeleteReplies.settled}
             scheduleNote={bulkDeleteStopsSchedulesText([...selectedIds].map(scheduleCountFor))}
             onCancel={() => setBulkDeleteConfirm(false)}
             onConfirm={() => {
@@ -8638,6 +8686,7 @@ export function ChatExperience({
         {pendingMove ? (
           <MoveChatConfirmDialog
             confirm={pendingMove.confirm}
+            ownerEmail={userEmail}
             onCancel={() => setPendingMove(null)}
             onConfirm={() => {
               const req = pendingMove;
@@ -8796,12 +8845,13 @@ export function ChatExperience({
             label={tr("Summarize earlier messages?")}
             scrimLabel={tr("Close summarize confirmation")}
             onDismiss={() => setConfirmSummarize(false)}
+            describedBy="summarize-confirm-body"
             className="max-w-[26rem] p-5"
           >
             <h2 className="mb-1 text-[1rem] font-semibold text-[var(--color-text-primary)]">
               {tr("Summarize earlier messages?")}
             </h2>
-            <p className="mb-4 text-[0.875rem] leading-[1.6] text-[var(--color-text-secondary)]">
+            <p id="summarize-confirm-body" className="mb-4 text-[0.875rem] leading-[1.6] text-[var(--color-text-secondary)]">
               {tr("Long chats cost more and can run out of room. This replaces earlier messages with a short summary so the chat can keep going. The original messages fold away under a banner, and you can open them again anytime.")}
             </p>
             <div className="flex items-center justify-end gap-2">
@@ -8962,8 +9012,9 @@ export function ChatExperience({
         ) : null}
         {/* B33 / B34: deleting or archiving a SHARED chat ends its
             teammates' access, so each says so first with the shared-file
-            count. A private chat keeps today's delete confirm (below) and
-            archives without one. */}
+            count. Archiving a Multiplayer chat that is not shared with a
+            team asks too (its participants lose access). A private chat
+            keeps today's delete confirm (below) and archives without one. */}
         {pendingDeleteConversation &&
         sharedChatById(pendingDeleteConversation.id) ? (
           <SharedChatLossConfirmDialog
@@ -8974,6 +9025,7 @@ export function ChatExperience({
             replyNote={pendingDeleteReplyNote}
             scheduleNote={pendingDeleteScheduleNote}
             busy={isDeletingConversation}
+            checking={!pendingDeleteReplies.settled}
             onCancel={() => setPendingDeleteConversation(null)}
             onConfirm={() => void confirmDeleteConversation()}
           />
@@ -8984,6 +9036,9 @@ export function ChatExperience({
             conversationId={pendingSharedArchive.id}
             chatTitle={pendingSharedArchive.title}
             team={audienceForChat(pendingSharedArchive)}
+            multiplayerOnly={!pendingSharedArchive.team_visible}
+            replyNote={archiveReplyNote}
+            checking={!archiveReplies.settled}
             onCancel={() => setPendingSharedArchive(null)}
             onConfirm={() => {
               const conv = pendingSharedArchive;
@@ -8998,25 +9053,29 @@ export function ChatExperience({
             label={tr("Delete chat?")}
             scrimLabel={tr("Close delete confirmation")}
             onDismiss={() => setPendingDeleteConversation(null)}
+            describedBy="delete-chat-body"
             className="max-w-[25rem] p-5"
           >
             <div className="mb-4 grid gap-2">
               <h2 className="text-[1rem] font-semibold text-[var(--color-text-primary)]">
                 {tr("Delete chat?")}
               </h2>
+              <div id="delete-chat-body">
               <p className="text-[0.875rem] leading-[1.6] text-[var(--color-text-secondary)]">
         {rich("Are you sure you want to delete {0}?", <strong>&quot;{pendingDeleteConversation.title}&quot;</strong>)}
       </p>
-              {pendingDeleteReplyNote ? (
-                <p data-testid="delete-chat-replying" className="text-[0.875rem] leading-[1.6] text-[var(--color-text-secondary)]">
-                  {pendingDeleteReplyNote}
-                </p>
-              ) : null}
+              {/* Always there, and polite: the server's answer lands after
+                  the dialog opened, and is read out then. Empty, it takes
+                  no room. */}
+              <p aria-live="polite" data-testid="delete-chat-replying" className="mt-2 text-[0.875rem] leading-[1.6] text-[var(--color-text-secondary)] empty:mt-0">
+                {pendingDeleteReplyNote || null}
+              </p>
               {pendingDeleteScheduleNote ? (
-                <p data-testid="delete-chat-schedules" className="text-[0.875rem] leading-[1.6] text-[var(--color-text-secondary)]">
+                <p data-testid="delete-chat-schedules" className="mt-2 text-[0.875rem] leading-[1.6] text-[var(--color-text-secondary)]">
                   {pendingDeleteScheduleNote}
                 </p>
               ) : null}
+              </div>
             </div>
 
             <div className="flex items-center justify-end gap-2">
@@ -9029,10 +9088,16 @@ export function ChatExperience({
               <button
                 className="rounded-[var(--radius-md)] bg-[var(--color-primary-fill)] px-4 py-2 text-[0.8125rem] font-medium text-[var(--color-on-primary-fill)] transition enabled:hover:bg-[var(--color-primary-fill-hover)] disabled:opacity-50"
                 type="button"
-                disabled={isDeletingConversation}
+                // Waits (at most RUNNING_REPLIES_DEADLINE_MS) for the server to
+                // say whether the chat is still replying.
+                disabled={isDeletingConversation || !pendingDeleteReplies.settled}
                 onClick={() => void confirmDeleteConversation()}
               >
-                {isDeletingConversation ? tr("Deleting…") : tr("Delete")}
+                {isDeletingConversation
+                  ? tr("Deleting…")
+                  : pendingDeleteReplies.settled
+                    ? tr("Delete")
+                    : tr("Checking…")}
               </button>
             </div>
           </DialogShell>

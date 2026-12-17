@@ -23,6 +23,24 @@ describe("ConfirmDialog", () => {
     expect(overlay.className).toContain("confirm-overlay");
   });
 
+  // The message is the dialog's description: a screen reader reads what the
+  // confirm is about to do when it opens, not only its title (QA #2102).
+  it("is described by its message", () => {
+    render(
+      <ConfirmDialog
+        open
+        title="Stop this task?"
+        message="It stops at its next checkpoint."
+        onConfirm={() => {}}
+        onCancel={() => {}}
+      />,
+    );
+    const dialog = screen.getByRole("dialog", { name: "Stop this task?" });
+    expect(document.getElementById(dialog.getAttribute("aria-describedby") ?? "")).toHaveTextContent(
+      "It stops at its next checkpoint.",
+    );
+  });
+
   it("fires onConfirm / onCancel and renders nothing when closed", () => {
     const onConfirm = vi.fn();
     const onCancel = vi.fn();

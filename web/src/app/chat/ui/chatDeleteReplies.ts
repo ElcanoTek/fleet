@@ -7,10 +7,12 @@ import { t as tr } from "@/app/lib/i18n";
 // cancelled), a person deleting a chat that is still replying is told that the
 // reply stops. A chat that is not replying says nothing about it.
 //
-// "Replying" is what this page knows: the chats it is following a turn in
-// (streamingConvs, the same set that draws a row's pulsing dot). A reply this
-// page is not following, such as one started on another device in a chat not
-// open here, is stopped by the delete all the same, but not named.
+// "Replying" is what the server says when the confirmation opens
+// (runningReplies.ts: GET /conversations/inflight), so a reply this page is
+// not following, such as one started on another device or by a Multiplayer
+// participant, is named too. When the server gives no answer, what this page
+// knows stands in: the chats it is following a turn in (streamingConvs, the
+// same set that draws a row's pulsing dot).
 
 /** "This chat is still replying; …" — or "" for a chat that is not. */
 export function deleteStopsReplyText(replying: boolean): string {

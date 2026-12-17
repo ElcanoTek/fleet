@@ -199,6 +199,11 @@ describe("ProjectSettingsDialog", () => {
     const props = renderDialog();
     fireEvent.click(screen.getByRole("button", { name: "Delete project" }));
     const panel = screen.getByRole("alertdialog", { name: "Delete Knowertech?" });
+    // What the delete loses is the panel's description, read out with it
+    // (QA #2102).
+    const described = document.getElementById(panel.getAttribute("aria-describedby") ?? "");
+    expect(panel).toContainElement(described);
+    expect(described?.tagName).toBe("UL");
     const del = within(panel).getByRole("button", { name: "Delete project" });
     expect(del).toBeDisabled();
     fireEvent.click(del);

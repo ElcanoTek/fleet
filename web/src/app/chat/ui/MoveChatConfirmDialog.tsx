@@ -1,9 +1,10 @@
 import { t as tr } from "@/app/lib/i18n";
 import { useEffect, useState } from "react";
-import { ConfirmDialog, NameChip } from "./ConfirmDialog";
+import { ConfirmDialog, NameChip, ReplyLine } from "./ConfirmDialog";
 import { TeamGlyph } from "./ShareGlyphs";
 import { fetchConversationOutputs } from "./teamSharing";
 import { plural } from "@/app/shared/lib/format";
+import { participantReplyStopsText, participantReplying, useRunningReplies } from "./runningReplies";
 
 // The confirmations the chat rail needs before a chat changes where it lives
 // or whether it exists (finding #13, then the sharing decisions #25–#30).
@@ -18,9 +19,10 @@ import { plural } from "@/app/shared/lib/format";
 // that is actually shared; a private chat keeps today's copy (or no confirm).
 export type MoveConfirmKind =
   // A team-shared chat is being moved into a project NOT shared with its team
-  // (B35).
+  // (B35), or a Multiplayer chat not shared with a team into any project.
   | "unshare-move"
-  // A team-shared chat is being taken out of its project altogether (B32).
+  // A team-shared or Multiplayer chat is being taken out of its project
+  // altogether (B32).
   | "unshare-unfile"
   // A private chat is being taken out of its project, back into Temporary.
   | "unfile";
@@ -35,6 +37,10 @@ export type MoveConfirm = {
   // The chat, for the shared variants' copy and their shared-file count.
   conversationId?: string;
   chatTitle?: string;
+  // The chat is in Multiplayer mode but not shared with a team (its owner has
+  // none): the move turns Multiplayer off, so the copy names its
+  // participants instead of a team, and there are no shared files to count.
+  multiplayerOnly?: boolean;
 };
 
 // decideMoveConfirm answers "does this re-filing need a confirmation, and
@@ -46,6 +52,12 @@ export type MoveConfirm = {
 // project's team when both are known. `target` undefined/null with a
 // non-empty projectID means "a project the local list hasn't loaded", which
 // can't be assumed to be shared.
+//
+// A Multiplayer chat keeps Multiplayer through a move only into a project
+// shared with the team it is shared with (store.setConversationProject). A
+// Multiplayer chat that is not shared with a team has no such team, so every
+// move turns Multiplayer off: its participants lose access, and a reply one
+// of them started stops (enforceMultiplayerRevocation). That asks first too.
 export function decideMoveConfirm({
   conversation,
   projectID,
@@ -57,6 +69,7 @@ export function decideMoveConfirm({
     id?: string;
     title?: string;
     team_visible?: boolean;
+    multiplayer?: boolean;
     project_id?: string;
   } | null;
   // "" = unfile.
@@ -79,11 +92,14 @@ export function decideMoveConfirm({
     Boolean(target?.teamShared) &&
     (!sourceTeam || !target?.team || target.team === sourceTeam);
   const leavingTeamShare = Boolean(conversation?.team_visible) && !sameTeam;
-  const chat =
-    conversation?.id || conversation?.title
+  const leavingMultiplayer = Boolean(conversation?.multiplayer) && !conversation?.team_visible;
+  const chat = {
+    ...(conversation?.id || conversation?.title
       ? { conversationId: conversation?.id, chatTitle: conversation?.title }
-      : {};
-  if (leavingTeamShare) {
+      : {}),
+    ...(leavingMultiplayer ? { multiplayerOnly: true } : {}),
+  };
+  if (leavingTeamShare || leavingMultiplayer) {
     return projectID
       ? {
           kind: "unshare-move",
@@ -159,11 +175,15 @@ export function TeamChip({ team, suffix }: { team?: string; suffix?: string }) {
 
 export function MoveChatConfirmDialog({
   confirm,
+  ownerEmail = "",
   onCancel,
   onConfirm,
   onPinAndConfirm,
 }: {
   confirm: MoveConfirm;
+  // The chat's owner (the person moving it): a running reply someone else
+  // started stops when the move ends their access.
+  ownerEmail?: string;
   onCancel: () => void;
   onConfirm: () => void;
   // Pin the chat, then do the removal — the "expire unless pinned" escape
@@ -171,7 +191,16 @@ export function MoveChatConfirmDialog({
   onPinAndConfirm: () => void;
 }) {
   const shared = confirm.kind !== "unfile";
-  const count = useSharedFileCount(confirm.conversationId, shared);
+  const count = useSharedFileCount(confirm.conversationId, shared && !confirm.multiplayerOnly);
+  // A shared chat that stops being shared turns Multiplayer off too, which
+  // stops a reply a participant started (runningReplies.ts).
+  const replies = useRunningReplies(shared && Boolean(confirm.conversationId));
+  const replyNote = participantReplyStopsText(
+    participantReplying(replies.running, confirm.conversationId ?? "", ownerEmail),
+  );
+  const checking = !replies.settled;
+  const waiting = count === undefined || checking;
+  const replyLine = <ReplyLine testId="move-chat-replying" note={replyNote} />;
 
   if (confirm.kind === "unfile") {
     // A private chat: today's confirmation, unchanged.
@@ -196,9 +225,9 @@ export function MoveChatConfirmDialog({
       <ConfirmDialog
         title={tr("Remove from project?")}
         cancelAriaLabel={tr("Cancel removing this chat from the project")}
-        confirmLabel={tr("Pin it and remove")}
+        confirmLabel={checking ? tr("Checking…") : tr("Pin it and remove")}
         confirmTone="accent"
-        busy={count === undefined}
+        busy={waiting}
         onCancel={onCancel}
         onConfirm={onPinAndConfirm}
         // Both ways forward stop sharing, so both wait for the count the
@@ -206,13 +235,20 @@ export function MoveChatConfirmDialog({
         secondary={{
           label: tr("Remove"),
           onClick: onConfirm,
-          disabled: count === undefined,
+          disabled: waiting,
         }}
         testId="move-chat-confirm"
       >
         <p className="m-0" data-testid="move-chat-confirm-body">
-          {quoted(confirm.chatTitle)} {tr("will become temporary and expire unless pinned. It also stops being shared with")}{" "}
-          <TeamChip team={confirm.team} suffix={`${alongWith(count)}.`} />
+          {confirm.multiplayerOnly ? (
+            tr("{0} will become temporary and expire unless pinned. Removing it from the project turns Multiplayer off, so the people taking part in it lose access to it.", [quoted(confirm.chatTitle)])
+          ) : (
+            <>
+              {quoted(confirm.chatTitle)} {tr("will become temporary and expire unless pinned. It also stops being shared with")}{" "}
+              <TeamChip team={confirm.team} suffix={`${alongWith(count)}.`} />
+            </>
+          )}
+          {replyLine}
         </p>
       </ConfirmDialog>
     );
@@ -224,17 +260,24 @@ export function MoveChatConfirmDialog({
     <ConfirmDialog
       title={tr("Move to {0}?", [target])}
       cancelAriaLabel={tr("Cancel moving this chat")}
-      confirmLabel={tr("Move and stop sharing")}
+      confirmLabel={checking ? tr("Checking…") : tr("Move and stop sharing")}
       confirmTone="accent"
-      busy={count === undefined}
+      busy={waiting}
       onCancel={onCancel}
       onConfirm={onConfirm}
       testId="move-chat-confirm"
     >
       <p className="m-0" data-testid="move-chat-confirm-body">
-        <NameChip>{target}</NameChip> {tr("isn’t shared with")}{" "}
-        <TeamChip team={confirm.team} suffix="," /> {tr("so")}{" "}
-        {quoted(confirm.chatTitle)} {tr("will stop being shared")}{alongWith(count)}{tr(". Teammates lose access, but their branches keep their copies.")}
+        {confirm.multiplayerOnly ? (
+          tr("Moving {0} turns Multiplayer off, so the people taking part in it lose access to it.", [quoted(confirm.chatTitle)])
+        ) : (
+          <>
+            <NameChip>{target}</NameChip> {tr("isn’t shared with")}{" "}
+            <TeamChip team={confirm.team} suffix="," /> {tr("so")}{" "}
+            {quoted(confirm.chatTitle)} {tr("will stop being shared")}{alongWith(count)}{tr(". Teammates lose access, but their branches keep their copies.")}
+          </>
+        )}
+        {replyLine}
       </p>
     </ConfirmDialog>
   );
@@ -242,15 +285,19 @@ export function MoveChatConfirmDialog({
 
 // The two other ways a SHARED chat loses its audience: deleting it (B33) and
 // archiving it (B34). A private chat never reaches this dialog — delete keeps
-// today's confirm and archive has none.
+// today's confirm and archive has none. A Multiplayer chat that is not shared
+// with a team (its owner has none) reaches it to be archived: archiving turns
+// Multiplayer off, so its participants lose access too.
 export function SharedChatLossConfirmDialog({
   kind,
   conversationId,
   chatTitle,
   team,
+  multiplayerOnly = false,
   replyNote,
   scheduleNote,
   busy,
+  checking = false,
   onCancel,
   onConfirm,
 }: {
@@ -258,27 +305,43 @@ export function SharedChatLossConfirmDialog({
   conversationId: string;
   chatTitle: string;
   team?: string;
-  // A delete's line saying the reply still being written in the chat stops
-  // (deleteStopsReplyText); empty when it is not replying.
+  // The chat is open in Multiplayer but not shared with a team: the archive
+  // copy names its participants instead of a team, and has no shared files
+  // to count.
+  multiplayerOnly?: boolean;
+  // The line saying which reply still being written in the chat stops: for a
+  // delete, any (deleteStopsReplyText); for an archive, a Multiplayer
+  // participant's (participantReplyStopsText). Empty when none stops.
   replyNote?: string;
   // A delete's line saying the chat's patrols and timers stop
   // (deleteStopsSchedulesText); empty when it has none.
   scheduleNote?: string;
   busy?: boolean;
+  // The server has not yet said whether the chat is still replying
+  // (runningReplies.ts): the confirm waits, as it does for the file count,
+  // and says so.
+  checking?: boolean;
   onCancel: () => void;
   onConfirm: () => void;
 }) {
-  const count = useSharedFileCount(conversationId);
+  const count = useSharedFileCount(conversationId, !multiplayerOnly);
   const title = `${kind === "delete" ? tr("Delete") : tr("Archive")} ${quoted(chatTitle)}?`;
   const teamName = team || tr("your team");
+  const replyLine = <ReplyLine testId={`${kind === "delete" ? "delete" : "archive"}-chat-replying`} note={replyNote} />;
   return (
     <ConfirmDialog
       title={title}
       confirmLabel={
-        kind === "delete" ? (busy ? tr("Deleting…") : tr("Delete chat")) : tr("Archive chat")
+        busy && kind === "delete"
+          ? tr("Deleting…")
+          : checking
+            ? tr("Checking…")
+            : kind === "delete"
+              ? tr("Delete chat")
+              : tr("Archive chat")
       }
       confirmTone={kind === "delete" ? "danger" : "accent"}
-      busy={busy || count === undefined}
+      busy={busy || checking || count === undefined}
       onCancel={onCancel}
       onConfirm={onConfirm}
       testId={`shared-chat-${kind}-confirm`}
@@ -292,12 +355,7 @@ export function SharedChatLossConfirmDialog({
               ? tr(" and its {0}", [sharedFilesLabel(count)])
               : tr(" and its shared files")}
           {tr(". Teammates who branched it keep their copies.")}
-          {replyNote ? (
-            <>
-              {" "}
-              <span data-testid="delete-chat-replying">{replyNote}</span>
-            </>
-          ) : null}
+          {replyLine}
           {scheduleNote ? (
             <>
               {" "}
@@ -305,11 +363,17 @@ export function SharedChatLossConfirmDialog({
             </>
           ) : null}
         </p>
+      ) : multiplayerOnly ? (
+        <p className="m-0">
+          {tr("Archiving turns Multiplayer off, so the people taking part in this chat lose access to it. If you unarchive it, it comes back as Only you.")}
+          {replyLine}
+        </p>
       ) : (
         <p className="m-0">
           {tr("Archiving stops sharing this chat with")}{" "}
           <TeamChip team={teamName} suffix={`${alongWith(count, true)}.`} />{" "}
           {tr("Teammates who branched it keep their copies. If you unarchive it, it comes back as Only you.")}
+          {replyLine}
         </p>
       )}
     </ConfirmDialog>

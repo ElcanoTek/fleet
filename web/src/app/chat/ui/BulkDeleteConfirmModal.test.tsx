@@ -39,7 +39,7 @@ describe("BulkDeleteConfirmModal", () => {
     expect(dialog).toHaveTextContent("3 conversations will be removed. This cannot be undone.");
     expect(screen.queryByTestId("bulk-delete-shared-loss")).toBeNull();
     expect(screen.queryByTestId("bulk-delete-schedules")).toBeNull();
-    expect(screen.queryByTestId("bulk-delete-replying")).toBeNull();
+    expect(screen.getByTestId("bulk-delete-replying")).toBeEmptyDOMElement();
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
@@ -72,6 +72,62 @@ describe("BulkDeleteConfirmModal", () => {
         "2 of these chats are still replying; deleting them stops those replies." +
         "One of these has a patrol or timer, which stops too.",
     );
+  });
+
+  // Everything the confirm warns about is its description, so a screen
+  // reader reads it when the dialog opens, not only the heading (QA #2102).
+  it("reads out every warning when it opens", () => {
+    stubOutputs({});
+    render(
+      <BulkDeleteConfirmModal
+        count={3}
+        replyNote="2 of these chats are still replying; deleting them stops those replies."
+        scheduleNote="One of these has a patrol or timer, which stops too."
+        onCancel={() => {}}
+        onConfirm={() => {}}
+      />,
+    );
+    const dialog = screen.getByRole("dialog", { name: "Delete 3 conversations?" });
+    const described = document.getElementById(dialog.getAttribute("aria-describedby") ?? "");
+    expect(described).toContainElement(screen.getByTestId("bulk-delete-replying"));
+    expect(described).toContainElement(screen.getByTestId("bulk-delete-schedules"));
+    expect(described).toHaveTextContent("3 conversations will be removed. This cannot be undone.");
+  });
+
+  // The page asks the server which of the chats are still replying when the
+  // confirm opens (runningReplies.ts); the delete waits for that answer, past
+  // its countdown, until the page has it (or gives up on it). The line's
+  // polite live region is there from the start, so the answer is read out
+  // when it lands.
+  it("holds the delete while the replies are being checked, then reads the line out", () => {
+    vi.useFakeTimers();
+    stubOutputs({});
+    const onConfirm = vi.fn();
+    const { rerender } = render(
+      <BulkDeleteConfirmModal count={2} checkingReplies onCancel={() => {}} onConfirm={onConfirm} />,
+    );
+    const line = screen.getByTestId("bulk-delete-replying");
+    expect(line).toHaveAttribute("aria-live", "polite");
+    expect(line).toBeEmptyDOMElement();
+    act(() => {
+      vi.advanceTimersByTime(3_100);
+    });
+    const button = screen.getByRole("button", { name: "Checking…" });
+    expect(button).toBeDisabled();
+    fireEvent.click(button);
+    expect(onConfirm).not.toHaveBeenCalled();
+    rerender(
+      <BulkDeleteConfirmModal
+        count={2}
+        replyNote="One of these chats is still replying; deleting it stops that reply."
+        onCancel={() => {}}
+        onConfirm={onConfirm}
+      />,
+    );
+    expect(screen.getByTestId("bulk-delete-replying")).toBe(line);
+    expect(line).toHaveTextContent("One of these chats is still replying; deleting it stops that reply.");
+    fireEvent.click(screen.getByRole("button", { name: "Delete 2" }));
+    expect(onConfirm).toHaveBeenCalledTimes(1);
   });
 
   it("names the team and the summed shared files of the shared chats", async () => {

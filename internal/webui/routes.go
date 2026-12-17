@@ -332,6 +332,9 @@ func chatRoutes() []chatRoute {
 		}, jsonBodyIfAny, textJSON},
 		{"PATCH /api/conversations/bulk", fixed("/conversations/bulk"), jsonBodyIfAny, textJSON},
 		{"GET /api/conversations/order", fixed("/conversations/order"), noBody, textJSON},
+		// Which of the caller's chats have a turn running, for the owner's
+		// delete, archive and stop-sharing confirmations.
+		{"GET /api/conversations/inflight", fixed("/conversations/inflight"), noBody, textJSON},
 		{"PUT /api/conversations/order", fixed("/conversations/order"), jsonBodyIfAny, textJSON},
 		{"GET /api/sidebar", fixed("/sidebar"), noBody, textJSON},
 		{"PUT /api/sidebar", fixed("/sidebar"), jsonBodyIfAny, textJSON},

@@ -136,6 +136,11 @@ describe("Settings → Team", () => {
     expect(dialog).toHaveTextContent("3 team-shared projects");
     expect(dialog).toHaveTextContent("2 chats you shared with the team");
     expect(dialog).toHaveTextContent("Projects you own stay yours");
+    // What leaving costs is the dialog's description, read out when it opens
+    // (QA #2102).
+    const described = document.getElementById(dialog.getAttribute("aria-describedby") ?? "");
+    expect(described).toHaveTextContent("3 team-shared projects");
+    expect(described).toHaveTextContent("Projects you own stay yours");
 
     fireEvent.click(
       within(dialog).getByRole("button", { name: "Leave team" }),

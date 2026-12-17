@@ -33,13 +33,14 @@ export function DeleteProjectConfirmDialog({
       label={tr("Delete {0}?", [name])}
       scrimLabel={tr("Cancel deleting the project")}
       onDismiss={onCancel}
+      describedBy="rail-delete-project-warning"
       className="max-w-[28rem] p-5"
       testId="rail-delete-project-confirm"
     >
       <h2 className="mb-2 text-[1rem] font-semibold text-[var(--color-text-primary)]">
         {rich("Delete {0}?", name)}
       </h2>
-      <ul className="mb-4 grid list-disc gap-1 pl-[1.1rem] text-[0.85rem] leading-[1.55] text-[var(--color-text-secondary)]">
+      <ul id="rail-delete-project-warning" className="mb-4 grid list-disc gap-1 pl-[1.1rem] text-[0.85rem] leading-[1.55] text-[var(--color-text-secondary)]">
         <li>
           {state.settled
             ? deleteChatsText(state.impact)

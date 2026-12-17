@@ -1747,8 +1747,8 @@ in place. Here is everything in it, in order.
 | **Share…** | Opens the share dialog: sharing with your team first, then **Share outside your team** (a public link). See [Sharing with your team](#sharing-with-your-team). |
 | **Download chat…** | Export the conversation in one of three formats: **Web page**, which opens in any browser, looks like the chat, and prints to PDF; **Text document**, for pasting into email, Word, or Docs; or **Raw data**, the complete record for developers. **Include the agent's work** adds the tool calls, results, and reasoning; it is off by default so a long chat downloads as the conversation, not its machinery. |
 | **Transfer ownership…** | Hand the chat to someone else; see **Transferring a chat** under [Sharing with your team](#sharing-with-your-team). Not offered on a sealed chat. |
-| **Archive** | Put it away without deleting it. Archived conversations never expire and can be unarchived from **Archived**, at the foot of the **Chats** list. Archiving pauses the chat's patrols and timers and cancels a prefilled form's Autonomous countdown, so a chat nobody is reading stops running; the patrols and timers stay paused when you unarchive it, until you resume them from the Patrol bar. A reply still being written when you archive the chat is not stopped: it finishes in the archived chat (press **Stop** first to end it). A teammate's reply in a Multiplayer chat is the exception: archiving ends their access, and their reply stops with it. Archiving a chat shared with your team stops sharing it (it asks first, with the number of shared files); unarchived, it comes back as **Only you**. An archived chat can't be shared with your team; unarchive it first. |
-| **Delete…** | Remove the conversation and everything it produced. There is a confirmation, and no undo. For a chat shared with your team, the confirmation says what the team loses; teammates who branched it keep their copies. If the chat has a patrol or timer, the confirmation says that it stops too. Deleting also stops a reply still being written in the chat; when its row shows the pulsing dot of a reply in progress, the confirmation says so. |
+| **Archive** | Put it away without deleting it. Archived conversations never expire and can be unarchived from **Archived**, at the foot of the **Chats** list. Archiving pauses the chat's patrols and timers and cancels a prefilled form's Autonomous countdown, so a chat nobody is reading stops running; the patrols and timers stay paused when you unarchive it, until you resume them from the Patrol bar. A reply still being written when you archive the chat is not stopped: it finishes in the archived chat (press **Stop** first to end it). A teammate's reply in a Multiplayer chat is the exception: archiving ends their access, and their reply stops with it. Archiving a chat shared with your team stops sharing it (it asks first, with the number of shared files), and archiving a chat in **Multiplayer mode** turns Multiplayer off (it asks first too); when a teammate's reply is still being written, the confirmation names them. Unarchived, it comes back as **Only you**. An archived chat can't be shared with your team; unarchive it first. |
+| **Delete…** | Remove the conversation and everything it produced. There is a confirmation, and no undo. For a chat shared with your team, the confirmation says what the team loses; teammates who branched it keep their copies. If the chat has a patrol or timer, the confirmation says that it stops too. Deleting also stops a reply still being written in the chat, and the confirmation says so: it asks the server, so it knows about a reply started on another device or by a teammate in a Multiplayer chat, not only one whose row shows the pulsing dot. Its button reads **Checking…** for a moment while it asks. |
 
 To pin, label or delete several conversations at once, choose **Select
 chats…** in the menu beside the **Chats** heading. Tick the chats you mean,
@@ -1757,8 +1757,10 @@ then use the bar at the foot of the rail: **Pin selected**, **Add label**,
 includes chats shared with your team, the delete confirmation says how many,
 and that the team loses them and their shared files; teammates who branched
 them keep their copies. If any of them has a patrol or timer, the confirmation
-says that it stops too; if any are still replying (those whose row shows the
-pulsing dot), it says how many, and that those replies stop.
+says that it stops too; if any are still replying, it says how many, and that
+those replies stop. It asks the server, so a reply started on another device
+counts too, however many chats are selected; its button reads **Checking…**
+while it asks.
 
 > **What expires, and when.** An unpinned conversation that is not in a project,
 > not archived, not shared, and has no patrol or timer is temporary: it is
@@ -1866,7 +1868,13 @@ shared. Moving it anywhere else, removing it from the project, archiving or
 deleting it ends the share — each asks first and says how many shared files go
 with it. Making the project personal, deleting it, or leaving the team ends the
 share too. Moving a chat into a shared project never shares it by itself; the
-confirmation offers **Share with** your team.
+confirmation offers **Share with** your team. Ending the share of a chat in
+**Multiplayer mode** also ends its teammates' access, and a reply one of them
+is still getting stops: the confirmation (**Stop sharing**, a move, **Remove
+from project**, **Archive**) names them, and its button reads **Checking…**
+for a moment while it asks the server. A chat in Multiplayer mode that isn't
+shared with a team (its owner has none) leaves Multiplayer mode whenever it
+moves into, out of or between projects, so those moves ask first too.
 
 **Share outside your team** is the separate public link: anyone with the URL can
 read the transcript, never the files.
