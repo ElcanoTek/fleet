@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { ChatExperience, type ConversationSummary } from "./chat-experience";
 import { clearChatSession } from "./chatSessionStore";
 import type { BranchOrigin } from "./teamSharing";
@@ -195,5 +195,83 @@ describe("the branch banner's link back", () => {
     await expectReadOnlyViewer();
     expect(fetched(fetchMock, "/api/conversations/conv-live/team-view")).toBe(true);
     expect(fetched(fetchMock, "/api/conversations/conv-live")).toBe(false);
+  });
+});
+
+// A teammate's branch starts Only you (#2415). While it opened, the composer
+// fell back to a new chat's default share state, Multiplayer where new chats
+// are shared by default, for a chat that is not shared at all. While another
+// chat opens, the composer shows no share state (QA #2101).
+describe("Branch to continue", () => {
+  it("shows no share state while the branch opens", async () => {
+    const BRANCH: ConversationSummary = {
+      id: "conv-br",
+      title: `${LIVE.title} (branch)`,
+      persona: "default",
+      model: "vendor/one",
+      pinned: false,
+      updated_at: 1767225700,
+      user_email: "kartik@example.com",
+    };
+    let releaseBranch: (() => void) | null = null;
+    const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = withoutHistoryWindow(String(input));
+        const method = init?.method ?? "GET";
+        if (url === "/api/server-config") return json({ team_chats_shared_by_default: true });
+        if (url === "/api/me")
+          return json({ email: "kartik@example.com", team_id: "Reklaim Internal", admin: false });
+        if (url === "/api/conversations") return json({ conversations: [] });
+        if (url === "/api/conversations?archived=true") return json({ conversations: [] });
+        if (url === "/api/conversations/conv-live/team-link")
+          return json({ viewer_email: "kartik@example.com", status: "open" });
+        if (url === "/api/conversations/conv-live/team-view")
+          return json({
+            id: "conv-live",
+            title: LIVE.title,
+            owner_email: "abbey@example.com",
+            team_id: "Reklaim Internal",
+            updated_at: 1767225500,
+            messages: [
+              { id: 1, role: "user", type: "text", content: { text: "Load the opti workbench." } },
+              { id: 2, role: "assistant", type: "text", content: { text: "Loaded." } },
+            ],
+            project_id: "",
+            project_name: "",
+            files: [],
+            files_truncated: false,
+            viewer_branch: null,
+          });
+        if (method === "POST" && url === "/api/conversations/conv-live/branch")
+          return json({ id: "conv-br", branch_origin: { copied_files: [] } }, 201);
+        if (url === "/api/conversations/conv-br")
+          return new Promise<Response>((resolve) => {
+            releaseBranch = () => resolve(json({ conversation: BRANCH, history: [] }));
+          });
+        if (/\/inflight$/.test(url)) return json({ inflight: false });
+        return json({}, 404);
+      }),
+    );
+    window.history.replaceState(null, "", "/chat?team=conv-live");
+    render(<ChatExperience initialUserEmail="kartik@example.com" />);
+    await expectReadOnlyViewer();
+    // Nothing of the viewer's own is open: behind the viewer, the composer
+    // offers a new chat's default, Multiplayer.
+    await waitFor(() =>
+      expect(screen.queryByTestId("composer-share-multiplayer-dot")).not.toBeNull(),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /Branch to continue/ }));
+    await waitFor(() => expect(releaseBranch).not.toBeNull());
+    expect(screen.getByRole("textbox", { name: /message/i })).toHaveAttribute("readonly");
+    expect(screen.queryByTestId("composer-share-multiplayer-dot")).toBeNull();
+
+    await act(async () => {
+      releaseBranch!();
+    });
+    await waitFor(() => expect(screen.queryByText("Loading conversation...")).toBeNull());
+    expect(screen.queryByTestId("composer-share-multiplayer-dot")).toBeNull();
   });
 });

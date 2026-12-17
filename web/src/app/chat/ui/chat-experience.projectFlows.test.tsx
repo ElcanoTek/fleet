@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { ChatExperience, type ConversationSummary } from "./chat-experience";
 import { ChatToastProvider } from "./ChatToasts";
 import { clearChatSession } from "./chatSessionStore";
@@ -801,5 +801,263 @@ describe("a project's New chat", () => {
       title: "New conversation",
       project_id: "p-mine",
     });
+  });
+});
+
+// A chat that is created and then opened (a project's New chat, Branch)
+// claims the view at the click (QA #2101 F1). The chat is created, set up
+// (shared with the team, for "Shared with <team>") and listed before it opens,
+// and all that time the chat open before stayed on screen with a live
+// composer: a message typed right after the click went there.
+const NEW_CONV = {
+  id: "conv-new",
+  title: "New conversation",
+  persona: "default",
+  model: "vendor/one",
+  pinned: false,
+  updated_at: 1767225700,
+  project_id: "p-team",
+};
+
+// mockBackend, plus: the created chat (POST /api/conversations or a branch)
+// is conv-new, /api/chat records its bodies, and the first request matching
+// `hold` once armed waits for release().
+function mockWithHeld(
+  hold: (method: string, url: string) => boolean,
+  extra: (method: string, url: string) => Response | undefined = () => undefined,
+) {
+  const fetchMock = mockBackend();
+  const base = fetchMock.getMockImplementation()!;
+  const chatBodies: Array<Record<string, unknown>> = [];
+  let release: (() => void) | null = null;
+  let armed = false;
+  fetchMock.mockImplementation(async (input, init) => {
+    const url = withoutHistoryWindow(String(input));
+    const method = init?.method ?? "GET";
+    if (method === "POST" && url === "/api/chat") {
+      chatBodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+      return new Response("", { status: 500 });
+    }
+    const respond = () => {
+      const own = extra(method, url);
+      if (own) return Promise.resolve(own);
+      if (method === "POST" && (url === "/api/conversations" || url.endsWith("/branch"))) {
+        return Promise.resolve(new Response(JSON.stringify(NEW_CONV), { status: 201 }));
+      }
+      if (url === "/api/conversations/conv-new") {
+        return Promise.resolve(
+          new Response(JSON.stringify({ conversation: NEW_CONV, history: [] }), { status: 200 }),
+        );
+      }
+      return base(input, init);
+    };
+    if (armed && release === null && hold(method, url)) {
+      return new Promise<Response>((resolve) => {
+        release = () => resolve(respond());
+      });
+    }
+    return respond();
+  });
+  return {
+    fetchMock,
+    chatBodies,
+    arm: () => {
+      armed = true;
+    },
+    held: () => release !== null,
+    release: async () => {
+      await act(async () => {
+        release!();
+      });
+    },
+  };
+}
+
+const composer = () => screen.getByRole("textbox", { name: /message/i });
+const trySend = (text: string) => {
+  fireEvent.change(composer(), { target: { value: text } });
+  fireEvent.keyDown(composer(), { key: "Enter" });
+};
+const settle = () =>
+  act(async () => {
+    await new Promise((r) => setTimeout(r, 50));
+  });
+
+describe("a project's New chat opens before anything is sent", () => {
+  it("sends nothing to the open chat while the new one is shared and listed", async () => {
+    const backend = mockWithHeld(
+      (method, url) => method === "POST" && url.endsWith("/share-with-team"),
+    );
+    await mountChat();
+    fireEvent.click(screen.getByRole("button", { name: "Open project Quant" }));
+    await screen.findByTestId("project-home");
+    backend.arm();
+    fireEvent.click(
+      within(screen.getByTestId("project-home")).getByRole("button", { name: /^New chat/ }),
+    );
+    fireEvent.click(await screen.findByRole("menuitem", { name: /Shared with/ }));
+    await waitFor(() => expect(backend.held()).toBe(true));
+
+    // The share is in flight: what is typed and sent now goes nowhere —
+    // not to Alpha, open before — and the pane says it is loading.
+    trySend("typed right after the click");
+    await settle();
+    expect(backend.chatBodies).toEqual([]);
+    expect(composer()).toHaveAttribute("readonly");
+    expect(screen.getByText("Loading conversation...")).toBeInTheDocument();
+
+    await backend.release();
+    await waitFor(() => expect(screen.getByTitle("Click to rename")).toHaveTextContent("New conversation"));
+    expect(composer()).not.toHaveAttribute("readonly");
+    trySend("now it is open");
+    await waitFor(() => expect(backend.chatBodies.length).toBe(1), { timeout: 5000 });
+    expect(backend.chatBodies[0].conversation_id).toBe("conv-new");
+  });
+
+  it("sends nothing to the open chat while the list refresh is slow", async () => {
+    const backend = mockWithHeld(
+      (method, url) => method === "GET" && url === "/api/conversations",
+    );
+    await mountChat();
+    backend.arm();
+    fireEvent.click(screen.getByRole("button", { name: "Project options for Scratch" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "New chat" }));
+    await waitFor(() => expect(backend.held()).toBe(true));
+
+    trySend("typed right after the click");
+    await settle();
+    expect(backend.chatBodies).toEqual([]);
+    expect(composer()).toHaveAttribute("readonly");
+
+    await backend.release();
+    await waitFor(() => expect(screen.getByTitle("Click to rename")).toHaveTextContent("New conversation"));
+    trySend("now it is open");
+    await waitFor(() => expect(backend.chatBodies.length).toBe(1), { timeout: 5000 });
+    expect(backend.chatBodies[0].conversation_id).toBe("conv-new");
+  });
+
+  it("does not open over a New chat the user started meanwhile", async () => {
+    const backend = mockWithHeld(
+      (method, url) => method === "GET" && url === "/api/conversations",
+    );
+    await mountChat();
+    backend.arm();
+    fireEvent.click(screen.getByRole("button", { name: "Project options for Scratch" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "New chat" }));
+    await waitFor(() => expect(backend.held()).toBe(true));
+
+    // The user gives up waiting and starts an empty chat instead: its
+    // composer is theirs at once.
+    await pickNew("new-menu-chat");
+    await waitFor(() => expect(screen.queryByTitle("Click to rename")).toBeNull());
+    expect(composer()).not.toHaveAttribute("readonly");
+    // …and the empty chat is on screen, not "Loading conversation..." while
+    // the project chat's requests are still out.
+    expect(screen.queryByText("Loading conversation...")).toBeNull();
+    expect(screen.getByRole("heading", { name: "What can I help with?" })).toBeInTheDocument();
+
+    await backend.release();
+    await settle();
+    // The project chat exists (it is listed) but is not opened over them.
+    expect(
+      backend.fetchMock.mock.calls.some(
+        ([u]) => withoutHistoryWindow(String(u)) === "/api/conversations/conv-new",
+      ),
+    ).toBe(false);
+    expect(screen.queryByTitle("Click to rename")).toBeNull();
+    expect(screen.queryByText("Loading conversation...")).toBeNull();
+    expect(composer()).not.toHaveAttribute("readonly");
+  });
+
+  it("does not share a chat the user stopped waiting for", async () => {
+    const backend = mockWithHeld(
+      (method, url) => method === "POST" && url === "/api/conversations",
+    );
+    await mountChat();
+    fireEvent.click(screen.getByRole("button", { name: "Open project Quant" }));
+    await screen.findByTestId("project-home");
+    backend.arm();
+    fireEvent.click(
+      within(screen.getByTestId("project-home")).getByRole("button", { name: /^New chat/ }),
+    );
+    fireEvent.click(await screen.findByRole("menuitem", { name: /Shared with/ }));
+    await waitFor(() => expect(backend.held()).toBe(true));
+
+    // Created while the user moves on to an empty chat of their own.
+    await pickNew("new-menu-chat");
+    const listReads = () =>
+      backend.fetchMock.mock.calls.filter(([u]) => withoutHistoryWindow(String(u)) === "/api/conversations").length;
+    const readsBefore = listReads();
+    await backend.release();
+    await waitFor(() => expect(listReads()).toBeGreaterThan(readsBefore));
+    await settle();
+
+    // Listed as created, Only you: not shared, no toast, not opened.
+    const calls = backend.fetchMock.mock.calls.map(([u, i]) => `${i?.method ?? "GET"} ${withoutHistoryWindow(String(u))}`);
+    expect(calls.filter((c) => c.endsWith("/share-with-team"))).toEqual([]);
+    expect(calls).not.toContain("GET /api/conversations/conv-new");
+    expect(screen.queryByText(/New chat shared with/)).toBeNull();
+    expect(screen.queryByTitle("Click to rename")).toBeNull();
+  });
+
+  it("gives the open chat back when the create fails", async () => {
+    const backend = mockWithHeld(
+      (method, url) => method === "POST" && url === "/api/conversations",
+      (method, url) =>
+        method === "POST" && url === "/api/conversations"
+          ? new Response("nope", { status: 500 })
+          : undefined,
+    );
+    await mountChat();
+    backend.arm();
+    fireEvent.click(screen.getByRole("button", { name: "Project options for Scratch" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "New chat" }));
+    await waitFor(() => expect(backend.held()).toBe(true));
+    expect(composer()).toHaveAttribute("readonly");
+
+    await backend.release();
+    await waitFor(() => expect(screen.queryByText("Loading conversation...")).toBeNull());
+    expect(screen.getByTitle("Click to rename")).toHaveTextContent("Alpha chat");
+    expect(composer()).not.toHaveAttribute("readonly");
+    trySend("still for Alpha");
+    await waitFor(() => expect(backend.chatBodies.length).toBe(1), { timeout: 5000 });
+    expect(backend.chatBodies[0].conversation_id).toBe("conv-a");
+  });
+});
+
+describe("Branch opens the branch before anything is sent", () => {
+  it("sends nothing to the chat branched from while the branch is created", async () => {
+    const backend = mockWithHeld(
+      (method, url) => method === "POST" && url === "/api/conversations/conv-a/branch",
+      (method, url) =>
+        method === "GET" && url === "/api/conversations/conv-a"
+          ? new Response(
+              JSON.stringify({
+                conversation: CONVS[0],
+                history: [
+                  { id: 1, type: "text", role: "user", content: { text: "Hi." } },
+                  { id: 2, type: "text", role: "assistant", content: { text: "Hello from Alpha." } },
+                ],
+              }),
+              { status: 200 },
+            )
+          : undefined,
+    );
+    await mountChat();
+    await screen.findByText("Hello from Alpha.");
+    backend.arm();
+    fireEvent.click(await screen.findByRole("button", { name: /^Branch/ }));
+    await waitFor(() => expect(backend.held()).toBe(true));
+
+    trySend("meant for the branch");
+    await settle();
+    expect(backend.chatBodies).toEqual([]);
+    expect(composer()).toHaveAttribute("readonly");
+
+    await backend.release();
+    await waitFor(() => expect(screen.getByTitle("Click to rename")).toHaveTextContent("New conversation"));
+    trySend("meant for the branch");
+    await waitFor(() => expect(backend.chatBodies.length).toBe(1), { timeout: 5000 });
+    expect(backend.chatBodies[0].conversation_id).toBe("conv-new");
   });
 });
