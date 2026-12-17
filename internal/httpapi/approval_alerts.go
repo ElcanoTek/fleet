@@ -16,6 +16,7 @@ import (
 	"github.com/ElcanoTek/fleet/internal/config/envreg"
 	"github.com/ElcanoTek/fleet/internal/logging"
 	"github.com/ElcanoTek/fleet/internal/mcp"
+	"github.com/ElcanoTek/fleet/internal/pgtext"
 	"github.com/ElcanoTek/fleet/internal/safe"
 	"github.com/ElcanoTek/fleet/internal/store"
 	"github.com/ElcanoTek/fleet/internal/tools"
@@ -70,8 +71,14 @@ func (c *approvalAlertCooldown) now() time.Time {
 	return time.Now()
 }
 
+// approvalAlertError is an internal background-dispatch error (never returned
+// in an HTTP response, so kept distinct from browser-facing fmt.Errorf strings).
+type approvalAlertError struct{ msg string }
+
+func (e approvalAlertError) Error() string { return e.msg }
+
 func approvalAlertKey(ruleName, userEmail, convID string) string {
-	return ruleName + "\x00" + strings.ToLower(strings.TrimSpace(userEmail)) + "\x00" + convID
+	return ruleName + "\x00" + pgtext.EmailKey(userEmail) + "\x00" + convID
 }
 
 // reserve checks whether an alert for key may fire under cooldown. If allowed,
@@ -235,14 +242,14 @@ func activeMultiplayerParticipants(conv *store.Conversation) []string {
 	}
 	excluded := make(map[string]bool, len(conv.MultiplayerExcluded))
 	for _, ex := range conv.MultiplayerExcluded {
-		if e := strings.ToLower(strings.TrimSpace(ex)); e != "" {
+		if e := pgtext.EmailKey(ex); e != "" {
 			excluded[e] = true
 		}
 	}
 	out := make([]string, 0, len(conv.MultiplayerParticipants))
 	for _, p := range conv.MultiplayerParticipants {
 		trimmed := strings.TrimSpace(p)
-		if trimmed == "" || excluded[strings.ToLower(trimmed)] {
+		if trimmed == "" || excluded[pgtext.EmailKey(trimmed)] {
 			continue
 		}
 		out = append(out, trimmed)
@@ -258,7 +265,7 @@ func mergeAlertParticipants(ownerEmail, actorEmail string, roster []string) []st
 		if e == "" {
 			return
 		}
-		key := strings.ToLower(e)
+		key := pgtext.EmailKey(e)
 		if seen[key] {
 			return
 		}
@@ -338,8 +345,8 @@ func (s *Server) dispatchApprovalAlerts(ctx context.Context, rules []clientconfi
 		recipients, channelOnce := recipientsForAlertRule(rule, data, participants)
 		cooldown := rule.EffectiveCooldown()
 		for _, recipient := range recipients {
-			recipientKey := strings.ToLower(strings.TrimSpace(recipient))
-			if !channelOnce && handledRecipients[recipientKey] {
+			recipientKey := pgtext.EmailKey(recipient)
+			if handledRecipients[recipientKey] {
 				continue
 			}
 			cooldownTarget := recipient
@@ -469,7 +476,7 @@ func (s *Server) sendApprovalAlertViaMCP(
 			return false, false, callErr
 		}
 		if isErr {
-			return false, false, fmt.Errorf("tool returned error: %s", strings.TrimSpace(text))
+			return false, false, approvalAlertError{msg: "tool returned error: " + strings.TrimSpace(text)}
 		}
 		return true, false, nil
 
@@ -511,12 +518,12 @@ func (s *Server) sendApprovalAlertViaMCP(
 			return false, false, callErr
 		}
 		if isErr {
-			return false, false, fmt.Errorf("tool returned error: %s", strings.TrimSpace(text))
+			return false, false, approvalAlertError{msg: "tool returned error: " + strings.TrimSpace(text)}
 		}
 		return true, false, nil
 
 	default:
-		return false, false, fmt.Errorf("unknown approval alert source %q", source)
+		return false, false, approvalAlertError{msg: "unknown approval alert source " + source}
 	}
 }
 
@@ -592,11 +599,11 @@ func renderApprovalAlertValue(path string, val any, data ApprovalAlertContext) (
 	case string:
 		tmpl, err := template.New(path).Option("missingkey=error").Parse(v)
 		if err != nil {
-			return nil, fmt.Errorf("%s: %w", path, err)
+			return nil, approvalAlertError{msg: path + ": " + err.Error()}
 		}
 		var buf bytes.Buffer
 		if err := tmpl.Execute(&buf, data); err != nil {
-			return nil, fmt.Errorf("%s: %w", path, err)
+			return nil, approvalAlertError{msg: path + ": " + err.Error()}
 		}
 		return buf.String(), nil
 	case map[string]any:
