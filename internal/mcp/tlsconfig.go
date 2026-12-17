@@ -136,8 +136,10 @@ func tlsHTTPClient(cfg *tls.Config) *http.Client {
 	}
 	tr.TLSClientConfig = cfg
 	return &http.Client{
-		Timeout:   DefaultMCPHTTPTimeout,
 		Transport: tr,
+		// Per-request deadlines ride httpReq's context (caller deadline or
+		// DefaultMCPHTTPTimeout fallback in Call/Notify) so Client.Timeout
+		// never truncates a longer WithCallTimeout budget.
 		// Same credential guarantee as the default transport client: the
 		// server's headers never follow a redirect off the original origin.
 		CheckRedirect: stripHeadersOnCrossOriginRedirect,
