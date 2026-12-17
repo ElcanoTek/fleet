@@ -258,6 +258,7 @@ import { DashboardTranscriptContext } from "./dashboard/context";
 import { DashboardBoard, DashboardHud } from "./dashboard/DashboardView";
 import { useDashboardViewState } from "./dashboard/useDashboardViewState";
 import type { UserPersonaOption } from "./userPersonas";
+import { personaLabel } from "./userPersonas";
 import { readPref, writePref } from "@/app/shared/lib/storage";
 import { copyRichText, copyText } from "@/app/shared/lib/clipboard";
 import { serializeElementForClipboard } from "@/app/shared/lib/cleanCopy";
@@ -9693,9 +9694,8 @@ export function ChatExperience({
                   onRemove={(inputId) =>
                     void removeQueuedInput(activeConversationId, inputId)
                   }
-                  onSendNow={(inputId) =>
-                    void sendNowQueuedInput(activeConversationId, inputId)
-                  }
+                  onSendNow={(inputId) => sendNowQueuedInput(activeConversationId, inputId)}
+                  assistantName={personaLabel(selectedPersona || defaultPersona, userPersonas)}
                 />
               ) : null}
               <Composer

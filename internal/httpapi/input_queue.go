@@ -944,9 +944,11 @@ func (s *Server) terminalizeQueueRowAttempt(convID, id, claimTurnID, state strin
 
 // handleQueueRoutes serves the queue API under /conversations/{id}/queue:
 // GET (snapshot), DELETE {inputID} (remove), POST {inputID}/send-now
-// (promote; offered to the running turn when the row is steerable).
+// (promote to the head and interrupt the running turn: see
+// interruptForSendNow and docs/INPUT-QUEUE.md, "Send now interrupts").
 func (s *Server) handleQueueRoutes(w http.ResponseWriter, r *http.Request, user, convID, subArg string) {
-	if _, ok := s.conversationOr404(w, r, user, convID, true, "conversation not found"); !ok {
+	conv, ok := s.conversationOr404(w, r, user, convID, true, "conversation not found")
+	if !ok {
 		return
 	}
 	switch {
@@ -981,10 +983,17 @@ func (s *Server) handleQueueRoutes(w http.ResponseWriter, r *http.Request, user,
 			http.Error(w, "input is no longer queued", http.StatusConflict)
 			return
 		}
-		// Running turn: offer the promoted row to the steer boundary too (the
-		// queued->injected flip still gates on the boundary's Acknowledge),
-		// only when the active turn belongs to the same sender.
-		if entry, running := s.getInflight(convID); running && entry.IsRunning() && entry.steer != nil && pgtext.SameEmail(entry.steer.user, user) {
+		// Send now interrupts the running turn (the promoted row drains next,
+		// from the cancelled turn's completion tail). A turn the caller may
+		// not stop is left running and the row only moves to the head.
+		interrupt := sendNowNoInterrupt
+		if entry, running := s.getInflight(convID); running && entry.IsRunning() && mayInterruptTurn(conv, entry, user) {
+			interrupt = s.interruptForSendNow(convID, entry)
+		}
+		// Not interrupted: offer the promoted row to the steer boundary too
+		// (the queued->injected flip still gates on the boundary's
+		// Acknowledge), only when the active turn belongs to the same sender.
+		if entry, running := s.getInflight(convID); interrupt == sendNowNoInterrupt && running && entry.IsRunning() && entry.steer != nil && pgtext.SameEmail(entry.steer.user, user) {
 			items, lerr := s.store.ListQueuedInputs(r.Context(), user, convID)
 			if lerr == nil {
 				for _, it := range items {
@@ -1001,10 +1010,95 @@ func (s *Server) handleQueueRoutes(w http.ResponseWriter, r *http.Request, user,
 		}
 		s.emitQueueUpdate(r.Context(), user, convID)
 		s.maybeDrainQueue(convID)
-		w.WriteHeader(http.StatusNoContent)
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		writeJSON(w, r, map[string]any{"interrupt": interrupt})
 	default:
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 	}
+}
+
+// What a Send now did to the running turn, as its answer's "interrupt" field
+// says: nothing to interrupt (or a turn the caller may not stop), the turn was
+// stopped now, or a write the turn is running finishes first and the turn
+// stops right after it.
+const (
+	sendNowNoInterrupt = "none"
+	sendNowInterrupted = "now"
+	sendNowAfterWrite  = "after_write"
+)
+
+// sendNowWriteWaitMax bounds how long a Send now waits for a running write to
+// return before it stops the turn: just past the longest an approved MCP call
+// may run (agentcore's 30-minute ceiling). A var so tests can shorten it.
+var sendNowWriteWaitMax = 31 * time.Minute
+
+// sendNowWritePoll is how often a waiting Send now checks the write. A var so
+// tests can shorten it.
+var sendNowWritePoll = 100 * time.Millisecond
+
+// mayInterruptTurn reports whether user may stop the running turn with Send
+// now: the conversation's owner may (as with Stop), and so may the sender of
+// the running turn in a Multiplayer chat; another participant may not.
+func mayInterruptTurn(conv *store.Conversation, entry inflightEntry, user string) bool {
+	if conv == nil || conv.UserEmail == "" || pgtext.SameEmail(conv.UserEmail, user) {
+		return true
+	}
+	return entry.steer != nil && pgtext.SameEmail(entry.steer.user, user)
+}
+
+// interruptForSendNow stops convID's running turn so the promoted row runs
+// next. The stop is turn-scoped: the rest of the queue survives, and the
+// cancelled turn's completion tail drains the promoted row. What the turn
+// already produced stays in the conversation.
+//
+// The one safe point it waits for is a critical (audit-gated) call the turn
+// is running itself (Auto-approve / Autonomous run those inside the turn): a
+// write cut off mid-flight has an unknown outcome, so the turn is stopped
+// only once that call returns. Every other kind of work (reports, run_python,
+// streaming text) stops at once. A call approved on a card already runs
+// detached from the turn (docs/APPROVED-CALL-BUDGET.md), so stopping the turn
+// never touches it.
+func (s *Server) interruptForSendNow(convID string, entry inflightEntry) string {
+	if entry.buf != nil && entry.buf.criticalCallInFlight() {
+		go s.interruptAfterCriticalCalls(convID, entry.turnID, entry.buf)
+		return sendNowAfterWrite
+	}
+	if s.cancelTurnIfRunning(convID, entry.turnID) {
+		return sendNowInterrupted
+	}
+	return sendNowNoInterrupt
+}
+
+// interruptAfterCriticalCalls waits for the turn's critical calls to return,
+// then stops the turn if it is still the one running. A turn that ends on its
+// own first needs nothing: its completion tail drains the promoted row.
+func (s *Server) interruptAfterCriticalCalls(convID, turnID string, buf *turnBuffer) {
+	deadline := time.Now().Add(sendNowWriteWaitMax)
+	ticker := time.NewTicker(sendNowWritePoll)
+	defer ticker.Stop()
+	for buf.criticalCallInFlight() {
+		if time.Now().After(deadline) || s.shuttingDown.Load() {
+			return
+		}
+		entry, ok := s.getInflight(convID)
+		if !ok || entry.turnID != turnID || !entry.IsRunning() {
+			return
+		}
+		<-ticker.C
+	}
+	s.cancelTurnIfRunning(convID, turnID)
+}
+
+// cancelTurnIfRunning cancels convID's turn only while it is turnID and can
+// still be stopped (it has not emitted a terminal frame), without waiting for
+// the turn to confirm. A turn id is never reused, so a successor is never hit.
+func (s *Server) cancelTurnIfRunning(convID, turnID string) bool {
+	entry, ok := s.getInflight(convID)
+	if !ok || entry.turnID != turnID || !entry.stoppable() {
+		return false
+	}
+	entry.cancel()
+	return true
 }
 
 // steerSourceOrNil avoids the typed-nil interface trap: a nil *steerMailbox

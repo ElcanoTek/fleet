@@ -45,8 +45,13 @@ retention guarantee: after a terminal row is purged, reusing its
 - `GET /conversations/{id}/queue` — authoritative pending snapshot.
 - `DELETE /conversations/{id}/queue/{inputID}` — remove while still queued
   (409 once it ran).
-- `POST /conversations/{id}/queue/{inputID}/send-now` — promote to the head;
-  a running turn is also offered it at the next boundary.
+- `POST /conversations/{id}/queue/{inputID}/send-now` — promote to the head
+  AND interrupt the running turn so the input runs next (see "Send now
+  interrupts" below). Answers `200 {"interrupt": "now" | "after_write" |
+  "none"}`: the turn was stopped, a change the turn is making finishes first
+  and the turn stops right after it, or there was nothing the caller may stop
+  (the row only moved to the head and, when steerable, is offered to the
+  running turn at its next boundary).
 - `POST /conversations/{id}/cancel` gains `{"scope":"turn"|"all"}` — default
   **all**: Stop cancels the active turn AND every still-queued input. An
   optional `turn_id` (from `turn.started`) targets one turn: it is cancelled
@@ -175,6 +180,51 @@ deduplicated across resilience re-drives) into the #798 terminal commit, so
 it persists exactly once; its queue row completes only with that commit. A
 turn that ends before injecting leaves the row queued — the durable fallback
 runs it as the next turn. User input is never silently dropped.
+
+## Send now interrupts
+
+Send now means what it says: the promoted input runs next, now. The handler
+(`handleQueueRoutes`, `interruptForSendNow` in `internal/httpapi/input_queue.go`)
+cancels the running turn only (the same turn-scoped stop as `/cancel` with
+`scope: "turn"`, never `all`), so the rest of the queue survives; the cancelled
+turn's completion tail drains the promoted row as the next turn. What the turn
+already produced stays in the conversation.
+
+- **Never cut a write mid-flight.** If the turn is running a critical
+  (audit-gated) tool call itself (Auto-approve / Autonomous run those inside
+  the turn), the stop waits for that call to return
+  (`turnBuffer.criticalCallInFlight`, which tracks `tool.call`/`tool.result`
+  frames, reading a `tool_call` bridge call's real name from its input), then
+  stops the turn: the answer is `after_write`. Every other kind of work
+  (reports, run_python, streaming text) stops at once. A call approved on a
+  card already runs detached from the turn, so stopping the turn never touches
+  it. The wait is bounded just past the longest an approved MCP call may run.
+- **Who may interrupt**: the conversation's owner (as with Stop), and in a
+  Multiplayer chat the sender of the running turn; anyone else's Send now only
+  moves their row to the head.
+- Scheduled runs and patrols are unaffected.
+
+## What the person sees
+
+The web composer submits typed text with `mode: "steer"` while a turn runs, as
+Codex does: the running turn reads it at its next step without stopping, and
+it falls back to running as the next turn if the turn ends first. A card's
+answer keeps `mode: "queue"`. Each waiting row's chip says what will happen to
+it, so no button looks dead:
+
+| Row | Chip |
+|---|---|
+| steer, waiting | "<assistant> will read this at the next step" |
+| steer taken by the turn (`injected`) | "<assistant> is reading this now" |
+| queued, or a steer with attachments | "Runs after this answer" / "Has attachments: runs after this answer" |
+| Send now clicked | "Sending now…" at once, then "Finishing a change, then sending" when the answer is `after_write` |
+
+**Send now** keeps its name (it now truly sends now); its tooltip reads
+"Stops <assistant> and sends this now". **Stop** is unchanged: it stops the
+turn and cancels every waiting input. There is no "queue for later" control:
+typed text steers, Send now interrupts. The client cannot tell a turn's last
+step from any other, so a steer row says "at the next step" even while the turn
+writes its final answer (it then runs right after it).
 
 ## Failure handling
 

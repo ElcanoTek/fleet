@@ -64,6 +64,10 @@ func bridgedToolName(name, input string) string {
 	return name
 }
 
+// BridgedToolName is bridgedToolName for other packages: the tool a call ran,
+// reading the real name out of a tool_call bridge call's input.
+func BridgedToolName(name, input string) string { return bridgedToolName(name, input) }
+
 // callOrdered collects tool results in the order their CALLS were made, not
 // the order they finished: two parallel calls to the same card tool finish in
 // any order, and "newest" must mean the later call, the same way whether the

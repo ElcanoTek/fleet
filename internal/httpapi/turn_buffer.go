@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/ElcanoTek/fleet/internal/agent"
+	"github.com/ElcanoTek/fleet/internal/agentcore"
 	"github.com/ElcanoTek/fleet/internal/logging"
 	"github.com/ElcanoTek/fleet/internal/pgtext"
 	"github.com/ElcanoTek/fleet/internal/safe"
@@ -122,6 +123,13 @@ type turnBuffer struct {
 	// mu), an end-of-turn struggle signal (docs/CHAT-ESCALATION.md). Counted
 	// on Emit for the same reason as toolDurations: the window can evict them.
 	compactions int
+
+	// criticalCalls holds the ids of the turn's audit-gated (critical) tool
+	// calls between their tool.call and tool.result frames (guarded by mu).
+	// A Send now interrupt waits for it to empty before it cancels the turn,
+	// so a write running inside the turn (Auto-approve / Autonomous) is never
+	// cut off mid-flight (docs/INPUT-QUEUE.md, "Send now interrupts").
+	criticalCalls map[string]struct{}
 }
 
 // bufferedEvent is one already-serialized SSE frame. Data is the
@@ -291,6 +299,7 @@ func (b *turnBuffer) Emit(event string, payload any) {
 	ev := bufferedEvent{ID: id, Name: event, Data: data}
 	b.events = append(b.events, ev)
 	b.noteToolDuration(event, payload)
+	b.noteCriticalCall(event, payload)
 	if event == "fleet.context_compacted" {
 		b.compactions++
 	}
@@ -351,6 +360,47 @@ func (b *turnBuffer) noteToolDuration(event string, payload any) {
 		b.toolDurations = make(map[string]int64)
 	}
 	b.toolDurations[id] = ms
+}
+
+// noteCriticalCall tracks the turn's critical tool calls in flight: a
+// tool.call for an audit-gated tool opens one, its tool.result closes it.
+// Caller holds b.mu.
+func (b *turnBuffer) noteCriticalCall(event string, payload any) {
+	if event != "tool.call" && event != "tool.result" {
+		return
+	}
+	m, ok := payload.(map[string]any)
+	if !ok {
+		return
+	}
+	id, _ := m["id"].(string)
+	if id == "" {
+		return
+	}
+	if event == "tool.result" {
+		delete(b.criticalCalls, id)
+		return
+	}
+	name, _ := m["name"].(string)
+	input, _ := m["input"].(string)
+	// A deferred tool reached through the tool_call bridge is named
+	// "tool_call" on the frame; its real name is in the input.
+	name = agentcore.BridgedToolName(name, input)
+	if name == "" || !agentcore.IsCriticalTool(name) {
+		return
+	}
+	if b.criticalCalls == nil {
+		b.criticalCalls = make(map[string]struct{})
+	}
+	b.criticalCalls[id] = struct{}{}
+}
+
+// criticalCallInFlight reports whether one of the turn's critical tool calls
+// has started and not yet returned.
+func (b *turnBuffer) criticalCallInFlight() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return len(b.criticalCalls) > 0
 }
 
 // toolDurationsSnapshot returns a copy of the per-call tool durations seen so
