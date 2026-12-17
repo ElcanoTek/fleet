@@ -122,7 +122,7 @@ export function QueuedInputs({
                 <button
                   type="button"
                   aria-label={tr("Send now")}
-                  title={tip}
+                  data-tip-top={tip}
                   className="shrink-0 rounded px-1.5 py-0.5 font-medium text-[var(--color-text-secondary)] transition hover:bg-[var(--color-status-success-bg)] hover:text-[var(--color-status-success-fg)]"
                   onClick={() => sendNow(it.id)}
                 >

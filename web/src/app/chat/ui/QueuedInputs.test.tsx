@@ -43,7 +43,7 @@ describe("QueuedInputs Send now", () => {
     const onSendNow = () => new Promise<SendNowInterrupt>((resolve) => (answer = resolve));
     render(<QueuedInputs items={[row()]} onRemove={() => {}} onSendNow={onSendNow} assistantName="Victoria" />);
     const button = screen.getByRole("button", { name: "Send now" });
-    expect(button).toHaveAttribute("title", "Stops Victoria and sends this now");
+    expect(button).toHaveAttribute("data-tip-top", "Stops Victoria and sends this now");
     fireEvent.click(button);
     expect(screen.getByRole("status")).toHaveTextContent("Sending now…");
     expect(screen.queryByRole("button", { name: "Send now" })).not.toBeInTheDocument();

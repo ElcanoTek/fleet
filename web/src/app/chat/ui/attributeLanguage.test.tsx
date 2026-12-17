@@ -26,14 +26,16 @@ const row = (over: Partial<QueuedInput>): QueuedInput => ({
 
 const cases = {
   es: {
-    sendNow: "Enviar ahora", remove: "Quitar", queued: "en cola", resume: "continuación automática",
+    sendNow: "Enviar ahora", sendNowTip: "Detiene la respuesta y envía esto ahora", remove: "Quitar",
+    queued: "Se ejecuta después de esta respuesta", resume: "continuación automática",
     bulk: ["Fijar", "Añadir etiqueta", "Eliminar", "Cancelar"],
     tested: "probado",
     runsAs: "Se ejecuta como elcano en ix",
     sendsAsDefault: "Enviando como Elcano (cuenta predeterminada) en send_grid",
   },
   pt: {
-    sendNow: "Enviar agora", remove: "Remover", queued: "em fila", resume: "continuação automática",
+    sendNow: "Enviar agora", sendNowTip: "Para a resposta e envia isto agora", remove: "Remover",
+    queued: "É executado depois desta resposta", resume: "continuação automática",
     bulk: ["Fixar", "Adicionar etiqueta", "Eliminar", "Cancelar"],
     tested: "testado",
     runsAs: "É executada como elcano em ix",
@@ -48,7 +50,8 @@ for (const lang of ["es", "pt"] as const) {
       await inLanguage(lang);
       const { QueuedInputs } = await import("./QueuedInputs");
       render(<QueuedInputs items={[row({}), row({ id: "r1", mode: "resume" })]} onRemove={() => {}} onSendNow={() => {}} />);
-      for (const button of screen.getAllByRole("button", { name: want.sendNow })) expect(button).toHaveAttribute("data-tip-top", want.sendNow);
+      // Send now names itself and says what it does: it stops the reply.
+      for (const button of screen.getAllByRole("button", { name: want.sendNow })) expect(button).toHaveAttribute("data-tip-top", want.sendNowTip);
       expect(screen.getAllByRole("button").map((b) => b.getAttribute("data-tip-top"))).toContain(want.remove);
       expect(screen.getByText(want.queued)).toBeInTheDocument();
       expect(screen.getByText(want.resume)).toBeInTheDocument();

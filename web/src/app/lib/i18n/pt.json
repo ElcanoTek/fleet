@@ -7123,11 +7123,11 @@
   "Sending now…": "A enviar agora…",
   "{0} is reading this now": "{0} está a ler isto agora",
   "Being read now": "A ser lido agora",
-  "auto-continue": "continuação automática",
   "Has attachments: runs after this answer": "Tem anexos: é executado depois desta resposta",
   "{0} will read this at the next step": "{0} vai ler isto no próximo passo",
   "Read at the next step": "Será lido no próximo passo",
   "Runs after this answer": "É executado depois desta resposta",
   "Stops {0} and sends this now": "Para {0} e envia isto agora",
-  "Stops the reply and sends this now": "Para a resposta e envia isto agora"
+  "Stops the reply and sends this now": "Para a resposta e envia isto agora",
+  "input {0} was not injected: a Send now is stopping this turn": "a entrada {0} não foi injetada: um Enviar agora está a parar este turno"
 }
