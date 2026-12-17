@@ -453,3 +453,32 @@ func TestApprovalAlerts_MultiplayerParticipantsAndChannelOnce(t *testing.T) {
 		}
 	}
 }
+
+func TestActiveMultiplayerParticipants_FiltersPrivateLockdownAndExcluded(t *testing.T) {
+	t.Parallel()
+
+	// Private chat never expands.
+	if got := activeMultiplayerParticipants(&store.Conversation{
+		Multiplayer:             false,
+		MultiplayerParticipants: []string{"outsider@example.com"},
+	}); len(got) != 0 {
+		t.Errorf("private chat participants = %v, want empty", got)
+	}
+	// Lockdown chat never expands.
+	if got := activeMultiplayerParticipants(&store.Conversation{
+		Multiplayer:             true,
+		Lockdown:                true,
+		MultiplayerParticipants: []string{"bob@example.com"},
+	}); len(got) != 0 {
+		t.Errorf("lockdown chat participants = %v, want empty", got)
+	}
+	// Multiplayer chat includes active participants and excludes MultiplayerExcluded.
+	got := activeMultiplayerParticipants(&store.Conversation{
+		Multiplayer:             true,
+		MultiplayerParticipants: []string{"bob@example.com", "removed@example.com"},
+		MultiplayerExcluded:     []string{"REMOVED@example.com"},
+	})
+	if len(got) != 1 || got[0] != "bob@example.com" {
+		t.Errorf("multiplayer participants = %v, want [bob@example.com]", got)
+	}
+}

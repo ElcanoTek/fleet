@@ -167,7 +167,9 @@ func formatApprovalAlertToolLabel(toolName, mcpServer string) string {
 
 // fireApprovalAlerts launches a detached, time-bounded goroutine that evaluates
 // the bundle's approval_alerts[] rules and invokes matching MCP tools directly
-// (no LLM). No-op when the bundle declares no rules.
+// (no LLM). No-op when the bundle declares no rules. All DB metadata lookups
+// (title refresh, Multiplayer participants) run inside the bounded goroutine so
+// approval staging never blocks on database work.
 func (s *Server) fireApprovalAlerts(approval *store.Approval, ownerEmail, convTitle string) {
 	if s == nil || s.clientConfig == nil || len(s.clientConfig.ApprovalAlerts) == 0 || approval == nil {
 		return
@@ -175,33 +177,7 @@ func (s *Server) fireApprovalAlerts(approval *store.Approval, ownerEmail, convTi
 	if strings.TrimSpace(ownerEmail) == "" {
 		ownerEmail = approval.UserEmail
 	}
-	var roster []string
-	if s.store != nil && approval.ConversationID != "" {
-		// Best-effort refresh of the conversation title if it was updated after
-		// turn start (e.g. auto-titled on the first message).
-		if strings.TrimSpace(convTitle) == "" {
-			if conv, err := s.store.Get(context.Background(), ownerEmail, approval.ConversationID); err == nil && conv != nil {
-				convTitle = conv.Title
-			}
-		}
-		if members, err := s.store.ListMultiplayerRoster(context.Background(), ownerEmail, approval.ConversationID); err == nil && len(members) > 0 {
-			roster = members
-		}
-	}
-	participants := mergeAlertParticipants(ownerEmail, approval.UserEmail, roster)
-	alertCtx := ApprovalAlertContext{
-		UserEmail:         approval.UserEmail,
-		OwnerEmail:        ownerEmail,
-		RecipientEmail:    approval.UserEmail,
-		Participants:      strings.Join(participants, ", "),
-		ConversationID:    approval.ConversationID,
-		ConversationTitle: formatApprovalAlertTitle(convTitle),
-		ChatURL:           s.approvalAlertChatURL(approval.ConversationID),
-		ToolName:          approval.ToolName,
-		ToolLabel:         formatApprovalAlertToolLabel(approval.ToolName, approval.MCPServer),
-		ApprovalID:        approval.ID,
-		AppName:           s.approvalAlertAppName(),
-	}
+	ap := *approval
 	rules := append([]clientconfig.ApprovalAlertRule(nil), s.clientConfig.ApprovalAlerts...)
 	totalBudget := time.Duration(len(rules)) * approvalAlertPerRuleTimeout
 	if totalBudget < approvalAlertMinTotalBudget {
@@ -211,11 +187,66 @@ func (s *Server) fireApprovalAlerts(approval *store.Approval, ownerEmail, convTi
 		totalBudget = approvalAlertMaxTotalBudget
 	}
 	send := func() {
-		ctx, cancel := context.WithTimeout(detachedCtx(alertCtx.UserEmail, alertCtx.ConversationID, ""), totalBudget)
+		ctx, cancel := context.WithTimeout(detachedCtx(ap.UserEmail, ap.ConversationID, ""), totalBudget)
 		defer cancel()
+
+		title, participants := s.resolveApprovalAlertMetadata(ctx, ownerEmail, ap.UserEmail, ap.ConversationID, convTitle)
+		alertCtx := ApprovalAlertContext{
+			UserEmail:         ap.UserEmail,
+			OwnerEmail:        ownerEmail,
+			RecipientEmail:    ap.UserEmail,
+			Participants:      strings.Join(participants, ", "),
+			ConversationID:    ap.ConversationID,
+			ConversationTitle: formatApprovalAlertTitle(title),
+			ChatURL:           s.approvalAlertChatURL(ap.ConversationID),
+			ToolName:          ap.ToolName,
+			ToolLabel:         formatApprovalAlertToolLabel(ap.ToolName, ap.MCPServer),
+			ApprovalID:        ap.ID,
+			AppName:           s.approvalAlertAppName(),
+		}
 		s.dispatchApprovalAlerts(ctx, rules, alertCtx, participants)
 	}
 	s.background.Go("httpapi.approval_alert", send)
+}
+
+// resolveApprovalAlertMetadata fetches the latest conversation title (when
+// missing) and the authorized Multiplayer participant list under the bounded
+// alert context. Private, archived, or lockdown chats never expand beyond the
+// owner/actor, and explicitly excluded Multiplayer users are always filtered
+// out.
+func (s *Server) resolveApprovalAlertMetadata(ctx context.Context, ownerEmail, actorEmail, convID, fallbackTitle string) (string, []string) {
+	title := fallbackTitle
+	var extra []string
+	if s.store != nil && convID != "" {
+		if conv, err := s.store.Get(ctx, ownerEmail, convID); err == nil && conv != nil {
+			if strings.TrimSpace(title) == "" {
+				title = conv.Title
+			}
+			extra = activeMultiplayerParticipants(conv)
+		}
+	}
+	return title, mergeAlertParticipants(ownerEmail, actorEmail, extra)
+}
+
+func activeMultiplayerParticipants(conv *store.Conversation) []string {
+	if conv == nil || !conv.Multiplayer || conv.Lockdown || conv.ArchivedAt != nil {
+		return nil
+	}
+	excluded := make(map[string]bool, len(conv.MultiplayerExcluded))
+	for _, ex := range conv.MultiplayerExcluded {
+		if e := strings.ToLower(strings.TrimSpace(ex)); e != "" {
+			excluded[e] = true
+		}
+	}
+	out := make([]string, 0, len(conv.MultiplayerParticipants))
+	for _, p := range conv.MultiplayerParticipants {
+		trimmed := strings.TrimSpace(p)
+		if trimmed == "" || excluded[strings.ToLower(trimmed)] {
+			continue
+		}
+		out = append(out, trimmed)
+	}
+	return out
 }
 
 func mergeAlertParticipants(ownerEmail, actorEmail string, roster []string) []string {
@@ -405,25 +436,24 @@ func (s *Server) sendApprovalAlertViaMCP(
 		broker := s.agent.MCPBroker()
 		catalog := s.agent.MCPCatalog()
 		var release func()
-		// Open a selection-specific scope when a named account is requested (or
-		// whenever the engine supplies one) so named seats are registered
-		// instead of silently skipped on the default-seat catalog.
-		if rule.Account != "" {
-			scope, err := s.agent.OpenApprovalMCPScope(ctx, agentcore.MCPSelection{{
-				Server:  rule.Server,
-				Account: rule.Account,
-			}}, "", agentcore.NewMCPUserIdentity(userEmail))
-			if err != nil {
-				return false, false, err
-			}
-			if scope != nil {
-				broker = scope.Broker
-				catalog = scope.Catalog
-				release = func() {
-					closeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), approvalScopeCloseTimeout)
-					defer cancel()
-					_ = scope.Close(closeCtx)
-				}
+		// Open a selection-specific scope (for both default and named accounts)
+		// so user-dependent env keys (${FLEET_USER_EMAIL}) and named seats are
+		// always resolved through the broker. Retain the shared broker only
+		// when the engine has no scope opener (tests).
+		scope, err := s.agent.OpenApprovalMCPScope(ctx, agentcore.MCPSelection{{
+			Server:  rule.Server,
+			Account: rule.Account,
+		}}, "", agentcore.NewMCPUserIdentity(userEmail))
+		if err != nil {
+			return false, false, err
+		}
+		if scope != nil {
+			broker = scope.Broker
+			catalog = scope.Catalog
+			release = func() {
+				closeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), approvalScopeCloseTimeout)
+				defer cancel()
+				_ = scope.Close(closeCtx)
 			}
 		}
 		if release != nil {
