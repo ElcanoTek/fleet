@@ -734,7 +734,11 @@ anything.
 **Move to the top**, in the menu of a chat, a project or a teammate's chat,
 keeps it among the top items without opening the panel (a chat you last read
 as a dashboard is kept as a dashboard). It then leaves the list it was in,
-and the same item reads **Remove from the top**. **Set as start page**, in
+and keeps its `⋮` menu at the top: point at its row (on a touch screen the
+`⋮` is always shown) and the same menu is there, where the item now reads
+**Remove from the top** and puts it back in its list. A page or a background
+task kept at the top has a short `⋮` menu of its own with **Remove from the
+top** and **Set as start page**. Patrols and Background tasks have no menu. **Set as start page**, in
 the same menus, makes that chat, dashboard or project the page fleet opens
 to; it does not have to be a top item, and the item then reads **Remove as
 start page**. **Reset to default** in the panel returns you to your

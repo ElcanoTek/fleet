@@ -202,7 +202,13 @@ the redesign needed.
   as start page**, **Copy link**, and what the API lets that person do
   (**Download chat…** for a Multiplayer participant, **Transfer ownership…**
   for an admin). **Move to the top** keeps a target among the top items;
-  **Pin** is the other thing, a place in the Pinned section.
+  **Pin** is the other thing, a place in the Pinned section. A chat or
+  project kept at the top keeps its own `⋮` menu on its top row (Chat
+  provides it through `SidebarTargets.menuFor`), so **Remove from the top**
+  is on the row itself; a page, a background task, or any top row on a page
+  other than Chat gets a short menu (`TopItemMenu`: **Remove from the top**,
+  **Set as start page**). The built-in Patrols and Background tasks rows
+  have none.
 
 ### Patrols is a page
 

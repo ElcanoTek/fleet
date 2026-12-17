@@ -787,6 +787,14 @@ export function ConversationSidebar({
   // A teammate's chat: the same row, with its owner's initial and a menu of
   // what a viewer can do with someone else's chat. Not selectable: it is not
   // the person's to delete, pin in bulk or label.
+  const teamKebab = (c: ConversationSummary): ReactNode => (
+    <TeamChatKebab
+      conversation={c}
+      onPin={canPinTeamChats ? () => void togglePin(c) : undefined}
+      onDownload={c.multiplayer ? () => void downloadConversation(c) : undefined}
+      onTransfer={canTransferTeamChats ? () => openTransferDialog(c) : undefined}
+    />
+  );
   const renderTeamRow = (c: ConversationSummary, opts: { inResults?: boolean; icon?: string } = {}) => (
     <ChatRow
       key={c.id}
@@ -804,14 +812,7 @@ export function ConversationSidebar({
         if (onSelectTeamSharedConversation) onSelectTeamSharedConversation(c);
         else void loadConversation(c.id);
       }}
-      kebab={
-        <TeamChatKebab
-          conversation={c}
-          onPin={canPinTeamChats ? () => void togglePin(c) : undefined}
-          onDownload={c.multiplayer ? () => void downloadConversation(c) : undefined}
-          onTransfer={canTransferTeamChats ? () => openTransferDialog(c) : undefined}
-        />
-      }
+      kebab={teamKebab(c)}
     />
   );
   const renderChat = (c: ConversationSummary, icon?: string) =>
@@ -829,6 +830,46 @@ export function ConversationSidebar({
   // chat, not just the row: dropping onto an expanded project's list is the
   // natural gesture.
   const expandProject = (id: string) => setExpandedProjects((s) => (s.has(id) ? s : new Set(s).add(id)));
+  // A project's ⋯ menu: on its row under Projects or Pinned, and on its row at
+  // the top of the sidebar when the person keeps it there (the same menu, so
+  // "Remove from the top" is where "Move to the top" was). The row passes
+  // what only it can do: unfold the project when it opens, and reorder the
+  // chats it lists.
+  const projectKebab = (
+    project: Project,
+    opts: { onOpen?: () => void; onReorder?: () => void } = {},
+  ): ReactNode => (
+    <ProjectKebab
+      projectId={project.id}
+      projectName={project.name}
+      pinned={Boolean(project.pinned)}
+      isOwner={project.owner_email === userEmail}
+      readOnly={readOnly}
+      onOpen={() => {
+        opts.onOpen?.();
+        setSidebarOpen(false);
+        onOpenProjectHome(project.id);
+      }}
+      onNewChat={() => {
+        setSidebarOpen(false);
+        onNewChatInProject?.(project.id);
+      }}
+      onEdit={() => {
+        setSidebarOpen(false);
+        onOpenProjectHome(project.id, true);
+      }}
+      // Project sharing lives in settings ("Who can see it"), so
+      // Share opens the same dialog.
+      onShare={() => {
+        setSidebarOpen(false);
+        onOpenProjectHome(project.id, true);
+      }}
+      onPin={() => onPinProject(project.id, !project.pinned)}
+      onRename={() => setRenamingProjectId(project.id)}
+      onDelete={() => onDeleteProject(project.id)}
+      onReorder={opts.onReorder}
+    />
+  );
   const renderProject = ({ project, chats }: { project: Project; chats: ConversationSummary[] }) => {
     const expanded = expandedProjects.has(project.id);
     const dropReady = dragOverProject === project.id;
@@ -974,42 +1015,16 @@ export function ConversationSidebar({
             </button>
             {teamShared ? <span className="sr-only">{teamSharedLabel}</span> : null}
             <div className="absolute inset-y-0 right-1 flex items-center">
-              <ProjectKebab
-                projectId={project.id}
-                projectName={project.name}
-                pinned={Boolean(project.pinned)}
-                isOwner={project.owner_email === userEmail}
-                readOnly={readOnly}
-                onOpen={() => {
-                  expandProject(project.id);
-                  openHome();
-                }}
-                onNewChat={() => {
-                  setSidebarOpen(false);
-                  onNewChatInProject?.(project.id);
-                }}
-                onEdit={() => {
-                  setSidebarOpen(false);
-                  onOpenProjectHome(project.id, true);
-                }}
-                // Project sharing lives in settings ("Who can see it"), so
-                // Share opens the same dialog.
-                onShare={() => {
-                  setSidebarOpen(false);
-                  onOpenProjectHome(project.id, true);
-                }}
-                onPin={() => onPinProject(project.id, !project.pinned)}
-                onRename={() => setRenamingProjectId(project.id)}
-                onDelete={() => onDeleteProject(project.id)}
-                onReorder={
+              {projectKebab(project, {
+                onOpen: () => expandProject(project.id),
+                onReorder:
                   reorderable(chats.length) && !selecting
                     ? () => {
                         expandProject(project.id);
                         setReorderScope(projectOrderScope(project.id));
                       }
-                    : undefined
-                }
-              />
+                    : undefined,
+              })}
             </div>
           </div>
         )}
@@ -1473,6 +1488,24 @@ export function ConversationSidebar({
         return true;
       }
       return false;
+    },
+    // A chat or project kept at the top has the ⋯ menu it has in its own
+    // list (docs/SIDEBAR.md), with "Remove from the top" in it. An archived
+    // chat, or one not loaded yet, gets the rail's short menu instead.
+    menuFor: (item) => {
+      const ref = item.ref ?? "";
+      if (item.kind === "project") {
+        const project = projects.find((p) => p.id === ref);
+        return project ? projectKebab(project) : undefined;
+      }
+      if (item.kind !== "chat") return undefined;
+      const own = conversations.find((c) => c.id === ref);
+      const team = teamSharedConversations.find((c) => c.id === ref);
+      const c = own ?? team;
+      if (!c) return undefined;
+      const teammates =
+        !own || (c.user_email && c.user_email.trim().toLowerCase() !== userEmail.trim().toLowerCase());
+      return teammates ? teamKebab(c) : rowKebab(c);
     },
   };
 

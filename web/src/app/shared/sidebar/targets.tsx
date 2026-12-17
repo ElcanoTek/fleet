@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import type { ReactNode } from "react";
 import type { SidebarItem } from "./layout";
 
 // What the surface knows about the things a sidebar shortcut points at. Chat
@@ -44,6 +45,13 @@ export type SidebarTargets = {
   availability: (item: SidebarItem) => Availability;
   /** Open the target in place. False: not handled here (the rail navigates). */
   open: (item: SidebarItem) => boolean;
+  /**
+   * The ⋯ menu a kept chat or project has in its own list, for its row at the
+   * top of the sidebar (so "Remove from the top" is where it was moved from).
+   * Undefined: this surface has no menu for it, and the rail offers its own
+   * short one (Remove from the top, Set as start page).
+   */
+  menuFor?: (item: SidebarItem) => ReactNode | undefined;
 };
 
 export const SidebarTargetsContext = createContext<SidebarTargets | null>(null);

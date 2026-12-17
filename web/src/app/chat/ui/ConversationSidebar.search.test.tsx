@@ -1208,6 +1208,50 @@ describe("ConversationSidebar — the ⋯ menus keep one order", () => {
     expect(listTitles()).toEqual(["Morning pacing patrol"]);
   });
 
+  it("a chat kept at the top has its own menu there, and Remove from the top puts it back", async () => {
+    await renderRail(keepAtTop(BUILTIN_LAYOUT, { kind: "chat", ref: "own-1", title: "Budget pacing review" }), {
+      overrides: { teamSharedConversations: [] },
+    });
+    // Listed once, at the top, with the menu it has in Chats.
+    expect(listTitles()).toEqual(["Morning pacing patrol"]);
+    const row = screen.getByTestId("rail-nav");
+    fireEvent.click(within(row).getByRole("button", { name: "Conversation options for Budget pacing review" }));
+    await waitFor(() => expect(menuItems()).toContain("Remove from the top"));
+    expect(menuItems()).toContain("Rename");
+    fireEvent.click(screen.getByRole("menuitem", { name: "Remove from the top" }));
+    expect(getSidebarState().layout.items.some((i) => i.kind === "chat" && i.ref === "own-1")).toBe(false);
+    await waitFor(() => expect(listTitles()).toContain("Budget pacing review"));
+    expect(screen.queryAllByTestId("rail-shortcut")).toHaveLength(0);
+  });
+
+  it("a project kept at the top has its project menu there, and comes back under Projects", async () => {
+    await renderRail(keepAtTop(BUILTIN_LAYOUT, { kind: "project", ref: "p-2", title: "Ops runbooks" }), {
+      overrides: { teamSharedConversations: [] },
+    });
+    const nav = screen.getByTestId("rail-nav");
+    fireEvent.click(within(nav).getByRole("button", { name: "Project options for Ops runbooks" }));
+    await waitFor(() =>
+      expect(menuItems()).toEqual(expect.arrayContaining(["Open project", "Remove from the top", "Rename"])),
+    );
+    fireEvent.click(screen.getByRole("menuitem", { name: "Remove from the top" }));
+    expect(getSidebarState().layout.items.some((i) => i.kind === "project" && i.ref === "p-2")).toBe(false);
+    // Back in Projects, with its own row (and its fold) again.
+    await waitFor(() => expect(screen.getByRole("button", { name: "Open project Ops runbooks" })).toBeTruthy());
+  });
+
+  it("Patrols and Background tasks keep no menu; a page kept at the top gets the short one", async () => {
+    await renderRail(keepAtTop(BUILTIN_LAYOUT, { kind: "page", ref: "help", title: "Guides" }), {
+      overrides: { teamSharedConversations: [] },
+    });
+    const nav = screen.getByTestId("rail-nav");
+    expect(within(nav).getByTestId("nav-to-patrols").closest('[data-testid="rail-shortcut-row"]')).toBeNull();
+    expect(within(nav).getAllByTestId("rail-shortcut-row")).toHaveLength(1);
+    fireEvent.click(await within(nav).findByTestId("top-item-options"));
+    await waitFor(() => expect(menuItems()).toEqual(["Remove from the top", "Set as start page"]));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Remove from the top" }));
+    expect(getSidebarState().layout.items.some((i) => i.kind === "page" && i.ref === "help")).toBe(false);
+  });
+
   it("Set as start page makes fleet open to a chat without moving it, and takes it back", async () => {
     await renderRail(null, { overrides: { teamSharedConversations: [] } });
     openMenu("Budget pacing review");
