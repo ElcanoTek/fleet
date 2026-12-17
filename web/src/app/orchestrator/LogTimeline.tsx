@@ -280,7 +280,7 @@ export function ToolInput({ name, argsRaw }: { name: string; argsRaw: string }) 
   }
   if (name === "run_python" && typeof args.code === "string") {
     return (
-      <Section label={tr("Code")} aside="python">
+      <Section label={tr("Code")} aside={<span translate="no">python</span>}>
         <CodeView code={args.code} language="python" lineNumbers maxLines={60} />
       </Section>
     );

@@ -9066,7 +9066,7 @@ export function ChatExperience({
                   <button
                     aria-label={tr("Open dashboard view")}
                     data-testid="dashboard-enter"
-                    data-tip-bottom="Dashboard view (D)"
+                    data-tip-bottom={tr("Dashboard view ({0})", ["D"])}
                     type="button"
                     onClick={toggleDashboardView}
                     className="group/tbtn dash-enter hidden h-11 items-center justify-center gap-1.5 rounded-md px-2.5 text-[var(--color-text-muted)] transition hover:bg-[var(--color-overlay-soft)] hover:text-[var(--color-accent)] focus-visible:outline-none focus-visible:shadow-[var(--focus-ring)] sm:inline-flex sm:h-8 sm:rounded-full sm:border sm:border-[var(--color-border-strong)] sm:px-3"
@@ -9083,7 +9083,7 @@ export function ChatExperience({
                 <button
                   aria-label={tr("Keyboard shortcuts")}
                   className="group/tbtn hidden size-11 items-center justify-center rounded-md text-[var(--color-text-muted)] transition hover:bg-[var(--color-overlay-soft)] hover:text-[var(--color-accent)] focus-visible:outline-none focus-visible:shadow-[var(--focus-ring)] sm:inline-flex sm:size-8"
-                  data-tip-bottom="Keyboard shortcuts"
+                  data-tip-bottom={tr("Keyboard shortcuts")}
                   data-tip-align="end"
                   data-testid="shortcuts-button"
                   type="button"
@@ -9508,7 +9508,7 @@ export function ChatExperience({
                 <div className="pointer-events-none absolute -top-12 right-3 z-20 flex justify-end sm:-top-14 sm:right-6 lg:right-8">
                   <button
                     aria-label={tr("Jump to latest")}
-                    data-tip-top="Jump to latest"
+                    data-tip-top={tr("Jump to latest")}
                     className="pointer-events-auto inline-flex size-11 items-center justify-center rounded-full border border-[var(--color-border-strong)] bg-[var(--gradient-surface-elevated)] text-[var(--color-text-primary)] shadow-[var(--shadow-md)] backdrop-blur transition hover:border-[var(--color-accent)] hover:text-[var(--color-white)] focus-visible:outline-none focus-visible:shadow-[var(--focus-ring)]"
                     type="button"
                     onClick={jumpToLatest}

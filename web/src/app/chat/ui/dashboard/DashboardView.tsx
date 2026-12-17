@@ -532,7 +532,7 @@ function Panel(props: PanelProps) {
         </h3>
         {panel.version > 1 ? (
           <span className="dash-tag" title={tr(panel.version === 2 ? "Updated {0} time" : "Updated {0} times", [panel.version - 1])}>
-            {tr("v")}{panel.version}
+            {tr("v{0}", [panel.version])}
           </span>
         ) : null}
         {retired ? (

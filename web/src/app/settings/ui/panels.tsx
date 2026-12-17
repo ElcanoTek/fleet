@@ -349,7 +349,7 @@ export function CopyChip({ name }: { name: string }) {
         className="h-auto max-w-full min-w-0 shrink gap-[0.4rem] rounded-[0.45rem] border-border bg-(--color-overlay-soft) px-[0.6rem] py-[0.26rem] text-left font-[family-name:var(--font-code)] text-[0.78rem] font-medium whitespace-normal text-foreground [overflow-wrap:anywhere]"
       >
         <span className="text-[var(--color-accent)]">/</span>
-        <span className="min-w-0">{name}</span>
+        <span className="min-w-0" translate="no">{name}</span>
         <Icon
           name={copied ? "check" : "copy"}
           className={cn(

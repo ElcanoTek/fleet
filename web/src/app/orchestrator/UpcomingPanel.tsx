@@ -290,7 +290,7 @@ function UpcomingWeek({ runs, today }: { runs: UpcomingRun[]; today: Date }) {
           size="sm"
           className="btn btn-secondary btn-small"
           aria-label={tr("Previous week")}
-          data-tip-top="Previous week"
+          data-tip-top={tr("Previous week")}
           data-testid="week-prev"
           disabled={weekOffset === 0}
           onClick={() => setWeekOffset((w) => Math.max(0, w - 1))}
@@ -306,7 +306,7 @@ function UpcomingWeek({ runs, today }: { runs: UpcomingRun[]; today: Date }) {
           size="sm"
           className="btn btn-secondary btn-small"
           aria-label={tr("Next week")}
-          data-tip-top={nextWeekBeyondHorizon ? undefined : "Next week"}
+          data-tip-top={nextWeekBeyondHorizon ? undefined : tr("Next week")}
           data-testid="week-next"
           disabled={nextWeekBeyondHorizon}
           title={

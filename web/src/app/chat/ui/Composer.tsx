@@ -1286,7 +1286,7 @@ export function Composer({
             <button
               type="button"
               aria-label={tr("Attach files")}
-              data-tip-top="Attach files"
+              data-tip-top={tr("Attach files")}
               className={TOOL_BTN}
               disabled={isStreaming || isUploadingAttachments || shareBusy}
               onClick={() => fileInputRef.current?.click()}
@@ -1320,7 +1320,7 @@ export function Composer({
                   disabled={isStreaming || shareBusy}
                   // No tooltip while the menu is open: it would sit over the
                   // menu's footer, and a tap leaves it showing on a phone.
-                  data-tip-top={mcpPickerOpen ? undefined : `Tools, ${toolsBadge} on`}
+                  data-tip-top={mcpPickerOpen ? undefined : tr("Tools, {0} on", [toolsBadge])}
                   className={`${TOOL_BTN} ${mcpPickerOpen ? TOOLS_BTN_OPEN : ""}`}
                   onClick={() => {
                     const next = !mcpPickerOpen;
@@ -1578,7 +1578,7 @@ export function Composer({
                       aria-haspopup="true"
                       aria-expanded={moreMenuOpen}
                       disabled={shareBusy}
-                      data-tip-top={moreMenuOpen ? undefined : "Prompts, persona, schedule & more"}
+                      data-tip-top={moreMenuOpen ? undefined : tr("Prompts, persona, schedule & more")}
                       className={`${TOOL_BTN} ${
                         moreMenuOpen
                           ? TOOLS_BTN_OPEN
@@ -2185,7 +2185,7 @@ export function Composer({
                         aria-expanded={personaPickerOpen}
                         disabled={isStreaming || shareBusy}
                         aria-label={tr("Persona — {0}", [currentPersonaLabel])}
-                        data-tip-top={`Persona — ${currentPersonaLabel}`}
+                        data-tip-top={tr("Persona — {0}", [currentPersonaLabel])}
                         className={`${TOOL_BTN} ${TOOL_BTN_ACTIVE}`}
                         onClick={() => setPersonaPickerOpen((open) => !open)}
                       >
@@ -2340,7 +2340,7 @@ export function Composer({
                       disabled={shareBusy}
                       data-testid="composer-autonomous-indicator"
                       aria-label={tr("Autonomous mode in this chat is on (click to turn off)")}
-                      data-tip-top="Autonomous mode on for this chat"
+                      data-tip-top={tr("Autonomous mode on for this chat")}
                       aria-pressed={true}
                       className="hidden h-8 shrink-0 items-center gap-1.5 rounded-[var(--radius-md)] border border-[var(--color-warning-border)] bg-[var(--color-warning-tint)] px-2.5 text-[0.72rem] font-semibold text-[var(--color-warning-text)] transition hover:opacity-90 disabled:opacity-40 sm:inline-flex"
                       onClick={() =>
@@ -2358,7 +2358,7 @@ export function Composer({
                       type="button"
                       disabled={shareBusy}
                       aria-label={tr("Auto-approve tools in this chat is on (click to turn off)")}
-                      data-tip-top="Auto-approve on for this chat"
+                      data-tip-top={tr("Auto-approve on for this chat")}
                       aria-pressed={true}
                       className={`hidden sm:inline-flex ${TOOL_BTN} ${TOOL_BTN_ACTIVE}`}
                       onClick={() =>
@@ -2423,7 +2423,7 @@ export function Composer({
               <button
                 ref={stopButtonRef}
                 aria-label={tr("Stop generating")}
-                data-tip-top="Stop generating"
+                data-tip-top={tr("Stop generating")}
                 className="inline-flex size-[2.1rem] shrink-0 items-center justify-center rounded-[var(--radius-pill)] border border-[var(--color-border)] text-[var(--color-text-muted)] transition hover:border-[var(--color-border-strong)] hover:bg-[var(--color-overlay-soft)] hover:text-[var(--color-text-primary)] focus-visible:outline-none focus-visible:shadow-[var(--focus-ring)]"
                 type="button"
                 onClick={() => {

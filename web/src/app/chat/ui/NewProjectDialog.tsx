@@ -154,7 +154,7 @@ export function ProjectVisibilityChoice({
           tabIndex={radioTabIndex(0, checked)}
           icon={<LockGlyph className="size-4" />}
           title={tr("Only you")}
-          sub="Private project"
+          sub={tr("Private project")}
           onPick={() => onChange(false)}
         />
         <Option

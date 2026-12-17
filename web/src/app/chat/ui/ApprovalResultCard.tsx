@@ -1,4 +1,5 @@
 import { t as tr } from "@/app/lib/i18n";
+import { rich } from "@/app/lib/i18n/rich";
 // The completed card read from the call's own result
 // (docs/APPROVAL-RESULT-CARDS.md). A bundle that lists a critical tool in
 // agent_policy.critical_tool_result_cards returns a `result_card` next to
@@ -206,7 +207,7 @@ function Ids({ item }: { item: ApprovalResultCardItem }) {
       ) : null}
       {item.internalId ? (
         <span data-testid="approval-result-internal-id" className="break-all text-[0.72rem] text-[var(--color-card-text-muted)]">
-          {tr("internal")}{" "}<span className="font-mono">{item.internalId}</span>
+          {rich("internal {0}", <span className="font-mono">{item.internalId}</span>)}
         </span>
       ) : null}
       {item.link ? <RecordLink link={item.link} linkLabel={item.linkLabel} /> : null}
@@ -276,14 +277,14 @@ function ResultRecords({ items }: { items: ApprovalResultCardItem[] }) {
     <div className="mt-2 min-w-0 rounded-[var(--radius-md)] border border-[var(--color-border-subtle)] bg-[var(--color-surface-1)] px-3">
       {fold && !showDone && done.length > 0 ? (
         <div data-testid="approval-result-done-summary" className="flex min-w-0 items-center justify-between gap-3 py-2 text-[0.82rem]">
-          <span className="min-w-0">
+          <span className="min-w-0 text-[var(--color-text-secondary)]">
             <span aria-hidden className="mr-2 inline-flex align-[-2px]" style={{ color: "var(--color-success-text)" }}>
               <Icon name="check" className="size-3.5" />
             </span>
-            <span className="font-semibold text-[var(--color-text-primary)]">
-              {tr(done.length === 1 ? "{0} record" : "{0} records", [done.length])}
-            </span>{" "}
-            <span className="text-[var(--color-text-secondary)]">{tr("done")}</span>
+            {rich(
+              done.length === 1 ? "{0} record done" : "{0} records done",
+              <span className="font-semibold text-[var(--color-text-primary)]">{done.length}</span>,
+            )}
           </span>
           <button
             type="button"

@@ -69,7 +69,7 @@ function RawArgs({ approval }: { approval: Approval }) {
       <div className="mb-1 text-[0.72rem] text-[var(--color-card-text-muted)]">
         {server ? (
           <>
-            {tr("via")}{" "}<span className="font-mono">{server}</span>
+            {rich("via {0}", <span className="font-mono">{server}</span>)}
             <span className="mx-1">·</span>
           </>
         ) : null}
@@ -384,7 +384,7 @@ export function ApprovalGroupCard({
                   </label>
                 ) : null}
                 <div className="mt-1">
-                  <ApprovalSeatBadge server={a.mcpServer} account={a.mcpAccount} verb="Runs as" />
+                  <ApprovalSeatBadge server={a.mcpServer} account={a.mcpAccount} action="run" />
                 </div>
               </div>
             </li>

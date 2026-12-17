@@ -133,7 +133,7 @@ export function AdoptionPanel() {
           >
             {RANGE_OPTIONS.map((d) => (
               <NativeSelectOption key={d} value={d}>
-                {tr("Last")}{" "}{d} {tr("days")}
+                {tr("Last {0} days", [d])}
               </NativeSelectOption>
             ))}
           </NativeSelect>

@@ -123,11 +123,37 @@ The check reads the source, not types. So it flags a component's own node
 prop that has an enum-like name (`{props.trigger}`, where `trigger` is a
 menu's button): read it into a local (`const { trigger } = props`) instead of
 marking it `translate="no"`, which would also keep the node's text from page
-translation. It does not follow attribute values, a value interpolated into
-another message, or text that arrives through a variable. It skips Flag's
-registry copies in `web/src/components/ui/`: their text is left to upstream
-Flag and is not edited here, so an English word there (such as a dialog's
-screen-reader "Close") is fixed in Flag.
+translation. It does not follow a value interpolated into another message,
+or text that arrives through a variable or a function's return.
+
+Attributes a person reads or hears are words too, so the check fails on a
+string or template literal with words in `title`, `alt`, `placeholder`, the
+`aria-*` names, descriptions and values, the `data-tip`, `data-tip-top` and
+`data-tip-bottom` tooltips, and `label` on `<option>`, `<optgroup>` and
+`<track>`, through the same operators and a `const` of the same file. It also
+fails on such a literal passed to a prop that one of our components shows,
+as a JSX child or in one of those attributes, itself or through another
+component (an approval card's `verb="Runs as"` once read English on a
+Spanish page): the check finds those props in each component's definition. A
+render inside machine text or `translate="no"` in the component does not
+count, so a code block's language name is not words. An example identifier
+in a placeholder (`my-server`, a model id) is marked `translate="no"` on its
+input, like any other text that is not words. A finding on a prop names the
+place the component shows it; where that is an id or an emoji (a connector's
+id, an item's emoji icon), mark it `translate="no"` there, once.
+
+The check leaves Flag's registry copies in `web/src/components/ui/` alone:
+their text is left to upstream Flag and is not edited here. Where one of them
+shows English of its own, the check fails on the use site instead: Flag's
+`SheetContent` and `DialogContent` say "Close" to a screen reader unless
+given `showCloseButton={false}`, and its copy button and command dialog have
+English defaults for `label`, `copiedLabel`, `title` and `description`. Pass
+the prop with `t()`, or turn the part off and add our own control
+(`CloseButton` with `t("Close")`). The check does not read npm packages:
+sonner, behind Flag's `Toaster`, has English defaults of its own (the
+region's "Notifications" label and each toast's "Close toast"), so a
+`Toaster` mounted one day passes `containerAriaLabel` and
+`toastOptions.closeButtonAriaLabel` with `t()`.
 
 Format a date, time or number in the interface language: pass `getLanguage()`
 as the locale of `toLocaleString`, `toLocaleDateString`, `toLocaleTimeString`

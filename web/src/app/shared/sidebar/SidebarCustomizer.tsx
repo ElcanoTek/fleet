@@ -2,6 +2,7 @@ import { t as tr } from "@/app/lib/i18n";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { useIsAdmin } from "@/app/settings/useIsAdmin";
 import { Button } from "@/components/ui/button";
+import { CloseButton } from "@/app/shared/ui/CloseButton";
 import { Link } from "@/app/lib/Link";
 import { SidebarEditor } from "./SidebarEditor";
 import { useCustomizeAccess } from "./useCanCustomize";
@@ -41,6 +42,9 @@ export function SidebarCustomizer() {
           // the panel. Escape and the close button still do.
           onInteractOutside={(e) => e.preventDefault()}
           className="w-full gap-0 p-0 sm:max-w-[27rem]"
+          // Flag's own close button says "Close" in English to a screen
+          // reader; ours says it in the interface language.
+          showCloseButton={false}
         >
           <SheetHeader className="gap-1 border-b border-[var(--color-border)] px-5 pb-4 pt-5">
             <SheetTitle>{tr("Customize sidebar")}</SheetTitle>
@@ -160,6 +164,16 @@ export function SidebarCustomizer() {
             >
               {tr("Done")}
             </Button>
+          </div>
+          {/* Last, where Flag puts its own: after the panel's controls in
+              the tab order. The box places it (CloseButton's .hit-area is
+              position: relative, which a class on the button would lose to). */}
+          <div className="absolute right-4 top-4">
+            <CloseButton
+              label={tr("Close")}
+              testId="sidebar-customizer-close"
+              onClick={() => setSidebarCustomizerOpen(false)}
+            />
           </div>
         </SheetContent>
       ) : null}

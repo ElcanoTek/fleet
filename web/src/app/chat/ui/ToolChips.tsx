@@ -398,7 +398,8 @@ function CodeBlock({
   return (
     <div className="rounded-[0.6rem] border border-[var(--color-border)] bg-[var(--color-surface-inset)] min-w-0 max-w-full">
       {language ? (
-        <div className="border-b border-[var(--color-border)] px-2 py-0.5 text-[0.65rem] uppercase tracking-wider text-[var(--color-text-muted)]">
+        // A programming language's name ("python"), not words.
+        <div translate="no" className="border-b border-[var(--color-border)] px-2 py-0.5 text-[0.65rem] uppercase tracking-wider text-[var(--color-text-muted)]">
           {language}
         </div>
       ) : null}

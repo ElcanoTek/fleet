@@ -2447,6 +2447,8 @@ function ConnectionsPageInner() {
                     value={name}
                     onChange={(e) => setName(e.target.value)}
                     placeholder="my-server"
+                    // An example of a connection's name: an identifier.
+                    translate="no"
                     required
                   />
                 </ConnField>
@@ -2532,18 +2534,18 @@ function ConnectionsPageInner() {
                           name={
                             <span className="inline-flex flex-wrap items-center gap-[0.55rem]">
                               <span className="text-[0.95rem] font-semibold">{remoteLabel(s)}</span>
-                              <ConnBadge title="Account label for this login">
+                              <ConnBadge title={tr("Account label for this login")}>
                                 {seatLabel(s)}
                               </ConnBadge>
                               {customBadge ? (
-                                <ConnBadge title="Custom connector synthesized in Connector Studio">
+                                <ConnBadge title={tr("Custom connector synthesized in Connector Studio")}>
                                   {customBadge}
                                 </ConnBadge>
                               ) : null}
                               {s.is_default ? (
                                 <ConnBadge
                                   variant="overridden"
-                                  title="Chats and tasks use this login unless a conversation or task picks another."
+                                  title={tr("Chats and tasks use this login unless a conversation or task picks another.")}
                                 >
                                   {tr("Default")}
                                 </ConnBadge>
@@ -3018,11 +3020,11 @@ function ConnectionsPageInner() {
                     name={
                       <span className="inline-flex flex-wrap items-center gap-[0.55rem]">
                         {remoteLabel(s)}
-                        <ConnBadge title="The owner's account label for this login">
+                        <ConnBadge title={tr("The owner's account label for this login")}>
                           {seatLabel(s)}
                         </ConnBadge>
                         {sharedCustomBadge ? (
-                          <ConnBadge title="Custom connector synthesized in Connector Studio">
+                          <ConnBadge title={tr("Custom connector synthesized in Connector Studio")}>
                             {sharedCustomBadge}
                           </ConnBadge>
                         ) : null}

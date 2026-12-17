@@ -692,14 +692,12 @@ function FeatRow({
           </p>
         ) : null}
         <p className="m-0 text-[0.7rem] text-[var(--color-text-muted)]">
-          {tr("Default")}{" "}
-          {setting.default !== "" ? (
-            <CodeChip>{setting.default}</CodeChip>
-          ) : meta.emptyDefault ? (
-            <>({meta.emptyDefault.toLowerCase()} {tr("when unset)")}</>
-          ) : null}{" "}
-          {tr("from")}{" "}<CodeChip>{setting.env_var}</CodeChip>
-          {resettable && setting.updated_by ? <> {tr("· set by")}{" "}{setting.updated_by}</> : null}
+          {setting.default !== ""
+            ? rich("Default {0} from {1}", <CodeChip>{setting.default}</CodeChip>, <CodeChip>{setting.env_var}</CodeChip>)
+            : meta.emptyDefault
+              ? rich("Default ({0} when unset) from {1}", meta.emptyDefault.toLowerCase(), <CodeChip>{setting.env_var}</CodeChip>)
+              : rich("Default from {0}", <CodeChip>{setting.env_var}</CodeChip>)}
+          {resettable && setting.updated_by ? <> {tr("· set by {0}", [setting.updated_by])}</> : null}
         </p>
         {setting.kind === "enum" && meta.optionHelp?.[setting.value] ? (
           <p className="m-0 text-[0.73rem] text-[var(--color-text-muted)]">

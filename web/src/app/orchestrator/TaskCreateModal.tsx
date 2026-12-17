@@ -1615,7 +1615,7 @@ export function TaskCreateModal({
                       aria-pressed={promptExpanded}
                       aria-controls="promptTextarea"
                       aria-label={promptExpanded ? tr("Collapse prompt editor") : tr("Expand prompt editor")}
-                      data-tip-top={promptExpanded ? "Collapse the editor" : "Expand the editor"}
+                      data-tip-top={promptExpanded ? tr("Collapse the editor") : tr("Expand the editor")}
                       // The button sits near the dialog's right edge; a centred
                       // label would hang past it and make the form scroll
                       // sideways on a small phone.
@@ -1727,6 +1727,8 @@ export function TaskCreateModal({
                       name="persona"
                       type="text"
                       placeholder="security-auditor"
+                      // An example of a persona's short name: an identifier.
+                      translate="no"
                       aria-describedby="persona-help"
                       value={persona}
                       onChange={(e) => setPersona(e.target.value)}
