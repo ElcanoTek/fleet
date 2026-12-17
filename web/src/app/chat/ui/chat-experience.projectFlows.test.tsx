@@ -912,7 +912,7 @@ describe("a project's New chat opens before anything is sent", () => {
     trySend("now it is open");
     await waitFor(() => expect(backend.chatBodies.length).toBe(1), { timeout: 5000 });
     expect(backend.chatBodies[0].conversation_id).toBe("conv-new");
-  }, 15000);
+  });
 
   it("sends nothing to the open chat while the list refresh is slow", async () => {
     const backend = mockWithHeld(
@@ -934,7 +934,7 @@ describe("a project's New chat opens before anything is sent", () => {
     trySend("now it is open");
     await waitFor(() => expect(backend.chatBodies.length).toBe(1), { timeout: 5000 });
     expect(backend.chatBodies[0].conversation_id).toBe("conv-new");
-  }, 15000);
+  });
 
   it("does not open over a New chat the user started meanwhile", async () => {
     const backend = mockWithHeld(
@@ -951,6 +951,10 @@ describe("a project's New chat opens before anything is sent", () => {
     await pickNew("new-menu-chat");
     await waitFor(() => expect(screen.queryByTitle("Click to rename")).toBeNull());
     expect(composer()).not.toHaveAttribute("readonly");
+    // …and the empty chat is on screen, not "Loading conversation..." while
+    // the project chat's requests are still out.
+    expect(screen.queryByText("Loading conversation...")).toBeNull();
+    expect(screen.getByRole("heading", { name: "What can I help with?" })).toBeInTheDocument();
 
     await backend.release();
     await settle();
@@ -963,7 +967,38 @@ describe("a project's New chat opens before anything is sent", () => {
     expect(screen.queryByTitle("Click to rename")).toBeNull();
     expect(screen.queryByText("Loading conversation...")).toBeNull();
     expect(composer()).not.toHaveAttribute("readonly");
-  }, 15000);
+  });
+
+  it("does not share a chat the user stopped waiting for", async () => {
+    const backend = mockWithHeld(
+      (method, url) => method === "POST" && url === "/api/conversations",
+    );
+    await mountChat();
+    fireEvent.click(screen.getByRole("button", { name: "Open project Quant" }));
+    await screen.findByTestId("project-home");
+    backend.arm();
+    fireEvent.click(
+      within(screen.getByTestId("project-home")).getByRole("button", { name: /^New chat/ }),
+    );
+    fireEvent.click(await screen.findByRole("menuitem", { name: /Shared with/ }));
+    await waitFor(() => expect(backend.held()).toBe(true));
+
+    // Created while the user moves on to an empty chat of their own.
+    await pickNew("new-menu-chat");
+    const listReads = () =>
+      backend.fetchMock.mock.calls.filter(([u]) => withoutHistoryWindow(String(u)) === "/api/conversations").length;
+    const readsBefore = listReads();
+    await backend.release();
+    await waitFor(() => expect(listReads()).toBeGreaterThan(readsBefore));
+    await settle();
+
+    // Listed as created, Only you: not shared, no toast, not opened.
+    const calls = backend.fetchMock.mock.calls.map(([u, i]) => `${i?.method ?? "GET"} ${withoutHistoryWindow(String(u))}`);
+    expect(calls.filter((c) => c.endsWith("/share-with-team"))).toEqual([]);
+    expect(calls).not.toContain("GET /api/conversations/conv-new");
+    expect(screen.queryByText(/New chat shared with/)).toBeNull();
+    expect(screen.queryByTitle("Click to rename")).toBeNull();
+  });
 
   it("gives the open chat back when the create fails", async () => {
     const backend = mockWithHeld(
@@ -987,7 +1022,7 @@ describe("a project's New chat opens before anything is sent", () => {
     trySend("still for Alpha");
     await waitFor(() => expect(backend.chatBodies.length).toBe(1), { timeout: 5000 });
     expect(backend.chatBodies[0].conversation_id).toBe("conv-a");
-  }, 15000);
+  });
 });
 
 describe("Branch opens the branch before anything is sent", () => {
@@ -1024,5 +1059,5 @@ describe("Branch opens the branch before anything is sent", () => {
     trySend("meant for the branch");
     await waitFor(() => expect(backend.chatBodies.length).toBe(1), { timeout: 5000 });
     expect(backend.chatBodies[0].conversation_id).toBe("conv-new");
-  }, 15000);
+  });
 });

@@ -277,7 +277,7 @@ describe("loadConversation supersession (#2043)", () => {
     fireEvent.keyDown(composer(), { key: "Enter" });
     await waitFor(() => expect(chatBodies.length).toBe(1), { timeout: 5000 });
     expect(chatBodies[0].conversation_id).toBe("conv-b");
-  }, 15000);
+  });
 
   it("reloading the open chat leaves its composer usable", async () => {
     mockBackend(/^\/api\/conversations\/(conv-a)$/);

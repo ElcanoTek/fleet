@@ -4367,7 +4367,10 @@ export function ChatExperience({
       const conv = (await response.json()) as { id?: string };
       if (!conv.id) return;
       setProjectsModal(null);
-      if (afterCreate) await afterCreate(conv.id);
+      // A chat the user stopped waiting for is listed as it was created
+      // (Only you): sharing it with the team, and saying so, is for one they
+      // are about to open.
+      if (afterCreate && view.stillCurrent()) await afterCreate(conv.id);
       await refreshConversations();
       if (view.stillCurrent()) await loadConversation(conv.id);
     } catch (err) {
@@ -6118,8 +6121,14 @@ export function ChatExperience({
       serverConfig.lockdownAvailable && (explicit || serverConfig.lockdownOnly);
     setPendingLockdown(lockdown);
     // The empty chat is the composer's own: a chat still opening (and not
-    // opened over this one, since the draft generation moves) pauses nothing.
+    // opened over this one, since the draft generation moves) pauses nothing,
+    // and its "Loading conversation..." goes too. Only while a navigation is
+    // in flight (its generation not yet settled): before the first one, the
+    // spinner is the cold boot's, which still has the lists to read.
     setOpeningChat(false);
+    if (loadConversationGenRef.current !== loadConversationSettledGenRef.current) {
+      setIsLoadingHistory(false);
+    }
     newChatDraftGenRef.current += 1;
     const nextDraft = `__draft_${newChatDraftGenRef.current}__`;
     draftKeyRef.current = nextDraft;
@@ -9714,13 +9723,18 @@ export function ChatExperience({
                 }
                 onOpenShare={() => void openShareFromComposer()}
                 shareConversation={
-                  activeConversation ??
-                  ((serverConfig.teamChatsSharedByDefault ||
-                    teamChatsSharedByDefault) &&
-                  myTeam &&
-                  !isLockdown
-                    ? { multiplayer: true, team_visible: true }
-                    : null)
+                  // While another chat opens the composer speaks for no chat:
+                  // neither the one being left nor a new chat's default
+                  // (a branch starts Only you, whatever that default says).
+                  openingChat
+                    ? null
+                    : (activeConversation ??
+                      ((serverConfig.teamChatsSharedByDefault ||
+                        teamChatsSharedByDefault) &&
+                      myTeam &&
+                      !isLockdown
+                        ? { multiplayer: true, team_visible: true }
+                        : null))
                 }
                 shareTeam={activeChatTeamAudience}
                 shareBusy={sendsPaused}

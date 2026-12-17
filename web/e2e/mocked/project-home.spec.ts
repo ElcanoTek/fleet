@@ -167,8 +167,9 @@ test("the kebab's Project settings… opens the per-project dialog", async ({
 // A project's New chat creates the chat, refreshes the list and only then
 // opens it. All that time the chat open before stayed on screen with a live
 // composer, so a message typed right after the click went to it (QA #2101).
-// The list refresh is slowed here to hold that window open: nothing typed in
-// it may be sent anywhere, and once the new chat is open, a message goes there.
+// The list read after the create is held here until the test releases it:
+// nothing typed while it is held may be sent anywhere, and once the new chat
+// is open, a message goes there.
 test("a project's New chat: nothing typed before it opens goes to the open chat", async ({
   page,
 }) => {
@@ -201,9 +202,15 @@ test("a project's New chat: nothing typed before it opens goes to the open chat"
   const home = page.getByTestId("project-home");
   await expect(home).toBeVisible();
 
+  // From the click on, the bare list read waits for releaseList().
+  let holdList = false;
+  let releaseList: () => void = () => {};
+  const listReleased = new Promise<void>((resolve) => {
+    releaseList = resolve;
+  });
   await page.route("**/api/conversations", async (r: Route) => {
     if (r.request().method() === "POST") return r.fulfill({ status: 201, json: NEW_CHAT });
-    await new Promise((resolve) => setTimeout(resolve, 2_500));
+    if (holdList) await listReleased;
     return r.fallback();
   });
   // The conversation read carries a history-window query.
@@ -213,19 +220,25 @@ test("a project's New chat: nothing typed before it opens goes to the open chat"
       : r.fallback(),
   );
 
+  holdList = true;
+  const listRead = page.waitForRequest(
+    (req) => req.method() === "GET" && new URL(req.url()).pathname === "/api/conversations" && !new URL(req.url()).search,
+  );
   await home.getByRole("button", { name: "New chat" }).click();
+  await listRead; // created; the list read that comes before the open is held
+
   const composer = page.locator("#promptInput");
   await composer.focus();
   await page.keyboard.type("typed right after the click");
   await page.keyboard.press("Enter");
-  // Read while the window is still open (the list read is held 2.5 s).
-  const readonlyInWindow = await composer.getAttribute("readonly");
+  await expect(composer).toHaveAttribute("readonly", "");
+  await expect(composer).toHaveValue("");
+  expect(sentTo).toEqual([]);
 
+  releaseList();
   await expect(page.getByTitle("Click to rename")).toHaveText("New conversation", { timeout: 10_000 });
   await composer.fill("now it is open");
   await composer.press("Enter");
   // Only the message typed once the new chat was open was sent, and to it.
   await expect.poll(() => sentTo).toEqual(["c-new"]);
-  // In the window the composer took nothing: it was read-only.
-  expect(readonlyInWindow).toBe("");
 });
