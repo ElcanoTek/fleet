@@ -99,6 +99,14 @@ func (b *Bundle) literalEnvVarNames(add func(string)) {
 		add(b.WebhookTriggers[i].HMACSecretEnv)
 		add(b.WebhookTriggers[i].TokenSecretEnv)
 	}
+	// Approval alert enable gates (docs/APPROVAL-ALERTS.md) are named directly
+	// and checked against fleet's host environment at alert time, so their names
+	// must survive the .env-file allowlist.
+	for i := range b.ApprovalAlerts {
+		for _, v := range b.ApprovalAlerts[i].EnabledEnv {
+			add(v)
+		}
+	}
 	// LLM provider API-key env vars (#289) are named directly (not ${VAR}
 	// references) and read host-side at boot, so their names must survive the
 	// .env-file allowlist exactly like an MCP connector credential.

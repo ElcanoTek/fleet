@@ -1,0 +1,379 @@
+package httpapi
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/ElcanoTek/fleet/internal/agentcore"
+	"github.com/ElcanoTek/fleet/internal/clientconfig"
+	"github.com/ElcanoTek/fleet/internal/config"
+	"github.com/ElcanoTek/fleet/internal/mcp"
+	"github.com/ElcanoTek/fleet/internal/remotemcp"
+	"github.com/ElcanoTek/fleet/internal/store"
+)
+
+type alertRecordingBroker struct {
+	mu    sync.Mutex
+	calls []alertBrokerCall
+	fail  func(server, tool string) (string, bool, error)
+}
+
+type alertBrokerCall struct {
+	Server string
+	Tool   string
+	Args   map[string]any
+}
+
+func (b *alertRecordingBroker) CallMCP(_ context.Context, server, tool string, args map[string]any) (string, bool, error) {
+	b.mu.Lock()
+	b.calls = append(b.calls, alertBrokerCall{Server: server, Tool: tool, Args: args})
+	fail := b.fail
+	b.mu.Unlock()
+	if fail != nil {
+		return fail(server, tool)
+	}
+	return `{"status":"queued"}`, false, nil
+}
+
+func (b *alertRecordingBroker) snapshot() []alertBrokerCall {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return append([]alertBrokerCall(nil), b.calls...)
+}
+
+type alertFakeEngine struct {
+	*fakeEngine
+	broker  agentcore.MCPBroker
+	catalog []mcp.ServerTool
+}
+
+func (e *alertFakeEngine) MCPBroker() agentcore.MCPBroker { return e.broker }
+func (e *alertFakeEngine) MCPCatalog() []mcp.ServerTool   { return e.catalog }
+
+func newAlertEngine(broker agentcore.MCPBroker, catalog []mcp.ServerTool) turnEngine {
+	return &alertFakeEngine{fakeEngine: &fakeEngine{}, broker: broker, catalog: catalog}
+}
+
+func TestApprovalAlerts_BundleMCPDirectDispatchAndCooldown(t *testing.T) {
+	t.Parallel()
+
+	broker := &alertRecordingBroker{}
+	catalog := []mcp.ServerTool{
+		{ServerName: "ses_outbound", Tool: mcp.Tool{Name: "send_email"}},
+	}
+	mgr := newAlertEngine(broker, catalog)
+
+	now := time.Date(2026, 12, 17, 17, 0, 0, 0, time.UTC)
+	cooldownSec := 60
+	srv := &Server{
+		cfg: &config.Config{PublicBaseURL: "https://fleet.example.com"},
+		clientConfig: &clientconfig.Bundle{
+			Branding: clientconfig.Branding{AppName: "Northwind"},
+			MCPCatalog: []clientconfig.ServerDef{
+				{Name: "ses_outbound", Tools: []string{"send_email"}},
+			},
+			ApprovalAlerts: []clientconfig.ApprovalAlertRule{
+				{
+					Name:            "email-owner",
+					Server:          "ses_outbound",
+					Source:          clientconfig.ApprovalAlertSourceBundle,
+					Tool:            "send_email",
+					CooldownSeconds: &cooldownSec,
+					Args: map[string]any{
+						"to_email":     "{{.UserEmail}}",
+						"subject":      "[{{.AppName}}] Action needed",
+						"content":      "Conversation: {{.ConversationTitle}}\nAction: {{.ToolLabel}}\nLink: {{.ChatURL}}",
+						"content_type": "text/plain",
+						"private":      true,
+					},
+				},
+			},
+		},
+		agent: mgr,
+	}
+	srv.approvalAlertCooldown.nowFunc = func() time.Time { return now }
+
+	ap1 := &store.Approval{
+		ID:             "ap-1",
+		ConversationID: "conv-42",
+		UserEmail:      "alice@example.com",
+		ToolName:       "mcp_pubmatic_mcp_update_deal",
+		MCPServer:      "pubmatic_mcp",
+	}
+	srv.dispatchApprovalAlerts(context.Background(), srv.clientConfig.ApprovalAlerts, ApprovalAlertContext{
+		UserEmail:         ap1.UserEmail,
+		OwnerEmail:        ap1.UserEmail,
+		ConversationID:    ap1.ConversationID,
+		ConversationTitle: formatApprovalAlertTitle("Q4 Deal Review"),
+		ChatURL:           srv.approvalAlertChatURL(ap1.ConversationID),
+		ToolName:          ap1.ToolName,
+		ToolLabel:         formatApprovalAlertToolLabel(ap1.ToolName, ap1.MCPServer),
+		ApprovalID:        ap1.ID,
+		AppName:           srv.approvalAlertAppName(),
+	})
+
+	// Second card within cooldown window must be suppressed.
+	srv.dispatchApprovalAlerts(context.Background(), srv.clientConfig.ApprovalAlerts, ApprovalAlertContext{
+		UserEmail:         ap1.UserEmail,
+		OwnerEmail:        ap1.UserEmail,
+		ConversationID:    ap1.ConversationID,
+		ConversationTitle: formatApprovalAlertTitle("Q4 Deal Review"),
+		ChatURL:           srv.approvalAlertChatURL(ap1.ConversationID),
+		ToolName:          ap1.ToolName,
+		ToolLabel:         formatApprovalAlertToolLabel(ap1.ToolName, ap1.MCPServer),
+		ApprovalID:        "ap-2",
+		AppName:           srv.approvalAlertAppName(),
+	})
+
+	calls := broker.snapshot()
+	if len(calls) != 1 {
+		t.Fatalf("got %d broker calls, want 1 (cooldown should suppress burst)", len(calls))
+	}
+	c := calls[0]
+	if c.Server != "ses_outbound" || c.Tool != "send_email" {
+		t.Fatalf("call = %s/%s, want ses_outbound/send_email", c.Server, c.Tool)
+	}
+	if c.Args["to_email"] != "alice@example.com" {
+		t.Errorf("to_email = %v, want alice@example.com", c.Args["to_email"])
+	}
+	if c.Args["subject"] != "[Northwind] Action needed" {
+		t.Errorf("subject = %v, want [Northwind] Action needed", c.Args["subject"])
+	}
+	content, _ := c.Args["content"].(string)
+	for _, want := range []string{"Q4 Deal Review", "update_deal (pubmatic_mcp)", "https://fleet.example.com/chat?c=conv-42"} {
+		if !strings.Contains(content, want) {
+			t.Errorf("content = %q, missing %q", content, want)
+		}
+	}
+	if priv, ok := c.Args["private"].(bool); !ok || !priv {
+		t.Errorf("private = %#v, want bool true", c.Args["private"])
+	}
+
+	// After cooldown expires, a fresh approval alert fires again.
+	now = now.Add(61 * time.Second)
+	srv.dispatchApprovalAlerts(context.Background(), srv.clientConfig.ApprovalAlerts, ApprovalAlertContext{
+		UserEmail:         ap1.UserEmail,
+		OwnerEmail:        ap1.UserEmail,
+		ConversationID:    ap1.ConversationID,
+		ConversationTitle: formatApprovalAlertTitle("Q4 Deal Review"),
+		ChatURL:           srv.approvalAlertChatURL(ap1.ConversationID),
+		ToolName:          ap1.ToolName,
+		ToolLabel:         formatApprovalAlertToolLabel(ap1.ToolName, ap1.MCPServer),
+		ApprovalID:        "ap-3",
+		AppName:           srv.approvalAlertAppName(),
+	})
+	if got := len(broker.snapshot()); got != 2 {
+		t.Fatalf("after cooldown got %d broker calls, want 2", got)
+	}
+}
+
+func TestApprovalAlerts_StopOnSuccessAndFallbackChain(t *testing.T) {
+	t.Parallel()
+
+	// Spin up a fake remote MCP server (e.g. Slack) over HTTP JSON-RPC.
+	var mu sync.Mutex
+	var remoteCalls []map[string]any
+	slackSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.NotFound(w, r)
+			return
+		}
+		var req struct {
+			JSONRPC string         `json:"jsonrpc"`
+			ID      any            `json:"id"`
+			Method  string         `json:"method"`
+			Params  map[string]any `json:"params"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		switch req.Method {
+		case "initialize":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"jsonrpc": "2.0", "id": req.ID,
+				"result": map[string]any{
+					"protocolVersion": "2024-11-05",
+					"capabilities":    map[string]any{"tools": map[string]any{}},
+					"serverInfo":      map[string]any{"name": "slack", "version": "1.0"},
+				},
+			})
+		case "notifications/initialized":
+			w.WriteHeader(http.StatusAccepted)
+		case "tools/list":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"jsonrpc": "2.0", "id": req.ID,
+				"result": map[string]any{
+					"tools": []map[string]any{
+						{"name": "slack_send_message", "description": "Send message", "inputSchema": map[string]any{"type": "object"}},
+					},
+				},
+			})
+		case "tools/call":
+			mu.Lock()
+			remoteCalls = append(remoteCalls, req.Params)
+			mu.Unlock()
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"jsonrpc": "2.0", "id": req.ID,
+				"result": map[string]any{
+					"content": []map[string]any{{"type": "text", "text": `{"ok":true}`}},
+				},
+			})
+		}
+	}))
+	defer slackSrv.Close()
+
+	memStore := newMemRemoteMCPStore()
+	rmcp := remotemcp.NewService(memStore, remotemcp.Config{
+		PublicBaseURL:     "https://fleet.example.com",
+		AllowInsecureHTTP: true,
+		HTTPClient:        slackSrv.Client(),
+	})
+	// Connect Slack for alice, NOT for bob.
+	if _, err := memStore.CreateRemoteMCPServer(context.Background(), store.RemoteMCPServerInput{
+		UserEmail: "alice@example.com",
+		Name:      "slack",
+		URL:       slackSrv.URL,
+		Status:    store.RemoteMCPStatusConnected,
+		AuthKind:  store.RemoteMCPAuthOpen,
+	}); err != nil {
+		t.Fatalf("CreateRemoteMCPServer slack: %v", err)
+	}
+
+	broker := &alertRecordingBroker{}
+	mgr := newAlertEngine(broker, []mcp.ServerTool{
+		{ServerName: "ses_outbound", Tool: mcp.Tool{Name: "send_email"}},
+	})
+	zero := 0
+	rules := []clientconfig.ApprovalAlertRule{
+		{
+			Name:            "slack-channel",
+			EnabledEnv:      []string{"FLEET_APPROVAL_ALERT_SLACK_CHANNEL"},
+			Server:          "slack",
+			Source:          clientconfig.ApprovalAlertSourceRemote,
+			Tool:            "slack_send_message",
+			CooldownSeconds: &zero,
+			StopOnSuccess:   true,
+			Args: map[string]any{
+				"channel_id": "C01234567",
+				"message":    "Needs action: {{.ChatURL}}",
+			},
+		},
+		{
+			Name:            "email-owner",
+			Server:          "ses_outbound",
+			Source:          clientconfig.ApprovalAlertSourceBundle,
+			Tool:            "send_email",
+			CooldownSeconds: &zero,
+			Args: map[string]any{
+				"to_email":     "{{.UserEmail}}",
+				"subject":      "Action needed",
+				"content":      "Open {{.ChatURL}}",
+				"content_type": "text/plain",
+				"private":      true,
+			},
+		},
+	}
+
+	srv := &Server{
+		cfg: &config.Config{PublicBaseURL: "https://fleet.example.com"},
+		clientConfig: &clientconfig.Bundle{
+			MCPCatalog:     []clientconfig.ServerDef{{Name: "ses_outbound", Tools: []string{"send_email"}}},
+			ApprovalAlerts: rules,
+		},
+		agent:     mgr,
+		remoteMCP: rmcp,
+		approvalAlertEnv: func(k string) string {
+			if k == "FLEET_APPROVAL_ALERT_SLACK_CHANNEL" {
+				return "C01234567"
+			}
+			return ""
+		},
+	}
+
+	// 1) Alice has Slack connected -> Slack fires, stop_on_success skips email!
+	srv.dispatchApprovalAlerts(context.Background(), rules, ApprovalAlertContext{
+		UserEmail:      "alice@example.com",
+		ConversationID: "c-alice",
+		ChatURL:        "https://fleet.example.com/chat?c=c-alice",
+	})
+	mu.Lock()
+	gotSlack := len(remoteCalls)
+	mu.Unlock()
+	if gotSlack != 1 {
+		t.Fatalf("alice Slack calls = %d, want 1", gotSlack)
+	}
+	if gotEmail := len(broker.snapshot()); gotEmail != 0 {
+		t.Fatalf("alice email calls = %d, want 0 (stop_on_success should stop after Slack)", gotEmail)
+	}
+
+	// 2) Bob has NO Slack connected -> Slack skips cleanly, falls back to email!
+	srv.dispatchApprovalAlerts(context.Background(), rules, ApprovalAlertContext{
+		UserEmail:      "bob@example.com",
+		ConversationID: "c-bob",
+		ChatURL:        "https://fleet.example.com/chat?c=c-bob",
+	})
+	if gotEmail := len(broker.snapshot()); gotEmail != 1 {
+		t.Fatalf("bob email calls = %d, want 1 (fallback when Slack is not connected)", gotEmail)
+	}
+	if broker.snapshot()[0].Args["to_email"] != "bob@example.com" {
+		t.Errorf("bob to_email = %v, want bob@example.com", broker.snapshot()[0].Args["to_email"])
+	}
+}
+
+func TestApprovalAlerts_FailureReleasesCooldownForRetry(t *testing.T) {
+	t.Parallel()
+
+	failOnce := true
+	broker := &alertRecordingBroker{
+		fail: func(_, _ string) (string, bool, error) {
+			if failOnce {
+				failOnce = false
+				return "", false, errors.New("temporary network error")
+			}
+			return `{"status":"queued"}`, false, nil
+		},
+	}
+	mgr := newAlertEngine(broker, []mcp.ServerTool{
+		{ServerName: "ses_outbound", Tool: mcp.Tool{Name: "send_email"}},
+	})
+	cooldown := 60
+	rules := []clientconfig.ApprovalAlertRule{
+		{
+			Name:            "email-owner",
+			Server:          "ses_outbound",
+			Source:          clientconfig.ApprovalAlertSourceBundle,
+			Tool:            "send_email",
+			CooldownSeconds: &cooldown,
+			Args: map[string]any{
+				"to_email": "{{.UserEmail}}",
+				"subject":  "Action needed",
+				"content":  "Open {{.ChatURL}}",
+			},
+		},
+	}
+	srv := &Server{
+		cfg:          &config.Config{PublicBaseURL: "https://fleet.example.com"},
+		clientConfig: &clientconfig.Bundle{ApprovalAlerts: rules},
+		agent:        mgr,
+	}
+	data := ApprovalAlertContext{
+		UserEmail:      "alice@example.com",
+		ConversationID: "c1",
+		ChatURL:        "https://fleet.example.com/chat?c=c1",
+	}
+	// First attempt fails -> cooldown must be released so second attempt runs.
+	srv.dispatchApprovalAlerts(context.Background(), rules, data)
+	srv.dispatchApprovalAlerts(context.Background(), rules, data)
+	if got := len(broker.snapshot()); got != 2 {
+		t.Fatalf("calls = %d, want 2 (failure should release cooldown)", got)
+	}
+}

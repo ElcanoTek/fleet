@@ -42,6 +42,7 @@ var envNameFields = map[string]bool{
 	"mcp_servers[].identity_env":          true, // their <VAR>_<ACCOUNT> forms are read
 	"webhook_triggers[].hmac_secret_env":  true,
 	"webhook_triggers[].token_secret_env": true,
+	"approval_alerts[].enabled_env":       true,
 }
 
 // envKeyFields are *_env fields (by schema path) whose values are KEYS of a

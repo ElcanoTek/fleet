@@ -1,0 +1,199 @@
+package clientconfig
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+	"text/template"
+	"time"
+)
+
+// DefaultApprovalAlertCooldownSeconds is the default per-(rule, user, conversation)
+// deduplication window applied when an approval_alerts[] rule omits
+// cooldown_seconds. It prevents a single turn that stages a batch of approval
+// cards from sending a burst of duplicate alerts while still alerting again if
+// a later turn needs approval.
+const DefaultApprovalAlertCooldownSeconds = 60
+
+// ApprovalAlertSource constants name where an approval_alerts[] rule resolves
+// its target MCP server.
+const (
+	ApprovalAlertSourceAuto   = "auto"
+	ApprovalAlertSourceBundle = "bundle"
+	ApprovalAlertSourceRemote = "remote"
+)
+
+// ApprovalAlertRule declares one deterministic, direct-MCP alert fired by fleet
+// whenever a blocking approval card is staged for a user (docs/APPROVAL-ALERTS.md).
+//
+// Unlike agent tool calls, approval alerts NEVER go through an LLM: fleet
+// renders the rule's Args templates from safe approval metadata (conversation
+// link, title, tool label, user email, app name — never the staged tool
+// arguments) and invokes the named MCP server/tool directly via either the
+// host-side MCP broker (bundle connectors like ses_outbound or a custom SMS
+// MCP) or the user's connected remote MCP server (like Slack).
+type ApprovalAlertRule struct {
+	// Name uniquely identifies the rule within the manifest (used in logs and
+	// per-rule cooldown keys).
+	Name string `yaml:"name"`
+	// Enabled toggles the rule. Nil defaults to true so a rule can be shipped
+	// enabled out of the box or explicitly disabled with enabled: false.
+	Enabled *bool `yaml:"enabled"`
+	// EnabledEnv is an optional env-var enable gate mirroring mcp_servers[].
+	// Every listed variable must be non-empty in fleet's host environment for
+	// the rule to fire; when any is unset, the rule stays dark without error.
+	EnabledEnv []string `yaml:"enabled_env"`
+	// Server names the target MCP server (e.g. "ses_outbound", "slack", or any
+	// future bundle/remote MCP such as an SMS connector).
+	Server string `yaml:"server"`
+	// Source selects where Server is resolved: "auto" (default: bundle if
+	// Server is declared in mcp_servers, else remote), "bundle", or "remote".
+	Source string `yaml:"source"`
+	// Account optionally selects a named account/seat for multi-account bundle
+	// or remote MCP servers.
+	Account string `yaml:"account"`
+	// Tool is the bare MCP tool name to call on Server (e.g. "send_email",
+	// "slack_send_message").
+	Tool string `yaml:"tool"`
+	// CooldownSeconds suppresses duplicate alerts for the same (rule, user,
+	// conversation) within the window. Nil defaults to
+	// DefaultApprovalAlertCooldownSeconds (60s); 0 disables cooldown.
+	CooldownSeconds *int `yaml:"cooldown_seconds"`
+	// StopOnSuccess stops evaluating subsequent rules once this rule delivers
+	// successfully — useful for "Slack first, fall back to email" chains.
+	StopOnSuccess bool `yaml:"stop_on_success"`
+	// Args is the tool argument map passed to Server/Tool. String values (at
+	// top level or inside nested maps/slices) are rendered as Go text/templates
+	// against the approval alert context; booleans, numbers, and other scalar
+	// values are passed through with their native JSON types.
+	Args map[string]any `yaml:"args"`
+}
+
+// IsEnabled reports whether the rule is statically enabled (nil defaults true).
+func (r ApprovalAlertRule) IsEnabled() bool {
+	return r.Enabled == nil || *r.Enabled
+}
+
+// EffectiveSource returns the normalized source ("auto", "bundle", or "remote").
+func (r ApprovalAlertRule) EffectiveSource() string {
+	s := strings.ToLower(strings.TrimSpace(r.Source))
+	if s == "" {
+		return ApprovalAlertSourceAuto
+	}
+	return s
+}
+
+// EffectiveCooldown returns the per-(rule, user, conversation) cooldown window.
+func (r ApprovalAlertRule) EffectiveCooldown() time.Duration {
+	if r.CooldownSeconds == nil {
+		return time.Duration(DefaultApprovalAlertCooldownSeconds) * time.Second
+	}
+	if *r.CooldownSeconds <= 0 {
+		return 0
+	}
+	return time.Duration(*r.CooldownSeconds) * time.Second
+}
+
+// EnvGateSatisfied reports whether every env var named in EnabledEnv is set
+// and non-empty according to lookup.
+func (r ApprovalAlertRule) EnvGateSatisfied(lookup func(string) string) bool {
+	for _, k := range r.EnabledEnv {
+		if strings.TrimSpace(lookup(strings.TrimSpace(k))) == "" {
+			return false
+		}
+	}
+	return true
+}
+
+// validateApprovalAlerts checks every approval_alerts[] rule at bundle load
+// time so a typo'd server, tool, source, or Go text/template fails
+// `fleet validate-config` loudly rather than silently at runtime.
+func (b *Bundle) validateApprovalAlerts() error {
+	if len(b.ApprovalAlerts) == 0 {
+		return nil
+	}
+	bundleServers := make(map[string]*ServerDef, len(b.MCPCatalog))
+	for i := range b.MCPCatalog {
+		bundleServers[b.MCPCatalog[i].Name] = &b.MCPCatalog[i]
+	}
+	seen := make(map[string]bool, len(b.ApprovalAlerts))
+	for i := range b.ApprovalAlerts {
+		r := &b.ApprovalAlerts[i]
+		r.Name = strings.TrimSpace(r.Name)
+		if r.Name == "" {
+			return fmt.Errorf("approval_alerts[%d]: name is required", i)
+		}
+		if seen[r.Name] {
+			return fmt.Errorf("approval_alerts: duplicate rule name %q", r.Name)
+		}
+		seen[r.Name] = true
+
+		r.Server = strings.TrimSpace(r.Server)
+		if r.Server == "" {
+			return fmt.Errorf("approval_alerts[%q]: server is required", r.Name)
+		}
+		r.Tool = strings.TrimSpace(r.Tool)
+		if r.Tool == "" {
+			return fmt.Errorf("approval_alerts[%q]: tool is required", r.Name)
+		}
+		r.Account = strings.TrimSpace(r.Account)
+
+		src := strings.ToLower(strings.TrimSpace(r.Source))
+		switch src {
+		case "", ApprovalAlertSourceAuto:
+			r.Source = ApprovalAlertSourceAuto
+		case ApprovalAlertSourceBundle, ApprovalAlertSourceRemote:
+			r.Source = src
+		default:
+			return fmt.Errorf("approval_alerts[%q]: unknown source %q (want auto|bundle|remote)", r.Name, r.Source)
+		}
+
+		if r.CooldownSeconds != nil && *r.CooldownSeconds < 0 {
+			return fmt.Errorf("approval_alerts[%q]: cooldown_seconds must not be negative (got %d)", r.Name, *r.CooldownSeconds)
+		}
+		for _, envName := range r.EnabledEnv {
+			if strings.TrimSpace(envName) == "" {
+				return fmt.Errorf("approval_alerts[%q]: enabled_env contains an empty variable name", r.Name)
+			}
+		}
+		if len(r.Args) == 0 {
+			return fmt.Errorf("approval_alerts[%q]: args is required (must declare at least one tool argument)", r.Name)
+		}
+		if err := validateApprovalAlertTemplates(r.Name, "args", r.Args); err != nil {
+			return err
+		}
+
+		srv, inBundle := bundleServers[r.Server]
+		if r.Source == ApprovalAlertSourceBundle && !inBundle {
+			return fmt.Errorf("approval_alerts[%q]: source is %q but server %q is not declared in mcp_servers", r.Name, ApprovalAlertSourceBundle, r.Server)
+		}
+		if (r.Source == ApprovalAlertSourceBundle || (r.Source == ApprovalAlertSourceAuto && inBundle)) && srv != nil && len(srv.Tools) > 0 {
+			if !slices.Contains(srv.Tools, r.Tool) {
+				return fmt.Errorf("approval_alerts[%q]: tool %q is not in mcp_servers[%q].tools allowlist", r.Name, r.Tool, r.Server)
+			}
+		}
+	}
+	return nil
+}
+
+func validateApprovalAlertTemplates(ruleName, path string, val any) error {
+	switch v := val.(type) {
+	case string:
+		if _, err := template.New(path).Option("missingkey=error").Parse(v); err != nil {
+			return fmt.Errorf("approval_alerts[%q].%s: invalid template: %w", ruleName, path, err)
+		}
+	case map[string]any:
+		for k, child := range v {
+			if err := validateApprovalAlertTemplates(ruleName, path+"."+k, child); err != nil {
+				return err
+			}
+		}
+	case []any:
+		for idx, child := range v {
+			if err := validateApprovalAlertTemplates(ruleName, fmt.Sprintf("%s[%d]", path, idx), child); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}

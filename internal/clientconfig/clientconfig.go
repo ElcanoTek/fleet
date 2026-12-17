@@ -257,6 +257,7 @@ func Load(dir string) (*Bundle, error) {
 		HTTPTools:                      m.HTTPTools,
 		A2APeers:                       m.A2APeers,
 		WebhookTriggers:                m.WebhookTriggers,
+		ApprovalAlerts:                 m.ApprovalAlerts,
 		RemoteMCPCatalog:               m.RemoteMCPs,
 		Providers:                      m.Providers,
 		FallbackProviders:              m.FallbackProviders,

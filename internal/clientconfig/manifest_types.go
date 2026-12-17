@@ -105,6 +105,11 @@ type Bundle struct {
 	// WebhookTriggerDef.
 	WebhookTriggers []WebhookTriggerDef
 
+	// ApprovalAlerts is the manifest's declarative list of direct-MCP alert
+	// rules fired whenever a blocking approval card is staged for a user
+	// (docs/APPROVAL-ALERTS.md). Empty in the generic bundle.
+	ApprovalAlerts []ApprovalAlertRule
+
 	// RemoteMCPCatalog is the manifest's curated directory of THIRD-PARTY hosted
 	// MCP servers (the remote_mcp_catalog: section, #538), in manifest order.
 	// Unlike MCPCatalog entries (bundle-author-defined, run host-side in the
@@ -1330,6 +1335,7 @@ type manifest struct {
 	HTTPTools       []HTTPToolDef           `yaml:"http_tools"`
 	A2APeers        []A2APeerDef            `yaml:"a2a_peers"`
 	WebhookTriggers []WebhookTriggerDef     `yaml:"webhook_triggers"`
+	ApprovalAlerts  []ApprovalAlertRule     `yaml:"approval_alerts"`
 	RemoteMCPs      []RemoteMCPCatalogEntry `yaml:"remote_mcp_catalog"`
 	// RemoteMCPBuiltin toggles inheriting fleet's embedded hosted-server
 	// directory (default TRUE — it is a listing only; nothing connects until a

@@ -1812,6 +1812,9 @@ func (s *Server) newTurnStager(ctx context.Context, conv *store.Conversation, us
 		},
 		autoApproveInTest: s.cfg.AutoApproveInTest,
 		push:              s.push,
+		fireAlert: func(approval *store.Approval) {
+			s.fireApprovalAlerts(approval, ownerEmail, conv.Title)
+		},
 		bg:                &s.background,
 		taskConnectors:    s.chatTaskConnectorsFor(user, conv.ID),
 		taskTimezone:      s.taskTimezone,
