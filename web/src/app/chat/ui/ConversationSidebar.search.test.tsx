@@ -1276,7 +1276,7 @@ describe("ConversationSidebar — the ⋯ menus keep one order", () => {
     expect(onRenameProject).toHaveBeenCalledWith("p-2", "Runbooks");
   });
 
-  it("Rename while a search lists the kept chat: one field, in the results, that stays open to type in", async () => {
+  it("Rename from the top while a search or label filter also lists the chat: one field, at the top", async () => {
     const renameConversation = vi.fn(async () => {});
     await renderRail(keepAtTop(BUILTIN_LAYOUT, { kind: "chat", ref: "own-1", title: "Budget pacing review" }), {
       query: "budget",
@@ -1287,7 +1287,8 @@ describe("ConversationSidebar — the ⋯ menus keep one order", () => {
     fireEvent.click(await screen.findByRole("menuitem", { name: "Rename" }));
     const fields = await screen.findAllByRole("textbox", { name: "Rename Budget pacing review" });
     expect(fields).toHaveLength(1);
-    expect(within(nav).queryByRole("textbox")).toBeNull();
+    expect(within(nav).getByRole("textbox")).toBe(fields[0]);
+    await waitFor(() => expect(document.activeElement).toBe(fields[0]));
     fireEvent.change(fields[0], { target: { value: "Budget review" } });
     fireEvent.keyDown(fields[0], { key: "Enter" });
     expect(renameConversation).toHaveBeenCalledWith("own-1", "Budget review");

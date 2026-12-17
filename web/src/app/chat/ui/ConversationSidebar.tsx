@@ -52,7 +52,7 @@ import { TeamGlyph } from "./ShareGlyphs";
 import { ChatReorderList, ReorderDoneButton } from "./ChatReorderList";
 import { RowStatus, type RowStatusInput } from "@/app/shared/sidebar/RowStatus";
 import { openPatrolWizard } from "@/app/launchpad/patrolWizard";
-import { sectionOf, topItems, updateSection, type SectionId, type SidebarItem } from "@/app/shared/sidebar/layout";
+import { sectionOf, topItems, updateSection, type SectionId } from "@/app/shared/sidebar/layout";
 import { updateSidebarLayout, useSidebar } from "@/app/shared/sidebar/store";
 import {
   SidebarTargetsContext,
@@ -378,6 +378,12 @@ export function ConversationSidebar({
   // The project being renamed inline (menu → Rename), mirroring the chat
   // rows' editingId.
   const [renamingProjectId, setRenamingProjectId] = useState<string | null>(null);
+  // Rename started from a kept row's menu at the top of the sidebar: its own
+  // state, so the field is drawn at the top and only there, whatever list
+  // also shows that chat or project (a search, a label filter, an expanded
+  // project), each of which draws its rows' fields from editingId and
+  // renamingProjectId.
+  const [topRename, setTopRename] = useState<{ kind: "chat" | "project"; ref: string } | null>(null);
   // Same story as the chat rows' rename field: it opens from the project menu
   // and must take focus. Only one renames at a time, so one ref is enough.
   const projectRenameInputRef = useRef<HTMLInputElement | null>(null);
@@ -705,7 +711,7 @@ export function ConversationSidebar({
     setEditingId(null);
   };
 
-  const rowKebab = (conversation: ConversationSummary): ReactNode => (
+  const rowKebab = (conversation: ConversationSummary, opts: { onRename?: () => void } = {}): ReactNode => (
     <ConversationKebab
       conversation={conversation}
       allLabelNames={allLabelNames}
@@ -713,7 +719,7 @@ export function ConversationSidebar({
       hasPatrol={isPatrol(conversation.id)}
       readOnly={readOnly}
       onPin={() => void togglePin(conversation)}
-      onRename={() => setEditingId(conversation.id)}
+      onRename={opts.onRename ?? (() => setEditingId(conversation.id))}
       onDownload={() => void downloadConversation(conversation)}
       onPromote={() => void promoteConversation(conversation)}
       onSavePrompt={() => savePromptFromConversation(conversation)}
@@ -838,7 +844,7 @@ export function ConversationSidebar({
   // chats it lists.
   const projectKebab = (
     project: Project,
-    opts: { onOpen?: () => void; onReorder?: () => void } = {},
+    opts: { onOpen?: () => void; onReorder?: () => void; onRename?: () => void } = {},
   ): ReactNode => (
     <ProjectKebab
       projectId={project.id}
@@ -866,7 +872,7 @@ export function ConversationSidebar({
         onOpenProjectHome(project.id, true);
       }}
       onPin={() => onPinProject(project.id, !project.pinned)}
-      onRename={() => setRenamingProjectId(project.id)}
+      onRename={opts.onRename ?? (() => setRenamingProjectId(project.id))}
       onDelete={() => onDeleteProject(project.id)}
       onReorder={opts.onReorder}
     />
@@ -1439,18 +1445,6 @@ export function ConversationSidebar({
       return true;
     },
   };
-  // Whether the search results draw a row (and so its rename field) for a
-  // kept chat or project: the search looks everywhere, the top included.
-  const listedInResults = (item: SidebarItem): boolean => {
-    if (!searching) return false;
-    const ref = item.ref ?? "";
-    if (item.kind === "project") return matchingProjects.some((p) => p.id === ref);
-    if (item.kind !== "chat") return false;
-    return (
-      filteredConversations.some((c) => c.id === ref) ||
-      matchingProjectTree.some((g) => expandedProjects.has(g.project.id) && g.chats.some((c) => c.id === ref))
-    );
-  };
   const sidebarTargets: SidebarTargets = {
     activeConversationId: openConversationId,
     activeProjectId: openProjectId,
@@ -1509,7 +1503,7 @@ export function ConversationSidebar({
       const ref = item.ref ?? "";
       if (item.kind === "project") {
         const project = projects.find((p) => p.id === ref);
-        return project ? projectKebab(project) : undefined;
+        return project ? projectKebab(project, { onRename: () => setTopRename({ kind: "project", ref }) }) : undefined;
       }
       if (item.kind !== "chat") return undefined;
       const own = conversations.find((c) => c.id === ref);
@@ -1518,29 +1512,30 @@ export function ConversationSidebar({
       if (!c) return undefined;
       const teammates =
         !own || (c.user_email && c.user_email.trim().toLowerCase() !== userEmail.trim().toLowerCase());
-      return teammates ? teamKebab(c) : rowKebab(c);
+      return teammates ? teamKebab(c) : rowKebab(c, { onRename: () => setTopRename({ kind: "chat", ref }) });
     },
-    // Rename from that menu: the list rows draw their own field, but a kept
-    // chat or project is listed only at the top, so its field is drawn there.
+    // Rename from that menu (topRename): the field is drawn on the top row,
+    // and only there.
     editorFor: (item) => {
       const ref = item.ref ?? "";
-      // While a search lists it, its result row draws the field: one field
-      // only, or the two would take the focus from each other (and the blur
-      // of the first would end the rename).
-      if (listedInResults(item)) return undefined;
-      if (item.kind === "chat" && editingId === ref) {
+      if (!topRename || topRename.kind !== item.kind || topRename.ref !== ref) return undefined;
+      if (item.kind === "chat") {
         const c = conversations.find((x) => x.id === ref);
         if (!c) return undefined;
         return (
           <TopRenameInput
             label={tr("Rename {0}", [c.title])}
             value={c.title}
-            onCommit={(title) => commitRename(ref, title)}
-            onCancel={() => setEditingId(null)}
+            onCommit={(title) => {
+              const trimmed = title.trim();
+              if (trimmed) void renameConversation(ref, trimmed);
+              setTopRename(null);
+            }}
+            onCancel={() => setTopRename(null)}
           />
         );
       }
-      if (item.kind === "project" && renamingProjectId === ref) {
+      if (item.kind === "project") {
         const project = projects.find((p) => p.id === ref);
         if (!project) return undefined;
         return (
@@ -1549,9 +1544,9 @@ export function ConversationSidebar({
             value={project.name}
             onCommit={(name) => {
               onRenameProject(ref, name);
-              setRenamingProjectId(null);
+              setTopRename(null);
             }}
-            onCancel={() => setRenamingProjectId(null)}
+            onCancel={() => setTopRename(null)}
           />
         );
       }
