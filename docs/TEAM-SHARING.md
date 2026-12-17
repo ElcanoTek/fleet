@@ -213,7 +213,7 @@ than re-pointing them.
 | `GET /projects/{id}/team-conversations` | members | the project home's Team section; each row carries the caller's `viewer_branch` |
 | `GET /projects/{id}/files` | members | Sources, grouped by chat (see below) |
 | `GET`/`PUT /projects/{id}/my-state` | members | the caller's own card and Sources state for this project |
-| `GET /projects/{id}/impact` | members | the counts both destructive confirms quote: what a delete destroys, and how many teammates' chats an untick would unfile |
+| `GET /projects/{id}/impact` | owner or admin | the counts both destructive confirms quote: what a delete destroys, and how many teammates' chats an untick would unfile. A plain member gets the `404` a non-member gets: the counts cover every member's chats, and only the owner sees those confirms |
 
 Every refusal on the read paths is a `404`, indistinguishable from "no such
 chat" — team membership is not probeable from here. The team link is the one

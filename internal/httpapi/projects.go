@@ -147,6 +147,8 @@ func (s *Server) projectByID(w http.ResponseWriter, r *http.Request) {
 	// membership gate: the case they exist for is an admin cleaning up after an
 	// owner who left, and an admin is usually not a member of the project.
 	// Their own authorization (owner or admin) lives in the handlers.
+	// `impact`, the counts the owner's delete and Only you confirms quote, is
+	// owner or admin too, and sits here so its admin arm is reachable.
 	//
 	// `members` used to sit behind the gate while carrying its own owner-or-
 	// admin check — so the check was unreachable for the one caller it names,
@@ -157,6 +159,9 @@ func (s *Server) projectByID(w http.ResponseWriter, r *http.Request) {
 		switch parts[1] {
 		case "transfer":
 			s.projectTransfer(w, r, user, id)
+			return
+		case "impact":
+			s.projectImpact(w, r, user, id)
 			return
 		case "members":
 			s.projectMembersByID(w, r, user, id)
@@ -181,8 +186,6 @@ func (s *Server) projectByID(w http.ResponseWriter, r *http.Request) {
 			s.projectConversations(w, r, p)
 		case "team-conversations":
 			s.projectTeamConversations(w, r, p)
-		case "impact":
-			s.projectImpact(w, r, p)
 		case "files":
 			s.projectFiles(w, r, p)
 		case "my-state":
@@ -359,9 +362,25 @@ func (s *Server) projectTeamConversations(w http.ResponseWriter, r *http.Request
 // One read, one shape: the make-personal counts are a strict subset of the
 // delete counts, and a second endpoint answering the same question about the
 // same project would be a second thing to keep in sync.
-func (s *Server) projectImpact(w http.ResponseWriter, r *http.Request, p *store.Project) {
+//
+// OWNER (or admin) only, like export and the member list, and dispatched
+// before the membership gate like transfer so the admin arm is reachable.
+// The counts cover every member's chats in the project (how many, and from
+// how many people), which no other project surface gives a plain member; the
+// only confirms that quote them are the owner's. Anyone else gets the same
+// 404 as for a project they cannot see.
+func (s *Server) projectImpact(w http.ResponseWriter, r *http.Request, user, projectID string) {
 	if r.Method != http.MethodGet {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	p, err := s.store.GetProject(r.Context(), projectID)
+	if err != nil {
+		writeInternalError(w, r, err)
+		return
+	}
+	if p == nil || (!pgtext.SameEmail(p.OwnerEmail, user) && !s.callerIsAdmin(r.Context())) {
+		http.Error(w, "project not found", http.StatusNotFound)
 		return
 	}
 	impact, err := s.store.ProjectImpact(r.Context(), p.ID)
