@@ -1181,7 +1181,7 @@ export function ConversationSidebar({
           <button
             type="button"
             aria-label={tr("Unarchive {0}", [conversation.title])}
-            data-tip-top="Unarchive"
+            data-tip-top={tr("Unarchive")}
             className="hit-area-touch inline-flex size-10 items-center justify-center rounded-md text-[var(--color-text-muted)] transition hover:bg-[var(--color-overlay-strong)] hover:text-[var(--color-text-primary)] sm:size-7"
             onClick={() => void toggleArchive(conversation, false)}
           >
@@ -1190,7 +1190,7 @@ export function ConversationSidebar({
           <button
             type="button"
             aria-label={tr("Delete {0}", [conversation.title])}
-            data-tip-top="Delete"
+            data-tip-top={tr("Delete")}
             className="hit-area-touch inline-flex size-10 items-center justify-center rounded-md text-[var(--color-text-muted)] transition hover:bg-[var(--color-status-error-bg)] hover:text-[var(--color-status-error-fg)] sm:size-7"
             onClick={() =>
               setPendingDeleteConversation({

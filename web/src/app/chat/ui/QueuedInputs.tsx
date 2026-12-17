@@ -10,13 +10,15 @@ import { StatusChip } from "@/app/shared/ui/StatusChip";
 
 // The chip's badge. A "resume" row is the turn fleet starts on its own after
 // an approval card is settled, waiting behind the running turn; Remove drops
-// it like any queued input.
+// it like any queued input. The badge reads in the interface language (the
+// guides name the resume row "continuación automática", "continuação
+// automática").
 export function queuedInputLabel(it: QueuedInput): string {
-  if (it.state === "injected") return "steering";
-  if (it.mode === "steer") return "steer";
-  if (it.mode === "resume") return "auto-continue";
-  if (it.mode === "patrol") return "patrol";
-  return "queued";
+  if (it.state === "injected") return tr("steering");
+  if (it.mode === "steer") return tr("steer");
+  if (it.mode === "resume") return tr("auto-continue");
+  if (it.mode === "patrol") return tr("patrol");
+  return tr("queued");
 }
 
 export function QueuedInputs({
@@ -51,7 +53,7 @@ export function QueuedInputs({
               <button
                 type="button"
                 aria-label={tr("Send now")}
-                data-tip-top="Send now"
+                data-tip-top={tr("Send now")}
                 className="shrink-0 rounded p-1 transition hover:bg-[var(--color-status-success-bg)] hover:text-[var(--color-status-success-fg)]"
                 onClick={() => onSendNow(it.id)}
               >
@@ -60,7 +62,7 @@ export function QueuedInputs({
               <button
                 type="button"
                 aria-label={tr("Remove from queue")}
-                data-tip-top="Remove"
+                data-tip-top={tr("Remove")}
                 className="shrink-0 rounded p-1 transition hover:bg-[var(--color-status-error-bg)] hover:text-[var(--color-status-error-fg)]"
                 onClick={() => onRemove(it.id)}
               >

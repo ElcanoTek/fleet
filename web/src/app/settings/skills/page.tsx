@@ -521,6 +521,8 @@ export default function SkillsPage() {
                 ref={firstFieldRef}
                 className={SETTINGS_INPUT}
                 placeholder="my-skill"
+                // An example of a skill's name: an identifier.
+                translate="no"
                 value={draft.name}
                 onChange={(e) => setDraft({ ...draft, name: e.target.value })}
               />

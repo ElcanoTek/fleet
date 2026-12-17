@@ -63,11 +63,12 @@ export type PendingAttachment = {
 // + system prompt; "experimental" means it should still work but no
 // guarantees. Three-tier visual hierarchy with the recommended pill on
 // tier rows: solid accent fill > translucent accent (tested) > muted
-// outline (experimental).
-export function ModelValidationBadge({ tier }: { tier: ModelTier }) {
+// outline (experimental). The pill reads in the interface language, as the
+// guides name it ("probado", "testado").
+export function ModelValidationBadge({ tier }: { tier: Extract<ModelTier, "tested" | "experimental"> }) {
   return (
     <StatusChip tone={tier === "tested" ? "accent" : "neutral"} className="shrink-0 tabular-nums">
-      {tier}
+      {tier === "tested" ? tr("tested") : tr("experimental")}
     </StatusChip>
   );
 }

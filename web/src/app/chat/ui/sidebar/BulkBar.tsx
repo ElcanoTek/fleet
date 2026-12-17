@@ -48,7 +48,7 @@ export function BulkBar({
           <button
             type="button"
             aria-label={tr("Pin selected")}
-            data-tip-top="Pin"
+            data-tip-top={tr("Pin")}
             disabled={selectedIds.size === 0}
             className={BULK_BTN_CLASS}
             onClick={onBulkPin}
@@ -61,7 +61,7 @@ export function BulkBar({
             aria-label={tr("Add label")}
             aria-haspopup="menu"
             aria-expanded={bulkPanel === "labels"}
-            data-tip-top="Add label"
+            data-tip-top={tr("Add label")}
             disabled={selectedIds.size === 0}
             className={BULK_BTN_CLASS}
             onClick={() => setBulkPanel((p) => (p === "labels" ? "none" : "labels"))}
@@ -71,7 +71,7 @@ export function BulkBar({
           <button
             type="button"
             aria-label={tr("Delete selected")}
-            data-tip-top="Delete"
+            data-tip-top={tr("Delete")}
             disabled={selectedIds.size === 0}
             className={[
               BULK_BTN_CLASS,
@@ -84,7 +84,7 @@ export function BulkBar({
           <button
             type="button"
             aria-label={tr("Exit selection")}
-            data-tip-top="Cancel"
+            data-tip-top={tr("Cancel")}
             className={BULK_BTN_CLASS}
             onClick={onExitSelectMode}
           >

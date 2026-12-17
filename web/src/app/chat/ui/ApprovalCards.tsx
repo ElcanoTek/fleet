@@ -136,12 +136,13 @@ function approvalTimeLeft(totalSeconds: number): string {
 // unless the chat runs this connector as several accounts
 // (docs/MULTI-ACCOUNT-CHATS.md), when a card that names no account would be
 // the one card the user has to guess about, so the default is named as well.
-// The verb defaults to the email card's "Sending as"; the generic action card
-// passes "Runs as" since not every critical tool sends anything.
-export function ApprovalSeatBadge({ server, account, verb = tr("Sending as") }: {
+// It reads "Sending as …" on the email card; the generic action card passes
+// action="run" ("Runs as …") since not every critical tool sends anything.
+// Each reading is one whole message, so a language can order its words.
+export function ApprovalSeatBadge({ server, account, action = "send" }: {
   server?: string;
   account?: string;
-  verb?: string;
+  action?: "send" | "run";
 }) {
   const names = useContext(ConnectorNamesContext);
   const defaultLabels = useContext(DefaultAccountLabelsContext);
@@ -152,6 +153,7 @@ export function ApprovalSeatBadge({ server, account, verb = tr("Sending as") }: 
   // Exchange"), as the apply-all checkbox names it; the id, as code,
   // otherwise.
   const named = knownConnectorLabel(server, names);
+  const where = named ? named : <span className="font-mono">{server}</span>;
   return (
     <div
       data-testid="approval-seat"
@@ -159,10 +161,9 @@ export function ApprovalSeatBadge({ server, account, verb = tr("Sending as") }: 
       style={{ color: "var(--color-card-text-muted)" }}
     >
       <span>
-        {verb}{" "}
-        {account ? <span className="font-mono">{account}</span> : <>{defaultLabel} {tr("(default account)")}</>}{" "}
-        {tr("on")}{" "}
-        {named ? named : <span className="font-mono">{server}</span>}
+        {account
+          ? rich(action === "run" ? "Runs as {0} on {1}" : "Sending as {0} on {1}", <span className="font-mono">{account}</span>, where)
+          : rich(action === "run" ? "Runs as {0} (default account) on {1}" : "Sending as {0} (default account) on {1}", defaultLabel, where)}
       </span>
     </div>
   );
@@ -419,7 +420,7 @@ function ApprovalExecutingControls({
       </div>
       <ApprovalSubmitError
         message={submitError}
-        running="This action is still running. Check result to see the outcome without running it again."
+        running={tr("This action is still running. Check result to see the outcome without running it again.")}
       />
     </div>
   );
@@ -1432,7 +1433,7 @@ function GenericActionCard({
                 : tr("Covers only the {0} selected; {1} left out of the call.", [narrowing.approved.length, narrowing.total - narrowing.approved.length])}
             </p>
           ) : null}
-          <ApprovalSeatBadge server={approval.mcpServer} account={approval.mcpAccount} verb="Runs as" />
+          <ApprovalSeatBadge server={approval.mcpServer} account={approval.mcpAccount} action="run" />
           <ApprovalSubmitError message={submitError} />
           {countdown.expired ? <AskAgainButton approval={approval} onAskAgain={onAskAgain} /> : null}
           {approval.noSessionApproval || narrowing.active ? null : (
@@ -1529,7 +1530,7 @@ function GenericActionCard({
               {submitting === "cancel" ? tr("Cancelling…") : applyAll ? tr("Deny + block all") : tr("Cancel")}
             </button>
           </div>
-          <ApprovalSeatBadge server={approval.mcpServer} account={approval.mcpAccount} verb="Runs as" />
+          <ApprovalSeatBadge server={approval.mcpServer} account={approval.mcpAccount} action="run" />
           <ApprovalCountdown remaining={countdown.remaining} expired={countdown.expired} />
           <ApprovalSubmitError message={submitError} />
           {countdown.expired ? <AskAgainButton approval={approval} onAskAgain={onAskAgain} /> : null}

@@ -384,7 +384,7 @@ export function ApprovalGroupCard({
                   </label>
                 ) : null}
                 <div className="mt-1">
-                  <ApprovalSeatBadge server={a.mcpServer} account={a.mcpAccount} verb="Runs as" />
+                  <ApprovalSeatBadge server={a.mcpServer} account={a.mcpAccount} action="run" />
                 </div>
               </div>
             </li>

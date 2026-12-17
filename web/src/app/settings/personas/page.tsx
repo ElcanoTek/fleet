@@ -415,6 +415,8 @@ export default function PersonasPage() {
                   id="personaName"
                   className={SETTINGS_INPUT}
                   placeholder="my-twin"
+                  // An example of a persona's short name: an identifier.
+                  translate="no"
                   value={draft.name}
                   readOnly={draft.id !== ""}
                   onChange={(e) => {

@@ -299,6 +299,30 @@ test("Customize: presets, adding a shortcut and renaming save to the account", a
   await shot(page, "06-dashboards-first");
 });
 
+// The panel's close button is ours, not Flag's, whose screen-reader "Close"
+// stayed English on Spanish and Portuguese pages (QA #2102). It sits where
+// Flag's did, at the panel's top right, and says its name in the interface
+// language.
+for (const [lang, name] of [["en", "Close"], ["es", "Cerrar"], ["pt", "Fechar"]] as const) {
+  test(`Customize: the close button is at the top right and named "${name}" in ${lang}`, async ({ page }) => {
+    await setup(page);
+    await page.goto(`/chat?lang=${lang}`);
+    await page.getByTestId("account-menu-button").click();
+    await page.getByTestId("customize-sidebar").click();
+    const panel = page.getByTestId("sidebar-customizer");
+    await expect(panel).toBeVisible();
+    const close = panel.getByRole("button", { name, exact: true });
+    await expect(close).toBeVisible();
+    await expect(panel.getByText("Close", { exact: true })).toHaveCount(0);
+    const box = (await panel.boundingBox())!;
+    const at = (await close.boundingBox())!;
+    expect(at.y - box.y).toBeLessThan(40);
+    expect(box.x + box.width - (at.x + at.width)).toBeLessThan(40);
+    await close.click();
+    await expect(panel).toHaveCount(0);
+  });
+}
+
 test("a chat's menu adds it to the sidebar", async ({ page }) => {
   const { puts } = await setup(page);
   await page.goto("/chat");

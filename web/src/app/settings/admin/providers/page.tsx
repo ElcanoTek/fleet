@@ -653,6 +653,8 @@ function ProvidersAdmin() {
                   value={draft.name}
                   onChange={(e) => setDraft({ ...draft, name: e.target.value })}
                   placeholder="my-provider"
+                  // An example of a provider's name: an identifier.
+                  translate="no"
                   // Immutable once created: the name is baked into saved
                   // conversations'/tasks' "name/model" slugs (server enforces too).
                   disabled={draft.id !== ""}
@@ -724,6 +726,9 @@ function ProvidersAdmin() {
                       ? tr("•••••••• (unchanged)")
                       : "sk-…"
                   }
+                  // A key's prefix, not words (the other placeholder is ours,
+                  // already in the interface language).
+                  translate="no"
                   className={`${SETTINGS_INPUT} disabled:opacity-60`}
                 />
               </ConnField>
@@ -798,6 +803,8 @@ function ProvidersAdmin() {
                 value={draft.models}
                 onChange={(e) => setDraft({ ...draft, models: e.target.value })}
                 placeholder={"claude-sonnet-4-5\nclaude-opus-4-8"}
+                // Model ids, not words.
+                translate="no"
                 // `!` on same-property overrides of SETTINGS_INPUT (Tailwind
                 // v4 orders utilities by value, not by class-string position).
                 className={`${SETTINGS_INPUT} min-h-[5.6rem]! resize-y pt-[0.55rem]! font-[family-name:var(--font-code)] text-[0.76rem]! leading-[1.6]`}
