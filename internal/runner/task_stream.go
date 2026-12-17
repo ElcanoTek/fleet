@@ -484,9 +484,12 @@ func (p *Pool) endRunStream(task *models.Task, token uuid.UUID, run *runStream) 
 // not finish: its lease was lost (the task's next state belongs to whoever
 // holds it now), its outcome write never landed (lease recovery dead-letters
 // it, or re-queues it when the write asked for another run), or it panicked
-// and its error could not be recorded. A cancel that bypasses this pool's
-// StopTask (another replica's, or the chat manage_tasks stop) reaches the run
-// as a lost lease at its next renewal, so it reads "failed" while the task is
+// and its error could not be recorded. Every stop goes through
+// storage.StopTask, which calls this pool's InterruptRun; a run claimed in the
+// instant before the pool tracked it finds its row cancelled when it starts
+// and ends "stopped" without running (endUnstartedRun). Only a cancel written
+// by another process, on a run already under way, reaches the run as a lost
+// lease at its next renewal, so it reads "failed" while the task is
 // CANCELLED. Fail closed: no run reads "succeeded", "sleeping" or "paused"
 // unless that write landed.
 func runEndWord(recorded models.TaskStatus, stopped bool) string {

@@ -94,7 +94,7 @@ body carries (a readonly key must be able to `GetTask` through a POST).
 | `SendStreamingMessage` | the same, then the task-row watcher (below) |
 | `GetTask` | `GET /tasks/{id}` semantics, ADR-0043 creator-scoped |
 | `ListTasks` | `GET /tasks` with the same SQL-side visibility filter; cursor pagination (`pageToken`), `nextPageToken` always present (`""` at the end) |
-| `CancelTask` | `CancelTaskAtomic` + the live-run stopper (#508); idempotent on an already-cancelled task, `-32002` on other terminal states |
+| `CancelTask` | `storage.StopTask`, the stop every caller uses: the row's cancel + the live-run interrupt (#508); idempotent on an already-cancelled task, `-32002` on other terminal states |
 | `SubscribeToTask` | the task-row watcher; `-32004` if the task is already terminal (the result is `GetTask`'s to serve) |
 | push-config methods | `a2a_push_configs` storage (migration 066) — sealed caller secrets, client-supplied ids honored; `-32003` while the store cipher is unset |
 | `GetExtendedAgentCard` | the authenticated card: the public card plus the operator-pinned persona/model policy and richer skill examples (auth is the 401-before-dispatch; declared-but-unconfigured answers `-32007`) |

@@ -623,6 +623,9 @@ func TestA2ACancelTask(t *testing.T) {
 	store, keyMgr, mux := setupA2A(t)
 	rawA, keyA := mintTaskKey(t, keyMgr, "canceller")
 	rawB, _ := mintTaskKey(t, keyMgr, "other")
+	// The cancel goes through storage.StopTask, so a run this process is
+	// executing is interrupted on behalf of the key that asked.
+	stopperCalls := recordRunStopper(store)
 
 	_, env := rpc(t, mux, rawA, "SendMessage", map[string]any{
 		"message":       userMessage("A task to cancel.", ""),
@@ -664,6 +667,9 @@ func TestA2ACancelTask(t *testing.T) {
 	if out.Status.Message == nil || !strings.Contains(out.Status.Message.Parts[0].Text, "stopped by") {
 		t.Errorf("cancel should carry the stop attribution, got %+v", out.Status.Message)
 	}
+	if got := stopperCalls(); len(got) != 1 || got[0].id.String() != taskID || got[0].who != "api-key:canceller" {
+		t.Fatalf("run stopper calls = %+v, want one for %s on behalf of api-key:canceller", got, taskID)
+	}
 
 	// Idempotent: cancelling again reports the same CANCELED task.
 	_, env = rpc(t, mux, rawA, "CancelTask", map[string]any{"id": taskID})
@@ -681,6 +687,10 @@ func TestA2ACancelTask(t *testing.T) {
 	}
 	_, env = rpc(t, mux, rawA, "CancelTask", map[string]any{"id": done.ID.String()})
 	wantRPCError(t, env, -32002, "TASK_NOT_CANCELABLE")
+	// Neither the repeated cancel nor the refused one interrupts a run.
+	if got := stopperCalls(); len(got) != 1 {
+		t.Fatalf("run stopper calls = %+v, want only the first cancel's", got)
+	}
 
 	// SubscribeToTask on a terminal task: the spec's UnsupportedOperation.
 	_, env = rpc(t, mux, rawA, "SubscribeToTask", map[string]any{"id": done.ID.String()})

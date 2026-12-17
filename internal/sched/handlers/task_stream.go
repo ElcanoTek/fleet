@@ -220,13 +220,6 @@ func replayStoredLog(w http.ResponseWriter, taskID uuid.UUID, session *models.Lo
 	})
 }
 
-// SetTaskStopper injects the runner pool's live-run interrupt (#508) so
-// CancelTask can halt a task executing in this process, not just flip its DB
-// row. Mirrors SetTaskStreamProvider.
-func (h *Handlers) SetTaskStopper(stop func(taskID uuid.UUID, who string) bool) {
-	h.taskStopper = stop
-}
-
 // SetTaskKicker injects the runner pool's claim-loop wake (runner.Pool.Kick)
 // so a write that makes a task immediately claimable dispatches it now rather
 // than at the pool's next poll tick. Mirrors SetTaskStreamProvider: set once
