@@ -680,51 +680,59 @@ func TestChatSchedulePatrolRunStartsWithCurrentDefinition(t *testing.T) {
 		{"put back after a claim", "put back", patch},
 		{"already started", "claimed", patch},
 	} {
-		conv, err := s.CreateConversation(ctx, user, tc.name, "victoria", "", false)
-		if err != nil {
-			t.Fatal(err)
-		}
-		sc, err := s.CreateChatSchedule(ctx, ChatScheduleInput{ConversationID: conv.ID, UserEmail: user, Title: "Old sweep", Prompt: "Check the OLD thing.", CronExpr: "0 9 * * *"})
-		if err != nil {
-			t.Fatal(err)
-		}
-		fired := fireDueChatSchedules(t, s, dsn, time.Unix(sc.NextRunAt+1, 0))
-		if len(fired) != 1 || fired[0].delivery.Outcome != models.ChatScheduleQueued {
-			t.Fatalf("%s: fire = %+v", tc.name, fired)
-		}
-		inputID := fired[0].delivery.InputID
-		switch tc.before {
-		case "claimed":
-			if got := claimPatrolRun(t, s, conv.ID, "claim-1"); !strings.Contains(got.Message, "OLD thing") {
-				t.Fatalf("%s: launched text = %q", tc.name, got.Message)
-			}
-		case "put back":
-			claimPatrolRun(t, s, conv.ID, "claim-1")
-			if err := s.MarkClaimedInputTerminal(ctx, inputID, "claim-1", InputStateQueued); err != nil {
+		func() {
+			conv, err := s.CreateConversation(ctx, user, tc.name, "victoria", "", false)
+			if err != nil {
 				t.Fatal(err)
 			}
-		}
-		waiting := inputByID(t, s, conv.ID, inputID)
-		if err := tc.edit(conv.ID, sc.ID); err != nil {
-			t.Fatalf("%s: edit: %v", tc.name, err)
-		}
-		if row := inputByID(t, s, conv.ID, inputID); row.Message != waiting.Message || row.UpdatedAt != waiting.UpdatedAt {
-			t.Fatalf("%s: the edit wrote the queue row: %+v", tc.name, row)
-		}
-		if tc.before == "claimed" {
-			if row := inputByID(t, s, conv.ID, inputID); !strings.Contains(row.Message, "OLD thing") {
-				t.Fatalf("%s: the started run = %q; want the text it started with", tc.name, row.Message)
+			sc, err := s.CreateChatSchedule(ctx, ChatScheduleInput{ConversationID: conv.ID, UserEmail: user, Title: "Old sweep", Prompt: "Check the OLD thing.", CronExpr: "0 9 * * *"})
+			if err != nil {
+				t.Fatal(err)
 			}
-			continue
-		}
-		got := claimPatrolRun(t, s, conv.ID, "claim-2")
-		if got.ID != inputID {
-			t.Fatalf("%s: claimed %s, want the patrol run %s", tc.name, got.ID, inputID)
-		}
-		if !strings.Contains(got.Message, "Check the NEW thing.") || strings.Contains(got.Message, "OLD") ||
-			!strings.Contains(got.Message, "New sweep (run #1)") || !strings.Contains(got.Message, "id="+sc.ID) {
-			t.Fatalf("%s: launched text = %q; want the new title and prompt, run #1", tc.name, got.Message)
-		}
+			defer func() {
+				paused := ChatScheduleStatusPaused
+				if _, err := s.UpdateChatSchedule(ctx, user, conv.ID, sc.ID, ChatSchedulePatch{Status: &paused}); err != nil {
+					t.Errorf("%s: pause schedule cleanup: %v", tc.name, err)
+				}
+			}()
+			fired := fireDueChatSchedules(t, s, dsn, time.Unix(sc.NextRunAt+1, 0))
+			if len(fired) != 1 || fired[0].delivery.Outcome != models.ChatScheduleQueued {
+				t.Fatalf("%s: fire = %+v", tc.name, fired)
+			}
+			inputID := fired[0].delivery.InputID
+			switch tc.before {
+			case "claimed":
+				if got := claimPatrolRun(t, s, conv.ID, "claim-1"); !strings.Contains(got.Message, "OLD thing") {
+					t.Fatalf("%s: launched text = %q", tc.name, got.Message)
+				}
+			case "put back":
+				claimPatrolRun(t, s, conv.ID, "claim-1")
+				if err := s.MarkClaimedInputTerminal(ctx, inputID, "claim-1", InputStateQueued); err != nil {
+					t.Fatal(err)
+				}
+			}
+			waiting := inputByID(t, s, conv.ID, inputID)
+			if err := tc.edit(conv.ID, sc.ID); err != nil {
+				t.Fatalf("%s: edit: %v", tc.name, err)
+			}
+			if row := inputByID(t, s, conv.ID, inputID); row.Message != waiting.Message || row.UpdatedAt != waiting.UpdatedAt {
+				t.Fatalf("%s: the edit wrote the queue row: %+v", tc.name, row)
+			}
+			if tc.before == "claimed" {
+				if row := inputByID(t, s, conv.ID, inputID); !strings.Contains(row.Message, "OLD thing") {
+					t.Fatalf("%s: the started run = %q; want the text it started with", tc.name, row.Message)
+				}
+				return
+			}
+			got := claimPatrolRun(t, s, conv.ID, "claim-2")
+			if got.ID != inputID {
+				t.Fatalf("%s: claimed %s, want the patrol run %s", tc.name, got.ID, inputID)
+			}
+			if !strings.Contains(got.Message, "Check the NEW thing.") || strings.Contains(got.Message, "OLD") ||
+				!strings.Contains(got.Message, "New sweep (run #1)") || !strings.Contains(got.Message, "id="+sc.ID) {
+				t.Fatalf("%s: launched text = %q; want the new title and prompt, run #1", tc.name, got.Message)
+			}
+		}()
 	}
 }
 
