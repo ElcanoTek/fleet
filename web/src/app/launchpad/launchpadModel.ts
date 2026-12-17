@@ -1,4 +1,4 @@
-import { sentenceStart, t as tr } from "@/app/lib/i18n";
+import { formatList, sentenceStart, t as tr } from "@/app/lib/i18n";
 import { describeCronExpression } from "@/app/shared/lib/cron";
 import { cadenceZone, withCadenceZone } from "@/app/shared/lib/cadenceZone";
 // Patrol Launchpad — the pure half (docs/PATROL-LAUNCHPAD.md).
@@ -313,7 +313,7 @@ export function draftPrompt(a: LaunchpadAnswers): string {
     n += 1;
     const using = matchingConnectors(g, active).map(connectorLabel);
     // Its own sentence: every step ends with a full stop.
-    const via = using.length > 0 ? tr("Use {0}.", [joinWords(using)]) : tr("If no connector can do this, tell me once that it needs {0}.", [g.needs]);
+    const via = using.length > 0 ? tr("Use {0}.", [formatList(using)]) : tr("If no connector can do this, tell me once that it needs {0}.", [g.needs]);
     lines.push(`${n}. ${g.step} ${via}`);
   }
   const notes = a.notes.trim();
@@ -330,16 +330,10 @@ export function draftPrompt(a: LaunchpadAnswers): string {
   lines.push(tr("**Boundaries**"));
   lines.push(MODE_RULES[a.mode]);
   if (active.length > 0) {
-    lines.push(tr("Tools switched on for this patrol: {0}.", [joinWords(active.map(connectorLabel))]));
+    lines.push(tr("Tools switched on for this patrol: {0}.", [formatList(active.map(connectorLabel))]));
   }
   if (a.cadenceLabel.trim()) {
     lines.push(tr("Schedule: {0}.", [a.cadenceLabel.trim()]));
   }
   return lines.join("\n");
-}
-
-function joinWords(items: string[]): string {
-  if (items.length <= 1) return items.join("");
-  if (items.length === 2) return tr("{0} and {1}", [items[0], items[1]]);
-  return tr("{0} and {1}", [items.slice(0, -1).join(", "), items[items.length - 1]]);
 }

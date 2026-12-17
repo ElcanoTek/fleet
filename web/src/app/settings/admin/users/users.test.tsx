@@ -1064,7 +1064,7 @@ describe("AdminUsersPage", () => {
     const panel = await confirmDelete("bob@x.com");
 
     expect(within(panel).getByRole("alert")).toHaveTextContent(
-      /Transfer alpha, beta from the project.s settings dialog/,
+      /Transfer alpha and beta from the project.s settings dialog/,
     );
     expect(
       within(panel).queryByRole("button", { name: /^Transfer alpha$/ }),

@@ -1,3 +1,5 @@
+import { getLanguage } from "@/app/lib/i18n";
+
 // Timezone helpers for the task form's Repeat schedule. A recurring task's cron
 // expression fires at the wall-clock time in the task's own IANA zone
 // (models.TaskCreate.Timezone); a create request that names none falls back to
@@ -9,6 +11,7 @@
 // "UTC" when the runtime cannot resolve one.
 export function browserTimeZone(): string {
   try {
+    // machine-format: reads the browser's zone only; nothing is formatted.
     const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
     if (zone) return zone;
   } catch {
@@ -39,6 +42,7 @@ export function isValidTimeZone(zone: string): boolean {
     }
   }
   try {
+    // machine-format: reads the zone's name back; nothing is shown.
     const resolved = new Intl.DateTimeFormat("en-US", { timeZone: zone }).resolvedOptions().timeZone;
     return resolved === zone || resolved.toLowerCase() !== zone.toLowerCase();
   } catch {
@@ -57,6 +61,7 @@ export function canonicalTimeZone(zone: string): string {
   let canonical = canonicalZones.get(zone);
   if (canonical === undefined) {
     try {
+      // machine-format: reads the zone's name back; nothing is shown.
       canonical = new Intl.DateTimeFormat("en-US", { timeZone: zone }).resolvedOptions().timeZone || zone;
     } catch {
       canonical = zone;
@@ -96,11 +101,13 @@ export function timeZoneOptions(...include: string[]): string[] {
   });
 }
 
-// timeZoneAbbreviation is the short name the zone uses at `at` ("EDT", "GMT+2"),
+// timeZoneAbbreviation is the short name the zone uses at `at`, as the
+// interface language writes it (New York's "EDT" in English is "GMT-4" in
+// Spanish and Portuguese, and São Paulo's "GMT-3" is "BRT" in Portuguese),
 // or "" when the runtime can't format it.
 export function timeZoneAbbreviation(zone: string, at: Date = new Date()): string {
   try {
-    const part = new Intl.DateTimeFormat("en-US", { timeZone: zone, timeZoneName: "short" })
+    const part = new Intl.DateTimeFormat(getLanguage(), { timeZone: zone, timeZoneName: "short" })
       .formatToParts(at)
       .find((p) => p.type === "timeZoneName");
     return part?.value ?? "";
@@ -111,9 +118,11 @@ export function timeZoneAbbreviation(zone: string, at: Date = new Date()): strin
 
 // formatTimeZoneLabel renders a zone for the schedule echo: the IANA name plus
 // its current abbreviation when that adds information ("America/New_York (EDT)",
-// but plain "UTC").
+// but plain "UTC"). An offset's sign is a minus sign (U+2212), not a hyphen:
+// a line may break after a hyphen, which left "(GMT-" and "5)" on two lines
+// at 390 px.
 export function formatTimeZoneLabel(zone: string, at: Date = new Date()): string {
   const abbr = timeZoneAbbreviation(zone, at);
   if (!abbr || abbr === zone) return zone;
-  return `${zone} (${abbr})`;
+  return `${zone} (${abbr.replaceAll("-", "\u2212")})`;
 }

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { describeCronExpression, describeCronExpressionShort } from "./cron";
 
 // Exercises the cron → English describer ported from moc's utils.js. Covers the
@@ -80,5 +80,42 @@ describe("describeCronExpressionShort", () => {
     expect(describeCronExpressionShort("0 9 1 * *")).toBe("");
     expect(describeCronExpressionShort("0 9 * 6 *")).toBe("");
     expect(describeCronExpressionShort("not cron")).toBe("");
+  });
+});
+
+// QA #2102: a list was glued with commas and a translated ", and ", which put
+// English's comma before the last item into Spanish and Portuguese ("lunes,
+// miércoles, y viernes"). Each language writes its own list now.
+describe("a list in a description, in each interface language", () => {
+  afterEach(() => {
+    window.history.replaceState(null, "", "/");
+    vi.resetModules();
+  });
+
+  const cases = {
+    en: [
+      "At 09:00, only on Monday, Wednesday, and Friday",
+      "At 13:00, only on Monday and Thursday",
+      "At 09:00, 13:00, and 17:00",
+      "At 09:00, on the 1st of the month, in January, April, and July",
+    ],
+    es: [
+      "A las 09:00, solo: lunes, miércoles y viernes",
+      "A las 13:00, solo: lunes y jueves",
+      "A las 09:00, 13:00 y 17:00",
+      "A las 09:00, el 1 de cada mes, en enero, abril y julio",
+    ],
+    pt: [
+      "Às 09:00, apenas: segunda-feira, quarta-feira e sexta-feira",
+      "Às 13:00, apenas: segunda-feira e quinta-feira",
+      "Às 09:00, 13:00 e 17:00",
+      "Às 09:00, no dia 1 de cada mês, em janeiro, abril e julho",
+    ],
+  };
+  it.each(Object.entries(cases))("%s", async (language, expected) => {
+    window.history.replaceState(null, "", `/?lang=${language}`);
+    vi.resetModules();
+    const { describeCronExpression: describeCron } = await import("./cron");
+    expect(["0 9 * * 1,3,5", "0 13 * * 1,4", "0 9,13,17 * * *", "0 9 1 1,4,7 *"].map(describeCron)).toEqual(expected);
   });
 });

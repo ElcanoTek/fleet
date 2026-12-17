@@ -1,4 +1,4 @@
-import { t as tr } from "@/app/lib/i18n";
+import { getLanguage, t as tr } from "@/app/lib/i18n";
 // The Settings tab of a chat on Settings → Admin → Chats: its title, model and
 // approval mode; handing it to another person; and archiving or deleting it
 // (ADR-0115, ADR-0116). Every change takes a reason, is recorded and is noted
@@ -249,7 +249,7 @@ export function LifecyclePanel({ chat, onDone }: { chat: AdminChat; onDone: () =
     <ConnPanel>
       <ConnPanelHead title={binned ? tr("In the recycle bin") : tr("Archive or delete")}>
         {binned && chat.purges_at ? (
-          <ConnBadge variant="warn">{tr("deleted for good on {0}", [new Date(chat.purges_at * 1000).toLocaleDateString()])}</ConnBadge>
+          <ConnBadge variant="warn">{tr("deleted for good on {0}", [new Date(chat.purges_at * 1000).toLocaleDateString(getLanguage())])}</ConnBadge>
         ) : null}
       </ConnPanelHead>
       <ConnPanelSub>

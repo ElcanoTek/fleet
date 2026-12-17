@@ -1,4 +1,4 @@
-import { formatDate, t as tr } from "@/app/lib/i18n";
+import { formatDate, formatList, t as tr } from "@/app/lib/i18n";
 import { getLanguage } from "@/app/lib/i18n";
 // Cron expression → human-readable description. Ported verbatim (logic-for-
 // logic) from moc's assets/js/utils.js. Translates a 5-field cron expression
@@ -37,13 +37,6 @@ function ordinal(n: number): string {
   }
 }
 
-function joinList(arr: string[]): string {
-  if (arr.length === 0) return "";
-  if (arr.length === 1) return arr[0];
-  if (arr.length === 2) return tr("{0} and {1}", [arr[0], arr[1]]);
-  return arr.slice(0, -1).join(", ") + tr(", and ") + arr[arr.length - 1];
-}
-
 function describeTime(minute: string, hour: string): string {
   const minIsNum = /^\d+$/.test(minute);
   const hourIsNum = /^\d+$/.test(hour);
@@ -79,11 +72,11 @@ function describeTime(minute: string, hour: string): string {
   if (minIsNum && /^\d+(,\d+)+$/.test(hour)) {
     const m = parseInt(minute, 10);
     const stamps = hour.split(",").map((h) => `${pad(parseInt(h, 10))}:${pad(m)}`);
-    return tr("At {0}", [joinList(stamps)]);
+    return tr("At {0}", [formatList(stamps)]);
   }
   if (/^\d+(,\d+)+$/.test(minute) && hour === "*") {
     const mins = minute.split(",").map((m) => parseInt(m, 10));
-    return tr("At minute {0} of every hour", [joinList(mins.map(String))]);
+    return tr("At minute {0} of every hour", [formatList(mins.map(String))]);
   }
   return tr("At minute {0} of hour {1}", [minute, hour]);
 }
@@ -95,7 +88,7 @@ function describeDom(dom: string): string {
   if (range) return tr("on day {0} through {1} of the month", [range[1], range[2]]);
   if (/^\d+(,\d+)+$/.test(dom)) {
     const days = dom.split(",").map((d) => ordinal(parseInt(d, 10)));
-    return tr("on the {0} of the month", [joinList(days)]);
+    return tr("on the {0} of the month", [formatList(days)]);
   }
   const step = dom.match(/^\*\/(\d+)$/);
   if (step) return tr("every {0} days", [step[1]]);
@@ -111,7 +104,7 @@ function describeDow(dow: string): string {
   }
   if (/^\d+(,\d+)+$/.test(dow)) {
     const days = dow.split(",").map((d) => CRON_DAYS[parseInt(d, 10) % 7]);
-    return tr("only on {0}", [joinList(days)]);
+    return tr("only on {0}", [formatList(days)]);
   }
   const step = dow.match(/^\*\/(\d+)$/);
   if (step) return tr("every {0} days of the week", [step[1]]);
@@ -142,7 +135,7 @@ function describeMonth(month: string): string {
   }
   if (/^\d+(,\d+)+$/.test(month)) {
     const months = month.split(",").map((m) => CRON_MONTHS[parseInt(m, 10)]);
-    return tr("in {0}", [joinList(months)]);
+    return tr("in {0}", [formatList(months)]);
   }
   const upper = month.toUpperCase();
   if (CRON_MONTH_NAMES[upper] !== undefined) return tr("in {0}", [CRON_MONTHS[CRON_MONTH_NAMES[upper]]]);

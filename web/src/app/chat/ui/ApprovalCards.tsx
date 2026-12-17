@@ -1,7 +1,7 @@
 import { localizeError } from "@/app/lib/i18n/errors";
 import { memoryKindLabel } from "@/app/lib/i18n/ownedLabels";
 import { rich } from "@/app/lib/i18n/rich";
-import { getLanguage } from "@/app/lib/i18n";
+import { formatList, getLanguage } from "@/app/lib/i18n";
 import { t as tr } from "@/app/lib/i18n";
 // Approval / email-preview / memory card cluster extracted from
 // chat-experience.tsx (slice 4 of #169). These cards turn a pending
@@ -2240,7 +2240,7 @@ function EnableMCPConnectorsCard({
               {labels.length === 1 ? tr("Connector: ") : tr("Connectors ({0}): ", [labels.length])}
             </span>
             <span className="font-medium text-[var(--color-text-primary)]">
-              {labels.join(", ")}
+              {formatList(labels)}
             </span>
           </div>
         ) : null}

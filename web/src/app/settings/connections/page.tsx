@@ -2,7 +2,7 @@ import { localizeError } from "@/app/lib/i18n/errors";
 import { bundleText } from "@/app/lib/i18n";
 import { localizeConnector } from "@/app/lib/i18n/bundle";
 import { rich } from "@/app/lib/i18n/rich";
-import { t as tr } from "@/app/lib/i18n";
+import { formatList, t as tr } from "@/app/lib/i18n";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
@@ -227,7 +227,7 @@ function driftSummary(d: NonNullable<RemoteServer["catalog_drift"]>): string {
   if (d.url) parts.push(tr("the address {0}", [d.url]));
   if (d.auth) parts.push(tr("{0} sign-in", [AUTH_LABEL[d.auth] ?? d.auth]));
   if (d.key_sent_as) parts.push(tr("the key sent in {0}", [d.key_sent_as]));
-  return tr("The directory entry of this name now lists {0}. Remove this connection and add it again from the directory to take the change, or keep it as it is if you set it up by hand.", [parts.join(", ")]);
+  return tr("The directory entry of this name now lists {0}. Remove this connection and add it again from the directory to take the change, or keep it as it is if you set it up by hand.", [formatList(parts)]);
 }
 
 const PROVENANCE_VARIANTS: Record<string, BadgeVariant> = {

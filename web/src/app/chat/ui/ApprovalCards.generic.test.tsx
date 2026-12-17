@@ -178,3 +178,32 @@ describe("the generic critical-action card", () => {
     expect(screen.getByText("{not json")).toBeTruthy();
   });
 });
+
+// QA #2102 follow-up: the connectors a card asks to switch on were glued with
+// commas alone; they are written as each interface language writes a list.
+describe("the connectors card's list, in each language", () => {
+  for (const [lang, list] of [
+    ["en", "Gmail, Google Drive, and Slack"],
+    ["es", "Gmail, Google Drive y Slack"],
+    ["pt", "Gmail, Google Drive e Slack"],
+  ] as const) {
+    it(lang, async () => {
+      window.history.replaceState(null, "", `/?lang=${lang}`);
+      vi.resetModules();
+      try {
+        const { ApprovalCard: Localized } = await import("./ApprovalCards");
+        const approval = {
+          id: "ap_2",
+          status: "pending",
+          tool: "enable_mcp_connectors",
+          summary: { labels: ["Gmail", "Google Drive", "Slack"], reason: "To read the brief" },
+        } as Approval;
+        render(<Localized approval={approval} conversationId="conv_1" onResolved={() => {}} />);
+        expect(screen.getByText(list)).toBeTruthy();
+      } finally {
+        window.history.replaceState(null, "", "/");
+        vi.resetModules();
+      }
+    });
+  }
+});

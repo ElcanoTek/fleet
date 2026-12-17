@@ -143,4 +143,26 @@ describe("launchpadModel", () => {
       }
     });
   }
+
+  // QA #2102 follow-up: three tools were listed as "Gmail, Deal Desk and
+  // Files" in every language, glued with commas and a translated "and";
+  // each language writes its own list now.
+  for (const [lang, line] of [
+    ["en", "Tools switched on for this patrol: Gmail, Deal Desk, and Files."],
+    ["es", "Herramientas activadas para esta patrulla: Gmail, Deal Desk y Files."],
+    ["pt", "Ferramentas ativadas para esta patrulha: Gmail, Deal Desk e Files."],
+  ] as const) {
+    it(`${lang}: lists three switched-on tools as the language writes a list`, async () => {
+      window.history.replaceState(null, "", `/?lang=${lang}`);
+      vi.resetModules();
+      try {
+        const model = await import("./launchpadModel");
+        const text = model.draftPrompt({ goals: ["inbox"], notes: "", connectors: [gmail, deals, always], selected: ["gmail", "dealdesk", "files"], mode: "suggest", cadenceLabel: "" });
+        expect(text).toContain(line);
+      } finally {
+        window.history.replaceState(null, "", "/");
+        vi.resetModules();
+      }
+    });
+  }
 });

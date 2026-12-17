@@ -70,8 +70,12 @@ export function makePrivateImpactText(impact: ProjectImpact | null): string {
     );
   if (parts.length === 0)
     return tr("Only you will see this project. No chats are shared in it, so nothing else changes.");
-  const text = parts.join(tr(", and "));
-  return `${text[0].toUpperCase()}${text.slice(1)}.`;
+  // At most two clauses (one per count above), each with its own subject:
+  // one message a translation words itself, keeping the comma Spanish and
+  // Portuguese put before "y" and "e" between such clauses (a list's last
+  // item takes none).
+  const text = parts.length > 1 ? tr("{0}, and {1}.", parts) : `${parts[0]}.`;
+  return `${text[0].toUpperCase()}${text.slice(1)}`;
 }
 
 // The B29 list's first line.

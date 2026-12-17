@@ -809,7 +809,7 @@ describe("ConnectionsPage multi-login seats", () => {
     expect(within(group).getByText("Directory changed")).toBeInTheDocument();
     expect(
       within(group).getByText(
-        /The directory entry of this name now lists the address https:\/\/mcp\.gamma\.example\.com\/mcp, API key sign-in\. Remove this connection and add it again from the directory to take the change, or keep it as it is if you set it up by hand\./,
+        /The directory entry of this name now lists the address https:\/\/mcp\.gamma\.example\.com\/mcp and API key sign-in\. Remove this connection and add it again from the directory to take the change, or keep it as it is if you set it up by hand\./,
       ),
     ).toBeInTheDocument();
   });
