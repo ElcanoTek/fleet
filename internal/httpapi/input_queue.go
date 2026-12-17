@@ -61,11 +61,14 @@ type steerMailbox struct {
 	slot  chan agentcore.SteerMessage
 
 	// mu guards stopping and serializes it with Acknowledge's durable flip:
-	// once stopAccepting returns, no steer can be injected into this turn
-	// (a Send now is stopping it, docs/INPUT-QUEUE.md "Send now interrupts"),
-	// so a row offered to it stays queued and drains as the next turn.
+	// while a Send now is stopping this turn (docs/INPUT-QUEUE.md, "Send now
+	// interrupts"), no steer can be injected into it, so a row offered to it
+	// stays queued and drains as the next turn. stopping counts the Send nows
+	// holding the turn: each that gives up (the turn already took its row, or
+	// its wait for a write ran out) releases its hold, and steering resumes
+	// once none is left.
 	mu       sync.Mutex
-	stopping bool
+	stopping int
 }
 
 func newSteerMailbox(st chatStore, user, convID, turnID string, buf *turnBuffer) *steerMailbox {
@@ -90,17 +93,27 @@ func (m *steerMailbox) offer(id, text string) {
 func (m *steerMailbox) stopAccepting() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.stopping = true
+	m.stopping++
 	select {
 	case <-m.slot:
 	default:
 	}
 }
 
+// resumeAccepting releases one stopAccepting hold: a Send now that left the
+// turn running. Steering resumes once no Send now holds the turn.
+func (m *steerMailbox) resumeAccepting() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.stopping > 0 {
+		m.stopping--
+	}
+}
+
 // Poll implements agentcore.SteerSource.
 func (m *steerMailbox) Poll() (agentcore.SteerMessage, bool) {
 	m.mu.Lock()
-	stopping := m.stopping
+	stopping := m.stopping > 0
 	m.mu.Unlock()
 	if stopping {
 		return agentcore.SteerMessage{}, false
@@ -120,7 +133,7 @@ func (m *steerMailbox) Poll() (agentcore.SteerMessage, bool) {
 func (m *steerMailbox) Acknowledge(ctx context.Context, id string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.stopping {
+	if m.stopping > 0 {
 		return fmt.Errorf("input %s was not injected: a Send now is stopping this turn", id)
 	}
 	actx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
@@ -1100,16 +1113,24 @@ func (s *Server) interruptForSendNow(ctx context.Context, user, convID, inputID 
 	if entry.steer != nil {
 		entry.steer.stopAccepting()
 	}
+	// giveUp releases this Send now's hold when the turn keeps running.
+	giveUp := func() {
+		if entry.steer != nil {
+			entry.steer.resumeAccepting()
+		}
+	}
 	if !s.inputStillQueued(ctx, user, convID, inputID) {
+		giveUp()
 		return sendNowNoInterrupt
 	}
 	switch s.stopTurnUnlessWriting(convID, entry.turnID) {
 	case stopDone:
 		return sendNowInterrupted
 	case stopWriteInFlight:
-		go s.interruptAfterCriticalCalls(convID, entry.turnID)
+		go s.interruptAfterCriticalCalls(convID, entry.turnID, giveUp)
 		return sendNowAfterWrite
 	default:
+		giveUp()
 		return sendNowNoInterrupt
 	}
 }
@@ -1133,7 +1154,9 @@ func (s *Server) inputStillQueued(ctx context.Context, user, convID, inputID str
 // interruptAfterCriticalCalls waits for the turn's critical calls to return,
 // then stops the turn if it is still the one running. A turn that ends on its
 // own first needs nothing: its completion tail drains the promoted row.
-func (s *Server) interruptAfterCriticalCalls(convID, turnID string) {
+// giveUp runs when the wait runs out with the turn still running, so the
+// turn takes steers again.
+func (s *Server) interruptAfterCriticalCalls(convID, turnID string, giveUp func()) {
 	deadline := time.Now().Add(sendNowWriteWaitMax)
 	ticker := time.NewTicker(sendNowWritePoll)
 	defer ticker.Stop()
@@ -1143,6 +1166,7 @@ func (s *Server) interruptAfterCriticalCalls(convID, turnID string) {
 			return
 		}
 		if time.Now().After(deadline) || s.shuttingDown.Load() {
+			giveUp()
 			return
 		}
 	}

@@ -212,7 +212,10 @@ already produced stays in the conversation.
   so the row stays queued and drains as the next turn; a cancelled turn
   would otherwise complete an injected row unanswered. If the turn had
   already taken the row in, it is not stopped (the answer is `none`): it is
-  answering that row.
+  answering that row. The hold is a count of the Send nows stopping the turn;
+  one that leaves the turn running (its row was taken, or its wait for a
+  write ran out) releases its hold, and the turn takes steers again once no
+  Send now holds it.
 - **Who may interrupt**: the conversation's owner (as with Stop), and in a
   Multiplayer chat the sender of the running turn; anyone else's Send now only
   moves their row to the head.

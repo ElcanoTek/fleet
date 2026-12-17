@@ -293,6 +293,11 @@ func TestSendNow_DoesNotStopATurnThatAlreadyTookTheRow(t *testing.T) {
 	if eng.cancelled.Load() != 0 {
 		t.Fatal("the turn that took the row in was stopped")
 	}
+	// The turn keeps running, so it takes steers again.
+	entry.steer.offer("later", "one more thing")
+	if _, ok := entry.steer.Poll(); !ok {
+		t.Fatal("a turn Send now left running takes steers again")
+	}
 	eng.release <- struct{}{}
 }
 
@@ -327,5 +332,24 @@ func TestCancelUnlessCriticalCall_NeverCancelsDuringAWrite(t *testing.T) {
 	buf.Emit("tool.result", map[string]any{"id": "w1", "name": "x", "text": "ok"})
 	if !buf.cancelUnlessCriticalCall(cancel) || cancelled.Load() != 1 {
 		t.Fatal("with no write running the turn is cancelled")
+	}
+}
+
+func TestSteerMailbox_ResumesWhenNoSendNowHoldsTheTurn(t *testing.T) {
+	t.Parallel()
+
+	m := newSteerMailbox(nil, "a@x.com", "c1", "t1", nil)
+	m.stopAccepting() // Send now A
+	m.stopAccepting() // Send now B
+	m.resumeAccepting()
+	m.offer("row-2", "fix the date")
+	if _, ok := m.Poll(); ok {
+		t.Fatal("B still holds the turn: no steer is taken")
+	}
+	m.resumeAccepting()
+	// The row offered while the turn was held is still waiting (still
+	// queued): with no Send now holding the turn, it is taken now.
+	if msg, ok := m.Poll(); !ok || msg.ID != "row-2" {
+		t.Fatalf("with no Send now holding the turn, steering resumes: %v %v", msg, ok)
 	}
 }
