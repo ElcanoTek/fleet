@@ -50,7 +50,13 @@ describe("user bubble tint", () => {
       /\.user-bubble\s*:is\([^)]*\.assistant-markdown-th[^)]*\)\s*\{\s*color: var\(--color-text-primary\);/,
     );
     expect(css).toMatch(
-      /\.user-bubble \.assistant-markdown-pre \{\s*background: var\(--color-surface-1\);/,
+      /\.user-bubble \.assistant-markdown-pre-wrapper,\s*\.user-bubble \.assistant-markdown-pre,\s*\.user-bubble \.diff-block-wrapper \{\s*background: var\(--color-surface-1\);/,
+    );
+  });
+
+  it("keeps diff hunk headers in the bubble at the body text color", () => {
+    expect(css).toMatch(
+      /\.user-bubble \.diff-line-hunk \.diff-line-body \{\s*color: var\(--color-text-primary\);/,
     );
   });
 

@@ -2376,10 +2376,19 @@ button {
   color: var(--color-text-primary);
 }
 
-/* A fenced block's wash is translucent: inside the bubble it gets a solid
-   surface so its text and syntax colors read exactly as they do elsewhere. */
-.user-bubble .assistant-markdown-pre {
+/* A fenced block's wash is translucent: inside the bubble the whole block (its
+   language/copy toolbar included) and a diff fence get a solid surface, so
+   their text and syntax colors read exactly as they do elsewhere. */
+.user-bubble .assistant-markdown-pre-wrapper,
+.user-bubble .assistant-markdown-pre,
+.user-bubble .diff-block-wrapper {
   background: var(--color-surface-1);
+}
+
+/* A diff's hunk headers are accent text; a few bundles' dark accents reach only
+   ~4.2:1 on surface_1, so in the bubble they use the body text color. */
+.user-bubble .diff-line-hunk .diff-line-body {
+  color: var(--color-text-primary);
 }
 
 .assistant-markdown-link:focus-visible {
