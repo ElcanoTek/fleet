@@ -5569,9 +5569,11 @@ tr.sla-row-fail {
     padding: max(0.875rem, env(safe-area-inset-top)) 1rem 0.75rem;
   }
 
+  /* No `min-width: 0`: a title is never narrower than its longest word, so
+     what shares its row (the Memories count) moves to the next line rather
+     than split a word (docs/WEB-UI-RULES.md, "Heading rows"). */
   .picker-modal__title {
     flex: 1;
-    min-width: 0;
     margin: 0;
     font-family: var(--font-heading);
     font-size: var(--font-size-subtitle);

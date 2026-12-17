@@ -250,7 +250,10 @@ export function PromptLibrary({
                     >
                       <Icon name="book" className="size-4.5" />
                     </span>
-                    <h2 className="m-0 min-w-0 flex-1 truncate text-base font-semibold text-[var(--color-text-primary)]">
+                    {/* Our words: the title wraps between them and is never
+                        narrower than its longest one, so it is not cut short
+                        (docs/WEB-UI-RULES.md, "Heading rows"). */}
+                    <h2 className="m-0 flex-1 text-base font-semibold text-[var(--color-text-primary)]">
                       {tr("Prompt library")}
                     </h2>
                     {/* The close stays pinned to the title row (top-right) even when
@@ -453,7 +456,10 @@ export function PromptLibrary({
                       ) : selected ? (
                         <div className="flex min-h-full flex-col">
                           <div className="flex flex-wrap items-start justify-between gap-3">
-                            <div className="min-w-0">
+                            {/* The prompt's name and description are values: at
+                                most the row's width, so only a word wider than
+                                the row breaks (docs/WEB-UI-RULES.md, "Heading rows"). */}
+                            <div className="max-w-full">
                               <h3 className="m-0 text-lg font-semibold text-[var(--color-text-primary)]">
                                 {selected.name}
                               </h3>

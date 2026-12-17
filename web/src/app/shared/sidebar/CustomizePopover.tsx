@@ -91,7 +91,7 @@ function QuickCustomize({ onMore }: { onMore: () => void }) {
   return (
     <>
       <div className="flex items-center gap-2 px-4 pb-1 pt-3.5">
-        <h2 className="min-w-0 flex-1 text-[0.95rem] font-semibold text-[var(--color-text-primary)]">{tr("Customize sidebar")}</h2>
+        <h2 className="flex-1 text-[0.95rem] font-semibold text-[var(--color-text-primary)]">{tr("Customize sidebar")}</h2>
       </div>
       {/* The scroller is a div: a fieldset does not scroll its own content. */}
       <div className="min-h-0 flex-1 overflow-y-auto">

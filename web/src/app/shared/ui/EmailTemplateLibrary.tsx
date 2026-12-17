@@ -240,18 +240,21 @@ export function EmailTemplateLibrary({ onInsert, renderTrigger, returnFocusRef }
                   ref={modalRef}
                   className="flex h-[100dvh] w-full flex-col overflow-hidden border border-[var(--color-border-strong)] bg-[var(--color-surface-1)] shadow-2xl sm:h-[min(52rem,94vh)] sm:w-[min(88rem,97vw)] sm:rounded-xl"
                 >
-                  <div className="flex items-center gap-3 border-b border-[var(--color-border)] bg-[var(--gradient-surface-panel)] px-4 py-3">
+                  <div className="flex flex-wrap items-center gap-3 border-b border-[var(--color-border)] bg-[var(--gradient-surface-panel)] px-4 py-3">
                     <span
                       aria-hidden="true"
                       className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[var(--radius-md)] bg-[color-mix(in_srgb,var(--color-accent)_16%,transparent)] text-[var(--color-accent)]"
                     >
                       <Icon name="mail" className="size-4.5" />
                     </span>
-                    <div className="min-w-0 flex-1">
-                      <h2 className="m-0 truncate text-base font-semibold text-[var(--color-text-primary)]">
+                    {/* The title is ours: it wraps between words and is never narrower
+                        than its longest one; the line under it is cut short in its box
+                        and never widens the header (docs/WEB-UI-RULES.md, "Heading rows"). */}
+                    <div className="flex-1">
+                      <h2 className="m-0 text-base font-semibold text-[var(--color-text-primary)]">
                         {tr("Email templates")}
                       </h2>
-                      <p className="m-0 truncate text-xs text-[var(--color-text-muted)]">
+                      <p className="m-0 truncate text-xs [contain:inline-size] text-[var(--color-text-muted)]">
                         {tr("The emails we send every week, with the same sections and length each time")}
                       </p>
                     </div>

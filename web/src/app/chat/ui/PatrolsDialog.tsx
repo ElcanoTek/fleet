@@ -393,11 +393,15 @@ export function PatrolForm({
         }
       }}
     >
-      <div className="flex items-center gap-2.5">
+      {/* A heading row (docs/WEB-UI-RULES.md, "Heading rows"): the heading
+          is never narrower than its longest word, so where that word and
+          the action beside it do not fit on one line the action drops to
+          the next ("Nueva patrulla" broke as "patrull/a" at 390px). */}
+      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
         <span aria-hidden="true" className="picker-icon-tile size-7 shrink-0">
           <Icon name={isEdit ? "edit" : "plus"} className="size-3.5" />
         </span>
-        <Heading className="m-0 min-w-0 flex-1 text-[0.9375rem] font-semibold text-[var(--color-text-primary)]">
+        <Heading className="m-0 flex-1 text-[0.9375rem] font-semibold text-[var(--color-text-primary)]">
           {isEdit ? tr("Edit patrol") : patrolOnly ? tr("New patrol") : tr("New patrol or timer")}
         </Heading>
         {headingAction}
@@ -824,11 +828,13 @@ export function PatrolsDialog({
         data-testid="patrols-dialog"
         className="picker-modal relative z-10 outline-none sm:max-w-[37.5rem] sm:[max-height:min(52rem,calc(100dvh-4rem))]"
       >
-        <div className="picker-modal__head items-start gap-3.5 border-b border-[var(--color-divider)] !pb-4 sm:!pl-6">
+        <div className="picker-modal__head flex-wrap items-start gap-3.5 border-b border-[var(--color-divider)] !pb-4 sm:!pl-6">
           <span aria-hidden="true" className="picker-icon-tile size-10 shrink-0">
             <Icon name="clock" className="size-5" />
           </span>
-          <div className="grid min-w-0 flex-1 gap-1">
+          {/* Never narrower than the title's longest word (docs/WEB-UI-RULES.md,
+              "Heading rows"); a flex column, since a grid's column may be. */}
+          <div className="flex flex-1 flex-col gap-1">
             <h2 id="patrols-dialog-title" className="picker-modal__title">
               {tr("Patrols & timers")}
             </h2>

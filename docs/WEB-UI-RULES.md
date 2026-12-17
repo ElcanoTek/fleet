@@ -78,6 +78,48 @@ with room at every width it checks). The subtitle (Patrols) shows where it
 fits in two lines and is otherwise kept for screen readers only (a phone
 does not show it).
 
+### Heading rows
+
+Added after the #2102 QA round (follow-up FU-48). The Patrols page's New
+patrol form put its heading and "Use guided setup" in one row that did not
+wrap, with the heading `min-w-0 flex-1` and the button `shrink-0`: in Spanish
+and Portuguese the row gave the heading less room than its longest word, so
+"Nueva patrulla" broke as "patrull/a" at 390px and one letter per line at
+320px. A heading row is a heading (or the block holding a heading and its
+description) with something beside it: a button, a count, a switch, a close
+button.
+
+- The row wraps (`flex-wrap`), and the heading, or its block, keeps the
+  default `min-width: auto`: never `min-w-0`. With `flex-1` it fills the row,
+  and a flex item is never narrower than its longest word, so where that word
+  and what sits beside it do not fit on one line, the side item drops to the
+  next line. The heading still wraps between its words. (The same rule as a
+  label beside a chip, above.)
+- A heading of ours is never `truncate`, `overflow-wrap: anywhere` or
+  `break-all`: those cut or split a word. (Prompt library and Save as
+  workflow cut their titles short at 320px in Spanish and Portuguese.)
+- A heading that shows a value (a chat's, a connector's or a prompt's name)
+  takes `max-w-full`: its minimum is then its longest word or the row's
+  width, whichever is less, so the side item drops first and only a word
+  wider than the whole row breaks, at the row's edge, by the inherited
+  `overflow-wrap: break-word` (not `anywhere`, which would let the heading
+  shrink below a word that fits). A value may instead be cut short on one
+  line (`min-w-0 truncate`, with its whole text in a tooltip), as the chat
+  header does; it is then never split.
+- A value in the block under a heading that must not widen it (a line cut
+  short, such as "From “…”" in Save as workflow, or a line naming a person
+  or a project) takes `[contain:inline-size]`, so the block's minimum is the
+  heading's longest word alone.
+- A block that holds a heading is a flex column, not a bare `grid`: the
+  `:where(.grid)` default column (`minmax(0, 1fr)`) may be narrower than its
+  content, so a grid block's minimum is no word at all.
+- In the dialogs whose side item is a close button, the button drops below
+  only where a single word of the title is wider than the space beside it,
+  which no title does today at 320px in English, Spanish or Portuguese.
+
+The page top bar is the one heading row with its own rule (the section
+above): it measures itself and shows its buttons as icons first.
+
 ### Wide tables
 
 Added after the November audit (#2105 QA round). A table wider than its box
@@ -518,6 +560,24 @@ see a class list built over several lines or an inline style;
   text runs out of a box that shows it, and no word of ours is cut off by a
   box that clips (`truncate`, `overflow-hidden`) or broken across two lines.
   A value may be cut short where its box truncates it, or broken to fit.
+  Its heading rows part walks the main pages (Patrols with the New patrol
+  form, Chat, Background tasks with the New task form, Analytics, the Guides,
+  Settings and its Connections, Prompts, Personas, Memories and Team pages,
+  and Admin, Server, Users and Chats with a chat open) and the dialogs with a
+  heading row (Keyboard shortcuts, Memories, Approval modes, Prompt library,
+  Email templates, the Tools library with a long connector name, New project,
+  Customize sidebar, and a chat's Patrols & timers, Share, Enable Autonomous
+  mode, Download chat and Save as workflow), at 320 and 390px in Spanish and
+  Portuguese: no visible heading (h1–h3, `role="heading"`, a dialog's title)
+  has a word's letters on two lines, and none of ours is cut short. A word of
+  a value longer than 30 characters may break.
+- `web/src/app/headingRows.test.ts`: reads the source. No heading element
+  wears `overflow-wrap: anywhere`, `wrap-anywhere` or `break-all`, nor
+  `min-w-0` unless it is cut short (`truncate`, a value), outside two listed
+  exceptions (the top bar's title; the chat header's name, cut short by the
+  rename button inside it); no `min-w-0` block holds a heading as its first
+  child, outside the top bar; and the picker dialogs' title class
+  (`.picker-modal__title`) has no `min-width: 0`.
 - `web/e2e/mocked/layout-top-bar.spec.ts`: the top bar of Patrols,
   Background tasks, Chat and Settings at 320, 390, 768, 1024, 1280 and
   1440px, in English, Spanish and Portuguese, with the default sidebar and

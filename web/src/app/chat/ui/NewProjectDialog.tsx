@@ -261,8 +261,10 @@ export function NewProjectDialog({
       className="flex max-h-[88vh] max-w-[30rem] flex-col gap-4 overflow-y-auto p-5"
       testId="new-project-dialog"
     >
-      <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0">
+      {/* Never narrower than the title's longest word (docs/WEB-UI-RULES.md,
+          "Heading rows"). */}
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="flex-1">
           <h2 className="text-[1.05rem] font-semibold text-[var(--color-text-primary)]">
             {tr("New project")}
           </h2>

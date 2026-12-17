@@ -1,5 +1,8 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { test, expect } from "@playwright/test";
 import type { Page, Route } from "@playwright/test";
+import { mockAdminChats } from "./_adminChats";
 import { mockChatBoot, mockShellBasics } from "./_mocks";
 import { loginViaCookie } from "./_session";
 
@@ -613,5 +616,417 @@ test.describe("Patrol Launchpad", () => {
       await measureLaunchpad(page, "schedule problem on Rhythm", lang, problems);
       expect(problems).toEqual([]);
     });
+  }
+});
+
+/* ── Heading rows ─────────────────────────────────────────────────────── */
+
+// A heading is never narrower than its longest word. The Patrols page's "New
+// patrol" form heading sat in a row with "Use guided setup" beside it, as a
+// `min-w-0 flex-1` item in a row that did not wrap, so the row could give it
+// less room than its word: in Spanish and Portuguese it broke as "patrull/a"
+// at 390px and one letter per line at 320px. A heading row now wraps, and the
+// heading (or the block holding it and its description) keeps its minimum,
+// so what sits beside it drops to the next line first (docs/WEB-UI-RULES.md,
+// "Heading rows"; src/app/headingRows.test.ts reads the source for the same
+// rule). Every visible heading (h1–h3, role=heading, a dialog's title) on the
+// main pages and in the dialogs with a heading row is checked at the two
+// phone widths, in the two languages with the longest words: no word has its
+// letters on two lines, and no heading of ours is cut short by a box that
+// clips it. A value (a chat's or a connector's name) may be cut short, and a
+// word of it longer than 30 characters may break: only where it is wider than
+// the whole row, which the other checks in this file keep inside the screen.
+
+const HEADING_LANGUAGES = ["es", "pt"] as const;
+type HeadingLanguage = (typeof HEADING_LANGUAGES)[number];
+const HEADING_WIDTHS = [320, 390];
+const CATALOGS: Record<HeadingLanguage, Record<string, string>> = {
+  es: JSON.parse(readFileSync(join(__dirname, "../../src/app/lib/i18n/es.json"), "utf8")),
+  pt: JSON.parse(readFileSync(join(__dirname, "../../src/app/lib/i18n/pt.json"), "utf8")),
+};
+// The interface's words in a language, as tr() shows them.
+function say(lang: HeadingLanguage, english: string, args: string[] = []): string {
+  const message = CATALOGS[lang][english];
+  expect(message, `"${english}" in ${lang}.json`).toBeTruthy();
+  return message.replace(/\{(\d+)\}/g, (_, i: string) => args[Number(i)] ?? "");
+}
+
+const CHAT_TITLE = `Deal desk ${TOKEN}`;
+const CONNECTOR_NAME = `Reporting ${TOKEN}`;
+
+// Every word split across two lines in a visible heading, and every heading
+// of ours cut short. A heading squeezed to no width at all is the worst case,
+// so only text in a box that is small both ways (for screen readers only) is
+// left out.
+async function headingProblems(page: Page): Promise<string[]> {
+  return page.evaluate((values) => {
+    const out: string[] = [];
+    const shown = (el: Element) => {
+      if (!el.checkVisibility({ checkVisibilityCSS: true }) || el.closest(".sr-only")) return false;
+      const box = el.getBoundingClientRect();
+      return box.width > 1 || box.height > 1;
+    };
+    const heads = new Set<HTMLElement>(
+      Array.from(document.querySelectorAll<HTMLElement>('h1, h2, h3, [role="heading"], [data-slot$="-title"]')),
+    );
+    for (const dialog of Array.from(document.querySelectorAll('[role="dialog"], [role="alertdialog"]'))) {
+      for (const id of (dialog.getAttribute("aria-labelledby") ?? "").split(/\s+/)) {
+        const title = id ? document.getElementById(id) : null;
+        if (title) heads.add(title);
+      }
+    }
+    for (const head of heads) {
+      if (!shown(head)) continue;
+      const text = (head.textContent ?? "").trim().replace(/\s+/g, " ");
+      const name = `<${head.tagName.toLowerCase()}> "${text.slice(0, 50)}"`;
+      const style = getComputedStyle(head);
+      const value = values.some((v) => text.includes(v));
+      if (!value && (style.overflowX === "hidden" || style.overflowX === "clip") && head.scrollWidth > head.clientWidth + 1) {
+        out.push(`${name} is cut short (${head.scrollWidth}px in ${head.clientWidth}px)`);
+      }
+      const walker = document.createTreeWalker(head, NodeFilter.SHOW_TEXT);
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        const parent = node.parentElement;
+        if (!parent || !shown(parent)) continue;
+        for (const match of (node.textContent ?? "").matchAll(/[^\s\-‐–—/]+/g)) {
+          if (match[0].length > 30) continue;
+          const range = document.createRange();
+          range.setStart(node, match.index);
+          range.setEnd(node, match.index + match[0].length);
+          const lines = new Set(
+            Array.from(range.getClientRects())
+              .filter((r) => r.width > 0)
+              .map((r) => Math.round(r.top)),
+          );
+          if (lines.size > 1) out.push(`the word "${match[0]}" in ${name} is split across ${lines.size} lines`);
+        }
+      }
+    }
+    return out;
+  }, [TOKEN, CHAT_TITLE, CONNECTOR_NAME]);
+}
+
+// What every page reads before it shows, with one patrol, one memory, one
+// prompt and one email template, two connectors (one with a long name) and,
+// for the chat dialogs that need one, one chat with a long name.
+async function mockHeadingPages(page: Page, admin: boolean) {
+  await page.route("**/api/**", (route: Route) => route.fulfill({ json: {} }));
+  await mockChatBoot(page, { conversations: [{ id: "conv-1", title: CHAT_TITLE }] });
+  await page.route("**/api/admin/settings", (r: Route) =>
+    admin ? r.fulfill({ json: { settings: [] } }) : r.fulfill({ status: 403, body: "forbidden" }),
+  );
+  // The admin Overview reads these two; a bare {} would crash it.
+  await page.route("**/api/admin/stats", (r: Route) => r.fulfill({ json: { users: [] } }));
+  await page.route("**/api/admin/health-summary", (r: Route) =>
+    r.fulfill({
+      json: {
+        fleet_version: "test",
+        uptime_seconds: 60,
+        db: { chat: "healthy", pool_size: 5, in_use: 1, idle: 4 },
+        workers: null,
+        llm: { calls_today: 0, cost_today_usd: 0, avg_cost_per_call: 0 },
+        mcp_servers: [],
+        conversations_active: 0,
+        sandbox_pool: null,
+        memory_mb: 1,
+        goroutines: 1,
+      },
+    }),
+  );
+  const role = admin ? "admin" : "member";
+  await page.route("**/api/me", (r: Route) => r.fulfill({ json: { email: "e2e@example.com", role } }));
+  await page.route("**/api/orchestrator/me", (r: Route) => r.fulfill({ json: { authenticated: true, username: "e2e", role } }));
+  await page.route("**/api/orchestrator/tasks*", (r: Route) => r.fulfill({ json: { data: [], total: 0, limit: 20, offset: 0 } }));
+  await page.route("**/api/projects", (r: Route) => r.fulfill({ json: { projects: [] } }));
+  await page.route("**/api/conversations/order", (r: Route) => r.fulfill({ json: { orders: {} } }));
+  await page.route("**/api/sidebar", (r: Route) => r.fulfill({ json: { layout: null, workspace_default: null } }));
+  await page.route("**/api/memories", (r: Route) => r.fulfill({ json: { memories: [{ id: "m1", content: "Report money in EUR." }] } }));
+  await page.route("**/api/personas", (r: Route) => r.fulfill({ json: { personas: ["assistant"], default: "assistant", user_personas: [] } }));
+  // The catalog, as a new chat and as an open chat read it.
+  await page.route(
+    (url) => url.pathname.endsWith("/mcp-servers"),
+    (r: Route) =>
+      r.fulfill({
+        json: {
+          servers: [
+            { name: "gmail", display_name: "Gmail", description: "Read and search mail", enabled: true, tools: [], tool_count: 3 },
+            { name: "reporting", display_name: CONNECTOR_NAME, description: "Campaign reports", enabled: false, tools: [], tool_count: 2 },
+          ],
+        },
+      }),
+  );
+  await page.route("**/api/patrols", (r: Route) =>
+    r.fulfill({
+      json: {
+        patrols: [
+          { id: "s1", conversation_id: "conv-1", title: "Deal sweep", conversation_title: CHAT_TITLE, cron: "0 8 * * 1-5", timezone: "UTC", status: "active", mine: true },
+        ],
+      },
+    }),
+  );
+  await page.route("**/api/orchestrator/prompts", (r: Route) =>
+    r.fulfill({
+      json: [
+        { id: "p1", name: "Weekly brief", description: "Summarize the week", content: "Summarize the week.", source: "workspace", visibility: "workspace", read_only: false, owned_by_caller: true },
+      ],
+    }),
+  );
+  const template = {
+    id: "weekly",
+    name: "Weekly update",
+    description: "The weekly client note.",
+    audience: "client",
+    use_when: "The client gets a weekly note.",
+    path: "email_templates/weekly.yaml",
+    source: "bundle",
+    max_words: 200,
+    subject: { instruction: "Campaign and the one result that matters.", max_chars: 70 },
+    rules: ["Write for a client who gives this one minute."],
+    never_say: [],
+    sections: [
+      { id: "summary", title: "Summary", heading: "Summary", block: "text", required: true, instruction: "One framing sentence.", limits: { max_words: 80 } },
+    ],
+    has_preview: true,
+    fields: [{ key: "campaign", label: "Campaign", type: "text", required: true }],
+    prompt_template: "Write this week's update for {campaign} with the email template weekly.",
+  };
+  await page.route("**/api/orchestrator/email-templates", (r: Route) => r.fulfill({ json: [template] }));
+  await page.route("**/api/orchestrator/email-templates/weekly", (r: Route) =>
+    r.fulfill({ json: { ...template, preview_html: "<p>Hello,</p><p>This week the campaign met its goal.</p>" } }),
+  );
+  await page.route(
+    (url) => url.pathname === "/api/conversations/conv-1",
+    (r: Route) =>
+      r.fulfill({
+        json: {
+          conversation: { id: "conv-1", title: CHAT_TITLE, persona: "default", approval_mode: "auto" },
+          autonomous_accepted: false,
+          schedules: [],
+          history: [{ id: 1, type: "text", role: "user", content: { text: "Watch the deal desk." } }],
+          pending_approvals: [],
+        },
+      }),
+  );
+}
+
+type HeadingSurface = {
+  name: string;
+  path: string;
+  admin?: boolean;
+  mock?: (page: Page) => Promise<unknown>;
+  open: (page: Page, lang: HeadingLanguage) => Promise<void>;
+};
+
+const composerReady = (page: Page) => expect(page.getByRole("textbox").first()).toBeVisible({ timeout: 15_000 });
+const topBarReady = (page: Page) => expect(page.getByTestId("page-top-bar")).toBeVisible({ timeout: 15_000 });
+// The chat with the long name, open.
+async function openChat(page: Page) {
+  await composerReady(page);
+  await expect(page.getByText("Watch the deal desk.")).toBeVisible({ timeout: 15_000 });
+}
+async function openComposerMenu(page: Page, lang: HeadingLanguage, item: string) {
+  await composerReady(page);
+  await page.getByRole("button", { name: say(lang, "More options") }).click();
+  await page.getByRole("menuitem", { name: say(lang, item) }).click();
+}
+// The phone sidebar, open, and a chat's own menu in it.
+async function openChatMenu(page: Page, lang: HeadingLanguage, item: string) {
+  await composerReady(page);
+  await page.getByRole("button", { name: say(lang, "Open sidebar"), exact: true }).click();
+  await page.getByRole("button", { name: say(lang, "Conversation options for {0}", [CHAT_TITLE]) }).first().click();
+  await page.getByRole("menuitem", { name: say(lang, item) }).click();
+}
+
+const HEADING_SURFACES: HeadingSurface[] = [
+  {
+    name: "Patrols with the New patrol form",
+    path: "/patrols",
+    open: async (page) => {
+      await expect(page.getByTestId("patrol-card")).toHaveCount(1, { timeout: 15_000 });
+      await page.getByTestId("patrols-new").click();
+      await expect(page.getByTestId("patrol-form-new")).toBeVisible();
+    },
+  },
+  { name: "Chat", path: "/chat", open: composerReady },
+  {
+    name: "Chat, Keyboard shortcuts",
+    path: "/chat",
+    open: async (page) => {
+      await composerReady(page);
+      await page.keyboard.press("?");
+      await expect(page.getByTestId("shortcuts-overlay")).toBeVisible();
+    },
+  },
+  {
+    name: "Chat, Memories",
+    path: "/chat",
+    open: async (page) => {
+      await composerReady(page);
+      await page.getByTestId("composer-more-button").click();
+      await page.getByTestId("composer-memories-button").click();
+      await expect(page.getByTestId("memory-manager-dialog")).toBeVisible();
+    },
+  },
+  {
+    name: "Chat, Approval modes",
+    path: "/chat",
+    open: async (page) => {
+      await composerReady(page);
+      await page.getByTestId("composer-more-button").click();
+      await page.getByTestId("composer-approval-mode-info").click();
+      await expect(page.getByRole("dialog")).toBeVisible();
+    },
+  },
+  {
+    name: "Chat, Prompt library",
+    path: "/chat",
+    open: async (page, lang) => {
+      await openComposerMenu(page, lang, "Open prompt library");
+      await expect(page.getByRole("dialog", { name: say(lang, "Prompt library") })).toBeVisible();
+    },
+  },
+  {
+    name: "Chat, Email templates",
+    path: "/chat",
+    open: async (page, lang) => {
+      await openComposerMenu(page, lang, "Open email templates");
+      await expect(page.getByRole("dialog", { name: say(lang, "Email templates") })).toBeVisible();
+    },
+  },
+  {
+    name: "Chat, Tools library with a long connector name",
+    path: "/chat",
+    open: async (page, lang) => {
+      await composerReady(page);
+      await page.getByRole("button", { name: say(lang, "Tools"), exact: true }).click();
+      await page.getByRole("button", { name: say(lang, "Open tool library") }).click();
+      const library = page.getByTestId("chat-tools-library");
+      await library.getByTestId("chat-tools-library-row-reporting").getByRole("button").first().click();
+      await expect(library.getByTestId("chat-tools-library-detail")).toBeVisible();
+    },
+  },
+  {
+    name: "Chat, New project",
+    path: "/chat",
+    open: async (page, lang) => {
+      await composerReady(page);
+      await page.getByRole("button", { name: say(lang, "Open sidebar"), exact: true }).click();
+      await page.getByTestId("new-menu-button").click();
+      await page.getByTestId("new-menu-project").click();
+      await expect(page.getByTestId("new-project-dialog")).toBeVisible();
+    },
+  },
+  {
+    name: "Chat, Customize sidebar",
+    path: "/chat",
+    open: async (page, lang) => {
+      await composerReady(page);
+      await page.getByRole("button", { name: say(lang, "Open sidebar"), exact: true }).click();
+      await page.getByTestId("account-menu-button").click();
+      await page.getByTestId("customize-sidebar").click();
+      await expect(page.getByTestId("sidebar-customizer")).toBeVisible();
+    },
+  },
+  {
+    name: "a chat, Patrols & timers",
+    path: "/chat?c=conv-1",
+    open: async (page) => {
+      await openChat(page);
+      await page.getByTestId("composer-more-button").click();
+      await page.getByTestId("composer-more-popover").getByTestId("chat-patrol-button").click();
+      await expect(page.getByTestId("patrols-dialog")).toBeVisible();
+    },
+  },
+  {
+    name: "a chat, Share",
+    path: "/chat?c=conv-1",
+    open: async (page, lang) => {
+      await openChat(page);
+      await page.getByTestId("composer-more-button").click();
+      await page.getByTestId("composer-share-button").click();
+      await expect(page.getByRole("dialog", { name: say(lang, "Share this chat") })).toBeVisible();
+    },
+  },
+  {
+    name: "a chat, Enable Autonomous mode",
+    path: "/chat?c=conv-1",
+    open: async (page) => {
+      await openChat(page);
+      await page.getByTestId("composer-more-button").click();
+      await page.getByTestId("composer-approval-mode-autonomous").click();
+      await expect(page.getByTestId("autonomous-risk-modal")).toBeVisible();
+    },
+  },
+  {
+    name: "a chat, Download chat",
+    path: "/chat",
+    open: async (page, lang) => {
+      await openChatMenu(page, lang, "Download chat…");
+      await expect(page.getByRole("dialog", { name: say(lang, "Download chat") })).toBeVisible();
+    },
+  },
+  {
+    name: "a chat, Save as workflow",
+    path: "/chat",
+    open: async (page, lang) => {
+      await openChatMenu(page, lang, "Save as workflow…");
+      await expect(page.getByRole("dialog", { name: say(lang, "Save as workflow") })).toBeVisible();
+    },
+  },
+  {
+    name: "Background tasks with the New task form",
+    path: "/orchestrator",
+    open: async (page) => {
+      await page.getByTestId("new-task-btn").click({ timeout: 15_000 });
+      await expect(page.locator(".task-modal")).toBeVisible();
+    },
+  },
+  { name: "Analytics", path: "/analytics", open: topBarReady },
+  { name: "Guides", path: "/help", open: (page) => expect(page.getByTestId("guide-card-chat")).toBeVisible({ timeout: 15_000 }) },
+  { name: "Settings", path: "/settings", open: topBarReady },
+  { name: "Settings, Connections", path: "/settings/connections", open: topBarReady },
+  { name: "Settings, Prompts", path: "/settings/prompts", open: topBarReady },
+  { name: "Settings, Personas", path: "/settings/personas", open: topBarReady },
+  { name: "Settings, Memories", path: "/settings/memories", open: topBarReady },
+  { name: "Settings, Team", path: "/settings/team", open: topBarReady },
+  { name: "Admin", path: "/settings/admin", admin: true, open: topBarReady },
+  { name: "Admin, Server", path: "/settings/admin/server", admin: true, open: topBarReady },
+  { name: "Admin, Users", path: "/settings/admin/users", admin: true, open: topBarReady },
+  {
+    name: "Admin, Chats with a chat open",
+    path: "/settings/admin/chats",
+    admin: true,
+    mock: mockAdminChats,
+    open: async (page) => {
+      await page.getByTestId("tile-attention").click({ timeout: 15_000 });
+      await page.getByTestId("admin-chat-row").filter({ hasText: "Weekly client report" }).click();
+      await expect(page.getByTestId("admin-chat-transcript")).toBeVisible();
+    },
+  },
+];
+
+test.describe("heading rows", () => {
+  test.use({ reducedMotion: "reduce", colorScheme: "light" });
+
+  for (const surface of HEADING_SURFACES) {
+    for (const lang of HEADING_LANGUAGES) {
+      test(`${surface.name}, ${lang}: no heading splits a word or is cut short at 320 and 390px`, async ({ page }) => {
+        await mockHeadingPages(page, surface.admin ?? false);
+        await surface.mock?.(page);
+        await page.setViewportSize({ width: HEADING_WIDTHS[0], height: 844 });
+        await page.goto(`${surface.path}${surface.path.includes("?") ? "&" : "?"}lang=${lang}`);
+        await surface.open(page, lang);
+        await page.evaluate(() => document.fonts.ready);
+        // Both are phone widths, so the page keeps its shape (and the dialog
+        // stays open) from one to the other. Polled: a box still settling
+        // after the resize is not counted.
+        for (const width of HEADING_WIDTHS) {
+          await page.setViewportSize({ width, height: 844 });
+          await expect.poll(() => headingProblems(page), { message: `${surface.name} at ${width}px, ${lang}`, timeout: 3_000 }).toEqual([]);
+        }
+        // A page that fell over to the error screen has nothing left to check.
+        await expect(page.getByRole("heading", { name: say(lang, "Something went wrong") })).toHaveCount(0);
+      });
+    }
   }
 });

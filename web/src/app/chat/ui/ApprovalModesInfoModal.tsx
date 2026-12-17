@@ -35,14 +35,16 @@ export function ApprovalModesInfoModal({
       testId="approval-modes-info-modal"
       className="flex max-w-[30rem] flex-col overflow-hidden"
     >
-      <div className="flex items-start gap-3 border-b border-[var(--color-border)] bg-[var(--gradient-surface-panel)] px-5 py-4">
+      <div className="flex flex-wrap items-start gap-3 border-b border-[var(--color-border)] bg-[var(--gradient-surface-panel)] px-5 py-4">
         <span
           aria-hidden="true"
           className="flex size-9 shrink-0 items-center justify-center rounded-[var(--radius-md)] border border-[var(--color-border-strong)] bg-[var(--color-surface-2)] text-[var(--color-primary)]"
         >
           <Icon name="alert-circle" className="size-4" />
         </span>
-        <div className="min-w-0 flex-1">
+        {/* Never narrower than the title's longest word (docs/WEB-UI-RULES.md,
+            "Heading rows"). */}
+        <div className="flex-1">
           <h2
             id={titleId}
             className="m-0 text-base font-semibold text-[var(--color-text-primary)]"

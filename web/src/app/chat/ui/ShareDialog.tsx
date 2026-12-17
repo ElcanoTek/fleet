@@ -610,8 +610,11 @@ export function ShareDialog({
       onDismiss={onClose}
       className="max-w-[29rem] p-5"
     >
-      <div className="mb-3.5 flex items-start justify-between gap-3">
-        <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+      {/* A heading row holding a value (docs/WEB-UI-RULES.md, "Heading
+          rows"): never narrower than the title's longest word, and only a
+          word of the chat's name wider than the whole row breaks. */}
+      <div className="mb-3.5 flex flex-wrap items-start justify-between gap-3">
+        <div className="flex max-w-full flex-1 flex-col gap-1.5">
           <h2 className="m-0 text-[1.0625rem] font-medium leading-[1.3] text-[var(--color-text-primary)] [text-wrap:pretty]">
         {rich("Share {0}", conversation ? `“${conversation.title}”` : tr("this chat"))}
       </h2>

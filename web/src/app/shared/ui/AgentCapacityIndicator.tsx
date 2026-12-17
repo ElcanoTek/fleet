@@ -115,7 +115,7 @@ function CapacityDetails({ reading, tone }: { reading: AgentCapacity; tone: Capa
     <>
       <div className="flex items-center gap-2">
         <span aria-hidden="true" className={cn("size-2 shrink-0 rounded-full", DOT_CLASS[tone])} />
-        <h2 className="min-w-0 flex-1 text-[0.95rem] font-semibold text-[var(--color-text-primary)]">
+        <h2 className="flex-1 text-[0.95rem] font-semibold text-[var(--color-text-primary)]">
           {capacitySummary(reading)}
         </h2>
       </div>

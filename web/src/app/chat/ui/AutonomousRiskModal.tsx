@@ -72,14 +72,16 @@ export function AutonomousRiskModal({
       className="flex max-w-[32rem] flex-col overflow-hidden"
     >
       <div>
-        <div className="flex items-start gap-3 border-b border-[var(--color-border)] bg-[var(--gradient-surface-panel)] px-5 py-4">
+        <div className="flex flex-wrap items-start gap-3 border-b border-[var(--color-border)] bg-[var(--gradient-surface-panel)] px-5 py-4">
           <span
             aria-hidden="true"
             className="flex size-9 shrink-0 items-center justify-center rounded-[var(--radius-md)] border border-[var(--color-warning-border)] bg-[var(--color-warning-tint)] text-[var(--color-warning-icon)]"
           >
             <Icon name="zap" className="size-4" />
           </span>
-          <div className="min-w-0 flex-1">
+          {/* Never narrower than the title's longest word (docs/WEB-UI-RULES.md,
+              "Heading rows"). */}
+          <div className="flex-1">
             <h2
               id={titleId}
               className="m-0 text-base font-semibold text-[var(--color-text-primary)]"
