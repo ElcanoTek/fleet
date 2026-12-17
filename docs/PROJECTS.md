@@ -190,10 +190,31 @@ Pinned by `e2e/mocked/projects-rail-scroll.spec.ts` and
 
 ## Export / audit
 
-`GET /projects/{id}/export` (owner or admin — it carries every member's
-conversation ids) returns the full project config plus runtime-state
-references (shared memories verbatim + member conversation ids) as one JSON
-document — auditable without any client content entering fleet core.
+`GET /projects/{id}/export` (the owner, or an admin for a team-shared
+project — it carries every member's conversation ids) returns the full
+project config plus runtime-state references (shared memories verbatim +
+member conversation ids) as one JSON document — auditable without any client
+content entering fleet core.
+
+An admin does not have to be a member of the project: like `transfer` and
+`members`, the route is dispatched ahead of the membership gate and checks
+who is asking itself. The owner always exports their own project, personal
+or shared. The admin arm covers **team-shared projects only** (a `team_id`
+set, the same test membership and transfer use): it exists for a team's work
+whose owner has left, while a personal project is its owner's alone and goes
+with the account ([`TEAM-SHARING.md`](TEAM-SHARING.md)). Everyone else (a
+plain member, someone outside the team, an admin asking for another user's
+personal project, an id that names no project) gets the gate's own `404`.
+
+For an admin it is API-only: the **Export first** links sit in the owner's
+delete confirms, and **Settings → Admin → Users**, where an admin transfers a
+departed owner's projects, offers no export; an admin opens
+`GET /api/projects/{id}/export` with their signed-in session. No CLI verb
+calls it. fleet writes no log line or record of who took an export: "audit"
+here means the document it returns. With tracing turned on
+(`FLEET_OTEL_ENDPOINT` set; off by default), the request's server span
+carries its method, path (which names the project id), status and request
+id, not the user.
 
 ## Retention
 

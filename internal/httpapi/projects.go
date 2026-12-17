@@ -166,6 +166,9 @@ func (s *Server) projectByID(w http.ResponseWriter, r *http.Request) {
 		case "members":
 			s.projectMembersByID(w, r, user, id)
 			return
+		case "export": // owner, or an admin on a team-shared project
+			s.projectExport(w, r, user, id)
+			return
 		}
 	}
 
@@ -190,8 +193,6 @@ func (s *Server) projectByID(w http.ResponseWriter, r *http.Request) {
 			s.projectFiles(w, r, p)
 		case "my-state":
 			s.projectMyState(w, r, p)
-		case "export":
-			s.projectExport(w, r, p)
 		default:
 			http.Error(w, "unknown project subresource", http.StatusNotFound)
 		}
@@ -1260,9 +1261,19 @@ func (s *Server) projectMemories(w http.ResponseWriter, r *http.Request, p *stor
 // plus references to its DB runtime state (shared memories verbatim,
 // conversation ids) — auditable/exportable without writing client content
 // into fleet core.
-func (s *Server) projectExport(w http.ResponseWriter, r *http.Request, p *store.Project) {
+//
+// Dispatched BEFORE the membership gate, like transfer and the member list.
+// It sat behind the gate while carrying its own owner-or-admin check, so an
+// admin who is not a member of the project (the usual case) got the gate's
+// 404 and the admin arm below never ran.
+func (s *Server) projectExport(w http.ResponseWriter, r *http.Request, user, projectID string) {
 	if r.Method != http.MethodGet {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	p, err := s.store.GetProject(r.Context(), projectID)
+	if err != nil {
+		writeInternalError(w, r, err)
 		return
 	}
 	// OWNER (or admin) only, like the member list. `conversation_ids` covers
@@ -1272,9 +1283,21 @@ func (s *Server) projectExport(w http.ResponseWriter, r *http.Request, p *store.
 	// nothing (team-view needs the owner's opt-in; the transcript and
 	// workspace routes are owner-scoped), but the export exists for the one
 	// person who can destroy the project, and that is who should have it.
-	user := userFromCtx(r.Context())
-	if !pgtext.SameEmail(p.OwnerEmail, user) && !s.callerIsAdmin(r.Context()) {
-		http.Error(w, "not found", http.StatusNotFound)
+	//
+	// The admin arm covers TEAM-SHARED projects only (team_id set: the same
+	// test MemberOf, transfer and the account-delete refusal use). It exists
+	// for a team's work whose owner has left; a personal project is its
+	// owner's alone and goes with the account (docs/TEAM-SHARING.md), so an
+	// admin asking for someone else's personal project is answered like
+	// anyone else. The owner always exports their own project.
+	//
+	// Everyone else (a plain member, someone outside the team, an admin on
+	// another user's personal project, a missing id) gets the same 404 the
+	// membership gate gives.
+	allowed := p != nil && (pgtext.SameEmail(p.OwnerEmail, user) ||
+		(p.TeamID != "" && s.callerIsAdmin(r.Context())))
+	if !allowed {
+		http.Error(w, "project not found", http.StatusNotFound)
 		return
 	}
 	memories, err := s.store.ListProjectMemories(r.Context(), p.ID)
