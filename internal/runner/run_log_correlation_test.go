@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -71,5 +72,51 @@ func TestReportStatusFailureRecordCarriesRunID(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("no not-started record; log:\n%s", logs.String())
+	}
+}
+
+// A start report that fails for any reason but a lost lease (the database
+// briefly unreachable) leaves the lease this claim's, so the run goes ahead,
+// and the failure's record carries the run's correlation. Only a refused lease
+// ends the run before it starts (endUnstartedRun): ending it on every start
+// report error would drop a run the claim still holds.
+func TestTransientStartReportFailureStillRuns(t *testing.T) {
+	var logs lockedBuffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+
+	store := newTestStore(t)
+	task := seedPending(t, store, 1)[0]
+	var ran atomic.Int32
+	runner := TaskRunnerFunc(func(context.Context, *models.Task) (*models.LogSession, error) {
+		ran.Add(1)
+		return &models.LogSession{ID: "s"}, nil
+	})
+	pool := NewPool(store, runner, Config{MaxConcurrentAgents: 1, PollInterval: time.Hour, LeaseRenewInterval: time.Hour})
+	pool.afterStartReport = func(error) error { return errors.New("connection refused") }
+
+	token := uuid.New()
+	pool.executeTask(context.Background(), task, token, pool.openRunStream(task.ID))
+
+	if ran.Load() != 1 {
+		t.Fatalf("the agent ran %d time(s), want once: a transient start report failure must not end the run", ran.Load())
+	}
+	var found bool
+	for _, line := range strings.Split(logs.String(), "\n") {
+		if !strings.Contains(line, "runner: failed to report running for task") {
+			continue
+		}
+		found = true
+		var rec map[string]any
+		if err := json.Unmarshal([]byte(line), &rec); err != nil {
+			t.Fatalf("record is not JSON: %v: %s", err, line)
+		}
+		if rec["run_id"] != token.String() || rec["task_id"] != task.ID.String() {
+			t.Fatalf("start-report failure record run_id=%v task_id=%v, want %s / %s: %s", rec["run_id"], rec["task_id"], token, task.ID, line)
+		}
+	}
+	if !found {
+		t.Fatalf("no start-report failure record; log:\n%s", logs.String())
 	}
 }

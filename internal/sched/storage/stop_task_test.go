@@ -139,11 +139,12 @@ func TestEveryStopGoesThroughStopTask(t *testing.T) {
 		t.Fatalf("module root %s: %v", root, err)
 	}
 	// Each half of a stop: the methods that define or are its one caller
-	// (package dir → method names), the one file allowed to refer to it from
-	// outside them, and what to do instead.
+	// (package dir → method names); the one reference allowed outside them,
+	// an argument of the call named by via in file; and what to do instead.
 	halves := map[string]struct {
 		defs  map[string][]string
 		file  string
+		via   string
 		fixIt string
 	}{
 		"CancelTaskAtomic": {
@@ -153,6 +154,7 @@ func TestEveryStopGoesThroughStopTask(t *testing.T) {
 		"InterruptRun": {
 			defs:  map[string][]string{filepath.Join(root, "internal", "runner"): {"InterruptRun"}},
 			file:  filepath.Join("cmd", "fleet", "main.go"),
+			via:   "SetRunStopper",
 			fixIt: "stop a task with Storage.StopTask, which cancels the row first; only cmd/fleet registers InterruptRun (SetRunStopper)",
 		},
 	}
@@ -185,8 +187,23 @@ func TestEveryStopGoesThroughStopTask(t *testing.T) {
 			return err
 		}
 		rel, _ := filepath.Rel(root, path)
+		// The references that are an allowed call's arguments. Inspect visits
+		// a call before its arguments, so they are known when reached.
+		allowed := map[*ast.SelectorExpr]bool{}
 		ast.Inspect(file, func(n ast.Node) bool {
 			switch n := n.(type) {
+			case *ast.CallExpr:
+				fun, ok := n.Fun.(*ast.SelectorExpr)
+				if !ok {
+					return true
+				}
+				for _, arg := range n.Args {
+					if ref, ok := arg.(*ast.SelectorExpr); ok {
+						if half, ok := halves[ref.Sel.Name]; ok && half.via != "" && rel == half.file && fun.Sel.Name == half.via {
+							allowed[ref] = true
+						}
+					}
+				}
 			case *ast.FuncDecl:
 				for _, half := range halves {
 					for _, name := range half.defs[filepath.Dir(path)] {
@@ -196,7 +213,7 @@ func TestEveryStopGoesThroughStopTask(t *testing.T) {
 					}
 				}
 			case *ast.SelectorExpr:
-				if half, ok := halves[n.Sel.Name]; ok && rel != half.file {
+				if half, ok := halves[n.Sel.Name]; ok && !allowed[n] {
 					found = append(found, rel+":"+strings.TrimPrefix(fset.Position(n.Pos()).String(), path+":")+" refers to "+n.Sel.Name+": "+half.fixIt)
 				}
 			}

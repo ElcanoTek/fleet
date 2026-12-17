@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/ElcanoTek/fleet/internal/sched/models"
+	"github.com/ElcanoTek/fleet/internal/tools"
 )
 
 // A run whose row stops being its claim's between the claim's commit and the
@@ -141,5 +142,38 @@ func TestRunWhoseRowWasTakenBeforeItStartedNeverRuns(t *testing.T) {
 				t.Errorf("transcript = %q, want it to say %q", transcript.String(), tc.log)
 			}
 		})
+	}
+}
+
+// A run's markers (a stop, an ask pause, a wake park) are keyed by task, so
+// they are a run's only while the pool's active entry carries that run's claim
+// token (#581). A stale run (its lease recovered, the task re-claimed under a
+// new token) must leave them to the fresh claim's run, or the stale run ends
+// "stopped" or parked in its place and the run they were meant for loses them.
+func TestRunMarkersAreTakenOnlyByTheClaimThatHoldsTheTask(t *testing.T) {
+	t.Parallel()
+
+	taskID, stale, fresh := uuid.New(), uuid.New(), uuid.New()
+	pool := &Pool{
+		active:         map[uuid.UUID]activeRun{taskID: {token: fresh}},
+		stopRequested:  map[uuid.UUID]string{taskID: "alice"},
+		pauseRequested: map[uuid.UUID]string{taskID: "which environment?"},
+		wakeRequested:  map[uuid.UUID]tools.WakeSpec{taskID: {Note: "later"}},
+	}
+
+	if m := pool.takeRunMarkers(taskID, stale); m.stopped || m.paused || m.wakeParked {
+		t.Fatalf("a stale claim took the fresh claim's markers: %+v", m)
+	}
+	m := pool.takeRunMarkers(taskID, fresh)
+	if !m.stopped || m.stoppedBy != "alice" || !m.paused || m.pauseQuestion != "which environment?" || !m.wakeParked || m.wake.Note != "later" {
+		t.Fatalf("the claim holding the task got %+v, want all three markers", m)
+	}
+	if m := pool.takeRunMarkers(taskID, fresh); m.stopped || m.paused || m.wakeParked {
+		t.Fatalf("the markers were taken twice: %+v", m)
+	}
+	delete(pool.active, taskID)
+	pool.stopRequested[taskID] = "bob"
+	if m := pool.takeRunMarkers(taskID, fresh); m.stopped {
+		t.Fatal("a claim no longer in active took a stop marker")
 	}
 }

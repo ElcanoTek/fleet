@@ -308,6 +308,10 @@ type Pool struct {
 	// claim's commit and the run's entry in active, the window in which a
 	// stop's InterruptRun cannot reach the run yet. Production leaves it nil.
 	afterClaim func(*models.Task, uuid.UUID)
+	// afterStartReport is a package-private test seam: it sees the run-start
+	// report's error and returns the one executeTask acts on. Production
+	// leaves it nil.
+	afterStartReport func(err error) error
 
 	// afterOutcomeAttempt is a package-private test seam: it sees each outcome
 	// write attempt's error (nil when the write landed) and returns the error
@@ -730,6 +734,9 @@ func (p *Pool) tryClaim(ctx, taskCtx context.Context) {
 			return
 		}
 
+		if p.afterClaim != nil {
+			p.afterClaim(task, token)
+		}
 		// Per-claim lease token: a goroutine whose lease was recovered must not
 		// clobber a fresh claim's state. It is both the active-map generation and
 		// the persisted lease owner.
@@ -739,9 +746,6 @@ func (p *Pool) tryClaim(ctx, taskCtx context.Context) {
 		// lease-lost paths (#1116) can attribute their cancellation; the plain
 		// cancel wrapper keeps the historical context.Canceled cause for
 		// stop/ask/wake and the exit-path release.
-		if p.afterClaim != nil {
-			p.afterClaim(task, token)
-		}
 		runTaskCtx, cancelTaskCause := context.WithCancelCause(taskCtx)
 		cancelTask := func() { cancelTaskCause(nil) }
 		p.mu.Lock()
@@ -909,13 +913,20 @@ func (p *Pool) executeTask(taskCtx context.Context, task *models.Task, token uui
 	})
 
 	// Report running (sets StartedAt + renews lease).
-	if _, err := p.reportStatus(context.WithoutCancel(taskCtx), task.ID, token, models.TaskStatusRunning, "Starting task execution"); err != nil {
+	_, err := p.reportStatus(context.WithoutCancel(taskCtx), task.ID, token, models.TaskStatusRunning, "Starting task execution")
+	if p.afterStartReport != nil {
+		err = p.afterStartReport(err)
+	}
+	if err != nil {
 		if errors.Is(err, storage.ErrTaskLeaseNotHeld) {
 			// The row is no longer this claim's: nothing of the run may
 			// happen (endUnstartedRun).
-			runSpanErr = p.endUnstartedRun(taskCtx, task, run, start)
+			runSpanErr = p.endUnstartedRun(taskCtx, task, token, run, start)
 			return
 		}
+		// Any other failure (the database briefly unreachable) leaves the
+		// lease this claim's: the run goes ahead, and its renewals and
+		// outcome write are fenced as usual.
 		logging.From(taskCtx).Error("runner: failed to report running for task", "task_id", task.ID, "err", err)
 	}
 	// Resumed-after-ask (#510): the run injects the pending Q&A from the
@@ -934,14 +945,10 @@ func (p *Pool) executeTask(taskCtx context.Context, task *models.Task, token uui
 	// (#1105; it used to return nil, which mislabeled the stop as success), and
 	// only the marker can attribute that generic cancel to "stopped by <who>"
 	// instead of routing it through the failure machinery.
-	p.mu.Lock()
-	stoppedBy, wasStopped := p.stopRequested[task.ID]
-	delete(p.stopRequested, task.ID)
-	pauseQuestion, wasPaused := p.pauseRequested[task.ID]
-	delete(p.pauseRequested, task.ID)
-	wakeSpec, wasWakeParked := p.wakeRequested[task.ID]
-	delete(p.wakeRequested, task.ID)
-	p.mu.Unlock()
+	markers := p.takeRunMarkers(task.ID, token)
+	stoppedBy, wasStopped := markers.stoppedBy, markers.stopped
+	pauseQuestion, wasPaused := markers.pauseQuestion, markers.paused
+	wakeSpec, wasWakeParked := markers.wake, markers.wakeParked
 	// A wake park shares the ask pause's outcome shape for classification:
 	// not a terminal success (no structured commit), not a failure to report.
 	parked := wasPaused || wasWakeParked
@@ -1171,19 +1178,21 @@ func (p *Pool) finishLeaseLost(ctx context.Context, task *models.Task, session *
 // row read cancelled. So the run ends stopped, attributed to who stopped it:
 // from InterruptRun's marker when the stop came after the run was tracked, else
 // from the cancel's record (storage.StoppedBy). A row that is not cancelled was
-// taken by lease recovery, and the run ends as a lost lease.
-func (p *Pool) endUnstartedRun(ctx context.Context, task *models.Task, run *runStream, start time.Time) error {
+// taken by lease recovery, and the run ends as a lost lease. A row that cannot
+// be read tells neither, so the transcript says only that the run did not
+// start.
+func (p *Pool) endUnstartedRun(ctx context.Context, task *models.Task, token uuid.UUID, run *runStream, start time.Time) error {
 	logging.From(ctx).Warn("runner: the task is no longer this run's (stopped or recovered before it started); not running it", "task_id", task.ID)
-	p.mu.Lock()
-	stoppedBy, stopped := p.stopRequested[task.ID]
-	delete(p.stopRequested, task.ID)
-	p.mu.Unlock()
+	markers := p.takeRunMarkers(task.ID, token)
+	stoppedBy, stopped := markers.stoppedBy, markers.stopped
 	if !stopped {
 		row, err := p.store.GetTaskWithContext(context.WithoutCancel(ctx), task.ID)
-		if err != nil {
+		switch {
+		case err != nil || row == nil:
 			logging.From(ctx).Warn("runner: could not read a task whose run lost its lease before it started", "task_id", task.ID, "err", err)
-		}
-		if row != nil && row.Status == models.TaskStatusCancelled {
+			p.submitLog(ctx, task, nil, "Task run not started: the task is no longer this run's")
+			return errTaskLeaseLost
+		case row.Status == models.TaskStatusCancelled:
 			stopped, stoppedBy = true, "operator"
 			if row.Result != nil {
 				if who, ok := storage.StoppedBy(*row.Result); ok {
@@ -1199,6 +1208,39 @@ func (p *Pool) endUnstartedRun(ctx context.Context, task *models.Task, run *runS
 	}
 	p.finishLeaseLost(ctx, task, nil, start)
 	return errTaskLeaseLost
+}
+
+// runMarkers are what was recorded for a run while it ran: an operator stop
+// (InterruptRun, #508), an ask pause (#510) or a wake park.
+type runMarkers struct {
+	stoppedBy     string
+	stopped       bool
+	pauseQuestion string
+	paused        bool
+	wake          tools.WakeSpec
+	wakeParked    bool
+}
+
+// takeRunMarkers consumes this claim's run markers. They are keyed by task, so
+// they are this claim's only while the active entry still carries this claim's
+// token (#581), as the cleanup defer and endRunStream also check: after lease
+// recovery and a re-claim they belong to the fresh claim's run, and a stale run
+// that consumed them would end "stopped" (or parked) in that run's place while
+// the run they were meant for lost them.
+func (p *Pool) takeRunMarkers(taskID, token uuid.UUID) runMarkers {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	var m runMarkers
+	if cur, ok := p.active[taskID]; !ok || cur.token != token {
+		return m
+	}
+	m.stoppedBy, m.stopped = p.stopRequested[taskID]
+	m.pauseQuestion, m.paused = p.pauseRequested[taskID]
+	m.wake, m.wakeParked = p.wakeRequested[taskID]
+	delete(p.stopRequested, taskID)
+	delete(p.pauseRequested, taskID)
+	delete(p.wakeRequested, taskID)
+	return m
 }
 
 // finishSuccess commits the successful terminal transition: it persists the
