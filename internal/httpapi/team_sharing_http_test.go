@@ -572,6 +572,79 @@ func TestProjectMembersEndpoint(t *testing.T) {
 	}
 }
 
+// GET /projects/{id}/impact feeds the owner's delete and make-personal
+// confirms, so it answers who may see those confirms: the owner, and an admin
+// as for export and the member list. A plain member gets the same 404 a
+// stranger gets — the counts say how many chats every colleague has filed in
+// the project, which no other project surface tells a member.
+func TestProjectImpactOwnerOrAdmin(t *testing.T) {
+	t.Parallel()
+
+	f := newTeamHTTPFixture(t)
+	// A chat of Bob's in the project, so the counts include a colleague.
+	bobs, err := f.st.CreateConversation(f.ctx, "bob@x.com", "Bob's study", "victoria", "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.st.SetConversationProject(f.ctx, "bob@x.com", bobs.ID, f.project.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	impactAs := func(ctx func(context.Context) context.Context, projectID string) *httptest.ResponseRecorder {
+		t.Helper()
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest("GET", "/projects/"+projectID+"/impact", nil)
+		req = req.WithContext(ctx(req.Context()))
+		f.srv.projectByID(w, req)
+		return w
+	}
+	as := func(email string) func(context.Context) context.Context {
+		return func(ctx context.Context) context.Context { return asUser(ctx, email) }
+	}
+	asAdmin := func(email string) func(context.Context) context.Context {
+		return func(ctx context.Context) context.Context { return asUserRole(ctx, email, store.RoleAdmin) }
+	}
+	wantCounts := func(who string, w *httptest.ResponseRecorder) {
+		t.Helper()
+		if w.Code != 200 {
+			t.Fatalf("%s: status %d body %s", who, w.Code, w.Body.String())
+		}
+		var impact store.ProjectImpact
+		if err := json.Unmarshal(w.Body.Bytes(), &impact); err != nil {
+			t.Fatalf("%s: json: %v", who, err)
+		}
+		if impact.Chats != 2 || impact.Members != 2 || impact.ChatsFromTeammates != 1 || impact.TeammatesWithChats != 1 {
+			t.Errorf("%s: impact = %+v, want 2 chats from 2 people, 1 from a teammate", who, impact)
+		}
+	}
+
+	wantCounts("owner", impactAs(as("alice@x.com"), f.project.ID))
+
+	// A member is answered exactly like a stranger: same status, same body.
+	member := impactAs(as("bob@x.com"), f.project.ID)
+	stranger := impactAs(as("zoe@x.com"), f.project.ID)
+	if member.Code != 404 {
+		t.Errorf("plain member: status %d body %s, want 404", member.Code, member.Body.String())
+	}
+	if stranger.Code != 404 {
+		t.Errorf("non-member: status %d body %s, want 404", stranger.Code, stranger.Body.String())
+	}
+	if member.Body.String() != stranger.Body.String() {
+		t.Errorf("member body %q differs from non-member body %q", member.Body.String(), stranger.Body.String())
+	}
+	if missing := impactAs(as("bob@x.com"), "no-such-project"); missing.Code != 404 || missing.Body.String() != member.Body.String() {
+		t.Errorf("missing project: status %d body %q, want the member's 404", missing.Code, missing.Body.String())
+	}
+
+	// An admin reads it whether or not they are in the project's team: one in
+	// no team and owning nothing, and Bob holding the admin role.
+	wantCounts("admin outside the team", impactAs(asAdmin("root@x.com"), f.project.ID))
+	wantCounts("admin member", impactAs(asAdmin("bob@x.com"), f.project.ID))
+	if w := impactAs(asAdmin("root@x.com"), "no-such-project"); w.Code != 404 {
+		t.Errorf("admin, missing project: status %d, want 404", w.Code)
+	}
+}
+
 // Deleting an account that still owns a team-shared project is refused with a
 // 409 that NAMES the projects — the admin's next step is a transfer, not a
 // support ticket. Before this the delete succeeded and took the team's project

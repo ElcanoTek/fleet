@@ -197,7 +197,8 @@ the gap — they deleted filed chats, which made the UI's "chats in a project
 don't expire" false; fixed with `project_id IS NULL`, covered by
 `internal/store/team_sharing_test.go:TestBulkDeleteSkipsProjectChats`.)
 Deleting a project detaches its chats, which drops them back into Temporary —
-so the delete confirm says so, and quotes the counts.
+so the delete confirm says so, and quotes the counts (`GET /projects/{id}/impact`,
+owner or admin like the export; a plain member gets `404`).
 
 ## Honest scope (deferred)
 
