@@ -74,10 +74,13 @@ Never edit `docs/openapi.yaml` or `web/src/api/generated/` by hand.
 `TestOpenAPIGenerated` (in `make test` and the `go` CI job) and the
 `contracts` CI job both fail on any difference.
 
-The chat server's routes (`internal/httpapi`) have no catalog yet, and the
-browser reaches them through the gateway's own routes
-(`internal/webui/routes.go`), each of which forwards only the query
-parameters it names. A chat handler that reads a new query parameter fails
+The chat server's routes (`internal/httpapi`) have no catalog yet. The
+browser reaches them through the gateway's own routes in `internal/webui`
+(the table in `routes.go`, and the routes in `streams.go`, `files.go` and
+`models.go`). Each of those builds the upstream request itself and decides
+which query parameters reach the chat server: most forward none, some
+forward only the parameters they name, and a few forward the browser's query
+unchanged. A chat handler that reads a new query parameter fails
 `TestChatGatewayForwardsTheQueryItsHandlersRead` (`cmd/fleet`) until
 `chatQueryReads` there names the browser routes that reach the handler,
 which must then forward the parameter, or the reason none does.

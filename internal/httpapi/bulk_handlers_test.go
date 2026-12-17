@@ -145,6 +145,89 @@ func TestBulkDelete_AllMatching(t *testing.T) {
 	}
 }
 
+// TestBulkDelete_AllMatchingTakesEveryLabel: the all_matching delete takes
+// the list's label filter. Every label= counts and a chat must carry them
+// all, and an empty label= is dropped, not read as "no filter". The delete
+// used to read only the first label=, so ?label=a&label=b removed every chat
+// carrying a, and ?label=&label=zz removed every chat the unfiltered mode
+// matches.
+func TestBulkDelete_AllMatchingTakesEveryLabel(t *testing.T) {
+	t.Parallel()
+
+	s := serverFixture(t)
+	h := s.Routes()
+	st := s.concreteStore(t)
+	seedUser(t, st, "u@x.com")
+	ctx := context.Background()
+	mk := func(labels ...string) string {
+		c, err := st.CreateConversation(ctx, "u@x.com", "", "victoria", "", false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(labels) > 0 {
+			if _, err := st.BulkPatch(ctx, "u@x.com", []string{c.ID}, nil, labels); err != nil {
+				t.Fatalf("seed labels: %v", err)
+			}
+		}
+		return c.ID
+	}
+	onlyA, both, onlyB, zz, none := mk("a"), mk("a", "b"), mk("b"), mk("zz"), mk()
+	exists := func(id string) bool {
+		return do(t, h, http.MethodGet, "/conversations/"+id, nil, "u@x.com").Code == http.StatusOK
+	}
+	deleteMatching := func(query string) float64 {
+		t.Helper()
+		w := do(t, h, http.MethodDelete, "/conversations?"+query,
+			map[string]any{"all_matching": true, "confirm": true}, "u@x.com")
+		if w.Code != http.StatusOK {
+			t.Fatalf("DELETE ?%s: status %d: %s", query, w.Code, w.Body.String())
+		}
+		var resp map[string]any
+		_ = json.Unmarshal(w.Body.Bytes(), &resp)
+		deleted, _ := resp["deleted"].(float64)
+		return deleted
+	}
+
+	// The list and the delete read the same filter: what ?label=&label=a
+	// lists is the chats carrying a.
+	w := do(t, h, http.MethodGet, "/conversations?label=&label=a", nil, "u@x.com")
+	var list struct {
+		Conversations []struct {
+			ID string `json:"id"`
+		} `json:"conversations"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &list); err != nil || w.Code != http.StatusOK {
+		t.Fatalf("GET ?label=&label=a: %d %s", w.Code, w.Body.String())
+	}
+	if len(list.Conversations) != 2 {
+		t.Errorf("GET ?label=&label=a listed %d chats, want the 2 carrying a", len(list.Conversations))
+	}
+
+	if n := deleteMatching("label=a&label=b"); n != 1 {
+		t.Errorf("?label=a&label=b deleted %v, want 1 (only the chat carrying both)", n)
+	}
+	if exists(both) {
+		t.Error("the chat carrying a and b survived ?label=a&label=b")
+	}
+	for _, id := range []string{onlyA, onlyB, zz, none} {
+		if !exists(id) {
+			t.Errorf("?label=a&label=b deleted %s, which does not carry both", id)
+		}
+	}
+
+	if n := deleteMatching("label=&label=zz"); n != 1 {
+		t.Errorf("?label=&label=zz deleted %v, want 1 (only the chat carrying zz)", n)
+	}
+	if exists(zz) {
+		t.Error("the chat carrying zz survived ?label=&label=zz")
+	}
+	for _, id := range []string{onlyA, onlyB, none} {
+		if !exists(id) {
+			t.Errorf("?label=&label=zz deleted %s, which does not carry zz", id)
+		}
+	}
+}
+
 // TestBulkPatch_AppliesChanges proves PATCH /conversations/bulk writes the
 // supplied fields to every ID and returns {"updated": N}.
 func TestBulkPatch_AppliesChanges(t *testing.T) {

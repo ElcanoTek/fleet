@@ -276,6 +276,49 @@ func TestDeleteAllMatching_Label(t *testing.T) {
 	}
 }
 
+// TestDeleteAllMatching_EveryLabel: with more than one label the filter is
+// the list's (ListFilter): only a chat carrying every label matches, in both
+// delete modes.
+func TestDeleteAllMatching_EveryLabel(t *testing.T) {
+	t.Parallel()
+	for _, soft := range []bool{false, true} {
+		t.Run(fmt.Sprintf("soft=%v", soft), func(t *testing.T) {
+			t.Parallel()
+			s := newTestStore(t)
+			s.SetSoftDelete(soft)
+			seedAccount(t, s, "u@x.com")
+			ctx := context.Background()
+			mk := func(labels []string) string {
+				c, err := s.CreateConversation(ctx, "u@x.com", "", "victoria", "", false)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := s.db.ExecContext(ctx, `UPDATE conversations SET labels = $1 WHERE id = $2`, labels, c.ID); err != nil {
+					t.Fatal(err)
+				}
+				return c.ID
+			}
+			onlyA, both, onlyB, none := mk([]string{"a"}), mk([]string{"b", "a"}), mk([]string{"b"}), mk([]string{})
+
+			n, err := deleteAllMatching(ctx, s, "u@x.com", "a", "b")
+			if err != nil {
+				t.Fatalf("DeleteAllMatching: %v", err)
+			}
+			if n != 1 {
+				t.Errorf("deleted = %d, want 1 (only the chat carrying both labels)", n)
+			}
+			if g, _ := s.Get(ctx, "u@x.com", both); g != nil {
+				t.Errorf("the chat carrying both labels survived")
+			}
+			for _, id := range []string{onlyA, onlyB, none} {
+				if g, _ := s.Get(ctx, "u@x.com", id); g == nil {
+					t.Errorf("conversation %s, which does not carry both labels, was deleted", id)
+				}
+			}
+		})
+	}
+}
+
 // deleteAllUnpinned runs "Delete temporary chats" as the HTTP layer does,
 // reading the set and then deleting it, and returns how many it deleted.
 func deleteAllUnpinned(ctx context.Context, s *Store, user string) (int, error) {
@@ -288,12 +331,12 @@ func deleteAllUnpinned(ctx context.Context, s *Store, user string) (int, error) 
 }
 
 // deleteAllMatching is deleteAllUnpinned for the all_matching bulk delete.
-func deleteAllMatching(ctx context.Context, s *Store, user, label string) (int, error) {
-	ids, err := s.MatchingConversationIDs(ctx, user, label)
+func deleteAllMatching(ctx context.Context, s *Store, user string, labels ...string) (int, error) {
+	ids, err := s.MatchingConversationIDs(ctx, user, labels)
 	if err != nil {
 		return 0, err
 	}
-	deleted, err := s.DeleteAllMatching(ctx, user, label, ids)
+	deleted, err := s.DeleteAllMatching(ctx, user, labels, ids)
 	return len(deleted), err
 }
 
@@ -326,7 +369,7 @@ func TestFilteredBulkDeletesTakeOnlyTheSetTheyRead(t *testing.T) {
 					var ids []string
 					var err error
 					if matching {
-						ids, err = s.MatchingConversationIDs(ctx, user, "")
+						ids, err = s.MatchingConversationIDs(ctx, user, nil)
 					} else {
 						ids, err = s.TemporaryConversationIDs(ctx, user)
 					}
@@ -339,7 +382,7 @@ func TestFilteredBulkDeletesTakeOnlyTheSetTheyRead(t *testing.T) {
 					var out []string
 					var err error
 					if matching {
-						out, err = s.DeleteAllMatching(ctx, user, "", ids)
+						out, err = s.DeleteAllMatching(ctx, user, nil, ids)
 					} else {
 						out, err = s.DeleteAllUnpinned(ctx, user, ids)
 					}

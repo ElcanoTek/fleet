@@ -70,9 +70,9 @@ func (o *deleteOrderStore) DeleteAllUnpinned(ctx context.Context, user string, i
 	return o.chatStore.DeleteAllUnpinned(ctx, user, ids)
 }
 
-func (o *deleteOrderStore) DeleteAllMatching(ctx context.Context, user, label string, ids []string) ([]string, error) {
+func (o *deleteOrderStore) DeleteAllMatching(ctx context.Context, user string, labels, ids []string) ([]string, error) {
 	o.record("delete")
-	return o.chatStore.DeleteAllMatching(ctx, user, label, ids)
+	return o.chatStore.DeleteAllMatching(ctx, user, labels, ids)
 }
 
 // TestDeleteStopsTheChatsTurnBeforeItsRowsGo is QA #2102's finding: a chat
@@ -371,9 +371,9 @@ func (c *cancelRequestOnDeleteStore) DeleteAllUnpinned(ctx context.Context, user
 	return c.chatStore.DeleteAllUnpinned(ctx, user, ids)
 }
 
-func (c *cancelRequestOnDeleteStore) DeleteAllMatching(ctx context.Context, user, label string, ids []string) ([]string, error) {
+func (c *cancelRequestOnDeleteStore) DeleteAllMatching(ctx context.Context, user string, labels, ids []string) ([]string, error) {
 	c.cancel()
-	return c.chatStore.DeleteAllMatching(ctx, user, label, ids)
+	return c.chatStore.DeleteAllMatching(ctx, user, labels, ids)
 }
 
 // TestADeleteWhoseRequestEndsEarlyLeavesOtherChatsAlone: a delete runs to
@@ -776,8 +776,8 @@ func (o *ownerChangeStore) OwnsConversations(ctx context.Context, user string, i
 	return ok, err
 }
 
-func (o *ownerChangeStore) MatchingConversationIDs(ctx context.Context, user, label string) ([]string, error) {
-	ids, err := o.chatStore.MatchingConversationIDs(ctx, user, label)
+func (o *ownerChangeStore) MatchingConversationIDs(ctx context.Context, user string, labels []string) ([]string, error) {
+	ids, err := o.chatStore.MatchingConversationIDs(ctx, user, labels)
 	runOnce(&o.firstReadDone, o.afterFirstRead)
 	return ids, err
 }

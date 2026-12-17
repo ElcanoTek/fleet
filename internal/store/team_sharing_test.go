@@ -425,7 +425,7 @@ func TestBulkDeleteSkipsProjectChats(t *testing.T) {
 			if err := f.s.SetConversationProject(f.ctx, "alice@x.com", filed2.ID, f.project.ID); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := deleteAllMatching(f.ctx, f.s, "alice@x.com", ""); err != nil {
+			if _, err := deleteAllMatching(f.ctx, f.s, "alice@x.com"); err != nil {
 				t.Fatalf("DeleteAllMatching: %v", err)
 			}
 			if got, _ := f.s.Get(f.ctx, "alice@x.com", filed2.ID); got == nil {

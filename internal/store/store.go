@@ -1873,29 +1873,29 @@ func (s *Store) DeleteByIDs(ctx context.Context, userEmail string, ids []string)
 }
 
 // MatchingConversationIDs lists the user's unpinned live conversations
-// outside a project that carry label ("" for any): what DeleteAllMatching
-// deletes.
-func (s *Store) MatchingConversationIDs(ctx context.Context, userEmail, label string) ([]string, error) {
+// outside a project that carry every one of labels (none: any): what
+// DeleteAllMatching deletes. labels has the list's semantics (ListFilter).
+func (s *Store) MatchingConversationIDs(ctx context.Context, userEmail string, labels []string) ([]string, error) {
 	return s.queryConversationIDs(ctx,
 		`SELECT id FROM conversations
 		 WHERE user_email = $1 AND pinned = FALSE AND deleted_at IS NULL AND project_id IS NULL
-		   AND ($2 = '' OR $2 = ANY(labels))`,
-		userEmail, label)
+		   AND ($2::text[] IS NULL OR labels @> $2::text[])`,
+		userEmail, labelsFilterArg(labels))
 }
 
 // DeleteAllMatching removes (or, in soft-delete mode, tombstones) the user's
-// unpinned conversations carrying the optional label among ids, the set
-// MatchingConversationIDs read, and returns the ids it removed. An empty
-// label is "no label filter".
+// unpinned conversations carrying every one of labels among ids, the set
+// MatchingConversationIDs read, and returns the ids it removed. No labels is
+// "no label filter".
 //
-// The filter is bound as a parameter with an `$n = ”` short-circuit so no SQL is
-// concatenated from the input (defense against injection-by-clause).
+// The filter is bound as a parameter with an `$n IS NULL` short-circuit so no
+// SQL is concatenated from the input (defense against injection-by-clause).
 //
 // Project conversations are exempt, for the same reason DeleteAllUnpinned
 // exempts them: filing is a "keep" state, and a project chat is not in the
 // list this action clears. Deleting a specific project chat stays possible —
 // through the targeted DeleteByIDs, which the user reaches by selecting it.
-func (s *Store) DeleteAllMatching(ctx context.Context, userEmail, label string, ids []string) ([]string, error) {
+func (s *Store) DeleteAllMatching(ctx context.Context, userEmail string, labels, ids []string) ([]string, error) {
 	if len(ids) == 0 {
 		return nil, nil
 	}
@@ -1903,16 +1903,25 @@ func (s *Store) DeleteAllMatching(ctx context.Context, userEmail, label string, 
 		return s.queryConversationIDs(ctx,
 			`UPDATE conversations SET deleted_at = NOW(), updated_at = $1
 			 WHERE user_email = $2 AND id = ANY($4) AND pinned = FALSE AND deleted_at IS NULL AND project_id IS NULL
-			   AND ($3 = '' OR $3 = ANY(labels))
+			   AND ($3::text[] IS NULL OR labels @> $3::text[])
 			 RETURNING id`,
-			time.Now().Unix(), userEmail, label, ids)
+			time.Now().Unix(), userEmail, labelsFilterArg(labels), ids)
 	}
 	return s.queryConversationIDs(ctx,
 		`DELETE FROM conversations
 		 WHERE user_email = $1 AND id = ANY($3) AND pinned = FALSE AND deleted_at IS NULL AND project_id IS NULL
-		   AND ($2 = '' OR $2 = ANY(labels))
+		   AND ($2::text[] IS NULL OR labels @> $2::text[])
 		 RETURNING id`,
-		userEmail, label, ids)
+		userEmail, labelsFilterArg(labels), ids)
+}
+
+// labelsFilterArg binds a label filter: NULL for none (every row passes),
+// else the labels a row must all carry (array containment).
+func labelsFilterArg(labels []string) any {
+	if len(labels) == 0 {
+		return nil
+	}
+	return labels
 }
 
 // BulkPatch applies the supplied mutations to the conversations identified by
@@ -1982,10 +1991,6 @@ func (s *Store) ListFiltered(ctx context.Context, userEmail string, f ListFilter
 	// DeleteAllMatching) — no string concatenation, so every value is bound and
 	// the query plan is stable. $2 picks the active/archived partition; $3 (NULL =
 	// no label filter) does AND-containment.
-	var labelsArg any
-	if len(f.Labels) > 0 {
-		labelsArg = f.Labels
-	}
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT `+conversationColumns+`
 		 FROM conversations
@@ -1993,7 +1998,7 @@ func (s *Store) ListFiltered(ctx context.Context, userEmail string, f ListFilter
 		   AND (CASE WHEN $2 THEN archived_at IS NOT NULL ELSE archived_at IS NULL END)
 		   AND ($3::text[] IS NULL OR labels @> $3::text[])
 		 ORDER BY pinned DESC, updated_at DESC, id DESC`,
-		userEmail, f.ArchivedOnly, labelsArg,
+		userEmail, f.ArchivedOnly, labelsFilterArg(f.Labels),
 	)
 	if err != nil {
 		return nil, err

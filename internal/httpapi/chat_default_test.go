@@ -885,10 +885,10 @@ func (s *fakeChatStore) OwnedConversationIDs(_ context.Context, _ string, ids []
 func (s *fakeChatStore) DeleteByIDs(_ context.Context, _ string, ids []string) (int, error) {
 	return len(ids), nil
 }
-func (s *fakeChatStore) MatchingConversationIDs(context.Context, string, string) ([]string, error) {
+func (s *fakeChatStore) MatchingConversationIDs(context.Context, string, []string) ([]string, error) {
 	return nil, nil
 }
-func (s *fakeChatStore) DeleteAllMatching(context.Context, string, string, []string) ([]string, error) {
+func (s *fakeChatStore) DeleteAllMatching(context.Context, string, []string, []string) ([]string, error) {
 	return nil, nil
 }
 func (s *fakeChatStore) TemporaryConversationIDs(context.Context, string) ([]string, error) {

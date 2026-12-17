@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -140,7 +141,7 @@ func (s *Server) handleListConversations(w http.ResponseWriter, r *http.Request,
 	}
 	list, err := s.store.ListFiltered(r.Context(), user, store.ListFilter{
 		ArchivedOnly: q.Get("archived") == "true",
-		Labels:       q["label"],
+		Labels:       labelFilter(q),
 	})
 	if err != nil {
 		writeInternalError(w, r, err)
@@ -159,6 +160,20 @@ func (s *Server) handleListConversations(w http.ResponseWriter, r *http.Request,
 	writeJSON(w, r, map[string]any{"conversations": list})
 }
 
+// labelFilter is the ?label= filter of the chat list and of the all_matching
+// bulk delete (#258, #279): every label= value, empty ones dropped. A chat
+// must carry every label named; none named is no filter. Both read it here
+// so the delete removes exactly the chats the same filter lists.
+func labelFilter(q url.Values) []string {
+	var labels []string
+	for _, l := range q["label"] {
+		if l != "" {
+			labels = append(labels, l)
+		}
+	}
+	return labels
+}
+
 func (s *Server) listOrCreateConversations(w http.ResponseWriter, r *http.Request) {
 	user := userFromCtx(r.Context())
 	switch r.Method {
@@ -172,9 +187,11 @@ func (s *Server) listOrCreateConversations(w http.ResponseWriter, r *http.Reques
 		//     aborts the whole request with 403 and deletes nothing.
 		//
 		//   • all_matching: { "all_matching": true, "confirm": true }
-		//     with an optional ?label= query filter. Requires confirm:true so
-		//     an accidental bulk wipe can't fire. With no filter this
-		//     replicates the legacy "nuke all unpinned" behavior.
+		//     with an optional ?label= query filter, which is the list's:
+		//     repeatable, and a chat must carry every label named
+		//     (labelFilter). Requires confirm:true so an accidental bulk
+		//     wipe can't fire. With no filter this replicates the legacy
+		//     "nuke all unpinned" behavior.
 		//
 		// A request with neither conversation_ids nor all_matching falls
 		// back to the legacy DeleteAllUnpinned path (back-compat for older
@@ -214,14 +231,14 @@ func (s *Server) listOrCreateConversations(w http.ResponseWriter, r *http.Reques
 				return
 			}
 			priorIDs := s.activeMultiplayerAndPendingConvIDsBestEffort(r.Context())
-			label := r.URL.Query().Get("label")
-			ids, err := s.store.MatchingConversationIDs(r.Context(), user, label)
+			labels := labelFilter(r.URL.Query())
+			ids, err := s.store.MatchingConversationIDs(r.Context(), user, labels)
 			if err != nil {
 				writeInternalError(w, r, err)
 				return
 			}
 			deleted, err := s.deleteOwnConversations(r.Context(), user, ids, nil, func(ctx context.Context, owned []string) ([]string, error) {
-				return s.store.DeleteAllMatching(ctx, user, label, owned)
+				return s.store.DeleteAllMatching(ctx, user, labels, owned)
 			})
 			if err != nil {
 				writeDeleteError(w, r, err, writeInternalErrorFromHelper)

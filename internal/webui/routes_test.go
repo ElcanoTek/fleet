@@ -281,6 +281,7 @@ func TestConversationLabelFilterReachesTheChatServer(t *testing.T) {
 	body := `{"all_matching":true,"confirm":true}`
 	for _, c := range []struct{ target, want string }{
 		{"/api/conversations?label=zz", "/conversations?label=zz"},
+		{"/api/conversations?label=a&label=&label=b", "/conversations?label=a&label=b"},
 		{"/api/conversations?label=a%26b&x=1", "/conversations?label=a%26b"},
 		{"/api/conversations?label=", "/conversations"},
 		{"/api/conversations", "/conversations"},
