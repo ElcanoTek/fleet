@@ -828,13 +828,11 @@ export function PatrolsDialog({
         data-testid="patrols-dialog"
         className="picker-modal relative z-10 outline-none sm:max-w-[37.5rem] sm:[max-height:min(52rem,calc(100dvh-4rem))]"
       >
-        <div className="picker-modal__head flex-wrap items-start gap-3.5 border-b border-[var(--color-divider)] !pb-4 sm:!pl-6">
+        <div className="picker-modal__head items-start gap-3.5 border-b border-[var(--color-divider)] !pb-4 sm:!pl-6">
           <span aria-hidden="true" className="picker-icon-tile size-10 shrink-0">
             <Icon name="clock" className="size-5" />
           </span>
-          {/* Never narrower than the title's longest word (docs/WEB-UI-RULES.md,
-              "Heading rows"); a flex column, since a grid's column may be. */}
-          <div className="flex flex-1 flex-col gap-1">
+          <div className="grid min-w-0 flex-1 gap-1">
             <h2 id="patrols-dialog-title" className="picker-modal__title">
               {tr("Patrols & timers")}
             </h2>

@@ -610,11 +610,8 @@ export function ShareDialog({
       onDismiss={onClose}
       className="max-w-[29rem] p-5"
     >
-      {/* A heading row holding a value (docs/WEB-UI-RULES.md, "Heading
-          rows"): never narrower than the title's longest word, and only a
-          word of the chat's name wider than the whole row breaks. */}
-      <div className="mb-3.5 flex flex-wrap items-start justify-between gap-3">
-        <div className="flex max-w-full flex-1 flex-col gap-1.5">
+      <div className="mb-3.5 flex items-start justify-between gap-3">
+        <div className="flex min-w-0 flex-1 flex-col gap-1.5">
           <h2 className="m-0 text-[1.0625rem] font-medium leading-[1.3] text-[var(--color-text-primary)] [text-wrap:pretty]">
         {rich("Share {0}", conversation ? `“${conversation.title}”` : tr("this chat"))}
       </h2>
@@ -962,7 +959,10 @@ export function ShareDialog({
               data-testid="share-multiplayer-block"
               className="flex flex-col gap-2.5 rounded-[var(--radius-lg)] border border-[var(--color-border-strong)] bg-[color-mix(in_srgb,var(--color-accent)_8%,transparent)] p-3.5"
             >
-              <div className="flex items-center justify-between gap-2">
+              {/* A heading row (docs/WEB-UI-RULES.md, "Heading rows"): where
+                  the heading and the button do not fit side by side (a phone,
+                  Spanish), the button drops below instead of running out. */}
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 className="m-0 flex items-center gap-2 text-[0.9rem] font-semibold text-[var(--color-text-primary)]">
                   <TeamGlyph className="size-4 shrink-0 text-[var(--color-accent)]" />
                   {tr("Multiplayer mode")}

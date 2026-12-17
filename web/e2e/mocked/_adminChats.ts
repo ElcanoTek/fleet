@@ -123,9 +123,10 @@ export type AdminChatsMock = {
   note: () => Record<string, unknown> | null;
 };
 
-export async function mockAdminChats(page: Page): Promise<AdminChatsMock> {
+// `chats` replaces the seeded chats (seedChats() with a change, say).
+export async function mockAdminChats(page: Page, opts: { chats?: Chat[] } = {}): Promise<AdminChatsMock> {
   await mockShellBasics(page, { admin: true, email: ADMIN });
-  const chats = seedChats();
+  const chats = opts.chats ?? seedChats();
   const transcript: Array<Record<string, unknown>> = [...TRANSCRIPT];
   const actions: Array<Record<string, unknown>> = [
     { id: 1, created_at: NOW - 3000, actor: ADMIN, via: "web", action: "patrol_schedule", reason: "Dana asked for a later start.", detail: 'schedule "30 6 * * 1" (America/New_York) -> "0 7 * * 1" (America/New_York)' },

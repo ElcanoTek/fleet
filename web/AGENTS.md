@@ -96,8 +96,9 @@ Code highlighting is in-housed (`src/app/chat/ui/highlight/`, see the root
   focus, or the chat's follow-the-end rule. In short: a `display: grid` rule
   in `globals.css` declares its columns (`minmax(0, 1fr)` for a plain stack);
   a value from data in a flex row gets `min-w-0`; a heading never does (its
-  row wraps instead, and a heading showing a value takes `max-w-full`:
-  "Heading rows"); a form footer is
+  row wraps instead, and a heading showing a value takes `max-w-full`), save
+  beside a close button alone, which never wraps onto a line of its own
+  ("Heading rows"); a form footer is
   `FormActions` with a `MissingFieldsHint`; labels made of words never get
   `overflow-wrap: anywhere`; a page's primary action in its `PageTopBar` is
   a `TopBarButton`, which gives way to its icon when the bar has no room

@@ -215,18 +215,15 @@ export function ToolsLibrary({
       >
         {/* The close button is its own column, so it stays top-right however
             the title block wraps; the admin link drops under the title on a
-            phone and sits beside the close button from md. The title block
-            is never narrower than its longest word (docs/WEB-UI-RULES.md,
-            "Heading rows"): were that word and the close button ever not to
-            fit, the button would drop to the next line. */}
-        <div className="flex flex-wrap items-start gap-3 border-b border-[var(--color-divider)] px-4 pb-3.5 pt-[max(0.875rem,env(safe-area-inset-top))] sm:pt-3.5">
+            phone and sits beside the close button from md. */}
+        <div className="flex items-start gap-3 border-b border-[var(--color-divider)] px-4 pb-3.5 pt-[max(0.875rem,env(safe-area-inset-top))] sm:pt-3.5">
           <span
             aria-hidden="true"
             className="flex size-8 shrink-0 items-center justify-center rounded-[var(--radius-sm)] bg-[var(--color-icon-tile)] text-[var(--color-accent)]"
           >
             <Icon name="tools" className="size-[1.06rem]" />
           </span>
-          <div className="flex min-h-8 flex-1 flex-wrap items-center gap-x-3 gap-y-0.5">
+          <div className="flex min-h-8 min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-0.5">
             <h2 className="m-0 text-[1.0625rem] font-semibold text-[var(--color-text-primary)]">{tr("Tools & connections")}</h2>
             <span className="text-[0.8rem] tabular-nums text-[var(--color-text-subtle)]">
         {rich("{0} of {1} on", countOn(servers), servers.length)}

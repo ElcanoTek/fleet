@@ -133,15 +133,11 @@ export function MemoryManagerDialog({
         data-testid="memory-manager-dialog"
         className="picker-modal relative z-10 outline-none sm:max-w-[40rem]"
       >
-        <div className="picker-modal__head flex-wrap">
+        <div className="picker-modal__head">
           <span aria-hidden="true" className="picker-icon-tile shrink-0">
             <Icon name="brain" className="size-4" />
           </span>
-          {/* Never narrower than the title's longest word (docs/WEB-UI-RULES.md,
-              "Heading rows"); the line under it names a person or a project,
-              so it does not widen the block (contain), and a word of it wider
-              than the block breaks. */}
-          <div className="flex-1">
+          <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
               <h2 className="picker-modal__title">{tr("Memories")}</h2>
               {!isTeamView ? (
@@ -150,7 +146,7 @@ export function MemoryManagerDialog({
       </span>
               ) : null}
             </div>
-            <p className="m-0 text-[0.75rem] leading-[1.35] text-[var(--color-text-subtle)] [contain:inline-size]">
+            <p className="m-0 text-[0.75rem] leading-[1.35] text-[var(--color-text-subtle)]">
               {memoryModalSubtitle(activeMemoryView, {
                 userEmail,
                 projectName: activeProjectForMemory?.name,
@@ -489,13 +485,11 @@ export function MemoryPromoteDialog({
         aria-describedby={descriptionId}
         className="picker-modal relative z-10 outline-none sm:max-w-[26rem]"
       >
-        <div className="picker-modal__head flex-wrap">
+        <div className="picker-modal__head">
           <span aria-hidden="true" className="picker-icon-tile shrink-0">
             <Icon name="folder" className="size-4" />
           </span>
-          {/* Never narrower than the title's longest word (docs/WEB-UI-RULES.md,
-              "Heading rows"). */}
-          <div className="flex-1">
+          <div className="min-w-0 flex-1">
             <h2 className="picker-modal__title">{tr("Move to team learnings")}</h2>
             <p id={descriptionId} className="m-0 text-[0.75rem] leading-[1.35] text-[var(--color-text-subtle)]">
               {tr("Pick the project this belongs to. It leaves your personal memory and every member of that project sees it.")}

@@ -184,21 +184,20 @@ export function SavePromptDialog({
         ref={modalRef}
         className="flex h-[100dvh] w-full flex-col overflow-hidden border border-[var(--color-border-strong)] bg-[var(--color-surface-1)] shadow-2xl sm:h-auto sm:max-h-[min(44rem,92vh)] sm:w-[min(42rem,96vw)] sm:rounded-xl"
       >
-        <div className="flex flex-wrap items-center gap-3 border-b border-[var(--color-border)] bg-[var(--gradient-surface-panel)] px-4 py-3">
+        <div className="flex items-center gap-3 border-b border-[var(--color-border)] bg-[var(--gradient-surface-panel)] px-4 py-3">
           <span
             aria-hidden="true"
             className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[var(--radius-md)] bg-[color-mix(in_srgb,var(--color-accent)_16%,transparent)] text-[var(--color-accent)]"
           >
             <Icon name="book" className="size-4.5" />
           </span>
-          {/* The title is ours: it wraps between words and is never narrower
-              than its longest one; the line under it is cut short in its box
-              and never widens the header (docs/WEB-UI-RULES.md, "Heading rows"). */}
-          <div className="flex-1">
+          <div className="min-w-0 flex-1">
+            {/* Our words: the title wraps between them, never cut short
+                (docs/WEB-UI-RULES.md, "Heading rows"). */}
             <h2 className="m-0 text-base font-semibold text-[var(--color-text-primary)]">
               {tr("Save as workflow")}
             </h2>
-            <p className="m-0 truncate text-xs [contain:inline-size] text-[var(--color-text-muted)]">
+            <p className="m-0 truncate text-xs text-[var(--color-text-muted)]">
         {rich("From “{0}”", conversationTitle)}
       </p>
           </div>

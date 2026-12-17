@@ -243,7 +243,12 @@ export function PromptLibrary({
                   ref={modalRef}
                   className="flex h-[100dvh] w-full flex-col overflow-hidden border border-[var(--color-border-strong)] bg-[var(--color-surface-1)] shadow-2xl sm:h-[min(46rem,92vh)] sm:w-[min(68rem,96vw)] sm:rounded-xl"
                 >
-                  <div className="flex flex-wrap items-center gap-3 border-b border-[var(--color-border)] bg-[var(--gradient-surface-panel)] px-4 py-3">
+                  {/* Below sm the actions take a line of their own (w-full)
+                      under the title line, which keeps the close; from sm the
+                      row does not wrap, so the close never leaves its corner
+                      and the actions wrap within their group instead
+                      (docs/WEB-UI-RULES.md, "Heading rows"). */}
+                  <div className="flex flex-wrap items-center gap-3 border-b border-[var(--color-border)] bg-[var(--gradient-surface-panel)] px-4 py-3 sm:flex-nowrap">
                     <span
                       aria-hidden="true"
                       className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[var(--radius-md)] bg-[color-mix(in_srgb,var(--color-accent)_16%,transparent)] text-[var(--color-accent)]"
@@ -251,8 +256,7 @@ export function PromptLibrary({
                       <Icon name="book" className="size-4.5" />
                     </span>
                     {/* Our words: the title wraps between them and is never
-                        narrower than its longest one, so it is not cut short
-                        (docs/WEB-UI-RULES.md, "Heading rows"). */}
+                        narrower than its longest one, so it is not cut short. */}
                     <h2 className="m-0 flex-1 text-base font-semibold text-[var(--color-text-primary)]">
                       {tr("Prompt library")}
                     </h2>
@@ -263,7 +267,7 @@ export function PromptLibrary({
                       label={tr("Close prompt library")}
                       onClick={() => setOpen(false)}
                     />
-                    <div className="order-4 flex w-full items-center gap-2 sm:order-2 sm:w-auto">
+                    <div className="order-4 flex w-full flex-wrap items-center gap-2 sm:order-2 sm:w-auto">
                       <button
                         type="button"
                         className="btn btn-secondary btn-small"
