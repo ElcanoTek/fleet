@@ -12,8 +12,8 @@ at all except as blind cron polling.
 
 ## What shipped
 
-Two SCHEDULED-only tools, the timer/event counterpart of `ask` (#510), with
-the exact same park-and-requeue lifecycle — the run **ends** (sandbox and
+Two SCHEDULED-only tools, the timer/event counterpart of `ask` (#510, since
+removed by ADR-0111), with the exact same park-and-requeue lifecycle — the run **ends** (sandbox and
 lease released, partial transcript persisted first), the task parks in the
 new non-terminal status `paused_awaiting_wake`, and the scheduler re-queues
 it as a **fresh run**. Nothing suspends in memory; ADR-0024's "the loop is
@@ -31,10 +31,9 @@ not serializable" stands.
 **The note is required.** A woken run is a fresh run; the note — the agent's
 message to its future self — plus the wake reason is what crosses the gap.
 Both are injected into the resumed run's prompt ("## Woken — Continue") the
-same way a human answer is after `ask`, and cleared only at a terminal
+same way a human answer was after `ask` (removed by ADR-0111), and cleared only at a terminal
 transition (#582 semantics: a retryable failure of a woken run still injects
-them). Captain's-log task memory (`remember`/`recall`) works across wake
-cycles as across any runs.
+them).
 
 ### Mechanics
 

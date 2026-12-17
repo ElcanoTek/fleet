@@ -19,7 +19,7 @@ on its own and emails the result to whoever should see it.
 > conversation → saved prompt → scheduled task → your inbox
 
 Everything else in this guide is detail on that loop: how to read the board, how
-to shape a task, and how to respond when a run asks something of you.
+to shape a task, and what to do when a run goes wrong.
 
 ## 2. Reading the screen
 
@@ -54,11 +54,11 @@ The one exception is a prompt whose **EXECUTION REQUIREMENTS (JSON)** line is
 malformed. That schedule stops on its first dead-letter, and the reason names
 the bad entry. A plain replay is refused, because it would rerun the same
 broken line. An administrator can replay it with a corrected prompt
-(`fleet sched dlq replay --prompt-file`), which resumes the schedule and keeps
-its task memory. Editing the dead-lettered task does not fix the schedule:
-saving an edit to a finished task starts a one-off run, not a new schedule.
-Creating the task again with the corrected prompt and its schedule also works,
-but the new schedule starts without the old one's task memory. Fleet refuses
+(`fleet sched dlq replay --prompt-file`), which resumes the schedule. Editing
+the dead-lettered task does not fix the schedule: saving an edit to a finished
+task starts a one-off run, not a new schedule. Creating the task again with the
+corrected prompt and its schedule also works, but it starts a new schedule
+instead of resuming this one. Fleet refuses
 to save such a line in the first place and names the bad entry, so this only
 affects tasks saved before that check.
 A zero therefore means nothing is sitting failed from today — which is what
@@ -169,9 +169,9 @@ for them.
 Two kinds of row show fewer than four. While a run is **live** it can only be
 stopped: run-now, edit and delete are withheld until it finishes, so a second
 copy can never race the first and a running record can never be erased
-underneath itself. A **paused** run — waiting on your answer, or asleep until its
-wake time — also has no **Run now**, deliberately: what it needs is the answer or
-the wake, not a second copy started alongside it. Stop is offered on both.
+underneath itself. A **paused** run — asleep until its wake time — also has no
+**Run now**, deliberately: what it needs is the wake, not a second copy started
+alongside it. Stop is offered on both.
 
 ### Finding things
 
@@ -468,9 +468,9 @@ Every status badge means one of eleven things. What each one means, and what to 
 | `SUCCESS` | The run completed. Its result is in the logs, and in the recipients' inboxes if the task has any — a task with no recipients succeeds quietly, so a green badge is not by itself proof that anyone was emailed. |
 | `BLOCKED` | An amber badge on a run that completed but decided not to publish — for example a dashboard refresh whose source was unreachable. It appears only when the task's prompt declares which recordings mean blocked (an EXECUTION REQUIREMENTS `completion.blocked_when` clause); the task summary's **Blocked** row says why. The run itself is a success and the schedule keeps going, but the thing it maintains did not change: fix the cause if it keeps happening. Where your deployment sends task notifications, a blocked run sends one marked **Blocked** with the reason, also to people who only get failure notifications; the third blocked run in a row of the same schedule says so. |
 | `ERROR` | A failure the scheduler could not route anywhere else — the uncommon one. Treat it like the row below: read it, fix the cause, rerun. A run that failed and is going to be retried does not sit here; it goes back to `PENDING` until its next attempt. |
-| `DEAD_LETTERED` | Failed and set aside for review — the badge most failures end on. It means one of two things, and the row says which: retries were exhausted, or the failure was deterministic and was quarantined on its first attempt without retrying. Rarely, the row says the outcome was not recorded instead: the run finished, but its result could not be saved (the database was unreachable, or the server stopped first), so it was set aside rather than run again, because its emails and other actions may already have happened — read its log before you replay it. This occurrence is done: read the failure, fix the cause, and replay it if you want this run again; see [When a run goes wrong](#6-when-a-run-goes-wrong). A recurring schedule still continues on its own — the next occurrence is queued unless the schedule has reached its configured end (its run count or end date). Two exceptions resume only on replay: chains parked by two consecutive dead-letters, and rows dead-lettered before that continuation shipped. A parked occurrence's schedule reads **⏹ Schedule stopped**, with the reason in its task summary. A chain whose prompt has a malformed EXECUTION REQUIREMENTS line stops on its first dead-letter; a plain replay is refused, so an administrator replays it with a corrected prompt (`fleet sched dlq replay --prompt-file`), which keeps its task memory. Editing the finished task only starts a one-off run. |
+| `DEAD_LETTERED` | Failed and set aside for review — the badge most failures end on. It means one of two things, and the row says which: retries were exhausted, or the failure was deterministic and was quarantined on its first attempt without retrying. Rarely, the row says the outcome was not recorded instead: the run finished, but its result could not be saved (the database was unreachable, or the server stopped first), so it was set aside rather than run again, because its emails and other actions may already have happened — read its log before you replay it. This occurrence is done: read the failure, fix the cause, and replay it if you want this run again; see [When a run goes wrong](#6-when-a-run-goes-wrong). A recurring schedule still continues on its own — the next occurrence is queued unless the schedule has reached its configured end (its run count or end date). Two exceptions resume only on replay: chains parked by two consecutive dead-letters, and rows dead-lettered before that continuation shipped. A parked occurrence's schedule reads **⏹ Schedule stopped**, with the reason in its task summary. A chain whose prompt has a malformed EXECUTION REQUIREMENTS line stops on its first dead-letter; a plain replay is refused, so an administrator replays it with a corrected prompt (`fleet sched dlq replay --prompt-file`). Editing the finished task only starts a one-off run. |
 | `CANCELLED` | A person stopped it. The record notes who. Deliberate stops never retry or alert. |
-| `PAUSED_AWAITING_INPUT` | The run reached a decision it was not willing to make alone and stopped to ask a question. It holds no resources while it waits. Answer it and it resumes from there; this state is the system working as designed, not a failure. Most deployments let it wait indefinitely, but an operator can set an expiry after which an unanswered run fails — ask yours whether one is set. |
+| `PAUSED_AWAITING_INPUT` | Older tasks only: the run stopped to ask a question with a tool fleet no longer has, so no new run enters this state. It holds no resources while it waits, and nothing in Background tasks answers it: stop it, and run the task again if you still need it. An operator may have set an expiry after which an unanswered run fails on its own. |
 | `PAUSED_AWAITING_WAKE` | The run put itself to sleep until a set time or an expected event, for example to check back on something later. It wakes on its own; every sleep has a deadline. Sleeping runs also get their own short list on the dashboard, so parked work stays visible without a status filter. |
 
 Routine server updates, restarts, and stops (`fleet update`, `fleet restart`, `fleet stop`) refuse by default while a scheduled task holds a live `LEASED` or `RUNNING` lease (or a chat turn or approved action is running), and pause new task claims while draining when `--wait` is passed (`--wait-timeout` sets the limit, 90 minutes by default; `--force` bypasses the check).
@@ -498,8 +498,8 @@ Routine server updates, restarts, and stops (`fleet update`, `fleet restart`, `f
 **Run now** queues an immediate run. Use it after fixing a prompt, or when
 someone needs today's report ahead of schedule. It does not disturb the task's
 regular schedule. It is offered on a task that is waiting or finished, not on
-one that is already in flight or paused — those rows want a stop, an answer, or
-their wake time instead.
+one that is already in flight or paused — those rows want a stop or their wake
+time instead.
 
 ### Open a task's record
 
@@ -515,7 +515,7 @@ record carries its own action strip, so **Edit**, **Resubmit**, **Delete**,
 **History**, **Discuss in chat**, and **Download logs** are all reachable from
 here without returning to the board. A Viewer sees only the read-only actions
 (**History**, **Discuss in chat**, **Download logs**); edit, resubmit, delete,
-stop, wake and run feedback are hidden.
+stop and wake are hidden.
 
 Under the token and cost figures, a run recorded since this release shows its
 **Run ID**, and its **Trace ID** when your deployment has tracing turned on,
@@ -576,19 +576,6 @@ refused, with the reason, when the task would name a connection that the
 deployment does not provide and its owner has not connected (for a new task or
 a resubmitted copy, the owner is you): a task like that could not run, so it is
 stopped at the form rather than failing on every run.
-
-### Answer a paused task
-
-When a task pauses to ask a question, the question is waiting in its record, and
-a notification goes out if your deployment has a channel configured for one —
-not every deployment does, so if you are waiting on a run, the board is the
-thing that always knows. (By default the task's creator also gets a browser
-alert, if they turned those on under **Settings → General → Browser
-notifications**.) Provide the answer there and the task re-queues and continues
-with your answer in hand. A paused task consumes nothing while it waits, and by default it waits as long as it takes — but a deployment can set an
-expiry, after which an unanswered run is failed and its question cleared. If
-yours does, an answer left for tomorrow may be an answer left too late; ask your
-administrator whether there is a deadline.
 
 ## 6. When a run goes wrong
 

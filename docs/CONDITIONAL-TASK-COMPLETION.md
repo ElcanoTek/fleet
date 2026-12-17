@@ -58,8 +58,7 @@ explicit `(no final response text)` marker so a missing report stays flaggable.
 
 The verifier remains a model-based check, not deterministic proof of a business
 workflow. It runs at most three times: the initial check and two repair
-reviews — the cap counts every verification, including the re-check of a
-reviewer-forced phone-a-friend repair, which cannot buy a fourth call. Missing
+reviews. Missing
 actions keep completion blocked. The third check that still reports missing
 actions returns `ErrCompletionUnverified` directly through the governed core,
 preserving partial work, usage and the completed-action count. It does not ask
@@ -81,8 +80,7 @@ on the audit:
   run succeeds with a
   `completion_unverified_verifier_error` warning. The warning is recorded in
   the session log and at the head of the task's terminal message; the run is
-  not dead-lettered on the verifier's own outage. The phone-a-friend reviewer
-  already failed open on its errors. Only a later success supersedes a
+  not dead-lettered on the verifier's own outage. Only a later success supersedes a
   failure. A success of the same tool does, unless its records (`deal_id` /
   `deal_ids`) provably miss one the failed call targeted. A success of a
   same-server alias twin (`critical_tool_aliases`) does only when it wrote
@@ -161,7 +159,7 @@ EXECUTION REQUIREMENTS (JSON):
   error defers the park to the reconciliation sweep, which sends none.
   - A plain replay is refused, since it would rerun the same line.
   - `fleet sched dlq replay --prompt-file <file> <task_id>` replays the
-    occurrence with a corrected prompt, keeping its schedule and task memory
+    occurrence with a corrected prompt, keeping its schedule
     ([DEAD-LETTER-RECURRENCE.md](DEAD-LETTER-RECURRENCE.md)).
   - Editing the finished task starts a one-off run.
 
@@ -345,8 +343,8 @@ success classification. Bridged `tool_call` connector calls count under their
 own name.
 
 - **A listed tool has a successful execution.** The run is complete:
-  - the end-of-run verifier and the phone-a-friend review are skipped (zero
-    model calls, and no verifier entry in `aux_usage`);
+  - the end-of-run verifier is skipped (zero model calls, and no verifier
+    entry in `aux_usage`);
   - the session log gains a
     `[completion_predicate] satisfied by <tool>` breadcrumb;
   - the run emits a `fleet.completion_predicate` event, which the scheduler

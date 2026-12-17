@@ -9,8 +9,8 @@ delegation: the loop, the sandbox, and the credential broker are the whole story
 
 This guide documents the runtime mechanics an operator needs: the per-turn
 sandbox seal, the cost/token ceilings, context-window compaction, the per-task
-MCP credential allowlist, the scheduled end-of-run verifier, the optional
-"phone a friend" super-LLM review, and git-worktree isolation for scheduled tasks.
+MCP credential allowlist, the scheduled end-of-run verifier, and git-worktree
+isolation for scheduled tasks.
 
 ---
 
@@ -266,8 +266,8 @@ counted, never invisible: the compaction summarizer and the model-invocable
 `suggest_*` git-metadata tools meter into the **same run accounting** the
 ceilings read (the summarizer additionally pre-checks the ceiling and
 degrades to a deterministic truncation summary once it is met), while the
-host-side extras (end-of-run verifier, phone-a-friend review, loop
-exit-condition verifier) stay off-ceiling by their documented semantics but
+host-side extras (the end-of-run verifier and the loop exit-condition
+verifier) stay off-ceiling by their documented semantics but
 record labeled `aux_usage` entries in the session log. See
 [`docs/AUX-MODEL-CALL-METERING.md`](AUX-MODEL-CALL-METERING.md).
 
@@ -1359,45 +1359,6 @@ brokering, which always stays host-side.
 
 ---
 
-## Captain's Log: persistent task memory (#198, #285)
-
-By default every run of a scheduled task starts **cold** — it has no knowledge of
-what prior runs observed or decided. A task can opt into persistent, task-scoped
-memory by setting `instruction_self_improve: true` (the **Captain's Log** toggle
-in the task-create form). When set, that task's scheduled runs get two extra
-native tools:
-
-- `remember(key, value)` — upsert a fact for this task. Committed immediately;
-  scheduled runs are unattended, so there is no human-approval step.
-- `recall(key?)` — read one fact, or all of them as a JSON object.
-
-At the start of every run, all of the task's stored facts are injected into the
-system prompt under a **Your Persistent Memory** section, so the agent sees prior
-state without having to call `recall`. This lets a recurring task track state
-across time — "alert only if the price changed since last week", "skip anomalies
-already triaged", "accumulate a running digest".
-
-The store is bounded so a long-lived task cannot grow unbounded:
-`FLEET_TASK_MEMORY_MAX_KEYS` (default 100, oldest key evicted LRU-style on
-overflow) and `FLEET_TASK_MEMORY_MAX_VALUE_BYTES` (default 4096, a hard reject).
-Memories live in the **scheduler database** (`task_memories`, keyed by
-`(task_id, key)`), not the client-config bundle — this is runtime state, so it
-never touches the operator-owned, git-versioned bundle, and the reproducibility
-guarantee ("the setup that worked is the setup that runs again") is preserved.
-Inspect or clear a task's memory with `fleet task memories list|clear|delete`.
-
-Off by default (the column is `BOOLEAN NOT NULL DEFAULT FALSE`), so a task that
-does not opt in behaves exactly as before — no extra tools, no injection.
-
-Prompt/knowledge self-improvement is a separate, already-shipped path: the agent
-proposes edits to the admin-curated knowledge base via `propose_note`, an admin
-publishes or rejects them, and published notes are injected into every run's
-prompt. Agent-authored client-bundle **skills** are intentionally *not* part of
-this — skills stay operator-authored so the bundle remains a reproducible
-artifact; nothing fleet does ever writes the bundle or commits to git.
-
----
-
 ## Dead-letter queue (#253)
 
 A scheduled task retries on transient failures up to its `max_retries` budget
@@ -1427,7 +1388,7 @@ A replay whose prompt has a malformed EXECUTION REQUIREMENTS line is refused
 (exit 1, a refused write), because it would dead-letter again. `--prompt-file`
 replaces the prompt
 (validated) in the same reset, which is how a chain parked by such a line resumes
-with its task memory (ADR-0073).
+(ADR-0073).
 
 `replay` resets the same task to a fresh pending slate (`attempt_count = 0`, the
 dead-letter columns cleared) and the normal claim path re-runs it. If the task
@@ -1616,16 +1577,16 @@ transcript identifies the verification failure without claiming external actions
 were rolled back. Tool evidence is read from complete
 redacted records, before UI preview truncation. So core
 governance — per-tool policy, audit, finish enforcement, MCP credential
-brokering, note staging, usage/cost, **and the end-of-run verifier** — applies to
+brokering, usage/cost, **and the end-of-run verifier** — applies to
 every scheduled run, with one declared exception. A task whose
 `EXECUTION REQUIREMENTS` carries a `completion.any_succeeded` clause is complete
 once the audit/finish enforcement clears and a successful execution of a listed
-tool is on the record. The verifier and phone-a-friend are then skipped, with a
+tool is on the record. The verifier is then skipped, with a
 `[completion_predicate] satisfied by <tool>` breadcrumb and a
 `fleet.completion_predicate` event, and no verifier call is metered. The audit
 gate is never skipped, and a task without the clause is verified as before
 ([ADR-0072](adr/0072-deterministic-completion-predicate.md)). An explicit
-terminal audit abort skips the extra model reviewers and remains a failed
+terminal audit abort skips the verifier and remains a failed
 result. Conditional task branches are
 verified using bounded structured result evidence, not tool names alone; see
 [Conditional scheduled tasks](CONDITIONAL-TASK-COMPLETION.md).
@@ -1637,8 +1598,8 @@ log's labeled `aux_usage` ledger (#1118) — see
 
 ### Round-cap exhaustion keeps its partial transcript (#1125, #1271)
 
-The enforcement loop is bounded: if the finish gates (audit → verifier →
-phone-a-friend) never clear within **20 enforcement rounds**, `agentcore.Run`
+The enforcement loop is bounded: if the finish gates (audit → verifier) never
+clear within **20 enforcement rounds**, `agentcore.Run`
 gives up and returns a hard error wrapping **`ErrMaxEnforcementRounds`**
 (message unchanged: `max enforcement rounds (20) exceeded without task
 completion`). Scheduled is the only mode that can reach the cap — the
@@ -1690,50 +1651,6 @@ verify/retry control around `agentcore.Run`), so the sandbox, policy, audit, and
 cost gates apply per cycle — "governance is one core" holds. Per-iteration
 telemetry (status, exit result, cost, tokens) is recorded to `task_iterations`
 and embedded in the `GET /tasks/{id}` response for a looped task.
-
----
-
-## "Phone a friend": one-time super-LLM review (#175)
-
-An **optional, off-by-default** quality gate that layers onto the SAME finish
-seam as the verifier. When `FLEET_PHONE_A_FRIEND_ENABLED` is set, a scheduled run
-that has already cleared audit/finish enforcement **and** the end-of-run verifier
-is reviewed once more by a configurable — typically stronger — **reviewer model**
-(inspired by Brad's [lifeline](https://github.com/bradflaugher/lifeline) MCP: a
-one-time second opinion from a more capable model). `runPhoneAFriendReview`
-sends the original task, the agent's final answer/work, and the executed-tool
-summary to the reviewer and asks for a JSON verdict
-(`{"needs_revision", "issues", "reasoning"}`); when the reviewer flags material
-problems, the loop turns the issue list into **one more enforcement round** so
-the agent revises before finishing. That repair invalidates the verifier's
-approval: the reviewer is single-shot (a run is reviewed at most once), but the
-revised answer has not been verified, so the next `CanFinish` re-runs the
-verifier against the repaired round's own closing text before the run may
-finish — counting against the same three-call cap, so a repair that cannot be
-re-verified within it ends the run unverified.
-
-What it is and is **not**, stated plainly (honesty in docs):
-
-- It is a **host-side LLM call**, exactly like the verifier — the reviewer's
-  credentials are just another host model handle and **never** enter the sandbox,
-  the agent's model context, or logs (raw output is clamped to a short preview
-  before any log line). It is **not** a built-in agent tool and **not** an MCP
-  server, so the agent cannot invoke the reviewer at will, unbudgeted, or surface
-  it in the sandboxed tool roster — keeping governance one core.
-- It runs **at most once per run** and **fails open**: a reviewer error, an empty
-  reply, or an unparseable verdict logs a skip and allows the run to finish, so a
-  flaky reviewer never blocks otherwise-complete work. Like the verifier, its
-  spend stays off the run's ceilings but is recorded in the session log's
-  `aux_usage` ledger (#1118).
-- It is **scheduled-only** and gated: with the flag off (the default), the review
-  never runs and behaviour is identical to before. The reviewer model slug comes
-  from `FLEET_PHONE_A_FRIEND_MODEL` and **falls back to the run's fallback model**
-  when unset; an unresolvable slug also falls back rather than failing the run.
-
-Because the critique re-enters through the verifier's existing enforcement-round
-channel (`scheduledPolicy.CanFinish`), no second governance path is created: the
-review is bounded by the same per-run audit, finish enforcement, cost/token
-ceilings, and round cap as everything else.
 
 ---
 

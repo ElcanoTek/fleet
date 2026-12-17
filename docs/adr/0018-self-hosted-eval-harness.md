@@ -1,6 +1,6 @@
 # ADR-0018: Self-hosted eval & regression harness
 
-- **Status:** Accepted
+- **Status:** Superseded by [ADR-0111](0111-remove-memory-knowledge-graph.md) (the feature was removed)
 - **Date:** 2026-07-01
 - **Deciders:** fleet maintainers
 

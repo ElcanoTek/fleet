@@ -185,7 +185,7 @@ Known, deliberate exceptions:
   connection state, "Bundled" / "Workspace" / "Built-in" badges (settings
   `ConnBadge` is a thin wrapper), admin health pills, tool-output error and
   exit chips, the model picker's tags, AND the Operations Center's task, SLA,
-  log, dataset and learned-instruction states. General tones: `success`,
+  and log states. General tones: `success`,
   `warning`, `danger`, `neutral`, `accent` (a deliberate non-default such as
   an admin override). Run tones (`run-pending` … `run-cancelled`) keep each
   lifecycle state's own `--color-status-<state>-*` colors, because a run has

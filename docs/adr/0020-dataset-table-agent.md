@@ -1,6 +1,6 @@
 # ADR-0020: Dataset / table agent rides the governed interactive turn
 
-- **Status:** Accepted
+- **Status:** Superseded by [ADR-0111](0111-remove-memory-knowledge-graph.md) (the feature was removed)
 - **Date:** 2026-07-01
 - **Deciders:** fleet maintainers
 

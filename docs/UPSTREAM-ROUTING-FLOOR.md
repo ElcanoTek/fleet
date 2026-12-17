@@ -230,9 +230,8 @@ allow-list, floor) and nothing else: the run loop's thinking and long-context
 extras stay with the run loop. A slug with no policy still sends no `provider`
 block.
 
-Other one-off calls (chat titles, memory extraction and graph, error analysis,
-library prompts, recurring-task suggestions, eval judging, metadata tools) still
-send none. They use their own operator-configured models rather than the run's,
+Other one-off calls (chat titles, memory extraction, error analysis, library
+prompts, recurring-task suggestions, metadata tools) still send none. They use their own operator-configured models rather than the run's,
 so they reach a floored slug only if an operator points one of those settings at
 it.
 

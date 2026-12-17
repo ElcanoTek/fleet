@@ -1,6 +1,6 @@
 # ADR-0111: Remove zero-usage experimental subsystems; enable memory auto-indexing by default
 
-- **Status:** Accepted (supersedes ADR-0023, ADR-0029; amends ADR-0019)
+- **Status:** Accepted (supersedes ADR-0018, ADR-0020, ADR-0023, ADR-0024, ADR-0029; amends ADR-0019)
 - **Date:** 2026-11-08
 - **Deciders:** fleet maintainers
 

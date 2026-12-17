@@ -67,7 +67,6 @@ needs a restart, ever.
 | `max_total_tokens` | int 10000–1000000000, or 0 = no ceiling | `FLEET_MAX_TOTAL_TOKENS` | Per-run **uncached**-token ceiling (prompt − cached + completion), the second bound `checkCeilings` enforces; a low-cache-hit model trips it long before the cost ceiling. Same override shape as `max_cost_usd` (`config.LiveMaxTotalTokens`) |
 | `monthly_soft_spend_limit_usd` | decimal 1–1000000 (cents allowed), or 0 = unlimited | `FLEET_MONTHLY_SOFT_SPEND_LIMIT_USD` | Monthly workspace soft spend allowance in USD across billed models displayed on `/analytics` (`config.LiveMonthlySoftSpendLimitUSD`) |
 | `approval_timeout_seconds` | int 60–604800 | `FLEET_APPROVAL_TIMEOUT_SECONDS` | Default-deny window for pending approval cards; read at stager construction, so an edit governs the next staged card ([AGENT-RUNTIME.md](AGENT-RUNTIME.md), [APPROVAL-CARDS.md](APPROVAL-CARDS.md)) |
-| `phone_a_friend_enabled` | bool | `FLEET_PHONE_A_FRIEND_ENABLED` | One-time super-LLM review of scheduled runs ([AGENT-RUNTIME.md](AGENT-RUNTIME.md)) |
 | `default_model` | model slug (`provider/model`) | `FLEET_DEFAULT_MODEL` | What a new conversation starts on — the first pinned "recommended" picker row (#1187). Falls back to the compiled-in `agentcore.DefaultCoreModel` |
 | `advanced_model` | model slug (`provider/model`) | `FLEET_ADVANCED_MODEL` | The escalation target `suggest_advanced_model` and the spreadsheet nudge switch to; the second pinned picker row (#1187). Falls back to `agentcore.DefaultMaxModel` |
 | `task_model` | model slug (`provider/model`); the env default may be empty | `FLEET_TASK_MODEL` | The task tier: what the Operations Center form pre-fills, what a chat-scheduled task is pinned to when the agent names no model, and what an unpinned task runs on. Empty (the usual default) means **follow `advanced_model`** live (`agentcore.CurrentTaskModel`). See [TASK-MODEL-TIER.md](TASK-MODEL-TIER.md) |
@@ -89,6 +88,13 @@ re-reads the value per turn, per run, or per tool call. A setting that is bound
 at boot may not join this registry (the panel would have to lie about a change
 requiring a restart); it stays in the env file.
 
+A key that leaves the registry is not resolved again: a row stored under it
+stays in the table and changes nothing. The keys of removed features are such
+rows — `phone_a_friend_enabled` (the phone-a-friend review,
+[ADR-0111](adr/0111-remove-memory-knowledge-graph.md)) and `subagents_enabled`
+([ADR-0112](adr/0112-remove-sub-agents.md)) — as are the `pii_redaction_engine`
+and `pii_rampart_url` keys ADR-0063 retired.
+
 ## What stays env-only, and why
 
 The #638-era audit that produced this feature inventoried every env-configured
@@ -98,8 +104,7 @@ knob. These deliberately did **not** move into the panel:
   `FLEET_MAX_CONCURRENT_AGENTS` (sizes the admission semaphore + sandbox warm
   pool), sandbox image/resources, the Python REPL pool
   (`FLEET_PYTHON_REPL_*`), search FTS upkeep (`FLEET_SEARCH_ENABLED`),
-  self-improving memory
-  (`FLEET_SELF_IMPROVE_ENABLED`), log/retention/cleanup
+  log/retention/cleanup
   schedules. These bind into listeners, pools, or wiring at startup; a restart
   is the honest unit of change. (The web UI's old concurrency-cap card, which
   called a `PUT /concurrency` endpoint fleet never served, was removed in the
@@ -122,8 +127,8 @@ knob. These deliberately did **not** move into the panel:
   reload still records the env value and serves it again on Reset. The
   remaining knobs can follow the same shape when someone needs them.
 - **Fine-grained tuning** — model
-  slug overrides (`FLEET_PHONE_A_FRIEND_MODEL`, `FLEET_MEMORY_MODEL`,
-  `FLEET_ERROR_ANALYSIS_MODEL`), compaction thresholds, task-memory caps.
+  slug overrides (`FLEET_MEMORY_MODEL`, `FLEET_ERROR_ANALYSIS_MODEL`),
+  compaction thresholds.
   Env-only for now; the master toggles above are the administrable surface.
 
 ## Honest scope / deferred

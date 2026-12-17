@@ -105,17 +105,16 @@ yourself are already in the box, tested, and governed by the same core:
   inbound HMAC webhooks and email triggers to spawn work; outbound
   signed-webhook/email/browser-push notifications when it finishes.
 - **Memory that can be trusted.** Typed, provenanced user memory with
-  approval-gated writes, pin/retire lifecycle, human-confirmed supersession,
-  and a derived temporal knowledge graph with as-of queries
+  approval-gated writes, pin/retire lifecycle, and human-confirmed supersession
   ([`docs/MEMORY.md`](docs/MEMORY.md)).
 - **Team surfaces.** Projects/spaces with shared instructions + curated
   connectors + shared memory, team RBAC, read-only share links, conversation
-  branching, conversation labels, and a dataset/table agent for row-by-row
-  background work with human-approved write-backs.
-- **Quality gates for your agents.** A self-hosted eval & regression harness
-  (`fleet eval`) that replays golden prompts through the real loop and gates
-  model/bundle changes ([`docs/EVALS.md`](docs/EVALS.md)); per-run error
-  analysis; optional PII redaction.
+  branching, and conversation labels.
+- **Quality gates for your agents.** An optional end-of-run verifier that
+  re-checks a scheduled run's work against its task before the run counts as
+  a success (on when a fallback or verifier model is configured,
+  [`docs/AGENT-RUNTIME.md`](docs/AGENT-RUNTIME.md)); per-run error analysis;
+  optional PII redaction.
 - **Three ways of working, plus a terminal client.** **Chat** (*Talk it through*),
   **Patrols** (*Chats that check in on a schedule* via the guided Patrol Launchpad
   or `chat_patrol`), **Background tasks** (*Runs without a chat*), and a

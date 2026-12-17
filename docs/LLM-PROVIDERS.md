@@ -91,8 +91,8 @@ only be configured from the client bundle's `providers:` block.
   - Everything empty → the historical `OPENROUTER_API_KEY required` boot error.
 - **Hot swap**: `agent.Manager.SetLLMProviders` rebuilds the model resolver
   and swaps it under a lock (the same discipline as the MCP gating hot-reload).
-  Interactive turns, scheduled runs, the end-of-run verifier, and phone-a-friend
-  all resolve through the manager, so one swap covers them all. The swap is
+  Interactive turns, scheduled runs and the end-of-run verifier all resolve
+  through the manager, so one swap covers them all. The swap is
   all-or-nothing: a table that fails eager construction leaves the current one
   serving, and a DB overlay that fails at **boot** degrades to the bundle/env
   table with a loud log — a bad row can never take the box down.

@@ -2792,7 +2792,7 @@ export interface paths {
         post?: never;
         /**
          * Permanently delete a task and its transcripts.
-         * @description Removes the task row, its run transcripts, and every cascading child (webhook triggers, task memory, feedback, learned instructions, A2A push configs). The task's recorded spend (its task_iterations rows) is kept, so it still counts toward budgets and the usage report. Distinct from cancelling: a cancelled task keeps its row, and with it its name — which carries a partial unique index, so a broken job could never be replaced under the same name and could not be renamed either (PUT /tasks/{task_id} only edits pending or scheduled tasks). Deleting is the only operation that frees a name for reuse.
+         * @description Removes the task row, its run transcripts, and every cascading child (webhook triggers, A2A push configs). The task's recorded spend (its task_iterations rows) is kept, so it still counts toward budgets and the usage report. Distinct from cancelling: a cancelled task keeps its row, and with it its name — which carries a partial unique index, so a broken job could never be replaced under the same name and could not be renamed either (PUT /tasks/{task_id} only edits pending or scheduled tasks). Deleting is the only operation that frees a name for reuse.
          *     Refuses with 409 while the task is leased or running: the worker still holds the lease and is writing to the row. Stop it first, then delete. Allowed for the task's creator (the user or API key that created it) or an admin. Cancel permission does not reach it: a key holding view_all_logs and cancel_task cancels any task it can read but deletes only tasks it created (403 on another principal's). 404 for a task outside the caller's scope.
          */
         delete: {
@@ -3624,7 +3624,7 @@ export interface components {
             /** @description Queue priority in [1, 100] (lower = more urgent; 10=critical, 25=high, 50=normal, 75=low, 90=bulk). 0 is the unset sentinel normalized to 50. On create, omit or pass 0 for normal (50); on PUT /tasks/{task_id}, omit to preserve the task's stored priority or pass 0 to reset it to normal (50). */
             priority?: number;
             /**
-             * @description Captain's Log: give this scheduled task persistent memory across runs (the remember/recall tools + run-start injection, stored in fleet's DB and scoped to this task). Default false = each run starts fresh. Never touches the operator-owned config bundle.
+             * @description No effect since ADR-0111 removed the Captain's Log task memory (the remember/recall tools) it turned on. Still accepted and stored, so a definition that sets it keeps loading.
              * @default false
              */
             instruction_self_improve?: boolean;

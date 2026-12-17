@@ -71,7 +71,7 @@ public URL base stay env-derived even under an admin row.
 | `success` | a task reached `success` | not for a blocked run, which is `blocked` |
 | `failure` | a task errored, dead-lettered or was interrupted | a dead-letter that stopped a recurring schedule carries `Schedule stopped: <reason>` as its message |
 | `blocked` | a task reached `success` but its completion clause recorded a blocked outcome (`run_outcome = 'blocked'`, [CONDITIONAL-TASK-COMPLETION.md](CONDITIONAL-TASK-COMPLETION.md#a-blocked-outcome-is-visible-completionblocked_when)) | new in 2026-10 ([ADR-0092](adr/0092-blocked-is-a-notification-status.md)); the message is the recorded reason |
-| `progress` | not terminal: an ask-pause, the agent's `notify` tool, or a budget soft alert | |
+| `progress` | not terminal: a budget soft alert | the agent's `ask` and `notify` tools also raised it until ADR-0111 removed them |
 
 ### Blocked runs
 

@@ -1,6 +1,6 @@
 # ADR-0024: ask releases the sandbox and re-queues; it does not hold a lease
 
-- **Status:** Accepted
+- **Status:** Superseded by [ADR-0111](0111-remove-memory-knowledge-graph.md) (the `ask` / `notify` tools and the `/tasks/paused` and `/tasks/{id}/resume` routes were removed; the `paused_awaiting_input` state was kept for A2A)
 - **Date:** 2026-07-01
 - **Deciders:** fleet maintainers
 

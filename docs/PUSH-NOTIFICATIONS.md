@@ -1,8 +1,8 @@
 # Browser push notifications (Web Push)
 
 fleet can alert a user's browser when work needs them — a task finished or
-failed, an approval card is waiting, or a paused task wants an answer — even
-when the fleet tab is backgrounded or closed (#292). It uses the standard
+failed, or an approval card is waiting — even when the fleet tab is
+backgrounded or closed (#292). It uses the standard
 **Web Push API** (RFC 8030/8291/8292, implemented on Go's standard library in
 `internal/webpush/protocol.go`):
 no native app, no mobile SDK, no third-party account. Chrome, Edge, Firefox,
@@ -173,8 +173,6 @@ none, in the most recently used fleet tab; see the click note below).
 | Task terminal: success | `FLEET_PUSH_ON_TASK_COMPLETE` | `✓ Task complete: <name> (<duration>)` |
 | Task terminal: failure (error, retry-exhausted dead-letter, interrupted) | `FLEET_PUSH_ON_TASK_COMPLETE` | `✗ Task failed: <name> (<duration>)` |
 | Task terminal: success with a recorded blocked outcome ([ADR-0092](adr/0092-blocked-is-a-notification-status.md)) | `FLEET_PUSH_ON_TASK_COMPLETE` | `⚠ Blocked: <name> (<duration>)` (the reason stays off the lock screen) |
-| Task paused for `ask` (#510) | `FLEET_PUSH_ON_TASK_COMPLETE` | `⏸ Waiting for your answer: <name>` |
-| A progress note from the agent's mid-run `notify` tool (#510) | `FLEET_PUSH_ON_TASK_COMPLETE` | `✎ Progress note: <name>` |
 | A user-scoped budget crossed its soft threshold (`internal/sched/budget`) | `FLEET_PUSH_ON_TASK_COMPLETE` | `⚠ Budget alert: user <email> (<window> window)` |
 | Chat approval card staged (#292) | `FLEET_PUSH_ON_APPROVAL_REQUEST` | `⚠ Approval needed: <tool name>` (high urgency) |
 | An approved call of a tool in `agent_policy.critical_tool_progress` finished ([APPROVAL-PROGRESS.md](APPROVAL-PROGRESS.md)) | `FLEET_PUSH_ON_APPROVAL_REQUEST` | `✓ Done: <card title or tool name>` / `✗ Not applied: …` (normal urgency) |
@@ -187,15 +185,11 @@ Notes on honest scope:
   audience and only fire the deployment-wide email/webhook channels.
 - The `FLEET_NOTIFY_ON` status filter (email/webhook, #208) applies to the
   push channel too — the channels share one `Notify()` pipeline.
-- The agent's mid-run `notify` tool shares the progress status with `ask`
-  pauses (so the `FLEET_NOTIFY_ON` filter treats both alike), but it carries
-  `Kind: progress_note` and pushes as `✎ Progress note: …`: the run carries
-  on and nothing waits on an answer. The push names the task, never the note
-  itself (a push carries no `Message`); the note goes to email, and to a
-  custom webhook template that uses `{{.Message}}`. Such a template can tell
-  a note from a question with `{{.Kind}}` (`progress_note`, or empty for an
-  `ask` pause); the default payload has no kind field.
-- A budget soft alert also travels as a progress event (so the
+- Two rows are gone from this table since ADR-0111 removed the agent's `ask`
+  and `notify` tools (#510): a task paused for `ask` (`⏸ Waiting for your
+  answer: <name>`) and a mid-run `notify` note (`✎ Progress note: <name>`,
+  `Kind: progress_note`). Nothing raises either event now.
+- A budget soft alert travels as a progress event (so the
   `FLEET_NOTIFY_ON` filter and the webhook treat it like any other heads-up),
   but it carries `Kind: budget_alert` and pushes as `⚠ Budget alert: …`:
   nothing is waiting on an answer. It pushes to the budget's principal only

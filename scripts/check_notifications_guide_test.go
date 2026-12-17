@@ -142,15 +142,13 @@ func TestBrowserNotificationsSwitchNamesEveryPush(t *testing.T) {
 // pushDescribedAs maps each push title in the trigger matrix (the words
 // before its colon) to the words the switch's description names it with.
 var pushDescribedAs = map[string][]string{
-	"✓ Task complete":           {"A task you created finishes"},
-	"✗ Task failed":             {"A task you created finishes"},
-	"⚠ Blocked":                 {"A task you created finishes"}, // a run that finished but recorded a blocked outcome (ADR-0092)
-	"⏸ Waiting for your answer": {"needs your answer"},           // an ask pause
-	"✎ Progress note":           {"sends a progress update"},     // the agent's mid-run notify tool
-	"⚠ Budget alert":            {"over your spending alert limit"},
-	"⚠ Approval needed":         {"needs your approval"},
-	"✓ Done":                    {"Some approved actions finish"},
-	"✗ Not applied":             {"Some approved actions finish"},
+	"✓ Task complete":   {"A task you created finishes"},
+	"✗ Task failed":     {"A task you created finishes"},
+	"⚠ Blocked":         {"A task you created finishes"}, // a run that finished but recorded a blocked outcome (ADR-0092)
+	"⚠ Budget alert":    {"over your spending alert limit"},
+	"⚠ Approval needed": {"needs your approval"},
+	"✓ Done":            {"Some approved actions finish"},
+	"✗ Not applied":     {"Some approved actions finish"},
 	// The chat, after any settled card of an action that carries on by itself
 	// (noteApprovalSettled runs on a decline and a time-out too), so the
 	// description must not tie it to approvals alone.

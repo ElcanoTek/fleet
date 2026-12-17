@@ -203,8 +203,8 @@ embedded pack into a merged on-disk dir (under `$FLEET_DATA_DIR/skills-merged/`,
 keyed by bundle path, never world-writable `/tmp`; bundle wins a name
 collision, loudly) and points
 `Bundle.SkillsDir` at it. Every consumer — prompt roster, sandbox mounts,
-workspace symlinks, `/skills`, taskrun (mount only, see below), evals — picks
-the pack up unchanged.
+workspace symlinks, `/skills`, taskrun (mount only, see below) — picks the
+pack up unchanged.
 `Skills()` resyncs from sources on read, preserving the edit-a-skill-in-place
 live-reload contract; `ValidateSkills` runs against the bundle's own dir
 (`Bundle.BundleSkillsDir`). Workspace symlinks honor the registered dirs
@@ -212,8 +212,8 @@ live-reload contract; `ValidateSkills` runs against the bundle's own dir
 `$CWD/<name>` convention.
 
 **Where the roster is actually surfaced.** Bundle and built-in skills are
-discoverable in **interactive chat turns** and in eval replays, which build their
-prompt through `internal/agent/prompt.go` (section 5b). Scheduled runs and
+discoverable in **interactive chat turns**, which build their prompt through
+`internal/agent/prompt.go` (section 5b). Scheduled runs and
 `fleet task run` compose their prompt in `internal/scheduledrun` instead, which
 emits the owner's *user-authored* skills but **no bundle-skill roster** — so a
 scheduled task will not discover a built-in skill on its own. The merged dir is
@@ -354,15 +354,15 @@ Remaining scope notes:
 ## Agent-drafted proposals (phase 3, shipped)
 
 The `propose_skill` native tool ("save from run") is registered in BOTH modes
-under the same lockstep rule as `propose_note`: the tool exists iff a
-`SkillProposer` is wired, and the call is intercepted at the policy boundary
+under a lockstep rule (the same one `propose_note` followed until ADR-0111
+removed the admin notes): the tool exists iff a `SkillProposer` is wired, and the call is intercepted at the policy boundary
 (`checkSkillProposal`) — the tool body never executes; the staging IS the
 effect. A proposal lands as a `proposed` builder skill for the OWNER
 (interactive: the turn's user; scheduled: the task owner), completely inert —
 never materialized, never invocable, never inlined — until the owner approves
 it on the Skills page ("Proposed by agent" badge → Approve, or Delete to
 reject). Nothing can move a skill back to `proposed`; only the agent path
-creates that state. Same trust posture as memory/note proposals: the agent
+creates that state. Same trust posture as memory proposals: the agent
 suggests, the human decides.
 
 ## Original phase plan (phases 2/3 above are now shipped; kept for history)

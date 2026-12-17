@@ -90,7 +90,7 @@ body carries (a readonly key must be able to `GetTask` through a POST).
 
 | A2A method | fleet seam |
 | --- | --- |
-| `SendMessage` | the shared create pipeline behind `POST /tasks` (`createTaskGoverned`: validate → run_if gate → budget gate → attribution → priority cap → persist); with `message.taskId`, the `POST /tasks/{id}/resume` seam. Unary calls honor `configuration.returnImmediately`: `true` answers with the just-created (or just-resumed) task; `false` — the spec default — **blocks**, polling the row until the task reaches a terminal or interrupted state (or the caller disconnects, or the 30-minute wait budget ends — then the freshest snapshot is returned) |
+| `SendMessage` | the shared create pipeline behind `POST /tasks` (`createTaskGoverned`: validate → run_if gate → budget gate → attribution → priority cap → persist); with `message.taskId`, the resume seam (`ResumeTask`; its HTTP route, `POST /tasks/{id}/resume`, was removed by ADR-0111). Unary calls honor `configuration.returnImmediately`: `true` answers with the just-created (or just-resumed) task; `false` — the spec default — **blocks**, polling the row until the task reaches a terminal or interrupted state (or the caller disconnects, or the 30-minute wait budget ends — then the freshest snapshot is returned) |
 | `SendStreamingMessage` | the same, then the task-row watcher (below) |
 | `GetTask` | `GET /tasks/{id}` semantics, ADR-0043 creator-scoped |
 | `ListTasks` | `GET /tasks` with the same SQL-side visibility filter; cursor pagination (`pageToken`), `nextPageToken` always present (`""` at the end) |
@@ -176,7 +176,7 @@ but only the creator or an admin can permanently delete it.
 | `pending` / `scheduled` / `leased` | `TASK_STATE_SUBMITTED` |
 | `running` | `TASK_STATE_WORKING` |
 | `paused_awaiting_wake` | `TASK_STATE_WORKING` (A2A has no "sleeping"; the caller needs to do nothing) |
-| `paused_awaiting_input` | `TASK_STATE_INPUT_REQUIRED` — `status.message` carries the question; answer by `SendMessage` with the same `taskId` |
+| `paused_awaiting_input` | `TASK_STATE_INPUT_REQUIRED` — `status.message` carries the question; answer by `SendMessage` with the same `taskId`. No run enters this state since ADR-0111 removed the `ask` tool; a task paused before then still reports it |
 
 contextId rules (spec §3.4): fleet's contexts are 1:1 with tasks
 (`contextId == taskId` by construction), so a client-provided `contextId` on
@@ -374,10 +374,12 @@ a convention written for a2a-native servers whose executors see the Message
 object. Fleet's adapter deliberately gives the model only the message text,
 so the shim appends the matching `[[scenario:…]]` marker to the text and
 `cmd/fake-llm`'s `tck-complete`/`tck-ask`/`tck-artifact-*` scenarios do the
-rest (a real `confirm_audit` clears the scheduled finish gate; a real `ask`
-call parks the task; a real bash + `publish_artifact` produces the file the
-artifact tests inspect). All of that is harness territory — the engine
-special-cases nothing.
+rest (a real `confirm_audit` clears the scheduled finish gate; a real bash +
+`publish_artifact` produces the file the artifact tests inspect). All of that
+is harness territory — the engine special-cases nothing. The `tck-ask`
+scenario calls the `ask` tool, which ADR-0111 removed, so nothing parks the
+task and the `tck-input-required-*` scenarios no longer reach the
+input-required state.
 
 Timing matters: the TCK inspects the **blocking send's own response**, never a
 re-fetch, so a scenario run must finish inside `FLEET_A2A_UNARY_WAIT_SECONDS`

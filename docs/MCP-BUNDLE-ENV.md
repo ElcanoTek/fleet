@@ -169,7 +169,7 @@ its own no-name wording ("Hi team,").
 |---|---|
 | An **interactive chat turn's** scope (production broker mode), when a signed-in person sent the turn — typed it or had it drained from their input queue — and the turn fleet resumes in their conversation after one of their approval cards settles (ADR-0083; it continues their own turn, even when the card settled by timing out) | The sender's (conversation owner's) email |
 | The scope an **approved card's** call runs on | The approving user — the only user who can claim that card, and the one whose turn staged it |
-| A **webhook-started** turn (runs as the trigger owner, but nobody signed in sent it), evals, dataset runs | Keys **dropped** (unset) |
+| A **webhook-started** turn (runs as the trigger owner, but nobody signed in sent it) | Keys **dropped** (unset) |
 | **Every scheduled run** — dedicated `mcp_selection` client or shared, broker or in-process | Keys **dropped** (unset). A task scope that carried a user is refused by the broker before it opens. |
 | Shared spawns — boot catalog, hot reload, load-on-demand onto a shared client, `fleet mcp test`, the transitional local-client mode | Keys **dropped** (unset): a process-lifetime subprocess serves every user |
 

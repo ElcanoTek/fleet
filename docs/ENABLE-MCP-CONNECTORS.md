@@ -20,7 +20,7 @@ During interactive chat turns where an `enable_mcp_connectors` handler is wired 
   - User- or sharer-controlled remote MCP display labels and descriptions are omitted from prompt assembly (`Remote: true` renders only the sanitized `promptSafeName`), and bundled display names (`maxOptionalConnectorLabelRunes = 64`) and descriptions (`maxOptionalConnectorDescRunes = 200`) are flattened to one line and rune-clamped via `truncate.OneLine` + `truncate.Runes`.
   - If two distinct connectors map to the same `promptSafeName`, the ambiguous alias is omitted from the prompt roster and refused by `validateEnableMCPConnectors`.
   - Every model-visible tool result and error string uses `agentcore.PromptSafeName` so untrusted remote connector labels never enter model context.
-  - Turn callers that do not wire an `enable_mcp_connectors` handler (scheduled jobs, dataset runs, eval harnesses) neither advertise `enable_mcp_connectors` in the tool roster nor render the prompt section.
+  - Turn callers that do not wire an `enable_mcp_connectors` handler (scheduled jobs) neither advertise `enable_mcp_connectors` in the tool roster nor render the prompt section.
 
 ### 1b. Connectors not set up on this server
 
@@ -47,4 +47,4 @@ During interactive chat turns where an `enable_mcp_connectors` handler is wired 
 ## Deferred / Non-Goals
 
 - **Disabling connectors from chat**: Users can turn connectors off at any time from the **Tools** picker; the agent does not have a tool to disable connectors.
-- **Unattended scheduled tasks / dataset runs**: Scheduled tasks use the connector binding fixed on the task definition in the Operations Center rather than mutating connectors mid-run.
+- **Unattended scheduled tasks**: Scheduled tasks use the connector binding fixed on the task definition in Background tasks rather than mutating connectors mid-run.

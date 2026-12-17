@@ -253,8 +253,9 @@ email trigger is useful out of the box.
   this same `task_triggers` table + the `allow_event_triggers` opt-in.
 - **Trigger-management web UI** is deferred — management is CLI + API for now
   (as webhook triggers #177 shipped).
-- **Reply "needs-input"** (a mid-run question back to the sender) ties into the
-  ask/notify pause (#510) and is a follow-on; v1 replies with the result on
+- **Reply "needs-input"** (a mid-run question back to the sender) is not
+  built: it would need a run that pauses for an answer, and the `ask` tool that
+  did that (#510) was removed by ADR-0111. v1 replies with the result on
   success only.
 - **Per-connector / per-trigger-source granularity** — the opt-in is currently
   all-or-nothing (`allow_event_triggers`); a per-connector matrix is a follow-on.

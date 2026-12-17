@@ -34,8 +34,7 @@ there) and [`../.agents/skills/steward/SKILL.md`](../.agents/skills/steward/SKIL
   changes have an ADR in [`docs/adr/`](adr/).
 - **Agent runtime mechanics** (per-turn sandbox seal, cost/token ceilings,
   context compaction, MCP credential allowlist, the scheduled end-of-run
-  verifier, the optional "phone a friend" super-LLM review, git-worktree
-  isolation): [`docs/AGENT-RUNTIME.md`](AGENT-RUNTIME.md)
+  verifier, git-worktree isolation): [`docs/AGENT-RUNTIME.md`](AGENT-RUNTIME.md)
 - **Architecture overview:** [`README.md`](../README.md) ("Architecture at a glance")
 - **Logs, traces and correlation** (the JSON log format and its `turn_id`/`run_id`/`trace_id`
   keys, the log redactor, which spans exist, OTLP over TLS/mTLS, a local
@@ -259,9 +258,6 @@ there) and [`../.agents/skills/steward/SKILL.md`](../.agents/skills/steward/SKIL
   allow-list under it, and the served-upstream attribution that tells a routing
   fallback apart from a bad model):
   [`docs/UPSTREAM-ROUTING-FLOOR.md`](UPSTREAM-ROUTING-FLOOR.md)
-- **Evals & regression gating** (golden capture, the `evals/` bundle contract,
-  scorers + LLM-judge, `fleet eval` CLI):
-  [`docs/EVALS.md`](EVALS.md) + [`docs/adr/0018-self-hosted-eval-harness.md`](adr/0018-self-hosted-eval-harness.md)
 - **Governed lifecycle hooks** (bundle-declared `hooks:` run in the sandbox at
   prompt-submit / pre+post-tool / turn-end; observe-or-narrow only, never widen):
   [`docs/HOOKS.md`](HOOKS.md) + [ADR-0038](adr/0038-governed-lifecycle-hooks.md)
@@ -286,7 +282,6 @@ above fails otherwise.
 - [`APPROVAL-STOP.md`](APPROVAL-STOP.md) — Stopping a running approved call: Stop sends the MCP cancellation and waits for the server's answer after its current item (ADR-0090)
 - [`APPROVAL-NARROWING.md`](APPROVAL-NARROWING.md) — Approval narrowing: untick records on a readable card and approve the rest of one call in one click (ADR-0089)
 - [`APPROVED-CALL-BUDGET.md`](APPROVED-CALL-BUDGET.md) — Approved-call budget: how long an approved card's MCP call may run, and the early "executing" reply
-- [`ASK-NOTIFY.md`](ASK-NOTIFY.md) — ask / notify + paused-awaiting-human run state
 - [`ATTACHMENT-SCOPING.md`](ATTACHMENT-SCOPING.md) — Attachment scoping, and where a turn's injected context lives
 - [`AUX-MODEL-CALL-METERING.md`](AUX-MODEL-CALL-METERING.md) — Auxiliary model-call metering (#1118)
 - [`BACKUP_RESTORE.md`](BACKUP_RESTORE.md) — Backup & restore (disaster recovery)
@@ -332,7 +327,6 @@ above fails otherwise.
 - [`CRITICAL-TOOL-ALIASES.md`](CRITICAL-TOOL-ALIASES.md) — Critical tool aliases: one audited action under two tool names (ADR-0071)
 - [`CUTOVER.md`](CUTOVER.md) — v1 → fleet cutover runbook (a box already running the legacy chat + moc stack)
 - [`DASHBOARD-VIEW.md`](DASHBOARD-VIEW.md) — Dashboard view: the chat as a live board of show_ui panels beside a chat rail (`panel` key, `view: "dashboard"`)
-- [`DATASETS.md`](DATASETS.md) — Dataset / table agent
 - [`DEAD-LETTER-RECURRENCE.md`](DEAD-LETTER-RECURRENCE.md) — A dead-lettered recurring occurrence spawns its successor (ADR-0070)
 - [`DEAD-TASK-SWEEP.md`](DEAD-TASK-SWEEP.md) — Dead-Task & Patrol Sweep (Cost-Overrun Protector)
 - [`DEEP-LINK-SIGN-IN.md`](DEEP-LINK-SIGN-IN.md) — Deep links survive sign-in
@@ -345,7 +339,6 @@ above fails otherwise.
 - [`EMAIL-LAST-BATCHES.md`](EMAIL-LAST-BATCHES.md) — Email-last batches: definitive create failures settle, an abort still sends the one summary email (ADR-0081)
 - [`ENABLE-MCP-CONNECTORS.md`](ENABLE-MCP-CONNECTORS.md) — In-chat Optional MCP connector enablement (`enable_mcp_connectors`)
 - [`ENV-CLI.md`](ENV-CLI.md) — `fleet env` — inspect + edit the deployment env files
-- [`EVALS.md`](EVALS.md) — Self-hosted evals & regression gating
 - [`EVENT-TRIGGERS.md`](EVENT-TRIGGERS.md) — Event-driven triggers — email ingress (#511)
 - [`FEATURE-NOTES.md`](FEATURE-NOTES.md) — Feature design notes
 - [`FILE-EDIT-SAFETY.md`](FILE-EDIT-SAFETY.md) — File-edit safety (#787, #1745)
@@ -423,7 +416,6 @@ above fails otherwise.
 - [`SCHEDULED-REFRESH-RELIABILITY.md`](SCHEDULED-REFRESH-RELIABILITY.md) — Scheduled refresh reliability: the answer the verifier judges, connector outages, blocked runs, staged-task cards, declared serialization keys
 - [`SCHEDULED-SANDBOX-SCOPE.md`](SCHEDULED-SANDBOX-SCOPE.md) — A scheduled job's sandbox mounts only its own job directory, so its shells cannot read other jobs' or chats' files (#1897, ADR-0097)
 - [`SCHEDULER-UX.md`](SCHEDULER-UX.md) — Scheduler UX 2.0 — upcoming runs + recurring context carry (#504)
-- [`SELF-IMPROVING-MEMORY.md`](SELF-IMPROVING-MEMORY.md) — Self-improving memory: feedback → learned instructions
 - [`SELF-WAKE.md`](SELF-WAKE.md) — Self-wake: sleep / wake_on_event
 - [`SERVER-STATS.md`](SERVER-STATS.md) — Admin server statistics
 - [`SESSION-EPOCH.md`](SESSION-EPOCH.md) — Per-user session epoch (password reset ends outstanding sessions)

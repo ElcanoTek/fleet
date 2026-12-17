@@ -220,7 +220,7 @@
   "A reply is still running. Wait for it to finish, then summarize.": "Ainda está a ser gerada uma resposta. Aguarde que termine antes de resumir.",
   "A short brief on meetings, deadlines and what changed overnight.": "Um breve resumo de reuniões, prazos e do que mudou durante a noite.",
   "A stored override is outside this setting's current bounds and is being ignored — the server default is in effect. Reset to clear it.": "Um valor personalizado guardado está fora dos limites atuais desta definição e está a ser ignorado; aplica-se a predefinição do servidor. Reponha para o limpar.",
-  "A task you created finishes, needs your answer, or sends a progress update.": "Uma tarefa que criou termina, precisa da sua resposta ou envia uma atualização de progresso.",
+  "A task you created finishes.": "Uma tarefa que criou termina.",
   "A team is the trust group that shared projects and shared conversations travel in. Everyone with the same team name can open the projects shared with it.": "Uma equipa é o grupo de confiança em que são partilhados projetos e conversas. Todas as pessoas com o mesmo nome de equipa podem abrir os projetos partilhados com ela.",
   "ACTION REQUIRED · Enable {0}?": "AÇÃO NECESSÁRIA · Ativar {0}?",
   "ACTION REQUIRED · Run \"{0}\"?": "AÇÃO NECESSÁRIA · Executar «{0}»?",

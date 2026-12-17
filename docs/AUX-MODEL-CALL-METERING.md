@@ -4,8 +4,9 @@ Every `Generate`/`Stream` call fleet makes **on behalf of a run** must record
 its usage somewhere visible — the run's own accounting, or an explicit,
 labeled overhead ledger. Before #1118 several auxiliary calls did neither:
 the compaction summarizer, the three git-metadata tools, the end-of-run
-verifier, the phone-a-friend review, and the scheduled loop's `llm`
-exit-condition verifier all spent tokens that appeared nowhere. That meant
+verifier, the phone-a-friend review (since removed, ADR-0111), and the
+scheduled loop's `llm` exit-condition verifier all spent tokens that appeared
+nowhere. That meant
 `checkCeilings` under-counted real spend: the run ceiling had unmetered
 leaks.
 
@@ -65,16 +66,15 @@ Why a context seam rather than a constructor argument: the tools are built by
 the driver (`internal/scheduledrun.runWorker`) before the run — and its
 policy, which owns the orchestration state — exists. The run context is the
 one channel that reaches the tool at call time; it is the same pattern the
-ask/notify handlers and the artifact collector already use, so spend is
+`sleep` / `wake_on_event` handler and the artifact collector already use, so spend is
 always attributed to the run that paid for it. Outside a governed run (unit
 tests, direct invocation) the recorder is absent and the tool simply has no
 run to charge.
 
 ## Off-ceiling, visibly recorded: the host-side extras
 
-The end-of-run verifier (`internal/agent/verifier.go`), the phone-a-friend
-review (`internal/agent/reviewer.go`), and the scheduled loop's `llm`
-exit-condition verifier (`internal/scheduledrun/loop.go`) are one-shot
+The end-of-run verifier (`internal/agent/verifier.go`) and the scheduled
+loop's `llm` exit-condition verifier (`internal/scheduledrun/loop.go`) are
 host-side re-checks layered around the governed loop. Their spend does
 **not** debit the run's ceilings — that is intentional, pre-existing
 semantics, not an accident of this change:
@@ -82,8 +82,8 @@ semantics, not an accident of this change:
 - The loop verifier's accounting model (#179) explicitly counts only the
   (dominant) worker `session.Cost` toward the across-iteration `max_cost_usd`
   ceiling; the code documented the exclusion in so many words.
-- The verifier and reviewer are documented "host-side extras" that fail open
-  and run at most once per run; debiting the run's ceiling from inside
+- The end-of-run verifier is a documented "host-side extra" with its own
+  bound (at most three checks per run); debiting the run's ceiling from inside
   `CanFinish` could newly flip a run at its ceiling boundary into a budget
   stop after the work was already done, changing #1105/#179 semantics this
   issue did not ask to change.
@@ -103,8 +103,9 @@ submission — and echoed as one host-log line:
 ]
 ```
 
-Labels: `end_of_run_verifier`, `phone_a_friend_review`, `loop_exit_verifier`
-(exported constants in `internal/agentcore/session_log.go`). Records are
+Labels: `end_of_run_verifier`, `loop_exit_verifier` (exported constants in
+`internal/agentcore/session_log.go`). A run recorded before ADR-0111 removed
+the phone-a-friend review may also carry `phone_a_friend_review`. Records are
 priced through `agentcore.ResolveStepCost`, so per-model overrides (#297)
 apply to overhead too. The OpenRouter cost comes from the response's provider
 metadata, which fantasy keys under `"openrouter"` on the streaming path but
@@ -167,11 +168,10 @@ Host-side maintenance calls **not tied to a specific run's budget** were left
 as they are: conversation title suggestion (`title.go`), the conversation
 summarizer (`summarize.go`, which already prices via `ResolveStepCost` and
 returns its usage to its caller), user-memory extraction
-(`memory_extract.go`),
-learned-instruction distillation (`DistillLearnedInstruction`,
-`learned_instructions.go`), and the evals LLM-judge (`internal/evals/judge.go`).
+(`memory_extract.go`). Learned-instruction distillation and the evals
+LLM-judge were in this list until ADR-0111 removed both.
 They are per-feature host utilities with their own bounds and their own
-callers (conversation- or feedback-level, not run-level); folding them into a
+callers (conversation-level, not run-level); folding them into a
 run ledger would attribute spend to runs that did not incur it. Named here so
 the next audit does not re-litigate them one by one.
 
