@@ -275,8 +275,9 @@ type orchestrationState struct {
 	notifyRecordedCalls []notifyRecordedCall
 
 	// noteProposer stages agent-proposed admin-notes edits (BOTH modes), unlike
-	// memoryProposer which is interactive-only. Wired by the drivers via
-	// setNoteProposer; nil leaves propose_note reporting "not wired".
+	// memoryProposer which is interactive-only. Set by the drivers via
+	// setNoteProposer. Inert since ADR-0111: nothing wires it (so it is always
+	// nil) and no propose_note tool is registered (follow-up FU-42 of #2102).
 	noteProposer  NoteProposer
 	skillProposer SkillProposer
 

@@ -35,7 +35,7 @@ type toolCallFraming struct {
 	name    string
 	policy  Policy
 	hooks   *hookEngine // #788; nil = no hooks (nil-safe methods)
-	journal TurnJournal // #798; nil = no durable journal (scheduled/evals)
+	journal TurnJournal // #798; nil = no durable journal (scheduled runs)
 	// validate, when non-nil, runs BETWEEN the policy gate and the intent
 	// journal. ok=false refuses the call with the returned message, without
 	// executing or journaling (mcpTool's argument parse).

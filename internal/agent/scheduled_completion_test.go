@@ -415,7 +415,7 @@ func TestScheduledVerifierRepairReplacesStructuredAnswer(t *testing.T) {
 	if ok {
 		t.Fatal("the first check must send the run back for repair")
 	}
-	if nudge := strings.Join(msgs, " "); !strings.Contains(nudge, reviewerRepairAnswerNote) || strings.Contains(nudge, repairAnswerNote) {
+	if nudge := strings.Join(msgs, " "); !strings.Contains(nudge, replaceRepairAnswerNote) || strings.Contains(nudge, repairAnswerNote) {
 		t.Fatalf("a structured repair nudge must ask for the whole corrected answer, got %q", nudge)
 	}
 
@@ -500,7 +500,7 @@ func TestScheduledVerifierRepairReplacesMalformedJSONDraftOnSchemaTask(t *testin
 	if ok {
 		t.Fatal("the first check must send the run back for repair")
 	}
-	if nudge := strings.Join(msgs, " "); !strings.Contains(nudge, reviewerRepairAnswerNote) || strings.Contains(nudge, repairAnswerNote) {
+	if nudge := strings.Join(msgs, " "); !strings.Contains(nudge, replaceRepairAnswerNote) || strings.Contains(nudge, repairAnswerNote) {
 		t.Fatalf("a malformed JSON draft on a schema task must still ask for a replacement answer, got %q", nudge)
 	}
 

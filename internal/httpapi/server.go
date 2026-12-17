@@ -317,8 +317,8 @@ type Server struct {
 	activeTurnCount atomic.Int64
 
 	// background tracks detached work that is NOT a turn — the queue-drain
-	// re-kick, memory-graph extraction, retained-buffer eviction, approval push
-	// sends. activeTurns never covered those, so nothing waited for them and they
+	// re-kick, retained-buffer eviction, approval push sends. activeTurns never
+	// covered those, so nothing waited for them and they
 	// outlived both shutdown and a test's store. See background.go. Value, not
 	// pointer: tests build Server as a struct literal and a nil field would panic.
 	background backgroundTracker

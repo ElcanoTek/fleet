@@ -56,7 +56,7 @@ func seedUnclaimedDeadLettered(t *testing.T, store *Storage, task *models.Task) 
 // dead-lettered once and their schedules silently stopped for days). The
 // successor is the same idempotent spawn-credit contract as the normal path —
 // previous_occurrence_id + lineage stamped, scheduled_for at the next cron
-// tick in the task's timezone, task memory carried, and the dead-lettered
+// tick in the task's timezone, task_memories rows copied, and the dead-lettered
 // row's spawn credit settled so the reconciliation sweep can never duplicate.
 func TestDeadLetteredOccurrenceSpawnsSuccessor(t *testing.T) {
 	t.Parallel()

@@ -8,8 +8,8 @@ import (
 )
 
 // backgroundTracker owns the detached work that deliberately outlives the request
-// that started it: the queue-drain re-kick timer, memory-graph extraction, the
-// retained-buffer eviction timer, approval push sends.
+// that started it: the queue-drain re-kick timer, the retained-buffer eviction
+// timer, approval push sends.
 //
 // activeTurns already covers detached *turns*, and DrainTurns blocks on it at
 // shutdown. Everything here is the work that is not a turn, and it was tracked by
@@ -17,7 +17,7 @@ import (
 // into the next one: a `time.AfterFunc` scheduled 2s out fired long after
 // t.Cleanup closed the store, and the log filled with `input queue claim: sql:
 // database is closed` from a goroutine no one was waiting for. The same gap let a
-// shutdown return while a memory-graph extraction was still mid-write.
+// shutdown return while detached work was still mid-write.
 //
 // The zero value is ready to use, which matters because tests build Server as a
 // struct literal — a pointer field here would be nil in dozens of them.

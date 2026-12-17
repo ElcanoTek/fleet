@@ -43,8 +43,9 @@ func (p *InteractivePolicy) orchestration() *orchestrationState { return p.orch 
 func (p *InteractivePolicy) SetAuditProtocolRef(ref string) { p.orch.setAuditProtocolRef(ref) }
 
 // SetNoteProposer wires the admin-notes proposer (propose_note) for this run.
-// Available in both modes (the agent-notes wiki is global, unlike user
-// memories which stay interactive-only).
+// Accepted in both modes, unlike user memories which stay interactive-only.
+// Inert since ADR-0111: nothing wires it and no propose_note tool is registered
+// (follow-up FU-42 of #2102).
 func (p *InteractivePolicy) SetNoteProposer(np NoteProposer) { p.orch.setNoteProposer(np) }
 
 // SetSkillProposer wires the personal-skill proposer (propose_skill) for this
@@ -156,6 +157,7 @@ func (p *ScheduledPolicy) orchestration() *orchestrationState { return p.orch }
 func (p *ScheduledPolicy) SetAuditProtocolRef(ref string) { p.orch.setAuditProtocolRef(ref) }
 
 // SetNoteProposer wires the admin-notes proposer (propose_note) for this run.
+// Inert, like InteractivePolicy.SetNoteProposer.
 func (p *ScheduledPolicy) SetNoteProposer(np NoteProposer) { p.orch.setNoteProposer(np) }
 
 // SetSkillProposer wires the personal-skill proposer (propose_skill) for this
@@ -210,8 +212,7 @@ func (p *ScheduledPolicy) AuditConfirmed() bool {
 // The ceiling check is FIRST (matching the interactive policy) so an unattended
 // run that blows its budget stops calling tools and ends with what it has,
 // rather than running unbounded. The memory-proposal gate is an honest
-// "unavailable" backstop (scheduled tasks use remember/recall, not
-// propose_memory — interactive-only).
+// "unavailable" backstop (propose_memory is interactive-only).
 func (p *ScheduledPolicy) BeforeToolCall(toolName, toolCallID, rawInput string) (bool, string) {
 	return runGateChain(p.orch, p.orch.scheduledGates(), toolName, toolCallID, rawInput)
 }
@@ -219,8 +220,7 @@ func (p *ScheduledPolicy) BeforeToolCall(toolName, toolCallID, rawInput string) 
 // scheduledGates is the scheduled gate chain, in order (see BeforeToolCall).
 //
 // Honest backstop for propose_memory (#285): the scheduled orchestration never
-// wires a memoryProposer (user memories are interactive-only — scheduled tasks
-// use the remember/recall task-memory tools instead), so its gate returns
+// wires a memoryProposer (user memories are interactive-only), so its gate returns
 // MEMORY_PROPOSAL_UNAVAILABLE rather than letting the no-op tool body falsely
 // report "Memory proposal created". The scheduled prompt does not advertise
 // propose_memory, so this only fires if the model calls it unprompted.

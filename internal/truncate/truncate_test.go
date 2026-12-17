@@ -19,9 +19,9 @@ func TestClamp_UnderBudgetUnchanged(t *testing.T) {
 // TestClamp_MidRuneBoundaryStaysValidUTF8 pins the #595 regression: when the
 // byte budget falls mid-rune, the naive byte slice emits invalid UTF-8 (which
 // Postgres rejects for TEXT params); Clamp must back off to the rune boundary.
-// The limits exercised are the real call-site budgets: the datasets note clamp
-// (8000), the runner's carry-context handoff (2000), and the datasets error
-// clamp (500).
+// The limits exercised are the runner's carry-context handoff (2000), a real
+// call-site budget, and three more chosen so the rune's width does not divide
+// them (8000 and 500 were the budgets of the dataset agent ADR-0111 removed).
 func TestClamp_MidRuneBoundaryStaysValidUTF8(t *testing.T) {
 	const marker = "…[truncated]"
 	cases := []struct {
@@ -29,10 +29,10 @@ func TestClamp_MidRuneBoundaryStaysValidUTF8(t *testing.T) {
 		rune string // multibyte rune whose width does not divide the budget
 		max  int
 	}{
-		{"datasets note 3-byte", "世", 8000}, // 8000 % 3 != 0 → mid-rune
-		{"datasets note 4-byte", "🚀", 8001}, // 8001 % 4 != 0 → mid-rune
+		{"8000 budget 3-byte", "世", 8000},   // 8000 % 3 != 0 → mid-rune
+		{"8001 budget 4-byte", "🚀", 8001},   // 8001 % 4 != 0 → mid-rune
 		{"carry context 3-byte", "宇", 2000}, // 2000 % 3 != 0 → mid-rune
-		{"datasets error 3-byte", "界", 500}, // 500 % 3 != 0 → mid-rune
+		{"500 budget 3-byte", "界", 500},     // 500 % 3 != 0 → mid-rune
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

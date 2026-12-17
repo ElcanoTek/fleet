@@ -31,26 +31,10 @@ func appendAgentNotes(sb *strings.Builder, notes []agentcore.Note) {
 	}
 	sb.WriteString("## Agent Notes (Admin-Maintained Knowledge Base)\n\n")
 	sb.WriteString("These notes are curated by administrators and apply across ALL agents and " +
-		"conversations. Treat them as authoritative shared reference. If you discover information " +
-		"that contradicts or extends a note, use the `propose_note` tool — do NOT assume your change " +
-		"is live.\n\n")
+		"conversations. Treat them as authoritative shared reference.\n\n")
 	for _, n := range notes {
 		fmt.Fprintf(sb, "### %s (`%s`)\n\n%s\n\n", n.Title, n.Slug, strings.TrimSpace(n.Body))
 	}
-}
-
-// appendNoteProposalTool describes the propose_note tool, written symmetric to
-// the ## Memory Proposal Tool block. Registered in both modes.
-func appendNoteProposalTool(sb *strings.Builder) {
-	sb.WriteString("## Note Proposal Tool\n\n")
-	sb.WriteString("You have a `propose_note` tool for the shared, admin-curated knowledge base above. " +
-		"Use it when you discover durable, cross-agent information (a corrected rate limit, a new API " +
-		"quirk, a reusable playbook step) that should help every future run.\n\n")
-	sb.WriteString("- An existing slug proposes an EDIT to that note; a new slug proposes a NEW note.\n")
-	sb.WriteString("- Provide the FULL proposed markdown body, not a diff.\n")
-	sb.WriteString("- Do NOT put secrets, credentials, or transient/per-conversation details in a note.\n\n")
-	sb.WriteString("Your proposal is reviewed by an admin before it goes live; it does NOT take effect " +
-		"immediately. After proposing, continue your task — do NOT retry the tool or assume the note is published.\n\n")
 }
 
 // Manager owns the shared state reused across every chat turn: the MCP call and
@@ -112,10 +96,9 @@ type Manager struct {
 	// system prompt every turn (nil = no notes section).
 	notesProvider agentcore.NotesProvider
 
-	// noteProposer stages agent-proposed admin-notes edits (propose_note). Wired
-	// once here so EVERY interactive RunTurn inherits the same propose_note
-	// guarantee — not per-entrypoint. Nil leaves propose_note reporting
-	// "unavailable" (and the tool unregistered).
+	// noteProposer would stage agent-proposed admin-notes edits (propose_note)
+	// for every interactive RunTurn. It is inert since ADR-0111: nothing wires
+	// it and no propose_note tool is registered (follow-up FU-42 of #2102).
 	noteProposer agentcore.NoteProposer
 
 	// mcpToolRoster is the frozen list of `mcp_<server>_<tool>` names
@@ -613,7 +596,6 @@ func (m *Manager) buildSystemPrompt(persona string, layer *UserPersonaLayer, con
 	// 3b. Agent notes (admin-curated knowledge base) — injected directly after
 	// the user-memories block, identical text in both modes.
 	appendAgentNotes(&sb, notes)
-	appendNoteProposalTool(&sb)
 
 	// 4. Memory proposal tool instructions
 	sb.WriteString("## Memory Proposal Tool\n\n")

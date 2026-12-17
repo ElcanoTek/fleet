@@ -4935,7 +4935,7 @@ tr.sla-row-fail {
   box-shadow: var(--focus-ring);
 }
 
-/* Behavior switch rows (Captain's Log / network egress / carry context). The
+/* Behavior switch rows (network egress / carry context). The
    whole row is the <label>, so clicking the text flips the switch too; rows
    separate with hairlines, flush with the sub-cluster (no box). */
 .switch-row {
@@ -6511,7 +6511,7 @@ select.mcp-server-picker__account-select {
 
 /* ── New Task modal (task-modal) — metrics + lifecycle chrome on top of the
    shared .modal/.modal-lg primitives. Scoped to .task-modal so the other
-   dialogs (LogViewer, ConfirmDialog, Datasets) keep their existing look.
+   dialogs (LogViewer, ConfirmDialog) keep their existing look.
    These rules sit AFTER the .modal-lg field anchor so equal-specificity
    overrides (input widths etc.) resolve this way. */
 .task-modal {

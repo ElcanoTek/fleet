@@ -7,8 +7,7 @@ import (
 
 // TestScheduledPolicy_ProposeMemoryHonestBackstop locks in the #285 correctness
 // fix: a scheduled run never wires a memoryProposer (user memories are
-// interactive-only — scheduled tasks use the remember/recall task-memory tools
-// instead), so a stray propose_memory call must be BLOCKED with an honest
+// interactive-only), so a stray propose_memory call must be BLOCKED with an honest
 // MEMORY_PROPOSAL_UNAVAILABLE message rather than falling through to the no-op
 // tool body's misleading "Memory proposal created" success string.
 func TestScheduledPolicy_ProposeMemoryHonestBackstop(t *testing.T) {

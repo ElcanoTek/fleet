@@ -615,7 +615,7 @@ mcp_servers:
 	}
 }
 
-// TestBootOrderingEndToEnd mirrors the serve/probe/eval boot sequence —
+// TestBootOrderingEndToEnd mirrors the serve/probe boot sequence —
 // clientconfig.Load, RegisterAllowedEnvVars(EnvVarNames), config.Load — and
 // proves the pieces agree: the url resolved the env-file value at bundle load,
 // and config.Load's own application of the same file is an idempotent

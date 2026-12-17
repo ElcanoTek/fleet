@@ -22,8 +22,8 @@ import (
 // path also validates with (#1601) — plus what dispatch resolves against the
 // run's roster. Requirements never enable network, load credentials, or widen
 // MCP scope. The one clause that relaxes anything is completion (#1602): a
-// successful listed tool finishes the run without the end-of-run verifier and
-// phone-a-friend review (ADR-0072).
+// successful listed tool finishes the run without the end-of-run verifier
+// (ADR-0072).
 type executionRequirements struct {
 	models.ExecutionRequirements
 

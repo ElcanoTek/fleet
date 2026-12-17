@@ -147,8 +147,8 @@ type RoundFinalTextReceiver interface {
 // RunAnswerProvider is an optional Policy capability, paired with
 // RoundFinalTextReceiver, for a policy whose finish gates judge an answer that
 // can span rounds. When such a gate sends an ANSWERED round back for repair
-// (the scheduled end-of-run verifier's missing actions, the phone-a-friend
-// reviewer's issues), the repair round typically adds only what was missing;
+// (the scheduled end-of-run verifier's missing actions), the repair round
+// typically adds only what was missing;
 // judging that supplement alone re-demanded the whole report on every check,
 // and the run dead-lettered while the text it left behind contained every
 // requested item. Once CanFinish grants completion, Run asks the provider for
@@ -170,9 +170,9 @@ type RunAnswerProvider interface {
 	RunAnswer(roundText string) string
 }
 
-// Note is the minimal injection shape for the admin-curated knowledge base
-// (the full model lives in internal/sched). It carries only what the prompt
-// assembly needs.
+// Note is the minimal injection shape for the admin-curated knowledge base. It
+// carries only what the prompt assembly needs. The notes store it came from
+// (internal/sched) was removed by ADR-0111, so nothing produces one now.
 type Note struct {
 	Slug  string
 	Title string
@@ -182,14 +182,19 @@ type Note struct {
 // NotesProvider supplies the admin-curated knowledge base injected into the
 // system prompt for BOTH modes. A nil provider means no notes section
 // (back-compat). It is a READ seam used at prompt-assembly time.
+//
+// The notes seam (NotesProvider, NoteProposer and the fields that carry them)
+// is inert since ADR-0111: nothing wires it and no propose_note tool is
+// registered (follow-up FU-42 of #2102).
 type NotesProvider interface {
 	// PublishedNotes returns the curated notes to inject, ordered for display.
 	PublishedNotes(ctx context.Context) ([]Note, error)
 }
 
 // NoteProposer stages an agent-proposed note edit for admin curation (mirrors
-// MemoryProposer). Unlike MemoryProposer it is wired in BOTH modes, and it is
-// staged through orchestrationState (set by the drivers), not a Deps field.
+// MemoryProposer). Unlike MemoryProposer it is accepted in BOTH modes, and it
+// is staged through orchestrationState (set by the drivers), not a Deps field.
+// Inert, like NotesProvider (see there).
 type NoteProposer interface {
 	Propose(slug, title, body, reason string) (proposalID string, err error)
 }

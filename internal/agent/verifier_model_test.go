@@ -140,7 +140,7 @@ func TestScheduledVerifier_RetriesOnFallbackModel(t *testing.T) {
 	_, _, _, err := scriptedRun(t, []struct{ tool, input string }{
 		{"confirm_audit", publishAudit},
 		{"mcp_pages_update_page_data", `{"slug":"x","data":{}}`},
-	}, judge, nil, &pagesBroker{calls: map[string]int{}}, nil)
+	}, judge, &pagesBroker{calls: map[string]int{}}, nil)
 	if judge.calls == 0 || fallback.calls == 0 {
 		t.Fatalf("calls judge=%d fallback=%d: the judge must be asked first and the fallback must retry", judge.calls, fallback.calls)
 	}

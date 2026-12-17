@@ -1287,7 +1287,7 @@ export function TaskCreateModal({
           // POST /rerun with overrides: a fresh one-off copy, source untouched.
           // Every field the form shows editable is echoed — the button says
           // "Resubmit with changes", so a change to the SLA, sandbox limits,
-          // pre-run gate or the context/self-improve switches must reach the
+          // pre-run gate or the carry-context switch must reach the
           // copy rather than being silently inherited from the source. Where
           // buildTaskData omits an unset key, the explicit "clear" value goes
           // instead (0 / null / false — the server's override semantics), the

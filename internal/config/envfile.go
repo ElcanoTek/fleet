@@ -37,7 +37,7 @@ const (
 // This is the single resolver behind the operator CLI's env-file reads and
 // writes (`fleet config set-*`, `fleet mcp account`, `fleet env`, `fleet
 // status`) AND the in-binary preflight verbs (`fleet validate-config`, `fleet
-// eval`, `fleet mcp test`), which used to pass a bare $FLEET_ENV_FILE to Load —
+// mcp test`), which used to pass a bare $FLEET_ENV_FILE to Load —
 // an empty path that loads nothing, so on a provisioned box they reported a
 // healthy deployment's OPENROUTER_API_KEY as missing. `fleet serve` itself is
 // NOT routed through it: the unit hands the daemon its environment via

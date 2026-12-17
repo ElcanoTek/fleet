@@ -177,8 +177,9 @@ type Options struct {
 	// NotesProvider supplies the admin-curated knowledge base appended to the
 	// system prompt at run start (both modes inject the same notes). Nil = none.
 	NotesProvider agentcore.NotesProvider
-	// NoteProposer stages agent-proposed note edits (propose_note). Nil leaves
-	// the tool reporting "not wired".
+	// NoteProposer stages agent-proposed note edits (propose_note). It and
+	// NotesProvider are inert since ADR-0111: nothing wires them and no
+	// propose_note tool is registered (follow-up FU-42 of #2102).
 	NoteProposer agentcore.NoteProposer
 
 	// SkillProposer stages agent-drafted personal skills (propose_skill) for
@@ -235,8 +236,8 @@ type Options struct {
 	// by the driver from the EXECUTION REQUIREMENTS completion.any_succeeded
 	// clause. When a listed tool has a successful execution by the time the
 	// audit/finish enforcement clears, the run is complete without the
-	// end-of-run verifier or phone-a-friend. nil = no predicate: every finish
-	// is verified exactly as before.
+	// end-of-run verifier. nil = no predicate: every finish is verified
+	// exactly as before.
 	CompletionAnySucceeded []string
 	// CompletionBlockedWhen is the completion clause's optional blocked rule
 	// (EXECUTION REQUIREMENTS completion.blocked_when), resolved by the driver:
@@ -380,9 +381,9 @@ type scheduledPolicy struct {
 	// textless repair round yields "" — and the session cannot supply it: the
 	// driver persists the completed response only after agentcore.Run returns.
 	roundFinalText string
-	// judgedAnswer is the run's answer as it stood when a model finish gate
-	// (the end-of-run verifier, the phone-a-friend reviewer) last judged it and
-	// sent the run back for repair. The repair round's closing text is APPENDED
+	// judgedAnswer is the run's answer as it stood when the model finish gate
+	// (the end-of-run verifier) last judged it and sent the run back for
+	// repair. The repair round's closing text is APPENDED
 	// to it: a repair asked for what was missing, and in production the model
 	// answered with exactly that — a short supplement — which the verifier,
 	// judging the supplement alone, declared a missing report on every check
@@ -403,15 +404,14 @@ type scheduledPolicy struct {
 	// stood, kept text included, and that holds for a verifier that returned
 	// no valid verdict too, since its repair composes the same way (#1675).
 	answerBeforeAudit bool
-	// replaceJudged is set when the phone-a-friend reviewer sent the answer
-	// back: the repair round's text is the CORRECTED answer, so it replaces
-	// the reviewed text instead of being appended after the wrong one (a
-	// textless repair round keeps the reviewed text).
+	// replaceJudged is set when keepJudgedAnswer found a structured JSON
+	// answer on an output-schema task: the repair round's text is then the
+	// whole corrected answer, so it replaces the judged text instead of being
+	// appended after it (a textless repair round keeps the judged text).
 	replaceJudged bool
 	// runCtx is the run's context, captured at build time so the end-of-run
-	// verifier's and phone-a-friend reviewer's model calls honor the run's
-	// deadline/cancellation (CanFinish itself takes no ctx). Falls back to
-	// context.Background() if unset.
+	// verifier's model calls honor the run's deadline/cancellation (CanFinish
+	// itself takes no ctx). Falls back to context.Background() if unset.
 	runCtx context.Context
 	// observer is the run's Observer (set by Execute once composed), through
 	// which the completion predicate announces itself. nil-safe.
@@ -419,8 +419,7 @@ type scheduledPolicy struct {
 	// verifierWarning is set when Gate 1 failed open on a verifier that could
 	// not return a verdict after a clean audit (#1602): the reason, persisted
 	// as the completion_unverified_verifier_error warning once the run has
-	// actually succeeded. A later verdict (a re-verification after a
-	// phone-a-friend repair) clears it.
+	// actually succeeded. A later verdict clears it.
 	verifierWarning string
 	// blockedDetail is set when the completion predicate completed the run and
 	// the task's blocked rule matched the recording call
@@ -803,11 +802,11 @@ func isJSONArrayDraft(rest string) bool {
 }
 
 // verifierRepairAnswerNote is the note the verifier's repair nudge carries:
-// repairAnswerNote, or the reviewer's whole-answer note when keepJudgedAnswer
-// chose to replace.
+// repairAnswerNote, or the whole-answer note when keepJudgedAnswer chose to
+// replace.
 func (p *scheduledPolicy) verifierRepairAnswerNote() string {
 	if p.replaceJudged {
-		return reviewerRepairAnswerNote
+		return replaceRepairAnswerNote
 	}
 	return repairAnswerNote
 }
@@ -816,7 +815,8 @@ func (p *scheduledPolicy) verifierRepairAnswerNote() string {
 // text:
 //   - a textless round keeps the judged answer, and with nothing judged the
 //     round's text is the answer;
-//   - replace (a reviewer-forced repair) makes the round's text the answer;
+//   - replace (a structured JSON answer, keepJudgedAnswer) makes the round's
+//     text the answer;
 //   - when one text already contains the other — compared with whitespace
 //     collapsed, so equal texts count — only the longer is kept: a model that
 //     restated its whole report in the repair round would otherwise persist
@@ -846,15 +846,17 @@ func composeRunAnswer(judged, round string, replace bool) string {
 // instead of restating the report a second time.
 const repairAnswerNote = "Your closing text so far stays part of this run's final answer and your next closing text is appended to it, so write only what was missing or needs correcting — do not restate the rest."
 
-// reviewerRepairAnswerNote is the reviewer's counterpart: the repair round's
-// text replaces the reviewed answer, so it must be the whole corrected answer.
-// A verifier repair on a structured-output task uses it too.
-const reviewerRepairAnswerNote = "Your next closing text replaces your previous answer, so write the complete corrected answer."
+// replaceRepairAnswerNote is repairAnswerNote's counterpart for a verifier
+// repair on a structured-output task whose answer is one JSON value: the
+// repair round's text replaces the judged answer, so it must be the whole
+// corrected answer. (It was the phone-a-friend reviewer's note until ADR-0111
+// removed the reviewer.)
+const replaceRepairAnswerNote = "Your next closing text replaces your previous answer, so write the complete corrected answer."
 
 // auditAnswerNote is the audit refusal's counterpart of repairAnswerNote: the
 // answer the model gave before the audit stays, and what it writes after the
 // audit is appended (keepAnswerBeforeAudit). auditReplaceNote is the
-// counterpart of reviewerRepairAnswerNote for a schema task whose answer is
+// counterpart of replaceRepairAnswerNote for a schema task whose answer is
 // one JSON value: the next closing text replaces it, whether it comes after
 // the audit or in another refused round before it, and nothing has been
 // judged wrong, so it asks for the complete answer, not a corrected one.
@@ -885,13 +887,10 @@ func (p *scheduledPolicy) RecordToolResult(toolName, rawInput, resultText string
 // (keepAnswerBeforeAudit). When that clears, a task-declared completion
 // predicate that is satisfied finishes the run with no model gate (#1602).
 // Otherwise it runs the end-of-run verifier until a clean
-// verdict or the bounded review cap (missing actions become repair rounds) and
-// then the phone-a-friend review once (material issues become a final
-// enforcement round). A verifier that cannot answer is retried once and, after
-// a clean audit, fails open with a recorded warning instead of spending a check.
-// Each gate requires its model — the verifier the fallback model, the review the
-// reviewer model — and is skipped when its model is absent; the review gate is
-// additionally skipped unless phoneAFriendEnabled.
+// verdict or the bounded review cap (missing actions become repair rounds). A
+// verifier that cannot answer is retried once and, after a clean audit, fails
+// open with a recorded warning instead of spending a check. The verifier is
+// skipped when it has no model (endOfRunVerifierEnabled).
 func (p *scheduledPolicy) CanFinish(round int) (bool, []string) {
 	if p.terminalErr != nil {
 		return false, nil
@@ -922,9 +921,9 @@ func (p *scheduledPolicy) CanFinish(round int) (bool, []string) {
 	// declared commitment still blocks. No success of a listed tool falls
 	// through to the verifier exactly as before.
 	if tool := p.completionPredicateTool(); tool != "" {
-		// A warning left by an earlier fail-open (a verifier outage, then a
-		// phone-a-friend repair round) no longer describes how this run
-		// finished: the predicate, not an unverified pass, completed it.
+		// A warning left by an earlier fail-open (a verifier outage) no
+		// longer describes how this run finished: the predicate, not an
+		// unverified pass, completed it.
 		p.verifierWarning = ""
 		p.recordCompletionPredicate(tool)
 		p.evaluateBlockedOutcome()
@@ -933,12 +932,15 @@ func (p *scheduledPolicy) CanFinish(round int) (bool, []string) {
 
 	// Gate 1: end-of-run verifier (completeness re-check).
 	if !p.verified && p.agent != nil && p.agent.endOfRunVerifierEnabled() {
-		// The three-call cap counts EVERY verification, including the re-check
-		// of a reviewer-forced repair (verified was reset). A spent cap must not
-		// buy a fourth call — exhaustion never grants success, so the
-		// unverifiable repair ends the run through the same exhaustion path.
+		// The three-call cap counts EVERY verification. A spent cap must not
+		// buy a fourth call — exhaustion never grants success. No path reaches
+		// this today: the check that spends the cap either ends the run
+		// (verificationFailed) or sets verified. It stays so that anything
+		// which re-opens verification later (as the phone-a-friend reviewer's
+		// repair did until ADR-0111) ends the run through the same exhaustion
+		// path instead of buying another call.
 		if p.verificationAttempts >= maxCompletionVerifications {
-			return p.verificationFailed("a reviewer-forced repair could not be re-verified within the cap", buildToolExecSummary(p.agent.logSession))
+			return p.verificationFailed("a repair could not be re-verified within the cap", buildToolExecSummary(p.agent.logSession))
 		}
 		records := buildToolExecSummary(p.agent.logSession)
 		missing, err := p.agent.runEndOfRunVerifier(ctx, p.task, p.latestRunText(), records)
@@ -965,8 +967,7 @@ func (p *scheduledPolicy) CanFinish(round int) (bool, []string) {
 			// Still no verdict, from an OUTAGE (transport, timeout), after this
 			// run's own audit passed and its critical work landed with no
 			// unresolved failed critical call: fail OPEN with a recorded warning instead of dead-lettering
-			// audited work on the verifier's own outage (the phone-a-friend
-			// reviewer already fails open on its errors).
+			// audited work on the verifier's own outage.
 			logging.From(ctx).Warn("verifier unavailable twice; the audit passed with no unresolved failed critical call, finishing unverified", "err", err)
 			p.verifierWarning = err.Error()
 			p.verified = true
@@ -1013,10 +1014,10 @@ func (p *scheduledPolicy) completionPredicateTool() string {
 // the fleet.completion_predicate event for the tool that satisfied the
 // predicate.
 func (p *scheduledPolicy) recordCompletionPredicate(tool string) {
-	logging.From(p.runCtx).Info("Completion predicate satisfied; skipping the end-of-run verifier and phone-a-friend review", "tool", tool)
+	logging.From(p.runCtx).Info("Completion predicate satisfied; skipping the end-of-run verifier", "tool", tool)
 	t := messageTypeCompletionPredicate
 	p.agent.logSession.AddMessageWithMetadata(roleUser, fmt.Sprintf(
-		"[completion_predicate] satisfied by %s — the task's EXECUTION REQUIREMENTS completion clause lists it and it executed successfully, so the end-of-run verifier and the phone-a-friend review were skipped",
+		"[completion_predicate] satisfied by %s — the task's EXECUTION REQUIREMENTS completion clause lists it and it executed successfully, so the end-of-run verifier was skipped",
 		tool), nil, nil, &t, nil, nil, "")
 	if p.observer != nil {
 		p.observer.Observe(evtCompletionPredicate, map[string]any{"tool": tool, "clause": "any_succeeded"})
@@ -1518,7 +1519,7 @@ func persistRoundCapPartial(session *LogSession, res agentcore.Result) {
 // reached" / "stopped" (manager.go cancelledTurnResult). A scheduled run has no
 // user on the loop: a nil error here was recorded as task SUCCESS — success
 // notification, email reply-back — and none of the finish gates (CanFinish,
-// verifier, phone-a-friend) ever ran on the budget path. So, after the partial
+// verifier) ever ran on the budget path. So, after the partial
 // transcript is persisted above, the driver re-surfaces the stop:
 //
 //   - StoppedByBudget wraps ErrCostCeilingExceeded, so the runner's existing
@@ -1666,10 +1667,10 @@ func (a *Agent) selection() agentcore.MCPSelection {
 	return sel
 }
 
-// appendScheduledAgentNotes appends the admin-notes section + the propose_note
-// tool block to the scheduled base prompt, reusing the SAME helpers the
-// interactive prompt uses (so both modes inject identical text). Notes render
-// after the base prompt; scheduled runs have no user-memories block.
+// appendScheduledAgentNotes appends the admin-notes section to the scheduled
+// base prompt, reusing the SAME helper the interactive prompt uses (so both
+// modes inject identical text). Notes render after the base prompt; scheduled
+// runs have no user-memories block.
 func appendScheduledAgentNotes(base string, notes []agentcore.Note) string {
 	var sb strings.Builder
 	sb.WriteString(base)
@@ -1677,7 +1678,6 @@ func appendScheduledAgentNotes(base string, notes []agentcore.Note) string {
 		sb.WriteString("\n\n")
 	}
 	appendAgentNotes(&sb, notes)
-	appendNoteProposalTool(&sb)
 	return sb.String()
 }
 

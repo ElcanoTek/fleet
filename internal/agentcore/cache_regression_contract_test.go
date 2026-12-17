@@ -708,9 +708,8 @@ func TestAllLLMCallSitesWirePromptCachingAndRouting_ASTGuard(t *testing.T) {
 			requireStablePrefixOnly: true,
 		},
 		// generateOnce: the one-shot aux helper every short-lived host-side
-		// call goes through (title, error analysis, memory extraction and
-		// graph, learned instructions, the library-prompt, recurring-task and
-		// patrol-draft synthesizers).
+		// call goes through (title, error analysis, memory extraction, the
+		// library-prompt, recurring-task and patrol-draft synthesizers).
 		"internal/agent/session_log.go": {
 			requireCacheSymbol:      "PromptCachingStep",
 			requireRoutingSymbol:    "RoutingProviderOptions",

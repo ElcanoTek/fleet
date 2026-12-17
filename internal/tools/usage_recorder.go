@@ -16,8 +16,8 @@ import (
 // (agentcore.Run) installs this recorder on the run context as a capability
 // closure over the run's usage accounting; a tool that generates meters each
 // call through it. The seam lives HERE — colocated with the tools, exactly
-// like the ask/notify handlers — because the tools package must stay free of
-// an agentcore import (agentcore imports tools).
+// like the sleep/wake_on_event handler (WithWakeHandler) — because the tools
+// package must stay free of an agentcore import (agentcore imports tools).
 //
 // nil recorder (a tool exercised outside a governed run: unit tests, direct
 // invocation) means "nowhere to meter": the tool still works, it just has no

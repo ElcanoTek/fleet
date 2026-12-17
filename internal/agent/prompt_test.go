@@ -17,9 +17,9 @@ import (
 )
 
 // TestBuildSystemPrompt_AgentNotesInjection verifies the admin-curated notes
-// section renders after the User Memories block, and that the Note Proposal
-// Tool block is always present. This is the prompt-assembly seam the notes
-// feature shares across both modes.
+// section renders after the User Memories block, and that no prompt offers
+// the propose_note tool, which is not registered. This is the prompt-assembly
+// seam the notes feature shares across both modes.
 func TestBuildSystemPrompt_AgentNotesInjection(t *testing.T) {
 	m := fixtureManager(t)
 
@@ -42,7 +42,7 @@ func TestBuildSystemPrompt_AgentNotesInjection(t *testing.T) {
 	if notesIdx < memIdx {
 		t.Error("Agent Notes must render AFTER User Memories")
 	}
-	for _, want := range []string{"Xandr Limits", "xandr-limits", "Max 5 deals/min.", "## Note Proposal Tool", "propose_note"} {
+	for _, want := range []string{"Xandr Limits", "xandr-limits", "Max 5 deals/min."} {
 		if !strings.Contains(withBoth, want) {
 			t.Errorf("prompt missing %q", want)
 		}
@@ -66,8 +66,17 @@ func TestBuildSystemPrompt_AgentNotesInjection(t *testing.T) {
 	if strings.Contains(none, "## Agent Notes (Admin-Maintained Knowledge Base)") {
 		t.Error("empty notes must omit the Agent Notes section")
 	}
-	if !strings.Contains(none, "## Note Proposal Tool") {
-		t.Error("Note Proposal Tool block should always be present")
+	// No propose_note tool is registered in either mode (ADR-0111 removed the
+	// admin notes), so no prompt may tell the model it has one: with notes,
+	// without them, interactive or scheduled.
+	for name, prompt := range map[string]string{
+		"interactive with notes":    withBoth,
+		"interactive without notes": none,
+		"scheduled with notes":      appendScheduledAgentNotes("base", notes),
+	} {
+		if strings.Contains(prompt, "propose_note") || strings.Contains(prompt, "## Note Proposal Tool") {
+			t.Errorf("%s prompt offers the propose_note tool, which does not exist", name)
+		}
 	}
 }
 

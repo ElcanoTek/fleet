@@ -391,10 +391,10 @@ function OrchestratorInner({
   // refuses every mutating request from that role with 403 ("insufficient
   // role: a readonly user cannot modify resources"), so every control that
   // would only earn that 403 — New task, edit, run now, stop, delete,
-  // resubmit, feedback, wake, the dataset writes — is hidden rather than left
-  // to fail. Only an explicit "readonly" hides them: an admin-API-key
-  // principal carries no role and keeps its controls. The server stays the
-  // real gate; this is the affordance.
+  // resubmit, wake — is hidden rather than left to fail. Only an explicit
+  // "readonly" hides them: an admin-API-key principal carries no role and
+  // keeps its controls. The server stays the real gate; this is the
+  // affordance.
   const readOnly = session.role === "readonly";
 
   const applyStatFilter = (filter: StatFilter) => {

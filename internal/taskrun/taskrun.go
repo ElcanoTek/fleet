@@ -194,9 +194,8 @@ func run(argv []string, progName string) error {
 		SkillsDir:            skillsDir,
 		SystemPromptsDir:     bundle.SystemPromptsDir,
 		ChatSystemPromptFile: "chat.md",
-		// No NotesProvider/NoteProposer: the one-shot harness has no sched DB, so
-		// admin notes + propose_note are simply unavailable (honest: the tool
-		// reports UNAVAILABLE rather than silently dropping).
+		// No NotesProvider/NoteProposer: nothing wires the notes seam since
+		// ADR-0111 removed the admin notes (follow-up FU-42 of #2102).
 	})
 	if err != nil {
 		return fmt.Errorf("build agent runtime: %w", err)

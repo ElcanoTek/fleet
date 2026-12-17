@@ -15,9 +15,9 @@ import (
 
 // Auxiliary model-call metering (#1118), driver side. The compaction
 // summarizer's own model call counts against the run (RecordUsage + a ceiling
-// pre-check that degrades to truncation); the end-of-run verifier and the
-// phone-a-friend review are host-side extras that stay off-ceiling but land in
-// the session log's labeled aux-usage ledger.
+// pre-check that degrades to truncation); the end-of-run verifier is a
+// host-side extra that stays off-ceiling but lands in the session log's
+// labeled aux-usage ledger.
 
 // TestSummarizeDroppedMiddle_MetersUsage proves the summarizer's Generate call
 // is metered through CompactionSummarizeInput.RecordUsage — before #1118 the

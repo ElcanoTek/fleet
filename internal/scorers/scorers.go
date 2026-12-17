@@ -1,18 +1,17 @@
-// Package scorers holds the DETERMINISTIC output scorers shared by the
-// scheduled loop's exit conditions (#179, internal/scheduledrun/loop.go) and the
-// eval & regression harness (#502, internal/evals). Extracting them here — as
-// #502 asks — gives both consumers one implementation, so a loop exit-condition
-// and an eval scorer can never drift in how they judge the same output.
+// Package scorers holds the DETERMINISTIC output scorers of the scheduled
+// loop's exit conditions (#179, internal/scheduledrun/loop.go) and the
+// transcript helpers the runner shares with it. #502 extracted them so the eval
+// & regression harness (internal/evals) judged output the same way; ADR-0111
+// removed that harness, and the loop and the runner are the consumers now.
 //
 // Every scorer returns (passed bool, label string). The label is a short
 // machine-readable verdict ("regex:matched", "shell:exit_2", …) persisted
-// verbatim as TaskIteration.ExitConditionResult by the loop and as a per-case
-// scorer verdict by the eval harness — the string contract predates this
-// package and must stay stable.
+// verbatim as TaskIteration.ExitConditionResult by the loop — the string
+// contract predates this package and must stay stable.
 //
 // The LLM-judge (rubric-scored, schema-validated) deliberately does NOT live
-// here: it is a model call, not a deterministic function. See
-// internal/evals/judge.go and the loop's evalLLMExit.
+// here: it is a model call, not a deterministic function. See the loop's
+// evalLLMExit.
 package scorers
 
 import (

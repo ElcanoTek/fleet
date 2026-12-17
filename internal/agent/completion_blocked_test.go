@@ -21,7 +21,7 @@ func blockedRun(t *testing.T, steps []struct{ tool, input string }, broker *page
 	saved := testBlockedRule
 	testBlockedRule = pagesBlockedRule
 	t.Cleanup(func() { testBlockedRule = saved })
-	a, _, _, err := scriptedRun(t, steps, verifier, nil, broker, pagesPredicate)
+	a, _, _, err := scriptedRun(t, steps, verifier, broker, pagesPredicate)
 	if verifier.calls != 0 {
 		t.Fatalf("a predicate-completed run must not consult the verifier (calls=%d)", verifier.calls)
 	}

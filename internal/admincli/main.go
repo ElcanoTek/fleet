@@ -1,9 +1,9 @@
 // Package admincli is the operator/admin command dispatch for the unified
 // `fleet` CLI (#461). It folds chat's chat-admin (chat users) and moc's
 // -create-user/-set-role flags (sched users + API keys) into one tool, plus MCP
-// credential-account management, the notes wiki admin verbs, and the
-// bootstrap/update/status lifecycle. The `fleet` binary calls Run for every
-// verb that is not `serve` (see cmd/fleet classifyInvocation); nothing here
+// credential-account management and the bootstrap/update/status lifecycle.
+// The `fleet` binary calls Run for every verb that is not `serve` (see
+// cmd/fleet classifyInvocation); nothing here
 // boots the server (that is `fleet serve`). The transitional `fleet-admin`
 // binary that also called Run has been removed — ADR-0060.
 //
@@ -36,10 +36,7 @@
 //	fleet sched budget list|create|delete
 //	fleet task run <task.yaml>   (local one-shot through the governed runtime — dispatched by the fleet binary)
 //	fleet task export|import    (definition-only #238: portable JSON/YAML, name-based conflict resolution)
-//	fleet task memories list|clear|delete <task_id> [key]
 //	fleet mcp account set|list|del
-//	fleet notes set|get|list|rm
-//	fleet notes proposal publish|reject
 //	fleet worktree list|prune [--workspace DIR] [--older-than DUR]
 //	fleet backup  [--db=chat|sched|all] [--out DIR]
 //	fleet restore  [--db=all] <fleet-all dump>
@@ -140,7 +137,7 @@ func Usage() {
 
 // UsageText returns the top-level help verbatim. Exported so the cmd/fleet
 // tests can check the usage lines of the in-binary verbs (validate-config,
-// eval, mcp test) against the FlagSets that actually parse them — this text
+// mcp test) against the FlagSets that actually parse them — this text
 // once advertised --client-config and --check-model-api for validate-config,
 // two flags that never existed.
 func UsageText() string { return usageText }
@@ -198,7 +195,7 @@ Operator lifecycle (bootstrap → update → status/doctor):
                                                          systemd it says what to schedule instead)
   fleet motd      [--service <name>] [--no-color]      (login banner: version + service state + commands; no secrets)
 
-Users, credentials, notes:
+Users and credentials:
   fleet admin add <email>                             (ONE step: web login + chat-admin + Operations Center admin; prompts for password)
   fleet admin list                                    (every chat login + whether it's an Operations Center admin)
   fleet admin rm <email> [--no-confirm]               (DELETES the account and everything it owns, admin or not: login,
@@ -326,7 +323,7 @@ Connection:
   Database: --database-url, else DATABASE_URL / DB_* parts — ONE database, the chat store in
             schema chat and the sched store in schema sched (docs/ONE-DATABASE.md)
   Env file: --env-file, else FLEET_ENV_FILE, else /etc/fleet/fleet.env when /etc/fleet exists, else .env.local
-            (one resolution for config set-*, env, mcp account, and the validate-config/eval/mcp test preflights)
+            (one resolution for config set-*, env, mcp account, and the validate-config/mcp test preflights)
 
 bootstrap + update wrap scripts/bootstrap.sh + scripts/update.sh (found via
 FLEET_ROOT, ./scripts, or the binary's dir). status runs read-only checks
@@ -343,9 +340,9 @@ passed. (chats delete --permanent never asks: it needs --yes every time.)
   fleet version                                       (print build version + VCS revision; a.k.a. --version)
 
 Exit codes: 0 ok · 1 usage error, refused preflight, or a refused write (ambiguous
-  delete, status collision) · 2 not found (user, key, task, trigger, note, memory)
-  — and usage error on the in-binary verbs (validate-config, eval, mcp test) and
-  cleanup/timers · 3 already exists (sched user, note slug) · 4 wrong state (task
+  delete, status collision) · 2 not found (user, task, trigger, budget)
+  — and usage error on the in-binary verbs (validate-config, mcp test) and
+  cleanup/timers · 3 already exists (sched user) · 4 wrong state (task
   not editable / not dead-lettered) · 5 operational failure (DB, filesystem,
   service, a cleanup where every prune failed) · 6 fleet status found the box unhealthy.
 `

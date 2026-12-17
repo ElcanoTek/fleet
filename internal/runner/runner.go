@@ -251,9 +251,11 @@ type Pool struct {
 	mu     sync.Mutex
 	active map[uuid.UUID]activeRun
 	// pauseRequested records the QUESTION a running task's agent posed via `ask`
-	// (#510), set from the run context's ask handler; executeTask parks the
-	// task in paused_awaiting_input (releasing the sandbox/lease) instead of a
-	// terminal write. mu guards it alongside active/stopRequested.
+	// (#510); executeTask parks the task in paused_awaiting_input (releasing
+	// the sandbox/lease) instead of a terminal write. ADR-0111 removed the
+	// `ask` tool and the handler that set this, so nothing in production
+	// writes it now; only tests still drive the park path. mu guards it
+	// alongside active/stopRequested.
 	pauseRequested map[uuid.UUID]string
 	// wakeRequested records the wake spec a running task's agent set via
 	// `sleep` / `wake_on_event` (self-wake, docs/SELF-WAKE.md), set from the
@@ -1097,7 +1099,8 @@ func captureRunFailure(ctx context.Context, task *models.Task, model string, run
 }
 
 // parkForQuestion parks a run whose agent called ask (#510): the task awaits a
-// human answer. The partial transcript persists FIRST (submitLog is
+// human answer. Unreachable since ADR-0111 removed `ask`: nothing sets
+// pauseRequested outside tests. The partial transcript persists FIRST (submitLog is
 // lease-free), THEN the lease-guarded pause clears the lease — so the moment
 // the task is visibly paused_awaiting_input its logs are already readable (a
 // UI opening a just-paused task never sees an empty transcript, and the
@@ -1698,8 +1701,7 @@ func (p *Pool) wakeHandlerFor(task *models.Task) tools.WakeHandler {
 // lease-guarded park clears the lease — a UI opening a just-parked task never
 // sees an empty transcript. NOT a failure — no retry/dead-letter/
 // error-analysis — and no out-of-band notification: sleeping is normal
-// operation, not a request for human attention (the agent can `notify`
-// beforehand if a human should know).
+// operation, not a request for human attention.
 func (p *Pool) parkForWake(ctx context.Context, task *models.Task, session *models.LogSession, spec tools.WakeSpec, token uuid.UUID, start time.Time) {
 	what := "until " + spec.WakeAt.UTC().Format(time.RFC3339)
 	if spec.EventKey != "" {
@@ -1962,9 +1964,10 @@ func (p *Pool) activeCancel(taskID uuid.UUID) context.CancelFunc {
 }
 
 // notifyProgress fires a non-blocking, out-of-band progress notification for a
-// task (#510 notify / ask-pause). kind tells the two apart for a channel that
-// words its own title: notify.KindProgressNote for the agent's notify tool,
-// empty for an ask-pause. Off-thread + no-op when no notifier is wired.
+// task (#510 ask-pause). kind tells a channel that words its own title what
+// raised it: empty for an ask-pause, the only caller left (and one nothing
+// reaches since ADR-0111 removed `ask`); notify.KindProgressNote was the
+// removed `notify` tool's. Off-thread + no-op when no notifier is wired.
 func (p *Pool) notifyProgress(task *models.Task, message string, kind notify.Kind) {
 	if p.notifier == nil {
 		return
@@ -1979,7 +1982,7 @@ func (p *Pool) notifyProgress(task *models.Task, message string, kind notify.Kin
 			Name:    notifyTaskName(task.Prompt),
 			Message: message,
 			// Owner email = the push audience (#292), resolved off-thread like
-			// notifyTerminal so the ask/notify path never waits on the lookup.
+			// notifyTerminal so the pause path never waits on the lookup.
 			Audience: p.ownerEmail(ctx, task),
 		}
 		if p.publicURLBase != "" {

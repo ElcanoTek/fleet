@@ -42,7 +42,9 @@ import (
 )
 
 // Options configures a Runner. Manager and Config are required; the rest mirror
-// the bundle-resolved scheduled-runtime selection.
+// the bundle-resolved scheduled-runtime selection. NotesProvider and
+// NoteProposer are inert since ADR-0111: nothing sets them and no propose_note
+// tool is registered (follow-up FU-42 of #2102).
 type Options struct {
 	Config           *config.Config
 	Manager          *agent.Manager
@@ -1018,9 +1020,9 @@ func (r *Runner) runWorker(ctx context.Context, task *models.Task, extraPrompt s
 	nativeTools = append(nativeTools, tools.MetadataTools(r.mgr, r.cfg.MetadataModel)...)
 
 	// self-wake (docs/SELF-WAKE.md): sleep / wake_on_event park the task and
-	// let the scheduler re-queue it on a deadline or a named event. Same
-	// registration contract as ask: handler installed by the runner → tools
-	// registered; absent → the model never sees them.
+	// let the scheduler re-queue it on a deadline or a named event. The
+	// handler installed by the runner is what registers the tools; absent →
+	// the model never sees them.
 	if tools.WakeHandlerInstalled(ctx) {
 		nativeTools = append(nativeTools, tools.NewSleepTool(time.Now), tools.NewWakeOnEventTool(time.Now))
 	}
@@ -1094,6 +1096,8 @@ func (r *Runner) runWorker(ctx context.Context, task *models.Task, extraPrompt s
 	// Resumed after ask (#510): this run follows a human answer to a question a
 	// prior run posed. Inject the Q&A so the agent continues with the answer in
 	// hand; the runner clears the pending columns once the run has started.
+	// ADR-0111 removed the ask tool, so only a task paused before then (and
+	// answered through the A2A input-required follow-up) reaches this.
 	if strings.TrimSpace(task.PendingAnswer) != "" {
 		taskSystemPrompt += "\n\n## Resumed — Human Answer\n\n" +
 			"A previous run of this task paused to ask a human a question. Continue the task using their answer.\n\n" +
@@ -2025,7 +2029,7 @@ func convertLogSession(ls *agent.LogSession) *models.LogSession {
 		out.RunOutcomeDetail = agentcore.RedactSecrets(detail)
 	}
 	// Aux-usage ledger (#1118): carry the run's labeled host-side model-call
-	// records (verifier / phone-a-friend) into the persisted session.
+	// records (the end-of-run and loop exit verifiers) into the persisted session.
 	for _, rec := range ls.SnapshotAuxUsage() {
 		out.AuxUsage = append(out.AuxUsage, models.AuxUsageRecord{
 			Label:            rec.Label,

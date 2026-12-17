@@ -516,8 +516,8 @@ func (h *Handlers) a2aSendMessage(w http.ResponseWriter, r *http.Request, p prin
 	}
 
 	// Follow-up on an existing task: the INPUT_REQUIRED round-trip. The text
-	// answers the pending question through the same resume seam as
-	// POST /tasks/{id}/resume.
+	// answers the pending question through the resume seam (ResumeTask) that
+	// POST /tasks/{id}/resume used until ADR-0111 removed that route.
 	if params.Message.TaskID != "" {
 		h.a2aAnswerTask(w, r, p, req, params.Message.TaskID, prompt, params.Config, streaming)
 		return

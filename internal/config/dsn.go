@@ -77,7 +77,7 @@ func (d DSNs) OverrideFor(override, schema string) string {
 
 // ResolveDSNs is the ONE place fleet turns the environment into the chat and
 // sched Postgres DSNs (#2018, #2049). `fleet serve`, the MCP broker,
-// validate-config, eval, the doctor and every admin CLI verb call it, so no
+// validate-config, the doctor and every admin CLI verb call it, so no
 // two of them can disagree about which database — or which schema — a
 // deployment points at; scripts/lib/idle.sh's fleet_resolve_dsn mirrors it
 // for the shell, and a parity test pins the two.

@@ -55,7 +55,7 @@ func TestRedactsCompositeValues(t *testing.T) {
 		for _, tc := range cases {
 			t.Run(format+"/"+tc.name, func(t *testing.T) {
 				var buf bytes.Buffer
-				slog.New(NewHandler(format, &buf, slog.LevelDebug)).LogAttrs(t.Context(), slog.LevelInfo, "phone_a_friend: review result", tc.attr)
+				slog.New(NewHandler(format, &buf, slog.LevelDebug)).LogAttrs(t.Context(), slog.LevelInfo, "verifier: verdict", tc.attr)
 				out := buf.String()
 				for _, leak := range []string{shaped, literal, "plain-but-secret-keyed"} {
 					if strings.Contains(out, leak) {

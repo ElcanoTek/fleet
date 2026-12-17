@@ -24,8 +24,8 @@ import (
 // resumed run is a FRESH run: the note (plus the wake reason) is what
 // carries intent across the gap.
 //
-// The handler seam mirrors AskHandler: installed on the run context by the
-// runner pool, which owns the DB + the per-task cancel. Absent handler → the
+// The handler is installed on the run context by the runner pool, which owns
+// the DB + the per-task cancel (the same seam the removed ask tool used). Absent handler → the
 // tools aren't registered, so the model never sees a capability it can't use.
 
 // Wake bounds. The minimum stops a busy-loop of sub-tick sleeps (the sweep
@@ -80,7 +80,7 @@ func WakeHandlerInstalled(ctx context.Context) bool { return wakeHandlerFromCont
 type SleepParams struct {
 	Seconds int    `json:"seconds,omitempty" description:"How long to sleep, in seconds. Provide seconds OR until, not both. Minimum 60, maximum 30 days."`
 	Until   string `json:"until,omitempty" description:"RFC3339 instant to sleep until (e.g. 2026-08-01T09:00:00Z). Provide until OR seconds, not both. At most 30 days out."`
-	Note    string `json:"note" description:"Message to your future self: where you left off and what to do on waking. REQUIRED — the resumed run is fresh and this note (plus your task memory) is what survives."`
+	Note    string `json:"note" description:"Message to your future self: where you left off and what to do on waking. REQUIRED — the resumed run is fresh and this note is what survives."`
 }
 
 type WakeOnEventParams struct {
