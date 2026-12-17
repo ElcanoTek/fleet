@@ -26,9 +26,10 @@ test.describe("live agent capacity", () => {
     expect(body.scheduled_max).toBeLessThanOrEqual(body.total);
 
     // "All N agents free", "M of N agents busy" or "All N agents busy",
-    // whichever the pool is at when the sidebar reads it.
+    // whichever the pool is at when the sidebar reads it; a pool of one is
+    // "The agent is busy" or "The agent is free".
     await expect(page.getByTestId("agent-capacity")).toContainText(
-      new RegExp(`\\b${body.total} agents (busy|free)`),
+      body.total === 1 ? /\bThe agent is (busy|free)/ : new RegExp(`\\b${body.total} agents (busy|free)`),
       { timeout: 15_000 },
     );
   });
