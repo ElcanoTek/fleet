@@ -668,8 +668,10 @@ nothing shared.
 **Delete user** in a person's row removes their account with their chats,
 personal memories, connected MCP servers, connector settings, skills, personal
 projects, API keys and uploaded files. Team learnings they wrote in other
-people's projects stay in those projects, with **(deleted account)** as the
-writer. Their requests, replies and approved
+people's projects stay in those projects exactly as written (so their text can
+still name the person), with **(deleted account)** as the writer. Only each
+project's owner can edit or delete them; no admin page or command removes
+them. Their requests, replies and approved
 actions in progress are stopped first (an action someone approved in one of
 their chats too); if any is still running after about 15 seconds, nothing is
 deleted and the page says to try again. When the account is deleted but a step

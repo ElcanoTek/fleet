@@ -335,6 +335,16 @@ func TestTeamLearningOutlivesItsWritersAccount(t *testing.T) {
 		t.Errorf("later account delete: status %d, want 403", w.Code)
 	}
 
+	// Nor is an account under the address "deleted account" (CreateUser
+	// accepts one), which is what the stored marker reads as once
+	// lower-cased.
+	seedUser(t, f.st, "Deleted account")
+	setRole(t, f.srv, "deleted account", "member", "quant")
+	w = projectSub(t, f.srv, "PATCH", "deleted account", f.project.ID+"/memories/"+written.ID, `{"retired":true}`)
+	if w.Code != http.StatusForbidden {
+		t.Errorf("an account named \"deleted account\" patches the kept learning: status %d, want 403", w.Code)
+	}
+
 	// The project's owner still manages it.
 	w = projectSub(t, f.srv, "PATCH", "alice@x.com", f.project.ID+"/memories/"+written.ID, `{"retired":true}`)
 	if w.Code != 200 {

@@ -71,7 +71,12 @@ type Memory struct {
 // writer, a later account under the same email included; scanMemory reports
 // it as AuthorDeleted with an empty UserEmail. The prompt library releases a
 // deleted author's shared prompts the same way
-// (models.ReleasedPromptOwnerPrefix).
+// (models.ReleasedPromptOwnerPrefix). Compare a stored author with it RAW,
+// never in its normalized form: an account can be created under the address
+// "deleted account" (CreateUser does not require an "@"), and
+// normalizeEmail / pgtext.SameEmail would match that account to this value.
+// The SQL comparisons are exact (user_email = the normalized address), so
+// they never match it either.
 const releasedMemoryAuthor = "Deleted account"
 
 // memoryInOthersProject matches, for a memories row aliased m, a team

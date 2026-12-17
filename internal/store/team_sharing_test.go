@@ -822,6 +822,74 @@ func TestDeleteUserKeepsTeamLearningsInOtherPeoplesProjects(t *testing.T) {
 	}
 }
 
+// A released team learning stores releasedMemoryAuthor ("Deleted account")
+// as its writer. CreateUser accepts an address without an "@", so an account
+// "deleted account" can exist, and the normalized form of the stored value
+// is that address. Such an account is still not the writer: it can neither
+// change nor delete the learning, it does not see it among its own memories,
+// and deleting it leaves the learning in place.
+func TestReleasedTeamLearningIsNotTheDeletedAccountAddress(t *testing.T) {
+	t.Parallel()
+
+	f := newTeamFixture(t)
+	const bob = "bob@x.com"
+	kept, err := f.s.CreateProjectMemory(f.ctx, f.project.ID, bob, "quote spreads in bps", "fact")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.s.DeleteUser(f.ctx, bob); err != nil {
+		t.Fatalf("DeleteUser: %v", err)
+	}
+	u, err := f.s.CreateUser(f.ctx, "Deleted account", "pw-123456")
+	if err != nil {
+		t.Fatalf("CreateUser(%q): %v", "Deleted account", err)
+	}
+	if u.Email != "deleted account" {
+		t.Fatalf("stored address = %q, want it lower-cased", u.Email)
+	}
+	team := "quant"
+	if _, err := f.s.SetUserRoleTeam(f.ctx, u.Email, nil, &team); err != nil {
+		t.Fatal(err)
+	}
+
+	content, retire := "rewritten", true
+	for _, actor := range []string{u.Email, "Deleted account"} {
+		if _, err := f.s.UpdateProjectMemory(f.ctx, f.project.ID, kept.ID, actor, MemoryPatch{Content: &content}); !errors.Is(err, ErrMemoryNotPermitted) {
+			t.Errorf("%q edits the released learning: err = %v, want ErrMemoryNotPermitted", actor, err)
+		}
+		if _, err := f.s.UpdateProjectMemory(f.ctx, f.project.ID, kept.ID, actor, MemoryPatch{Retired: &retire}); !errors.Is(err, ErrMemoryNotPermitted) {
+			t.Errorf("%q retires the released learning: err = %v, want ErrMemoryNotPermitted", actor, err)
+		}
+		if err := f.s.DeleteProjectMemory(f.ctx, f.project.ID, kept.ID, actor); !errors.Is(err, ErrMemoryNotPermitted) {
+			t.Errorf("%q deletes the released learning: err = %v, want ErrMemoryNotPermitted", actor, err)
+		}
+	}
+	// None of the personal-memory paths reaches it either.
+	if own, err := f.s.ListMemories(f.ctx, u.Email); err != nil || len(own) != 0 {
+		t.Errorf("the account's own memories: %d (err %v), want none", len(own), err)
+	}
+	if _, err := f.s.GetMemory(f.ctx, u.Email, kept.ID); !errors.Is(err, ErrMemoryNotFound) {
+		t.Errorf("GetMemory as the account: err = %v, want ErrMemoryNotFound", err)
+	}
+	if _, err := f.s.UpdateMemory(f.ctx, u.Email, kept.ID, MemoryPatch{Content: &content}); !errors.Is(err, ErrMemoryNotFound) {
+		t.Errorf("UpdateMemory as the account: err = %v, want ErrMemoryNotFound", err)
+	}
+	if err := f.s.DeleteMemory(f.ctx, u.Email, kept.ID); !errors.Is(err, ErrMemoryNotFound) {
+		t.Errorf("DeleteMemory as the account: err = %v, want ErrMemoryNotFound", err)
+	}
+	// Deleting that account leaves the learning where it is.
+	if err := f.s.DeleteUser(f.ctx, u.Email); err != nil {
+		t.Fatalf("DeleteUser(%q): %v", u.Email, err)
+	}
+	got, err := f.s.GetProjectMemory(f.ctx, f.project.ID, kept.ID)
+	if err != nil || got == nil {
+		t.Fatalf("the released learning after deleting %q: %v, %v", u.Email, got, err)
+	}
+	if got.Content != "quote spreads in bps" || !got.AuthorDeleted || got.UserEmail != "" {
+		t.Errorf("the released learning changed: %+v", got)
+	}
+}
+
 // ProjectMemberEmails is the transfer picker's options: the team, plus the
 // owner (who is a member whether or not there is a team).
 func TestProjectMemberEmails(t *testing.T) {

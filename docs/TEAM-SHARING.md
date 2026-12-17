@@ -534,7 +534,9 @@ entry stops being injected, the record survives.
 
 **Permissions in one line: members manage their own entries; the owner manages
 all.** Enforced in `internal/httpapi/projects.go` (`mayManageProjectMemory`),
-not just hidden in the UI.
+not just hidden in the UI. An entry whose writer's account is deleted stays,
+with no writer, so only the owner manages it (see
+[`PROJECTS.md`](PROJECTS.md#shared-project-memory--team-learnings-to-users)).
 
 ### Capturing one
 
@@ -712,7 +714,9 @@ Both are fixed:
   projects, and the admin Users tab surfaces it as a `409` naming them:
   *"transfer them to another member first, then delete the account"*. Personal
   projects still go with the account — nobody else can see them, so there is
-  nothing to hand over and no one to lose.
+  nothing to hand over and no one to lose. The team learnings the account wrote
+  in projects other people own stay in those projects, with no account as their
+  writer ([`PROJECTS.md`](PROJECTS.md#shared-project-memory--team-learnings-to-users)).
 
 The UI is a collapsed **Transfer ownership…** control in the project settings
 dialog (it is a once-in-a-project action, not a routine one), backed by

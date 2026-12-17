@@ -976,8 +976,10 @@ export function TeamLearningsPanel({
   // while "Keep" did nothing. This state is cleared by every write.
   const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null);
 
+  // Its writer, or the project's owner (the server's mayManageProjectMemory).
+  // A learning whose writer's account was deleted has no writer.
   const canManage = (m: TeamLearning) =>
-    (m.user_email ?? "").toLowerCase() === userEmail.toLowerCase() ||
+    (!m.author_deleted && !!m.user_email && m.user_email.toLowerCase() === userEmail.toLowerCase()) ||
     projectOwner.toLowerCase() === userEmail.toLowerCase();
 
   const add = async () => {

@@ -175,10 +175,12 @@ advises on each demoted split admin, unknown role and duplicate username in it.
     Auth) and its private prompts. Its workspace-shared prompts stay readable
     by everyone, shown as **Shared by a deleted account** (`owner_deleted`
     in the API), and only admins can edit them. The team learnings it wrote
-    in projects other people own stay in those projects, written by no
-    account (`author_deleted` in the API, with an empty `user_email`; the
-    project home shows **(deleted account)**), and only the project's owner
-    can change them; learnings in its own projects go with those projects.
+    in projects other people own stay in those projects, their text exactly
+    as written (so it can still name the person), written by no account
+    (`author_deleted` in the API, with an empty `user_email`; the project
+    home shows **(deleted account)**). Only each project's owner can edit or
+    delete them; no admin route or CLI command removes them. Learnings in its
+    own projects go with those projects.
     Chat-administration work the account asked for and no server has picked
     up is cancelled: a pending
     request fails with a fixed reason and a queued admin-mode message it

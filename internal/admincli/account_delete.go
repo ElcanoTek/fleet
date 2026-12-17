@@ -193,7 +193,7 @@ func accountDeletionWarning(sum store.AccountDeletionSummary) string {
 	fmt.Fprintf(&b, "  - remote MCP connections: %d (with their stored sign-ins)\n", sum.RemoteMCPServers)
 	b.WriteString("  - its skills, personas, schedules, settings, user API keys, uploads and Operations Center access\n")
 	if sum.KeptTeamLearnings > 0 {
-		fmt.Fprintf(&b, "Kept: %d team learning(s) it wrote in other people's projects stay there, shown as written by a deleted account.\n", sum.KeptTeamLearnings)
+		fmt.Fprintf(&b, "Kept: %d team learning(s) it wrote in other people's projects stay there as written, shown as written by a deleted account; only each project's owner can delete them.\n", sum.KeptTeamLearnings)
 	}
 	b.WriteString("No fleet command brings it back. A fleet backup dump holds only its database rows; its uploads, private workspace\n" +
 		"files and user API keys (api_keys.json) come back only from the file-level backups docs/BACKUP_RESTORE.md describes.")

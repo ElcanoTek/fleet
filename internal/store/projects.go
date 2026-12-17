@@ -777,7 +777,9 @@ func lockMemoryActorTx(ctx context.Context, tx *sql.Tx, projectID, memoryID, act
 		return err
 	}
 	// A learning whose writer's account was deleted has no writer
-	// (releasedMemoryAuthor): only the owner may change it.
+	// (releasedMemoryAuthor): only the owner may change it. The raw value is
+	// compared, never its normalized form, which an account "deleted account"
+	// would match.
 	isAuthor := author != releasedMemoryAuthor && normalizeEmail(author) == normalizeEmail(actor)
 	if actor == "" || isAuthor || normalizeEmail(owner) == normalizeEmail(actor) {
 		return nil

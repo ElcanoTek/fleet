@@ -229,7 +229,7 @@ var accountColumns = map[string]accountColumnRule{
 	"chat.approvals.mcp_account":                          {kind: "kept", why: "a connector account label inside an approval row, which goes with its user_email"},
 	"chat.conversation_branch_origins.source_owner_email": {kind: "kept", why: "provenance shown on another person's branch of a chat; it grants nothing"},
 	"chat.escalation_events.user_email":                   {kind: "kept", why: "a per-turn signal in a chat's history: it goes with its conversation (ON DELETE CASCADE); in a teammate's chat it is that chat's history"},
-	"chat.memories.retired_by":                            {kind: "kept", why: "a label on a memory row, which goes with its user_email"},
+	"chat.memories.retired_by":                            {kind: "kept", why: "not an account: the id of the memory that superseded this one (supersedeWithinTx)"},
 	"chat.memory_relations.subject_entity_id":             {kind: "kept", why: "not an account: an entity id"},
 	"chat.notify_settings.email_to":                       {kind: "kept", why: "the workspace's notification recipients, set by an admin; not an account"},
 	"chat.notify_settings.owner_digest_enabled":           {kind: "kept", why: "not an account: a workspace setting"},
