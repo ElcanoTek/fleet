@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ElcanoTek/fleet/internal/agent"
 	"github.com/ElcanoTek/fleet/internal/agentcore"
 	"github.com/ElcanoTek/fleet/internal/clientconfig"
 	"github.com/ElcanoTek/fleet/internal/config"
@@ -262,7 +263,7 @@ func (e *policyEngine) PersonaPolicy(persona string) *agentcore.PersonaToolPermi
 func TestResolveTurnPersonaKeepsAMissingPersonaWithAToolPolicy(t *testing.T) {
 	t.Parallel()
 
-	s, _ := newPersonaServer()
+	s, fs := newPersonaServer()
 	s.agent = &policyEngine{
 		turnEngine: s.agent,
 		policies: map[string]*agentcore.PersonaToolPermissions{
@@ -284,6 +285,95 @@ func TestResolveTurnPersonaKeepsAMissingPersonaWithAToolPolicy(t *testing.T) {
 	// Creation still refuses the missing persona either way.
 	if _, err := s.checkConversationPersona(ctx, "u@x.com", "narrow"); err == nil {
 		t.Error("a missing persona with a tool policy was accepted for a new chat")
+	}
+
+	// A user persona whose base is missing follows the same rule: the base
+	// is kept when the manifest narrows it (the turn fails reading it, as a
+	// chat on that persona does), and dropped for the default otherwise. The
+	// user's layer applies either way.
+	fs.add("u@x.com", store.UserPersonaInput{Name: "on-narrow", Instructions: "x", BasePersona: "narrow"}, store.UserPersonaStatusActive)
+	fs.add("u@x.com", store.UserPersonaInput{Name: "on-gone", Instructions: "x", BasePersona: "gone"}, store.UserPersonaStatusActive)
+	fs.add("u@x.com", store.UserPersonaInput{Name: "on-trader", Instructions: "x", BasePersona: "trader"}, store.UserPersonaStatusActive)
+	for ref, want := range map[string]string{
+		"user:on-narrow": "narrow",
+		"user:on-gone":   "",
+		"user:on-trader": "trader",
+	} {
+		got, layer := s.resolveTurnPersona(ctx, &store.Conversation{UserEmail: "u@x.com", Persona: ref})
+		if got != want || layer == nil || layer.Ref != ref {
+			t.Errorf("%s: the turn ran %q with layer %+v, want %q and the user's layer", ref, got, layer, want)
+		}
+		if quiet := s.turnPersonaForPolicy(ctx, &store.Conversation{UserEmail: "u@x.com", Persona: ref}); quiet != got {
+			t.Errorf("%s: turnPersonaForPolicy = %q, resolveTurnPersona = %q", ref, quiet, got)
+		}
+	}
+}
+
+// fileEngine is personaEngine with the engine's exact file check
+// (agent.Manager.PersonaFileExists) over a fixed set of file names, as on a
+// case-sensitive file system. ListPersonas lists each file without its
+// extension, in any case, as the real engine does.
+type fileEngine struct {
+	*personaEngine
+	files   map[string]bool
+	statErr error
+}
+
+func (e *fileEngine) PersonaFileExists(persona string) (bool, error) {
+	if e.statErr != nil {
+		return false, e.statErr
+	}
+	return e.files[agent.PersonaFileName(persona)], nil
+}
+
+// A chat is never created on a persona a turn cannot read: ListPersonas lists
+// "upper" for a file named upper.YAML, but a turn on "upper" reads
+// upper.yaml, which a case-sensitive file system does not have. "upper.YAML"
+// reads the file, so it is accepted and stored as given; the catalog name is
+// stored only when it reads the same file.
+func TestBundlePersonaRuleChecksTheFileTheTurnReads(t *testing.T) {
+	t.Parallel()
+
+	s, _ := newPersonaServer()
+	engine := &fileEngine{
+		personaEngine: &personaEngine{fakeEngine: &fakeEngine{}, names: []string{"assistant", "trader", "upper"}},
+		files:         map[string]bool{"assistant.yaml": true, "trader.yaml": true, "upper.YAML": true},
+	}
+	s.agent = engine
+	ctx := context.Background()
+	for persona, stored := range map[string]string{
+		"trader":         "trader",
+		"trader.yaml":    "trader",
+		"upper.YAML":     "upper.YAML",
+		"sub/upper.YAML": "upper.YAML",
+		"upper":          "", // reads upper.yaml
+		"upper.yaml":     "",
+		"Trader.yaml":    "",
+	} {
+		got, err := s.checkConversationPersona(ctx, "u@x.com", persona)
+		if got != stored || (err == nil) != (stored != "") {
+			t.Errorf("%q: got %q, %v; want %q", persona, got, err, stored)
+		}
+	}
+	// A chat stored on "upper" before this check runs on the default, as a
+	// persona the bundle does not have; one on "upper.YAML" runs it.
+	for persona, want := range map[string]string{"upper": "", "upper.YAML": "upper.YAML"} {
+		if got, _ := s.resolveTurnPersona(ctx, &store.Conversation{UserEmail: "u@x.com", Persona: persona}); got != want {
+			t.Errorf("turn on %q ran %q, want %q", persona, got, want)
+		}
+	}
+	// A user persona's base is checked by its catalog name, and the file a
+	// turn on it reads.
+	if err := s.checkBasePersona("trader"); err != nil {
+		t.Errorf("base trader: %v", err)
+	}
+	if err := s.checkBasePersona("upper"); err == nil {
+		t.Error("base upper was accepted, though a turn on it reads upper.yaml")
+	}
+	// When the file check fails, nothing is checked: the name is kept.
+	engine.statErr = errors.New("personas directory unreadable")
+	if got, err := s.checkConversationPersona(ctx, "u@x.com", "upper"); err != nil || got != "upper" {
+		t.Errorf("failed file check: %q %v, want the name kept", got, err)
 	}
 }
 

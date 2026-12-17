@@ -259,21 +259,32 @@ func TestBuildSystemPrompt_UnknownPersona(t *testing.T) {
 	}
 }
 
-// PersonaFileName is what the HTTP layer uses to tell, before a turn, whether
-// the turn will find a chat's persona; its stem must be listed exactly when
-// buildSystemPrompt reads the persona.
-func TestPersonaFileName_MatchesWhatTheTurnReads(t *testing.T) {
+// PersonaFileExists answers exactly what a turn can read: a persona
+// passes when, and only when, buildSystemPrompt reads its file. ListPersonas
+// is not enough on its own: it lists "upper" for a file named upper.YAML,
+// which a turn on "upper" does not read on a case-sensitive file system.
+func TestPersonaFileExists_MatchesWhatTheTurnReads(t *testing.T) {
 	m := fixtureManager(t)
+	writeFile(t, filepath.Join(m.personasDir, "upper.YAML"), "name: Upper\n")
 	names, err := m.ListPersonas()
-	if err != nil {
-		t.Fatalf("ListPersonas: %v", err)
+	if err != nil || !slices.Contains(names, "upper") {
+		t.Fatalf("ListPersonas = %v, %v; want it to list upper", names, err)
 	}
-	for _, persona := range []string{"victoria", "victoria.yaml", "nested/victoria", "ghost", "../../../etc/passwd"} {
-		file := PersonaFileName(persona)
-		listed := slices.Contains(names, file[:len(file)-len(".yaml")])
-		_, err := m.buildSystemPrompt(persona, nil, "test-conv", nil, "", nil, nil, nil, hostedMCPRoster{}, nil)
-		if listed != (err == nil) {
-			t.Errorf("%q: file %q listed=%v, but buildSystemPrompt err=%v", persona, file, listed, err)
+	caseSensitive := true
+	if _, err := os.Stat(filepath.Join(m.personasDir, "UPPER.YAML")); err == nil {
+		caseSensitive = false
+	}
+	for _, persona := range []string{"victoria", "victoria.yaml", "nested/victoria", "ghost", "../../../etc/passwd", "upper.YAML", "sub/upper.YAML", "upper"} {
+		exists, err := m.PersonaFileExists(persona)
+		if err != nil {
+			t.Fatalf("%q: PersonaFileExists: %v", persona, err)
+		}
+		_, readErr := m.buildSystemPrompt(persona, nil, "test-conv", nil, "", nil, nil, nil, hostedMCPRoster{}, nil)
+		if exists != (readErr == nil) {
+			t.Errorf("%q: PersonaFileExists=%v, but buildSystemPrompt err=%v", persona, exists, readErr)
+		}
+		if persona == "upper" && caseSensitive && exists {
+			t.Errorf("upper: the turn reads upper.yaml, which is not there")
 		}
 	}
 	got, err := m.buildSystemPrompt("victoria.yaml", nil, "test-conv", nil, "", nil, nil, nil, hostedMCPRoster{}, nil)

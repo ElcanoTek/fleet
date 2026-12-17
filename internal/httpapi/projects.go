@@ -1408,10 +1408,12 @@ const maxNamedUnknownConnectors = 5
 //     here too; anywhere else it is kept, and a lockdown chat skips it.
 //   - mcp_servers: normalizeOptionalServerNames, and a name the caller could
 //     not switch on in a chat (optionalServerWhitelistComplete) is refused,
-//     naming it. When a hosted-connection lookup failed, a name outside the
-//     set may be one of the caller's hosted connections, so the names are
-//     kept as normalized rather than refused or dropped; a chat that inherits
-//     the list keeps only the names its creator can switch on.
+//     naming it; so is a blank name, rather than a list of blanks turning
+//     into "no list". When a hosted-connection lookup failed, a name outside
+//     what did resolve may be one of the caller's hosted connections: nothing
+//     is saved and the answer is a 503 to try again, so no unchecked name is
+//     stored. A list every name of which resolved without that lookup is
+//     saved as usual.
 //
 // A project saved before these checks may still hold a value they refuse, and
 // a valid one can stop applying (a persona leaves the bundle, a member lacks
@@ -1435,23 +1437,37 @@ func (s *Server) checkProjectDefaults(w http.ResponseWriter, r *http.Request, us
 		req.DefaultModel = &model
 	}
 	if req.MCPServers != nil {
+		var unknown []string
+		for _, n := range req.MCPServers {
+			if strings.TrimSpace(n) == "" {
+				unknown = append(unknown, quoteClientValue(""))
+				break
+			}
+		}
 		names := normalizeOptionalServerNames(req.MCPServers)
-		if valid, complete := s.optionalServerWhitelistComplete(r.Context(), user); complete {
-			var unknown []string
-			for _, n := range names {
-				if valid[n] {
-					continue
-				}
-				if len(unknown) == maxNamedUnknownConnectors {
-					unknown = append(unknown, "…")
-					break
-				}
-				unknown = append(unknown, quoteClientValue(n))
+		valid, complete := s.optionalServerWhitelistComplete(r.Context(), user)
+		unchecked := false
+		for _, n := range names {
+			if valid[n] {
+				continue
 			}
-			if len(unknown) > 0 {
-				http.Error(w, fmt.Sprintf("unknown connectors in mcp_servers: %s", strings.Join(unknown, ", ")), http.StatusBadRequest)
-				return false
+			if !complete {
+				unchecked = true
+				continue
 			}
+			if len(unknown) == maxNamedUnknownConnectors {
+				unknown = append(unknown, "…")
+				break
+			}
+			unknown = append(unknown, quoteClientValue(n))
+		}
+		switch {
+		case len(unknown) > 0:
+			http.Error(w, fmt.Sprintf("unknown connectors in mcp_servers: %s", strings.Join(unknown, ", ")), http.StatusBadRequest)
+			return false
+		case unchecked:
+			http.Error(w, "the connectors in mcp_servers could not be checked; try again", http.StatusServiceUnavailable)
+			return false
 		}
 		req.MCPServers = names
 	}
@@ -1501,10 +1517,17 @@ func (s *Server) createConversationForRequest(w http.ResponseWriter, r *http.Req
 		// A curated list replaces the creator's default-on connectors, even
 		// when none of its names is one they can switch on (the chat then
 		// starts with none, as before); only a project without a list gives
-		// them their defaults.
+		// them their defaults. When a hosted-connection lookup failed, the
+		// list is kept as normalized rather than losing the creator's hosted
+		// names for good: each turn keeps only the names its caller can
+		// switch on (effectiveOptionalMCPServersForCaller).
 		var mcpServers []string
 		if len(p.MCPServers) > 0 {
-			mcpServers = cleanOptionalServerNames(p.MCPServers, s.optionalServerWhitelist(r.Context(), user))
+			if valid, complete := s.optionalServerWhitelistComplete(r.Context(), user); complete {
+				mcpServers = cleanOptionalServerNames(p.MCPServers, valid)
+			} else {
+				mcpServers = normalizeOptionalServerNames(p.MCPServers)
+			}
 		} else {
 			mcpServers = s.defaultEnabledOptionalMCPServers(r.Context(), user)
 		}

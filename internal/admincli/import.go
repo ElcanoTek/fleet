@@ -279,8 +279,10 @@ func cmdImport(argv []string) int {
 // loads, validation is skipped with one warning rather than blocking the
 // migration.
 type chatCatalog struct {
-	loaded   bool
-	servers  map[string]bool
+	loaded  bool
+	servers map[string]bool
+	// personas is the bundle's persona file names (personas/*.yaml, the
+	// extension in any case), exactly as on disk.
 	personas map[string]bool
 	// narrowed is the persona names (clientconfig.PersonaBaseName) the
 	// manifest's personas: block gives a tool policy that narrows something.
@@ -290,8 +292,8 @@ type chatCatalog struct {
 // loadChatCatalog reads the client-config bundle (FLEET_CLIENT_CONFIG_DIR,
 // else the baked-in default dir): server names from the MCP catalog plus the
 // curated remote-MCP catalog (the two namespaces conversation opt-ins can
-// name), persona names from personas/*.yaml basenames (the namespace
-// conversation.persona resolves against at prompt-build time).
+// name), persona file names from personas/*.yaml (what conversation.persona
+// resolves against at prompt-build time).
 func loadChatCatalog(stats *importStats) chatCatalog {
 	b, err := clientconfig.Load("")
 	if err != nil {
@@ -310,13 +312,13 @@ func loadChatCatalog(stats *importStats) chatCatalog {
 	for i := range b.RemoteMCPCatalog {
 		cat.servers[b.RemoteMCPCatalog[i].Name] = true
 	}
-	// The names agent.Manager.ListPersonas lists: a turn reads only a .yaml
-	// file (agent.PersonaFileName), so a .yml one is no persona a chat can run.
+	// The persona files by exact name: a turn reads only the .yaml file
+	// agent.PersonaFileName names, so a .yml one is no persona a chat can run,
+	// and "trader" does not read trader.YAML on a case-sensitive file system.
 	if entries, err := os.ReadDir(b.PersonasDir); err == nil {
 		for _, e := range entries {
-			name := e.Name()
-			if !e.IsDir() && strings.HasSuffix(strings.ToLower(name), ".yaml") {
-				cat.personas[name[:len(name)-len(".yaml")]] = true
+			if name := e.Name(); !e.IsDir() && strings.HasSuffix(strings.ToLower(name), ".yaml") {
+				cat.personas[name] = true
 			}
 		}
 	}
@@ -326,8 +328,7 @@ func loadChatCatalog(stats *importStats) chatCatalog {
 // shipsPersona reports whether a turn on a conversation whose persona is p
 // finds its file: p in any form the turn loads (agent.PersonaFileName).
 func (cat chatCatalog) shipsPersona(p string) bool {
-	file := agent.PersonaFileName(p)
-	return cat.personas[file[:len(file)-len(".yaml")]]
+	return cat.personas[agent.PersonaFileName(p)]
 }
 
 // unknownPersonaWarning is the import's warning for a persona the loaded

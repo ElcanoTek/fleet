@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/ElcanoTek/fleet/internal/agent"
@@ -128,6 +129,17 @@ func TestProjectDefaultsAreCheckedWhenSaved(t *testing.T) {
 	if w := do(t, h, http.MethodPatch, path, map[string]any{"name": "Renamed"}, owner); w.Code != http.StatusOK {
 		t.Errorf("renaming a project holding a stale default: %d %s", w.Code, w.Body.String())
 	}
+	// A PATCH that does not send mcp_servers leaves the saved list alone.
+	if got, err := st.GetProject(ctx, p.ID); err != nil || got == nil || got.Name != "Renamed" || strings.Join(got.MCPServers, ",") != "pages" {
+		t.Errorf("after a PATCH without mcp_servers: %+v (%v), want the list [pages] kept", got, err)
+	}
+	// A list of blank names is refused, not saved as "no list".
+	if w := do(t, h, http.MethodPatch, path, map[string]any{"mcp_servers": []string{"  "}}, owner); w.Code != http.StatusBadRequest {
+		t.Errorf("PATCH blank connector names: %d %s, want 400", w.Code, w.Body.String())
+	}
+	if got, _ := st.GetProject(ctx, p.ID); got == nil || strings.Join(got.MCPServers, ",") != "pages" {
+		t.Errorf("a refused PATCH changed the connectors: %+v", got)
+	}
 }
 
 // Where every chat is a lockdown chat, a default model the lockdown allow-list
@@ -167,9 +179,11 @@ func (remoteListErrStore) ListRemoteMCPServers(context.Context, string) ([]store
 }
 
 // A project's connectors may name the owner's hosted connections. When the
-// lookup of those fails, a name outside the bundle's catalog cannot be told
-// from one of them, so the list is saved as sent (normalized) instead of
-// refused or cut down; when it succeeds, any other name is refused.
+// lookup of those succeeds, any other name is refused, naming it. When it
+// fails, a name outside what did resolve cannot be told from one of them:
+// nothing is saved and the answer is a 503 to try again, unless every name
+// resolved without that lookup. A blank name is refused like an unknown one,
+// rather than a list of blanks turning into "no list".
 func TestProjectConnectorsWhenTheHostedLookupFails(t *testing.T) {
 	t.Parallel()
 
@@ -191,6 +205,7 @@ func TestProjectConnectorsWhenTheHostedLookupFails(t *testing.T) {
 		ok := s.checkProjectDefaults(w, r, owner, &req)
 		return w, req.MCPServers, ok
 	}
+	failing := remoteListErrStore{mem}
 
 	if w, got, ok := check(mem, []string{"GitHub", " PAGES ", "pages"}); !ok || strings.Join(got, ",") != "github,pages" {
 		t.Errorf("a hosted and a bundled connector: ok=%v %v (%s), want [github pages]", ok, got, w.Body.String())
@@ -198,8 +213,23 @@ func TestProjectConnectorsWhenTheHostedLookupFails(t *testing.T) {
 	if w, _, ok := check(mem, []string{"github", "nope"}); ok || w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), `"nope"`) {
 		t.Errorf("an unknown connector: ok=%v %d %s, want 400 naming it", ok, w.Code, w.Body.String())
 	}
-	if w, got, ok := check(remoteListErrStore{mem}, []string{"GitHub", "nope", "Pages", "pages"}); !ok || strings.Join(got, ",") != "github,nope,pages" {
-		t.Errorf("hosted lookup failed: ok=%v %v (%s), want every name kept, normalized", ok, got, w.Body.String())
+	for _, names := range [][]string{{"GitHub", "Pages"}, {"nope"}} {
+		if w, _, ok := check(failing, names); ok || w.Code != http.StatusServiceUnavailable || !strings.Contains(w.Body.String(), "could not be checked") {
+			t.Errorf("hosted lookup failed, %v: ok=%v %d %s, want 503", names, ok, w.Code, w.Body.String())
+		}
+	}
+	if w, got, ok := check(failing, []string{"Pages", "image_generation", "pages"}); !ok || strings.Join(got, ",") != "image_generation,pages" {
+		t.Errorf("hosted lookup failed, bundled names only: ok=%v %v (%s), want them saved", ok, got, w.Body.String())
+	}
+	for _, names := range [][]string{{"  "}, {""}, {"pages", " "}} {
+		for _, ts := range []remotemcp.TokenStore{mem, failing} {
+			if w, _, ok := check(ts, names); ok || w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), `unknown connectors in mcp_servers: ""`) {
+				t.Errorf("blank name %q: ok=%v %d %s, want 400", names, ok, w.Code, w.Body.String())
+			}
+		}
+	}
+	if w, got, ok := check(mem, []string{}); !ok || got == nil || len(got) != 0 {
+		t.Errorf("an empty list: ok=%v %v (%s), want it saved as no list", ok, got, w.Body.String())
 	}
 
 	unknown := make([]string, 0, maxNamedUnknownConnectors+3)
@@ -209,6 +239,56 @@ func TestProjectConnectorsWhenTheHostedLookupFails(t *testing.T) {
 	w, _, _ := check(mem, unknown)
 	if body := w.Body.String(); w.Code != http.StatusBadRequest || !strings.Contains(body, `"x04", …`) || strings.Contains(body, "x05") {
 		t.Errorf("many unknown connectors: %d %s, want the first %d named", w.Code, body, maxNamedUnknownConnectors)
+	}
+}
+
+// A new project chat keeps only the curated names its creator can switch on.
+// When the lookup of the creator's hosted connections fails, it keeps the
+// project's list as saved instead, so those connections are not lost from
+// the chat for good: each turn uses only the names its caller can switch on
+// (effectiveOptionalMCPServersForCaller).
+func TestProjectChatConnectorsWhenTheHostedLookupFails(t *testing.T) {
+	t.Parallel()
+
+	const user = "u@x.com"
+	mem := newMemRemoteMCPStore()
+	if _, err := mem.CreateRemoteMCPServer(context.Background(), store.RemoteMCPServerInput{UserEmail: user, Name: "GitHub"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name string
+		ts   remotemcp.TokenStore
+		want string
+	}{
+		{"lookup works", mem, "github,image_generation"},
+		{"lookup fails", remoteListErrStore{mem}, "github,image_generation,nope"},
+	} {
+		fs := &prefsFakeStore{
+			fakeChatStore: newFakeChatStore(),
+			projects: map[string]*store.Project{"proj": {
+				ID: "proj", OwnerEmail: user, Name: "Hosted",
+				MCPServers: []string{"github", "image_generation", "nope"},
+			}},
+		}
+		srv := newDefaultChatServer(t, newRosterEngine(), fs)
+		srv.remoteMCP = remotemcp.NewService(tc.ts, remotemcp.Config{PublicBaseURL: "https://fleet.example.com"})
+		w := do(t, srv.Routes(), http.MethodPost, "/conversations", map[string]any{"project_id": "proj"}, user)
+		if w.Code != http.StatusOK {
+			t.Fatalf("%s: POST /conversations: %d %s", tc.name, w.Code, w.Body.String())
+		}
+		var conv store.Conversation
+		if err := json.Unmarshal(w.Body.Bytes(), &conv); err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Join(conv.OptionalMCPServersEnabled, ","); got != tc.want {
+			t.Errorf("%s: chat connectors = %s, want %s", tc.name, got, tc.want)
+		}
+		// A turn with the lookup working uses only what the caller can
+		// switch on.
+		srv.remoteMCP = remotemcp.NewService(mem, remotemcp.Config{PublicBaseURL: "https://fleet.example.com"})
+		if got := strings.Join(srv.effectiveOptionalMCPServersForCaller(context.Background(), user, &conv), ","); got != "github,image_generation" {
+			t.Errorf("%s: a turn's connectors = %s, want github,image_generation", tc.name, got)
+		}
 	}
 }
 
@@ -449,5 +529,68 @@ func TestTurnOnAPersonaTheBundleDoesNotShipRunsTheDefault(t *testing.T) {
 		if frames := sseFrames(t, w.Body.String(), "turn.started"); len(frames) == 0 || frames[0]["persona"] != tc.started {
 			t.Errorf("%s: turn.started frames %v, want persona %q", tc.conv, frames, tc.started)
 		}
+	}
+}
+
+// turnEventsStore is fakeChatStore that keeps the turn events it persists.
+type turnEventsStore struct {
+	*fakeChatStore
+	evMu   sync.Mutex
+	events []store.TurnEvent
+}
+
+func (s *turnEventsStore) InsertTurnEvents(ctx context.Context, events []store.TurnEvent) error {
+	s.evMu.Lock()
+	s.events = append(s.events, events...)
+	s.evMu.Unlock()
+	return s.fakeChatStore.InsertTurnEvents(ctx, events)
+}
+
+// A turn a webhook starts names the persona that runs in its turn.started
+// frame too: the "gh" trigger's code-reviewer is not one this bundle ships,
+// so the turn runs on the default persona, and the conversation frame names
+// the stored one.
+func TestWebhookTurnStartedNamesThePersonaThatRuns(t *testing.T) {
+	engine := newRosterEngine()
+	st := &turnEventsStore{fakeChatStore: newFakeChatStore()}
+	srv := newWebhookServer(t, engine, st)
+
+	body := []byte(`{"title":"Fix the widget"}`)
+	w := postWebhook(t, srv, "gh", body, map[string]string{"X-Hub-Signature-256": hmacSig("hmac-signing-secret", body)})
+	if w.Code != http.StatusAccepted {
+		t.Fatalf("status %d, want 202: %s", w.Code, w.Body.String())
+	}
+	frames := map[string]map[string]any{}
+	eventually(t, func() bool {
+		st.evMu.Lock()
+		defer st.evMu.Unlock()
+		// The first of each: the engine emits a turn.started of its own.
+		for _, ev := range st.events {
+			if (ev.Name != "turn.started" && ev.Name != "conversation") || frames[ev.Name] != nil {
+				continue
+			}
+			var m map[string]any
+			if err := json.Unmarshal(ev.Data, &m); err == nil {
+				frames[ev.Name] = m
+			}
+		}
+		return frames["turn.started"] != nil && frames["conversation"] != nil
+	}, "the webhook turn persisted no turn.started and conversation frames")
+	if got := frames["turn.started"]["persona"]; got != "generic" || frames["turn.started"]["turn_id"] == nil {
+		t.Errorf("turn.started persona = %v, want the default generic", got)
+	}
+	if got := frames["conversation"]["persona"]; got != "code-reviewer" {
+		t.Errorf("conversation persona = %v, want the stored code-reviewer", got)
+	}
+	eventually(t, func() bool {
+		engine.mu.Lock()
+		defer engine.mu.Unlock()
+		return engine.turns == 1
+	}, "webhook turn never ran")
+	engine.mu.Lock()
+	ran := engine.lastPersona
+	engine.mu.Unlock()
+	if ran != "" {
+		t.Errorf("the webhook turn ran persona %q, want the default (\"\")", ran)
 	}
 }

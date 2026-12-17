@@ -29,14 +29,20 @@ func TestImportUnknownPersonaWarningSaysWhatTheTurnsDo(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	if err := os.WriteFile(filepath.Join(dir, "personas", "upper.YAML"), []byte("name: upper\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
 	cat := loadChatCatalog(&importStats{})
-	if !cat.loaded || !cat.personas["assistant"] || cat.personas["narrow"] {
+	if !cat.loaded || !cat.personas["assistant.yaml"] || cat.personas["narrow.yaml"] {
 		t.Fatalf("catalog = %+v", cat)
 	}
 	// Every form a turn loads counts as shipped; a .yml file is not one a
-	// turn reads.
+	// turn reads, nor is upper.yaml, the file a turn on "upper" reads, on a
+	// case-sensitive file system.
 	for p, want := range map[string]bool{
 		"assistant": true, "assistant.yaml": true, "personas/assistant.yaml": true,
+		"upper.YAML": true, "upper": false,
 		"legacy": false, "narrow": false, "gone": false,
 	} {
 		if got := cat.shipsPersona(p); got != want {

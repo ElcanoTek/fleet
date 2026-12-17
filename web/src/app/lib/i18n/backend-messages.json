@@ -532,6 +532,7 @@
     "the browser session has ended",
     "the chat made with this client_request_id was deleted; retry with a new one",
     "the chat was moved since",
+    "the connectors in mcp_servers could not be checked; try again",
     "the conversation's input queue is full; try again once it drains",
     "the deletion did not complete and the account could not be read back; its files are held until that is confirmed, and the next maintenance pass puts them back or removes them",
     "the deletion was interrupted before it started; nothing was deleted",
