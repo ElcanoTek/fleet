@@ -937,17 +937,19 @@ var deleteUserAfterGuard func()
 // it, and why.
 //
 // What goes: the account's conversations (their workspace directories are
-// reaped on the next SweepOrphanWorkspaces run), its memories, remote MCP
-// servers — cascading their encrypted OAuth tokens and in-flight
+// reaped on the next SweepOrphanWorkspaces run), its personal memories,
+// remote MCP servers — cascading their encrypted OAuth tokens and in-flight
 // authorization flows —, connector preferences, skills, personas, chat
 // orders, sidebar layout, pins and per-project state, its queued inputs,
 // approvals, schedules and auto-submit countdowns in other people's chats,
 // its Autonomous-mode acceptance, push subscriptions, connector share grants
 // to it, central sign-in session generations and private prompts
 // (deleteAccountKeyedRowsTx). Its workspace-shared prompts stay, owned by no
-// account. Projects OWNED by the user are removed with DeleteProject
-// semantics: member conversations are detached (their history belongs to
-// their users) and the project's shared memories go with the project.
+// account, and so do the team learnings it wrote in projects other people
+// own, written by no account from here on (releasedMemoryAuthor). Projects
+// OWNED by the user are removed with DeleteProject semantics: member
+// conversations are detached (their history belongs to their users) and the
+// project's shared memories go with the project.
 //
 // The cascade is done in a single transaction so a partial failure
 // can't leave orphan rows; the workspace sweep is best-effort and
@@ -1146,9 +1148,22 @@ func (s *Store) deleteUser(ctx context.Context, email, expectedID string, accoun
 	if err := deleteUserChatSchedulesTx(ctx, tx, email); err != nil {
 		return fmt.Errorf("delete chat schedules: %w", err)
 	}
+	// Memories: the account's personal ones go. A team learning it wrote in
+	// a project someone else owns belongs to that project, as the project
+	// outlives its owner (ADR-0057): it stays for the members, released from
+	// the address (releasedMemoryAuthor, which no account can hold), so its
+	// writer reads as a deleted account and only the project's owner may
+	// change it; a later account under the same email does not become its
+	// writer. Team learnings in the account's own projects go with those
+	// projects below.
 	if _, err := tx.ExecContext(ctx,
-		`DELETE FROM memories WHERE user_email = $1`, email); err != nil {
+		`DELETE FROM memories m WHERE m.user_email = $1 AND NOT `+memoryInOthersProject, email); err != nil {
 		return fmt.Errorf("delete memories: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE memories m SET user_email = $2 WHERE m.user_email = $1 AND `+memoryInOthersProject,
+		email, releasedMemoryAuthor); err != nil {
+		return fmt.Errorf("release team learnings: %w", err)
 	}
 	// Remote MCP servers: the ON DELETE CASCADE on remote_mcp_oauth and
 	// remote_mcp_oauth_flow (migration 022) removes the encrypted OAuth

@@ -1,5 +1,6 @@
 import { rich } from "@/app/lib/i18n/rich";
 import { t as tr } from "@/app/lib/i18n";
+import { gonePrincipalLabel } from "@/app/lib/i18n/ownedLabels";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { Menu, MenuItem, MenuSeparator } from "@/app/shared/ui/Menu";
 import type { ConversationSummary } from "./chat-experience";
@@ -68,11 +69,14 @@ import { usePageMemory, usePageMemoryObject, useReadAfterWrite } from "@/app/sha
 
 // One team learning. user_email is the writer (provenance, recorded at write
 // time); retired_at set = kept for the record but no longer injected.
+// author_deleted: the writer's account was deleted and the learning kept for
+// the project (user_email is then empty; only the owner can change it).
 type TeamLearning = {
   id: string;
   content: string;
   kind?: string;
   user_email?: string;
+  author_deleted?: boolean;
   pinned?: boolean;
   retired_at?: number | null;
   created_at?: number;
@@ -84,6 +88,15 @@ type TeamLearning = {
 function shortName(email: string): string {
   const at = email.indexOf("@");
   return at > 0 ? email.slice(0, at) : email;
+}
+
+// Who wrote a team learning, as its row and the delete confirm name them:
+// the writer's short name, "(deleted account)" (the mark Analytics uses for
+// the same case) when the writer's account was deleted, or "" when the
+// server sent no writer at all.
+function learningAuthor(m: TeamLearning): string {
+  if (m.author_deleted) return gonePrincipalLabel("account", "deleted");
+  return m.user_email ? shortName(m.user_email) : "";
 }
 
 const cardClass =
@@ -963,8 +976,10 @@ export function TeamLearningsPanel({
   // while "Keep" did nothing. This state is cleared by every write.
   const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null);
 
+  // Its writer, or the project's owner (the server's mayManageProjectMemory).
+  // A learning whose writer's account was deleted has no writer.
   const canManage = (m: TeamLearning) =>
-    (m.user_email ?? "").toLowerCase() === userEmail.toLowerCase() ||
+    (!m.author_deleted && !!m.user_email && m.user_email.toLowerCase() === userEmail.toLowerCase()) ||
     projectOwner.toLowerCase() === userEmail.toLowerCase();
 
   const add = async () => {
@@ -1155,7 +1170,7 @@ export function TeamLearningsPanel({
                         </span>
                       ) : null}
                       <span>
-                        {m.user_email ? shortName(m.user_email) : tr("unknown")}
+                        {learningAuthor(m) || tr("unknown")}
                         {m.created_at ? ` · ${formatDay(m.created_at)}` : ""}
                         {retired ? tr(" · retired") : ""}
                       </span>
@@ -1223,8 +1238,8 @@ export function TeamLearningsPanel({
             {pendingRemoval.content}
           </p>
           <p className="m-0">
-        {rich("{0}The record of what was learned goes with it. To stop it being injected while keeping the record, retire it instead.", pendingRemoval.user_email
-              ? tr("Written by {0}. ", [shortName(pendingRemoval.user_email)])
+        {rich("{0}The record of what was learned goes with it. To stop it being injected while keeping the record, retire it instead.", learningAuthor(pendingRemoval)
+              ? tr("Written by {0}. ", [learningAuthor(pendingRemoval)])
               : "")}
       </p>
         </ConfirmDialog>

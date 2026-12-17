@@ -71,6 +71,13 @@ Every turn in a project conversation then injects:
 `GET/POST /projects/{id}/memories`, `PATCH/DELETE /projects/{id}/memories/{memID}`
 — any member reads and writes; rows carry the writer's email as provenance and
 die with the project. Typed exactly like personal memories (#515 kinds).
+Deleting the writer's account (`DeleteUser`) keeps a learning written in a
+project someone else owns: the row stays, its text exactly as written (so it
+can still name the person), with no account as its writer
+(`author_deleted: true`, `user_email` empty; the list shows **(deleted
+account)**). Only that project's owner can edit, retire or delete it; no admin
+route or CLI command removes it, and a later account under the same email is
+not its writer.
 
 **Changing an existing entry is narrower than writing one:** its author, or the
 project owner. `PATCH` covers pin / edit / retire, and **retire is the default

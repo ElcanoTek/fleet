@@ -55,9 +55,38 @@ type Memory struct {
 	// project memory (visible to members, injected into project chats);
 	// empty = personal. Personal queries exclude project rows.
 	ProjectID string `json:"project_id,omitempty"`
-	CreatedAt int64  `json:"created_at"`
-	UpdatedAt int64  `json:"updated_at"`
+	// AuthorDeleted marks a team learning whose writer's account was
+	// deleted (DeleteUser keeps it for the project's members): UserEmail is
+	// then empty, and only the project's owner may change it.
+	AuthorDeleted bool  `json:"author_deleted,omitempty"`
+	CreatedAt     int64 `json:"created_at"`
+	UpdatedAt     int64 `json:"updated_at"`
 }
+
+// releasedMemoryAuthor is the user_email of a team learning whose writer's
+// account was deleted: DeleteUser keeps a learning written in a project
+// someone else owns, for that project's members, and writes this in place
+// of the address. No account holds it (every account's email is stored
+// lower-cased, and this has an upper-case letter), so no account is its
+// writer, a later account under the same email included; scanMemory reports
+// it as AuthorDeleted with an empty UserEmail. The prompt library releases a
+// deleted author's shared prompts the same way
+// (models.ReleasedPromptOwnerPrefix). Compare a stored author with it RAW,
+// never in its normalized form: an account can be created under the address
+// "deleted account" (CreateUser does not require an "@"), and
+// normalizeEmail / pgtext.SameEmail would match that account to this value.
+// The SQL comparisons are exact (user_email = the normalized address), so
+// they never match it either.
+const releasedMemoryAuthor = "Deleted account"
+
+// memoryInOthersProject matches, for a memories row aliased m, a team
+// learning in a project that exists and that its writer does not own: what
+// DeleteUser keeps (and releases) when it deletes the writer's account, and
+// what AccountDeletionSummary counts as kept. Everything else of the account
+// is deleted: its personal memories, and learnings in its own projects, which
+// go with those projects.
+const memoryInOthersProject = `EXISTS (SELECT 1 FROM chat.projects p
+	 WHERE p.id = m.project_id AND p.owner_email <> m.user_email)`
 
 // Retired reports whether the memory is soft-retired (excluded from injection).
 func (m *Memory) Retired() bool { return m.RetiredAt != nil }
@@ -80,6 +109,9 @@ func scanMemory(scanner interface{ Scan(...any) error }) (*Memory, error) {
 		&m.ProjectID,
 		&m.CreatedAt, &m.UpdatedAt); err != nil {
 		return nil, err
+	}
+	if m.UserEmail == releasedMemoryAuthor {
+		m.UserEmail, m.AuthorDeleted = "", true
 	}
 	return &m, nil
 }

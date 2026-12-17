@@ -157,7 +157,7 @@ func (f *fakeDeletionPreflight) AccountDeletionSummary(context.Context, string) 
 func TestConfirmAccountDeletion(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	sum := store.AccountDeletionSummary{ID: "ann-id", Email: "ann@x.com", Role: "admin", Conversations: 12, OwnedProjects: 1, Memories: 34, RemoteMCPServers: 2}
+	sum := store.AccountDeletionSummary{ID: "ann-id", Email: "ann@x.com", Role: "admin", Conversations: 12, OwnedProjects: 1, Memories: 34, KeptTeamLearnings: 3, RemoteMCPServers: 2}
 
 	t.Run("shows the counts and wants the email", func(t *testing.T) {
 		t.Parallel()
@@ -168,6 +168,7 @@ func TestConfirmAccountDeletion(t *testing.T) {
 			t.Fatalf("id %q, exit %d; want the shown account's id, 0 (output %q)", id, code, out)
 		}
 		for _, w := range []string{"permanently deletes the account ann@x.com (role admin)", "conversations: 12", "projects it owns: 1", "memories: 34", "remote MCP connections: 2", "user API keys", "Type ann@x.com to confirm",
+			"Kept: 3 team learning(s) it wrote in other people's projects",
 			"only its database rows", "api_keys.json", "docs/BACKUP_RESTORE.md"} {
 			if !strings.Contains(out.String(), w) {
 				t.Errorf("prompt %q does not say %q", out, w)

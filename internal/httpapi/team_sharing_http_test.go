@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -278,6 +279,83 @@ func TestProjectMemoryPermissions(t *testing.T) {
 	w = projectSub(t, f.srv, "PATCH", "alice@x.com", f.project.ID+"/memories/does-not-exist", `{"retired":true}`)
 	if w.Code != 404 {
 		t.Errorf("unknown memory: status %d, want 404", w.Code)
+	}
+}
+
+// Deleting a member's account (Settings → Admin → Users) keeps the team
+// learnings they wrote in a project someone else owns: the members still read
+// them, written by a deleted account, and only the project's owner may change
+// them. An account created later under the same email is not their writer.
+func TestTeamLearningOutlivesItsWritersAccount(t *testing.T) {
+	t.Parallel()
+
+	f := newTeamHTTPFixture(t)
+	f.srv.isMember = nil // the real gate, which reads the admin's role
+	setRole(t, f.srv, "zoe@x.com", "admin", "")
+
+	w := projectSub(t, f.srv, "POST", "bob@x.com", f.project.ID+"/memories", `{"content":"quote spreads in bps"}`)
+	if w.Code != 200 {
+		t.Fatalf("member write: status %d body %s", w.Code, w.Body.String())
+	}
+	var written store.Memory
+	if err := json.Unmarshal(w.Body.Bytes(), &written); err != nil {
+		t.Fatal(err)
+	}
+	if w := do(t, f.srv.Routes(), http.MethodDelete, "/admin/users/bob@x.com", nil, "zoe@x.com"); w.Code != http.StatusNoContent {
+		t.Fatalf("admin delete: status %d body %s", w.Code, w.Body.String())
+	}
+
+	w = projectSub(t, f.srv, "GET", "alice@x.com", f.project.ID+"/memories", "")
+	if w.Code != 200 {
+		t.Fatalf("list: status %d body %s", w.Code, w.Body.String())
+	}
+	var list struct {
+		Memories []map[string]any `json:"memories"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &list); err != nil {
+		t.Fatal(err)
+	}
+	if len(list.Memories) != 1 || list.Memories[0]["id"] != written.ID {
+		t.Fatalf("team learnings after the writer's account was deleted = %v, want the one bob wrote", list.Memories)
+	}
+	if got := list.Memories[0]; got["author_deleted"] != true || got["user_email"] != "" {
+		t.Errorf("writer of the kept learning: author_deleted=%v user_email=%q, want true and empty", got["author_deleted"], got["user_email"])
+	}
+
+	// A new account under the same address, back in the team, is a member
+	// like any other: the learning is not its own.
+	seedUser(t, f.st, "bob@x.com")
+	setRole(t, f.srv, "bob@x.com", "member", "quant")
+	w = projectSub(t, f.srv, "PATCH", "bob@x.com", f.project.ID+"/memories/"+written.ID, `{"content":"rewritten"}`)
+	if w.Code != http.StatusForbidden {
+		t.Errorf("later account patch: status %d, want 403", w.Code)
+	}
+	w = projectSub(t, f.srv, "DELETE", "bob@x.com", f.project.ID+"/memories/"+written.ID, "")
+	if w.Code != http.StatusForbidden {
+		t.Errorf("later account delete: status %d, want 403", w.Code)
+	}
+
+	// Nor is an account under the address "deleted account" (CreateUser
+	// accepts one), which is what the stored marker reads as once
+	// lower-cased.
+	seedUser(t, f.st, "Deleted account")
+	setRole(t, f.srv, "deleted account", "member", "quant")
+	w = projectSub(t, f.srv, "PATCH", "deleted account", f.project.ID+"/memories/"+written.ID, `{"retired":true}`)
+	if w.Code != http.StatusForbidden {
+		t.Errorf("an account named \"deleted account\" patches the kept learning: status %d, want 403", w.Code)
+	}
+
+	// The project's owner still manages it.
+	w = projectSub(t, f.srv, "PATCH", "alice@x.com", f.project.ID+"/memories/"+written.ID, `{"retired":true}`)
+	if w.Code != 200 {
+		t.Fatalf("owner retire: status %d body %s", w.Code, w.Body.String())
+	}
+	var retired store.Memory
+	if err := json.Unmarshal(w.Body.Bytes(), &retired); err != nil {
+		t.Fatal(err)
+	}
+	if !retired.Retired() || !retired.AuthorDeleted || retired.UserEmail != "" {
+		t.Errorf("after the owner's retire: retired=%v author_deleted=%v user_email=%q", retired.Retired(), retired.AuthorDeleted, retired.UserEmail)
 	}
 }
 
