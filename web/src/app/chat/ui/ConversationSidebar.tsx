@@ -73,6 +73,7 @@ import {
   STATUS_YIELDS_TO_ACTIONS,
 } from "./sidebar/classes";
 import { ChatsMenu, NewMenu, SectionHeading } from "./sidebar/railMenus";
+import { TopRenameInput } from "./sidebar/TopRenameInput";
 import { ConversationKebab, ProjectKebab, TeamChatKebab } from "./sidebar/rowMenus";
 import { ResultTag, SearchGroup, markMatches } from "./sidebar/searchParts";
 import { spokenShortcut } from "@/app/shared/ui/KeyboardShortcutsOverlay";
@@ -1506,6 +1507,39 @@ export function ConversationSidebar({
       const teammates =
         !own || (c.user_email && c.user_email.trim().toLowerCase() !== userEmail.trim().toLowerCase());
       return teammates ? teamKebab(c) : rowKebab(c);
+    },
+    // Rename from that menu: the list rows draw their own field, but a kept
+    // chat or project is listed only at the top, so its field is drawn there.
+    editorFor: (item) => {
+      const ref = item.ref ?? "";
+      if (item.kind === "chat" && editingId === ref) {
+        const c = conversations.find((x) => x.id === ref);
+        if (!c) return undefined;
+        return (
+          <TopRenameInput
+            label={tr("Rename {0}", [c.title])}
+            value={c.title}
+            onCommit={(title) => commitRename(ref, title)}
+            onCancel={() => setEditingId(null)}
+          />
+        );
+      }
+      if (item.kind === "project" && renamingProjectId === ref) {
+        const project = projects.find((p) => p.id === ref);
+        if (!project) return undefined;
+        return (
+          <TopRenameInput
+            label={tr("Rename project {0}", [project.name])}
+            value={project.name}
+            onCommit={(name) => {
+              onRenameProject(ref, name);
+              setRenamingProjectId(null);
+            }}
+            onCancel={() => setRenamingProjectId(null)}
+          />
+        );
+      }
+      return undefined;
     },
   };
 

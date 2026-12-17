@@ -1239,6 +1239,43 @@ describe("ConversationSidebar — the ⋯ menus keep one order", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "Open project Ops runbooks" })).toBeTruthy());
   });
 
+  it("Rename from a kept chat's menu edits it right there at the top", async () => {
+    const renameConversation = vi.fn(async () => {});
+    await renderRail(keepAtTop(BUILTIN_LAYOUT, { kind: "chat", ref: "own-1", title: "Budget pacing review" }), {
+      overrides: { teamSharedConversations: [], renameConversation },
+    });
+    const nav = screen.getByTestId("rail-nav");
+    fireEvent.click(within(nav).getByRole("button", { name: "Conversation options for Budget pacing review" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Rename" }));
+    const field = await within(nav).findByRole("textbox", { name: "Rename Budget pacing review" });
+    await waitFor(() => expect(document.activeElement).toBe(field));
+    fireEvent.change(field, { target: { value: "Budget review" } });
+    fireEvent.keyDown(field, { key: "Enter" });
+    expect(renameConversation).toHaveBeenCalledWith("own-1", "Budget review");
+    expect(within(nav).queryByRole("textbox")).toBeNull();
+  });
+
+  it("Rename from a kept project's menu edits it at the top; Escape leaves the name", async () => {
+    const onRenameProject = vi.fn();
+    await renderRail(keepAtTop(BUILTIN_LAYOUT, { kind: "project", ref: "p-2", title: "Ops runbooks" }), {
+      overrides: { teamSharedConversations: [], onRenameProject },
+    });
+    const nav = screen.getByTestId("rail-nav");
+    const openRename = async () => {
+      fireEvent.click(within(nav).getByRole("button", { name: "Project options for Ops runbooks" }));
+      fireEvent.click(await screen.findByRole("menuitem", { name: "Rename" }));
+      return within(nav).findByRole("textbox", { name: "Rename project Ops runbooks" });
+    };
+    let field = await openRename();
+    fireEvent.keyDown(field, { key: "Escape" });
+    expect(onRenameProject).not.toHaveBeenCalled();
+    expect(within(nav).queryByRole("textbox")).toBeNull();
+    field = await openRename();
+    fireEvent.change(field, { target: { value: "Runbooks" } });
+    fireEvent.keyDown(field, { key: "Enter" });
+    expect(onRenameProject).toHaveBeenCalledWith("p-2", "Runbooks");
+  });
+
   it("Patrols and Background tasks keep no menu; a page kept at the top gets the short one", async () => {
     await renderRail(keepAtTop(BUILTIN_LAYOUT, { kind: "page", ref: "help", title: "Guides" }), {
       overrides: { teamSharedConversations: [] },

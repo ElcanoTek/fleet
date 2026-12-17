@@ -52,6 +52,12 @@ export type SidebarTargets = {
    * short one (Remove from the top, Set as start page).
    */
   menuFor?: (item: SidebarItem) => ReactNode | undefined;
+  /**
+   * The rename field for a kept chat or project while it is being renamed
+   * from that menu (its list's field is not drawn: it is listed only at the
+   * top). Undefined: not being renamed, and the row is drawn as usual.
+   */
+  editorFor?: (item: SidebarItem) => ReactNode | undefined;
 };
 
 export const SidebarTargetsContext = createContext<SidebarTargets | null>(null);

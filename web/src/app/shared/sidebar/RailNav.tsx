@@ -182,6 +182,15 @@ export function RailNav({
   };
 
   const renderShortcut = (item: SidebarItem) => {
+    // Renaming it from its menu: the row is its rename field until done.
+    const editor = targets?.editorFor?.(item);
+    if (editor) {
+      return (
+        <div key={item.id} data-testid="rail-shortcut-row">
+          {editor}
+        </div>
+      );
+    }
     const patrol = item.kind === "chat" ? patrols.get(item.ref ?? "") : undefined;
     const title = itemName(item, targets?.titleFor(item));
     const kind = kindName(item, Boolean(patrol));
