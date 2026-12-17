@@ -2012,7 +2012,7 @@ function UserBubble({
         // element (QA finding #6).
         id={bubbleId}
         data-testid="user-message-bubble"
-        className="min-w-0 [overflow-wrap:anywhere] rounded-[1.1rem] bg-[var(--chat-bubble-user)] px-3 py-2.5 text-[0.875rem] leading-[1.55] text-[var(--color-text-primary)] sm:rounded-[1.25rem] sm:px-4 sm:py-3 sm:text-[0.9375rem] sm:leading-[1.65]"
+        className="user-bubble min-w-0 [overflow-wrap:anywhere] rounded-[1.1rem] bg-[var(--chat-bubble-user)] px-3 py-2.5 text-[0.875rem] leading-[1.55] text-[var(--color-text-primary)] sm:rounded-[1.25rem] sm:px-4 sm:py-3 sm:text-[0.9375rem] sm:leading-[1.65]"
       >
         <MessageMarkdown content={displayedContent} />
       </div>

@@ -2343,6 +2343,16 @@ button {
   text-decoration-thickness: 2px;
 }
 
+/* Inside the user's own bubble (a tint of --color-primary) the brand accent
+   can fall below WCAG AA: bundles tune --color-accent to just pass 4.5:1 on
+   the plain page, and the tint behind it costs ~0.7-1:1. Links there use the
+   body text color instead; the underline still marks them as links
+   (WCAG 1.4.1), and the text color passes AA on every bundle's tint. */
+.user-bubble .assistant-markdown-link,
+.user-bubble .assistant-markdown-link:hover {
+  color: var(--color-text-primary);
+}
+
 .assistant-markdown-link:focus-visible {
   outline: none;
   box-shadow: var(--focus-ring);
