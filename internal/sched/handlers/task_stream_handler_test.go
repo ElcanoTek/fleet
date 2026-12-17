@@ -23,7 +23,10 @@ import (
 // the worker pool. flushRecorder below captures the output.
 type fakeStream struct {
 	frames []string // each already an SSE "id: N\nevent: X\ndata: …\n\n" block, 1-indexed by position
+	sealed bool     // the run has finished writing it (the registry keeps it for late joiners)
 }
+
+func (f *fakeStream) InFlight() bool { return !f.sealed }
 
 func (f *fakeStream) Attach(_ context.Context, lastEventID uint64, w http.ResponseWriter) error {
 	w.Header().Set("Content-Type", "text/event-stream")
@@ -176,6 +179,160 @@ func TestStreamTaskLogs_FallbackToStoredLog(t *testing.T) {
 		if !strings.Contains(body, want) {
 			t.Errorf("stored-log replay missing %q:\n%s", want, body)
 		}
+	}
+}
+
+// TestStreamEndStatus: a row that records how its last run ended maps to the
+// word that run's last frame used (runner terminalStreamStatus), so a replay
+// reads as the live stream did; a parked task replayed as "succeeded" showed
+// a sleeping run as finished. Every finished status maps, so a new one cannot
+// fall through to "no run ended", and a row whose run is still to come or
+// under way maps to nothing.
+func TestStreamEndStatus(t *testing.T) {
+	t.Parallel()
+
+	want := map[models.TaskStatus]string{
+		models.TaskStatusSuccess:             "succeeded",
+		models.TaskStatusCancelled:           "stopped",
+		models.TaskStatusError:               "failed",
+		models.TaskStatusDeadLettered:        "failed",
+		models.TaskStatusPausedAwaitingWake:  "sleeping",
+		models.TaskStatusPausedAwaitingInput: "paused",
+	}
+	for _, status := range models.AllTaskStatuses {
+		word, ok := streamEndStatus(status)
+		if w, ended := want[status]; ended {
+			if !ok || word != w {
+				t.Errorf("streamEndStatus(%q) = %q, %v; want %q, true", status, word, ok, w)
+			}
+			continue
+		}
+		if ok {
+			t.Errorf("streamEndStatus(%q) = %q, true; a run still to come or under way has no end to report", status, word)
+		}
+		if status.IsTerminal() {
+			t.Errorf("terminal status %q has no stream word", status)
+		}
+	}
+}
+
+// TestStreamTaskLogs_NoRunInFlight: a row whose run is still to come or under
+// way is streamed only from a run in flight. Its stored log and a sealed
+// buffer the registry still keeps belong to an earlier attempt (a retry in
+// backoff, a woken task, a recovered lease), and replaying them told a
+// watcher of the next run that it had ended: the stored log's last frame said
+// "succeeded". It answers 404 instead, as a run about to register its stream
+// does, so a client retries. A row whose run ended keeps both replays.
+func TestStreamTaskLogs_NoRunInFlight(t *testing.T) {
+	t.Parallel()
+
+	h, store := setupTest(t)
+	streams := map[uuid.UUID]TaskStream{}
+	h.SetTaskStreamProvider(func(id uuid.UUID) (TaskStream, bool) {
+		s, ok := streams[id]
+		return s, ok
+	})
+	sealed := func(status string) TaskStream {
+		return &fakeStream{sealed: true, frames: []string{
+			"id: 1\nevent: status\ndata: {\"status\":\"running\"}\n\n",
+			"id: 2\nevent: status\ndata: {\"status\":\"" + status + "\"}\n\n",
+		}}
+	}
+	stream := func(taskID uuid.UUID) (int, string) {
+		req := httptest.NewRequest("GET", "/tasks/"+taskID.String()+"/stream", nil)
+		req.Header.Set("X-API-Key", "admin-key")
+		rw := newFlushRecorder()
+		streamRouter(h).ServeHTTP(rw, req)
+		return rw.code, rw.Body()
+	}
+	// task persists a row with the transcript of an earlier run.
+	task := func(status models.TaskStatus) uuid.UUID {
+		id := uuid.New()
+		addStreamTask(t, store, id, status)
+		if _, err := store.AddLog(id, &models.LogSession{ID: "earlier-" + id.String(), Title: "t", Messages: []models.LogMessage{
+			{ID: "m1", Role: "assistant", Content: "an earlier attempt"},
+		}}); err != nil {
+			t.Fatalf("AddLog: %v", err)
+		}
+		return id
+	}
+
+	for _, status := range []models.TaskStatus{
+		models.TaskStatusPending, models.TaskStatusScheduled, models.TaskStatusLeased, models.TaskStatusRunning,
+	} {
+		noBuffer := task(status)
+		if code, body := stream(noBuffer); code != http.StatusNotFound || strings.Contains(body, "event: status") {
+			t.Errorf("%s row, no buffer: got %d, want 404 without a replay:\n%s", status, code, body)
+		}
+		earlierBuffer := task(status)
+		streams[earlierBuffer] = sealed("failed")
+		if code, body := stream(earlierBuffer); code != http.StatusNotFound || strings.Contains(body, "event: status") {
+			t.Errorf("%s row, sealed buffer of an earlier run: got %d, want 404:\n%s", status, code, body)
+		}
+	}
+
+	// A run in flight is streamed live, whatever its row says.
+	running := task(models.TaskStatusLeased)
+	streams[running] = &fakeStream{frames: []string{"id: 1\nevent: status\ndata: {\"status\":\"running\"}\n\n"}}
+	if code, body := stream(running); code != http.StatusOK || !strings.Contains(body, `"status":"running"`) {
+		t.Errorf("in-flight run: got %d, want its live frames:\n%s", code, body)
+	}
+
+	// A row whose run ended replays it: the sealed buffer while it is kept,
+	// the stored log after.
+	slept := task(models.TaskStatusPausedAwaitingWake)
+	streams[slept] = sealed("sleeping")
+	if code, body := stream(slept); code != http.StatusOK || !strings.Contains(body, `"status":"sleeping"`) {
+		t.Errorf("parked row, sealed buffer: got %d, want its frames:\n%s", code, body)
+	}
+	for status, word := range map[models.TaskStatus]string{
+		models.TaskStatusPausedAwaitingWake: "sleeping",
+		models.TaskStatusDeadLettered:       "failed",
+		models.TaskStatusSuccess:            "succeeded",
+	} {
+		if code, body := stream(task(status)); code != http.StatusOK || !strings.Contains(body, `"status":"`+word+`"`) {
+			t.Errorf("%s row, stored log: got %d, want a replay ending %q:\n%s", status, code, word, body)
+		}
+	}
+}
+
+// TestStreamTaskLogs_RunEndsDuringLookup: a run that ends between the
+// handler's read of the row (still running) and its lookup of the stream (now
+// sealed) is served its sealed buffer, ending in how it ended, rather than a
+// 404 for a run that is not in flight: the row read again records the end.
+func TestStreamTaskLogs_RunEndsDuringLookup(t *testing.T) {
+	t.Parallel()
+
+	h, store := setupTest(t)
+	taskID := uuid.New()
+	addStreamTask(t, store, taskID, models.TaskStatusRunning)
+	h.SetTaskStreamProvider(func(id uuid.UUID) (TaskStream, bool) {
+		if id != taskID {
+			return nil, false
+		}
+		// The run records its end, then seals its stream.
+		task, err := store.GetTask(taskID)
+		if err != nil {
+			t.Errorf("GetTask: %v", err)
+			return nil, false
+		}
+		task.Status = models.TaskStatusSuccess
+		if _, err := store.UpdateTask(task); err != nil {
+			t.Errorf("UpdateTask: %v", err)
+		}
+		return &fakeStream{sealed: true, frames: []string{
+			"id: 1\nevent: status\ndata: {\"status\":\"running\"}\n\n",
+			"id: 2\nevent: status\ndata: {\"status\":\"succeeded\"}\n\n",
+		}}, true
+	})
+
+	req := httptest.NewRequest("GET", "/tasks/"+taskID.String()+"/stream", nil)
+	req.Header.Set("X-API-Key", "admin-key")
+	rw := newFlushRecorder()
+	streamRouter(h).ServeHTTP(rw, req)
+
+	if rw.code != http.StatusOK || !strings.Contains(rw.Body(), `"status":"succeeded"`) {
+		t.Errorf("got %d, want the ended run's sealed stream:\n%s", rw.code, rw.Body())
 	}
 }
 

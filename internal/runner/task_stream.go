@@ -70,6 +70,11 @@ type taskStreamBuffer struct {
 	subscribers map[uint64]chan taskStreamEvent
 	nextSubID   uint64
 	closed      bool
+	// lastID is the id of the newest event emitted (the first gets lastID+1).
+	// It outlives the sliding window, so ids stay monotonic after eviction,
+	// and the registry starts it past every id an earlier run of the same
+	// task used (see register).
+	lastID uint64
 
 	// maxBytes caps the cumulative size of buffered event Data (sliding window).
 	// totalBytes tracks the running sum so eviction is O(evicted).
@@ -100,13 +105,10 @@ func (b *taskStreamBuffer) Emit(event string, payload any) {
 	if b.closed {
 		return
 	}
-	// IDs are monotonic across the run even after eviction: derive the next id from
-	// the last event (not len(events), which shrinks when the window slides).
-	var id uint64 = 1
-	if n := len(b.events); n > 0 {
-		id = b.events[n-1].ID + 1
-	}
-	ev := taskStreamEvent{ID: id, Name: event, Data: data}
+	// IDs are monotonic across the run even after eviction: count from the last
+	// id emitted (not len(events), which shrinks when the window slides).
+	b.lastID++
+	ev := taskStreamEvent{ID: b.lastID, Name: event, Data: data}
 	b.events = append(b.events, ev)
 	b.totalBytes += len(data)
 
@@ -207,6 +209,13 @@ func (b *taskStreamBuffer) Finish() bool {
 		delete(b.subscribers, subID)
 	}
 	return true
+}
+
+// InFlight reports whether the buffer is still open: Finish has not sealed it.
+func (b *taskStreamBuffer) InFlight() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return !b.closed
 }
 
 // Attach writes every event with ID > lastEventID to w in SSE framing, then
@@ -329,9 +338,25 @@ func newTaskStreamRegistry() *TaskStreamRegistry {
 }
 
 // register installs a fresh buffer for a task that is about to run and returns it.
+//
+// The new buffer's event ids start past every id an earlier run of the task
+// could have used, so a client that reconnects with the last id it saw of that
+// run (Last-Event-ID) cannot skip the first events of this one: from the wall
+// clock in microseconds at registration (a run emits far fewer events than the
+// microseconds it lasts, and the clock holds across a restart), or past the
+// retained earlier buffer's last id if that is later (a clock stepped back).
 func (r *TaskStreamRegistry) register(taskID uuid.UUID) *taskStreamBuffer {
 	buf := newTaskStreamBuffer()
+	base := uint64(max(time.Now().UnixMicro(), 0))
 	r.mu.Lock()
+	if prev, ok := r.streams[taskID]; ok {
+		prev.mu.Lock()
+		if prev.lastID >= base {
+			base = prev.lastID + 1
+		}
+		prev.mu.Unlock()
+	}
+	buf.lastID = base
 	r.streams[taskID] = buf
 	r.mu.Unlock()
 	return buf
@@ -374,6 +399,10 @@ func (r *TaskStreamRegistry) Lookup(taskID uuid.UUID) (TaskStream, bool) {
 // so the handler doesn't depend on the buffer's internals.
 type TaskStream interface {
 	Attach(ctx context.Context, lastEventID uint64, w http.ResponseWriter) error
+	// InFlight reports whether the run is still writing to the stream (it has
+	// not been sealed): the handler serves a sealed one only for a row whose
+	// run has ended, never as the stream of a run still to come.
+	InFlight() bool
 }
 
 // Compile-time assertions: a buffer is both an Observer (the run tees into it) and

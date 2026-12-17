@@ -117,8 +117,8 @@ had drifted. Corrected while porting:
   as chips and filters by them — see [`docs/TASK-TAGS.md`](TASK-TAGS.md). The
   guide describes the control.
 - **`ERROR` is not where a failure waits for you — `DEAD_LETTERED` is.**
-  `handleRunFailure` re-queues a retryable failure (back to `PENDING`, with
-  backoff), quarantines a deterministic one on its *first* attempt, and reaches
+  `handleRunFailure` re-queues a retryable failure (back to `SCHEDULED` for
+  its backoff), quarantines a deterministic one on its *first* attempt, and reaches
   `ERROR` only when the re-queue itself fails. So `DEAD_LETTERED` does not imply
   exhausted retries, and the draft's neat transient-vs-deterministic split was
   attached to the wrong badge.

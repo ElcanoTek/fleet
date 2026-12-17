@@ -19,7 +19,7 @@ import type {
 import { orchestratorApi, OrchestratorError } from "@/app/shared/lib/orchestratorApi";
 import { formatTimeFirst } from "@/app/shared/lib/format";
 import { CloseButton } from "@/app/shared/ui/CloseButton";
-import { runStateLabel, RunStatusChip } from "@/app/shared/ui/StatusChip";
+import { RunStatusChip } from "@/app/shared/ui/StatusChip";
 import { useDialogA11y } from "@/app/shared/ui/useDialogA11y";
 import { useToast } from "@/app/shared/ui/Toast";
 import {
@@ -100,14 +100,21 @@ export type LogViewerProps = {
   // closes the modal, so this component stays presentational (same contract as
   // onEdit). Omitted = no affordance.
   onDelete?: (task: Task) => void;
-  // Called once when a live run's stream reports that the run ended. Which
-  // view renders follows task.status, so the finished record replaces the
-  // live view only once the parent hands in a copy of the task that is no
-  // longer running; this is the parent's cue to fetch one.
+  // Called once when a live run's stream reports that the run ended, or when
+  // the stream keeps answering that no run of the task is in flight (a retry
+  // waiting out its backoff, a woken task). Which view renders follows
+  // task.status, so the finished record replaces the live view only once the
+  // parent hands in a copy of the task that is no longer running; this is the
+  // parent's cue to fetch one.
   onRunEnded?: (taskId: string) => void;
+  // Which run of the task the live view watches. The parent moves it on when
+  // the task it fetched after a run ended is live again (a new run under the
+  // same id): the live view clears what it showed of the old run, which it
+  // has stopped listening to, and attaches to the new one.
+  liveRun?: number;
 };
 
-export function LogViewer({ task, onClose, canStop, readOnly, onResubmitted, onEdit, onSelectTask, onDelete, onRunEnded }: LogViewerProps) {
+export function LogViewer({ task, onClose, canStop, readOnly, onResubmitted, onEdit, onSelectTask, onDelete, onRunEnded, liveRun = 0 }: LogViewerProps) {
   if (!task) return null;
   // Key the inner body on the task id so switching tasks remounts the fetch
   // hook — that reproduces the old "reset session to null then refetch on task
@@ -118,6 +125,7 @@ export function LogViewer({ task, onClose, canStop, readOnly, onResubmitted, onE
       <LiveTaskView
         key={task.id}
         task={task}
+        liveRun={liveRun}
         onClose={onClose}
         canStop={!!canStop}
         onRunEnded={onRunEnded}
@@ -141,7 +149,20 @@ export function LogViewer({ task, onClose, canStop, readOnly, onResubmitted, onE
 // TaskSummary mirrors the Recent Tasks row the user clicked (ID / Status /
 // SLA / Schedule / Created By / Created) so the modal carries the row's
 // context — which in turn lets the card view drop those columns.
-function TaskSummary({ task, stoppedBy }: { task: Task; stoppedBy?: string | null }) {
+//
+// runStatus is the live view's state of the run, as its stream last reported
+// it. The task is the copy the window opened with, which still reads "running"
+// once the run has ended, so the live view's Status row shows the run's own
+// state instead: the same chip as its header.
+function TaskSummary({
+  task,
+  runStatus,
+  stoppedBy,
+}: {
+  task: Task;
+  runStatus?: string;
+  stoppedBy?: string | null;
+}) {
   const schedule = scheduleLabel(task);
   const items: Array<{ label: string; node: ReactNode }> = [
     {
@@ -150,7 +171,14 @@ function TaskSummary({ task, stoppedBy }: { task: Task; stoppedBy?: string | nul
         <code title={task.id}>{task.id.slice(0, 8)}…</code>
       ),
     },
-    { label: tr("Status"), node: <TaskStatusBadge task={task} /> },
+    {
+      label: tr("Status"),
+      node: runStatus ? (
+        <RunStatusChip state={runStatus} testId="summary-run-status" />
+      ) : (
+        <TaskStatusBadge task={task} />
+      ),
+    },
     { label: tr("SLA"), node: <TaskSlaBadge task={task} /> },
     {
       label: tr("Schedule"),
@@ -357,6 +385,26 @@ const clampText = (s: string, max = 20_000) =>
 // once.
 const STREAM_NOT_FOUND_GRACE = 5;
 
+// untilVisible resolves once the tab is visible (at once if it is), or when
+// signal aborts.
+function untilVisible(signal: AbortSignal): Promise<void> {
+  if (typeof document === "undefined" || document.visibilityState !== "hidden") {
+    return Promise.resolve();
+  }
+  return new Promise((resolve) => {
+    const done = () => {
+      document.removeEventListener("visibilitychange", onChange);
+      signal.removeEventListener("abort", done);
+      resolve();
+    };
+    const onChange = () => {
+      if (document.visibilityState !== "hidden") done();
+    };
+    document.addEventListener("visibilitychange", onChange);
+    signal.addEventListener("abort", done);
+  });
+}
+
 function streamGoneMessage(err: unknown): string | null {
   if (!(err instanceof OrchestratorError)) return null;
   if (err.status === 401) return tr("Sign in again to keep watching this run.");
@@ -371,11 +419,13 @@ function streamGoneMessage(err: unknown): string | null {
 // attribution recorded server-side).
 function LiveTaskView({
   task,
+  liveRun,
   onClose,
   canStop,
   onRunEnded,
 }: {
   task: Task;
+  liveRun: number;
   onClose: () => void;
   canStop: boolean;
   onRunEnded?: (taskId: string) => void;
@@ -402,10 +452,34 @@ function LiveTaskView({
   // panel; it updates each time the agent revises its plan mid-run.
   const [checklist, setChecklist] = useState<ChecklistState | null>(null);
   const [checklistOpen, setChecklistOpen] = useState(false);
-  const [runStatus, setRunStatus] = useState<string>("running");
+  // The run's state, in the task stream's words: the task's own status until
+  // the stream says otherwise (a leased run has not started yet), "running"
+  // from the frame that opens the run, then how it ended (succeeded, failed,
+  // stopped, sleeping, paused; internal/runner terminalStreamStatus). The
+  // header chip and the summary's Status row both show it, through the one
+  // run-state mapping (runStateTone / runStateLabel).
+  const openingStatus = task.status === "leased" ? "leased" : "running";
+  const [runStatus, setRunStatus] = useState<string>(openingStatus);
   const [stoppedBy, setStoppedBy] = useState<string | null>(null);
   const [stopping, setStopping] = useState(false);
   const [streamError, setStreamError] = useState<string | null>(null);
+  // A new run of the task (liveRun moved on): what the view showed of the old
+  // run goes, here in render rather than by remounting, so the dialog stays
+  // as it is: focus stays where it was (a remount handed it to the first
+  // control, Stop run) and a screen reader does not hear the dialog open
+  // again. The stream effect below attaches to the new run.
+  const [watchedRun, setWatchedRun] = useState(liveRun);
+  if (watchedRun !== liveRun) {
+    setWatchedRun(liveRun);
+    setEntries([]);
+    setOpenEntries(new Set());
+    setChecklist(null);
+    setChecklistOpen(false);
+    setRunStatus(openingStatus);
+    setStoppedBy(null);
+    setStopping(false);
+    setStreamError(null);
+  }
   const seq = useRef(0);
   const terminalRef = useRef(false);
   // Escape closes, Tab is trapped, focus returns to the row that opened it —
@@ -422,16 +496,29 @@ function LiveTaskView({
 
   useEffect(() => {
     const ac = new AbortController();
+    // A fresh watch, of the task's first run or of the next one (liveRun).
+    terminalRef.current = false;
+    lastEventID.current = undefined;
+    // The parent hears of the end once, whichever way the watch ends.
+    let endReported = false;
+    const reportEnd = () => {
+      if (endReported) return;
+      endReported = true;
+      onRunEndedRef.current?.(task.id);
+    };
     const onFrame = (frame: TaskStreamFrame) => {
       setStreamError(null);
       if (frame._event_id) lastEventID.current = frame._event_id;
       if (frame.type === "status") {
-        if (frame.status && frame.status !== "running") {
-          const first = !terminalRef.current;
+        const status = frame.status;
+        if (isLive(status)) {
+          // The frame that opens the run ("running"): it has started.
+          if (!terminalRef.current && status) setRunStatus(status);
+        } else if (status) {
           terminalRef.current = true;
-          setRunStatus(frame.status);
+          setRunStatus(status);
           if (frame.stopped_by) setStoppedBy(frame.stopped_by);
-          if (first) onRunEndedRef.current?.(task.id);
+          reportEnd();
         }
         return;
       }
@@ -551,6 +638,18 @@ function LiveTaskView({
           const gone = streamGoneMessage(err);
           if (gone && (!is404 || notFound >= STREAM_NOT_FOUND_GRACE)) {
             setStreamError(gone);
+            // No run of the task is in flight (the server answers 404 for a
+            // retry in backoff or a woken task, not only a missing one): the
+            // task as the window opened it reads "running" when it no longer
+            // is, so the parent fetches it again. Not after a 401 or 403,
+            // which a fetch would meet as well. A row that stays running with
+            // no run in flight (a restart, until its lease is recovered)
+            // repeats this every few seconds, so it rests while the tab is
+            // hidden, as the board's poll does (#2004).
+            if (is404) {
+              await untilVisible(ac.signal);
+              if (!ac.signal.aborted) reportEnd();
+            }
             return;
           }
           failures += 1;
@@ -569,7 +668,7 @@ function LiveTaskView({
     };
     void pump();
     return () => ac.abort();
-  }, [task.id]);
+  }, [task.id, liveRun]);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ block: "end" });
@@ -587,7 +686,7 @@ function LiveTaskView({
     }
   };
 
-  const terminal = runStatus !== "running";
+  const terminal = !isLive(runStatus);
   return (
     <div
       ref={overlayRef}
@@ -600,13 +699,7 @@ function LiveTaskView({
         <div className="modal-header">
           <h3 className="modal-log-title" title={task.prompt ?? ""}>
             {tr("Live activity")}
-            <RunStatusChip
-              state={terminal ? (runStatus === "succeeded" ? "success" : runStatus === "stopped" ? "cancelled" : "error") : "running"}
-              className="ml-2"
-              testId="live-run-status"
-            >
-              {runStateLabel(runStatus)}
-            </RunStatusChip>
+            <RunStatusChip state={runStatus} className="ml-2" testId="live-run-status" />
           </h3>
           <div style={{ display: "flex", gap: "0.5rem", alignItems: "center" }}>
             {canStop && !terminal ? (
@@ -623,7 +716,11 @@ function LiveTaskView({
             <CloseButton label={tr("Close modal")} onClick={onClose} />
           </div>
         </div>
-        <TaskSummary task={task} stoppedBy={runStatus === "stopped" ? stoppedBy : null} />
+        <TaskSummary
+          task={task}
+          runStatus={runStatus}
+          stoppedBy={runStatus === "stopped" ? stoppedBy : null}
+        />
         {checklist ? (
           <div className="live-progress-panel" data-testid="live-progress-panel">
             <button
@@ -665,9 +762,15 @@ function LiveTaskView({
       </div>
           ) : null}
           {entries.length === 0 && !streamError ? (
-            <div className="loading">
-              <p>{tr("Waiting for activity…")}</p>
-            </div>
+            terminal ? (
+              <div className="table-empty" data-testid="live-no-activity">
+                {tr("The run ended with no activity to show.")}
+              </div>
+            ) : (
+              <div className="loading">
+                <p>{tr("Waiting for activity…")}</p>
+              </div>
+            )
           ) : (
             <div className="log-session" aria-live="polite">
               {entries.map((e) => e.kind === "message" ? (
@@ -689,7 +792,10 @@ function LiveTaskView({
                     argsRaw: e.text,
                     resultRaw: e.pending ? undefined : (e.result ?? ""),
                     isError: !!e.isError,
-                    pending: e.pending,
+                    // A call still open when the run ended never gets its
+                    // result: it shows no state, as in the stored transcript,
+                    // rather than "Running…" after the run is over.
+                    pending: e.pending && !terminal,
                     repeats: e.repeats,
                   }}
                 />

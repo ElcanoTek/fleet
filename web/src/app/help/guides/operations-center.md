@@ -467,7 +467,7 @@ Every status badge means one of eleven things. What each one means, and what to 
 | `RUNNING` | Executing now. Open it to watch live if you are curious. |
 | `SUCCESS` | The run completed. Its result is in the logs, and in the recipients' inboxes if the task has any — a task with no recipients succeeds quietly, so a green badge is not by itself proof that anyone was emailed. |
 | `BLOCKED` | An amber badge on a run that completed but decided not to publish — for example a dashboard refresh whose source was unreachable. It appears only when the task's prompt declares which recordings mean blocked (an EXECUTION REQUIREMENTS `completion.blocked_when` clause); the task summary's **Blocked** row says why. The run itself is a success and the schedule keeps going, but the thing it maintains did not change: fix the cause if it keeps happening. Where your deployment sends task notifications, a blocked run sends one marked **Blocked** with the reason, also to people who only get failure notifications; the third blocked run in a row of the same schedule says so. |
-| `ERROR` | A failure the scheduler could not route anywhere else — the uncommon one. Treat it like the row below: read it, fix the cause, rerun. A run that failed and is going to be retried does not sit here; it goes back to `PENDING` until its next attempt. |
+| `ERROR` | A failure the scheduler could not route anywhere else — the uncommon one. Treat it like the row below: read it, fix the cause, rerun. A run that failed and is going to be retried does not sit here; it goes back to `SCHEDULED` until its next attempt. |
 | `DEAD_LETTERED` | Failed and set aside for review — the badge most failures end on. It means one of two things, and the row says which: retries were exhausted, or the failure was deterministic and was quarantined on its first attempt without retrying. Rarely, the row says the outcome was not recorded instead: the run finished, but its result could not be saved (the database was unreachable, or the server stopped first), so it was set aside rather than run again, because its emails and other actions may already have happened — read its log before you replay it. This occurrence is done: read the failure, fix the cause, and replay it if you want this run again; see [When a run goes wrong](#6-when-a-run-goes-wrong). A recurring schedule still continues on its own — the next occurrence is queued unless the schedule has reached its configured end (its run count or end date). Two exceptions resume only on replay: chains parked by two consecutive dead-letters, and rows dead-lettered before that continuation shipped. A parked occurrence's schedule reads **⏹ Schedule stopped**, with the reason in its task summary. A chain whose prompt has a malformed EXECUTION REQUIREMENTS line stops on its first dead-letter; a plain replay is refused, so an administrator replays it with a corrected prompt (`fleet sched dlq replay --prompt-file`). Editing the finished task only starts a one-off run. |
 | `CANCELLED` | A person stopped it. The record notes who. Deliberate stops never retry or alert. |
 | `PAUSED_AWAITING_INPUT` | Older tasks only: the run stopped to ask a question with a tool fleet no longer has, so no new run enters this state. It holds no resources while it waits, and nothing in Background tasks answers it: stop it, and run the task again if you still need it. An operator may have set an expiry after which an unanswered run fails on its own. |
@@ -561,6 +561,15 @@ For a **running** task the same view attaches live, streaming each step as it
 happens, in the same step rows. When the run maintains a plan,
 the live view shows it as a checklist ticking from to-do to done. A **Stop run**
 button is there if a live run needs halting; the record will note who stopped it.
+When the run ends, the status beside the view's title and in the task's summary
+changes to how it ended: **succeeded**, **failed**, **stopped**, or **sleeping**
+for a run that put itself to sleep, which keeps the calm colour of its status
+badge rather than the red of a failure. The finished record replaces the live
+view as soon as it loads, and shows the task's own status from
+[Run states](#4-run-states): `SUCCESS` (or `BLOCKED`), `CANCELLED` or
+`PAUSED_AWAITING_WAKE`, and for a failure `DEAD_LETTERED`, `ERROR`, or
+`SCHEDULED` when it will be retried. If a retry has already started by then, the
+view stays live and follows the new run.
 
 ### Edit a task
 

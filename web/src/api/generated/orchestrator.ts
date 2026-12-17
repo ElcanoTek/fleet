@@ -2951,7 +2951,7 @@ export interface paths {
         };
         /**
          * Stream a task's run log live (SSE).
-         * @description Server-Sent Events stream of the task's run log. While the task is in flight the in-memory event buffer is tailed live, with Last-Event-ID replay on reconnect; once the task has finished the persisted log is replayed one-shot. Event types: agent_message, tool_call, tool_result, and a terminal status. Same auth + ownership gate as GET /logs/{task_id}.
+         * @description Server-Sent Events stream of the task's run log. While a run is in flight the in-memory event buffer is tailed live, with Last-Event-ID replay on reconnect; once the run has ended (the task finished, or the run parked: asleep, or waiting for an answer) the persisted log is replayed one-shot. Event types: agent_message, tool_call, tool_result, and a terminal status naming how the run ended: succeeded, failed, stopped, sleeping or paused. A task with no run in flight that has not ended (pending, scheduled, a retry waiting out its backoff, a leased run that has not opened its stream yet, or a running row after a restart, until its lease is recovered) answers 404: read GET /tasks/{task_id} for its status and retry, and the stream attaches once a run is under way. Same auth + ownership gate as GET /logs/{task_id}.
          */
         get: {
             parameters: {

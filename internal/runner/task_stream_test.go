@@ -195,8 +195,14 @@ func TestTaskStreamBuffer_FinishReportsSealOnce(t *testing.T) {
 	t.Parallel()
 
 	buf := newTaskStreamBuffer()
+	if !buf.InFlight() {
+		t.Fatal("an open buffer should report its run in flight")
+	}
 	if !buf.Finish() {
 		t.Fatal("first Finish should report it sealed the buffer")
+	}
+	if buf.InFlight() {
+		t.Fatal("a sealed buffer should not report a run in flight")
 	}
 	if buf.Finish() {
 		t.Fatal("second Finish should report no-op (already sealed)")
@@ -282,6 +288,50 @@ func TestTaskStreamRegistry_Lifecycle(t *testing.T) {
 	}
 	if !strings.Contains(rw.Body(), "event: status") {
 		t.Errorf("retained buffer should replay its events:\n%s", rw.Body())
+	}
+}
+
+// TestTaskStreamRegistry_RunsDoNotShareEventIDs: a task's next run numbers its
+// events past every id of the run before, so a client that reconnects with the
+// last id it saw of the earlier run (Last-Event-ID) still gets the next run's
+// first events instead of skipping as many as it had seen.
+func TestTaskStreamRegistry_RunsDoNotShareEventIDs(t *testing.T) {
+	t.Parallel()
+
+	reg := newTaskStreamRegistry()
+	id := uuid.New()
+	attach := func(buf *taskStreamBuffer, lastID uint64) string {
+		t.Helper()
+		rw := newSSERecorder()
+		if err := buf.Attach(context.Background(), lastID, rw); err != nil {
+			t.Fatalf("Attach: %v", err)
+		}
+		return rw.Body()
+	}
+
+	first := reg.register(id)
+	for range 3 {
+		first.Emit("agent_message", map[string]any{"content": "first run"})
+	}
+	reg.release(id, first)
+	seen := first.events[len(first.events)-1].ID
+
+	second := reg.register(id)
+	second.Emit("status", map[string]any{"status": "running"})
+	second.Emit("agent_message", map[string]any{"content": "second run"})
+	reg.release(id, second)
+
+	body := attach(second, seen)
+	if !strings.Contains(body, `"status":"running"`) || !strings.Contains(body, "second run") {
+		t.Errorf("reconnecting with the first run's last id %d skipped the second run's events:\n%s", seen, body)
+	}
+	// Ids keep counting within a run, and a later run starts past the clock's
+	// reading too.
+	if first.events[0].ID+2 != seen {
+		t.Errorf("first run's ids are not consecutive: %d .. %d", first.events[0].ID, seen)
+	}
+	if second.events[0].ID <= seen {
+		t.Errorf("second run's first id %d is not past the first run's last %d", second.events[0].ID, seen)
 	}
 }
 

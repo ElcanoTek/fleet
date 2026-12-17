@@ -110,6 +110,15 @@ curl -s "$FLEET/tasks/$ID/artifacts" -H "X-API-Key: $KEY"  # files the run produ
 curl -s "$FLEET/tasks/$ID/error-analysis" -H "X-API-Key: $KEY"  # LLM failure diagnosis on terminal failure
 ```
 
+The stream is live while a run is in flight, and replays the stored log once
+the run has ended (the task finished, or the run parked itself to sleep); its
+last frame is a `status` naming how the run ended: `succeeded`, `failed`,
+`stopped`, `sleeping` or `paused`. A task with no run in flight that has not
+ended answers `404`: one still pending or scheduled, a retry waiting out its
+backoff, a run that has not opened its stream yet, or a running row after a
+restart, until its lease is recovered. Read `GET /tasks/{id}` for its status,
+and open the stream again once it is running.
+
 `output_schema` + `GET /tasks/{id}/output` is the composition primitive: your
 caller gets **validated JSON**, not prose to re-parse — pipe it into the next
 system (or into the next task). This is fail-closed: the JSON and terminal

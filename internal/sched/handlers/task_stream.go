@@ -8,9 +8,11 @@ package handlers
 // GET /tasks/{task_id}/stream lets the orchestrator UI tail a running task's run
 // log the way chat tails a turn. It reuses the worker pool's per-task event buffer
 // (internal/runner) — the SAME Observer event stream the captain's-log writer
-// consumes — rather than inventing a new bus. When the task is no longer in flight
-// it falls back to a one-shot SSE replay of the persisted log, so the same client
-// works whether the task is mid-run or already finished.
+// consumes — rather than inventing a new bus. When the task's run has ended (it
+// finished, or parked) it falls back to a one-shot SSE replay of the persisted
+// log, so the same client works whether the task is mid-run or already finished.
+// A task with no run in flight that has not ended answers 404, as a run about to
+// start does.
 
 import (
 	"context"
@@ -31,6 +33,10 @@ import (
 // so it never imports the worker pool.
 type TaskStream interface {
 	Attach(ctx context.Context, lastEventID uint64, w http.ResponseWriter) error
+	// InFlight reports whether a run is still writing to the stream; false
+	// once the run has sealed it (the registry keeps it a little longer for
+	// late joiners).
+	InFlight() bool
 }
 
 // TaskStreamLookup resolves a task's live stream buffer, returning false when the
@@ -60,47 +66,83 @@ func (h *Handlers) StreamTaskLogs(w http.ResponseWriter, r *http.Request) {
 	}
 	taskID := task.ID
 
-	// Live path: attach to the in-flight buffer with Last-Event-ID replay so a
-	// reconnecting EventSource resumes without losing events.
+	// How the row records the end of its last run, if it does. A row whose run
+	// is still to come or under way (pending, scheduled, leased, running) has
+	// nothing of its own to replay: its stored log, and a sealed buffer the
+	// registry still keeps, belong to an EARLIER attempt (a retry waiting out
+	// its backoff, a woken task waiting for its next run, a lease recovered
+	// from a stalled run), and their last frame would tell a watcher that the
+	// run it waits for has ended — the stored log's said "succeeded".
+	endStatus, ended := streamEndStatus(task.Status)
+
+	var buf TaskStream
+	var haveBuf bool
 	if h.taskStreamLookup != nil {
-		if buf, live := h.taskStreamLookup(taskID); live {
-			var lastID uint64
-			if s := r.Header.Get("Last-Event-ID"); s != "" {
-				lastID, _ = strconv.ParseUint(s, 10, 64)
-			}
-			if err := buf.Attach(r.Context(), lastID, w); err != nil &&
-				!errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
-				logging.From(r.Context()).Error("StreamTaskLogs: attach error", "task_id", taskID, "err", err)
-			}
+		buf, haveBuf = h.taskStreamLookup(taskID)
+	}
+	if !ended && (!haveBuf || !buf.InFlight()) {
+		// The run may have ended between the row's read and the lookup: a run
+		// records its end before it seals its stream, so the row read again
+		// says so, and the sealed buffer is that run's.
+		if fresh, err := h.storage.GetTask(taskID); err == nil && fresh != nil {
+			endStatus, ended = streamEndStatus(fresh.Status)
+		}
+		// Still no run in flight for an unfinished row: answered as for a run
+		// that has not registered its stream yet (a leased task's), so a
+		// client retries and attaches once a run is under way.
+		if !ended {
+			writeError(w, http.StatusNotFound, "No run of this task is in progress")
 			return
 		}
 	}
 
-	// Not in flight: fall back to the persisted log as a one-shot SSE replay.
+	// Live path: attach to the in-flight buffer with Last-Event-ID replay so a
+	// reconnecting EventSource resumes without losing events. A run that ended
+	// its row's last run keeps its sealed buffer for late joiners.
+	if haveBuf {
+		var lastID uint64
+		if s := r.Header.Get("Last-Event-ID"); s != "" {
+			lastID, _ = strconv.ParseUint(s, 10, 64)
+		}
+		if err := buf.Attach(r.Context(), lastID, w); err != nil &&
+			!errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
+			logging.From(r.Context()).Error("StreamTaskLogs: attach error", "task_id", taskID, "err", err)
+		}
+		return
+	}
+
+	// The run has ended: fall back to the persisted log as a one-shot SSE replay.
 	session, err := h.storage.GetLog(taskID)
 	if err != nil || session == nil {
 		writeError(w, http.StatusNotFound, "No log found for this task")
 		return
 	}
 	// The replay's terminal frame reports the task's REAL outcome (#508 — it
-	// was previously hardcoded "succeeded", misreporting failed/stopped runs).
-	// The row the authorization gate already loaded is the same row this used to
-	// re-fetch, so the status is read from it rather than hitting storage twice.
-	replayStoredLog(w, taskID, session, replayTerminalStatus(task.Status))
+	// was previously hardcoded "succeeded", misreporting failed/stopped runs),
+	// read from the row the authorization gate loaded, or from the row read
+	// again above when the run ended in between.
+	replayStoredLog(w, taskID, session, endStatus)
 }
 
-// replayTerminalStatus maps a terminal task status onto the stream's status
-// vocabulary (running|succeeded|failed|stopped).
-func replayTerminalStatus(status models.TaskStatus) string {
+// streamEndStatus maps a row that records how its last run ended onto the
+// word that run's last stream frame used (runner terminalStreamStatus):
+// succeeded, failed, stopped, or, for a run that parked, sleeping or paused.
+// So a client that attaches after the run ended reads what one that watched
+// it read. ok is false for a row whose run is still to come or under way.
+func streamEndStatus(status models.TaskStatus) (word string, ok bool) {
 	switch status {
 	case models.TaskStatusSuccess:
-		return "succeeded"
+		return "succeeded", true
 	case models.TaskStatusCancelled:
-		return "stopped"
+		return "stopped", true
 	case models.TaskStatusError, models.TaskStatusDeadLettered:
-		return "failed"
+		return "failed", true
+	case models.TaskStatusPausedAwaitingWake:
+		return "sleeping", true
+	case models.TaskStatusPausedAwaitingInput:
+		return "paused", true
 	default:
-		return "succeeded"
+		return "", false
 	}
 }
 

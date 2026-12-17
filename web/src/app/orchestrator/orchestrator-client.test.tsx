@@ -1,7 +1,12 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useSyncExternalStore, type ReactNode } from "react";
-import type { LogSession, Task, TaskStreamFrame } from "@/app/shared/lib/orchestratorApi";
+import {
+  OrchestratorError,
+  type LogSession,
+  type Task,
+  type TaskStreamFrame,
+} from "@/app/shared/lib/orchestratorApi";
 import { OrchestratorClient } from "./orchestrator-client";
 
 // The Operations Center keeps a task's record in sync with its run. A record
@@ -174,6 +179,16 @@ async function endRun(status = "succeeded") {
   });
 }
 
+// advance moves fake time on a second at a time, letting React commit and run
+// effects between steps as it would in a browser.
+async function advance(ms: number) {
+  for (let elapsed = 0; elapsed < ms; elapsed += 1000) {
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+  }
+}
+
 describe("a record open when its live run ends", () => {
   it("swaps a linked task the board's page does not list to its finished record", async () => {
     task.mockResolvedValueOnce(RUNNING).mockResolvedValueOnce(FINISHED);
@@ -263,6 +278,109 @@ describe("a record open when its live run ends", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
+  // The task fetched after the end can already be running again under the
+  // same id (a retry claimed at once, a wake, a recovered lease). The live
+  // view that watched the old run has stopped listening; a fresh one attaches
+  // to the new run.
+  //
+  // The dialog itself stays as it is: focus stays on the control that had it.
+  // A remounted dialog handed focus to its first control, Stop run, which
+  // stops the task on Enter without asking.
+  it("attaches to the next run when the task fetched after the end is running again", async () => {
+    task.mockResolvedValueOnce(RUNNING).mockResolvedValueOnce({ ...RUNNING });
+    openLink(TASK_ID);
+    const dialog = await screen.findByRole("dialog", { name: "Live task activity" });
+    const close = within(dialog).getByRole("button", { name: "Close modal" });
+    act(() => close.focus());
+    await waitFor(() => expect(streamTaskActivity).toHaveBeenCalled());
+    act(() => {
+      sendFrame({ type: "agent_message", content: "first attempt" } as TaskStreamFrame);
+    });
+    expect(within(dialog).getByText("first attempt")).toBeTruthy();
+
+    await endRun("failed");
+
+    await waitFor(() => expect(streamTaskActivity).toHaveBeenCalledTimes(2));
+    const live = screen.getByRole("dialog", { name: "Live task activity" });
+    expect(document.activeElement).toBe(close);
+    expect(live).toBe(dialog);
+    expect(within(live).getByTestId("live-run-status").textContent).toBe("running");
+    expect(within(live).getByTestId("summary-run-status").textContent).toBe("running");
+    expect(within(live).queryByText("first attempt")).toBeNull();
+    expect(within(live).getByTestId("stop-task-button")).toBeTruthy();
+    expect(task).toHaveBeenCalledTimes(2);
+
+    // The new run's end is heard too.
+    task.mockResolvedValueOnce(FINISHED);
+    act(() => {
+      sendFrame({ type: "status", status: "succeeded" } as TaskStreamFrame);
+    });
+    expect(await screen.findByRole("dialog", { name: "Task Logs" })).toBeTruthy();
+  });
+
+  // A row that reads running with no run in flight (a restart, until its lease
+  // is recovered; a run about to open its stream) answers 404. After a few,
+  // the live view has the task fetched again; while it still reads running,
+  // the view attaches again, in the same dialog, with focus where it was.
+  it("fetches the task after a run of 404s and attaches again while it reads running", async () => {
+    vi.useFakeTimers();
+    try {
+      task.mockResolvedValueOnce(RUNNING).mockResolvedValueOnce({ ...RUNNING });
+      const notFound = new OrchestratorError("No run of this task is in progress", 404);
+      streamTaskActivity.mockImplementation((_id: string, onFrame: (f: TaskStreamFrame) => void) => {
+        if (streamTaskActivity.mock.calls.length <= 5) return Promise.reject(notFound);
+        sendFrame = onFrame;
+        return new Promise<void>(() => {});
+      });
+      openLink(TASK_ID);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      const dialog = screen.getByRole("dialog", { name: "Live task activity" });
+      const close = within(dialog).getByRole("button", { name: "Close modal" });
+      act(() => close.focus());
+
+      await advance(60_000);
+
+      expect(task).toHaveBeenCalledTimes(2);
+      expect(streamTaskActivity).toHaveBeenCalledTimes(6);
+      expect(document.activeElement).toBe(close);
+      expect(screen.getByRole("dialog", { name: "Live task activity" })).toBe(dialog);
+      expect(within(dialog).queryByText(/Live stream error/)).toBeNull();
+      expect(within(dialog).getByTestId("live-run-status").textContent).toBe("running");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  // That cycle repeats every few seconds for a row stuck in running, so it
+  // rests while the tab is hidden and resumes when it is shown, as the board's
+  // poll does.
+  it("does not fetch the task after a run of 404s while the tab is hidden", async () => {
+    vi.useFakeTimers();
+    let visibility: DocumentVisibilityState = "hidden";
+    const spy = vi.spyOn(document, "visibilityState", "get").mockImplementation(() => visibility);
+    try {
+      task.mockResolvedValueOnce(RUNNING).mockResolvedValueOnce({ ...RUNNING });
+      streamTaskActivity.mockRejectedValue(new OrchestratorError("not found", 404));
+      openLink(TASK_ID);
+      await advance(60_000);
+      expect(streamTaskActivity).toHaveBeenCalledTimes(5);
+      expect(task).toHaveBeenCalledTimes(1);
+
+      visibility = "visible";
+      act(() => {
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      await advance(1000);
+      expect(task).toHaveBeenCalledTimes(2);
+      expect(streamTaskActivity).toHaveBeenCalledTimes(6);
+    } finally {
+      spy.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
   it("keeps the ended live view when the task cannot be fetched again", async () => {
     task.mockResolvedValueOnce(RUNNING).mockRejectedValueOnce(new TypeError("Failed to fetch"));
     openLink(TASK_ID);
@@ -273,6 +391,10 @@ describe("a record open when its live run ends", () => {
 
     const live = screen.getByRole("dialog", { name: "Live task activity" });
     expect(within(live).getByTestId("live-run-status").textContent).toBe("succeeded");
+    // The summary is the task as the window opened it, which read "running":
+    // its Status row says how the run ended too, not that it is still running.
+    expect(within(live).getByTestId("summary-run-status").textContent).toBe("succeeded");
+    expect(within(within(live).getByTestId("task-summary")).queryByText("running")).toBeNull();
     expect(task).toHaveBeenCalledTimes(2);
   });
 });

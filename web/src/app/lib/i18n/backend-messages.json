@@ -70,6 +70,7 @@
     "MCP broker not initialized (mock mode?)",
     "Membership check failed",
     "No log found for this task",
+    "No run of this task is in progress",
     "No workspace recorded for this task",
     "OIDC discovery document missing required endpoints",
     "OIDC discovery issuer does not match the configured issuer",
