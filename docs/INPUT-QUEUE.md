@@ -164,7 +164,7 @@ surface only, so the API contract lives here.)
 ## Steering semantics
 
 Steer inputs inject through `agentcore.Deps.SteerSource` — a nil-safe seam the
-interactive driver backs with the queue (scheduled/evals leave it nil). The
+interactive driver backs with the queue (scheduled runs leave it nil). The
 `steeringStep` PrepareStep runs FIRST in the chain, so an injected user
 message is budget-accounted by the #793 context guard and cache-marked like
 any other history, and injection happens strictly BETWEEN provider steps —

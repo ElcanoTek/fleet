@@ -622,20 +622,24 @@ once-per-account act, and two surfaces already own it. So:
 - **No repeated-corrections detector.** See "The auto-proposal question"
   below — it is decided, not deferred.
 - **No campaign lifecycle** (archive/complete), **no per-project bindings** for
-  scheduled tasks / skills / eval sets, **no roles inside a project**, **no
+  scheduled tasks / skills, **no roles inside a project**, **no
   invitations**, **nothing cross-instance**. (Ownership transfer *was* on this
   list; it is built — see above.)
 - **Portfolio-wide actions** ("apply this block list to every index deal") are
-  the Datasets feature's shape, not this one — see [`DATASETS.md`](DATASETS.md).
+  not a project feature. They were the shape of the dataset/table agent, which
+  ADR-0111 removed.
 
 ## The auto-proposal question (P2), decided
 
 The brief's P2 was: *"when members keep correcting the same thing, fleet drafts
 a team learning, a member approves, and it lands in the same Team learnings
 store"* — the mirror image of Item D, gated on Q2
-(`FLEET_SELF_IMPROVE_ENABLED`). **We are not building the correction
-detector.** Not for size — because most of the outcome already ships, and the
-missing piece conflicts with the invariant this same pass establishes.
+(`FLEET_SELF_IMPROVE_ENABLED`, a setting ADR-0111 has since removed). **We are
+not building the correction detector.** Not for size — because most of the
+outcome already ships, and the missing piece conflicts with the invariant this
+same pass establishes. (Since this was decided, ADR-0111 removed the task
+feedback / learned-instruction loop (#516), which the reasons below compare
+against; the decision stands, and the reasons are kept as written.)
 
 **The outcome is largely already delivered, by D1 + D2.** The chat agent
 already has a `propose_memory` tool that stages a proposal a human approves —
@@ -675,13 +679,10 @@ version is "let a member turn a correction into a proposed team learning
 explicitly" — one button on a message, no cross-user inference — and D1's Save
 action is already most of that.
 
-**Q2 is answered with it.** `FLEET_SELF_IMPROVE_ENABLED` gates the *task*-scoped
-loop, which is an existing, unrelated feature. Nothing in Projects reads it,
-before or after this pass. It stays **off by default**, for the reason it always
-was: it feeds user-authored critiques through an LLM to draft an instruction, and
-the staged-approval design is what makes that safe rather than the flag. Turning
-it on for a given box is that box's operator decision about the task feature, not
-a prerequisite for anything here. There is no pending decision blocking Projects.
+**Q2 is answered with it.** `FLEET_SELF_IMPROVE_ENABLED` gated the
+*task*-scoped loop, an unrelated feature that nothing in Projects read. ADR-0111
+has since removed both the loop and the setting. There is no pending decision
+blocking Projects.
 
 ## Ownership transfer
 

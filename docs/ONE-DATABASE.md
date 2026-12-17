@@ -52,7 +52,7 @@ database, and bootstrap's `env_dsn_password` takes a `?password=` override.
 
 Because the schema travels inside the DSN, every consumer agrees without
 deciding anything: `fleet serve`, the MCP broker, `fleet validate-config`,
-`fleet eval`, every admin verb (`status`, `import`, `migrate`, `backup`,
+every admin verb (`status`, `import`, `migrate`, `backup`,
 `restore`, `cache-stats`, `diagnose`, the idle checks) and psql/pg_dump.
 
 An admin verb's `--database-url` / `--*-database-url` is resolved by
@@ -128,7 +128,7 @@ nothing in fleet assumes the role's name — it only ever uses `DATABASE_URL`.
 - The per-store keys `FLEET_CHAT_DATABASE_URL`, `FLEET_SCHED_DATABASE_URL` and
   `SCHED_DATABASE_URL`. They are not silently ignored: `config.ResolveDSNs`
   fails with an error naming them and `DATABASE_URL` (so `fleet serve`, the
-  MCP broker, `validate-config`, `eval` and every DSN-using CLI verb refuse,
+  MCP broker, `validate-config` and every DSN-using CLI verb refuse,
   and `fleet restart`/`stop` refuse to wait on an idle check they cannot
   run), `fleet_resolve_dsn` in `scripts/lib/idle.sh` refuses the same way
   (update.sh's idle gate reports it as blocking work), `fleet doctor` fails
@@ -389,7 +389,7 @@ What this does not do:
   U+0000, for example: the turn journal's tool input (kept byte for byte as
   the record of what ran), a chat patrol's own title and prompt, a task's
   output schema, a paused task's question and answer (`pending_question`,
-  `pending_answer`), a run's error analysis (`error_analysis`), task memory
-  values, prompt library content, user skill bodies, notification settings.
+  `pending_answer`), a run's error analysis (`error_analysis`), prompt
+  library content, user skill bodies, notification settings.
 - A task's owner set by name is a lookup: a name holding U+0000 or a
   look-alike matches no user.

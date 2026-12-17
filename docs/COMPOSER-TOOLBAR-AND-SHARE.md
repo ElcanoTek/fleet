@@ -8,7 +8,7 @@
      - **Context, Prompts & Memory:**
        - **Prompt library** — opens the Prompt Library modal and restores focus to **More options** when closed.
        - **Persona** — always visible in **More options** (`•••`) for discoverability. Active on any new or empty chat before the first message is sent (including after a conversation is materialized early via **Share** or **New chat in project**, persisting the updated persona across navigation and onto the first turn via `SetPersona`); once chatting has started, the row stays visible in a disabled state with the subtitle `"Personas can only be changed in a new chat"`.
-       - **Memories** — opens the Memory Manager (`My memory`, `Team learnings`, and `Graph`).
+       - **Memories** — opens the Memory Manager (`My memory` and `Team learnings`).
      - **Sharing, Schedule & Automation:**
        - **Share this chat** — opens the Share dialog to share with your team, copy a public link, or toggle Multiplayer mode.
        - **Patrol & schedule** — opens the **Patrols & timers** dialog (the composer's clock opens it too once the chat has a patrol).

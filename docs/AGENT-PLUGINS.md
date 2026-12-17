@@ -277,5 +277,4 @@ names, single-pass expansion), the `com.elcanotek.fleet` overrides (allowlist
 + probe applied, probe-outside-allowlist dropped, `disabled`, wrong-typed and
 unknown keys reported per server, undeclared server names reported), and
 skill folders added or removed after load appearing on the next read. The httpapi and web tests cover the `plugin`
-provenance on `/skills`. `internal/evals/fingerprint.go` hashes `plugins/` as
-bundle content so eval runs against different plugin sets are not compared.
+provenance on `/skills`.

@@ -10,8 +10,8 @@ work (page published and verified live, outcome written in prose) sat in the
 DLQ. fleet.elcanotek.com hit exactly this on 2026-09-19 and 2026-09-21.
 
 > **Amended 2026-10-05.** The gates no longer judge the latest round's closing
-> text alone. A round a model gate (the verifier or the phone-a-friend
-> reviewer) sent back for repair stays part of the run's answer, the repair
+> text alone. A round a model gate (the verifier, and until ADR-0111 also the
+> phone-a-friend reviewer) sent back for repair stays part of the run's answer, the repair
 > round's text is appended to it, and the run persists that same composed
 > answer (`agentcore.RunAnswerProvider`). Judging the latest round alone saw
 > only the short supplement a repair produces, and dead-lettered runs whose
@@ -21,6 +21,9 @@ DLQ. fleet.elcanotek.com hit exactly this on 2026-09-19 and 2026-09-21.
 > Since 2026-10-21 (#1826), the closing text of a round refused for want of a
 > passed self-audit (the answer given before the audit) stays part of that
 > answer too, unless the audit is aborted before a gate judged it.
+> Since 2026-11-08 the verifier is the only model gate: ADR-0111 removed the
+> phone-a-friend reviewer ("Gate 2" below), its forced repair and the two
+> `TestScheduledReviewerRepair*` tests.
 > The rest of this note is the record of #1570 as it shipped.
 
 ## What shipped
@@ -52,7 +55,8 @@ DLQ. fleet.elcanotek.com hit exactly this on 2026-09-19 and 2026-09-21.
   previous round's rejected draft combined with the current round's fresh tool
   evidence (see the review fix below).
 - **A reviewer-forced repair invalidates the verifier's approval.** Gate 2
-  (phone-a-friend) is single-shot per run, but when its issue list forces a
+  (phone-a-friend, since removed by ADR-0111) is single-shot per run, but when
+  its issue list forces a
   repair round, `verified` is reset: the revised answer has not been verified,
   so the next `CanFinish` re-runs Gate 1 against the repaired round's own
   closing text. The re-check counts against the SAME three-call cap — Gate 1
@@ -86,8 +90,9 @@ handed to the policy immediately before `CanFinish` via the optional
 `RoundFinalTextReceiver` interface — provably tied to the round boundary,
 `""` for a textless round by construction. The scheduled policy implements the
 interface (compile-time asserted) and both Gate 1 (verifier) and Gate 2
-(phone-a-friend — which had the same blind spot, reviewing an empty answer on
-every scheduled run) read it through `latestRunText()`.
+(phone-a-friend, since removed by ADR-0111 — which had the same blind spot,
+reviewing an empty answer on every scheduled run) read it through
+`latestRunText()`.
 
 ## Tests
 
@@ -139,7 +144,8 @@ every scheduled run) read it through `latestRunText()`.
   schema-validated by the terminal phase.
 - Gate 2's answer source changed with Gate 1's (same seam). It is the behavior
   the reviewer was always documented to have ("the answer/work the reviewer
-  critiques") and the feature is off unless an operator enables phone-a-friend.
+  critiques") and the feature was off unless an operator enabled
+  phone-a-friend (removed since, ADR-0111).
 
 ## Deferred
 

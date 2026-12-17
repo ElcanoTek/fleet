@@ -286,5 +286,6 @@ owner or admin like the export; a plain member gets `404`).
 - Project deletion detaches conversations (history belongs to its users) and
   deletes shared memories (they are project state).
 - No campaign lifecycle (archive/complete), and no automatic proposal of team
-  learnings from repeated corrections — the #516 feedback loop is still
-  task-scoped. See [`TEAM-SHARING.md`](TEAM-SHARING.md) "Honest scope".
+  learnings from repeated corrections — the #516 task feedback loop that
+  might have fed it was removed by ADR-0111. See
+  [`TEAM-SHARING.md`](TEAM-SHARING.md) "Honest scope".

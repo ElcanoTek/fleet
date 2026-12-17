@@ -142,9 +142,9 @@ whose tools include an invalid schema.
 - The plain probe is **point-in-time liveness + tool discovery**; it does
   not call tools. `--deep` closes most of that gap where servers advertise
   an auth-status tool or declare a `probe:` canary, but broader tool
-  *behavior* (scopes, quotas, correctness of every tool) still belongs to an
-  eval (`docs/EVALS.md`) or a manual tool call — a green canary proves one
-  declared call works, not all of them.
+  *behavior* (scopes, quotas, correctness of every tool) still belongs to a
+  manual tool call — a green canary proves one declared call works, not all
+  of them.
 - HTTP catalog servers are probed with the manifest's resolved headers/TLS;
   per-user hosted connectors (Settings → Connections) are NOT covered here —
   they get their own add-time validation handshake
@@ -161,7 +161,7 @@ whose tools include an invalid schema.
 | Runtime state | admin Health panel / `GET /health` | What the *running* deployment actually connected |
 | Hot iteration | `fleet mcp reload` (`docs/MCP-RELOAD.md`) | Bundle edits re-register without a restart |
 | Full stack | live Playwright lane (`npm run test:e2e:live`) | Real server + sandbox + broker wiring, fake LLM |
-| Model-in-loop | `fleet eval` (`docs/EVALS.md`) + nightly canary | The model can actually drive the tools |
+| Model-in-loop | nightly canary, or a chat or scheduled task that uses the tools (the `fleet eval` harness was removed, ADR-0111) | The model can actually drive the tools |
 
 For a quick end-to-end sanity of one server in production: enable it in a
 chat, ask the model to call one specific tool, and check

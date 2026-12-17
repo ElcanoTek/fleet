@@ -16,7 +16,7 @@ chat store in schema `chat`, the scheduler in `sched`, and what both read in
 | HTTP | `GET /admin/migrations` on both servers (admin) |
 
 There is no `fleet migrate up`: **every store open migrates** (`store.Open`,
-`scheddb.Init`, and the admin verbs, MCP broker and eval runs that open one).
+`scheddb.Init`, and the admin verbs and MCP broker that open one).
 When the database is current that is one read of the ledger. The scheduler's
 open then runs the identity merge (`identity.MergeLegacySchedUsers`, ADR-0105),
 the one post-migration step. `scripts/update.sh` and `scripts/bootstrap.sh`

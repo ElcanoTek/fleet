@@ -19,10 +19,11 @@ which concatenates every round, contained every requested item.
 **What shipped.**
 
 - `scheduledPolicy` keeps `judgedAnswer`: the answer as it stood when a model
-  finish gate (the end-of-run verifier, or the phone-a-friend reviewer) judged
-  it and sent the run back for repair. The repair round's closing text is
-  appended to it, separated by a blank line. Both gates read that composed
-  answer. The verifier's FINAL RESPONSE section and its system prompt say so.
+  finish gate (the end-of-run verifier, or the phone-a-friend reviewer, which
+  ADR-0111 has since removed) judged it and sent the run back for repair. The
+  repair round's closing text is appended to it, separated by a blank line.
+  Both gates read that composed answer. The verifier's FINAL RESPONSE section
+  and its system prompt say so.
 - A new optional agentcore seam, `RunAnswerProvider`, makes the same composed
   text the run's `Result.FinalText` once the policy grants completion. So the
   answer the gates approved is exactly what the driver persists as the task
@@ -39,12 +40,14 @@ which concatenates every round, contained every requested item.
   contained in it, or equals it once whitespace is collapsed, only the longer
   text is kept, so a model that restates its whole report does not persist it
   twice. A true supplement is appended.
-- A **reviewer** (phone-a-friend) repair is different. Its round's text is the
-  corrected answer, so it *replaces* the reviewed text rather than following
-  the wrong one, unless the repair round produced no text.
+- A **reviewer** (phone-a-friend, removed since by ADR-0111) repair is
+  different. Its round's text is the corrected answer, so it *replaces* the
+  reviewed text rather than following the wrong one, unless the repair round
+  produced no text.
 - The verifier's repair nudge says the earlier text stays and the next is
-  appended (write only what was missing). The reviewer's nudge says the next
-  text replaces the answer (write the whole corrected answer).
+  appended (write only what was missing). The reviewer's nudge said the next
+  text replaces the answer (write the whole corrected answer); since the
+  reviewer's removal only the JSON rule below uses that wording.
 - **A JSON answer on a task with an output schema** (amended 2026-10-19 and
   2026-11-11): when `isStructuredAnswerDraft` classifies the judged answer as a
   JSON value or syntactically recognizable JSON draft (valid `isSingleJSONValue`
@@ -82,8 +85,8 @@ the supplement. So the persisted success text changed too: it is now the
 judged answer plus the final round.
 `TestScheduledVerifierTextlessRepairRoundSeesNoResponseMarker` (the #1570
 Codex P1) became `…KeepsJudgedAnswer`. `TestScheduledReviewerRepairReverifies`
-keeps its original assertion that the re-check does not carry the reviewed
-answer. A textless repair round after a
+kept its original assertion that the re-check does not carry the reviewed
+answer, until ADR-0111 removed the reviewer and the test. A textless repair round after a
 rejected report is now judged on that report, which is the text the run
 persists. The original P1, judging an earlier draft while persisting empty
 text, cannot happen.
@@ -127,8 +130,9 @@ their audit.
   output schema whose kept answer is one JSON value (the 2026-10-19 rule
   above). The refusal then carries `auditReplaceNote` instead ("Your next
   closing text replaces your reply above, so write the complete answer").
-- **The gates judge what is persisted.** The end-of-run verifier and the
-  phone-a-friend reviewer judge the composed answer, and the run persists it.
+- **The gates judge what is persisted.** The end-of-run verifier (and, until
+  ADR-0111 removed it, the phone-a-friend reviewer) judges the composed answer,
+  and the run persists it.
   The verifier's prompt now says the FINAL RESPONSE can be the earlier
   closing text followed by what the self-audit added. A verifier repair
   composes after it like after any judged answer.
@@ -360,8 +364,8 @@ behavior (the record's key, or none).
 - **A:** `scheduled_completion_test.go` holds the production reproduction
   (`TestScheduledVerifierRepairSupplementPassesOnCombinedAnswer`, which
   reproduces the 3-check dead-letter without the fix), the textless-run
-  marker, the reviewer re-verification (replace),
-  `TestComposeRunAnswer` (append, dedupe, replace) and
+  marker, the reviewer re-verification (replace; removed with the reviewer,
+  ADR-0111), `TestComposeRunAnswer` (append, dedupe, replace) and
   `TestScheduledVerifierRepairThatRestatesTheReportPersistsItOnce`. `mode_parity_test.go` holds
   `TestRunAnswerProvider_ComposedAnswerIsTheResult`.
 - **B:** `mcp/transient_test.go` (the classifier, including "Do not retry", a

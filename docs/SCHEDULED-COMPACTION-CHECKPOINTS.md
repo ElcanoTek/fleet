@@ -1020,7 +1020,7 @@ When a long production run **did** reach the 900K window checkpoint after
 - Stopping a model from probing `env` or `ps aux` before re-calling a reading
   tool when its output was trimmed (cross-task workspace file reads via `bash`
   were closed in #1900, `v2026.11.03.3`).
-- Holding elision back during a verifier or phone-a-friend repair round. Such a
+- Holding elision back during a verifier repair round. Such a
   round comes after the audit was accepted, so it is not held, though it may
   re-read evidence too. Not measured.
 - A rate per result, a re-measured prefix, and a mirror of the in-round guard's

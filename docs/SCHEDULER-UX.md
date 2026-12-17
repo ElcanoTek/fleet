@@ -71,8 +71,8 @@ handoff from its previous run injected into the next run's system prompt.
   (`priorRunHandoff` in `internal/runner`).
 - **How it reaches the model:** the runner installs the handoff on the run
   context via `scheduledrun.WithPriorRunContext`; `scheduledrun` renders it as a
-  `## Previous Run` section (distinct from Captain's Log memory, learned
-  instructions, and the resumed-after-ask Q&A), instructing the agent to
+  `## Previous Run` section (distinct from the resumed-after-ask Q&A),
+  instructing the agent to
   continue from there rather than repeat completed work.
 - **Scope:** recurring tasks only. `carry_context` on a one-shot task is inert
   (there is no "next run" to carry into). The first run of a recurring task has
@@ -107,7 +107,7 @@ and a non-determinism the operator can't audit — for a feature whose value is
   (with per-run cost/duration rows and a calendar heatmap) is a larger,
   separate change.
 - **Carry is last-message-only**, capped at 2000 chars — not a rolling
-  multi-run memory (that is Captain's Log, #285) and not a summarizer.
+  multi-run memory and not a summarizer.
 - **No deep-linking** from an Upcoming row into a task editor — the web app has
   no per-task route; the row is informational. Opening a running task's live log
   is covered by the Recent Tasks table (#508).

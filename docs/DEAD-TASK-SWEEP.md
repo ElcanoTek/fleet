@@ -131,8 +131,8 @@ flagged patrols share a conversation.
   the orchestrator API's `POST /tasks/{task_id}/clone`, called with the paused
   occurrence's own task ID (not the lineage ID the sweep shows, which names
   the lineage's first occurrence). It starts a new chain in the same lineage,
-  so the same working directory, but without the old chain's task memory or
-  its last run as the previous occurrence, so it is not a true resume. Being
+  so the same working directory, but without its last run as the previous
+  occurrence, so it is not a true resume. Being
   a new chain, it is not flagged for the paused chain's failures. The
   Operations Center's **Resubmit** makes a one-off run only.
 - **Per-patrol token attribution inside shared conversations**: `turn_metrics`

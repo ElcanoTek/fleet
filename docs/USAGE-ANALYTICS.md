@@ -158,9 +158,8 @@ log's counters for a scheduled run.
   [AUX-MODEL-CALL-METERING.md](AUX-MODEL-CALL-METERING.md)): host-side calls
   around a turn or run — title suggestion, memory extraction, the escalation
   classifier, summarize-and-continue (its cost is stored on the summary
-  entry), the end-of-run verifier, the phone-a-friend review and the loop
-  exit verifier (those three in the run's `aux_usage` ledger), and the
-  log-line-only aux calls.
+  entry), the end-of-run verifier and the loop exit verifier (those two in
+  the run's `aux_usage` ledger), and the log-line-only aux calls.
 - **Known gaps.** A turn or run cut off by a process crash or restart records
   nothing for its in-flight work (the usage lived in memory). A panic in the
   chat or scheduled driver code outside `agentcore.Run`'s backstop skips the

@@ -5,7 +5,7 @@
 A dead-lettered occurrence of a recurring task now spawns the next
 occurrence the same way a success or error does: post-commit
 `scheduleNextRecurrence`, spawn credit claimed, `previous_occurrence_id` +
-`lineage_id` stamped, task memory carried. A one-off quarantine no longer
+`lineage_id` stamped. A one-off quarantine no longer
 silently ends the schedule.
 
 Two consecutive dead-lettered occurrences park the chain instead. The
@@ -47,10 +47,9 @@ does.
   because it would rerun the malformed prompt: `fleet sched dlq replay` exits
   1 (a refused write) and names the validation error.
   - `fleet sched dlq replay --prompt-file <file> <task_id>` replaces the prompt
-    (validated) and replays the same row. The schedule, task memory and
-    lineage continue, and the successor carries the corrected prompt.
-  - The alternatives start a new chain and **lose the chain's task memory**,
-    which only the recurrence spawn carries forward:
+    (validated) and replays the same row. The schedule and lineage continue,
+    and the successor carries the corrected prompt.
+  - The alternatives start a new chain:
     - create the task again with the corrected prompt and its recurrence;
     - clone it with the prompt overridden: `POST /tasks/{id}/clone` with
       `{"overrides":{"prompt":"…"}}`. A clone without the override copies the

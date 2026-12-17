@@ -153,7 +153,7 @@ registered, and the key value is read per call, so rotation never needs one.
 - **The tool is absent, not failing, when unusable.** It is registered per turn only
   when a credential is actually reachable: the running user has a Browserbase connection
   **and this conversation has it switched on**, or the operator set a box-wide
-  `BROWSERBASE_API_KEY`. That follows the ask/notify rule that the model should never see
+  `BROWSERBASE_API_KEY`. That follows the rule that the model should never see
   a capability it cannot use, keeps its definition out of the prompt prefix for everyone
   else (the interactive roster already runs near the tool-disclosure threshold), and —
   the part that matters most — keeps the credential and the session enumeration it
@@ -179,17 +179,18 @@ registered, and the key value is read per call, so rotation never needs one.
   deliberate choice, but it is a behaviour change for such a bundle: give the connector a
   distinct env name, or drop it from the bundle and use fleet's own tool.
 - **The handoff is two turns by construction.** Interactive chat cannot block on a human:
-  `ask`/`sleep`/`wake_on_event` are scheduled-only, [ADR-0024](adr/0024-ask-notify-pause.md)
+  `sleep`/`wake_on_event` are scheduled-only, [ADR-0024](adr/0024-ask-notify-pause.md)
   rejected suspending a live run, and an approval card runs one tool server-side without
   granting a new turn. Continuity comes from the session id, not from holding the turn.
 - **No embedded view.** The web proxy sets `frame-src 'self'` and `X-Frame-Options: DENY`,
   and the only iframe the transcript renderer emits is `sandbox=""`. A plain markdown link
   opening in a new tab is the whole affordance, and that is deliberate.
 - **The skill is interactive-chat-only.** Bundle skills are not in the scheduled-run
-  roster (see [SKILLS.md](SKILLS.md)). The *tool* is available to scheduled runs — and
-  scheduled runs are arguably the better fit, since `ask` genuinely parks a run until a
-  human answers — so the tool's own description carries the protocol rather than relying
-  on the skill being discoverable there.
+  roster (see [SKILLS.md](SKILLS.md)). The *tool* is available to scheduled runs, so the
+  tool's own description carries the protocol rather than relying on the skill being
+  discoverable there. Its scheduled-run advice, and the skill's, still says to deliver
+  the link with `ask` or `notify`: ADR-0111 removed both tools, and no replacement
+  handoff for a scheduled run has been chosen yet.
 - **The live-registry prompt section used to be blind to hosted connectors.** Until the
   #1006 follow-up, `buildSystemPrompt` ran before the per-user overlay opened and its
   roster came from the bundled catalog, so the `## MCP Tools (live registry)` section

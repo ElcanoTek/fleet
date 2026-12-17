@@ -89,8 +89,8 @@ existing governance — no invariant was touched, no ADR needed.
 - **Self-writing harness state (`/refine`, `rlm.harness.*`).** Prime Agent
   lets the model create/update durable prompts, memories, and skill specs
   directly, with LLM-judged "evidence" and no human gate. fleet's doctrine is
-  human-in-the-loop for durable writes — `propose_note`, `propose_skill`,
-  learned instructions, and memory proposals all stage for approval — and
+  human-in-the-loop for durable writes — `propose_skill` and memory
+  proposals stage for approval — and
   that is a deliberate multi-user trust boundary, not a missing feature.
   The mechanically good parts of Prime Agent's refinement (before/after
   snapshots, rollback, refinement history re-fed as evidence) are worth
@@ -105,7 +105,7 @@ existing governance — no invariant was touched, no ADR needed.
   answer to continuity is different by design: the loop is deliberately not
   serializable (ADR-0024); chat continuity rides the Postgres turn journal
   and scheduled continuity rides prompt-injected context (`carry_context`,
-  `ask`, wake notes). Prime Agent's per-variable pickle snapshots solve a
+  wake notes). Prime Agent's per-variable pickle snapshots solve a
   problem fleet's per-turn sandboxed REPL mostly doesn't have.
 - **Heartbeats, schedules, goals.** fleet's scheduler (cron, leases, retries,
   DLQ, `run_if`, self-wake) already covers this ground more robustly than
@@ -125,8 +125,9 @@ existing governance — no invariant was touched, no ADR needed.
   byte-identical. Needs a snapshot mechanism that works for non-git
   workspaces; deferred.
 - **Approval-gated refinement.** See above — Prime Agent's snapshot/rollback
-  bookkeeping is a good template if fleet's learned-instruction pipeline ever
-  grows a self-reflection source alongside user feedback.
+  bookkeeping would be a good template if fleet ever grows a self-reflection
+  source again (the learned-instruction pipeline that would have hosted it was
+  removed by ADR-0111).
 
 ## Honest scope
 

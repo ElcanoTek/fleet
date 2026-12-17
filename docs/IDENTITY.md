@@ -14,7 +14,7 @@ added:
 
 | column | meaning |
 |---|---|
-| `id` | stable UUID; what `tasks.created_by` and `datasets.created_by_user_id` record |
+| `id` | stable UUID; what `tasks.created_by` records |
 | `ops_scope` | Operations Center access of a non-admin: `none` \| `view` \| `run` |
 | `last_login` | the Operations Center's sign-in stamp |
 
@@ -107,7 +107,7 @@ history and stays as written. The report's `rewritten_principals` counts the
 moved rows.
 
 A matched account keeps its chat password and takes the sched UUID, so tasks
-and datasets keep resolving to it; the chat session epoch does not move, so no
+keep resolving to it; the chat session epoch does not move, so no
 chat session is signed out. Chat admins that had no enabled Operations Center
 admin row gain full Operations Center access (admin is one role) and are
 listed in the report.
@@ -468,8 +468,8 @@ advises on each demoted split admin, unknown role and duplicate username in it.
   a user budget is matched by email, so the limit and the spend already
   counted in its current window apply to a later account under the same
   email until an admin removes the budget; authorship labels on workspace
-  data; Operations Center tasks, their spend records (`task_iterations`) and
-  datasets, and the uploader records of staged task uploads
+  data; Operations Center tasks, their spend records (`task_iterations`), the
+  inert rows of the dataset agent ADR-0111 removed, and the uploader records of staged task uploads
   (`temp_uploads/.uploaders`, which age out with the uploads) — they record
   the account's id, which a later account does not share; and central Auth's
   last applied state for its subject. A webhook trigger whose notify address

@@ -275,8 +275,8 @@ the local CLIs use them). ADR-0110 has the invariant and its tests.
    the catalog and checked by the enforcement tests.
 6. **Convert the remaining web mirrors.**
    - In `orchestratorApi.ts`: `Task`, `TaskCreate`, `RunIf`,
-     `TaskTemplateTask`, `Dataset*`, `PromptLibrary*`, `DashboardStats`,
-     `TaskLearnedInstruction`, the log and stream types.
+     `TaskTemplateTask`, `PromptLibrary*`, `DashboardStats`, the log and
+     stream types.
    - Every chat-side type, after step 2.
    - `Task` and `TaskCreate` need their spec schemas finished first. The
      spec marks most `Task` fields optional and lacks about thirty the SPA reads,

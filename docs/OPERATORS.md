@@ -229,7 +229,7 @@ hot-reload applies the same rules to the knobs it can reload (see
 **It reads the deployment the way the service does, not the way your shell
 does.** On a provisioned box the unit's `UnsetEnvironment=` keeps
 `FLEET_ENV_FILE` and `FLEET_CLIENT_CONFIG_DIR` out of an operator's shell, so
-the preflight verbs (`validate-config`, `mcp test`, `eval`) resolve the env
+the preflight verbs (`validate-config`, `mcp test`) resolve the env
 file themselves and take the bundle directory from it — `--bundle-path` still
 wins, then anything already in your environment, then the file. And because
 rootless podman keeps one image store **per user**, **every** sandbox probe —
@@ -709,43 +709,6 @@ The unit is resolved from `--service`, else `$FLEET_SERVICE_NAME`, else `fleet`.
 they need root/sudo; systemctl's own permission error surfaces via the exit code.
 `logs` reads the journal (usually permitted unprivileged) and exits non-zero if
 the unit isn't installed.
-
-## notes — the shared wiki, and the proposal queue
-
-Notes are the workspace's shared reference pages: an agent reads them by slug,
-and an operator curates them from here. They live in the **sched** database, so
-these verbs take `--database-url` (else `DATABASE_URL`, else the env file).
-
-```
-fleet notes set <slug> --title "..."   # body on stdin; bumps the version
-fleet notes get <slug>                 # print one note
-fleet notes list [--all] [--json]      # slug · version · status · title
-fleet notes rm <slug>                  # archive (also: del/delete/archive)
-```
-
-`list` shows live notes; `--all` includes archived ones. `rm` archives rather
-than destroys, so a slug can be brought back.
-
-**The proposal queue is the part with an approval semantic.** An agent that
-wants to change a note does not write it: it files a *proposal*, which stays
-pending until an operator decides. That decision is this pair of verbs, and
-there is no third outcome — a proposal is either published or rejected with a
-stated reason:
-
-```
-fleet notes proposal publish <id> [--note "..."]     # apply it; the note's version bumps
-fleet notes proposal reject  <id> --reason "..."     # refuse it; --reason is REQUIRED
-```
-
-Both take `--by` to record who decided (default `admin`). Publishing prints the
-resulting slug and version. An unknown or already-decided id exits **2** (the
-not-found code the other admin verbs use), so a script can tell "no such
-proposal" from an operational failure (5).
-
-There is **no** `notes proposal list` verb today — the CLI covers the decision,
-not the browsing. To find the ids awaiting a decision, read the orchestrator's
-`GET /notes/proposals?status=pending` with an admin credential (the proposal
-queue, like the decisions, is admin-only).
 
 ## process logs — stderr by default, optional rotating file
 

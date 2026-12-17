@@ -449,8 +449,7 @@ var Operations = map[string]apispec.Operation{
 	"DELETE /tasks/{task_id}/permanent": {
 		Summary: "Permanently delete a task and its transcripts.",
 		Description: "Removes the task row, its run transcripts, and every cascading child " +
-			"(webhook triggers, task memory, feedback, learned instructions, A2A " +
-			"push configs). The task's recorded spend (its task_iterations rows) " +
+			"(webhook triggers, A2A push configs). The task's recorded spend (its task_iterations rows) " +
 			"is kept, so it still counts toward budgets and the usage report. " +
 			"Distinct from cancelling: a cancelled task keeps its " +
 			"row, and with it its name — which carries a partial unique index, so a" +

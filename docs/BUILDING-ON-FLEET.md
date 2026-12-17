@@ -133,9 +133,6 @@ retry classes, and recurrence semantics.
 - **Outbound notify**: task completion/failure fires the configured notifier —
   webhook (HMAC-signed, `docs/WEBHOOK-SIGNING.md`), email, and browser Web Push
   (`docs/PUSH-NOTIFICATIONS.md`) — so your ecosystem reacts instead of polling.
-- **Human-in-the-loop**: a run that calls `ask` parks as `paused_awaiting_input`
-  (holding no sandbox) and `GET /tasks/paused` + `POST /tasks/{id}/resume
-  {answer}` are the queue API (`docs/ASK-NOTIFY.md`).
 
 ## 5. Patterns that fall out
 
@@ -145,8 +142,7 @@ retry classes, and recurrence semantics.
   carries the failing job URL; consume `/output` to decide whether to open an
   issue automatically.
 - **Fan-out pipelines**: a parent task with `allow_task_creation` enqueues
-  per-item children; or use the dataset agent (`docs/DATASETS.md`) for
-  row-by-row work with human-approved write-backs.
+  per-item children.
 - **Your own frontend**: everything the bundled Operations Center does goes
   through this same API — build your own.
 
