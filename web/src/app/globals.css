@@ -100,8 +100,11 @@
   /* The sender's own message bubble. Its own token because the soft overlay
      above is a BLACK wash in this theme: over an almost-black page it leaves
      the bubble with no visible edge (1.02:1). A light wash lifts it off any
-     dark surface it sits on (the page, the Dashboard chat column). */
-  --chat-bubble-user: rgba(255, 255, 255, 0.07);
+     dark surface it sits on (the page, the Dashboard chat column). It is a
+     light tint of the client's own brand color, so the user's turns stand out
+     when scrolling back through a long chat while the text keeps the normal
+     --color-text-primary (never a saturated fill: unreadable on bright brands). */
+  --chat-bubble-user: color-mix(in srgb, var(--color-primary) 22%, transparent);
   --color-overlay-strong: rgba(0, 0, 0, 0.4);
   /* Recessed in-flow surface: code/output wells, preview toolbars, tool-result
      panels. Distinct from --color-overlay-strong, which is the modal SCRIM: in
@@ -634,7 +637,8 @@
   --color-text-muted: #5c6a87;
   --color-text-disabled: rgba(92, 106, 135, 0.6);
   --color-overlay-soft: rgba(114, 114, 171, 0.05);
-  --chat-bubble-user: rgba(114, 114, 171, 0.05);
+  /* A light tint of the client's brand color (see the dark theme's note). */
+  --chat-bubble-user: color-mix(in srgb, var(--color-primary) 14%, transparent);
   --color-overlay-strong: rgba(20, 24, 36, 0.16);
   --color-surface-inset: rgba(38, 55, 92, 0.045);
   --rail-hover: rgba(38, 55, 92, 0.07);
@@ -2343,70 +2347,6 @@ button {
   outline: none;
   box-shadow: var(--focus-ring);
   border-radius: 2px;
-}
-
-/* The user's own message bubble (ChatTranscript UserBubble, the read-only
-   transcript's user turn) is filled with the brand's measured pair:
-   --color-primary-fill under --color-on-primary-fill (DESIGN.md, "Foreground
-   on a saturated fill"), so the reader's turns stand out when scrolling back.
-   The markdown inside was colored for an ordinary surface (accent links,
-   muted table headers, overlay-tinted code), which would sink into the fill,
-   so everything written on the fill takes the bubble's foreground instead;
-   a fenced code block or diff keeps its own readable surface. */
-.user-bubble .assistant-markdown-p,
-.user-bubble .assistant-markdown-ul,
-.user-bubble .assistant-markdown-ol,
-.user-bubble .assistant-markdown-li,
-.user-bubble .assistant-markdown-h1,
-.user-bubble .assistant-markdown-h2,
-.user-bubble .assistant-markdown-h3,
-.user-bubble .assistant-markdown-strong,
-.user-bubble .assistant-markdown-quote,
-.user-bubble .assistant-markdown-th,
-.user-bubble .assistant-markdown-td,
-.user-bubble .assistant-markdown-code-inline,
-.user-bubble .assistant-markdown-link,
-.user-bubble .assistant-markdown-link:hover {
-  color: inherit;
-}
-.user-bubble .assistant-markdown-li::marker {
-  color: inherit;
-}
-/* Outlined, not tinted: a tint moves the chip's ground toward its own text
-   (white text on a lighter purple, black text on a darker one) and drops
-   below 4.5:1, so the code keeps the bubble's measured ground. */
-.user-bubble .assistant-markdown-code-inline {
-  background: transparent;
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-on-primary-fill) 55%, transparent);
-}
-.user-bubble .assistant-markdown-quote {
-  border-left-color: color-mix(in srgb, var(--color-on-primary-fill) 55%, transparent);
-}
-.user-bubble .assistant-markdown-hr {
-  background: color-mix(in srgb, var(--color-on-primary-fill) 35%, transparent);
-}
-.user-bubble .assistant-markdown-th,
-.user-bubble .assistant-markdown-td {
-  border-bottom-color: color-mix(in srgb, var(--color-on-primary-fill) 30%, transparent);
-}
-.user-bubble .assistant-markdown-pre-wrapper,
-.user-bubble .assistant-markdown-pre,
-.user-bubble .diff-block-wrapper {
-  background: var(--color-surface-1);
-  color: var(--color-text-primary);
-}
-.user-bubble .assistant-markdown-pre-wrapper .assistant-markdown-pre {
-  background: transparent;
-}
-/* WorkspaceImage's "couldn't load image" note sits on the fill itself. */
-.user-bubble .workspace-image-error {
-  color: inherit;
-  border-color: color-mix(in srgb, var(--color-on-primary-fill) 55%, transparent);
-}
-/* A fence with no language renders its <code> with the inline class; inside
-   the block's own surface it takes no chip outline. */
-.user-bubble .assistant-markdown-pre .assistant-markdown-code-inline {
-  box-shadow: none;
 }
 
 @media (max-width: 640px) {
