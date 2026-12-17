@@ -238,6 +238,19 @@ they see).
   a radio without them.
 - A dialog that changes step (the Patrol Launchpad) moves the focus to the
   new step's heading.
+- A followed link to a section of a guide (`/help/chat#in-chat-patrols-and-timers`,
+  on a fresh load, in a new tab, from the contents, with Back) brings the
+  section into view under the top bar and focuses its heading (`tabIndex`
+  -1, out of the Tab order, no focus ring), unless the focus is in a dialog
+  or a field being typed in (`web/src/app/help/ui/useSectionFromHash.ts`).
+  It acts once per navigation, never on a re-render, and glides only within
+  a page and never under reduced motion.
+- A new page starts at the top of its shell's scroller. Settings and the
+  Guides keep their shell (and its `<main>`, the scroller) mounted across
+  their pages, so a page opened from the sub-nav or with Back starts at its
+  top (`web/src/app/shared/ui/usePageStartsAtTop.ts`). Only a change of path
+  is a new page: a tab, picker or search on the same page keeps its place
+  (#2376), and so does a `#fragment`.
 - A control disabled while it has the focus does not drop it onto the page.
   Natively `disabled` (or removed, hidden or made inert), a focused control
   loses the focus in Chromium: it moves to `<body>`, the next Tab starts from

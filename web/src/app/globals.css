@@ -8264,6 +8264,14 @@ select.mcp-server-picker__account-select {
   scroll-margin-top: 1.5rem;
 }
 
+/* A heading takes the focus when a link to its section is followed
+   (useSectionFromHash), so a screen reader reads from there; it is a place
+   to read from, not a control, so it draws no focus ring (the Launchpad's
+   step headings do the same). */
+.guide-prose :is(h2, h3):focus {
+  outline: none;
+}
+
 .guide-prose p {
   margin: 0.75rem 0;
 }

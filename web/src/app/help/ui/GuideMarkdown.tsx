@@ -9,7 +9,9 @@
 //
 // Every h2/h3 carries the slug from headings.ts, which is what makes both the
 // contents rail and the guides' own cross-references ("see [Run states]
-// (#4-run-states)") land on the right section.
+// (#4-run-states)") land on the right section. Each can take the focus
+// (tabIndex -1, out of the Tab order): a link to a section moves the focus to
+// its heading (useSectionFromHash).
 
 import { createContext, useContext, useMemo, type ReactNode } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
@@ -35,13 +37,13 @@ const GuideAnchors = createContext<Readonly<Record<string, string>>>({});
 function SectionHeading({ children }: { children?: ReactNode }) {
   const anchors = useContext(GuideAnchors);
   const text = textOf(children);
-  return <h2 id={anchors[`2:${text}`] ?? slugify(text)}>{children}</h2>;
+  return <h2 id={anchors[`2:${text}`] ?? slugify(text)} tabIndex={-1}>{children}</h2>;
 }
 
 function SubsectionHeading({ children }: { children?: ReactNode }) {
   const anchors = useContext(GuideAnchors);
   const text = textOf(children);
-  return <h3 id={anchors[`3:${text}`] ?? slugify(text)}>{children}</h3>;
+  return <h3 id={anchors[`3:${text}`] ?? slugify(text)} tabIndex={-1}>{children}</h3>;
 }
 
 const COMPONENTS: Components = {

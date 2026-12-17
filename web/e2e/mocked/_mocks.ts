@@ -1,12 +1,16 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import type { Page, Route } from "@playwright/test";
+import type { BrowserContext, Page, Route } from "@playwright/test";
 
 // Shared route-mock helpers for the mocked suite. Each spec composes these to
 // stub the exact /api/* surface its view touches, then layers spec-specific
 // routes (the chat SSE stream, the orchestrator task list, …) on top. Playwright
 // matches routes most-recently-registered-first, so a spec can override any of
 // these by registering a narrower route AFTER calling the installer.
+//
+// The installers take a page or a whole browser context: routes on the
+// context also reach a tab the page opens (a target="_blank" link).
+type Routes = Page | BrowserContext;
 
 // ── Server-sent-events framing ─────────────────────────────────────────────
 // Serializes SSE frames exactly as chat-server emits them: an `event:` line, an
@@ -72,7 +76,7 @@ export function fulfillRecordedTurn(route: Route, name: string, conversationId: 
 // member; member by default). A spec that needs a different answer for one
 // of these registers its own route afterwards, which takes precedence.
 export async function mockShellBasics(
-  page: Page,
+  page: Routes,
   opts: { admin?: boolean; email?: string } = {},
 ) {
   await page.route("**/api/session", (r: Route) =>
@@ -110,7 +114,7 @@ export type ChatBootOptions = {
   conversations?: Array<Record<string, unknown>>;
 };
 
-export async function mockChatBoot(page: Page, opts: ChatBootOptions = {}) {
+export async function mockChatBoot(page: Routes, opts: ChatBootOptions = {}) {
   const personaDefault = opts.personaDefault ?? "default";
   const personas =
     opts.personas ??

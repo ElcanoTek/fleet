@@ -17,7 +17,15 @@ import { useMemo, useSyncExternalStore } from "react";
 type Listener = () => void;
 const listeners = new Set<Listener>();
 
+// Every navigation, counted: navigate(), and back/forward or a #fragment link
+// (the browser fires popstate for both). A page that acts once per navigation
+// (a guide bringing the section its URL names into view) keys its effect on
+// this rather than on the URL, so a re-render does nothing and following the
+// same link again acts again.
+let navigations = 0;
+
 function notify() {
+  navigations += 1;
   for (const l of listeners) l();
 }
 
@@ -82,6 +90,9 @@ export function navigate(href: string, opts: { replace?: boolean } = {}) {
   const target = alias ?? `${url.pathname}${url.search}${url.hash}`;
   if (opts.replace) window.history.replaceState(null, "", target);
   else window.history.pushState(null, "", target);
+  // A #fragment is left to the page that has it: pushState scrolls nowhere,
+  // and the page's content may not be rendered yet (the guides bring their
+  // section into view themselves, help/ui/useSectionFromHash.ts).
   if (!url.hash) window.scrollTo?.(0, 0);
   notify();
 }
@@ -89,6 +100,14 @@ export function navigate(href: string, opts: { replace?: boolean } = {}) {
 /** usePathname — the current path, re-rendering on every navigation. */
 export function usePathname(): string {
   return useSyncExternalStore(subscribe, currentPathname, () => "/");
+}
+
+/**
+ * useNavigationCount — a number that changes on every navigation, even one to
+ * the URL already shown (see `navigations` above).
+ */
+export function useNavigationCount(): number {
+  return useSyncExternalStore(subscribe, () => navigations, () => 0);
 }
 
 /** useSearch — the current query string ("?a=b" or ""). */

@@ -196,6 +196,40 @@ test("sections keep identical geometry (scrollbar gutter is reserved)", async ({
   expect(await geometry()).toEqual(general);
 });
 
+// The shell stays mounted across the sections and <main> is its scroller, so
+// a section opened from the sub-nav came up at the offset the one before had
+// been read to. Each section starts at its top, as a page load does, and so
+// does one reached with Back.
+test("a section opened from the sub-nav, or with Back, starts at its top", async ({ page }) => {
+  await mockShell(page, { admin: false });
+  await mockSectionData(page);
+  await page.route("**/api/memories", (r: Route) => r.fulfill({ json: { memories: [] } }));
+  await page.setViewportSize({ width: 1280, height: 420 });
+  await page.goto("/settings");
+  await expect(page.getByRole("switch", { name: "Send on Enter" })).toBeVisible({ timeout: 15_000 });
+
+  const main = page.locator("main");
+  const scrollTop = () => main.evaluate((el) => el.scrollTop);
+  const nav = page.getByRole("navigation", { name: "Settings sections" });
+  // General read to its end (about 200px down at this height).
+  await main.evaluate((el) => (el.scrollTop = el.scrollHeight));
+  await expect.poll(scrollTop).toBeGreaterThan(150);
+
+  await nav.getByRole("link", { name: "Memories" }).click();
+  await page.waitForURL("**/settings/memories");
+  await expect(page.getByRole("heading", { name: "Memories", exact: true })).toBeVisible({ timeout: 15_000 });
+  await expect.poll(scrollTop).toBe(0);
+
+  await nav.getByRole("link", { name: "Skills" }).click();
+  await expect(page.getByText("skill-0").first()).toBeVisible({ timeout: 15_000 });
+  await main.evaluate((el) => (el.scrollTop = 300));
+  await expect.poll(scrollTop).toBe(300);
+  await page.goBack();
+  await page.waitForURL("**/settings/memories");
+  await expect(page.getByRole("heading", { name: "Memories", exact: true })).toBeVisible();
+  await expect.poll(scrollTop).toBe(0);
+});
+
 test("non-admins see no Admin section and admin routes bounce to /settings", async ({ page }) => {
   await mockShell(page, { admin: false });
   await page.goto("/settings");

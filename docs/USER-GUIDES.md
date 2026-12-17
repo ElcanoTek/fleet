@@ -47,7 +47,12 @@ The built-in skill points the assistant to the matching language edition too.
 Language changes preserve the English section anchors, so a shared section URL
 still lands in the same place in all three languages. Heading-order, link-target
 and command-preservation tests cover every edition, and the sync check walks
-locale directories in both directions.
+locale directories in both directions. A link to a section written anywhere
+else (`/help/chat#in-chat-patrols-and-timers` in a page, in a guide, in a
+built-in skill such as this one, in the default bundle or in the server) is
+checked by `web/src/app/help/helpLinks.test.ts`: it must name a section each
+of the three editions renders, so renaming a heading fails CI until the links
+to it are updated.
 
 The copy is not laziness — neither direction of linking works:
 
