@@ -86,7 +86,7 @@ and mint again — Browserbase only publishes a view once a browser has attached
 
 When you hit the login, the captcha, the 2FA prompt — do not try to solve it,
 and do not keep the turn alive waiting. **You cannot wait for a human here.**
-There is no pause: `ask` and `sleep` do not exist in interactive chat, and an
+There is no pause: `sleep` does not exist in interactive chat, and an
 approval card runs a single tool without giving you another turn. So in one
 message:
 
@@ -97,8 +97,10 @@ message:
 4. Ask them to reply when they are done.
 5. **End your turn.**
 
-In a scheduled run there is no one watching the transcript, so deliver the
-link with `ask` (which parks the run until they answer) or `notify` instead.
+In a scheduled run there is no one watching the transcript, and fleet gives
+you no tool to hand the link to a person and wait for them, so do not wait:
+finish, and say in your result what the page needed (without the link) so a
+person can clear it and run the task again.
 
 ## Step 5 — resume in the same browser
 

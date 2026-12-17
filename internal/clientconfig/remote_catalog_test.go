@@ -302,7 +302,7 @@ remote_mcp_catalog:
 
 // TestDefaultBundleRemoteMCPCatalogValid asserts the shipped generic bundle's
 // curated third-party directory loads clean and every entry is https with docs
-// — the same keep-the-shipped-bundle-honest pattern as the skills/evals tests.
+// — the same keep-the-shipped-bundle-honest pattern as the skills tests.
 func TestDefaultBundleRemoteMCPCatalogValid(t *testing.T) {
 	b, err := Load(filepath.Join(repoRoot(t), "config", "default"))
 	if err != nil {

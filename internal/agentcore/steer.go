@@ -9,7 +9,7 @@ import (
 
 // SteerSource is the OPTIONAL mid-turn input seam (#785). The interactive
 // driver supplies an implementation backed by the conversation's durable
-// input queue; scheduled/evals leave it nil. Like TurnJournal (#798) this is
+// input queue; scheduled runs leave it nil. Like TurnJournal (#798) this is
 // driver-supplied DATA, not a Mode branch — the trunk polls it nil-safely.
 //
 // Poll is consumed ONLY at the PrepareStep boundary: between provider steps,

@@ -166,7 +166,7 @@ func runRetiredOnly(w io.Writer, bundlePath string) int {
 }
 
 // preflightEnvFile resolves the env file the in-binary preflight verbs
-// (validate-config, eval, mcp test) load, and pins FLEET_ENV_FILE to it in the
+// (validate-config, mcp test) load, and pins FLEET_ENV_FILE to it in the
 // process env when the shell left it unset. The resolution is
 // config.ResolveEnvFile's — $FLEET_ENV_FILE, else /etc/fleet/fleet.env on a
 // provisioned box, else .env.local — the same order the operator CLI's

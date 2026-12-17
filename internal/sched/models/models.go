@@ -596,10 +596,11 @@ const (
 	// is the ONLY writer of this status (workers cannot self-report it).
 	TaskStatusDeadLettered TaskStatus = "dead_lettered"
 	// TaskStatusPausedAwaitingInput is the non-terminal pause a scheduled run
-	// enters when its agent calls `ask` (#510): the run has ended and released
+	// entered when its agent called `ask` (#510): the run has ended and released
 	// its sandbox/lease, and the task waits for a human answer that re-queues it.
-	// NOT terminal (it resumes) — so IsTerminal excludes it and the paused row
-	// holds no lease.
+	// ADR-0111 removed `ask`, so only a task paused before then can be in it
+	// (an A2A follow-up message can still answer one). NOT terminal (it
+	// resumes) — so IsTerminal excludes it and the paused row holds no lease.
 	TaskStatusPausedAwaitingInput TaskStatus = "paused_awaiting_input"
 	// TaskStatusPausedAwaitingWake is the non-terminal pause a scheduled run
 	// enters when its agent calls `sleep` or `wake_on_event` (self-wake,
@@ -1030,8 +1031,8 @@ type TaskCreate struct {
 	Persona string `json:"persona,omitempty"`
 	// Description is optional operator documentation for this task (#281):
 	// free-form Markdown (why the task exists, cost, side effects, runbook,
-	// owner). Empty = none. Distinct from the shared agent-notes wiki; never
-	// injected into agent prompts. Capped at maxTaskDescriptionChars at creation.
+	// owner). Empty = none. Never injected into agent prompts. Capped at
+	// maxTaskDescriptionChars at creation.
 	Description string `json:"description,omitempty"`
 	// Timezone is the IANA timezone name (e.g. "America/New_York") used to
 	// evaluate Recurrence in the task owner's local time. Empty falls back to
@@ -1163,9 +1164,10 @@ type Task struct {
 	// entry's Path is a workspace-relative path downloadable via the workspace
 	// file endpoint. Persisted on the run's success path; not client-settable.
 	Artifacts json.RawMessage `json:"artifacts,omitempty"`
-	// PendingQuestion / PendingAnswer back the ask/notify pause (#510): the
+	// PendingQuestion / PendingAnswer back the ask pause (#510): the
 	// question the agent posed (set on pause), and the human answer that
-	// re-queued it (injected + cleared at the resumed run's start).
+	// re-queued it (injected + cleared at the resumed run's start). ADR-0111
+	// removed the ask tool; the fields stay for a task paused before then.
 	PendingQuestion string `json:"pending_question,omitempty"`
 	PendingAnswer   string `json:"pending_answer,omitempty"`
 	// Wake* back the self-wake pause (docs/SELF-WAKE.md). Runtime state, never
@@ -1907,8 +1909,9 @@ type LogSession struct {
 	RunOutcomeDetail string `json:"run_outcome_detail,omitempty"`
 	// AuxUsage mirrors agentcore.LogSession.AuxUsage (#1118): the labeled
 	// ledger of host-side auxiliary model calls made on behalf of the run
-	// (end-of-run verifier, phone-a-friend review, loop exit-condition
-	// verifier). Deliberately NOT folded into the headline token/cost fields —
+	// (end-of-run verifier, loop exit-condition verifier; a run recorded
+	// before ADR-0111 may also carry the removed phone-a-friend review).
+	// Deliberately NOT folded into the headline token/cost fields —
 	// iteration cost accounting (#179) and the run ceilings exclude these by
 	// design — but persisted so the spend is visible per call.
 	AuxUsage []AuxUsageRecord `json:"aux_usage,omitempty"`

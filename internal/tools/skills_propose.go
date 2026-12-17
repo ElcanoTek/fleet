@@ -15,7 +15,7 @@ type ProposeSkillParams struct {
 }
 
 // NewProposeSkillTool creates the propose_skill native tool (docs/SKILLS.md
-// phase 3, "save from run"). Like propose_memory/propose_note the Run body is
+// phase 3, "save from run"). Like propose_memory the Run body is
 // a stub: the call is intercepted by checkSkillProposal before it executes and
 // staged through the SkillProposer seam as a PROPOSED user skill the owner
 // reviews in Settings → Skills. Registered in BOTH modes.

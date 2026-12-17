@@ -11,7 +11,7 @@ import (
 )
 
 // The export endpoint owns its download filename, the same way conversation
-// export, dataset CSV, prompts, and adoption do (#896).
+// export, prompts, and adoption do (#896).
 //
 // It previously set no Content-Disposition at all: the web tier synthesized
 // `project-<uuid>.json` from the URL path, so the saved file was named after an

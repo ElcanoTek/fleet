@@ -49,8 +49,8 @@ func TestCompletionPredicateLogLinesCarryTheRunIDs(t *testing.T) {
 	}
 
 	want := map[string]bool{
-		"Completion predicate satisfied; skipping the end-of-run verifier and phone-a-friend review": false,
-		"Completion blocked rule matched; the run finishes as blocked":                               false,
+		"Completion predicate satisfied; skipping the end-of-run verifier": false,
+		"Completion blocked rule matched; the run finishes as blocked":     false,
 	}
 	for _, raw := range bytes.Split(bytes.TrimSpace(out.Bytes()), []byte("\n")) {
 		var m map[string]any

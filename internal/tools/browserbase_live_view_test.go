@@ -52,7 +52,7 @@ func liveViewWithConnector(t *testing.T, keyFn BrowserbaseKeyFunc, sessionID str
 }
 
 // An operator who has not configured the key should never see the tool at all.
-// The house rule (ask/notify) is that an unusable capability is absent, not
+// The house rule (sleep/wake_on_event) is that an unusable capability is absent, not
 // broken: a registered-but-always-failing tool teaches the model to retry.
 func TestBrowserbaseLiveViewNotRegisteredWithoutKey(t *testing.T) {
 	t.Setenv("BROWSERBASE_API_KEY", "")
@@ -76,8 +76,8 @@ func TestBrowserbaseLiveViewNotRegisteredWithoutKey(t *testing.T) {
 		t.Error("the per-turn roster must include the tool when a key is reachable")
 	}
 	// Scheduled runs strip only the interactive staging-card tools. This tool must
-	// survive that filter: a headless run is where handing a human a link via
-	// ask/notify matters most.
+	// survive that filter: a headless run is where handing a human a link
+	// matters most.
 	if !hasLiveViewTool(ExcludeInteractiveOnly(turn)) {
 		t.Error("browserbase_live_view must survive ExcludeInteractiveOnly (scheduled runs need it)")
 	}
@@ -593,5 +593,27 @@ func TestBrowserbaseLiveViewListingStatusErrors(t *testing.T) {
 				t.Errorf("a listing failure must not be reported as a missing session: %q", msg)
 			}
 		})
+	}
+}
+
+// TestNativeToolTextNamesNoRemovedTool reads every native tool this package
+// builds — the turn roster with browserbase_live_view registered, the
+// scheduled-only sleep / wake_on_event, create_task, publish_artifact,
+// propose_skill and the git-metadata tools — and fails on a tool ADR-0111
+// removed named in backticks in a description or parameter schema, or
+// registered under its old name. (agentcore's own confirm_audit and
+// tool_search / tool_describe / tool_call are checked in agentcore.)
+func TestNativeToolTextNamesNoRemovedTool(t *testing.T) {
+	t.Setenv("BROWSERBASE_API_KEY", fakeBrowserbaseKey)
+	roster := NewTurnTools(nil, nil, OpenHostEgress()).Tools
+	roster = append(roster,
+		NewSleepTool(time.Now), NewWakeOnEventTool(time.Now),
+		NewCreateTaskTool(CreateTaskConfig{}),
+		NewPublishArtifactTool(nil, ""),
+		NewProposeSkillTool(),
+	)
+	roster = append(roster, MetadataTools(nil, "")...)
+	for _, problem := range RemovedToolMentions(roster) {
+		t.Error(problem)
 	}
 }

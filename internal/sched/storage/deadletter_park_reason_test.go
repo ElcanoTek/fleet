@@ -21,8 +21,11 @@ const malformedParkPrompt = "Refresh the page.\n" + models.ExecutionRequirements
 // dead-letter write hands the reason back to the runner for the notification,
 // and the row keeps it for the Operations Center. A plain replay is refused —
 // it would dead-letter again — and changes nothing; a replay with a corrected
-// prompt resumes the same row, so the schedule continues with its task memory
-// and the successor carries the corrected prompt.
+// prompt resumes the same row, so the schedule continues and the successor
+// carries the corrected prompt. (The successor also still copies the chain's
+// task_memories rows, which nothing has read since ADR-0111 removed the
+// remember/recall task memory; the check below pins that copy while it
+// exists.)
 func TestMalformedParkRecordsWhyAndResumesWithACorrectedPrompt(t *testing.T) {
 	t.Parallel()
 
@@ -88,7 +91,7 @@ func assertMalformedReplaysRefused(t *testing.T, store *Storage, id uuid.UUID, w
 
 // assertCorrectedReplayResumes: the corrected replay resumes the same row, and
 // its successful run spawns exactly one successor carrying the corrected
-// prompt and the chain's task memory.
+// prompt and a copy of the chain's (inert since ADR-0111) task_memories rows.
 func assertCorrectedReplayResumes(t *testing.T, store *Storage, id uuid.UUID) {
 	t.Helper()
 	ctx := context.Background()
@@ -124,7 +127,7 @@ func assertCorrectedReplayResumes(t *testing.T, store *Storage, id uuid.UUID) {
 	var value string
 	if err := store.DB().Conn().QueryRowContext(ctx,
 		`SELECT value FROM task_memories WHERE task_id = $1 AND key = 'last_refresh'`, succ[0].ID).Scan(&value); err != nil || value != "2026-09-22" {
-		t.Fatalf("the successor must carry the chain's task memory, got %q %v", value, err)
+		t.Fatalf("the successor must copy the chain's task_memories rows, got %q %v", value, err)
 	}
 }
 

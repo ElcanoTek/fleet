@@ -1,9 +1,9 @@
 // Package truncate provides the shared rune-safe string clamp used where fleet
 // bounds free text before persisting or prompting it (#595). Slicing a string
 // on a raw byte boundary can split a multi-byte UTF-8 rune and emit invalid
-// UTF-8 — which Postgres rejects outright for a TEXT parameter (leaving, e.g.,
-// a dataset row stuck 'running' when its outcome write fails) and which
-// corrupts prompt/log material. Clamp keeps the byte budget of the historical
+// UTF-8 — which Postgres rejects outright for a TEXT parameter (so the whole
+// write fails, not just the clamped field) and which corrupts prompt/log
+// material. Clamp keeps the byte budget of the historical
 // byte-slice call sites but always cuts on a rune boundary.
 package truncate
 

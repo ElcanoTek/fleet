@@ -242,14 +242,14 @@ type Deps struct {
 	// TurnJournal, when set, is the durable side-effect journal (#798): tool
 	// intents commit before dispatch (fail closed) and governed results before
 	// the next provider step. The interactive driver persists it to the chat
-	// store; scheduled/evals leave it nil (the session log is their record).
+	// store; scheduled runs leave it nil (the session log is their record).
 	// Driver-supplied data, not a Mode branch (see TestSeamPurity).
 	TurnJournal TurnJournal
 
 	// SteerSource, when set, is the mid-turn input seam (#785): the loop polls
 	// it at every PrepareStep boundary and appends acknowledged user messages
 	// between provider steps — never mid-tool. The interactive driver backs it
-	// with the conversation's durable input queue; scheduled/evals leave it
+	// with the conversation's durable input queue; scheduled runs leave it
 	// nil. Driver-supplied data, not a Mode branch (see TestSeamPurity).
 	SteerSource SteerSource
 
@@ -357,7 +357,7 @@ var ErrRunCancelled = errors.New("run cancelled before completion")
 var ErrAuditAborted = errors.New("run aborted by its own self-audit")
 
 // ErrMaxEnforcementRounds classifies round-cap exhaustion: the finish gates
-// (audit → verifier → phone-a-friend) never cleared within
+// (audit → verifier) never cleared within
 // maxEnforcementRounds, so the run is a hard failure. It exists so a driver can
 // recognize THAT failure structurally instead of matching the error text,
 // because it is the one hard-error path whose Result carries real work — the
@@ -680,9 +680,10 @@ func Run(ctx context.Context, mode Mode, cfg RunConfig, deps Deps) (result Resul
 	//   - the context-carried tools.UsageRecorder meters native tools that make
 	//     their own model calls (the #191 suggest_* git-metadata tools). The
 	//     recorder rides ctx because those tools are constructed by the driver
-	//     before this run (and its policy) exists — the same context seam the
-	//     ask/notify handlers use. Tool calls inherit this ctx through the
-	//     stream, so spend is always attributed to the run that paid.
+	//     before this run (and its policy) exists, the same context seam the
+	//     sleep/wake_on_event handler and the artifact collector use. Tool
+	//     calls inherit this ctx through the stream, so spend is always
+	//     attributed to the run that paid.
 	// Both route through updateAuxUsage, not updateUsage: aux calls accumulate
 	// into the ceiling/billing totals but must not overwrite the LastStep*
 	// per-call input-size signals, which belong to the MAIN loop's steps.
@@ -833,8 +834,8 @@ func Run(ctx context.Context, mode Mode, cfg RunConfig, deps Deps) (result Resul
 				finalText = text
 			}
 		}
-		// Policies gating on the run's answer (the scheduled end-of-run verifier,
-		// the phone-a-friend reviewer) read the closing message of the round that
+		// Policies gating on the run's answer (the scheduled end-of-run
+		// verifier) read the closing message of the round that
 		// just ended. It is not in the transcript yet — drivers persist the
 		// completed response only after Run returns — so it is handed over inside
 		// the finish-gate consultation below, including "" for a textless round:

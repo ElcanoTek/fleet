@@ -14,8 +14,7 @@
 //     the scheduled agent.Agent.Execute over the SAME shared sandbox pool.
 //
 // It opens BOTH Postgres pools (store for chat, sched/db for sched), each
-// self-migrating on start, and wires the live sched-backed notes provider into
-// BOTH the interactive engine's Deps and the runner's scheduled-agent Deps.
+// self-migrating on start.
 //
 // Graceful shutdown (#278) distinguishes SIGTERM (deployment restart) from SIGINT
 // (dev Ctrl-C): on SIGTERM it stops admitting new work (/readyz and /healthz →
@@ -124,7 +123,7 @@ func main() {
 	//      bricking the box (the binary understands both forms). See ADR-0012.
 	//   3. Everything else → the operator/admin CLI (internal/admincli): bootstrap,
 	//      update, status, diagnose, restart/stop/logs, chat (the TUI + chat-user
-	//      admin), sched, task, mcp, notes, worktree, backup/restore.
+	//      admin), sched, task, mcp, worktree, backup/restore.
 	argv := os.Args[1:]
 	switch classifyInvocation(argv) {
 	case invokeVersion:
@@ -226,7 +225,7 @@ func classifyInvocation(argv []string) invocation {
 	case "task":
 		// `fleet task run` is the local one-shot harness (the old cutlass binary,
 		// folded in) and needs the full agent runtime, so it dispatches here;
-		// every other `task` subverb (export/import/memories) is admincli's.
+		// every other `task` subverb (export/import) is admincli's.
 		if len(argv) > 1 && argv[1] == "run" {
 			return invokeTaskRun
 		}

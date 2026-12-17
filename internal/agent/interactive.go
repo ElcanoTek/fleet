@@ -120,9 +120,9 @@ type TurnConfig struct {
 	ApprovalStager agentcore.ApprovalStager
 	MemoryProposer agentcore.MemoryProposer
 
-	// NoteProposer stages agent-proposed admin-notes edits (propose_note),
-	// wired in interactive mode too (the notes wiki is global). The user-memory
-	// propose_memory path is unchanged. Nil leaves propose_note "not wired".
+	// NoteProposer stages agent-proposed admin-notes edits (propose_note) in
+	// interactive mode too. It is inert since ADR-0111: nothing wires it and no
+	// propose_note tool is registered (follow-up FU-42 of #2102).
 	NoteProposer agentcore.NoteProposer
 	// AuditProtocolRef is the workspace-relative self-audit protocol path the
 	// audit guidance names (AuditProtocolRef(protocolsDir)); "" when the bundle
@@ -131,7 +131,7 @@ type TurnConfig struct {
 
 	// SkillProposer stages agent-drafted personal skills (propose_skill) for
 	// the turn's user to review (docs/SKILLS.md phase 3). Registered in
-	// lockstep like propose_note.
+	// lockstep with the propose_skill tool.
 	SkillProposer agentcore.SkillProposer
 
 	// ThinkingConfig, when set and Enabled, activates Claude extended thinking
@@ -141,7 +141,7 @@ type TurnConfig struct {
 
 	// TurnJournal is the durable side-effect journal (#798): tool intents
 	// commit before dispatch, governed results before the next provider step.
-	// nil (evals, tests) = no journaling.
+	// nil (tests) = no journaling.
 	TurnJournal agentcore.TurnJournal
 
 	// SteerSource is the mid-turn input seam (#785): acknowledged messages

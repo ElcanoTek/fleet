@@ -11,8 +11,8 @@ package handlers
 // never reads a cookie or an identity header itself. The Operations Center
 // and chat are reached with the SAME cookie, so the session-epoch check runs
 // here too: a password reset that evicted the cookie from chat alone would
-// otherwise leave every /api/orchestrator/* route — datasets, task
-// create/rerun, logs, task workspace files, admin budgets — open for the rest
+// otherwise leave every /api/orchestrator/* route — task create/rerun,
+// logs, task workspace files, admin budgets — open for the rest
 // of the cookie's 14 days. authn.Resolve is the one lookup both planes
 // run: the account's single core.users row (#2049 M4) admits it and carries
 // the live epoch.

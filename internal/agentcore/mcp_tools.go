@@ -287,7 +287,7 @@ type toolBuildConfig struct {
 	// double-fire a "*" matcher).
 	hooks *hookEngine
 	// journal is the durable turn journal seam (#798), nil when the driver has
-	// none (scheduled/evals). Same placement contract as hooks: on the real
+	// none (scheduled runs). Same placement contract as hooks: on the real
 	// tools, never the disclosure bridge wrappers, so one call journals once.
 	journal TurnJournal
 	// exclusiveAllowlist makes Gate-2 exhaustive and exact
@@ -635,7 +635,7 @@ type policyGuardedTool struct {
 	policy                Policy
 	outputAlreadyGoverned bool
 	hooks                 *hookEngine // #788; nil = no hooks (nil-safe methods)
-	journal               TurnJournal // #798; nil = no durable journal (scheduled/evals)
+	journal               TurnJournal // #798; nil = no durable journal (scheduled runs)
 }
 
 func (g *policyGuardedTool) Info() fantasy.ToolInfo { return g.inner.Info() }
@@ -735,7 +735,7 @@ type mcpTool struct {
 	policy          Policy
 	providerOptions fantasy.ProviderOptions
 	hooks           *hookEngine // #788; fires under the real mcp_<server>_<tool> name (also on the deferred route)
-	journal         TurnJournal // #798; nil = no durable journal (scheduled/evals)
+	journal         TurnJournal // #798; nil = no durable journal (scheduled runs)
 	// hiddenSuffixes is the run's RunConfig.HiddenToolSuffixes, the call
 	// gate Run checks first (interactive_hidden.go). nil = none.
 	hiddenSuffixes []string

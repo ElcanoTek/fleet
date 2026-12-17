@@ -159,7 +159,7 @@ type TurnInput struct {
 	ThinkingConfig *agentcore.ThinkingConfig
 
 	// Durable turn journal + gated terminal commit (#798). All three are
-	// optional (evals/tests leave them nil, preserving legacy behavior).
+	// optional (tests leave them nil, preserving legacy behavior).
 	//
 	// TurnJournal persists tool intents/results from inside the run loop.
 	// CommitUser durably persists the user entry BEFORE the first provider
@@ -199,9 +199,9 @@ type TurnInput struct {
 	// layer fills it from the authenticated request only for a turn a person
 	// sent (directly or from their queue) and for the turn fleet resumes in
 	// their conversation after one of their approval cards settles (it
-	// continues their own turn); a webhook-started turn, an eval and a
-	// dataset run leave it zero, and so do scheduled runs, which never come
-	// through here. Distinct from UserEmail on purpose: UserEmail is set for
+	// continues their own turn); a webhook-started turn leaves it zero, and so
+	// do scheduled runs, which never come through here. Distinct from
+	// UserEmail on purpose: UserEmail is set for
 	// webhook turns too (the trigger owner's hosted connections), but nobody
 	// signed in sent those.
 	MCPUser agentcore.MCPUserIdentity
@@ -298,14 +298,15 @@ type ManagerOptions struct {
 	ChatSystemPromptFile string
 
 	// NotesProvider supplies the admin-curated knowledge base injected into the
-	// system prompt every turn. Nil = no notes section.
+	// system prompt every turn. Nil = no notes section (always, since nothing
+	// sets it: see NoteProposer).
 	NotesProvider agentcore.NotesProvider
 
-	// NoteProposer stages agent-proposed admin-notes edits (propose_note). Wired
-	// onto the Manager so every interactive turn inherits propose_note as a single
-	// agentcore-boundary guarantee. Typically the SAME notesAdapter as NotesProvider.
-	// Nil = propose_note unavailable. Note: note proposals are intentionally GLOBAL
-	// (author "agent", un-scoped) — unlike per-conversation/user memory proposals.
+	// NoteProposer would stage agent-proposed admin-notes edits (propose_note)
+	// for every interactive turn: GLOBAL proposals (author "agent", un-scoped),
+	// unlike per-conversation/user memory proposals. Like NotesProvider it is
+	// inert since ADR-0111: nothing wires it and no propose_note tool is
+	// registered (follow-up FU-42 of #2102).
 	NoteProposer agentcore.NoteProposer
 
 	// PersonaPolicies is the per-persona tool allowlist (Gate-4, #294), keyed by

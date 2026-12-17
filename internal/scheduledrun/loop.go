@@ -183,8 +183,8 @@ func (r *Runner) evaluateExitCondition(ctx context.Context, lc *models.LoopConfi
 }
 
 // evalShellExit / evalRegexExit delegate to the shared internal/scorers
-// implementations (#502 extracted them so the eval harness judges output the
-// same way loop exit-conditions do). The nil-sandbox guard stays HERE: a typed
+// implementations (#502 extracted them for the eval harness ADR-0111 later
+// removed). The nil-sandbox guard stays HERE: a typed
 // nil *sandbox.Sandbox inside the scorers.BashRunner interface would defeat a
 // nil check on the other side.
 func (r *Runner) evalShellExit(ctx context.Context, sb *sandbox.Sandbox, cmd string) (bool, string) {

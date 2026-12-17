@@ -10,6 +10,7 @@ import (
 	"charm.land/fantasy"
 
 	"github.com/ElcanoTek/fleet/internal/mcp"
+	"github.com/ElcanoTek/fleet/internal/tools"
 )
 
 type discInput struct {
@@ -562,5 +563,20 @@ func TestDisclosureSearchClampsMultibyteUTF8OnRuneBoundary(t *testing.T) {
 	}
 	if strings.Contains(resp.Content, "binary_suppressed") || !strings.Contains(resp.Content, "mcp_triplelift_tl_advertiser_report") {
 		t.Fatalf("tool_search output was falsely suppressed as binary: %s", resp.Content)
+	}
+}
+
+// TestAgentcoreToolTextNamesNoRemovedTool is the agentcore half of the tools
+// package's TestNativeToolTextNamesNoRemovedTool: the tools agentcore builds
+// itself — confirm_audit (wired and the stub) and the tool_search /
+// tool_describe / tool_call disclosure bridge — must not name, or be
+// registered under, a tool ADR-0111 removed.
+func TestAgentcoreToolTextNamesNoRemovedTool(t *testing.T) {
+	roster := append([]fantasy.AgentTool{
+		buildConfirmAuditTool(&orchestrationState{}),
+		buildConfirmAuditPolicyTool(nil),
+	}, newDeferredToolRegistry(nil).bridgeTools()...)
+	for _, problem := range tools.RemovedToolMentions(roster) {
+		t.Error(problem)
 	}
 }

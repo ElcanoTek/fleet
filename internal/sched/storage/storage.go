@@ -874,8 +874,9 @@ func (s *Storage) GetScheduledTasksCtx(ctx context.Context, cutoff time.Time, af
 // logs and run_logs carry a plain task_id with no foreign key (see migrations
 // 001 and 058), so they are removed explicitly and in the same transaction —
 // exactly what CleanupOldRuns does for the retention sweep. The other content
-// children (webhook triggers, task memory, feedback, learned instructions, A2A
-// push configs) declare ON DELETE CASCADE and go with the row. The task's
+// children (webhook triggers, A2A push configs, and the rows of features
+// ADR-0111 removed: task memory, feedback, learned instructions) declare ON
+// DELETE CASCADE and go with the row. The task's
 // iterations stay: they are its spend record (migration 0210), so what the
 // task spent keeps counting toward budgets and usage after it is deleted.
 //
@@ -2210,7 +2211,8 @@ func (s *Storage) ReplayDeadLetteredTaskWithPrompt(ctx context.Context, taskID u
 // The spawn is IDEMPOTENT and REPAIRABLE (#1116). It runs in its own
 // transaction that (a) claims the completing occurrence's one spawn credit —
 // `SET recurrence_spawned = TRUE ... AND NOT recurrence_spawned` (migration
-// 065) — and (b) inserts the successor + carries its task memory, so exactly
+// 065) — and (b) inserts the successor + copies its task_memories rows
+// (inert since ADR-0111 removed the remember/recall task memory), so exactly
 // one spawner can ever win and a duplicate successor is structurally
 // impossible. On ANY failure the credit stays unclaimed and the scheduler
 // tick's reconciliation sweep (ReconcileRecurrences) re-drives the spawn — so
@@ -2319,7 +2321,7 @@ func (s *Storage) scheduleNextRecurrence(ctx context.Context, task *models.Task)
 	// dead-letter the same way at dispatch: the two-strike rule exists for
 	// causes that might not recur, and this one always does. A plain replay is
 	// refused for the same reason (ReplayDeadLetteredTaskWithPrompt); a replay
-	// with a corrected prompt resumes the chain with its task memory.
+	// with a corrected prompt resumes the chain.
 	//
 	// The reason is persisted with the stamp (recurrence_parked_reason,
 	// migration 073) and copied onto the caller's task, so the dead-letter
@@ -2449,7 +2451,7 @@ func deadLetterParkReason(ctx context.Context, tx *sql.Tx, current *models.Task)
 	}
 	if rerr := models.ValidateExecutionRequirements(current.Prompt); rerr != nil {
 		return fmt.Sprintf("%v. Every occurrence would dead-letter the same way, so the schedule stopped on the first one. "+
-			"Replay this occurrence with a corrected prompt (fleet sched dlq replay --prompt-file) to resume it with its task memory.", rerr), true
+			"Replay this occurrence with a corrected prompt (fleet sched dlq replay --prompt-file) to resume the schedule.", rerr), true
 	}
 	parked, perr := predecessorIsDeadLettered(ctx, tx, current)
 	if perr != nil {
@@ -2630,7 +2632,9 @@ func (s *Storage) RecordSkip(ctx context.Context, taskID uuid.UUID, reason strin
 	return task, recorded, nil
 }
 
-// ask/notify pause (#510)
+// ask pause (#510). ADR-0111 removed the `ask` tool, so nothing reaches the
+// runner's park path that calls PauseTaskForQuestion any more; an A2A
+// follow-up message can still answer a task paused before then (ResumeTask).
 
 // PauseTaskForQuestion parks a running task awaiting a human answer.
 func (s *Storage) PauseTaskForQuestion(ctx context.Context, taskID, leaseOwner uuid.UUID, question string) (bool, error) {

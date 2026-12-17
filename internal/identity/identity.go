@@ -132,8 +132,8 @@ func ParseOpsRole(s string) (scope OpsScope, admin, ok bool) {
 
 // User is one row of core.users. It never carries the password hash.
 type User struct {
-	// ID is the stable UUID the scheduler records as a task's or dataset's
-	// creator (tasks.created_by, datasets.created_by_user_id).
+	// ID is the stable UUID the scheduler records as a task's creator
+	// (tasks.created_by).
 	ID    uuid.UUID
 	Email string
 	Role  Role

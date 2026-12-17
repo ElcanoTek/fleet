@@ -188,9 +188,11 @@ registered, and the key value is read per call, so rotation never needs one.
 - **The skill is interactive-chat-only.** Bundle skills are not in the scheduled-run
   roster (see [SKILLS.md](SKILLS.md)). The *tool* is available to scheduled runs, so the
   tool's own description carries the protocol rather than relying on the skill being
-  discoverable there. Its scheduled-run advice, and the skill's, still says to deliver
-  the link with `ask` or `notify`: ADR-0111 removed both tools, and no replacement
-  handoff for a scheduled run has been chosen yet.
+  discoverable there. fleet gives a scheduled run no tool to hand the link to a person
+  and wait for them: ADR-0111 removed the `ask` and `notify` tools that did, and no
+  replacement has been chosen. So the tool and the skill tell a scheduled run not to
+  wait, and to say in its result what the page needed (without the link) so a person
+  can clear it and run the task again.
 - **The live-registry prompt section used to be blind to hosted connectors.** Until the
   #1006 follow-up, `buildSystemPrompt` ran before the per-user overlay opened and its
   roster came from the bundled catalog, so the `## MCP Tools (live registry)` section

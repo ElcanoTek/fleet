@@ -1317,7 +1317,7 @@ func (s *Server) projectExport(w http.ResponseWriter, r *http.Request, user, pro
 		convIDs = []string{}
 	}
 	// Own the download filename here, like every other export endpoint
-	// (conversation export, dataset CSV, prompts, adoption). The web proxy used
+	// (conversation export, prompts, adoption). The web proxy used
 	// to synthesize `project-<uuid>.json` itself, which meant the saved file was
 	// named after an opaque id; exportFilename gives the project's own name plus
 	// a short id, and one owner of the filename means the proxy just forwards it.

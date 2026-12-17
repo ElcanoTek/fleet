@@ -690,13 +690,15 @@ func eventTitle(ev notify.Event) (title string, ok bool) {
 			// (<window> window)".
 			return "⚠ " + ev.Name, true
 		case notify.KindProgressNote:
-			// The agent's mid-run notify tool: the run carries on. The note
-			// itself stays off the lock screen, like every Message. "✎" sits
+			// The agent's mid-run notify tool, which ADR-0111 removed, so this
+			// branch is unreachable: the run carried on. The note itself
+			// stayed off the lock screen, like every Message. "✎" sits
 			// beside ✓ and ✗ in Dingbats and stays a symbol in text fonts,
 			// where "ℹ" falls back to a plain "i".
 			return "✎ Progress note: " + ev.Name, true
 		}
-		// #510 ask-pause: the task wants the human.
+		// #510 ask-pause: the task wants the human. Unreachable since
+		// ADR-0111 removed `ask` (nothing parks a task for a question).
 		return "⏸ Waiting for your answer: " + ev.Name, true
 	default:
 		return "", false

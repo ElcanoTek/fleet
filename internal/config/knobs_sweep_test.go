@@ -82,7 +82,7 @@ var sweepExemptKeys = map[string]string{
 // sweepSkipDirs are directory names never walked (no Go we own, or vendored).
 var sweepSkipDirs = map[string]bool{
 	".git": true, "node_modules": true, "vendor": true, "web": true,
-	"docs": true, "deploy": true, "scripts": true, "evals": true,
+	"docs": true, "deploy": true, "scripts": true,
 }
 
 // sweepFinding is one collected key plus where it came from, for the failure

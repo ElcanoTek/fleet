@@ -42,7 +42,7 @@ func sessionContains(session *LogSession, text string) bool {
 	return false
 }
 
-// scriptedVerifier is the end-of-run verifier (or the reviewer): each Generate
+// scriptedVerifier is the end-of-run verifier: each Generate
 // takes the next reply, repeating the last. A reply of "ERR" fails the call
 // like a provider timeout.
 type scriptedVerifier struct {
@@ -98,7 +98,7 @@ const cleanAudit = `{"success":true,"critical_actions":[],"reasoning":"Checked t
 
 // scriptedRun drives a scheduled Execute through the given tool steps, then a
 // closing answer on every later call.
-func scriptedRun(t *testing.T, steps []struct{ tool, input string }, verifier, _ fantasy.LanguageModel, broker *pagesBroker, predicate []string) (*Agent, *eventRecorder, int, error) {
+func scriptedRun(t *testing.T, steps []struct{ tool, input string }, verifier fantasy.LanguageModel, broker *pagesBroker, predicate []string) (*Agent, *eventRecorder, int, error) {
 	t.Helper()
 	calls := 0
 	model := &itMockModel{streamFunc: func(_ context.Context, _ fantasy.Call) (fantasy.StreamResponse, error) {
@@ -159,21 +159,20 @@ var testBlockedRule *CompletionBlockedWhen
 
 // The issue's acceptance: a Pages refresh whose declared completion tool
 // (record_refresh_check, the no-update branch) succeeded finishes with no
-// verifier and no phone-a-friend call, a breadcrumb and an event naming the
-// tool, and no verifier entry in aux_usage.
+// verifier call, a breadcrumb and an event naming the tool, and no verifier
+// entry in aux_usage.
 func TestScheduledCompletionPredicateSkipsTheModelGates(t *testing.T) {
 	verifier := &scriptedVerifier{replies: []string{`{"missing_actions":["publish update_page_data"]}`}}
-	reviewer := &scriptedVerifier{replies: []string{`{"needs_revision":true,"issues":["x"]}`}}
 	broker := &pagesBroker{calls: map[string]int{}}
 	a, rec, calls, err := scriptedRun(t, []struct{ tool, input string }{
 		{"confirm_audit", cleanAudit},
 		{"mcp_pages_record_refresh_check", `{"slug":"page-a","reason":"source_not_updated"}`},
-	}, verifier, reviewer, broker, pagesPredicate)
+	}, verifier, broker, pagesPredicate)
 	if err != nil {
 		t.Fatalf("a run whose declared completion tool succeeded must finish, got %v", err)
 	}
-	if verifier.calls != 0 || reviewer.calls != 0 {
-		t.Fatalf("model gates ran: verifier=%d reviewer=%d, want 0 and 0", verifier.calls, reviewer.calls)
+	if verifier.calls != 0 {
+		t.Fatalf("the verifier ran %d times, want 0", verifier.calls)
 	}
 	if calls != 3 {
 		t.Fatalf("model calls = %d, want 3 (the first finish accepted)", calls)
@@ -216,7 +215,7 @@ func TestScheduledCompletionPredicateUnsatisfiedStillVerifies(t *testing.T) {
 			verifier := &scriptedVerifier{replies: []string{`{"missing_actions":[]}`}}
 			broker := &pagesBroker{calls: map[string]int{}, failing: map[string]bool{"record_refresh_check": tc.name == "listed tool failed"},
 				payloadError: map[string]bool{"record_refresh_check": tc.name == "listed tool returned an error payload"}}
-			a, _, _, err := scriptedRun(t, tc.steps, verifier, nil, broker, tc.predicate)
+			a, _, _, err := scriptedRun(t, tc.steps, verifier, broker, tc.predicate)
 			if err != nil {
 				t.Fatalf("run: %v", err)
 			}
@@ -241,7 +240,7 @@ func TestScheduledCompletionPredicateDoesNotOverrideTheAudit(t *testing.T) {
 	a, _, _, err := scriptedRun(t, []struct{ tool, input string }{
 		{"confirm_audit", `{"success":true,"critical_actions":[{"tool":"mcp_pages_update_page_data"}],"reasoning":"Ready to publish","artifacts_checked":["payload.json"],"workflow_sections_checked":["completion"],"send_contract_checked":true,"attachments_checked":[],"remaining_risks":[]}`},
 		{"mcp_pages_record_refresh_check", `{"slug":"x"}`},
-	}, verifier, nil, broker, pagesPredicate)
+	}, verifier, broker, pagesPredicate)
 	if !errors.Is(err, agentcore.ErrMaxEnforcementRounds) {
 		t.Fatalf("an outstanding declared commitment must keep blocking the finish, got %v", err)
 	}
@@ -278,7 +277,7 @@ func TestScheduledVerifierOutageAfterCleanAuditFinishesWithWarning(t *testing.T)
 			a, _, _, err := scriptedRun(t, []struct{ tool, input string }{
 				{"confirm_audit", publishAudit},
 				{"mcp_pages_update_page_data", `{"slug":"x","data":{}}`},
-			}, verifier, nil, &pagesBroker{calls: map[string]int{}}, nil)
+			}, verifier, &pagesBroker{calls: map[string]int{}}, nil)
 			if err != nil {
 				t.Fatalf("a verifier outage after a clean audit must not fail the run, got %v", err)
 			}
@@ -303,7 +302,7 @@ func TestScheduledVerifierMalformedThenOutageStillSpendsChecks(t *testing.T) {
 	a, _, _, err := scriptedRun(t, []struct{ tool, input string }{
 		{"confirm_audit", publishAudit},
 		{"mcp_pages_update_page_data", `{"slug":"x","data":{}}`},
-	}, verifier, nil, &pagesBroker{calls: map[string]int{}}, nil)
+	}, verifier, &pagesBroker{calls: map[string]int{}}, nil)
 	if !errors.Is(err, agentcore.ErrCompletionUnverified) {
 		t.Fatalf("want ErrCompletionUnverified, got %v", err)
 	}
@@ -321,7 +320,7 @@ func TestScheduledVerifierOutageWithNoCriticalCallStillDeadLetters(t *testing.T)
 	agentcore.ConfigureAgentPolicy(agentcore.AgentPolicy{CriticalToolSuffixes: []string{"update_page_data"}})
 	t.Cleanup(func() { agentcore.ConfigureAgentPolicy(agentcore.AgentPolicy{}) })
 	verifier := &scriptedVerifier{replies: []string{"ERR"}}
-	a, _, _, err := scriptedRun(t, []struct{ tool, input string }{{"confirm_audit", cleanAudit}}, verifier, nil, &pagesBroker{calls: map[string]int{}}, nil)
+	a, _, _, err := scriptedRun(t, []struct{ tool, input string }{{"confirm_audit", cleanAudit}}, verifier, &pagesBroker{calls: map[string]int{}}, nil)
 	if !errors.Is(err, agentcore.ErrCompletionUnverified) {
 		t.Fatalf("want ErrCompletionUnverified, got %v", err)
 	}
@@ -347,7 +346,7 @@ func TestScheduledVerifierOutageWithFailedCriticalCallStillDeadLetters(t *testin
 	a, _, _, err := scriptedRun(t, []struct{ tool, input string }{
 		{"confirm_audit", cleanAudit},
 		{"mcp_pages_update_page_data", `{"slug":"x","data":{}}`},
-	}, verifier, nil, broker, nil)
+	}, verifier, broker, nil)
 	if !errors.Is(err, agentcore.ErrCompletionUnverified) {
 		t.Fatalf("want ErrCompletionUnverified, got %v", err)
 	}
@@ -385,7 +384,7 @@ func TestScheduledMalformedVerdictStillSpendsChecks(t *testing.T) {
 		a, _, _, err := scriptedRun(t, []struct{ tool, input string }{
 			{"confirm_audit", publishAudit},
 			{"mcp_pages_update_page_data", `{"slug":"x","data":{}}`},
-		}, verifier, nil, &pagesBroker{calls: map[string]int{}}, nil)
+		}, verifier, &pagesBroker{calls: map[string]int{}}, nil)
 		if !errors.Is(err, agentcore.ErrCompletionUnverified) {
 			t.Fatalf("%q: want ErrCompletionUnverified, got %v", reply, err)
 		}
@@ -438,7 +437,7 @@ func TestScheduledVerifierOutageAfterUploadTwinSupersedesFailedInline(t *testing
 		{"confirm_audit", publishAudit},
 		{"mcp_pages_update_page_data", `{"deal_id":"d-1","data":{"title":"Q3"}}`},
 		{"mcp_pages_update_page_data_upload", `{"deal_id":"d-1","upload_id":"u-1"}`},
-	}, verifier, nil, broker, nil)
+	}, verifier, broker, nil)
 	if err != nil {
 		t.Fatalf("an audited publish that landed through the upload twin must fail open on a verifier outage, got %v", err)
 	}
@@ -600,7 +599,7 @@ func TestScheduledVerifierOutageAfterUploadTwinForAnotherPageStaysFailed(t *test
 		{"confirm_audit", publishAudit},
 		{"mcp_pages_update_page_data", `{"deal_id":"d-1","data":{"title":"Q3"}}`},
 		{"mcp_pages_update_page_data_upload", `{"deal_id":"d-2","upload_id":"u-1"}`},
-	}, verifier, nil, broker, nil)
+	}, verifier, broker, nil)
 	if !errors.Is(err, agentcore.ErrCompletionUnverified) {
 		t.Fatalf("a verifier outage must not fail open while the failed inline write's page never landed: got %v, want ErrCompletionUnverified", err)
 	}

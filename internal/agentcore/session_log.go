@@ -84,13 +84,13 @@ type LogSession struct {
 	RunOutcomeDetail string `json:"run_outcome_detail,omitempty"`
 	// AuxUsage is the labeled ledger of host-side auxiliary model calls made on
 	// behalf of the run but OUTSIDE its governed loop's step accounting (#1118):
-	// the end-of-run verifier, the phone-a-friend reviewer, and the scheduled
-	// loop's llm exit-condition verifier. These records are deliberately NOT
+	// the end-of-run verifier and the scheduled loop's llm exit-condition
+	// verifier. These records are deliberately NOT
 	// added to the headline PromptTokens/CompletionTokens/Cost totals and do
 	// NOT debit the run's cost/token ceilings — the loop verifier's accounting
 	// model (#179) explicitly excludes them from the across-iteration
-	// MaxCostUSD ceiling, and the verifier/reviewer are documented host-side
-	// extras layered AROUND the run — but they must not vanish either: this is
+	// MaxCostUSD ceiling, and the end-of-run verifier is a documented host-side
+	// extra layered AROUND the run — but they must not vanish either: this is
 	// where that spend is visible, per call, with a distinguishing label.
 	// omitempty keeps a run with no aux calls byte-identical to before.
 	AuxUsage []AuxUsageRecord `json:"aux_usage,omitempty"`

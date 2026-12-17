@@ -83,8 +83,8 @@ export type LogViewerProps = {
   // canStop shows the Stop button on a live run. The server enforces the real
   // permission (admin or the task's creator); this only gates the affordance.
   canStop?: boolean;
-  // readOnly hides every control that writes: Resubmit / Run now, the wake
-  // event, and run feedback. A readonly Operations Center user is refused all
+  // readOnly hides every control that writes: Resubmit / Run now and the wake
+  // event. A readonly Operations Center user is refused all
   // of them with 403, so offering them only manufactures failures. Edit,
   // Delete and Stop are gated by their own props (omit onEdit / onDelete,
   // pass canStop={false}).

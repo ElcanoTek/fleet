@@ -15,12 +15,8 @@ import (
 // paging was validated, so an unparameterized call is unchanged. (The upcoming
 // feed's bounds live beside its projection constants in upcoming.go.)
 const (
-	taskListDefaultLimit    = 50
-	taskListLimitMax        = 500
-	pausedDefaultLimit      = 100
-	pausedLimitMax          = 1000
-	datasetRowsDefaultLimit = 200
-	datasetRowsLimitMax     = 1000
+	taskListDefaultLimit = 50
+	taskListLimitMax     = 500
 )
 
 // parseLimit reads the optional ?limit= query parameter of a list endpoint.
@@ -30,9 +26,9 @@ const (
 // used is written and ok is false, so the caller just returns. This is the one
 // place the scheduler API decides what a bad page size means: before it, the
 // sibling list endpoints each parsed the parameter by hand, and three of them
-// (`/tasks/upcoming`, `/tasks/paused`, `/datasets/{id}/rows`) discarded the
-// strconv error — so `?limit=abc` silently fell back to the default and the
-// rows endpoint had no upper bound at all.
+// (`/tasks/upcoming` and the `/tasks/paused` and `/datasets/{id}/rows` routes
+// ADR-0111 removed) discarded the strconv error — so `?limit=abc` silently fell
+// back to the default and the rows endpoint had no upper bound at all.
 func parseLimit(w http.ResponseWriter, r *http.Request, defaultLimit, maxLimit int) (int, bool) {
 	raw := r.URL.Query().Get("limit")
 	if raw == "" {
@@ -50,7 +46,7 @@ func parseLimit(w http.ResponseWriter, r *http.Request, defaultLimit, maxLimit i
 // offset-paged list endpoint: absent → 0, otherwise a non-negative integer.
 // A negative offset is rejected here with a 400 rather than handed to
 // Postgres, which refuses it ("OFFSET must not be negative") and used to
-// surface as an opaque 500 from the dataset rows endpoint.
+// surface as an opaque 500 (from the dataset rows endpoint, since removed).
 func parseOffset(w http.ResponseWriter, r *http.Request) (int, bool) {
 	raw := r.URL.Query().Get("offset")
 	if raw == "" {

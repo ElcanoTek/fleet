@@ -48,7 +48,7 @@ func cmdConfig(argv []string) int {
 // --env-file, else FLEET_ENV_FILE, else the systemd deployment's
 // /etc/fleet/fleet.env when /etc/fleet exists, else .env.local. It is a thin
 // wrapper over config.ResolveEnvFile — the ONE resolver the in-binary
-// preflight verbs (validate-config, eval, mcp test) share — so a credential
+// preflight verbs (validate-config, mcp test) share — so a credential
 // `fleet config set-openrouter-key` writes on a provisioned box is the file
 // `fleet validate-config` then reads. (A CWD-relative .env.local there would
 // scatter credentials outside the deployment; see the resolver's doc.)

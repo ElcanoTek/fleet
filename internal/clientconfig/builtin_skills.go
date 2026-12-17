@@ -24,8 +24,8 @@ import (
 // Load, the bundle's own skills/ and the embedded pack are synced into a
 // merged on-disk dir (bundle wins a name collision, loudly), and
 // Bundle.SkillsDir points AT the merged dir — every downstream consumer
-// (prompt roster, sandbox mounts, workspace symlink, /skills API, taskrun,
-// evals) picks the pack up with zero seam changes.
+// (prompt roster, sandbox mounts, workspace symlink, /skills API, taskrun)
+// picks the pack up with zero seam changes.
 //
 // Manifest knobs (mirroring the MCP directory):
 //   skills_builtin: false      # opt out of the built-in pack entirely

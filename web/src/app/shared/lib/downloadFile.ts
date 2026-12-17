@@ -7,7 +7,7 @@ import { localizeError } from "@/app/lib/i18n/errors";
 // one goes through it.
 //
 // downloadFile fetches a report and hands it to the browser as a file, for the
-// admin CSV exports (Usage, Adoption, a dataset).
+// admin CSV exports (Usage, Adoption).
 //
 // Those buttons used to set window.location.href to the CSV endpoint. That
 // works only when the response is a 200 with a Content-Disposition attachment;
