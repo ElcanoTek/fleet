@@ -5,13 +5,16 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 
+	"github.com/ElcanoTek/fleet/internal/agentcore"
 	"github.com/ElcanoTek/fleet/internal/sched/models"
 	"github.com/ElcanoTek/fleet/internal/sched/storage"
 	"github.com/ElcanoTek/fleet/internal/tools"
@@ -48,6 +51,38 @@ func (p *endFrameProbe) statusAtEnd() models.TaskStatus {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.rowAtEnd
+}
+
+// slowStatusWrites makes every write that moves taskID into one of statuses
+// wait delay before it commits: a BEFORE UPDATE trigger sleeps. A run that
+// told its stream's clients how it ended before it recorded that outcome is
+// then caught every time, not by luck: the probe reads the row while the
+// write is still asleep and uncommitted (a plain read does not wait on its
+// lock). Each test runs on a database clone of its own, so the trigger
+// reaches no other test.
+func slowStatusWrites(t *testing.T, store *storage.Storage, taskID uuid.UUID, delay time.Duration, statuses ...models.TaskStatus) {
+	t.Helper()
+	quoted := make([]string, len(statuses))
+	for i, st := range statuses {
+		quoted[i] = "'" + string(st) + "'"
+	}
+	conn := store.DB().Conn()
+	for _, stmt := range []string{
+		fmt.Sprintf(`CREATE FUNCTION runner_test_slow_status_write() RETURNS trigger AS $$
+			BEGIN
+				IF NEW.id = '%s'::uuid AND NEW.status IN (%s) AND OLD.status IS DISTINCT FROM NEW.status THEN
+					PERFORM pg_sleep(%g);
+				END IF;
+				RETURN NEW;
+			END
+			$$ LANGUAGE plpgsql`, taskID, strings.Join(quoted, ", "), delay.Seconds()),
+		`CREATE TRIGGER runner_test_slow_status_write BEFORE UPDATE ON tasks
+			FOR EACH ROW EXECUTE FUNCTION runner_test_slow_status_write()`,
+	} {
+		if _, err := conn.ExecContext(t.Context(), stmt); err != nil {
+			t.Fatalf("install slow write: %v", err)
+		}
+	}
 }
 
 // runStreamWatch is what a test captures of one run's stream while it runs:
@@ -94,10 +129,10 @@ func watchRunStream(t *testing.T, pool *Pool, store *storage.Storage, taskID uui
 }
 
 // assertRunStreamEnded checks how the run's stream ended: sealed, with exactly
-// one end frame, last, saying want — and the probe, a live client, was told
-// only after the run recorded its outcome (the row then already held what it
-// holds now). It returns the end frame.
-func assertRunStreamEnded(t *testing.T, w *runStreamWatch, store *storage.Storage, taskID uuid.UUID, want string) map[string]any {
+// one end frame, last, saying want; the task holds wantRow; and the probe, a
+// live client, was told only after the run recorded that outcome (the row
+// already held wantRow when the frame reached it). It returns the end frame.
+func assertRunStreamEnded(t *testing.T, w *runStreamWatch, store *storage.Storage, taskID uuid.UUID, want string, wantRow models.TaskStatus) map[string]any {
 	t.Helper()
 	waitFor(t, 10*time.Second, func() bool { return !w.buf.InFlight() })
 	select {
@@ -131,12 +166,15 @@ func assertRunStreamEnded(t *testing.T, w *runStreamWatch, store *storage.Storag
 		t.Errorf("last frame = %v, want the end frame", last)
 	}
 
+	if got := w.probe.statusAtEnd(); got != wantRow {
+		t.Errorf("when the end frame reached a client the task was %s, want %s: the stream ended before the run recorded its outcome", got, wantRow)
+	}
 	row, err := store.GetTask(taskID)
 	if err != nil {
 		t.Fatalf("GetTask: %v", err)
 	}
-	if got := w.probe.statusAtEnd(); got != row.Status {
-		t.Errorf("when the end frame reached a client the task was %s; it is %s now: the stream ended before the run recorded its outcome", got, row.Status)
+	if row.Status != wantRow {
+		t.Errorf("task status = %s, want %s", row.Status, wantRow)
 	}
 	return ends[0]
 }
@@ -203,7 +241,27 @@ func TestRunStreamEndsOnceOnEveryExitPath(t *testing.T) {
 			word: "failed", row: models.TaskStatusScheduled,
 		},
 		{
+			name: "a connector outage, re-run later",
+			run: func(_ *testing.T, _ *Pool, _ *storage.Storage, _ func(), _ context.Context, _ *models.Task) (*models.LogSession, error) {
+				return nil, fmt.Errorf("open MCP scope: %w", agentcore.ErrConnectorUnavailable)
+			},
+			word: "failed", row: models.TaskStatusScheduled,
+		},
+		{
+			name:       "a self-audit abort",
+			maxRetries: 3,
+			run: func(_ *testing.T, _ *Pool, _ *storage.Storage, _ func(), _ context.Context, tk *models.Task) (*models.LogSession, error) {
+				return session(tk), fmt.Errorf("%w: page unchanged, nothing published", agentcore.ErrAuditAborted)
+			},
+			word: "failed", row: models.TaskStatusError,
+		},
+		{
 			name: "a panic in the run",
+			// The panic's error is recorded by the worker's recovery, after
+			// the run unwound: slowed, so a stream that ended first is caught.
+			setup: func(t *testing.T, _ *Pool, store *storage.Storage, task *models.Task) {
+				slowStatusWrites(t, store, task.ID, 2*time.Second, models.TaskStatusError)
+			},
 			run: func(_ *testing.T, _ *Pool, _ *storage.Storage, _ func(), _ context.Context, _ *models.Task) (*models.LogSession, error) {
 				panic("run exploded")
 			},
@@ -211,8 +269,9 @@ func TestRunStreamEndsOnceOnEveryExitPath(t *testing.T) {
 		},
 		{
 			name: "a panic before the success commit",
-			setup: func(_ *testing.T, pool *Pool, _ *storage.Storage, _ *models.Task) {
+			setup: func(t *testing.T, pool *Pool, store *storage.Storage, task *models.Task) {
 				pool.beforeSuccessCommit = func(*models.Task, uuid.UUID) { panic("bookkeeping exploded") }
+				slowStatusWrites(t, store, task.ID, 2*time.Second, models.TaskStatusError)
 			},
 			run: func(_ *testing.T, _ *Pool, _ *storage.Storage, _ func(), _ context.Context, tk *models.Task) (*models.LogSession, error) {
 				return session(tk), nil
@@ -232,6 +291,19 @@ func TestRunStreamEndsOnceOnEveryExitPath(t *testing.T) {
 			run: func(t *testing.T, pool *Pool, store *storage.Storage, _ func(), ctx context.Context, tk *models.Task) (*models.LogSession, error) {
 				stop(t, pool, store, tk.ID)
 				<-ctx.Done()
+				return session(tk), nil
+			},
+			word: "stopped", row: models.TaskStatusCancelled, stoppedBy: "alice",
+		},
+		{
+			// The run had already read its stop marker (there was none) and
+			// was committing its success when the stop came in: the cancel
+			// fences the success write off, and the stop is what ended it.
+			name: "a stop that comes after the run read its markers",
+			setup: func(t *testing.T, pool *Pool, store *storage.Storage, _ *models.Task) {
+				pool.beforeSuccessCommit = func(tk *models.Task, _ uuid.UUID) { stop(t, pool, store, tk.ID) }
+			},
+			run: func(_ *testing.T, _ *Pool, _ *storage.Storage, _ func(), _ context.Context, tk *models.Task) (*models.LogSession, error) {
 				return session(tk), nil
 			},
 			word: "stopped", row: models.TaskStatusCancelled, stoppedBy: "alice",
@@ -291,6 +363,22 @@ func TestRunStreamEndsOnceOnEveryExitPath(t *testing.T) {
 			word: "failed", row: models.TaskStatusError,
 		},
 		{
+			name: "a success write that never lands before shutdown",
+			cfg:  Config{DrainGrace: -1},
+			setup: func(t *testing.T, pool *Pool, store *storage.Storage, task *models.Task) {
+				failStatusWrites(t, store, task.ID, 1<<30, "57P01", models.TaskStatusSuccess)
+				pool.outcomeShutdownWindow = 200 * time.Millisecond
+			},
+			run: func(_ *testing.T, _ *Pool, _ *storage.Storage, stopPool func(), _ context.Context, tk *models.Task) (*models.LogSession, error) {
+				// Shut down while the success write is still being retried.
+				go func() { time.Sleep(300 * time.Millisecond); stopPool() }()
+				return session(tk), nil
+			},
+			// The row stays running, marked finished: lease recovery
+			// dead-letters it rather than run it again.
+			word: "failed", row: models.TaskStatusRunning,
+		},
+		{
 			name: "a lost lease",
 			run: func(t *testing.T, pool *Pool, store *storage.Storage, _ func(), ctx context.Context, tk *models.Task) (*models.LogSession, error) {
 				// Recovery re-queued the task and a fresh claim took it.
@@ -340,16 +428,9 @@ func TestRunStreamEndsOnceOnEveryExitPath(t *testing.T) {
 			if w == nil {
 				t.FailNow()
 			}
-			end := assertRunStreamEnded(t, w, store, task.ID, tc.word)
+			end := assertRunStreamEnded(t, w, store, task.ID, tc.word, tc.row)
 			if got, _ := end["stopped_by"].(string); got != tc.stoppedBy {
 				t.Errorf("end frame stopped_by = %q, want %q", got, tc.stoppedBy)
-			}
-			row, err := store.GetTask(task.ID)
-			if err != nil {
-				t.Fatalf("GetTask: %v", err)
-			}
-			if row.Status != tc.row {
-				t.Errorf("task status = %s, want %s", row.Status, tc.row)
 			}
 		})
 	}

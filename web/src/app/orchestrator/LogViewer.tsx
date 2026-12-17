@@ -455,7 +455,7 @@ function LiveTaskView({
   // The run's state, in the task stream's words: the task's own status until
   // the stream says otherwise (a leased run has not started yet), "running"
   // from the frame that opens the run, then how it ended (succeeded, failed,
-  // stopped, sleeping, paused; internal/runner terminalStreamStatus). The
+  // stopped, sleeping, paused; internal/runner runEndWord). The
   // header chip and the summary's Status row both show it, through the one
   // run-state mapping (runStateTone / runStateLabel).
   const openingStatus = task.status === "leased" ? "leased" : "running";

@@ -78,11 +78,16 @@ for both interactive chat and scheduled tasks (#508).
   same word a replay of the stored log ends with: `succeeded`, `sleeping` or
   `paused` only once that write landed, and `stopped` for an operator stop.
   Anything else is `failed`: a retry, and a run whose outcome is not its own
-  to report (its lease was lost, or its write never landed and lease recovery
-  dead-letters it). Before, a run that panicked sealed its stream with no
-  closing frame, so the live view attached again every 500 ms until the buffer
-  was evicted two minutes later, and a park the database refused still said
-  `sleeping`.
+  to report (its lease was lost, or its write never landed, and lease
+  recovery then dead-letters it, or re-queues it when the write asked for
+  another run). One stop is the exception: a cancel that does not go through
+  this process's pool (one made on another replica, or the chat
+  `manage_tasks` stop, which only cancels the row) leaves the run going until
+  its next lease renewal notices (90 s by default), and its stream then ends
+  `failed` while the task reads `CANCELLED`. Before, a run that panicked
+  sealed its stream with no closing frame, so the live view attached again
+  every 500 ms until the buffer was evicted two minutes later, and a park the
+  database refused still said `sleeping`.
 - **Live progress checklist (#518)**: when the agent maintains a plan via the
   `task_tracker` tool, the live view renders it as a todo→done checklist — a
   sticky top "Progress" panel showing the latest snapshot plus readable inline
