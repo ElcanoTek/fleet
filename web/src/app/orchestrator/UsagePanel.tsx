@@ -134,7 +134,7 @@ export function UsagePanel() {
           >
             {RANGE_OPTIONS.map((d) => (
               <NativeSelectOption key={d} value={d}>
-                {tr("Last")}{" "}{d} {tr("days")}
+                {tr("Last {0} days", [d])}
               </NativeSelectOption>
             ))}
           </NativeSelect>
@@ -418,7 +418,7 @@ function BudgetsSection() {
                 </TableCell>
                 <TableCell>{budgetWindowLabel(b.window)}</TableCell>
                 <TableCell>
-                  {formatCredits(b.spend_usd)} · {compact.format(b.spend_tokens)} {tr("tok")}
+                  {formatCredits(b.spend_usd)} · {tr("{0} tok", [compact.format(b.spend_tokens)])}
                 </TableCell>
                 <TableCell>{budgetBound(b.soft_usd, b.hard_usd, b.effective_hard_usd, (v) => formatCreditAmount(v))}</TableCell>
                 <TableCell>

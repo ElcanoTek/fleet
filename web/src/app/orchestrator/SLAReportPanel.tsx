@@ -68,7 +68,7 @@ export function SLAReportPanel() {
           >
             {WINDOW_OPTIONS.map((d) => (
               <NativeSelectOption key={d} value={d}>
-                {tr("Last")}{" "}{d} {tr("days")}
+                {tr("Last {0} days", [d])}
               </NativeSelectOption>
             ))}
           </NativeSelect>
@@ -119,9 +119,9 @@ function SLATable({ report }: { report: SLAReport }) {
             return (
               <TableRow key={row.task_name} data-testid="sla-report-row">
                 <TableCell pinned className="prompt-cell whitespace-normal" title={row.task_name}>{row.task_name}</TableCell>
-                <TableCell>{row.expected_minutes}{tr("m")}</TableCell>
-                <TableCell>{formatFixed(row.p50_actual_minutes, 1)}{tr("m")}</TableCell>
-                <TableCell>{formatFixed(row.p95_actual_minutes, 1)}{tr("m")}</TableCell>
+                <TableCell>{tr("{0}m", [row.expected_minutes])}</TableCell>
+                <TableCell>{tr("{0}m", [formatFixed(row.p50_actual_minutes, 1)])}</TableCell>
+                <TableCell>{tr("{0}m", [formatFixed(row.p95_actual_minutes, 1)])}</TableCell>
                 <TableCell>
                   <SlaChip tone={breachTone}>{formatFixed(row.breach_rate_pct, 1)}%</SlaChip>
                 </TableCell>

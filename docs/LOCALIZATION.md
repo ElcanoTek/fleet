@@ -138,7 +138,9 @@ Spanish page): the check finds those props in each component's definition. A
 render inside machine text or `translate="no"` in the component does not
 count, so a code block's language name is not words. An example identifier
 in a placeholder (`my-server`, a model id) is marked `translate="no"` on its
-input, like any other text that is not words.
+input, like any other text that is not words. A finding on a prop names the
+place the component shows it; where that is an id or an emoji (a connector's
+id, an item's emoji icon), mark it `translate="no"` there, once.
 
 The check leaves Flag's registry copies in `web/src/components/ui/` alone:
 their text is left to upstream Flag and is not edited here. Where one of them
@@ -147,7 +149,11 @@ shows English of its own, the check fails on the use site instead: Flag's
 given `showCloseButton={false}`, and its copy button and command dialog have
 English defaults for `label`, `copiedLabel`, `title` and `description`. Pass
 the prop with `t()`, or turn the part off and add our own control
-(`CloseButton` with `t("Close")`).
+(`CloseButton` with `t("Close")`). The check does not read npm packages:
+sonner, behind Flag's `Toaster`, has English defaults of its own (the
+region's "Notifications" label and each toast's "Close toast"), so a
+`Toaster` mounted one day passes `containerAriaLabel` and
+`toastOptions.closeButtonAriaLabel` with `t()`.
 
 Format a date, time or number in the interface language: pass `getLanguage()`
 as the locale of `toLocaleString`, `toLocaleDateString`, `toLocaleTimeString`

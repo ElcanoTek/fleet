@@ -6,7 +6,8 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { createRequire } = require("node:module");
 const ts = createRequire(path.join(__dirname, "openapi-typescript/package.json"))("typescript");
-const root = path.resolve(__dirname, "..");
+// The tree checked is web/, or the root given (the checker's own fixture test).
+const root = path.resolve(process.argv[2] ?? path.join(__dirname, ".."));
 const catalogs = ["es", "pt"].map((language) => [language, JSON.parse(fs.readFileSync(path.join(root, `src/app/lib/i18n/${language}.json`), "utf8"))]);
 const failures = [];
 const placeholders = (s) => [...s.matchAll(/\{[\w]+\}/g)].map((m) => m[0]).sort().join("|");
@@ -79,10 +80,13 @@ const translateNo = (element) => element.attributes.properties.some((a) => {
   const value = ts.isJsxExpression(a.initializer) ? a.initializer.expression : a.initializer;
   return !!value && ts.isStringLiteralLike(value) && value.text === "no";
 });
-// machineText is whether `node` sits inside machine text or translate="no".
+// machineText is whether `node` sits inside machine text or translate="no"
+// (on an element around it, or on the self-closing element whose attribute
+// it is: <input translate="no" placeholder={example} />).
 const machineText = (node) => {
   for (let p = node.parent; p; p = p.parent) {
     if (ts.isJsxElement(p) && (MACHINE_TEXT_TAGS.has(p.openingElement.tagName.getText()) || translateNo(p.openingElement))) return true;
+    if (ts.isJsxSelfClosingElement(p) && translateNo(p)) return true;
   }
   return false;
 };
@@ -203,7 +207,9 @@ const allButLast = (node) => ts.isCallExpression(node) && ts.isPropertyAccessExp
 // (QA #2102). So does a prop that one of our components shows, as a JSX
 // child or in such an attribute (an approval card's verb="Runs as"):
 // textProps finds those in each component's definition, so a literal passed
-// to one is checked like an attribute. The value's string and template
+// to one is checked like an attribute, and the finding names where the
+// component shows it: an id or an emoji it shows is marked translate="no"
+// there, not at each use. The value's string and template
 // literals are checked, through ?:, ??, ||, && (its right side), +,
 // parentheses and casts, and a const of the same file set from them; a value
 // that arrives otherwise (a let, a parameter, a call, a prop spread) is not
@@ -213,12 +219,13 @@ const LABEL_TAGS = new Set(["option", "optgroup", "track"]);
 const isRegistry = (sf) => path.relative(root, sf.fileName).split(path.sep).join("/").startsWith("src/components/ui/");
 const passesOn = (op) => op === ts.SyntaxKind.QuestionQuestionToken || op === ts.SyntaxKind.BarBarToken || op === ts.SyntaxKind.PlusToken;
 const unwraps = (node) => ts.isParenthesizedExpression(node) || ts.isAsExpression(node) || ts.isSatisfiesExpression(node) || ts.isNonNullExpression(node);
-// shownStrings is the literal text a value can be.
+// shownStrings is the literal text a value can be, each as { text, quoted }:
+// quoted is how a finding names it (a template as it is written).
 function shownStrings(node, seen = new Set()) {
   if (!node || seen.has(node)) return [];
   seen.add(node);
-  if (ts.isStringLiteralLike(node)) return [node.text];
-  if (ts.isTemplateExpression(node)) return [templateText(node)];
+  if (ts.isStringLiteralLike(node)) return [{ text: node.text, quoted: JSON.stringify(node.text) }];
+  if (ts.isTemplateExpression(node)) return [{ text: templateText(node), quoted: node.getText() }];
   if (unwraps(node)) return shownStrings(node.expression, seen);
   if (ts.isConditionalExpression(node)) return [...shownStrings(node.whenTrue, seen), ...shownStrings(node.whenFalse, seen)];
   if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken) return shownStrings(node.right, seen);
@@ -229,9 +236,9 @@ function shownStrings(node, seen = new Set()) {
 }
 // destination is where a value goes when the operators around it pass it on
 // unchanged (those above, and a template it is a part of): a JSX child
-// ({ child: true }), an attribute ({ attribute }), or null. A property named
-// like a shown attribute in an object literal ({ "aria-label": x }, spread
-// onto an element) counts as a child: it is shown.
+// ({ child }: the expression that shows it), an attribute ({ attribute }), or
+// null. A property named like a shown attribute in an object literal
+// ({ "aria-label": x }, spread onto an element) counts as a child: it is shown.
 function destination(node) {
   let value = node;
   for (let p = value.parent; p; p = value.parent) {
@@ -242,11 +249,11 @@ function destination(node) {
   }
   const container = value.parent;
   if (container && ts.isJsxExpression(container)) {
-    if (ts.isJsxElement(container.parent) || ts.isJsxFragment(container.parent)) return { child: true };
+    if (ts.isJsxElement(container.parent) || ts.isJsxFragment(container.parent)) return { child: container };
     if (ts.isJsxAttribute(container.parent)) return { attribute: container.parent };
   }
   if (container && ts.isPropertyAssignment(container) && container.initializer === value &&
-    (ts.isStringLiteral(container.name) || ts.isIdentifier(container.name)) && SHOWN_ATTRIBUTE.test(container.name.text)) return { child: true };
+    (ts.isStringLiteral(container.name) || ts.isIdentifier(container.name)) && SHOWN_ATTRIBUTE.test(container.name.text)) return { child: container };
   // A const set from it passes it on too ({ variable }: followed to its uses).
   if (container && ts.isVariableDeclaration(container) && container.initializer === value && ts.isIdentifier(container.name) &&
     ts.getCombinedNodeFlags(container) & ts.NodeFlags.Const) return { variable: checker.getSymbolAtLocation(container.name) };
@@ -374,23 +381,30 @@ for (const sourceFile of program.getSourceFiles()) {
     ts.forEachChild(node, visit);
   })(sourceFile);
 }
+// textProps maps each component to the props it shows, each to the first
+// place found that shows it (a JSX child or a shown attribute, in this
+// component or in one it hands the prop to), which a finding names.
 const textProps = new Map();
-// shownAttribute is whether an attribute's value reaches a person.
-function shownAttribute(attribute) {
+// shownSite is where an attribute's value reaches a person: the attribute
+// itself, the place the component it is a prop of shows it, or null.
+function shownSite(attribute) {
   const name = attribute.name.getText();
-  if (SHOWN_ATTRIBUTE.test(name)) return true;
+  if (SHOWN_ATTRIBUTE.test(name)) return attribute;
   const tag = attribute.parent.parent.tagName;
-  if (name === "label" && ts.isIdentifier(tag) && LABEL_TAGS.has(tag.text)) return true;
+  if (name === "label" && ts.isIdentifier(tag) && LABEL_TAGS.has(tag.text)) return attribute;
   const fn = componentOf(tag);
-  return !!fn && !!textProps.get(fn)?.has(name);
+  return (fn && textProps.get(fn)?.get(name)) || null;
 }
+const shownAttribute = (attribute) => !!shownSite(attribute);
+const where = (node) => `${path.relative(root, node.getSourceFile().fileName)}:${node.getSourceFile().getLineAndCharacterOfPosition(node.getStart()).line + 1}`;
 for (let grew = true; grew;) {
   grew = false;
   for (const [fn, { uses }] of propUses) {
     for (const { prop, dest } of uses) {
-      if (textProps.get(fn)?.has(prop) || !(dest.child || shownAttribute(dest.attribute))) continue;
-      if (!textProps.has(fn)) textProps.set(fn, new Set());
-      textProps.get(fn).add(prop);
+      const site = textProps.get(fn)?.has(prop) ? null : dest.child || shownSite(dest.attribute);
+      if (!site) continue;
+      if (!textProps.has(fn)) textProps.set(fn, new Map());
+      textProps.get(fn).set(prop, site);
       grew = true;
     }
   }
@@ -427,7 +441,7 @@ for (const [fn, { bindings }] of propUses) {
     if (ts.isJsxText(n) && shownWords(n.text) && !machineText(n)) texts.push({ text: JSON.stringify(n.text.trim()), guards: guardsOf(n) });
     if (ts.isJsxAttribute(n) && n.initializer && shownAttribute(n) && !machineText(n)) {
       const value = ts.isJsxExpression(n.initializer) ? n.initializer.expression : n.initializer;
-      for (const text of new Set(shownStrings(value))) if (shownWords(text)) texts.push({ text: `${n.name.getText()}=${JSON.stringify(text)}`, guards: guardsOf(n) });
+      for (const { text, quoted } of shownStrings(value)) if (shownWords(text)) texts.push({ text: `${n.name.getText()}=${quoted}`, guards: guardsOf(n) });
     }
     ts.forEachChild(n, walk);
   })(fn.body);
@@ -488,10 +502,15 @@ for (const file of files) {
         untranslated(node, `{${node.getText(sourceFile)}} shows a value as it was sent; give it a label map (ownedLabels.ts) or, if it is not words (a number, an id), mark it translate="no"`);
       } else if (commaJoin(node) && rendered(node) && !machineText(node)) {
         untranslated(node, `${node.getText(sourceFile)} shows a list joined by hand; write words with formatList, or mark identifiers translate="no"`);
-      } else if (ts.isJsxAttribute(node) && node.initializer && shownAttribute(node) && !translateNo(node.parent.parent) && !machineText(node)) {
+      } else if (ts.isJsxAttribute(node) && node.initializer && shownAttribute(node) && !machineText(node)) {
         const value = ts.isJsxExpression(node.initializer) ? node.initializer.expression : node.initializer;
-        for (const text of new Set(shownStrings(value))) {
-          if (shownWords(text)) untranslated(node, `${node.name.getText(sourceFile)}=${JSON.stringify(text)} is English a person reads or hears; give it t(), or mark text that is not words translate="no"`);
+        const site = shownSite(node);
+        const name = node.name.getText(sourceFile);
+        const tag = node.parent.parent.tagName.getText(sourceFile);
+        for (const { text, quoted } of shownStrings(value)) {
+          if (!shownWords(text)) continue;
+          if (site === node) untranslated(node, `${name}=${quoted} is English a person reads or hears; give it t(), or mark text that is not words translate="no"`);
+          else untranslated(node, `${name}=${quoted} goes to <${tag}>, which shows ${name} (${where(site)}); give it t(), or mark where ${tag} shows it translate="no"`);
         }
       }
       if ((ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) && !translateNo(node) && !machineText(node)) {

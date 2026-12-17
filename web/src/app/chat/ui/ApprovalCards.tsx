@@ -151,9 +151,9 @@ export function ApprovalSeatBadge({ server, account, action = "send" }: {
   if (!account && !defaultLabel) return null;
   // The connector by its human name when one is known ("on Index
   // Exchange"), as the apply-all checkbox names it; the id, as code,
-  // otherwise.
+  // otherwise. An id and an account label are not words: translate="no".
   const named = knownConnectorLabel(server, names);
-  const where = named ? named : <span className="font-mono">{server}</span>;
+  const where = named ? named : <span className="font-mono" translate="no">{server}</span>;
   return (
     <div
       data-testid="approval-seat"
@@ -162,7 +162,7 @@ export function ApprovalSeatBadge({ server, account, action = "send" }: {
     >
       <span>
         {account
-          ? rich(action === "run" ? "Runs as {0} on {1}" : "Sending as {0} on {1}", <span className="font-mono">{account}</span>, where)
+          ? rich(action === "run" ? "Runs as {0} on {1}" : "Sending as {0} on {1}", <span className="font-mono" translate="no">{account}</span>, where)
           : rich(action === "run" ? "Runs as {0} (default account) on {1}" : "Sending as {0} (default account) on {1}", defaultLabel, where)}
       </span>
     </div>
@@ -1275,7 +1275,7 @@ function GenericActionCard({
   // the collapsed "Details" of a readable one.
   const toolHeader = server ? (
     <div className="mb-1 text-[0.72rem] text-[var(--color-card-text-muted)]">
-      {tr("via")}{" "}<span className="font-mono">{server}</span>
+      {rich("via {0}", <span className="font-mono">{server}</span>)}
       <span className="mx-1">·</span>
       <span className="font-mono">{approval.tool}</span>
     </div>

@@ -5,7 +5,9 @@ import { Icon } from "./Icon";
 // one hover (a slight red tint: dismissal reads as "abort", softer than the
 // full red the destructive trash buttons use). Chip removes and input-clear
 // buttons are a different, deliberately smaller pattern and don't use this.
-// `className` is for layout-only extras (order, responsive visibility).
+// `className` is for layout-only extras (order, responsive visibility), not
+// position: .hit-area's unlayered `position: relative` beats Tailwind's
+// `absolute`, so place the button with a wrapper.
 export function CloseButton({
   label,
   onClick,
