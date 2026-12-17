@@ -298,7 +298,10 @@ function ChatHeader({ chat, onChanged }: { chat: AdminChat; onChanged: () => voi
   return (
     <header>
       <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
-        <h3 className="m-0 min-w-0 flex-1 basis-64 text-[1.2rem] font-semibold leading-[1.3] tracking-[-0.01em] text-[var(--color-text-primary)] [overflow-wrap:anywhere]">
+        {/* Never narrower than its longest word (docs/WEB-UI-RULES.md,
+            "Heading rows"): Stop drops below first, and only a word wider
+            than the whole row breaks. */}
+        <h3 className="m-0 max-w-full flex-1 basis-64 text-[1.2rem] font-semibold leading-[1.3] tracking-[-0.01em] text-[var(--color-text-primary)]">
           {chat.title || tr("Untitled chat")}
         </h3>
         {busyWork && !chat.deleted_at ? (

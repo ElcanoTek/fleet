@@ -536,8 +536,12 @@ function Detail({
         <div className="font-[family-name:var(--font-code)] text-[0.6875rem] uppercase tracking-[0.12em] text-[var(--color-text-subtle)]">
           {categoryName(categoryOf(c, categories), categories)}
         </div>
-        <div className="flex items-center gap-3">
-          <h3 className="m-0 min-w-0 flex-1 text-[1.3rem] font-semibold leading-tight text-[var(--color-text-primary)] [overflow-wrap:anywhere]">{name}</h3>
+        {/* A heading row holding a value (docs/WEB-UI-RULES.md, "Heading
+            rows"): the name is never narrower than its longest word, so the
+            switch drops below rather than split a word of it; a word wider
+            than the whole row still breaks (the inherited break-word). */}
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+          <h3 className="m-0 max-w-full flex-1 text-[1.3rem] font-semibold leading-tight text-[var(--color-text-primary)]">{name}</h3>
           {toggleable ? <ToolSwitch on={status === "on"} label={name} onToggle={onToggle} large /> : null}
         </div>
         <div className="flex items-center gap-2 text-[0.78rem] text-[var(--color-text-subtle)]">

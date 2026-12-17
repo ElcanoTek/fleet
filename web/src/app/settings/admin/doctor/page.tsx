@@ -136,7 +136,10 @@ export default function AdminDoctorPage() {
               ) : null)}
       </span>
           ) : null}
-          <div className="ml-auto flex items-center gap-2">
+          {/* On a line of its own (a phone, Spanish), the two buttons wrap
+              rather than run past the edge (docs/WEB-UI-RULES.md, "Heading
+              rows"). */}
+          <div className="ml-auto flex flex-wrap items-center gap-2">
             <button
               type="button"
               disabled={running !== null}

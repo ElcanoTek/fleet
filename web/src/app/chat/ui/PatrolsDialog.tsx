@@ -393,11 +393,15 @@ export function PatrolForm({
         }
       }}
     >
-      <div className="flex items-center gap-2.5">
+      {/* A heading row (docs/WEB-UI-RULES.md, "Heading rows"): the heading
+          is never narrower than its longest word, so where that word and
+          the action beside it do not fit on one line the action drops to
+          the next ("Nueva patrulla" broke as "patrull/a" at 390px). */}
+      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
         <span aria-hidden="true" className="picker-icon-tile size-7 shrink-0">
           <Icon name={isEdit ? "edit" : "plus"} className="size-3.5" />
         </span>
-        <Heading className="m-0 min-w-0 flex-1 text-[0.9375rem] font-semibold text-[var(--color-text-primary)]">
+        <Heading className="m-0 flex-1 text-[0.9375rem] font-semibold text-[var(--color-text-primary)]">
           {isEdit ? tr("Edit patrol") : patrolOnly ? tr("New patrol") : tr("New patrol or timer")}
         </Heading>
         {headingAction}

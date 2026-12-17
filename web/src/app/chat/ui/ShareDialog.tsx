@@ -959,7 +959,10 @@ export function ShareDialog({
               data-testid="share-multiplayer-block"
               className="flex flex-col gap-2.5 rounded-[var(--radius-lg)] border border-[var(--color-border-strong)] bg-[color-mix(in_srgb,var(--color-accent)_8%,transparent)] p-3.5"
             >
-              <div className="flex items-center justify-between gap-2">
+              {/* A heading row (docs/WEB-UI-RULES.md, "Heading rows"): where
+                  the heading and the button do not fit side by side (a phone,
+                  Spanish), the button drops below instead of running out. */}
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 className="m-0 flex items-center gap-2 text-[0.9rem] font-semibold text-[var(--color-text-primary)]">
                   <TeamGlyph className="size-4 shrink-0 text-[var(--color-accent)]" />
                   {tr("Multiplayer mode")}

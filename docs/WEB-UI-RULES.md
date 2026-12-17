@@ -78,6 +78,56 @@ with room at every width it checks). The subtitle (Patrols) shows where it
 fits in two lines and is otherwise kept for screen readers only (a phone
 does not show it).
 
+### Heading rows
+
+Added after the #2102 QA round (follow-up FU-48). The Patrols page's New
+patrol form put its heading and "Use guided setup" in one row that did not
+wrap, with the heading `min-w-0 flex-1` and the button `shrink-0`: in Spanish
+and Portuguese the row gave the heading less room than its longest word, so
+"Nueva patrulla" broke as "patrull/a" at 390px and one letter per line at
+320px. A heading row is a heading (or the block holding a heading and its
+description) with something beside it: a button, a count, a switch, a close
+button.
+
+- The row wraps (`flex-wrap`), and the heading, or its block, keeps the
+  default `min-width: auto`: never `min-w-0`. With `flex-1` it fills the row,
+  and a flex item is never narrower than its longest word, so where that word
+  and what sits beside it do not fit on one line, the side item drops to the
+  next line. The heading still wraps between its words. (The same rule as a
+  label beside a chip, above.) Whatever drops must still fit: a group of
+  buttons beside a heading wraps too, so none runs past the edge.
+- A close button is the exception: it is never part of a wrapping row, or
+  it would drop to a line of its own, away from its corner. A row whose only
+  other item is the close button (and an icon hidden from screen readers)
+  does not wrap, and the block holding the heading keeps `min-w-0 flex-1`:
+  the button is small and fixed, so the title has the rest of the row, and
+  every word of ours fits there at 320px in English, Spanish and Portuguese
+  (the browser guard below checks). Where a close button shares a row with
+  other actions, the actions wrap inside a group of their own, or take a line
+  of their own on a phone, and the close button stays in the title's line
+  (Prompt library).
+- A heading of ours is never `truncate`, `overflow-wrap: anywhere` or
+  `break-all`: those cut or split a word. (Prompt library and Save as
+  workflow cut their titles short at 320px in Spanish and Portuguese.)
+- A heading that shows a value (a chat's, a connector's or a prompt's name)
+  takes `max-w-full`: its minimum is then its longest word or the row's
+  width, whichever is less, so the side item drops first and only a word
+  wider than the whole row breaks, at the row's edge, by the inherited
+  `overflow-wrap: break-word`. `max-w-full` caps the minimum only where the
+  row has a width of its own (a dialog, a panel, a page column); in a box
+  that takes the width of what it holds, the long word widens that box
+  instead, so such a value is cut short there. A value may be cut short
+  (`min-w-0` with `truncate` or `line-clamp-*`, and its whole text in a
+  tooltip), as the chat header does; it is then never split. A value heading
+  with nothing beside it in its row may take `overflow-wrap: anywhere`, which
+  then breaks only a word wider than the line.
+- A block that holds a heading in a wrapping row is a flex column, not a bare
+  `grid`: the `:where(.grid)` default column (`minmax(0, 1fr)`) may be
+  narrower than its content, so a grid block's minimum is no word at all.
+
+The page top bar is the one heading row with its own rule (the section
+above): it measures itself and shows its buttons as icons first.
+
 ### Wide tables
 
 Added after the November audit (#2105 QA round). A table wider than its box
@@ -518,6 +568,36 @@ see a class list built over several lines or an inline style;
   text runs out of a box that shows it, and no word of ours is cut off by a
   box that clips (`truncate`, `overflow-hidden`) or broken across two lines.
   A value may be cut short where its box truncates it, or broken to fit.
+  Its heading rows part (the checks in `_headingRows.ts`) walks the main
+  pages (Patrols with the New patrol form, Chat, Background tasks with the
+  New task form, Analytics, the Guides, Settings and its Connections,
+  Prompts, Personas, Memories and Team pages, and Admin, Server, System
+  checks, Users and Chats with a chat open) and the dialogs with a heading row (Keyboard
+  shortcuts, Memories, Approval modes, Prompt library, Email templates, the
+  Tools library with a long connector name, New project, Customize sidebar,
+  and a chat's Patrols & timers, Share, Enable Autonomous mode, Download chat
+  and Save as workflow), at 320 and 390px in Spanish and Portuguese. For
+  every visible heading (h1–h3, `role="heading"`, a dialog's title): no word
+  has its letters on two lines (a word longer than 30 characters is a value
+  and may break), none of ours is cut short, everything in the rows it sits
+  in ends inside the row, inside the nearest box that clips it and on
+  screen, and a close button in those rows stays at the row's end beside the
+  heading. A second set opens Share, the Tools library and an admin chat
+  with a name made of one 58-character word, in English and Spanish at 320,
+  390, 768 and 1280px, with the same checks; and every case fails when the
+  page fell over to the error screen.
+- `web/src/app/headingRows.test.ts`: reads the source. No heading element
+  wears `break-all`, nor `overflow-wrap: anywhere` / `wrap-anywhere` unless
+  it has nothing beside it, nor `min-w-0` unless it is cut short
+  (`truncate`, `line-clamp-*`) or its only neighbour is a close button in a
+  row that does not wrap, outside two listed exceptions (the top bar's
+  title; the chat header's name, cut short by the rename button inside it);
+  no `min-w-0` block holds a heading as its first child, with the same
+  close-button exception, outside the top bar; no wrapping row holds a
+  heading and a close button, outside the Prompt library (whose actions take
+  a line of their own on a phone and whose row stops wrapping from sm); and
+  the picker dialogs' title class (`.picker-modal__title`) has no
+  `min-width: 0`.
 - `web/e2e/mocked/layout-top-bar.spec.ts`: the top bar of Patrols,
   Background tasks, Chat and Settings at 320, 390, 768, 1024, 1280 and
   1440px, in English, Spanish and Portuguese, with the default sidebar and

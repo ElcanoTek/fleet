@@ -248,7 +248,9 @@ export function EmailTemplateLibrary({ onInsert, renderTrigger, returnFocusRef }
                       <Icon name="mail" className="size-4.5" />
                     </span>
                     <div className="min-w-0 flex-1">
-                      <h2 className="m-0 truncate text-base font-semibold text-[var(--color-text-primary)]">
+                      {/* Our words: the title wraps between them, never cut short
+                          (docs/WEB-UI-RULES.md, "Heading rows"). */}
+                      <h2 className="m-0 text-base font-semibold text-[var(--color-text-primary)]">
                         {tr("Email templates")}
                       </h2>
                       <p className="m-0 truncate text-xs text-[var(--color-text-muted)]">
