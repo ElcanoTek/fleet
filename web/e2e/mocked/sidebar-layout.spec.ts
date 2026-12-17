@@ -314,10 +314,15 @@ for (const [lang, name] of [["en", "Close"], ["es", "Cerrar"], ["pt", "Fechar"]]
     const close = panel.getByRole("button", { name, exact: true });
     await expect(close).toBeVisible();
     await expect(panel.getByText("Close", { exact: true })).toHaveCount(0);
-    const box = (await panel.boundingBox())!;
-    const at = (await close.boundingBox())!;
-    expect(at.y - box.y).toBeLessThan(40);
-    expect(box.x + box.width - (at.x + at.width)).toBeLessThan(40);
+    // Both boxes in one frame: the panel slides in, so two separate reads
+    // can land on two places of the slide.
+    const gap = await close.evaluate((el) => {
+      const box = el.closest('[data-testid="sidebar-customizer"]')!.getBoundingClientRect();
+      const at = el.getBoundingClientRect();
+      return { top: at.top - box.top, right: box.right - at.right };
+    });
+    expect(gap.top).toBeLessThan(40);
+    expect(gap.right).toBeLessThan(40);
     await close.click();
     await expect(panel).toHaveCount(0);
   });
