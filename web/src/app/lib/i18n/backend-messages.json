@@ -1768,6 +1768,12 @@
       ]
     },
     {
+      "message": "input {0} was not injected: a Send now is stopping this turn",
+      "fields": [
+        "%s"
+      ]
+    },
+    {
       "message": "input queue is full ({0} pending); wait for the queue to drain or remove queued inputs",
       "fields": [
         "%d"

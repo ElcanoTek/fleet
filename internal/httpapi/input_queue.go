@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -58,6 +59,16 @@ type steerMailbox struct {
 	// account is under way (registerTurnGated, accountGate).
 	owner string
 	slot  chan agentcore.SteerMessage
+
+	// mu guards stopping and serializes it with Acknowledge's durable flip:
+	// while a Send now is stopping this turn (docs/INPUT-QUEUE.md, "Send now
+	// interrupts"), no steer can be injected into it, so a row offered to it
+	// stays queued and drains as the next turn. stopping counts the Send nows
+	// holding the turn: each that gives up (the turn already took its row, or
+	// its wait for a write ran out) releases its hold, and steering resumes
+	// once none is left.
+	mu       sync.Mutex
+	stopping int
 }
 
 func newSteerMailbox(st chatStore, user, convID, turnID string, buf *turnBuffer) *steerMailbox {
@@ -75,8 +86,38 @@ func (m *steerMailbox) offer(id, text string) {
 	}
 }
 
+// stopAccepting makes the turn take no more steers: a pending offer is
+// dropped (its row stays queued) and every later Poll and Acknowledge refuses.
+// It waits for an Acknowledge already flipping a row, so when it returns that
+// row is either injected or still queued for good.
+func (m *steerMailbox) stopAccepting() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.stopping++
+	select {
+	case <-m.slot:
+	default:
+	}
+}
+
+// resumeAccepting releases one stopAccepting hold: a Send now that left the
+// turn running. Steering resumes once no Send now holds the turn.
+func (m *steerMailbox) resumeAccepting() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.stopping > 0 {
+		m.stopping--
+	}
+}
+
 // Poll implements agentcore.SteerSource.
 func (m *steerMailbox) Poll() (agentcore.SteerMessage, bool) {
+	m.mu.Lock()
+	stopping := m.stopping > 0
+	m.mu.Unlock()
+	if stopping {
+		return agentcore.SteerMessage{}, false
+	}
 	select {
 	case msg := <-m.slot:
 		return msg, true
@@ -90,6 +131,11 @@ func (m *steerMailbox) Poll() (agentcore.SteerMessage, bool) {
 // race with remove/cancel refuses injection — the message is gone, not
 // silently injected after the user deleted it.
 func (m *steerMailbox) Acknowledge(ctx context.Context, id string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.stopping > 0 {
+		return fmt.Errorf("input %s was not injected: a Send now is stopping this turn", id)
+	}
 	actx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
 	ok, err := m.store.MarkInputInjected(actx, id, m.turnID)
@@ -944,9 +990,11 @@ func (s *Server) terminalizeQueueRowAttempt(convID, id, claimTurnID, state strin
 
 // handleQueueRoutes serves the queue API under /conversations/{id}/queue:
 // GET (snapshot), DELETE {inputID} (remove), POST {inputID}/send-now
-// (promote; offered to the running turn when the row is steerable).
+// (promote to the head and interrupt the running turn: see
+// interruptForSendNow and docs/INPUT-QUEUE.md, "Send now interrupts").
 func (s *Server) handleQueueRoutes(w http.ResponseWriter, r *http.Request, user, convID, subArg string) {
-	if _, ok := s.conversationOr404(w, r, user, convID, true, "conversation not found"); !ok {
+	conv, ok := s.conversationOr404(w, r, user, convID, true, "conversation not found")
+	if !ok {
 		return
 	}
 	switch {
@@ -981,10 +1029,17 @@ func (s *Server) handleQueueRoutes(w http.ResponseWriter, r *http.Request, user,
 			http.Error(w, "input is no longer queued", http.StatusConflict)
 			return
 		}
-		// Running turn: offer the promoted row to the steer boundary too (the
-		// queued->injected flip still gates on the boundary's Acknowledge),
-		// only when the active turn belongs to the same sender.
-		if entry, running := s.getInflight(convID); running && entry.IsRunning() && entry.steer != nil && pgtext.SameEmail(entry.steer.user, user) {
+		// Send now interrupts the running turn (the promoted row drains next,
+		// from the cancelled turn's completion tail). A turn the caller may
+		// not stop is left running and the row only moves to the head.
+		interrupt := sendNowNoInterrupt
+		if entry, running := s.getInflight(convID); running && entry.IsRunning() && mayInterruptTurn(conv, entry, user) {
+			interrupt = s.interruptForSendNow(r.Context(), user, convID, inputID, entry)
+		}
+		// Not interrupted: offer the promoted row to the steer boundary too
+		// (the queued->injected flip still gates on the boundary's
+		// Acknowledge), only when the active turn belongs to the same sender.
+		if entry, running := s.getInflight(convID); interrupt == sendNowNoInterrupt && running && entry.IsRunning() && entry.steer != nil && pgtext.SameEmail(entry.steer.user, user) {
 			items, lerr := s.store.ListQueuedInputs(r.Context(), user, convID)
 			if lerr == nil {
 				for _, it := range items {
@@ -1001,10 +1056,149 @@ func (s *Server) handleQueueRoutes(w http.ResponseWriter, r *http.Request, user,
 		}
 		s.emitQueueUpdate(r.Context(), user, convID)
 		s.maybeDrainQueue(convID)
-		w.WriteHeader(http.StatusNoContent)
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		writeJSON(w, r, map[string]any{"interrupt": interrupt})
 	default:
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 	}
+}
+
+// What a Send now did to the running turn, as its answer's "interrupt" field
+// says: nothing to interrupt (or a turn the caller may not stop), the turn was
+// stopped now, or a write the turn is running finishes first and the turn
+// stops right after it.
+const (
+	sendNowNoInterrupt = "none"
+	sendNowInterrupted = "now"
+	sendNowAfterWrite  = "after_write"
+)
+
+// sendNowWriteWaitMax bounds how long a Send now waits for a running write to
+// return before it stops the turn: just past the longest an approved MCP call
+// may run (agentcore's 30-minute ceiling). A var so tests can shorten it.
+var sendNowWriteWaitMax = 31 * time.Minute
+
+// sendNowWritePoll is how often a waiting Send now checks the write. A var so
+// tests can shorten it.
+var sendNowWritePoll = 100 * time.Millisecond
+
+// mayInterruptTurn reports whether user may stop the running turn with Send
+// now: the conversation's owner may (as with Stop), and so may the sender of
+// the running turn in a Multiplayer chat; another participant may not.
+func mayInterruptTurn(conv *store.Conversation, entry inflightEntry, user string) bool {
+	if conv == nil || conv.UserEmail == "" || pgtext.SameEmail(conv.UserEmail, user) {
+		return true
+	}
+	return entry.steer != nil && pgtext.SameEmail(entry.steer.user, user)
+}
+
+// interruptForSendNow stops convID's running turn so the promoted row runs
+// next. The stop is turn-scoped: the rest of the queue survives, and the
+// cancelled turn's completion tail drains the promoted row. What the turn
+// already produced stays in the conversation.
+//
+// The one safe point it waits for is a critical (audit-gated) call the turn
+// is running itself (Auto-approve / Autonomous run those inside the turn): a
+// write cut off mid-flight has an unknown outcome, so the turn is stopped
+// only once that call returns. Every other kind of work (reports, run_python,
+// streaming text) stops at once. A call approved on a card already runs
+// detached from the turn (docs/APPROVED-CALL-BUDGET.md), so stopping the turn
+// never touches it.
+//
+// The turn first stops taking steers (stopAccepting), so the promoted row can
+// never be injected into the turn being stopped, where a cancelled turn would
+// complete it unanswered. If the turn had already taken the row in, it is not
+// stopped: it is answering that row.
+func (s *Server) interruptForSendNow(ctx context.Context, user, convID, inputID string, entry inflightEntry) string {
+	if entry.steer != nil {
+		entry.steer.stopAccepting()
+	}
+	// giveUp releases this Send now's hold when the turn keeps running.
+	giveUp := func() {
+		if entry.steer != nil {
+			entry.steer.resumeAccepting()
+		}
+	}
+	if !s.inputStillQueued(ctx, user, convID, inputID) {
+		giveUp()
+		return sendNowNoInterrupt
+	}
+	switch s.stopTurnUnlessWriting(convID, entry.turnID) {
+	case stopDone:
+		return sendNowInterrupted
+	case stopWriteInFlight:
+		go s.interruptAfterCriticalCalls(convID, entry.turnID, giveUp)
+		return sendNowAfterWrite
+	default:
+		giveUp()
+		return sendNowNoInterrupt
+	}
+}
+
+// inputStillQueued reports whether inputID is still waiting in convID's
+// queue (not injected into a turn, claimed or finished). A failed read
+// answers true: the interrupt goes ahead, as it would have without the check.
+func (s *Server) inputStillQueued(ctx context.Context, user, convID, inputID string) bool {
+	items, err := s.store.ListQueuedInputs(ctx, user, convID)
+	if err != nil {
+		return true
+	}
+	for _, it := range items {
+		if it.ID == inputID {
+			return it.State == store.InputStateQueued
+		}
+	}
+	return false
+}
+
+// interruptAfterCriticalCalls waits for the turn's critical calls to return,
+// then stops the turn if it is still the one running. A turn that ends on its
+// own first needs nothing: its completion tail drains the promoted row.
+// giveUp runs when the wait runs out with the turn still running, so the
+// turn takes steers again.
+func (s *Server) interruptAfterCriticalCalls(convID, turnID string, giveUp func()) {
+	deadline := time.Now().Add(sendNowWriteWaitMax)
+	ticker := time.NewTicker(sendNowWritePoll)
+	defer ticker.Stop()
+	for {
+		<-ticker.C
+		if s.stopTurnUnlessWriting(convID, turnID) != stopWriteInFlight {
+			return
+		}
+		if time.Now().After(deadline) || s.shuttingDown.Load() {
+			giveUp()
+			return
+		}
+	}
+}
+
+// What one attempt to stop a turn for Send now did.
+type stopAttempt int
+
+const (
+	stopGone          stopAttempt = iota // not running (or a different turn): nothing to stop
+	stopDone                             // the turn was cancelled
+	stopWriteInFlight                    // a critical call is running: try again once it returns
+)
+
+// stopTurnUnlessWriting cancels convID's turn only while it is turnID, can
+// still be stopped (no terminal frame yet) and runs no critical call. The
+// write check and the cancel are one step under the turn buffer's lock
+// (cancelUnlessCriticalCall), so a write cannot start between them. A turn id
+// is never reused, so a successor is never hit.
+func (s *Server) stopTurnUnlessWriting(convID, turnID string) stopAttempt {
+	entry, ok := s.getInflight(convID)
+	if !ok || entry.turnID != turnID || !entry.stoppable() {
+		return stopGone
+	}
+	if entry.buf == nil {
+		entry.cancel()
+		return stopDone
+	}
+	if entry.buf.cancelUnlessCriticalCall(entry.cancel) {
+		return stopDone
+	}
+	return stopWriteInFlight
 }
 
 // steerSourceOrNil avoids the typed-nil interface trap: a nil *steerMailbox

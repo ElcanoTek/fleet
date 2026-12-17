@@ -539,7 +539,7 @@ describe("a direct submission the server queued instead of running", () => {
 });
 
 // The edge the user hit: a follow-up submitted in the instant a turn ends. The
-// composer still reads busy, so it posts mode:"queue"; the server, whose turn
+// composer still reads busy, so it posts mode:"steer"; the server, whose turn
 // has emitted its terminal frame but not yet unregistered, queues it (202) and
 // drains it as soon as that turn lets go. The finishing turn's stream-end
 // follower has already looked at the queue — before this row committed — and
@@ -858,7 +858,8 @@ describe("a queued (busy-conversation) submission whose response was lost", () =
         const url = String(input);
         if (url === "/api/chat") {
           const body = JSON.parse(String(init?.body)) as { submission_id?: string; mode?: string };
-          expect(body.mode).toBe("queue");
+          // Typed text steers the running turn; it falls back to the queue.
+          expect(body.mode).toBe("steer");
           ours = body.submission_id ?? "";
           throw new TypeError("network error");
         }

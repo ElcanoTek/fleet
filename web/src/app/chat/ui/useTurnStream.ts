@@ -77,6 +77,9 @@ function isSentText(candidate: string, sent: SentText): boolean {
   return typeof sent === "string" ? candidate === sent : sent(candidate);
 }
 
+// What Send now did to the running turn (POST .../send-now's "interrupt").
+export type SendNowInterrupt = "now" | "after_write" | "none";
+
 // One pending input in a conversation's #785 queue (wire shape of
 // queue.updated / GET /queue items).
 export type QueuedInput = {
@@ -735,7 +738,10 @@ export interface UseTurnStream {
   // "empty"), so callers can decide without re-reading React state.
   refreshQueue: (convId: string) => Promise<QueuedInput[] | null>;
   removeQueuedInput: (convId: string, inputId: string) => Promise<void>;
-  sendNowQueuedInput: (convId: string, inputId: string) => Promise<void>;
+  // Resolves to what Send now did to the running turn: "now" (stopped),
+  // "after_write" (a change it is making finishes first), "none" (nothing to
+  // stop), or undefined when the answer did not say.
+  sendNowQueuedInput: (convId: string, inputId: string) => Promise<SendNowInterrupt | undefined>;
   // Follow the server-side drain of this conversation's queue to the screen
   // (#785). Call it whenever a turn's stream ends.
   followQueueDrain: (convId: string) => Promise<void>;
@@ -978,10 +984,17 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
       void refreshQueue(convId);
     }
   };
-  const sendNowQueuedInput = async (convId: string, inputId: string) => {
+  const sendNowQueuedInput = async (convId: string, inputId: string): Promise<SendNowInterrupt | undefined> => {
     try {
       const url = conversationApiPath(convId, "queue", inputId, "send-now");
-      if (url) await fetch(url, { method: "POST" });
+      if (!url) return undefined;
+      const res = await fetch(url, { method: "POST" });
+      if (!res.ok) return undefined;
+      const body = (await res.json().catch(() => null)) as { interrupt?: unknown } | null;
+      const v = body?.interrupt;
+      return v === "now" || v === "after_write" || v === "none" ? v : undefined;
+    } catch {
+      return undefined;
     } finally {
       void refreshQueue(convId);
     }
@@ -4462,7 +4475,10 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
             conversation_id: convId,
             input_id: crypto.randomUUID(),
             submission_id: queueSubmissionId,
-            mode: "queue",
+            // Typed text steers the running turn (read at its next step, as
+            // in Codex); it runs as the next turn if the turn ends first. A
+            // card's answer keeps its own turn (docs/INPUT-QUEUE.md).
+            mode: fromCard ? "queue" : "steer",
             ...(dashboardView ? { view: "dashboard", board: dashboardBoard ?? [] } : {}),
           }),
         });

@@ -7118,5 +7118,16 @@
   "across API keys with a cost: {0}": "entre las claves de API con coste: {0}",
   "across models with a cost: {0}": "entre los modelos con coste: {0}",
   "across projects with a cost: {0}": "entre los proyectos con coste: {0}",
-  "across users with a cost: {0}": "entre los usuarios con coste: {0}"
+  "across users with a cost: {0}": "entre los usuarios con coste: {0}",
+  "Finishing a change, then sending": "Terminando un cambio y luego enviando",
+  "Sending now…": "Enviando ahora…",
+  "{0} is reading this now": "{0} está leyendo esto ahora",
+  "Being read now": "Leyéndose ahora",
+  "Has attachments: runs after this answer": "Tiene adjuntos: se ejecuta después de esta respuesta",
+  "{0} will read this at the next step": "{0} leerá esto en el siguiente paso",
+  "Read at the next step": "Se leerá en el siguiente paso",
+  "Runs after this answer": "Se ejecuta después de esta respuesta",
+  "Stops {0} and sends this now": "Detiene a {0} y envía esto ahora",
+  "Stops the reply and sends this now": "Detiene la respuesta y envía esto ahora",
+  "input {0} was not injected: a Send now is stopping this turn": "la entrada {0} no se inyectó: un Enviar ahora está deteniendo este turno"
 }
