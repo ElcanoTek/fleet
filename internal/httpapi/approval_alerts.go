@@ -475,10 +475,19 @@ func (s *Server) sendApprovalAlertViaMCP(
 		if s.agent == nil || strings.TrimSpace(userEmail) == "" {
 			return false, true, nil
 		}
+		account := rule.Account
+		if account == "" {
+			// OpenApprovalRemoteMCPScope uses Exact=true (empty account = literal
+			// unlabeled seat). When a rule omits account, resolve the user's
+			// default connected seat from metadata so named seats (e.g. Slack
+			// labeled "work") still receive alerts while execution stays in the
+			// credential-owning broker.
+			account = s.defaultRemoteAlertAccount(ctx, userEmail, rule.Server)
+		}
 		// Route remote alerts through the engine's broker-owned remote scope
 		// boundary (AGENTS.md: credentials stay out-of-process in the broker,
 		// never executed in-process on the HTTP server).
-		ov, err := s.agent.OpenApprovalRemoteMCPScope(ctx, userEmail, rule.Server, rule.Account, tools.HostEgress{})
+		ov, err := s.agent.OpenApprovalRemoteMCPScope(ctx, userEmail, rule.Server, account, tools.HostEgress{})
 		if err != nil {
 			return false, false, err
 		}
@@ -491,7 +500,7 @@ func (s *Server) sendApprovalAlertViaMCP(
 		if broker == nil {
 			return false, true, nil
 		}
-		regName := findRemoteAlertServer(ov, rule.Server, rule.Account)
+		regName := findRemoteAlertServer(ov, rule.Server, account)
 		if regName == "" {
 			return false, true, nil
 		}
@@ -507,6 +516,31 @@ func (s *Server) sendApprovalAlertViaMCP(
 	default:
 		return false, false, fmt.Errorf("unknown approval alert source %q", source)
 	}
+}
+
+func (s *Server) defaultRemoteAlertAccount(ctx context.Context, userEmail, serverName string) string {
+	if s.remoteMCP == nil || !s.remoteMCP.Enabled() {
+		return ""
+	}
+	conns, err := s.remoteMCP.ConnectedServersForUser(ctx, userEmail)
+	if err != nil {
+		return ""
+	}
+	fallback := ""
+	hasFallback := false
+	for _, c := range conns {
+		if c.Name != serverName {
+			continue
+		}
+		if c.Default {
+			return c.Account
+		}
+		if !hasFallback {
+			fallback = c.Account
+			hasFallback = true
+		}
+	}
+	return fallback
 }
 
 func findRemoteAlertServer(ov *agent.RemoteMCPOverlay, wantServer, wantAccount string) string {
