@@ -8,14 +8,21 @@ import { t as tr } from "@/app/lib/i18n";
 // The sidebar is the one every page has (AppSidebar), with no top item lit
 // (activeView="help"), the same way Settings does.
 
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
+import { usePathname } from "@/app/lib/navigation";
 import { useRailCollapse } from "@/app/shared/ui/NavRail";
 import { AppSidebar } from "@/app/shared/sidebar/AppSidebar";
 import { PageTopBar } from "@/app/shared/ui/PageTopBar";
+import { useSectionFromHash } from "./ui/useSectionFromHash";
 
 export default function HelpLayout({ children }: { children: ReactNode }) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const collapse = useRailCollapse();
+  // A link to a section (/help/chat#in-chat-patrols-and-timers) opens the
+  // guide there, and opening another guide starts it at its top: the shell
+  // stays mounted across the guides, and so would <main>'s scroll.
+  const mainRef = useRef<HTMLElement>(null);
+  useSectionFromHash(mainRef, usePathname());
 
   return (
     <div className="grid h-[100dvh] grid-cols-[minmax(0,1fr)] overflow-hidden text-[var(--color-text-primary)] sm:grid-cols-[auto_minmax(0,1fr)]">
@@ -30,7 +37,7 @@ export default function HelpLayout({ children }: { children: ReactNode }) {
           split every other surface uses. */}
       <div className="flex min-h-0 min-w-0 flex-col overflow-hidden">
         <PageTopBar title={tr("Guides")} onMenu={() => setSidebarOpen(true)} />
-        <main className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]">
+        <main ref={mainRef} className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]">
           <div className="mx-auto flex w-full max-w-[74rem] items-start gap-9 px-6 pb-16 pt-7 max-[900px]:flex-col max-[900px]:gap-5">
             {children}
           </div>

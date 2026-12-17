@@ -1,5 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen } from "@testing-library/react";
+import { LANGUAGES } from "@/app/lib/i18n";
+import { GUIDES, readGuide } from "../guideContent";
+import { extractHeadings } from "../headings";
 import { GuideMarkdown } from "./GuideMarkdown";
 import { GuideNav } from "./GuideNav";
 
@@ -49,6 +52,26 @@ describe("GuideMarkdown", () => {
     const internal = screen.getByRole("link", { name: "in" });
     expect(internal.getAttribute("target")).toBeNull();
   });
+});
+
+// A link to a section names the English heading's anchor in every language
+// (headings.ts). The page renders it only if each translated heading finds
+// its anchor by its text as written (a heading with formatting in it would
+// not), so the ids are checked as rendered, not only as extracted.
+describe("the shipped guides, rendered", () => {
+  for (const { value: language } of LANGUAGES) {
+    it.each(GUIDES)(`$slug in ${language} gives every heading its English anchor, and the focus`, (guide) => {
+      const english = readGuide(guide, "en");
+      const content = readGuide(guide, language);
+      const { container } = render(
+        <GuideMarkdown content={content} headings={extractHeadings(content, english)} />,
+      );
+      const rendered = [...container.querySelectorAll<HTMLElement>("h2, h3")];
+      expect(rendered.map((h) => h.id)).toEqual(extractHeadings(english).map((h) => h.id));
+      // A followed link focuses its heading (useSectionFromHash), out of the Tab order.
+      expect(rendered.filter((h) => h.getAttribute("tabindex") !== "-1")).toEqual([]);
+    });
+  }
 });
 
 describe("GuideNav", () => {

@@ -198,6 +198,15 @@ for (const scheme of ["light", "dark"] as const) {
       await expectNoViolations(page);
     });
 
+    // A guide opened at a section, its heading focused (useSectionFromHash).
+    test("/help/chat#<section> has no axe violations", async ({ page, context }) => {
+      await loginViaCookie(context);
+      await mockChatBoot(page);
+      await page.goto("/help/chat#in-chat-patrols-and-timers");
+      await expect(page.getByRole("heading", { name: "In-chat patrols and timers" })).toBeFocused({ timeout: 15_000 });
+      await expectNoViolations(page);
+    });
+
     test("/patrols with its New patrol form open has no axe violations", async ({ page, context }) => {
       await loginViaCookie(context);
       await mockPatrolsPage(page);
