@@ -153,10 +153,20 @@ func (s *Server) userPersonaError(w http.ResponseWriter, r *http.Request, err er
 	}
 }
 
-// bundlePersonaExists reports whether name is a persona the bundle ships.
+// bundlePersonaExists reports whether name is a persona the bundle ships, by
+// its catalog name, and one a turn on it can read: ListPersonas also lists
+// "trader" for a file named trader.YAML, which a turn on "trader" does not
+// read on a case-sensitive file system (agent.Manager.PersonaFileExists).
 func (s *Server) bundlePersonaExists(name string) bool {
 	names, err := s.agent.ListPersonas()
-	return err == nil && slices.Contains(names, name)
+	if err != nil || !slices.Contains(names, name) {
+		return false
+	}
+	if fc, ok := s.agent.(personaFileChecker); ok {
+		found, err := fc.PersonaFileExists(name)
+		return err == nil && found
+	}
+	return true
 }
 
 // checkBasePersona refuses a base that is not a bundle persona ("" = the
@@ -170,38 +180,186 @@ func (s *Server) checkBasePersona(base string) error {
 	return fmt.Errorf("%w: base persona %q is not a workspace persona", store.ErrUserPersonaInvalid, base)
 }
 
-// checkConversationPersona validates a persona chosen for a NEW conversation.
+// bundlePersonaCatalog is the bundle's persona names when a persona can be
+// checked against them: nil when there is no engine, the list cannot be read,
+// or the bundle ships no persona at all. A bundle without persona files runs
+// no chat (the default persona is a file too), so no check could keep a chat
+// working then, and the turn reports the problem as it always has.
+func (s *Server) bundlePersonaCatalog() []string {
+	if s.agent == nil {
+		return nil
+	}
+	names, err := s.agent.ListPersonas()
+	if err != nil {
+		return nil
+	}
+	return names
+}
+
+// isDefaultPersona reports whether name is what a chat runs when no persona
+// is chosen: "" or the deployment default.
+func (s *Server) isDefaultPersona(name string) bool {
+	return name == "" || (s.cfg != nil && name == s.cfg.PersonaDefault)
+}
+
+// personaFileChecker is the engine's exact answer to whether a turn would
+// read a persona's file (agent.Manager.PersonaFileExists).
+type personaFileChecker interface {
+	PersonaFileExists(persona string) (bool, error)
+}
+
+var _ personaFileChecker = (*agent.Manager)(nil)
+
+// bundlePersonaFile resolves persona the way a turn loads it: the file
+// agent.PersonaFileName gives it, the same for "code-reviewer",
+// "code-reviewer.yaml", "sub/code-reviewer" and "personas/code-reviewer.yaml"
+// (docs/AGENT-RUNTIME.md). exists reports whether the bundle has that file.
+// stored is the name a chat keeps for it: the catalog name ("code-reviewer")
+// when a turn on that name reads the same file, that is when the file ends in
+// ".yaml" exactly; otherwise the file name itself ("trader.YAML"), which a
+// turn reads as is. checked is false when that cannot be told: the catalog is
+// empty or cannot be read (bundlePersonaCatalog), or the file check failed;
+// stored and exists are then empty.
+func (s *Server) bundlePersonaFile(persona string) (stored string, exists, checked bool) {
+	names := s.bundlePersonaCatalog()
+	if len(names) == 0 {
+		return "", false, false
+	}
+	file := agent.PersonaFileName(strings.TrimSpace(persona))
+	stem := file[:len(file)-len(".yaml")]
+	stored = file
+	if file == stem+".yaml" {
+		stored = stem
+	}
+	if fc, ok := s.agent.(personaFileChecker); ok {
+		found, err := fc.PersonaFileExists(file)
+		if err != nil {
+			return "", false, false
+		}
+		return stored, found, true
+	}
+	// Without the engine's file check, a catalog name stands for <name>.yaml.
+	return stored, stored == stem && slices.Contains(names, stem), true
+}
+
+// checkBundlePersona applies the one rule a chat's bundle persona follows,
+// at creation as at every turn: it is accepted when the turn would read a
+// file the bundle has, and stored as bundlePersonaFile names it, so every
+// form the turn loads names one persona. Anything else is refused, so no chat
+// is created on a persona every turn of it would fail to read. The default
+// always passes as given: a chat that names it runs exactly what one that
+// names nothing runs. When that cannot be checked, the name is kept as given
+// and the turn decides, as before.
+func (s *Server) checkBundlePersona(name string) (string, error) {
+	if s.isDefaultPersona(name) {
+		return name, nil
+	}
+	stored, exists, checked := s.bundlePersonaFile(name)
+	switch {
+	case !checked:
+		return name, nil
+	case exists:
+		return stored, nil
+	}
+	return "", fmt.Errorf("%w: persona %q is not a workspace persona", store.ErrUserPersonaInvalid, name)
+}
+
+// bundlePersonaMissing reports whether persona is a bundle persona name
+// whose file the bundle does not ship (it was stored before creation checked
+// it, or the bundle dropped it since). False for the default itself, which
+// has nothing to fall back to, for a user: reference (resolveTurnPersona
+// resolves those), and whenever the catalog cannot be read.
+func (s *Server) bundlePersonaMissing(persona string) bool {
+	persona = strings.TrimSpace(persona)
+	if _, isRef := store.ParseUserPersonaRef(persona); isRef || s.isDefaultPersona(persona) {
+		return false
+	}
+	_, exists, checked := s.bundlePersonaFile(persona)
+	return checked && !exists
+}
+
+// bundlePersonaRunsDefault reports whether a turn on a chat whose persona is
+// persona runs on the deployment default persona instead: the persona is
+// missing (bundlePersonaMissing) and the manifest sets it no tool policy
+// (personaPolicyFor; an entry that narrows nothing counts as none). A missing
+// persona the manifest does narrow keeps failing its turns, as before, until
+// its file is back: running it on the default persona would hand its chats
+// the default persona's tools instead of its own.
+func (s *Server) bundlePersonaRunsDefault(persona string) bool {
+	return s.bundlePersonaMissing(persona) && s.personaPolicyFor(strings.TrimSpace(persona)) == nil
+}
+
+// turnStartedPersona is the persona a turn.started frame names: the chat's
+// stored persona, or the deployment default when the turn runs on it instead
+// (bundlePersonaRunsDefault). The conversation frame keeps naming the stored
+// persona, which is the chat's setting.
+func (s *Server) turnStartedPersona(conv *store.Conversation) string {
+	if s.bundlePersonaRunsDefault(conv.Persona) {
+		return s.cfg.PersonaDefault
+	}
+	return conv.Persona
+}
+
+// checkConversationPersona validates a persona chosen for a NEW conversation,
+// or stored as a project's default for one, and returns the value to store.
 // A user-persona reference must name one of the caller's ACTIVE personas —
 // a proposal, someone else's persona or a typo is refused rather than silently
-// running on the default. Bundle persona names are not checked here (the
-// existing behavior: a bad bundle name fails at turn time).
-func (s *Server) checkConversationPersona(ctx context.Context, user, persona string) error {
+// running on the default — and is returned as given. A bundle persona follows
+// checkBundlePersona: an unknown one used to be stored, and every turn of the
+// chat then failed reading its file.
+func (s *Server) checkConversationPersona(ctx context.Context, user, persona string) (string, error) {
 	name, ok := store.ParseUserPersonaRef(persona)
 	if !ok {
-		return nil
+		return s.checkBundlePersona(persona)
 	}
 	p, err := s.store.GetUserPersonaByName(ctx, user, name)
 	if err != nil {
 		if errors.Is(err, store.ErrUserPersonaNotFound) {
-			return fmt.Errorf("%w: persona %q not found", store.ErrUserPersonaInvalid, name)
+			return "", fmt.Errorf("%w: persona %q not found", store.ErrUserPersonaInvalid, name)
 		}
-		return err
+		return "", err
 	}
 	if p.Status != store.UserPersonaStatusActive {
-		return fmt.Errorf("%w: persona %q is awaiting approval on Settings → Personas", store.ErrUserPersonaInvalid, name)
+		return "", fmt.Errorf("%w: persona %q is awaiting approval on Settings → Personas", store.ErrUserPersonaInvalid, name)
 	}
-	return nil
+	return persona, nil
 }
 
 // resolveTurnPersona maps a conversation's persona to what the engine runs:
 // a bundle persona passes through unchanged; "user:<name>" resolves against
 // the CONVERSATION OWNER's personas (a teammate's fork keeps the reference but
-// not the persona) to its bundle base plus the user's layer. A persona that no
-// longer resolves — deleted, or a base the bundle dropped — runs on the
-// default rather than failing the turn.
+// not the persona) to its bundle base plus the user's layer. A user persona
+// that no longer resolves (deleted, a proposal, someone else's) runs on the
+// default persona rather than failing the turn. So does a bundle persona the
+// bundle does not have, whether the chat names it or a user persona builds
+// on it, but only when the manifest sets that persona no tool policy
+// (bundlePersonaRunsDefault): one it narrows is kept, and the turn fails
+// reading its file, as before, rather than running with the default
+// persona's tools. (A scheduled task's persona also falls back to the
+// default, without that policy check.) It logs each fallback; see
+// turnPersonaForPolicy for the quiet form.
 func (s *Server) resolveTurnPersona(ctx context.Context, conv *store.Conversation) (string, *agent.UserPersonaLayer) {
+	return s.resolvePersona(ctx, conv, true)
+}
+
+// turnPersonaForPolicy is the persona resolveTurnPersona resolves, without
+// its fallback warnings: what a running turn's tool policy is read from
+// mid-turn, after the turn's own resolveTurnPersona has logged any fallback,
+// so one stale chat logs once per turn.
+func (s *Server) turnPersonaForPolicy(ctx context.Context, conv *store.Conversation) string {
+	persona, _ := s.resolvePersona(ctx, conv, false)
+	return persona
+}
+
+func (s *Server) resolvePersona(ctx context.Context, conv *store.Conversation, logFallback bool) (string, *agent.UserPersonaLayer) {
 	name, ok := store.ParseUserPersonaRef(conv.Persona)
 	if !ok {
+		if s.bundlePersonaRunsDefault(conv.Persona) {
+			if logFallback {
+				logging.From(ctx).Warn("persona not in the bundle; running on the default persona", "conv_id", safe.LogSafe(conv.ID), "persona", safe.LogSafe(conv.Persona))
+			}
+			return "", nil
+		}
 		return conv.Persona, nil
 	}
 	p, err := s.store.GetUserPersonaByName(ctx, conv.UserEmail, name)
@@ -212,7 +370,10 @@ func (s *Server) resolveTurnPersona(ctx context.Context, conv *store.Conversatio
 		return "", nil
 	}
 	base := p.BasePersona
-	if base != "" && !s.bundlePersonaExists(base) {
+	if base != "" && !s.bundlePersonaExists(base) && s.personaPolicyFor(base) == nil {
+		if logFallback {
+			logging.From(ctx).Warn("user persona's base not in the bundle; running on the default persona", "conv_id", safe.LogSafe(conv.ID), "base_persona", safe.LogSafe(base))
+		}
 		base = ""
 	}
 	return base, &agent.UserPersonaLayer{

@@ -351,7 +351,8 @@ func (s *Server) createConversation(w http.ResponseWriter, r *http.Request, user
 	}
 	persona := strings.TrimSpace(req.Persona)
 	if persona != "" {
-		if err := s.checkConversationPersona(r.Context(), user, persona); err != nil {
+		var err error
+		if persona, err = s.checkConversationPersona(r.Context(), user, persona); err != nil {
 			s.userPersonaError(w, r, err)
 			return
 		}

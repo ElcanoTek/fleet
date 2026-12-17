@@ -201,8 +201,11 @@ chat section:
   `optional_mcp_servers_enabled` entry or non-empty `persona` doesn't exist in
   the loaded client-config bundle: an unknown server opt-in is silently inert
   (legacy chat stored un-suffixed names; fleet bundles typically use `*_mcp`),
-  and an unknown persona hard-errors every turn on that conversation until it
-  is reassigned.
+  and a conversation on an unknown persona runs on the deployment default
+  persona until the persona is added or the conversation is reassigned. When
+  the bundle's manifest sets that persona a tool policy, its turns fail
+  instead (running it on the default persona would change its tools), and
+  the warning says so ([USER-PERSONAS.md](USER-PERSONAS.md)).
 - **memories** — insert-if-absent by UUID; `learned_at` is backfilled from
   `created_at`, `kind` defaults to `fact` (matching migration 026's backfill).
   A `conversation_id` referencing a conversation that didn't make it over is

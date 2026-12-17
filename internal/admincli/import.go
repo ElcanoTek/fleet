@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/ElcanoTek/fleet/internal/agent"
 	"github.com/ElcanoTek/fleet/internal/clientconfig"
 	"github.com/ElcanoTek/fleet/internal/config"
 	"github.com/ElcanoTek/fleet/internal/cron"
@@ -272,43 +273,72 @@ func cmdImport(argv []string) int {
 // sets, used to WARN (never fail) when an imported conversation references a
 // name the target deployment doesn't know: an unknown optional_mcp_servers_enabled
 // entry silently never matches the runtime catalog (the opt-in goes dead), and
-// a non-empty unknown persona hard-errors every turn of that conversation
-// (#714). Best-effort — when no bundle loads, validation is skipped with one
-// warning rather than blocking the migration.
+// a non-empty unknown persona runs that conversation on the default persona —
+// or, when the manifest sets a tool policy for it (narrowed), fails every turn
+// of it (#714; httpapi.bundlePersonaRunsDefault). Best-effort — when no bundle
+// loads, validation is skipped with one warning rather than blocking the
+// migration.
 type chatCatalog struct {
-	loaded   bool
-	servers  map[string]bool
+	loaded  bool
+	servers map[string]bool
+	// personas is the bundle's persona file names (personas/*.yaml, the
+	// extension in any case), exactly as on disk.
 	personas map[string]bool
+	// narrowed is the persona names (clientconfig.PersonaBaseName) the
+	// manifest's personas: block gives a tool policy that narrows something.
+	narrowed map[string]bool
 }
 
 // loadChatCatalog reads the client-config bundle (FLEET_CLIENT_CONFIG_DIR,
 // else the baked-in default dir): server names from the MCP catalog plus the
 // curated remote-MCP catalog (the two namespaces conversation opt-ins can
-// name), persona names from personas/*.yaml basenames (the namespace
-// conversation.persona resolves against at prompt-build time).
+// name), persona file names from personas/*.yaml (what conversation.persona
+// resolves against at prompt-build time).
 func loadChatCatalog(stats *importStats) chatCatalog {
 	b, err := clientconfig.Load("")
 	if err != nil {
 		stats.warnf("client-config bundle not loadable (%v) — skipped MCP opt-in / persona validation; verify imported conversations' opt-ins and personas against the deployed bundle manually", err)
 		return chatCatalog{}
 	}
-	cat := chatCatalog{loaded: true, servers: map[string]bool{}, personas: map[string]bool{}}
+	cat := chatCatalog{loaded: true, servers: map[string]bool{}, personas: map[string]bool{}, narrowed: map[string]bool{}}
+	for i := range b.Personas {
+		if policy, ok := b.PersonaToolPolicy(b.Personas[i].Name); ok && (len(policy.Allow) > 0 || len(policy.Deny) > 0) {
+			cat.narrowed[clientconfig.PersonaBaseName(b.Personas[i].Name)] = true
+		}
+	}
 	for i := range b.MCPCatalog {
 		cat.servers[b.MCPCatalog[i].Name] = true
 	}
 	for i := range b.RemoteMCPCatalog {
 		cat.servers[b.RemoteMCPCatalog[i].Name] = true
 	}
+	// The persona files by exact name: a turn reads only the .yaml file
+	// agent.PersonaFileName names, so a .yml one is no persona a chat can run,
+	// and "trader" does not read trader.YAML on a case-sensitive file system.
 	if entries, err := os.ReadDir(b.PersonasDir); err == nil {
 		for _, e := range entries {
-			name := e.Name()
-			lower := strings.ToLower(name)
-			if strings.HasSuffix(lower, ".yaml") || strings.HasSuffix(lower, ".yml") {
-				cat.personas[name[:strings.LastIndex(name, ".")]] = true
+			if name := e.Name(); !e.IsDir() && strings.HasSuffix(strings.ToLower(name), ".yaml") {
+				cat.personas[name] = true
 			}
 		}
 	}
 	return cat
+}
+
+// shipsPersona reports whether a turn on a conversation whose persona is p
+// finds its file: p in any form the turn loads (agent.PersonaFileName).
+func (cat chatCatalog) shipsPersona(p string) bool {
+	return cat.personas[agent.PersonaFileName(p)]
+}
+
+// unknownPersonaWarning is the import's warning for a persona the loaded
+// bundle does not ship, set on n imported conversations: what their turns do
+// now (httpapi.bundlePersonaRunsDefault) and how to fix it.
+func (cat chatCatalog) unknownPersonaWarning(name string, n int) string {
+	if cat.narrowed[clientconfig.PersonaBaseName(name)] {
+		return fmt.Sprintf("persona %q (set on %d conversation(s)) is not in the loaded bundle's personas/, and the manifest sets it a tool policy — every turn on those conversations will fail until the persona file is added or the conversations are reassigned", name, n)
+	}
+	return fmt.Sprintf("persona %q (set on %d conversation(s)) is not in the loaded bundle's personas/ — those conversations will run on the default persona until the persona is added or the conversations are reassigned", name, n)
 }
 
 // importChatSection applies users → conversations → memories, in that order
@@ -353,7 +383,7 @@ func importChatSection(ctx context.Context, chatStore *store.Store, sec *chatSec
 				unknownServers[name]++
 			}
 		}
-		if p := strings.TrimSpace(c.Persona); p != "" && !cat.personas[p] {
+		if p := strings.TrimSpace(c.Persona); p != "" && !strings.HasPrefix(p, store.UserPersonaRefPrefix) && !cat.shipsPersona(p) {
 			unknownPersonas[p]++
 		}
 	}
@@ -441,13 +471,15 @@ func importChatSection(ctx context.Context, chatStore *store.Store, sec *chatSec
 	// Catalog-mismatch warnings (#714), one per distinct name (sorted for a
 	// stable summary). Opt-ins go silently dead (the stored name never matches
 	// the runtime catalog — legacy chat stored un-suffixed names while bundles
-	// use *_mcp); an unknown persona is worse, hard-erroring every turn on that
-	// conversation until reassigned.
+	// use *_mcp); a conversation on an unknown persona runs on the default
+	// persona instead, unless the manifest sets that persona a tool policy:
+	// then every turn on it fails until the persona file is added or the
+	// conversation is reassigned.
 	for _, name := range sortedKeys(unknownServers) {
 		stats.warnf("optional MCP server %q (enabled on %d conversation(s)) is not in the loaded catalog — the opt-in will be inert until a catalog server with that exact name exists", name, unknownServers[name])
 	}
 	for _, name := range sortedKeys(unknownPersonas) {
-		stats.warnf("persona %q (set on %d conversation(s)) is not in the loaded bundle's personas/ — every turn on those conversations will fail until the persona is added or reassigned", name, unknownPersonas[name])
+		stats.warnf("%s", cat.unknownPersonaWarning(name, unknownPersonas[name]))
 	}
 
 	// Make migrated history searchable. BackfillSearchContent pages the whole

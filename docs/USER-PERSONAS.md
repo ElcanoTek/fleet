@@ -54,14 +54,55 @@ against the **conversation owner's** rows:
   kind and one for the autonomy. A nil layer leaves the prompt byte-identical
   to before.
 - A reference that no longer resolves — the persona was deleted, it is still a
-  proposal, the conversation is a teammate's fork (the persona belongs to the
-  original owner), or the base was removed from the bundle — runs on the
-  deployment default persona instead of failing the turn. `agent.RunTurn` also
-  refuses to read a `user:` reference as a file name, as a backstop.
+  proposal, or the conversation is a teammate's fork (the persona belongs to
+  the original owner) — runs on the deployment default persona instead of
+  failing the turn. So does a persona whose base the bundle no longer has,
+  unless the manifest gives that base a tool policy that narrows something:
+  then the turn keeps the base and fails reading its file, as a chat on that
+  bundle persona does (below), rather than running with the default
+  persona's tools. `agent.RunTurn` also refuses to read a `user:` reference as
+  a file name, as a backstop.
 
-New conversations (`POST /chat` first message, `POST /conversations`) refuse a
-`user:` persona that is not one of the caller's **active** personas (400).
-Bundle persona names are not newly validated — that behaviour is unchanged.
+New conversations (`POST /chat` first message, `POST /conversations`, and the
+persona a first message sets on an empty chat) refuse a `user:` persona that
+is not one of the caller's **active** personas (400). A bundle persona follows
+one rule at creation and at every turn (`httpapi.checkBundlePersona`): the
+name is accepted when the file a turn would read for it
+(`agent.PersonaFileName`) is in the bundle's personas directory
+(`agent.Manager.PersonaFileExists`, which checks the exact file name), so
+every form the turn loads works — `code-reviewer`, `code-reviewer.yaml`,
+`sub/code-reviewer`, `personas/code-reviewer.yaml`
+([AGENT-RUNTIME.md](AGENT-RUNTIME.md)) — and the chat stores the catalog
+name (`code-reviewer`). When the file's extension is not `.yaml` in lower
+case (`trader.YAML`), the chat stores the file name as given
+(`trader.YAML`), because a turn on the catalog name would read
+`trader.yaml`, which a case-sensitive file system does not have; `trader`
+alone is then refused. Any other name is refused (400, `persona "<name>" is
+not a workspace persona`), so no chat is created on a persona every turn of
+which would fail to read it. The deployment default always passes, as given.
+A user persona's base is checked the same way, by its catalog name. A project's `default_persona` is checked the
+same way when the owner saves it
+([PROJECTS.md](PROJECTS.md#inheritance-at-conversation-creation)). With no
+engine wired, or a persona list that is empty or cannot be read, bundle names
+are not checked and are stored as given.
+
+Before this check an unknown bundle name was stored and every turn of the
+chat failed reading its file. A chat that holds such a name (stored before
+the check, imported, or one whose persona the bundle has dropped since) now
+runs its turns on the deployment default persona
+(`httpapi.bundlePersonaRunsDefault`, used by `resolveTurnPersona`), and its
+`turn.started` frame names the default persona; the `conversation` frame
+still names the stored one. (For a `user:` persona, `turn.started` names the
+`user:` reference.) It does **not** fall back when the bundle
+manifest's `personas:` block sets that persona a tool policy that narrows
+anything (Gate-4, `agent.Manager.PersonaPolicy`): running it on the default
+persona would give the chat the default persona's tools instead of its own,
+so its turns keep failing, as before, until the persona file is back. It
+does not fall back either when the missing
+persona is the deployment default itself (there is nothing to fall back to)
+or when the persona list cannot be read. A scheduled task whose persona the
+bundle does not have also runs on the default persona, but that path
+(`internal/scheduledrun`) does not check the persona's tool policy first.
 
 Patrols need nothing extra: a patrol turn is a turn on its conversation, so it
 runs as that conversation's persona.

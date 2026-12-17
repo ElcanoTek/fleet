@@ -470,8 +470,7 @@ func (s *Server) newEnableMCPConnectorsHandler(
 			turnStager.mcpMu.RUnlock()
 		}
 		if policy == nil {
-			effectivePersona, _ := s.resolveTurnPersona(ctx, fresh)
-			policy = s.personaPolicyFor(effectivePersona)
+			policy = s.personaPolicyFor(s.turnPersonaForPolicy(ctx, fresh))
 		}
 
 		var turnAdvertised map[string]bool
@@ -900,8 +899,7 @@ func (s *Server) runStagedEnableMCPConnectors(ctx context.Context, user, convID 
 	if callerEmail != "" {
 		personaConv.UserEmail = callerEmail
 	}
-	effectivePersona, _ := s.resolveTurnPersona(ctx, &personaConv)
-	toEnable, _, err := s.validateEnableMCPConnectors(ctx, user, args.Connectors, currentEnabled, s.personaPolicyFor(effectivePersona), conv.MCPAccounts, advertisedSetFromNames(args.Connectors))
+	toEnable, _, err := s.validateEnableMCPConnectors(ctx, user, args.Connectors, currentEnabled, s.personaPolicyFor(s.turnPersonaForPolicy(ctx, &personaConv)), conv.MCPAccounts, advertisedSetFromNames(args.Connectors))
 	if err != nil {
 		return "", err
 	}

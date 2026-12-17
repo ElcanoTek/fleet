@@ -58,6 +58,53 @@ members and team-shared projects in one transaction.
   conversation-level opt-in),
 - the conversation's `project_id` binding (set once at creation).
 
+The defaults follow the rules a chat's own persona, model and connectors
+follow (`checkProjectDefaults`, on `POST /projects` and `PATCH
+/projects/{id}`; only the fields a request sends are checked):
+
+- `default_persona` must be a persona the bundle ships (any form a turn
+  loads; it is saved under its catalog name) or one of the owner's own active
+  `user:` personas, as for a new chat; anything else is a `400` and nothing is
+  saved. `""` clears it.
+- `default_model` is not checked against a model catalog, because a chat's
+  model is not either (providers' catalogs change while the server runs).
+  The one rule a chat's model has is the lockdown allow-list, for a lockdown
+  chat: on a box where every chat is one (`FLEET_LOCKDOWN_ONLY`), a default
+  the list refuses is a `400` ("model not allowed in lockdown mode").
+- `mcp_servers` is saved lowercased, deduplicated and sorted, and every name
+  must be an optional connector the owner could switch on in a chat (the
+  bundle's catalog plus their own and shared hosted connections): a name that
+  is not is a `400` naming it (`unknown connectors in mcp_servers: …`), and
+  nothing is saved. A blank name is refused the same way (`""`), so a list
+  of blanks is a `400` rather than turning into "no list". When the lookup of
+  the owner's hosted connections fails, a name outside the bundle's catalog
+  cannot be told apart from one of them: if the list has such a name, the
+  answer is a `503` (`the connectors in mcp_servers could not be checked; try
+  again`) and nothing is saved; a list whose every name is known without that
+  lookup is saved as usual.
+- These checks run when the request is read, so a member who is not the
+  owner and sends a value they refuse gets that `400` (or `503`) before the
+  owner-only `403`.
+
+A new chat skips a default that does not apply to it and takes the normal
+default instead of failing: a persona the bundle does not ship (a project
+saved before these checks, or a persona the bundle dropped since; unless the
+manifest gives that persona a tool policy that narrows something: then the
+chat keeps it and every turn of it fails until the persona file is back, as
+before, rather than running with the default persona's tools, see
+[USER-PERSONAS.md](USER-PERSONAS.md)), a `user:`
+persona that does not resolve among the personas of the person starting the
+chat (a member does not get the owner's), a default model a lockdown chat may
+not use (the chat starts on the lockdown default; before, its creation was
+refused), and connector names that person could not switch on (dropped, as
+the Tools picker drops them). When the lookup of that person's hosted
+connections fails, the list is kept as saved instead, so their hosted
+connections are not lost for good; each turn uses only the names its caller
+can switch on. A curated list still replaces the person's default-on
+connectors when none of its names is left for them: the chat then starts
+with no optional connectors, as before. Only a project with no list gives a
+new chat the person's default-on connectors.
+
 Every turn in a project conversation then injects:
 
 - a `## Project Instructions` system-prompt section (the standing

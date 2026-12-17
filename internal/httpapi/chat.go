@@ -11,7 +11,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -438,7 +437,8 @@ func (s *Server) postChat(w http.ResponseWriter, r *http.Request) {
 		if persona == "" {
 			persona = s.cfg.PersonaDefault
 		}
-		if err := s.checkConversationPersona(r.Context(), user, persona); err != nil {
+		persona, err = s.checkConversationPersona(r.Context(), user, persona)
+		if err != nil {
 			s.userPersonaError(w, r, err)
 			return
 		}
@@ -619,13 +619,17 @@ func (s *Server) applyInitialTurnPersona(ctx context.Context, user string, conv 
 	if persona == "" || persona == conv.Persona {
 		return true
 	}
-	if err := s.checkConversationPersona(ctx, user, persona); err != nil {
+	persona, err := s.checkConversationPersona(ctx, user, persona)
+	if err != nil {
 		status := http.StatusInternalServerError
 		if errors.Is(err, store.ErrUserPersonaInvalid) {
 			status = http.StatusBadRequest
 		}
 		fail(status, err)
 		return false
+	}
+	if persona == conv.Persona {
+		return true
 	}
 	if err := s.store.SetPersona(ctx, ownerEmail, conv.ID, persona); err != nil {
 		fail(http.StatusInternalServerError, fmt.Errorf("update conversation persona: %w", err))
@@ -1003,7 +1007,7 @@ func (s *Server) startTurn(w http.ResponseWriter, r *http.Request, user string, 
 	})
 	turnStarted := map[string]any{
 		"turn_id": turnID,
-		"persona": conv.Persona,
+		"persona": s.turnStartedPersona(conv),
 	}
 	// The turn's root span starts here, before turn.started, so a turn with
 	// no request to continue (a queue drain) still publishes its trace. From
@@ -1182,18 +1186,7 @@ func (s *Server) seedConversationMCP(w http.ResponseWriter, r *http.Request, use
 		}
 	}
 	if enabledOptional != nil {
-		valid := s.optionalServerWhitelist(r.Context(), user)
-		seen := make(map[string]bool, len(enabledOptional))
-		clean := make([]string, 0, len(enabledOptional))
-		for _, n := range enabledOptional {
-			n = strings.ToLower(strings.TrimSpace(n))
-			if n == "" || !valid[n] || seen[n] {
-				continue
-			}
-			seen[n] = true
-			clean = append(clean, n)
-		}
-		sort.Strings(clean)
+		clean := cleanOptionalServerNames(enabledOptional, s.optionalServerWhitelist(r.Context(), user))
 		if len(clean) > 0 || len(conv.OptionalMCPServersEnabled) > 0 {
 			if err := s.store.SetOptionalMCPServers(r.Context(), user, conv.ID, clean); err != nil {
 				writeInternalError(w, r, err)

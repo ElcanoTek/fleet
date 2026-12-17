@@ -437,7 +437,6 @@
     "private cannot be combined with a narrowed approval",
     "private goes with an approval; to decline, send approved false without it",
     "private values must be true or false",
-    "project default model not allowed in lockdown mode",
     "project id required",
     "project instructions too long (≤8000 chars)",
     "project name required (≤128 chars)",
@@ -533,6 +532,7 @@
     "the browser session has ended",
     "the chat made with this client_request_id was deleted; retry with a new one",
     "the chat was moved since",
+    "the connectors in mcp_servers could not be checked; try again",
     "the conversation's input queue is full; try again once it drains",
     "the deletion did not complete and the account could not be read back; its files are held until that is confirmed, and the next maintenance pass puts them back or removes them",
     "the deletion was interrupted before it started; nothing was deleted",
@@ -1007,6 +1007,13 @@
     },
     {
       "message": "{0}: persona {1} is awaiting approval on Settings → Personas",
+      "fields": [
+        "%w",
+        "%q"
+      ]
+    },
+    {
+      "message": "{0}: persona {1} is not a workspace persona",
       "fields": [
         "%w",
         "%q"
@@ -3613,6 +3620,12 @@
       "message": "unknown connector {0}",
       "fields": [
         "%q"
+      ]
+    },
+    {
+      "message": "unknown connectors in mcp_servers: {0}",
+      "fields": [
+        "%s"
       ]
     },
     {
