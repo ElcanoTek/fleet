@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { ApprovalCard } from "./ApprovalCards";
 import type { Approval } from "./history";
 
@@ -73,6 +73,86 @@ describe("the generic critical-action card", () => {
     expect(screen.getByTestId("approval-result").textContent).toContain("mcp_pages_rollback_page");
     // A record has no decision to make.
     expect(screen.queryByRole("button", { name: "Approve & run" })).toBeNull();
+  });
+
+  it("renders a record whose call was not run, or failed, as such, and still as a record", () => {
+    renderCard({
+      tool: "mcp_pages_deploy_page",
+      status: "failed",
+      recorded: true,
+      notRun: true,
+      resultText: "Approved without asking. Not run: the run ended before this call started, so it did nothing.",
+      summary: { tool: "mcp_pages_deploy_page" },
+    });
+    expect(screen.getByText(/Deploy page · not run/)).toBeTruthy();
+    expect(screen.queryByText(/ran without asking|failed/)).toBeNull();
+    expect(screen.getByText("📓")).toBeTruthy();
+    expect(screen.getByTestId("generic-action-card").style.borderColor).toBe("var(--color-border-strong)");
+    cleanup();
+    renderCard({
+      tool: "mcp_pages_deploy_page",
+      status: "failed",
+      recorded: true,
+      resultText: "Ran without asking: this chat is in Autonomous mode.",
+      summary: { tool: "mcp_pages_deploy_page" },
+    });
+    expect(screen.getByText(/Deploy page · failed/)).toBeTruthy();
+    // Still a record (📓), and the failure is seen: the danger border.
+    expect(screen.getByText("📓")).toBeTruthy();
+    expect(screen.getByTestId("generic-action-card").style.borderColor).toBe("var(--color-danger-border)");
+    cleanup();
+    renderCard({
+      tool: "mcp_pages_deploy_page",
+      status: "execution_unknown",
+      recorded: true,
+      resultText: "Ran without asking, outcome unknown: this chat is in Autonomous mode.",
+      summary: { tool: "mcp_pages_deploy_page" },
+    });
+    // Neither a success nor a failure: a retry could do it twice.
+    expect(screen.getByText(/Deploy page · ran without asking, outcome unknown/)).toBeTruthy();
+    expect(screen.queryByText(/✓|failed/)).toBeNull();
+    expect(screen.getByText("📓")).toBeTruthy();
+    expect(screen.getByTestId("generic-action-card").style.borderColor).toBe("var(--color-border-strong)");
+    cleanup();
+    // A record row fleet declined because the record could not be written:
+    // not run, not a person's decline.
+    renderCard({
+      tool: "mcp_pages_deploy_page",
+      status: "rejected",
+      recorded: true,
+      notRun: true,
+      resultText: "Not run without asking: its record could not be written.",
+      summary: { tool: "mcp_pages_deploy_page" },
+    });
+    expect(screen.getByText(/Deploy page · not run/)).toBeTruthy();
+    expect(screen.queryByText(/cancelled/)).toBeNull();
+    expect(screen.getByText("📓")).toBeTruthy();
+    cleanup();
+    renderCard({
+      tool: "mcp_pages_deploy_page",
+      status: "failed",
+      resultText: "upstream 500",
+      summary: { tool: "mcp_pages_deploy_page" },
+    });
+    expect(screen.getByText(/Deploy page · failed/)).toBeTruthy();
+    expect(screen.getByText("🛠️")).toBeTruthy();
+    expect(screen.getByTestId("generic-action-card").style.borderColor).toBe("var(--color-danger-border)");
+  });
+
+  it("says a recorded command that was not run was not run, not declined or failed", () => {
+    for (const status of ["failed", "rejected"] as const) {
+      renderCard({
+        tool: "bash",
+        status,
+        recorded: true,
+        notRun: true,
+        resultText: "Not run without asking: its record could not be written.",
+        summary: { tool: "bash", args: [{ key: "command", value: "git push origin main" }] },
+      });
+      expect(screen.getByText("Command not run")).toBeTruthy();
+      expect(screen.queryByText(/Command (declined|failed)/)).toBeNull();
+      cleanup();
+    }
   });
 
   it("renders resolved outcomes with action verbs", () => {

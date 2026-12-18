@@ -5,9 +5,12 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/ElcanoTek/fleet/internal/agentcore"
 	"github.com/ElcanoTek/fleet/internal/store"
 )
 
@@ -22,6 +25,11 @@ func TestApprovalOutcomeFlags(t *testing.T) {
 			name: "rejected has no execution flags",
 			a:    store.Approval{Status: "rejected", ResultText: "User declined this action."},
 			want: nil,
+		},
+		{
+			name: "a record row declined because its record could not be written is not run",
+			a:    store.Approval{Status: "rejected", ResultText: abandonedRecordText},
+			want: map[string]any{"not_run": true},
 		},
 		{
 			name: "pending has no execution flags",
@@ -84,6 +92,41 @@ func TestApprovalOutcomeFlags(t *testing.T) {
 				ResultText: notifyRecordResultPrefix + ": this tool is declared notify-mode in the client bundle. Undo with rollback.",
 			},
 			want: map[string]any{"is_err": false},
+		},
+		{
+			name: "a record whose call returned an unknown outcome is execution_unknown, not a legacy success",
+			a: store.Approval{
+				Status:     "approved",
+				ResultText: store.NotifyRecordUnknownPrefix + ": this chat is in Autonomous mode.",
+			},
+			want: map[string]any{"execution_unknown": true},
+		},
+		{
+			name: "a record the run's end refused is not run",
+			a: store.Approval{
+				Status:     "approved",
+				ResultText: store.RefusedRecordText(agentcore.NotRunRefusal),
+				IsErr:      sql.NullBool{Valid: true, Bool: true},
+			},
+			want: map[string]any{"is_err": true, "not_run": true},
+		},
+		{
+			name: "a record that could not be written is not run",
+			a: store.Approval{
+				Status:     "approved",
+				ResultText: store.RefusedRecordText(unwrittenRecordRefusal),
+				IsErr:      sql.NullBool{Valid: true, Bool: true},
+			},
+			want: map[string]any{"is_err": true, "not_run": true},
+		},
+		{
+			name: "a tool's own output ending with the not-run text is a failure, not not run",
+			a: store.Approval{
+				Status:     "approved",
+				ResultText: "upstream said: " + agentcore.NotRunRefusal,
+				IsErr:      sql.NullBool{Valid: true, Bool: true},
+			},
+			want: map[string]any{"is_err": true},
 		},
 		{
 			name: "known is_err wins over sentinel text",
@@ -216,3 +259,64 @@ func TestHandleApproval_IdempotentEchoesExecutionOutcome(t *testing.T) {
 }
 
 func boolPtr(v bool) *bool { return &v }
+
+// testdata/contracts/approval-record-outcomes.json is how a reload reads the
+// rows a record ends as: its status, result text, `recorded`, and outcome
+// flags (approvalOutcomeFlags). The web hydrates each with its own reader
+// (history.ts, approvalRecordOutcomes.contract.test.ts), with the flags and
+// without them, so its text fallbacks cannot drift from the Go texts.
+// Regenerate after changing a record text or a flag:
+//
+//	go test ./internal/httpapi -run TestApprovalRecordOutcomesContract -update
+func TestApprovalRecordOutcomesContract(t *testing.T) {
+	t.Parallel()
+	const reason = ": this chat is in Autonomous mode."
+	failed := sql.NullBool{Valid: true, Bool: true}
+	type entry struct {
+		Name       string         `json:"name"`
+		Status     string         `json:"status"`
+		ResultText string         `json:"result_text"`
+		Recorded   bool           `json:"recorded"`
+		Flags      map[string]any `json:"flags"`
+	}
+	rows := []struct {
+		name string
+		a    store.Approval
+	}{
+		{"a record that ran", store.Approval{Status: "approved", ResultText: notifyRecordResultPrefix + reason, IsErr: sql.NullBool{Valid: true}}},
+		{"a record whose call failed", store.Approval{Status: "approved", ResultText: notifyRecordResultPrefix + reason, IsErr: failed}},
+		{"a record whose call's outcome is unknown", store.Approval{Status: "approved", ResultText: store.NotifyRecordUnknownPrefix + reason}},
+		{"a record the run's end refused", store.Approval{Status: "approved", ResultText: store.RefusedRecordText(agentcore.NotRunRefusal), IsErr: failed}},
+		{"a record whose checks failed unexpectedly before it ran", store.Approval{Status: "approved", ResultText: store.RefusedRecordText(agentcore.NotRunCheckFailedRefusal), IsErr: failed}},
+		{"a record refused by its argument check", store.Approval{Status: "approved", ResultText: store.RefusedRecordText("invalid arguments: unexpected end of JSON input"), IsErr: failed}},
+		{"a record whose write committed after it failed", store.Approval{Status: "approved", ResultText: store.RefusedRecordText(unwrittenRecordRefusal), IsErr: failed}},
+		{"a record row declined because its record could not be written", store.Approval{Status: "rejected", ResultText: abandonedRecordText}},
+		{"a person's decline", store.Approval{Status: "rejected", ResultText: "User declined this action."}},
+	}
+	got := make([]entry, 0, len(rows))
+	for _, row := range rows {
+		flags := approvalOutcomeFlags(&row.a)
+		if flags == nil {
+			flags = map[string]any{}
+		}
+		got = append(got, entry{Name: row.name, Status: row.a.Status, ResultText: row.a.ResultText, Recorded: isNotifyRecordResult(row.a.ResultText), Flags: flags})
+	}
+	body, err := json.MarshalIndent(got, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body = append(body, '\n')
+	path := filepath.Join("..", "..", "testdata", "contracts", "approval-record-outcomes.json")
+	if *updateContract {
+		if err := os.WriteFile(path, body, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("%v (regenerate with -update)", err)
+	}
+	if string(want) != string(body) {
+		t.Errorf("%s is stale; regenerate with -update.\nwant:\n%s\ngot:\n%s", path, want, body)
+	}
+}

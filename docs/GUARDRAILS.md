@@ -71,6 +71,16 @@ its own still blocks in `block` mode and lets the text through in `observe`
 mode. See
 [AGENT-RUNTIME.md](AGENT-RUNTIME.md#a-call-that-was-running-keeps-its-result).
 
+The same holds for the screen of a run's own messages before its first model
+call. A run that ends while the detector checks them ends its request; that
+is the run's end, not a detector outage. The run ends cancelled, as it would
+anywhere else, and no `detector_error` is counted or logged. Before, in
+`block` mode, such a run failed as a guardrail block ("detector
+unavailable"), and a scheduled run's transcript recorded that as its fatal
+error. A detector that fails while the run is live still blocks the run in
+`block` mode. See
+[AGENT-RUNTIME.md](AGENT-RUNTIME.md#the-runs-end-is-not-a-steps-failure).
+
 ## Honest scope
 
 - Policy is workspace-global; there are no task/persona exceptions in v1.

@@ -950,7 +950,7 @@ func (p *scheduledPolicy) CanFinish(round int) (bool, []string) {
 		// deadline expired mid-check (the retry never ran), nor for a malformed
 		// first verdict followed by a transport error.
 		twoOutages := false
-		if err != nil {
+		if err != nil && ctx.Err() == nil {
 			// A verifier call that produced no verdict is retried once before
 			// anything else is decided (#1602) — on the fallback model when the
 			// run has a different one, so an outage of the judging model does
@@ -962,6 +962,18 @@ func (p *scheduledPolicy) CanFinish(round int) (bool, []string) {
 				missing, err = p.agent.runEndOfRunVerifierWith(ctx, retryModel, p.task, p.latestRunText(), records)
 				twoOutages = firstOutage && err != nil && ctx.Err() == nil
 			}
+		}
+		// The run ended while the verifier judged it (a Stop, the task's time
+		// limit, a lost lease, a shutdown): its call failed on the ended
+		// context. That is neither a verdict nor an outage, so it spends no
+		// check and is not logged as a failure. It used to be both: the check
+		// was spent, "verifier failed" was logged as an error, and with the
+		// checks used up the run failed as unverified, so a stopped run's
+		// transcript said it had failed verification. Finishing is refused
+		// with nothing to add, and the loop ends the run as cancelled.
+		if err != nil && ctx.Err() != nil {
+			logging.From(ctx).Info("verifier stopped: the run ended", "err", err)
+			return false, nil
 		}
 		switch {
 		case err != nil && twoOutages && p.verifierOutageMayFailOpen(err, records):
@@ -1263,16 +1275,26 @@ func (a *Agent) Execute(ctx context.Context, task string) (retErr error) {
 		// stop/pause/interrupt paths write their own transcript line ("Task
 		// stopped by …", "Paused awaiting human input: …"), so a "[fatal]"
 		// entry here would mislabel every ask-pause and operator stop.
-		if retErr != nil && !errors.Is(retErr, agentcore.ErrRunCancelled) {
-			t := "error"
-			// Scrub before both sinks. RedactSecrets already guards tool output,
-			// the stream sink, hooks and the session log; run-error strings were
-			// the one path that skipped it, and the transcript write below is
-			// persisted and operator-visible, so it is the larger half.
-			msg := agentcore.RedactSecrets(retErr.Error())
-			a.logSession.AddMessageWithMetadata(roleUser, "[fatal] "+msg, nil, nil, &t, nil, nil, "")
-			logging.From(ctx).Error("Execute returning error", "err", msg)
+		if retErr == nil || errors.Is(retErr, agentcore.ErrRunCancelled) {
+			return
 		}
+		// Scrub before both sinks. RedactSecrets already guards tool output,
+		// the stream sink, hooks and the session log; run-error strings were
+		// the one path that skipped it, and the transcript write below is
+		// persisted and operator-visible, so it is the larger half.
+		msg := agentcore.RedactSecrets(retErr.Error())
+		if ctx.Err() != nil {
+			// The run's end (a Stop, the time limit, a lost lease, a
+			// shutdown) cut short whatever step returned the error, and the
+			// runner attributes the run to it, as chat's failedTurnResult
+			// does a turn: the error is still returned, but it is not the
+			// run's fault to write as one.
+			logging.From(ctx).Info("Execute returning error: the run ended", "err", msg)
+			return
+		}
+		t := "error"
+		a.logSession.AddMessageWithMetadata(roleUser, "[fatal] "+msg, nil, nil, &t, nil, nil, "")
+		logging.From(ctx).Error("Execute returning error", "err", msg)
 	}()
 
 	a.logSession.AddMessage(roleUser, task, nil, nil)

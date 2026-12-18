@@ -873,6 +873,8 @@ export function ApprovalCard({
   // preview reads as a quiet draft frame (muted border, dashed via the
   // className below, no background tint); send reads as an action card
   // (accent border + faint accent-tinted background).
+  // A send that was recorded and then not run (approval.notRun) did nothing:
+  // muted like a cancelled send, not a failure.
   const statusStyle: React.CSSProperties =
     executing
       ? { borderColor: "var(--color-border-strong)", color: "var(--color-text-secondary)" }
@@ -880,7 +882,7 @@ export function ApprovalCard({
       ? isPreviewOnly
         ? { borderColor: "var(--color-border-strong)", color: "var(--color-card-text-muted)" }
         : { borderColor: "var(--color-success-border)", color: "var(--color-success-text)" }
-      : approval.status === "rejected"
+      : approval.status === "rejected" || approval.notRun
         ? { borderColor: "var(--color-border-strong)", color: "var(--color-card-text-muted)" }
         : approval.status === "failed"
           ? { borderColor: "var(--color-danger-border)", color: "var(--color-danger-text)" }
@@ -915,11 +917,15 @@ export function ApprovalCard({
       ? tr("ACTION REQUIRED · Send this email?")
       : approval.status === "approved"
         ? tr("Email sent ✓")
-        : approval.status === "rejected"
-          ? tr("Send cancelled")
-          : approval.status === "execution_unknown"
-            ? tr("Approved — outcome not recorded")
-            : tr("Send failed");
+        : approval.notRun
+          ? tr("Not sent")
+          : approval.status === "rejected"
+            ? tr("Send cancelled")
+            : approval.status === "execution_unknown"
+              ? approval.recorded
+                ? tr("Email may have been sent")
+                : tr("Approved — outcome not recorded")
+              : tr("Send failed");
 
   // Pending preview gets a dashed border to signal "draft / not real /
   // sketch." Pending send keeps the solid border (the default `border`
@@ -1138,6 +1144,9 @@ function readableTitle(
   stopped: boolean,
 ): string {
   if (executing) return tr("Running · {0}", [cardTitle]);
+  // A recorded call that was not run: its turn ended before it started, or
+  // its record could not be written.
+  if (approval.notRun) return tr("Not run · {0}", [cardTitle]);
   switch (approval.status) {
     case "pending":
       return cardTitle;
@@ -1147,7 +1156,9 @@ function readableTitle(
     case "rejected":
       return timedOut ? tr("Timed out — not applied · {0}", [cardTitle]) : tr("Declined · {0}", [cardTitle]);
     case "execution_unknown":
-      return tr("Outcome not recorded · {0}", [cardTitle]);
+      return recorded
+        ? tr("{0} · ran without asking, outcome unknown", [cardTitle])
+        : tr("Outcome not recorded · {0}", [cardTitle]);
     default:
       return tr("Not applied · {0}", [cardTitle]);
   }
@@ -1245,25 +1256,38 @@ function GenericActionCard({
           : recorded
           ? tr("{0} · ran without asking", [action])
           : tr("{0} · completed ✓", [action])
-        : approval.status === "rejected"
-          ? timedOut
-            ? tr("{0} · timed out", [action])
-            : tr("{0} · cancelled", [action])
-          : approval.status === "execution_unknown"
-            ? tr("{0} · outcome not recorded", [action])
-            : tr("{0} · failed", [action]);
+        : approval.notRun
+          ? tr("{0} · not run", [action])
+          : approval.status === "rejected"
+            ? timedOut
+              ? tr("{0} · timed out", [action])
+              : tr("{0} · cancelled", [action])
+            : approval.status === "execution_unknown"
+              ? recorded
+                ? tr("{0} · ran without asking, outcome unknown", [action])
+                : tr("{0} · outcome not recorded", [action])
+              : tr("{0} · failed", [action]);
 
   // A record is information, not a past decision — muted chrome, like the
-  // dismissed-preview state, so it never masquerades as an approval.
+  // dismissed-preview state, so it never masquerades as an approval. It
+  // stays a record whatever its outcome: a recorded call that failed, was
+  // not run, or has an unknown outcome keeps the record's 📓, and its title
+  // says what happened. One that ran and failed takes the danger border too,
+  // so the failure is seen. A call that was not run (approval.notRun) stays
+  // muted, record or not: it did nothing.
   const statusStyle: React.CSSProperties =
     executing
       ? { borderColor: "var(--color-border-strong)", color: "var(--color-text-secondary)" }
       : stopped
       ? { borderColor: "var(--color-warning-border)", color: "var(--color-text-primary)" }
+      : recorded && approval.status === "failed" && !approval.notRun
+      ? { borderColor: "var(--color-danger-border)", color: "var(--color-text-secondary)" }
+      : recorded
+      ? { borderColor: "var(--color-border-strong)", color: "var(--color-text-secondary)" }
       : approval.status === "approved"
-      ? recorded
+      ? { borderColor: "var(--color-success-border)", color: "var(--color-success-text)" }
+      : approval.notRun
         ? { borderColor: "var(--color-border-strong)", color: "var(--color-text-secondary)" }
-        : { borderColor: "var(--color-success-border)", color: "var(--color-success-text)" }
       : approval.status === "rejected"
         ? { borderColor: "var(--color-border-strong)", color: "var(--color-card-text-muted)" }
         : approval.status === "failed"
@@ -1608,11 +1632,13 @@ function BashApprovalCard({
             ? tr("Run this shell command?")
             : approval.status === "approved"
               ? tr("Command executed")
-              : approval.status === "rejected"
-                ? tr("Command declined")
-                : approval.status === "execution_unknown"
-                  ? tr("Command outcome not recorded")
-                  : tr("Command failed")}
+              : approval.notRun
+                ? tr("Command not run")
+                : approval.status === "rejected"
+                  ? tr("Command declined")
+                  : approval.status === "execution_unknown"
+                    ? tr("Command outcome not recorded")
+                    : tr("Command failed")}
         </span>
       </div>
 

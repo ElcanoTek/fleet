@@ -1241,7 +1241,95 @@ result, `agentcore.NotRunRefusal`:
   identical `send_email` is not refused as one already running) and records
   no result, the journal records the refusal as the intent's outcome (else
   crash recovery would pair the intent with "may have run"), and no
-  `post_tool_use` hook runs.
+  `post_tool_use` hook runs. An intent write that the run's end itself cut
+  short is the run's end, not an unavailable journal: the call is not run in
+  the same way, rather than refused with the journal's failure text.
+- **Or ended while a gate staged it.** The chat stager writes a card, a
+  notify-mode record or an Autonomous receipt on the turn's context, so a
+  Stop that lands while it writes fails the write. The gate used to answer
+  with its stage-failure text ("could not stage it for user approval
+  (context canceled). Ask the user what to do.") and log an error, so the
+  next turn's model read a failure to report. Now the gate notes that the
+  run's end caused it (`noteStageFailure`), logs it at info, and the framing
+  answers the call as not run. A card that was staged before the Stop is
+  pending, and the call keeps the text that says so.
+- **A record the gates wrote is corrected.** Some admissions write a record
+  before the call runs: a notify-mode tool's record, and Autonomous mode's
+  receipt (`RecordedSentinel`) from the send, bash, browser,
+  connector_studio, chat_patrol or critical-tool gate. Each says the action
+  ran without asking: a `chat.approvals` row resolved approved, a live card,
+  and an entry waiting for the call's result (`notifyRecordedCalls`).
+  Undoing an admission used to hand back only the `send_email` payload held
+  in flight, so a call refused after admission left the record saying it
+  ran. Now every refusal after admission (the run's end, the tool's argument
+  check, a failed intent write, a later gate in the chain, a panic in any of
+  these before the call ran) tells the record,
+  by tool call id, tool and input, with the text the model reads
+  (`ActionRefusalRecorder`, `releaseAdmittedToolCall`,
+  `releaseGateAdmission`), and drops the waiting entry. The gate chain
+  undoes the admission of any gate that wrote a record, not only the send
+  gate's (`runGateChain`): each recording gate says whether it wrote one for
+  this call (`toolGate.record`), so a parallel call under the same id that
+  writes its own record meanwhile cannot make the chain think this call
+  wrote one. The gates count the admissions that wrote
+  a record per exact call (id, tool and input), and a call that starts takes
+  its count, so only a call whose own admission wrote a record has one
+  corrected: a provider that reuses a call id cannot have a later call's
+  refusal rewrite the record of one that ran.
+
+  The chat stager names its records by the same id, tool and input, so a
+  refusal rewrites the row of its own call and no other. It rewrites that
+  row once (`SetApprovalRecordRefused`: `is_err` set, no history appended,
+  on a context the turn's end does not cancel) and tells the live card
+  (`tool.action_record_settled`). The row's text becomes `"Approved without
+  asking. "` and the refusal: the approvals table has no mode column, so
+  that prefix keeps it a record for every reader (`isNotifyRecordResult`; a
+  display marker, not proof, as docs/APPROVAL-CARDS.md says), and its card
+  keeps the record's muted chrome. A row whose text is exactly that prefix
+  and `NotRunRefusal` carries `not_run` in its outcome flags, so the card
+  says **not run** (an email's says **Not sent**); any other refusal reads
+  as the failure it is. The row keeps status `approved`, the consent the
+  mode gave; the outcome flags say what happened.
+
+  A recorded call that runs is settled by its own result: the framing hands
+  the result over by call id, tool and input (`recordPolicyToolResult`,
+  `handOverRecordResult`, deferred so a panic in the policy's own record
+  still settles it once), with the policy's reading of it
+  (`classifyActionResult`, the one `recordToolResult` accounts the call
+  by). A failure, including a clean answer whose payload reports one, is
+  marked failed, its record text kept (`SetApprovalRecordFailed`). An
+  outcome the policy cannot read as either (a transport failure after the
+  request may have gone out, a provider 5xx, a timeout marker, a contained
+  panic in the call: `callOutcomeUnknown`) is left unrecorded (`is_err` NULL,
+  `SetApprovalRecordOutcomeUnknown`), its text opening "Ran without asking,
+  outcome unknown", and reads as `execution_unknown`: no ✓, and not
+  "failed", since a retry could act twice. The markers are read as the send
+  guard reads them for an email tool. For any other tool, a bundle server's
+  unknown-outcome code (`*_outcome_unknown`, `*_ambiguous_transport`) and a
+  create's "the record may exist" answer (`ambiguousCreateOutcome`) are read
+  anywhere in the result, and the timeout and dropped-connection words
+  wherever they end a word, so `upstream_timeout` is unknown and an argument
+  error naming `timeout_seconds` is a failure. A panic in fleet's own checks
+  before the call ran (`recordRecoveredToolFailure` in the policy phase) is
+  accounted as a plain failure (with `NotRunCheckFailedRefusal` as its
+  result, so a send held in flight is handed back rather than kept as "may
+  have been sent"), and the record this call's own admission wrote is told it
+  was not run (`releaseUnrunCall`): one whose count is still there, or that
+  the call took when it started (`admittedCallRuns`, noted on the panic
+  state). Another call under the same id, tool and input keeps its record.
+
+  A record row the turn's end (or a store error) left unresolved is
+  declined rather than left as a pending card anyone could approve
+  (`abandonRecord`), flagged `not_run` on reload, so the web and API
+  clients read it as not run rather than as a person's decline (the terminal
+  and ACP clients do not show resolved record rows). When the write that left it
+  unresolved had in fact committed, the decline finds nothing pending, and
+  the row is rewritten as refused instead (not run). The gate holds the
+  orchestration lock while the stager writes, as it does while any card is
+  staged. Each settling write is bounded at 10 seconds
+  (`recordWriteTimeout`), and `abandonRecord`'s decline and fallback share
+  one such bound, so a slow database can hold the turn's other gates for up
+  to 10 seconds after the failed write itself.
 - **Drawn as not run.** The web chat draws such a call's chip as a neutral
   chip tagged **not run** rather than in the danger colour, live and after a
   reload. The Operations Center log shows the step as **Not run**, neither
@@ -1360,6 +1448,75 @@ answer and an MCP call that was not sent, the guardrail's fail modes, a
 starts, and the live-run limits), `internal/sandbox/poison_test.go` (no
 replacement for a run that has ended) and `internal/store/turn_journal_test.go`
 (crash recovery of a journaled not-run outcome).
+
+### The run's end is not a step's failure
+
+The same rule holds before the first call and around the loop: a step that
+the run's end cut short is reported as the run's end, never as the step's
+own failure, and counts no failure in metrics or logs.
+
+- **The ingress guardrail.** A Stop (or a time limit, a lost lease, a
+  shutdown) that lands while the detector screens the run's messages ends
+  the detector's request. That error used to be judged like a detector
+  outage: in `block` mode the run failed as a guardrail block
+  ("detector unavailable"), which a scheduled run wrote into its transcript
+  as its fatal error and the runner could report as an application failure,
+  and in either mode a `detector_error` was counted and logged as an error.
+  Now `screenSeedMessages` reads a detector error on an ended context as the
+  run's end, and `Run` returns the cancel every other end of the run returns
+  (`cancelledBeforeStart`). A detector that fails while the run is live still
+  blocks in `block` mode. The screen of a call's output keeps its own rule
+  (above): it runs on the settle context, and only its own deadline counts.
+- **`user_prompt_submit` hooks.** A Stop kills the hook's command, and an
+  enforce hook cut short failed closed, so the run failed as a hook block.
+  It now ends cancelled whatever the hooks decided.
+- **Hook audit.** A hook whose command failed because the context it runs on
+  ended records `error_class: run_ended`, not `timeout`. Its outcome is still
+  a failure (an enforce hook fails closed); the callers that gate on it check
+  the run's end themselves.
+- **The end-of-run verifier.** A scheduled run stopped while the verifier
+  judged it is not a verifier outage: the call is not retried, spends no
+  check, logs no error and sends no "could not produce a valid verdict"
+  repair nudge, and the run ends cancelled. Before, the check was spent and
+  the nudge went into the transcript.
+- **The finalize hook** (the interactive forced summary) cut short by a Stop
+  is logged at info, not as a hook error; the turn ends cancelled as before.
+- **Autonomous receipts.** A receipt the turn's end stopped the stager from
+  writing is logged at info, not as a failed record.
+- **The last round's finish gate.** A finish gate the run's end cuts short
+  refuses the finish (a verifier stopped mid-judgement answers "not done").
+  In any round but the last, the next round's top then ends the run
+  cancelled. In the last one the loop ended there and failed the run as
+  having used up every enforcement round (`ErrMaxEnforcementRounds`, a
+  "[fatal] … exceeded" line). The round cap now checks the run's context
+  first (`roundCapResult`) and ends the run cancelled.
+- **Scheduled `[fatal]` lines.** An error `Execute` returns once the run's
+  context has ended (the terminal structured-output call a Stop cut short,
+  for example) is still returned, but it writes no `[fatal]` transcript line
+  and no error log: the runner reports the run's end, as chat's
+  `failedTurnResult` does a turn.
+
+What is unchanged: a failure while the run is live (a detector outage, a
+hook timeout, a store error, a verifier outage) is the failure it always was,
+and a scheduled run's error on a live context still writes its `[fatal]`
+line. A failure the run's end causes later, outside these steps, is left to
+the driver: a chat turn whose context has ended ends as stopped whatever
+error `Run` returned (`failedTurnResult`), and the scheduled runner
+attributes a run whose context ended to the Stop, the time limit or the
+shutdown before it reads the error.
+
+Tests: `internal/agentcore/run_end_misreport_test.go` (a Stop during the seed
+screen in both modes and in `observe` mode, during the `user_prompt_submit`
+hooks, during a stage write, a proposal's stage and an intent write, and in
+the last round's finish gate; a recorded call, a send or a bundle critical
+tool recorded as an Autonomous receipt or a notify-mode record, refused after
+admission by the run's end, its argument check, the journal or a later gate),
+`internal/agentcore/notify_mode_gate_test.go` (every record is handed its
+call's result), `internal/agent/verifier_run_end_test.go` (the verifier and
+the `[fatal]` line), `internal/httpapi/approval_record_refused_test.go` (the
+record row, the reload's flags and the live event on the real store, for a
+refusal and a failure; a record row left unresolved; records under a reused
+call id) and `internal/store/approval_record_refused_test.go`.
 
 ---
 

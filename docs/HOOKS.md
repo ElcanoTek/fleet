@@ -48,6 +48,12 @@ re-read them).
 `turn_end` does **not** fire on a cancelled or budget-stopped run (the run
 context is already dead, so a sandbox exec cannot run).
 
+A run that ends (a Stop, a time limit, a lost lease, a shutdown) while its
+`user_prompt_submit` hooks run ends cancelled, whatever they decided: the end
+kills the hook's command, and an enforce hook cut short is not a block. It
+used to fail the turn as a hook block ("hook timeout"). See
+[AGENT-RUNTIME.md](AGENT-RUNTIME.md#the-runs-end-is-not-a-steps-failure).
+
 Neither `pre_tool_use` nor `post_tool_use` fires for a tool call fleet does
 not run because its run had already ended when the call came up (a Stop, a
 time limit, a lost lease, a shutdown, or a scheduled run's own `sleep`): the
@@ -127,6 +133,19 @@ Every invocation emits a `hook.decision` observer event (`hook_id`, `event`,
 `tool_name`, `tool_call_id`, `decision`, `reason`, `duration_ms`,
 `error_class`, `enforce`) — visible in the chat SSE stream and the scheduled
 run's captain's-log, the same audit trail as every other governed decision.
+
+`error_class` is empty for a hook that answered, and otherwise names how it
+failed: `exec_error` (the command failed), `timeout` (it ran past its
+`timeout_seconds` plus the 5 s grace), `malformed` (its output was not the
+JSON contract), `marshal` (its payload could not be encoded), `panic`, or
+`run_ended`: the context it ran on ended first, so the run's end cut it
+short, not its own limit. For a `pre_tool_use`, `user_prompt_submit`
+or `turn_end` hook that context is the run's; for a `post_tool_use` hook it is
+the call's settle context, which ends only once the 10 s a call settles in
+after its run has ended are spent. A `run_ended` hook still counts as failed
+(an enforce hook fails closed), but the run's end decides what happens next:
+the call is not run, or the run ends cancelled. Before, such a hook read as a
+`timeout`.
 
 ## What hooks are NOT
 

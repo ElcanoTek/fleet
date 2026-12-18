@@ -70,46 +70,68 @@ func (o *orchestrationState) interactiveGates() []toolGate {
 	return []toolGate{
 		{name: "ceilings", check: func(string, string, string) (bool, string) { return o.checkCeilings() }},
 		{name: "repeated_call", check: func(n, _, in string) (bool, string) { return o.checkRepeatedCall(n, in) }},
-		{name: "email", check: o.checkEmailSafety, admitsSend: true},
-		{name: "bash", check: o.checkBashSafety},
+		{name: "email", record: o.checkEmailSafety, admitsSend: true},
+		{name: "bash", record: o.checkBashSafety},
 		{name: "python", check: func(n, _, in string) (bool, string) { return o.checkPythonSafety(n, in) }},
-		{name: "browser", check: o.checkBrowserSafety},
-		{name: "connector_studio", check: o.checkConnectorStudioSafety},
-		{name: "chat_patrol", check: o.checkChatPatrolSafety},
+		{name: "browser", record: o.checkBrowserSafety},
+		{name: "connector_studio", record: o.checkConnectorStudioSafety},
+		{name: "chat_patrol", record: o.checkChatPatrolSafety},
 		{name: "preview_email", check: o.checkPreviewEmailSafety},
 		{name: "schedule_task", check: o.checkScheduleTaskSafety},
 		{name: "manage_tasks", check: o.checkManageTasksSafety},
-		{name: "suggest_advanced_model", check: func(n, _, in string) (bool, string) { return o.checkSuggestAdvancedSafety(n, in) }},
-		{name: "critical_tool_approval", check: o.checkCriticalToolApproval},
-		{name: "memory_proposal", check: func(n, _, in string) (bool, string) { return o.checkMemoryProposal(n, in) }},
-		{name: "note_proposal", check: func(n, _, in string) (bool, string) { return o.checkNoteProposal(n, in) }},
-		{name: "skill_proposal", check: func(n, _, in string) (bool, string) { return o.checkSkillProposal(n, in) }},
+		{name: "suggest_advanced_model", check: o.checkSuggestAdvancedSafety},
+		{name: "critical_tool_approval", record: o.checkCriticalToolApproval},
+		{name: "memory_proposal", check: o.checkMemoryProposal},
+		{name: "note_proposal", check: o.checkNoteProposal},
+		{name: "skill_proposal", check: o.checkSkillProposal},
 	}
 }
 
-// toolGate is one step of a policy's gate chain. admitsSend marks the gate
+// toolGate is one step of a policy's gate chain: check, or record for a gate
+// whose admission can write a record saying the action ran without asking (a
+// notify-mode record, an Autonomous receipt). record sets *recorded when it
+// wrote one for this call (noteAdmissionRecord). admitsSend marks the gate
 // that lets a send_email through and holds its payload in flight
 // (claimEmailSend): checkEmailSafety in chat, checkCriticalTool in a
 // scheduled run.
 type toolGate struct {
 	name       string
 	check      func(toolName, toolCallID, rawInput string) (bool, string)
+	record     func(toolName, toolCallID, rawInput string, recorded *bool) (bool, string)
 	admitsSend bool
 }
 
-// runGateChain runs gates in order and returns the first refusal. The gates
-// after the send gate are meant never to refuse a send_email (each matches
-// only its own tools; TestGateChains_LaterGatesPassEmailThrough pins it),
-// because the send gate's admission can already have recorded a durable
-// receipt for the send. Should one refuse anyway, the payload the send gate
-// held in flight is handed back, so it cannot refuse an identical retry for
-// the rest of the turn as "already running".
+// run runs the gate on a call: record when the gate has one, check otherwise.
+// recorded is as for record, and may be nil.
+func (g toolGate) run(toolName, toolCallID, rawInput string, recorded *bool) (bool, string) {
+	if g.record != nil {
+		return g.record(toolName, toolCallID, rawInput, recorded)
+	}
+	return g.check(toolName, toolCallID, rawInput)
+}
+
+// runGateChain runs gates in order and returns the first refusal. A gate can
+// admit a call before a later gate refuses it: the send gate holds a
+// send_email's payload in flight, and a gate may write a record saying the
+// action ran without asking (a notify-mode record, an Autonomous receipt from
+// the send, bash, browser, connector_studio, chat_patrol or critical-tool
+// gate). The gates are meant never to refuse a call an earlier gate admitted
+// (each matches only its own tools; TestGateChains_LaterGatesPassEmailThrough
+// pins it for the send). Should one refuse anyway, the admission is undone
+// (releaseGateAdmission): the payload the send gate held in flight is handed
+// back, so it cannot refuse an identical retry for the rest of the turn as
+// "already running", and a record a gate wrote for the call is told it did
+// not run. Each recording gate reports whether it wrote a record for this
+// call, so the chain knows, rather than infers from a count that a parallel
+// call under the same id could move. A refusal the run's end caused (the
+// gate's stage failed because the run ended: noteStageFailure) tells the
+// record so.
 func runGateChain(o *orchestrationState, gates []toolGate, toolName, toolCallID, rawInput string) (bool, string) {
-	admitted := false
+	admitted, recorded := false, false
 	for _, g := range gates {
-		if blocked, msg := g.check(toolName, toolCallID, rawInput); blocked {
-			if admitted {
-				o.releaseAdmittedToolCall(toolName, rawInput)
+		if blocked, msg := g.run(toolName, toolCallID, rawInput, &recorded); blocked {
+			if admitted || recorded {
+				o.releaseGateAdmission(toolName, toolCallID, rawInput, msg, o.stageEndedWithRunNoted(toolCallID), recorded)
 			}
 			return true, msg
 		}
@@ -229,9 +251,9 @@ func (o *orchestrationState) scheduledGates() []toolGate {
 		{name: "ceilings", check: func(string, string, string) (bool, string) { return o.checkCeilings() }},
 		{name: "repeated_call", check: func(n, _, in string) (bool, string) { return o.checkRepeatedCall(n, in) }},
 		{name: "critical_tool", check: o.checkCriticalTool, admitsSend: true},
-		{name: "memory_proposal", check: func(n, _, in string) (bool, string) { return o.checkMemoryProposal(n, in) }},
-		{name: "note_proposal", check: func(n, _, in string) (bool, string) { return o.checkNoteProposal(n, in) }},
-		{name: "skill_proposal", check: func(n, _, in string) (bool, string) { return o.checkSkillProposal(n, in) }},
+		{name: "memory_proposal", check: o.checkMemoryProposal},
+		{name: "note_proposal", check: o.checkNoteProposal},
+		{name: "skill_proposal", check: o.checkSkillProposal},
 	}
 }
 

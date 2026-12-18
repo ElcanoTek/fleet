@@ -1540,7 +1540,13 @@ describe the change first, then approve the card once you agree with it.
 
 Which tools are gated and which merely report is set per deployment, not by the
 assistant, and it is worth knowing which is which for anything that touches a
-system outside the conversation. Your administrator can tell you.
+system outside the conversation. Your administrator can tell you. The card of
+an action that ran without asking and then failed says it failed, not that it
+ran, including when the service it called refused the request. When it cannot
+be known whether such an action took effect (the connection dropped or timed
+out after the request went out, or the service reported an error of its own),
+the card says its outcome is unknown instead: check the other system before
+running it again.
 
 ### Two gentler cards
 
@@ -1961,6 +1967,9 @@ token ceiling, or one a server restart cut off partway, which also carries a
 note saying so. When a turn ends while the assistant is using tools, a call
 already running ends as its tool allows, and the calls it asked for that had
 not started yet are not run: their chips are marked **not run**.
+So are actions Fleet records as run without asking (in Autonomous mode, or ones
+your deployment only reports): the card of one that had not started says **not
+run** (an email's says **Not sent**), not that it ran.
 Typing and sending while a turn is running does not stop it: the assistant
 reads your message at its next step and takes it into account, and the message
 appears in the conversation where it was read. Until then it waits under the

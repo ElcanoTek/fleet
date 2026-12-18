@@ -27,7 +27,7 @@ func TestCheckSkillProposal_StagesPending(t *testing.T) {
 	o.setSkillProposer(fp)
 
 	raw := `{"name":"weekly-pacing","description":"compile the pacing report","body":"1. Pull.","reason":"user asked twice"}`
-	blocked, msg := o.checkSkillProposal("propose_skill", raw)
+	blocked, msg := o.checkSkillProposal("propose_skill", "c1", raw)
 	if !blocked {
 		t.Fatal("expected propose_skill to be intercepted")
 	}
@@ -42,11 +42,11 @@ func TestCheckSkillProposal_StagesPending(t *testing.T) {
 	}
 
 	// Other tools pass through; a missing proposer answers unavailable.
-	if blocked, _ := o.checkSkillProposal("bash", `{}`); blocked {
+	if blocked, _ := o.checkSkillProposal("bash", "c1", `{}`); blocked {
 		t.Fatal("non-propose_skill tool must not be intercepted")
 	}
 	bare := newOrchestrationState(nil)
-	blocked, msg = bare.checkSkillProposal("propose_skill", raw)
+	blocked, msg = bare.checkSkillProposal("propose_skill", "c1", raw)
 	if !blocked || !strings.Contains(msg, "SKILL_PROPOSAL_UNAVAILABLE") {
 		t.Fatalf("unwired proposer should answer unavailable: %v %q", blocked, msg)
 	}

@@ -313,7 +313,7 @@ func TestEmailFraming_RacingIdenticalCallsAdmitOne(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			<-gate
-			if blocked, _ := p.orch.checkEmailSafety(inflightEmailTool, "c-race-"+string(rune('a'+i)), inflightEmailInput); !blocked {
+			if blocked, _ := p.orch.checkEmailSafety(inflightEmailTool, "c-race-"+string(rune('a'+i)), inflightEmailInput, nil); !blocked {
 				admitted.Add(1)
 			}
 		}()
@@ -506,7 +506,7 @@ func TestGateChains_LaterGatesPassEmailThrough(t *testing.T) {
 			}
 			for _, g := range gates[sendGate+1:] {
 				for _, tool := range tools {
-					if blocked, msg := g.check(tool, "c-1", inflightEmailInput); blocked {
+					if blocked, msg := g.run(tool, "c-1", inflightEmailInput, nil); blocked {
 						t.Errorf("%s/%s: gate %q after the send gate refused %s: %q", chainName, sinkName, g.name, tool, msg)
 					}
 				}
@@ -522,7 +522,7 @@ func TestGateChain_LaterRefusalReleasesInFlight(t *testing.T) {
 	p := NewInteractivePolicy(0, 0, &stubApprovalSink{returnID: PreApprovedSentinel}, nil)
 	o := p.orch
 	gates := []toolGate{
-		{name: "email", check: o.checkEmailSafety, admitsSend: true},
+		{name: "email", record: o.checkEmailSafety, admitsSend: true},
 		{name: "refuses", check: func(string, string, string) (bool, string) { return true, "no" }},
 	}
 	if blocked, _ := runGateChain(o, gates, inflightEmailTool, "c-1", inflightEmailInput); !blocked {

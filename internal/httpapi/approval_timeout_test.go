@@ -429,7 +429,7 @@ func TestStage_ConversationAutonomousMode(t *testing.T) {
 		t.Errorf("result_text = %q, want prefix %q", resultText, notifyRecordResultPrefix)
 	}
 	outcomeJSON := `{"ok":true,"result_card":{"outcome":"done","title":"Updated 1 OpenX deal","items":[]}}`
-	a.RecordActionResult("mcp_openx_ox_execute_plan", "call_plan_1", outcomeJSON, true)
+	a.RecordActionResult("mcp_openx_ox_execute_plan", "call_plan_1", `{"plan_id":"p1","deal_ids":["d1"]}`, outcomeJSON, agentcore.ActionSucceeded)
 	if cardEv := eventNamed(sink, "tool.action_record_card"); cardEv == nil || cardEv["result_card"] == nil {
 		t.Errorf("expected tool.action_record_card after RecordActionResult, got %v", cardEv)
 	}

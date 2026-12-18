@@ -142,6 +142,39 @@ describe("the readable approval card", () => {
     ["declined", { resultText: "User declined this action.", status: "rejected" as const }, /^Declined · Update 2 deals$/],
     ["timed out", { resultText: "Approval timed out — auto-denied. The action was not taken.", status: "rejected" as const }, /^Timed out — not applied · Update 2 deals$/],
     ["unknown", { resultText: "outcome lost", status: "execution_unknown" as const }, /^Outcome not recorded · Update 2 deals$/],
+    // A record of a call refused before it ran because its turn ended.
+    [
+      "not run",
+      {
+        resultText: "Approved without asking. Not run: the run ended before this call started, so it did nothing.",
+        status: "failed" as const,
+        notRun: true,
+        recorded: true,
+      },
+      /^Not run · Update 2 deals$/,
+    ],
+    // A record of a call that ran with an outcome that leaves open whether
+    // it took effect.
+    [
+      "recorded, outcome unknown",
+      {
+        resultText: "Ran without asking, outcome unknown: this chat is in Autonomous mode.",
+        status: "execution_unknown" as const,
+        recorded: true,
+      },
+      /^Update 2 deals · ran without asking, outcome unknown$/,
+    ],
+    // A record row declined because the record could not be written.
+    [
+      "recorded, not written",
+      {
+        resultText: "Not run without asking: its record could not be written.",
+        status: "rejected" as const,
+        notRun: true,
+        recorded: true,
+      },
+      /^Not run · Update 2 deals$/,
+    ],
   ])("resolves %s to a one-line outcome with the result below", (_, patch, title) => {
     renderCard({ card, ...patch });
     expect(screen.getByTestId("generic-action-title")).toHaveTextContent(title);

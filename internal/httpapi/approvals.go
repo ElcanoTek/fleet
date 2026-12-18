@@ -138,12 +138,18 @@ type approvalStager struct {
 	// staging turn's id, so the cards one turn stages share it. "" (promote
 	// cards, tests) groups nothing.
 	groupID string
-	// recordIDs maps a notify-mode call's tool_call_id to the record row
-	// RecordAction wrote for it, for a tool in critical_tool_result_cards
-	// whose result then settles the record's outcome card
-	// (RecordActionResult). Guarded by recordMu.
+	// recordIDs maps a recorded call (recordKey: its tool_call_id, tool and
+	// raw input) to the record rows RecordAction (notify mode) or
+	// recordAutonomousAction (Autonomous mode) wrote for it before the call
+	// ran, oldest first. A provider may reuse a call id, so the id alone does
+	// not name the call a result or a refusal is for; agentcore names it the
+	// same way. A record is settled once: by the call's result
+	// (RecordActionResult: a failure, an unknown outcome, or the outcome card
+	// the result of a tool in critical_tool_result_cards carries), or by its
+	// refusal, when the call is refused before it runs (RecordActionRefused).
+	// Guarded by recordMu.
 	recordMu  sync.Mutex
-	recordIDs map[string]string
+	recordIDs map[recordKey][]string
 	// modelAllowed reports whether a lockdown conversation may use a model
 	// (config.LockdownAllows). A suggestion never offers the advanced model to
 	// a lockdown chat whose allow-list excludes it: accepting would pin a slug
@@ -450,9 +456,19 @@ const previewEmailToolName = "preview_email"
 const notifyRecordResultPrefix = store.NotifyRecordResultPrefix
 
 // isNotifyRecordResult reports whether a resolved approval row is a
-// notify-mode record rather than a human decision.
+// notify-mode record (or an Autonomous receipt) rather than a human decision:
+// its text opens with the record prefix (which the outcome-unknown prefix
+// opens with too, store.SetApprovalRecordOutcomeUnknown), or, for a record
+// whose call was refused before it ran, with the refused-record prefix the
+// rewrite keeps in its place (store.SetApprovalRecordRefused); or it is a
+// record row declined because its record could not be written
+// (abandonedRecordText). A prefix is a display marker, not proof: a person's
+// approved call stores the tool's own output, which could open the same way
+// (docs/APPROVAL-CARDS.md).
 func isNotifyRecordResult(resultText string) bool {
-	return strings.HasPrefix(resultText, notifyRecordResultPrefix)
+	return strings.HasPrefix(resultText, notifyRecordResultPrefix) ||
+		strings.HasPrefix(resultText, store.NotifyRecordRefusedPrefix) ||
+		resultText == abandonedRecordText
 }
 
 // maxApprovalTimeoutSeconds bounds a per-conversation approval-timeout override
@@ -581,7 +597,9 @@ func (a *approvalStager) expiryUnixFor(toolName string) int64 {
 //
 // An error here is load-bearing. The caller falls back to a blocking approval
 // when this fails, because the entire justification for running without asking
-// is that the user still finds out.
+// is that the user still finds out (or, when the turn's end failed the write,
+// answers the call as not run). A row created before the failure is never left
+// pending (abandonRecord).
 func (a *approvalStager) RecordAction(toolName, toolCallID, rawInput, undoHint string) error {
 	// A call this conversation requires to be asked is left to Stage, which
 	// applies that rule (agentcore.ErrRecordDeclined).
@@ -606,18 +624,14 @@ func (a *approvalStager) RecordAction(toolName, toolCallID, rawInput, undoHint s
 		result += " " + hint
 	}
 	if err := a.store.ResolveApproval(a.ctx, a.userEmail, approval.ID, "approved", result); err != nil {
+		a.abandonRecord(toolName, approval.ID, err)
 		return err
 	}
-	if toolCallID != "" && agentcore.ApprovalResultCard(toolName) {
-		// The call runs next; its result may carry the record's outcome card
-		// (RecordActionResult, docs/APPROVAL-RESULT-CARDS.md).
-		a.recordMu.Lock()
-		if a.recordIDs == nil {
-			a.recordIDs = map[string]string{}
-		}
-		a.recordIDs[toolCallID] = approval.ID
-		a.recordMu.Unlock()
-	}
+	// The call runs next. Its result settles the record (RecordActionResult:
+	// a failure, an unknown outcome, or the outcome card a result card tool
+	// returns, docs/APPROVAL-RESULT-CARDS.md), and a refusal before it runs
+	// rewrites it (RecordActionRefused).
+	a.trackRecord(recordKey{toolCallID: toolCallID, tool: toolName, rawInput: rawInput}, approval.ID)
 	a.emitUserScoped("tool.action_recorded", map[string]any{
 		"approval_id": approval.ID,
 		"tool":        toolName,
@@ -739,7 +753,13 @@ func (a *approvalStager) LiveApprovalModeNotice(_ context.Context) string {
 	}
 }
 
-func (a *approvalStager) recordAutonomousAction(toolName, toolCallID, rawInput string) error {
+// recordAutonomousAction writes an Autonomous receipt for a call: a row
+// resolved approved, saying it ran without asking. rawInput is the input the
+// row stores and summarizes (an email's materialized, with content_file
+// inlined and attachment paths made absolute); callInput is the input the
+// model wrote, which the call's result and refusal come back with, so the
+// receipt is tracked by it (trackRecord).
+func (a *approvalStager) recordAutonomousAction(toolName, toolCallID, callInput, rawInput string) error {
 	if a.store == nil {
 		return errors.New("approval store is not configured")
 	}
@@ -763,16 +783,12 @@ func (a *approvalStager) recordAutonomousAction(toolName, toolCallID, rawInput s
 		result += " " + hint
 	}
 	if err := a.store.ResolveApproval(a.ctx, a.userEmail, approval.ID, "approved", result); err != nil {
+		a.abandonRecord(toolName, approval.ID, err)
 		return err
 	}
-	if toolCallID != "" && agentcore.ApprovalResultCard(toolName) {
-		a.recordMu.Lock()
-		if a.recordIDs == nil {
-			a.recordIDs = map[string]string{}
-		}
-		a.recordIDs[toolCallID] = approval.ID
-		a.recordMu.Unlock()
-	}
+	// Settled like a notify-mode record (RecordAction), by the call's own
+	// input: the one its result and refusal name it by.
+	a.trackRecord(recordKey{toolCallID: toolCallID, tool: toolName, rawInput: callInput}, approval.ID)
 	payload := withApprovalCard(map[string]any{
 		"approval_id": approval.ID,
 		"tool":        toolName,
@@ -1113,7 +1129,25 @@ func (a *approvalStager) materializeEmailArguments(toolName, rawInput string) (s
 	return rewritten, nil
 }
 
-func (a *approvalStager) tryPreResolveAfterMaterialize(toolName, toolCallID, rawInput string) (string, bool) {
+// logAutonomousRecordFailure logs an Autonomous receipt that could not be
+// written. The stager writes on the turn's context, so a turn that ended
+// while it wrote fails the write: that is the turn's end, not a failed
+// record, and is logged at info. The blocking card the caller falls back to
+// fails on the same context, and the gate answers the call as not run.
+func (a *approvalStager) logAutonomousRecordFailure(msg, toolName string, err error) {
+	log := logging.From(a.ctx)
+	if a.ctx.Err() != nil {
+		log.Info(msg+": the turn ended while it wrote", "tool", safe.LogSafe(toolName), "conv_id", safe.LogSafe(a.conversationID), "err", err)
+		return
+	}
+	log.Warn(msg, "tool", safe.LogSafe(toolName), "conv_id", safe.LogSafe(a.conversationID), "err", err)
+}
+
+// tryPreResolveAfterMaterialize lets a call through without a card where the
+// conversation's mode allows it. rawInput is the input after materializing
+// (an email's file arguments inlined); callInput is the call's own, which an
+// Autonomous receipt is tracked by (recordAutonomousAction).
+func (a *approvalStager) tryPreResolveAfterMaterialize(toolName, toolCallID, callInput, rawInput string) (string, bool) {
 	if handlerOnlyApproval(toolName) {
 		return "", false
 	}
@@ -1131,8 +1165,8 @@ func (a *approvalStager) tryPreResolveAfterMaterialize(toolName, toolCallID, raw
 			return "", false
 		}
 		if a.isAutonomous() {
-			if err := a.recordAutonomousAction(toolName, toolCallID, rawInput); err != nil {
-				logging.From(a.ctx).Warn("autonomous-mode email record failed; falling back to a blocking approval card", "tool", safe.LogSafe(toolName), "conv_id", safe.LogSafe(a.conversationID), "err", err)
+			if err := a.recordAutonomousAction(toolName, toolCallID, callInput, rawInput); err != nil {
+				a.logAutonomousRecordFailure("autonomous-mode email record failed; falling back to a blocking approval card", toolName, err)
 				return "", false
 			}
 			a.emitUserScoped("tool.auto_resolved", map[string]any{
@@ -1184,8 +1218,8 @@ func (a *approvalStager) tryPreResolveAfterMaterialize(toolName, toolCallID, raw
 		!agentcore.AutonomousBlocked(toolName) &&
 		!agentcore.IsAutonomousHardBlocked(toolName, rawInput) &&
 		!a.isDynamicRemoteServerTool(toolName) {
-		if err := a.recordAutonomousAction(toolName, toolCallID, rawInput); err != nil {
-			logging.From(a.ctx).Warn("autonomous-mode record failed; falling back to a blocking approval card", "tool", safe.LogSafe(toolName), "conv_id", safe.LogSafe(a.conversationID), "err", err)
+		if err := a.recordAutonomousAction(toolName, toolCallID, callInput, rawInput); err != nil {
+			a.logAutonomousRecordFailure("autonomous-mode record failed; falling back to a blocking approval card", toolName, err)
 			return "", false
 		}
 		a.emitUserScoped("tool.auto_resolved", map[string]any{
@@ -1338,6 +1372,10 @@ func (a *approvalStager) stage(toolName, toolCallID, rawInput string, critical b
 	if sentinel, ok := a.tryAutoApproveInTest(toolName); ok {
 		return sentinel, nil
 	}
+	// The input the model wrote: the call's result and refusal come back with
+	// it, so an Autonomous receipt is tracked by it, whatever is rewritten
+	// below for the card and the row.
+	callInput := rawInput
 	// An email is materialized and checked before anything decides it: the
 	// user's session deny or approve, and the self-addressed owner email
 	// below. Each then reads the body and attachment paths the card would
@@ -1361,7 +1399,7 @@ func (a *approvalStager) stage(toolName, toolCallID, rawInput string, critical b
 	if sentinel, ok := a.tryPreResolveSession(toolName, rawInput); ok {
 		return sentinel, nil
 	}
-	if sentinel, ok := a.tryPreResolveAfterMaterialize(toolName, toolCallID, rawInput); ok {
+	if sentinel, ok := a.tryPreResolveAfterMaterialize(toolName, toolCallID, callInput, rawInput); ok {
 		return sentinel, nil
 	}
 
@@ -2686,12 +2724,30 @@ const approvalExecutingSentinel = store.ApprovalExecutingSentinel
 // resolved approval row. status remains consent; these flags tell the
 // client whether the attempt succeeded, failed, is still running, or was
 // never recorded (legacy rows). The TUI matches executing and
-// execution_unknown by these exact keys.
+// execution_unknown by these exact keys. A declined row has none, but one:
+// a record row fleet declined because its record could not be written
+// (abandonRecord, abandonedRecordText) was not run, and no person declined
+// it, so it carries not_run.
 func approvalOutcomeFlags(a *store.Approval) map[string]any {
-	if a == nil || a.Status != "approved" {
+	if a == nil {
+		return nil
+	}
+	if a.Status == "rejected" && a.ResultText == abandonedRecordText {
+		return map[string]any{"not_run": true}
+	}
+	if a.Status != "approved" {
 		return nil
 	}
 	if a.IsErr.Valid {
+		// A call the run's end refused before it ran: a record's text is the
+		// refused-record prefix and agentcore.NotRunRefusal
+		// (RecordActionRefused), or the unwritten-record refusal (abandonRecord).
+		// not_run tells a client to say the action was not run, as the
+		// call's own result is flagged in the transcript. Matched exactly: the
+		// tail of a tool's own output is not fleet's to read as one.
+		if a.IsErr.Bool && notRunResultTexts[a.ResultText] {
+			return map[string]any{"is_err": true, "not_run": true}
+		}
 		return map[string]any{"is_err": a.IsErr.Bool}
 	}
 	if a.ToolName == tools.SuggestAdvancedModelToolName {
@@ -2705,12 +2761,26 @@ func approvalOutcomeFlags(a *store.Approval) map[string]any {
 	if a.ResultText == approvalExecutingSentinel {
 		return map[string]any{"executing": true}
 	}
-	if isNotifyRecordResult(a.ResultText) {
+	if isNotifyRecordResult(a.ResultText) && !strings.HasPrefix(a.ResultText, store.NotifyRecordUnknownPrefix) {
 		// Pre-migration notify records have no IsErr but the prefix proves
 		// RecordAction observed a successful run. Do not relabel them unknown.
+		// A record whose call returned an unknown outcome has none either,
+		// and says so in its prefix (store.SetApprovalRecordOutcomeUnknown).
 		return map[string]any{"is_err": false}
 	}
 	return map[string]any{"execution_unknown": true}
+}
+
+// notRunResultTexts are the result texts of an approved row whose call was not
+// run (approvalOutcomeFlags' not_run): agentcore.NotRunRefusal itself, and the
+// texts a record is rewritten to when its call was not run: the run's end, a
+// panic in fleet's checks before it ran (RecordActionRefused), and a record
+// that could not be written (abandonRecord).
+var notRunResultTexts = map[string]bool{
+	agentcore.NotRunRefusal:                                     true,
+	store.RefusedRecordText(agentcore.NotRunRefusal):            true,
+	store.RefusedRecordText(agentcore.NotRunCheckFailedRefusal): true,
+	store.RefusedRecordText(unwrittenRecordRefusal):             true,
 }
 
 func (s *Server) approvalOutcomeFlags(a *store.Approval) map[string]any {

@@ -495,6 +495,9 @@ func Run(ctx context.Context, mode Mode, cfg RunConfig, deps Deps) (result Resul
 	// The orchestration state's enforcement lines carry this run's
 	// correlation ids, so a retry of the same task is told apart by run_id.
 	usageOrch.setLogger(logging.From(ctx))
+	// The gates tell a stage the run's end cut short from a stage that failed
+	// by this run's context (noteStageFailure).
+	usageOrch.setRunContext(ctx)
 	// Fail before the first provider/tool side effect if a direct caller or a
 	// legacy database row bypassed the enqueue-time schema gate.
 	if err := validateDeclaredOutputSchema(cfg.OutputSchema); err != nil {
@@ -533,7 +536,7 @@ func Run(ctx context.Context, mode Mode, cfg RunConfig, deps Deps) (result Resul
 	// before the first provider call. The system prefix is deliberately excluded
 	// to preserve the prompt-cache contract and because it is operator-trusted.
 	if err := screenSeedMessages(ctx, messages); err != nil {
-		return Result{}, err
+		return runStartFailed(label, err)
 	}
 
 	// Lifecycle hooks (#788): one per-run engine, nil (zero-overhead no-op) when
@@ -542,7 +545,7 @@ func Run(ctx context.Context, mode Mode, cfg RunConfig, deps Deps) (result Resul
 	hooks := newHookEngine(mode, deps.Executor, deps.Observer, label)
 	messages, err = applyUserPromptSubmitHooks(ctx, hooks, messages)
 	if err != nil {
-		return Result{}, err
+		return runStartFailed(label, err)
 	}
 	messages = appendRunTailMessages(ctx, cfg, messages)
 	eng.markRunLocalMessages(messages[seedLen:]...)
@@ -939,14 +942,30 @@ func Run(ctx context.Context, mode Mode, cfg RunConfig, deps Deps) (result Resul
 		eng.markRunLocalMessages(messages[beforeEnforceLen:]...)
 	}
 
-	// Round-cap exhaustion is a hard error, but the rounds it burned are paid
-	// for: return the accumulated transcript + usage ALONGSIDE the error (the
-	// same partial-result-with-error contract as the ErrCommittedSideEffects
-	// path above) instead of an empty Result that dropped up to 20 rounds of
-	// billed work from every layer above (#1125). The scheduled driver — the
-	// only mode that can reach this cap — keys off ErrMaxEnforcementRounds to
-	// persist that carried transcript into the session log, marked as
-	// round-cap-truncated, before it returns the error (#1271).
+	return roundCapResult(ctx, sink, usageOrch, label, activeModel, swappedToFallback)
+}
+
+// roundCapResult is Run's end once every enforcement round's finish was
+// refused.
+//
+// Round-cap exhaustion is a hard error, but the rounds it burned are paid
+// for: return the accumulated transcript + usage ALONGSIDE the error (the
+// same partial-result-with-error contract as the ErrCommittedSideEffects
+// path in streamErrorResult) instead of an empty Result that dropped up to
+// 20 rounds of billed work from every layer above (#1125). The scheduled
+// driver — the only mode that can reach this cap — keys off
+// ErrMaxEnforcementRounds to persist that carried transcript into the session
+// log, marked as round-cap-truncated, before it returns the error (#1271).
+//
+// A run whose context ended is cancelled instead, as at the top of every
+// other round: the last round's finish gate was cut short by the run's end (a
+// verifier stopped mid-judgement refuses the finish), and that refusal is not
+// a round the run used up.
+func roundCapResult(ctx context.Context, sink *streamSink, usageOrch *orchestrationState, label string, activeModel fantasy.LanguageModel, swappedToFallback bool) (Result, error) {
+	if ctx.Err() != nil {
+		//nolint:nilerr // deliberate: a cancel is a clean stop — partial transcript, no error.
+		return cancelledResult(sink, usageOrch, label, activeModel, swappedToFallback, maxEnforcementRounds), nil
+	}
 	res := cancelledResult(sink, usageOrch, label, activeModel, swappedToFallback, maxEnforcementRounds)
 	res.Cancelled = false
 	return withAuditVerdict(res, usageOrch), fmt.Errorf("%w (%d) exceeded without task completion", ErrMaxEnforcementRounds, maxEnforcementRounds)
@@ -1160,6 +1179,37 @@ func newRunEngine(ctx context.Context, cfg RunConfig, deps Deps, logSession *Log
 		eng.fallbackModel = fallbackModels[0]
 	}
 	return eng
+}
+
+// errRunEnded is what a step before the run's first model call returns when
+// the run's context ended while it ran, so that what the end cut short is not
+// read as that step's own failure: the ingress guardrail's detector
+// (screenSeedMessages) and the user_prompt_submit hooks
+// (applyUserPromptSubmitHooks). Run never returns it: it returns
+// cancelledBeforeStart instead (runStartFailed).
+var errRunEnded = errors.New("the run ended")
+
+// runStartFailed is Run's return for a step before the first model call that
+// refused to start the run: the cancel, with no error, when the run's end is
+// what stopped it (errRunEnded), and the step's own error otherwise (a
+// guardrail block, a hook block).
+func runStartFailed(label string, err error) (Result, error) {
+	if errors.Is(err, errRunEnded) {
+		return cancelledBeforeStart(label), nil
+	}
+	return Result{}, err
+}
+
+// cancelledBeforeStart is the Result of a run whose context ended before its
+// first model call: a Stop, a time limit, a lost lease, a shutdown. It is the
+// cancel every other end of the run returns (cancelledResult), with nothing to
+// carry: no model call was made and no tool ran. Run returns it with a nil
+// error, as it returns every cancel, so the interactive driver ends the turn
+// as stopped (turn.cancelled) and the scheduled driver reports ErrRunCancelled,
+// whose stop, interrupt or wall-timeout attribution the runner writes; and
+// stampRunUsage fills in its usage and model.
+func cancelledBeforeStart(label string) Result {
+	return Result{Label: label, Cancelled: true}
 }
 
 // cancelledResult builds the partial Result returned when the run's ctx was

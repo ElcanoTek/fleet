@@ -69,6 +69,9 @@ var capabilityForEvent = map[string]SSECapability{
 	// A notify record's outcome card (docs/APPROVAL-RESULT-CARDS.md) is card
 	// data: a client that cannot render approval cards does not get it.
 	"tool.action_record_card": CapApprovalCards,
+	// A record whose call failed, returned an unknown outcome, or was refused
+	// before it ran: the card's new outcome.
+	"tool.action_record_settled": CapApprovalCards,
 }
 
 const (

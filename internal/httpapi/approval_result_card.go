@@ -25,6 +25,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/ElcanoTek/fleet/internal/agentcore"
@@ -404,21 +405,175 @@ func storeApprovalResultCard(ctx context.Context, st chatStore, user, approvalID
 	return card
 }
 
-// RecordActionResult implements agentcore.ActionResultRecorder: the call a
-// notify-mode record announced has returned. For a tool in
-// critical_tool_result_cards whose call succeeded, the outcome card its result
-// carries is stored on the record and pushed to the live card as
-// tool.action_record_card. Anything else changes nothing: the record stays as
-// RecordAction wrote it.
-func (a *approvalStager) RecordActionResult(toolName, toolCallID, resultText string, succeeded bool) {
+// recordKey names a recorded call as agentcore does (ActionResultRecorder,
+// ActionRefusalRecorder): its tool_call_id, tool and raw input. A provider may
+// reuse a call id from one step to the next, so the id alone could pair a
+// result or a refusal with the record of an earlier call.
+type recordKey struct {
+	toolCallID, tool, rawInput string
+}
+
+// The stager settles the records it writes: the loop finds these optional
+// interfaces on it by assertion, so a signature that drifts from agentcore's
+// would leave every record saying it ran. The compiler checks them here.
+var (
+	_ agentcore.ActionResultRecorder  = (*approvalStager)(nil)
+	_ agentcore.ActionRefusalRecorder = (*approvalStager)(nil)
+)
+
+// trackRecord remembers the record row a notify-mode record or an Autonomous
+// receipt wrote for a call, before the call runs, so its result or its
+// refusal can settle it (recordIDs).
+func (a *approvalStager) trackRecord(call recordKey, approvalID string) {
 	a.recordMu.Lock()
-	approvalID := a.recordIDs[toolCallID]
-	delete(a.recordIDs, toolCallID)
-	a.recordMu.Unlock()
-	if approvalID == "" || !succeeded {
+	defer a.recordMu.Unlock()
+	if a.recordIDs == nil {
+		a.recordIDs = map[recordKey][]string{}
+	}
+	a.recordIDs[call] = append(a.recordIDs[call], approvalID)
+}
+
+// takeRecord returns, once, the oldest record row tracked for call that is
+// not settled yet, or "". Two rows under one key are the same call repeated
+// whole, and say the same.
+func (a *approvalStager) takeRecord(call recordKey) string {
+	a.recordMu.Lock()
+	defer a.recordMu.Unlock()
+	ids := a.recordIDs[call]
+	if len(ids) == 0 {
+		return ""
+	}
+	if len(ids) == 1 {
+		delete(a.recordIDs, call)
+	} else {
+		a.recordIDs[call] = ids[1:]
+	}
+	return ids[0]
+}
+
+// recordWriteTimeout bounds a write that settles a record after its call
+// (recordWriteContext). The write can run after the turn has ended, so a slow
+// database can hold a stopped turn's end for up to this long per record: the
+// bound is what keeps a record that is owed from holding it any longer.
+const recordWriteTimeout = 10 * time.Second
+
+// recordWriteContext is the context a write that settles a record runs on:
+// the stager's values without its cancellation, within recordWriteTimeout.
+// The stager's context is the turn's, and the record is owed whether or not
+// the turn is still running: a call that was running when its turn was
+// stopped has run, and its result belongs on its record; a call the turn's
+// end refused is the record to correct; and a record row the turn's end left
+// pending is not left for anyone to approve (abandonRecord). On the turn's own
+// context those writes failed once the turn had ended, which logged a false
+// store error and left the record saying the action ran.
+func (a *approvalStager) recordWriteContext() (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(a.ctx), recordWriteTimeout)
+}
+
+// abandonedRecordText is the result of a record row whose record could not be
+// written: the row was created, but resolving it as the record failed, and it
+// was declined (abandonRecord). The web recognizes it to say the action was
+// not run, rather than that a person declined it.
+const abandonedRecordText = "Not run without asking: its record could not be written."
+
+// unwrittenRecordRefusal is the refusal a record row is rewritten with when
+// its record reported a failed write that had in fact committed, while the
+// turn still ran (abandonRecord). The call does not run from that record.
+const unwrittenRecordRefusal = "Not run: its record could not be written."
+
+// abandonRecord settles a record row that RecordAction or
+// recordAutonomousAction created but could not resolve as the record (err):
+// the turn's end, or a store error, failed the write. Left as it was, the row
+// would be a pending card the person could approve, which would run the
+// action, until the expiry sweep. The call itself does not run from it: the
+// caller answers it as not run, or stages the card it must ask with. So the
+// row is declined (abandonedRecordText), on a context the turn's end does not
+// cancel. Its card was never shown live, so no event is sent; a reload shows
+// it as not run.
+//
+// A write can fail after it committed: the turn's end can cancel it while its
+// commit is answered. The row is then approved, with the record text, and the
+// decline finds nothing pending. It is rewritten as a record whose call was
+// not run (store.SetApprovalRecordRefused), with agentcore.NotRunRefusal when
+// the turn has ended and unwrittenRecordRefusal otherwise, so it does not
+// say the action ran.
+//
+// The gate that recorded the call holds the turn's orchestration lock while
+// this runs (agentcore.ActionRecorder), so these two writes, which share one
+// recordWriteTimeout, hold the turn's other gates for as long as they take.
+func (a *approvalStager) abandonRecord(toolName, approvalID string, err error) {
+	ctx, cancel := a.recordWriteContext()
+	defer cancel()
+	rerr := a.store.ResolveApproval(ctx, a.userEmail, approvalID, "rejected", abandonedRecordText)
+	if rerr == nil {
 		return
 	}
-	card := storeApprovalResultCard(a.ctx, a.store, a.userEmail, approvalID, toolName, withoutRetry(resultText))
+	refusal := unwrittenRecordRefusal
+	if a.ctx.Err() != nil {
+		refusal = agentcore.NotRunRefusal
+	}
+	stored, serr := a.store.SetApprovalRecordRefused(ctx, a.userEmail, approvalID, refusal)
+	if serr == nil && stored {
+		return
+	}
+	logging.From(ctx).Warn("approval record: the row of an unwritten record could not be settled",
+		"tool", safe.LogSafe(toolName), "err", redactedForLog(err), "decline_err", redactedForLog(rerr),
+		"rewrite_err", redactedForLog(serr), "rewritten", stored)
+}
+
+// RecordActionResult implements agentcore.ActionResultRecorder: the call a
+// notify-mode record (or an Autonomous receipt) announced has returned, and
+// outcome is how the policy reads its result.
+//
+//   - A call that failed (agentcore.ActionFailed, a failure in its payload
+//     included): the record keeps its text (the action did run without
+//     asking) and becomes a failed outcome (is_err), so it no longer reads as
+//     a success to any client.
+//   - A call whose outcome is unknown (agentcore.ActionOutcomeUnknown): the
+//     record says so (store.SetApprovalRecordOutcomeUnknown), its outcome not
+//     recorded, so a client shows neither a success nor a failure, which
+//     would invite running it again.
+//   - A call that succeeded, of a tool in critical_tool_result_cards: the
+//     outcome card its result carries is stored on the record and pushed to
+//     the live card as tool.action_record_card.
+//
+// The live card is told a failure or an unknown outcome
+// (tool.action_record_settled). Anything else changes nothing: the record
+// stays as RecordAction wrote it.
+func (a *approvalStager) RecordActionResult(toolName, toolCallID, rawInput, resultText string, outcome agentcore.ActionOutcome) {
+	approvalID := a.takeRecord(recordKey{toolCallID: toolCallID, tool: toolName, rawInput: rawInput})
+	if approvalID == "" {
+		return
+	}
+	ctx, cancel := a.recordWriteContext()
+	defer cancel()
+	switch outcome {
+	case agentcore.ActionFailed:
+		stored, err := a.store.SetApprovalRecordFailed(ctx, a.userEmail, approvalID)
+		if !a.recordSettled(ctx, "failure", toolName, stored, err) {
+			return
+		}
+		a.emitUserScoped("tool.action_record_settled", map[string]any{
+			"approval_id": approvalID,
+			"tool":        toolName,
+			"is_err":      true,
+		})
+		return
+	case agentcore.ActionOutcomeUnknown:
+		text, stored, err := a.store.SetApprovalRecordOutcomeUnknown(ctx, a.userEmail, approvalID)
+		if !a.recordSettled(ctx, "unknown outcome", toolName, stored, err) {
+			return
+		}
+		a.emitUserScoped("tool.action_record_settled", map[string]any{
+			"approval_id":       approvalID,
+			"tool":              toolName,
+			"execution_unknown": true,
+			"result_text":       text,
+		})
+		return
+	case agentcore.ActionSucceeded:
+	}
+	card := storeApprovalResultCard(ctx, a.store, a.userEmail, approvalID, toolName, withoutRetry(resultText))
 	if card == nil {
 		return
 	}
@@ -427,6 +582,70 @@ func (a *approvalStager) RecordActionResult(toolName, toolCallID, resultText str
 		"tool":        toolName,
 		"result_card": card,
 	})
+}
+
+// RecordActionRefused implements agentcore.ActionRefusalRecorder: a call this
+// stager recorded before it ran, as a notify-mode record (RecordAction) or an
+// Autonomous receipt (recordAutonomousAction), was refused before it ran. Both
+// records said the action ran without asking, the approval row approved with
+// the record text and the live card "ran without asking" (an email's "Email
+// sent ✓"), and they kept saying it. The record now holds the refusal the
+// model read, as a failed outcome (is_err), under the refused-record prefix
+// that keeps it a record (store.RefusedRecordText), and the live card is told
+// (tool.action_record_settled). When the run's end refused the call
+// (runEnded) the refusal is agentcore.NotRunRefusal, and when fleet's own
+// checks of it panicked before it ran it is agentcore.NotRunCheckFailedRefusal:
+// both mark the row not run for every reader (notRunResultTexts,
+// approvalOutcomeFlags) and set not_run on the event, so the card says the
+// action was not run rather than that it failed. Any other refusal (the tool's
+// argument check, the turn journal, a later gate) reads as the failure it is.
+// A call this stager recorded nothing for changes nothing.
+//
+// The row keeps status approved: that is the consent the mode gave, and the
+// outcome flags, not the status, say what happened (approvalOutcomeFlags).
+// Nothing is appended to the conversation's history: the refusal is the
+// call's result in its own turn already.
+func (a *approvalStager) RecordActionRefused(toolName, toolCallID, rawInput, refusal string, runEnded bool) {
+	approvalID := a.takeRecord(recordKey{toolCallID: toolCallID, tool: toolName, rawInput: rawInput})
+	if approvalID == "" {
+		return
+	}
+	text := strings.TrimSpace(refusal)
+	if runEnded || text == "" {
+		text = agentcore.NotRunRefusal
+	}
+	ctx, cancel := a.recordWriteContext()
+	defer cancel()
+	stored, err := a.store.SetApprovalRecordRefused(ctx, a.userEmail, approvalID, text)
+	if !a.recordSettled(ctx, "refusal", toolName, stored, err) {
+		return
+	}
+	payload := map[string]any{
+		"approval_id": approvalID,
+		"tool":        toolName,
+		"result_text": store.RefusedRecordText(text),
+		"is_err":      true,
+	}
+	if notRunResultTexts[store.RefusedRecordText(text)] {
+		payload["not_run"] = true
+	}
+	a.emitUserScoped("tool.action_record_settled", payload)
+}
+
+// recordSettled logs a write that did not settle a record (what names it) and
+// reports whether it did.
+func (a *approvalStager) recordSettled(ctx context.Context, what, toolName string, stored bool, err error) bool {
+	if err != nil {
+		logging.From(ctx).Error("approval record: "+what+" not stored", "tool", safe.LogSafe(toolName), "err", redactedForLog(err))
+		return false
+	}
+	if !stored {
+		// The row is no longer the record this stager wrote (a result card
+		// already settled it, or it was removed).
+		logging.From(ctx).Warn("approval record: "+what+" not stored; the row is no longer a record", "tool", safe.LogSafe(toolName))
+		return false
+	}
+	return true
 }
 
 // withoutRetry returns a notify call's result with its card's `retry` left

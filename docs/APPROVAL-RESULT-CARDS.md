@@ -184,34 +184,132 @@ redaction first). The outcome is recorded either way.
 
 ### Notify records
 
-A notify-mode record (#1153) is written before its call runs, so it has no
-result yet. For a member of `critical_tool_result_cards`:
+A notify-mode record (#1153), like an Autonomous receipt, is written before
+its call runs, so it has no result yet:
 
-- `checkCriticalToolApproval` remembers the recorded call (tool, input, call
-  id).
-- When the loop records the call's result (`InteractivePolicy.RecordToolResult`,
-  on the same governed, unbounded text), it hands that result to the stager
-  once (`agentcore.ActionResultRecorder.RecordActionResult`).
-- The stager stores the card on the record row (an approved row, `is_err`
-  false, with the record text) and pushes it to the open card as
+- The gate that wrote the record remembers the recorded call (tool, input,
+  call id), for every record, whether or not the tool is in
+  `critical_tool_result_cards`.
+- When the call returns, the framing hands its result (the same governed,
+  unbounded text the policy records) to the stager once, by its call id, tool
+  and input (`recordPolicyToolResult`, `handOverRecordResult`,
+  `agentcore.ActionResultRecorder.RecordActionResult`), with the policy's own
+  reading of it (`agentcore.ActionOutcome`, `classifyActionResult`: the
+  reading `recordToolResult` accounts the call by). A provider may reuse a
+  call id from one step to the next, so a record is named by all three, by
+  the gates and by the stager alike, the input being the one the model wrote
+  (an Autonomous email receipt stores its arguments with `content_file`
+  inlined, but is tracked by the call's own): a result settles the record of
+  its own call and no other, even when another recorded call has the same
+  tool and input. Two records under one name are the same call repeated
+  whole, and settle oldest first. The hand-over is deferred around the
+  policy's own record, so a panic there still settles the record once.
+- For a member of `critical_tool_result_cards` whose call succeeded, the
+  stager stores the card on the record row (an approved row, `is_err` false,
+  with the record text) and pushes it to the open card as
   `tool.action_record_card {approval_id, tool, result_card}`. That event is
   under the `approval_cards` SSE capability, so a client that opted out of
   approval cards does not get it.
-- A failed call, an unknown call id, or a transport without the interface
-  changes nothing.
+- A call that failed (any recorded tool) settles its record as failed
+  instead (`SetApprovalRecordFailed`: `is_err` true, the record text kept,
+  since the action did run without asking), so API and terminal clients no
+  longer read a success from its outcome flags, and the open card is told
+  (`tool.action_record_settled {approval_id, tool, is_err}`, same
+  capability). Failed includes a clean answer whose payload reports a
+  failure: `{"success": false}` or a top-level `"error"` (#716), or an email
+  provider's non-2xx `status_code` (#1714). The card says "{action} ·
+  failed", still a record (📓) but with the danger border, so the failure is
+  seen; an email's says **Send failed**.
+- A call whose outcome is unknown is not marked failed, which would invite a
+  retry that could act twice: a transport failure after the request may have
+  gone out ("Error calling <tool>: …", not "(not sent)" or "(refused by the
+  server)"), a provider `status_code` of 500 or above, an unknown-outcome
+  marker such as a timeout, or a contained panic (`callOutcomeUnknown`, the
+  rule the send guard uses for "may have been sent"). An email tool's markers
+  are read anywhere in its result, as the send guard reads them. For any
+  other tool, a bundle server's unknown-outcome code
+  (`<prefix>_outcome_unknown`, `<prefix>_ambiguous_transport`) is read
+  anywhere in the result, whichever field carries it (`error`, `error_code`,
+  `blockers`, a message), and so is what a create's result says when the
+  record may exist (`ambiguousCreateOutcome`). The timeout and
+  dropped-connection words are read anywhere too, but only where a word ends:
+  a code ending with one (`upstream_timeout`) or a message saying one
+  ("Gateway Timeout") is unknown, while a field that starts with one
+  (`timeout_seconds` in an argument error) is a plain failure. The stager
+  writes `SetApprovalRecordOutcomeUnknown`: `is_err` NULL, the outcome not
+  recorded, and the text's leading "Ran without asking" becomes "Ran without
+  asking, outcome unknown", the rest (why it ran without asking, the undo
+  hint) kept, since it may well have run. The prefix is what tells the row from a
+  record written before `is_err` existed, which reloads as a success. The
+  row's outcome flags say `execution_unknown`, the open card is told
+  (`tool.action_record_settled {approval_id, tool, execution_unknown,
+  result_text}`), and the card says "{action} · ran without asking, outcome
+  unknown" (an email's **Email may have been sent**): no ✓, and not
+  "failed".
+- A result for a call the stager recorded nothing for, or a transport
+  without the interface, changes nothing.
 - A record never offers **Retry failed**. A notify tool runs without an
   approval, so a retry of it would run straight away rather than wait for a
   new approval. The stager leaves the card's `retry` out, the read path
   refuses to serve a record card that has one, and the web hides the button on
   a record (Codex P1 on #1722).
-- The result hook carries no call id, so a result is matched by tool and
-  input. If two recorded calls share both (parallel identical calls can finish
-  in either order), neither gets a card, so a card never lands on the wrong
-  record.
 
 The record then reads "Campaign ID ELC07375 allocated · ran without asking".
 It keeps its record line and has its raw arguments (an idempotency hash, for
 example) under **Details**.
+
+A recorded call can also be refused after its record was written and before
+it runs: its run ended first, its own argument check refused it, the turn
+journal could not record its intent, a later gate refused it, or one of
+fleet's own checks of it panicked (`NotRunCheckFailedRefusal`: the model
+reads the contained panic, and the record says the call was not run, not
+that its outcome is unknown). It never
+returns a result, so no card is coming. The gates tell the stager instead
+(`agentcore.ActionRefusalRecorder.RecordActionRefused`, by call id, tool and
+input), for every record (notify-mode and Autonomous receipts, result-card
+tools or not), and drop the remembered call. The stager rewrites the row once
+(`SetApprovalRecordRefused`; only a row that is still an unsettled record)
+on a context the turn's end does not cancel: `is_err` true, and as its
+result `"Approved without asking. "` followed by the refusal the model read.
+The record's undo hint goes, since nothing ran to undo. The approvals table
+has no mode column, so that prefix is what keeps the row a record: a reload
+tags a row `recorded` by either prefix (`isNotifyRecordResult`), not as a
+person's decision (a display marker, not proof: docs/APPROVAL-CARDS.md). The
+stager pushes `tool.action_record_settled {approval_id, tool, result_text,
+is_err, not_run?}` under the same `approval_cards` capability. The card keeps
+its record's 📓. It says "{action} · not run" (or **Not sent** for an email),
+muted, when the call was not run (the run's end, or a panic in fleet's
+checks), and "{action} · failed", with the danger border, for any other
+refusal; a reload reads the same from the row's outcome flags (`not_run`
+when its result is exactly the refused-record prefix and one of fleet's
+not-run texts). Writing the outcome card of a call that did run is also done
+on a context the turn's end does not cancel, so a call that was running when
+its turn was stopped still gets its card. Each settling write is bounded at
+10 seconds (`recordWriteTimeout`), which is how long a slow database can hold
+a stopped turn's end per record.
+
+A record whose row was created but could not be resolved as the record (the
+turn ended between the two writes, or the store failed) is not left as a
+pending card someone could approve: the stager declines it, on the same
+context, with "Not run without asking: its record could not be written."
+(`abandonRecord`). The call does not run from it; it is answered as not run,
+or stages the card it must ask with. A reload tags that declined row
+`recorded` and flags it `not_run` (the one declined row with an outcome
+flag), so the web and API clients read it as not run:
+"{action} · not run" (**Not sent**, **Command not run**), never a person's
+"cancelled" or "declined". The web also matches the exact text, for a
+payload without the flag; `testdata/contracts/approval-record-outcomes.json`
+pins every record outcome the reload reports to the web's reading of it
+(`TestApprovalRecordOutcomesContract` and its web twin). A write can also
+fail after it committed (the turn's end cancels it while its commit is
+answered): the decline then finds nothing pending, and the row, approved and
+saying it ran, is rewritten like a refused record, with the not-run text
+when the turn has ended and "Not run: its record could not be written."
+while it still runs, both flagged `not_run`. The decline and that rewrite
+share one 10-second bound. The gate that recorded the call holds the turn's
+orchestration lock while these writes run (as it does while any card is
+staged), so a slow database holds the turn's other gates for up to that
+bound, after the failed write's own time.
 
 ### The completed card (web: `ApprovalResultCard.tsx`)
 

@@ -14,6 +14,21 @@ export const NOT_RUN_TEXTS: readonly string[] = [
   "Not run: the run ended before this call started, so it did nothing.",
 ];
 
+/**
+ * The result text of a record row fleet declined because the record could not
+ * be written (httpapi's abandonedRecordText): the action was not run, and no
+ * person declined it. The server flags the row (`not_run` on a rejected row);
+ * the text is only the fallback for a payload without the flag, matched
+ * exactly. testdata/contracts/approval-record-outcomes.json pins it to the Go
+ * text (TestApprovalRecordOutcomesContract).
+ */
+export const UNWRITTEN_RECORD_TEXT = "Not run without asking: its record could not be written.";
+
+/** Whether a declined approval row is a record that was not run: flagged `not_run`, or with UNWRITTEN_RECORD_TEXT. */
+export function isUnwrittenRecord(status: string, notRun: boolean | undefined, text: string | undefined): boolean {
+  return status === "rejected" && (notRun === true || text === UNWRITTEN_RECORD_TEXT);
+}
+
 /** Whether a tool result is fleet's not-run result: an error flagged not run, or one with its exact text. */
 export function isNotRunResult(isError: boolean, notRun: boolean | undefined, text: string | undefined): boolean {
   if (!isError) return false;

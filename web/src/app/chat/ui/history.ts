@@ -2,6 +2,7 @@ import { localizeError } from "@/app/lib/i18n/errors";
 import { formatFixed } from "@/app/lib/i18n";
 import { t as tr } from "@/app/lib/i18n";
 import { joinTextSegments } from "./textSegments";
+import { isNotRunResult, isUnwrittenRecord } from "@/app/shared/lib/notRun";
 
 // Pure functions shared with chat-experience.tsx — extracted so they can be
 // unit-tested under vitest without pulling in React.
@@ -474,6 +475,16 @@ export type Approval = {
    */
   recorded?: boolean;
   /**
+   * True when the call this card records was not run: the gates let it through
+   * (a notify-mode record, or Autonomous mode's receipt), and then its turn
+   * ended before it started (status "failed", the not-run text as
+   * resultText), or its record could not be written and fleet declined the
+   * row (status "rejected"). The card says "not run" instead of "failed" or
+   * "cancelled". The server flags it (`not_run`); notRun.ts's text fallbacks
+   * cover a payload without the flag.
+   */
+  notRun?: boolean;
+  /**
    * The staged tool_call's id. Reload uses it to re-attach the card to the
    * message holding that call, so the transcript keeps its live shape.
    */
@@ -751,6 +762,7 @@ export function hydrateResolvedApproval(p: {
   mcp_account?: string;
   tool_call_id?: string;
   recorded?: boolean;
+  not_run?: boolean;
   card?: unknown;
   card_sha256?: unknown;
   result_card?: unknown;
@@ -765,6 +777,7 @@ export function hydrateResolvedApproval(p: {
   stopped?: boolean;
 }): Approval {
   const executing = p.executing === true;
+  const status: ApprovalStatus = executing ? "pending" : (approvalStatusFromOutcome(p) ?? "pending");
   return {
     narrowed: parseApprovalNarrowed(p.narrowed),
     privateChoice: parsePrivateChoice(p.private_choice),
@@ -781,9 +794,13 @@ export function hydrateResolvedApproval(p: {
     id: p.approval_id,
     tool: p.tool,
     summary: p.summary,
-    status: executing ? "pending" : (approvalStatusFromOutcome(p) ?? "pending"),
+    status,
     resultText: p.result_text,
     recorded: p.recorded,
+    notRun:
+      isNotRunResult(status === "failed", p.not_run, p.result_text) ||
+      isUnwrittenRecord(status, p.not_run, p.result_text) ||
+      undefined,
     mcpServer: p.mcp_server,
     mcpAccount: p.mcp_account,
     toolCallId: p.tool_call_id,
