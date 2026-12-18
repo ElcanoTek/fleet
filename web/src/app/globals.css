@@ -4232,7 +4232,7 @@ tr.sla-row-fail {
 .select-wrap::after {
   content: "";
   position: absolute;
-  right: 0.7rem;
+  inset-inline-end: 0.7rem;
   top: 50%;
   width: 0.5rem;
   height: 0.5rem;

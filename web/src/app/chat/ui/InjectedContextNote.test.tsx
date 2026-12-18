@@ -68,4 +68,11 @@ describe("InjectedContextNote", () => {
       ),
     ).toBeInTheDocument();
   });
+
+  it("uses logical text alignment and dir=auto on verbatim context for RTL layouts", () => {
+    const { container } = render(<InjectedContextNote text={SHARED_LIBRARY_BLOCK} />);
+    const toggle = screen.getByRole("button", { name: /Context fleet added/ });
+    expect(toggle).toHaveClass("text-start");
+    expect(container.querySelector("pre")).toHaveAttribute("dir", "auto");
+  });
 });

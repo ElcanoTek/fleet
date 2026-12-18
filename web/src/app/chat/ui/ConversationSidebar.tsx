@@ -1007,7 +1007,7 @@ export function ConversationSidebar({
               data-rail-row=""
               title={teamShared ? `${project.name} · ${teamSharedLabel}` : project.name}
               className={[
-                "flex min-h-[var(--rail-row-h)] min-w-0 flex-1 items-center gap-2 rounded-[var(--radius-md)] pl-[0.3rem] pr-2.5 text-left text-[length:var(--rail-row-text)] leading-tight transition-colors focus-visible:outline-none focus-visible:shadow-[var(--focus-ring)] any-pointer-coarse:min-h-11",
+                "flex min-h-[var(--rail-row-h)] min-w-0 flex-1 items-center gap-2 rounded-[var(--radius-md)] ps-[0.3rem] pe-2.5 text-start text-[length:var(--rail-row-text)] leading-tight transition-colors focus-visible:outline-none focus-visible:shadow-[var(--focus-ring)] any-pointer-coarse:min-h-11",
                 ROW_CLEAR_FOR_ACTIONS,
                 active || dropReady
                   ? "font-medium text-[var(--color-text-primary)]"
@@ -1021,13 +1021,13 @@ export function ConversationSidebar({
                 // aria-label, which swallows any label nested inside it. The
                 // audience text lives in the sr-only sibling just below,
                 // where a screen reader actually reaches it.
-                <span className={`ml-auto inline-flex shrink-0 ${STATUS_YIELDS_TO_ACTIONS}`}>
+                <span className={`ms-auto inline-flex shrink-0 ${STATUS_YIELDS_TO_ACTIONS}`}>
                   <TeamGlyph className="size-3.5 text-[var(--color-link)]" />
                 </span>
               ) : null}
             </button>
             {teamShared ? <span className="sr-only">{teamSharedLabel}</span> : null}
-            <div className="absolute inset-y-0 right-1 flex items-center">
+            <div className="absolute inset-y-0 end-1 flex items-center">
               {projectKebab(project, {
                 onOpen: () => expandProject(project.id),
                 onReorder:
@@ -1042,7 +1042,7 @@ export function ConversationSidebar({
           </div>
         )}
         {expanded ? (
-          <div className="ml-[1.15rem] border-l border-[var(--color-border)] pl-1.5">
+          <div className="ms-[1.15rem] border-s border-[var(--color-border)] ps-1.5">
             {chats.length === 0 ? (
               <p className="m-0 flex min-h-[var(--rail-row-h)] flex-wrap items-center gap-x-1 px-2 py-1 text-[0.8rem] leading-[1.4] text-[var(--color-text-muted)]">
                 {/* Three empty states, because "empty" means different things
@@ -1058,7 +1058,7 @@ export function ConversationSidebar({
                         "Open {0} — {1} chats shared by your team",
                         [project.name, emptyState.count],
                       )}
-                      className="rounded text-left text-[var(--color-link)] transition hover:text-[var(--color-text-primary)] focus-visible:outline-none focus-visible:shadow-[var(--focus-ring)]"
+                      className="rounded text-start text-[var(--color-link)] transition hover:text-[var(--color-text-primary)] focus-visible:outline-none focus-visible:shadow-[var(--focus-ring)]"
                       onClick={openHome}
                     >
                       {tCount(emptyState.count, "1 shared by your team", "{0} shared by your team", [formatNumber(emptyState.count)])}{" "}
@@ -1162,7 +1162,7 @@ export function ConversationSidebar({
         ) : (
         <button
           type="button"
-          className="flex min-h-[var(--rail-row-h)] w-full items-center gap-2.5 rounded-[var(--radius-md)] px-2.5 text-left text-[length:var(--rail-row-text)] text-[var(--color-text-muted)] transition hover:bg-[var(--rail-hover)] hover:text-[var(--color-text-primary)] focus-visible:outline-none focus-visible:shadow-[var(--focus-ring)] any-pointer-coarse:min-h-11"
+          className="flex min-h-[var(--rail-row-h)] w-full items-center gap-2.5 rounded-[var(--radius-md)] px-2.5 text-start text-[length:var(--rail-row-text)] text-[var(--color-text-muted)] transition hover:bg-[var(--rail-hover)] hover:text-[var(--color-text-primary)] focus-visible:outline-none focus-visible:shadow-[var(--focus-ring)] any-pointer-coarse:min-h-11"
           onClick={onCreateProject}
         >
           <Icon name="plus" className="size-[1.05rem] shrink-0" />
@@ -1201,7 +1201,7 @@ export function ConversationSidebar({
       <button
         type="button"
         data-rail-row=""
-        className="flex min-h-[var(--rail-row-h)] w-full min-w-0 items-center rounded-[var(--radius-md)] pl-2.5 pr-20 text-left text-[length:var(--rail-row-text)] text-[var(--color-text-muted)] transition hover:text-[var(--color-text-secondary)] focus-visible:outline-none focus-visible:shadow-[var(--focus-ring)] any-pointer-coarse:min-h-11 any-pointer-coarse:pr-28"
+        className="flex min-h-[var(--rail-row-h)] w-full min-w-0 items-center rounded-[var(--radius-md)] ps-2.5 pe-20 text-start text-[length:var(--rail-row-text)] text-[var(--color-text-muted)] transition hover:text-[var(--color-text-secondary)] focus-visible:outline-none focus-visible:shadow-[var(--focus-ring)] any-pointer-coarse:min-h-11 any-pointer-coarse:pe-28"
         onClick={() => {
           setSidebarOpen(false);
           void loadConversation(conversation.id);
@@ -1212,7 +1212,7 @@ export function ConversationSidebar({
         </span>
       </button>
       {readOnly ? null : (
-        <div className={`absolute inset-y-0 right-1 flex items-center gap-1 transition any-pointer-coarse:gap-4 ${ROW_ACTIONS_REVEAL}`}>
+        <div className={`absolute inset-y-0 end-1 flex items-center gap-1 transition any-pointer-coarse:gap-4 ${ROW_ACTIONS_REVEAL}`}>
           <button
             type="button"
             aria-label={tr("Unarchive {0}", [conversation.title])}
@@ -1307,7 +1307,7 @@ export function ConversationSidebar({
           {filterLabels.map((l) => (
             <span
               key={l}
-              className="inline-flex items-center gap-1 rounded-[var(--radius-pill)] border border-[var(--color-border)] bg-[var(--color-overlay-soft)] py-0.5 pl-2 pr-1 text-[0.78rem] text-[var(--color-text-primary)]"
+              className="inline-flex items-center gap-1 rounded-[var(--radius-pill)] border border-[var(--color-border)] bg-[var(--color-overlay-soft)] py-0.5 ps-2 pe-1 text-[0.78rem] text-[var(--color-text-primary)]"
             >
               <span className="text-[var(--color-text-muted)]">{tr("Label:")}</span> {l}
               <button
@@ -1755,7 +1755,7 @@ export function ConversationSidebar({
                 type="button"
                 data-testid="search-result"
                 data-rail-row=""
-                className="block w-full rounded-[var(--radius-md)] px-2.5 py-1.5 text-left transition hover:bg-[var(--rail-hover)] focus-visible:outline-none focus-visible:shadow-[var(--focus-ring)] any-pointer-coarse:min-h-11"
+                className="block w-full rounded-[var(--radius-md)] px-2.5 py-1.5 text-start transition hover:bg-[var(--rail-hover)] focus-visible:outline-none focus-visible:shadow-[var(--focus-ring)] any-pointer-coarse:min-h-11"
                 onClick={() => {
                   setSidebarOpen(false);
                   openMessageHit(r);
@@ -1859,7 +1859,7 @@ export function ConversationSidebar({
       <div className={["relative flex min-w-0 flex-1 items-center", railCollapsed ? "sm:hidden" : ""].join(" ")}>
         <Icon
           name="search"
-          className="pointer-events-none absolute left-[0.65rem] size-[0.95rem] text-[var(--color-text-muted)]"
+          className="pointer-events-none absolute start-[0.65rem] size-[0.95rem] text-[var(--color-text-muted)]"
         />
         <input
           ref={searchRef}
@@ -1873,22 +1873,22 @@ export function ConversationSidebar({
           aria-label={tr("Search")}
           aria-keyshortcuts={searchShortcut.startsWith("⌘") ? "Meta+K" : "Control+K"}
           data-testid="search-input"
-          className="search-input-no-native-clear h-9 w-full rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-overlay-soft)] pl-[2.1rem] pr-8 text-[0.875rem] text-[var(--color-text-primary)] outline-none placeholder:text-[var(--color-text-muted)] focus-visible:border-[var(--color-border-strong)] focus-visible:shadow-[var(--focus-ring)] any-pointer-coarse:h-11"
+          className="search-input-no-native-clear h-9 w-full rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-overlay-soft)] ps-[2.1rem] pe-8 text-[0.875rem] text-[var(--color-text-primary)] outline-none placeholder:text-[var(--color-text-muted)] focus-visible:border-[var(--color-border-strong)] focus-visible:shadow-[var(--focus-ring)] any-pointer-coarse:h-11"
         />
         {sidebarQuery ? (
           <button
             type="button"
             aria-label={tr("Clear search")}
-            className="absolute right-[0.4rem] inline-flex size-6 items-center justify-center rounded-[var(--radius-pill)] text-[var(--color-text-muted)] transition before:absolute before:left-1/2 before:top-1/2 before:size-8 before:-translate-x-1/2 before:-translate-y-1/2 before:content-[''] hover:bg-[var(--rail-hover)] hover:text-[var(--color-text-primary)] focus-visible:outline-none focus-visible:shadow-[var(--focus-ring)]"
+            className="absolute end-[0.4rem] inline-flex size-6 items-center justify-center rounded-[var(--radius-pill)] text-[var(--color-text-muted)] transition before:absolute before:left-1/2 before:top-1/2 before:size-8 before:-translate-x-1/2 before:-translate-y-1/2 before:content-[''] hover:bg-[var(--rail-hover)] hover:text-[var(--color-text-primary)] focus-visible:outline-none focus-visible:shadow-[var(--focus-ring)]"
             onClick={() => setSidebarQuery("")}
           >
             <Icon name="close" className="size-[0.8rem]" />
           </button>
         ) : searchFocused ? null : (
           // The shortcut, where a keyboard is likely: a keycap inside the
-          // field's right edge. Decorative (the field's aria-keyshortcuts
+          // field's inline-end edge. Decorative (the field's aria-keyshortcuts
           // says it to a screen reader).
-          <Kbd aria-hidden="true" className="pointer-events-none absolute right-2 any-pointer-coarse:hidden">
+          <Kbd aria-hidden="true" className="pointer-events-none absolute end-2 any-pointer-coarse:hidden">
             {searchShortcut}
           </Kbd>
         )}

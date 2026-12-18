@@ -67,4 +67,22 @@ describe("SettingsSearch", () => {
     fireEvent.keyDown(input, { key: "Escape" });
     expect(screen.queryByTestId("settings-search-results")).toBeNull();
   });
+
+  it("uses logical inline start/end classes for RTL layout mirroring", () => {
+    const { container } = render(<SettingsSearch />);
+    const input = screen.getByTestId("settings-search-input");
+    expect(input).toHaveClass("ps-9", "pe-14");
+
+    const searchIcon = container.querySelector("svg");
+    expect(searchIcon).toHaveClass("start-3");
+
+    const trailingBadgeWrapper = input.nextElementSibling;
+    expect(trailingBadgeWrapper).toHaveClass("end-2");
+
+    fireEvent.change(input, { target: { value: "theme" } });
+    const list = screen.getByTestId("settings-search-results");
+    expect(list).toHaveClass("inset-x-0");
+    const firstOption = list.querySelector('[role="option"]');
+    expect(firstOption).toHaveClass("text-start");
+  });
 });

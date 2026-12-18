@@ -200,7 +200,7 @@ export function ReadOnlyTranscript({
                   bubble the snapshot carried, so the team viewer's Copy hands
                   over the owner's text as written rather than a paraphrase of
                   it. The file is unreachable either way. */}
-              <div className="contents" data-assistant-reply-body="">
+              <div dir="auto" className="contents" data-assistant-reply-body="">
                 {renderAssistant(rewrite(b.text))}
               </div>
               {actions ? (
@@ -226,6 +226,7 @@ function ReadOnlyUserTextBubble({ text }: { text: string }) {
     <div className="max-w-[85%]">
       <div
         id={bubbleId}
+        dir="auto"
         data-testid="readonly-user-bubble"
         className="user-bubble whitespace-pre-wrap [overflow-wrap:anywhere] rounded-[1rem] bg-[var(--chat-bubble-user)] px-4 py-2.5 text-[0.9375rem] leading-[1.55] text-[var(--color-text-primary)]"
       >

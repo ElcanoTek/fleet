@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { NativeSelect, NativeSelectOption } from "./native-select";
 
 describe("NativeSelect", () => {
-  it("defaults to full width with right chevron padding", () => {
+  it("defaults to full width with logical inline-end chevron padding", () => {
     render(
       <NativeSelect aria-label="Default select" defaultValue="a">
         <NativeSelectOption value="a">Alpha</NativeSelectOption>
@@ -13,8 +13,10 @@ describe("NativeSelect", () => {
 
     const select = screen.getByRole("combobox", { name: "Default select" });
     const wrapper = select.closest('[data-slot="native-select-wrapper"]');
-    expect(select).toHaveClass("w-full", "pl-3", "pr-8", "data-[size=sm]:pr-7");
+    const icon = wrapper?.querySelector('[data-slot="native-select-icon"]');
+    expect(select).toHaveClass("w-full", "ps-3", "pe-8", "data-[size=sm]:pe-7");
     expect(wrapper).toHaveClass("w-full", "has-[>select:not(.w-full)]:w-fit");
+    expect(icon).toHaveClass("end-2.5");
   });
 
   it("drops w-full when w-auto is passed so inline toolbars shrink-wrap", () => {
@@ -30,12 +32,12 @@ describe("NativeSelect", () => {
     );
 
     const select = screen.getByRole("combobox", { name: "Toolbar select" });
-    expect(select).toHaveClass("filter-select", "w-auto", "pr-8", "data-[size=sm]:pr-7");
+    expect(select).toHaveClass("filter-select", "w-auto", "pe-8", "data-[size=sm]:pe-7");
     expect(select).not.toHaveClass("w-full");
     expect(select).toHaveAttribute("data-size", "sm");
   });
 
-  it("retains right chevron gutter when callers pass shorthand px-* or p-* classes", () => {
+  it("retains inline-end chevron gutter when callers pass shorthand px-* or p-* classes", () => {
     render(
       <NativeSelect
         aria-label="Dense select"
@@ -47,40 +49,40 @@ describe("NativeSelect", () => {
     );
 
     const select = screen.getByRole("combobox", { name: "Dense select" });
-    expect(select).toHaveClass("pr-8", "data-[size=sm]:pr-7");
+    expect(select).toHaveClass("pe-8", "data-[size=sm]:pe-7");
   });
 
-  it("allows callers to override right padding explicitly with physical pr-* on default and sm sizes while preserving pr-8 for logical pe-*", () => {
+  it("allows callers to override inline-end padding explicitly with logical pe-* on default and sm sizes while preserving pe-8 for physical pr-*", () => {
     render(
       <>
-        <NativeSelect aria-label="Custom right gutter" className="pr-10" defaultValue="a">
+        <NativeSelect aria-label="Custom end gutter" className="pe-10" defaultValue="a">
           <NativeSelectOption value="a">Alpha</NativeSelectOption>
         </NativeSelect>
         <NativeSelect
-          aria-label="Small custom right gutter"
+          aria-label="Small custom end gutter"
           size="sm"
-          className="pr-10"
+          className="pe-10"
           defaultValue="a"
         >
           <NativeSelectOption value="a">Alpha</NativeSelectOption>
         </NativeSelect>
-        <NativeSelect aria-label="Logical end padding" className="pe-9" defaultValue="a">
+        <NativeSelect aria-label="Physical right padding" className="pr-9" defaultValue="a">
           <NativeSelectOption value="a">Alpha</NativeSelectOption>
         </NativeSelect>
       </>,
     );
 
-    const select = screen.getByRole("combobox", { name: "Custom right gutter" });
-    expect(select).toHaveClass("pr-10");
-    expect(select).not.toHaveClass("pr-8");
-    expect(select).not.toHaveClass("data-[size=sm]:pr-7");
+    const select = screen.getByRole("combobox", { name: "Custom end gutter" });
+    expect(select).toHaveClass("pe-10");
+    expect(select).not.toHaveClass("pe-8");
+    expect(select).not.toHaveClass("data-[size=sm]:pe-7");
 
-    const smSelect = screen.getByRole("combobox", { name: "Small custom right gutter" });
-    expect(smSelect).toHaveClass("pr-10");
-    expect(smSelect).not.toHaveClass("pr-8");
-    expect(smSelect).not.toHaveClass("data-[size=sm]:pr-7");
+    const smSelect = screen.getByRole("combobox", { name: "Small custom end gutter" });
+    expect(smSelect).toHaveClass("pe-10");
+    expect(smSelect).not.toHaveClass("pe-8");
+    expect(smSelect).not.toHaveClass("data-[size=sm]:pe-7");
 
-    const peSelect = screen.getByRole("combobox", { name: "Logical end padding" });
-    expect(peSelect).toHaveClass("pe-9", "pr-8");
+    const prSelect = screen.getByRole("combobox", { name: "Physical right padding" });
+    expect(prSelect).toHaveClass("pr-9", "pe-8");
   });
 });

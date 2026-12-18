@@ -709,9 +709,9 @@ function ProvidersAdmin() {
                         context_window: draft.id ? draft.context_window : "",
                       })
                     }
-                    // pr overrides the base px and needs `!` under Tailwind
+                    // pe overrides the base px and needs `!` under Tailwind
                     // v4's fixed utility ordering.
-                    className={`${SETTINGS_INPUT} appearance-none pr-8!`}
+                    className={`${SETTINGS_INPUT} appearance-none pe-8!`}
                   >
                     {Object.entries(PROVIDER_TYPES).map(([value, t]) => (
                       <option key={value} value={value}>

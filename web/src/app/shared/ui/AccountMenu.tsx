@@ -128,7 +128,7 @@ export function AccountMenu({
         data-testid="account-menu-button"
         onClick={() => setOpen((o) => !o)}
         className={[
-          "flex w-full items-center gap-2.5 rounded-[var(--radius-md)] px-2 py-2 text-left transition",
+          "flex w-full items-center gap-2.5 rounded-[var(--radius-md)] px-2 py-2 text-start transition",
           "text-[var(--color-text-secondary)] hover:bg-[var(--rail-hover)] hover:text-[var(--color-text-primary)]",
           open ? "bg-[var(--rail-active)] text-[var(--color-text-primary)]" : "",
           (current || analyticsCurrent || guidesCurrent) && !open ? "account-current" : "",

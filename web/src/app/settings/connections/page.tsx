@@ -430,7 +430,7 @@ function ToggleForMe({
 // SETTINGS_INPUT + overrides: Tailwind v4 orders same-property utilities by
 // value, so appended min-h/w/py/text-size "overrides" would lose to the base.
 const COMPACT_SELECT =
-  "min-h-[1.9rem] w-auto appearance-none rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-overlay-soft)] py-[0.15rem] pl-[0.6rem] pr-[1.9rem] text-[0.75rem] text-[var(--color-text-primary)] outline-none focus-visible:border-[var(--color-border-strong)] focus-visible:shadow-[var(--focus-ring)]";
+  "min-h-[1.9rem] w-auto appearance-none rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-overlay-soft)] py-[0.15rem] ps-[0.6rem] pe-[1.9rem] text-[0.75rem] text-[var(--color-text-primary)] outline-none focus-visible:border-[var(--color-border-strong)] focus-visible:shadow-[var(--focus-ring)]";
 
 // BundledCard — one operator-bundled connector (.conn-card): availability
 // toggle, optional default credential-account seat, and the explicit-pref

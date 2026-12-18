@@ -45,10 +45,10 @@ export function InjectedContextNote({ text }: { text: string | undefined }) {
   if (!text || !text.trim()) return null;
 
   return (
-    <div className="mt-1.5 w-full rounded-[var(--radius-lg)] border border-dashed border-[var(--color-border)] bg-[color-mix(in_srgb,var(--color-overlay-soft)_68%,transparent)] px-3 py-1.5 text-left text-[0.78rem] leading-[1.55] text-[var(--color-text-secondary)] sm:text-[0.82rem]">
+    <div className="mt-1.5 w-full rounded-[var(--radius-lg)] border border-dashed border-[var(--color-border)] bg-[color-mix(in_srgb,var(--color-overlay-soft)_68%,transparent)] px-3 py-1.5 text-start text-[0.78rem] leading-[1.55] text-[var(--color-text-secondary)] sm:text-[0.82rem]">
       <button
         type="button"
-        className="flex min-h-6 w-full items-center justify-between gap-3 text-left"
+        className="flex min-h-6 w-full items-center justify-between gap-3 text-start"
         onClick={() => setExpanded((v) => !v)}
         aria-expanded={expanded}
         aria-controls={panelId}
@@ -71,7 +71,10 @@ export function InjectedContextNote({ text }: { text: string | undefined }) {
         <p className="mt-2 text-[0.7rem] text-[var(--color-text-muted)]">
         {rich("fleet appended this to the message before the model read it — attached-file and workspace listings, the shared file library, and any expanded {0} / {1} references. Shown verbatim, as the model received it.", <code className="font-mono">@file</code>, <code className="font-mono">@url</code>)}
       </p>
-        <pre className="mt-2 max-h-72 overflow-auto whitespace-pre-wrap break-words border-t border-[var(--color-border)] pt-2 font-mono text-[0.7rem] leading-[1.5] text-[var(--color-text-secondary)]">
+        <pre
+          dir="auto"
+          className="mt-2 max-h-72 overflow-auto whitespace-pre-wrap break-words border-t border-[var(--color-border)] pt-2 font-mono text-[0.7rem] leading-[1.5] text-[var(--color-text-secondary)]"
+        >
           {text.trim()}
         </pre>
       </div>
