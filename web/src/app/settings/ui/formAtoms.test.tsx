@@ -1,6 +1,6 @@
-import { afterEach, describe, expect, it } from "vitest";
-import { cleanup, render, screen } from "@testing-library/react";
-import { FormActions, MissingFieldsHint, useFocusOnOpen } from "./atoms";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { FormActions, InlineConfirmButton, MissingFieldsHint, useFocusOnOpen } from "./atoms";
 
 afterEach(cleanup);
 
@@ -76,5 +76,21 @@ describe("FormActions", () => {
     expect(group).not.toHaveClass("flex-wrap");
     const footer = group?.parentElement;
     expect(Array.from(footer?.children ?? [])).toEqual([document.getElementById("m"), group]);
+  });
+});
+
+describe("InlineConfirmButton", () => {
+  it("disarms on Escape and uses it; disarmed, it leaves Escape alone", () => {
+    const onConfirm = vi.fn();
+    render(<InlineConfirmButton label="Delete" onConfirm={onConfirm} />);
+    const button = screen.getByRole("button", { name: "Delete" });
+    fireEvent.click(button);
+    expect(button).toHaveTextContent("Confirm delete");
+    // fireEvent returns false for a key something marked used: a layer
+    // beside the page (the Customize panel) stays for the next Escape.
+    expect(fireEvent.keyDown(button, { key: "Escape" })).toBe(false);
+    expect(button).toHaveTextContent("Delete");
+    expect(fireEvent.keyDown(button, { key: "Escape" })).toBe(true);
+    expect(onConfirm).not.toHaveBeenCalled();
   });
 });

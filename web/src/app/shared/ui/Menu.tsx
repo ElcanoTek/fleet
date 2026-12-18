@@ -284,6 +284,42 @@ export function Menu({
     return () => observer.disconnect();
   }, [open, anchorRef, placement]);
 
+  // Closing with the focus inside, the menu hands it back to its button, as
+  // its Escape does. An item that closes the menu (most do) leaves the page
+  // with it, and the focus fell to <body>: a dialog or panel the item opened
+  // then took <body> for its opener, and closing, handed the focus back to
+  // nowhere, so the next Tab started at the top of the page. Now the button
+  // has it when that layer opens (this runs in the commit, before the layer's
+  // own effects), so the layer returns it there. An item that moves the focus
+  // itself (a rename field, the composer) still does, a moment later.
+  //
+  // focusedItemRef: the item (of the menu or its flyout) that has the focus,
+  // or null once the focus has moved anywhere else.
+  const focusedItemRef = useRef<Element | null>(null);
+  useEffect(() => {
+    if (!open) return;
+    const onFocusIn = (e: FocusEvent) => {
+      const at = e.target instanceof Element ? e.target : null;
+      const inside = at !== null && Boolean(menuRef.current?.contains(at) || flyoutRef.current?.contains(at));
+      focusedItemRef.current = inside ? at : null;
+    };
+    document.addEventListener("focusin", onFocusIn);
+    return () => document.removeEventListener("focusin", onFocusIn);
+  }, [open]);
+  useLayoutEffect(() => {
+    if (!open) return;
+    const anchor = anchorRef.current;
+    return () => {
+      const item = focusedItemRef.current;
+      focusedItemRef.current = null;
+      if (!item) return;
+      // Gone with the menu (the menu closed: its surfaces left the page
+      // first), or about to go (the menu itself is unmounting).
+      const at = document.activeElement;
+      if (at === null || at === document.body || at === item) anchor?.focus({ preventScroll: true });
+    };
+  }, [open, anchorRef]);
+
   // Focus the first item on open.
   useEffect(() => {
     if (!open) return;

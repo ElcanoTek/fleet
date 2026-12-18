@@ -1,6 +1,9 @@
+import { readFileSync, readdirSync, statSync } from "node:fs";
+import { join, relative } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { renderHook, cleanup, act } from "@testing-library/react";
 import { useLayoutEffect } from "react";
+import { jsxOpeningTags, propValue } from "@/test/jsxTags";
 import {
   matchesShortcut,
   useKeyboardShortcuts,
@@ -157,6 +160,43 @@ describe("useKeyboardShortcuts", () => {
     input.remove();
   });
 
+  it("runs no shortcut for a key something nearer the focus has already used", () => {
+    // What Radix does when Escape closes a menu, popover or panel, and what an
+    // inline editor does when Escape cancels it: preventDefault, then the key
+    // goes on to window. Chat's Escape shortcuts (close the sidebar, leave
+    // dashboard view) must not close a second layer with it.
+    const escape = vi.fn();
+    const when = vi.fn(() => true);
+    renderHook(() =>
+      useKeyboardShortcuts([{ key: "Escape", allowInInput: true, when, handler: escape }]),
+    );
+    const layer = document.createElement("div");
+    layer.setAttribute("role", "dialog");
+    document.body.appendChild(layer);
+    // A layer that used the key: it says so, and goes away.
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || !layer.isConnected) return;
+      event.preventDefault();
+      layer.remove();
+    };
+    document.addEventListener("keydown", closeOnEscape, true);
+    try {
+      act(() => {
+        layer.dispatchEvent(keyEvent({ key: "Escape" }));
+      });
+      expect(escape).not.toHaveBeenCalled();
+      expect(when).not.toHaveBeenCalled();
+      // The next Escape, with no layer left to use it, is the shortcut's.
+      act(() => {
+        document.body.dispatchEvent(keyEvent({ key: "Escape" }));
+      });
+      expect(escape).toHaveBeenCalledTimes(1);
+    } finally {
+      document.removeEventListener("keydown", closeOnEscape, true);
+      layer.remove();
+    }
+  });
+
   it("only fires the first matching shortcut when several would match", () => {
     const first = vi.fn();
     const second = vi.fn();
@@ -219,5 +259,42 @@ describe("useKeyboardShortcuts", () => {
       window.dispatchEvent(keyEvent({ key: "?" }, document.body));
     });
     expect(handler).not.toHaveBeenCalled();
+  });
+});
+
+// A key used before it reaches the window runs no shortcut, so a control that
+// uses a shortcut's key for itself takes it from the shortcut. cmdk's menus
+// use Ctrl+N/P/J/K to move their highlight (its "vim bindings"), and
+// Ctrl+K is search, from anywhere: each cmdk menu in the app turns them off.
+describe("cmdk menus leave the shortcuts' keys alone", () => {
+  const SRC = join(import.meta.dirname ?? __dirname, "..", "..", "..");
+  function sources(dir: string): string[] {
+    return readdirSync(dir).flatMap((name) => {
+      const path = join(dir, name);
+      if (statSync(path).isDirectory()) return sources(path);
+      return /\.tsx$/.test(name) && !/\.test\.tsx$/.test(name) ? [path] : [];
+    });
+  }
+
+  // Every <Command>, the app's own and the one inside Flag's <CommandDialog>
+  // (components/ui/command.tsx), so a <CommandDialog> turns them off too.
+  function menus() {
+    return [join(SRC, "app"), join(SRC, "components")].flatMap(sources).flatMap((path) => {
+      const text = readFileSync(path, "utf8");
+      if (!/from "@\/components\/ui\/command"|from "cmdk"/.test(text)) return [];
+      return jsxOpeningTags(text)
+        .filter((t) => t.name === "Command")
+        .map((t) => ({ at: `${relative(SRC, path)}:${t.line}`, off: propValue(t.text, "vimBindings") === "false" }));
+    });
+  }
+
+  it("has every <Command> turn off cmdk's Ctrl+N/P/J/K", () => {
+    const found = menus();
+    // The scan finds the Customize panel's two pickers and <CommandDialog>'s
+    // menu, so it is reading the code.
+    const files = found.map((m) => m.at.replace(/:\d+$/, ""));
+    expect(files.filter((f) => f === "app/shared/sidebar/SidebarEditor.tsx")).toHaveLength(2);
+    expect(files).toContain("components/ui/command.tsx");
+    expect(found.filter((m) => !m.off).map((m) => m.at)).toEqual([]);
   });
 });

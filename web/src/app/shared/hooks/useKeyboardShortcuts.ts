@@ -13,7 +13,15 @@ import { useEffect, useLayoutEffect, useRef } from "react";
 //     <select>, or a contentEditable element, only modifier-qualified shortcuts
 //     (mod/ctrl/meta/alt) fire — bare-letter shortcuts (`?`, `j`, `k`) are
 //     suppressed so they land in the field as text. The composer's own
-//     Enter / Shift+Enter handling lives on the textarea and is untouched.
+//     Enter / Shift+Enter handling lives on the textarea and is untouched;
+//   - never runs a shortcut for a key something else has already used
+//     (`event.defaultPrevented`). The listener is on window, in the bubble
+//     phase, so it hears a key last: after the menu, popover, panel or dialog
+//     on top has closed itself on Escape (Radix and the house layers say so
+//     with preventDefault), and after an inline editor has cancelled. One
+//     Escape closes one layer (docs/WEB-UI-RULES.md, "Keyboard and focus"):
+//     without this, chat's own Escape shortcuts closed the sidebar, or left
+//     dashboard view, behind the panel that had just closed.
 //
 // The hook owns nothing visual; it only invokes the handlers the caller
 // supplies. The companion `KeyboardShortcutsOverlay` renders the same list as a
@@ -110,6 +118,7 @@ export function matchesShortcut(event: KeyboardEvent, shortcut: KeyboardShortcut
  * Registers `shortcuts` on a single window keydown listener. The first matching
  * shortcut wins; its handler runs after `preventDefault()` so the browser
  * default (e.g. ⌘K's address-bar focus) is suppressed for handled keys only.
+ * A key that arrives already default-prevented runs none of them.
  *
  * The list is read through a ref so callers can pass a freshly-built array each
  * render (the common case — handlers close over component state) without
@@ -132,6 +141,10 @@ export function useKeyboardShortcuts(shortcuts: KeyboardShortcut[]): void {
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
+      // Used already by whatever sits nearer the focus (see the file note).
+      // Checked here, not in matchesShortcut: a used key is no shortcut at
+      // all, so no binding's `when` is even asked.
+      if (event.defaultPrevented) return;
       for (const shortcut of shortcutsRef.current) {
         if (matchesShortcut(event, shortcut)) {
           event.preventDefault();

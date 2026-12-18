@@ -1,5 +1,6 @@
+import { useRef, useState } from "react";
 import { describe, expect, it } from "vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import {
   truncateUserPreview,
   USER_BUBBLE_COLLAPSE_CHARS,
@@ -155,5 +156,62 @@ describe("UserTurn for a card answer the server refused", () => {
     expect(preview).toBe(`${prefix}…`);
     // Ensure no lone surrogate exists in the preview string.
     expect(/[\uD800-\uDFFF]/.test(preview)).toBe(false);
+  });
+});
+
+// A resend starts a new turn, and the editor goes with the focus in it: the
+// turn is dropped and drawn again as the new one, with Edit hidden until it is
+// done. From the keyboard the focus goes on to the composer; a tap leaves it,
+// so a phone's keyboard does not open.
+describe("UserTurn's Resend", () => {
+  function Chat() {
+    const composerRef = useRef<HTMLTextAreaElement | null>(null);
+    const [resent, setResent] = useState<string | null>(null);
+    return (
+      <>
+        {resent === null ? (
+          <UserTurn
+            key="before"
+            message={turn()}
+            isLastUser
+            isStreaming={false}
+            editRequestSignal={0}
+            onResend={setResent}
+            composerRef={composerRef}
+          />
+        ) : (
+          <UserTurn key="after" message={turn({ id: 2, content: resent })} isLastUser isStreaming editRequestSignal={0} />
+        )}
+        <textarea aria-label="Message" ref={composerRef} />
+      </>
+    );
+  }
+  function edit() {
+    render(<Chat />);
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    const field = screen.getByDisplayValue(TYPED);
+    fireEvent.change(field, { target: { value: `${TYPED} by region` } });
+    return field;
+  }
+  const composer = () => screen.getByRole("textbox", { name: "Message" });
+
+  it("from the keyboard, leaves the focus in the composer; a tap leaves it alone", async () => {
+    // Enter in the editor.
+    fireEvent.keyDown(edit(), { key: "Enter" });
+    await waitFor(() => expect(document.activeElement).toBe(composer()));
+    cleanup();
+
+    // Resend pressed with a key: a click with no pointer count.
+    edit();
+    fireEvent.click(screen.getByRole("button", { name: "Resend" }), { detail: 0 });
+    await waitFor(() => expect(document.activeElement).toBe(composer()));
+    cleanup();
+
+    // A tap.
+    edit();
+    fireEvent.click(screen.getByRole("button", { name: "Resend" }), { detail: 1 });
+    expect(screen.queryByRole("button", { name: "Resend" })).toBeNull();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(document.activeElement).not.toBe(composer());
   });
 });

@@ -338,6 +338,9 @@ function PinnedSection({ pins, entries }: { pins: SidebarPins; entries: PickerEn
             <Command
               filter={(value, search) => (value.toLowerCase().includes(search.toLowerCase()) ? 1 : 0)}
               label={tr("Pin a chat or a project")}
+              // Ctrl+K is search, from anywhere: cmdk's own Ctrl+N/P/J/K (move the
+              // highlight) would use it first. The arrow keys move it.
+              vimBindings={false}
             >
               <CommandInput placeholder={tr("Find a chat or a project…")} />
               <CommandList className="max-h-[22rem]">
@@ -903,6 +906,9 @@ function AddShortcut({
         <Command
           filter={(value, search) => (value.toLowerCase().includes(search.toLowerCase()) ? 1 : 0)}
           label={tr("Add to the sidebar")}
+          // Ctrl+K is search, from anywhere: cmdk's own Ctrl+N/P/J/K (move the
+          // highlight) would use it first. The arrow keys move it.
+          vimBindings={false}
         >
           <CommandInput placeholder={tr("Find a chat, dashboard, project, task…")} />
           <CommandList className="max-h-[22rem]">
@@ -1155,8 +1161,18 @@ function NameInput({
         setFocused(true);
       }}
       onBlur={() => setFocused(false)}
+      // A phone keyboard's Enter key says Done.
+      enterKeyHint="done"
       onKeyDown={(e) => {
-        if (e.key === "Enter") e.currentTarget.blur();
+        // Done: show the name as stored (trimmed). On a touch screen the
+        // field lets go of the focus, so the on-screen keyboard goes away;
+        // with a keyboard it keeps the focus here (leaving it on the page
+        // would start the next Tab from its top).
+        if (e.key === "Enter") {
+          e.preventDefault();
+          if (window.matchMedia?.("(pointer: coarse)").matches) e.currentTarget.blur();
+          else setDraft(value);
+        }
       }}
       onChange={(e) => {
         setDraft(e.target.value);

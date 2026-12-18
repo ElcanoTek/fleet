@@ -338,3 +338,31 @@ for (const path of ["/patrols", "/help"]) {
     await expect(page).toHaveURL(/\/chat\?c=c2$/);
   });
 }
+
+// Ctrl+K goes to search from anywhere, the Customize panel's pickers too.
+// They are cmdk menus, whose own Ctrl+K (a vim-style "previous item") used the
+// key first, so search never opened from one; the pickers turn those keys off.
+for (const picker of [
+  { name: "Add", testId: "sidebar-add-shortcut" },
+  { name: "Pin", testId: "sidebar-pin-add" },
+]) {
+  test(`Ctrl+K in the Customize panel's ${picker.name} picker focuses the rail search`, async ({ page }) => {
+    await page.setViewportSize({ width: 1360, height: 860 });
+    await mockChatBoot(page);
+    await page.route("**/api/me", (r: Route) => r.fulfill({ json: { email: "e2e@example.com", role: "member" } }));
+    await page.route("**/api/sidebar", (r: Route) =>
+      r.request().method() === "GET"
+        ? r.fulfill({ json: { layout: null, workspace_default: null } })
+        : r.fulfill({ json: { layout: r.request().postDataJSON() } }),
+    );
+    await page.goto("/chat");
+    await page.getByTestId("account-menu-button").click();
+    await page.getByTestId("customize-sidebar").click();
+    await page.getByTestId("sidebar-customizer").getByTestId(picker.testId).click();
+    const input = page.getByRole("combobox").last();
+    await expect(input).toBeFocused();
+
+    await page.keyboard.press("Control+k");
+    await expect(page.getByTestId("search-input")).toBeFocused();
+  });
+}

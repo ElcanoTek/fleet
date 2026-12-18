@@ -63,6 +63,7 @@ import {
 import { GenUiContext } from "./transcript";
 import { copyText } from "@/app/shared/lib/clipboard";
 import { onRadioGroupKeyDown, radioTabIndex } from "@/app/shared/ui/radioGroupKeys";
+import { escapeUsed } from "@/app/shared/ui/escapeLayers";
 
 // ───────────────────────── context ─────────────────────────
 
@@ -1370,7 +1371,9 @@ function CardBody({
     setConfirming(null);
   };
   // Escape backs out from anywhere in the card while the confirmation is
-  // open: the fields stay editable, so focus may be in one of them.
+  // open: the fields stay editable, so focus may be in one of them. Unless
+  // something nearer the focus used it; one the Customize panel passed on
+  // is the confirmation's (escapeLayers.ts).
   const backOutRef = useRef(backOut);
   useEffect(() => {
     backOutRef.current = backOut;
@@ -1379,7 +1382,7 @@ function CardBody({
     const root = rootRef.current;
     if (!confirmId || !root) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !e.defaultPrevented) {
+      if (e.key === "Escape" && !escapeUsed(e)) {
         e.preventDefault();
         backOutRef.current();
       }

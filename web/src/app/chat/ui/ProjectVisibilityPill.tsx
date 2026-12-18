@@ -3,6 +3,7 @@ import { t as tr } from "@/app/lib/i18n";
 import { useEffect, useId, useRef, useState } from "react";
 import { Icon } from "./Icon";
 import { TeamGlyph } from "./ShareGlyphs";
+import { escapeUsed } from "@/app/shared/ui/escapeLayers";
 
 // The project home's header pill (Fleet Projects sharing, B6/B7, decision
 // #17): who can see THIS PROJECT, in the same two words the rest of the
@@ -42,8 +43,15 @@ export function ProjectVisibilityPill({
         setOpen(false);
       }
     };
+    // preventDefault says this Escape is used, so chat's own Escape
+    // shortcuts (leave dashboard view, close the sidebar) skip it: one
+    // Escape closes one layer (docs/WEB-UI-RULES.md, "Keyboard and focus").
+    // One the Customize panel passed on is this popover's unless something
+    // took it first (escapeLayers.ts).
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
+      if (e.key !== "Escape" || escapeUsed(e)) return;
+      e.preventDefault();
+      setOpen(false);
     };
     document.addEventListener("mousedown", onDown);
     document.addEventListener("keydown", onKey);

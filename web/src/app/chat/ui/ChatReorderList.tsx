@@ -1,6 +1,7 @@
 import { t as tr } from "@/app/lib/i18n";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Icon } from "./Icon";
+import { escapeUsed, isComposing, passEscapeOn, useCloseOnLeftOverEscape } from "@/app/shared/ui/escapeLayers";
 import { dragTargetIndex, movePinned } from "./conversationOrganization";
 
 // ChatReorderList is the rail's reorder mode (docs/CHAT-ORDER.md), for
@@ -130,21 +131,37 @@ export function ChatReorderList({
     // cancelDrag reads only refs and its own setter.
   }, [idsKey]);
 
-  // Escape leaves the mode, as Done does — and only that: it is taken in the
-  // capture phase and stopped, so the rail's own Escape (collapse the
-  // overlay, close the sidebar) does not also fire. During a drag it puts
-  // the row back instead, and the mode stays.
+  // Escape leaves the mode, as Done does — and only that: it is taken and
+  // stopped, so the rail's own Escape (collapse the overlay, close the
+  // sidebar) does not also fire. During a drag it puts the row back instead,
+  // and the mode stays. With the focus outside the list (a menu, a dialog or
+  // a rename field opened over the rail, the page), the key is first for what
+  // has the focus: the mode passes it on, and ends only if nothing took it
+  // (escapeLayers.ts). It listens on <html> in the capture phase: after the
+  // Radix layers above (the account menu, the Customize gear) have closed on
+  // it, before the rail's own handlers.
+  const leave = () => {
+    if (dragRef.current) cancelDrag();
+    else onDone();
+  };
+  const leaveRef = useRef(leave);
+  useLayoutEffect(() => {
+    leaveRef.current = leave;
+  });
   useEffect(() => {
+    const html = document.documentElement;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
+      // An Escape the input method is composing with is its own.
+      if (e.key !== "Escape" || isComposing(e) || escapeUsed(e)) return;
+      if (passEscapeOn(e, rootRef.current)) return;
       e.stopPropagation();
       e.preventDefault();
-      if (dragRef.current) cancelDrag();
-      else onDone();
+      leaveRef.current();
     };
-    window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
-  }, [onDone]);
+    html.addEventListener("keydown", onKey, true);
+    return () => html.removeEventListener("keydown", onKey, true);
+  }, []);
+  useCloseOnLeftOverEscape(true, () => leaveRef.current());
 
   // Entering the mode puts the focus on the first control in the list, so a
   // keyboard user lands where the work is rather than on the page body.

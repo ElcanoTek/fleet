@@ -13,6 +13,7 @@ import {
   type ResendDetail,
 } from "./model";
 import { loadFixture } from "./fixtures";
+import { panelBeside } from "@/test/panelBeside";
 
 type Case = { name: string; valid: boolean; card: unknown };
 
@@ -2306,6 +2307,21 @@ describe("a confirmation and Escape", () => {
     await user.click(screen.getByLabelText(/Name/));
     await user.keyboard("{Escape}");
     expect(screen.queryByRole("alertdialog")).toBeNull();
+  });
+
+  it("backs out on the Escape the Customize panel beside the page passed on, and the panel stays", async () => {
+    const user = userEvent.setup();
+    const s = spec({
+      title: "C",
+      components: [{ type: "text_input", id: "n", label: "Name" }],
+      actions: [{ id: "go", label: "Go", confirm: "Sure?" }],
+    });
+    render(<GenerativeCard cardId="esc-panel" spec={s} onSubmit={() => {}} />);
+    const panel = panelBeside();
+    await user.click(screen.getByRole("button", { name: "Go" }));
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(panel.closed()).toBe(false);
   });
 
   it("keeps header Reset suppressed while a confirmed reset is asking for confirmation", async () => {

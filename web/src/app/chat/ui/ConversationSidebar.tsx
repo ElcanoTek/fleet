@@ -67,16 +67,16 @@ import { ChatRow } from "./sidebar/ChatRow";
 import { RetentionNotices } from "./sidebar/RetentionNotices";
 import {
   CONV_DRAG_MIME,
-  RENAME_INPUT_CLASS,
   ROW_ACTIONS_REVEAL,
   ROW_CLEAR_FOR_ACTIONS,
   STATUS_YIELDS_TO_ACTIONS,
 } from "./sidebar/classes";
 import { ChatsMenu, NewMenu, SectionHeading } from "./sidebar/railMenus";
-import { TopRenameInput } from "./sidebar/TopRenameInput";
+import { RenameInput } from "./sidebar/RenameInput";
 import { ConversationKebab, ProjectKebab, TeamChatKebab } from "./sidebar/rowMenus";
 import { ResultTag, SearchGroup, markMatches } from "./sidebar/searchParts";
 import { spokenShortcut } from "@/app/shared/ui/KeyboardShortcutsOverlay";
+import { escapeUsed, isComposing } from "@/app/shared/ui/escapeLayers";
 
 // How many projects the Projects section lists before "All N projects".
 const PROJECTS_SHOWN = 8;
@@ -388,12 +388,6 @@ export function ConversationSidebar({
   // project), each of which draws its rows' fields from editingId and
   // renamingProjectId.
   const [topRename, setTopRename] = useState<{ kind: "chat" | "project"; ref: string } | null>(null);
-  // Same story as the chat rows' rename field: it opens from the project menu
-  // and must take focus. Only one renames at a time, so one ref is enough.
-  const projectRenameInputRef = useRef<HTMLInputElement | null>(null);
-  useEffect(() => {
-    if (renamingProjectId !== null) projectRenameInputRef.current?.focus();
-  }, [renamingProjectId]);
   // Unified search (#308 merged into the rail): alongside the client-side
   // title filter, the same query hits GET /api/search (Postgres full-text
   // over message content, 300ms debounce). null = no query / search
@@ -956,28 +950,16 @@ export function ConversationSidebar({
         }}
       >
         {renamingProjectId === project.id ? (
-          <input
-            // Uncontrolled like the chat rows' rename input: mounts only
-            // while renaming, so defaultValue tracks the live name.
-            ref={projectRenameInputRef}
-            aria-label={tr("Rename project {0}", [project.name])}
-            className={RENAME_INPUT_CLASS}
-            defaultValue={project.name}
-            onFocus={(e) => e.currentTarget.select()}
-            onBlur={(e) => {
-              onRenameProject(project.id, e.currentTarget.value);
+          // The chat rows' rename field: it takes the focus (Rename opens
+          // from the project menu) and hands it back to the ⋯ button.
+          <RenameInput
+            label={tr("Rename project {0}", [project.name])}
+            value={project.name}
+            onCommit={(name) => {
+              onRenameProject(project.id, name);
               setRenamingProjectId(null);
             }}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") {
-                e.preventDefault();
-                onRenameProject(project.id, e.currentTarget.value);
-                setRenamingProjectId(null);
-              } else if (e.key === "Escape") {
-                e.preventDefault();
-                setRenamingProjectId(null);
-              }
-            }}
+            onCancel={() => setRenamingProjectId(null)}
           />
         ) : (
           <div
@@ -1600,7 +1582,7 @@ export function ConversationSidebar({
         const c = conversations.find((x) => x.id === ref);
         if (!c) return undefined;
         return (
-          <TopRenameInput
+          <RenameInput
             label={tr("Rename {0}", [c.title])}
             value={c.title}
             onCommit={(title) => {
@@ -1616,7 +1598,7 @@ export function ConversationSidebar({
         const project = projects.find((p) => p.id === ref);
         if (!project) return undefined;
         return (
-          <TopRenameInput
+          <RenameInput
             label={tr("Rename project {0}", [project.name])}
             value={project.name}
             onCommit={(name) => {
@@ -1822,7 +1804,19 @@ export function ConversationSidebar({
   const resultRows = () =>
     Array.from(listRef.current?.querySelectorAll<HTMLElement>("[data-rail-row]") ?? []);
   const onSearchKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (!searching || e.nativeEvent.isComposing) return;
+    if (isComposing(e.nativeEvent)) return;
+    if (e.key === "Escape") {
+      // Escape empties a field that holds anything, and takes the key, so
+      // the phone drawer or the overlay rail the field sits in, or a layer
+      // beside it (the Customize panel), stays for the next Escape: one
+      // Escape, one layer. The browser's own clear leaves the key to them,
+      // and the drawer closed with it.
+      if (!sidebarQuery || escapeUsed(e.nativeEvent)) return;
+      e.preventDefault();
+      setSidebarQuery("");
+      return;
+    }
+    if (!searching) return;
     if (e.key === "ArrowDown") {
       const first = resultRows()[0];
       if (!first) return;

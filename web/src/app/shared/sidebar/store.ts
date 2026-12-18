@@ -345,8 +345,23 @@ export function setSidebarCustomizerOpen(open: boolean) {
   for (const l of customizerListeners) l();
 }
 
-export function openSidebarCustomizer() {
+// The control that opened the panel: the account menu's button, or the gear
+// for the gear panel's "More options". The panel is a sheet with no trigger
+// of its own, so when it closes it hands the focus back to this control
+// (SidebarCustomizer). A menu item that opens the panel goes away with its
+// menu, so the caller names the control that stays.
+let customizerOpener: HTMLElement | null = null;
+
+export function openSidebarCustomizer(opener: HTMLElement | null = null) {
+  customizerOpener = opener;
   setSidebarCustomizerOpen(true);
+}
+
+/** The control that opened the panel, once: reading it forgets it. */
+export function takeSidebarCustomizerOpener(): HTMLElement | null {
+  const opener = customizerOpener;
+  customizerOpener = null;
+  return opener;
 }
 
 function subscribeCustomizer(listener: () => void) {

@@ -34,6 +34,8 @@ import { AdminGateFallback } from "../../AdminGateFallback";
 import { DeleteRefusal, parseOwnedSharedProjects } from "./DeleteRefusal";
 import type { OwnedSharedProject } from "./DeleteRefusal";
 import { Icon } from "@/app/shared/ui/Icon";
+import { escapeUsed } from "@/app/shared/ui/escapeLayers";
+import { useFocusBackAfterEdit } from "@/app/shared/ui/focusAfterEdit";
 import { CopyButton } from "@/app/chat/ui/ChatChips";
 import { NoticeBanner } from "@/app/shared/ui/NoticeBanner";
 import { Badge } from "@/components/ui/badge";
@@ -545,6 +547,11 @@ export default function AdminUsersPage() {
   useEffect(() => {
     if (renameOpen) renameInputRef.current?.focus();
   }, [renameOpen]);
+  // And back to "Rename team" when the rename ends from the keyboard or its
+  // own buttons: they go with it, and the focus would go to the page
+  // (focusAfterEdit.ts).
+  const renameButtonRef = useRef<HTMLButtonElement | null>(null);
+  const renameFocusBack = useFocusBackAfterEdit(renameOpen, () => renameButtonRef.current);
   // The row-edit popover: focus enters it on open (it renders after the whole
   // table in the DOM, so without this a keyboard user would have to tab past
   // every remaining row to reach the controls they just opened), and the
@@ -652,8 +659,13 @@ export default function AdminUsersPage() {
       }
       setMenu(null);
     };
+    // Used, so the sidebar under the page (NavRail's drawers) leaves it be.
+    // One the Customize panel passed on is this menu's unless something
+    // took it first (escapeLayers.ts).
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setMenu(null);
+      if (e.key !== "Escape" || escapeUsed(e)) return;
+      e.preventDefault();
+      setMenu(null);
     };
     document.addEventListener("click", close);
     document.addEventListener("keydown", onKey);
@@ -1066,6 +1078,7 @@ export default function AdminUsersPage() {
               {!centralAuth && filterTeam !== "all" && filterTeam !== "(none)" ? (
                 renameDraft === null ? (
                   <Button
+                    ref={renameButtonRef}
                     type="button"
                     variant="ghost"
                     size="sm"
@@ -1091,9 +1104,13 @@ export default function AdminUsersPage() {
                           renameDraft.trim() &&
                           renameDraft.trim() !== filterTeam
                         ) {
+                          renameFocusBack();
                           void renameTeam(filterTeam, renameDraft);
                         }
-                        if (e.key === "Escape") setRenameDraft(null);
+                        if (e.key === "Escape") {
+                          renameFocusBack();
+                          setRenameDraft(null);
+                        }
                       }}
                       className="h-8 w-[10rem]"
                     />
@@ -1105,7 +1122,10 @@ export default function AdminUsersPage() {
                         renameDraft.trim() === filterTeam ||
                         renameStatus === "saving"
                       }
-                      onClick={() => void renameTeam(filterTeam, renameDraft)}
+                      onClick={() => {
+                        renameFocusBack();
+                        void renameTeam(filterTeam, renameDraft);
+                      }}
                     >
                       {renameStatus === "saving" ? tr("Renaming…") : tr("Rename")}
                     </Button>
@@ -1113,7 +1133,10 @@ export default function AdminUsersPage() {
                       type="button"
                       variant="ghost"
                       size="sm"
-                      onClick={() => setRenameDraft(null)}
+                      onClick={() => {
+                        renameFocusBack();
+                        setRenameDraft(null);
+                      }}
                     >
                       {tr("Cancel")}
                     </Button>

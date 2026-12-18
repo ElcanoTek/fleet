@@ -18,6 +18,7 @@ import { t as tr } from "@/app/lib/i18n";
 // originals are removed from chat-experience to keep one definition each).
 import { Children, lazy, memo, Suspense, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Dispatch, ReactNode, RefObject, SetStateAction } from "react";
+import { useFocusBackAfterEdit } from "@/app/shared/ui/focusAfterEdit";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { LoadingLogo } from "./LoadingLogo";
 import { EmptyStatePrompts, ProtocolPillForm } from "./EmptyStatePrompts";
@@ -1056,6 +1057,7 @@ export function ChatTranscript({
                                   : 0
                               }
                               onResendMessage={handleResendUserMessage}
+                              composerRef={promptRef}
                             />
                           ) : (
                             <div className="relative min-h-[1.75rem] min-w-0">
@@ -1722,6 +1724,7 @@ export const UserTurn = memo(function UserTurn({
   editRequestSignal,
   onResend,
   onResendMessage,
+  composerRef,
 }: {
   message: Message;
   isLastUser: boolean;
@@ -1729,6 +1732,8 @@ export const UserTurn = memo(function UserTurn({
   editRequestSignal: number;
   onResend?: (edited: string) => void;
   onResendMessage?: (messageId: number, edited: string) => void | Promise<void>;
+  // The chat's composer, where a resend from the keyboard leaves the focus.
+  composerRef?: RefObject<HTMLTextAreaElement | null>;
 }) {
   // A message that never reached the server was not sent, so it has no send
   // time to show beside its "not sent" notice.
@@ -1798,6 +1803,7 @@ export const UserTurn = memo(function UserTurn({
         editRequestSignal={editRequestSignal}
         onResend={onResend}
         onResendMessage={onResendMessage}
+        composerRef={composerRef}
       />
       <MessageTime at={sentAt} align="end" />
       {/* Below the bubble because that is where it sat in the prompt: fleet
@@ -1826,6 +1832,7 @@ function UserBubble({
   editRequestSignal,
   onResend,
   onResendMessage,
+  composerRef,
 }: {
   message: Message;
   isLastUser: boolean;
@@ -1836,6 +1843,7 @@ function UserBubble({
   editRequestSignal: number;
   onResend?: (edited: string) => void;
   onResendMessage?: (messageId: number, edited: string) => void | Promise<void>;
+  composerRef?: RefObject<HTMLTextAreaElement | null>;
 }) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(message.content);
@@ -1878,6 +1886,15 @@ function UserBubble({
   }, [editing]);
 
   const startEdit = () => setEditing(true);
+  // Ended from the keyboard or its own buttons, the editor hands the focus
+  // back to Edit: it goes, and the focus would go with it, to the page
+  // (focusAfterEdit.ts). A resend starts a new turn, which hides Edit until
+  // it is done: from the keyboard (Enter, or Resend pressed with a key), the
+  // focus goes on to the composer, for what comes next. A tap or a click on
+  // Resend leaves it, so a phone's keyboard does not open for nothing.
+  const editButtonRef = useRef<HTMLButtonElement | null>(null);
+  const editFocusBack = useFocusBackAfterEdit(editing, () => editButtonRef.current);
+  const composerFocusAfter = useFocusBackAfterEdit(editing, () => composerRef?.current);
 
   // React to the keyboard `e` shortcut: enter edit mode when the parent bumps
   // editRequestSignal. Gated the same way the Edit button is (last user turn,
@@ -1893,14 +1910,16 @@ function UserBubble({
   }
 
   const cancelEdit = () => {
+    editFocusBack();
     setEditing(false);
     setDraft(message.content);
   };
-  const saveEdit = () => {
+  const saveEdit = (byKeyboard: boolean) => {
     if (!draft.trim() || draft === message.content) {
       cancelEdit();
       return;
     }
+    if (byKeyboard) composerFocusAfter();
     setEditing(false);
     if (onResendMessage) {
       void onResendMessage(message.id, draft);
@@ -1944,7 +1963,7 @@ function UserBubble({
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.shiftKey) {
                 e.preventDefault();
-                saveEdit();
+                saveEdit(true);
               } else if (e.key === "Escape") {
                 e.preventDefault();
                 cancelEdit();
@@ -1976,7 +1995,8 @@ function UserBubble({
             type="button"
             className="inline-flex items-center gap-1 rounded-[var(--radius-md)] bg-[var(--color-text-primary)] px-3 py-1 text-[0.72rem] font-medium text-[var(--color-surface-1)] transition hover:opacity-80 disabled:cursor-not-allowed disabled:opacity-30"
             disabled={!draft.trim() || draft === message.content}
-            onClick={saveEdit}
+            // A click a key made (Enter, Space) has no pointer count.
+            onClick={(e) => saveEdit(e.detail === 0)}
           >
             {tr("Resend")}
           </button>
@@ -2045,6 +2065,7 @@ function UserBubble({
           ) : null}
           {isLastUser && !isStreaming ? (
             <button
+              ref={editButtonRef}
               type="button"
               aria-label={tr("Edit")}
               title={tr("Edit message")}

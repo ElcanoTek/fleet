@@ -203,7 +203,9 @@ export function AccountMenu({
           testId="customize-sidebar"
           onClick={() => {
             close();
-            openSidebarCustomizer();
+            // The panel hands the focus back here when it closes: this
+            // item goes away with the menu, the menu's button stays.
+            openSidebarCustomizer(anchorRef.current);
           }}
         >
           {tr("Customize sidebar")}

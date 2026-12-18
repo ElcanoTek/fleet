@@ -201,6 +201,35 @@ describe("Customize — Pinned", () => {
 });
 
 describe("Customize — Lists", () => {
+  it("names a list as it is typed, and Enter shows the stored name with the focus kept in the field", () => {
+    render(<Editor start={BUILTIN_LAYOUT} />);
+    const name = within(section("Lists")).getByRole("textbox", { name: "Name for Chats" });
+    name.focus();
+    fireEvent.change(name, { target: { value: "  My chats " } });
+    expect(latest.sections.find((s) => s.id === "chats")?.label).toBe("My chats");
+    fireEvent.keyDown(name, { key: "Enter" });
+    // The name as stored, and the focus where it was: blurring left it on
+    // the page, so the next Tab started from its top.
+    expect((name as HTMLInputElement).value).toBe("My chats");
+    expect(document.activeElement).toBe(name);
+  });
+
+  it("on a touch screen, Enter (Done on its keyboard) lets go of the field, so the keyboard goes away", () => {
+    vi.stubGlobal("matchMedia", (query: string) => ({ matches: query === "(pointer: coarse)", media: query }));
+    try {
+      render(<Editor start={BUILTIN_LAYOUT} />);
+      const name = within(section("Lists")).getByRole("textbox", { name: "Name for Chats" });
+      expect(name).toHaveAttribute("enterkeyhint", "done");
+      name.focus();
+      fireEvent.change(name, { target: { value: "  My chats " } });
+      fireEvent.keyDown(name, { key: "Enter" });
+      expect(document.activeElement).not.toBe(name);
+      expect((name as HTMLInputElement).value).toBe("My chats");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("orders, folds and hides Pinned, Projects and Chats", () => {
     render(<Editor start={BUILTIN_LAYOUT} />);
     const lists = section("Lists");

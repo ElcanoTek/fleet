@@ -847,7 +847,12 @@ function ProvidersAdmin() {
                   onClick={save}
                   onBlur={() => setCatchAllArmed(false)}
                   onKeyDown={(e) => {
-                    if (e.key === "Escape") setCatchAllArmed(false);
+                    // Escape disarms, and is used doing so: a layer beside the
+                    // page (the Customize panel) stays for the next one.
+                    if (e.key === "Escape" && catchAllArmed) {
+                      e.preventDefault();
+                      setCatchAllArmed(false);
+                    }
                   }}
                   disabled={busy || !draft.name.trim()}
                   aria-describedby={draft.name.trim() ? undefined : "providerMissing"}

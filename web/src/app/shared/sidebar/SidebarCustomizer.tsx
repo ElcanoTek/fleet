@@ -1,8 +1,10 @@
 import { t as tr } from "@/app/lib/i18n";
+import { useRef } from "react";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { useIsAdmin } from "@/app/settings/useIsAdmin";
 import { Button } from "@/components/ui/button";
 import { CloseButton } from "@/app/shared/ui/CloseButton";
+import { passEscapeOn, useCloseOnLeftOverEscape } from "@/app/shared/ui/escapeLayers";
 import { Link } from "@/app/lib/Link";
 import { SidebarEditor } from "./SidebarEditor";
 import { useCustomizeAccess } from "./useCanCustomize";
@@ -13,6 +15,7 @@ import {
   retrySidebarSave,
   setSidebarCustomizerOpen,
   setSidebarLayout,
+  takeSidebarCustomizerOpener,
   useSidebar,
   useSidebarCustomizerOpen,
 } from "./store";
@@ -23,8 +26,42 @@ import {
 // (a live preview that is also the real thing). Edits save to the account a
 // moment after the last one; "Reset" returns to the workspace default.
 
+// Closing the panel (Escape, its close button, Done) puts the focus back on
+// the control that opened it: the account menu's button, or the gear for its
+// "More options" (openSidebarCustomizer names it). Radix would put it on the
+// sheet's trigger, and this sheet has none, so the focus fell to the page,
+// and the next Tab started from its top. Only a focus that went nowhere is
+// moved: one the person put somewhere else while the panel stayed open (a
+// click in the sidebar beside it) is theirs, and so is a page the panel's
+// own link went to. If the opener is gone or hidden (the sidebar collapsed
+// under the panel), the focus goes to the sidebar's first control, the
+// nearest place to where the person was.
+function returnFocusAfterClose(opener: HTMLElement | null) {
+  if (!opener) return;
+  const at = document.activeElement;
+  if (at !== null && at !== document.body && at !== document.documentElement) return;
+  // A control that is not drawn (display: none, hidden, in a closed drawer)
+  // refuses the focus: asking is the test, and the first that takes it wins.
+  const take = (el: HTMLElement, preventScroll = false) => {
+    if (!el.isConnected) return false;
+    el.focus({ preventScroll });
+    return document.activeElement === el;
+  };
+  if (take(opener)) return;
+  const sidebar =
+    (opener.isConnected ? opener.closest<HTMLElement>("aside") : null) ??
+    document.querySelector<HTMLElement>("[data-rail-body]")?.closest<HTMLElement>("aside") ??
+    null;
+  const controls = sidebar?.querySelectorAll<HTMLElement>(
+    'button:not([disabled]), input:not([disabled]), [href], [tabindex]:not([tabindex="-1"])',
+  );
+  for (const el of Array.from(controls ?? [])) if (take(el, true)) return;
+}
+
 export function SidebarCustomizer() {
   const open = useSidebarCustomizerOpen();
+  const contentRef = useRef<HTMLDivElement | null>(null);
+  useCloseOnLeftOverEscape(open, () => setSidebarCustomizerOpen(false));
   const { layout, source, status, saving, saveError, workspace } = useSidebar();
   const isAdmin = useIsAdmin() === "admin";
   const { canCustomize, account, retry: retryAccount } = useCustomizeAccess();
@@ -41,6 +78,17 @@ export function SidebarCustomizer() {
           // Non-modal: a click on the rail (to try a shortcut) must not close
           // the panel. Escape and the close button still do.
           onInteractOutside={(e) => e.preventDefault()}
+          // With the focus outside it (in the sidebar, or a menu, dialog or
+          // rename field opened there), an Escape is first for what has the
+          // focus: Radix asks the panel first, so it passes the key on, and
+          // closes only if nothing took it (escapeLayers.ts).
+          ref={contentRef}
+          onEscapeKeyDown={(e) => passEscapeOn(e, contentRef.current)}
+          // Radix calls this a moment after the panel has gone (a timer).
+          onCloseAutoFocus={(e) => {
+            e.preventDefault();
+            returnFocusAfterClose(takeSidebarCustomizerOpener());
+          }}
           className="w-full gap-0 p-0 sm:max-w-[27rem]"
           // Flag's own close button says "Close" in English to a screen
           // reader; ours says it in the interface language.
@@ -65,7 +113,11 @@ export function SidebarCustomizer() {
                     <Link
                       href="/settings/admin/sidebar"
                       data-testid="sidebar-scope-workspace"
-                      onClick={() => setSidebarCustomizerOpen(false)}
+                      onClick={() => {
+                        // Off to another page: the focus is that page's to place.
+                        takeSidebarCustomizerOpener();
+                        setSidebarCustomizerOpen(false);
+                      }}
                       className="seg-option inline-flex items-center justify-center no-underline"
                     >
                       {tr("Workspace default")}

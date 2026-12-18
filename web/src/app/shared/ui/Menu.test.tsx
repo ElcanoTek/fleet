@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Menu, MenuItem, MenuSeparator } from "./Menu";
 
 afterEach(() => cleanup());
@@ -106,6 +106,67 @@ describe("Menu", () => {
     fireEvent.keyDown(menu, { key: "Escape" });
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole("menu", { name: "Test" })).toBeNull();
+    expect(document.activeElement).toBe(anchor);
+  });
+
+  it("an item that closes it leaves the focus on the anchor, so what the item opens hands it back there", () => {
+    // A dialog takes whatever has the focus when it opens as the place to
+    // return it (DialogShell, useDialogA11y). The item that opened it goes
+    // with the menu: without the menu's hand-back that place was <body>.
+    const openers: (Element | null)[] = [];
+    function Dialog({ onDone }: { onDone: () => void }) {
+      const ref = useRef<HTMLDivElement | null>(null);
+      useEffect(() => {
+        const opener = document.activeElement;
+        openers.push(opener);
+        ref.current?.focus();
+        return () => (opener as HTMLElement | null)?.focus?.();
+      }, []);
+      return (
+        <div ref={ref} role="dialog" aria-label="Delete?" tabIndex={-1}>
+          <button type="button" onClick={onDone}>Cancel</button>
+        </div>
+      );
+    }
+    function DialogHarness() {
+      const [open, setOpen] = useState(false);
+      const [dialog, setDialog] = useState(false);
+      const anchorRef = useRef<HTMLButtonElement | null>(null);
+      return (
+        <>
+          <button ref={anchorRef} type="button" onClick={() => setOpen(true)}>
+            Options
+          </button>
+          <Menu open={open} onClose={() => setOpen(false)} anchorRef={anchorRef} label="Options">
+            <MenuItem
+              onClick={() => {
+                setOpen(false);
+                setDialog(true);
+              }}
+            >
+              Delete…
+            </MenuItem>
+            <MenuItem onClick={() => {}}>Stay</MenuItem>
+          </Menu>
+          {dialog ? <Dialog onDone={() => setDialog(false)} /> : null}
+        </>
+      );
+    }
+    render(<DialogHarness />);
+    const anchor = screen.getByRole("button", { name: "Options" });
+    fireEvent.click(anchor);
+    // An item that leaves the menu open keeps the focus where it is.
+    const stay = screen.getByRole("menuitem", { name: "Stay" });
+    stay.focus();
+    fireEvent.click(stay);
+    expect(document.activeElement).toBe(stay);
+    const item = screen.getByRole("menuitem", { name: "Delete…" });
+    item.focus();
+    fireEvent.click(item);
+    expect(screen.queryByRole("menu", { name: "Options" })).toBeNull();
+    expect(openers).toEqual([anchor]);
+    expect(document.activeElement).toBe(screen.getByRole("dialog", { name: "Delete?" }));
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(document.activeElement).toBe(anchor);
   });
 

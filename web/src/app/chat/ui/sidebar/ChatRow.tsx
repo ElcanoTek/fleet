@@ -1,11 +1,11 @@
 import { t as tr } from "@/app/lib/i18n";
-import { useEffect, useRef } from "react";
 import type { ReactNode } from "react";
 import { railIconClass } from "@/app/shared/ui/railStyles";
 import { Icon } from "../Icon";
 import type { ConversationSummary } from "../chat-experience";
 import { RowStatus, describeRowStatus, type RowStatusInput } from "@/app/shared/sidebar/RowStatus";
-import { RENAME_INPUT_CLASS, ROW_CLEAR_FOR_ACTIONS, STATUS_YIELDS_TO_ACTIONS } from "./classes";
+import { ROW_CLEAR_FOR_ACTIONS, STATUS_YIELDS_TO_ACTIONS } from "./classes";
+import { RenameInput } from "./RenameInput";
 
 // One chat's row in the sidebar (ConversationSidebar): its title, at most one
 // status, its ⋯ menu slot, and its inline rename field.
@@ -72,13 +72,6 @@ export function ChatRow({
   context?: string;
   testId?: string;
 }) {
-  // Rename starts from the menu, so the field has to take focus itself or the
-  // rename is unusable. Gated on `editing` (the field only renders then).
-  // onFocus still selects the text.
-  const renameInputRef = useRef<HTMLInputElement | null>(null);
-  useEffect(() => {
-    if (editing) renameInputRef.current?.focus();
-  }, [editing]);
 
   const description = describeRowStatus(status, now);
   const descId = `rail-row-desc-${conversation.id}`;
@@ -114,25 +107,13 @@ export function ChatRow({
         </span>
       ) : null}
       {editing ? (
-        <input
-          // Uncontrolled: remounts each time editing starts (it only renders
-          // while editing), so defaultValue tracks the live title without a
-          // sync effect.
-          ref={renameInputRef}
-          aria-label={tr("Rename {0}", [conversation.title])}
-          className={RENAME_INPUT_CLASS}
-          defaultValue={conversation.title}
-          onFocus={(e) => e.currentTarget.select()}
-          onBlur={(e) => onCommitRename?.(e.currentTarget.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter") {
-              e.preventDefault();
-              onCommitRename?.(e.currentTarget.value);
-            } else if (e.key === "Escape") {
-              e.preventDefault();
-              onCancelRename?.();
-            }
-          }}
+        // Takes the focus itself (Rename starts from the menu), and hands it
+        // back to this row's ⋯ button when Enter or Escape ends the rename.
+        <RenameInput
+          label={tr("Rename {0}", [conversation.title])}
+          value={conversation.title}
+          onCommit={(title) => onCommitRename?.(title)}
+          onCancel={() => onCancelRename?.()}
         />
       ) : (
         <button

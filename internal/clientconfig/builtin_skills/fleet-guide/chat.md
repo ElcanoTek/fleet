@@ -549,7 +549,7 @@ Clear the field and the rail returns exactly as you left it.
   your sidebar** and offers **Show it**, which puts that list back in your
   sidebar (not offered on a read-only **Viewer** account).
 - From the field, `↓` moves into the results, `↑` and `↓` move between them,
-  and `Enter` opens the first one.
+  `Enter` opens the first one, and `Esc` empties the field.
 - When nothing matches, the rail says so and **Clear search** empties the
   field.
 

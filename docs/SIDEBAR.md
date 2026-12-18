@@ -123,8 +123,11 @@ the redesign needed.
   drawer: focus moves into it (to its first control, a frame after it opens,
   unless the focus has already moved by then), Tab stays inside, Escape
   closes it (and only it, not the view), and focus returns to what opened
-  it. It does not change the person's own collapsed or expanded choice,
-  which is for the chat view.
+  it. A menu, popover or the Customize panel opened from it takes its own
+  Escape first and the sidebar stays open; the next Escape closes the
+  sidebar (one Escape, one layer: `docs/WEB-UI-RULES.md`). It does not
+  change the person's own collapsed or expanded choice, which is for the
+  chat view.
   On a phone the dashboard header keeps its **Show sidebar** button.
 
 ### What it lists
@@ -273,7 +276,21 @@ the redesign needed.
   for Pinned, Projects and Chats; where teammates' shared chats go; **Group
   chats by date**; **Status on rows**); and **Density**. An administrator
   sees **My sidebar / Workspace default**; the second goes to **Settings →
-  Admin → Sidebar**.
+  Admin → Sidebar**. Escape, its close button and **Done** close it, and the
+  focus goes back to what opened it: the account menu's button, or the gear
+  for **More options** (or, if that is no longer on screen, the sidebar's
+  first control). A focus the person moved to the sidebar while the panel
+  was open stays where it is. With the focus outside the panel, Escape is
+  first for what has the focus: a menu, dialog or rename field opened from
+  the sidebar (or the chat's title being renamed) closes on its own Escape
+  and the panel stays, for the next one; where nothing there takes it (a
+  sidebar row, a chart's bars), the panel closes (`passEscapeOn`,
+  `docs/WEB-UI-RULES.md`). Escape in a search field with text (the
+  sidebar's, or one on the page) empties it first, and the next one closes
+  the panel. With reorder mode on as well, the one
+  opened last ends first. In the panel's **Add** and **Pin** pickers
+  `Ctrl`/`⌘` + `K` still goes to search. On a touch screen, Enter (Done on
+  the keyboard) in a name field puts the on-screen keyboard away.
 - **The start page** (once "Home") is where fleet opens. It is the last chat
   the person had open until they choose one: a top item, something pinned, or
   any chat, dashboard or project from its `⋯` menu (**Set as start page**).
