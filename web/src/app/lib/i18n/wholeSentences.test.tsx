@@ -6,7 +6,9 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 // stop being shared, along with 3 shared files" was five), so Spanish and
 // Portuguese could neither reorder them nor make them agree. Each is one
 // message now; these render the main families in each language and read the
-// whole sentence, so a piece glued back on shows up as a wrong sentence.
+// whole sentence, so a piece glued back on shows up as a wrong sentence. The
+// chat's name is quoted in each language's marks («Q3» in Spanish and
+// Portuguese), not in English quotes glued on in code.
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
@@ -42,8 +44,8 @@ const cases = {
   },
   es: {
     moveTitle: "¿Mover a Bento?",
-    move: "Bento no se comparte con Elcano, por lo que “Q3” dejará de compartirse, junto con 3 archivos compartidos. Tus compañeros perderán el acceso, pero sus ramas conservarán sus copias.",
-    archiveTitle: "¿Archivar “Q3”?",
+    move: "Bento no se comparte con Elcano, por lo que «Q3» dejará de compartirse, junto con 3 archivos compartidos. Tus compañeros perderán el acceso, pero sus ramas conservarán sus copias.",
+    archiveTitle: "¿Archivar «Q3»?",
     archive: "Al archivar, este chat deja de compartirse con Elcano, junto con su archivo compartido. Los compañeros que crearon una rama conservan sus copias. Si lo desarchivas, volverá a ser Solo tú.",
     owner: "Propietario: sam@x.com. Solo el propietario puede editarlo, compartirlo o eliminarlo.",
     editHint: "↵Intro para enviar · Esc para cancelar",
@@ -55,8 +57,8 @@ const cases = {
   },
   pt: {
     moveTitle: "Mover para Bento?",
-    move: "Bento não é partilhado com Elcano, pelo que “Q3” deixará de ser partilhado, juntamente com 3 ficheiros partilhados. Os colegas perdem o acesso, mas as suas ramificações mantêm as cópias.",
-    archiveTitle: "Arquivar “Q3”?",
+    move: "Bento não é partilhado com Elcano, pelo que «Q3» deixará de ser partilhado, juntamente com 3 ficheiros partilhados. Os colegas perdem o acesso, mas as suas ramificações mantêm as cópias.",
+    archiveTitle: "Arquivar «Q3»?",
     archive: "Arquivar deixa de partilhar este chat com Elcano, juntamente com o seu ficheiro partilhado. Os colegas que criaram uma ramificação mantêm as suas cópias. Se o desarquivar, volta a ser Apenas para si.",
     owner: "Proprietário: sam@x.com. Só o proprietário pode editar, partilhar ou eliminar.",
     editHint: "↵Enter para enviar · Esc para cancelar",

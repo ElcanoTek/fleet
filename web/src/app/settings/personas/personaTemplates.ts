@@ -199,6 +199,7 @@ export function twinBuilderMessage(opts: {
       ? tr("Read what I've written in my recent chats (persona_studio, action \"history\") to learn my priorities, vocabulary and the work I repeat.")
       : tr("Don't read my chat history — work from what I tell you and my saved memories."),
     tr("Ask me up to 3 short questions if something important is unclear (my role, my thresholds, what I never want done without asking)."),
+    // literal-quote: persona_studio's argument values, which the assistant passes as they are
     tr("Propose a digital-twin persona (kind \"twin\", autonomy \"{0}\") with persona_studio, action \"propose\": concrete instructions for how I think, decide and write, plus suggested patrols for the checks I repeat, with a cadence and clear instructions for each.", [opts.autonomy]),
     tr("Then tell me what you proposed and where to approve it."),
   ];

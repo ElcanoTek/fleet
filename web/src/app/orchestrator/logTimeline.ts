@@ -1,4 +1,4 @@
-import { formatFixed, tCount, formatNumber } from "@/app/lib/i18n";
+import { formatFixed, tCount, formatNumber, quoted } from "@/app/lib/i18n";
 import { t as tr } from "@/app/lib/i18n";
 // Pure model behind the task-log timeline (LogTimeline.tsx). A stored
 // transcript is a flat list of messages — the task prompt, assistant turns,
@@ -243,11 +243,11 @@ export function toolCallSummary(name: string, args: Record<string, unknown> | nu
     return truncate(extra ? `${args.path} — ${extra}` : args.path, 140);
   }
   if (typeof args.url === "string" && args.url) return truncate(args.url, 140);
-  if (typeof args.query === "string" && args.query) return truncate(`“${args.query}”`, 140);
+  if (typeof args.query === "string" && args.query) return truncate(quoted(args.query), 140);
 
   const bits: string[] = [];
   const subject = str(args.subject_contains) || str(args.subject);
-  if (subject) bits.push(`“${subject}”`);
+  if (subject) bits.push(quoted(subject));
   const sender = str(args.sender_contains);
   if (sender) bits.push(tr("from {0}", [sender]));
   const from = str(args.date_from);

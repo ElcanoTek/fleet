@@ -616,7 +616,7 @@ export function ShareDialog({
       <div className="mb-3.5 flex items-start justify-between gap-3">
         <div className="flex min-w-0 flex-1 flex-col gap-1.5">
           <h2 className="m-0 text-[1.0625rem] font-medium leading-[1.3] text-[var(--color-text-primary)] [text-wrap:pretty]">
-        {rich("Share {0}", conversation ? `“${conversation.title}”` : tr("this chat"))}
+        {conversation ? tr("Share “{0}”", [conversation.title]) : tr("Share this chat")}
       </h2>
           {conversation ? (
             <p

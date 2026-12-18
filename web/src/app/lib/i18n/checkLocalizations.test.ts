@@ -271,7 +271,9 @@ const wholeSources = [
   " and by public link", "Retrying", "Please wait", "and repair", "{0} {1}", "Shared with {0}", "Add to",
   "— No team", " · Please wait", " — missing: {0}", "· last by", "shared by your team", "Read in {0:every} chat", "Owner:", "Add to:",
 ];
-const wholeCatalog = (language: "es" | "pt") => JSON.stringify(Object.fromEntries(wholeSources.map((source) => [source, `${source} (${language})`])));
+// A translation writes its language's quotes (« »), as quoteEntries asks.
+const wholeCatalog = (language: "es" | "pt") =>
+  JSON.stringify(Object.fromEntries(wholeSources.map((source) => [source, `${source.replace("“", "«")} (${language})`])));
 const wholeFiles: Record<string, string> = {
   "src/app/lib/i18n/es.json": wholeCatalog("es"),
   "src/app/lib/i18n/pt.json": wholeCatalog("pt"),
@@ -586,6 +588,92 @@ describe("check-localizations, hedged plurals in every message and translation",
       translation("pt", "Saved the change", "Alteração/alterações guardada"),
       translation("pt", "{0} has restarted itself {1} times{2}", "{0} reiniciou-se {1} vez/vezes{2}"),
       'src/app/card.tsx:2: "Enabling connector(s)…" hedges a plural; write the message with its one-form (tCount(n, "1 …", "{0} …")), or choose it by how many things it names',
+    ]);
+  }, 30_000);
+});
+
+// QA #2102: titles and names reached Spanish and Portuguese pages in English
+// quotes (“Q3” where they write «Q3»): from translations that kept them, and
+// from quotes glued around a value in code. A translation quotes with « »
+// (“ ” only inside them) and never wraps a placeholder in straight quotes
+// unless a literal-quote marker says a program reads that value as it is;
+// code never glues quote marks around a value.
+const quoteRoot = mkdtempSync(join(tmpdir(), "check-localizations-quotes-"));
+afterAll(() => rmSync(quoteRoot, { recursive: true, force: true }));
+
+const quoteCatalog = (language: "es" | "pt") => JSON.stringify({
+  Delete: "Eliminar",
+  "“{0}”": "«{0}»",
+  "Delete “{0}”?": language === "es" ? "¿Eliminar “{0}”?" : "Eliminar «{0}»?",
+  'Run "{0}"': language === "es" ? 'Ejecutar "{0}"' : "Executar «{0}»",
+  "Mode '{0}'": language === "es" ? "Modo '{0}'" : "Modo «{0}»",
+  "Reset with “Reset”": language === "es" ? "Restablece con «Restablecer»" : "Repor com “Repor”",
+  // Quotes inside « », an apostrophe and code words in straight quotes pass.
+  "Say “the {0} template”": language === "es" ? "Di «la plantilla “{0}”»" : "Diga «o modelo “{0}”»",
+  "Rock ’n’ roll": "Rock ’n’ roll",
+  'Pick "archive" or "unarchive"': language === "es" ? 'Elige "archive" o "unarchive"' : 'Escolha "archive" ou "unarchive"',
+  'Use the template "{0}"': language === "es" ? 'Usa la plantilla "{0}"' : 'Use o modelo "{0}"',
+});
+const quoteFiles: Record<string, string> = {
+  "src/app/lib/i18n/es.json": quoteCatalog("es"),
+  "src/app/lib/i18n/pt.json": quoteCatalog("pt"),
+  "src/app/lib/i18n/backend-messages.json": JSON.stringify({ exact: [], formatted: [] }),
+  "src/app/lib/i18n/server-display-messages.json": JSON.stringify({ exact: [], formatted: [] }),
+  "src/app/refuse/template-quotes.tsx": "export const a = (title: string) => `“${title}”`;",
+  "src/app/refuse/straight-template.tsx": 'export const b = (name: string) => `"${name}"`;',
+  "src/app/refuse/jsx-quotes.tsx": [
+    "export const C = ({ title }: { title: string }) => <p>“{title}”</p>;",
+    "export const D = ({ title }: { title: string }) => <strong>&quot;{title}&quot;</strong>;",
+  ].join("\n"),
+  "src/app/refuse/plus.tsx": 'export const d = (title: string) => "“" + title + "”";',
+  "src/app/refuse/marker.tsx": [
+    'import { t } from "@/app/lib/i18n";',
+    "// literal-quote: nothing below quotes a value",
+    'export const e = t("Delete");',
+    "// literal-quote: id",
+    'export const f = (id: string) => `"${id}"`;',
+  ].join("\n"),
+  "src/app/accept.tsx": [
+    'import { quoted, t } from "@/app/lib/i18n";',
+    "export const a = (title: string) => quoted(title);",
+    "export const b = (id: string) => document.querySelector(`[data-id=\"${id}\"]`);",
+    "export const c = (url: string) => `<base href=\"${url}\">`;",
+    'export const C = ({ cmd }: { cmd: string }) => <code>"{cmd}"</code>;',
+    'export const D = ({ name }: { name: string }) => <span translate="no">“{name}”</span>;',
+    "// literal-quote: the template's id, which the assistant passes on as it is",
+    'export const e = (id: string) => t(\'Use the template "{0}"\', [id]);',
+    "export const f = t('Pick \"archive\" or \"unarchive\"');",
+    "// literal-quote: a JSON key the server reads as it is",
+    "export const g = (key: string) => `\"${key}\": true`;",
+  ].join("\n"),
+};
+for (const [file, text] of Object.entries(quoteFiles)) {
+  mkdirSync(dirname(join(quoteRoot, file)), { recursive: true });
+  writeFileSync(join(quoteRoot, file), text + "\n");
+}
+
+describe("check-localizations, quote marks", () => {
+  const GLUED = "glues quote marks around a value in code, so Spanish and Portuguese pages show English quotes; quote it with quoted() (lib/i18n), write the quotes into the whole message, or mark code quoting with // literal-quote: <reason>";
+  const curly = (language: string, source: string, value: string) =>
+    `${language}: ${JSON.stringify(source)} quotes with “ ” in ${JSON.stringify(value)}; Spanish and European Portuguese quote with « », and “ ” only inside « »`;
+  const straight = (language: string, source: string, quotedValue: string, value: string) =>
+    `${language}: ${JSON.stringify(source)} wraps a value in straight quotes (${quotedValue}) in ${JSON.stringify(value)}; quote a name or a value a person reads with « », or mark a machine value the message quotes with // literal-quote: <reason> at its t() call`;
+  it("refuses English quotes in a translation, straight quotes around its value, quotes glued around a value in code and a stray or reasonless literal-quote marker, and lets « », inner quotes, code words, selectors, machine text and marked code through", () => {
+    const run = spawnSync(process.execPath, [join(WEB, "tools/check-localizations.cjs"), quoteRoot], { encoding: "utf8" });
+    expect(run.status).toBe(1);
+    expect(run.stderr.trim().split("\n").sort()).toEqual([
+      curly("es", "Delete “{0}”?", "¿Eliminar “{0}”?"),
+      straight("es", "Mode '{0}'", "'{0}'", "Modo '{0}'"),
+      straight("es", 'Run "{0}"', '"{0}"', 'Ejecutar "{0}"'),
+      curly("pt", "Reset with “Reset”", "Repor com “Repor”"),
+      `src/app/refuse/jsx-quotes.tsx:1: “{title}” ${GLUED}`,
+      `src/app/refuse/jsx-quotes.tsx:2: "{title}" ${GLUED}`,
+      "src/app/refuse/marker.tsx:2: a // literal-quote: marker with no quoted value under it that the check would refuse; remove it",
+      "src/app/refuse/marker.tsx:4: a // literal-quote: marker without its reason; say in a few words what reads the quoted value as it is",
+      `src/app/refuse/marker.tsx:5: \`"\${id}"\` ${GLUED}`,
+      `src/app/refuse/plus.tsx:1: "“" + title ${GLUED}`,
+      `src/app/refuse/straight-template.tsx:1: \`"\${name}"\` ${GLUED}`,
+      `src/app/refuse/template-quotes.tsx:1: \`“\${title}”\` ${GLUED}`,
     ]);
   }, 30_000);
 });

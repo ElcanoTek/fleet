@@ -209,7 +209,7 @@ describe("deleting a chat that is still replying", () => {
     dialog = await screen.findByRole("dialog", { name: "Delete chat?" });
     await asked(fetchMock);
     expect(within(dialog).getByTestId("delete-chat-replying")).toBeEmptyDOMElement();
-    expect(description(dialog)).toContain("Are you sure you want to delete \"Beta chat\"?");
+    expect(description(dialog)).toContain("Are you sure you want to delete “Beta chat”?");
   });
 
   it("says so in the confirmation for a chat shared with the team too", async () => {

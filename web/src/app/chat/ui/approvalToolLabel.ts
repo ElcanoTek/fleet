@@ -157,6 +157,8 @@ function stripConnectorPrefix(rest: string, server: string): string {
  * of this tool in the conversation, so it names the tool, never one call.
  */
 export function applyAllText(label: ApprovalToolLabel): string {
-  const what = label.connector ? `${label.connector} “${label.action}”` : `“${label.action}”`;
-  return tr("Apply my choice to every {0} request in this chat", [what]);
+  // The quotes are the message's, so each language writes its own («…»).
+  return label.connector
+    ? tr("Apply my choice to every {0} “{1}” request in this chat", [label.connector, label.action])
+    : tr("Apply my choice to every “{0}” request in this chat", [label.action]);
 }

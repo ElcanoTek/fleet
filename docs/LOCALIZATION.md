@@ -297,6 +297,39 @@ elements (a button, then `"or drag files here"` in the next span) is not
 caught, so write those as whole messages too and pin them with a test in
 each language.
 
+Quote marks belong to the language. English quotes a title, a name or a
+search with “ ” (“Q3”); Spanish and European Portuguese write « » («Q3»),
+the first choice of the Real Academia Española and the norm in Portugal,
+with “ ” only for a quote inside one («la plantilla “Q3”»). A message that
+quotes a value writes the quotes in the message, so each translation writes
+its own: `t("Delete “{0}”?", [title])`, translated `"¿Eliminar «{0}»?"`;
+with `rich`, the quotes stay in the message and the element holds the value
+(`rich("Are you sure you want to delete “{0}”?", <strong>{title}</strong>)`).
+That keeps the sentence whole, so a translation can also move the name or
+drop the quotes where its grammar names the thing another way. A quoted
+value that no message holds (a label such as a log step's search, a chip,
+the names in a list) or one quoted name that fills several messages of a
+dialog goes through `quoted(value)` from `lib/i18n`, whose message is
+`"“{0}”"`, translated `"«{0}»"`. The catalogs are European Portuguese today;
+Brazilian Portuguese quotes with “ ”, so a pt-BR catalog would translate
+these messages with “ ” instead. Quote marks glued around a value in code
+(`` `“${title}”` ``, `“{title}”` or `&quot;{title}&quot;` in JSX, `"“" +
+title`) reached Spanish and Portuguese pages as English quotes (QA #2102),
+and so did a translation that kept them. The check fails on a translation
+that quotes with “ ” or ‘ ’ outside « », on one that wraps a placeholder in
+straight quotes (`"{0}"`, `'{0}'`), and on quote marks glued around a value
+in a template literal, in JSX text or with `+`, outside machine text and
+`translate="no"`. Straight quotes around words are code in a message (a
+JSON key, an option value such as `"archive"`) and pass, and so does an
+attribute's value in a selector or markup (`` `[data-id="${id}"]` ``). Code
+that quotes a machine value something reads as it is (a template's id in a
+prompt the assistant receives, a tool's argument) carries a
+`// literal-quote: <reason>` comment on its line or just above it, at the
+`t()` call for a message whose translations keep straight quotes; the check
+fails on such a marker without a reason or with nothing under it. A Go `%q`
+value in a server message is Go's own quoting, whose escapes show a control
+character, so it stays as the server sent it.
+
 A word that describes a thing, such as a state, a badge, a filter or the
 heading of a list, takes that thing's gender and number in Spanish and
 Portuguese: a patrol ("patrulla", "patrulha") is "activa" / "ativa", a

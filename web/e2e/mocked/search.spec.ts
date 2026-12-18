@@ -179,7 +179,8 @@ const SEARCH_CHATS = [
 
 // `separate` is the layout of a person who chose separate lists (Team chats
 // as a section of its own, with its own fold); the default is one list.
-async function mockSearchRail(page: Page, sections: Record<string, unknown>[], separate = false) {
+// `lang` opens the page in that interface language.
+async function mockSearchRail(page: Page, sections: Record<string, unknown>[], separate = false, lang = "") {
   const puts: Record<string, unknown>[] = [];
   await mockChatBoot(page, { conversations: SEARCH_CHATS });
   await page.route("**/api/me", (r: Route) => r.fulfill({ json: { email: "e2e@example.com", role: "member" } }));
@@ -195,8 +196,8 @@ async function mockSearchRail(page: Page, sections: Record<string, unknown>[], s
     }
     return r.fulfill({ json: { layout: own, workspace_default: null } });
   });
-  await page.goto("/chat");
-  await page.getByRole("heading", { name: /what can i help with/i }).waitFor({ timeout: 15_000 });
+  await page.goto(lang ? `/chat?lang=${lang}` : "/chat");
+  await (lang ? page.getByTestId("search-input") : page.getByRole("heading", { name: /what can i help with/i })).waitFor({ timeout: 15_000 });
   return { puts };
 }
 
@@ -266,6 +267,21 @@ test("a search with no match says where it looked and offers to clear", async ({
   await expect(page.getByTestId("search-input")).toHaveValue("");
   await expect(page.getByTestId("search-input")).toBeFocused();
 });
+
+// QA #2102: a quoted search reads in the language's own quote marks:
+// Spanish and Portuguese write «pacing», never English “pacing”.
+for (const [lang, results, nothing] of [
+  ["es", /^\d+ resultados para «pacing»$/, "No hay coincidencias para «zebra»."],
+  ["pt", /^\d+ resultados para «pacing»$/, "Não há correspondências para «zebra»."],
+] as const) {
+  test(`${lang}: a search names its words in the language's own quote marks`, async ({ page }) => {
+    await mockSearchRail(page, [{ id: "projects" }, { id: "chats" }, { id: "team" }], false, lang);
+    await page.getByTestId("search-input").fill("pacing");
+    await expect(page.getByTestId("search-results").getByRole("status")).toHaveText(results);
+    await page.getByTestId("search-input").fill("zebra");
+    await expect(page.getByTestId("search-empty")).toContainText(nothing);
+  });
+}
 
 test("with one list (the default), a folded Chats list never hides a search result", async ({ page }) => {
   await mockSearchRail(page, [{ id: "projects" }, { id: "chats", collapsed: true }, { id: "team" }]);

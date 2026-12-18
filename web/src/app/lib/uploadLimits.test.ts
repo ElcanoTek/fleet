@@ -25,7 +25,7 @@ describe("screenFilesForUpload", () => {
     const out = screenFilesForUpload(files, DEFAULT_UPLOAD_MAX_BYTES);
     expect(out.accepted).toHaveLength(0);
     expect(out.rejected).toHaveLength(1);
-    expect(out.error).toContain('"big.mov"');
+    expect(out.error).toContain("“big.mov”");
     expect(out.error).toContain("1.5 GB");
     expect(out.error).toContain("1.0 GB per-file upload limit");
   });
@@ -40,8 +40,8 @@ describe("screenFilesForUpload", () => {
     expect(out.accepted.map((f) => f.name)).toEqual(["ok.csv"]);
     expect(out.rejected).toHaveLength(2);
     expect(out.error).toContain("2 files");
-    expect(out.error).toContain('"huge1.bin"');
-    expect(out.error).toContain('"huge2.bin"');
+    expect(out.error).toContain("“huge1.bin”");
+    expect(out.error).toContain("“huge2.bin”");
   });
 
   it("respects a server-supplied cap different from the default", () => {

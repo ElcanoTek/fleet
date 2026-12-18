@@ -1,4 +1,4 @@
-import { t as tr } from "@/app/lib/i18n";
+import { formatList, quoted, t as tr } from "@/app/lib/i18n";
 // Client-side attachment size screening.
 //
 // The server enforces a per-file cap on /attachments (FLEET_UPLOAD_MAX_BYTES,
@@ -52,9 +52,9 @@ export function screenFilesForUpload<T extends FileSizeLike>(
   let error: string | null = null;
   if (rejected.length === 1) {
     const f = rejected[0];
-    error = tr("\"{0}\" is {1} — over this server's {2} per-file upload limit, so it was not attached.", [f.name, formatBytes(f.size), formatBytes(maxBytes)]);
+    error = tr("“{0}” is {1} — over this server's {2} per-file upload limit, so it was not attached.", [f.name, formatBytes(f.size), formatBytes(maxBytes)]);
   } else if (rejected.length > 1) {
-    const names = rejected.map((f) => `"${f.name}"`).join(", ");
+    const names = formatList(rejected.map((f) => quoted(f.name)));
     // never-one: more than one file here; one file has its own message above.
     error = tr("{0} files are over this server's {1} per-file upload limit and were not attached: {2}.", [rejected.length, formatBytes(maxBytes), names]);
   }
