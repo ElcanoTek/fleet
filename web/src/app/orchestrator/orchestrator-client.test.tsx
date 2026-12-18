@@ -1,4 +1,4 @@
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useSyncExternalStore, type ReactNode } from "react";
 import {
@@ -137,11 +137,6 @@ const TRANSCRIPT = {
 
 // sendFrame delivers a frame on the live view's open stream.
 let sendFrame: (frame: TaskStreamFrame) => void = () => {};
-
-beforeAll(() => {
-  // jsdom has no scrollIntoView; the live view calls it on new activity.
-  Element.prototype.scrollIntoView = vi.fn();
-});
 
 beforeEach(() => {
   boardTasks = [];

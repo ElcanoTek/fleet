@@ -521,10 +521,9 @@ export default function AdminSweepPage() {
                               {c.last_run_at ? ` · ${tr("last {0}", [formatAgo(c.last_run_at)])}` : ""}
                             </div>
                           </TableCell>
-                          <TableCell
-                            className="max-w-[180px] truncate align-top text-[0.8rem] text-[var(--color-text-secondary)]"
-                            title={c.owner_email || undefined}
-                          >
+                          {/* The whole address, wrapped: a tooltip never
+                              shows on a touch screen (#2102 QA, FU-38). */}
+                          <TableCell className="max-w-[180px] align-top whitespace-normal text-[0.8rem] text-[var(--color-text-secondary)] [overflow-wrap:anywhere]">
                             {c.owner_email || "—"}
                           </TableCell>
                           <TableCell className="align-top font-mono text-[0.8rem]">

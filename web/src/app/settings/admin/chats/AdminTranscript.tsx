@@ -116,7 +116,9 @@ function UserRow({ row, owner }: { row: Extract<Row, { kind: "user" }>; owner: s
               className="flex min-w-0 items-center gap-1.5 rounded-[var(--radius-md)] border border-[var(--color-border)] px-2 py-1 text-[0.75rem] text-[var(--color-text-secondary)]"
             >
               <Icon name="image" className="size-3.5 shrink-0 text-[var(--color-text-muted)]" />
-              <span className="min-w-0 truncate">{name}</span>
+              {/* The whole name, wrapped: the tooltip is not the name, and
+                  never shows on a touch screen (#2102 QA, FU-38). */}
+              <span className="min-w-0 [overflow-wrap:anywhere]">{name}</span>
             </li>
           ))}
         </ul>

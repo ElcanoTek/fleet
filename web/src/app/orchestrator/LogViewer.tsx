@@ -18,8 +18,10 @@ import type {
 } from "@/app/shared/lib/orchestratorApi";
 import { orchestratorApi, OrchestratorError } from "@/app/shared/lib/orchestratorApi";
 import { formatTimeFirst } from "@/app/shared/lib/format";
+import { labelChipStyle } from "@/app/shared/lib/labelColors";
 import { CloseButton } from "@/app/shared/ui/CloseButton";
 import { RunStatusChip } from "@/app/shared/ui/StatusChip";
+import { trackPin, type PinAnchor } from "@/app/chat/ui/stickToBottom";
 import { useDialogA11y } from "@/app/shared/ui/useDialogA11y";
 import { useToast } from "@/app/shared/ui/Toast";
 import {
@@ -41,7 +43,7 @@ import {
   parseTaskTrackerOutput,
   type ChecklistState,
 } from "./Checklist";
-import { ToolStepCard, TranscriptTimeline } from "./LogTimeline";
+import { PromptCard, ToolStepCard, TranscriptTimeline } from "./LogTimeline";
 import { formatDuration, unwrapDeferredCall } from "./logTimeline";
 import { errorMessage } from "@/app/shared/lib/errorMessage";
 import { saveBlob } from "@/app/shared/lib/downloadFile";
@@ -164,11 +166,17 @@ function TaskSummary({
   stoppedBy?: string | null;
 }) {
   const schedule = scheduleLabel(task);
+  // The summary is where a value the row cuts short is read whole, on a
+  // touch screen too, where a tooltip never shows (#2102 QA, FU-38): the
+  // ID (the row shows its first characters), the creator and the tags. Each
+  // breaks anywhere it has to rather than run past the strip on a phone.
   const items: Array<{ label: string; node: ReactNode }> = [
     {
       label: tr("ID"),
       node: (
-        <code title={task.id}>{task.id.slice(0, 8)}…</code>
+        <code className="min-w-0 select-all [overflow-wrap:anywhere]" data-testid="summary-task-id">
+          {task.id}
+        </code>
       ),
     },
     {
@@ -186,9 +194,32 @@ function TaskSummary({
         <span title={scheduleTitle(task)}>{schedule}</span>
       ),
     },
-    { label: tr("Created by"), node: <span>{createdByLabel(task)}</span> },
+    {
+      label: tr("Created by"),
+      node: (
+        <span className="min-w-0 [overflow-wrap:anywhere]" data-testid="summary-created-by">
+          {createdByLabel(task)}
+        </span>
+      ),
+    },
     { label: tr("Created"), node: <span>{formatTimeFirst(task.created_at)}</span> },
   ];
+  // Every tag whole, in the colour its chip has on the board: a long one is
+  // cut short there.
+  if (task.tags && task.tags.length > 0) {
+    items.push({
+      label: tr("Tags"),
+      node: (
+        <ul className="task-summary-tags" data-testid="summary-tags">
+          {task.tags.map((tag) => (
+            <li key={tag} className="task-summary-tag" style={labelChipStyle(tag)}>
+              {tag}
+            </li>
+          ))}
+        </ul>
+      ),
+    });
+  }
   // A stopped schedule says so, and why, in the summary itself — a tooltip
   // alone is invisible on a phone (ADR-0073).
   const stopped = scheduleStoppedReason(task);
@@ -487,7 +518,25 @@ function LiveTaskView({
   const overlayRef = useRef<HTMLDivElement | null>(null);
   useDialogA11y(true, overlayRef, onClose);
   const lastEventID = useRef<string | undefined>(undefined);
-  const bottomRef = useRef<HTMLDivElement | null>(null);
+  // The body scrolls: the task's summary and prompt, then the steps. It
+  // follows the newest step while the reader is at its end, and leaves a
+  // reader who scrolled up (to the summary, or a prompt they opened) where
+  // they are; trackPin is the chat transcript's rule for "at the end".
+  const bodyRef = useRef<HTMLDivElement | null>(null);
+  const pin = useRef<{ pinned: boolean; anchor: PinAnchor | null }>({
+    pinned: true,
+    anchor: null,
+  });
+  const onBodyScroll = () => {
+    const body = bodyRef.current;
+    if (!body) return;
+    pin.current = trackPin(
+      pin.current.pinned,
+      pin.current.anchor,
+      body.scrollTop,
+      body.scrollHeight - body.scrollTop - body.clientHeight,
+    );
+  };
   // Through a ref so a parent re-render does not reattach the stream.
   const onRunEndedRef = useRef(onRunEnded);
   useEffect(() => {
@@ -498,6 +547,7 @@ function LiveTaskView({
     const ac = new AbortController();
     // A fresh watch, of the task's first run or of the next one (liveRun).
     terminalRef.current = false;
+    pin.current = { pinned: true, anchor: null };
     lastEventID.current = undefined;
     // The parent hears of the end once, whichever way the watch ends.
     let endReported = false;
@@ -670,8 +720,12 @@ function LiveTaskView({
     return () => ac.abort();
   }, [task.id, liveRun]);
 
+  // Only the body scrolls, never the dialog or the page: scrollIntoView also
+  // moved the dialog (overflow: hidden still scrolls), which hid its header
+  // on a short phone screen.
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ block: "end" });
+    const body = bodyRef.current;
+    if (body && entries.length > 0 && pin.current.pinned) body.scrollTop = body.scrollHeight;
   }, [entries.length, runStatus]);
 
   const stop = async () => {
@@ -697,7 +751,9 @@ function LiveTaskView({
     >
       <div className="modal modal-log live-activity-modal">
         <div className="modal-header">
-          <h3 className="modal-log-title" title={task.prompt ?? ""}>
+          {/* The task's prompt is a card in the body, under its summary, not
+              this title's tooltip, which a touch screen never shows. */}
+          <h3 className="live-activity-title">
             {tr("Live activity")}
             <RunStatusChip state={runStatus} className="ml-2" testId="live-run-status" />
           </h3>
@@ -716,11 +772,6 @@ function LiveTaskView({
             <CloseButton label={tr("Close modal")} onClick={onClose} />
           </div>
         </div>
-        <TaskSummary
-          task={task}
-          runStatus={runStatus}
-          stoppedBy={runStatus === "stopped" ? stoppedBy : null}
-        />
         {checklist ? (
           <div className="live-progress-panel" data-testid="live-progress-panel">
             <button
@@ -755,7 +806,21 @@ function LiveTaskView({
             ) : null}
           </div>
         ) : null}
-        <div className="modal-body" data-testid="live-activity-body">
+        {/* The summary and the prompt scroll with the steps, above them: on a
+            phone, a long tag, creator or prompt above the body left one step
+            in view. The header keeps the run's status. What the stream says
+            comes before the prompt, where it is seen. */}
+        <div
+          ref={bodyRef}
+          className="modal-body"
+          data-testid="live-activity-body"
+          onScroll={onBodyScroll}
+        >
+          <TaskSummary
+            task={task}
+            runStatus={runStatus}
+            stoppedBy={runStatus === "stopped" ? stoppedBy : null}
+          />
           {streamError ? (
             <div className="table-error">
         {rich("Live stream error: {0}", streamError)}
@@ -771,7 +836,13 @@ function LiveTaskView({
                 <p>{tr("Waiting for activity…")}</p>
               </div>
             )
-          ) : (
+          ) : null}
+          {task.prompt?.trim() ? (
+            <div className="log-task-prompt">
+              <PromptCard msg={{ content: task.prompt }} />
+            </div>
+          ) : null}
+          {entries.length === 0 && !streamError ? null : (
             <div className="log-session" aria-live="polite">
               {entries.map((e) => e.kind === "message" ? (
                 <div key={e.key} className="live-activity-message" data-testid="live-assistant-message">
@@ -800,7 +871,6 @@ function LiveTaskView({
                   }}
                 />
               ))}
-              <div ref={bottomRef} />
             </div>
           )}
         </div>
@@ -990,10 +1060,13 @@ function LogViewerBody({
     >
       <div className="modal modal-log">
         <div className="modal-header">
-          {/* Lead with the operator's own title when the job has one; the
-              full prompt stays in the tooltip either way. */}
+          {/* Lead with the operator's own title when the job has one, all of
+              it, as it was saved (the server keeps it to 120 characters,
+              maxTaskTitleChars): it wraps rather than being cut short. A
+              name drawn from the prompt is cut at 120, and the prompt is the
+              body's first card (on a touch screen this tooltip never shows). */}
           <h3 className="modal-log-title" title={task.prompt ?? ""}>
-        {rich("Task: {0}", taskRunLabel(task, 90))}
+        {rich("Task: {0}", task.title?.trim() || taskRunLabel(task, 120))}
       </h3>
           <CloseButton label={tr("Close modal")} onClick={onClose} />
         </div>
@@ -1132,8 +1205,18 @@ function LogViewerBody({
             // 404 covers (see absent404 above): a task that has never run, and
             // one whose transcript this principal may not read. Do not split
             // the cases or name a cause here — distinguishing them client-side
-            // would leak the denied case the server deliberately hides.
-            <div className="table-empty">{tr("No transcript available for this task.")}</div>
+            // would leak the denied case the server deliberately hides. The
+            // task's own prompt follows either way (it is the task's, which
+            // the board already shows), so a task that has not run says what
+            // it will do without the title's tooltip.
+            <>
+              <div className="table-empty">{tr("No transcript available for this task.")}</div>
+              {task.prompt?.trim() ? (
+                <div className="log-task-prompt">
+                  <PromptCard msg={{ content: task.prompt }} />
+                </div>
+              ) : null}
+            </>
           ) : (
             <TranscriptTimeline
               key={attemptId ?? "latest"}

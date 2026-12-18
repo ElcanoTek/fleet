@@ -538,7 +538,11 @@ function Markdown({ content, taskId }: { content: string; taskId: string }) {
   );
 }
 
-function PromptCard({ msg }: { msg: LogMessage }) {
+// PromptCard is the task's prompt, its long ones clipped behind "Show full
+// prompt": the first card of a stored transcript, and of the live view and a
+// record with no transcript, which show the task's own prompt (on a touch
+// screen the title's tooltip never shows it).
+export function PromptCard({ msg }: { msg: Pick<LogMessage, "content" | "created_at"> }) {
   const [open, setOpen] = useState(false);
   const content = msg.content ?? "";
   const long = content.split("\n").length > 14 || content.length > 1600;

@@ -1159,16 +1159,31 @@ describe("TasksTable column budget markup", () => {
     expect(document.querySelector(".task-card .sla-badge")).toBeNull();
   });
 
-  it("cuts a tag short in a span of its own chip and holds it in the chip's tooltip", () => {
+  it("cuts a tag short in a span of a row's or card's chip and holds it in the chip's tooltip", () => {
     const tag = roomy.tags![0];
     renderRoomy(roomy, { filters: { ...FILTERS, tags: [tag] } });
     const chips = screen.getAllByRole("button", { name: new RegExp(tag) });
     // The row's chip, the card's chip and the filter bar's chip.
     expect(chips).toHaveLength(3);
-    for (const chip of chips) {
+    const filterChip = within(screen.getByTestId("tag-filter-chips")).getByRole("button");
+    for (const chip of chips.filter((c) => c !== filterChip)) {
       expect(chip.title).toBe(tag);
       expect(chip.querySelector(".truncate")?.textContent).toBe(tag);
     }
+  });
+
+  // The filter bar's chip says what the board is filtered by: all of the tag,
+  // wrapping, never cut short behind a tooltip a touch screen does not show
+  // (#2102 QA, FU-38).
+  it("shows the whole tag in the filter bar's chip", () => {
+    const tag = roomy.tags![0];
+    renderRoomy(roomy, { filters: { ...FILTERS, tags: [tag] } });
+    const filterChip = within(screen.getByTestId("tag-filter-chips")).getByRole("button");
+    expect(filterChip.textContent).toBe(tag);
+    expect(filterChip.classList.contains("task-tag-chip-whole")).toBe(true);
+    expect(filterChip.querySelector(".truncate")).toBeNull();
+    expect(filterChip.getAttribute("title")).toBeNull();
+    expect(filterChip.getAttribute("aria-label")).toBe(`Stop filtering by tag ${tag}`);
   });
 
   it("names a long creator in full in its tooltip", () => {

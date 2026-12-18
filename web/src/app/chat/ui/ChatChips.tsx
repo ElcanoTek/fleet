@@ -450,7 +450,9 @@ export function PendingAttachmentChip({
       ) : (
         <Icon name="paperclip" className="size-3" />
       )}
-      <span className="max-w-[14rem] truncate">{attachment.name}</span>
+      {/* The whole name, wrapped: the chip's tooltip never shows on a touch
+          screen (#2102 QA, FU-38). */}
+      <span className="min-w-0 max-w-[14rem] [overflow-wrap:anywhere]">{attachment.name}</span>
       <span className="text-[0.65rem] text-[var(--color-text-muted)]">
         {attachment.status === "uploading" && attachment.progress !== undefined
           ? tr("{0} · {1}% sent", [formatBytes(attachment.size), attachment.progress])

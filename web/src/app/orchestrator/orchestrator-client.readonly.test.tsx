@@ -1,4 +1,4 @@
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import type { LogSession, Task } from "@/app/shared/lib/orchestratorApi";
@@ -105,10 +105,6 @@ const TRANSCRIPT = {
   id: "sess-1",
   messages: [{ id: "a1", role: "assistant", content: "Pacing report refreshed." }],
 } as unknown as LogSession;
-
-beforeAll(() => {
-  Element.prototype.scrollIntoView = vi.fn();
-});
 
 beforeEach(() => {
   sessionRole = "readonly";

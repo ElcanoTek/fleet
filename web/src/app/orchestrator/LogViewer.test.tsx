@@ -181,8 +181,6 @@ describe("LogViewer live run status", () => {
   let sendFrame: (frame: TaskStreamFrame) => void = () => {};
 
   beforeEach(() => {
-    // jsdom has no scrollIntoView; the live view calls it on new activity.
-    Element.prototype.scrollIntoView = vi.fn();
     sendFrame = () => {};
     streamTaskActivity.mockReset();
     streamTaskActivity.mockImplementation((_id: string, onFrame: (f: TaskStreamFrame) => void) => {
@@ -233,6 +231,68 @@ describe("LogViewer live run status", () => {
       expect(tone(container.firstElementChild as HTMLElement)).toBe(colour);
     },
   );
+
+  // The live view named its task's prompt only in its title's tooltip,
+  // which a touch screen never shows (#2102 QA, FU-38): the prompt is a card
+  // now, as in the stored transcript. The summary and the prompt are in the
+  // body, above the steps, and scroll away with them: above the body, a long
+  // tag or creator left a phone one step in view. What the stream says
+  // (waiting, an error) comes before the prompt, where it is seen.
+  it("shows the summary, the stream's state and the prompt in the live view's body, in that order", () => {
+    render(<LogViewer task={LIVE} onClose={() => {}} />);
+    const body = screen.getByTestId("live-activity-body");
+    const summary = within(body).getByTestId("task-summary");
+    const waiting = within(body).getByText("Waiting for activity…");
+    const prompt = within(body).getByTestId("log-task-prompt");
+    expect(prompt).toHaveTextContent(TASK.prompt!);
+    expect(body.firstElementChild).toBe(summary);
+    expect(summary.compareDocumentPosition(waiting) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(waiting.compareDocumentPosition(prompt) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const title = screen.getByRole("heading", { level: 3 });
+    expect(title.getAttribute("title")).toBeNull();
+    expect(title.className).toBe("live-activity-title");
+  });
+
+  // The body follows the newest step while the reader is at its end, and
+  // leaves one who scrolled up (to the summary, or a prompt they opened)
+  // where they are. jsdom lays nothing out, so the body's sizes are set here.
+  it("follows the newest step only while the reader is at the end", async () => {
+    render(<LogViewer task={LIVE} onClose={() => {}} />);
+    const body = screen.getByTestId("live-activity-body");
+    let scrollHeight = 1000;
+    let scrollTop = 0;
+    Object.defineProperty(body, "clientHeight", { configurable: true, get: () => 300 });
+    Object.defineProperty(body, "scrollHeight", { configurable: true, get: () => scrollHeight });
+    Object.defineProperty(body, "scrollTop", {
+      configurable: true,
+      get: () => scrollTop,
+      set: (v: number) => {
+        scrollTop = Math.max(0, Math.min(v, scrollHeight - 300));
+      },
+    });
+    const scrollTo = (top: number) => {
+      body.scrollTop = top;
+      fireEvent.scroll(body);
+    };
+
+    await send({ type: "tool_call", call_id: "c1", name: "bash", input: '{"command":"ls"}' });
+    await waitFor(() => expect(scrollTop).toBe(700));
+    fireEvent.scroll(body);
+
+    // The reader scrolls up to the top: a new step leaves them there.
+    scrollTo(0);
+    scrollHeight = 1200;
+    act(() => sendFrame({ type: "tool_call", call_id: "c2", name: "bash", input: '{"command":"pwd"}' }));
+    await waitFor(() => expect(screen.getAllByTestId("live-tool-entry")).toHaveLength(2));
+    expect(scrollTop).toBe(0);
+
+    // Back at the end, the body follows again.
+    scrollTo(900);
+    scrollHeight = 1400;
+    act(() => sendFrame({ type: "tool_call", call_id: "c3", name: "bash", input: '{"command":"id"}' }));
+    await waitFor(() => expect(screen.getAllByTestId("live-tool-entry")).toHaveLength(3));
+    expect(scrollTop).toBe(1100);
+  });
 
   // A failed run's task can become error, dead_lettered, or scheduled for a
   // retry: the chip cannot know which, and says failed in the error colour.
@@ -429,10 +489,76 @@ describe("LogViewer task-detail modal", () => {
     mockSession(RICH_SESSION);
     render(<LogViewer task={DONE_TASK} onClose={() => {}} />);
     const summary = await screen.findByTestId("task-summary");
-    expect(summary).toHaveTextContent("11111111…");
+    expect(within(summary).getByTestId("summary-task-id")).toHaveTextContent(TASK_ID);
     expect(summary).toHaveTextContent("success");
     expect(summary).toHaveTextContent("junhao");
     expect(summary).toHaveTextContent(/9:00 AM · Sat, Sun/);
+    // No tags, no Tags row.
+    expect(within(summary).queryByTestId("summary-tags")).toBeNull();
+  });
+
+  // The row and the card cut a long tag, a long creator and the ID short,
+  // with the rest in a tooltip a touch screen never shows (#2102 QA, FU-38):
+  // the summary is where they are read whole, as text and with no tooltip.
+  it("lists every tag, the whole creator and the whole ID in the summary", async () => {
+    mockSession(RICH_SESSION);
+    const longTag = "weekly-pacing-summary-for-every-emea-and-apac-client-account";
+    const creator = "someone.with.a.long.address@subsidiary.example-corporation.com";
+    render(
+      <LogViewer task={{ ...DONE_TASK, created_by_username: creator, tags: ["finance", longTag] }} onClose={() => {}} />,
+    );
+    const summary = await screen.findByTestId("task-summary");
+    const tags = within(summary).getByTestId("summary-tags");
+    expect(tags.tagName).toBe("UL");
+    const items = within(tags).getAllByRole("listitem");
+    expect(items.map((li) => li.textContent)).toEqual(["finance", longTag]);
+    for (const li of items) {
+      expect(li.className).toBe("task-summary-tag");
+      expect(li.getAttribute("title")).toBeNull();
+      expect(li.querySelector(".truncate")).toBeNull();
+      // The board's chip colour for the same tag.
+      expect(li.style.getPropertyValue("--chip")).not.toBe("");
+    }
+    // Under its own label.
+    expect(tags.closest(".task-summary-item")?.querySelector(".task-summary-label")?.textContent).toBe("Tags");
+    expect(within(summary).getByTestId("summary-created-by")).toHaveTextContent(creator);
+    const id = within(summary).getByTestId("summary-task-id");
+    expect(id.textContent).toBe(TASK_ID);
+    expect(id.getAttribute("title")).toBeNull();
+    // A long-press on a phone selects all of it, not one part of the UUID.
+    expect(id.className.split(" ")).toContain("select-all");
+  });
+
+  it("titles the record with all of the task's title", async () => {
+    mockSession(RICH_SESSION);
+    const title = "Quarterly margin review for every Southern Cone advertiser, their agencies and the regional finance team in Buenos Aires";
+    expect(title).toHaveLength(120);
+    render(<LogViewer task={{ ...DONE_TASK, title }} onClose={() => {}} />);
+    const heading = await screen.findByRole("heading", { level: 3, name: `Task: ${title}` });
+    expect(heading.className).toBe("modal-log-title");
+  });
+
+  // The server keeps a title to 120 characters, not 120 UTF-16 units: one
+  // with characters outside the BMP is longer in JavaScript's count, and is
+  // still shown as it was saved, not cut with "...".
+  it("titles the record with a title as it was saved, whatever its length in UTF-16", async () => {
+    mockSession(RICH_SESSION);
+    const title = `📈📊 ${"Margin review for the Southern Cone ".repeat(3)}`.trim() + " 🇦🇷🇨🇱🇺🇾";
+    expect(title.length).toBeGreaterThan(120);
+    expect([...title].length).toBeLessThanOrEqual(120);
+    render(<LogViewer task={{ ...DONE_TASK, title: `  ${title} ` }} onClose={() => {}} />);
+    expect(await screen.findByRole("heading", { level: 3, name: `Task: ${title}` })).toBeTruthy();
+  });
+
+  it("shows the task's prompt in a record with no transcript", async () => {
+    mockSession({ id: "sess", messages: [] } as unknown as LogSession);
+    taskLogs.mockReset();
+    taskLogs.mockRejectedValue(new OrchestratorError("Logs not found for this task", 404));
+    render(<LogViewer task={DONE_TASK} onClose={() => {}} />);
+    expect(await screen.findByText("No transcript available for this task.")).toBeTruthy();
+    const prompt = screen.getByTestId("log-task-prompt");
+    expect(prompt).toHaveTextContent("Task prompt");
+    expect(prompt).toHaveTextContent(DONE_TASK.prompt!);
   });
 
   it("says a stopped schedule stopped, and why", async () => {

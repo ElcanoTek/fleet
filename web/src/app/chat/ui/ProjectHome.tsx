@@ -670,21 +670,33 @@ export function ProjectHome({
               visibility pill + gear drop to a second line, instead of the
               pill squeezing the project name down to two letters. */}
           <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-            <button
-              type="button"
-              aria-label={tr("Back to chat")}
-              className="inline-flex size-8 shrink-0 items-center justify-center rounded-md text-[var(--color-text-muted)] transition hover:bg-[var(--color-overlay-soft)] hover:text-[var(--color-text-primary)] focus-visible:outline-none focus-visible:shadow-[var(--focus-ring)]"
-              onClick={onBack}
-            >
-              <Icon name="arrow-right" className="size-4 rotate-180" />
-            </button>
-            <Icon
-              name="briefcase"
-              className="size-5 shrink-0 text-[var(--color-accent)]"
-            />
-            <h1 className="min-w-0 flex-1 basis-[9rem] truncate text-[1.35rem] font-semibold text-[var(--color-text-primary)] sm:flex-initial sm:basis-auto">
-              {project.name}
-            </h1>
+            {/* The back button, the icon and the whole name are one unit,
+                first in the row, so the name wraps beside them rather than
+                leaving them alone on a line, and what follows (pin, pill,
+                gear) drops below a name too long to share the line. The
+                name is never cut short: the sidebar's project row does that
+                and opens this page to read it, on a touch screen too, where
+                its tooltip never shows (#2102 QA, FU-38). Its widest is the
+                unit less the button, the icon and their gaps (2 + 1.25 +
+                2 × 0.75rem), so only a word wider than that breaks, at the
+                edge (a value heading, WEB-UI-RULES, Heading rows). */}
+            <div className="flex max-w-full items-start gap-x-3">
+              <button
+                type="button"
+                aria-label={tr("Back to chat")}
+                className="inline-flex size-8 shrink-0 items-center justify-center rounded-md text-[var(--color-text-muted)] transition hover:bg-[var(--color-overlay-soft)] hover:text-[var(--color-text-primary)] focus-visible:outline-none focus-visible:shadow-[var(--focus-ring)]"
+                onClick={onBack}
+              >
+                <Icon name="arrow-right" className="size-4 rotate-180" />
+              </button>
+              <Icon
+                name="briefcase"
+                className="mt-1.5 size-5 shrink-0 text-[var(--color-accent)]"
+              />
+              <h1 className="max-w-[calc(100%-4.75rem)] text-[1.35rem] leading-8 font-semibold text-[var(--color-text-primary)]">
+                {project.name}
+              </h1>
+            </div>
             {project.pinned ? (
               <Icon
                 name="pin"
