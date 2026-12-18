@@ -1192,43 +1192,43 @@
     {
       "message": "approval {0} is named more than once",
       "fields": [
-        "%s"
+        "%q"
       ]
     },
     {
       "message": "approval {0} is narrowed but not approved",
       "fields": [
-        "%s"
+        "%q"
       ]
     },
     {
       "message": "approval {0} is narrowed to nothing; decline it instead",
       "fields": [
-        "%s"
+        "%q"
       ]
     },
     {
       "message": "approval {0} is narrowed without narrow_args naming the argument its card showed",
       "fields": [
-        "%s"
+        "%q"
       ]
     },
     {
       "message": "approval {0} is not in this approval group",
       "fields": [
-        "%s"
+        "%q"
       ]
     },
     {
       "message": "approval {0} not found in this conversation",
       "fields": [
-        "%s"
+        "%q"
       ]
     },
     {
       "message": "approval {0}: {1}",
       "fields": [
-        "%s",
+        "%q",
         "%v"
       ]
     },
@@ -1257,13 +1257,13 @@
     {
       "message": "approved_values names {0} more than once",
       "fields": [
-        "%s"
+        "%q"
       ]
     },
     {
       "message": "approved_values names {0}, which is not one of the staged {1}",
       "fields": [
-        "%s",
+        "%q",
         "%s"
       ]
     },
@@ -1414,7 +1414,7 @@
     {
       "message": "card_sha256 names approval {0}, which is not approved",
       "fields": [
-        "%s"
+        "%q"
       ]
     },
     {
@@ -2725,7 +2725,7 @@
     {
       "message": "narrow_args names approval {0}, which is not narrowed",
       "fields": [
-        "%s"
+        "%q"
       ]
     },
     {
@@ -2954,7 +2954,7 @@
     {
       "message": "private names approval {0}, which is not approved",
       "fields": [
-        "%s"
+        "%q"
       ]
     },
     {
@@ -3534,7 +3534,7 @@
       "message": "this card now narrows {0}, not {1} (fleet's policy changed after it was shown): reload it and decide again",
       "fields": [
         "%q",
-        "%s"
+        "%q"
       ]
     },
     {

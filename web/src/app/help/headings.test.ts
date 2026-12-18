@@ -79,5 +79,14 @@ for (const { value: language } of LANGUAGES) {
         .map((match) => match[0].replace(/\s+/g, " "));
       expect(code(readGuide(guide, language))).toEqual(code(readGuide(guide, "en")));
     });
+
+    // Spanish and European Portuguese quote with « », and “ ” only inside
+    // them, in the guides as in the interface (docs/LOCALIZATION.md). Code
+    // keeps its own quotes.
+    it.skipIf(language === "en").each(GUIDES)("$slug quotes its prose with « »", (guide) => {
+      let prose = readGuide(guide, language).replace(/```[\s\S]*?```|`[^`]+`/g, "");
+      for (let inner = /«[^«»]*»/g; inner.test(prose); inner.lastIndex = 0) prose = prose.replace(inner, "");
+      expect(prose.match(/.{0,30}[“”‘].{0,30}/g) ?? []).toEqual([]);
+    });
   });
 }

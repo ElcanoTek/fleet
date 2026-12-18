@@ -100,8 +100,8 @@ export function TransferChatDialog({
           </h2>
           <p id={consequencesId} className="text-[0.875rem] leading-[1.6] text-[var(--color-text-secondary)]">
             {rich(
-              "{0} now belongs to {1}.",
-              <strong>&quot;{title}&quot;</strong>,
+              "“{0}” now belongs to {1}.",
+              <strong>{title}</strong>,
               <strong>{done.ownerEmail}</strong>,
             )}{" "}
             {done.patrolsMoved > 0 || done.patrolsPaused > 0
@@ -143,8 +143,8 @@ export function TransferChatDialog({
           </h2>
           <p className="text-[0.875rem] leading-[1.6] text-[var(--color-text-secondary)]">
             {rich(
-              "Hand {0} to someone else. It becomes their chat as soon as you confirm.",
-              <strong>&quot;{title}&quot;</strong>,
+              "Hand “{0}” to someone else. It becomes their chat as soon as you confirm.",
+              <strong>{title}</strong>,
             )}
           </p>
         </div>

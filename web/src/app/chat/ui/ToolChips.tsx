@@ -1,6 +1,6 @@
 import { warningSeverityLabel } from "@/app/lib/i18n/ownedLabels";
 import { rich } from "@/app/lib/i18n/rich";
-import { t as tr, tCount, formatNumber } from "@/app/lib/i18n";
+import { t as tr, tCount, formatNumber, quoted } from "@/app/lib/i18n";
 // Tool-call rendering family extracted from chat-experience.tsx (slice 3 of
 // #169). These components turn an agent ToolCall (and run_python output) into
 // the collapsible chips and per-tool input/result views shown under an
@@ -583,7 +583,7 @@ function ToolInputView({
     return (
       <div className="rounded-[0.6rem] border border-[var(--color-border)] bg-[var(--color-surface-inset)] px-2 py-1.5 text-[0.72rem] text-[var(--color-text-primary)]">
         <span className="text-[var(--color-text-muted)]">{tr("search")}{" "}</span>
-        <span className="italic">&ldquo;{args.query}&rdquo;</span>
+        <span className="italic">{quoted(args.query)}</span>
       </div>
     );
   }

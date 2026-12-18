@@ -9171,7 +9171,7 @@ export function ChatExperience({
               </h2>
               <div id="delete-chat-body">
               <p className="text-[0.875rem] leading-[1.6] text-[var(--color-text-secondary)]">
-        {rich("Are you sure you want to delete {0}?", <strong>&quot;{pendingDeleteConversation.title}&quot;</strong>)}
+        {rich("Are you sure you want to delete “{0}”?", <strong>{pendingDeleteConversation.title}</strong>)}
       </p>
               {/* Always there, and polite: the server's answer lands after
                   the dialog opened, and is read out then. Empty, it takes

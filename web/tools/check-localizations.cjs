@@ -232,6 +232,142 @@ function hedgedEntries() {
     }
   }
 }
+// Quote marks belong to the language: English writes “Q3”, Spanish and
+// European Portuguese «Q3», with “ ” only inside « » (and ‘ ’ inside those).
+// Titles, names and queries once reached Spanish and Portuguese pages in
+// English quotes from three places: a translation that kept them, a value
+// quoted in code (`“${title}”`) and English quotes in JSX text around a
+// value (QA #2102). A message that quotes a value writes the quotes in the
+// message, so each translation writes its own; a quoted value no message
+// holds goes through quoted() (lib/i18n), whose message is "“{0}”". The
+// check fails on:
+//  - a translation that quotes with “ ” or ‘ ’ outside « » (quoteEntries,
+//    after the file loop): a name, a value or the words of a button alike;
+//  - a translation that wraps a placeholder in straight quotes ("{0}",
+//    '{0}'). Straight quotes around words are code there (a JSON key, an
+//    option value: "archive" or "unarchive") and pass. A message whose
+//    straight quotes mark a machine value the assistant or a program reads
+//    as it is (a template's id in a prompt) carries a
+//    "// literal-quote: <reason>" comment at its t() call, which lets its
+//    translations keep them;
+//  - quote marks glued around a value in code: in a template literal
+//    (`“${title}”`, `"${name}"`), in JSX text (“{title}”, &quot;{title}&quot;)
+//    or with + ("“" + title + "”"). An attribute's value in a selector or in
+//    markup (`[data-id="${id}"]`, `href="${url}"`) is code and passes, and so
+//    does anything inside machine text or translate="no", and a console.*
+//    argument (a developer's log line). Other code quoting carries the
+//    literal-quote marker on the quoted value's line or just above it (in
+//    JSX, above the child that shows the value, not the element around it).
+// A marker covers one finding; one without a reason, or with nothing under
+// it that the check would refuse, fails too. A server message's plain %q
+// value is quoted again in the interface language's marks (requote,
+// errors.ts); one with Go's escapes stays as the server sent it.
+const LITERAL_QUOTE = /(?:\/\/|\/\*)\s*literal-quote:(?:\s+[\p{L}\p{N}"“‘'(][^\s]*){3,}/u;
+const LITERAL_QUOTE_ANY = /(?:\/\/|\/\*)\s*literal-quote:/;
+const OPENING_QUOTE = /[“‘«„‚‹]$/u;
+const PLACEHOLDER_IN_STRAIGHT_QUOTES = /(?<![\p{L}\p{N}])(["'])[^"'\n]*\{\d+(?::[^{}]*)?\}[^"'\n]*\1(?![\p{L}\p{N}])/u;
+// literalQuoted: messages whose straight quotes a literal-quote marker at
+// their t() call keeps (the file loop fills it).
+const literalQuoted = new Set();
+// curlyOutsideGuillemets: the first “ ” or ‘ a translation writes outside
+// « » (’ alone is an apostrophe), or "".
+function curlyOutsideGuillemets(value) {
+  let depth = 0;
+  for (const ch of value) {
+    if (ch === "«") depth++;
+    else if (ch === "»") depth = Math.max(0, depth - 1);
+    else if (depth === 0 && (ch === "“" || ch === "”" || ch === "‘")) return ch;
+  }
+  return "";
+}
+function quoteEntries() {
+  for (const source of keys) {
+    for (const [language, catalog] of catalogs) {
+      const value = catalog[source];
+      if (typeof value !== "string") continue;
+      const curly = curlyOutsideGuillemets(value);
+      if (curly) {
+        failures.push(`${language}: ${JSON.stringify(source)} quotes with ${curly === "‘" ? "‘ ’" : "“ ”"} in ${JSON.stringify(value)}; Spanish and European Portuguese quote with « », and “ ” only inside « »`);
+      }
+      const straight = PLACEHOLDER_IN_STRAIGHT_QUOTES.exec(value);
+      if (straight && !literalQuoted.has(source)) {
+        failures.push(`${language}: ${JSON.stringify(source)} wraps a value in straight quotes (${straight[0]}) in ${JSON.stringify(value)}; quote a name or a value a person reads with « », or mark a machine value the message quotes with // literal-quote: <reason> at its t() call`);
+      }
+    }
+  }
+}
+// The quote characters a JSX child shows as text: JSX text with its
+// entities decoded, or a string literal in braces; null for anything else.
+// JSX drops whitespace that holds a line break at either end of its text,
+// so “⏎{title}⏎” shows “Q3” and is glued as tightly as “{title}”.
+const QUOTE_ENTITIES = { "&ldquo;": "“", "&rdquo;": "”", "&lsquo;": "‘", "&rsquo;": "’", "&laquo;": "«", "&raquo;": "»", "&bdquo;": "„", "&quot;": '"', "&apos;": "'", "&#34;": '"', "&#39;": "'", "&#8220;": "“", "&#8221;": "”", "&#x201c;": "“", "&#x201d;": "”" };
+function childText(child) {
+  if (ts.isJsxText(child)) {
+    return child.text.replace(/^\s*\n\s*|\s*\n\s*$/g, "").replace(/&(?:[a-z]+|#\d+|#x[\da-f]+);/gi, (e) => QUOTE_ENTITIES[e.toLowerCase()] ?? e);
+  }
+  if (ts.isJsxExpression(child) && child.expression && ts.isStringLiteralLike(child.expression)) return child.expression.text;
+  return null;
+}
+// straightAround: whether straight quote `q` ends `before` and starts
+// `after`, around a value, outside an attribute's syntax (="…").
+const straightAround = (before, after) => {
+  const q = /["']$/.exec(before)?.[0];
+  return !!q && after.startsWith(q) && !/=\s*["']$/.test(before) ? q : "";
+};
+// lastLiteral / firstLiteral: the string literal a + chain ends or starts with.
+const plusChain = (node) => ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.PlusToken;
+const lastLiteral = (node) => (ts.isStringLiteralLike(node) ? node : plusChain(node) ? lastLiteral(node.right) : null);
+const firstLiteral = (node) => (ts.isStringLiteralLike(node) ? node : plusChain(node) ? firstLiteral(node.left) : null);
+// gluedQuotes: where `node` glues quote marks around a value, as findings:
+// `text` names the quoting, `at` is the node a finding and its marker sit on
+// (in JSX the child that shows the value, so a marker above one child
+// covers that child, not the element's others).
+function gluedQuotes(node) {
+  if (ts.isTemplateExpression(node)) {
+    let before = node.head.text;
+    for (const span of node.templateSpans) {
+      const after = span.literal.text;
+      if (OPENING_QUOTE.test(before) || straightAround(before, after)) return [{ text: node.getText().split("\n")[0], at: node }];
+      before = after;
+    }
+    return [];
+  }
+  if (ts.isJsxElement(node) || ts.isJsxFragment(node)) {
+    const children = node.children;
+    const found = [];
+    for (let i = 0; i + 1 < children.length; i++) {
+      const before = childText(children[i]);
+      const value = children[i + 1];
+      // A comment ({/* … */}) shows nothing.
+      if (before === null || childText(value) !== null || (ts.isJsxExpression(value) && !value.expression)) continue;
+      const after = i + 2 < children.length ? childText(children[i + 2]) ?? "" : "";
+      const open = OPENING_QUOTE.exec(before)?.[0] ?? straightAround(before, after);
+      if (open) found.push({ text: `${open}${value.getText()}${after.slice(0, 1)}`, at: value });
+    }
+    return found;
+  }
+  if (plusChain(node) && !firstLiteral(node.right) && !ts.isStringLiteralLike(node.right)) {
+    const before = lastLiteral(node.left)?.text ?? "";
+    if (OPENING_QUOTE.test(before)) return [{ text: node.getText().split("\n")[0], at: node }];
+    const outer = node.parent;
+    if (outer && plusChain(outer) && outer.left === node && straightAround(before, firstLiteral(outer.right)?.text ?? "")) return [{ text: outer.getText().split("\n")[0], at: outer }];
+  }
+  return [];
+}
+// consoleText is whether `node` is an argument of console.*(…), directly or
+// through + chains, parentheses and template spans: a developer's log line,
+// never shown on a page. A call in between (console.warn(showToast(…)))
+// shows its own argument, so the climb stops there.
+const consoleText = (node) => {
+  let child = node;
+  let p = node.parent;
+  while (p && (plusChain(p) || ts.isParenthesizedExpression(p) || ts.isTemplateSpan(p) || ts.isTemplateExpression(p))) {
+    child = p;
+    p = p.parent;
+  }
+  return !!p && ts.isCallExpression(p) && p.arguments.includes(child) && ts.isPropertyAccessExpression(p.expression) &&
+    ts.isIdentifier(p.expression.expression) && p.expression.expression.text === "console";
+};
 const files = [];
 function walk(dir) {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -1050,6 +1186,15 @@ for (const file of files) {
   const machineFormatMarker = (node) => markerAbove(node, MACHINE_FORMAT);
   const usedNeverOne = new Set();
   const usedWholeMessage = new Set();
+  const usedLiteralQuote = new Set();
+  // literalQuoteMarker: whether a literal-quote marker above `node` covers
+  // it (one finding a marker).
+  const literalQuoteMarker = (node) => {
+    const marker = markerAbove(node, LITERAL_QUOTE);
+    if (marker < 0 || usedLiteralQuote.has(marker)) return false;
+    usedLiteralQuote.add(marker);
+    return true;
+  };
   // pieceFinding records a whole-message finding unless a marker covers it:
   // above the node, or above the JSX expression that shows it ({cond ?
   // t(…) : ""} spread over lines).
@@ -1104,6 +1249,14 @@ for (const file of files) {
       }
       if (commaJoin(node) && allButLast(node.expression.expression)) {
         untranslated(node, `${node.getText(sourceFile)} glues a list by hand; use formatList (lib/i18n) or richList (lib/i18n/rich)`);
+      }
+    }
+    if (!registry && (ts.isTemplateExpression(node) || ts.isJsxElement(node) || ts.isJsxFragment(node) || plusChain(node)) && !machineText(node) &&
+      !consoleText(node) &&
+      !(ts.isJsxElement(node) && (MACHINE_TEXT_TAGS.has(node.openingElement.tagName.getText(sourceFile)) || translateNo(node.openingElement)))) {
+      for (const { text, at } of gluedQuotes(node)) {
+        if (literalQuoteMarker(at)) continue;
+        untranslated(at, `${text} glues quote marks around a value in code, so Spanish and Portuguese pages show English quotes; quote it with quoted() (lib/i18n), write the quotes into the whole message, or mark code quoting with // literal-quote: <reason>`);
       }
     }
     if (!registry && (ts.isJsxElement(node) || ts.isJsxFragment(node))) {
@@ -1162,6 +1315,13 @@ for (const file of files) {
       }
     }
     if (ts.isCallExpression(node) && /^(?:t|tr|rich|bundleText|tCount|richCount)$/.test(node.expression.getText(sourceFile))) {
+      // A message whose translations keep straight quotes around a value
+      // (quoteEntries) passes only under a literal-quote marker.
+      const quotedSources = messageArgs(node).flatMap((arg) => literals(arg));
+      if (quotedSources.some((source) => catalogs.some(([, catalog]) => typeof catalog[source] === "string" && PLACEHOLDER_IN_STRAIGHT_QUOTES.test(catalog[source]))) &&
+        literalQuoteMarker(node)) {
+        for (const source of quotedSources) literalQuoted.add(source);
+      }
       const count = countCall(node);
       const values = messageValues(node);
       const neverOne = () => {
@@ -1257,12 +1417,18 @@ for (const file of files) {
     } else if (WHOLE_MESSAGE.test(text) && !usedWholeMessage.has(line)) {
       failures.push(`${path.relative(root, file)}:${line + 1}: a // whole-message: marker with no message or element under it that the check would refuse as a piece of a sentence; remove it`);
     }
+    if (LITERAL_QUOTE_ANY.test(text) && !LITERAL_QUOTE.test(text)) {
+      failures.push(`${path.relative(root, file)}:${line + 1}: a // literal-quote: marker without its reason; say in a few words what reads the quoted value as it is`);
+    } else if (LITERAL_QUOTE.test(text) && !usedLiteralQuote.has(line)) {
+      failures.push(`${path.relative(root, file)}:${line + 1}: a // literal-quote: marker with no quoted value under it that the check would refuse; remove it`);
+    }
     if (NEVER_ONE.test(text) && !usedNeverOne.has(line)) {
       failures.push(`${path.relative(root, file)}:${line + 1}: a // never-one: marker with no message under it that puts a count before a plural noun; remove it`);
     }
   });
 }
 hedgedEntries();
+quoteEntries();
 if (failures.length) {
   process.stderr.write([...new Set(failures)].join("\n") + "\n");
   process.exitCode = 1;

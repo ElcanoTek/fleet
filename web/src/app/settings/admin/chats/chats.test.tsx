@@ -720,8 +720,8 @@ describe("patrol schedule", () => {
 // The editor's dry run is refused with the store's own words (above).
 describe("patrol schedule refusal", () => {
   for (const [lang, shown] of [
-    ["es", 'programación de chat no válida: expresión cron "61 * * * *" no válida: el campo de minutos admite valores de 0 a 59; 61 está fuera de rango'],
-    ["pt", 'agendamento de chat inválido: expressão cron "61 * * * *" inválida: o campo dos minutos aceita valores de 0 a 59; 61 está fora do intervalo'],
+    ["es", 'programación de chat no válida: expresión cron «61 * * * *» no válida: el campo de minutos admite valores de 0 a 59; 61 está fuera de rango'],
+    ["pt", 'agendamento de chat inválido: expressão cron «61 * * * *» inválida: o campo dos minutos aceita valores de 0 a 59; 61 está fora do intervalo'],
   ] as const) {
     it(`${lang}: says why the server refused the schedule, in the page's language`, async () => {
       window.history.replaceState(null, "", `/?lang=${lang}`);

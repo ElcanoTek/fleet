@@ -44,6 +44,7 @@ const CHIP =
 export function defaultTemplatePrompt(template: EmailTemplate): string {
   return template.prompt_template?.trim()
     ? template.prompt_template
+    // literal-quote: the template's id, which the assistant passes to its email tools as it is
     : tr('Write the email with the email template "{0}". Show me the preview before anything is sent.', [template.id]);
 }
 

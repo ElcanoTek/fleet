@@ -181,7 +181,7 @@ func (s *Server) handleApprovalGroup(w http.ResponseWriter, r *http.Request, con
 				return
 			}
 			if seen[id] {
-				http.Error(w, fmt.Sprintf("approval %s is named more than once", quoteClientValue(id)), http.StatusBadRequest)
+				http.Error(w, fmt.Sprintf("approval %q is named more than once", clipClientValue(id)), http.StatusBadRequest)
 				return
 			}
 			seen[id] = true
@@ -207,11 +207,11 @@ func (s *Server) handleApprovalGroup(w http.ResponseWriter, r *http.Request, con
 			return
 		}
 		if a == nil || a.ConversationID != convID {
-			http.Error(w, fmt.Sprintf("approval %s not found in this conversation", quoteClientValue(d.id)), http.StatusNotFound)
+			http.Error(w, fmt.Sprintf("approval %q not found in this conversation", clipClientValue(d.id)), http.StatusNotFound)
 			return
 		}
 		if a.GroupID != groupID {
-			http.Error(w, fmt.Sprintf("approval %s is not in this approval group", quoteClientValue(d.id)), http.StatusConflict)
+			http.Error(w, fmt.Sprintf("approval %q is not in this approval group", clipClientValue(d.id)), http.StatusConflict)
 			return
 		}
 		// A narrowing must be one the card can take, checked here as the
@@ -220,14 +220,14 @@ func (s *Server) handleApprovalGroup(w http.ResponseWriter, r *http.Request, con
 		// A settled card answers its recorded state below, as before.
 		if values, ok := req.Narrow[d.id]; ok && a.Status == "pending" {
 			if _, err := narrowApproval(a, values, req.NarrowArgs[d.id]); err != nil {
-				http.Error(w, fmt.Sprintf("approval %s: %v", quoteClientValue(d.id), err), http.StatusBadRequest)
+				http.Error(w, fmt.Sprintf("approval %q: %v", clipClientValue(d.id), err), http.StatusBadRequest)
 				return
 			}
 		}
 		// So must a Private choice (approval_private.go).
 		if _, ok := req.Private[d.id]; ok && a.Status == "pending" {
 			if err := checkRequestedPrivate(a, groupDecisionRequest(req, d.id, d.approve), nil); err != nil {
-				http.Error(w, fmt.Sprintf("approval %s: %v", quoteClientValue(d.id), err), http.StatusBadRequest)
+				http.Error(w, fmt.Sprintf("approval %q: %v", clipClientValue(d.id), err), http.StatusBadRequest)
 				return
 			}
 		}
@@ -316,29 +316,29 @@ func checkGroupNarrowing(req approvalGroupRequest) error {
 	total := 0
 	for id, values := range req.Narrow {
 		if !approving[id] {
-			return fmt.Errorf("approval %s is narrowed but not approved", quoteClientValue(id))
+			return fmt.Errorf("approval %q is narrowed but not approved", clipClientValue(id))
 		}
 		if values == nil {
-			return fmt.Errorf("approval %s is narrowed to nothing; decline it instead", quoteClientValue(id))
+			return fmt.Errorf("approval %q is narrowed to nothing; decline it instead", clipClientValue(id))
 		}
 		if req.NarrowArgs[id] == "" {
-			return fmt.Errorf("approval %s is narrowed without narrow_args naming the argument its card showed", quoteClientValue(id))
+			return fmt.Errorf("approval %q is narrowed without narrow_args naming the argument its card showed", clipClientValue(id))
 		}
 		total += len(values)
 	}
 	for id := range req.NarrowArgs {
 		if _, ok := req.Narrow[id]; !ok {
-			return fmt.Errorf("narrow_args names approval %s, which is not narrowed", quoteClientValue(id))
+			return fmt.Errorf("narrow_args names approval %q, which is not narrowed", clipClientValue(id))
 		}
 	}
 	for id := range req.CardSHA256 {
 		if !approving[id] {
-			return fmt.Errorf("card_sha256 names approval %s, which is not approved", quoteClientValue(id))
+			return fmt.Errorf("card_sha256 names approval %q, which is not approved", clipClientValue(id))
 		}
 	}
 	for id := range req.Private {
 		if !approving[id] {
-			return fmt.Errorf("private names approval %s, which is not approved", quoteClientValue(id))
+			return fmt.Errorf("private names approval %q, which is not approved", clipClientValue(id))
 		}
 	}
 	if total > maxApprovalGroupNarrowedValues {

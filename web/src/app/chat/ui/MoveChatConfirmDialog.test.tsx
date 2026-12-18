@@ -373,13 +373,13 @@ describe("MoveChatConfirmDialog for a Multiplayer chat not shared with a team", 
     ],
     [
       "es",
-      "Al mover “Room”, se desactiva el modo colaborativo, así que las personas que participan en él pierden el acceso.",
-      "“Room” pasará a ser temporal y caducará si no se fija. Al quitarlo del proyecto, se desactiva el modo colaborativo, así que las personas que participan en él pierden el acceso.",
+      "Al mover «Room», se desactiva el modo colaborativo, así que las personas que participan en él pierden el acceso.",
+      "«Room» pasará a ser temporal y caducará si no se fija. Al quitarlo del proyecto, se desactiva el modo colaborativo, así que las personas que participan en él pierden el acceso.",
     ],
     [
       "pt",
-      "Mover “Room” desativa o modo colaborativo, por isso as pessoas que participam nele perdem o acesso.",
-      "“Room” passará a ser temporário e expirará se não for fixado. Retirá-lo do projeto desativa o modo colaborativo, por isso as pessoas que participam nele perdem o acesso.",
+      "Mover «Room» desativa o modo colaborativo, por isso as pessoas que participam nele perdem o acesso.",
+      "«Room» passará a ser temporário e expirará se não for fixado. Retirá-lo do projeto desativa o modo colaborativo, por isso as pessoas que participam nele perdem o acesso.",
     ],
   ] as const) {
     it(`says its participants lose access, in ${lang}, and counts no shared files`, async () => {

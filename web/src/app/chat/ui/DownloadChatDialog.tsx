@@ -1,4 +1,4 @@
-import { t as tr } from "@/app/lib/i18n";
+import { quoted, t as tr } from "@/app/lib/i18n";
 import { useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { CloseButton } from "@/app/shared/ui/CloseButton";
@@ -125,7 +125,7 @@ export function DownloadChatDialog({
               {tr("Download chat")}
             </h2>
             <p className="m-0 truncate text-xs text-[var(--color-text-muted)]">
-              “{conversationTitle}”
+              {quoted(conversationTitle)}
             </p>
           </div>
           <CloseButton label={tr("Close download dialog")} onClick={onClose} />

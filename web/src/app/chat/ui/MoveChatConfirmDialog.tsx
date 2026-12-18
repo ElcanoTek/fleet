@@ -1,4 +1,4 @@
-import { formatNumber, t as tr } from "@/app/lib/i18n";
+import { formatNumber, quoted, t as tr } from "@/app/lib/i18n";
 import { rich, richCount } from "@/app/lib/i18n/rich";
 import { useEffect, useState, type ReactNode } from "react";
 import { ConfirmDialog, NameChip, ReplyLine } from "./ConfirmDialog";
@@ -206,8 +206,12 @@ function archiveSharedText(team: ReactNode, count: number | null | undefined): R
   return rich("Archiving stops sharing this chat with {0}, along with its shared files. Teammates who branched it keep their copies. If you unarchive it, it comes back as Only you.", team);
 }
 
-function quoted(title?: string): string {
-  return `“${title?.trim() || tr("This chat")}”`;
+// One quoted name fills twelve of this dialog's messages, and its "Delete
+// {0}?" is also the project dialogs' heading, which names a project
+// unquoted; so the name is quoted once, in the interface language's marks
+// (quoted, lib/i18n), rather than in each message.
+function quotedTitle(title?: string): string {
+  return quoted(title?.trim() || tr("This chat"));
 }
 
 export function TeamChip({ team }: { team?: string }) {
@@ -287,9 +291,9 @@ export function MoveChatConfirmDialog({
       >
         <p className="m-0" data-testid="move-chat-confirm-body">
           {confirm.multiplayerOnly ? (
-            tr("{0} will become temporary and expire unless pinned. Removing it from the project turns Multiplayer off, so the people taking part in it lose access to it.", [quoted(confirm.chatTitle)])
+            tr("{0} will become temporary and expire unless pinned. Removing it from the project turns Multiplayer off, so the people taking part in it lose access to it.", [quotedTitle(confirm.chatTitle)])
           ) : (
-            unfileSharedText(quoted(confirm.chatTitle), <TeamChip team={confirm.team} />, count)
+            unfileSharedText(quotedTitle(confirm.chatTitle), <TeamChip team={confirm.team} />, count)
           )}
           {replyLine}
         </p>
@@ -312,9 +316,9 @@ export function MoveChatConfirmDialog({
     >
       <p className="m-0" data-testid="move-chat-confirm-body">
         {confirm.multiplayerOnly ? (
-          tr("Moving {0} turns Multiplayer off, so the people taking part in it lose access to it.", [quoted(confirm.chatTitle)])
+          tr("Moving {0} turns Multiplayer off, so the people taking part in it lose access to it.", [quotedTitle(confirm.chatTitle)])
         ) : (
-          moveSharedText(<NameChip>{target}</NameChip>, <TeamChip team={confirm.team} />, quoted(confirm.chatTitle), count)
+          moveSharedText(<NameChip>{target}</NameChip>, <TeamChip team={confirm.team} />, quotedTitle(confirm.chatTitle), count)
         )}
         {replyLine}
       </p>
@@ -364,7 +368,7 @@ export function SharedChatLossConfirmDialog({
   onConfirm: () => void;
 }) {
   const count = useSharedFileCount(conversationId, !multiplayerOnly);
-  const title = kind === "delete" ? tr("Delete {0}?", [quoted(chatTitle)]) : tr("Archive {0}?", [quoted(chatTitle)]);
+  const title = kind === "delete" ? tr("Delete {0}?", [quotedTitle(chatTitle)]) : tr("Archive {0}?", [quotedTitle(chatTitle)]);
   const teamName = team || tr("your team");
   const replyLine = <ReplyLine testId={`${kind === "delete" ? "delete" : "archive"}-chat-replying`} note={replyNote} />;
   return (
