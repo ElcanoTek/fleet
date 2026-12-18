@@ -172,7 +172,7 @@ describe("BulkDeleteConfirmModal", () => {
   for (const [lang, lead] of [
     ["en", "1 of these is shared with Quant, 1 with Ops, and 1 with Risk."],
     ["es", "1 de estas está compartida con Quant, 1 con Ops y 1 con Risk."],
-    ["pt", "1 destas está partilhada com Quant, 1 com Ops e 1 com Risk."],
+    ["pt", "1 destas está compartilhada com Quant, 1 com Ops e 1 com Risk."],
   ] as const) {
     it(`lists three teams as ${lang} writes a list`, async () => {
       window.history.replaceState(null, "", `/?lang=${lang}`);

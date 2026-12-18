@@ -406,7 +406,7 @@ describe("what making a project private costs, in each language", () => {
   it.each([
     ["en", "2 shared chats will become Only you, and 1 chat from 1 teammate will move to their unfiled chats, where it can expire."],
     ["es", "2 chats compartidos pasarán a Solo tú, y 1 chat de 1 compañero de equipo se moverá a sus chats sin proyecto, donde puede caducar."],
-    ["pt", "2 chats partilhados passarão a Apenas para si, e 1 chat de 1 colega de equipa será movido para os seus chats sem projeto, onde poderá expirar."],
+    ["pt", "2 chats compartilhados passarão a Apenas você, e 1 chat de 1 colega de equipe será movido para os seus chats sem projeto, onde poderá expirar."],
   ])("%s", async (lang, joined) => {
     window.history.replaceState(null, "", `/?lang=${lang}`);
     vi.resetModules();

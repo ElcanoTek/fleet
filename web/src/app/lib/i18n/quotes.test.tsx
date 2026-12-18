@@ -50,7 +50,7 @@ const cases = {
   },
   pt: {
     quoted: "«Q3»",
-    share: "Partilhar «Draft client recap»",
+    share: "Compartilhar «Draft client recap»",
     applyConnector: "Aplicar a minha escolha a todos os pedidos de Index Exchange «Execute plan» neste chat",
     applyAction: "Aplicar a minha escolha a todos os pedidos de «Send email» neste chat",
     logQuery: "«pacing review»",
@@ -58,8 +58,8 @@ const cases = {
     chip: "«pacing review»",
     download: "«Nissan CPA forecast»",
     transfer: "Entregue «Q3» a outra pessoa. Passa a ser o chat dela assim que confirmar.",
-    uploadOne: "«big.mov» ocupa 30,0 MB, acima do limite de 25,0 MB por ficheiro deste servidor, pelo que não foi anexado.",
-    uploadMany: "2 ficheiros ultrapassam o limite de 25,0 MB por ficheiro deste servidor e não foram anexados: «a.mov» e «b.mov».",
+    uploadOne: "«big.mov» ocupa 30,0 MB, acima do limite de 25,0 MB por arquivo deste servidor, por isso não foi anexado.",
+    uploadMany: "2 arquivos ultrapassam o limite de 25,0 MB por arquivo deste servidor e não foram anexados: «a.mov» e «b.mov».",
   },
 } as const;
 

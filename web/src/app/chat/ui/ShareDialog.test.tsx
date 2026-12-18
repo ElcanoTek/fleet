@@ -725,7 +725,7 @@ describe("ShareDialog — other team's project", () => {
   it.each([
     ["en", "Knowertech is shared with Reklaim Ops, and you’re not in that team. To share this chat with your team, move it to a project shared with your team."],
     ["es", "Knowertech se comparte con Reklaim Ops, y no perteneces a ese equipo. Para compartir este chat con tu equipo, muévelo a un proyecto compartido con él."],
-    ["pt", "Knowertech é partilhado com Reklaim Ops, e não pertence a essa equipa. Para partilhar este chat com a sua equipa, mova-o para um projeto partilhado com ela."],
+    ["pt", "Knowertech é compartilhado com Reklaim Ops, e não pertence a essa equipe. Para compartilhar este chat com a sua equipe, mova-o para um projeto compartilhado com ela."],
   ])("says so in one sentence, in %s", async (language, sentence) => {
     window.history.replaceState(null, "", `/?lang=${language}`);
     vi.resetModules();

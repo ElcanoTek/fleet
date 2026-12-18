@@ -57,16 +57,16 @@ const cases = {
   },
   pt: {
     moveTitle: "Mover para Bento?",
-    move: "Bento não é partilhado com Elcano, pelo que «Q3» deixará de ser partilhado, juntamente com 3 ficheiros partilhados. Os colegas perdem o acesso, mas as suas ramificações mantêm as cópias.",
+    move: "Bento não é compartilhado com Elcano, por isso «Q3» deixará de ser compartilhado, juntamente com 3 arquivos compartilhados. Os colegas perdem o acesso, mas as suas ramificações mantêm as cópias.",
     archiveTitle: "Arquivar «Q3»?",
-    archive: "Arquivar deixa de partilhar este chat com Elcano, juntamente com o seu ficheiro partilhado. Os colegas que criaram uma ramificação mantêm as suas cópias. Se o desarquivar, volta a ser Apenas para si.",
-    owner: "Proprietário: sam@x.com. Só o proprietário pode editar, partilhar ou eliminar.",
+    archive: "Arquivar deixa de compartilhar este chat com Elcano, juntamente com o seu arquivo compartilhado. Os colegas que criaram uma ramificação mantêm as suas cópias. Se o desarquivar, volta a ser Apenas você.",
+    owner: "Proprietário: sam@x.com. Só o proprietário pode editar, compartilhar ou excluir.",
     editHint: "↵Enter para enviar · Esc para cancelar",
     failed: "Falhou após 3 tentativas",
-    probe: "Ligação a Gmail estabelecida. 3 ferramentas disponíveis; chave verificada.",
+    probe: "Conexão a Gmail estabelecida. 3 ferramentas disponíveis; chave verificada.",
     email: "E-mail inválido: «ana@example» — falta o domínio.",
-    aggregator: "Este ponto de ligação é operado por Acme Hub, uma plataforma que aloja o acesso a serviços de outros fornecedores, não os próprios serviços.",
-    community: "Este ponto de ligação é operado por Acme Hub, que não é o fornecedor do serviço subjacente nem a sua área de trabalho.",
+    aggregator: "Este ponto de conexão é operado por Acme Hub, uma plataforma que hospeda o acesso a serviços de outros fornecedores, não os próprios serviços.",
+    community: "Este ponto de conexão é operado por Acme Hub, que não é o fornecedor do serviço subjacente nem a sua área de trabalho.",
   },
 } as const;
 

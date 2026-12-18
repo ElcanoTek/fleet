@@ -36,10 +36,10 @@ const cases = {
   pt: {
     sendNow: "Enviar agora", sendNowTip: "Para a resposta e envia isto agora", remove: "Remover",
     queued: "É executado depois desta resposta", resume: "continuação automática",
-    bulk: ["Fixar", "Adicionar etiqueta", "Eliminar", "Cancelar"],
+    bulk: ["Fixar", "Adicionar etiqueta", "Excluir", "Cancelar"],
     tested: "testado",
     runsAs: "É executada como elcano em ix",
-    sendsAsDefault: "A enviar como Elcano (conta predefinida) em send_grid",
+    sendsAsDefault: "Enviando como Elcano (conta padrão) em send_grid",
   },
 } as const;
 
