@@ -398,6 +398,7 @@
     "no files provided (use field name 'files')",
     "no identity directory",
     "no per-lab models were found",
+    "no private stash to keep the participant's attachments in",
     "no team",
     "no transcript for this task",
     "no vaulted secret from a reference that names no field: ask the user to submit the credential again via show_ui",

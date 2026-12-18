@@ -6121,6 +6121,7 @@
   "no identity directory": "Não há diretório de identidades",
   "no image ref resolved (FLEET_SANDBOX_IMAGE / bundle sandbox.tag)": "não foi resolvida nenhuma referência de imagem (FLEET_SANDBOX_IMAGE / sandbox.tag do pacote)",
   "no per-lab models were found": "Não foram encontrados modelos por laboratório",
+  "no private stash to keep the participant's attachments in": "não há armazenamento privado onde guardar os anexos do participante",
   "no prompt tokens yet": "ainda não existem tokens de entrada",
   "no sched store wired": "sem armazenamento sched ligado",
   "no store wired": "sem armazenamento ligado",
