@@ -119,11 +119,49 @@ add a rule under `approval_alerts:` naming its `server`, `tool`, and `args`.
   execute immediately without waiting on a human and do not trigger approval
   alerts.
 
+## Admin UI & live configuration
+
+Administrators can view, edit, reorder, test, and disable approval alert rules
+directly in **Settings → Admin → Approval alerts** (`/settings/admin/alerts`)
+without editing `manifest.yaml` or restarting Fleet:
+
+- **Live workspace override:** saving from the Admin UI persists the ordered
+  rules in `chat.workspace_settings` (`approval_alerts_rules`), taking effect
+  immediately on the next staged approval card. Saving an empty list explicitly
+  disables all approval alerts for the workspace.
+- **Revert to bundle defaults:** `Reset to bundle defaults` clears the workspace
+  override so Fleet falls back to the bundle's `manifest.yaml` rules again.
+- **Guided presets & arbitrary MCP tools:** built-in presets for outbound email
+  (`ses_outbound` / `send_email`) and Slack (`slack` / `slack_send_message`)
+  provide guided fields, while any rule can switch to the full key-value
+  argument editor (supporting string templates, booleans, numbers, and JSON)
+  and pick from discovered bundle and remote MCP servers.
+- **Live test send:** `POST /api/admin/approval-alerts/test` validates the rule,
+  renders templates with synthetic safe metadata for the calling admin, and
+  invokes the target MCP tool host-side bypassing cooldown.
+
+Admin HTTP endpoints (all admin-gated behind `adminMiddleware`):
+
+| Endpoint | Purpose |
+|---|---|
+| `GET /api/admin/approval-alerts` | Effective rules, manifest defaults, per-rule `enabled_env` gate status, provenance, and discovered MCP servers/tools. |
+| `PUT /api/admin/approval-alerts` | Validate (schema + template execution) and save a workspace override. |
+| `DELETE /api/admin/approval-alerts` | Remove the workspace override and revert to `manifest.yaml`. |
+| `POST /api/admin/approval-alerts/test` | Fire one synthetic test alert to the calling admin bypassing cooldown. |
+
+## Individual user opt-out
+
+Any signed-in user can mute all approval alerts — or mute individual active
+rules (for example, turning off a noisy shared Slack channel or email alerts
+while keeping another channel on) — under **Settings → General → Approval
+alerts** (`GET/PUT /api/approval-alert-prefs`, persisted in
+`chat.user_approval_alert_prefs`). Muting applies only to that user: in
+Multiplayer chats other participants still receive alerts, and skipping a muted
+rule does not consume cooldown or trigger `stop_on_success` so fallback rules
+continue to work when only one rule is muted.
+
 ## Honest scope
 
-- Rules are configured declaratively in the client bundle's `manifest.yaml`
-  (with env-var gating via `enabled_env` and `${VAR:-}` interpolation). A web
-  admin UI editor for approval alert rules is not part of this change.
 - Cooldown state is held in process memory (per Fleet instance) and resets on
   restart.
 - When targeting a `remote` MCP server such as Slack, the alert uses the

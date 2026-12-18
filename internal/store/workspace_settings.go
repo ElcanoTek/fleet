@@ -2,6 +2,8 @@ package store
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"strings"
 	"time"
 )
@@ -144,6 +146,69 @@ func (s *Store) DeleteMS365MCPConfig(ctx context.Context) error {
 	_, err := s.db.ExecContext(ctx,
 		`DELETE FROM workspace_settings WHERE key IN ($1, $2)`,
 		ms365MCPClientIDSettingKey, ms365MCPTenantIDSettingKey,
+	)
+	return err
+}
+
+const approvalAlertsRulesSettingKey = "approval_alerts_rules"
+
+// ApprovalAlertsConfigRecord holds the admin-managed workspace override for
+// approval_alerts rules stored in workspace_settings.
+type ApprovalAlertsConfigRecord struct {
+	RulesJSON []byte
+	UpdatedAt int64
+	UpdatedBy string
+}
+
+// ApprovalAlertsConfig returns the workspace-level approval_alerts rules JSON
+// override if configured (ok == true). When no override row exists, ok is false
+// and callers fall back to the bundle manifest's approval_alerts.
+func (s *Store) ApprovalAlertsConfig(ctx context.Context) (ApprovalAlertsConfigRecord, bool, error) {
+	if s == nil || s.db == nil {
+		return ApprovalAlertsConfigRecord{}, false, nil
+	}
+	var raw string
+	var rec ApprovalAlertsConfigRecord
+	err := s.db.QueryRowContext(ctx,
+		`SELECT value, updated_at, updated_by FROM workspace_settings WHERE key = $1`,
+		approvalAlertsRulesSettingKey,
+	).Scan(&raw, &rec.UpdatedAt, &rec.UpdatedBy)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ApprovalAlertsConfigRecord{}, false, nil
+	}
+	if err != nil {
+		return ApprovalAlertsConfigRecord{}, false, err
+	}
+	rec.RulesJSON = []byte(raw)
+	return rec, true, nil
+}
+
+// SetApprovalAlertsConfig persists the workspace-level approval_alerts rules
+// JSON override in workspace_settings and returns the persisted record.
+func (s *Store) SetApprovalAlertsConfig(ctx context.Context, rulesJSON []byte, updatedBy string) (ApprovalAlertsConfigRecord, error) {
+	var raw string
+	var rec ApprovalAlertsConfigRecord
+	err := s.db.QueryRowContext(ctx, `
+		INSERT INTO workspace_settings (key, value, updated_at, updated_by)
+		VALUES ($1, $2, $3, $4)
+		ON CONFLICT (key) DO UPDATE
+		SET value = EXCLUDED.value, updated_at = EXCLUDED.updated_at, updated_by = EXCLUDED.updated_by
+		RETURNING value, updated_at, updated_by`,
+		approvalAlertsRulesSettingKey, string(rulesJSON), time.Now().Unix(), updatedBy,
+	).Scan(&raw, &rec.UpdatedAt, &rec.UpdatedBy)
+	if err != nil {
+		return ApprovalAlertsConfigRecord{}, err
+	}
+	rec.RulesJSON = []byte(raw)
+	return rec, nil
+}
+
+// DeleteApprovalAlertsConfig clears any workspace-level approval_alerts
+// override, reverting Fleet to the bundle manifest's approval_alerts.
+func (s *Store) DeleteApprovalAlertsConfig(ctx context.Context) error {
+	_, err := s.db.ExecContext(ctx,
+		`DELETE FROM workspace_settings WHERE key = $1`,
+		approvalAlertsRulesSettingKey,
 	)
 	return err
 }

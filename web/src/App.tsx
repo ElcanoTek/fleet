@@ -39,6 +39,7 @@ const AdminUsers = lazy(() => import("@/app/settings/admin/users/page"));
 const AdminChats = lazy(() => import("@/app/settings/admin/chats/page"));
 const AdminSweep = lazy(() => import("@/app/settings/admin/sweep/page"));
 const AdminSidebar = lazy(() => import("@/app/settings/admin/sidebar/page"));
+const AdminAlerts = lazy(() => import("@/app/settings/admin/alerts/page"));
 
 const settingsPages: Record<string, () => ReactNode> = {
   "/settings": () => <GeneralSettings />,
@@ -58,6 +59,7 @@ const settingsPages: Record<string, () => ReactNode> = {
   "/settings/admin/chats": () => <AdminChats />,
   "/settings/admin/sweep": () => <AdminSweep />,
   "/settings/admin/sidebar": () => <AdminSidebar />,
+  "/settings/admin/alerts": () => <AdminAlerts />,
 };
 
 // The tab title of each settings page: its own name, then the section, so
@@ -80,6 +82,7 @@ const SETTINGS_TITLES: Record<string, [name: string, section: string]> = {
   "/settings/admin/chats": [tr("Chats"), tr("Admin")],
   "/settings/admin/sweep": [tr("Task sweep"), tr("Admin")],
   "/settings/admin/sidebar": [tr("Sidebar"), tr("Admin")],
+  "/settings/admin/alerts": [tr("Approval alerts"), tr("Admin")],
 };
 
 const GUIDE_TITLES: Record<string, string> = {

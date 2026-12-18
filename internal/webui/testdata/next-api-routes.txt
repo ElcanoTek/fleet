@@ -4,6 +4,10 @@
 # A "# retired: METHOD PATH" line is a route that tier carried but that no
 # fleet backend ever served; the gateway deliberately does NOT register it
 # (it answers the JSON 404), and routes_test.go asserts that too.
+GET /api/admin/approval-alerts
+PUT /api/admin/approval-alerts
+DELETE /api/admin/approval-alerts
+POST /api/admin/approval-alerts/test
 GET /api/admin/decision-models
 GET /api/admin/doctor
 POST /api/admin/guardrail/test
@@ -104,6 +108,8 @@ GET /api/conversations/{conversationId}/workspace/{path...}
 PATCH /api/conversations/bulk
 GET /api/conversations/order
 PUT /api/conversations/order
+GET /api/approval-alert-prefs
+PUT /api/approval-alert-prefs
 GET /api/sidebar
 PUT /api/sidebar
 DELETE /api/sidebar

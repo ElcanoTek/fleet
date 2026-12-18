@@ -143,6 +143,8 @@
     "answer carries a secret-like value; refused",
     "answer has no \"groups\" list",
     "answering a task is limited to its creator or an admin credential",
+    "approval alert preferences unavailable",
+    "approval alert settings unavailable",
     "approval group id required",
     "approval handler: no sandbox pool wired (chat-server boot misconfigured?)",
     "approval not found",

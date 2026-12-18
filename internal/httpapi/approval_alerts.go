@@ -3,6 +3,7 @@ package httpapi
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/url"
 	"strings"
@@ -173,31 +174,41 @@ func formatApprovalAlertToolLabel(toolName, mcpServer string) string {
 }
 
 // fireApprovalAlerts launches a detached, time-bounded goroutine that evaluates
-// the bundle's approval_alerts[] rules and invokes matching MCP tools directly
-// (no LLM). No-op when the bundle declares no rules. All DB metadata lookups
-// (title refresh, Multiplayer participants) run inside the bounded goroutine so
-// approval staging never blocks on database work.
+// the effective approval_alerts[] rules (admin workspace override when present,
+// else the bundle manifest's approval_alerts) and invokes matching MCP tools
+// directly (no LLM). All DB lookups (admin override, title refresh, Multiplayer
+// participants) run inside the bounded goroutine so approval staging never
+// blocks on database work.
 func (s *Server) fireApprovalAlerts(approval *store.Approval, ownerEmail, convTitle string) {
-	if s == nil || s.clientConfig == nil || len(s.clientConfig.ApprovalAlerts) == 0 || approval == nil {
+	if s == nil || approval == nil {
+		return
+	}
+	if s.store == nil && (s.clientConfig == nil || len(s.clientConfig.ApprovalAlerts) == 0) {
 		return
 	}
 	if strings.TrimSpace(ownerEmail) == "" {
 		ownerEmail = approval.UserEmail
 	}
 	ap := *approval
-	rules := append([]clientconfig.ApprovalAlertRule(nil), s.clientConfig.ApprovalAlerts...)
-	totalBudget := time.Duration(len(rules)) * approvalAlertPerRuleTimeout
-	if totalBudget < approvalAlertMinTotalBudget {
-		totalBudget = approvalAlertMinTotalBudget
-	}
-	if totalBudget > approvalAlertMaxTotalBudget {
-		totalBudget = approvalAlertMaxTotalBudget
-	}
 	send := func() {
-		ctx, cancel := context.WithTimeout(detachedCtx(ap.UserEmail, ap.ConversationID, ""), totalBudget)
+		ctx, cancel := context.WithTimeout(detachedCtx(ap.UserEmail, ap.ConversationID, ""), approvalAlertMaxTotalBudget)
 		defer cancel()
 
-		title, participants := s.resolveApprovalAlertMetadata(ctx, ownerEmail, ap.UserEmail, ap.ConversationID, convTitle)
+		rules := s.effectiveApprovalAlertRulesForDispatch(ctx)
+		if len(rules) == 0 {
+			return
+		}
+		totalBudget := time.Duration(len(rules)) * approvalAlertPerRuleTimeout
+		if totalBudget < approvalAlertMinTotalBudget {
+			totalBudget = approvalAlertMinTotalBudget
+		}
+		if totalBudget > approvalAlertMaxTotalBudget {
+			totalBudget = approvalAlertMaxTotalBudget
+		}
+		dispatchCtx, dispatchCancel := context.WithTimeout(ctx, totalBudget)
+		defer dispatchCancel()
+
+		title, participants := s.resolveApprovalAlertMetadata(dispatchCtx, ownerEmail, ap.UserEmail, ap.ConversationID, convTitle)
 		alertCtx := ApprovalAlertContext{
 			UserEmail:         ap.UserEmail,
 			OwnerEmail:        ownerEmail,
@@ -211,10 +222,40 @@ func (s *Server) fireApprovalAlerts(approval *store.Approval, ownerEmail, convTi
 			ApprovalID:        ap.ID,
 			AppName:           s.approvalAlertAppName(),
 		}
-		egress := s.approvalHostEgress(ctx, &ap)
-		s.dispatchApprovalAlerts(ctx, rules, alertCtx, participants, egress)
+		egress := s.approvalHostEgress(dispatchCtx, &ap)
+		s.dispatchApprovalAlerts(dispatchCtx, rules, alertCtx, participants, egress)
 	}
 	s.background.Go("httpapi.approval_alert", send)
+}
+
+func (s *Server) manifestApprovalAlertRules() []clientconfig.ApprovalAlertRule {
+	if s == nil || s.clientConfig == nil || len(s.clientConfig.ApprovalAlerts) == 0 {
+		return []clientconfig.ApprovalAlertRule{}
+	}
+	out := make([]clientconfig.ApprovalAlertRule, len(s.clientConfig.ApprovalAlerts))
+	for i := range s.clientConfig.ApprovalAlerts {
+		out[i] = s.clientConfig.ApprovalAlerts[i].Clone()
+	}
+	return out
+}
+
+func (s *Server) effectiveApprovalAlertRulesForDispatch(ctx context.Context) []clientconfig.ApprovalAlertRule {
+	if st := s.approvalAlertsStore(); st != nil {
+		rec, ok, err := st.ApprovalAlertsConfig(ctx)
+		if err != nil {
+			logging.From(ctx).Warn("approval alert: failed to read workspace override; falling back to manifest rules",
+				"err", safe.LogSafe(err.Error()))
+		} else if ok {
+			var rules []clientconfig.ApprovalAlertRule
+			if uerr := json.Unmarshal(rec.RulesJSON, &rules); uerr != nil {
+				logging.From(ctx).Warn("approval alert: invalid workspace override JSON; falling back to manifest rules",
+					"err", safe.LogSafe(uerr.Error()))
+			} else {
+				return rules
+			}
+		}
+	}
+	return s.manifestApprovalAlertRules()
 }
 
 // resolveApprovalAlertMetadata fetches the latest conversation title (when
@@ -307,12 +348,23 @@ func (s *Server) approvalAlertEnvLookup(key string) string {
 }
 
 func (s *Server) bundleDeclaresMCPServer(name string) bool {
-	if s.clientConfig == nil {
-		return false
+	if s.clientConfig != nil {
+		for i := range s.clientConfig.MCPCatalog {
+			if s.clientConfig.MCPCatalog[i].Name == name {
+				return true
+			}
+		}
+		for _, meta := range s.clientConfig.ConnectorMeta() {
+			if meta.Name == name {
+				return true
+			}
+		}
 	}
-	for i := range s.clientConfig.MCPCatalog {
-		if s.clientConfig.MCPCatalog[i].Name == name {
-			return true
+	if s.agent != nil {
+		for _, st := range s.agent.MCPCatalog() {
+			if st.ServerName == name {
+				return true
+			}
 		}
 	}
 	return false
@@ -333,6 +385,23 @@ func catalogHasServer(catalog []mcp.ServerTool, regServer string) bool {
 func (s *Server) dispatchApprovalAlerts(ctx context.Context, rules []clientconfig.ApprovalAlertRule, data ApprovalAlertContext, participants []string, egress tools.HostEgress) {
 	log := logging.From(ctx)
 	handledRecipients := map[string]bool{}
+	prefsCache := map[string]store.UserApprovalAlertPrefs{}
+	isMutedFor := func(email, ruleName string) bool {
+		key := pgtext.EmailKey(email)
+		if key == "" {
+			return false
+		}
+		prefs, ok := prefsCache[key]
+		if !ok {
+			if st := s.userApprovalAlertPrefsStore(); st != nil {
+				if loaded, err := st.GetUserApprovalAlertPrefs(ctx, email); err == nil {
+					prefs = loaded
+				}
+			}
+			prefsCache[key] = prefs
+		}
+		return prefs.IsRuleMuted(ruleName)
+	}
 	for i := range rules {
 		rule := rules[i]
 		if !rule.IsEnabled() {
@@ -347,6 +416,12 @@ func (s *Server) dispatchApprovalAlerts(ctx context.Context, rules []clientconfi
 		for _, recipient := range recipients {
 			recipientKey := pgtext.EmailKey(recipient)
 			if handledRecipients[recipientKey] {
+				continue
+			}
+			if isMutedFor(recipient, rule.Name) {
+				log.Debug("approval alert: muted by user preference; skipping",
+					"rule", safe.LogSafe(rule.Name),
+					"conv_id", safe.LogSafe(data.ConversationID))
 				continue
 			}
 			cooldownTarget := recipient

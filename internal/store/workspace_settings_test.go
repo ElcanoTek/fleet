@@ -64,3 +64,47 @@ func TestWorkspaceSettingsCRUD(t *testing.T) {
 		t.Errorf("after delete = %v, want only auto_title_enabled", got)
 	}
 }
+
+func TestApprovalAlertsConfigCRUD(t *testing.T) {
+	t.Parallel()
+
+	s := newTestStore(t)
+	ctx := context.Background()
+
+	if _, ok, err := s.ApprovalAlertsConfig(ctx); err != nil || ok {
+		t.Fatalf("initial ApprovalAlertsConfig = (ok=%v, err=%v), want (false, nil)", ok, err)
+	}
+
+	raw := []byte(`[{"name":"email","server":"ses_outbound","tool":"send_email","args":{"to_email":"{{.RecipientEmail}}"}}]`)
+	rec, err := s.SetApprovalAlertsConfig(ctx, raw, "boss@x.com")
+	if err != nil {
+		t.Fatalf("SetApprovalAlertsConfig: %v", err)
+	}
+	if string(rec.RulesJSON) != string(raw) || rec.UpdatedBy != "boss@x.com" || rec.UpdatedAt == 0 {
+		t.Fatalf("unexpected persisted record: %+v", rec)
+	}
+
+	loaded, ok, err := s.ApprovalAlertsConfig(ctx)
+	if err != nil || !ok {
+		t.Fatalf("ApprovalAlertsConfig after set = (ok=%v, err=%v)", ok, err)
+	}
+	if string(loaded.RulesJSON) != string(raw) || loaded.UpdatedBy != "boss@x.com" {
+		t.Fatalf("loaded record mismatch: %+v", loaded)
+	}
+
+	// Empty array is a valid persisted override (explicitly disables all alerts).
+	if _, err := s.SetApprovalAlertsConfig(ctx, []byte(`[]`), "other@x.com"); err != nil {
+		t.Fatalf("SetApprovalAlertsConfig empty: %v", err)
+	}
+	loaded, ok, err = s.ApprovalAlertsConfig(ctx)
+	if err != nil || !ok || string(loaded.RulesJSON) != "[]" || loaded.UpdatedBy != "other@x.com" {
+		t.Fatalf("loaded empty override = (%+v, ok=%v, err=%v)", loaded, ok, err)
+	}
+
+	if err := s.DeleteApprovalAlertsConfig(ctx); err != nil {
+		t.Fatalf("DeleteApprovalAlertsConfig: %v", err)
+	}
+	if _, ok, err := s.ApprovalAlertsConfig(ctx); err != nil || ok {
+		t.Fatalf("after delete ApprovalAlertsConfig = (ok=%v, err=%v), want (false, nil)", ok, err)
+	}
+}
