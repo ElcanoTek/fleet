@@ -81,7 +81,13 @@ high-consequence gates.
      after the archive), persisting an approved audit record in
      `chat.approvals` (`"Ran without asking: this chat is in Autonomous mode."`),
      rendering a muted receipt card (`tool.action_recorded`), and attaching the
-     tool's structured `result_card` once execution finishes.
+     tool's structured `result_card` once execution finishes. The receipt is
+     written before the call runs, so a call refused after it (the turn ended
+     first, or its arguments or the turn journal refused it) has its receipt
+     rewritten as a failed outcome with the refusal, and its card says the
+     action was **not run** (the turn ended first; **Not sent** for an
+     email) or failed, instead of "ran without asking"
+     (docs/APPROVAL-RESULT-CARDS.md#notify-records).
    - **Always excluded even in `Autonomous` mode** (still stage an explicit card):
      - Bundle-blocked suffixes configured in `agent_policy.critical_tool_autonomous_blocked`
        (for example, destructive resource-deletion or external vendor-messaging

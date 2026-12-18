@@ -1,6 +1,7 @@
 import { localizeError } from "@/app/lib/i18n/errors";
 import { t as tr } from "@/app/lib/i18n";
 import { findHeldUploads, uploadFiles } from "@/app/chat/lib/attachmentUpload";
+import { isNotRunResult } from "@/app/shared/lib/notRun";
 import type { Dispatch, RefObject, SetStateAction } from "react";
 import { useEffect, useRef, useState } from "react";
 import {
@@ -2840,6 +2841,32 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
         ...m,
         approvals: (m.approvals ?? []).map((a) =>
           a.id === p.approval_id && a.recorded ? { ...a, resultCard } : a,
+        ),
+      }));
+      return;
+    }
+
+    // A call fleet recorded as run without asking (a notify-mode record, or
+    // Autonomous mode's receipt) was refused before it ran: its card stops
+    // saying it ran. It reads as not run when the turn ended first (the
+    // server's not_run flag, or the not-run text), and as failed, with the
+    // refusal, otherwise.
+    if (event.event === "tool.action_record_refused") {
+      const p = payload as { approval_id: string; result_text?: string; not_run?: boolean };
+      const resultText = (p.result_text ?? "").trim();
+      patchAssistantMessage(ctx.target, ctx.assistantId, (m) => ({
+        ...m,
+        approvals: (m.approvals ?? []).map((a) =>
+          a.id === p.approval_id && a.recorded
+            ? {
+                ...a,
+                status: "failed" as ApprovalStatus,
+                resultText: resultText || a.resultText,
+                recorded: false,
+                notRun: isNotRunResult(true, p.not_run, resultText) || undefined,
+                resultCard: undefined,
+              }
+            : a,
         ),
       }));
       return;

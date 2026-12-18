@@ -138,10 +138,13 @@ type approvalStager struct {
 	// staging turn's id, so the cards one turn stages share it. "" (promote
 	// cards, tests) groups nothing.
 	groupID string
-	// recordIDs maps a notify-mode call's tool_call_id to the record row
-	// RecordAction wrote for it, for a tool in critical_tool_result_cards
-	// whose result then settles the record's outcome card
-	// (RecordActionResult). Guarded by recordMu.
+	// recordIDs maps a recorded call's tool_call_id to the record row
+	// RecordAction (notify mode) or recordAutonomousAction (Autonomous mode)
+	// wrote for it before the call ran. The record is settled once: by the
+	// call's result, for a tool in critical_tool_result_cards whose result
+	// carries the record's outcome card (RecordActionResult), or by its
+	// refusal, when the call is refused before it runs (RecordActionRefused).
+	// Guarded by recordMu.
 	recordMu  sync.Mutex
 	recordIDs map[string]string
 	// modelAllowed reports whether a lockdown conversation may use a model
@@ -608,16 +611,10 @@ func (a *approvalStager) RecordAction(toolName, toolCallID, rawInput, undoHint s
 	if err := a.store.ResolveApproval(a.ctx, a.userEmail, approval.ID, "approved", result); err != nil {
 		return err
 	}
-	if toolCallID != "" && agentcore.ApprovalResultCard(toolName) {
-		// The call runs next; its result may carry the record's outcome card
-		// (RecordActionResult, docs/APPROVAL-RESULT-CARDS.md).
-		a.recordMu.Lock()
-		if a.recordIDs == nil {
-			a.recordIDs = map[string]string{}
-		}
-		a.recordIDs[toolCallID] = approval.ID
-		a.recordMu.Unlock()
-	}
+	// The call runs next. Its result may carry the record's outcome card
+	// (RecordActionResult, docs/APPROVAL-RESULT-CARDS.md), and a refusal
+	// before it runs rewrites the record (RecordActionRefused).
+	a.trackRecord(toolCallID, approval.ID)
 	a.emitUserScoped("tool.action_recorded", map[string]any{
 		"approval_id": approval.ID,
 		"tool":        toolName,
@@ -765,14 +762,8 @@ func (a *approvalStager) recordAutonomousAction(toolName, toolCallID, rawInput s
 	if err := a.store.ResolveApproval(a.ctx, a.userEmail, approval.ID, "approved", result); err != nil {
 		return err
 	}
-	if toolCallID != "" && agentcore.ApprovalResultCard(toolName) {
-		a.recordMu.Lock()
-		if a.recordIDs == nil {
-			a.recordIDs = map[string]string{}
-		}
-		a.recordIDs[toolCallID] = approval.ID
-		a.recordMu.Unlock()
-	}
+	// Settled like a notify-mode record (RecordAction).
+	a.trackRecord(toolCallID, approval.ID)
 	payload := withApprovalCard(map[string]any{
 		"approval_id": approval.ID,
 		"tool":        toolName,
@@ -1113,6 +1104,20 @@ func (a *approvalStager) materializeEmailArguments(toolName, rawInput string) (s
 	return rewritten, nil
 }
 
+// logAutonomousRecordFailure logs an Autonomous receipt that could not be
+// written. The stager writes on the turn's context, so a turn that ended
+// while it wrote fails the write: that is the turn's end, not a failed
+// record, and is logged at info. The blocking card the caller falls back to
+// fails on the same context, and the gate answers the call as not run.
+func (a *approvalStager) logAutonomousRecordFailure(msg, toolName string, err error) {
+	log := logging.From(a.ctx)
+	if a.ctx.Err() != nil {
+		log.Info(msg+": the turn ended while it wrote", "tool", safe.LogSafe(toolName), "conv_id", safe.LogSafe(a.conversationID), "err", err)
+		return
+	}
+	log.Warn(msg, "tool", safe.LogSafe(toolName), "conv_id", safe.LogSafe(a.conversationID), "err", err)
+}
+
 func (a *approvalStager) tryPreResolveAfterMaterialize(toolName, toolCallID, rawInput string) (string, bool) {
 	if handlerOnlyApproval(toolName) {
 		return "", false
@@ -1132,7 +1137,7 @@ func (a *approvalStager) tryPreResolveAfterMaterialize(toolName, toolCallID, raw
 		}
 		if a.isAutonomous() {
 			if err := a.recordAutonomousAction(toolName, toolCallID, rawInput); err != nil {
-				logging.From(a.ctx).Warn("autonomous-mode email record failed; falling back to a blocking approval card", "tool", safe.LogSafe(toolName), "conv_id", safe.LogSafe(a.conversationID), "err", err)
+				a.logAutonomousRecordFailure("autonomous-mode email record failed; falling back to a blocking approval card", toolName, err)
 				return "", false
 			}
 			a.emitUserScoped("tool.auto_resolved", map[string]any{
@@ -1185,7 +1190,7 @@ func (a *approvalStager) tryPreResolveAfterMaterialize(toolName, toolCallID, raw
 		!agentcore.IsAutonomousHardBlocked(toolName, rawInput) &&
 		!a.isDynamicRemoteServerTool(toolName) {
 		if err := a.recordAutonomousAction(toolName, toolCallID, rawInput); err != nil {
-			logging.From(a.ctx).Warn("autonomous-mode record failed; falling back to a blocking approval card", "tool", safe.LogSafe(toolName), "conv_id", safe.LogSafe(a.conversationID), "err", err)
+			a.logAutonomousRecordFailure("autonomous-mode record failed; falling back to a blocking approval card", toolName, err)
 			return "", false
 		}
 		a.emitUserScoped("tool.auto_resolved", map[string]any{
@@ -2692,6 +2697,13 @@ func approvalOutcomeFlags(a *store.Approval) map[string]any {
 		return nil
 	}
 	if a.IsErr.Valid {
+		// A record whose call the run's end refused before it ran
+		// (RecordActionRefused) holds agentcore.NotRunRefusal as its failed
+		// outcome: not_run tells a client to say the action was not run,
+		// as the call's own result is flagged in the transcript.
+		if a.IsErr.Bool && a.ResultText == agentcore.NotRunRefusal {
+			return map[string]any{"is_err": true, "not_run": true}
+		}
 		return map[string]any{"is_err": a.IsErr.Bool}
 	}
 	if a.ToolName == tools.SuggestAdvancedModelToolName {

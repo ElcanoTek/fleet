@@ -120,19 +120,34 @@ func runGovernedToolCall(ctx context.Context, f toolCallFraming, params fantasy.
 	if f.policy != nil {
 		setToolPanicPhase(ctx, panicPhasePolicyBefore)
 		if blocked, msg := f.policy.BeforeToolCall(f.name, params.ID, params.Input); blocked {
+			// A gate that could not stage the call's card (or write its
+			// record) because the run ended while it staged refused it with
+			// its stage-failure text, which read as a failure to report.
+			// The run's end is what stopped it (noteStageFailure), so it is
+			// answered as not run. Any other refusal keeps its own text,
+			// even when the run ended meanwhile: a card that was staged is
+			// pending, and the model must still read that it waits.
+			if ctx.Err() != nil && policyStageEndedWithRun(f.policy, params.ID) {
+				return refuseAfterRunEnded(ctx, f.name, params.ID), nil
+			}
 			return governedToolRefusal(ctx, f.name, params.ID, msg), nil
 		}
 	}
-	// From here on the policy has admitted the call, and may have reserved
+	// From here on the policy has admitted the call. It may have reserved
 	// state for it that only its result record releases (a send_email held
-	// in flight against an identical duplicate). Each refusal below means the
-	// call will never run or record a result, so it hands that reservation
-	// back first; otherwise an identical retry would be refused for the rest
-	// of the turn as a duplicate of a call that never happened.
+	// in flight against an identical duplicate), and the admission may have
+	// written a record saying the action ran without asking (a notify-mode
+	// record, or an Autonomous receipt). Each refusal below means the call
+	// will never run or record a result, so it undoes the admission first
+	// (releaseAdmittedCall): the reservation is handed back, or an identical
+	// retry would be refused for the rest of the turn as a duplicate of a
+	// call that never happened; and the record is told the call did not run,
+	// or it would say the action ran.
 	if f.validate != nil {
 		if refusal, ok := f.validate(); !ok {
-			releaseAdmittedCall(f.policy, f.name, params.Input)
-			return governedToolRefusal(ctx, f.name, params.ID, refusal), nil
+			resp := governedToolRefusal(ctx, f.name, params.ID, refusal)
+			releaseAdmittedCall(f.policy, f.name, params.ID, params.Input, resp.Content, false)
+			return resp, nil
 		}
 	}
 	// Durable tool-intent barrier (#798): the intent record commits BEFORE
@@ -140,24 +155,32 @@ func runGovernedToolCall(ctx context.Context, f toolCallFraming, params fantasy.
 	// calls never journal. A failed write refuses dispatch (fail closed) — a
 	// crash may then leave an un-run journaled call, which startup recovery
 	// pairs with an explicit unknown-outcome result rather than losing the
-	// record.
-	if refusal, ok := journalToolIntent(ctx, f.journal, f.name, params.ID, params.Input); !ok {
-		releaseAdmittedCall(f.policy, f.name, params.Input)
-		return governedToolRefusal(ctx, f.name, params.ID, refusal), nil
+	// record. A write that failed because the run ended while it wrote is the
+	// run's end, not an unavailable journal: it falls through to the check
+	// below. (The chat writer bounds its own writes and does not read the
+	// context, so its writes never fail that way; the check keeps the
+	// contract independent of that.)
+	if refusal, ok := journalToolIntent(ctx, f.journal, f.name, params.ID, params.Input); !ok && ctx.Err() == nil {
+		resp := governedToolRefusal(ctx, f.name, params.ID, refusal)
+		releaseAdmittedCall(f.policy, f.name, params.ID, params.Input, resp.Content, false)
+		return resp, nil
 	}
 	// The run can also end while the policy gate, validation or the intent
 	// write runs (a slow journal insert retries for seconds). The call is then
-	// not run either. It was admitted, so the policy hands back what it
-	// reserved, and records no result: the call did nothing. Its intent is
-	// already durable, so the refusal is journaled as its outcome; without it
-	// crash recovery would pair the intent with an unknown outcome, "may have
-	// run".
+	// not run either. It was admitted, so its admission is undone as above
+	// (the record, if one was written, now says not run), and the policy
+	// records no result: the call did nothing. Its intent is durable (unless
+	// its write is what the run's end cut short), so the refusal is journaled
+	// as its outcome; without it crash recovery would pair the intent with an
+	// unknown outcome, "may have run".
 	if ctx.Err() != nil {
-		releaseAdmittedCall(f.policy, f.name, params.Input)
 		resp := refuseAfterRunEnded(ctx, f.name, params.ID)
+		releaseAdmittedCall(f.policy, f.name, params.ID, params.Input, resp.Content, true)
 		journalToolOutcome(ctx, f.journal, f.name, params.ID, resp.Content, true)
 		return resp, nil
 	}
+	// The call runs: a record its admission wrote now says what happened.
+	admittedCallRuns(f.policy, params.ID)
 	out := f.execute(ctx)
 	// governed is the tool's own governed payload, before fleet's notes and
 	// any post_tool_use fragment are joined to it. It is what the policy
@@ -212,18 +235,38 @@ func runGovernedToolCall(ctx context.Context, f toolCallFraming, params fantasy.
 	return resp, nil
 }
 
-// releaseAdmittedCall hands back what policy's gates reserved for a call they
-// admitted that is then refused before it runs. The reservation lives on the
-// run's orchestrationState, found through any wrapping policy (Unwrap), so a
-// driver that layers its own Policy over a built-in one needs no extra method.
-// A nil policy ran no gate, and so reserved nothing.
-func releaseAdmittedCall(policy Policy, name, input string) {
+// releaseAdmittedCall undoes what policy's gates did for a call they admitted
+// that is then refused before it runs: it hands back what they reserved, and
+// tells a record the admission wrote that the call did not run, with resp,
+// the refusal the model reads (releaseAdmittedToolCall). runEnded says the
+// refusal is the run's end. The state lives on the run's orchestrationState,
+// found through any wrapping policy (Unwrap), so a driver that layers its own
+// Policy over a built-in one needs no extra method. A nil policy ran no gate,
+// and so did nothing to undo.
+func releaseAdmittedCall(policy Policy, name, callID, input, resp string, runEnded bool) {
 	if policy == nil {
 		return
 	}
 	if o, ok := policyOrchestration(policy); ok {
-		o.releaseAdmittedToolCall(name, input)
+		o.releaseAdmittedToolCall(name, callID, input, resp, runEnded)
 	}
+}
+
+// admittedCallRuns tells policy's gates that the call they admitted under
+// callID is about to run, so a later refusal under a reused id does not undo
+// this call's record (takeAdmissionRecord).
+func admittedCallRuns(policy Policy, callID string) {
+	if o, ok := policyOrchestration(policy); ok {
+		o.takeAdmissionRecord(callID)
+	}
+}
+
+// policyStageEndedWithRun reports whether policy's gate refused callID because
+// the run ended while it staged the call's card (noteStageFailure), found
+// through any wrapping policy like releaseAdmittedCall's state.
+func policyStageEndedWithRun(policy Policy, callID string) bool {
+	o, ok := policyOrchestration(policy)
+	return ok && o.takeStageEndedWithRun(callID)
 }
 
 // NotRunRefusal is the result of a tool call that was not run because its run

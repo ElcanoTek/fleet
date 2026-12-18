@@ -157,6 +157,19 @@ describe("a resolved email approval's result", () => {
     expect(screen.queryByTestId("approval-result")).toBeNull();
   });
 
+  it("says a recorded send its turn ended before is not sent, not failed", () => {
+    renderCard({
+      tool: "mcp_sendgrid_send_email",
+      status: "failed",
+      notRun: true,
+      resultText: "Not run: the run ended before this call started, so it did nothing.",
+      summary: { subject: "Weekly report", content: "body", content_type: "text/plain" },
+    });
+    expect(screen.getByText("Not sent")).toBeTruthy();
+    expect(screen.queryByText("Send failed")).toBeNull();
+    expect(screen.queryByText(/Email sent/)).toBeNull();
+  });
+
   it("handles the long-JSON regression payload without a raw dump", () => {
     renderCard({
       tool: "mcp_email_send_email",

@@ -1961,6 +1961,9 @@ token ceiling, or one a server restart cut off partway, which also carries a
 note saying so. When a turn ends while the assistant is using tools, a call
 already running ends as its tool allows, and the calls it asked for that had
 not started yet are not run: their chips are marked **not run**.
+So are actions Fleet records as run without asking (in Autonomous mode, or ones
+your deployment only reports): the card of one that had not started says **not
+run** (an email's says **Not sent**), not that it ran.
 Typing and sending while a turn is running does not stop it: the assistant
 reads your message at its next step and takes it into account, and the message
 appears in the conversation where it was read. Until then it waits under the

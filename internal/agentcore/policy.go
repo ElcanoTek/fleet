@@ -79,11 +79,11 @@ func (o *orchestrationState) interactiveGates() []toolGate {
 		{name: "preview_email", check: o.checkPreviewEmailSafety},
 		{name: "schedule_task", check: o.checkScheduleTaskSafety},
 		{name: "manage_tasks", check: o.checkManageTasksSafety},
-		{name: "suggest_advanced_model", check: func(n, _, in string) (bool, string) { return o.checkSuggestAdvancedSafety(n, in) }},
+		{name: "suggest_advanced_model", check: o.checkSuggestAdvancedSafety},
 		{name: "critical_tool_approval", check: o.checkCriticalToolApproval},
-		{name: "memory_proposal", check: func(n, _, in string) (bool, string) { return o.checkMemoryProposal(n, in) }},
-		{name: "note_proposal", check: func(n, _, in string) (bool, string) { return o.checkNoteProposal(n, in) }},
-		{name: "skill_proposal", check: func(n, _, in string) (bool, string) { return o.checkSkillProposal(n, in) }},
+		{name: "memory_proposal", check: o.checkMemoryProposal},
+		{name: "note_proposal", check: o.checkNoteProposal},
+		{name: "skill_proposal", check: o.checkSkillProposal},
 	}
 }
 
@@ -101,15 +101,17 @@ type toolGate struct {
 // after the send gate are meant never to refuse a send_email (each matches
 // only its own tools; TestGateChains_LaterGatesPassEmailThrough pins it),
 // because the send gate's admission can already have recorded a durable
-// receipt for the send. Should one refuse anyway, the payload the send gate
-// held in flight is handed back, so it cannot refuse an identical retry for
-// the rest of the turn as "already running".
+// receipt for the send. Should one refuse anyway, the admission is undone
+// (releaseAdmittedToolCall): the payload the send gate held in flight is
+// handed back, so it cannot refuse an identical retry for the rest of the
+// turn as "already running", and a receipt recorded for the send is told it
+// did not run.
 func runGateChain(o *orchestrationState, gates []toolGate, toolName, toolCallID, rawInput string) (bool, string) {
 	admitted := false
 	for _, g := range gates {
 		if blocked, msg := g.check(toolName, toolCallID, rawInput); blocked {
 			if admitted {
-				o.releaseAdmittedToolCall(toolName, rawInput)
+				o.releaseAdmittedToolCall(toolName, toolCallID, rawInput, msg, false)
 			}
 			return true, msg
 		}
@@ -229,9 +231,9 @@ func (o *orchestrationState) scheduledGates() []toolGate {
 		{name: "ceilings", check: func(string, string, string) (bool, string) { return o.checkCeilings() }},
 		{name: "repeated_call", check: func(n, _, in string) (bool, string) { return o.checkRepeatedCall(n, in) }},
 		{name: "critical_tool", check: o.checkCriticalTool, admitsSend: true},
-		{name: "memory_proposal", check: func(n, _, in string) (bool, string) { return o.checkMemoryProposal(n, in) }},
-		{name: "note_proposal", check: func(n, _, in string) (bool, string) { return o.checkNoteProposal(n, in) }},
-		{name: "skill_proposal", check: func(n, _, in string) (bool, string) { return o.checkSkillProposal(n, in) }},
+		{name: "memory_proposal", check: o.checkMemoryProposal},
+		{name: "note_proposal", check: o.checkNoteProposal},
+		{name: "skill_proposal", check: o.checkSkillProposal},
 	}
 }
 

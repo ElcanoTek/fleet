@@ -366,7 +366,14 @@ func finalizeWithPanicBoundary(
 		return "", observerErr
 	}
 	if err != nil {
-		logging.From(ctx).Error("finalize hook error", "err", err)
+		// A finalize call the run's end cut short (a Stop during the forced
+		// summary) is the run's end, which the loop reports as a cancel
+		// (streamErrorResult), not a hook failure to log as an error.
+		if ctx.Err() != nil {
+			logging.From(ctx).Info("finalize hook stopped: the run ended", "err", err)
+		} else {
+			logging.From(ctx).Error("finalize hook error", "err", err)
+		}
 		return recovered, err
 	}
 	if recovered != "" {

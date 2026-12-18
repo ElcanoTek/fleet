@@ -57,12 +57,13 @@ func (o *orchestrationState) checkBashSafety(toolName, toolCallID, rawInput stri
 	}
 	id, err := o.approvalSink.Stage(toolName, toolCallID, rawInput)
 	if err != nil {
-		o.log().Error("approval stage failed (bash)", "err", err)
+		o.noteStageFailure("approval stage failed (bash)", toolName, toolCallID, err)
 		return true, fmt.Sprintf("APPROVAL_REQUIRED: %s. Could not stage for user approval (%v).%s", reason, err, supersededNote(o.approvalSink, toolCallID))
 	}
 	switch id {
 	case PreApprovedSentinel, RecordedSentinel:
 		// Session pre-approval or recorded autonomous action: run without a blocking card.
+		o.noteAdmissionRecord(id, toolCallID)
 		return false, ""
 	case PreDeniedSentinel:
 		return true, fmt.Sprintf("APPROVAL_DENIED: %s - the user pre-denied bash for this conversation (session policy). Do NOT retry.", reason)
@@ -176,11 +177,12 @@ func (o *orchestrationState) checkBrowserSafety(toolName, toolCallID, rawInput s
 		return true, refused
 	}
 	if err != nil {
-		o.log().Error("approval stage failed", "tool", toolName, "err", err)
+		o.noteStageFailure("approval stage failed", toolName, toolCallID, err)
 		return true, fmt.Sprintf("APPROVAL_REQUIRED: %s. Could not stage for user approval (%v).%s", reason, err, supersededNote(o.approvalSink, toolCallID))
 	}
 	switch id {
 	case PreApprovedSentinel, RecordedSentinel:
+		o.noteAdmissionRecord(id, toolCallID)
 		return false, ""
 	case PreDeniedSentinel:
 		return true, fmt.Sprintf("APPROVAL_DENIED: %s - the user pre-denied %s for this conversation (session policy). Do NOT retry.", reason, toolName)
@@ -213,11 +215,12 @@ func (o *orchestrationState) checkConnectorStudioSafety(toolName, toolCallID, ra
 		return true, refused
 	}
 	if err != nil {
-		o.log().Error("approval stage failed (connector_studio)", "err", err)
+		o.noteStageFailure("approval stage failed (connector_studio)", toolName, toolCallID, err)
 		return true, fmt.Sprintf("APPROVAL_REQUIRED: connector_studio requires user approval. Could not stage (%v).%s", err, supersededNote(o.approvalSink, toolCallID))
 	}
 	switch id {
 	case PreApprovedSentinel, RecordedSentinel:
+		o.noteAdmissionRecord(id, toolCallID)
 		return false, ""
 	case PreDeniedSentinel:
 		return true, "APPROVAL_DENIED: the user pre-denied connector_studio for this conversation (session policy). Do NOT retry."
@@ -277,11 +280,12 @@ func (o *orchestrationState) checkChatPatrolSafety(toolName, toolCallID, rawInpu
 		return true, "CHAT_PATROL_REFUSED: " + refused.Reason
 	}
 	if err != nil {
-		o.log().Error("approval stage failed (chat_patrol)", "err", err)
+		o.noteStageFailure("approval stage failed (chat_patrol)", toolName, toolCallID, err)
 		return true, fmt.Sprintf("APPROVAL_REQUIRED: could not stage chat_patrol for user approval (%v). Ask the user what to do.%s", err, supersededNote(o.approvalSink, toolCallID))
 	}
 	switch id {
 	case PreApprovedSentinel, RecordedSentinel:
+		o.noteAdmissionRecord(id, toolCallID)
 		return false, ""
 	case PreDeniedSentinel:
 		return true, "APPROVAL_DENIED: the user pre-denied chat_patrol for this conversation (session policy). Do NOT retry."
@@ -342,8 +346,15 @@ func (o *orchestrationState) checkCriticalToolApproval(toolName, toolCallID, raw
 				// user-connected server, a session deny): stage it below, where
 				// that rule is applied.
 			case err != nil:
+				// The run's end, not a failed record: nothing to fall back
+				// to, since a card could not be staged either. The framing
+				// answers the call as not run.
+				if o.stageEndedWithRun("notify-mode record failed", toolName, toolCallID, err) {
+					return true, NotRunRefusal
+				}
 				o.log().Warn("notify-mode record failed — falling back to a blocking approval", "tool", toolName, "err", err)
 			default:
+				o.noteAdmissionRecord(RecordedSentinel, toolCallID)
 				// A tool in critical_tool_result_cards: its record waits for the
 				// call's result, to show the outcome card it carries
 				// (recordToolResult hands it over). Display only.
@@ -374,7 +385,7 @@ func (o *orchestrationState) checkCriticalToolApproval(toolName, toolCallID, raw
 		return true, refused
 	}
 	if err != nil {
-		o.log().Error("approval stage failed", "tool", toolName, "err", err)
+		o.noteStageFailure("approval stage failed", toolName, toolCallID, err)
 		return true, fmt.Sprintf("APPROVAL_REQUIRED: %s is a critical action. Could not stage it for user approval (%v). Ask the user what to do.%s", toolName, err, supersededNote(o.approvalSink, toolCallID))
 	}
 	switch id {
@@ -384,6 +395,7 @@ func (o *orchestrationState) checkCriticalToolApproval(toolName, toolCallID, raw
 	case RecordedSentinel:
 		// Autonomous mode: recorded in chat.approvals with a receipt card; attach
 		// the tool's outcome result_card once the call returns.
+		o.noteAdmissionRecord(id, toolCallID)
 		if _, ok := o.approvalSink.(ActionResultRecorder); ok && ApprovalResultCard(toolName) {
 			o.notifyRecordedCalls = append(o.notifyRecordedCalls, notifyRecordedCall{tool: toolName, rawInput: rawInput, toolCallID: toolCallID})
 		}
@@ -477,7 +489,7 @@ func (o *orchestrationState) checkPreviewEmailSafety(toolName, toolCallID, rawIn
 	}
 	id, err := o.approvalSink.Stage(toolName, toolCallID, rawInput)
 	if err != nil {
-		o.log().Error("preview stage failed (preview_email)", "err", err)
+		o.noteStageFailure("preview stage failed (preview_email)", toolName, toolCallID, err)
 		return true, fmt.Sprintf("PREVIEW_FAILED: could not render preview for display (%v).", err)
 	}
 	return true, fmt.Sprintf(PreviewDisplayedPrefix+" the user is now viewing your draft in an inbox-style preview card (preview_id=%s). Nothing was sent and no approval is needed. The card has a Dismiss button ONLY — there is no Send button. Do NOT tell the user to \"click Send\" or \"approve\" the card. Instead, describe what you drafted in your reply and wait for the user's next instruction. If they want changes, revise and call preview_email again. If they say \"send it\", call mcp_sendgrid_send_email.", id)
@@ -514,7 +526,7 @@ func (o *orchestrationState) checkScheduleTaskSafety(toolName, toolCallID, rawIn
 		return true, "SCHEDULE_TASK_REFUSED: " + refused.Reason
 	}
 	if err != nil {
-		o.log().Error("approval stage failed (schedule_task)", "err", err)
+		o.noteStageFailure("approval stage failed (schedule_task)", toolName, toolCallID, err)
 		return true, fmt.Sprintf("APPROVAL_REQUIRED: could not stage schedule_task for user approval (%v). Ask the user what to do.", err)
 	}
 	return true, fmt.Sprintf("APPROVAL_REQUIRED: the scheduled task has been staged for explicit user approval (approval_id=%s). Do NOT retry. Summarize the task you would create (name, what it does, when it runs) and wait for the user to click Approve.%s", id, scheduleTaskZoneNote(o.approvalSink, rawInput))
@@ -576,7 +588,7 @@ func (o *orchestrationState) checkManageTasksSafety(toolName, toolCallID, rawInp
 		return true, "MANAGE_TASKS_REFUSED: " + refused.Reason
 	}
 	if err != nil {
-		o.log().Error("approval stage failed (manage_tasks)", "err", err)
+		o.noteStageFailure("approval stage failed (manage_tasks)", toolName, toolCallID, err)
 		return true, fmt.Sprintf("APPROVAL_REQUIRED: could not stage manage_tasks for user approval (%v). Ask the user what to do.%s", err, supersededNote(o.approvalSink, toolCallID))
 	}
 	return true, fmt.Sprintf("APPROVAL_REQUIRED: the change has been staged for explicit user approval (approval_id=%s). Do NOT retry. Say plainly which tasks you are about to change and what changes, then wait for the user to click Approve.%s", id, supersededNote(o.approvalSink, toolCallID))
@@ -585,7 +597,7 @@ func (o *orchestrationState) checkManageTasksSafety(toolName, toolCallID, rawInp
 // checkSuggestAdvancedSafety intercepts suggest_advanced_model — the staged
 // approval card IS the feature (mirrors preview_email). The stager owns the
 // per-conversation gate (already-on-advanced, prior-approved, cooldown).
-func (o *orchestrationState) checkSuggestAdvancedSafety(toolName, rawInput string) (bool, string) {
+func (o *orchestrationState) checkSuggestAdvancedSafety(toolName, toolCallID, rawInput string) (bool, string) {
 	if toolName != toolNameSuggestAdvancedModel {
 		return false, ""
 	}
@@ -606,7 +618,7 @@ func (o *orchestrationState) checkSuggestAdvancedSafety(toolName, rawInput strin
 	}
 	id, msg, err := o.approvalSink.StageSuggestion(args.Reason)
 	if err != nil {
-		o.log().Error("suggestion stage failed", "err", err)
+		o.noteStageFailure("suggestion stage failed", toolName, toolCallID, err)
 		return true, fmt.Sprintf("SUGGESTION_FAILED: could not stage suggestion (%v).", err)
 	}
 	// id == "" means the gate suppressed the suggestion; msg explains why.

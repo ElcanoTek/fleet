@@ -1,0 +1,342 @@
+package agentcore
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+
+	"charm.land/fantasy"
+
+	"github.com/ElcanoTek/fleet/internal/guardrail"
+	"github.com/ElcanoTek/fleet/internal/metrics"
+)
+
+// A run's own end (a Stop, a time limit, a lost lease, a shutdown) cuts short
+// whatever step it lands in. These tests pin that what it cut short is
+// reported as the run's end, never as the step's own failure.
+
+// stoppingDetector is a guardrail detector the run's end lands in: the Stop
+// ends its request, as it ends the HTTP detector's.
+type stoppingDetector struct {
+	stop  context.CancelFunc
+	calls atomic.Int32
+}
+
+func (d *stoppingDetector) Check(ctx context.Context, _, _, _ string) (guardrail.Verdict, error) {
+	d.calls.Add(1)
+	d.stop()
+	<-ctx.Done()
+	return guardrail.Verdict{}, fmt.Errorf("guardrail detector request: %w", ctx.Err())
+}
+
+// seedDetectorErrors is the count of the seed screen's (user_message)
+// detector errors in mode so far. The metrics registry is process-global, so
+// tests compare counts before and after a run.
+func seedDetectorErrors(mode string) float64 {
+	prefix := `fleet_guardrail_checks_total{source="user_message",mode="` + mode + `",outcome="detector_error"} `
+	for _, l := range strings.Split(metrics.Render(), "\n") {
+		if v, ok := strings.CutPrefix(l, prefix); ok {
+			n, _ := strconv.ParseFloat(v, 64)
+			return n
+		}
+	}
+	return 0
+}
+
+// TestAStopDuringTheSeedScreenEndsTheRunCancelled: the run is stopped while
+// the ingress guardrail screens its messages (FU-71). It ends cancelled, as a
+// Stop anywhere else ends it: no guardrail block, no error, no detector_error
+// counted, and no model call. A detector that fails while the run is live
+// still blocks in block mode.
+func TestAStopDuringTheSeedScreenEndsTheRunCancelled(t *testing.T) {
+	for _, c := range []struct {
+		mode  string
+		block bool
+		run   Mode
+	}{
+		{mode: "block", block: true, run: ModeInteractive},
+		{mode: "block", block: true, run: ModeScheduled},
+		{mode: "observe", block: false, run: ModeInteractive},
+	} {
+		t.Run(c.mode+"/"+c.run.String(), func(t *testing.T) {
+			ctx, stop := context.WithCancel(context.Background())
+			defer stop()
+			d := &stoppingDetector{stop: stop}
+			SetGuardrail(true, c.block, c.mode, "prompt-injection", d)
+			t.Cleanup(func() { SetGuardrail(false, false, "off", "", nil) })
+			before := seedDetectorErrors(c.mode)
+			session := NewLogSession()
+			model := &mockModel{}
+			res, err := Run(ctx, c.run, RunConfig{}, Deps{
+				Input:      historyInput{system: "s", msgs: []fantasy.Message{fantasy.NewUserMessage("check the deals")}, label: "seed-stop"},
+				Policy:     newRoundsPolicy(session, 0),
+				Model:      model,
+				LogSession: session,
+			})
+			if err != nil || !res.Cancelled {
+				t.Fatalf("Run: cancelled=%v err=%v, want a cancelled run and no error", res.Cancelled, err)
+			}
+			if d.calls.Load() != 1 {
+				t.Errorf("detector called %d times, want 1", d.calls.Load())
+			}
+			if n := model.callCount; n != 0 {
+				t.Errorf("the model was called %d time(s) on a run stopped before its first call", n)
+			}
+			if got := seedDetectorErrors(c.mode); got != before {
+				t.Errorf("detector_error count went from %v to %v: the run's end was counted as a detector failure", before, got)
+			}
+		})
+	}
+
+	// A detector that fails while the run is live is still a detector
+	// failure: counted, and in block mode the run is refused.
+	SetGuardrail(true, true, "block", "prompt-injection", &fakeGuardrailDetector{err: errors.New("detector down")})
+	t.Cleanup(func() { SetGuardrail(false, false, "off", "", nil) })
+	before := seedDetectorErrors("block")
+	err := screenSeedMessages(context.Background(), []fantasy.Message{fantasy.NewUserMessage("text")})
+	if !errors.Is(err, ErrGuardrailBlocked) {
+		t.Fatalf("live detector failure: err=%v, want ErrGuardrailBlocked", err)
+	}
+	if got := seedDetectorErrors("block"); got != before+1 {
+		t.Errorf("live detector failure counted %v times, want 1", got-before)
+	}
+}
+
+// TestAStopDuringUserPromptSubmitHooksEndsTheRunCancelled: the run is
+// stopped while an enforce user_prompt_submit hook runs. The end kills the
+// hook's command; the run ends cancelled rather than failing as a hook block,
+// and the hook's audit names the run's end, not a timeout.
+func TestAStopDuringUserPromptSubmitHooksEndsTheRunCancelled(t *testing.T) {
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	exec := &stoppingHookExecutor{stop: stop}
+	obs := &recordObserver{}
+	engineWith(t, exec, obs, LifecycleHook{ID: "ingress", Event: HookUserPromptSubmit, Command: "c", Enforce: true})
+	session := NewLogSession()
+	model := &mockModel{}
+	res, err := Run(ctx, ModeInteractive, RunConfig{}, Deps{
+		Input:      historyInput{system: "s", msgs: []fantasy.Message{fantasy.NewUserMessage("do it")}, label: "hook-stop"},
+		Policy:     newRoundsPolicy(session, 0),
+		Executor:   exec,
+		Observer:   obs,
+		Model:      model,
+		LogSession: session,
+	})
+	if err != nil || !res.Cancelled {
+		t.Fatalf("Run: cancelled=%v err=%v, want a cancelled run and no error", res.Cancelled, err)
+	}
+	if n := model.callCount; n != 0 {
+		t.Errorf("the model was called %d time(s) on a run stopped before its first call", n)
+	}
+	evs := obs.decisions()
+	if len(evs) != 1 || evs[0]["error_class"] != "run_ended" {
+		t.Errorf("hook.decision events = %+v, want one with error_class run_ended", evs)
+	}
+}
+
+// stoppingStager is an approval sink whose stage write the run's end lands
+// in: the stager writes on the turn's context, so the write fails with it.
+type stoppingStager struct {
+	stubApprovalSink
+	stop context.CancelFunc
+}
+
+func (s *stoppingStager) Stage(string, string, string) (string, error) {
+	s.stop()
+	return "", fmt.Errorf("create approval: %w", context.Canceled)
+}
+
+// TestACallWhoseStageTheRunsEndCutShortIsNotRun: the run is stopped while the
+// policy gate stages a send's approval card, so the stage write fails on the
+// ended context. The call is not run, and says so: its result is the not-run
+// refusal, not "could not stage send for user approval (context canceled).
+// Ask the user what to do.", which read as a failure for the next turn's
+// model to report.
+func TestACallWhoseStageTheRunsEndCutShortIsNotRun(t *testing.T) {
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	var sent atomic.Bool
+	send := fantasy.NewAgentTool("send_email", "sends an email",
+		func(context.Context, notRunTestInput, fantasy.ToolCall) (fantasy.ToolResponse, error) {
+			sent.Store(true)
+			return fantasy.NewTextResponse(emailAccepted), nil
+		})
+	frames := &resultFrames{}
+	res, err := Run(ctx, ModeInteractive, RunConfig{NativeTools: []fantasy.AgentTool{send}}, Deps{
+		Input:    stubInput{system: "sys", user: "send the report", label: "stage-stop"},
+		Policy:   NewInteractivePolicy(0, 0, &stoppingStager{stop: stop}, nil),
+		Model:    oneStepModel(stepCall{name: "send_email", input: `{"to":["ops@example.com"],"subject":"s","body":"b"}`}),
+		Observer: frames,
+	})
+	if err != nil || !res.Cancelled {
+		t.Fatalf("Run: cancelled=%v err=%v, want a cancelled run", res.Cancelled, err)
+	}
+	if sent.Load() {
+		t.Error("the send ran on a run that had ended")
+	}
+	assertPairedResults(t, res, frames, nil, "call-1")
+}
+
+// recordingRefusalSink is an Autonomous-mode approval sink: Stage records a
+// receipt and lets the call through (RecordedSentinel), and it keeps each
+// refusal it is told of (ActionRefusalRecorder).
+type recordingRefusalSink struct {
+	stubApprovalSink
+	mu      sync.Mutex
+	refused []recordRefusal
+}
+
+type recordRefusal struct {
+	tool, callID, refusal string
+	runEnded              bool
+}
+
+func (s *recordingRefusalSink) RecordActionRefused(toolName, toolCallID, refusal string, runEnded bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.refused = append(s.refused, recordRefusal{tool: toolName, callID: toolCallID, refusal: refusal, runEnded: runEnded})
+}
+
+func (s *recordingRefusalSink) refusals() []recordRefusal {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]recordRefusal(nil), s.refused...)
+}
+
+// TestARecordedCallRefusedBeforeItRunsTellsItsRecord (FU-73): in Autonomous
+// mode the send gate admits a send by recording a receipt that says it ran
+// without asking. When the call is then refused before it runs, the record is
+// told, with the refusal the model reads: not run when the run's end refused
+// it, a failure when its own argument check or the journal did. Before, only
+// the in-flight payload was handed back, and the receipt kept saying the send
+// ran.
+func TestARecordedCallRefusedBeforeItRunsTellsItsRecord(t *testing.T) {
+	cases := []struct {
+		name     string
+		runEnded bool
+		// framing builds the call's gates; stop ends the run.
+		framing func(policy Policy, stop context.CancelFunc) toolCallFraming
+	}{
+		{name: "the run ended while the gates ran", runEnded: true, framing: func(policy Policy, stop context.CancelFunc) toolCallFraming {
+			return toolCallFraming{policy: &stoppingPolicy{Policy: policy, stop: stop}, journal: &outcomeJournal{}}
+		}},
+		{name: "the argument check refused it", framing: func(policy Policy, _ context.CancelFunc) toolCallFraming {
+			return toolCallFraming{policy: policy, journal: &outcomeJournal{},
+				validate: func() (string, bool) { return "invalid arguments: unexpected end of JSON input", false }}
+		}},
+		{name: "the journal could not record its intent", framing: func(policy Policy, _ context.CancelFunc) toolCallFraming {
+			return toolCallFraming{policy: policy, journal: &failingIntentJournal{fail: true}}
+		}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			ctx, stop := context.WithCancel(context.Background())
+			defer stop()
+			ctx = ensureOutputGovernanceState(ctx)
+			ctx = withToolTiming(ctx, newStreamSink(nil))
+			ctx = context.WithValue(ctx, toolPanicStateKey{}, &toolPanicState{phase: panicPhaseToolExecute})
+			sink := &recordingRefusalSink{stubApprovalSink: stubApprovalSink{returnID: RecordedSentinel}}
+			policy := NewInteractivePolicy(0, 0, sink, nil)
+			f := c.framing(policy, stop)
+			f.name = inflightEmailTool
+			var executed atomic.Bool
+			f.execute = func(context.Context) toolCallOutcome {
+				executed.Store(true)
+				return toolCallOutcome{resp: fantasy.NewTextResponse(emailAccepted)}
+			}
+			resp, err := runGovernedToolCall(ctx, f, fantasy.ToolCall{ID: "call-1", Name: inflightEmailTool, Input: inflightEmailInput})
+			if err != nil {
+				t.Fatalf("err = %v, want the refusal as a result", err)
+			}
+			if executed.Load() || !resp.IsError {
+				t.Fatalf("executed=%v is_err=%v, want a refused call", executed.Load(), resp.IsError)
+			}
+			if len(sink.staged) != 1 {
+				t.Fatalf("staged %v, want the send's receipt recorded once", sink.staged)
+			}
+			if c.runEnded && resp.Content != NotRunRefusal {
+				t.Errorf("response = %q, want the not-run refusal", resp.Content)
+			}
+			want := recordRefusal{tool: inflightEmailTool, callID: "call-1", refusal: resp.Content, runEnded: c.runEnded}
+			if got := sink.refusals(); len(got) != 1 || got[0] != want {
+				t.Errorf("record told %+v, want %+v", got, want)
+			}
+			// The admission was undone: an identical send is not refused as
+			// one already running.
+			mustAdmit(t, policy, "identical send after the refused one")
+		})
+	}
+}
+
+// Only an admission that wrote a record has one to correct. A call admitted
+// without one (a session pre-approval) and then refused tells no record, and
+// neither does a call under an id a provider reused, once the recorded call
+// that first had the id has run.
+func TestOnlyARecordedAdmissionTellsItsRecord(t *testing.T) {
+	refuse := func(t *testing.T, policy Policy) {
+		t.Helper()
+		resp, err := runGovernedToolCall(governedCallTestContext(t), toolCallFraming{
+			name: inflightEmailTool, policy: policy, journal: &outcomeJournal{},
+			validate: func() (string, bool) { return "invalid arguments", false },
+			execute:  func(context.Context) toolCallOutcome { t.Fatal("a refused call ran"); return toolCallOutcome{} },
+		}, fantasy.ToolCall{ID: "call-1", Name: inflightEmailTool, Input: inflightEmailInput})
+		if err != nil || !resp.IsError {
+			t.Fatalf("resp=%+v err=%v, want a refusal", resp, err)
+		}
+	}
+	t.Run("pre-approved", func(t *testing.T) {
+		sink := &recordingRefusalSink{stubApprovalSink: stubApprovalSink{returnID: PreApprovedSentinel}}
+		refuse(t, NewInteractivePolicy(0, 0, sink, nil))
+		if got := sink.refusals(); len(got) != 0 {
+			t.Errorf("record told %+v for a call admitted without one", got)
+		}
+	})
+	t.Run("a reused call id", func(t *testing.T) {
+		sink := &recordingRefusalSink{stubApprovalSink: stubApprovalSink{returnID: RecordedSentinel}}
+		policy := NewInteractivePolicy(0, 0, sink, nil)
+		resp, err := runGovernedToolCall(governedCallTestContext(t), toolCallFraming{
+			name: inflightEmailTool, policy: policy, journal: &outcomeJournal{},
+			execute: func(context.Context) toolCallOutcome {
+				return toolCallOutcome{resp: fantasy.NewTextResponse(`{"status_code":500}`), failed: true}
+			},
+		}, fantasy.ToolCall{ID: "call-1", Name: inflightEmailTool, Input: inflightEmailInput})
+		if err != nil || len(sink.staged) != 1 {
+			t.Fatalf("the recorded send: resp=%+v err=%v staged=%v", resp, err, sink.staged)
+		}
+		// The same id again, admitted without a record, then refused.
+		sink.returnID = PreApprovedSentinel
+		refuse(t, policy)
+		if got := sink.refusals(); len(got) != 0 {
+			t.Errorf("record told %+v: a refusal under a reused id rewrote the record of a call that ran", got)
+		}
+	})
+}
+
+// governedCallTestContext is the context runGovernedToolCall expects from a
+// live run.
+func governedCallTestContext(t *testing.T) context.Context {
+	t.Helper()
+	ctx := ensureOutputGovernanceState(context.Background())
+	ctx = withToolTiming(ctx, newStreamSink(nil))
+	return context.WithValue(ctx, toolPanicStateKey{}, &toolPanicState{phase: panicPhaseToolExecute})
+}
+
+// A call refused before admission wrote nothing, so no record is told:
+// the gate's own refusal (here a duplicate already in flight) is the call's
+// result and the recorder hears nothing of it.
+func TestACallRefusedBeforeAdmissionTellsNoRecord(t *testing.T) {
+	sink := &recordingRefusalSink{stubApprovalSink: stubApprovalSink{returnID: RecordedSentinel}}
+	policy := NewInteractivePolicy(0, 0, sink, nil)
+	mustAdmit(t, policy, "first send")
+	if blocked, _ := policy.BeforeToolCall(inflightEmailTool, "call-2", inflightEmailInput); !blocked {
+		t.Fatal("an identical send while the first is in flight was admitted")
+	}
+	if got := sink.refusals(); len(got) != 0 {
+		t.Errorf("record told %+v for a call no admission recorded", got)
+	}
+}

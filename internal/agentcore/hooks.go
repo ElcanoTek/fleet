@@ -250,8 +250,17 @@ func (e *hookEngine) userPromptSubmit(ctx context.Context, messages []fantasy.Me
 // path), additional context is appended (append-only, so the prompt-cache
 // prefix stays stable). nil engine → returns messages unchanged. Extracted from
 // Run to keep its cyclomatic complexity flat.
+//
+// A run that ended while its hooks ran ends cancelled (errRunEnded), whatever
+// they decided, as a tool call whose run ends during its pre_tool_use hooks is
+// not run (runGovernedToolCall): the end kills a hook's sandbox command, and
+// an enforce hook cut short fails closed, which used to fail the run as a
+// hook block ("hook timeout") instead of ending it as stopped.
 func applyUserPromptSubmitHooks(ctx context.Context, e *hookEngine, messages []fantasy.Message) ([]fantasy.Message, error) {
 	blocked, reason, extra := e.userPromptSubmit(ctx, messages)
+	if e != nil && ctx.Err() != nil {
+		return nil, errRunEnded
+	}
 	if blocked {
 		return nil, fmt.Errorf("%w: %s", ErrBlockedByHook, reason)
 	}
@@ -311,6 +320,16 @@ func (e *hookEngine) addTruncated(payload map[string]any, key, truncKey, text st
 // failure modes (nonzero exit, timeout, malformed output, executor error,
 // panic) are contained: an ENFORCE hook blocks; an advisory hook continues.
 // Every invocation emits a hook.decision audit event.
+//
+// A hook whose command fails because the context it runs on ended is cut
+// short by its run's end, not by its own timeout: error_class "run_ended",
+// not "timeout". For a pre_tool_use, user_prompt_submit or turn_end hook that
+// context is the run's; for a post_tool_use hook it is the call's settle
+// context, which ends only after the run has ended (settleContext). Its
+// outcome is still a failure, so an enforce hook still fails closed; the
+// callers that gate on a hook check the run's end themselves and end the run
+// or refuse the call as not run instead (applyUserPromptSubmitHooks,
+// runGovernedToolCall).
 func (e *hookEngine) invoke(ctx context.Context, h LifecycleHook, payload map[string]any, toolName, callID string) (outcome hookOutcome) {
 	start := time.Now()
 	errClass := ""
@@ -354,10 +373,14 @@ func (e *hookEngine) invoke(ctx context.Context, h LifecycleHook, payload map[st
 	out, runErr := e.exec.RunBash(hctx, wrapped)
 	if runErr != nil {
 		errClass = "exec_error"
-		if hctx.Err() != nil {
-			errClass = "timeout"
+		reason := "hook " + errClass
+		switch {
+		case ctx.Err() != nil:
+			errClass, reason = "run_ended", "the run ended before the hook finished"
+		case hctx.Err() != nil:
+			errClass, reason = "timeout", "hook timeout"
 		}
-		outcome = e.onFailure(h, "hook "+errClass)
+		outcome = e.onFailure(h, reason)
 		decision = decisionOf(outcome)
 		return outcome
 	}

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { ApprovalCard } from "./ApprovalCards";
 import type { Approval } from "./history";
 
@@ -73,6 +73,26 @@ describe("the generic critical-action card", () => {
     expect(screen.getByTestId("approval-result").textContent).toContain("mcp_pages_rollback_page");
     // A record has no decision to make.
     expect(screen.queryByRole("button", { name: "Approve & run" })).toBeNull();
+  });
+
+  it("renders a record whose call was refused before it ran as not run, or as failed", () => {
+    renderCard({
+      tool: "mcp_pages_deploy_page",
+      status: "failed",
+      notRun: true,
+      resultText: "Not run: the run ended before this call started, so it did nothing.",
+      summary: { tool: "mcp_pages_deploy_page" },
+    });
+    expect(screen.getByText(/Deploy page · not run/)).toBeTruthy();
+    expect(screen.queryByText(/ran without asking|failed/)).toBeNull();
+    cleanup();
+    renderCard({
+      tool: "mcp_pages_deploy_page",
+      status: "failed",
+      resultText: "invalid arguments: unexpected end of JSON input",
+      summary: { tool: "mcp_pages_deploy_page" },
+    });
+    expect(screen.getByText(/Deploy page · failed/)).toBeTruthy();
   });
 
   it("renders resolved outcomes with action verbs", () => {

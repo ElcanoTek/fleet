@@ -49,6 +49,16 @@ func screenText(ctx context.Context, source, text string) (bool, error) {
 		return false, nil
 	}
 	v, err := p.detector.Check(ctx, p.profile, source, text)
+	return p.judge(ctx, source, v, err)
+}
+
+// judge maps the detector's answer for one text to screenText's outcome, and
+// counts and logs it: a detector error is detector_error (the text is blocked
+// in block mode and let through in observe mode), a clean verdict is clean, a
+// flagged one is flagged (blocked in block mode). Its caller has already ruled
+// out the one error that is not the detector's: the run's own end
+// (screenSeedMessages).
+func (p *guardrailPolicy) judge(ctx context.Context, source string, v guardrail.Verdict, err error) (bool, error) {
 	if err != nil {
 		metrics.RecordGuardrailVerdict(source, p.mode, "detector_error")
 		logging.From(ctx).Error("guardrail: detector unavailable", "content_source", source, "mode", p.mode, "err", err)
@@ -69,17 +79,45 @@ func screenText(ctx context.Context, source, text string) (bool, error) {
 	return false, nil
 }
 
+// screenSeedMessages screens the run's user and task messages before the
+// first model call (the ingress guardrail, #702), on the run's own context: a
+// run that has ended has nothing left to protect.
+//
+// The run's end is not a detector failure. A Stop, a time limit, a lost lease
+// or a shutdown that lands while the detector checks ends its request (the
+// HTTP detector's request carries the context), and that error used to be
+// judged like any other: in block mode the run failed as a guardrail block
+// (ErrGuardrailBlocked, "detector unavailable", which the scheduled driver
+// wrote into a stopped run's transcript as its fatal error and the runner
+// reported as an application failure), and in either mode a detector_error was
+// counted and logged as an error. So an error the detector returns once the
+// run's context has ended is the run's end: it is neither counted nor logged
+// as a detector error, and screenSeedMessages returns errRunEnded, which Run
+// turns into the cancelled result every other end of the run gets
+// (cancelledBeforeStart). A detector that fails while the run is live still
+// blocks in block mode and still lets the text through in observe mode, and a
+// verdict the detector did return still counts, flagged or clean, whenever
+// the run ends.
 func screenSeedMessages(ctx context.Context, messages []fantasy.Message) error {
+	p := currentGuardrail()
+	if p == nil {
+		return nil
+	}
 	for _, message := range messages {
 		if message.Role != fantasy.MessageRoleUser {
 			continue
 		}
 		for _, part := range message.Content {
 			text, ok := fantasy.AsMessagePart[fantasy.TextPart](part)
-			if !ok {
+			if !ok || text.Text == "" {
 				continue
 			}
-			blocked, err := screenText(ctx, "user_message", text.Text)
+			v, err := p.detector.Check(ctx, p.profile, "user_message", text.Text)
+			if err != nil && ctx.Err() != nil {
+				logging.From(ctx).Info("guardrail: the run ended before its messages were screened", "content_source", "user_message", "mode", p.mode, "err", err)
+				return errRunEnded
+			}
+			blocked, err := p.judge(ctx, "user_message", v, err)
 			if err := seedScreenError(blocked, err); err != nil {
 				return err
 			}

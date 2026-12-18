@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -37,6 +38,11 @@ type orchestrationState struct {
 	// logger is the run's context logger (its correlation ids: conv, turn,
 	// task, run, trace), set by Run; nil logs through the default (#2052).
 	logger atomic.Pointer[slog.Logger]
+	// runDone is the run's context's Done channel, set by Run
+	// (setRunContext); nil outside a run, which then never ends. The gates
+	// read it to tell a stage the run's end cut short from a stage that
+	// failed (noteStageFailure).
+	runDone atomic.Pointer[<-chan struct{}]
 	// auditProtocolRef is the workspace-relative path of the bundle's self-audit
 	// protocol, named in the finish nudge and the BLOCKED / rejection texts so
 	// the model reads it before confirm_audit. "" means the bundle ships no such
@@ -271,8 +277,26 @@ type orchestrationState struct {
 
 	// notifyRecordedCalls are this turn's notify-mode calls whose record waits
 	// for the call's result (critical_tool_result_cards); recordToolResult
-	// hands each its result once, then forgets it.
+	// hands each its result once, then forgets it. A recorded call refused
+	// before it runs is forgotten there instead (releaseAdmittedToolCall).
 	notifyRecordedCalls []notifyRecordedCall
+
+	// admissionRecords counts, per tool call id, the admitted calls whose
+	// admission wrote a record saying the action ran without asking (a
+	// notify-mode record, an Autonomous receipt: noteAdmissionRecord) and that
+	// have neither started nor been refused yet. A refusal after admission
+	// tells the record only when its admission wrote one
+	// (releaseAdmittedToolCall), and a call that starts takes its count
+	// (takeAdmissionRecord), so a provider that reuses a call id cannot have
+	// a later call's refusal rewrite the record of an earlier call that ran.
+	admissionRecords map[string]int
+
+	// stagesEndedWithRun counts, per tool call id, the calls whose gate could
+	// not stage an approval card (or write a notify-mode record) because the
+	// run ended while it staged (noteStageFailure). The framing answers such a
+	// call with the not-run refusal rather than the gate's stage-failure text
+	// (takeStageEndedWithRun).
+	stagesEndedWithRun map[string]int
 
 	// noteProposer stages agent-proposed admin-notes edits (BOTH modes), unlike
 	// memoryProposer which is interactive-only. Set by the drivers via
@@ -452,6 +476,27 @@ type ActionResultRecorder interface {
 	// RecordActionResult hands over the governed, unbounded result text of
 	// the call a RecordAction announced, and whether the call succeeded.
 	RecordActionResult(toolName, toolCallID, resultText string, succeeded bool)
+}
+
+// ActionRefusalRecorder is the OPTIONAL half of ActionRecorder for a call the
+// gates recorded when they admitted it, that is then refused before it runs.
+// Two admissions write a record before the call runs: a notify-mode tool's
+// (RecordAction), and Stage's RecordedSentinel (Autonomous mode, which wrote a
+// resolved approval row and a receipt card). Both say the action ran without
+// asking. A call refused after admission never runs: its run ended first
+// (runEnded, the result is NotRunRefusal), or the tool's own argument check
+// refused it, or the turn journal could not record its intent, or a gate after
+// the send gate refused it (runGateChain). The record is then told, with the
+// refusal the model reads, so it no longer says the action ran: not run when
+// its run ended, failed otherwise. runEnded is false for every refusal but the
+// run's end.
+//
+// The gates count, per tool call id, the admissions that wrote a record
+// (noteAdmissionRecord), so the recorder is told only of a call whose own
+// admission wrote one, by tool call id, and a recorder changes only a record
+// it wrote for that call. A sink without it keeps its record as written.
+type ActionRefusalRecorder interface {
+	RecordActionRefused(toolName, toolCallID, refusal string, runEnded bool)
 }
 
 // notifyRecordedCall is a notify-mode call whose record waits for its result
@@ -1014,7 +1059,7 @@ func (o *orchestrationState) checkEmailSafety(toolName, toolCallID, rawInput str
 			return true, refused
 		}
 		if err != nil {
-			o.log().Error("approval stage failed", "err", err)
+			o.noteStageFailure("approval stage failed", toolName, toolCallID, err)
 			return true, fmt.Sprintf("APPROVAL_REQUIRED: could not stage send for user approval (%v). Ask the user what to do.%s", err, supersededNote(o.approvalSink, toolCallID))
 		}
 		switch id {
@@ -1030,6 +1075,7 @@ func (o *orchestrationState) checkEmailSafety(toolName, toolCallID, rawInput str
 			// persisted in chat.approvals; let the send proceed (in flight, as
 			// above).
 			o.claimEmailSend(fp)
+			o.noteAdmissionRecord(id, toolCallID)
 			if _, ok := o.approvalSink.(ActionResultRecorder); ok && ApprovalResultCard(toolName) {
 				o.notifyRecordedCalls = append(o.notifyRecordedCalls, notifyRecordedCall{tool: toolName, rawInput: rawInput, toolCallID: toolCallID})
 			}
@@ -1163,19 +1209,166 @@ func (o *orchestrationState) claimEmailSend(fp string) {
 	o.inFlightEmailFingerprints[fp] = struct{}{}
 }
 
-// releaseAdmittedToolCall undoes what the gates reserved for a call they let
-// through, for a call that is then refused before it runs (the tool's own
-// argument check, or a failed intent-journal write in runGovernedToolCall).
-// Such a call never reaches recordToolResult, so without this its send_email
-// payload would stay in flight for the rest of the turn and refuse every
-// identical retry as "already running".
-func (o *orchestrationState) releaseAdmittedToolCall(toolName, rawInput string) {
-	if o == nil || !isEmailTool(toolName) {
+// releaseAdmittedToolCall undoes what the gates did for a call they let
+// through, for a call that is then refused before it runs: a gate after the
+// send gate (runGateChain), the tool's own argument check, a failed
+// intent-journal write, or the run's end while the gates ran
+// (runGovernedToolCall). Such a call never reaches recordToolResult, so:
+//
+//   - Its send_email payload is no longer held in flight. Without this it
+//     stayed in flight for the rest of the turn and refused every identical
+//     retry as "already running".
+//   - Its record, if an admission wrote one (a notify-mode record, or an
+//     Autonomous receipt: ActionRefusalRecorder), is told it did not run, with
+//     refusal, the text the model reads. Without this the record said the
+//     action ran without asking, a durable approval row and a receipt card
+//     included, and a result card's record waited for a result that never
+//     came. Its entry in notifyRecordedCalls goes too, so it cannot make an
+//     identical recorded call's result ambiguous (handOverNotifyRecordResult).
+//
+// runEnded says the refusal is the run's end (NotRunRefusal).
+func (o *orchestrationState) releaseAdmittedToolCall(toolName, toolCallID, rawInput, refusal string, runEnded bool) {
+	if o == nil {
+		return
+	}
+	o.mu.Lock()
+	if isEmailTool(toolName) {
+		delete(o.inFlightEmailFingerprints, emailDedupKey(rawInput))
+	}
+	recorded := o.takeAdmissionRecordLocked(toolCallID)
+	if recorded {
+		o.notifyRecordedCalls = slices.DeleteFunc(o.notifyRecordedCalls, func(c notifyRecordedCall) bool {
+			return c.toolCallID == toolCallID && c.tool == toolName && c.rawInput == rawInput
+		})
+	}
+	sink := o.approvalSink
+	o.mu.Unlock()
+	// The recorder writes to the store, so it runs outside o.mu, as
+	// handOverNotifyRecordResult's does.
+	if r, ok := sink.(ActionRefusalRecorder); ok && recorded {
+		r.RecordActionRefused(toolName, toolCallID, refusal, runEnded)
+	}
+}
+
+// noteAdmissionRecord counts an admission that wrote a record for
+// toolCallID: id is what the stager answered, and only RecordedSentinel (or a
+// notify-mode record, which passes it) wrote one; PreApprovedSentinel did
+// not. Callers hold o.mu.
+func (o *orchestrationState) noteAdmissionRecord(id, toolCallID string) {
+	if id != RecordedSentinel || toolCallID == "" {
+		return
+	}
+	if o.admissionRecords == nil {
+		o.admissionRecords = make(map[string]int)
+	}
+	o.admissionRecords[toolCallID]++
+}
+
+// takeAdmissionRecord takes, once per occurrence, toolCallID's admission
+// record count (noteAdmissionRecord) for a call that is about to run: its
+// record now says what happened, and a later refusal under the same id is
+// not this call's.
+func (o *orchestrationState) takeAdmissionRecord(toolCallID string) {
+	if o == nil {
 		return
 	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	delete(o.inFlightEmailFingerprints, emailDedupKey(rawInput))
+	o.takeAdmissionRecordLocked(toolCallID)
+}
+
+// takeAdmissionRecordLocked is takeAdmissionRecord for a caller holding o.mu;
+// it reports whether toolCallID's admission wrote a record.
+func (o *orchestrationState) takeAdmissionRecordLocked(toolCallID string) bool {
+	n := o.admissionRecords[toolCallID]
+	if n == 0 {
+		return false
+	}
+	if n == 1 {
+		delete(o.admissionRecords, toolCallID)
+	} else {
+		o.admissionRecords[toolCallID] = n - 1
+	}
+	return true
+}
+
+// setRunContext records the run's context, so the gates can tell a stage the
+// run's end cut short from one that failed (noteStageFailure). Set once by
+// Run, before any gate runs.
+func (o *orchestrationState) setRunContext(ctx context.Context) {
+	done := ctx.Done()
+	o.runDone.Store(&done)
+}
+
+// runHasEnded reports whether the run's context has ended. False outside a
+// run (no context recorded).
+func (o *orchestrationState) runHasEnded() bool {
+	done := o.runDone.Load()
+	if done == nil || *done == nil {
+		return false
+	}
+	select {
+	case <-*done:
+		return true
+	default:
+		return false
+	}
+}
+
+// noteStageFailure logs a gate's failure to stage an approval card, a preview
+// or a proposal for toolCallID (msg names it, as the gate's log line always
+// did) and remembers whether the run's end caused it.
+//
+// The stager writes on the turn's context, so a Stop (or a time limit, or a
+// shutdown) that lands while it writes fails the write on the ended context.
+// That is the run's end, not a stage failure: it is logged at info, not as an
+// error, and the call is counted in stagesEndedWithRun, so the framing
+// answers it with the not-run refusal instead of the gate's text ("Could not
+// stage it for user approval (context canceled). Ask the user what to do."),
+// which the next turn's model read as a failure to report. A stage that fails
+// while the run is live is the error it always was. Callers hold o.mu.
+func (o *orchestrationState) noteStageFailure(msg, toolName, toolCallID string, err error) {
+	if !o.stageEndedWithRun(msg, toolName, toolCallID, err) {
+		o.log().Error(msg, "tool", toolName, "err", err)
+	}
+}
+
+// stageEndedWithRun is noteStageFailure's run's-end half, for a gate that
+// logs nothing of its own on a failed stage (checkProposal): when the run has
+// ended it counts the call in stagesEndedWithRun, logs at info, and reports
+// true. Callers hold o.mu.
+func (o *orchestrationState) stageEndedWithRun(msg, toolName, toolCallID string, err error) bool {
+	if !o.runHasEnded() {
+		return false
+	}
+	if o.stagesEndedWithRun == nil {
+		o.stagesEndedWithRun = make(map[string]int)
+	}
+	o.stagesEndedWithRun[toolCallID]++
+	o.log().Info(msg+": the run ended while it staged", "tool", toolName, "err", err)
+	return true
+}
+
+// takeStageEndedWithRun reports, once per occurrence, whether the gate that
+// refused toolCallID did so because the run ended while it staged
+// (noteStageFailure). A provider may reuse a call id, so each occurrence is
+// counted and taken separately.
+func (o *orchestrationState) takeStageEndedWithRun(toolCallID string) bool {
+	if o == nil {
+		return false
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	n := o.stagesEndedWithRun[toolCallID]
+	if n == 0 {
+		return false
+	}
+	if n == 1 {
+		delete(o.stagesEndedWithRun, toolCallID)
+	} else {
+		o.stagesEndedWithRun[toolCallID] = n - 1
+	}
+	return true
 }
 
 // checkProposal is the one interception path for the propose_* tools
@@ -1189,7 +1382,7 @@ func (o *orchestrationState) releaseAdmittedToolCall(toolName, rawInput string) 
 // stage call, so a concurrent Set*Proposer cannot swap it mid-proposal.
 // failPrefix heads the invalid-arguments and stage-failure texts; staged
 // renders the success text from the proposal id.
-func checkProposal[A any](o *orchestrationState, toolName, rawInput, tool, unavailable, failPrefix string,
+func checkProposal[A any](o *orchestrationState, toolName, toolCallID, rawInput, tool, unavailable, failPrefix string,
 	stager func() func(A) (string, error), staged func(id string) string,
 ) (bool, string) {
 	if toolName != tool {
@@ -1207,6 +1400,7 @@ func checkProposal[A any](o *orchestrationState, toolName, rawInput, tool, unava
 	}
 	id, err := stage(args)
 	if err != nil {
+		o.stageEndedWithRun("proposal stage failed", toolName, toolCallID, err)
 		return true, fmt.Sprintf("%s: could not stage proposal (%v).", failPrefix, err)
 	}
 	return true, staged(id)
@@ -1218,8 +1412,8 @@ type memoryProposalArgs struct {
 }
 
 // checkMemoryProposal intercepts propose_memory calls (interactive).
-func (o *orchestrationState) checkMemoryProposal(toolName, rawInput string) (bool, string) {
-	return checkProposal(o, toolName, rawInput, "propose_memory",
+func (o *orchestrationState) checkMemoryProposal(toolName, toolCallID, rawInput string) (bool, string) {
+	return checkProposal(o, toolName, toolCallID, rawInput, "propose_memory",
 		"MEMORY_PROPOSAL_UNAVAILABLE: saving user memories is not enabled on this transport. Do NOT retry — summarize the point for the user instead.",
 		"MEMORY_PROPOSAL_FAILED",
 		func() func(memoryProposalArgs) (string, error) {
@@ -1243,8 +1437,8 @@ type noteProposalArgs struct {
 
 // checkNoteProposal intercepts propose_note calls (BOTH modes). Routed from
 // the same BeforeToolCall path both Policy bundles use.
-func (o *orchestrationState) checkNoteProposal(toolName, rawInput string) (bool, string) {
-	return checkProposal(o, toolName, rawInput, "propose_note",
+func (o *orchestrationState) checkNoteProposal(toolName, toolCallID, rawInput string) (bool, string) {
+	return checkProposal(o, toolName, toolCallID, rawInput, "propose_note",
 		"NOTE_PROPOSAL_UNAVAILABLE: note proposals are not enabled on this transport. Do NOT retry.",
 		"NOTE_PROPOSAL_FAILED",
 		func() func(noteProposalArgs) (string, error) {
@@ -1268,8 +1462,8 @@ type skillProposalArgs struct {
 }
 
 // checkSkillProposal intercepts propose_skill calls (BOTH modes).
-func (o *orchestrationState) checkSkillProposal(toolName, rawInput string) (bool, string) {
-	return checkProposal(o, toolName, rawInput, "propose_skill",
+func (o *orchestrationState) checkSkillProposal(toolName, toolCallID, rawInput string) (bool, string) {
+	return checkProposal(o, toolName, toolCallID, rawInput, "propose_skill",
 		"SKILL_PROPOSAL_UNAVAILABLE: skill proposals are not enabled on this transport. Do NOT retry.",
 		"SKILL_PROPOSAL_FAILED",
 		func() func(skillProposalArgs) (string, error) {

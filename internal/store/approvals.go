@@ -826,6 +826,28 @@ func (s *Store) SetApprovalResultCard(ctx context.Context, userEmail, approvalID
 	return n == 1, err
 }
 
+// SetApprovalRecordRefused rewrites a notify-mode record (approved, is_err
+// false, the record text, no result card) whose call was refused before it
+// ran: result_text becomes refusal and is_err true, so the row no longer says
+// the action ran without asking. It reports whether a row was updated; any
+// other row, another user's included, is left unchanged.
+//
+// Unlike SetApprovalResult it appends nothing to the conversation's history:
+// the call was refused inside its own turn, whose history already carries the
+// refusal as the call's result.
+func (s *Store) SetApprovalRecordRefused(ctx context.Context, userEmail, approvalID, refusal string) (bool, error) {
+	res, err := s.db.ExecContext(ctx,
+		`UPDATE approvals SET result_text = $1, is_err = TRUE
+		 WHERE id = $2 AND user_email = $3 AND status = 'approved' AND is_err = FALSE
+		   AND result_card_json IS NULL AND starts_with(result_text, $4)`,
+		refusal, approvalID, userEmail, NotifyRecordResultPrefix)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n == 1, err
+}
+
 // ApprovalSeat is the public credential selection a staged MCP call ran under.
 // Both fields are configuration identifiers; no credential value is stored.
 type ApprovalSeat struct {

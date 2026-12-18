@@ -950,7 +950,7 @@ func (p *scheduledPolicy) CanFinish(round int) (bool, []string) {
 		// deadline expired mid-check (the retry never ran), nor for a malformed
 		// first verdict followed by a transport error.
 		twoOutages := false
-		if err != nil {
+		if err != nil && ctx.Err() == nil {
 			// A verifier call that produced no verdict is retried once before
 			// anything else is decided (#1602) — on the fallback model when the
 			// run has a different one, so an outage of the judging model does
@@ -962,6 +962,18 @@ func (p *scheduledPolicy) CanFinish(round int) (bool, []string) {
 				missing, err = p.agent.runEndOfRunVerifierWith(ctx, retryModel, p.task, p.latestRunText(), records)
 				twoOutages = firstOutage && err != nil && ctx.Err() == nil
 			}
+		}
+		// The run ended while the verifier judged it (a Stop, the task's time
+		// limit, a lost lease, a shutdown): its call failed on the ended
+		// context. That is neither a verdict nor an outage, so it spends no
+		// check and is not logged as a failure. It used to be both: the check
+		// was spent, "verifier failed" was logged as an error, and with the
+		// checks used up the run failed as unverified, so a stopped run's
+		// transcript said it had failed verification. Finishing is refused
+		// with nothing to add, and the loop ends the run as cancelled.
+		if err != nil && ctx.Err() != nil {
+			logging.From(ctx).Info("verifier stopped: the run ended", "err", err)
+			return false, nil
 		}
 		switch {
 		case err != nil && twoOutages && p.verifierOutageMayFailOpen(err, records):

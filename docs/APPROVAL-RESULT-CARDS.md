@@ -213,6 +213,24 @@ The record then reads "Campaign ID ELC07375 allocated · ran without asking".
 It keeps its record line and has its raw arguments (an idempotency hash, for
 example) under **Details**.
 
+A recorded call can also be refused after its record was written and before
+it runs: its run ended first, its own argument check refused it, the turn
+journal could not record its intent, or a later gate refused it. It never
+returns a result, so no card is coming. The gates tell the stager instead
+(`agentcore.ActionRefusalRecorder.RecordActionRefused`, by call id), for
+every record (notify-mode and Autonomous receipts, result-card tools or
+not), and drop the remembered call. The stager rewrites the row once
+(`SetApprovalRecordRefused`: the refusal as its result, `is_err` true; only a
+row that is still an unsettled record) on a context the turn's end does not
+cancel, and pushes `tool.action_record_refused {approval_id, tool,
+result_text, is_err, not_run?}` under the same `approval_cards` capability.
+The card then says "{action} · not run" (or **Not sent** for an email) when
+the run's end refused it, and "{action} · failed" otherwise; a reload reads
+the same from the row's outcome flags (`not_run` when its result is the
+not-run text). Writing the outcome card of a call that did run is also done
+on a context the turn's end does not cancel, so a call that was running when
+its turn was stopped still gets its card.
+
 ### The completed card (web: `ApprovalResultCard.tsx`)
 
 `GenericActionCard` renders `ApprovalResultCardView` for a settled success

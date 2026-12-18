@@ -264,6 +264,10 @@ type chatStore interface {
 	// result carried (docs/APPROVAL-RESULT-CARDS.md): on an approved call
 	// still executing, or on a notify-mode record. False when nothing changed.
 	SetApprovalResultCard(ctx context.Context, userEmail, approvalID, cardJSON string) (bool, error)
+	// SetApprovalRecordRefused rewrites a notify-mode record or Autonomous
+	// receipt whose call was refused before it ran: the refusal becomes its
+	// failed outcome. False when the row is no longer such a record.
+	SetApprovalRecordRefused(ctx context.Context, userEmail, approvalID, refusal string) (bool, error)
 	GetApproval(ctx context.Context, userEmail, approvalID string) (*store.Approval, error)
 	ClaimApproval(ctx context.Context, userEmail, approvalID, newStatus, resultText string) (bool, error)
 	// ClaimApprovalNarrowed approves a pending card the person narrowed,

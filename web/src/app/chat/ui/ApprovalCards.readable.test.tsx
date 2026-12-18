@@ -142,6 +142,12 @@ describe("the readable approval card", () => {
     ["declined", { resultText: "User declined this action.", status: "rejected" as const }, /^Declined · Update 2 deals$/],
     ["timed out", { resultText: "Approval timed out — auto-denied. The action was not taken.", status: "rejected" as const }, /^Timed out — not applied · Update 2 deals$/],
     ["unknown", { resultText: "outcome lost", status: "execution_unknown" as const }, /^Outcome not recorded · Update 2 deals$/],
+    // A record of a call refused before it ran because its turn ended.
+    [
+      "not run",
+      { resultText: "Not run: the run ended before this call started, so it did nothing.", status: "failed" as const, notRun: true },
+      /^Not run · Update 2 deals$/,
+    ],
   ])("resolves %s to a one-line outcome with the result below", (_, patch, title) => {
     renderCard({ card, ...patch });
     expect(screen.getByTestId("generic-action-title")).toHaveTextContent(title);

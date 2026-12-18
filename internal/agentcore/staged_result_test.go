@@ -42,19 +42,19 @@ func TestIsStagedResult_MatchesTheGatesOwnText(t *testing.T) {
 
 	type gate func(o *orchestrationState) (bool, string)
 	memory := func(o *orchestrationState) (bool, string) {
-		return o.checkMemoryProposal("propose_memory", `{"content":"x","kind":"project"}`)
+		return o.checkMemoryProposal("propose_memory", "c1", `{"content":"x","kind":"project"}`)
 	}
 	note := func(o *orchestrationState) (bool, string) {
-		return o.checkNoteProposal("propose_note", `{"slug":"s","title":"t","body":"b","reason":"r"}`)
+		return o.checkNoteProposal("propose_note", "c1", `{"slug":"s","title":"t","body":"b","reason":"r"}`)
 	}
 	skill := func(o *orchestrationState) (bool, string) {
-		return o.checkSkillProposal("propose_skill", `{"name":"n","description":"d","body":"b","reason":"r"}`)
+		return o.checkSkillProposal("propose_skill", "c1", `{"name":"n","description":"d","body":"b","reason":"r"}`)
 	}
 	preview := func(o *orchestrationState) (bool, string) {
 		return o.checkPreviewEmailSafety(toolNamePreviewEmail, "call-1", `{"to":["a@example.com"],"subject":"s","body":"b"}`)
 	}
 	badMemory := func(o *orchestrationState) (bool, string) {
-		return o.checkMemoryProposal("propose_memory", `{`)
+		return o.checkMemoryProposal("propose_memory", "c1", `{`)
 	}
 
 	for _, tc := range []struct {
