@@ -20,8 +20,8 @@ import {
   placeholderValueOK,
   provenanceBadge,
   setupLink,
-  toolCountSuffix,
-  keyVerifiedSuffix,
+  probeNote,
+  withProbeNote,
   type CatalogThirdParty,
 } from "./catalog";
 
@@ -231,20 +231,24 @@ describe("guided tenant-URL form helpers", () => {
   });
 });
 
-describe("toolCountSuffix", () => {
-  it("pluralizes and stays silent on absent/zero counts", () => {
-    expect(toolCountSuffix(12)).toBe(" — 12 tools available");
-    expect(toolCountSuffix(1)).toBe(" — 1 tool available");
-    expect(toolCountSuffix(0)).toBe("");
-    expect(toolCountSuffix(undefined)).toBe("");
+// What the add-time probe found is a sentence of its own, each combination
+// one message: the count and the key's clause are never glued on as pieces.
+describe("probeNote", () => {
+  it("counts the tools, names a verified key, warns when the vendor only checks it on first use, and stays silent otherwise", () => {
+    expect(probeNote(12, undefined)).toBe("12 tools available.");
+    expect(probeNote(1, undefined)).toBe("1 tool available.");
+    expect(probeNote(0, undefined)).toBe("");
+    expect(probeNote(undefined, undefined)).toBe("");
+    expect(probeNote(12, true)).toBe("12 tools available; key verified.");
+    expect(probeNote(1, true)).toBe("1 tool available; key verified.");
+    expect(probeNote(undefined, true)).toBe("Key verified.");
+    expect(probeNote(1, false)).toBe("1 tool available; the key could not be verified now — it is checked on your first call.");
+    expect(probeNote(0, false)).toBe("The key could not be verified now — it is checked on your first call.");
   });
-});
 
-describe("keyVerifiedSuffix", () => {
-  it("names a verified key, warns when the vendor only checks it on first use, stays silent otherwise", () => {
-    expect(keyVerifiedSuffix(true)).toBe("; key verified");
-    expect(keyVerifiedSuffix(false)).toContain("could not be verified now");
-    expect(keyVerifiedSuffix(undefined)).toBe("");
+  it("follows a whole notice as a second sentence, or leaves it alone", () => {
+    expect(withProbeNote("Gmail connected.", 3, true)).toBe("Gmail connected. 3 tools available; key verified.");
+    expect(withProbeNote("API key updated.", 0, undefined)).toBe("API key updated.");
   });
 });
 

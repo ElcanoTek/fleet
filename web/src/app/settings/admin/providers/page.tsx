@@ -1,5 +1,6 @@
 import { getLanguage } from "@/app/lib/i18n";
 import { t as tr } from "@/app/lib/i18n";
+import { rich } from "@/app/lib/i18n/rich";
 // Settings → Admin → Providers (fleet-unified settings pass): the admin
 // surface for admin-managed LLM providers. Add an OpenRouter/Anthropic/OpenAI/
 // Vercel AI Gateway/Gemini API key, an Azure OpenAI resource, or point at any
@@ -614,8 +615,7 @@ function ProvidersAdmin() {
           />
         </ConnPanelHead>
         <ClampInfo>
-          {tr("An OpenRouter, Anthropic, OpenAI, Vercel AI Gateway, Gemini or Amazon Bedrock key, an Azure OpenAI resource, or any OpenAI-compatible endpoint (Ollama, vLLM…). Several can run at once: a model picks its provider by explicit")}{" "}
-          <CodeChip>provider/model</CodeChip> {tr("prefix or by its models list; a provider with an empty models list is a catch-all serving any slug. Changes apply on the next message — no restart. Keys are stored encrypted and are never shown again.")}
+          {rich("An OpenRouter, Anthropic, OpenAI, Vercel AI Gateway, Gemini or Amazon Bedrock key, an Azure OpenAI resource, or any OpenAI-compatible endpoint (Ollama, vLLM…). Several can run at once: a model picks its provider by explicit {0} prefix or by its models list; a provider with an empty models list is a catch-all serving any slug. Changes apply on the next message — no restart. Keys are stored encrypted and are never shown again.", <CodeChip>provider/model</CodeChip>)}
         </ClampInfo>
 
         {error ? (
@@ -795,10 +795,7 @@ function ProvidersAdmin() {
             ) : null}
             <ConnField
               label={
-                <>
-                  {tr("Models (one slug per line — these appear in everyone’s model picker as")}{" "}
-                  <code>{draft.name.trim() || "name"}/model</code>{tr("; leave empty to serve any model as a catch-all)")}
-                </>
+                rich("Models (one slug per line — these appear in everyone’s model picker as {0}; leave empty to serve any model as a catch-all)", <code>{draft.name.trim() || "name"}/model</code>)
               }
             >
               <textarea
@@ -976,6 +973,7 @@ function ProvidersAdmin() {
                       <ActStatus state={probe.ok ? "ok" : "err"}>
                         {probe.ok ? "✓" : "✗"} {probe.detail}
                         {probe.latency_ms > 0 ? tr(" · {0}ms", [probe.latency_ms]) : ""}
+                        {/* whole-message: a label of its own after the probe's detail, like the latency before it. */}
                         {probe.missing_models && probe.missing_models.length > 0
                           ? tr(" — missing: {0}", [probe.missing_models.join(", ")])
                           : ""}

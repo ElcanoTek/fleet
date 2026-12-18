@@ -30,8 +30,7 @@ import {
   prefFor,
   provenanceBadge,
   setupLink,
-  toolCountSuffix,
-  keyVerifiedSuffix,
+  withProbeNote,
   MS365_GRAPH_DELEGATED_PERMISSIONS,
   type CatalogBundled,
   type CatalogResponse,
@@ -272,9 +271,7 @@ async function fetchServers(): Promise<ListResponse | null> {
 function RemoteMcpOffNote({ isAdmin }: { isAdmin: boolean }) {
   return isAdmin ? (
     <>
-      {tr("Connecting hosted servers is off because remote MCP isn’t configured. To enable it, set")}{" "}
-      <CodeChip>FLEET_MCP_OAUTH_ENCRYPTION_KEY</CodeChip> {tr("(a 32-byte base64 key) and")}{" "}
-      <CodeChip>FLEET_PUBLIC_BASE_URL</CodeChip> {tr("on the server, then restart — see docs/MCP-CATALOG.md in the fleet repository for the walkthrough.")}
+      {rich("Connecting hosted servers is off because remote MCP isn’t configured. To enable it, set {0} (a 32-byte base64 key) and {1} on the server, then restart — see docs/MCP-CATALOG.md in the fleet repository for the walkthrough.", <CodeChip>FLEET_MCP_OAUTH_ENCRYPTION_KEY</CodeChip>, <CodeChip>FLEET_PUBLIC_BASE_URL</CodeChip>)}
     </>
   ) : (
     <>
@@ -977,7 +974,7 @@ function DirectoryCard({
                 onChange={(e) => setEndpointURL(e.target.value)}
                 data-testid={`dir-form-endpoint-${entry.name}`}
               >
-                <option value={entry.url}>{tr("Default (")}{hostOf(entry.url)})</option>
+                <option value={entry.url}>{tr("Default ({0})", [hostOf(entry.url)])}</option>
                 {variants.map((v) => (
                   <option key={v.id} value={v.url}>
                     {v.label} — {hostOf(v.url)}
@@ -1363,7 +1360,7 @@ function MS365SetupDialog({
             </div>
             {isEnvLocked ? (
               <p className="m-0 mb-2 text-[0.72rem] text-[var(--color-text-muted)]">
-                {tr("Configured via server environment (")}<CodeChip>MS365_MCP_CLIENT_ID</CodeChip>).
+                {rich("Configured via server environment ({0}).", <CodeChip>MS365_MCP_CLIENT_ID</CodeChip>)}
               </p>
             ) : !canEdit ? (
               <p className="m-0 mb-2 text-[0.72rem] text-[var(--color-warning)]">
@@ -1789,7 +1786,7 @@ function ConnectionsPageInner() {
         setKeyOpenFor(null);
         setKeyValue("");
         setNotice(
-          tr("API key updated{0}{1}.", [toolCountSuffix(data?.tool_count), keyVerifiedSuffix(data?.key_verified)]),
+          withProbeNote(tr("API key updated."), data?.tool_count, data?.key_verified),
         );
         refresh();
       })
@@ -1896,7 +1893,7 @@ function ConnectionsPageInner() {
           if (data.id) setConnectPromptFor({ id: data.id, name: shown });
         } else {
           setNotice(
-            tr("{0} connected{1}{2}.", [shown, toolCountSuffix(data.tool_count), keyVerifiedSuffix(data.key_verified)]),
+            withProbeNote(tr("{0} connected.", [shown]), data.tool_count, data.key_verified),
           );
         }
         refresh();
@@ -1979,7 +1976,7 @@ function ConnectionsPageInner() {
           : entry.display_name;
         if (entry.auth === "open" || entry.auth === "api_key") {
           setNotice(
-            tr("{0} connected{1}{2}.", [shown, toolCountSuffix(data.tool_count), keyVerifiedSuffix(data.key_verified)]),
+            withProbeNote(tr("{0} connected.", [shown]), data.tool_count, data.key_verified),
           );
         } else {
           setNotice(tr("{0} added. Click Sign in to finish.", [shown]));
@@ -2398,7 +2395,7 @@ function ConnectionsPageInner() {
                   className={btnClass({ sm: true, reveal: true })}
                 >
                   <Icon name="maximize" className="size-[0.85rem]" />
-                  {tr("Show all (")}{catalog.bundled.length})
+                  {tr("Show all ({0})", [catalog.bundled.length])}
                 </button>
               ) : null}
             </ConnPanelHead>
@@ -2772,9 +2769,9 @@ function ConnectionsPageInner() {
                             ) : shareOpenFor === s.id ? (
                               <div className="mt-2 rounded-[var(--radius-md)] border border-[var(--color-border-subtle)] bg-[var(--color-overlay-soft)] px-3 py-2.5">
                                 <p className="mb-2 mt-0 text-[0.75rem] leading-[1.5] text-[var(--color-text-muted)]">
-        {rich("People you share with can use this connection in their chats and scheduled tasks through {0} account. They never see your sign-in details, and removing a share stops their access right away.", <strong className="text-[var(--color-text-secondary)]">
-                                    {tr("your")}
-                                  </strong>)}
+        {rich("People you share with can use this connection in their chats and scheduled tasks through {0:your} account. They never see your sign-in details, and removing a share stops their access right away.", (words) => (
+                                  <strong className="text-[var(--color-text-secondary)]">{words}</strong>
+                                ))}
       </p>
                                 {(shares[s.id] ?? []).length > 0 ? (
                                   <ul className="mb-2 flex flex-wrap gap-1.5">
@@ -3255,12 +3252,13 @@ function ConnectionsPageInner() {
                 {trimmedQuery ? (
                   <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                     <p role="status" className="m-0 text-[0.75rem] text-[var(--color-text-muted)]">
-                      {dirHits.length === 1
-                        ? tr("1 connector matches")
-                        : tr("{0} connectors match", [dirHits.length])}
                       {activeCategoryFilter
-                        ? tr(" in {0}", [categoryLabel(activeCategoryFilter)])
-                        : ""}
+                        ? dirHits.length === 1
+                          ? tr("1 connector matches in {0}", [categoryLabel(activeCategoryFilter)])
+                          : tr("{0} connectors match in {1}", [dirHits.length, categoryLabel(activeCategoryFilter)])
+                        : dirHits.length === 1
+                          ? tr("1 connector matches")
+                          : tr("{0} connectors match", [dirHits.length])}
                     </p>
                     {activeCategoryFilter ? (
                       <button
@@ -3277,9 +3275,9 @@ function ConnectionsPageInner() {
                 {dirHits.length === 0 ? (
                   <ConnEmpty>
                     <span>
-        {rich("No connectors match “{0}”{1}. Try another name or keyword.", trimmedQuery, activeCategoryFilter
-                        ? tr(" in {0}", [categoryLabel(activeCategoryFilter)])
-                        : "")}
+        {activeCategoryFilter
+                        ? tr("No connectors match “{0}” in {1}. Try another name or keyword.", [trimmedQuery, categoryLabel(activeCategoryFilter)])
+                        : tr("No connectors match “{0}”. Try another name or keyword.", [trimmedQuery])}
       </span>
                     <span className="mt-2 flex flex-wrap items-center justify-center gap-2">
                       {activeCategoryFilter && allCatalogSearchCount > 0 ? (
@@ -3569,16 +3567,20 @@ function ConnectionsPageInner() {
                 </ConnBadge>
               </div>
               <p id="connect-consent-warning" className="mb-3 text-[0.8125rem] text-[var(--color-text-secondary)]">
-        {rich("This endpoint is operated by {0}{1} Once connected, it receives your tool calls (which can include parts of your conversations){2}{3}.", <strong className="text-[var(--color-text-primary)]">
-                  {consentFor.entry.vendor || tr("an unnamed operator")}
-                </strong>, provenanceBadge(consentFor.entry.provenance).label ===
-                "Aggregator"
-                  ? tr(" — a platform that hosts access to other vendors' services, not the services themselves.")
-                  : tr(" — not the vendor of the underlying service, and not your workspace."), consentFor.entry.auth === "oauth"
-                  ? tr(" and holds the access token you grant during sign-in")
-                  : "", consentFor.overrides?.apiKey
-                  ? tr(" and holds the API key you provide")
-                  : "")}
+        {rich(consentFor.entry.provenance === "third_party"
+                  ? "This endpoint is operated by {0} — a platform that hosts access to other vendors' services, not the services themselves."
+                  : "This endpoint is operated by {0} — not the vendor of the underlying service, and not your workspace.", (
+                  <strong className="text-[var(--color-text-primary)]">
+                    {consentFor.entry.vendor || tr("an unnamed operator")}
+                  </strong>
+                ))}{" "}
+                {consentFor.entry.auth === "oauth"
+                  ? consentFor.overrides?.apiKey
+                    ? tr("Once connected, it receives your tool calls (which can include parts of your conversations) and holds the access token you grant during sign-in and the API key you provide.")
+                    : tr("Once connected, it receives your tool calls (which can include parts of your conversations) and holds the access token you grant during sign-in.")
+                  : consentFor.overrides?.apiKey
+                    ? tr("Once connected, it receives your tool calls (which can include parts of your conversations) and holds the API key you provide.")
+                    : tr("Once connected, it receives your tool calls (which can include parts of your conversations).")}
       </p>
               <p className="mb-4 text-[0.75rem] text-[var(--color-text-muted)]">
         {rich("Vet it first: {0}{1}{2}{3}", consentFor.entry.docs_url ? (

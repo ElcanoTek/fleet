@@ -213,6 +213,42 @@ count that arrives through a function's return, a helper that calls
 show (`"{0} selected"`, "{0} seleccionados") are not caught, so pin those
 with a test at 1 and at 2.
 
+A sentence is one message, however many values or elements it holds. Built
+from pieces (`t("Owner:")` + a name + `t(". Only the owner can edit…")`, or
+`t("Stop sharing with")` + a badge), it keeps English word order and
+agreement, which Spanish and Portuguese need to change ("¿Dejar de compartir
+con {0}?"). Put each value or element in a placeholder of the whole message,
+with `rich` for elements (`rich("{0} is shared with {1}, and you’re not in
+that team…", <strong>…</strong>, <strong>…</strong>)`), and choose between
+whole messages rather than gluing an optional clause on (`" and holds the API
+key you provide"`). Words of the message that need an element of their own,
+such as a word in bold, are a wrap slot: `rich("…reads them in {0:every}
+chat…", (words) => <strong>{words}</strong>)` calls the function with the
+language's own words for the slot ("{0:todos} los chats"), keeping the slot
+number. A heading beside a sentence, or labels between `" · "` separators,
+are not pieces of one sentence. The check fails on a message shaped like a
+piece: one that starts with `,`, `;`, `.`, `:` or `)`, or with a dash and a
+lowercase word; one that ends on `(`, an opening quote or `[`; a lone
+function word (`"of"`, `"the"`); a message that starts after a leading space
+with a word that continues a sentence (`" and …"`, `" is …"`) or ends before a
+trailing space on one that needs more (`"… with "`). It also fails on a
+message that starts or ends with such a word (`"Shared with"`, `"or pick a
+different model"`) where other words are beside it on that side: in its JSX
+element (text, a value or another element, also across a phrase element such
+as `<strong>` that holds only the message), in a `+` with other text, or as a
+value of another message; on two or more messages with other words between
+them in one element; and on a message in a template literal that has words of
+its own (`` `${t("Delete")} ${title}?` ``). A message that is complete
+on its own where the check cannot tell, such as the label of the buttons after
+it or a screen-reader label after the visible one (`", account menu"`),
+carries a `// whole-message: <reason>` comment (`{/* whole-message: <reason>
+*/}` in JSX) on its line or just above it, or above the JSX expression that
+shows it; the check also fails on such a marker with nothing under it that it
+would refuse. It reads the source, not values: a piece returned by a function
+or a verb passed into another message (`t("{0} task {1}", [t("Delete"), …])`)
+is not caught, so write those as whole messages too and pin them with a test
+in each language.
+
 Go's `TestCoreMetadataLocalizations`
 covers the built-in catalog, skills and default bundle. When HTTP errors
 change, run `cd web && npm run gen:localizations` to regenerate the known

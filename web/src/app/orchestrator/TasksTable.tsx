@@ -42,13 +42,40 @@ import {
 // id is appended because titles are non-unique by design and the id is what
 // disambiguates two identically-titled jobs — knowing WHICH task a Stop or
 // Delete will hit is the whole point of the name.
-function taskControlLabel(task: Task, action: string): string {
+// Each control's name is one whole message, so Spanish and Portuguese word
+// the verb and the task their own way.
+type TaskControl = "run" | "edit" | "stop" | "stop-schedule" | "delete";
+
+function taskControlLabel(task: Task, control: TaskControl): string {
   const idPart = task.id.slice(0, 8);
   const label = taskRunLabel(task, 60);
   // taskRunLabel's last resort is the short id itself; don't print it twice.
-  return label === idPart
-    ? tr("{0} task {1}", [action, idPart])
-    : tr("{0} task {1} ({2})", [action, label, idPart]);
+  if (label === idPart) {
+    switch (control) {
+      case "run":
+        return tr("Run task {0} now", [idPart]);
+      case "edit":
+        return tr("Edit task {0}", [idPart]);
+      case "stop":
+        return tr("Stop task {0}", [idPart]);
+      case "stop-schedule":
+        return tr("Stop the schedule for task {0}", [idPart]);
+      case "delete":
+        return tr("Delete task {0}", [idPart]);
+    }
+  }
+  switch (control) {
+    case "run":
+      return tr("Run task {0} ({1}) now", [label, idPart]);
+    case "edit":
+      return tr("Edit task {0} ({1})", [label, idPart]);
+    case "stop":
+      return tr("Stop task {0} ({1})", [label, idPart]);
+    case "stop-schedule":
+      return tr("Stop the schedule for task {0} ({1})", [label, idPart]);
+    case "delete":
+      return tr("Delete task {0} ({1})", [label, idPart]);
+  }
 }
 
 // openTaskLabel names the control that opens a task: the text it shows,
@@ -103,8 +130,8 @@ function TaskOpenButton({
 
 // Stopping a recurring task ends its schedule for good, so its control names
 // the schedule rather than reading like a pause.
-function stopVerb(task: Task): string {
-  return task.recurrence ? tr("Stop the schedule for") : tr("Stop");
+function stopControl(task: Task): TaskControl {
+  return task.recurrence ? "stop-schedule" : "stop";
 }
 
 function stopTitle(task: Task): string {
@@ -517,7 +544,7 @@ export function TasksTable({
                           <button
                             type="button"
                             className="icon-action task-run-now-btn"
-                            aria-label={tr("{0} now", [taskControlLabel(task, tr("Run"))])}
+                            aria-label={taskControlLabel(task, "run")}
                             title={tr("Run now")}
                             data-testid="task-run-now-button"
                             onClick={(e) => {
@@ -532,7 +559,7 @@ export function TasksTable({
                           <button
                             type="button"
                             className="icon-action task-edit-btn"
-                            aria-label={taskControlLabel(task, tr("Edit"))}
+                            aria-label={taskControlLabel(task, "edit")}
                             title={tr("Edit task")}
                             data-testid="task-edit-button"
                             onClick={(e) => {
@@ -547,7 +574,7 @@ export function TasksTable({
                           <button
                             type="button"
                             className="icon-action task-stop-btn"
-                            aria-label={taskControlLabel(task, stopVerb(task))}
+                            aria-label={taskControlLabel(task, stopControl(task))}
                             title={stopTitle(task)}
                             data-testid="task-stop-button"
                             onClick={(e) => {
@@ -562,7 +589,7 @@ export function TasksTable({
                           <button
                             type="button"
                             className="icon-action task-delete-btn"
-                            aria-label={taskControlLabel(task, tr("Delete"))}
+                            aria-label={taskControlLabel(task, "delete")}
                             title={tr("Delete permanently — frees its name for reuse")}
                             data-testid="task-delete-button"
                             onClick={(e) => {
@@ -642,7 +669,7 @@ export function TasksTable({
                       <button
                         type="button"
                         className="icon-action task-run-now-btn"
-                        aria-label={tr("{0} now", [taskControlLabel(task, tr("Run"))])}
+                        aria-label={taskControlLabel(task, "run")}
                         title={tr("Run now")}
                         data-testid="task-run-now-button-card"
                         onClick={(e) => {
@@ -657,7 +684,7 @@ export function TasksTable({
                       <button
                         type="button"
                         className="icon-action task-edit-btn"
-                        aria-label={taskControlLabel(task, tr("Edit"))}
+                        aria-label={taskControlLabel(task, "edit")}
                         title={tr("Edit task")}
                         data-testid="task-edit-button-card"
                         onClick={(e) => {
@@ -672,7 +699,7 @@ export function TasksTable({
                       <button
                         type="button"
                         className="icon-action task-stop-btn"
-                        aria-label={taskControlLabel(task, stopVerb(task))}
+                        aria-label={taskControlLabel(task, stopControl(task))}
                         title={stopTitle(task)}
                         data-testid="task-stop-button-card"
                         onClick={(e) => {
@@ -687,7 +714,7 @@ export function TasksTable({
                       <button
                         type="button"
                         className="icon-action task-delete-btn"
-                        aria-label={taskControlLabel(task, tr("Delete"))}
+                        aria-label={taskControlLabel(task, "delete")}
                         title={tr("Delete permanently — frees its name for reuse")}
                         data-testid="task-delete-button-card"
                         onClick={(e) => {

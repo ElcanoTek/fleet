@@ -1883,7 +1883,7 @@ function RulesStep({
           {tr("Your non-negotiables")}
         </h4>
         <p className="mt-1 text-[0.8rem] leading-relaxed text-[var(--color-text-secondary)]">
-        {rich("Saved as pinned memories: the assistant reads them in {0} chat, patrols included. Tap a suggestion or write your own.", <strong>{tr("every")}</strong>)}
+        {rich("Saved as pinned memories: the assistant reads them in {0:every} chat, patrols included. Tap a suggestion or write your own.", (words) => <strong>{words}</strong>)}
       </p>
         <div className="mt-3 flex flex-wrap gap-1.5">
           {suggestions.map((s) => (

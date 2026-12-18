@@ -1,5 +1,6 @@
 import { responseErrorText } from "@/app/lib/responseError";
 import { formatList, t as tr } from "@/app/lib/i18n";
+import { rich } from "@/app/lib/i18n/rich";
 // Storage panel for Settings → Admin → Server: byte accounting for the
 // fleet data trees (chat attachment uploads, orchestrator temp uploads,
 // per-conversation workspaces), the largest workspaces with owner/pinned
@@ -203,7 +204,7 @@ export function StoragePanel({ allowCleanup = true }: { allowCleanup?: boolean }
         <div data-testid="storage-panel">
           {heavy ? (
             <NoticeBanner tone="warning" data-testid="storage-heavy-warning">
-              {tr("Chat data is using")}{" "}{formatBytes(chatDataBytes)}{tr(", more than half of this disk. You can delete old data below.")}
+              {tr("Chat data is using {0}, more than half of this disk. You can delete old data below.", [formatBytes(chatDataBytes)])}
             </NoticeBanner>
           ) : null}
           {data.upload_references && !data.upload_references.complete ? (
@@ -320,14 +321,14 @@ export function StoragePanel({ allowCleanup = true }: { allowCleanup?: boolean }
               className="m-0 mt-5 border-t border-[var(--color-border)] pt-3 text-[0.78rem] text-[var(--color-text-muted)]"
               data-testid="storage-readonly-note"
             >
-              {tr("To prune old conversations or reclaim workspace files, go to")}{" "}
-              <Link
-                href="/settings/admin/server"
-                className="font-medium text-[var(--color-accent)] hover:underline"
-              >
-                {tr("Settings → Admin → Server")}
-              </Link>
-              .
+              {rich("To prune old conversations or reclaim workspace files, go to {0}.", (
+                <Link
+                  href="/settings/admin/server"
+                  className="font-medium text-[var(--color-accent)] hover:underline"
+                >
+                  {tr("Settings → Admin → Server")}
+                </Link>
+              ))}
             </p>
           )}
         </div>

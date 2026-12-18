@@ -474,7 +474,7 @@ export const ToolStepCard = memo(function ToolStepCard({
     <Pill tone="running">{tr("Running…")}</Pill>
   ) : failed ? (
     <Pill tone="error">
-      {tr("Failed")}{(tool.repeats ?? 1) > 1 ? tr(" · {0} attempts", [tool.repeats]) : ""}
+      {(tool.repeats ?? 1) > 1 ? tr("Failed · {0} attempts", [tool.repeats]) : tr("Failed")}
     </Pill>
   ) : tool.resultRaw !== undefined ? (
     <Pill tone="ok">{tr("Done")}</Pill>
@@ -690,8 +690,8 @@ function StepStrip({ items, onJump }: { items: TimelineItem[]; onJump: (key: str
             key={it.key}
             type="button"
             className={`lt-strip-tick lt-cat--${meta.category}${failed ? " lt-strip-tick--error" : ""}`}
-            title={`#${it.tool.step} ${it.tool.name}${failed ? tr(" — failed") : ""}`}
-            aria-label={tr("Step {0}: {1}{2}", [it.tool.step, it.tool.name, failed ? tr(", failed") : ""])}
+            title={failed ? tr("#{0} {1} — failed", [it.tool.step, it.tool.name]) : `#${it.tool.step} ${it.tool.name}`}
+            aria-label={failed ? tr("Step {0}: {1}, failed", [it.tool.step, it.tool.name]) : tr("Step {0}: {1}", [it.tool.step, it.tool.name])}
             onClick={() => onJump(it.key)}
           />
         );

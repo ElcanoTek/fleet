@@ -1,5 +1,6 @@
 import { skillDescription } from "@/app/lib/i18n/bundle";
 import { t as tr } from "@/app/lib/i18n";
+import { rich } from "@/app/lib/i18n/rich";
 // Composer — the chat message-input form extracted from ChatExperience
 // (issue #169 decomposition, slice 7). This is a *presentational* component:
 // it owns no turn/send state machine of its own. Every value, setter, ref,
@@ -949,11 +950,11 @@ export function Composer({
             className="mx-[1.05rem] mb-2 flex flex-wrap items-center justify-between gap-2 rounded-[0.6rem] border border-[var(--color-border-strong)] bg-[var(--color-overlay-soft)] px-2.5 py-1.5 text-[0.72rem] text-[var(--color-text-secondary)]"
           >
             <span>
-              {tr("Spreadsheets analyze better on")}{" "}
-              <span className="font-medium text-[var(--color-text-primary)]">
-                {currentAdvancedModelLabel()}
-              </span>
-              .
+              {rich("Spreadsheets analyze better on {0}.", (
+                <span className="font-medium text-[var(--color-text-primary)]">
+                  {currentAdvancedModelLabel()}
+                </span>
+              ))}
             </span>
             <span className="flex items-center gap-2">
               <button
@@ -1470,18 +1471,18 @@ export function Composer({
               // A public link can sit beside team or multiplayer sharing; it
               // is never hidden behind them (anyone with the URL can read).
               const alsoLink = Boolean(shareConversation?.share_token) && !isLinkShared;
-              const linkSuffix = alsoLink ? tr(" and by public link") : "";
+              // Each audience, with or without the link, is a whole message.
               const shareAriaLabel = isMultiplayer
-                ? tr("Multiplayer{0} — open sharing", [linkSuffix])
+                ? alsoLink ? tr("Multiplayer and by public link — open sharing") : tr("Multiplayer — open sharing")
                 : isTeamShared
-                  ? tr("Shared with your team{0} — open sharing", [linkSuffix])
+                  ? alsoLink ? tr("Shared with your team and by public link — open sharing") : tr("Shared with your team — open sharing")
                   : isLinkShared
                     ? tr("Public link — open sharing")
                     : tr("Share this chat");
               const shareTipText = isMultiplayer
-                ? tr("Multiplayer chat is on{0} — click to manage participants or sharing", [alsoLink ? tr(", plus a public link") : ""])
+                ? alsoLink ? tr("Multiplayer chat is on, plus a public link — click to manage participants or sharing") : tr("Multiplayer chat is on — click to manage participants or sharing")
                 : isTeamShared
-                  ? tr("Shared with your team{0} — click to manage sharing", [linkSuffix])
+                  ? alsoLink ? tr("Shared with your team and by public link — click to manage sharing") : tr("Shared with your team — click to manage sharing")
                   : isLinkShared
                     ? tr("Public link active — click to manage sharing")
                     : tr("Share this chat or start multiplayer");
@@ -2500,29 +2501,9 @@ export function Composer({
           isComposerFocused ? "opacity-100" : "opacity-0"
         }`}
       >
-        {sendOnEnter ? (
-          <>
-            <b className="font-semibold text-[var(--color-text-secondary)]">
-              {tr("Enter")}
-            </b>{" "}
-            {tr("to send ·")}{" "}
-            <b className="font-semibold text-[var(--color-text-secondary)]">
-              {tr("Shift+Enter")}
-            </b>{" "}
-            {tr("for a new line")}
-          </>
-        ) : (
-          <>
-            <b className="font-semibold text-[var(--color-text-secondary)]">
-              {tr("Ctrl+Enter")}
-            </b>{" "}
-            {tr("to send ·")}{" "}
-            <b className="font-semibold text-[var(--color-text-secondary)]">
-              {tr("Enter")}
-            </b>{" "}
-            {tr("for a new line")}
-          </>
-        )}
+        {rich("{0} to send", <b className="font-semibold text-[var(--color-text-secondary)]">{sendOnEnter ? tr("Enter") : tr("Ctrl+Enter")}</b>)}
+        {" · "}
+        {rich("{0} for a new line", <b className="font-semibold text-[var(--color-text-secondary)]">{sendOnEnter ? tr("Shift+Enter") : tr("Enter")}</b>)}
       </p>
       <ApprovalModesInfoModal
         open={approvalInfoOpen}

@@ -89,7 +89,11 @@ function DeltaChip({ cur, prev, what }: { cur: number; prev: number; what: strin
   return (
     <span
       className={`adoption-delta ${up ? "adoption-delta-up" : "adoption-delta-down"}`}
-      title={tr("{0} {1}% vs the previous period ({2})", [up ? tr("Up") : tr("Down"), Math.abs(pct), what])}
+      title={
+        up
+          ? tr("Up {0}% vs the previous period ({1})", [Math.abs(pct), what])
+          : tr("Down {0}% vs the previous period ({1})", [Math.abs(pct), what])
+      }
     >
       {up ? "▲" : "▼"} {Math.abs(pct)}%
     </span>

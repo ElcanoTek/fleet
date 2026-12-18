@@ -10,7 +10,9 @@ const ts = createRequire(path.join(__dirname, "openapi-typescript/package.json")
 const root = path.resolve(process.argv[2] ?? path.join(__dirname, ".."));
 const catalogs = ["es", "pt"].map((language) => [language, JSON.parse(fs.readFileSync(path.join(root, `src/app/lib/i18n/${language}.json`), "utf8"))]);
 const failures = [];
-const placeholders = (s) => [...s.matchAll(/\{[\w]+\}/g)].map((m) => m[0]).sort().join("|");
+// A rich() slot that wraps words of the message ("{0:every}") keeps its
+// number and holds the language's own words, which may differ.
+const placeholders = (s) => [...s.matchAll(/\{(\w+)(:[^{}]*)?\}/g)].map((m) => (m[2] === undefined ? `{${m[1]}}` : `{${m[1]}:…}`)).sort().join("|");
 const keys = new Set(Object.keys(catalogs[0][1]));
 for (const [language, catalog] of catalogs) {
   for (const source of new Set([...keys, ...Object.keys(catalog)])) {
@@ -383,6 +385,163 @@ function pluralPhrase(node, seen = new Set()) {
 // A label's edges: the start or end of the message, or a separator.
 const LABEL_BEFORE = /(?:^|[·(:,—–]\s*|\(\s*)$/;
 const LABEL_AFTER = /^(?:$|\s*[·),;:.—–])/;
+// A sentence is one message. A confirmation once read "Bento isn’t shared
+// with Elcano, so “Q3” will stop being shared, along with 3 shared files.
+// Teammates lose access…", built from five translated pieces around two
+// chips and a title ("isn’t shared with", "so", "will stop being shared",
+// ", along with {0} shared files", ". Teammates lose access…"): Spanish and
+// Portuguese could translate each piece, but neither reorder them nor make
+// one agree with another (QA #2102). So a sentence with values or elements
+// in it is one message with placeholders: t("{0} is shared with {1}.", [a,
+// b]), or rich() when a value is an element (a chip, <strong>, <kbd>, a
+// link). The check fails on:
+//  - a message that can only be a piece of a sentence, wherever it is used:
+//    one that starts with continuing punctuation (", along with…", ".
+//    Teammates…", ") — members…", " — showing…"; a " · " that starts a
+//    label of its own is not one), one that ends on an opening bracket or
+//    quote ("Share with my team (", "No skills match “"), a lone function
+//    word ("every", "your"), or one with a space before a connective,
+//    preposition or verb it starts with, or after one it ends with, to join
+//    it to other text (" and by public link", "…then load it with ");
+//  - a message that starts or ends with such a word ("so", "to send", "will
+//    lose access to this chat", "Archiving stops sharing this chat with")
+//    where it is glued to other words: beside text, a value or an element
+//    in the same JSX element, in a template or a + with other text, or as a
+//    value of another message;
+//  - a JSX element whose children mix two or more messages with text, a
+//    value or an element ("Owner:", {name}, ". Only the owner can…";
+//    "Retrying", " (HTTP {0})…"). A message that starts with " · " is a
+//    label of its own and does not count, and whitespace, a separator, an
+//    icon or a form control is not words;
+//  - a message in a template literal that has words or sentence
+//    punctuation of its own (`${t("Delete")} ${title}?`).
+// A message that is whole by itself beside other text (the label of the
+// toggle buttons after it, a screen-reader label after the visible one)
+// carries a "// whole-message: <reason>" comment ({/* whole-message:
+// <reason> */} in JSX) on its line or in the comment lines just above it,
+// or above the JSX expression that shows it; a marker with nothing under it
+// that the check would refuse fails too.
+const WHOLE_MESSAGE = /(?:\/\/|\/\*)\s*whole-message:\s*\S/;
+const JOINING = "and|or|but|nor|so|to|for|with|without|of|from|in|into|on|onto|at|by|as|than|that|via|per|using|plus|then|also|because|unless|if|when|while";
+const PIECE_START = new RegExp(`^(${JOINING}|is|are|was|were|will|would|can|could|has|have|had|isn[’']t|aren[’']t|wasn[’']t|won[’']t|doesn[’']t|don[’']t|where|which|who)\\b`);
+const PIECE_END = new RegExp(`\\b(${JOINING}|the|a|an|is|are|was|were|be|its|their|your|our|my|every|each|about|between|through|after|before|since|until)$`);
+const PIECE_ALONE = /^(?:your|my|our|their|its|his|her|every|each|the|a|an|this|that|these|those|some|any|all|no)$/;
+// pieceShape: why a message's English reads as a piece of a sentence, and
+// whether that holds wherever it is used (always) or only where it is
+// glued to other words; null for a message that can stand alone.
+function pieceShape(source) {
+  const text = source.trim();
+  if (!text || text.startsWith("·") || text.startsWith("…")) return null;
+  if (PIECE_ALONE.test(text)) return { always: true, why: "is a single word of a sentence" };
+  // A dash before a capital starts a label of its own ("— No team").
+  if (/^(?:[,;.:)\]]|[—–]\s*[\p{Ll}{])/u.test(text)) return { always: true, why: `starts in the middle of a sentence ("${text.slice(0, 1)}")` };
+  if (/(?:[(“‘[]|\(\/)$/.test(text)) return { always: true, why: "ends on an opening bracket or quote" };
+  const start = PIECE_START.exec(text)?.[1];
+  const end = PIECE_END.exec(text)?.[1];
+  if (start && /^\s/.test(source)) return { always: true, why: `starts with " ${start}", to follow other text` };
+  if (end && /\s$/.test(source)) return { always: true, why: `ends with "${end} ", to go before other text` };
+  if (start) return { always: false, side: -1, why: `starts with "${start}"` };
+  if (end) return { always: false, side: 1, why: `ends with "${end}"` };
+  return null;
+}
+const MESSAGE_CALL = /^(?:t|tr|rich)$/;
+const messageCall = (node) => ts.isCallExpression(node) && MESSAGE_CALL.test(node.expression.getText());
+// carried is the expression that passes `node` on unchanged: through ?:,
+// ??, ||, && (its right side) and parentheses.
+function carried(node) {
+  let value = node;
+  for (let p = value.parent; p; p = value.parent) {
+    if (ts.isParenthesizedExpression(p) || (ts.isConditionalExpression(p) && p.condition !== value) ||
+      (ts.isBinaryExpression(p) && (p.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken || p.operatorToken.kind === ts.SyntaxKind.BarBarToken ||
+        (p.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken && p.right === value)))) value = p;
+    else break;
+  }
+  return value;
+}
+// messagesIn: the message calls an expression can be, through the same
+// operators.
+function messagesIn(node) {
+  if (!node) return [];
+  if (messageCall(node)) return [node];
+  if (ts.isParenthesizedExpression(node)) return messagesIn(node.expression);
+  if (ts.isConditionalExpression(node)) return [...messagesIn(node.whenTrue), ...messagesIn(node.whenFalse)];
+  if (ts.isBinaryExpression(node) && [ts.SyntaxKind.QuestionQuestionToken, ts.SyntaxKind.BarBarToken, ts.SyntaxKind.AmpersandAmpersandToken].includes(node.operatorToken.kind)) {
+    return [...(node.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken ? [] : messagesIn(node.left)), ...messagesIn(node.right)];
+  }
+  return [];
+}
+// Text that is not words: whitespace and the separators between labels.
+const SEPARATOR = /^[\s·•|/–—-]*$/;
+// Elements that show no words of their own beside a message: icons,
+// spinners and form controls.
+const NO_WORDS = /^(?:Icon|Spinner|Dots|Separator|\w*Glyph|Switch|Checkbox|Input|Textarea|NativeSelect|Select)$/;
+// words is whether a JSX child shows words or a value beside its siblings.
+function words(child) {
+  if (ts.isJsxText(child)) return !SEPARATOR.test(child.text);
+  if (ts.isJsxExpression(child)) return !!child.expression && valueWords(child.expression);
+  if (ts.isJsxSelfClosingElement(child)) return /^[A-Z]/.test(child.tagName.getText()) && !NO_WORDS.test(child.tagName.getText());
+  if (ts.isJsxElement(child)) {
+    const tag = child.openingElement.tagName.getText();
+    return !NO_WORDS.test(tag) && !["svg", "select", "textarea", "input"].includes(tag) && child.children.some(words);
+  }
+  if (ts.isJsxFragment(child)) return child.children.some(words);
+  return false;
+}
+function valueWords(node) {
+  if (ts.isParenthesizedExpression(node)) return valueWords(node.expression);
+  if (ts.isStringLiteralLike(node)) return !SEPARATOR.test(node.text);
+  if (node.kind === ts.SyntaxKind.NullKeyword || node.kind === ts.SyntaxKind.FalseKeyword || (ts.isIdentifier(node) && node.text === "undefined")) return false;
+  if (ts.isConditionalExpression(node)) return valueWords(node.whenTrue) || valueWords(node.whenFalse);
+  if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken) return valueWords(node.right);
+  if (ts.isJsxElement(node) || ts.isJsxSelfClosingElement(node) || ts.isJsxFragment(node)) return words(node);
+  return true;
+}
+// separatorLabel: a message child whose every message starts with " · ".
+const separatorLabel = (child) => ts.isJsxExpression(child) && !!child.expression && messagesIn(child.expression).length > 0 &&
+  messagesIn(child.expression).every((call) => literals(call.arguments[0]).every((source) => source.trim().startsWith("·")));
+// Phrase elements that hold words inside a sentence: a message that is
+// all of one (<strong>{t("and repair")}</strong>) is glued where it is.
+const PHRASE_TAGS = /^(?:strong|b|em|i|u|mark|code|kbd|q|small|a|Link)$/;
+// neighbour is the sibling just before (side -1) or after (side 1) a JSX
+// child, past whitespace.
+function neighbour(children, child, side) {
+  for (let i = children.indexOf(child) + side; i >= 0 && i < children.length; i += side) {
+    const c = children[i];
+    if (ts.isJsxText(c) && !c.text.trim()) continue;
+    if (ts.isJsxExpression(c) && (!c.expression || (ts.isStringLiteralLike(c.expression) && !c.expression.text.trim()))) continue;
+    return c;
+  }
+  return undefined;
+}
+// gluedTo says where a message call is glued to other words on the side its
+// shape joins (before a message that starts with a connective, after one
+// that ends with one; either when side is 0), or null.
+function gluedTo(call, side = 0) {
+  let value = carried(call);
+  for (;;) {
+    const p = value.parent;
+    const child = p && ts.isJsxExpression(p) ? p : value;
+    const container = child.parent;
+    if (!container || !(ts.isJsxElement(container) || ts.isJsxFragment(container)) || (child === value && !ts.isJsxElement(value) && !ts.isJsxSelfClosingElement(value))) break;
+    const sides = side === 0 ? [-1, 1] : [side];
+    if (sides.some((s) => { const n = neighbour(container.children, child, s); return !!n && words(n); })) return "beside other words in its element";
+    if (!ts.isJsxElement(container) || !PHRASE_TAGS.test(container.openingElement.tagName.getText()) || container.children.some((c) => c !== child && words(c))) return null;
+    value = carried(container);
+  }
+  const p = value.parent;
+  if (!p) return null;
+  if (ts.isBinaryExpression(p) && p.operatorToken.kind === ts.SyntaxKind.PlusToken) {
+    const other = p.left === value ? p.right : p.left;
+    return ts.isStringLiteralLike(other) && SEPARATOR.test(other.text) ? null : "in a + with other text";
+  }
+  if (ts.isTemplateSpan(p)) return p.parent.templateSpans.length > 1 || /[\p{L}\p{N}]/u.test(templateText(p.parent)) ? "in a template with other text" : null;
+  if (ts.isArrayLiteralExpression(p) && ts.isCallExpression(p.parent) && messageCall(p.parent) && p.parent.arguments[1] === p) return "as a value of another message";
+  if (ts.isCallExpression(p) && p.expression.getText() === "rich" && p.arguments.indexOf(value) > 0) return "as a value of another message";
+  return null;
+}
+// templateWords: a template literal's own text has words or sentence
+// punctuation (not a separator, a quote or a unit's space).
+const templateWords = (template) => /[\p{L}?!.,;]/u.test(templateText(template));
 // Attributes a person reads or hears are words too: a tooltip (title, and
 // the data-tip, data-tip-top and data-tip-bottom attributes globals.css
 // shows), a spoken name, description or value (aria-*), a placeholder, an
@@ -676,6 +835,19 @@ for (const file of files) {
   };
   const machineFormatMarker = (node) => markerAbove(node, MACHINE_FORMAT);
   const usedNeverOne = new Set();
+  const usedWholeMessage = new Set();
+  // pieceFinding records a whole-message finding unless a marker covers it:
+  // above the node, or above the JSX expression that shows it ({cond ?
+  // t(…) : ""} spread over lines).
+  const pieceFinding = (node, what) => {
+    const holder = carried(node).parent;
+    for (const anchor of holder && ts.isJsxExpression(holder) ? [node, holder] : [node]) {
+      const marker = markerAbove(anchor, WHOLE_MESSAGE);
+      if (marker >= 0) return void usedWholeMessage.add(marker);
+    }
+    untranslated(node, what);
+  };
+  const WRITE_WHOLE = "write the whole sentence as one message with placeholders (rich() for elements), or mark a message that is whole by itself with // whole-message: <reason>";
   function visit(node) {
     if (!registry) {
       if (ts.isJsxText(node) && shownWords(node.text) && !machineText(node)) {
@@ -717,6 +889,29 @@ for (const file of files) {
       }
       if (commaJoin(node) && allButLast(node.expression.expression)) {
         untranslated(node, `${node.getText(sourceFile)} glues a list by hand; use formatList (lib/i18n) or richList (lib/i18n/rich)`);
+      }
+    }
+    if (!registry && (ts.isJsxElement(node) || ts.isJsxFragment(node))) {
+      const shown = node.children.filter(words);
+      const pieces = shown.filter((c) => ts.isJsxExpression(c) && !!c.expression && messagesIn(c.expression).length > 0 && !separatorLabel(c));
+      if (pieces.length >= 2 && shown.some((c) => !pieces.includes(c) && !separatorLabel(c))) {
+        const tag = ts.isJsxElement(node) ? `<${node.openingElement.tagName.getText(sourceFile)}>` : "<>";
+        pieceFinding(node, `${tag} builds a sentence from ${pieces.length} messages and the text, values or elements between them, which Spanish and Portuguese cannot reorder or make agree; ${WRITE_WHOLE}`);
+      }
+    }
+    if (!registry && messageCall(node)) {
+      const template = carried(node).parent && ts.isTemplateSpan(carried(node).parent) ? carried(node).parent.parent : null;
+      for (const source of new Set(literals(node.arguments[0]))) {
+        const shape = pieceShape(source);
+        const glue = shape && !shape.always ? gluedTo(node, shape.side) : null;
+        if (shape && (shape.always || glue)) {
+          pieceFinding(node, `${JSON.stringify(source)} ${shape.why}${shape.always ? "" : ` and is glued to other words here (${glue})`}: it is a piece of a sentence, which Spanish and Portuguese cannot reorder or make agree; ${WRITE_WHOLE}`);
+          break;
+        }
+        if (template && templateWords(template)) {
+          pieceFinding(node, `${JSON.stringify(source)} is glued into ${template.getText(sourceFile).split("\n")[0]}, whose own words or punctuation Spanish and Portuguese cannot reorder; ${WRITE_WHOLE}`);
+          break;
+        }
       }
     }
     if (ts.isCallExpression(node) && /^(?:t|tr|rich|bundleText)$/.test(node.expression.getText(sourceFile))) {
@@ -776,6 +971,9 @@ for (const file of files) {
   lines.forEach((text, line) => {
     if (MACHINE_FORMAT.test(text) && !usedMarkers.has(line)) {
       failures.push(`${path.relative(root, file)}:${line + 1}: a // machine-format: marker with no formatter under it that names another locale; remove it`);
+    }
+    if (WHOLE_MESSAGE.test(text) && !usedWholeMessage.has(line)) {
+      failures.push(`${path.relative(root, file)}:${line + 1}: a // whole-message: marker with no message or element under it that the check would refuse as a piece of a sentence; remove it`);
     }
     if (NEVER_ONE.test(text) && !usedNeverOne.has(line)) {
       failures.push(`${path.relative(root, file)}:${line + 1}: a // never-one: marker with no message under it that puts a count before a plural noun; remove it`);

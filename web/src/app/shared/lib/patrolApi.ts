@@ -115,7 +115,11 @@ export function setScheduleAction(
   conversationId: string,
   scheduleId: string,
   action: ScheduleAction,
-  fallback = tr("Couldn't {0} patrol", [tr(action)]),
+  fallback = action === "pause"
+    ? tr("Couldn't pause patrol")
+    : action === "resume"
+      ? tr("Couldn't resume patrol")
+      : tr("Couldn't cancel patrol"),
 ): Promise<PatrolResponse> {
   return send(
     conversationApiPath(conversationId, "schedules", scheduleId),

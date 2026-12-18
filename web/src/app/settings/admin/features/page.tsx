@@ -604,7 +604,7 @@ function FeaturesAdmin() {
           <p className="text-[0.8rem] text-[var(--color-text-muted)]">{tr("Loading…")}</p>
         ) : visibleGroups.length === 0 ? (
           ql ? (
-            <ConnEmpty>{tr("No settings match “")}{q}”.</ConnEmpty>
+            <ConnEmpty>{tr("No settings match “{0}”.", [q])}</ConnEmpty>
           ) : (
             <ConnEmpty>{tr("No workspace settings are registered on this deployment.")}</ConnEmpty>
           )

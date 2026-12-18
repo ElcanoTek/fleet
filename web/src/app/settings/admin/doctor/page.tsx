@@ -174,8 +174,9 @@ export default function AdminDoctorPage() {
             replacing the whole panel with the banner. */}
         {error ? (
           <NoticeBanner tone="danger" data-testid="doctor-error" className={report ? "mb-3" : undefined}>
-            {tr("System checks unavailable:")}{" "}{error}
-            {report ? tr(" — showing the last completed report.") : ""}
+            {report
+              ? tr("System checks unavailable: {0} — showing the last completed report.", [error])
+              : tr("System checks unavailable: {0}", [error])}
           </NoticeBanner>
         ) : null}
         {!report ? (
@@ -223,7 +224,7 @@ export default function AdminDoctorPage() {
               })}
             </ul>
             <p className="m-0 mt-3 text-xs text-[var(--color-text-muted)]">
-        {rich("This report is read-only. To diagnose {0} box-level drift (packages, unit drift, podman prerequisites), run {1} on the box.", <em>{tr("and repair")}</em>, <code className="rounded bg-[var(--color-surface-2)] px-1.5 py-0.5 font-mono text-[0.72rem]">sudo fleet doctor</code>)}
+        {rich("This report is read-only. To diagnose {0:and repair} box-level drift (packages, unit drift, podman prerequisites), run {1} on the box.", (words) => <em>{words}</em>, <code className="rounded bg-[var(--color-surface-2)] px-1.5 py-0.5 font-mono text-[0.72rem]">sudo fleet doctor</code>)}
       </p>
           </div>
         )}

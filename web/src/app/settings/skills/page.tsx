@@ -1,5 +1,6 @@
 import { skillDescription } from "@/app/lib/i18n/bundle";
 import { t as tr } from "@/app/lib/i18n";
+import { rich } from "@/app/lib/i18n/rich";
 import { useEffect, useRef, useState } from "react";
 
 import {
@@ -488,8 +489,7 @@ export default function SkillsPage() {
       title={tr("Skills")}
       intro={
         <>
-          {tr("Skills are saved instructions for jobs you repeat. The assistant uses one when it fits the request, or you can ask for one by starting a message with")}{" "}
-          <CodeChip>/skill-name</CodeChip>{tr(". Click a name below to copy it.")}
+          {rich("Skills are saved instructions for jobs you repeat. The assistant uses one when it fits the request, or you can ask for one by starting a message with {0}. Click a name below to copy it.", <CodeChip>/skill-name</CodeChip>)}
         </>
       }
     >
@@ -554,8 +554,7 @@ export default function SkillsPage() {
                 }
               />
               <span>
-                {tr("Share with your workspace so teammates can see")}{" "}
-                <CodeChip>/{draft.name || "name"}</CodeChip> {tr("and add it to their own skills")}
+                {rich("Share with your workspace so teammates can see {0} and add it to their own skills", <CodeChip>/{draft.name || "name"}</CodeChip>)}
               </span>
             </label>
             {/* The design tightens .conn-form-actions' top margin inside
@@ -758,7 +757,7 @@ export default function SkillsPage() {
           <p className={LOADING}>{tr("Loading…")}</p>
         ) : filtered.length === 0 ? (
           q ? (
-            <ConnEmpty>{tr("No skills match “")}{query}”.</ConnEmpty>
+            <ConnEmpty>{tr("No skills match “{0}”.", [query])}</ConnEmpty>
           ) : (
             <ConnEmpty>{tr("No skills are installed on this deployment.")}</ConnEmpty>
           )

@@ -78,7 +78,7 @@ export function ProjectVisibilityPill({
         onClick={() => setOpen((o) => !o)}
       >
         <TeamGlyph className="size-3" />
-        {tr("Shared with")}{" "}{teamName}
+        {tr("Shared with {0}", [teamName])}
         <Icon name="chevron-down" className="size-3" />
       </button>
       {open ? (

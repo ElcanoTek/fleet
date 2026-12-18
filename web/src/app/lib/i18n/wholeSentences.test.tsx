@@ -1,0 +1,160 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+
+// QA #2102: sentences were glued together from several translated pieces
+// around values and elements ("Bento isn’t shared with Elcano, so “Q3” will
+// stop being shared, along with 3 shared files" was five), so Spanish and
+// Portuguese could neither reorder them nor make them agree. Each is one
+// message now; these render the main families in each language and read the
+// whole sentence, so a piece glued back on shows up as a wrong sentence.
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  window.history.replaceState(null, "", "/");
+  vi.resetModules();
+});
+
+async function inLanguage(language: string) {
+  window.history.replaceState(null, "", `/?lang=${language}`);
+  vi.resetModules();
+}
+
+function stubFetch(body: (url: string) => unknown) {
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => new Response(JSON.stringify(body(String(input))), { status: 200 })));
+}
+
+const describedText = (dialog: HTMLElement) =>
+  document.getElementById(dialog.getAttribute("aria-describedby") ?? "")?.textContent ?? "";
+
+const cases = {
+  en: {
+    moveTitle: "Move to Bento?",
+    move: "Bento isn’t shared with Elcano, so “Q3” will stop being shared, along with 3 shared files. Teammates lose access, but their branches keep their copies.",
+    archiveTitle: "Archive “Q3”?",
+    archive: "Archiving stops sharing this chat with Elcano, along with its 1 shared file. Teammates who branched it keep their copies. If you unarchive it, it comes back as Only you.",
+    owner: "Owner: sam@x.com. Only the owner can edit, share, or delete.",
+    editHint: "↵Enter to send · Esc to cancel",
+    failed: "Failed · 3 attempts",
+    probe: "Gmail connected. 3 tools available; key verified.",
+    email: "Not a valid email: \"ana@example\" — missing domain.",
+    retrying: "Retrying (HTTP 503)…",
+    compacted: ["Older context was summarized to make room (1 earlier message).", "Older context was summarized to make room (4 earlier messages)."],
+  },
+  es: {
+    moveTitle: "¿Mover a Bento?",
+    move: "Bento no se comparte con Elcano, por lo que “Q3” dejará de compartirse, junto con 3 archivos compartidos. Tus compañeros perderán el acceso, pero sus ramas conservarán sus copias.",
+    archiveTitle: "¿Archivar “Q3”?",
+    archive: "Al archivar, este chat deja de compartirse con Elcano, junto con su archivo compartido. Los compañeros que crearon una rama conservan sus copias. Si lo desarchivas, volverá a ser Solo tú.",
+    owner: "Propietario: sam@x.com. Solo el propietario puede editarlo, compartirlo o eliminarlo.",
+    editHint: "↵Intro para enviar · Esc para cancelar",
+    failed: "Falló tras 3 intentos",
+    probe: "Se ha conectado Gmail. 3 herramientas disponibles; clave verificada.",
+    email: "Correo no válido: «ana@example» — falta el dominio.",
+    retrying: "Reintentando (HTTP 503)…",
+    compacted: ["Se ha resumido el contexto anterior para hacer espacio (1 mensaje anterior).", "Se ha resumido el contexto anterior para hacer espacio (4 mensajes anteriores)."],
+  },
+  pt: {
+    moveTitle: "Mover para Bento?",
+    move: "Bento não é partilhado com Elcano, pelo que “Q3” deixará de ser partilhado, juntamente com 3 ficheiros partilhados. Os colegas perdem o acesso, mas as suas ramificações mantêm as cópias.",
+    archiveTitle: "Arquivar “Q3”?",
+    archive: "Arquivar deixa de partilhar este chat com Elcano, juntamente com o seu ficheiro partilhado. Os colegas que criaram uma ramificação mantêm as suas cópias. Se o desarquivar, volta a ser Apenas para si.",
+    owner: "Proprietário: sam@x.com. Só o proprietário pode editar, partilhar ou eliminar.",
+    editHint: "↵Enter para enviar · Esc para cancelar",
+    failed: "Falhou após 3 tentativas",
+    probe: "Ligação a Gmail estabelecida. 3 ferramentas disponíveis; chave verificada.",
+    email: "E-mail inválido: «ana@example» — falta o domínio.",
+    retrying: "A tentar novamente (HTTP 503)…",
+    compacted: ["O contexto anterior foi resumido para libertar espaço (1 mensagem anterior).", "O contexto anterior foi resumido para libertar espaço (4 mensagens anteriores)."],
+  },
+} as const;
+
+describe.each(Object.entries(cases))("whole sentences in %s", (language, want) => {
+  it("moves a team-shared chat out of its team's sight in one sentence", async () => {
+    await inLanguage(language);
+    stubFetch(() => ({ outputs: [], total: 3, shared_count: 3, team_visible: true }));
+    const { MoveChatConfirmDialog } = await import("@/app/chat/ui/MoveChatConfirmDialog");
+    render(
+      <MoveChatConfirmDialog
+        confirm={{ kind: "unshare-move", targetProjectName: "Bento", team: "Elcano", conversationId: "c1", chatTitle: "Q3" }}
+        onCancel={() => {}}
+        onConfirm={() => {}}
+        onPinAndConfirm={() => {}}
+      />,
+    );
+    const dialog = screen.getByRole("dialog", { name: want.moveTitle });
+    await waitFor(() => expect(describedText(dialog).startsWith(want.move)).toBe(true));
+  });
+
+  it("archives a team-shared chat with its one shared file in one sentence", async () => {
+    await inLanguage(language);
+    stubFetch(() => ({ outputs: [], total: 1, shared_count: 1, team_visible: true }));
+    const { SharedChatLossConfirmDialog } = await import("@/app/chat/ui/MoveChatConfirmDialog");
+    render(
+      <SharedChatLossConfirmDialog kind="archive" conversationId="c1" chatTitle="Q3" team="Elcano" onCancel={() => {}} onConfirm={() => {}} />,
+    );
+    const dialog = screen.getByRole("dialog", { name: want.archiveTitle });
+    await waitFor(() => expect(describedText(dialog).startsWith(want.archive)).toBe(true));
+  });
+
+  it("names a project's owner in one sentence", async () => {
+    await inLanguage(language);
+    stubFetch((url) => (url.endsWith("/members") ? { members: ["sam@x.com"] } : {}));
+    const { ProjectSettingsDialog } = await import("@/app/chat/ui/ProjectSettingsDialog");
+    render(
+      <ProjectSettingsDialog
+        project={{ id: "kt", owner_email: "sam@x.com", name: "Knowertech", mcp_servers: [], created_at: 1, updated_at: 1 }}
+        myTeam="Elcano"
+        isAdmin={false}
+        onClose={() => {}}
+        onSave={async () => true}
+        onTransfer={async () => null}
+        onDelete={() => {}}
+      />,
+    );
+    expect(screen.getByRole("dialog")).toHaveTextContent(want.owner);
+  });
+
+  it("hints the keys of an edit as two whole labels", async () => {
+    await inLanguage(language);
+    const { UserTurn } = await import("@/app/chat/ui/ChatTranscript");
+    const { t } = await import("@/app/lib/i18n");
+    render(
+      <UserTurn
+        message={{ id: 1, role: "user", content: "hello", state: "done" }}
+        isLastUser
+        isStreaming={false}
+        editRequestSignal={0}
+        onResend={() => {}}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: t("Edit") }));
+    expect(screen.getByText("↵").closest("kbd")?.parentElement?.textContent).toBe(want.editHint);
+  });
+
+  it("counts a failed tool's attempts in its status", async () => {
+    await inLanguage(language);
+    const { ToolStepCard } = await import("@/app/orchestrator/LogTimeline");
+    render(
+      <ToolStepCard
+        tool={{ key: "k", step: 2, name: "bash", argsRaw: "{}", resultRaw: "boom", isError: true, repeats: 3 }}
+        open={false}
+        onToggle={() => {}}
+      />,
+    );
+    expect(screen.getByText(want.failed)).toBeInTheDocument();
+  });
+
+  it("writes a connection's notice, an email error, a retry and a compaction as whole sentences", async () => {
+    await inLanguage(language);
+    const { t, formatNumber } = await import("@/app/lib/i18n");
+    const { withProbeNote } = await import("@/app/settings/connections/catalog");
+    const { describeEmailError } = await import("@/app/shared/lib/validation");
+    expect(withProbeNote(t("{0} connected.", ["Gmail"]), 3, true)).toBe(want.probe);
+    expect(describeEmailError("ana@example")).toBe(want.email);
+    expect(t("Retrying (HTTP {0})…", [503])).toBe(want.retrying);
+    expect([
+      t("Older context was summarized to make room (1 earlier message)."),
+      t("Older context was summarized to make room ({0} earlier messages).", [formatNumber(4)]),
+    ]).toEqual(want.compacted);
+  });
+});

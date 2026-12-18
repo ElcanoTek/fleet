@@ -193,3 +193,129 @@ describe("check-localizations, counted messages", () => {
     ]);
   }, 30_000);
 });
+
+// QA #2102: "Bento isn’t shared with Elcano, so “Q3” will stop being shared,
+// along with 3 shared files" was five translated pieces around two chips,
+// which Spanish and Portuguese could neither reorder nor make agree. A
+// sentence is one message; the check refuses a message shaped like a piece
+// of one, a piece glued to other words, and an element built from several
+// messages with words between them.
+const wholeRoot = mkdtempSync(join(tmpdir(), "check-localizations-whole-"));
+afterAll(() => rmSync(wholeRoot, { recursive: true, force: true }));
+
+const wholeSources = [
+  "Delete", ", along with your files", "No skills match “", "every", "Shared with", "or pick a different model",
+  " and by public link", "Retrying", "Please wait", "and repair", "{0} {1}", "Shared with {0}", "Add to",
+  "— No team", " · Please wait", " — missing: {0}",
+];
+const wholeCatalog = (language: "es" | "pt") => JSON.stringify(Object.fromEntries(wholeSources.map((source) => [source, `${source} (${language})`])));
+const wholeFiles: Record<string, string> = {
+  "src/app/lib/i18n/es.json": wholeCatalog("es"),
+  "src/app/lib/i18n/pt.json": wholeCatalog("pt"),
+  "src/app/lib/i18n/backend-messages.json": JSON.stringify({ exact: [], formatted: [] }),
+  "src/app/lib/i18n/server-display-messages.json": JSON.stringify({ exact: [], formatted: [] }),
+  "src/app/refuse/punctuation.tsx": [
+    'import { t } from "@/app/lib/i18n";',
+    'export const A = ({ name }: { name: string }) => <p>{name}{t(", along with your files")}</p>;',
+  ].join("\n"),
+  "src/app/refuse/opener.tsx": [
+    'import { t } from "@/app/lib/i18n";',
+    'export const A = ({ q }: { q: string }) => <p>{t("No skills match “")}{q}”.</p>;',
+  ].join("\n"),
+  "src/app/refuse/alone.tsx": [
+    'import { t } from "@/app/lib/i18n";',
+    'export const a = t("every");',
+  ].join("\n"),
+  "src/app/refuse/space.tsx": [
+    'import { t } from "@/app/lib/i18n";',
+    'export const a = t(" and by public link");',
+  ].join("\n"),
+  "src/app/refuse/glued-end.tsx": [
+    'import { t } from "@/app/lib/i18n";',
+    'export const A = ({ team }: { team: string }) => <p>{t("Shared with")} {team}</p>;',
+  ].join("\n"),
+  "src/app/refuse/glued-start.tsx": [
+    'import { t } from "@/app/lib/i18n";',
+    'export const A = ({ name }: { name: string }) => <p>{name} {t("or pick a different model")}</p>;',
+  ].join("\n"),
+  // Inside a phrase element that holds only the message, it is glued where
+  // that element is.
+  "src/app/refuse/phrase.tsx": [
+    'import { t } from "@/app/lib/i18n";',
+    'export const A = ({ n }: { n: number }) => <p>{n} <strong>{t("and repair")}</strong></p>;',
+  ].join("\n"),
+  "src/app/refuse/plus.tsx": [
+    'import { t } from "@/app/lib/i18n";',
+    'export const a = (team: string) => t("Shared with") + team;',
+  ].join("\n"),
+  "src/app/refuse/value.tsx": [
+    'import { t } from "@/app/lib/i18n";',
+    'export const a = (team: string) => t("{0} {1}", [t("Shared with"), team]);',
+  ].join("\n"),
+  "src/app/refuse/pieces.tsx": [
+    'import { t } from "@/app/lib/i18n";',
+    'export const A = ({ code }: { code: number }) => <p>{t("Retrying")} {code} {t("Please wait")}</p>;',
+  ].join("\n"),
+  "src/app/refuse/template.tsx": [
+    'import { t } from "@/app/lib/i18n";',
+    "export const a = (title: string) => `${t(\"Delete\")} ${title}?`;",
+  ].join("\n"),
+  "src/app/refuse/marker.tsx": [
+    'import { t } from "@/app/lib/i18n";',
+    "// whole-message: nothing below is a piece of a sentence.",
+    'export const a = t("Delete");',
+  ].join("\n"),
+  "src/app/accept.tsx": [
+    'import { t } from "@/app/lib/i18n";',
+    'import { rich } from "@/app/lib/i18n/rich";',
+    "export const A = ({ team, name, missing }: { team: string; name: string; missing: string }) => (",
+    "  <div>",
+    "    <p>{rich(\"Shared with {0}\", <strong>{team}</strong>)}</p>",
+    "    <p>{t(\"Retrying\")}<span> · </span>{t(\"Please wait\")}</p>",
+    "    <p>{t(\"Delete\")}{t(\" · Please wait\")}</p>",
+    "    <p>{name} {t(\"— No team\")}</p>",
+    "    <div><h3>{t(\"Delete\")}</h3>{t(\"Please wait\")}</div>",
+    "    <p>",
+    "      {/* whole-message: the label of the buttons after it. */}",
+    "      {t(\"Add to\")}",
+    "      <button>{t(\"Delete\")}</button>",
+    "    </p>",
+    "    <p>",
+    "      {name}",
+    "      {/* whole-message: a label of its own after the name. */}",
+    "      {missing",
+    "        ? t(\" — missing: {0}\", [missing])",
+    "        : \"\"}",
+    "    </p>",
+    "  </div>",
+    ");",
+  ].join("\n"),
+};
+for (const [file, text] of Object.entries(wholeFiles)) {
+  mkdirSync(dirname(join(wholeRoot, file)), { recursive: true });
+  writeFileSync(join(wholeRoot, file), text + "\n");
+}
+
+describe("check-localizations, whole sentences", () => {
+  const advice = "write the whole sentence as one message with placeholders (rich() for elements), or mark a message that is whole by itself with // whole-message: <reason>";
+  const piece = (site: string, source: string, why: string) =>
+    `${site}: ${JSON.stringify(source)} ${why}: it is a piece of a sentence, which Spanish and Portuguese cannot reorder or make agree; ${advice}`;
+  it("refuses a message shaped like a piece, a piece glued to other words, an element built from pieces and a stray whole-message marker, and lets labels, separators and marked messages through", () => {
+    const run = spawnSync(process.execPath, [join(WEB, "tools/check-localizations.cjs"), wholeRoot], { encoding: "utf8" });
+    expect(run.status).toBe(1);
+    expect(run.stderr.trim().split("\n").sort()).toEqual([
+      piece("src/app/refuse/alone.tsx:2", "every", "is a single word of a sentence"),
+      piece("src/app/refuse/glued-end.tsx:2", "Shared with", 'ends with "with" and is glued to other words here (beside other words in its element)'),
+      piece("src/app/refuse/glued-start.tsx:2", "or pick a different model", 'starts with "or" and is glued to other words here (beside other words in its element)'),
+      "src/app/refuse/marker.tsx:2: a // whole-message: marker with no message or element under it that the check would refuse as a piece of a sentence; remove it",
+      piece("src/app/refuse/opener.tsx:2", "No skills match “", "ends on an opening bracket or quote"),
+      piece("src/app/refuse/phrase.tsx:2", "and repair", 'starts with "and" and is glued to other words here (beside other words in its element)'),
+      `src/app/refuse/pieces.tsx:2: <p> builds a sentence from 2 messages and the text, values or elements between them, which Spanish and Portuguese cannot reorder or make agree; ${advice}`,
+      piece("src/app/refuse/plus.tsx:2", "Shared with", 'ends with "with" and is glued to other words here (in a + with other text)'),
+      piece("src/app/refuse/punctuation.tsx:2", ", along with your files", 'starts in the middle of a sentence (",")'),
+      piece("src/app/refuse/space.tsx:2", " and by public link", 'starts with " and", to follow other text'),
+      `src/app/refuse/template.tsx:2: "Delete" is glued into \`\${t("Delete")} \${title}?\`, whose own words or punctuation Spanish and Portuguese cannot reorder; ${advice}`,
+      piece("src/app/refuse/value.tsx:2", "Shared with", 'ends with "with" and is glued to other words here (as a value of another message)'),
+    ]);
+  }, 30_000);
+});

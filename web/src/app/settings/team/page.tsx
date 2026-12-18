@@ -174,17 +174,13 @@ export default function TeamSettingsPage() {
           <p className="text-[0.82rem] text-[var(--color-text-muted)]">{tr("Loading…")}</p>
         ) : centralAuth ? (
           <p className="m-0 text-[0.9rem] text-[var(--color-text-primary)]">
-        {rich("{0}Teams are set in Auth by an administrator.", me?.team_id ? (
-              <>
-                {tr("You are in")}{" "}
+        {me?.team_id
+              ? rich("You are in {0}. Teams are set in Auth by an administrator.", (
                 <strong className="font-semibold" data-testid="team-current">
                   {me.team_id}
                 </strong>
-                .{" "}
-              </>
-            ) : (
-              tr("You are not in a team. ")
-            ))}
+              ))
+              : tr("You are not in a team. Teams are set in Auth by an administrator.")}
       </p>
         ) : me?.team_id ? (
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -248,20 +244,20 @@ export default function TeamSettingsPage() {
             </strong>)}
       </li>
           <li>
-        {rich("{0} A conversation stays private until you share it with your team from its own menu {1}; teammates then find it on that project’s home page and get a read-only view they can branch from.", <strong className="font-semibold text-[var(--color-text-primary)]">
+        {rich("{0} A conversation stays private until you share it with your team from its own menu {1:inside a team-shared project}; teammates then find it on that project’s home page and get a read-only view they can branch from.", <strong className="font-semibold text-[var(--color-text-primary)]">
               {tr("Shared conversations.")}
-            </strong>, <strong className="font-semibold">{tr("inside a team-shared project")}</strong>)}
+            </strong>, (words) => <strong className="font-semibold">{words}</strong>)}
       </li>
           <li>
             {tr("Your chats, memories, and connectors stay yours — a team never exposes them on its own.")}
           </li>
         </ul>
         <p className="mb-0 mt-[0.7rem] text-[0.78rem] text-[var(--color-text-muted)]">
-          {tr("Start a shared workspace from")}{" "}
-          <Link href="/chat" className="underline">
-            {tr("chat → Projects")}
-          </Link>
-          .
+          {rich("Start a shared workspace from {0}.", (
+            <Link href="/chat" className="underline">
+              {tr("chat → Projects")}
+            </Link>
+          ))}
         </p>
       </ConnPanel>
 
@@ -333,9 +329,11 @@ function LeaveTeamConfirm({
       </li>
         {sharedChats === undefined || sharedChats > 0 ? (
           <li>
-        {rich("{0} — they stay yours, teammates just can’t open them any more.", sharedChats === undefined
-              ? tr("Chats you shared with the team stop being shared")
-              : tr(sharedChats === 1 ? "{0} chat you shared with the team stops being shared" : "{0} chats you shared with the team stop being shared", [sharedChats]))}
+        {sharedChats === undefined
+              ? tr("Chats you shared with the team stop being shared — they stay yours, teammates just can’t open them any more.")
+              : sharedChats === 1
+                ? tr("1 chat you shared with the team stops being shared — it stays yours, teammates just can’t open it any more.")
+                : tr("{0} chats you shared with the team stop being shared — they stay yours, teammates just can’t open them any more.", [formatNumber(sharedChats)])}
       </li>
         ) : null}
         <li>

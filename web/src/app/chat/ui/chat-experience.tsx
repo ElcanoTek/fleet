@@ -5260,7 +5260,9 @@ export function ChatExperience({
           await response.text(),
         );
         showRailError(
-          tr("Couldn't move the chat (HTTP {0}){1}.", [response.status, response.status === 404 ? tr(" — the server may predate this feature; update the deployment") : ""]),
+          response.status === 404
+            ? tr("Couldn't move the chat (HTTP {0}) — the server may predate this feature; update the deployment.", [response.status])
+            : tr("Couldn't move the chat (HTTP {0}).", [response.status]),
         );
         setConversations(prev);
         setArchivedConversations(prevArchived);
@@ -7254,9 +7256,15 @@ export function ChatExperience({
       if (setsMode) {
         setPendingApprovalModeForKey(key, requestedMode);
       }
+      const timezone = input.timezone || "UTC";
+      const seconds = input.durationSeconds ?? 1800;
       const cadenceDesc = input.cron
-        ? tr("cron \"{0}\" (timezone \"{1}\"{2})", [input.cron, input.timezone || "UTC", input.title ? tr(", title \"{0}\"", [input.title]) : ""])
-        : tr(input.durationSeconds === 1 ? "a one-shot timer in 1 second{1}" : "a one-shot timer in {0} seconds{1}", [input.durationSeconds ?? 1800, input.title ? tr(" (title \"{0}\")", [input.title]) : ""]);
+        ? input.title
+          ? tr("cron \"{0}\" (timezone \"{1}\", title \"{2}\")", [input.cron, timezone, input.title])
+          : tr("cron \"{0}\" (timezone \"{1}\")", [input.cron, timezone])
+        : seconds === 1
+          ? input.title ? tr("a one-shot timer in 1 second (title \"{0}\")", [input.title]) : tr("a one-shot timer in 1 second")
+          : input.title ? tr("a one-shot timer in {0} seconds (title \"{1}\")", [seconds, input.title]) : tr("a one-shot timer in {0} seconds", [seconds]);
       const synthesized = tr("{0}\n\nPlease also set up an in-chat patrol using `chat_patrol` ({1}) with those instructions so this chat keeps checking automatically.", [input.prompt, cadenceDesc]);
       await submitPrompt(synthesized);
       return true;

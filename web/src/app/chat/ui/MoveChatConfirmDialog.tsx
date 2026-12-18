@@ -1,5 +1,6 @@
 import { formatNumber, t as tr } from "@/app/lib/i18n";
-import { useEffect, useState } from "react";
+import { rich } from "@/app/lib/i18n/rich";
+import { useEffect, useState, type ReactNode } from "react";
 import { ConfirmDialog, NameChip, ReplyLine } from "./ConfirmDialog";
 import { TeamGlyph } from "./ShareGlyphs";
 import { fetchConversationOutputs } from "./teamSharing";
@@ -147,25 +148,47 @@ function useSharedFileCount(
   return state && state.id === conversationId ? state.count : undefined;
 }
 
-// ", along with 3 shared files" — empty for 0, unnumbered when unknown.
-// Each count is its own phrase, so "its" and the noun agree with it in
-// Spanish and Portuguese ("su archivo compartido", "sus 3 archivos").
-function alongWith(count: number | null | undefined, its = false): string {
-  if (count === 0) return "";
-  if (typeof count !== "number") return its ? tr(", along with its shared files") : tr(", along with shared files");
-  if (count === 1) return its ? tr(", along with its 1 shared file") : tr(", along with 1 shared file");
-  return its
-    ? tr(", along with its {0} shared files", [formatNumber(count)])
-    : tr(", along with {0} shared files", [formatNumber(count)]);
+// Each sentence that names the shared files going with a chat is written
+// whole, once per count, so Spanish and Portuguese order its words and make
+// "its" and the noun agree with the count ("su archivo compartido", "sus 3
+// archivos compartidos"): 0 has no files clause, an unknown count (the read
+// failed) names the files without a number. A clause glued on after the
+// team ("…with" + chip + ", along with …") left them neither.
+function unfileSharedText(title: string, team: ReactNode, count: number | null | undefined): ReactNode {
+  if (count === 0) return rich("{0} will become temporary and expire unless pinned. It also stops being shared with {1}.", title, team);
+  if (count === 1) return rich("{0} will become temporary and expire unless pinned. It also stops being shared with {1}, along with 1 shared file.", title, team);
+  if (typeof count === "number") return rich("{0} will become temporary and expire unless pinned. It also stops being shared with {1}, along with {2} shared files.", title, team, formatNumber(count));
+  return rich("{0} will become temporary and expire unless pinned. It also stops being shared with {1}, along with shared files.", title, team);
+}
+
+function moveSharedText(project: ReactNode, team: ReactNode, title: string, count: number | null | undefined): ReactNode {
+  if (count === 0) return rich("{0} isn’t shared with {1}, so {2} will stop being shared. Teammates lose access, but their branches keep their copies.", project, team, title);
+  if (count === 1) return rich("{0} isn’t shared with {1}, so {2} will stop being shared, along with 1 shared file. Teammates lose access, but their branches keep their copies.", project, team, title);
+  if (typeof count === "number") return rich("{0} isn’t shared with {1}, so {2} will stop being shared, along with {3} shared files. Teammates lose access, but their branches keep their copies.", project, team, title, formatNumber(count));
+  return rich("{0} isn’t shared with {1}, so {2} will stop being shared, along with shared files. Teammates lose access, but their branches keep their copies.", project, team, title);
+}
+
+function deleteSharedText(team: ReactNode, count: number | null | undefined): ReactNode {
+  if (count === 0) return rich("The chat and its files are deleted. {0} will lose access to this chat. Teammates who branched it keep their copies.", team);
+  if (count === 1) return rich("The chat and its files are deleted. {0} will lose access to this chat and its 1 shared file. Teammates who branched it keep their copies.", team);
+  if (typeof count === "number") return rich("The chat and its files are deleted. {0} will lose access to this chat and its {1} shared files. Teammates who branched it keep their copies.", team, formatNumber(count));
+  return rich("The chat and its files are deleted. {0} will lose access to this chat and its shared files. Teammates who branched it keep their copies.", team);
+}
+
+function archiveSharedText(team: ReactNode, count: number | null | undefined): ReactNode {
+  if (count === 0) return rich("Archiving stops sharing this chat with {0}. Teammates who branched it keep their copies. If you unarchive it, it comes back as Only you.", team);
+  if (count === 1) return rich("Archiving stops sharing this chat with {0}, along with its 1 shared file. Teammates who branched it keep their copies. If you unarchive it, it comes back as Only you.", team);
+  if (typeof count === "number") return rich("Archiving stops sharing this chat with {0}, along with its {1} shared files. Teammates who branched it keep their copies. If you unarchive it, it comes back as Only you.", team, formatNumber(count));
+  return rich("Archiving stops sharing this chat with {0}, along with its shared files. Teammates who branched it keep their copies. If you unarchive it, it comes back as Only you.", team);
 }
 
 function quoted(title?: string): string {
   return `“${title?.trim() || tr("This chat")}”`;
 }
 
-export function TeamChip({ team, suffix }: { team?: string; suffix?: string }) {
+export function TeamChip({ team }: { team?: string }) {
   return (
-    <NameChip icon={<TeamGlyph className="size-3 shrink-0" />} suffix={suffix}>
+    <NameChip icon={<TeamGlyph className="size-3 shrink-0" />}>
       {team || tr("your team")}
     </NameChip>
   );
@@ -241,10 +264,7 @@ export function MoveChatConfirmDialog({
           {confirm.multiplayerOnly ? (
             tr("{0} will become temporary and expire unless pinned. Removing it from the project turns Multiplayer off, so the people taking part in it lose access to it.", [quoted(confirm.chatTitle)])
           ) : (
-            <>
-              {quoted(confirm.chatTitle)} {tr("will become temporary and expire unless pinned. It also stops being shared with")}{" "}
-              <TeamChip team={confirm.team} suffix={`${alongWith(count)}.`} />
-            </>
+            unfileSharedText(quoted(confirm.chatTitle), <TeamChip team={confirm.team} />, count)
           )}
           {replyLine}
         </p>
@@ -269,11 +289,7 @@ export function MoveChatConfirmDialog({
         {confirm.multiplayerOnly ? (
           tr("Moving {0} turns Multiplayer off, so the people taking part in it lose access to it.", [quoted(confirm.chatTitle)])
         ) : (
-          <>
-            <NameChip>{target}</NameChip> {tr("isn’t shared with")}{" "}
-            <TeamChip team={confirm.team} suffix="," /> {tr("so")}{" "}
-            {quoted(confirm.chatTitle)} {tr("will stop being shared")}{alongWith(count)}{tr(". Teammates lose access, but their branches keep their copies.")}
-          </>
+          moveSharedText(<NameChip>{target}</NameChip>, <TeamChip team={confirm.team} />, quoted(confirm.chatTitle), count)
         )}
         {replyLine}
       </p>
@@ -323,7 +339,7 @@ export function SharedChatLossConfirmDialog({
   onConfirm: () => void;
 }) {
   const count = useSharedFileCount(conversationId, !multiplayerOnly);
-  const title = `${kind === "delete" ? tr("Delete") : tr("Archive")} ${quoted(chatTitle)}?`;
+  const title = kind === "delete" ? tr("Delete {0}?", [quoted(chatTitle)]) : tr("Archive {0}?", [quoted(chatTitle)]);
   const teamName = team || tr("your team");
   const replyLine = <ReplyLine testId={`${kind === "delete" ? "delete" : "archive"}-chat-replying`} note={replyNote} />;
   return (
@@ -346,13 +362,7 @@ export function SharedChatLossConfirmDialog({
     >
       {kind === "delete" ? (
         <p className="m-0">
-          {tr("The chat and its files are deleted.")}{" "}<TeamChip team={teamName} /> {tr("will lose access to this chat")}
-          {count === 0
-            ? ""
-            : typeof count === "number"
-              ? count === 1 ? tr(" and its 1 shared file") : tr(" and its {0} shared files", [formatNumber(count)])
-              : tr(" and its shared files")}
-          {tr(". Teammates who branched it keep their copies.")}
+          {deleteSharedText(<TeamChip team={teamName} />, count)}
           {replyLine}
           {scheduleNote ? (
             <>
@@ -368,9 +378,7 @@ export function SharedChatLossConfirmDialog({
         </p>
       ) : (
         <p className="m-0">
-          {tr("Archiving stops sharing this chat with")}{" "}
-          <TeamChip team={teamName} suffix={`${alongWith(count, true)}.`} />{" "}
-          {tr("Teammates who branched it keep their copies. If you unarchive it, it comes back as Only you.")}
+          {archiveSharedText(<TeamChip team={teamName} />, count)}
           {replyLine}
         </p>
       )}
