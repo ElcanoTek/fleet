@@ -295,7 +295,7 @@ func TestSweepOrphanWorkspacesRemovesWhatTheSandboxMadeReadOnly(t *testing.T) {
 		if err := os.MkdirAll(dir, 0o750); err != nil {
 			t.Fatal(err)
 		}
-		checks = append(checks, rmtreetest.Hostile(t, dir))
+		checks = append(checks, rmtreetest.ReadOnlyTree(t, dir))
 	}
 	removed, err := s.SweepOrphanWorkspaces(context.Background(), root)
 	if err != nil || removed != 1 {
@@ -335,6 +335,32 @@ func TestSweepOrphanWorkspacesReportsAStashItCannotRemove(t *testing.T) {
 	}
 	if _, err := os.Stat(stash); err != nil {
 		t.Fatalf("the stash is gone after its removal was reported failed: %v", err)
+	}
+}
+
+// An orphan private stash beside the workspace root whose conversation
+// cannot be looked up again right before its removal is kept and reported,
+// as an orphan workspace is. Not parallel: it sets afterLiveSnapshot.
+func TestSweepOrphanWorkspacesReportsAStashItCouldNotRecheck(t *testing.T) {
+	s := newTestStore(t)
+	base := t.TempDir()
+	root := filepath.Join(base, "workspace")
+	if err := os.MkdirAll(root, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	stash := filepath.Join(base, ".fleet-private-workspace", "4d2f6b8c-0e3a-4f7b-9c1d-2e4f6a8b0c3d")
+	if err := os.MkdirAll(stash, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	afterLiveSnapshot = cancel // the recheck right before the removal fails
+	t.Cleanup(func() { afterLiveSnapshot = nil })
+	if _, err := s.SweepOrphanWorkspaces(ctx, root); err == nil || !strings.Contains(err.Error(), "recheck private workspace stash") {
+		t.Fatalf("err = %v, want the stash's recheck named", err)
+	}
+	if _, err := os.Stat(stash); err != nil {
+		t.Fatalf("a stash whose conversation could not be looked up was removed: %v", err)
 	}
 }
 

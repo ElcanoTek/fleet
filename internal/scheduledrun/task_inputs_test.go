@@ -143,7 +143,7 @@ func TestStageTaskInputsReplacesWhatTheSandboxMadeReadOnly(t *testing.T) {
 				if err := os.MkdirAll(dir, 0o750); err != nil {
 					t.Fatal(err)
 				}
-				checks = append(checks, rmtreetest.Hostile(t, dir))
+				checks = append(checks, rmtreetest.ReadOnlyTree(t, dir))
 			}
 			if err := r.stageTaskInputs(tc.task, run); err != nil {
 				t.Fatalf("re-stage: %v", err)

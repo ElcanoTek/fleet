@@ -23,13 +23,13 @@ import (
 // link out of the tree) into the deleted account's trees, and expect nothing
 // of them on disk afterwards.
 
-// sandboxTree makes dir and fills it with rmtreetest.Hostile.
+// sandboxTree makes dir and fills it with rmtreetest.ReadOnlyTree.
 func sandboxTree(t *testing.T, dir string) func(testing.TB) {
 	t.Helper()
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	return rmtreetest.Hostile(t, dir)
+	return rmtreetest.ReadOnlyTree(t, dir)
 }
 
 // assertNothingLeft fails t if anything but a directory is left under att,

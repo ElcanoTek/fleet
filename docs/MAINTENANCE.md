@@ -105,8 +105,13 @@ removes it with `rmtree.RemoveAll`: when the plain removal fails, every
 directory in the tree that lacks owner read, write or search gets them, each
 through its parent's opened directory, and the removal is tried once more.
 So a directory the sandbox made read-only or unsearchable does not keep the
-tree on disk. A tree that still cannot be removed is logged, and the next
-pass tries again.
+tree on disk. A symbolic link in the tree is removed, never followed. A link
+swapped in for a directory at the moment its mode is repaired can lead that
+one mode change to another entry, but only one below the directory holding
+the tree; the directories holding these trees are ones no sandbox writes, or
+a workspace the sandbox already writes as the server's own user, where it
+could change that mode itself. A tree that still cannot be removed is logged
+with its full path, and the next pass tries again.
 
 The trees an account deletion moves aside before its database deletion
 commits (`.removing-…`, [IDENTITY.md](IDENTITY.md)) are removed by the pass

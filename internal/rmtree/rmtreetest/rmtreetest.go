@@ -9,7 +9,7 @@ import (
 	"testing"
 )
 
-// Hostile fills dir, an existing directory, with what a sandboxed process
+// ReadOnlyTree fills dir, an existing directory, with what a sandboxed process
 // can leave in a tree it writes, and returns the check a test runs once the
 // code under test has removed dir:
 //
@@ -25,11 +25,11 @@ import (
 // RemoveAll fails on this tree (with EACCES) and removes nothing in it. Seed
 // dir first: nothing can be added to it after.
 //
-// Root ignores directory permissions, so Hostile skips the test when run as
+// Root ignores directory permissions, so ReadOnlyTree skips the test when run as
 // root: the tree would prove nothing. A cleanup gives the directories left
 // under dir and under the test's temporary directories their owner
 // permissions back, so t.TempDir can remove whatever a failing test leaves.
-func Hostile(t testing.TB, dir string) (check func(t testing.TB)) {
+func ReadOnlyTree(t testing.TB, dir string) (check func(t testing.TB)) {
 	t.Helper()
 	if os.Geteuid() == 0 {
 		t.Skip("directory permissions do not stop root")

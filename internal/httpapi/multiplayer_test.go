@@ -436,7 +436,7 @@ func TestStashSweepLeavesAParticipantTurnStartingAlone(t *testing.T) {
 			t.Errorf("activateTurnPrivateWorkspace (2): %v", err)
 		}
 	}
-	srv.sweepOrphanPrivateWorkspaceStashes(ctx)
+	srv.sweepOrphanPrivateWorkspaceStashes(ctx, false)
 	if !started {
 		t.Fatal("the pass did not reach the conversation")
 	}

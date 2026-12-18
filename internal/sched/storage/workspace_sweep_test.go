@@ -409,7 +409,7 @@ func TestReclaimTaskDirRemovesWhatTheSandboxMadeReadOnly(t *testing.T) {
 	if err := os.MkdirAll(dir, 0o750); err != nil {
 		t.Fatal(err)
 	}
-	check := rmtreetest.Hostile(t, dir)
+	check := rmtreetest.ReadOnlyTree(t, dir)
 	if err := os.Chtimes(dir, longAgo, longAgo); err != nil {
 		t.Fatal(err)
 	}

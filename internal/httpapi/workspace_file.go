@@ -237,12 +237,21 @@ func (s *Server) privateWorkspaceStashRoot() (string, error) {
 			return filepath.Join(filepath.Clean(abs), store.AttachmentPrivateStashDir), nil
 		}
 	}
-	wsRoot, err := filepath.Abs(tools.WorkspaceDirForConversation(""))
+	_, stash, err := workspaceSiblingStash()
+	return stash, err
+}
+
+// workspaceSiblingStash returns the conversation workspace root and the
+// private stash beside it, .fleet-private-<base>: the stash when no
+// attachment directory is set, and the one store.SweepOrphanWorkspaces
+// sweeps along with the workspace root.
+func workspaceSiblingStash() (wsRoot, stash string, err error) {
+	wsRoot, err = filepath.Abs(tools.WorkspaceDirForConversation(""))
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	wsRoot = filepath.Clean(wsRoot)
-	return filepath.Join(filepath.Dir(wsRoot), ".fleet-private-"+filepath.Base(wsRoot)), nil
+	return wsRoot, filepath.Join(filepath.Dir(wsRoot), ".fleet-private-"+filepath.Base(wsRoot)), nil
 }
 
 // privateWorkspaceStashDir returns the host-only control-plane directory used
@@ -552,12 +561,26 @@ func (s *Server) isParticipantWorkspaceActiveInMemory(convID, ownerEmail string)
 	return false
 }
 
-func (s *Server) sweepOrphanPrivateWorkspaceStashes(ctx context.Context) {
+// sweepOrphanPrivateWorkspaceStashes removes the private stash of every
+// deleted conversation and finishes the swaps an interrupted process left.
+// afterWorkspaceSweep says the caller has just swept the workspace root
+// (store.SweepOrphanWorkspaces): a sweep of an existing workspace root also
+// sweeps the stash beside it (workspaceSiblingStash), so when that is the
+// stash, it is not swept again, and a tree that cannot be removed is tried,
+// and logged, once per pass.
+func (s *Server) sweepOrphanPrivateWorkspaceStashes(ctx context.Context, afterWorkspaceSweep bool) {
 	root, err := s.privateWorkspaceStashRoot()
 	if err != nil || root == "" {
 		return
 	}
-	if s.store != nil {
+	sweptAlready := false
+	if afterWorkspaceSweep {
+		if wsRoot, sibling, err := workspaceSiblingStash(); err == nil && sibling == root {
+			info, err := os.Stat(wsRoot)
+			sweptAlready = err == nil && info.IsDir()
+		}
+	}
+	if s.store != nil && !sweptAlready {
 		if _, err := s.store.SweepOrphanWorkspaces(ctx, root); err != nil {
 			logging.From(ctx).Error("maintenance: removing the private workspace stash of a deleted conversation failed", "err", safe.LogSafe(err.Error()))
 		}

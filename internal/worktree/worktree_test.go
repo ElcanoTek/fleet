@@ -1282,7 +1282,7 @@ func TestRemovalsRemoveWhatTheSandboxMadeReadOnly(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		check := rmtreetest.Hostile(t, mkSandboxDir(t, filepath.Join(root, Subdir, "task-run", "node_modules")))
+		check := rmtreetest.ReadOnlyTree(t, mkSandboxDir(t, filepath.Join(root, Subdir, "task-run", "node_modules")))
 		if err := RemoveWorktree(ctx, root, "task-run"); err != nil {
 			t.Fatalf("RemoveWorktree: %v", err)
 		}
@@ -1297,7 +1297,7 @@ func TestRemovalsRemoveWhatTheSandboxMadeReadOnly(t *testing.T) {
 		root := t.TempDir()
 		gitRepo(t, root)
 		wt := gitWorktreeAdd(t, root, "task-stale", 48*time.Hour, false)
-		check := rmtreetest.Hostile(t, mkSandboxDir(t, filepath.Join(wt, "gomodcache")))
+		check := rmtreetest.ReadOnlyTree(t, mkSandboxDir(t, filepath.Join(wt, "gomodcache")))
 		old := time.Now().Add(-48 * time.Hour)
 		if err := os.Chtimes(wt, old, old); err != nil {
 			t.Fatal(err)
@@ -1318,7 +1318,7 @@ func TestRemovalsRemoveWhatTheSandboxMadeReadOnly(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		check := rmtreetest.Hostile(t, mkSandboxDir(t, filepath.Join(record, "logs")))
+		check := rmtreetest.ReadOnlyTree(t, mkSandboxDir(t, filepath.Join(record, "logs")))
 		if err := RemoveRecord(ctx, root, "task-run"); err != nil {
 			t.Fatalf("RemoveRecord: %v", err)
 		}
@@ -1329,7 +1329,7 @@ func TestRemovalsRemoveWhatTheSandboxMadeReadOnly(t *testing.T) {
 	})
 }
 
-// mkSandboxDir makes dir, for rmtreetest.Hostile to fill.
+// mkSandboxDir makes dir, for rmtreetest.ReadOnlyTree to fill.
 func mkSandboxDir(t *testing.T, dir string) string {
 	t.Helper()
 	if err := os.MkdirAll(dir, 0o755); err != nil {

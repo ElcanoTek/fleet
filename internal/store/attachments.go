@@ -287,6 +287,9 @@ func (s *Store) SweepOrphanWorkspaces(ctx context.Context, root string) (int, er
 					continue
 				}
 				if alive, err := s.conversationExists(ctx, e.Name()); err != nil || alive {
+					if err != nil {
+						errs = append(errs, fmt.Errorf("recheck private workspace stash %s: %w", e.Name(), err))
+					}
 					continue
 				}
 				if err := removeWorkspaceTree(siblingStash, e.Name()); err != nil {
@@ -305,7 +308,7 @@ func (s *Store) SweepOrphanWorkspaces(ctx context.Context, root string) (int, er
 // an entry needs write permission on its PARENT and listing one needs read;
 // rmtree repairs those modes and tries again. The sandbox can write the
 // workspace, so it could swap an orphan dir for a symlink meanwhile: the root
-// refuses any name that escapes it, and no link is followed.
+// refuses any name that escapes it, and a link is removed, never followed.
 func removeWorkspaceTree(root, name string) error {
 	r, err := os.OpenRoot(root)
 	if err != nil {

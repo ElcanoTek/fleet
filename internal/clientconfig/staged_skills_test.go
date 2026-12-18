@@ -166,7 +166,7 @@ func TestStageSkillsAt_RemovesAPlantedReadOnlyTree(t *testing.T) {
 		if err := os.Chmod(staged, rootMode); err != nil {
 			t.Fatal(err)
 		}
-		check := rmtreetest.Hostile(t, filepath.Join(staged, "stray"))
+		check := rmtreetest.ReadOnlyTree(t, filepath.Join(staged, "stray"))
 		if err := b.StageSkillsAt(staged); err != nil {
 			t.Fatalf("root %04o: StageSkillsAt: %v", rootMode, err)
 		}

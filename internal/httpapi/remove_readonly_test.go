@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/ElcanoTek/fleet/internal/accountdelete"
@@ -18,16 +19,16 @@ import (
 // The sandbox writes a chat's workspace as the files' owner and can make a
 // directory in it read-only or unsearchable; a participant's attachments/
 // keeps those modes in the private stash, and the trees below are removed
-// with them. Each test fills a tree with rmtreetest.Hostile and expects it
+// with them. Each test fills a tree with rmtreetest.ReadOnlyTree and expects it
 // gone, with nothing a link in it led to touched.
 
-// sandboxDir makes dir and fills it with rmtreetest.Hostile.
+// sandboxDir makes dir and fills it with rmtreetest.ReadOnlyTree.
 func sandboxDir(t *testing.T, dir string) func(testing.TB) {
 	t.Helper()
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	return rmtreetest.Hostile(t, dir)
+	return rmtreetest.ReadOnlyTree(t, dir)
 }
 
 // assertNoFilesLeft fails t if anything but a directory is left under dir, or
@@ -138,10 +139,68 @@ func TestMaterializeUserSkillsRemovesAStaleSkillTheSandboxMadeReadOnly(t *testin
 		t.Fatalf("entries = %+v", entries)
 	}
 	wsDir, _ := tools.EnsureWorkspaceDir("conv-skills-ro")
-	check := rmtreetest.Hostile(t, filepath.Join(wsDir, userSkillsRoot, "deal-check"))
+	check := rmtreetest.ReadOnlyTree(t, filepath.Join(wsDir, userSkillsRoot, "deal-check"))
 	st.skills = nil // deleted
 	if entries := s.materializeUserSkills(context.Background(), "u@x.com", "conv-skills-ro"); len(entries) != 0 {
 		t.Fatalf("a deleted skill is still in the roster: %+v", entries)
 	}
 	check(t)
+}
+
+// sweepRecorder records the roots store.SweepOrphanWorkspaces is asked to
+// sweep.
+type sweepRecorder struct {
+	*fakeChatStore
+	roots []string
+}
+
+func (r *sweepRecorder) SweepOrphanWorkspaces(_ context.Context, root string) (int, error) {
+	r.roots = append(r.roots, root)
+	return 0, nil
+}
+
+// With no attachment directory, the private stash is the one beside the
+// workspace root, which the sweep of that root also sweeps: right after it,
+// the stash sweep does not sweep it again, so a tree that cannot be removed
+// is tried, and logged, once per pass. Elsewhere, or with no workspace sweep
+// before it, the stash is swept. Not parallel: it sets the workspace root.
+func TestStashBesideTheWorkspacesIsSweptOncePerPass(t *testing.T) {
+	base := t.TempDir()
+	ws := filepath.Join(base, "workspaces")
+	if err := os.MkdirAll(ws, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("FLEET_WORKSPACE_ROOT", ws)
+	beside := filepath.Join(base, ".fleet-private-workspaces")
+	att := t.TempDir()
+	for _, tc := range []struct {
+		name                string
+		attachmentDir       string
+		afterWorkspaceSweep bool
+		want                []string
+	}{
+		{"beside the workspaces, after their sweep", "", true, nil},
+		{"beside the workspaces, on its own", "", false, []string{beside}},
+		{"in the attachment directory, after the workspace sweep", att, true, []string{accountdelete.PrivateWorkspaceRoot(att)}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := &sweepRecorder{fakeChatStore: newFakeChatStore()}
+			s := &Server{cfg: &config.Config{EmailAttachmentDir: tc.attachmentDir}, store: rec}
+			s.sweepOrphanPrivateWorkspaceStashes(context.Background(), tc.afterWorkspaceSweep)
+			if !slices.Equal(rec.roots, tc.want) {
+				t.Errorf("swept %q, want %q", rec.roots, tc.want)
+			}
+		})
+	}
+	// A workspace root that is not there was not swept, nor the stash
+	// beside it: the stash sweep does it.
+	if err := os.Remove(ws); err != nil {
+		t.Fatal(err)
+	}
+	rec := &sweepRecorder{fakeChatStore: newFakeChatStore()}
+	s := &Server{cfg: &config.Config{}, store: rec}
+	s.sweepOrphanPrivateWorkspaceStashes(context.Background(), true)
+	if !slices.Equal(rec.roots, []string{beside}) {
+		t.Errorf("with no workspace root: swept %q, want %q", rec.roots, []string{beside})
+	}
 }

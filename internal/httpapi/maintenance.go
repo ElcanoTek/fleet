@@ -130,7 +130,7 @@ func (s *Server) maintenancePass(ctx context.Context, hourly bool) {
 	if removed > 0 {
 		logging.From(ctx).Info("maintenance: workspace sweep removed orphan dirs", "removed", removed)
 	}
-	s.sweepOrphanPrivateWorkspaceStashes(ctx)
+	s.sweepOrphanPrivateWorkspaceStashes(ctx, true)
 	// What deleted accounts left: rows, upload and private workspace trees,
 	// in-memory approvals (account_delete.go). Hourly only: it lists every
 	// account and reads the live rows of three tables, and nothing it removes
@@ -282,7 +282,7 @@ func (s *Server) sweepRetention(ctx context.Context) {
 		logging.From(ctx).Error("post-turn sweep error", "err", err)
 	} else if expired > 0 || evicted > 0 {
 		logging.From(ctx).Info("post-turn sweep: done", "expired", expired, "evicted", evicted)
-		s.sweepOrphanPrivateWorkspaceStashes(ctx)
+		s.sweepOrphanPrivateWorkspaceStashes(ctx, false)
 	}
 	if purged, err := s.store.PurgeTerminalInputs(ctx,
 		time.Duration(s.cfg.InputQueueRetentionDays)*24*time.Hour); err != nil {

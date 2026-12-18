@@ -1036,7 +1036,7 @@ func closeRoots(roots ...*os.Root) {
 
 // removeTree removes a checkout or a record, and everything in it, through
 // its parent's Root (rmtree.RemoveAll: what the run's sandbox made read-only
-// goes too, and no link is followed); a test makes it fail.
+// goes too, and a link is removed, never followed); a test makes it fail.
 var removeTree = rmtree.RemoveAll
 
 // ErrLocked is returned (wrapped) by RemoveWorktree for a worktree whose

@@ -19,13 +19,28 @@
 // (internal/scheduledrun), per-run git worktrees (internal/worktree) and the
 // staged skills directory (internal/clientconfig).
 //
-// It never follows a symbolic link: the removal itself is os.Root.RemoveAll,
-// which unlinks a link instead of descending it, and the permission repair
-// opens each directory through its parent's opened directory, refusing a
-// link or anything that is not the directory just looked at. Only owner bits
-// are added, only on directories, and only on what is about to be removed.
+// The removal itself never follows a symbolic link: it is os.Root.RemoveAll,
+// which unlinks a link instead of descending it. The permission repair is for
+// directories, and adds only owner bits (the server's own user's). It reaches
+// each directory through its parent's opened directory: it Lstats the name,
+// adds the missing bits with os.Root.Chmod, and opens "<name>/." only if that
+// is the very directory the Lstat saw, so a link or a FIFO swapped in is
+// neither walked nor waited on. os.Root.Chmod resolves the name again, though:
+// a directory swapped for a link between the Lstat and the Chmod has the mode
+// meant for the directory (its own plus owner read, write and search) set on
+// the link's target instead, when the target is below the same opened
+// directory (a target outside it is refused). For a directory below the tree's
+// name that opened directory is part of the tree, which is being removed
+// anyway; for the tree itself it is the directory holding the tree. Every
+// caller holds its trees in a directory no sandbox can write (the upload,
+// stash, workspace, run and staged-skills roots), so no link can be swapped in
+// there, or in a workspace the sandbox already writes as the same user (a
+// conversation's workspace, a run's worktrees), where it could change those
+// modes itself.
+//
 // What the process may not change (another user's directory, an immutable
-// file, a mount point) is left and reported by the removal's error.
+// file, a mount point) is left and reported by the removal's error, which
+// names the tree by its full path.
 package rmtree
 
 import (
@@ -43,20 +58,26 @@ import (
 // (a directory is opened only after an Lstat shows a directory, and must be
 // that very directory: a link or a FIFO swapped in is neither followed nor
 // waited on), and the removal is tried once more. The error is that second
-// removal's: what is still there, and why.
+// removal's, naming the tree by root's name joined with name: what is still
+// there, and why.
 //
 // The directories name passes through on the way (all but its last element)
 // are resolved by root, which follows no link out of it; they are not
-// changed.
+// changed. A name that is the root itself or leaves it ("", ".", "..", an
+// absolute path) is refused before anything is changed.
 func RemoveAll(root *os.Root, name string) error {
+	clean := filepath.Clean(name)
+	if clean == "." || !filepath.IsLocal(name) {
+		return &fs.PathError{Op: "RemoveAll", Path: filepath.Join(root.Name(), name), Err: fs.ErrInvalid}
+	}
 	if err := root.RemoveAll(name); err == nil {
 		return nil
 	}
-	parent, base := root, filepath.Clean(name)
-	if dir, file := filepath.Split(base); dir != "" {
+	parent, base := root, clean
+	if dir, file := filepath.Split(clean); dir != "" {
 		p, err := root.OpenRoot(dir)
 		if err != nil {
-			return root.RemoveAll(name)
+			return located(root, root.RemoveAll(name))
 		}
 		defer p.Close()
 		parent, base = p, file
@@ -65,7 +86,18 @@ func RemoveAll(root *os.Root, name string) error {
 		repairBelow(dir)
 		_ = dir.Close()
 	}
-	return parent.RemoveAll(base)
+	return located(parent, parent.RemoveAll(base))
+}
+
+// located gives a removal error the tree's full name: os.Root.RemoveAll
+// names only the name it was given, relative to the root, so a log line or a
+// warning would not say which tree is stuck.
+func located(root *os.Root, err error) error {
+	var pe *fs.PathError
+	if !errors.As(err, &pe) || filepath.IsAbs(pe.Path) {
+		return err
+	}
+	return &fs.PathError{Op: pe.Op, Path: filepath.Join(root.Name(), pe.Path), Err: pe.Err}
 }
 
 // RemoveAllPath is RemoveAll for the tree at path: its parent directory is
@@ -98,10 +130,13 @@ func openForRepair(parent *os.Root, name string) *os.Root {
 		return nil
 	}
 	if perm := info.Mode().Perm(); perm&0o700 != 0o700 {
+		if beforeChmod != nil {
+			beforeChmod(name)
+		}
 		_ = parent.Chmod(name, perm|0o700) // best effort: what stays in the way is the removal's error
 	}
-	if afterLstat != nil {
-		afterLstat(name)
+	if beforeOpen != nil {
+		beforeOpen(name)
 	}
 	dir, err := parent.OpenRoot(name + string(filepath.Separator) + ".")
 	if err != nil {
@@ -134,6 +169,7 @@ func repairBelow(dir *os.Root) {
 	}
 }
 
-// afterLstat is a test seam run between a directory's Lstat and its open in
-// openForRepair; nil in production.
-var afterLstat func(name string)
+// Test seams in openForRepair, nil in production: beforeChmod runs between a
+// directory's Lstat and its Chmod (only when its mode lacks owner bits),
+// beforeOpen between the Chmod and its open.
+var beforeChmod, beforeOpen func(name string)

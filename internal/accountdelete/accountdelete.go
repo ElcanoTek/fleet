@@ -27,7 +27,7 @@
 // bound to its account's id and the chat edge admits it only for that account
 // (principal.Principal.KeyAccountID).
 //
-// Every tree is removed through rmtree.RemoveAll (removeTree). A private
+// Every tree is removed through rmtree.RemoveAllPath (removeTree). A private
 // workspace tree holds what the sandbox wrote into the chat's workspace, with
 // the modes it gave it, so a directory in it can be read-only or
 // unsearchable; that does not keep the account's files on disk. A tree that
