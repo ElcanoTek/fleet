@@ -1458,6 +1458,12 @@ Which channels are active depends on how your deployment is configured (and, for
 a per-user channel like Slack, whether you have connected it under **Settings →
 Connections**).
 
+You can mute all approval alerts — or turn off individual channels such as email
+or a shared Slack channel — for yourself under **Settings → General → Approval
+alerts** without affecting teammates. Administrators can add, edit, reorder,
+test, disable, or reset workspace approval alert rules to the bundle defaults
+live under **Settings → Admin → Approval alerts**.
+
 A deployment can also **group** chosen actions (booking the same plan in
 several external systems, for example): when the assistant asks for two or
 more of them in one reply, they arrive as one card titled **N actions to

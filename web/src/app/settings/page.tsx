@@ -8,6 +8,7 @@
 // Settings → Connections, where the design places it.
 
 import { useState } from "react";
+import { ApprovalAlertsRow } from "./ApprovalAlertsRow";
 import { BrowserNotificationsRow } from "./BrowserNotificationsRow";
 import { SetRow, SetSwitch, Segmented } from "./ui/atoms";
 import { SetSection } from "./ui/panels";
@@ -74,6 +75,7 @@ export default function GeneralSettingsPage() {
         </SetRow>
         <SendOnEnterRow />
         <BrowserNotificationsRow />
+        <ApprovalAlertsRow />
       </Card>
     </SetSection>
   );

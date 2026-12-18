@@ -184,6 +184,8 @@ var accountColumns = map[string]accountColumnRule{
 		seed: `INSERT INTO chat.shared_conversation_pins (user_email, conversation_id, pinned_at) VALUES ($1, 'guard-mate', 1)`},
 	"chat.sidebar_layouts.user_email": {kind: "deleted",
 		seed: `INSERT INTO chat.sidebar_layouts (user_email, layout, updated_at) VALUES ($1, '{}', 1)`},
+	"chat.user_approval_alert_prefs.user_email": {kind: "deleted",
+		seed: `INSERT INTO chat.user_approval_alert_prefs (user_email, muted, muted_rules, updated_at) VALUES ($1, TRUE, '["email-owner"]', 1)`},
 	"chat.ui_autosubmits.user_email": {kind: "deleted",
 		seed: `INSERT INTO chat.ui_autosubmits (id, conversation_id, user_email, call_id, action_id, values_json, deadline_ms, created_at_ms, updated_at_ms)
 		       VALUES ('guard-auto', 'guard-mate', $1, 'c', 'a', '{}', 1, 1, 1)`},
@@ -1237,7 +1239,7 @@ func TestAccountWritesRacingDeletionLeaveNoRow(t *testing.T) {
 		}
 	}
 	for _, table := range []string{"chat.autonomous_acceptances", "chat.push_subscriptions", "chat.conversations", "chat.memories",
-		"chat.user_skills", "chat.user_personas", "chat.user_connector_prefs", "chat.sidebar_layouts", "chat.remote_mcp_servers",
+		"chat.user_skills", "chat.user_personas", "chat.user_connector_prefs", "chat.sidebar_layouts", "chat.user_approval_alert_prefs", "chat.remote_mcp_servers",
 		"chat.remote_mcp_oauth_flow", "chat.ui_autosubmits"} {
 		var n int
 		if err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM `+table+` WHERE user_email = $1`, gone).Scan(&n); err != nil {

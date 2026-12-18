@@ -108,6 +108,8 @@ GET /api/conversations/{conversationId}/workspace/{path...}
 PATCH /api/conversations/bulk
 GET /api/conversations/order
 PUT /api/conversations/order
+GET /api/approval-alert-prefs
+PUT /api/approval-alert-prefs
 GET /api/sidebar
 PUT /api/sidebar
 DELETE /api/sidebar

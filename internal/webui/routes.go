@@ -340,6 +340,8 @@ func chatRoutes() []chatRoute {
 		// delete, archive and stop-sharing confirmations.
 		{"GET /api/conversations/inflight", fixed("/conversations/inflight"), noBody, textJSON},
 		{"PUT /api/conversations/order", fixed("/conversations/order"), jsonBodyIfAny, textJSON},
+		{"GET /api/approval-alert-prefs", fixed("/approval-alert-prefs"), noBody, passthroughJSON},
+		{"PUT /api/approval-alert-prefs", fixed("/approval-alert-prefs"), jsonBodyIfAny, passthroughJSON},
 		{"GET /api/sidebar", fixed("/sidebar"), noBody, textJSON},
 		{"PUT /api/sidebar", fixed("/sidebar"), jsonBodyIfAny, textJSON},
 		{"DELETE /api/sidebar", fixed("/sidebar"), jsonBodyIfAny, textJSON},

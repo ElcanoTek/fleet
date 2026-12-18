@@ -86,6 +86,8 @@ func (s *Server) Routes() http.Handler {
 	mux.Handle("/connector-prefs", auth(member(mutate(http.HandlerFunc(s.connectorPrefs)))))
 	// Per-user saved left-rail layout (internal/sidebar, migration 0202).
 	mux.Handle("/sidebar", auth(member(mutate(http.HandlerFunc(s.handleSidebar)))))
+	// Per-user approval alert mute preferences (migration 0220).
+	mux.Handle("/approval-alert-prefs", auth(member(mutate(http.HandlerFunc(s.handleApprovalAlertPrefs)))))
 	// Per-user remote (hosted) MCP servers + OAuth (#443). The /oauth/mcp/callback
 	// completion is POSTed here by the browser-facing web-tier callback route.
 	mux.Handle("/remote-mcp-servers", auth(member(mutate(http.HandlerFunc(s.remoteMCPServers)))))

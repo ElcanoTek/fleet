@@ -385,6 +385,23 @@ func catalogHasServer(catalog []mcp.ServerTool, regServer string) bool {
 func (s *Server) dispatchApprovalAlerts(ctx context.Context, rules []clientconfig.ApprovalAlertRule, data ApprovalAlertContext, participants []string, egress tools.HostEgress) {
 	log := logging.From(ctx)
 	handledRecipients := map[string]bool{}
+	prefsCache := map[string]store.UserApprovalAlertPrefs{}
+	isMutedFor := func(email, ruleName string) bool {
+		key := pgtext.EmailKey(email)
+		if key == "" {
+			return false
+		}
+		prefs, ok := prefsCache[key]
+		if !ok {
+			if st := s.userApprovalAlertPrefsStore(); st != nil {
+				if loaded, err := st.GetUserApprovalAlertPrefs(ctx, email); err == nil {
+					prefs = loaded
+				}
+			}
+			prefsCache[key] = prefs
+		}
+		return prefs.IsRuleMuted(ruleName)
+	}
 	for i := range rules {
 		rule := rules[i]
 		if !rule.IsEnabled() {
@@ -399,6 +416,12 @@ func (s *Server) dispatchApprovalAlerts(ctx context.Context, rules []clientconfi
 		for _, recipient := range recipients {
 			recipientKey := pgtext.EmailKey(recipient)
 			if handledRecipients[recipientKey] {
+				continue
+			}
+			if isMutedFor(recipient, rule.Name) {
+				log.Debug("approval alert: muted by user preference; skipping",
+					"rule", safe.LogSafe(rule.Name),
+					"conv_id", safe.LogSafe(data.ConversationID))
 				continue
 			}
 			cooldownTarget := recipient

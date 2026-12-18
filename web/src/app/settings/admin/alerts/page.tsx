@@ -46,6 +46,55 @@ import {
   type AvailableAlertServer,
 } from "./model";
 
+type ArgRow = {
+  id: string;
+  key: string;
+  value: unknown;
+};
+
+type DraftRuleItem = {
+  id: string;
+  rule: ApprovalAlertRule;
+  argRows: ArgRow[];
+};
+
+let nextClientId = 1;
+function makeClientId(prefix: string): string {
+  nextClientId += 1;
+  return `${prefix}-${nextClientId}`;
+}
+
+function toArgRows(args: Record<string, unknown> | undefined): ArgRow[] {
+  return Object.entries(args ?? {}).map(([key, value]) => ({
+    id: makeClientId("arg"),
+    key,
+    value,
+  }));
+}
+
+function argRowsToRecord(rows: ArgRow[]): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const row of rows) {
+    out[row.key] = row.value;
+  }
+  return out;
+}
+
+function wrapRules(rules: ApprovalAlertRule[]): DraftRuleItem[] {
+  return cloneRules(rules).map((rule) => ({
+    id: makeClientId("rule"),
+    rule,
+    argRows: toArgRows(rule.args),
+  }));
+}
+
+function parseEnvGateText(raw: string): string[] {
+  return raw
+    .split(",")
+    .map((v) => v.trim())
+    .filter(Boolean);
+}
+
 const SOURCE_LABELS = {
   auto: tr("Auto (bundle if declared, else remote)"),
   bundle: tr("Bundle MCP server"),
@@ -88,13 +137,14 @@ export default function AdminApprovalAlertsPage() {
 
 function ApprovalAlertsAdmin() {
   const [payload, setPayload] = useState<ApprovalAlertsPayload | null>(null);
-  const [draft, setDraft] = useState<ApprovalAlertRule[]>([]);
-  const [expanded, setExpanded] = useState<Record<number, boolean>>({});
-  const [rawArgsMode, setRawArgsMode] = useState<Record<number, boolean>>({});
+  const [draft, setDraft] = useState<DraftRuleItem[]>([]);
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  const [rawArgsMode, setRawArgsMode] = useState<Record<string, boolean>>({});
+  const [envGateDrafts, setEnvGateDrafts] = useState<Record<string, string>>({});
   const [jsonDrafts, setJsonDrafts] = useState<Record<string, string>>({});
   const [jsonErrors, setJsonErrors] = useState<Record<string, string>>({});
-  const [testResults, setTestResults] = useState<Record<number, ApprovalAlertTestResult>>({});
-  const [testingIndex, setTestingIndex] = useState<number | null>(null);
+  const [testResults, setTestResults] = useState<Record<string, ApprovalAlertTestResult>>({});
+  const [testingRuleId, setTestingRuleId] = useState<string | null>(null);
   const [copiedVar, setCopiedVar] = useState<string | null>(null);
 
   const [loadFailed, setLoadFailed] = useState(false);
@@ -105,7 +155,10 @@ function ApprovalAlertsAdmin() {
 
   const applyPayload = (data: ApprovalAlertsPayload) => {
     setPayload(data);
-    setDraft(cloneRules(data.rules ?? []));
+    setDraft(wrapRules(data.rules ?? []));
+    setExpanded({});
+    setRawArgsMode({});
+    setEnvGateDrafts({});
     setJsonDrafts({});
     setJsonErrors({});
     setTestResults({});
@@ -134,8 +187,23 @@ function ApprovalAlertsAdmin() {
     };
   }, [loadNonce]);
 
+  const materializeRule = (item: DraftRuleItem): ApprovalAlertRule => {
+    const rawEnv = envGateDrafts[item.id];
+    return {
+      ...item.rule,
+      enabled_env: rawEnv !== undefined ? parseEnvGateText(rawEnv) : item.rule.enabled_env,
+      args: argRowsToRecord(item.argRows),
+    };
+  };
+
+  const materializedDraft = useMemo(
+    () => draft.map(materializeRule),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [draft, envGateDrafts],
+  );
+
   const loaded = payload !== null && !loadFailed;
-  const dirty = loaded && !rulesEqual(draft, payload.rules ?? []);
+  const dirty = loaded && !rulesEqual(materializedDraft, payload.rules ?? []);
   const hasJsonError = Object.keys(jsonErrors).length > 0;
 
   const serversByName = useMemo(() => {
@@ -149,61 +217,98 @@ function ApprovalAlertsAdmin() {
     return map;
   }, [payload]);
 
-  const updateRule = (idx: number, patch: Partial<ApprovalAlertRule>) => {
-    setDraft((prev) => prev.map((r, i) => (i === idx ? { ...r, ...patch } : r)));
+  const updateRule = (ruleId: string, patch: Partial<ApprovalAlertRule>) => {
+    setDraft((prev) =>
+      prev.map((item) =>
+        item.id === ruleId ? { ...item, rule: { ...item.rule, ...patch } } : item,
+      ),
+    );
+    if (patch.enabled_env !== undefined) {
+      setEnvGateDrafts((prev) => {
+        const next = { ...prev };
+        delete next[ruleId];
+        return next;
+      });
+    }
     setNotice(null);
   };
 
-  const updateRuleArg = (idx: number, key: string, value: unknown) => {
+  const updateGuidedArg = (ruleId: string, key: string, value: unknown) => {
     setDraft((prev) =>
-      prev.map((r, i) => {
-        if (i !== idx) return r;
-        return { ...r, args: { ...(r.args ?? {}), [key]: value } };
+      prev.map((item) => {
+        if (item.id !== ruleId) return item;
+        const exists = item.argRows.some((r) => r.key === key);
+        const nextRows = exists
+          ? item.argRows.map((r) => (r.key === key ? { ...r, value } : r))
+          : [...item.argRows, { id: makeClientId("arg"), key, value }];
+        return {
+          ...item,
+          argRows: nextRows,
+          rule: { ...item.rule, args: argRowsToRecord(nextRows) },
+        };
       }),
     );
     setNotice(null);
   };
 
-  const renameRuleArg = (idx: number, oldKey: string, newKey: string) => {
-    const trimmed = newKey;
-    if (oldKey === trimmed) return;
+  const updateArgRow = (ruleId: string, argId: string, patch: Partial<Pick<ArgRow, "key" | "value">>) => {
     setDraft((prev) =>
-      prev.map((r, i) => {
-        if (i !== idx) return r;
-        const next: Record<string, unknown> = {};
-        for (const [k, v] of Object.entries(r.args ?? {})) {
-          next[k === oldKey ? trimmed : k] = v;
-        }
-        return { ...r, args: next };
+      prev.map((item) => {
+        if (item.id !== ruleId) return item;
+        const nextRows = item.argRows.map((r) => (r.id === argId ? { ...r, ...patch } : r));
+        return {
+          ...item,
+          argRows: nextRows,
+          rule: { ...item.rule, args: argRowsToRecord(nextRows) },
+        };
       }),
     );
     setNotice(null);
   };
 
-  const removeRuleArg = (idx: number, key: string) => {
+  const removeArgRow = (ruleId: string, argId: string) => {
+    const fieldKey = `${ruleId}:${argId}`;
     setDraft((prev) =>
-      prev.map((r, i) => {
-        if (i !== idx) return r;
-        const next = { ...(r.args ?? {}) };
-        delete next[key];
-        return { ...r, args: next };
+      prev.map((item) => {
+        if (item.id !== ruleId) return item;
+        const nextRows = item.argRows.filter((r) => r.id !== argId);
+        return {
+          ...item,
+          argRows: nextRows,
+          rule: { ...item.rule, args: argRowsToRecord(nextRows) },
+        };
       }),
     );
+    setJsonDrafts((prev) => {
+      const next = { ...prev };
+      delete next[fieldKey];
+      return next;
+    });
+    setJsonErrors((prev) => {
+      const next = { ...prev };
+      delete next[fieldKey];
+      return next;
+    });
     setNotice(null);
   };
 
-  const addRuleArg = (idx: number) => {
+  const addArgRow = (ruleId: string) => {
     setDraft((prev) =>
-      prev.map((r, i) => {
-        if (i !== idx) return r;
-        const existing = r.args ?? {};
+      prev.map((item) => {
+        if (item.id !== ruleId) return item;
+        const existingKeys = new Set(item.argRows.map((r) => r.key));
         let k = "arg";
         let n = 1;
-        while (Object.prototype.hasOwnProperty.call(existing, k)) {
+        while (existingKeys.has(k)) {
           n += 1;
           k = `arg_${n}`;
         }
-        return { ...r, args: { ...existing, [k]: "" } };
+        const nextRows = [...item.argRows, { id: makeClientId("arg"), key: k, value: "" }];
+        return {
+          ...item,
+          argRows: nextRows,
+          rule: { ...item.rule, args: argRowsToRecord(nextRows) },
+        };
       }),
     );
     setNotice(null);
@@ -211,15 +316,20 @@ function ApprovalAlertsAdmin() {
 
   const addPreset = (kind: "email" | "slack" | "custom") => {
     setDraft((prev) => {
+      const existing = prev.map((i) => i.rule);
       const nextRule =
         kind === "email"
-          ? createEmailPreset(prev)
+          ? createEmailPreset(existing)
           : kind === "slack"
-            ? createSlackPreset(prev)
-            : createCustomPreset(prev);
-      const next = [...prev, nextRule];
-      setExpanded((exp) => ({ ...exp, [next.length - 1]: true }));
-      return next;
+            ? createSlackPreset(existing)
+            : createCustomPreset(existing);
+      const item: DraftRuleItem = {
+        id: makeClientId("rule"),
+        rule: nextRule,
+        argRows: toArgRows(nextRule.args),
+      };
+      setExpanded((exp) => ({ ...exp, [item.id]: true }));
+      return [...prev, item];
     });
     setNotice(null);
   };
@@ -233,37 +343,66 @@ function ApprovalAlertsAdmin() {
       next.splice(target, 0, item);
       return next;
     });
-    setExpanded((prev) => {
-      const next = { ...prev };
-      const a = Boolean(prev[idx]);
-      const b = Boolean(prev[target]);
-      next[idx] = b;
-      next[target] = a;
-      return next;
-    });
-    setTestResults({});
     setNotice(null);
   };
 
   const duplicateRule = (idx: number) => {
     const src = draft[idx];
     if (!src) return;
-    const copy = cloneRules([src])[0];
-    copy.name = uniqueRuleName(src.name || "alert-rule", draft);
+    const materialized = materializeRule(src);
+    const copy = cloneRules([materialized])[0];
+    copy.name = uniqueRuleName(copy.name || "alert-rule", draft.map((i) => i.rule));
+    const item: DraftRuleItem = {
+      id: makeClientId("rule"),
+      rule: copy,
+      argRows: toArgRows(copy.args),
+    };
     setDraft((prev) => {
       const next = [...prev];
-      next.splice(idx + 1, 0, copy);
+      next.splice(idx + 1, 0, item);
       return next;
     });
-    setExpanded((prev) => ({ ...prev, [idx + 1]: true }));
-    setTestResults({});
+    setExpanded((prev) => ({ ...prev, [item.id]: true }));
     setNotice(null);
   };
 
-  const removeRule = (idx: number) => {
-    setDraft((prev) => prev.filter((_, i) => i !== idx));
-    setExpanded({});
-    setTestResults({});
+  const removeRule = (ruleId: string) => {
+    setDraft((prev) => prev.filter((item) => item.id !== ruleId));
+    setExpanded((prev) => {
+      const next = { ...prev };
+      delete next[ruleId];
+      return next;
+    });
+    setRawArgsMode((prev) => {
+      const next = { ...prev };
+      delete next[ruleId];
+      return next;
+    });
+    setEnvGateDrafts((prev) => {
+      const next = { ...prev };
+      delete next[ruleId];
+      return next;
+    });
+    setTestResults((prev) => {
+      const next = { ...prev };
+      delete next[ruleId];
+      return next;
+    });
+    const prefix = `${ruleId}:`;
+    setJsonDrafts((prev) => {
+      const next: Record<string, string> = {};
+      for (const [k, v] of Object.entries(prev)) {
+        if (!k.startsWith(prefix)) next[k] = v;
+      }
+      return next;
+    });
+    setJsonErrors((prev) => {
+      const next: Record<string, string> = {};
+      for (const [k, v] of Object.entries(prev)) {
+        if (!k.startsWith(prefix)) next[k] = v;
+      }
+      return next;
+    });
     setNotice(null);
   };
 
@@ -276,7 +415,7 @@ function ApprovalAlertsAdmin() {
       const res = await fetch("/api/admin/approval-alerts", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ rules: draft.map(normalizeRuleForSave) }),
+        body: JSON.stringify({ rules: materializedDraft.map(normalizeRuleForSave) }),
       });
       if (!res.ok) {
         throw new Error(await responseErrorText(res, tr("Couldn't save approval alerts.")));
@@ -308,31 +447,29 @@ function ApprovalAlertsAdmin() {
     }
   };
 
-  const testRule = async (idx: number) => {
-    const rule = draft[idx];
-    if (!rule) return;
-    setTestingIndex(idx);
+  const testRule = async (item: DraftRuleItem) => {
+    setTestingRuleId(item.id);
     setError(null);
     try {
       const res = await fetch("/api/admin/approval-alerts/test", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ rule: normalizeRuleForSave(rule) }),
+        body: JSON.stringify({ rule: normalizeRuleForSave(materializeRule(item)) }),
       });
       if (!res.ok) {
         const msg = await responseErrorText(res, tr("Couldn't test this rule."));
         setTestResults((prev) => ({
           ...prev,
-          [idx]: { ok: false, latency_ms: 0, code: "call_failed", detail: msg },
+          [item.id]: { ok: false, latency_ms: 0, code: "call_failed", detail: msg },
         }));
         return;
       }
       const result = (await res.json()) as ApprovalAlertTestResult;
-      setTestResults((prev) => ({ ...prev, [idx]: result }));
+      setTestResults((prev) => ({ ...prev, [item.id]: result }));
     } catch (e: unknown) {
       setTestResults((prev) => ({
         ...prev,
-        [idx]: {
+        [item.id]: {
           ok: false,
           latency_ms: 0,
           code: "call_failed",
@@ -340,7 +477,7 @@ function ApprovalAlertsAdmin() {
         },
       }));
     } finally {
-      setTestingIndex(null);
+      setTestingRuleId(null);
     }
   };
 
@@ -473,62 +610,79 @@ function ApprovalAlertsAdmin() {
             </ConnEmpty>
           ) : (
             <div className="grid gap-3" data-testid="admin-alerts-list">
-              {draft.map((rule, idx) => (
-                <RuleCard
-                  key={`${idx}-${rule.name}`}
-                  index={idx}
-                  total={draft.length}
-                  rule={rule}
-                  busy={busy}
-                  testing={testingIndex === idx}
-                  testResult={testResults[idx]}
-                  envGateSatisfied={
-                    (rule.enabled_env?.length ?? 0) === 0
-                      ? true
-                      : (payload.env_gates?.[rule.name] ?? false)
-                  }
-                  expanded={Boolean(expanded[idx])}
-                  rawArgs={Boolean(rawArgsMode[idx])}
-                  availableServers={payload.available_servers ?? []}
-                  selectedServerMeta={serversByName.get(rule.server.trim())}
-                  jsonDrafts={jsonDrafts}
-                  jsonErrors={jsonErrors}
-                  copiedVar={copiedVar}
-                  onToggleExpanded={() =>
-                    setExpanded((prev) => ({ ...prev, [idx]: !prev[idx] }))
-                  }
-                  onToggleRawArgs={() =>
-                    setRawArgsMode((prev) => ({ ...prev, [idx]: !prev[idx] }))
-                  }
-                  onUpdate={(patch) => updateRule(idx, patch)}
-                  onUpdateArg={(key, val) => updateRuleArg(idx, key, val)}
-                  onRenameArg={(oldKey, newKey) => renameRuleArg(idx, oldKey, newKey)}
-                  onRemoveArg={(key) => removeRuleArg(idx, key)}
-                  onAddArg={() => addRuleArg(idx)}
-                  onJsonDraft={(fieldKey, raw, parsedOk, parsedVal) => {
-                    setJsonDrafts((prev) => ({ ...prev, [fieldKey]: raw }));
-                    if (parsedOk) {
-                      setJsonErrors((prev) => {
-                        const next = { ...prev };
-                        delete next[fieldKey];
-                        return next;
-                      });
-                      const argKey = fieldKey.slice(fieldKey.indexOf(":") + 1);
-                      updateRuleArg(idx, argKey, parsedVal);
-                    } else {
-                      setJsonErrors((prev) => ({
-                        ...prev,
-                        [fieldKey]: tr("Enter valid JSON."),
-                      }));
+              {draft.map((item, idx) => {
+                const effectiveEnvList =
+                  envGateDrafts[item.id] !== undefined
+                    ? parseEnvGateText(envGateDrafts[item.id])
+                    : (item.rule.enabled_env ?? []);
+                return (
+                  <RuleCard
+                    key={item.id}
+                    item={item}
+                    index={idx}
+                    total={draft.length}
+                    busy={busy}
+                    testing={testingRuleId === item.id}
+                    testResult={testResults[item.id]}
+                    envGateDraft={envGateDrafts[item.id]}
+                    effectiveEnvList={effectiveEnvList}
+                    envGateSatisfied={
+                      effectiveEnvList.length === 0
+                        ? true
+                        : (payload.env_gates?.[item.rule.name] ?? false)
                     }
-                  }}
-                  onMove={(delta) => moveRule(idx, delta)}
-                  onDuplicate={() => duplicateRule(idx)}
-                  onRemove={() => removeRule(idx)}
-                  onTest={() => void testRule(idx)}
-                  onCopyVar={(token) => void handleCopyVar(token)}
-                />
-              ))}
+                    expanded={Boolean(expanded[item.id])}
+                    rawArgs={Boolean(rawArgsMode[item.id])}
+                    availableServers={payload.available_servers ?? []}
+                    selectedServerMeta={serversByName.get(item.rule.server.trim())}
+                    jsonDrafts={jsonDrafts}
+                    jsonErrors={jsonErrors}
+                    copiedVar={copiedVar}
+                    onToggleExpanded={() =>
+                      setExpanded((prev) => ({ ...prev, [item.id]: !prev[item.id] }))
+                    }
+                    onToggleRawArgs={() =>
+                      setRawArgsMode((prev) => ({ ...prev, [item.id]: !prev[item.id] }))
+                    }
+                    onUpdate={(patch) => updateRule(item.id, patch)}
+                    onEnvGateChange={(raw) => {
+                      setEnvGateDrafts((prev) => ({ ...prev, [item.id]: raw }));
+                      setNotice(null);
+                    }}
+                    onEnvGateBlur={() => {
+                      const raw = envGateDrafts[item.id];
+                      if (raw === undefined) return;
+                      updateRule(item.id, { enabled_env: parseEnvGateText(raw) });
+                    }}
+                    onUpdateGuidedArg={(key, val) => updateGuidedArg(item.id, key, val)}
+                    onUpdateArgRow={(argId, patch) => updateArgRow(item.id, argId, patch)}
+                    onRemoveArgRow={(argId) => removeArgRow(item.id, argId)}
+                    onAddArg={() => addArgRow(item.id)}
+                    onJsonDraft={(argId, raw, parsedOk, parsedVal) => {
+                      const fieldKey = `${item.id}:${argId}`;
+                      setJsonDrafts((prev) => ({ ...prev, [fieldKey]: raw }));
+                      if (parsedOk) {
+                        setJsonErrors((prev) => {
+                          const next = { ...prev };
+                          delete next[fieldKey];
+                          return next;
+                        });
+                        updateArgRow(item.id, argId, { value: parsedVal });
+                      } else {
+                        setJsonErrors((prev) => ({
+                          ...prev,
+                          [fieldKey]: tr("Enter valid JSON."),
+                        }));
+                      }
+                    }}
+                    onMove={(delta) => moveRule(idx, delta)}
+                    onDuplicate={() => duplicateRule(idx)}
+                    onRemove={() => removeRule(item.id)}
+                    onTest={() => void testRule(item)}
+                    onCopyVar={(token) => void handleCopyVar(token)}
+                  />
+                );
+              })}
             </div>
           )}
         </>
@@ -538,12 +692,14 @@ function ApprovalAlertsAdmin() {
 }
 
 function RuleCard({
+  item,
   index,
   total,
-  rule,
   busy,
   testing,
   testResult,
+  envGateDraft,
+  effectiveEnvList,
   envGateSatisfied,
   expanded,
   rawArgs,
@@ -555,9 +711,11 @@ function RuleCard({
   onToggleExpanded,
   onToggleRawArgs,
   onUpdate,
-  onUpdateArg,
-  onRenameArg,
-  onRemoveArg,
+  onEnvGateChange,
+  onEnvGateBlur,
+  onUpdateGuidedArg,
+  onUpdateArgRow,
+  onRemoveArgRow,
   onAddArg,
   onJsonDraft,
   onMove,
@@ -566,12 +724,14 @@ function RuleCard({
   onTest,
   onCopyVar,
 }: {
+  item: DraftRuleItem;
   index: number;
   total: number;
-  rule: ApprovalAlertRule;
   busy: boolean;
   testing: boolean;
   testResult?: ApprovalAlertTestResult;
+  envGateDraft?: string;
+  effectiveEnvList: string[];
   envGateSatisfied: boolean;
   expanded: boolean;
   rawArgs: boolean;
@@ -583,11 +743,13 @@ function RuleCard({
   onToggleExpanded: () => void;
   onToggleRawArgs: () => void;
   onUpdate: (patch: Partial<ApprovalAlertRule>) => void;
-  onUpdateArg: (key: string, value: unknown) => void;
-  onRenameArg: (oldKey: string, newKey: string) => void;
-  onRemoveArg: (key: string) => void;
+  onEnvGateChange: (raw: string) => void;
+  onEnvGateBlur: () => void;
+  onUpdateGuidedArg: (key: string, value: unknown) => void;
+  onUpdateArgRow: (argId: string, patch: Partial<Pick<ArgRow, "key" | "value">>) => void;
+  onRemoveArgRow: (argId: string) => void;
   onAddArg: () => void;
-  onJsonDraft: (fieldKey: string, raw: string, parsedOk: boolean, parsedVal?: unknown) => void;
+  onJsonDraft: (argId: string, raw: string, parsedOk: boolean, parsedVal?: unknown) => void;
   onMove: (delta: -1 | 1) => void;
   onDuplicate: () => void;
   onRemove: () => void;
@@ -595,15 +757,17 @@ function RuleCard({
   onCopyVar: (token: string) => void;
 }) {
   const uid = useId();
+  const { rule, argRows } = item;
   const enabled = isRuleEnabled(rule);
   const audience = effectiveAudience(rule);
   const source = effectiveSource(rule);
   const cooldown = effectiveCooldown(rule);
-  const envBlocked = enabled && (rule.enabled_env?.length ?? 0) > 0 && !envGateSatisfied;
+  const envBlocked = enabled && effectiveEnvList.length > 0 && !envGateSatisfied;
   const structuredKind = hasStructuredEditor(rule.tool);
   const showStructured = structuredKind !== null && !rawArgs;
   const serverListId = `${uid}-servers`;
   const toolListId = `${uid}-tools`;
+  const envInputValue = envGateDraft ?? (rule.enabled_env ?? []).join(", ");
 
   return (
     <ConnPanel className="mb-0">
@@ -721,10 +885,10 @@ function RuleCard({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span>
                 {tCount(
-                  (rule.enabled_env ?? []).length,
+                  effectiveEnvList.length,
                   "This rule is gated off by an unset host environment variable: {1}. Clear the env gate to control it from this page.",
                   "This rule is gated off by unset host environment variables: {1}. Clear the env gate to control it from this page.",
-                  [(rule.enabled_env ?? []).length, (rule.enabled_env ?? []).join(", ")],
+                  [effectiveEnvList.length, effectiveEnvList.join(", ")],
                 )}
               </span>
               <Button
@@ -979,7 +1143,7 @@ function RuleCard({
                       value={String(rule.args?.to_email ?? "")}
                       readOnly={busy}
                       placeholder="{{.RecipientEmail}}"
-                      onChange={(e) => onUpdateArg("to_email", e.target.value)}
+                      onChange={(e) => onUpdateGuidedArg("to_email", e.target.value)}
                     />
                   </div>
                   <div>
@@ -990,7 +1154,7 @@ function RuleCard({
                       id={`${uid}-subject`}
                       value={String(rule.args?.subject ?? "")}
                       readOnly={busy}
-                      onChange={(e) => onUpdateArg("subject", e.target.value)}
+                      onChange={(e) => onUpdateGuidedArg("subject", e.target.value)}
                     />
                   </div>
                 </div>
@@ -1003,7 +1167,7 @@ function RuleCard({
                     rows={5}
                     value={String(rule.args?.content ?? "")}
                     readOnly={busy}
-                    onChange={(e) => onUpdateArg("content", e.target.value)}
+                    onChange={(e) => onUpdateGuidedArg("content", e.target.value)}
                   />
                 </div>
                 <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1016,7 +1180,7 @@ function RuleCard({
                       value={String(rule.args?.content_type ?? "text/plain")}
                       onChange={(e) => {
                         if (busy) return;
-                        onUpdateArg("content_type", e.target.value);
+                        onUpdateGuidedArg("content_type", e.target.value);
                       }}
                     >
                       <option value="text/plain" translate="no">
@@ -1033,7 +1197,7 @@ function RuleCard({
                       on={rule.args?.private !== false}
                       disabled={busy}
                       label={tr("Keep out of shared Outbox")}
-                      onToggle={() => onUpdateArg("private", rule.args?.private === false)}
+                      onToggle={() => onUpdateGuidedArg("private", rule.args?.private === false)}
                     />
                     <span className="text-[0.8rem] text-[var(--color-text-secondary)]">
                       {tr("Keep out of shared Outbox")}
@@ -1052,7 +1216,7 @@ function RuleCard({
                     value={String(rule.args?.channel_id ?? "")}
                     readOnly={busy}
                     placeholder={tr("e.g. C0123456789 or U0123456789")}
-                    onChange={(e) => onUpdateArg("channel_id", e.target.value)}
+                    onChange={(e) => onUpdateGuidedArg("channel_id", e.target.value)}
                   />
                   <p className={FIELD_HELP}>
                     {tr("Enter a Slack channel ID (starting with C) or a user ID (starting with U) for a direct message.")}
@@ -1067,36 +1231,38 @@ function RuleCard({
                     rows={4}
                     value={String(rule.args?.message ?? "")}
                     readOnly={busy}
-                    onChange={(e) => onUpdateArg("message", e.target.value)}
+                    onChange={(e) => onUpdateGuidedArg("message", e.target.value)}
                   />
                 </div>
               </div>
             ) : (
               <div className="grid gap-2.5">
-                {Object.entries(rule.args ?? {}).map(([argKey, argVal], argIdx) => {
-                  const kind = argValueKind(argVal);
-                  const fieldKey = `${index}:${argKey}`;
+                {argRows.map((row) => {
+                  const kind = argValueKind(row.value);
+                  const fieldKey = `${item.id}:${row.id}`;
                   const jsonErr = jsonErrors[fieldKey];
                   const jsonText =
                     jsonDrafts[fieldKey] ??
-                    (kind === "json" ? JSON.stringify(argVal, null, 2) : "");
+                    (kind === "json" ? JSON.stringify(row.value, null, 2) : "");
                   return (
                     <div
-                      key={`${argIdx}-${argKey}`}
+                      key={row.id}
                       className="grid grid-cols-1 gap-2 rounded-md border border-[var(--color-border-subtle)] p-2.5 md:grid-cols-[12rem_9rem_1fr_auto]"
                     >
                       <Input
                         aria-label={tr("Argument name")}
-                        value={argKey}
+                        value={row.key}
                         readOnly={busy}
-                        onChange={(e) => onRenameArg(argKey, e.target.value)}
+                        onChange={(e) => onUpdateArgRow(row.id, { key: e.target.value })}
                       />
                       <NativeSelect
                         aria-label={tr("Argument type")}
                         value={kind}
                         onChange={(e) => {
                           if (busy) return;
-                          onUpdateArg(argKey, defaultValueForKind(e.target.value as ArgValueKind));
+                          onUpdateArgRow(row.id, {
+                            value: defaultValueForKind(e.target.value as ArgValueKind),
+                          });
                         }}
                       >
                         {(Object.keys(ARG_KIND_LABELS) as ArgValueKind[]).map((k) => (
@@ -1110,24 +1276,24 @@ function RuleCard({
                           <div className="flex h-10 items-center gap-2">
                             <SetSwitch
                               small
-                              on={Boolean(argVal)}
+                              on={Boolean(row.value)}
                               disabled={busy}
-                              label={tr("Toggle {0}", [argKey])}
-                              onToggle={() => onUpdateArg(argKey, !argVal)}
+                              label={tr("Toggle {0}", [row.key])}
+                              onToggle={() => onUpdateArgRow(row.id, { value: !row.value })}
                             />
                             <span className="text-[0.8rem] text-[var(--color-text-secondary)]">
-                              {argVal ? tr("True") : tr("False")}
+                              {row.value ? tr("True") : tr("False")}
                             </span>
                           </div>
                         ) : kind === "number" ? (
                           <Input
                             aria-label={tr("Argument value")}
                             type="number"
-                            value={String(argVal)}
+                            value={String(row.value)}
                             readOnly={busy}
                             onChange={(e) => {
                               const n = Number(e.target.value);
-                              onUpdateArg(argKey, Number.isFinite(n) ? n : 0);
+                              onUpdateArgRow(row.id, { value: Number.isFinite(n) ? n : 0 });
                             }}
                           />
                         ) : kind === "json" ? (
@@ -1141,9 +1307,9 @@ function RuleCard({
                                 const raw = e.target.value;
                                 try {
                                   const parsed = JSON.parse(raw) as unknown;
-                                  onJsonDraft(fieldKey, raw, true, parsed);
+                                  onJsonDraft(row.id, raw, true, parsed);
                                 } catch {
-                                  onJsonDraft(fieldKey, raw, false);
+                                  onJsonDraft(row.id, raw, false);
                                 }
                               }}
                             />
@@ -1156,10 +1322,10 @@ function RuleCard({
                         ) : (
                           <Textarea
                             aria-label={tr("Argument value")}
-                            rows={String(argVal).includes("\n") ? 3 : 1}
-                            value={String(argVal)}
+                            rows={String(row.value).includes("\n") ? 3 : 1}
+                            value={String(row.value)}
                             readOnly={busy}
-                            onChange={(e) => onUpdateArg(argKey, e.target.value)}
+                            onChange={(e) => onUpdateArgRow(row.id, { value: e.target.value })}
                           />
                         )}
                       </div>
@@ -1167,7 +1333,7 @@ function RuleCard({
                         size="sm"
                         variant="ghost"
                         disabled={busy}
-                        onClick={() => onRemoveArg(argKey)}
+                        onClick={() => onRemoveArgRow(row.id)}
                       >
                         {tr("Remove")}
                       </Button>
@@ -1218,17 +1384,11 @@ function RuleCard({
               </label>
               <Input
                 id={`${uid}-env`}
-                value={(rule.enabled_env ?? []).join(", ")}
+                value={envInputValue}
                 readOnly={busy}
                 placeholder={tr("Leave blank to control this rule only from this page")}
-                onChange={(e) =>
-                  onUpdate({
-                    enabled_env: e.target.value
-                      .split(",")
-                      .map((v) => v.trim())
-                      .filter(Boolean),
-                  })
-                }
+                onChange={(e) => onEnvGateChange(e.target.value)}
+                onBlur={onEnvGateBlur}
               />
               <p className={FIELD_HELP}>
                 {tr(

@@ -7511,5 +7511,8 @@
   "True": "Verdadeiro",
   "Untitled rule": "Regra sem título",
   "Use guided fields": "Usar campos guiados",
-  "Using bundle defaults": "Usando padrões do pacote"
+  "Using bundle defaults": "Usando padrões do pacote",
+  "Couldn't save your approval alert preference.": "Não foi possível salvar sua preferência de alertas de aprovação.",
+  "Receive alerts from {0}": "Receber alertas de {0}",
+  "Receive email, Slack, or other workspace alerts when a chat is waiting for your approval. Turn off to mute all approval alerts for you.": "Receba alertas por e-mail, Slack ou outros canais do espaço de trabalho quando um chat aguardar sua aprovação. Desative para silenciar todos os alertas de aprovação para você."
 }

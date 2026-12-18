@@ -302,3 +302,58 @@ func TestAdminApprovalAlerts_TestEndpoint(t *testing.T) {
 	}
 	_ = time.Second
 }
+
+func TestUserApprovalAlertPrefs_APIAndDispatchMute(t *testing.T) {
+	t.Parallel()
+
+	s, h, broker := approvalAlertsFixture(t)
+
+	// 1. Member GET returns active rules (email-owner only, since slack-channel env gate is unset).
+	gw := do(t, h, http.MethodGet, "/approval-alert-prefs", nil, "user@x.com")
+	if gw.Code != http.StatusOK {
+		t.Fatalf("GET /approval-alert-prefs: %d %s", gw.Code, gw.Body.String())
+	}
+	var prefs userApprovalAlertPrefsResponse
+	if err := json.Unmarshal(gw.Body.Bytes(), &prefs); err != nil {
+		t.Fatalf("decode GET: %v", err)
+	}
+	if prefs.Muted || len(prefs.MutedRules) != 0 {
+		t.Fatalf("expected unmuted default, got %+v", prefs)
+	}
+	if len(prefs.Rules) != 1 || prefs.Rules[0].Name != "email-owner" {
+		t.Fatalf("expected 1 active rule (email-owner), got %+v", prefs.Rules)
+	}
+
+	// 2. Member mutes email-owner specifically; their approval does not fire email-owner.
+	pw := do(t, h, http.MethodPut, "/approval-alert-prefs", map[string]any{
+		"muted":       false,
+		"muted_rules": []string{"email-owner"},
+	}, "user@x.com")
+	if pw.Code != http.StatusOK {
+		t.Fatalf("PUT /approval-alert-prefs: %d %s", pw.Code, pw.Body.String())
+	}
+	s.fireApprovalAlerts(&store.Approval{
+		ID:             "ap-muted",
+		ConversationID: "conv-muted",
+		UserEmail:      "user@x.com",
+		ToolName:       "mcp_pubmatic_update_deal",
+		MCPServer:      "pubmatic",
+	}, "user@x.com", "Muted chat")
+	s.DrainTurns(context.Background())
+	if len(broker.snapshot()) != 0 {
+		t.Fatalf("expected muted user to receive 0 alerts, got %d", len(broker.snapshot()))
+	}
+
+	// 3. Another user (boss@x.com) is unaffected and still receives email-owner.
+	s.fireApprovalAlerts(&store.Approval{
+		ID:             "ap-unmuted",
+		ConversationID: "conv-unmuted",
+		UserEmail:      "boss@x.com",
+		ToolName:       "mcp_pubmatic_update_deal",
+		MCPServer:      "pubmatic",
+	}, "boss@x.com", "Boss chat")
+	s.DrainTurns(context.Background())
+	if len(broker.snapshot()) != 1 {
+		t.Fatalf("expected unmuted user to receive 1 alert, got %d", len(broker.snapshot()))
+	}
+}

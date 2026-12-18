@@ -149,6 +149,17 @@ Admin HTTP endpoints (all admin-gated behind `adminMiddleware`):
 | `DELETE /api/admin/approval-alerts` | Remove the workspace override and revert to `manifest.yaml`. |
 | `POST /api/admin/approval-alerts/test` | Fire one synthetic test alert to the calling admin bypassing cooldown. |
 
+## Individual user opt-out
+
+Any signed-in user can mute all approval alerts — or mute individual active
+rules (for example, turning off a noisy shared Slack channel or email alerts
+while keeping another channel on) — under **Settings → General → Approval
+alerts** (`GET/PUT /api/approval-alert-prefs`, persisted in
+`chat.user_approval_alert_prefs`). Muting applies only to that user: in
+Multiplayer chats other participants still receive alerts, and skipping a muted
+rule does not consume cooldown or trigger `stop_on_success` so fallback rules
+continue to work when only one rule is muted.
+
 ## Honest scope
 
 - Cooldown state is held in process memory (per Fleet instance) and resets on

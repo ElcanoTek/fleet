@@ -1205,6 +1205,10 @@ func (s *Store) deleteUser(ctx context.Context, email, expectedID string, accoun
 		`DELETE FROM chat.sidebar_layouts WHERE user_email = $1`, email); err != nil {
 		return fmt.Errorf("delete sidebar layout: %w", err)
 	}
+	if _, err := tx.ExecContext(ctx,
+		`DELETE FROM chat.user_approval_alert_prefs WHERE user_email = $1`, email); err != nil {
+		return fmt.Errorf("delete approval alert prefs: %w", err)
+	}
 	// Per-project UI state (migration 070) goes with the users row below via
 	// its ON DELETE CASCADE — in other people's projects too.
 	//
