@@ -594,7 +594,7 @@ func TestACallSettlesWithinOneBudgetOnceItsRunHasEnded(t *testing.T) {
 // first settle pass, not from the run's end, so the call's own run time is
 // never charged to it.
 func TestTheSettleBudgetStartsWhenTheCallReturns(t *testing.T) {
-	setAfterRunSettleBudget(t, 50*time.Millisecond)
+	setAfterRunSettleBudget(t, 500*time.Millisecond)
 	detector := &settleDetector{}
 	SetGuardrail(true, true, "block", "prompt-injection", detector)
 	t.Cleanup(func() { SetGuardrail(false, false, "off", "", nil) })

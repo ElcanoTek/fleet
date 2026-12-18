@@ -186,10 +186,11 @@ func (e *hookEngine) preToolUse(ctx context.Context, toolName, callID, rawInput 
 // it ran: they run on settleContext, so an audit hook sees every call that
 // ran. Each hook keeps its own bound, its timeout plus hookTimeoutGrace
 // (invoke); once the run has ended they also share what is left of
-// afterRunSettleBudget. A hook cannot run when the run's end killed the call's
-// own sandbox command: the sandbox is poisoned and starts no replacement for a
-// run that is over, so the hook fails at once as an exec error. A call that
-// was not run gets no post_tool_use hook (refuseAfterRunEnded).
+// afterRunSettleBudget. A hook cannot run when the run's end killed a command
+// running in the run's sandbox (the call's own, or another call's or hook's):
+// the sandbox is poisoned and starts no replacement for a run that is over,
+// so the hook fails at once as an exec error. A call that was not run gets no
+// post_tool_use hook (refuseAfterRunEnded).
 func (e *hookEngine) postToolUse(ctx context.Context, toolName, callID, rawInput, result string, isError bool) string {
 	if e == nil {
 		return ""

@@ -64,9 +64,11 @@ A call that was already running when its run ended has run, so its
 5 s grace), on a context the run's end does not cancel; together with the
 rest of the call's settling they then get 10 s at most. An audit built on
 these hooks sees every call that ran, with one exception: when the Stop
-killed the call's own sandbox command (a `bash` or `run_python` call), the
+killed a command running in the run's sandbox (the call's own `bash`,
+`run_python` or file operation, or another call's, or another hook's), the
 sandbox is retired and fleet starts no new one for a run that has ended, so
-the hooks fail at once and their `hook.decision` events read as exec errors.
+the hooks of every call still settling fail at once and their
+`hook.decision` events read as exec errors.
 Before, their sandbox exec failed at once for every such call, and the
 `hook.decision` event read as a timeout. See
 [AGENT-RUNTIME.md](AGENT-RUNTIME.md#a-call-that-was-running-keeps-its-result).

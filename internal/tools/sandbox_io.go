@@ -147,8 +147,13 @@ func sandboxStreamWrite(ctx context.Context, sb *sandbox.Sandbox, resolvedDir, v
 	started := false
 	fail := func(err error) (streamTarget, int64, string, error) {
 		if started {
-			// Best effort on a fresh context: the caller's may be what failed.
-			_, _ = sb.RunFileOp(context.WithoutCancel(ctx), sandbox.FileOpRequest{Op: sandbox.FileOpStream, Path: partial, Root: root, Abort: true})
+			// Best effort on a context the caller's end does not cancel: the
+			// caller's may be what failed. It still records the run the
+			// download is for, so when the run's end poisoned the sandbox no
+			// replacement is started for it (sandbox.WithRunContext); the
+			// partial file is then swept by a later streamed write.
+			_, _ = sb.RunFileOp(sandbox.WithRunContext(context.WithoutCancel(ctx), ctx),
+				sandbox.FileOpRequest{Op: sandbox.FileOpStream, Path: partial, Root: root, Abort: true})
 		}
 		return streamTarget{}, 0, "", err
 	}

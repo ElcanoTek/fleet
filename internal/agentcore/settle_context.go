@@ -78,12 +78,14 @@ var afterRunSettleBudget = 2 * guardrail.CheckTimeout
 // already waits for the call: fantasy returns only once every call of the
 // step has its result.
 //
-// Nothing new for a run that is over. The Stop kills a sandbox command the
-// call was running, which poisons the sandbox (#796). On the run's context a
-// poisoned sandbox starts no replacement container, and a detached context
-// alone would let it start one. sandbox.WithRunContext tells it the run has
-// ended, so a post_tool_use hook or a staging then fails at once (ErrPoisoned):
-// the hook reads as an exec error, and the envelope has no artifact.
+// Nothing new for a run that is over. A Stop that kills any command running
+// in the run's sandbox (the call's own bash, run_python or file op, or another
+// call's or hook's) poisons the sandbox (#796) for every call still settling.
+// On the run's context a poisoned sandbox starts no replacement container,
+// and a detached context alone would let it start one. sandbox.WithRunContext
+// tells it the run has ended, so a post_tool_use hook or a staging then fails
+// at once (ErrPoisoned): the hook reads as an exec error, and the envelope
+// has no artifact.
 //
 // What it does not change. Every result is still screened, and a detector that
 // fails on its own (an error, or its time limit) still blocks the text in block

@@ -1326,15 +1326,22 @@ What did not change:
   error or by running past its limit, still blocks the text in `block` mode
   and lets it through in `observe` mode. Only the run's end is no longer read
   as a detector failure.
-- **No new sandbox for a run that is over.** A Stop that kills the call's own
-  sandbox command (`bash`, `run_python`) poisons the sandbox (#796). Within a
-  run, a poisoned sandbox is replaced by a fresh one for the next call, but
-  never for a run that has ended: the settle context tells the sandbox which
-  run the work is for (`sandbox.WithRunContext`), and `backend` refuses then,
-  as it does for a caller whose own context is done. So after such a Stop the
-  call's `post_tool_use` hooks fail at once (their `hook.decision` events read
-  as exec errors), and an over-limit result keeps the envelope without an
-  artifact.
+- **No new sandbox for a run that is over.** A Stop that kills a command
+  running in the run's sandbox poisons the sandbox (#796): the call's own
+  `bash`, `run_python` or file operation, a `download_url`'s streamed write,
+  or another call's or hook's command (a call of a tool not marked parallel
+  can run while parallel ones still do). Within a run, a poisoned sandbox is
+  replaced by a fresh one for the next call, but never for a run that has
+  ended: the settle context tells the sandbox which run the work is for
+  (`sandbox.WithRunContext`), and `backend` refuses then, as it does for a
+  caller whose own context is done. So after such a Stop every call still
+  settling has its `post_tool_use` hooks fail at once (their `hook.decision`
+  events read as exec errors), and an over-limit result keeps the envelope
+  without an artifact. A `download_url` whose stream failed aborts its
+  partial file the same way (a later streamed write sweeps it), and
+  `TestNoDetachedContextReachesTheSandboxWithoutItsRun`
+  (`internal/sandbox`) refuses a detached context handed to the sandbox
+  without its run.
 - The gates before a call (`pre_tool_use`, the policy, the journal intent)
   still run on the run's context, and a call whose run ends before or while
   they run is not run (above).

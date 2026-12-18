@@ -246,7 +246,8 @@ func TestSandbox_ReplacementFailsClosed(t *testing.T) {
 	})
 
 	// A call's result is settled (its post_tool_use hooks, the staging of an
-	// over-limit output) on a context detached from the run's cancellation.
+	// over-limit output) on a context detached from the run's cancellation,
+	// and a download_url whose stream failed aborts its partial file on one.
 	// When the run's end poisoned the sandbox, that context is live, but the
 	// run it works for is over: no container is started for it.
 	t.Run("the run its caller works for has ended", func(t *testing.T) {
@@ -272,6 +273,10 @@ func TestSandbox_ReplacementFailsClosed(t *testing.T) {
 		}
 		if _, err := sb.RunFileOp(settle, FileOpRequest{Op: FileOpWrite, Path: "/workspace/conv/out.txt", Root: "/workspace/conv"}); !errors.Is(err, ErrPoisoned) {
 			t.Errorf("RunFileOp = %v, want ErrPoisoned", err)
+		}
+		abort := FileOpRequest{Op: FileOpStream, Path: "/workspace/conv/.partial", Root: "/workspace/conv", Abort: true}
+		if _, err := sb.RunFileOp(settle, abort); !errors.Is(err, ErrPoisoned) {
+			t.Errorf("stream abort = %v, want ErrPoisoned", err)
 		}
 		if builds != 0 {
 			t.Errorf("%d replacement(s) started for a run that has ended, want none", builds)
