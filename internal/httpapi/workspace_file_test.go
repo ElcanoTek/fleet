@@ -738,7 +738,7 @@ func TestPrivateDirCopyAcrossVolumesLogsWhatItLeavesOut(t *testing.T) {
 	must(err)
 	defer dst.Close()
 
-	must(movePrivateDirIfPresent(src, uploadsDir, dst, uploadsDir))
+	must(movePrivateDirIfPresent(context.Background(), src, uploadsDir, dst, uploadsDir))
 	if got := linkTreeSnapshot(t, filepath.Join(dstDir, uploadsDir)); got != strings.Join(want, "\n") {
 		t.Fatalf("the copied tree differs:\n%s\nwant\n%s", got, strings.Join(want, "\n"))
 	}
@@ -899,7 +899,7 @@ func TestPrivateDirCopyAcrossVolumesKeepsHoles(t *testing.T) {
 	must(err)
 	defer dst.Close()
 
-	must(movePrivateDirIfPresent(src, uploadsDir, dst, uploadsDir))
+	must(movePrivateDirIfPresent(context.Background(), src, uploadsDir, dst, uploadsDir))
 	got := filepath.Join(dstDir, uploadsDir, "sparse.bin")
 	info, err := os.Stat(got)
 	must(err)
@@ -974,7 +974,7 @@ func TestPrivateDirCopyAcrossVolumesReadsUnreadableEntries(t *testing.T) {
 	must(err)
 	defer dst.Close()
 
-	must(movePrivateDirIfPresent(src, uploadsDir, dst, uploadsDir))
+	must(movePrivateDirIfPresent(context.Background(), src, uploadsDir, dst, uploadsDir))
 	if _, err := os.Lstat(tree); !os.IsNotExist(err) {
 		t.Fatalf("the source tree was kept after the move: %v", err)
 	}
@@ -1059,7 +1059,7 @@ func TestPrivateMoveClearsReadOnlyLeftovers(t *testing.T) {
 	must(err)
 	defer dst.Close()
 
-	must(movePrivateDirIfPresent(src, uploadsDir, dst, uploadsDir))
+	must(movePrivateDirIfPresent(context.Background(), src, uploadsDir, dst, uploadsDir))
 	if b, err := os.ReadFile(filepath.Join(dstDir, uploadsDir, "a.txt")); err != nil || string(b) != "a" {
 		t.Fatalf("the moved file = %q, %v", b, err)
 	}

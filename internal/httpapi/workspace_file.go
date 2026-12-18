@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"log/slog"
 	"mime"
 	"net/http"
 	"os"
@@ -22,6 +21,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/ElcanoTek/fleet/internal/accountdelete"
+	"github.com/ElcanoTek/fleet/internal/logging"
 	"github.com/ElcanoTek/fleet/internal/pgtext"
 	"github.com/ElcanoTek/fleet/internal/safe"
 	"github.com/ElcanoTek/fleet/internal/store"
@@ -778,7 +778,7 @@ func (s *Server) activateLockedPrivateWorkspace(conv *store.Conversation, user s
 	}
 	s.setParticipantWorkspaceActive(conv.ID, user, unlock)
 	for _, dirName := range privateWorkspaceDirs {
-		if err := movePrivateDirIfPresent(ws.Root, dirName, ownerStash, dirName); err != nil {
+		if err := movePrivateDirIfPresent(context.Background(), ws.Root, dirName, ownerStash, dirName); err != nil {
 			_ = rollbackOwnerStash(ws.Root, stash)
 			s.clearParticipantWorkspaceActive(conv.ID)
 			return fmt.Errorf("stash owner %s: %w", dirName, err)
@@ -892,7 +892,7 @@ func restoreParticipantAttachments(ws, stash *os.Root, participantEmail string) 
 		return err
 	}
 	defer part.Close()
-	return movePrivateDirIfPresent(part, uploadsDir, ws, uploadsDir)
+	return movePrivateDirIfPresent(context.Background(), part, uploadsDir, ws, uploadsDir)
 }
 
 // restoreParticipantWorkspaceToOwner ends a participant's swap: their user
@@ -914,7 +914,7 @@ func restoreParticipantWorkspaceToOwner(ws, stash *os.Root, participantEmail str
 		if err != nil {
 			return err
 		}
-		err = movePrivateDirIfPresent(ws, uploadsDir, part, uploadsDir)
+		err = movePrivateDirIfPresent(context.Background(), ws, uploadsDir, part, uploadsDir)
 		_ = part.Close()
 		if err != nil {
 			return err
@@ -970,7 +970,7 @@ func rollbackOwnerStash(ws, stash *os.Root) error {
 			} else if !os.IsNotExist(err) {
 				continue // something else there (or a failed check): the stashed one stays
 			}
-			if err := movePrivateDirIfPresent(ownerStash, dirName, ws, dirName); err != nil {
+			if err := movePrivateDirIfPresent(context.Background(), ownerStash, dirName, ws, dirName); err != nil {
 				return err
 			}
 		}
@@ -1014,7 +1014,7 @@ func openStashDirIfPresent(stash *os.Root, name string) (*os.Root, error) {
 // the sandbox planted) is removed, never followed or moved. What an earlier
 // move left in either directory (clearMoveLeftovers) goes first; the move
 // itself is moveEntryBetween's.
-func movePrivateDirIfPresent(src *os.Root, srcName string, dst *os.Root, dstName string) error {
+func movePrivateDirIfPresent(ctx context.Context, src *os.Root, srcName string, dst *os.Root, dstName string) error {
 	if err := clearMoveLeftovers(src); err != nil {
 		return err
 	}
@@ -1034,7 +1034,7 @@ func movePrivateDirIfPresent(src *os.Root, srcName string, dst *os.Root, dstName
 	if err := removePrivateTree(dst, dstName); err != nil {
 		return err
 	}
-	return moveEntryBetween(src, srcName, info, dst, dstName)
+	return moveEntryBetween(ctx, src, srcName, info, dst, dstName)
 }
 
 // moveTempPrefix begins the name a move across filesystems gives what it has
@@ -1164,7 +1164,7 @@ func clearMoveLeftovers(root *os.Root) error {
 // under a fresh moveTempPrefix name in dst and renamed into place, and the
 // source is then renamed aside, to another such name, and removed
 // (removeMovedSource).
-func moveEntryBetween(src *os.Root, srcName string, info fs.FileInfo, dst *os.Root, dstName string) error {
+func moveEntryBetween(ctx context.Context, src *os.Root, srcName string, info fs.FileInfo, dst *os.Root, dstName string) error {
 	var err error
 	if info.IsDir() {
 		err = renameDirBetween(src, srcName, info, dst, dstName)
@@ -1178,7 +1178,7 @@ func moveEntryBetween(src *os.Root, srcName string, info fs.FileInfo, dst *os.Ro
 	if err != nil {
 		return err
 	}
-	if err := copyEntryBetween(src, srcName, dst, tmp); err != nil {
+	if err := copyEntryBetween(ctx, src, srcName, dst, tmp); err != nil {
 		// The copy makes tmp with Mkdir, O_EXCL or symlinkat, each of which
 		// refuses a name already there, and everything below tmp is new. So
 		// EEXIST means tmp was taken: it is not this copy's, and stays. (A
@@ -1238,7 +1238,7 @@ func renameNoReplace(src *os.Root, srcName string, dst *os.Root, dstName string)
 	}
 	defer df.Close()
 	err = renameatNoReplace(int(sf.Fd()), srcName, int(df.Fd()), dstName)
-	if !errors.Is(err, errNoReplaceUnsupported) {
+	if !errors.Is(err, errors.ErrUnsupported) {
 		return err
 	}
 	if _, err := dst.Lstat(dstName); err == nil {
@@ -1249,13 +1249,10 @@ func renameNoReplace(src *os.Root, srcName string, dst *os.Root, dstName string)
 	return unix.Renameat(int(sf.Fd()), srcName, int(df.Fd()), dstName)
 }
 
-// errNoReplaceUnsupported is what renameatNoReplace returns when the platform
-// or the filesystem has no rename that refuses to replace.
-var errNoReplaceUnsupported = errors.New("rename without replace is not supported here")
-
 // renameatNoReplace is the platform's rename that refuses to replace
-// (renameatNoReplaceSys); a test replaces it to run the check made where
-// there is none.
+// (renameatNoReplaceSys), which answers errors.ErrUnsupported where the
+// platform or the filesystem has none; a test replaces it to run the check
+// made then.
 var renameatNoReplace = renameatNoReplaceSys
 
 // modeBits are the bits chmod sets: permissions, setuid, setgid and sticky.
@@ -1357,14 +1354,14 @@ var chmodForCopy = func(dir *os.Root, name string, mode fs.FileMode) error {
 // copyEntryBetween copies srcName inside src — a regular file, a directory
 // tree or a symbolic link — to dstName inside dst (copyFileBetween,
 // copyDirBetween, copyLinkBetween). Anything else is refused.
-func copyEntryBetween(src *os.Root, srcName string, dst *os.Root, dstName string) error {
+func copyEntryBetween(ctx context.Context, src *os.Root, srcName string, dst *os.Root, dstName string) error {
 	info, err := src.Lstat(srcName)
 	if err != nil {
 		return err
 	}
 	switch {
 	case info.IsDir():
-		return copyDirBetween(src, srcName, dst, dstName)
+		return copyDirBetween(ctx, src, srcName, dst, dstName)
 	case info.Mode().IsRegular():
 		return copyFileBetween(src, srcName, dst, dstName)
 	case info.Mode()&fs.ModeSymlink != 0:
@@ -1477,7 +1474,7 @@ func copyFileData(out, in *os.File, size int64) error {
 // parent with no link followed (tools.WalkNoFollow, which also walks names
 // that are not UTF-8), and each file is opened with no link followed. A FIFO,
 // socket or device node is left out, and one warning counts and names them.
-func copyDirBetween(src *os.Root, srcName string, dst *os.Root, dstName string) error {
+func copyDirBetween(ctx context.Context, src *os.Root, srcName string, dst *os.Root, dstName string) error {
 	top, err := src.Lstat(srcName)
 	if err != nil {
 		return err
@@ -1516,7 +1513,7 @@ func copyDirBetween(src *os.Root, srcName string, dst *os.Root, dstName string) 
 	}
 	if len(c.leftOut) > 0 {
 		shown := c.leftOut[:min(len(c.leftOut), 5)]
-		slog.Warn("workspace: FIFOs, sockets or device nodes were left out of a private directory copied across filesystems",
+		logging.From(ctx).Warn("workspace: FIFOs, sockets or device nodes were left out of a private directory copied across filesystems",
 			"dir", safe.LogSafe(filepath.Clean(from.Name())), "count", len(c.leftOut), "names", safe.LogSafe(strings.Join(shown, ", ")))
 	}
 	// Each directory gets its bits once everything in it is written, the

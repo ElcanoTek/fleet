@@ -462,7 +462,7 @@ func TestNoFollowWalksHandleNonUTF8Names(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer dst.Close()
-		if err := copyDirBetween(src, uploadsDir, dst, "copy"); err != nil {
+		if err := copyDirBetween(context.Background(), src, uploadsDir, dst, "copy"); err != nil {
 			t.Fatalf("copyDirBetween: %v", err)
 		}
 		if b, err := os.ReadFile(filepath.Join(dstDir, "copy", odd, "f.txt")); err != nil || string(b) != "12345" {
@@ -493,7 +493,7 @@ func TestNoFollowWalksHandleNonUTF8Names(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer dst.Close()
-		if err := copyDirBetween(src, uploadsDir, dst, "copy"); err != nil {
+		if err := copyDirBetween(context.Background(), src, uploadsDir, dst, "copy"); err != nil {
 			t.Fatalf("a directory its owner cannot read was not copied: %v", err)
 		}
 		for _, dir := range []string{locked, filepath.Join(dstDir, "copy", "locked")} {

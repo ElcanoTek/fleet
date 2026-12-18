@@ -59,9 +59,9 @@ func TestPrivateMoveLeavesTheSourceWhenTheRenameFailsOtherwise(t *testing.T) {
 		name string
 		run  func(name string) error
 	}{
-		{"the swap's move", uploadsDir, func(name string) error { return movePrivateDirIfPresent(src, name, dst, name) }},
-		{"the transfer's move of a directory", uploadsDir, func(name string) error { return moveAcrossVolumes(src, name, dst, name) }},
-		{"the transfer's move of a file", "f.csv", func(name string) error { return moveAcrossVolumes(src, name, dst, name) }},
+		{"the swap's move", uploadsDir, func(name string) error { return movePrivateDirIfPresent(context.Background(), src, name, dst, name) }},
+		{"the transfer's move of a directory", uploadsDir, func(name string) error { return moveAcrossVolumes(context.Background(), src, name, dst, name) }},
+		{"the transfer's move of a file", "f.csv", func(name string) error { return moveAcrossVolumes(context.Background(), src, name, dst, name) }},
 	} {
 		if err := move.run(move.name); !errors.Is(err, syscall.EACCES) {
 			t.Fatalf("%s: err = %v, want the rename's EACCES", move.what, err)
@@ -96,7 +96,7 @@ func TestMoveNeverReplacesAnEntryAtTheDestination(t *testing.T) {
 			moveRename = func(*os.Root, string, *os.Root, string) error { return syscall.EXDEV }
 		}
 		if c.noNoReplace {
-			renameatNoReplace = func(int, string, int, string) error { return errNoReplaceUnsupported }
+			renameatNoReplace = func(int, string, int, string) error { return errors.ErrUnsupported }
 		}
 		srcDir, dstDir := t.TempDir(), t.TempDir()
 		must := func(err error) {
@@ -113,7 +113,7 @@ func TestMoveNeverReplacesAnEntryAtTheDestination(t *testing.T) {
 		srcBefore, dstBefore := linkTreeSnapshot(t, srcDir), linkTreeSnapshot(t, dstDir)
 		src, dst := openMoveRoots(t, srcDir, dstDir)
 		for _, name := range []string{"d", "a.csv"} {
-			if err := moveAcrossVolumes(src, name, dst, name); !errors.Is(err, fs.ErrExist) {
+			if err := moveAcrossVolumes(context.Background(), src, name, dst, name); !errors.Is(err, fs.ErrExist) {
 				t.Errorf("%+v: moving %s over an entry: err = %v, want EEXIST", c, name, err)
 			}
 		}
@@ -149,7 +149,7 @@ func TestMoveLeavesAnEntryAtItsTempNameAlone(t *testing.T) {
 	srcBefore, dstBefore := linkTreeSnapshot(t, srcDir), linkTreeSnapshot(t, dstDir)
 	src, dst := openMoveRoots(t, srcDir, dstDir)
 	for _, name := range []string{"d", "a.csv"} {
-		if err := moveAcrossVolumes(src, name, dst, name); !errors.Is(err, fs.ErrExist) {
+		if err := moveAcrossVolumes(context.Background(), src, name, dst, name); !errors.Is(err, fs.ErrExist) {
 			t.Errorf("moving %s: err = %v, want EEXIST", name, err)
 		}
 	}
@@ -190,7 +190,7 @@ func TestPrivateDirCopyFailsWhenADirectoryCannotBeOpened(t *testing.T) {
 	must(os.Chmod(locked, 0o000))
 	src, dst := openMoveRoots(t, srcDir, dstDir)
 
-	if err := movePrivateDirIfPresent(src, uploadsDir, dst, uploadsDir); err == nil {
+	if err := movePrivateDirIfPresent(context.Background(), src, uploadsDir, dst, uploadsDir); err == nil {
 		t.Fatal("a directory the copy could not open was left out, and the move went on")
 	}
 	if _, err := os.Lstat(filepath.Join(dstDir, uploadsDir)); !os.IsNotExist(err) {
@@ -246,7 +246,7 @@ func TestPrivateDirCopyPutsTheSourceBitsBackWhenItFails(t *testing.T) {
 	must(os.Chmod(tree, 0o300))
 	src, dst := openMoveRoots(t, srcDir, dstDir)
 
-	if err := movePrivateDirIfPresent(src, uploadsDir, dst, uploadsDir); err == nil {
+	if err := movePrivateDirIfPresent(context.Background(), src, uploadsDir, dst, uploadsDir); err == nil {
 		t.Fatal("the move went on past a chmod that failed")
 	}
 	if _, err := os.Lstat(filepath.Join(dstDir, uploadsDir)); !os.IsNotExist(err) {
@@ -307,7 +307,7 @@ func TestPrivateFileCopyTakesTheSizeOfTheFileItOpens(t *testing.T) {
 	must(os.Chmod(name, 0o200))
 	src, dst := openMoveRoots(t, srcDir, dstDir)
 
-	must(movePrivateDirIfPresent(src, uploadsDir, dst, uploadsDir))
+	must(movePrivateDirIfPresent(context.Background(), src, uploadsDir, dst, uploadsDir))
 	got := filepath.Join(dstDir, uploadsDir, "f.bin")
 	if info, err := os.Lstat(got); err != nil || info.Mode().Perm() != 0o200 {
 		t.Fatalf("the copy: %v %v, want mode 0200", info, err)

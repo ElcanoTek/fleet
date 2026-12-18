@@ -262,7 +262,7 @@ func (s *Server) promoteParticipantAttachments(ctx context.Context, convID, newO
 		if _, err := dst.Lstat(e.Name()); err == nil {
 			continue
 		}
-		if err := moveAcrossVolumes(src, e.Name(), dst, e.Name()); err != nil {
+		if err := moveAcrossVolumes(ctx, src, e.Name(), dst, e.Name()); err != nil {
 			warn("conversations: transfer could not move an attachment of the new owner", err)
 		}
 	}
@@ -293,12 +293,12 @@ func openRealSubdir(parent *os.Root, name string) (*os.Root, error) {
 // of its own (moveTempPrefix), with what the rename would have kept, renamed
 // into place there, and only then removed from src, by way of one rename
 // aside, so neither name ever holds a partial tree (moveEntryBetween).
-func moveAcrossVolumes(src *os.Root, srcName string, dst *os.Root, dstName string) error {
+func moveAcrossVolumes(ctx context.Context, src *os.Root, srcName string, dst *os.Root, dstName string) error {
 	info, err := src.Lstat(srcName)
 	if err != nil {
 		return err
 	}
-	return moveEntryBetween(src, srcName, info, dst, dstName)
+	return moveEntryBetween(ctx, src, srcName, info, dst, dstName)
 }
 
 // recoverWorkspaceForTransfer finishes a participant workspace swap that a
