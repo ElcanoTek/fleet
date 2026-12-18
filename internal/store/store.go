@@ -239,7 +239,11 @@ type Conversation struct {
 	// patrol or timer, which exempts it from the retention sweep. Set only on
 	// the owner's own listing (ListFiltered), so the rail can tell a
 	// temporary chat from one a schedule keeps; never stored.
-	HasSchedule             bool     `json:"has_schedule,omitempty"`
+	HasSchedule bool `json:"has_schedule,omitempty"`
+	// PendingApprovalCount is the number of non-expired pending approval cards
+	// awaiting the signed-in user's decision in this conversation, populated on
+	// list responses so the sidebar can badge and filter chats needing approval.
+	PendingApprovalCount    int      `json:"pending_approval_count,omitempty"`
 	MultiplayerParticipants []string `json:"multiplayer_participants,omitempty"`
 	MultiplayerExcluded     []string `json:"multiplayer_excluded,omitempty"`
 	// ParticipantOptionalMCPServers preserves the conversation's optional
@@ -2015,10 +2019,45 @@ func (s *Store) ListFiltered(ctx context.Context, userEmail string, f ListFilter
 	if err != nil {
 		return nil, err
 	}
+	pending, err := s.conversationsWithPendingApprovals(ctx, userEmail)
+	if err != nil {
+		return nil, err
+	}
 	for i := range list {
 		list[i].HasSchedule = scheduled[list[i].ID]
+		list[i].PendingApprovalCount = pending[list[i].ID]
 	}
 	return list, nil
+}
+
+// conversationsWithPendingApprovals returns the count of non-expired pending
+// approval cards awaiting userEmail per conversation id.
+func (s *Store) conversationsWithPendingApprovals(ctx context.Context, userEmail string) (map[string]int, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT a.conversation_id, COUNT(*)
+		   FROM approvals a
+		   JOIN conversations c ON c.id = a.conversation_id
+		  WHERE a.user_email = $1
+		    AND a.status = 'pending'
+		    AND (a.expires_at = 0 OR a.expires_at > $2)
+		    AND c.deleted_at IS NULL
+		  GROUP BY a.conversation_id`,
+		userEmail, time.Now().Unix(),
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]int{}
+	for rows.Next() {
+		var id string
+		var n int
+		if err := rows.Scan(&id, &n); err != nil {
+			return nil, err
+		}
+		out[id] = n
+	}
+	return out, rows.Err()
 }
 
 // conversationsWithLiveSchedule returns the ids of userEmail's conversations

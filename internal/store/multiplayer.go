@@ -758,6 +758,17 @@ func (s *Store) sharedAndMultiplayerConversations(ctx context.Context, callerEma
 	if err := s.overlayViewerPins(ctx, callerEmail, out); err != nil {
 		return nil, err
 	}
+	if len(out) > 0 {
+		pending, err := s.conversationsWithPendingApprovals(ctx, callerEmail)
+		if err != nil {
+			return nil, err
+		}
+		for i := range out {
+			if out[i].Multiplayer {
+				out[i].PendingApprovalCount = pending[out[i].ID]
+			}
+		}
+	}
 	return out, nil
 }
 

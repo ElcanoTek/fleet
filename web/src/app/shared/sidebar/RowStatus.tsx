@@ -30,6 +30,8 @@ export type RowPatrol = {
 
 export type RowStatusInput = {
   streaming?: boolean;
+  /** Non-expired approval cards waiting for the signed-in user's action. */
+  pendingApprovals?: number;
   /** Whole days until a temporary chat is deleted, inside the warning window. */
   expiresIn?: number | null;
   patrol?: RowPatrol | null;
@@ -63,6 +65,24 @@ function primaryStatus(s: RowStatusInput, now: number): Shown | null {
       key: "working",
       text: tr("Working…"),
       node: <span className="inline-block size-1.5 animate-pulse rounded-full bg-[var(--color-accent)]" />,
+    };
+  }
+  if (typeof s.pendingApprovals === "number" && s.pendingApprovals > 0) {
+    return {
+      key: "needs-approval",
+      text:
+        s.pendingApprovals === 1
+          ? tr("Waiting for your approval")
+          : tr("Waiting for your approval ({0})", [s.pendingApprovals]),
+      node: (
+        <span
+          data-testid="row-status-needs-approval"
+          className="inline-flex items-center gap-0.5 text-[0.72rem] font-medium tabular-nums text-[var(--color-warning-text)]"
+        >
+          <span className="inline-block size-1.5 rounded-full bg-[var(--color-warning-text)]" />
+          {s.pendingApprovals > 1 ? s.pendingApprovals : null}
+        </span>
+      ),
     };
   }
   if (typeof s.expiresIn === "number") {

@@ -531,3 +531,17 @@ describe("the Chats list's date groups", () => {
     expect(groupByDate([], "activity", now)).toEqual([]);
   });
 });
+
+describe("filterConversations needsApproval", () => {
+  it("keeps only conversations with pending approvals and marks isFiltering", () => {
+    const convs = [
+      { id: "a", title: "Alpha", pinned: false, pending_approval_count: 2 },
+      { id: "b", title: "Bravo", pinned: false, pending_approval_count: 0 },
+      { id: "c", title: "Charlie", pinned: true },
+    ];
+    expect(isFiltering({ needsApproval: true })).toBe(true);
+    expect(isFiltering({ needsApproval: false })).toBe(false);
+    expect(filterConversations(convs, { needsApproval: true }).map((c) => c.id)).toEqual(["a"]);
+    expect(filterConversations(convs, { needsApproval: true, query: "bravo" })).toEqual([]);
+  });
+});

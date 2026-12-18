@@ -66,6 +66,9 @@ export function ChatsMenu({
   labels,
   filterLabels,
   onToggleLabel,
+  filterNeedsApproval = false,
+  onToggleNeedsApproval,
+  needsApprovalCount = 0,
   onSelect,
   onDeleteTemporary,
   ttlDays,
@@ -75,6 +78,9 @@ export function ChatsMenu({
   labels: LabelSummary[];
   filterLabels: string[];
   onToggleLabel: (name: string) => void;
+  filterNeedsApproval?: boolean;
+  onToggleNeedsApproval?: () => void;
+  needsApprovalCount?: number;
   onSelect?: () => void;
   // Absent when the person has no temporary chats.
   onDeleteTemporary?: () => void;
@@ -108,7 +114,7 @@ export function ChatsMenu({
         className={`${RAIL_ICON_BUTTON_CLASS} relative size-7`}
       >
         <Icon name="filter" className="size-[0.95rem]" />
-        {filterLabels.length > 0 ? (
+        {filterLabels.length > 0 || filterNeedsApproval ? (
           <span aria-hidden="true" className="absolute right-1 top-1 size-1.5 rounded-full bg-[var(--color-accent)]" />
         ) : null}
       </button>
@@ -173,6 +179,32 @@ export function ChatsMenu({
                 {o.value === sort ? <Icon name="check" className="size-3.5 shrink-0 text-[var(--color-accent)]" /> : null}
               </button>
             ))}
+          </>
+        ) : null}
+        {onToggleNeedsApproval ? (
+          <>
+            <MenuSeparator />
+            <button
+              type="button"
+              role="menuitemcheckbox"
+              aria-checked={filterNeedsApproval}
+              data-testid="chats-menu-needs-approval"
+              onClick={() => {
+                close();
+                onToggleNeedsApproval();
+              }}
+              className="flex w-full items-center gap-2 rounded-[0.4rem] px-2 py-1.5 text-left text-[0.82rem] text-[var(--color-text-secondary)] transition hover:bg-[var(--color-overlay-soft)] hover:text-[var(--color-text-primary)] focus-visible:bg-[var(--color-overlay-soft)] focus-visible:outline-none any-pointer-coarse:min-h-11"
+            >
+              <span className="inline-block size-2 shrink-0 rounded-full bg-[var(--color-warning-text)]" aria-hidden="true" />
+              <span className="min-w-0 flex-1 truncate">{tr("Needs approval")}</span>
+              {needsApprovalCount > 0 ? (
+                <span className="text-[0.7rem] tabular-nums text-[var(--color-warning-text)]">{needsApprovalCount}</span>
+              ) : null}
+              <Icon
+                name="check"
+                className={["size-3.5 shrink-0 text-[var(--color-accent)]", filterNeedsApproval ? "" : "opacity-0"].join(" ")}
+              />
+            </button>
           </>
         ) : null}
         {labels.length > 0 ? (
