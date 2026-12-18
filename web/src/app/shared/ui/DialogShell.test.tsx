@@ -3,6 +3,7 @@ import { useRef, useState } from "react";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { DialogShell } from "./DialogShell";
 import { passEscapeOn } from "./escapeLayers";
+import { panelBeside } from "@/test/panelBeside";
 
 // DialogShell is the one modal-dialog base for the chat and settings surfaces
 // (QA finding B-2, widened to every modal). The defect it fixes is a
@@ -163,6 +164,28 @@ describe("DialogShell", () => {
     fireEvent.keyDown(document, { key: "Escape" });
     expect(onInner).toHaveBeenCalledTimes(1);
     expect(onOuter).toHaveBeenCalledTimes(1);
+  });
+
+  it("stacked beside the open Customize panel: the dialog on top closes, the one under it and the panel stay", () => {
+    // The panel passes the key on, and stopping it counts as taking it: the
+    // dialog underneath, whose listener runs first, must leave it alone.
+    const panel = panelBeside();
+    const onOuter = vi.fn();
+    const onInner = vi.fn();
+    render(
+      <>
+        <DialogShell label="Projects" scrimLabel="Close projects" onDismiss={onOuter}>
+          <p>Projects</p>
+        </DialogShell>
+        <DialogShell label="Delete project?" scrimLabel="Close" onDismiss={onInner} layer="stacked">
+          <p>Delete it?</p>
+        </DialogShell>
+      </>,
+    );
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(onInner).toHaveBeenCalledTimes(1);
+    expect(onOuter).not.toHaveBeenCalled();
+    expect(panel.closed()).toBe(false);
   });
 
   it("leaves an Escape a control inside it has used: that control closes, the dialog stays", () => {

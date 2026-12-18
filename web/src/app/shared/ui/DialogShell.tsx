@@ -129,7 +129,8 @@ export function DialogShell({
     if (!isTopDialogLayer(panelRef)) return;
     onDismissRef.current();
   }, []);
-  useDialogDismiss(true, dismiss);
+  const onTop = useCallback(() => isTopDialogLayer(panelRef), []);
+  useDialogDismiss(true, dismiss, onTop);
 
   useEffect(() => {
     const onTab = (event: KeyboardEvent) => {

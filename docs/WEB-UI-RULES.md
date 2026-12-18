@@ -343,7 +343,10 @@ they see).
     (`useCloseOnLeftOverEscape`). Whatever calls `preventDefault` or stops
     the key after the pass took it: a menu, a dialog, a rename field, a
     combobox closing its list. A list that is part of the page (a chart's
-    bars) takes nothing, so the panel closes. A handler nearer the focus
+    bars) takes nothing, so the panel closes. So a handler that is not
+    going to close anything leaves the key untouched: a `DialogShell` under
+    a stacked one checks that it is on top before it stops the key, or the
+    dialog on top would skip it. A handler nearer the focus
     that skips a used key reads it with `escapeUsed` instead, which counts a
     passed-on key as not used until something takes it. Radix closes a
     layer only for a key nobody has default-prevented, so a pass comes after
