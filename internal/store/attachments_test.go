@@ -4,9 +4,11 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	"syscall"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/ElcanoTek/fleet/internal/rmtree/rmtreetest"
 )
 
 // mustTouch writes content to path and stamps its mtime to mtime.
@@ -276,46 +278,89 @@ func TestRemoveWorkspaceTreeSymlinkCannotEscape(t *testing.T) {
 	}
 }
 
-// An orphan directory swapped for a FIFO between its Lstat and its open (the
-// permission-repair pass, after a first removal failed) must not hang the
-// sweep: the open of a FIFO with no writer would block forever.
-func TestRemoveWorkspaceTreeFIFOSwappedInDoesNotHang(t *testing.T) {
-	root := t.TempDir()
-	const name = "8b1e2c4d-5f6a-4b7c-8d9e-0f1a2b3c4d5e"
-	dir := filepath.Join(root, name)
-	locked := filepath.Join(dir, "locked")
-	if err := os.MkdirAll(locked, 0o750); err != nil {
+// An orphan conversation workspace, and the orphan private stash beside the
+// workspace root, in which the sandbox made directories read-only or
+// unsearchable are removed whole, and nothing a link in them led to is
+// touched.
+func TestSweepOrphanWorkspacesRemovesWhatTheSandboxMadeReadOnly(t *testing.T) {
+	t.Parallel()
+	s := newTestStore(t)
+	base := t.TempDir()
+	root := filepath.Join(base, "workspace")
+	orphan := filepath.Join(root, "3c1e5a7b-9d2f-4e6a-8b0c-1d3e5f7a9b2c")
+	stash := filepath.Join(base, ".fleet-private-workspace", "3c1e5a7b-9d2f-4e6a-8b0c-1d3e5f7a9b2c")
+	dirs := []string{orphan, stash}
+	checks := make([]func(testing.TB), 0, len(dirs))
+	for _, dir := range dirs {
+		if err := os.MkdirAll(dir, 0o750); err != nil {
+			t.Fatal(err)
+		}
+		checks = append(checks, rmtreetest.ReadOnlyTree(t, dir))
+	}
+	removed, err := s.SweepOrphanWorkspaces(context.Background(), root)
+	if err != nil || removed != 1 {
+		t.Fatalf("SweepOrphanWorkspaces = %d, %v; want the orphan removed", removed, err)
+	}
+	for _, check := range checks {
+		check(t)
+	}
+}
+
+// An orphan private stash beside the workspace root that cannot be removed
+// is reported, as an orphan workspace is, instead of being skipped silently.
+func TestSweepOrphanWorkspacesReportsAStashItCannotRemove(t *testing.T) {
+	t.Parallel()
+	if os.Geteuid() == 0 {
+		t.Skip("directory permissions do not stop root")
+	}
+	s := newTestStore(t)
+	base := t.TempDir()
+	root := filepath.Join(base, "workspace")
+	if err := os.MkdirAll(root, 0o750); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(locked, "keep.txt"), []byte("x"), 0o640); err != nil {
+	stashRoot := filepath.Join(base, ".fleet-private-workspace")
+	stash := filepath.Join(stashRoot, "4d2f6b8c-0e3a-4f7b-9c1d-2e4f6a8b0c3d")
+	if err := os.MkdirAll(filepath.Join(stash, "participants"), 0o750); err != nil {
 		t.Fatal(err)
 	}
-	// A read-only subdirectory makes the first RemoveAll fail, so the
-	// repair pass (Lstat, then open) runs.
-	if err := os.Chmod(locked, 0o550); err != nil {
+	// The stash root is the server's, not the stash's: it is not repaired,
+	// so the stash cannot be unlinked from it.
+	if err := os.Chmod(stashRoot, 0o500); err != nil {
 		t.Fatal(err)
 	}
-	moved := dir + ".moved"
-	t.Cleanup(func() { _ = os.Chmod(filepath.Join(moved, "locked"), 0o750) })
-	removeTreeAfterLstat = func(string) {
-		if err := os.Rename(dir, moved); err != nil {
-			t.Errorf("rename: %v", err)
-			return
-		}
-		if err := syscall.Mkfifo(dir, 0o644); err != nil {
-			t.Errorf("mkfifo: %v", err)
-		}
+	t.Cleanup(func() { _ = os.Chmod(stashRoot, 0o750) })
+	if _, err := s.SweepOrphanWorkspaces(context.Background(), root); err == nil || !strings.Contains(err.Error(), "private workspace stash") {
+		t.Fatalf("err = %v, want the stash named", err)
 	}
-	t.Cleanup(func() { removeTreeAfterLstat = nil })
-	done := make(chan error, 1)
-	go func() { done <- removeWorkspaceTree(root, name) }()
-	select {
-	case <-done:
-	case <-time.After(5 * time.Second):
-		if w, err := os.OpenFile(dir, os.O_WRONLY|syscall.O_NONBLOCK, 0); err == nil {
-			_ = w.Close()
-		}
-		t.Fatal("removeWorkspaceTree blocked on a FIFO swapped in for the orphan directory")
+	if _, err := os.Stat(stash); err != nil {
+		t.Fatalf("the stash is gone after its removal was reported failed: %v", err)
+	}
+}
+
+// An orphan private stash beside the workspace root whose conversation
+// cannot be looked up again right before its removal is kept and reported,
+// as an orphan workspace is. Not parallel: it sets afterLiveSnapshot.
+func TestSweepOrphanWorkspacesReportsAStashItCouldNotRecheck(t *testing.T) {
+	s := newTestStore(t)
+	base := t.TempDir()
+	root := filepath.Join(base, "workspace")
+	if err := os.MkdirAll(root, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	stash := filepath.Join(base, ".fleet-private-workspace", "4d2f6b8c-0e3a-4f7b-9c1d-2e4f6a8b0c3d")
+	if err := os.MkdirAll(stash, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	afterLiveSnapshot = cancel // the recheck right before the removal fails
+	t.Cleanup(func() { afterLiveSnapshot = nil })
+	if _, err := s.SweepOrphanWorkspaces(ctx, root); err == nil || !strings.Contains(err.Error(), "recheck private workspace stash") {
+		t.Fatalf("err = %v, want the stash's recheck named", err)
+	}
+	if _, err := os.Stat(stash); err != nil {
+		t.Fatalf("a stash whose conversation could not be looked up was removed: %v", err)
 	}
 }
 

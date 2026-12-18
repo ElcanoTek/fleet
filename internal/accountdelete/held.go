@@ -166,7 +166,7 @@ func ResolveHeldIn(dir string, withAccount func(accountID string, fn func(email 
 			st.Left++
 			firstErr = firstError(firstErr, err)
 		case !found:
-			if err := os.RemoveAll(held); err != nil {
+			if err := removeTree(held); err != nil {
 				st.Left++
 				firstErr = firstError(firstErr, err)
 				continue

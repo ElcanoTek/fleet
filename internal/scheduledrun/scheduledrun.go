@@ -36,6 +36,7 @@ import (
 	"github.com/ElcanoTek/fleet/internal/mcp"
 	"github.com/ElcanoTek/fleet/internal/plural"
 	"github.com/ElcanoTek/fleet/internal/reclaim"
+	"github.com/ElcanoTek/fleet/internal/rmtree"
 	"github.com/ElcanoTek/fleet/internal/sandbox"
 	"github.com/ElcanoTek/fleet/internal/sched/models"
 	"github.com/ElcanoTek/fleet/internal/structuredoutput"
@@ -1906,16 +1907,18 @@ func (r *Runner) bindTaskMCP(ctx context.Context, task *models.Task, denyAll boo
 // place: a requeued task is editable, so an attachment renamed or removed
 // between attempts must not linger for the retry's connector, and whatever the
 // previous (sandboxed) attempt left at inputs/ — including a symlink planted
-// to redirect these writes — is unlinked, never written through. Files land in
-// a fresh inputs.stage-<random> sibling that replaces inputs/ only once
-// complete, so a failure never leaves a partial snapshot under the real name.
+// to redirect these writes — is unlinked, never written through, and a
+// directory in it the sandbox made read-only goes too (rmtree.RemoveAll).
+// Files land in a fresh inputs.stage-<random> sibling that replaces inputs/
+// only once complete, so a failure never leaves a partial snapshot under the
+// real name.
 // Everything else in the run dir (the ledger) is left alone.
 func (r *Runner) stageTaskInputs(task *models.Task, run *os.Root) error {
 	if err := removeInputStages(run); err != nil {
 		return err
 	}
 	if len(task.Files) == 0 {
-		if err := run.RemoveAll(taskInputsDir); err != nil {
+		if err := rmtree.RemoveAll(run, taskInputsDir); err != nil {
 			return fmt.Errorf("remove previous inputs: %w", err)
 		}
 		return nil
@@ -1928,15 +1931,15 @@ func (r *Runner) stageTaskInputs(task *models.Task, run *os.Root) error {
 		return fmt.Errorf("create inputs stage: %w", err)
 	}
 	if err := r.copyTaskInputs(task, run, stage); err != nil {
-		_ = run.RemoveAll(stage)
+		_ = rmtree.RemoveAll(run, stage)
 		return err
 	}
-	if err := run.RemoveAll(taskInputsDir); err != nil {
-		_ = run.RemoveAll(stage)
+	if err := rmtree.RemoveAll(run, taskInputsDir); err != nil {
+		_ = rmtree.RemoveAll(run, stage)
 		return fmt.Errorf("remove previous inputs: %w", err)
 	}
 	if err := run.Rename(stage, taskInputsDir); err != nil {
-		_ = run.RemoveAll(stage)
+		_ = rmtree.RemoveAll(run, stage)
 		return fmt.Errorf("publish inputs: %w", err)
 	}
 	return nil
@@ -1989,7 +1992,7 @@ func removeInputStages(run *os.Root) error {
 	}
 	for _, e := range entries {
 		if strings.HasPrefix(e.Name(), inputsStagePrefix) {
-			if err := run.RemoveAll(e.Name()); err != nil {
+			if err := rmtree.RemoveAll(run, e.Name()); err != nil {
 				return fmt.Errorf("remove stale %s: %w", e.Name(), err)
 			}
 		}

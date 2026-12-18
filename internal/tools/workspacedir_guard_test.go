@@ -51,12 +51,12 @@ var conversationPathUses = map[string]reviewedUse{
 	"internal/tools/workspace.go:EnsureWorkspaceDir":                          {2, "returns the path after EnsureConversationDir succeeded (or alongside its error)"},
 
 	// The workspace ROOT (empty id): operator configuration, not a conversation.
-	"internal/httpapi/admin_chats.go:Server.adminPurge":                   {1, "workspace root (empty id), for the orphan sweep after a permanent delete"},
-	"internal/httpapi/admin_storage.go:Server.handleAdminStorage":         {1, "workspace root (empty id)"},
-	"internal/httpapi/admin_storage.go:Server.handleAdminStorageCleanup":  {1, "workspace root (empty id)"},
-	"internal/httpapi/maintenance.go:Server.maintenancePass":              {4, "workspace root (empty id)"},
-	"internal/httpapi/workspace_file.go:Server.privateWorkspaceStashRoot": {1, "workspace root (empty id)"},
-	"internal/sched/handlers/workspace.go:Handlers.loadWorkspaceTask":     {1, "workspace root (empty id) for OpenRunDir"},
+	"internal/httpapi/admin_chats.go:Server.adminPurge":                  {1, "workspace root (empty id), for the orphan sweep after a permanent delete"},
+	"internal/httpapi/admin_storage.go:Server.handleAdminStorage":        {1, "workspace root (empty id)"},
+	"internal/httpapi/admin_storage.go:Server.handleAdminStorageCleanup": {1, "workspace root (empty id)"},
+	"internal/httpapi/maintenance.go:Server.maintenancePass":             {4, "workspace root (empty id)"},
+	"internal/httpapi/workspace_file.go:workspaceSiblingStash":           {1, "workspace root (empty id)"},
+	"internal/sched/handlers/workspace.go:Handlers.loadWorkspaceTask":    {1, "workspace root (empty id) for OpenRunDir"},
 
 	// The path is opened with OpenDirNoFollow by the callee.
 	"internal/httpapi/chat.go:Server.startTurn":                      {1, "appendWorkspaceInventoryBlock opens it with OpenDirNoFollow"},

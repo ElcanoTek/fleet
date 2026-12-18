@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/ElcanoTek/fleet/internal/rmtree/rmtreetest"
 )
 
 // stageFixture is a bundle with one of each skill source — the built-in pack
@@ -148,6 +150,30 @@ func TestStageSkillsAt_RefusesTheBundlesOwnDir(t *testing.T) {
 	}
 	if err := b.StageSkillsAt("  "); err == nil {
 		t.Fatal("an empty stage dir must be refused")
+	}
+}
+
+// A planted tree whose directories the sandbox made read-only or
+// unsearchable, under an untrusted root or as a stale entry of a trusted one,
+// is removed whole, and nothing a link in it led to is touched.
+func TestStageSkillsAt_RemovesAPlantedReadOnlyTree(t *testing.T) {
+	for _, rootMode := range []os.FileMode{0o777, 0o755} {
+		b, _, root := stageFixture(t)
+		staged := filepath.Join(root, "skills")
+		if err := os.MkdirAll(filepath.Join(staged, "stray"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(staged, rootMode); err != nil {
+			t.Fatal(err)
+		}
+		check := rmtreetest.ReadOnlyTree(t, filepath.Join(staged, "stray"))
+		if err := b.StageSkillsAt(staged); err != nil {
+			t.Fatalf("root %04o: StageSkillsAt: %v", rootMode, err)
+		}
+		check(t)
+		if _, err := os.Stat(filepath.Join(staged, "data-profiler", "SKILL.md")); err != nil {
+			t.Errorf("root %04o: the staged tree was not rebuilt: %v", rootMode, err)
+		}
 	}
 }
 

@@ -22,10 +22,18 @@
 // the keys and files untouched. The key and file steps run after the commit
 // and report what they could not do in Result.Problems instead of failing the
 // deletion; the server's maintenance pass removes the files later
-// (SweepOrphanUploads). A user key left behind that way still cannot act as a
-// later account under the email: a user key is bound to its account's id and
-// the chat edge admits it only for that account
+// (SweepOrphanUploads, RemoveAside, ResolveHeldIn). A user key left behind
+// that way still cannot act as a later account under the email: a user key is
+// bound to its account's id and the chat edge admits it only for that account
 // (principal.Principal.KeyAccountID).
+//
+// Every tree is removed through rmtree.RemoveAllPath (removeTree). A private
+// workspace tree holds what the sandbox wrote into the chat's workspace, with
+// the modes it gave it, so a directory in it can be read-only or
+// unsearchable; that does not keep the account's files on disk. A tree that
+// still cannot be removed (an I/O error, a directory the server's user may
+// not change) is a Problem, and stays under its set-aside name for the
+// maintenance pass to try again (RemoveAside).
 package accountdelete
 
 import (
@@ -44,6 +52,7 @@ import (
 	"github.com/ElcanoTek/fleet/internal/identity"
 	"github.com/ElcanoTek/fleet/internal/logging"
 	"github.com/ElcanoTek/fleet/internal/reclaim"
+	"github.com/ElcanoTek/fleet/internal/rmtree"
 	"github.com/ElcanoTek/fleet/internal/safe"
 )
 
@@ -191,6 +200,10 @@ func (p Problem) String() string {
 	return string(p.Kind) + ": " + p.Err
 }
 
+// removeTree removes an account's tree (rmtree.RemoveAllPath); a test makes
+// it fail.
+var removeTree = rmtree.RemoveAllPath
+
 // afterDatabaseDeletion is a test seam: it runs in Delete right after the
 // database deletion committed, before the keys and files.
 var afterDatabaseDeletion func()
@@ -272,7 +285,7 @@ func Delete(ctx context.Context, st Store, email string, opt Options) (Result, e
 	res.Problems = append(res.Problems, dirProblem...)
 	var uploadsErr, stashErr error
 	for _, t := range aside {
-		if err := os.RemoveAll(t.To); err != nil {
+		if err := removeTree(t.To); err != nil {
 			if t.Uploads {
 				uploadsErr = firstError(uploadsErr, err)
 			} else {
@@ -369,7 +382,7 @@ func settleUncommitted(ctx context.Context, st Store, email, id string, err erro
 	}
 	var rmErr error
 	for _, t := range aside {
-		rmErr = firstError(rmErr, os.RemoveAll(t.To))
+		rmErr = firstError(rmErr, removeTree(t.To))
 	}
 	if rmErr != nil {
 		return fmt.Errorf("%w; removing the account's files failed: %w", err, rmErr)
@@ -771,7 +784,7 @@ func RemoveOrphanTree(path, digest string, live func(digest string) (bool, error
 		}
 		return false, err
 	}
-	return true, os.RemoveAll(aside)
+	return true, removeTree(aside)
 }
 
 // IsAside reports whether name is a tree RemoveOrphanTree moved aside.
@@ -796,7 +809,7 @@ func RemoveAside(dir string) error {
 	var firstErr error
 	for _, e := range entries {
 		if IsAside(e.Name()) && AsideSettled(e) {
-			if err := os.RemoveAll(filepath.Join(dir, e.Name())); err != nil && firstErr == nil {
+			if err := removeTree(filepath.Join(dir, e.Name())); err != nil && firstErr == nil {
 				firstErr = err
 			}
 		}

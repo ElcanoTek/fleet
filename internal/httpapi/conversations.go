@@ -246,7 +246,7 @@ func (s *Server) listOrCreateConversations(w http.ResponseWriter, r *http.Reques
 			}
 			cleanupCtx := context.WithoutCancel(r.Context())
 			s.reconcileAllMultiplayerAccess(cleanupCtx, priorIDs...)
-			s.sweepOrphanPrivateWorkspaceStashes(cleanupCtx)
+			s.sweepOrphanPrivateWorkspaceStashes(cleanupCtx, false)
 			writeJSON(w, r, map[string]any{"deleted": len(deleted)})
 		case len(req.ConversationIDs) > 0:
 			// Targeted bulk delete by explicit ID list.
@@ -307,7 +307,7 @@ func (s *Server) listOrCreateConversations(w http.ResponseWriter, r *http.Reques
 			}
 			cleanupCtx := context.WithoutCancel(r.Context())
 			s.reconcileAllMultiplayerAccess(cleanupCtx, priorIDs...)
-			s.sweepOrphanPrivateWorkspaceStashes(cleanupCtx)
+			s.sweepOrphanPrivateWorkspaceStashes(cleanupCtx, false)
 			writeJSON(w, r, map[string]any{"deleted": len(deleted)})
 		}
 	case http.MethodPost:

@@ -171,8 +171,9 @@ func prepareWorktree(ctx context.Context, workspaceRoot string, task *models.Tas
 		// The record and the branch go only once the checkout is gone. A
 		// worktree the run locked (`git worktree lock`) is kept whole, as
 		// `git worktree remove` and the sweep leave a locked worktree alone;
-		// so is one whose checkout could not be fully removed (a directory
-		// inside it the service user cannot search): its record and branch
+		// so is one whose checkout could not be fully removed (an I/O error,
+		// a directory the service user may not change; one the run made
+		// read-only or unsearchable does not stop it): its record and branch
 		// stay, so its commits keep a ref and a later cleanup or the sweep
 		// can finish once the checkout can go. Only when the checkout is gone
 		// and just its record could not be removed does cleanup go on.

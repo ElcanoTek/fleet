@@ -342,13 +342,14 @@ func TestPrepareWorktree_CleanupKeepsALockedWorktree(t *testing.T) {
 }
 
 // TestPrepareWorktree_CleanupKeepsAWorktreeItCannotRemove: when the run's
-// checkout cannot be removed completely (a directory inside it the service
-// user cannot search), cleanup keeps the record and the branch, so the
-// run's commit keeps its ref; once the checkout can go, a later cleanup
-// finishes.
+// checkout cannot be removed completely (here the directory holding it is
+// not writable, so the checkout cannot be unlinked from it; a directory the
+// run itself made read-only or unsearchable no longer stops the removal),
+// cleanup keeps the record and the branch, so the run's commit keeps its ref;
+// once the checkout can go, a later cleanup finishes.
 func TestPrepareWorktree_CleanupKeepsAWorktreeItCannotRemove(t *testing.T) {
 	if os.Geteuid() == 0 {
-		t.Skip("root searches a mode-000 directory")
+		t.Skip("directory permissions do not stop root")
 	}
 	repo := initGitRepo(t)
 	wt, cleanup, err := prepareWorktree(context.Background(), repo, worktreeTask(&models.WorktreeConfig{Enabled: true}), "run1")
@@ -369,8 +370,16 @@ func TestPrepareWorktree_CleanupKeepsAWorktreeItCannotRemove(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.Chmod(stuck, 0o755) })
+	parent := filepath.Dir(wt.path)
+	if err := os.Chmod(parent, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(parent, 0o755) })
 
 	cleanup()
+	if _, err := os.Lstat(wt.path); err != nil {
+		t.Fatalf("the checkout is gone although its directory could not be unlinked: %v", err)
+	}
 	if _, err := os.Lstat(wt.adminDir); err != nil {
 		t.Errorf("cleanup removed the record of a checkout it could not remove: %v", err)
 	}
@@ -378,7 +387,7 @@ func TestPrepareWorktree_CleanupKeepsAWorktreeItCannotRemove(t *testing.T) {
 		t.Errorf("the branch is at %q, want %q", got, tip)
 	}
 
-	if err := os.Chmod(stuck, 0o755); err != nil {
+	if err := os.Chmod(parent, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	cleanup()

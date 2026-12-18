@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,6 +14,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/ElcanoTek/fleet/internal/rmtree/rmtreetest"
 )
 
 // mkWorktreeDir creates <root>/.fleet-worktrees/<name> and back-dates it so the
@@ -1232,12 +1235,10 @@ func TestRemoveWorktreeRefusesALockedOne(t *testing.T) {
 }
 
 // TestRemoveWorktreeKeepsTheRecordOfACheckoutItCannotRemove: the record goes
-// only once the checkout is gone; a checkout with a directory this process
-// cannot search keeps its record, and the error is not ErrRecordNotRemoved.
+// only once the checkout is gone; a checkout whose removal fails (an I/O
+// error, a directory this process may not change) keeps its record, and the
+// error is not ErrRecordNotRemoved. Not parallel: it replaces removeTree.
 func TestRemoveWorktreeKeepsTheRecordOfACheckoutItCannotRemove(t *testing.T) {
-	if os.Geteuid() == 0 {
-		t.Skip("root searches a mode-000 directory")
-	}
 	ctx := context.Background()
 	root := t.TempDir()
 	gitRepo(t, root)
@@ -1248,21 +1249,93 @@ func TestRemoveWorktreeKeepsTheRecordOfACheckoutItCannotRemove(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	stuck := filepath.Join(root, Subdir, "task-run", "stuck")
-	if err := os.MkdirAll(filepath.Join(stuck, "inner"), 0o755); err != nil {
-		t.Fatal(err)
+	remove := removeTree
+	t.Cleanup(func() { removeTree = remove })
+	removeTree = func(dir *os.Root, name string) error {
+		if strings.Contains(dir.Name(), Subdir) { // the checkouts' directory, not .git/worktrees
+			return &fs.PathError{Op: "unlinkat", Path: name, Err: syscall.EIO}
+		}
+		return remove(dir, name)
 	}
-	if err := os.Chmod(stuck, 0o000); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.Chmod(stuck, 0o755) })
 	err = RemoveWorktree(ctx, root, "task-run")
-	if err == nil || errors.Is(err, ErrRecordNotRemoved) {
+	if !errors.Is(err, syscall.EIO) || errors.Is(err, ErrRecordNotRemoved) {
 		t.Fatalf("err = %v, want a checkout-removal error", err)
 	}
 	if _, err := os.Lstat(record); err != nil {
 		t.Errorf("the record went while the checkout survived: %v", err)
 	}
+}
+
+// A checkout, or a record, in which the run's sandbox made a directory
+// read-only or unsearchable is removed whole all the same — by RemoveWorktree,
+// by the stale sweep and by RemoveRecord — and nothing a link in it led to is
+// touched.
+func TestRemovalsRemoveWhatTheSandboxMadeReadOnly(t *testing.T) {
+	ctx := context.Background()
+	t.Run("RemoveWorktree", func(t *testing.T) {
+		root := t.TempDir()
+		gitRepo(t, root)
+		if err := os.Mkdir(filepath.Join(root, Subdir), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		record, err := CreateWorktree(ctx, root, "task-run", "fleet/task-run")
+		if err != nil {
+			t.Fatal(err)
+		}
+		check := rmtreetest.ReadOnlyTree(t, mkSandboxDir(t, filepath.Join(root, Subdir, "task-run", "node_modules")))
+		if err := RemoveWorktree(ctx, root, "task-run"); err != nil {
+			t.Fatalf("RemoveWorktree: %v", err)
+		}
+		check(t)
+		for _, p := range []string{filepath.Join(root, Subdir, "task-run"), record} {
+			if _, err := os.Lstat(p); !os.IsNotExist(err) {
+				t.Errorf("%s survived (Lstat err %v)", p, err)
+			}
+		}
+	})
+	t.Run("PruneStale", func(t *testing.T) {
+		root := t.TempDir()
+		gitRepo(t, root)
+		wt := gitWorktreeAdd(t, root, "task-stale", 48*time.Hour, false)
+		check := rmtreetest.ReadOnlyTree(t, mkSandboxDir(t, filepath.Join(wt, "gomodcache")))
+		old := time.Now().Add(-48 * time.Hour)
+		if err := os.Chtimes(wt, old, old); err != nil {
+			t.Fatal(err)
+		}
+		res, err := PruneStale(ctx, root, 24*time.Hour, false)
+		if err != nil || res.Count() != 1 || len(res.Warnings) != 0 {
+			t.Fatalf("PruneStale = %+v, %v; want the one checkout removed without a warning", res, err)
+		}
+		check(t)
+	})
+	t.Run("RemoveRecord", func(t *testing.T) {
+		root := t.TempDir()
+		gitRepo(t, root)
+		if err := os.Mkdir(filepath.Join(root, Subdir), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		record, err := CreateWorktree(ctx, root, "task-run", "fleet/task-run")
+		if err != nil {
+			t.Fatal(err)
+		}
+		check := rmtreetest.ReadOnlyTree(t, mkSandboxDir(t, filepath.Join(record, "logs")))
+		if err := RemoveRecord(ctx, root, "task-run"); err != nil {
+			t.Fatalf("RemoveRecord: %v", err)
+		}
+		check(t)
+		if _, err := os.Lstat(record); !os.IsNotExist(err) {
+			t.Errorf("the record survived (Lstat err %v)", err)
+		}
+	})
+}
+
+// mkSandboxDir makes dir, for rmtreetest.ReadOnlyTree to fill.
+func mkSandboxDir(t *testing.T, dir string) string {
+	t.Helper()
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return dir
 }
 
 // TestDeleteBranchWithPackedAndLooseValues: a branch packed at an older

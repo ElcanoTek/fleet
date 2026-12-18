@@ -201,7 +201,7 @@ func (s *Server) handleAdminStorageCleanup(w http.ResponseWriter, r *http.Reques
 	if err != nil {
 		logging.From(ctx).Error("admin storage cleanup: workspace sweep failed", "err", err)
 	}
-	s.sweepOrphanPrivateWorkspaceStashes(r.Context())
+	s.sweepOrphanPrivateWorkspaceStashes(r.Context(), true)
 	resp.RemovedWorkspaces += removed
 
 	if s.sweepTaskWorkspaces != nil {
