@@ -363,15 +363,15 @@ func TestInteractiveGates_HonorRecordedSentinelAndGateFloorTools(t *testing.T) {
 		var msg string
 		switch tc.tool {
 		case "bash":
-			blocked, msg = o.checkBashSafety(tc.tool, "c1", tc.input)
+			blocked, msg = o.checkBashSafety(tc.tool, "c1", tc.input, nil)
 		case "playwright_browser":
-			blocked, msg = o.checkBrowserSafety(tc.tool, "c1", tc.input)
+			blocked, msg = o.checkBrowserSafety(tc.tool, "c1", tc.input, nil)
 		case "send_email":
-			blocked, msg = o.checkEmailSafety(tc.tool, "c1", tc.input)
+			blocked, msg = o.checkEmailSafety(tc.tool, "c1", tc.input, nil)
 		case "connector_studio":
-			blocked, msg = o.checkConnectorStudioSafety(tc.tool, "c1", tc.input)
+			blocked, msg = o.checkConnectorStudioSafety(tc.tool, "c1", tc.input, nil)
 		case "chat_patrol":
-			blocked, msg = o.checkChatPatrolSafety(tc.tool, "c1", tc.input)
+			blocked, msg = o.checkChatPatrolSafety(tc.tool, "c1", tc.input, nil)
 		}
 		if blocked || msg != "" {
 			t.Errorf("%s with RecordedSentinel: got blocked=%v msg=%q, want allowed", tc.tool, blocked, msg)
@@ -381,10 +381,10 @@ func TestInteractiveGates_HonorRecordedSentinelAndGateFloorTools(t *testing.T) {
 	// Verify pending card staging on chat_patrol create/update vs pass-through on list/pause/resume/cancel.
 	blockingSink := &stubApprovalSink{returnID: "ap-123"}
 	o2 := &orchestrationState{approvalSink: blockingSink}
-	if blocked, msg := o2.checkChatPatrolSafety("chat_patrol", "cp1", `{"action":"create","prompt":"x","cron":"0 * * * *"}`); !blocked || !strings.Contains(msg, "ap-123") {
+	if blocked, msg := o2.checkChatPatrolSafety("chat_patrol", "cp1", `{"action":"create","prompt":"x","cron":"0 * * * *"}`, nil); !blocked || !strings.Contains(msg, "ap-123") {
 		t.Fatalf("chat_patrol create should stage pending card, got blocked=%v msg=%q", blocked, msg)
 	}
-	if blocked, msg := o2.checkChatPatrolSafety("chat_patrol", "cp2", `{"action":"update","schedule_id":"s1","prompt":"y"}`); !blocked || !strings.Contains(msg, "ap-123") {
+	if blocked, msg := o2.checkChatPatrolSafety("chat_patrol", "cp2", `{"action":"update","schedule_id":"s1","prompt":"y"}`, nil); !blocked || !strings.Contains(msg, "ap-123") {
 		t.Fatalf("chat_patrol update should stage pending card, got blocked=%v msg=%q", blocked, msg)
 	}
 	for _, uncarded := range []string{
@@ -393,7 +393,7 @@ func TestInteractiveGates_HonorRecordedSentinelAndGateFloorTools(t *testing.T) {
 		`{"action":"resume","schedule_id":"s1"}`,
 		`{"action":"cancel","schedule_id":"s1"}`,
 	} {
-		if blocked, _ := o2.checkChatPatrolSafety("chat_patrol", "cp3", uncarded); blocked {
+		if blocked, _ := o2.checkChatPatrolSafety("chat_patrol", "cp3", uncarded, nil); blocked {
 			t.Errorf("chat_patrol %s should not stage an approval card", uncarded)
 		}
 	}

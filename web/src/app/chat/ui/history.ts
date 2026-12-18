@@ -2,7 +2,7 @@ import { localizeError } from "@/app/lib/i18n/errors";
 import { formatFixed } from "@/app/lib/i18n";
 import { t as tr } from "@/app/lib/i18n";
 import { joinTextSegments } from "./textSegments";
-import { isNotRunResult } from "@/app/shared/lib/notRun";
+import { isNotRunResult, isUnwrittenRecord } from "@/app/shared/lib/notRun";
 
 // Pure functions shared with chat-experience.tsx — extracted so they can be
 // unit-tested under vitest without pulling in React.
@@ -796,7 +796,8 @@ export function hydrateResolvedApproval(p: {
     status,
     resultText: p.result_text,
     recorded: p.recorded,
-    notRun: isNotRunResult(status === "failed", p.not_run, p.result_text) || undefined,
+    notRun:
+      isNotRunResult(status === "failed", p.not_run, p.result_text) || isUnwrittenRecord(status, p.result_text) || undefined,
     mcpServer: p.mcp_server,
     mcpAccount: p.mcp_account,
     toolCallId: p.tool_call_id,

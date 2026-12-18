@@ -14,6 +14,19 @@ export const NOT_RUN_TEXTS: readonly string[] = [
   "Not run: the run ended before this call started, so it did nothing.",
 ];
 
+/**
+ * The result text of a record row fleet declined because the record could not
+ * be written (httpapi's abandonedRecordText): the action was not run, and no
+ * person declined it. Matched exactly, like the timed-out prefix: the row is
+ * rejected and carries no outcome flags.
+ */
+export const UNWRITTEN_RECORD_TEXT = "Not run without asking: its record could not be written.";
+
+/** Whether a declined approval row is a record that was not run (UNWRITTEN_RECORD_TEXT). */
+export function isUnwrittenRecord(status: string, text: string | undefined): boolean {
+  return status === "rejected" && text === UNWRITTEN_RECORD_TEXT;
+}
+
 /** Whether a tool result is fleet's not-run result: an error flagged not run, or one with its exact text. */
 export function isNotRunResult(isError: boolean, notRun: boolean | undefined, text: string | undefined): boolean {
   if (!isError) return false;

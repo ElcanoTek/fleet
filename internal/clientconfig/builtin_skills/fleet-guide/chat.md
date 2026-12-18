@@ -1542,7 +1542,10 @@ Which tools are gated and which merely report is set per deployment, not by the
 assistant, and it is worth knowing which is which for anything that touches a
 system outside the conversation. Your administrator can tell you. The card of
 an action that ran without asking and then failed says it failed, not that it
-ran.
+ran, including when the service it called answered with an error. When it
+cannot be known whether such an action took effect (the connection dropped
+after the request went out, for example), the card says its outcome is unknown
+instead: check the other system before running it again.
 
 ### Two gentler cards
 

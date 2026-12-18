@@ -829,13 +829,22 @@ func (s *Store) SetApprovalResultCard(ctx context.Context, userEmail, approvalID
 // NotifyRecordRefusedPrefix opens the result text of a record whose call was
 // refused before it ran (SetApprovalRecordRefused). The row is still a record,
 // not a person's decision: the mode approved the call without asking, and it
-// never ran. httpapi tags a reloaded row `recorded` by either prefix, and no
-// other write produces this one.
+// never ran. httpapi tags a reloaded row `recorded` by its prefix. fleet
+// writes it only there, but a person's approved call stores the tool's own
+// output as its result text (SetApprovalResult), and output that happens to
+// open with a record prefix reads as a record too: the prefixes are a display
+// marker, not proof of how a row was resolved (docs/APPROVAL-CARDS.md).
 const NotifyRecordRefusedPrefix = "Approved without asking"
+
+// NotifyRecordUnknownPrefix replaces NotifyRecordResultPrefix at the head of a
+// record whose call ran and returned an outcome that leaves open whether it
+// took effect (SetApprovalRecordOutcomeUnknown). It opens with the record
+// prefix, so the row is still a record to every reader of that prefix.
+const NotifyRecordUnknownPrefix = NotifyRecordResultPrefix + ", outcome unknown"
 
 // RefusedRecordText is the result text SetApprovalRecordRefused writes for
 // refusal: NotifyRecordRefusedPrefix, then the refusal as the model read it,
-// last, so a reader can match a known refusal (the not-run text) as a suffix.
+// so a reader can match a known refusal (the not-run text) exactly.
 func RefusedRecordText(refusal string) string {
 	return NotifyRecordRefusedPrefix + ". " + refusal
 }
@@ -852,26 +861,57 @@ func RefusedRecordText(refusal string) string {
 // the call was refused inside its own turn, whose history already carries the
 // refusal as the call's result.
 func (s *Store) SetApprovalRecordRefused(ctx context.Context, userEmail, approvalID, refusal string) (bool, error) {
-	return s.settleApprovalRecord(ctx, userEmail, approvalID, sql.NullString{String: RefusedRecordText(refusal), Valid: true})
+	res, err := s.db.ExecContext(ctx,
+		`UPDATE approvals SET result_text = $4, is_err = TRUE`+unsettledRecordWhere,
+		approvalID, userEmail, NotifyRecordResultPrefix, RefusedRecordText(refusal))
+	return oneRowUpdated(res, err)
 }
 
 // SetApprovalRecordFailed marks a notify-mode record (as above) whose call ran
 // and failed: is_err becomes true, and the record text stays, since the
 // action did run without asking. It reports whether a row was updated.
 func (s *Store) SetApprovalRecordFailed(ctx context.Context, userEmail, approvalID string) (bool, error) {
-	return s.settleApprovalRecord(ctx, userEmail, approvalID, sql.NullString{})
+	res, err := s.db.ExecContext(ctx,
+		`UPDATE approvals SET is_err = TRUE`+unsettledRecordWhere,
+		approvalID, userEmail, NotifyRecordResultPrefix)
+	return oneRowUpdated(res, err)
 }
 
-// settleApprovalRecord sets is_err on a record that has not settled, and its
-// result text when resultText is valid. A record settles once: a second write,
-// a record with its result card, and any row that is not a record are left
-// as they are.
-func (s *Store) settleApprovalRecord(ctx context.Context, userEmail, approvalID string, resultText sql.NullString) (bool, error) {
-	res, err := s.db.ExecContext(ctx,
-		`UPDATE approvals SET result_text = COALESCE($1, result_text), is_err = TRUE
-		 WHERE id = $2 AND user_email = $3 AND status = 'approved' AND is_err = FALSE
-		   AND result_card_json IS NULL AND starts_with(result_text, $4)`,
-		resultText, approvalID, userEmail, NotifyRecordResultPrefix)
+// SetApprovalRecordOutcomeUnknown marks a notify-mode record (as above) whose
+// call ran and returned an outcome that leaves open whether it took effect (a
+// transport failure after the request went out, a provider's 5xx, a contained
+// panic): is_err becomes NULL, the outcome not recorded, as on a row whose
+// outcome fleet never learned, and the text's leading NotifyRecordResultPrefix
+// becomes NotifyRecordUnknownPrefix, the rest (why it ran without asking, the
+// undo hint) kept, since it may well have run. The prefix is what tells this
+// row from a record written before is_err existed, which also has none. It
+// returns the new text and whether a row was updated.
+func (s *Store) SetApprovalRecordOutcomeUnknown(ctx context.Context, userEmail, approvalID string) (string, bool, error) {
+	var text string
+	err := s.db.QueryRowContext(ctx,
+		`UPDATE approvals SET result_text = $4 || substr(result_text, char_length($3) + 1), is_err = NULL`+
+			unsettledRecordWhere+` RETURNING result_text`,
+		approvalID, userEmail, NotifyRecordResultPrefix, NotifyRecordUnknownPrefix).Scan(&text)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	return text, true, nil
+}
+
+// unsettledRecordWhere selects a record that has not settled, the user's own
+// ($1 its id, $2 the user): approved, is_err false, its text opening with the
+// record prefix ($3), no result card. A record settles once (refused, failed,
+// outcome unknown, or its card stored): a second write, and any row that is
+// not a record, are left as they are.
+const unsettledRecordWhere = `
+		 WHERE id = $1 AND user_email = $2 AND status = 'approved' AND is_err = FALSE
+		   AND result_card_json IS NULL AND starts_with(result_text, $3)`
+
+// oneRowUpdated reports whether an UPDATE changed exactly one row.
+func oneRowUpdated(res sql.Result, err error) (bool, error) {
 	if err != nil {
 		return false, err
 	}

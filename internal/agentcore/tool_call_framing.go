@@ -180,7 +180,7 @@ func runGovernedToolCall(ctx context.Context, f toolCallFraming, params fantasy.
 		return resp, nil
 	}
 	// The call runs: a record its admission wrote now says what happened.
-	admittedCallRuns(f.policy, params.ID)
+	admittedCallRuns(f.policy, f.name, params.ID, params.Input)
 	out := f.execute(ctx)
 	// governed is the tool's own governed payload, before fleet's notes and
 	// any post_tool_use fragment are joined to it. It is what the policy
@@ -224,7 +224,7 @@ func runGovernedToolCall(ctx context.Context, f toolCallFraming, params fantasy.
 	//
 	// The record is the tool's own governed payload, without fleet's notes or
 	// a hook fragment (policyRecordText).
-	recordPolicyToolResult(ctx, f.policy, f.name, params.Input, policyRecordText(governed, out.resp, resp, out.failed, outputLimit), !out.failed)
+	recordPolicyToolResult(ctx, f.policy, f.name, params.ID, params.Input, policyRecordText(governed, out.resp, resp, out.failed, outputLimit), !out.failed)
 	if out.cause != nil {
 		// Fantasy persists a non-nil Go error as the model-visible tool
 		// result. The typed wrapper carries the exact bounded bytes and
@@ -252,12 +252,12 @@ func releaseAdmittedCall(policy Policy, name, callID, input, resp string, runEnd
 	}
 }
 
-// admittedCallRuns tells policy's gates that the call they admitted under
-// callID is about to run, so a later refusal under a reused id does not undo
-// this call's record (takeAdmissionRecord).
-func admittedCallRuns(policy Policy, callID string) {
+// admittedCallRuns tells policy's gates that the call they admitted is about
+// to run, so a later refusal of another call (under a reused id, say) does not
+// undo this call's record (takeAdmissionRecord).
+func admittedCallRuns(policy Policy, name, callID, input string) {
 	if o, ok := policyOrchestration(policy); ok {
-		o.takeAdmissionRecord(callID)
+		o.takeAdmissionRecord(name, callID, input)
 	}
 }
 

@@ -153,6 +153,28 @@ describe("the readable approval card", () => {
       },
       /^Not run · Update 2 deals$/,
     ],
+    // A record of a call that ran with an outcome that leaves open whether
+    // it took effect.
+    [
+      "recorded, outcome unknown",
+      {
+        resultText: "Ran without asking, outcome unknown: this chat is in Autonomous mode.",
+        status: "execution_unknown" as const,
+        recorded: true,
+      },
+      /^Update 2 deals · ran without asking, outcome unknown$/,
+    ],
+    // A record row declined because the record could not be written.
+    [
+      "recorded, not written",
+      {
+        resultText: "Not run without asking: its record could not be written.",
+        status: "rejected" as const,
+        notRun: true,
+        recorded: true,
+      },
+      /^Not run · Update 2 deals$/,
+    ],
   ])("resolves %s to a one-line outcome with the result below", (_, patch, title) => {
     renderCard({ card, ...patch });
     expect(screen.getByTestId("generic-action-title")).toHaveTextContent(title);

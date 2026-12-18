@@ -74,6 +74,10 @@ Fleet uses option 2. A bundle lists critical suffixes in
    without an approval and its retry would too. The hook carries no call id, so two recorded calls with the
    same tool and input get no card at all rather than risk the wrong one. A
    transport without the optional interface records exactly as before.
+   *Amended 2026-12-18 (#2458):* the framing, which has the call id, now
+   hands the result over by call id, tool and input, so each of two such
+   calls gets its own result, and the record of a call that failed, or whose
+   outcome is unknown, says so (docs/APPROVAL-RESULT-CARDS.md).
 7. **Any failure keeps today's card.** That covers no `result_card`, a result
    that isn't a JSON object, a refused card, or a failed store write. The
    outcome is never at stake.

@@ -273,6 +273,11 @@ type chatStore interface {
 	// as a failed outcome, keeping its text. False when the row is no longer
 	// such a record.
 	SetApprovalRecordFailed(ctx context.Context, userEmail, approvalID string) (bool, error)
+	// SetApprovalRecordOutcomeUnknown marks such a record whose call ran and
+	// returned an outcome that leaves open whether it took effect: its
+	// outcome is not recorded, and its text says the outcome is unknown. It
+	// returns the new text; false when the row is no longer such a record.
+	SetApprovalRecordOutcomeUnknown(ctx context.Context, userEmail, approvalID string) (string, bool, error)
 	GetApproval(ctx context.Context, userEmail, approvalID string) (*store.Approval, error)
 	ClaimApproval(ctx context.Context, userEmail, approvalID, newStatus, resultText string) (bool, error)
 	// ClaimApprovalNarrowed approves a pending card the person narrowed,

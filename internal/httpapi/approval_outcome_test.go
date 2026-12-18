@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ElcanoTek/fleet/internal/agentcore"
 	"github.com/ElcanoTek/fleet/internal/store"
 )
 
@@ -84,6 +85,41 @@ func TestApprovalOutcomeFlags(t *testing.T) {
 				ResultText: notifyRecordResultPrefix + ": this tool is declared notify-mode in the client bundle. Undo with rollback.",
 			},
 			want: map[string]any{"is_err": false},
+		},
+		{
+			name: "a record whose call returned an unknown outcome is execution_unknown, not a legacy success",
+			a: store.Approval{
+				Status:     "approved",
+				ResultText: store.NotifyRecordUnknownPrefix + ": this chat is in Autonomous mode.",
+			},
+			want: map[string]any{"execution_unknown": true},
+		},
+		{
+			name: "a record the run's end refused is not run",
+			a: store.Approval{
+				Status:     "approved",
+				ResultText: store.RefusedRecordText(agentcore.NotRunRefusal),
+				IsErr:      sql.NullBool{Valid: true, Bool: true},
+			},
+			want: map[string]any{"is_err": true, "not_run": true},
+		},
+		{
+			name: "a record that could not be written is not run",
+			a: store.Approval{
+				Status:     "approved",
+				ResultText: store.RefusedRecordText(unwrittenRecordRefusal),
+				IsErr:      sql.NullBool{Valid: true, Bool: true},
+			},
+			want: map[string]any{"is_err": true, "not_run": true},
+		},
+		{
+			name: "a tool's own output ending with the not-run text is a failure, not not run",
+			a: store.Approval{
+				Status:     "approved",
+				ResultText: "upstream said: " + agentcore.NotRunRefusal,
+				IsErr:      sql.NullBool{Valid: true, Bool: true},
+			},
+			want: map[string]any{"is_err": true},
 		},
 		{
 			name: "known is_err wins over sentinel text",

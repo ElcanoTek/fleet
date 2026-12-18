@@ -562,6 +562,23 @@ test("a settled card reads its result card, and Retry failed sends a user turn",
             recorded: true,
             result_text: "Approved without asking. Not run: the run ended before this call started, so it did nothing.",
           },
+          {
+            approval_id: "ap-record-unknown",
+            tool: "mcp_pages_deploy_page",
+            summary: { tool: "mcp_pages_deploy_page", args: [] },
+            status: "approved",
+            execution_unknown: true,
+            recorded: true,
+            result_text: "Ran without asking, outcome unknown: this chat is in Autonomous mode.",
+          },
+          {
+            approval_id: "ap-record-unwritten",
+            tool: "mcp_pages_deploy_page",
+            summary: { tool: "mcp_pages_deploy_page", args: [] },
+            status: "rejected",
+            recorded: true,
+            result_text: "Not run without asking: its record could not be written.",
+          },
         ],
         pending_memory_proposals: [],
       },
@@ -608,6 +625,18 @@ test("a settled card reads its result card, and Retry failed sends a user turn",
   const notRun = page.locator('[data-approval-id="ap-record-not-run"]');
   await expect(notRun.getByTestId("generic-action-title")).toHaveText("Deploy page · not run");
   await expect(notRun.getByText("📓")).toBeVisible();
+
+  // A record whose call ran with an outcome that leaves open whether it took
+  // effect says so: neither completed nor failed.
+  const unknown = page.locator('[data-approval-id="ap-record-unknown"]');
+  await expect(unknown.getByTestId("generic-action-title")).toHaveText("Deploy page · ran without asking, outcome unknown");
+  await expect(unknown.getByText("📓")).toBeVisible();
+
+  // A record row declined because its record could not be written was not
+  // run; no one declined it.
+  const unwritten = page.locator('[data-approval-id="ap-record-unwritten"]');
+  await expect(unwritten.getByTestId("generic-action-title")).toHaveText("Deploy page · not run");
+  await expect(unwritten.getByText("📓")).toBeVisible();
 });
 
 // Approval narrowing (docs/APPROVAL-NARROWING.md): a pending readable card of

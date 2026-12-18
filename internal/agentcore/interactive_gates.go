@@ -42,7 +42,7 @@ type stagedCriticalApproval struct {
 // checkBashSafety stages risky bash commands (git push, system package-manager
 // actions) for user approval. Non-risky bash passes through. Inert when no
 // approval sink is wired (scheduled mode).
-func (o *orchestrationState) checkBashSafety(toolName, toolCallID, rawInput string) (bool, string) {
+func (o *orchestrationState) checkBashSafety(toolName, toolCallID, rawInput string, recorded *bool) (bool, string) {
 	if toolName != toolNameBash {
 		return false, ""
 	}
@@ -63,7 +63,7 @@ func (o *orchestrationState) checkBashSafety(toolName, toolCallID, rawInput stri
 	switch id {
 	case PreApprovedSentinel, RecordedSentinel:
 		// Session pre-approval or recorded autonomous action: run without a blocking card.
-		o.noteAdmissionRecord(id, toolName, toolCallID, rawInput)
+		o.noteAdmissionRecord(recorded, id, toolName, toolCallID, rawInput)
 		return false, ""
 	case PreDeniedSentinel:
 		return true, fmt.Sprintf("APPROVAL_DENIED: %s - the user pre-denied bash for this conversation (session policy). Do NOT retry.", reason)
@@ -159,7 +159,7 @@ func classifyRiskyBrowser(toolName, rawInput string) (bool, string) {
 // that execute mutating browser steps (fill, click, press, select) for explicit
 // user approval in interactive mode. Read-only browser calls (goto, wait_for,
 // sleep, extract, snapshot) pass through un-gated.
-func (o *orchestrationState) checkBrowserSafety(toolName, toolCallID, rawInput string) (bool, string) {
+func (o *orchestrationState) checkBrowserSafety(toolName, toolCallID, rawInput string, recorded *bool) (bool, string) {
 	risky, reason := classifyRiskyBrowser(toolName, rawInput)
 	if !risky {
 		return false, ""
@@ -182,7 +182,7 @@ func (o *orchestrationState) checkBrowserSafety(toolName, toolCallID, rawInput s
 	}
 	switch id {
 	case PreApprovedSentinel, RecordedSentinel:
-		o.noteAdmissionRecord(id, toolName, toolCallID, rawInput)
+		o.noteAdmissionRecord(recorded, id, toolName, toolCallID, rawInput)
 		return false, ""
 	case PreDeniedSentinel:
 		return true, fmt.Sprintf("APPROVAL_DENIED: %s - the user pre-denied %s for this conversation (session policy). Do NOT retry.", reason, toolName)
@@ -194,7 +194,7 @@ func (o *orchestrationState) checkBrowserSafety(toolName, toolCallID, rawInput s
 // (connect_mcp, create_custom_connector, update_custom_connector, probe_http,
 // test_custom_tool, and browser/copilot session actions not already handled by
 // checkBrowserSafety) for explicit user approval even in Autonomous mode.
-func (o *orchestrationState) checkConnectorStudioSafety(toolName, toolCallID, rawInput string) (bool, string) {
+func (o *orchestrationState) checkConnectorStudioSafety(toolName, toolCallID, rawInput string, recorded *bool) (bool, string) {
 	if toolName != toolNameConnectorStudio {
 		return false, ""
 	}
@@ -220,7 +220,7 @@ func (o *orchestrationState) checkConnectorStudioSafety(toolName, toolCallID, ra
 	}
 	switch id {
 	case PreApprovedSentinel, RecordedSentinel:
-		o.noteAdmissionRecord(id, toolName, toolCallID, rawInput)
+		o.noteAdmissionRecord(recorded, id, toolName, toolCallID, rawInput)
 		return false, ""
 	case PreDeniedSentinel:
 		return true, "APPROVAL_DENIED: the user pre-denied connector_studio for this conversation (session policy). Do NOT retry."
@@ -259,7 +259,7 @@ func playwrightBrowserStageRefusal(toolName string, err error) string {
 // explicit user approval so recurring patrol schedules and prompts cannot be
 // installed or rewritten without human confirmation, even in Autonomous mode.
 // Read and lifecycle actions ('list', 'pause', 'resume', 'cancel') pass through.
-func (o *orchestrationState) checkChatPatrolSafety(toolName, toolCallID, rawInput string) (bool, string) {
+func (o *orchestrationState) checkChatPatrolSafety(toolName, toolCallID, rawInput string, recorded *bool) (bool, string) {
 	if toolName != tools.ChatPatrolToolName {
 		return false, ""
 	}
@@ -285,7 +285,7 @@ func (o *orchestrationState) checkChatPatrolSafety(toolName, toolCallID, rawInpu
 	}
 	switch id {
 	case PreApprovedSentinel, RecordedSentinel:
-		o.noteAdmissionRecord(id, toolName, toolCallID, rawInput)
+		o.noteAdmissionRecord(recorded, id, toolName, toolCallID, rawInput)
 		return false, ""
 	case PreDeniedSentinel:
 		return true, "APPROVAL_DENIED: the user pre-denied chat_patrol for this conversation (session policy). Do NOT retry."
@@ -311,7 +311,7 @@ func (o *orchestrationState) checkChatPatrolSafety(toolName, toolCallID, rawInpu
 // dedicated gates. Inert when no approval sink is wired (mirrors
 // checkBashSafety: a transport with no approval UI cannot stage a card, and
 // hard-blocking would brick those tools without offering a decision path).
-func (o *orchestrationState) checkCriticalToolApproval(toolName, toolCallID, rawInput string) (bool, string) {
+func (o *orchestrationState) checkCriticalToolApproval(toolName, toolCallID, rawInput string, recorded *bool) (bool, string) {
 	hardBlocked := IsAutonomousHardBlocked(toolName, rawInput)
 	if !o.isRunCriticalTool(toolName) && !AutonomousBlocked(toolName) && !hardBlocked {
 		return false, ""
@@ -358,7 +358,7 @@ func (o *orchestrationState) checkCriticalToolApproval(toolName, toolCallID, raw
 				// as failed, and a tool in critical_tool_result_cards shows the
 				// outcome card its result carries (recordToolResult hands it
 				// over).
-				o.noteAdmissionRecord(RecordedSentinel, toolName, toolCallID, rawInput)
+				o.noteAdmissionRecord(recorded, RecordedSentinel, toolName, toolCallID, rawInput)
 				return false, ""
 			}
 		} else {
@@ -393,7 +393,7 @@ func (o *orchestrationState) checkCriticalToolApproval(toolName, toolCallID, raw
 	case RecordedSentinel:
 		// Autonomous mode: recorded in chat.approvals with a receipt card; its
 		// result settles the receipt once the call returns.
-		o.noteAdmissionRecord(id, toolName, toolCallID, rawInput)
+		o.noteAdmissionRecord(recorded, id, toolName, toolCallID, rawInput)
 		return false, ""
 	case PreDeniedSentinel:
 		return true, fmt.Sprintf("APPROVAL_DENIED: the user pre-denied %s for this conversation (session policy). Do NOT retry; tell the user it was blocked by their own pre-approval setting.", toolName)

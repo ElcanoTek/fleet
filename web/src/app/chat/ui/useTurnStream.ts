@@ -2847,23 +2847,32 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
     }
 
     // A call fleet recorded as run without asking (a notify-mode record, or
-    // Autonomous mode's receipt) failed, or was refused before it ran: its
-    // card stops saying it ran, and stays a record (no one decided it). It
+    // Autonomous mode's receipt) failed, returned an outcome that leaves open
+    // whether it took effect, or was refused before it ran: its card stops
+    // saying it ran as a success, and stays a record (no one decided it). It
     // reads as not run when the turn ended first (the server's not_run flag,
-    // or the not-run text), and as failed otherwise. A call that ran and
-    // failed keeps its record text, so the event carries none.
-    if (event.event === "tool.action_record_failed") {
-      const p = payload as { approval_id: string; result_text?: string; not_run?: boolean };
+    // or the not-run text), as an unknown outcome (execution_unknown), and as
+    // failed otherwise. A call that ran and failed keeps its record text, so
+    // the event carries none.
+    if (event.event === "tool.action_record_settled") {
+      const p = payload as {
+        approval_id: string;
+        result_text?: string;
+        is_err?: boolean;
+        execution_unknown?: boolean;
+        not_run?: boolean;
+      };
       const resultText = (p.result_text ?? "").trim();
+      const unknown = p.execution_unknown === true;
       patchAssistantMessage(ctx.target, ctx.assistantId, (m) => ({
         ...m,
         approvals: (m.approvals ?? []).map((a) =>
           a.id === p.approval_id && a.recorded
             ? {
                 ...a,
-                status: "failed" as ApprovalStatus,
+                status: (unknown ? "execution_unknown" : "failed") as ApprovalStatus,
                 resultText: resultText || a.resultText,
-                notRun: isNotRunResult(true, p.not_run, resultText) || undefined,
+                notRun: (!unknown && isNotRunResult(true, p.not_run, resultText)) || undefined,
                 resultCard: undefined,
               }
             : a,

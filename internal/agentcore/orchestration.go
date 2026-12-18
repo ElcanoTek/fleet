@@ -125,7 +125,7 @@ type orchestrationState struct {
 	// longer block finish (finishOwed).
 	summaryEmailSent bool
 	// summaryEmailMaybeSent records that a send_email AFTER email-last work
-	// began ended with an unknown outcome (emailOutcomeUnknown): the batch's
+	// began ended with an unknown outcome (callOutcomeUnknown): the batch's
 	// summary email may have reached its reader. An aborted run then stops
 	// demanding one (abortNotifyFinishNudge), which would push the model
 	// towards a second copy.
@@ -277,22 +277,25 @@ type orchestrationState struct {
 
 	// notifyRecordedCalls are this turn's recorded calls (a notify-mode record,
 	// an Autonomous receipt) whose record waits for the call's result: a
-	// failure settles it as failed, and a tool in critical_tool_result_cards
-	// shows the outcome card its result carries. recordToolResult hands each
-	// its result once, then forgets it (noteAdmissionRecord,
-	// handOverNotifyRecordResult). A recorded call refused before it runs is
+	// failure settles it as failed, an outcome the result leaves open as
+	// unknown, and a tool in critical_tool_result_cards shows the outcome card
+	// its result carries. The framing hands each its result once, by its call
+	// id, tool and input, then forgets it (noteAdmissionRecord,
+	// handOverRecordResult). A recorded call refused before it runs is
 	// forgotten there instead (releaseAdmittedToolCall).
 	notifyRecordedCalls []notifyRecordedCall
 
-	// admissionRecords counts, per tool call id, the admitted calls whose
-	// admission wrote a record saying the action ran without asking (a
-	// notify-mode record, an Autonomous receipt: noteAdmissionRecord) and that
-	// have neither started nor been refused yet. A refusal after admission
-	// tells the record only when its admission wrote one
+	// admissionRecords counts, per call (its id, tool and input), the admitted
+	// calls whose admission wrote a record saying the action ran without
+	// asking (a notify-mode record, an Autonomous receipt: noteAdmissionRecord)
+	// and that have neither started nor been refused yet. A refusal after
+	// admission tells the record only when its admission wrote one
 	// (releaseAdmittedToolCall), and a call that starts takes its count
-	// (takeAdmissionRecord), so a provider that reuses a call id cannot have
-	// a later call's refusal rewrite the record of an earlier call that ran.
-	admissionRecords map[string]int
+	// (takeAdmissionRecord). Keyed by the whole call, not its id alone, so a
+	// provider that reuses a call id cannot have a later call's refusal
+	// rewrite the record of an earlier call that ran, and a parallel call
+	// under the same id cannot take another's count.
+	admissionRecords map[notifyRecordedCall]int
 
 	// stagesEndedWithRun counts, per tool call id, the calls whose gate could
 	// not stage an approval card (or write a notify-mode record) because the
@@ -455,6 +458,12 @@ type ActionRecorder interface {
 	// describing how to reverse this action; it may be empty. It returns
 	// ErrRecordDeclined (errors.Is), and records nothing, when this call must
 	// be asked even though its tool is notify-mode.
+	//
+	// The gate calls it, as it calls Stage, holding the orchestration lock,
+	// so the turn's other gates and results wait on its writes. Those run on
+	// the turn's context and stop at its end; a write that must outlive the
+	// turn (the chat stager declining a record row it could not resolve,
+	// httpapi's abandonRecord) is bounded instead.
 	RecordAction(toolName, toolCallID, rawInput, undoHint string) error
 }
 
@@ -468,18 +477,56 @@ type ActionRecorder interface {
 // failure, so the gate does not log it as one.
 var ErrRecordDeclined = errors.New("notify-mode record declined: this call must be staged")
 
+// ActionOutcome is the policy's own reading of a call's result
+// (classifyActionResult): what recordToolResult accounts the call as, and what
+// the record of a recorded call is told (ActionResultRecorder).
+type ActionOutcome int
+
+const (
+	// ActionSucceeded: the call returned and its result reports no failure.
+	ActionSucceeded ActionOutcome = iota
+	// ActionFailed: the call did not do its action. Its transport failed
+	// before the request reached the server, or the server refused it, or
+	// its result reports a failure in its payload ({"success": false} or a
+	// top-level "error", #716; an email provider's non-2xx status_code,
+	// #1714).
+	ActionFailed
+	// ActionOutcomeUnknown: the call failed in a way that leaves open whether
+	// it took effect (callOutcomeUnknown): a transport failure after the
+	// request may have gone out, a provider status of 500 or above, an
+	// unknown-outcome marker, a contained panic. Running it again could do
+	// it twice.
+	ActionOutcomeUnknown
+)
+
+// classifyActionResult reads a call's result as the policy accounts it:
+// succeeded is the transport's verdict (no Go error, no is-error response),
+// and a clean transport can still carry a failure in its payload.
+func classifyActionResult(toolName, resultText string, succeeded bool) ActionOutcome {
+	if succeeded && !mcpReportedFailure(resultText) && !emailProviderRejected(toolName, resultText) {
+		return ActionSucceeded
+	}
+	if callOutcomeUnknown(toolName, resultText) {
+		return ActionOutcomeUnknown
+	}
+	return ActionFailed
+}
+
 // ActionResultRecorder is the OPTIONAL half of ActionRecorder: once a recorded
 // call (a notify-mode record, an Autonomous receipt) has returned, the record
-// is told its result. A call that failed then says it failed, rather than that
-// it ran; for a tool the bundle lists in critical_tool_result_cards
-// (docs/APPROVAL-RESULT-CARDS.md) the record card can show the outcome card
-// the result carried ("Campaign ID ELC07375 allocated") instead of only its
-// arguments. Display only: it cannot change the call, its result, or what the
-// model sees, and a sink without it records exactly as before.
+// is told its result, as the policy reads it (ActionOutcome). A call that
+// failed then says it failed, and one whose outcome is unknown says so,
+// rather than that it ran; for a tool the bundle lists in
+// critical_tool_result_cards (docs/APPROVAL-RESULT-CARDS.md) the record card
+// of a call that succeeded can show the outcome card the result carried
+// ("Campaign ID ELC07375 allocated") instead of only its arguments. Display
+// only: it cannot change the call, its result, or what the model sees, and a
+// sink without it records exactly as before.
 type ActionResultRecorder interface {
 	// RecordActionResult hands over the governed, unbounded result text of
-	// the call a RecordAction announced, and whether the call succeeded.
-	RecordActionResult(toolName, toolCallID, resultText string, succeeded bool)
+	// the call a record announced, named by its call id, tool and raw input,
+	// and the policy's reading of it.
+	RecordActionResult(toolName, toolCallID, rawInput, resultText string, outcome ActionOutcome)
 }
 
 // ActionRefusalRecorder is the OPTIONAL half of ActionRecorder for a call the
@@ -495,17 +542,21 @@ type ActionResultRecorder interface {
 // its run ended, failed otherwise. runEnded is false for every refusal but the
 // run's end.
 //
-// The gates count, per tool call id, the admissions that wrote a record
+// The gates count, per call, the admissions that wrote a record
 // (noteAdmissionRecord), so the recorder is told only of a call whose own
-// admission wrote one, by tool call id, and a recorder changes only a record
-// it wrote for that call. A sink without it keeps its record as written.
+// admission wrote one, named by its call id, tool and raw input, and a
+// recorder changes only a record it wrote for that call. A sink without it
+// keeps its record as written.
 type ActionRefusalRecorder interface {
-	RecordActionRefused(toolName, toolCallID, refusal string, runEnded bool)
+	RecordActionRefused(toolName, toolCallID, rawInput, refusal string, runEnded bool)
 }
 
-// notifyRecordedCall is a recorded call whose record waits for its result
-// (ActionResultRecorder). Matched to the result by tool name and raw input,
-// the two values the result hook receives.
+// notifyRecordedCall names a call whose admission wrote a record: its tool,
+// raw input and call id. It is the key of the admission ledger
+// (admissionRecords) and of the calls whose record waits for a result
+// (notifyRecordedCalls). A provider may reuse a call id from one step to the
+// next, so the id alone does not name a call; all three do, but for a call
+// repeated whole, whose records say the same.
 type notifyRecordedCall struct {
 	tool, rawInput, toolCallID string
 }
@@ -1031,7 +1082,7 @@ func isEmailSendTool(toolName string) bool {
 
 // checkEmailSafety intercepts send_email calls (interactive): rate-limit, dedup,
 // then stage for user approval when a sink is wired. Returns (blocked, reason).
-func (o *orchestrationState) checkEmailSafety(toolName, toolCallID, rawInput string) (bool, string) {
+func (o *orchestrationState) checkEmailSafety(toolName, toolCallID, rawInput string, recorded *bool) (bool, string) {
 	if !isEmailSendTool(toolName) {
 		return false, ""
 	}
@@ -1079,7 +1130,7 @@ func (o *orchestrationState) checkEmailSafety(toolName, toolCallID, rawInput str
 			// persisted in chat.approvals; let the send proceed (in flight, as
 			// above).
 			o.claimEmailSend(fp)
-			o.noteAdmissionRecord(id, toolName, toolCallID, rawInput)
+			o.noteAdmissionRecord(recorded, id, toolName, toolCallID, rawInput)
 			return false, ""
 		case PreDeniedSentinel:
 			return true, fmt.Sprintf("APPROVAL_DENIED: the user pre-denied %s for this conversation (session policy). Do NOT retry; tell the user it was blocked by their own pre-approval setting.", toolName)
@@ -1136,8 +1187,9 @@ var emailUnknownOutcomeMarkers = []string{
 	"timeout", "timed out", "connection reset", "connection aborted", "broken pipe", "remote end closed",
 }
 
-// emailOutcomeUnknown reports whether a FAILED send_email's result leaves
-// open whether the provider took the message. In order:
+// callOutcomeUnknown reports whether a FAILED call's result leaves open
+// whether it took effect: for send_email, whether the provider took the
+// message. In order:
 //
 //   - a contained panic (isContainedToolPanicText) is unknown: its result
 //     says the call may have committed;
@@ -1157,10 +1209,12 @@ var emailUnknownOutcomeMarkers = []string{
 //
 // Anything else — a 4xx status_code, an error payload or an is-error answer
 // with no such marker, an attachment that could not be prepared — is a
-// provider or fleet refusal that delivered nothing: a plain failure, safe to
-// retry. Erring towards "unknown" only refuses a retry in this turn, never
-// sends twice, which is the direction this guard must lean.
-func emailOutcomeUnknown(toolName, resultText string) bool {
+// provider or fleet refusal that did nothing: a plain failure, safe to retry.
+// For send_email, erring towards "unknown" only refuses a retry in this turn,
+// never sends twice, which is the direction this guard must lean; for a
+// recorded call it only says "outcome unknown" where "failed" might have been
+// true (classifyActionResult).
+func callOutcomeUnknown(toolName, resultText string) bool {
 	switch {
 	case isContainedToolPanicText(resultText):
 		return true
@@ -1211,10 +1265,10 @@ func (o *orchestrationState) claimEmailSend(fp string) {
 }
 
 // releaseAdmittedToolCall undoes what the gates did for a call they let
-// through, for a call that is then refused before it runs: a gate after the
-// send gate (runGateChain), the tool's own argument check, a failed
-// intent-journal write, or the run's end while the gates ran
-// (runGovernedToolCall). Such a call never reaches recordToolResult, so:
+// through, for a call that is then refused before it runs: the tool's own
+// argument check, a failed intent-journal write, or the run's end while the
+// gates ran (runGovernedToolCall). Such a call never reaches recordToolResult,
+// so:
 //
 //   - Its send_email payload is no longer held in flight. Without this it
 //     stayed in flight for the rest of the turn and refused every identical
@@ -1224,88 +1278,97 @@ func (o *orchestrationState) claimEmailSend(fp string) {
 //     refusal, the text the model reads. Without this the record said the
 //     action ran without asking, a durable approval row and a receipt card
 //     included, and a result card's record waited for a result that never
-//     came. Its entry in notifyRecordedCalls goes too, so it cannot make an
-//     identical recorded call's result ambiguous (handOverNotifyRecordResult).
+//     came. Its entry in notifyRecordedCalls goes too.
 //
-// runEnded says the refusal is the run's end (NotRunRefusal).
+// runEnded says the refusal is the run's end (NotRunRefusal). A gate after
+// the send gate refusing the call undoes the admission too, through
+// releaseGateAdmission, since the chain knows whether a gate recorded it.
 func (o *orchestrationState) releaseAdmittedToolCall(toolName, toolCallID, rawInput, refusal string, runEnded bool) {
+	o.releaseAdmission(notifyRecordedCall{tool: toolName, rawInput: rawInput, toolCallID: toolCallID}, refusal, runEnded, true)
+}
+
+// releaseGateAdmission is releaseAdmittedToolCall for a call a gate refused
+// after an earlier gate admitted it (runGateChain). recorded is whether a
+// gate in the chain wrote a record for this call: the gates report it
+// (noteAdmissionRecord), so a call no gate recorded corrects no record, even
+// one another call with the same id, tool and input has waiting.
+func (o *orchestrationState) releaseGateAdmission(toolName, toolCallID, rawInput, refusal string, runEnded, recorded bool) {
+	o.releaseAdmission(notifyRecordedCall{tool: toolName, rawInput: rawInput, toolCallID: toolCallID}, refusal, runEnded, recorded)
+}
+
+// releaseAdmission is the shared half of releaseAdmittedToolCall and
+// releaseGateAdmission. mayHaveRecord is false when the caller knows no
+// admission recorded the call; otherwise the ledger says whether one did.
+func (o *orchestrationState) releaseAdmission(call notifyRecordedCall, refusal string, runEnded, mayHaveRecord bool) {
 	if o == nil {
 		return
 	}
 	o.mu.Lock()
-	if isEmailTool(toolName) {
-		delete(o.inFlightEmailFingerprints, emailDedupKey(rawInput))
+	if isEmailTool(call.tool) {
+		delete(o.inFlightEmailFingerprints, emailDedupKey(call.rawInput))
 	}
-	recorded := o.takeAdmissionRecordLocked(toolCallID)
+	recorded := mayHaveRecord && o.takeAdmissionRecordLocked(call)
 	if recorded {
-		o.notifyRecordedCalls = slices.DeleteFunc(o.notifyRecordedCalls, func(c notifyRecordedCall) bool {
-			return c.toolCallID == toolCallID && c.tool == toolName && c.rawInput == rawInput
-		})
+		// One waiting entry: another, identical call may still wait for its
+		// own result.
+		if i := slices.Index(o.notifyRecordedCalls, call); i >= 0 {
+			o.notifyRecordedCalls = slices.Delete(o.notifyRecordedCalls, i, i+1)
+		}
 	}
 	sink := o.approvalSink
 	o.mu.Unlock()
 	// The recorder writes to the store, so it runs outside o.mu, as
-	// handOverNotifyRecordResult's does.
+	// handOverRecordResult's does.
 	if r, ok := sink.(ActionRefusalRecorder); ok && recorded {
-		r.RecordActionRefused(toolName, toolCallID, refusal, runEnded)
+		r.RecordActionRefused(call.tool, call.toolCallID, call.rawInput, refusal, runEnded)
 	}
 }
 
-// noteAdmissionRecord notes an admission that wrote a record for toolCallID:
+// noteAdmissionRecord notes an admission that wrote a record for the call:
 // id is what the stager answered, and only RecordedSentinel (or a notify-mode
 // record, which passes it) wrote one; PreApprovedSentinel did not. It counts
-// the record, so a refusal after admission can correct it, and marks the call
-// as waiting for its result (awaitRecordResult), which settles it once the
-// call returns. Callers hold o.mu.
-func (o *orchestrationState) noteAdmissionRecord(id, toolName, toolCallID, rawInput string) {
+// the record, so a refusal after admission can correct it, marks the call as
+// waiting for its result (awaitRecordResult), which settles it once the call
+// returns, and sets *recorded (when recorded is not nil), so the gate chain
+// knows this call's own gate wrote it (runGateChain). Callers hold o.mu.
+func (o *orchestrationState) noteAdmissionRecord(recorded *bool, id, toolName, toolCallID, rawInput string) {
 	if id != RecordedSentinel {
 		return
 	}
-	o.awaitRecordResult(toolName, toolCallID, rawInput)
-	if toolCallID == "" {
-		return
-	}
+	call := notifyRecordedCall{tool: toolName, rawInput: rawInput, toolCallID: toolCallID}
+	o.awaitRecordResult(call)
 	if o.admissionRecords == nil {
-		o.admissionRecords = make(map[string]int)
+		o.admissionRecords = make(map[notifyRecordedCall]int)
 	}
-	o.admissionRecords[toolCallID]++
+	o.admissionRecords[call]++
+	if recorded != nil {
+		*recorded = true
+	}
 }
 
-// takeAdmissionRecord takes, once per occurrence, toolCallID's admission
-// record count (noteAdmissionRecord) for a call that is about to run: its
-// record now says what happened, and a later refusal under the same id is
-// not this call's.
-func (o *orchestrationState) takeAdmissionRecord(toolCallID string) {
+// takeAdmissionRecord takes, once per occurrence, the call's admission record
+// count (noteAdmissionRecord) for a call that is about to run: its record now
+// says what happened, and a later refusal of another call is not this call's.
+func (o *orchestrationState) takeAdmissionRecord(toolName, toolCallID, rawInput string) {
 	if o == nil {
 		return
 	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	o.takeAdmissionRecordLocked(toolCallID)
-}
-
-// admissionRecordCount is how many admitted calls under toolCallID wrote a
-// record that has neither started nor been refused yet (admissionRecords).
-func (o *orchestrationState) admissionRecordCount(toolCallID string) int {
-	if o == nil {
-		return 0
-	}
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	return o.admissionRecords[toolCallID]
+	o.takeAdmissionRecordLocked(notifyRecordedCall{tool: toolName, rawInput: rawInput, toolCallID: toolCallID})
 }
 
 // takeAdmissionRecordLocked is takeAdmissionRecord for a caller holding o.mu;
-// it reports whether toolCallID's admission wrote a record.
-func (o *orchestrationState) takeAdmissionRecordLocked(toolCallID string) bool {
-	n := o.admissionRecords[toolCallID]
+// it reports whether the call's admission wrote a record.
+func (o *orchestrationState) takeAdmissionRecordLocked(call notifyRecordedCall) bool {
+	n := o.admissionRecords[call]
 	if n == 0 {
 		return false
 	}
 	if n == 1 {
-		delete(o.admissionRecords, toolCallID)
+		delete(o.admissionRecords, call)
 	} else {
-		o.admissionRecords[toolCallID] = n - 1
+		o.admissionRecords[call] = n - 1
 	}
 	return true
 }
@@ -1717,7 +1780,6 @@ func (o *orchestrationState) dischargePendingCriticalAt(i int) {
 // recordToolResult updates tracking state after a tool call completes. Handles
 // both interactive email accounting and scheduled critical-action discharge.
 func (o *orchestrationState) recordToolResult(toolName, rawInput, resultText string, succeeded bool) {
-	o.handOverNotifyRecordResult(toolName, rawInput, resultText, succeeded)
 	o.mu.Lock()
 	defer o.mu.Unlock()
 
@@ -1729,8 +1791,10 @@ func (o *orchestrationState) recordToolResult(toolName, rawInput, resultText str
 	// Batch tools that DO return results[] are accounted per-record below
 	// (parseDealOutcomes), not via this flag. An email tool whose provider
 	// answered with a non-2xx status_code delivered nothing either (#1714).
-	effectiveSucceeded := succeeded && !mcpReportedFailure(resultText) &&
-		!emailProviderRejected(toolName, resultText)
+	// The same reading tells a recorded call's record its outcome
+	// (handOverRecordResult).
+	outcome := classifyActionResult(toolName, resultText, succeeded)
+	effectiveSucceeded := outcome == ActionSucceeded
 
 	// Whether this call's result tells the caller to poll again
 	// (checkRepeatedCall's async-poll exemption).
@@ -1750,7 +1814,7 @@ func (o *orchestrationState) recordToolResult(toolName, rawInput, resultText str
 				o.sentEmailFingerprints = make(map[string]struct{})
 			}
 			o.sentEmailFingerprints[fp] = struct{}{}
-		case emailOutcomeUnknown(toolName, resultText):
+		case outcome == ActionOutcomeUnknown:
 			if o.maybeSentEmailFingerprints == nil {
 				o.maybeSentEmailFingerprints = make(map[string]struct{})
 			}
@@ -2086,45 +2150,37 @@ func parseTaskTrackerSummaryLine(result string) taskTrackerSnapshot {
 // awaitRecordResult marks a call whose admission wrote a record as waiting for
 // its result (notifyRecordedCalls), when the sink can be told it
 // (ActionResultRecorder). noteAdmissionRecord calls it. Callers hold o.mu.
-func (o *orchestrationState) awaitRecordResult(toolName, toolCallID, rawInput string) {
+func (o *orchestrationState) awaitRecordResult(call notifyRecordedCall) {
 	if _, ok := o.approvalSink.(ActionResultRecorder); ok {
-		o.notifyRecordedCalls = append(o.notifyRecordedCalls, notifyRecordedCall{tool: toolName, rawInput: rawInput, toolCallID: toolCallID})
+		o.notifyRecordedCalls = append(o.notifyRecordedCalls, call)
 	}
 }
 
-// handOverNotifyRecordResult tells the record of a recorded call its result
-// (ActionResultRecorder), for a call a gate recorded and marked as waiting
-// (awaitRecordResult). The recorder runs outside o.mu: it writes to the store.
-func (o *orchestrationState) handOverNotifyRecordResult(toolName, rawInput, resultText string, succeeded bool) {
-	// The result hook carries no tool-call id, so a result is matched by tool
-	// and input. Two recorded calls with the same tool and input (parallel
-	// calls may finish in either order) cannot be told apart: neither is
-	// handed a result, so a card or a failure never lands on the wrong record
-	// (each keeps the text it was recorded with).
-	o.mu.Lock()
-	var (
-		call    notifyRecordedCall
-		matches int
-	)
-	kept := o.notifyRecordedCalls[:0]
-	for _, c := range o.notifyRecordedCalls {
-		if c.tool == toolName && c.rawInput == rawInput {
-			call = c
-			matches++
-			continue
-		}
-		kept = append(kept, c)
+// handOverRecordResult tells the record of a recorded call its result, as the
+// policy reads it (classifyActionResult, ActionResultRecorder), for a call a
+// gate recorded and marked as waiting (awaitRecordResult). The framing calls
+// it with the call's id once the call has returned (recordPolicyToolResult),
+// so the result reaches the record of that call and no other, even when
+// another recorded call has the same tool and input. Two waiting entries for
+// one call id, tool and input are the same call repeated whole, and their
+// records say the same: the oldest is handed the first result. The recorder
+// runs outside o.mu: it writes to the store.
+func (o *orchestrationState) handOverRecordResult(toolName, toolCallID, rawInput, resultText string, succeeded bool) {
+	if o == nil {
+		return
 	}
-	o.notifyRecordedCalls = kept
+	call := notifyRecordedCall{tool: toolName, rawInput: rawInput, toolCallID: toolCallID}
+	o.mu.Lock()
+	i := slices.Index(o.notifyRecordedCalls, call)
+	if i >= 0 {
+		o.notifyRecordedCalls = slices.Delete(o.notifyRecordedCalls, i, i+1)
+	}
 	sink := o.approvalSink
 	o.mu.Unlock()
-	if matches != 1 {
-		if matches > 1 {
-			o.log().Info("notify-mode record result: recorded calls share one input; no result card is attached to any of them", "matches", matches, "tool", toolName)
-		}
+	if i < 0 {
 		return
 	}
 	if rr, ok := sink.(ActionResultRecorder); ok {
-		rr.RecordActionResult(call.tool, call.toolCallID, resultText, succeeded)
+		rr.RecordActionResult(toolName, toolCallID, rawInput, resultText, classifyActionResult(toolName, resultText, succeeded))
 	}
 }

@@ -15,7 +15,7 @@ func (s sentinelStager) StageSuggestion(string) (string, string, error) { return
 func TestEmailGate_SessionPreApprovedRunsNormally(t *testing.T) {
 	o := newOrchestrationState(NewLogSession())
 	o.setApprovalSink(sentinelStager{ret: PreApprovedSentinel})
-	blocked, _ := o.checkEmailSafety("mcp_sendgrid_send_email", "call-1", `{"to":"a@b.com","content":"hi"}`)
+	blocked, _ := o.checkEmailSafety("mcp_sendgrid_send_email", "call-1", `{"to":"a@b.com","content":"hi"}`, nil)
 	if blocked {
 		t.Fatal("a session pre-approved send must NOT be blocked — it should run through the normal tool path")
 	}
@@ -24,7 +24,7 @@ func TestEmailGate_SessionPreApprovedRunsNormally(t *testing.T) {
 func TestEmailGate_SessionPreDeniedBlocks(t *testing.T) {
 	o := newOrchestrationState(NewLogSession())
 	o.setApprovalSink(sentinelStager{ret: PreDeniedSentinel})
-	blocked, msg := o.checkEmailSafety("mcp_sendgrid_send_email", "call-1", `{"to":"a@b.com"}`)
+	blocked, msg := o.checkEmailSafety("mcp_sendgrid_send_email", "call-1", `{"to":"a@b.com"}`, nil)
 	if !blocked || !strings.Contains(msg, "APPROVAL_DENIED") {
 		t.Fatalf("pre-denied send: blocked=%v msg=%q, want blocked + APPROVAL_DENIED", blocked, msg)
 	}
@@ -33,7 +33,7 @@ func TestEmailGate_SessionPreDeniedBlocks(t *testing.T) {
 func TestEmailGate_NormalStagingUnchanged(t *testing.T) {
 	o := newOrchestrationState(NewLogSession())
 	o.setApprovalSink(sentinelStager{ret: "approval-xyz"})
-	blocked, msg := o.checkEmailSafety("mcp_sendgrid_send_email", "call-1", `{"to":"a@b.com"}`)
+	blocked, msg := o.checkEmailSafety("mcp_sendgrid_send_email", "call-1", `{"to":"a@b.com"}`, nil)
 	if !blocked || !strings.Contains(msg, "approval_id=approval-xyz") {
 		t.Fatalf("normal staging: blocked=%v msg=%q, want APPROVAL_REQUIRED with the id", blocked, msg)
 	}
@@ -119,7 +119,7 @@ func TestBashGate_SessionPreApprovedRunsNormally(t *testing.T) {
 	o := newOrchestrationState(NewLogSession())
 	o.setApprovalSink(sentinelStager{ret: PreApprovedSentinel})
 	// "git push" is risky → would normally stage; the sentinel lets it run.
-	blocked, _ := o.checkBashSafety("bash", "call-1", `{"command":"git push origin main"}`)
+	blocked, _ := o.checkBashSafety("bash", "call-1", `{"command":"git push origin main"}`, nil)
 	if blocked {
 		t.Fatal("a session pre-approved risky bash must NOT be blocked")
 	}
@@ -128,7 +128,7 @@ func TestBashGate_SessionPreApprovedRunsNormally(t *testing.T) {
 func TestBashGate_SessionPreDeniedBlocks(t *testing.T) {
 	o := newOrchestrationState(NewLogSession())
 	o.setApprovalSink(sentinelStager{ret: PreDeniedSentinel})
-	blocked, msg := o.checkBashSafety("bash", "call-1", `{"command":"git push origin main"}`)
+	blocked, msg := o.checkBashSafety("bash", "call-1", `{"command":"git push origin main"}`, nil)
 	if !blocked || !strings.Contains(msg, "APPROVAL_DENIED") {
 		t.Fatalf("pre-denied bash: blocked=%v msg=%q, want blocked + APPROVAL_DENIED", blocked, msg)
 	}

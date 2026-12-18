@@ -171,6 +171,31 @@ describe("a resolved email approval's result", () => {
     expect(screen.queryByText(/Email sent/)).toBeNull();
   });
 
+  it("says a recorded send whose record could not be written is not sent, not cancelled", () => {
+    renderCard({
+      tool: "mcp_sendgrid_send_email",
+      status: "rejected",
+      recorded: true,
+      notRun: true,
+      resultText: "Not run without asking: its record could not be written.",
+      summary: { subject: "Weekly report", content: "body", content_type: "text/plain" },
+    });
+    expect(screen.getByText("Not sent")).toBeTruthy();
+    expect(screen.queryByText("Send cancelled")).toBeNull();
+  });
+
+  it("says a recorded send whose outcome is unknown may have been sent, neither sent nor failed", () => {
+    renderCard({
+      tool: "mcp_sendgrid_send_email",
+      status: "execution_unknown",
+      recorded: true,
+      resultText: "Ran without asking, outcome unknown: this chat is in Autonomous mode.",
+      summary: { subject: "Weekly report", content: "body", content_type: "text/plain" },
+    });
+    expect(screen.getByText("Email may have been sent")).toBeTruthy();
+    expect(screen.queryByText(/Email sent ✓|Send failed/)).toBeNull();
+  });
+
   it("handles the long-JSON regression payload without a raw dump", () => {
     renderCard({
       tool: "mcp_email_send_email",

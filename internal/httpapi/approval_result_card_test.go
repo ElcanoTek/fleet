@@ -349,13 +349,19 @@ func TestApprovalResultCardPayload_OnlyOnARecordedSuccess(t *testing.T) {
 // take a result card.
 type recordStageStore struct {
 	stageStore
-	cards  map[string]string
-	failed []string
+	cards   map[string]string
+	failed  []string
+	unknown []string
 }
 
 func (s *recordStageStore) SetApprovalRecordFailed(_ context.Context, _, id string) (bool, error) {
 	s.failed = append(s.failed, id)
 	return true, nil
+}
+
+func (s *recordStageStore) SetApprovalRecordOutcomeUnknown(_ context.Context, _, id string) (string, bool, error) {
+	s.unknown = append(s.unknown, id)
+	return store.NotifyRecordUnknownPrefix + ": x", true, nil
 }
 
 func (s *recordStageStore) ResolveApproval(context.Context, string, string, string, string) error {
@@ -372,8 +378,10 @@ func (s *recordStageStore) SetApprovalResultCard(_ context.Context, _, id, card 
 
 // A notify-mode tool in critical_tool_result_cards: once its call returns,
 // the record stores the card the result carried and pushes it to the live
-// card. A failed call marks its record failed instead; an undeclared tool's
-// success and an unknown call id change nothing.
+// card. A failed call marks its record failed instead, and a call whose
+// outcome is unknown marks it so; an undeclared tool's success and a result
+// for another call (an unknown id, or the same id with another input) change
+// nothing.
 func TestRecordActionResult_StoresTheRecordsCard(t *testing.T) {
 	useResultCardPolicy(t)
 	allocated := `{"campaign_id": "ELC07375", "result_card": {"outcome": "done", "title": "Campaign ID ELC07375 allocated", "items": []}}`
@@ -384,11 +392,12 @@ func TestRecordActionResult_StoresTheRecordsCard(t *testing.T) {
 	if err := a.RecordAction("mcp_deal_sheet_next_campaign_id", "call-1", `{"idempotency_key":"booking:abc"}`, ""); err != nil {
 		t.Fatal(err)
 	}
-	a.RecordActionResult("mcp_deal_sheet_next_campaign_id", "call-unknown", allocated, true)
+	a.RecordActionResult("mcp_deal_sheet_next_campaign_id", "call-unknown", `{"idempotency_key":"booking:abc"}`, allocated, agentcore.ActionSucceeded)
+	a.RecordActionResult("mcp_deal_sheet_next_campaign_id", "call-1", `{"idempotency_key":"booking:other"}`, allocated, agentcore.ActionSucceeded)
 	if len(st.cards) != 0 {
-		t.Fatalf("an unknown call id stored %v", st.cards)
+		t.Fatalf("another call's result stored %v", st.cards)
 	}
-	a.RecordActionResult("mcp_deal_sheet_next_campaign_id", "call-1", allocated, true)
+	a.RecordActionResult("mcp_deal_sheet_next_campaign_id", "call-1", `{"idempotency_key":"booking:abc"}`, allocated, agentcore.ActionSucceeded)
 	if !strings.Contains(st.cards["ap-new"], "ELC07375 allocated") {
 		t.Fatalf("stored cards = %v, want the record's card", st.cards)
 	}
@@ -398,7 +407,7 @@ func TestRecordActionResult_StoresTheRecordsCard(t *testing.T) {
 	}
 	// The call id is spent: a second result is not stored again.
 	delete(st.cards, "ap-new")
-	a.RecordActionResult("mcp_deal_sheet_next_campaign_id", "call-1", allocated, true)
+	a.RecordActionResult("mcp_deal_sheet_next_campaign_id", "call-1", `{"idempotency_key":"booking:abc"}`, allocated, agentcore.ActionSucceeded)
 	if len(st.cards) != 0 {
 		t.Fatal("a record takes its result once")
 	}
@@ -407,9 +416,23 @@ func TestRecordActionResult_StoresTheRecordsCard(t *testing.T) {
 	st2 := &recordStageStore{}
 	a2 := &approvalStager{ctx: context.Background(), store: st2, conversationID: "c1", userEmail: "u@e.com", sink: &eventSink{}}
 	_ = a2.RecordAction("mcp_deal_sheet_next_campaign_id", "call-2", `{}`, "")
-	a2.RecordActionResult("mcp_deal_sheet_next_campaign_id", "call-2", allocated, false)
-	if len(st2.cards) != 0 || len(st2.failed) != 1 {
-		t.Fatalf("a failed call stored cards %v, marked failed %v", st2.cards, st2.failed)
+	a2.RecordActionResult("mcp_deal_sheet_next_campaign_id", "call-2", `{}`, allocated, agentcore.ActionFailed)
+	if len(st2.cards) != 0 || len(st2.failed) != 1 || len(st2.unknown) != 0 {
+		t.Fatalf("a failed call stored cards %v, marked failed %v, unknown %v", st2.cards, st2.failed, st2.unknown)
+	}
+
+	// A call whose outcome is unknown stores no card either: its record says
+	// the outcome is unknown, neither a success nor a failure.
+	st4 := &recordStageStore{}
+	sink4 := &eventSink{}
+	a4 := &approvalStager{ctx: context.Background(), store: st4, conversationID: "c1", userEmail: "u@e.com", sink: sink4}
+	_ = a4.RecordAction("mcp_deal_sheet_next_campaign_id", "call-4", `{}`, "")
+	a4.RecordActionResult("mcp_deal_sheet_next_campaign_id", "call-4", `{}`, allocated, agentcore.ActionOutcomeUnknown)
+	if len(st4.cards)+len(st4.failed) != 0 || len(st4.unknown) != 1 {
+		t.Fatalf("an unknown outcome stored cards %v, failed %v, unknown %v", st4.cards, st4.failed, st4.unknown)
+	}
+	if ev := eventNamed(sink4, "tool.action_record_settled"); ev == nil || ev["execution_unknown"] != true || ev["result_text"] != store.NotifyRecordUnknownPrefix+": x" || ev["is_err"] != nil {
+		t.Fatalf("live event = %v, want the unknown outcome with the row's text", ev)
 	}
 
 	// A notify tool that did not opt in stores no card from a result that
@@ -417,7 +440,7 @@ func TestRecordActionResult_StoresTheRecordsCard(t *testing.T) {
 	st3 := &recordStageStore{}
 	a3 := &approvalStager{ctx: context.Background(), store: st3, conversationID: "c1", userEmail: "u@e.com", sink: &eventSink{}}
 	_ = a3.RecordAction("mcp_pages_deploy_page", "call-3", `{}`, "")
-	a3.RecordActionResult("mcp_pages_deploy_page", "call-3", allocated, true)
+	a3.RecordActionResult("mcp_pages_deploy_page", "call-3", `{}`, allocated, agentcore.ActionSucceeded)
 	if len(st3.cards)+len(st3.failed) != 0 || len(a3.recordIDs) != 0 {
 		t.Fatalf("an undeclared tool stored %v, failed %v (tracked %v)", st3.cards, st3.failed, a3.recordIDs)
 	}
@@ -433,7 +456,7 @@ func TestRecordActionResult_NeverOffersARetry(t *testing.T) {
 	st := &recordStageStore{}
 	a := &approvalStager{ctx: context.Background(), store: st, conversationID: "c1", userEmail: "u@e.com", sink: &eventSink{}}
 	_ = a.RecordAction("mcp_deal_sheet_next_campaign_id", "call-1", `{}`, "")
-	a.RecordActionResult("mcp_deal_sheet_next_campaign_id", "call-1", withRetry, true)
+	a.RecordActionResult("mcp_deal_sheet_next_campaign_id", "call-1", `{}`, withRetry, agentcore.ActionSucceeded)
 	stored := st.cards["ap-new"]
 	if stored == "" || strings.Contains(stored, "retry") || !strings.Contains(stored, "1 of 2 allocated") {
 		t.Fatalf("stored = %q, want the card without its retry", stored)

@@ -211,11 +211,23 @@ per conversation — approvals are one row per human-gated action, so the cap is
 a pathological-payload bound, not a UX limit). Each card re-attaches to the
 message holding its `tool_call_id`, falling back to the last assistant message
 for rows that predate call-id capture, mock turns, and promote cards. Notify
-records are recognized by their stable `"Ran without asking"` result prefix,
-or `"Approved without asking"` for a record whose call was refused before it
-ran (the approvals table stores no mode column; the prefix is the durable trace
-of how the row resolved), and carry `recorded: true` so the card renders its
-informational form.
+records are recognized by their stable `"Ran without asking"` result prefix
+(which `"Ran without asking, outcome unknown"`, a record whose call's outcome
+is unknown, opens with too), or `"Approved without asking"` for a record whose
+call was refused before it ran, or the exact text `"Not run without asking:
+its record could not be written."` of a record row declined because its
+record could not be written (the approvals table stores no mode column; the
+text is the durable trace of how the row resolved), and carry
+`recorded: true` so the card renders its informational form
+(docs/APPROVAL-RESULT-CARDS.md says what each reads as).
+
+The prefix is a display marker, not proof of how a row resolved. A person's
+approved call stores the tool's own output as its result, so output that
+happens to open with one of these prefixes reloads tagged `recorded`, and its
+card reads "ran without asking" rather than "completed ✓". Nothing reads the
+tag to decide what runs or what a record says: the stager settles only the
+record rows it wrote, by their ids, and the outcome flags come from `is_err`
+and exact fleet texts (`not_run`), not from the prefix.
 
 ## Timeouts: what changed and what did not
 

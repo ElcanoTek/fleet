@@ -115,7 +115,12 @@ func setToolPanicPhase(ctx context.Context, phase string) {
 	}
 }
 
-func recordPolicyToolResult(ctx context.Context, policy Policy, name, input, result string, succeeded bool) {
+// recordPolicyToolResult records a call's result with its policy, then tells
+// the record the call's admission wrote, if any, its result
+// (handOverRecordResult). The policy hook carries no call id; the framing
+// does, so the record handed the result is the one this call's admission
+// wrote, found through any wrapping policy (Unwrap).
+func recordPolicyToolResult(ctx context.Context, policy Policy, name, callID, input, result string, succeeded bool) {
 	if policy == nil {
 		return
 	}
@@ -124,6 +129,9 @@ func recordPolicyToolResult(ctx context.Context, policy Policy, name, input, res
 		state.recordAttempted = true
 	}
 	policy.RecordToolResult(name, input, result, succeeded)
+	if o, ok := policyOrchestration(policy); ok {
+		o.handOverRecordResult(name, callID, input, result, succeeded)
+	}
 }
 
 // panicContainedTool is the outermost Fleet-owned dispatch boundary. Fantasy
@@ -278,7 +286,7 @@ func recordRecoveredToolFailure(
 			safe.EmitPanicWithMetadataContext(ctx, meta, recovered, nil)
 		}
 	}()
-	recordPolicyToolResult(ctx, policy, name, call.Input, result, false)
+	recordPolicyToolResult(ctx, policy, name, call.ID, call.Input, result, false)
 }
 
 // panicContainedObserver serializes observer delivery, then permanently

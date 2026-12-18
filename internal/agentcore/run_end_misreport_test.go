@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -192,14 +193,14 @@ type recordingRefusalSink struct {
 }
 
 type recordRefusal struct {
-	tool, callID, refusal string
-	runEnded              bool
+	tool, callID, input, refusal string
+	runEnded                     bool
 }
 
-func (s *recordingRefusalSink) RecordActionRefused(toolName, toolCallID, refusal string, runEnded bool) {
+func (s *recordingRefusalSink) RecordActionRefused(toolName, toolCallID, rawInput, refusal string, runEnded bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.refused = append(s.refused, recordRefusal{tool: toolName, callID: toolCallID, refusal: refusal, runEnded: runEnded})
+	s.refused = append(s.refused, recordRefusal{tool: toolName, callID: toolCallID, input: rawInput, refusal: refusal, runEnded: runEnded})
 }
 
 func (s *recordingRefusalSink) refusals() []recordRefusal {
@@ -262,7 +263,7 @@ func TestARecordedCallRefusedBeforeItRunsTellsItsRecord(t *testing.T) {
 			if c.runEnded && resp.Content != NotRunRefusal {
 				t.Errorf("response = %q, want the not-run refusal", resp.Content)
 			}
-			want := recordRefusal{tool: inflightEmailTool, callID: "call-1", refusal: resp.Content, runEnded: c.runEnded}
+			want := recordRefusal{tool: inflightEmailTool, callID: "call-1", input: inflightEmailInput, refusal: resp.Content, runEnded: c.runEnded}
 			if got := sink.refusals(); len(got) != 1 || got[0] != want {
 				t.Errorf("record told %+v, want %+v", got, want)
 			}
@@ -397,7 +398,7 @@ func TestARecordedCriticalCallRefusedAfterAdmissionTellsItsRecord(t *testing.T) 
 				if writes := len(sink.staged) + len(sink.recorded); writes != 1 {
 					t.Fatalf("staged %v, recorded %v: want the call's record written once", sink.staged, sink.recorded)
 				}
-				want := recordRefusal{tool: criticalRecordTool, callID: "call-1", refusal: resp.Content, runEnded: c.runEnded}
+				want := recordRefusal{tool: criticalRecordTool, callID: "call-1", input: `{"plan_id":"p1"}`, refusal: resp.Content, runEnded: c.runEnded}
 				if got := sink.refusals(); len(got) != 1 || got[0] != want {
 					t.Errorf("record told %+v, want %+v", got, want)
 				}
@@ -433,7 +434,7 @@ func TestAnIntentWriteTheRunsEndCutShortIsNotRun(t *testing.T) {
 	if err != nil || resp.Content != NotRunRefusal {
 		t.Fatalf("resp=%q err=%v, want the not-run refusal", resp.Content, err)
 	}
-	want := recordRefusal{tool: inflightEmailTool, callID: "call-1", refusal: NotRunRefusal, runEnded: true}
+	want := recordRefusal{tool: inflightEmailTool, callID: "call-1", input: inflightEmailInput, refusal: NotRunRefusal, runEnded: true}
 	if got := sink.refusals(); len(got) != 1 || got[0] != want {
 		t.Errorf("record told %+v, want %+v", got, want)
 	}
@@ -472,30 +473,41 @@ func TestAProposalWhoseStageTheRunsEndCutShortIsNotRun(t *testing.T) {
 // undoes the admission of any gate that wrote a record for the call, not only
 // the send gate's, when a later gate refuses it. The record is told with the
 // refusal, as not run when the run's end caused it, and once. A call no gate
-// recorded tells nothing.
+// recorded tells nothing, even when a parallel call under the same id, tool
+// and input wrote a record while this one was in the gates: each gate
+// reports what it wrote for its own call, so the chain does not read
+// another call's record as its own.
 func TestALaterGateRefusingARecordedAdmissionTellsTheRecord(t *testing.T) {
+	const input = `{"command":"ls"}`
+	other := notifyRecordedCall{tool: "bash", rawInput: input, toolCallID: "call-1"}
 	for _, c := range []struct {
 		name               string
 		record, runEnded   bool
+		parallel           bool
 		wantTold, wantText string
 	}{
 		{name: "a gate recorded the call", record: true, wantTold: "refused by a later gate", wantText: "refused by a later gate"},
 		{name: "the run's end refused it", record: true, runEnded: true, wantTold: "could not stage", wantText: "could not stage"},
 		{name: "no gate recorded it"},
+		{name: "a parallel call under the same id recorded meanwhile", parallel: true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			sink := &recordingRefusalSink{}
+			sink := &resultRecordingStager{}
 			o := newOrchestrationState(NewLogSession())
 			o.setApprovalSink(sink)
 			ctx, stop := context.WithCancel(context.Background())
 			defer stop()
 			o.setRunContext(ctx)
 			gates := []toolGate{
-				{name: "recording", check: func(toolName, toolCallID, rawInput string) (bool, string) {
+				{name: "recording", record: func(toolName, toolCallID, rawInput string, recorded *bool) (bool, string) {
+					o.mu.Lock()
+					defer o.mu.Unlock()
 					if c.record {
-						o.mu.Lock()
-						o.noteAdmissionRecord(RecordedSentinel, toolName, toolCallID, rawInput)
-						o.mu.Unlock()
+						o.noteAdmissionRecord(recorded, RecordedSentinel, toolName, toolCallID, rawInput)
+					}
+					if c.parallel {
+						// Another call's gate, in its own chain.
+						o.noteAdmissionRecord(nil, RecordedSentinel, toolName, toolCallID, rawInput)
 					}
 					return false, ""
 				}},
@@ -510,28 +522,82 @@ func TestALaterGateRefusingARecordedAdmissionTellsTheRecord(t *testing.T) {
 					return true, "refused by a later gate"
 				}},
 			}
-			if blocked, _ := runGateChain(o, gates, "bash", "call-1", `{"command":"ls"}`); !blocked {
+			if blocked, _ := runGateChain(o, gates, "bash", "call-1", input); !blocked {
 				t.Fatal("the refusal was lost")
 			}
-			got := sink.refusals()
+			got := sink.refusals
 			if c.wantTold == "" {
 				if len(got) != 0 {
 					t.Fatalf("record told %+v for a call no gate recorded", got)
 				}
+				if c.parallel && (o.admissionRecords[other] != 1 || len(o.notifyRecordedCalls) != 1) {
+					t.Fatalf("the parallel call's record was undone: count %d, waiting %v", o.admissionRecords[other], o.notifyRecordedCalls)
+				}
 				return
 			}
-			want := recordRefusal{tool: "bash", callID: "call-1", refusal: c.wantText, runEnded: c.runEnded}
+			want := "bash call-1 " + input + " " + c.wantText + " " + map[bool]string{true: "run-ended", false: "refused"}[c.runEnded]
 			if len(got) != 1 || got[0] != want {
-				t.Fatalf("record told %+v, want %+v", got, want)
+				t.Fatalf("record told %q, want [%s]", got, want)
 			}
-			if len(o.notifyRecordedCalls) != 0 || o.admissionRecordCount("call-1") != 0 {
-				t.Fatalf("the undone admission is still pending: waiting %v, count %d", o.notifyRecordedCalls, o.admissionRecordCount("call-1"))
+			if len(o.notifyRecordedCalls) != 0 || len(o.admissionRecords) != 0 {
+				t.Fatalf("the undone admission is still pending: waiting %v, counts %v", o.notifyRecordedCalls, o.admissionRecords)
 			}
 			// The framing still takes the run's-end note for its answer.
 			if c.runEnded && !o.takeStageEndedWithRun("call-1") {
 				t.Error("the gate chain took the run's-end note the framing answers with")
 			}
 		})
+	}
+}
+
+// TestEachRecordIsSettledByItsOwnCall (review of #2458): records are settled
+// by the call that wrote them, named by its id, tool and input, through the
+// framing. In one step two recorded calls with one tool and input run side
+// by side (call-0 fails, call-1 succeeds); in the next, the provider reuses
+// call-0 for another input, and the run ends while its gates run. Each of the
+// first two records is told its own result, and the refusal reaches only the
+// third. Before, the result hook could not tell the first two apart and told
+// neither, and the stager, pairing by call id alone, rewrote the record of
+// the call-0 that ran as not run.
+func TestEachRecordIsSettledByItsOwnCall(t *testing.T) {
+	t.Cleanup(func() { ConfigureAgentPolicy(testFixturePolicy()) })
+	ConfigureAgentPolicy(AgentPolicy{CriticalToolSuffixes: []string{"execute_plan"}})
+	const in1, in2 = `{"plan_id":"p1"}`, `{"plan_id":"p2"}`
+	sink := &resultRecordingStager{recordingStager: recordingStager{stageID: RecordedSentinel}}
+	policy := NewInteractivePolicy(0, 0, sink, nil)
+	call := func(ctx context.Context, p Policy, id, input string, execute func(context.Context) toolCallOutcome) fantasy.ToolResponse {
+		t.Helper()
+		resp, err := runGovernedToolCall(ctx, toolCallFraming{name: criticalRecordTool, policy: p, journal: &outcomeJournal{}, execute: execute},
+			fantasy.ToolCall{ID: id, Name: criticalRecordTool, Input: input})
+		if err != nil {
+			t.Fatalf("%s: %v", id, err)
+		}
+		return resp
+	}
+	ctx := governedCallTestContext(t)
+	// call-1 runs while call-0 runs, and returns first.
+	call(ctx, policy, "call-0", in1, func(context.Context) toolCallOutcome {
+		call(ctx, policy, "call-1", in1, func(context.Context) toolCallOutcome {
+			return toolCallOutcome{resp: fantasy.NewTextResponse(`{"success":true}`)}
+		})
+		return toolCallOutcome{resp: fantasy.NewTextResponse(`{"success":false,"error":"HTTP 409"}`)}
+	})
+	stopCtx, stop := context.WithCancel(ctx)
+	defer stop()
+	resp := call(stopCtx, &stoppingPolicy{Policy: policy, stop: stop}, "call-0", in2, func(context.Context) toolCallOutcome {
+		t.Fatal("a refused call ran")
+		return toolCallOutcome{}
+	})
+	if resp.Content != NotRunRefusal || sink.stages != 3 {
+		t.Fatalf("third call: %q, records %d; want it recorded, then not run", resp.Content, sink.stages)
+	}
+	wantResults := []string{
+		criticalRecordTool + ` call-1 ` + in1 + ` ok {"success":true}`,
+		criticalRecordTool + ` call-0 ` + in1 + ` failed {"success":false,"error":"HTTP 409"}`,
+	}
+	wantRefusals := []string{criticalRecordTool + " call-0 " + in2 + " " + NotRunRefusal + " run-ended"}
+	if !slices.Equal(sink.results, wantResults) || !slices.Equal(sink.refusals, wantRefusals) {
+		t.Fatalf("results %q, refusals %q; want %q and %q", sink.results, sink.refusals, wantResults, wantRefusals)
 	}
 }
 

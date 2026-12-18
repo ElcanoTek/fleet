@@ -989,7 +989,7 @@ func mcpCallDeliveryOf(err error) mcpCallDelivery {
 // call whose request provably never reached its server, or that the server
 // received and refused, says so in the prefix, ahead of the error text, so
 // the model can tell a safe retry from one that might act twice, and so can
-// the policy reading the result (emailOutcomeUnknown): the words sit before
+// the policy reading the result (callOutcomeUnknown): the words sit before
 // the first colon, where nothing a server put in its error text can reach.
 func mcpCallErrorPrefix(toolName string, d mcpCallDelivery) string {
 	switch d {

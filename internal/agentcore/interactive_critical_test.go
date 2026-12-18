@@ -318,7 +318,7 @@ func TestPlaywrightBrowserGateReportsAStageRefusalAsARefusal(t *testing.T) {
 func TestEmailGateReportsAStageRefusalAsARefusal(t *testing.T) {
 	o := newOrchestrationState(nil)
 	o.approvalSink = &stagerFake{err: &StageRefusedError{Reason: `"loud" is not a valid priority. Nothing was staged for approval and nothing ran`}}
-	blocked, msg := o.checkEmailSafety("mcp_sendgrid_send_email", "call-1", `{"to":"a@b.com","priority":"loud"}`)
+	blocked, msg := o.checkEmailSafety("mcp_sendgrid_send_email", "call-1", `{"to":"a@b.com","priority":"loud"}`, nil)
 	if !blocked || !strings.HasPrefix(msg, "ARGUMENTS_REFUSED: ") {
 		t.Fatalf("blocked=%v msg=%q, want an ARGUMENTS_REFUSED refusal", blocked, msg)
 	}
@@ -391,14 +391,14 @@ func TestManageTasksShowIsNotStagedByABundleCriticalList(t *testing.T) {
 func TestConnectorStudioGatesKeepATestCallRefusalsLabel(t *testing.T) {
 	for _, tc := range []struct {
 		name, input string
-		check       func(o *orchestrationState, tool, call, input string) (bool, string)
+		check       func(o *orchestrationState, tool, call, input string, recorded *bool) (bool, string)
 	}{
 		{"save", `{"action":"create_custom_connector","test_call":{"tool_name":"nope"}}`, (*orchestrationState).checkConnectorStudioSafety},
 		{"browser", `{"action":"probe_browser","steps":[{"action":"click","selector":"#go"}],"test_call":{"tool_name":"nope"}}`, (*orchestrationState).checkBrowserSafety},
 	} {
 		o := newOrchestrationState(nil)
 		o.approvalSink = &stagerFake{err: &StageRefusedError{Label: "ARGUMENTS_REFUSED", Reason: `test_call.tool_name "nope" is not one of the tools. Nothing was staged for approval and nothing ran`}}
-		blocked, msg := tc.check(o, "connector_studio", "call-1", tc.input)
+		blocked, msg := tc.check(o, "connector_studio", "call-1", tc.input, nil)
 		if !blocked || !strings.HasPrefix(msg, "ARGUMENTS_REFUSED: ") || !strings.Contains(msg, "Nothing was staged") {
 			t.Fatalf("%s: blocked=%v msg=%q, want an ARGUMENTS_REFUSED refusal", tc.name, blocked, msg)
 		}

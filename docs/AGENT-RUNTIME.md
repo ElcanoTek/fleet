@@ -1263,29 +1263,55 @@ result, `agentcore.NotRunRefusal`:
   in flight, so a call refused after admission left the record saying it
   ran. Now every refusal after admission (the run's end, the tool's argument
   check, a failed intent write, a later gate in the chain) tells the record,
-  by tool call id, with the text the model reads (`ActionRefusalRecorder`,
-  `releaseAdmittedToolCall`), and drops the waiting entry. The gate chain
+  by tool call id, tool and input, with the text the model reads
+  (`ActionRefusalRecorder`, `releaseAdmittedToolCall`,
+  `releaseGateAdmission`), and drops the waiting entry. The gate chain
   undoes the admission of any gate that wrote a record, not only the send
-  gate's (`runGateChain`). The gates count the admissions that wrote a
-  record, per call id, and a call that starts takes its count, so only a
-  call whose own admission wrote a record has one corrected: a provider that
-  reuses a call id cannot have a later call's refusal rewrite the record of
-  one that ran.
+  gate's (`runGateChain`): each recording gate says whether it wrote one for
+  this call (`toolGate.record`), so a parallel call under the same id that
+  writes its own record meanwhile cannot make the chain think this call
+  wrote one. The gates count the admissions that wrote
+  a record per exact call (id, tool and input), and a call that starts takes
+  its count, so only a call whose own admission wrote a record has one
+  corrected: a provider that reuses a call id cannot have a later call's
+  refusal rewrite the record of one that ran.
 
-  The chat stager rewrites its row once (`SetApprovalRecordRefused`:
-  `is_err` set, no history appended, on a context the turn's end does not
-  cancel) and tells the live card (`tool.action_record_failed`). The row's
-  text becomes `"Approved without asking. "` and the refusal: the approvals
-  table has no mode column, so that prefix keeps it a record for every
-  reader (`isNotifyRecordResult`), and its card keeps the record's muted
-  chrome. A row ending with `NotRunRefusal` carries `not_run` in its outcome
-  flags, so the card says **not run** (an email's says **Not sent**); any
-  other refusal reads as the failure it is. A recorded call that ran and
-  failed is marked failed the same way, its record text kept
-  (`SetApprovalRecordFailed`). The row keeps status `approved`, the consent
-  the mode gave; the outcome flags say what happened. A record row the turn's
-  end (or a store error) left unresolved is declined rather than left as a
-  pending card anyone could approve (`abandonRecord`).
+  The chat stager names its records by the same id, tool and input, so a
+  refusal rewrites the row of its own call and no other. It rewrites that
+  row once (`SetApprovalRecordRefused`: `is_err` set, no history appended,
+  on a context the turn's end does not cancel) and tells the live card
+  (`tool.action_record_settled`). The row's text becomes `"Approved without
+  asking. "` and the refusal: the approvals table has no mode column, so
+  that prefix keeps it a record for every reader (`isNotifyRecordResult`; a
+  display marker, not proof, as docs/APPROVAL-CARDS.md says), and its card
+  keeps the record's muted chrome. A row whose text is exactly that prefix
+  and `NotRunRefusal` carries `not_run` in its outcome flags, so the card
+  says **not run** (an email's says **Not sent**); any other refusal reads
+  as the failure it is. The row keeps status `approved`, the consent the
+  mode gave; the outcome flags say what happened.
+
+  A recorded call that runs is settled by its own result: the framing hands
+  the result over by call id, tool and input (`recordPolicyToolResult`,
+  `handOverRecordResult`), with the policy's reading of it
+  (`classifyActionResult`, the one `recordToolResult` accounts the call
+  by). A failure, including a clean answer whose payload reports one, is
+  marked failed, its record text kept (`SetApprovalRecordFailed`). An
+  outcome the policy cannot read as either (a transport failure after the
+  request may have gone out, a provider 5xx, a timeout marker, a contained
+  panic: `callOutcomeUnknown`) is left unrecorded (`is_err` NULL,
+  `SetApprovalRecordOutcomeUnknown`), its text opening "Ran without asking,
+  outcome unknown", and reads as `execution_unknown`: no ✓, and not
+  "failed", since a retry could act twice.
+
+  A record row the turn's end (or a store error) left unresolved is
+  declined rather than left as a pending card anyone could approve
+  (`abandonRecord`), with a text the web reads as not run rather than as a
+  person's decline. When the write that left it unresolved had in fact
+  committed, the decline finds nothing pending, and the row is rewritten as
+  refused instead (not run). The gate holds the orchestration lock while the
+  stager writes, as it does while any card is staged; each of these writes
+  is bounded at 10 seconds, so a slow database can hold the turn's other
+  gates for that long.
 - **Drawn as not run.** The web chat draws such a call's chip as a neutral
   chip tagged **not run** rather than in the danger colour, live and after a
   reload. The Operations Center log shows the step as **Not run**, neither

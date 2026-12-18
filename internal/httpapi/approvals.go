@@ -138,17 +138,18 @@ type approvalStager struct {
 	// staging turn's id, so the cards one turn stages share it. "" (promote
 	// cards, tests) groups nothing.
 	groupID string
-	// recordIDs maps a recorded call's tool_call_id to the record rows
-	// RecordAction (notify mode) or recordAutonomousAction (Autonomous mode)
-	// wrote for it before the call ran, oldest first: a provider may reuse a
-	// call id, and each record is settled by its own call, in the order they
-	// were written. A record is settled once: by the call's result
-	// (RecordActionResult: a failure, or the outcome card the result of a
-	// tool in critical_tool_result_cards carries), or by its refusal, when
-	// the call is refused before it runs (RecordActionRefused). Guarded by
-	// recordMu.
+	// recordIDs maps a recorded call (recordKey: its tool_call_id, tool and
+	// raw input) to the record rows RecordAction (notify mode) or
+	// recordAutonomousAction (Autonomous mode) wrote for it before the call
+	// ran, oldest first. A provider may reuse a call id, so the id alone does
+	// not name the call a result or a refusal is for; agentcore names it the
+	// same way. A record is settled once: by the call's result
+	// (RecordActionResult: a failure, an unknown outcome, or the outcome card
+	// the result of a tool in critical_tool_result_cards carries), or by its
+	// refusal, when the call is refused before it runs (RecordActionRefused).
+	// Guarded by recordMu.
 	recordMu  sync.Mutex
-	recordIDs map[string][]string
+	recordIDs map[recordKey][]string
 	// modelAllowed reports whether a lockdown conversation may use a model
 	// (config.LockdownAllows). A suggestion never offers the advanced model to
 	// a lockdown chat whose allow-list excludes it: accepting would pin a slug
@@ -456,12 +457,18 @@ const notifyRecordResultPrefix = store.NotifyRecordResultPrefix
 
 // isNotifyRecordResult reports whether a resolved approval row is a
 // notify-mode record (or an Autonomous receipt) rather than a human decision:
-// its text opens with the record prefix, or, for a record whose call was
-// refused before it ran, with the refused-record prefix the rewrite keeps in
-// its place (store.SetApprovalRecordRefused).
+// its text opens with the record prefix (which the outcome-unknown prefix
+// opens with too, store.SetApprovalRecordOutcomeUnknown), or, for a record
+// whose call was refused before it ran, with the refused-record prefix the
+// rewrite keeps in its place (store.SetApprovalRecordRefused); or it is a
+// record row declined because its record could not be written
+// (abandonedRecordText). A prefix is a display marker, not proof: a person's
+// approved call stores the tool's own output, which could open the same way
+// (docs/APPROVAL-CARDS.md).
 func isNotifyRecordResult(resultText string) bool {
 	return strings.HasPrefix(resultText, notifyRecordResultPrefix) ||
-		strings.HasPrefix(resultText, store.NotifyRecordRefusedPrefix)
+		strings.HasPrefix(resultText, store.NotifyRecordRefusedPrefix) ||
+		resultText == abandonedRecordText
 }
 
 // maxApprovalTimeoutSeconds bounds a per-conversation approval-timeout override
@@ -621,10 +628,10 @@ func (a *approvalStager) RecordAction(toolName, toolCallID, rawInput, undoHint s
 		return err
 	}
 	// The call runs next. Its result settles the record (RecordActionResult:
-	// a failure, or the outcome card a result card tool returns,
-	// docs/APPROVAL-RESULT-CARDS.md), and a refusal before it runs rewrites
-	// it (RecordActionRefused).
-	a.trackRecord(toolCallID, approval.ID)
+	// a failure, an unknown outcome, or the outcome card a result card tool
+	// returns, docs/APPROVAL-RESULT-CARDS.md), and a refusal before it runs
+	// rewrites it (RecordActionRefused).
+	a.trackRecord(recordKey{toolCallID: toolCallID, tool: toolName, rawInput: rawInput}, approval.ID)
 	a.emitUserScoped("tool.action_recorded", map[string]any{
 		"approval_id": approval.ID,
 		"tool":        toolName,
@@ -774,7 +781,7 @@ func (a *approvalStager) recordAutonomousAction(toolName, toolCallID, rawInput s
 		return err
 	}
 	// Settled like a notify-mode record (RecordAction).
-	a.trackRecord(toolCallID, approval.ID)
+	a.trackRecord(recordKey{toolCallID: toolCallID, tool: toolName, rawInput: rawInput}, approval.ID)
 	payload := withApprovalCard(map[string]any{
 		"approval_id": approval.ID,
 		"tool":        toolName,
@@ -2708,11 +2715,13 @@ func approvalOutcomeFlags(a *store.Approval) map[string]any {
 		return nil
 	}
 	if a.IsErr.Valid {
-		// A record whose call the run's end refused before it ran
-		// (RecordActionRefused) ends with agentcore.NotRunRefusal, after the
-		// refused-record prefix: not_run tells a client to say the action was
-		// not run, as the call's own result is flagged in the transcript.
-		if a.IsErr.Bool && strings.HasSuffix(a.ResultText, agentcore.NotRunRefusal) {
+		// A call the run's end refused before it ran: a record's text is the
+		// refused-record prefix and agentcore.NotRunRefusal
+		// (RecordActionRefused), or the unwritten-record refusal (abandonRecord).
+		// not_run tells a client to say the action was not run, as the
+		// call's own result is flagged in the transcript. Matched exactly: the
+		// tail of a tool's own output is not fleet's to read as one.
+		if a.IsErr.Bool && notRunResultTexts[a.ResultText] {
 			return map[string]any{"is_err": true, "not_run": true}
 		}
 		return map[string]any{"is_err": a.IsErr.Bool}
@@ -2728,12 +2737,24 @@ func approvalOutcomeFlags(a *store.Approval) map[string]any {
 	if a.ResultText == approvalExecutingSentinel {
 		return map[string]any{"executing": true}
 	}
-	if isNotifyRecordResult(a.ResultText) {
+	if isNotifyRecordResult(a.ResultText) && !strings.HasPrefix(a.ResultText, store.NotifyRecordUnknownPrefix) {
 		// Pre-migration notify records have no IsErr but the prefix proves
 		// RecordAction observed a successful run. Do not relabel them unknown.
+		// A record whose call returned an unknown outcome has none either,
+		// and says so in its prefix (store.SetApprovalRecordOutcomeUnknown).
 		return map[string]any{"is_err": false}
 	}
 	return map[string]any{"execution_unknown": true}
+}
+
+// notRunResultTexts are the result texts of an approved row whose call was not
+// run (approvalOutcomeFlags' not_run): agentcore.NotRunRefusal itself, and the
+// two texts a record is rewritten to when its call was not run
+// (RecordActionRefused, abandonRecord).
+var notRunResultTexts = map[string]bool{
+	agentcore.NotRunRefusal:                          true,
+	store.RefusedRecordText(agentcore.NotRunRefusal): true,
+	store.RefusedRecordText(unwrittenRecordRefusal):  true,
 }
 
 func (s *Server) approvalOutcomeFlags(a *store.Approval) map[string]any {

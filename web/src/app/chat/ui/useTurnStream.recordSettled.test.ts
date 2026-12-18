@@ -6,14 +6,17 @@ import { closedStream, createTurnStreamHarness } from "./turnStreamTestHarness";
 
 // A call fleet recorded as run without asking (a notify-mode record, or
 // Autonomous mode's receipt) that was then refused before it ran, or ran and
-// failed: the live card and the reloaded one stop saying it ran
-// (tool.action_record_failed, the resolved row's is_err and not_run), and
-// both stay a record, since no one decided it.
+// failed, or ran with an outcome that leaves open whether it took effect: the
+// live card and the reloaded one stop saying it ran as a success
+// (tool.action_record_settled, the resolved row's is_err, not_run and
+// execution_unknown), and both stay a record, since no one decided it.
 
-const CONV = "conv-record-failed";
+const CONV = "conv-record-settled";
 const NOT_RUN = "Not run: the run ended before this call started, so it did nothing.";
 const RECORD = "Ran without asking: Autonomous mode is on for this chat.";
 const REFUSED = (refusal: string) => `Approved without asking. ${refusal}`;
+const UNKNOWN = "Ran without asking, outcome unknown: Autonomous mode is on for this chat.";
+const UNWRITTEN = "Not run without asking: its record could not be written.";
 
 function sse(frames: Array<{ event: string; data: unknown }>): string {
   return frames
@@ -65,14 +68,14 @@ const recorded = {
   },
 };
 
-describe("a recorded call refused before it ran, or that failed", () => {
+describe("a recorded call refused before it ran, or that failed, or whose outcome is unknown", () => {
   it("turns the live record into a not-run record when the turn ended first", async () => {
     const m = await replay([
       { event: "tool.call", data: { id: "c1", name: "mcp_pages_deploy_page", input: "{}" } },
       recorded,
       { event: "tool.result", data: { id: "c1", name: "mcp_pages_deploy_page", text: NOT_RUN, is_err: true, not_run: true } },
       {
-        event: "tool.action_record_failed",
+        event: "tool.action_record_settled",
         data: { approval_id: "ap-1", tool: "mcp_pages_deploy_page", result_text: REFUSED(NOT_RUN), is_err: true, not_run: true },
       },
       { event: "turn.cancelled", data: { model: "vendor/one" } },
@@ -88,7 +91,7 @@ describe("a recorded call refused before it ran, or that failed", () => {
       recorded,
       { event: "tool.result", data: { id: "c1", name: "mcp_pages_deploy_page", text: refusal, is_err: true } },
       {
-        event: "tool.action_record_failed",
+        event: "tool.action_record_settled",
         data: { approval_id: "ap-1", tool: "mcp_pages_deploy_page", result_text: REFUSED(refusal), is_err: true },
       },
       { event: "turn.completed", data: { model: "vendor/one" } },
@@ -103,12 +106,60 @@ describe("a recorded call refused before it ran, or that failed", () => {
       { event: "tool.call", data: { id: "c1", name: "mcp_pages_deploy_page", input: "{}" } },
       recorded,
       { event: "tool.result", data: { id: "c1", name: "mcp_pages_deploy_page", text: "upstream 500", is_err: true } },
-      { event: "tool.action_record_failed", data: { approval_id: "ap-1", tool: "mcp_pages_deploy_page", is_err: true } },
+      { event: "tool.action_record_settled", data: { approval_id: "ap-1", tool: "mcp_pages_deploy_page", is_err: true } },
       { event: "turn.completed", data: { model: "vendor/one" } },
     ]);
     const card = m.approvals?.find((a) => a.id === "ap-1");
     expect(card).toMatchObject({ status: "failed", recorded: true, resultText: RECORD });
     expect(card?.notRun).toBeUndefined();
+  });
+
+  it("turns the live record into an unknown outcome, neither a success nor a failure", async () => {
+    const m = await replay([
+      { event: "tool.call", data: { id: "c1", name: "mcp_pages_deploy_page", input: "{}" } },
+      recorded,
+      { event: "tool.result", data: { id: "c1", name: "mcp_pages_deploy_page", text: "connection reset", is_err: true } },
+      {
+        event: "tool.action_record_settled",
+        data: { approval_id: "ap-1", tool: "mcp_pages_deploy_page", execution_unknown: true, result_text: UNKNOWN },
+      },
+      { event: "turn.completed", data: { model: "vendor/one" } },
+    ]);
+    const card = m.approvals?.find((a) => a.id === "ap-1");
+    expect(card).toMatchObject({ status: "execution_unknown", recorded: true, resultText: UNKNOWN });
+    expect(card?.notRun).toBeUndefined();
+  });
+
+  it("reloads an unknown outcome as one, and a record that could not be written as not run", () => {
+    const unknown = hydrateResolvedApproval({
+      approval_id: "ap-1",
+      tool: "mcp_pages_deploy_page",
+      summary: {},
+      status: "approved",
+      result_text: UNKNOWN,
+      execution_unknown: true,
+      recorded: true,
+    });
+    expect(unknown).toMatchObject({ status: "execution_unknown", recorded: true });
+    expect(unknown.notRun).toBeUndefined();
+    const unwritten = hydrateResolvedApproval({
+      approval_id: "ap-2",
+      tool: "mcp_pages_deploy_page",
+      summary: {},
+      status: "rejected",
+      result_text: UNWRITTEN,
+      recorded: true,
+    });
+    expect(unwritten).toMatchObject({ status: "rejected", recorded: true, notRun: true });
+    // A person's decline is not that.
+    const declined = hydrateResolvedApproval({
+      approval_id: "ap-3",
+      tool: "mcp_pages_deploy_page",
+      summary: {},
+      status: "rejected",
+      result_text: "Declined by user.",
+    });
+    expect(declined.notRun).toBeUndefined();
   });
 
   it("reloads the record as not run, or as failed, and still as a record", () => {
