@@ -113,12 +113,15 @@ for both interactive chat and scheduled tasks (#508).
   the row and then interrupts the run if this process is executing it. A run
   the pool claimed but had not started tracking when the stop landed finds its
   row cancelled as it starts, and ends `stopped` without running, attributed
-  from the record. A chat stop is attributed to the person who approved it
-  (`"stopped from chat by <email>"` on the record, their email as
-  `stopped_by`). Before (found in the #2102 QA round), the chat stop only
-  cancelled the row: the run kept going, tool calls and emails included, until
-  its next lease renewal, then ended as a lost lease (`failed`, "recovery
-  re-queued the task") on a `CANCELLED` row; and a run claimed in the instant
+  from the record. The interrupt reaches the run that holds the task in this
+  process when the stop lands, and that run alone: a later claim of the same
+  task is neither cancelled by the interrupt nor ended `stopped` by it. A
+  chat stop is attributed to the person who approved it (`"stopped from chat
+  by <email>"` on the record, their email as `stopped_by`). Before (found in
+  the #2102 QA round), the chat stop only cancelled the row: the run kept
+  going, tool calls and emails included, until its next lease renewal, then
+  ended as a lost lease (`failed`, "recovery re-queued the task") on a
+  `CANCELLED` row; and a run claimed in the instant
   before any stop could reach it ran on until its next lease renewal or its
   end. The Stop button appears on the live
   view for admins and for the task's creator (the server enforces ownership

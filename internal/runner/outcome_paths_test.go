@@ -191,9 +191,7 @@ func TestAskPauseThatDidNotLandNotifiesNobody(t *testing.T) {
 	var pool *Pool
 	pool = newOutcomeTestPool(store, TaskRunnerFunc(func(_ context.Context, tk *models.Task) (*models.LogSession, error) {
 		calls.Add(1)
-		pool.mu.Lock()
-		pool.pauseRequested[tk.ID] = "which environment?"
-		pool.mu.Unlock()
+		requestAskPause(pool, tk.ID, "which environment?")
 		return &models.LogSession{ID: "s-" + tk.ID.String()}, nil
 	}), Config{Notifier: notif})
 	stop := runPool(t, pool)

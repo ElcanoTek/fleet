@@ -310,7 +310,7 @@ func TestRunStreamEndsOnceOnEveryExitPath(t *testing.T) {
 		{
 			name: "a wake park",
 			run: func(_ *testing.T, pool *Pool, _ *storage.Storage, _ func(), _ context.Context, tk *models.Task) (*models.LogSession, error) {
-				if err := pool.wakeHandlerFor(tk)(tools.WakeSpec{WakeAt: time.Now().Add(time.Hour)}); err != nil {
+				if err := pool.wakeHandlerFor(tk, heldClaim(pool, tk.ID))(tools.WakeSpec{WakeAt: time.Now().Add(time.Hour)}); err != nil {
 					return nil, err
 				}
 				return session(tk), nil
@@ -323,7 +323,7 @@ func TestRunStreamEndsOnceOnEveryExitPath(t *testing.T) {
 				failStatusWrites(t, store, task.ID, 1<<30, "23514", models.TaskStatusPausedAwaitingWake)
 			},
 			run: func(_ *testing.T, pool *Pool, _ *storage.Storage, _ func(), _ context.Context, tk *models.Task) (*models.LogSession, error) {
-				if err := pool.wakeHandlerFor(tk)(tools.WakeSpec{WakeAt: time.Now().Add(time.Hour)}); err != nil {
+				if err := pool.wakeHandlerFor(tk, heldClaim(pool, tk.ID))(tools.WakeSpec{WakeAt: time.Now().Add(time.Hour)}); err != nil {
 					return nil, err
 				}
 				return session(tk), nil
@@ -335,9 +335,7 @@ func TestRunStreamEndsOnceOnEveryExitPath(t *testing.T) {
 		{
 			name: "an ask pause",
 			run: func(_ *testing.T, pool *Pool, _ *storage.Storage, _ func(), _ context.Context, tk *models.Task) (*models.LogSession, error) {
-				pool.mu.Lock()
-				pool.pauseRequested[tk.ID] = "which environment?"
-				pool.mu.Unlock()
+				requestAskPause(pool, tk.ID, "which environment?")
 				return session(tk), nil
 			},
 			word: "paused", row: models.TaskStatusPausedAwaitingInput,

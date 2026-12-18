@@ -93,7 +93,7 @@ func TestOutcomeLostParkResultIsRecognisedOnReadBack(t *testing.T) {
 	var pool *Pool
 	pool = newOutcomeTestPool(store, TaskRunnerFunc(func(_ context.Context, tk *models.Task) (*models.LogSession, error) {
 		calls.Add(1)
-		if err := pool.wakeHandlerFor(tk)(tools.WakeSpec{WakeAt: time.Now().Add(time.Hour), Note: "later"}); err != nil {
+		if err := pool.wakeHandlerFor(tk, heldClaim(pool, tk.ID))(tools.WakeSpec{WakeAt: time.Now().Add(time.Hour), Note: "later"}); err != nil {
 			return nil, err
 		}
 		return &models.LogSession{ID: "s-" + tk.ID.String()}, nil

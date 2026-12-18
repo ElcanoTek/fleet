@@ -207,11 +207,6 @@ type Pool struct {
 	store  *storage.Storage
 	runner TaskRunner
 
-	// runIDs holds each in-flight run's correlation (runCorrelation, by task
-	// id) from the start of executeTask to its return, so submitLog can name
-	// the run and its trace on a session the runner never produced (#2052).
-	runIDs sync.Map
-
 	// streams holds the live per-task SSE event buffers (#200). executeTask
 	// registers a buffer before a run and seals it after, tee'ing the run's event
 	// stream into it via agentcore.WithStreamObserver; the orchestrator's
@@ -250,19 +245,23 @@ type Pool struct {
 	// InterruptRun. mu also guards taskCancel and stopRequested.
 	mu     sync.Mutex
 	active map[uuid.UUID]activeRun
+	// The run markers (pauseRequested, wakeRequested, stopRequested) are
+	// keyed by task, and each names the claim it was recorded for
+	// (claimMarker): only that claim's run takes it (takeRunMarkers).
+	//
 	// pauseRequested records the QUESTION a running task's agent posed via `ask`
 	// (#510); executeTask parks the task in paused_awaiting_input (releasing
 	// the sandbox/lease) instead of a terminal write. ADR-0111 removed the
 	// `ask` tool and the handler that set this, so nothing in production
 	// writes it now; only tests still drive the park path. mu guards it
 	// alongside active/stopRequested.
-	pauseRequested map[uuid.UUID]string
+	pauseRequested map[uuid.UUID]claimMarker[string]
 	// wakeRequested records the wake spec a running task's agent set via
 	// `sleep` / `wake_on_event` (self-wake, docs/SELF-WAKE.md), set from the
-	// run context's wake handler; executeTask parks the task in
-	// paused_awaiting_wake (releasing the sandbox/lease) instead of a
+	// run context's wake handler (wakeHandlerFor); executeTask parks the task
+	// in paused_awaiting_wake (releasing the sandbox/lease) instead of a
 	// terminal write. mu guards it alongside pauseRequested.
-	wakeRequested map[uuid.UUID]tools.WakeSpec
+	wakeRequested map[uuid.UUID]claimMarker[tools.WakeSpec]
 	// heldTokens are the lease tokens of this pool's claims, from just before
 	// each claim commits until its worker has returned — after the run's
 	// outcome write landed, was refused, or was abandoned at shutdown. Lease
@@ -276,7 +275,7 @@ type Pool struct {
 	// the outcome — the marker that routes the run to the "stopped" terminal
 	// branch instead of retry/dead-letter (and instead of the shutdown
 	// "interrupted" label).
-	stopRequested map[uuid.UUID]string
+	stopRequested map[uuid.UUID]claimMarker[string]
 
 	// taskCancel cancels the context shared by all in-flight task executions. It
 	// is decoupled from Run's ctx so a shutdown signal stops NEW claims at once
@@ -399,9 +398,9 @@ func NewPool(store *storage.Storage, runner TaskRunner, cfg Config) *Pool {
 		leaseOwner:         uuid.New(),
 		active:             make(map[uuid.UUID]activeRun),
 		heldTokens:         make(map[uuid.UUID]struct{}),
-		stopRequested:      make(map[uuid.UUID]string),
-		pauseRequested:     make(map[uuid.UUID]string),
-		wakeRequested:      make(map[uuid.UUID]tools.WakeSpec),
+		stopRequested:      make(map[uuid.UUID]claimMarker[string]),
+		pauseRequested:     make(map[uuid.UUID]claimMarker[string]),
+		wakeRequested:      make(map[uuid.UUID]claimMarker[tools.WakeSpec]),
 		streams:            newTaskStreamRegistry(),
 		notifier:           cfg.Notifier,
 		publicURLBase:      strings.TrimRight(cfg.PublicURLBase, "/"),
@@ -607,6 +606,14 @@ type activeRun struct {
 // TestEveryStopGoesThroughStopTask keeps every other production reference
 // out. Alone it would end the run while the row still reads running with
 // its lease held, and lease recovery would run the task again.
+//
+// The caller knows only the task, so the claim stopped is the one this pool
+// holds for the task when the call is made, resolved under p.mu: the marker
+// is recorded for that claim's token alone and the cancel is that claim's
+// own context. A claim that takes the task afterwards is neither marked nor
+// cancelled. After the row's cancel the only such claim is one that committed
+// before the cancel, and its start is refused (endUnstartedRun reads who
+// stopped it from the record).
 func (p *Pool) InterruptRun(taskID uuid.UUID, who string) bool {
 	p.mu.Lock()
 	entry, ok := p.active[taskID]
@@ -614,7 +621,7 @@ func (p *Pool) InterruptRun(taskID uuid.UUID, who string) bool {
 		if strings.TrimSpace(who) == "" {
 			who = "operator"
 		}
-		p.stopRequested[taskID] = who
+		p.stopRequested[taskID] = claimMarker[string]{token: entry.token, value: who}
 	}
 	p.mu.Unlock()
 	if !ok {
@@ -886,9 +893,6 @@ func (p *Pool) executeTask(taskCtx context.Context, task *models.Task, token uui
 	// Record it on the span first, then re-panic so that handling (the
 	// errored task, the incident) is unchanged.
 	defer recordRunPanic(&runSpanErr)
-	// An early failure (worktree, sandbox or MCP-scope prep) returns no
-	// session; the synthetic one submitLog stores names this run and trace.
-	defer p.untrackRun(task.ID, p.trackRun(taskCtx, task.ID, token))
 
 	// Sentry breadcrumb (#193): the task-start trail so a captured panic's
 	// event in the Sentry UI shows what the runner did immediately before the
@@ -969,6 +973,16 @@ func (p *Pool) executeTask(taskCtx context.Context, task *models.Task, token uui
 	}
 	run.stopped, run.stoppedBy = wasStopped, stoppedBy
 
+	// A stop beats a park the same run asked for (a sleep and a Stop in one
+	// step, in either order): the stop's row cancel already cleared the
+	// lease, so the park could not land. Attempting it logged a failed park
+	// write (an error) and "task sleeping" for a stopped task, and a run that
+	// returned no session stored "Sleeping …" instead of who stopped it.
+	if wasStopped {
+		p.finishStopped(taskCtx, task, session, stoppedBy, start)
+		return
+	}
+
 	if wasWakeParked {
 		p.parkForWake(taskCtx, task, session, wakeSpec, token, start)
 		return
@@ -976,11 +990,6 @@ func (p *Pool) executeTask(taskCtx context.Context, task *models.Task, token uui
 
 	if wasPaused {
 		p.parkForQuestion(taskCtx, task, session, pauseQuestion, token, start)
-		return
-	}
-
-	if wasStopped {
-		p.finishStopped(taskCtx, task, session, stoppedBy, start)
 		return
 	}
 
@@ -1095,8 +1104,9 @@ func (p *Pool) buildTaskRunContext(taskCtx context.Context, task *models.Task, t
 	runCtx = scheduledrun.WithArtifactCollector(runCtx, artifactColl)
 	// self-wake (docs/SELF-WAKE.md): the wake handler records the
 	// spec + cancels THIS run so it ends and releases the sandbox/lease;
-	// executeTask then parks the task in paused_awaiting_wake.
-	runCtx = tools.WithWakeHandler(runCtx, p.wakeHandlerFor(task))
+	// executeTask then parks the task in paused_awaiting_wake. It is this
+	// claim's (token), not the task's: see wakeHandlerFor.
+	runCtx = tools.WithWakeHandler(runCtx, p.wakeHandlerFor(task, token))
 	// Recurring context carry (#504): for a carry_context recurring task, install
 	// a bounded handoff from the prior run so scheduledrun injects a
 	// "## Previous Run" section (extracted to keep executeTask under gocyclo).
@@ -1221,12 +1231,42 @@ type runMarkers struct {
 	wakeParked    bool
 }
 
-// takeRunMarkers consumes this claim's run markers. They are keyed by task, so
-// they are this claim's only while the active entry still carries this claim's
-// token (#581), as the cleanup defer and endRunStream also check: after lease
-// recovery and a re-claim they belong to the fresh claim's run, and a stale run
+// claimMarker is a run marker (a stop's who, an ask pause's question, a wake
+// park's spec) with the claim it was recorded for, named by the claim's lease
+// token. The marker maps are keyed by task, and the claims of one task follow
+// each other under that key. A marker recorded for one claim and still in the
+// map when the task's next claim takes over (a stale run that called sleep in
+// the instant after the next claim committed, before the pool tracked it)
+// would otherwise be read as the next claim's, and that run would park on a
+// spec it never set, its own outcome dropped. That takes a re-claim while the
+// stale run still runs, which only another process's lease recovery allows
+// (unsupported: one control-plane process, ADR-0122; this process's own
+// recovery never takes a row a live run here holds, SetLeaseHolder). Owning
+// markers per claim keeps it right whatever the deployment shape. Writers
+// record the claim that holds the task in active when they write
+// (InterruptRun, wakeHandlerFor); readers take only their own claim's.
+type claimMarker[T any] struct {
+	token uuid.UUID
+	value T
+}
+
+// markerFor returns taskID's marker in m when it was recorded for the claim
+// token names. Caller holds p.mu.
+func markerFor[T any](m map[uuid.UUID]claimMarker[T], taskID, token uuid.UUID) (T, bool) {
+	if mk, ok := m[taskID]; ok && mk.token == token {
+		return mk.value, true
+	}
+	var zero T
+	return zero, false
+}
+
+// takeRunMarkers consumes this claim's run markers. They are this claim's only
+// while the active entry still carries this claim's token (#581), as the
+// cleanup defer and endRunStream also check: after lease recovery and a
+// re-claim the task's markers belong to the fresh claim's run, and a stale run
 // that consumed them would end "stopped" (or parked) in that run's place while
-// the run they were meant for lost them.
+// the run they were meant for lost them. And a marker recorded for an earlier
+// claim is not this claim's either (claimMarker): it is dropped, not taken.
 func (p *Pool) takeRunMarkers(taskID, token uuid.UUID) runMarkers {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -1234,9 +1274,9 @@ func (p *Pool) takeRunMarkers(taskID, token uuid.UUID) runMarkers {
 	if cur, ok := p.active[taskID]; !ok || cur.token != token {
 		return m
 	}
-	m.stoppedBy, m.stopped = p.stopRequested[taskID]
-	m.pauseQuestion, m.paused = p.pauseRequested[taskID]
-	m.wake, m.wakeParked = p.wakeRequested[taskID]
+	m.stoppedBy, m.stopped = markerFor(p.stopRequested, taskID, token)
+	m.pauseQuestion, m.paused = markerFor(p.pauseRequested, taskID, token)
+	m.wake, m.wakeParked = markerFor(p.wakeRequested, taskID, token)
 	delete(p.stopRequested, taskID)
 	delete(p.pauseRequested, taskID)
 	delete(p.wakeRequested, taskID)
@@ -1751,23 +1791,45 @@ func (p *Pool) sendToDeadLetter(ctx context.Context, task *models.Task, session 
 	return true
 }
 
-// wakeHandlerFor builds the run-context wake handler for one task: record the
-// spec + fire the per-task cancel. The cycle cap is enforced HERE (the tool
-// surfaces the error to the model and the run continues) so a confused agent
-// can't sleep-loop a task forever; task.WakeCycles is the lifetime park
-// counter incremented under the lease-guarded pause write.
-func (p *Pool) wakeHandlerFor(task *models.Task) tools.WakeHandler {
+// wakeHandlerFor builds the run-context wake handler for one claim of a task
+// (token): record the spec for that claim + fire that claim's cancel. The
+// cycle cap is enforced HERE (the tool surfaces the error to the model and the
+// run continues) so a confused agent can't sleep-loop a task forever;
+// task.WakeCycles is the lifetime park counter incremented under the
+// lease-guarded pause write.
+//
+// The handler is the claim's, not the task's. A run's tool calls can outlive
+// its claim: once a run's context is cancelled, the step's remaining tool
+// calls are still dispatched; any that reach the sandbox or an MCP server fail
+// on the cancelled context, but sleep records its park in process without
+// consulting it. So a stale run (its lease lost and the task claimed again by
+// this pool) can still call sleep while the next claim of the task runs. Keyed
+// by task alone, that call cancelled the next claim's run and left a marker
+// the next run took as its own park: the task parked on the stale run's note
+// and the next run's work was cut short. Only reachable when another process
+// recovered the lease (unsupported: one control-plane process, ADR-0122); this
+// process's own recovery never takes a row a live run here holds
+// (SetLeaseHolder). The handler is per claim so that no longer depends on the
+// deployment shape: one whose claim no longer holds the task in active records
+// nothing and cancels nothing, and the tool tells the model it could not park;
+// the stale run is already cancelled (tryClaim cancels the claim it
+// overwrites). A spec recorded while its claim still held the task is that
+// claim's alone (claimMarker), even if the next claim takes over before the
+// run reads it.
+func (p *Pool) wakeHandlerFor(task *models.Task, token uuid.UUID) tools.WakeHandler {
 	return func(spec tools.WakeSpec) error {
 		if task.WakeCycles >= wakeMaxCycles {
 			return fmt.Errorf("this task has already parked for a wake %d times (cap %d)", task.WakeCycles, wakeMaxCycles)
 		}
 		p.mu.Lock()
-		p.wakeRequested[task.ID] = spec
-		cancel := p.activeCancel(task.ID)
-		p.mu.Unlock()
-		if cancel != nil {
-			cancel()
+		claim, ok := p.active[task.ID]
+		if !ok || claim.token != token {
+			p.mu.Unlock()
+			return errors.New("this run no longer holds the task: it was claimed again")
 		}
+		p.wakeRequested[task.ID] = claimMarker[tools.WakeSpec]{token: token, value: spec}
+		p.mu.Unlock()
+		claim.cancel()
 		return nil
 	}
 }
@@ -1978,31 +2040,14 @@ func recordRunPanic(spanErr *error) {
 	}
 }
 
-// trackRun records this execution's correlation for submitLog and returns it
-// for untrackRun.
-func (p *Pool) trackRun(ctx context.Context, taskID, token uuid.UUID) runCorrelation {
-	corr := runCorrelation{runID: token.String(), traceID: telemetry.TraceID(ctx)}
-	p.runIDs.Store(taskID, corr)
-	return corr
-}
-
-// untrackRun drops this execution's entry — and only this execution's: after a
-// lease reclaim a fresh attempt of the same task may already have replaced it,
-// and a stale execution's late return must not remove the fresh one's ids.
-func (p *Pool) untrackRun(taskID uuid.UUID, corr runCorrelation) {
-	p.runIDs.CompareAndDelete(taskID, corr)
-}
-
-// runCorrelation is one in-flight run's ids (Pool.runIDs): the claim's lease
-// token as run_id, and the task.run span's trace id ("" with tracing off).
-type runCorrelation struct {
-	runID, traceID string
-}
-
 // submitLog persists the run's session log. When the runner produced no
 // session (early failure), a synthetic one-message log is stored so the failure
 // is visible, mirroring gig's submitSyntheticErrorLog. The synthetic log names
-// the run and its trace like a session the agent loop built (#2052).
+// the run and its trace like a session the agent loop built (#2052), read from
+// ctx: every caller passes its run's own context (executeTask's, which carries
+// the claim's run_id and the task.run span). A lookup by task, as this once
+// was, named whichever claim of the task had started last, so a stale run's
+// log could carry the run_id of the claim that took over from it.
 func (p *Pool) submitLog(ctx context.Context, task *models.Task, session *models.LogSession, failureReason string) {
 	if session == nil {
 		now := time.Now().Unix()
@@ -2015,10 +2060,7 @@ func (p *Pool) submitLog(ctx context.Context, task *models.Task, session *models
 				{ID: task.ID.String() + "-0", Role: "user", Content: task.Prompt, CreatedAt: now},
 			},
 		}
-		if c, ok := p.runIDs.Load(task.ID); ok {
-			corr := c.(runCorrelation)
-			session.RunID, session.TraceID = corr.runID, corr.traceID
-		}
+		session.RunID, session.TraceID = logging.Value(ctx, logging.KeyRunID), telemetry.TraceID(ctx)
 		if failureReason != "" {
 			et := "error"
 			session.Messages = append(session.Messages, models.LogMessage{
@@ -2029,15 +2071,6 @@ func (p *Pool) submitLog(ctx context.Context, task *models.Task, session *models
 	if _, err := p.store.AddLogWithContext(context.WithoutCancel(ctx), task.ID, session); err != nil {
 		logging.From(ctx).Error("runner: failed to submit logs for task", "task_id", task.ID, "err", err)
 	}
-}
-
-// activeCancel returns the per-task cancel func for an in-flight task (#510
-// ask uses it to end its own run). Caller holds p.mu.
-func (p *Pool) activeCancel(taskID uuid.UUID) context.CancelFunc {
-	if r, ok := p.active[taskID]; ok {
-		return r.cancel
-	}
-	return nil
 }
 
 // notifyProgress fires a non-blocking, out-of-band progress notification for a
