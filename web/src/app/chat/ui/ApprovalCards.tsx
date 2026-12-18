@@ -911,7 +911,7 @@ export function ApprovalCard({
   const record = approvalRecordView(
     approval,
     isPreviewOnly
-      ? recordTitles(tr("Email preview"))
+      ? recordTitles(tr("Preview the email"))
       : {
           ran: tr("Email sent without asking"),
           failed: tr("Send failed"),

@@ -1542,14 +1542,14 @@ Which tools are gated and which merely report is set per deployment, not by the
 assistant, and it is worth knowing which is which for anything that touches a
 system outside the conversation. Your administrator can tell you. The card of
 an action that ran without asking is a receipt, not a decision, whatever kind
-of card it is: it is marked 📓, and its title says the action ran without
-asking ("Enable MCP connector · ran without asking"; an email to yourself
-reads **Email sent without asking**). The card of an action that ran without
-asking and then failed says it failed, not that it ran, including when the
-service it called refused the request. When it cannot be known whether such an
-action took effect (the connection dropped or timed out after the request went
-out, or the service reported an error of its own), the card says its outcome is
-unknown instead: check the other system before running it again.
+of card it is: it is marked with a notebook icon, and its title says the action
+ran without asking ("Enable MCP connector · ran without asking"; an email to
+yourself reads **Email sent without asking**). The card of an action that ran
+without asking and then failed says it failed, not that it ran, including when
+the service it called refused the request. When it cannot be known whether such
+an action took effect (the connection dropped or timed out after the request
+went out, or the service reported an error of its own), the card says its
+outcome is unknown instead: check the other system before running it again.
 
 ### Two gentler cards
 

@@ -21,9 +21,11 @@ import { labelForModel } from "@/app/lib/modelAliases";
 //
 // Every card ApprovalCard renders (ApprovalCardKind) is read here with every
 // row a record ends as, as the reload hydrates it from
-// testdata/contracts/approval-record-outcomes.json. CARDS is keyed by the
+// testdata/contracts/approval-record-outcomes.json, and with every row a
+// person decided, which no card may read as a record. CARDS is keyed by the
 // kind, so a new kind of card does not compile until it has a row here, and
-// then fails until it reads a record through approvalRecord.ts.
+// then fails until it reads a record through approvalRecord.ts, and only a
+// record.
 
 type Entry = {
   name: string;
@@ -39,7 +41,31 @@ const ENTRIES: Entry[] = JSON.parse(
   readFileSync(path.resolve(__dirname, "../../../../../testdata/contracts/approval-record-outcomes.json"), "utf8"),
 );
 const RECORDS = ENTRIES.filter((e) => e.recorded);
-const DECISIONS = ENTRIES.filter((e) => !e.recorded);
+
+// Rows a person decided: the contract's decline, and every other way a card a
+// person approved or let time out settles. The contract lists only the rows a
+// record can be mistaken for, so these are written here: a card that read any
+// approved row as a record would pass the records above and fail these.
+const DECISIONS: Entry[] = [
+  ...ENTRIES.filter((e) => !e.recorded),
+  { name: "a person's approval whose call ran", status: "approved", result_text: "Done.", recorded: false, flags: { is_err: false } },
+  { name: "a person's approval whose call failed", status: "approved", result_text: "Error: the service refused the request.", recorded: false, flags: { is_err: true } },
+  { name: "a person's approval whose outcome is unknown", status: "approved", result_text: "", recorded: false, flags: { execution_unknown: true } },
+  {
+    name: "a person's approval the run's end kept from running",
+    status: "approved",
+    result_text: "Not run: the run ended before this call started, so it did nothing.",
+    recorded: false,
+    flags: { is_err: true, not_run: true },
+  },
+  {
+    name: "a card that timed out",
+    status: "rejected",
+    result_text: "Approval timed out — auto-denied. The action was not taken.",
+    recorded: false,
+    flags: {},
+  },
+];
 
 // What a record's row says became of its call, read from the contract alone
 // (not from approvalRecord.ts, which this pins): not run when the server flags
@@ -111,7 +137,7 @@ const CARDS: Record<ApprovalCardKind, readonly Sample[]> = {
   email: [
     { name: "send_email", tool: "send_email", summary: { to: ["me@example.com"], subject: "Q3 numbers" }, titles: EMAIL_SEND },
     { name: "a bundle's send", tool: "mcp_sendgrid_send_email", summary: { to: ["me@example.com"], subject: "Q3 numbers" }, titles: EMAIL_SEND },
-    { name: "preview_email", tool: "preview_email", summary: { to: ["me@example.com"], subject: "Q3 numbers" }, titles: titles("Email preview") },
+    { name: "preview_email", tool: "preview_email", summary: { to: ["me@example.com"], subject: "Q3 numbers" }, titles: titles("Preview the email") },
   ],
   bash: [{ name: "bash", tool: "bash", summary: { command: "git push origin main" }, titles: titles("Command") }],
   schedule_task: [
@@ -167,6 +193,7 @@ afterEach(cleanup);
 
 describe("every card reads a record the same way", () => {
   it("has a card of each kind, each chosen for its tool", () => {
+    for (const [kind, samples] of Object.entries(CARDS)) expect([kind, samples.length]).not.toEqual([kind, 0]);
     for (const s of SAMPLES) expect([s.name, approvalCardKind(s.tool)]).toEqual([s.name, s.kind]);
   });
 
@@ -193,9 +220,16 @@ describe("every card reads a record the same way", () => {
         const card = renderCard(hydrated(s, e));
         expect(card.dataset.recordOutcome).toBeUndefined();
         expect(within(card).queryByText("📓")).toBeNull();
+        expect(card.textContent).not.toMatch(/without asking/i);
       });
     });
   }
+
+  it("an email a person approved reads as sent, not as a record", () => {
+    const card = renderCard(hydrated(CARDS.email[0], DECISIONS.find((e) => e.status === "approved" && e.flags.is_err === false) as Entry));
+    expect(within(card).getByText("Email sent ✓")).toBeTruthy();
+    expect(within(card).getByText("📤")).toBeTruthy();
+  });
 
   it("a record whose call returned an outcome card says it ran without asking", () => {
     const resultCard = parseApprovalResultCardData({ outcome: "done", title: "Campaign ID ELC07375 allocated", items: [] });

@@ -640,12 +640,13 @@ test("a settled card reads its result card, and Retry failed sends a user turn",
 });
 
 // Every card reads a record the generic card's way (approvalRecord.ts), not
-// only the generic card: after a reload, an email to its owner that its
-// turn's end kept from running, an optional connector turned on without
-// asking, a connector activation whose record could not be written, and a
-// chat_patrol record that was not run each show the record's notebook and
-// say what became of the call, never a person's decision or a plain ✓.
-test("a specialized card reloads a record as a record: not sent, not run, ran without asking", async ({ page }) => {
+// only the generic card: after a reload, an Autonomous email to its owner
+// that was sent, one whose send failed and one its turn's end kept from
+// running, and an optional connector turned on without asking, each show the
+// record's notebook and say what became of the call, never a person's
+// decision or a plain ✓. A chat_patrol card is never recorded today (it
+// always asks), but reads a record that was not run the same way.
+test("a specialized card reloads a record as a record: sent, failed, not sent, ran without asking, not run", async ({ page }) => {
   await mockChatBoot(page, { conversations: [{ id: "conv-records", title: "Records thread" }] });
   await page.route(/\/api\/conversations\/conv-records(?:\?|$)/, (r: Route) => {
     if (r.request().method() !== "GET") return r.fulfill({ json: {} });
@@ -658,6 +659,24 @@ test("a specialized card reloads a record as a record: not sent, not run, ran wi
         ],
         pending_approvals: [],
         resolved_approvals: [
+          {
+            approval_id: "ap-email-ran",
+            tool: "send_email",
+            summary: { tool: "send_email", to: ["owner@example.com"], subject: "Q2 numbers" },
+            status: "approved",
+            is_err: false,
+            recorded: true,
+            result_text: "Ran without asking: this chat is in Autonomous mode. Email sent to owner@example.com.",
+          },
+          {
+            approval_id: "ap-email-failed",
+            tool: "send_email",
+            summary: { tool: "send_email", to: ["owner@example.com"], subject: "Q3 draft" },
+            status: "approved",
+            is_err: true,
+            recorded: true,
+            result_text: "Ran without asking: this chat is in Autonomous mode. Error: the mail service refused the message.",
+          },
           {
             approval_id: "ap-email-not-run",
             tool: "send_email",
@@ -676,15 +695,6 @@ test("a specialized card reloads a record as a record: not sent, not run, ran wi
             is_err: false,
             recorded: true,
             result_text: "Ran without asking: this chat is in Autonomous mode. Enabled optional MCP connectors gmail, slack.",
-          },
-          {
-            approval_id: "ap-connectors-unwritten",
-            tool: "enable_mcp_connectors",
-            summary: { connectors: ["gmail"], labels: ["Gmail"] },
-            status: "rejected",
-            not_run: true,
-            recorded: true,
-            result_text: "Not run without asking: its record could not be written.",
           },
           {
             approval_id: "ap-patrol-not-run",
@@ -710,21 +720,31 @@ test("a specialized card reloads a record as a record: not sent, not run, ran wi
   await row.waitFor({ timeout: 15_000 });
   await row.click();
 
+  const sent = page.locator('[data-approval-id="ap-email-ran"]');
+  await expect(sent).toHaveAttribute("data-record-outcome", "ran");
+  await expect(sent.getByText("Email sent without asking", { exact: true })).toBeVisible();
+  await expect(sent.getByText("📓")).toBeVisible();
+  await expect(sent).not.toContainText("✓");
+
+  // A send that failed is still a record, with the danger border so the
+  // failure is seen.
+  const failed = page.locator('[data-approval-id="ap-email-failed"]');
+  await expect(failed).toHaveAttribute("data-record-outcome", "failed");
+  await expect(failed.getByText("Send failed", { exact: true })).toBeVisible();
+  await expect(failed.getByText("📓")).toBeVisible();
+  await expect(failed).toHaveAttribute("style", /--color-danger-border/);
+
   const email = page.locator('[data-approval-id="ap-email-not-run"]');
   await expect(email).toHaveAttribute("data-record-outcome", "not_run");
   await expect(email.getByText("Not sent", { exact: true })).toBeVisible();
   await expect(email.getByText("📓")).toBeVisible();
+  await expect(email).not.toHaveAttribute("style", /--color-danger-border/);
 
   const ran = page.locator('[data-approval-id="ap-connectors-ran"]');
   await expect(ran).toHaveAttribute("data-record-outcome", "ran");
   await expect(ran.getByText("Enable MCP connectors · ran without asking")).toBeVisible();
   await expect(ran.getByText("📓")).toBeVisible();
   await expect(ran).not.toContainText("✓");
-
-  const unwritten = page.locator('[data-approval-id="ap-connectors-unwritten"]');
-  await expect(unwritten).toHaveAttribute("data-record-outcome", "not_run");
-  await expect(unwritten.getByText("Enable MCP connector · not run")).toBeVisible();
-  await expect(unwritten).not.toContainText("declined");
 
   const patrol = page.locator('[data-approval-id="ap-patrol-not-run"]');
   await expect(patrol).toHaveAttribute("data-record-outcome", "not_run");

@@ -341,12 +341,18 @@ Now every card reads a record through one helper, `approvalRecordView`
   deals", a chat_patrol card's "The patrol “Morning pacing”"), **Enable MCP
   connector** (or **connectors**), **Command**, **Schedule task**, **Change
   scheduled tasks** or **Stop scheduled tasks**, **Switch to {model}** and
-  **Email preview**. The email send card keeps its own words: **Email sent
-  without asking**, **Send failed**, **Email may have been sent** and **Not
-  sent**. A readable card's record therefore says "Update 2 deals · not run"
-  and "Update 2 deals · failed", the way its "ran without asking" title
+  **Preview the email**. The email send card keeps its own words: **Email
+  sent without asking**, **Send failed**, **Email may have been sent** and
+  **Not sent**. A readable card's record therefore says "Update 2 deals · not
+  run" and "Update 2 deals · failed", the way its "ran without asking" title
   already read, where it said "Not run · Update 2 deals" and "Not applied ·
-  Update 2 deals" before.
+  Update 2 deals" before. The subjects fleet's own cards name are verb
+  phrases or masculine nouns in Spanish and Portuguese, because the
+  suffixes' past participles ("ejecutado", "fallido", "executado") are
+  masculine. A readable card's title is its describer's: a chat_patrol
+  card's ("La patrulla «…»") is feminine, so its record would read with a
+  masculine ending, but chat_patrol is never recorded today (see below); a
+  bundle's describer writes its own titles.
 - **The look** is the record's on every card: 📓 in place of the card's own
   icon, the muted frame, and the danger border for a call that ran and
   failed (one that was not run did nothing and stays muted). The card's root
