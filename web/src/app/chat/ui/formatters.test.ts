@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { formatBytes, stripMarkdown } from "./formatters";
+import { formatBytes as formatAdminBytes } from "@/app/settings/admin/lib";
+import { formatBytes as formatLogBytes } from "@/app/orchestrator/logTimeline";
 
 // Item B3: the project home's chat previews are plain text with no markdown
 // pipeline behind them, so the server's raw last-message snippet reached the
@@ -139,5 +141,21 @@ describe("formatBytes", () => {
     expect(formatBytes(2048)).toBe("2.0 KB");
     expect(formatBytes(5 * MB)).toBe("5.0 MB");
     expect(formatBytes(1536 * MB)).toBe("1.5 GB");
+  });
+
+  // FU-70 (QA #2102): a label after a byte size agrees with it in Spanish and
+  // Portuguese ("1 B usado", "2 B usados"), and its one-form is chosen by the
+  // size in bytes. That holds only while each formatter writes a bare 1 for
+  // one byte alone: one of any larger unit is written with decimals ("1.0
+  // KB"), which both languages count in the plural (docs/LOCALIZATION.md).
+  it("writes a bare 1 only for one byte, in each byte formatter", () => {
+    for (const format of [formatBytes, formatAdminBytes, formatLogBytes]) {
+      expect(format(1)).toBe("1 B");
+      for (let unit = 1024; unit <= 1024 ** 4; unit *= 1024) {
+        for (const n of [unit, unit + 1, Math.round(unit * 1.04)]) {
+          expect(format(n), `${n} bytes`).not.toMatch(/^1 /);
+        }
+      }
+    }
   });
 });

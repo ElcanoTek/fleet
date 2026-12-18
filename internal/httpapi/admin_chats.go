@@ -14,7 +14,6 @@ import (
 
 	"github.com/ElcanoTek/fleet/internal/agent"
 	"github.com/ElcanoTek/fleet/internal/logging"
-	"github.com/ElcanoTek/fleet/internal/plural"
 	"github.com/ElcanoTek/fleet/internal/safe"
 	"github.com/ElcanoTek/fleet/internal/store"
 	"github.com/ElcanoTek/fleet/internal/tools"
@@ -279,7 +278,7 @@ func (s *Server) executeAdminRequest(ctx context.Context, st adminChatStore, r s
 		s.executeClaimedAdminRequest(ctx, st, r)
 		return true
 	default:
-		s.finishAdminRequest(ctx, st, r, store.AdminRequestFailed, "unknown request kind", "")
+		s.finishAdminRequest(ctx, st, r, store.AdminRequestFailed, adminResult("unknown request kind"), "")
 		return true
 	}
 }
@@ -337,9 +336,9 @@ func (s *Server) executeClaimedAdminRequest(ctx context.Context, st adminChatSto
 	switch r.Kind {
 	case store.AdminRequestStop:
 		running := s.adminStopConversation(ctx, r.ConversationID)
-		result := "nothing was running; queued inputs cancelled"
+		result := adminResult("nothing was running; queued inputs cancelled")
 		if running {
-			result = "stopped the running turn; queued inputs cancelled"
+			result = adminResult("stopped the running turn; queued inputs cancelled")
 		}
 		s.finishAdminRequest(ctx, st, r, store.AdminRequestDone, result,
 			fmt.Sprintf("An administrator stopped this chat's work. Reason: %s", r.Reason))
@@ -347,11 +346,11 @@ func (s *Server) executeClaimedAdminRequest(ctx context.Context, st adminChatSto
 		conv, err := s.store.GetConversationOwnerAndMultiplayer(ctx, r.ConversationID)
 		if err != nil {
 			log.Error("admin requests: transfer read failed", "err", safe.LogSafe(err.Error()))
-			s.finishAdminRequest(ctx, st, r, store.AdminRequestFailed, "could not read the chat; ask again", "")
+			s.finishAdminRequest(ctx, st, r, store.AdminRequestFailed, adminResult("could not read the chat; ask again"), "")
 			return
 		}
 		if conv == nil {
-			s.finishAdminRequest(ctx, st, r, store.AdminRequestFailed, "the chat no longer exists", "")
+			s.finishAdminRequest(ctx, st, r, store.AdminRequestFailed, adminResult("the chat no longer exists"), "")
 			return
 		}
 		res, err := s.transferConversation(ctx, conv, r.Payload)
@@ -367,11 +366,11 @@ func (s *Server) executeClaimedAdminRequest(ctx context.Context, st adminChatSto
 		conv, err := s.store.GetConversationOwnerAndMultiplayer(ctx, r.ConversationID)
 		if err != nil {
 			log.Error("admin requests: archive read failed", "err", safe.LogSafe(err.Error()))
-			s.finishAdminRequest(ctx, st, r, store.AdminRequestFailed, "could not read the chat; ask again", "")
+			s.finishAdminRequest(ctx, st, r, store.AdminRequestFailed, adminResult("could not read the chat; ask again"), "")
 			return
 		}
 		if conv == nil {
-			s.finishAdminRequest(ctx, st, r, store.AdminRequestFailed, "the chat no longer exists", "")
+			s.finishAdminRequest(ctx, st, r, store.AdminRequestFailed, adminResult("the chat no longer exists"), "")
 			return
 		}
 		// The owner's archive path (handleConversationArchive): archiving
@@ -380,16 +379,16 @@ func (s *Server) executeClaimedAdminRequest(ctx context.Context, st adminChatSto
 		cancelledAutoSubmits, err := s.store.SetArchived(ctx, conv.UserEmail, conv.ID, archive)
 		if err != nil {
 			log.Error("admin requests: archive failed", "err", safe.LogSafe(err.Error()))
-			s.finishAdminRequest(ctx, st, r, store.AdminRequestFailed, "archive failed", "")
+			s.finishAdminRequest(ctx, st, r, store.AdminRequestFailed, adminResult("archive failed"), "")
 			return
 		}
-		what := "restored this chat from the archive"
+		result, what := adminResult("restored the chat from the archive"), "restored this chat from the archive"
 		if archive {
 			s.enforceMultiplayerRevocation(ctx, conv.ID, &store.Conversation{UserEmail: conv.UserEmail}, nil)
 			s.emitCancelledAutoSubmits(ctx, conv.UserEmail, conv.ID, cancelledAutoSubmits, len(cancelledAutoSubmits) > 0)
-			what = "archived this chat"
+			result, what = adminResult("archived the chat"), "archived this chat"
 		}
-		s.finishAdminRequest(ctx, st, r, store.AdminRequestDone, strings.TrimSuffix(what, " this chat")+" the chat",
+		s.finishAdminRequest(ctx, st, r, store.AdminRequestDone, result,
 			fmt.Sprintf("An administrator %s. Reason: %s", what, r.Reason))
 	case store.AdminRequestDelete:
 		s.adminDeleteToBin(ctx, st, r)
@@ -398,7 +397,7 @@ func (s *Server) executeClaimedAdminRequest(ctx context.Context, st adminChatSto
 			s.finishAdminRequest(ctx, st, r, store.AdminRequestFailed, adminRequestFailure(ctx, err), "")
 			return
 		}
-		s.finishAdminRequest(ctx, st, r, store.AdminRequestDone, "restored from the recycle bin; its patrols stay paused",
+		s.finishAdminRequest(ctx, st, r, store.AdminRequestDone, adminResult("restored from the recycle bin; its patrols stay paused"),
 			fmt.Sprintf("An administrator restored this chat from the recycle bin. Its patrols are paused until someone resumes them. Reason: %s", r.Reason))
 	case store.AdminRequestPurge:
 		s.adminPurge(ctx, st, r)
@@ -416,16 +415,31 @@ func (s *Server) executeClaimedAdminRequest(ctx context.Context, st adminChatSto
 func (s *Server) adminDeleteToBin(ctx context.Context, st adminChatStore, r store.AdminRequest) {
 	paused, err := s.adminMoveToBin(ctx, st, r)
 	if err != nil {
-		s.finishAdminRequest(ctx, st, r, store.AdminRequestFailed, "delete failed: "+adminRequestFailure(ctx, err), "")
+		s.finishAdminRequest(ctx, st, r, store.AdminRequestFailed, adminResult("delete failed: %v", adminRequestFailure(ctx, err)), "")
 		return
 	}
 	s.finishAdminRequest(ctx, st, r, store.AdminRequestDone, adminBinResult(paused), "")
 }
 
+// adminResult is the result line an administrator's request records, which
+// the admin chats page shows in the reader's language (Settings → Admin →
+// Chats). scripts/check_localizations_test.go reads each format given here
+// into the browser's message inventory, as it does an HTTP error's, so every
+// result is built here from a literal format, with a message that agrees
+// with a count written once for 1 and once for more. A %v value that is
+// itself a known message (a failure's text) is translated in turn; a name
+// stays as it is.
+func adminResult(format string, args ...any) string {
+	return fmt.Sprintf(format, args...)
+}
+
 // adminTransferResult is a carried-out transfer's result line, its words
 // agreeing with the count of patrols moved.
 func adminTransferResult(from, to string, moved, paused int) string {
-	return fmt.Sprintf("transferred from %s to %s (%s moved, %d paused)", from, to, plural.Count(moved, "patrol", "patrols"), paused)
+	if moved == 1 {
+		return adminResult("transferred from %s to %s (1 patrol moved, %d paused)", from, to, paused)
+	}
+	return adminResult("transferred from %s to %s (%d patrols moved, %d paused)", from, to, moved, paused)
 }
 
 // adminBinResult is a carried-out delete's result line, its words agreeing
@@ -433,11 +447,11 @@ func adminTransferResult(from, to string, moved, paused int) string {
 func adminBinResult(paused int) string {
 	switch paused {
 	case 0:
-		return fmt.Sprintf("moved to the recycle bin; deleted for good after %d days unless restored", store.AdminRecycleBinDays)
+		return adminResult("moved to the recycle bin; deleted for good after %d days unless restored", store.AdminRecycleBinDays)
 	case 1:
-		return fmt.Sprintf("moved to the recycle bin (1 patrol paused); deleted for good after %d days unless restored", store.AdminRecycleBinDays)
+		return adminResult("moved to the recycle bin (1 patrol paused); deleted for good after %d days unless restored", store.AdminRecycleBinDays)
 	}
-	return fmt.Sprintf("moved to the recycle bin (%d patrols paused); deleted for good after %d days unless restored", paused, store.AdminRecycleBinDays)
+	return adminResult("moved to the recycle bin (%d patrols paused); deleted for good after %d days unless restored", paused, store.AdminRecycleBinDays)
 }
 
 // adminMoveToBin carries out adminDeleteToBin's move through the delete
@@ -479,14 +493,14 @@ func (s *Server) adminMoveToBin(ctx context.Context, st adminChatStore, r store.
 func (s *Server) adminPurge(ctx context.Context, st adminChatStore, r store.AdminRequest) {
 	owner, err := s.adminPurgeStopped(ctx, st, r.ConversationID)
 	if err != nil {
-		s.finishAdminRequest(ctx, st, r, store.AdminRequestFailed, "permanent delete failed: "+adminRequestFailure(ctx, err), "")
+		s.finishAdminRequest(ctx, st, r, store.AdminRequestFailed, adminResult("permanent delete failed: %v", adminRequestFailure(ctx, err)), "")
 		return
 	}
 	s.enforceMultiplayerRevocation(ctx, r.ConversationID, &store.Conversation{UserEmail: owner}, nil)
 	s.removeConversationPrivateStash(r.ConversationID)
 	s.releasePersistentSandbox(r.ConversationID)
 	s.sessionApprovals.Forget(r.ConversationID)
-	s.finishAdminRequest(ctx, st, r, store.AdminRequestDone, "deleted permanently; its files are reclaimed by the workspace sweep", "")
+	s.finishAdminRequest(ctx, st, r, store.AdminRequestDone, adminResult("deleted permanently; its files are reclaimed by the workspace sweep"), "")
 	s.background.Go("httpapi.admin_purge_sweep", func() {
 		sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Minute)
 		defer cancel()
@@ -635,7 +649,7 @@ func isAdminChatRefusal(err error) bool {
 func adminRequestFailure(ctx context.Context, err error) string {
 	switch {
 	case errors.Is(err, store.ErrConversationNotFound):
-		return "the chat no longer exists"
+		return adminResult("the chat no longer exists")
 	case errors.Is(err, errDeleteTransferring):
 		return err.Error()
 	case isAdminChatRefusal(err):

@@ -1,4 +1,5 @@
 import { t as tr } from "@/app/lib/i18n";
+import { localizeError } from "@/app/lib/i18n/errors";
 import type { Task, TaskStatus } from "@/app/shared/lib/orchestratorApi";
 import { formatTimeFirst, truncate } from "@/app/shared/lib/format";
 import { RunStatusChip, runStateLabel, StatusChip, type RunTone } from "@/app/shared/ui/StatusChip";
@@ -159,11 +160,14 @@ export function TaskStatusBadge({ task }: { task: Task }) {
 
 // scheduleStoppedReason is why a recurring task's schedule stopped at this
 // occurrence (the dead-letter breaker parked it), or null when it did not.
-// An older parked row may carry no recorded reason.
+// The server records the reason in English; each is a known server message,
+// so it reads in the interface language. An older parked row may carry no
+// recorded reason.
 export function scheduleStoppedReason(task: Task): string | null {
   if (!task.recurrence || !task.recurrence_parked_at) return null;
+  const recorded = (task.recurrence_parked_reason ?? "").trim();
   return (
-    (task.recurrence_parked_reason ?? "").trim() ||
+    (recorded && localizeError(recorded)) ||
     tr("The schedule was stopped after dead-lettered runs. Replay this run to resume it; if its EXECUTION REQUIREMENTS line is malformed, replay it with a corrected prompt instead.")
   );
 }

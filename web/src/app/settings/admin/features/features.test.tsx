@@ -545,7 +545,7 @@ describe("FeaturesAdminPage", () => {
     // Probe: reports profile + mode + verdict + detail.
     fireEvent.click(screen.getByTestId("guardrail-probe-run"));
     const probe = screen.getByTestId("guardrail-probe");
-    await waitFor(() => expect(probe).toHaveTextContent(/prompt-injection \(observe\)/));
+    await waitFor(() => expect(probe).toHaveTextContent(/prompt-injection \(Observe\)/));
     expect(probe).toHaveTextContent(/flagged/);
     expect(probe).toHaveTextContent(/instruction override/);
   });
@@ -632,3 +632,41 @@ describe("FeaturesAdminPage reload", () => {
     expect(screen.getByText("Server default")).toBeInTheDocument();
   });
 });
+
+// FU-67 (QA #2102): a mode setting's options and the guardrail test's mode
+// and detail were the server's English values in every language. They read
+// in the interface language; a detail this build does not know stays as sent.
+for (const [language, options, off, failed] of [
+  ["es", ["Desactivado", "Observar", "Ocultar", "Bloquear"], "la protección está desactivada o no tiene un detector configurado", "el detector de protección respondió HTTP 503"],
+  ["pt", ["Desativado", "Observar", "Ocultar", "Bloquear"], "a proteção está desativada ou não tem um detetor configurado", "o detetor de proteção respondeu HTTP 503"],
+] as const) {
+  it(`${language}: a mode's options, and the guardrail test's mode and detail, read in the interface language`, async () => {
+    window.history.replaceState(null, "", `/?lang=${language}`);
+    vi.resetModules();
+    const answers = [
+      { ok: false, mode: "off", profile: "", flagged: false, detail: "guardrail is off or has no configured detector", latency_ms: 0 },
+      { ok: false, mode: "block", profile: "prompt-injection", flagged: false, detail: "guardrail detector returned HTTP 503", latency_ms: 3 },
+      { ok: false, mode: "observe", profile: "prompt-injection", flagged: false, detail: "detector said: upstream overloaded", latency_ms: 3 },
+    ];
+    try {
+      const { default: Localized } = await import("./page");
+      vi.stubGlobal("fetch", mockFetch([PII], (url, init) =>
+        init.method === "POST" && url.includes("guardrail/test") ? { status: 200, body: answers.shift() } : undefined,
+      ));
+      render(<Localized />);
+      for (const name of options) expect(await screen.findByRole("button", { name })).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "Redact" })).toBeNull();
+      const probe = screen.getByTestId("guardrail-probe");
+      fireEvent.click(screen.getByTestId("guardrail-probe-run"));
+      await waitFor(() => expect(probe).toHaveTextContent(off));
+      fireEvent.click(screen.getByTestId("guardrail-probe-run"));
+      await waitFor(() => expect(probe).toHaveTextContent(`prompt-injection (${options[3]}) — ${failed}`));
+      fireEvent.click(screen.getByTestId("guardrail-probe-run"));
+      await waitFor(() => expect(probe).toHaveTextContent(`prompt-injection (${options[1]}) — detector said: upstream overloaded`));
+    } finally {
+      cleanup();
+      window.history.replaceState(null, "", "/");
+      vi.resetModules();
+    }
+  });
+}

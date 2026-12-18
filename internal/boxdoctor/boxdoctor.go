@@ -399,9 +399,17 @@ func checkUnits(ctx context.Context, service string) []Check {
 		cancel()
 		switch s := state; s {
 		case "active":
-			c.Status, c.Detail = StatusOK, u.unit+" active"
-		case "activating", "reloading":
-			c.Status, c.Detail = StatusWarn, u.unit+" is "+s
+			// "is active": the System check shows this translated, and
+			// "{0} active" is the browser's count of a chat's patrols
+			// ("2 activos"), which reads wrong for one unit.
+			c.Status, c.Detail = StatusOK, u.unit+" is active"
+		// A whole sentence for each state, as "is active": the System check
+		// shows them translated, and "{0} is {1}" with any value would read
+		// other server text ("region … is not an AWS Region name") as this.
+		case "activating":
+			c.Status, c.Detail = StatusWarn, u.unit+" is activating"
+		case "reloading":
+			c.Status, c.Detail = StatusWarn, u.unit+" is reloading"
 		default:
 			c.Status, c.Detail, c.Fix = StatusFail, fmt.Sprintf("%s is %q", u.unit, s), fmt.Sprintf("run on the box: sudo systemctl start %s (then journalctl -u %s -n 50 if it fails)", u.unit, strings.TrimSuffix(u.unit, ".service"))
 		}

@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"unicode"
 )
 
 var updateLocalizations = flag.Bool("update-localizations", false, "regenerate the browser's known HTTP error messages")
@@ -242,6 +243,9 @@ func checkLocalizationInventory(t *testing.T, root, filename string, messages ma
 		if len(fields) == 0 {
 			want.Exact = append(want.Exact, message)
 		} else {
+			if catchAllTemplate(message, fields) {
+				t.Errorf("%s: %q starts and ends with a value and has few words of its own, so the browser would read other text through it (FU-67: \"{0} is {1}\" translated \"region … is not an AWS Region name\"); write a sentence for each case", filename, source)
+			}
 			want.Formatted = append(want.Formatted, localizedErrorFormat{Message: message, Fields: fields})
 		}
 	}
@@ -270,10 +274,58 @@ func checkLocalizationInventory(t *testing.T, root, filename string, messages ma
 	}
 }
 
+var templatePlaceholder = regexp.MustCompile(`\{\d+\}`)
+
+// catchAllTemplate reports whether an inventory template matches almost any
+// text: it starts and ends with a value any text fills (%s, %v, %w) and has
+// fewer than 10 letters of its own between them. The browser matches a whole
+// message against each template, so "{0} is {1}" read any sentence with "is"
+// in it as a system unit's state.
+func catchAllTemplate(message string, fields []string) bool {
+	free := func(field string) bool {
+		return strings.HasSuffix(field, "s") || strings.HasSuffix(field, "v") || strings.HasSuffix(field, "w")
+	}
+	if !strings.HasPrefix(message, "{0}") || !strings.HasSuffix(message, fmt.Sprintf("{%d}", len(fields)-1)) {
+		return false
+	}
+	if !free(fields[0]) || !free(fields[len(fields)-1]) {
+		return false
+	}
+	letters := 0
+	for _, r := range templatePlaceholder.ReplaceAllString(message, "") {
+		if unicode.IsLetter(r) {
+			letters++
+		}
+	}
+	return letters < 10
+}
+
+func TestCatchAllTemplate(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		message string
+		fields  []string
+		want    bool
+	}{
+		{"{0} is {1}", []string{"%v", "%v"}, true},
+		{"{0}: {1}", []string{"%s", "%w"}, true},
+		{"{0} is {1}", []string{"%s", "%q"}, false},
+		{"{0} is activating", []string{"%v"}, false},
+		{"apply {0}: {1}", []string{"%s", "%v"}, false},
+		{"{0} has a {1} range", []string{"%s", "%s"}, false},
+		{"{0} not runnable because of {1}", []string{"%s", "%v"}, false},
+	} {
+		if got := catchAllTemplate(tc.message, tc.fields); got != tc.want {
+			t.Errorf("catchAllTemplate(%q, %v) = %v, want %v", tc.message, tc.fields, got, tc.want)
+		}
+	}
+}
+
 // These read-only API fields are rendered as administrator diagnostics,
-// forecast notes, the usage and adoption reports' notes, and the host
-// statistics' warnings. Their machine values (paths, commands, model IDs) are
-// slots.
+// forecast notes, the usage and adoption reports' notes, the host
+// statistics' warnings, and the result of the providers' and the
+// guardrail's connection tests. Their machine values (paths, commands, model
+// IDs, a library's error) are slots.
 func collectServerDisplayMessages(t *testing.T, root string, messages map[string]bool) {
 	t.Helper()
 	// Each file, with the fewest display messages it is known to hold: a file
@@ -287,6 +339,7 @@ func collectServerDisplayMessages(t *testing.T, root string, messages map[string
 		{"internal/boxdoctor/boxdoctor.go", 1}, {"internal/boxdoctor/caddyfile.go", 1}, {"internal/agentcore/pricing.go", 1},
 		{"internal/sched/handlers/usage.go", 1}, {"internal/sched/handlers/adoption.go", 1},
 		{"internal/hoststats/collector.go", 6}, {"internal/httpapi/host_stats.go", 1},
+		{"internal/agentcore/provider_probe.go", 10}, {"cmd/fleet/workspace_settings.go", 1},
 	}
 	sources := make([]*ast.File, 0, len(files))
 	constants := map[string]ast.Expr{}
@@ -296,30 +349,28 @@ func collectServerDisplayMessages(t *testing.T, root string, messages map[string
 			t.Fatal(err)
 		}
 		sources = append(sources, source)
-		for _, declaration := range source.Decls {
-			group, ok := declaration.(*ast.GenDecl)
-			if !ok || group.Tok != token.CONST {
-				continue
-			}
-			for _, spec := range group.Specs {
-				values, ok := spec.(*ast.ValueSpec)
-				if !ok || len(values.Names) != len(values.Values) {
-					continue
-				}
-				for index, name := range values.Names {
-					constants[name.Name] = values.Values[index]
-				}
-			}
-		}
+		addFileConstants(source, constants)
 	}
+	unshown := map[string]bool{}
 	for fileIndex, source := range sources {
 		found := 0
 		add := func(expr ast.Expr) {
 			message := serverDisplayTemplate(expr, constants)
-			if strings.TrimSpace(strings.ReplaceAll(message, "%v", "")) != "" {
-				messages[message] = true
-				found++
+			if strings.TrimSpace(strings.ReplaceAll(message, "%v", "")) == "" {
+				return
 			}
+			if _, ok := unshownDisplayMessages[message]; ok {
+				unshown[message] = true
+				return
+			}
+			// A value worded by internal/plural ("12 models") is English
+			// the browser cannot translate inside a message.
+			if wordedByPlural(expr) {
+				t.Errorf("%s: display message %q words a count with internal/plural, which no browser translates; write it once for 1 and once for more, with the literal 1 (docs/LOCALIZATION.md)", files[fileIndex].path, message)
+				return
+			}
+			messages[message] = true
+			found++
 		}
 		ast.Inspect(source, func(node ast.Node) bool {
 			switch typed := node.(type) {
@@ -364,6 +415,66 @@ func collectServerDisplayMessages(t *testing.T, root string, messages map[string
 			t.Fatalf("%s: %d display messages found, want at least %d: update collectServerDisplayMessages", want.path, found, want.messages)
 		}
 	}
+	checkUnshownDisplayMessages(t, unshown)
+}
+
+// addFileConstants records the file's package constants by name, so a
+// display message set from one (Detail: someConst) is read as its text.
+func addFileConstants(source *ast.File, constants map[string]ast.Expr) {
+	for _, declaration := range source.Decls {
+		group, ok := declaration.(*ast.GenDecl)
+		if !ok || group.Tok != token.CONST {
+			continue
+		}
+		for _, spec := range group.Specs {
+			values, ok := spec.(*ast.ValueSpec)
+			if !ok || len(values.Names) != len(values.Values) {
+				continue
+			}
+			for index, name := range values.Names {
+				constants[name.Name] = values.Values[index]
+			}
+		}
+	}
+}
+
+// checkUnshownDisplayMessages fails on an unshownDisplayMessages entry with
+// no reason, or one no display message is built as any more (seen holds
+// those that were).
+func checkUnshownDisplayMessages(t *testing.T, seen map[string]bool) {
+	t.Helper()
+	for message, reason := range unshownDisplayMessages {
+		if strings.TrimSpace(reason) == "" {
+			t.Errorf("unshownDisplayMessages[%q] has no reason", message)
+		}
+		if !seen[message] {
+			t.Errorf("unshownDisplayMessages[%q]: no display message is built that way any more; remove the entry", message)
+		}
+	}
+}
+
+// unshownDisplayMessages are display messages this reads that the browser
+// never shows as they are sent, each with the reason. A display message
+// worded with internal/plural must be one of them.
+var unshownDisplayMessages = map[string]string{
+	"connected":             "ProbeProvider's starting value: each result it returns sets another",
+	"connected — %s served": "Settings → Admin → Providers words a probe that served a catalog from served_model_count and missing_models",
+	"connected — %s served, but %s not reported by the endpoint": "Settings → Admin → Providers words a probe that served a catalog from served_model_count and missing_models",
+}
+
+// wordedByPlural reports whether expr is a fmt.Sprintf with a value from
+// internal/plural (plural.Count, plural.Word).
+func wordedByPlural(expr ast.Expr) bool {
+	call, ok := expr.(*ast.CallExpr)
+	if !ok || callName(call) != "fmt.Sprintf" {
+		return false
+	}
+	for _, arg := range call.Args[1:] {
+		if inner, ok := arg.(*ast.CallExpr); ok && strings.HasPrefix(callName(inner), "plural.") {
+			return true
+		}
+	}
+	return false
 }
 
 func serverDisplayField(name string) bool {
@@ -447,6 +558,10 @@ var messageConstructors = map[string]int{
 	"errors.New": 0, "fmt.Errorf": 0,
 	// internal/store's InputError (the caller's own mistake: a 400 with its text).
 	"errInput": 0, "errInputf": 0,
+	// The result line of an administrator's request, which Settings → Admin
+	// → Chats shows translated (httpapi's adminResult; the store's has a
+	// verbatimSources entry).
+	"adminResult": 0,
 }
 
 // verbatimSource names functions outside handlerDirs whose error text a
@@ -487,6 +602,9 @@ var verbatimSources = []verbatimSource{
 	// guardrail mode other than off needs a usable detector URL.
 	{path: "cmd/fleet/workspace_settings.go", funcs: []string{"guardrailState.rebuildLocked"}, min: 1},
 	{path: "internal/guardrail/guardrail.go", funcs: []string{"NewHTTPDetector", "validateDetectorURL"}, min: 4},
+	// The guardrail test's detail (Settings → Admin → Features) when the
+	// detector fails it, which the page reads with localizeProbeDetail.
+	{path: "internal/guardrail/guardrail.go", funcs: []string{"UnavailableDetector.Check", "HTTPDetector.Check"}, min: 3},
 	// Analytics → Budgets.
 	{path: "internal/sched/models/budgets.go", funcs: []string{"BudgetCreate.Validate"}, min: 9},
 	// The Operations Center task form: prompt, tags, run-if gate and SLA.
@@ -494,6 +612,9 @@ var verbatimSources = []verbatimSource{
 	{path: "internal/sched/models/models.go", funcs: []string{"RunIf.Validate", "NormalizeAndValidateTags", "ValidateSLA"}, min: 9},
 	// Stopping a task that already finished.
 	{path: "internal/sched/storage/storage.go", funcs: []string{"Storage.CancelTaskAtomic"}, min: 2},
+	// Why a recurring task's schedule stopped (recurrence_parked_reason),
+	// which the Operations Center shows with localizeError.
+	{path: "internal/sched/storage/storage.go", funcs: []string{"deadLetterParkReason"}, calls: map[string]int{"parkReason": 0}, min: 4},
 	// A task's cron recurrence refused: the task form's create and edit, and
 	// the chat schedule_task approval card's cron edit.
 	{path: "internal/sched/storage/recurrence_refusal.go", min: 16},
@@ -506,6 +627,16 @@ var verbatimSources = []verbatimSource{
 	{path: "internal/agent", wraps: "TurnRefusalError", min: 3},
 	{path: "internal/agentcore/model_routing.go", funcs: []string{"ModelResolver.CheckModelRoute"}, min: 2},
 	{path: "internal/agentcore/multiprovider.go", funcs: []string{"selectProvider"}, min: 1},
+	// The results the store records for an administrator's request (Settings
+	// → Admin → Chats): one it settles itself, or a message the chat refused.
+	{path: "internal/store/admin_chats.go", calls: map[string]int{"adminResult": 0}, min: 5},
+	// The Operations Center task form: a connector selection the task's runs
+	// would refuse (the create-time check answers with the run's own words).
+	{path: "internal/scheduledrun/scheduledrun.go", funcs: []string{"unknownMCPSelectionError"}, min: 2},
+	{path: "internal/agentcore/mcp_selection.go", funcs: []string{"UnknownMCPServerError"}, min: 1},
+	// Settings → Admin → Providers: a region or base_url the row's type does
+	// not take, inside the store's "invalid provider %q: %w".
+	{path: "internal/agentcore/multiprovider.go", funcs: []string{"CheckProviderFields"}, min: 4},
 	// Settings → Admin → Sidebar and the shared file library.
 	{path: "internal/sidebar/sidebar.go", calls: map[string]int{"invalid": 0, "fmt.Errorf": 0}, min: 10},
 	{path: "internal/sharedfiles/sharedfiles.go", funcs: []string{"SanitizeName", "SanitizeFolder"}, min: 5},

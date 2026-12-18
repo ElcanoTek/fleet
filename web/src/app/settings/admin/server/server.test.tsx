@@ -335,3 +335,38 @@ for (const language of ["es", "pt"] as const) {
     }
   });
 }
+
+// FU-70 (QA #2102): "{0} usados" and "{0} disponibles" agree with their amount
+// in Spanish and Portuguese, so one byte read "1 B usados". Each label has its
+// one-form; any amount above a byte is written with decimals ("1,00 KB"),
+// which both languages count in the plural.
+const at = (n: number) => ({
+  ...STATS,
+  memory: { available: true, total_bytes: 8 * 1024 ** 3, used_bytes: n, available_bytes: n, swap_total_bytes: 2 * 1024 ** 3, swap_used_bytes: n },
+  disk: { available: true, path: "/", total_bytes: 100 * 1024 ** 3, used_bytes: n, available_bytes: n, usage_percent: 0 },
+});
+for (const [language, one, many] of [
+  ["es", ["1 B usado", "1 B disponible · 1 B de intercambio usado", "1 B libre de 100 GB"], ["1,00 KB usados", "1,00 KB disponibles · 1,00 KB de intercambio usados", "2 B libres de 100 GB"]],
+  ["pt", ["1 B utilizado", "1 B disponível · 1 B de swap utilizado", "1 B livre de 100 GB"], ["1,00 KB utilizados", "1,00 KB disponíveis · 1,00 KB de swap utilizados", "2 B livres de 100 GB"]],
+] as const) {
+  it(`${language}: a byte amount and the word that agrees with it, at 1 B and above`, async () => {
+    window.history.replaceState({}, "", `/?lang=${language}`);
+    vi.resetModules();
+    try {
+      const { ServerStatsView: Localized } = await import("./page");
+      for (const [n, disk, expected] of [[1, 1, one], [1024, 2, many]] as const) {
+        vi.stubGlobal("fetch", routedFetch(at(n), { ...STORAGE, disk_available_bytes: disk }));
+        render(<Localized allowCleanup={false} />);
+        const panel = await screen.findByTestId("server-stats-panel");
+        expect(panel).toHaveTextContent(expected[0]);
+        expect(panel).toHaveTextContent(expected[1]);
+        expect(await screen.findByTestId("storage-panel")).toHaveTextContent(expected[2]);
+        cleanup();
+      }
+    } finally {
+      cleanup();
+      window.history.replaceState({}, "", "/");
+      vi.resetModules();
+    }
+  });
+}

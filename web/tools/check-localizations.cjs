@@ -591,6 +591,41 @@ function countedNouns(source) {
   }
   return found;
 }
+// A participle or an adjective after an amount agrees with it in Spanish
+// and Portuguese, where English shows nothing: "{0} used" is "{0} usados",
+// "{0} included" "{0} incluidos", "{0} available" "{0} disponibles", and at
+// 1 those read "1 usados" (FU-70, QA #2102). countedNouns reads the
+// English, so it cannot see them; agreeingAmounts reads each translation
+// for a placeholder right before a word that agrees in the plural: a
+// participle ("usados", "faturadas", "incluídos") or an adjective of
+// PLURAL_ADJECTIVES. A preposition or an article after the placeholder
+// ("{0} en caché", "{0} de {1}") is not one. In a part of a whole ("{0} de
+// {1} seleccionados", "{0}/{1} completados") the word agrees with the part,
+// the first amount.
+const PART_OF = /\{(\d+)\}[^\S\n]*(?:\/|(?:de|of)(?:[^\S\n]+(?:los|las|estos|estas))?|dos|das|destes|destas)[^\S\n]*$/u;
+const PLURAL_ADJECTIVES = new Set([
+  "disponibles", "libres", "restantes", "pendientes", "totales", "nuevos", "nuevas", "activos", "activas",
+  "disponíveis", "livres", "pendentes", "totais", "novos", "novas", "ativos", "ativas",
+]);
+const PLURAL_PARTICIPLE = /^(?:\p{L}+(?:ad|id|íd)[oa]s|(?:puest|hech|abiert|escrit|vist|vuelt|dich|cubiert|rot|abert|feit|post|dit|pag|ganh|gast)[oa]s)$/u;
+function agreeingAmounts(source) {
+  const found = [];
+  for (const [language, catalog] of catalogs) {
+    const value = catalog[source];
+    if (typeof value !== "string") continue;
+    // A unit's symbol ("{0} MB usados") or a "de" phrase ("{0} de
+    // intercambio usados") between the amount and its word belongs to the
+    // amount.
+    for (const m of value.matchAll(/\{(\d+)\}(?:[^\S\n]+[KMGT]?B\b)?(?:[^\S\n]+(?:de|do|da)[^\S\n]+\p{L}+)?[^\S\n]+(\p{L}+)/gu)) {
+      const word = m[2].toLocaleLowerCase(language);
+      if (!PLURAL_PARTICIPLE.test(word) && !PLURAL_ADJECTIVES.has(word)) continue;
+      let index = Number(m[1]);
+      for (let before = value.slice(0, m.index), part; (part = PART_OF.exec(before)); before = before.slice(0, part.index)) index = Number(part[1]);
+      found.push({ index, language, word, value });
+    }
+  }
+  return found;
+}
 // notCount: a value that is plainly not a number: text, an element, a
 // translated phrase, or a name (a team, a person, a project, a model), as a
 // variable, a property or a call (fieldLabel(…), quoted(…)) names it. A
@@ -1356,13 +1391,31 @@ for (const file of files) {
           if (!mismatch && extra !== undefined) {
             mismatch = `the one-form ${JSON.stringify(one.text)} fills {${extra}}, which the other-form ${JSON.stringify(other.text)} does not have; both forms take the same values, so number the one-form's placeholders as the other-form does`;
           }
+          // A one-form's translation that still makes a word agree with
+          // more than one after n ("{0} B usados" for "1 B used").
+          for (const amount of mismatch ? [] : agreeingAmounts(one.text)) {
+            if (!showsN(values[amount.index])) continue;
+            mismatch = `the one-form ${JSON.stringify(one.text)} is for an amount of 1, but its ${amount.language} ${JSON.stringify(amount.value)} says "${amount.word}" after {${amount.index}}; write the singular`;
+            break;
+          }
           if (mismatch) untranslated(node, mismatch);
+          for (const amount of agreeingAmounts(other.text)) {
+            const value = values[amount.index];
+            if (notCount(value) || showsN(value) || neverOne()) continue;
+            untranslated(node, `${JSON.stringify(other.text)} is ${amount.language} ${JSON.stringify(amount.value)}, whose "${amount.word}" agrees with {${amount.index}}, but {${amount.index}} is not ${node.expression.getText(sourceFile)}'s n (${n.getText(sourceFile)}); give that amount a tCount of its own, or mark an amount that is never 1 there with // never-one: <reason>`);
+            break;
+          }
         }
       } else {
         for (const source of new Set(literals(node.arguments[0]))) {
           for (const noun of countedNouns(source)) {
             if (notCount(values[noun.index]) || neverOne()) continue;
             untranslated(node, `${JSON.stringify(source)} puts a count before "${noun.text}" for every count, so Spanish and Portuguese cannot make its words agree with 1; write it with its one-form, tCount(n, "1 …", "{0} …") (lib/i18n; richCount for elements), or mark a count that is never 1 with // never-one: <reason>`);
+            break;
+          }
+          for (const amount of agreeingAmounts(source)) {
+            if (notCount(values[amount.index]) || neverOne()) continue;
+            untranslated(node, `${JSON.stringify(source)} is ${amount.language} ${JSON.stringify(amount.value)}, whose "${amount.word}" agrees with the amount at {${amount.index}} in the plural for every amount, so it reads wrong at 1; write it with its one-form, tCount(n, "1 …", "{0} …") (lib/i18n; richCount for elements), with n the amount in its smallest unit (bytes, tokens), or mark an amount that is never 1 with // never-one: <reason>`);
             break;
           }
         }

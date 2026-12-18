@@ -142,6 +142,18 @@ function fmtTokens(v: number): string {
   return compact.format(v);
 }
 
+// The month's token split: one label per tier, each agreeing with its own
+// count of tokens ("1 incluido", "2 incluidos"; FU-70). A count the
+// formatter shortens ("2 M") is still chosen by the count itself.
+function tierSplitText(included: number, billed: number, unpriced: number, format: (v: number) => string): string {
+  return [
+    tCount(included, "1 included", "{0} included", [format(included)]),
+    tCount(billed, "1 billed", "{0} billed", [format(billed)]),
+    // "sin datos de precios" agrees with nothing, so it is one message.
+    ...(unpriced > 0 ? [tr("{0} no price data", [format(unpriced)])] : []),
+  ].join(" · ");
+}
+
 function currentUTCMonthStart(): string {
   const now = new Date();
   const y = now.getUTCFullYear();
@@ -395,16 +407,12 @@ function MonthlyAllowanceBanner() {
             title={
               usageLoading && !monthUsage
                 ? undefined
-                : unpricedTokens > 0
-                  ? tr("{0} included · {1} billed · {2} no price data", [plain.format(includedTokens), plain.format(billedTokens), plain.format(unpricedTokens)])
-                  : tr("{0} included · {1} billed", [plain.format(includedTokens), plain.format(billedTokens)])
+                : tierSplitText(includedTokens, billedTokens, unpricedTokens, (v) => plain.format(v))
             }
           >
             {usageLoading && !monthUsage
               ? "…"
-              : unpricedTokens > 0
-                ? rich("{0} included · {1} billed · {2} no price data", fmtTokens(includedTokens), fmtTokens(billedTokens), fmtTokens(unpricedTokens))
-                : rich("{0} included · {1} billed", fmtTokens(includedTokens), fmtTokens(billedTokens))}
+              : tierSplitText(includedTokens, billedTokens, unpricedTokens, fmtTokens)}
           </div>
         </Card>
 
@@ -630,6 +638,7 @@ function ModelUsageTab() {
             <span className="text-[0.76rem] font-semibold uppercase tracking-[0.06em] text-[var(--color-success)]">
               {tr("Included / Zero-Cost Models")}</span>
             <Badge variant="success" className="font-[family-name:var(--font-code)] text-[0.74rem] font-semibold">
+              {/* never-one: credits show two decimals ("0,00 créditos"), which Spanish and Portuguese count in the plural. */}
               {rich("{0} billed", formatCredits(0))}
             </Badge>
           </div>
@@ -659,6 +668,7 @@ function ModelUsageTab() {
             <span className="text-[0.76rem] font-semibold uppercase tracking-[0.06em] text-[var(--color-text-secondary)]">
               {tr("Frontier / Billed Models")}</span>
             <Badge variant="outline" className="border-[var(--color-border-strong)] bg-[var(--color-surface-3)] font-[family-name:var(--font-code)] text-[0.74rem] font-semibold text-[var(--color-text-primary)]">
+        {/* never-one: credits show two decimals ("1,00 créditos"), which Spanish and Portuguese count in the plural. */}
         {rich("{0} billed", formatCredits(billedCost))}
       </Badge>
           </div>

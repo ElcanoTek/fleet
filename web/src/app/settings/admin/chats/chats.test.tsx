@@ -508,7 +508,7 @@ describe("a chat", () => {
     await vi.advanceTimersByTimeAsync(2100);
     expect(await screen.findByText(/The turn is running/)).toBeTruthy();
     await vi.advanceTimersByTimeAsync(2100);
-    expect(await screen.findByText(/The turn ended \(completed\)/)).toBeTruthy();
+    expect(await screen.findByText("The turn ended.")).toBeTruthy();
   });
 
   it("goes on following a message, and reading the chat with each step, while a note is written", async () => {
@@ -533,7 +533,7 @@ describe("a chat", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Message the assistant" }));
     await vi.advanceTimersByTimeAsync(2100);
-    expect(await screen.findByText(/The turn ended \(completed\)/)).toBeTruthy();
+    expect(await screen.findByText("The turn ended.")).toBeTruthy();
   });
 
   it("takes no administrator message in a Lockdown chat, and says what to do instead", async () => {
@@ -1654,7 +1654,7 @@ describe("an open chat keeps what was typed while its tabs change", () => {
     fireEvent.click(transfer);
     await waitFor(() => expect(calls.filter((c) => c.method === "POST")).toHaveLength(2));
     await vi.advanceTimersByTimeAsync(2100);
-    expect(await screen.findByText("The turn ended (completed).")).toBeTruthy();
+    expect(await screen.findByText("The turn ended.")).toBeTruthy();
     await vi.advanceTimersByTimeAsync(6000);
     expect(calls.filter((c) => c.url.startsWith("/api/admin/chat-requests/"))).toHaveLength(1);
   });
@@ -1897,3 +1897,70 @@ describe("helpers", () => {
     expect(initials("li@x")).toBe("LI");
   });
 });
+
+// FU-67 (QA #2102): a request's result is a line the server records in
+// English, and the panel showed it as recorded ("Hecho: archived the chat"),
+// with a message's queue state as its English name ("El turno terminó
+// (cancelled)."). Each reads in the interface language, a count in the result
+// agreeing with its number.
+for (const [language, lines] of [
+  [
+    "es",
+    [
+      "Hecho: se detuvo el turno en curso; se cancelaron las entradas en cola",
+      "Hecho: transferido de ana@example.com a bo@example.com (1 patrulla movida, 0 en pausa)",
+      "Hecho: transferido de ana@example.com a bo@example.com (2 patrullas movidas, 1 en pausa)",
+      "Falló: no se pudo eliminar: el chat ya no existe",
+      "Se canceló el mensaje.",
+      "El mensaje en cola ya no existe: se eliminó su chat o la cuenta de su propietario, o se purgó su registro terminado.",
+    ],
+  ],
+  [
+    "pt",
+    [
+      "Concluído: o turno em curso foi parado; as entradas em fila foram canceladas",
+      "Concluído: transferido de ana@example.com para bo@example.com (1 patrulha movida, 0 em pausa)",
+      "Concluído: transferido de ana@example.com para bo@example.com (2 patrulhas movidas, 1 em pausa)",
+      "Falhou: não foi possível eliminar: o chat já não existe",
+      "A mensagem foi cancelada.",
+      "A mensagem em fila já não existe: o chat ou a conta do proprietário foi eliminado, ou o registo concluído foi purgado.",
+    ],
+  ],
+] as const) {
+  it(`${language}: a request's result, and how a message ended, read in the interface language`, async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    window.history.replaceState(null, "", `/?lang=${language}`);
+    vi.resetModules();
+    const polls = [
+      { id: "req-1", kind: "stop", state: "done", result: "stopped the running turn; queued inputs cancelled" },
+      { id: "req-1", kind: "transfer", state: "done", result: "transferred from ana@example.com to bo@example.com (1 patrol moved, 0 paused)" },
+      { id: "req-1", kind: "transfer", state: "done", result: "transferred from ana@example.com to bo@example.com (2 patrols moved, 1 paused)" },
+      { id: "req-1", kind: "delete", state: "failed", result: "delete failed: the chat no longer exists" },
+      { id: "req-1", kind: "message", state: "done", input_id: "in-1", input_state: "cancelled" },
+      { id: "req-1", kind: "message", state: "done", input_id: "in-1", input_state: "" },
+    ];
+    try {
+      const { translate } = await import("@/app/lib/i18n");
+      const { default: Localized } = await import("./page");
+      for (const [i, poll] of polls.entries()) {
+        requestPolls = [poll];
+        detailChat = { ...CHAT, turn_running: true };
+        nav.set("");
+        render(<Localized />);
+        fireEvent.click(await screen.findByRole("button", { name: /Pre-Loaded Opti Workbench/ }));
+        fireEvent.click(await screen.findByTestId("admin-chat-stop"));
+        fireEvent.change(screen.getByTestId("admin-stop-reason"), { target: { value: "runaway loop" } });
+        fireEvent.click(screen.getByRole("button", { name: translate(language, "Stop now") }));
+        await waitFor(() => expect(calls.some((c) => c.method === "POST")).toBe(true));
+        await vi.advanceTimersByTimeAsync(2100);
+        expect(await screen.findByText(lines[i])).toBeTruthy();
+        cleanup();
+        calls = [];
+      }
+    } finally {
+      cleanup();
+      window.history.replaceState(null, "", "/");
+      vi.resetModules();
+    }
+  });
+}

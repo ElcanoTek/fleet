@@ -4372,7 +4372,13 @@ export function ChatExperience({
       const response = await fetch(branchUrl, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ branch_point_message_id: message.dbId }),
+        // The branch is named here, in the interface language, as a
+        // teammate's branch is (TeamChatViewer): left to the server, it was
+        // "<title> (branch)" in English.
+        body: JSON.stringify({
+          branch_point_message_id: message.dbId,
+          title: tr("{0} (branch)", [activeConversation?.title?.trim() || tr("Untitled chat")]),
+        }),
       });
       if (!response.ok) {
         console.error("branch failed:", response.status, await response.text());

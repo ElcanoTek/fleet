@@ -716,3 +716,85 @@ describe("check-localizations, quote marks", () => {
     ]);
   }, 30_000);
 });
+
+// FU-70 (QA #2102): a participle or an adjective after an amount agrees with
+// it in Spanish and Portuguese where English shows nothing: "{0} used" is
+// "{0} usados", which read "1 B usados" at one byte. The English has no
+// plural noun for countedNouns to see, so the check reads the translations:
+// a placeholder right before a plural participle or adjective (past a "de"
+// phrase, and in a part of a whole the first amount) is a count like any
+// other.
+const amountRoot = mkdtempSync(join(tmpdir(), "check-localizations-amounts-"));
+afterAll(() => rmSync(amountRoot, { recursive: true, force: true }));
+
+const amountCatalog = (language: "es" | "pt") => JSON.stringify({
+  "1 B used": language === "es" ? "1 B usado" : "1 B utilizado",
+  "{0} used": language === "es" ? "{0} usados" : "{0} utilizados",
+  "{0} B used": language === "es" ? "{0} B usados" : "{0} B utilizados",
+  "{0} swap used": language === "es" ? "{0} de intercambio usados" : "{0} de swap utilizados",
+  "{0} cached": language === "es" ? "{0} en caché" : "{0} em cache",
+  "{0} available": language === "es" ? "{0} disponibles" : "{0} disponíveis",
+  "1 of {1} selected": language === "es" ? "1 de {1} seleccionado" : "1 de {1} selecionado",
+  "{0} of 1 selected": language === "es" ? "{0} de 1 seleccionados" : "{0} de 1 selecionados",
+  "{0} of {1} selected": language === "es" ? "{0} de {1} seleccionados" : "{0} de {1} selecionados",
+});
+const amountFiles: Record<string, string> = {
+  "src/app/lib/i18n/es.json": amountCatalog("es"),
+  "src/app/lib/i18n/pt.json": amountCatalog("pt"),
+  "src/app/lib/i18n/backend-messages.json": JSON.stringify({ exact: [], formatted: [] }),
+  "src/app/lib/i18n/server-display-messages.json": JSON.stringify({ exact: [], formatted: [] }),
+  "src/app/bytes.ts": "export const formatBytes = (n: number) => `${n} B`;",
+  // One message for every amount: "1 B usados".
+  "src/app/refuse/used.tsx": [
+    'import { t } from "@/app/lib/i18n";',
+    'import { formatBytes } from "@/app/bytes";',
+    'export const a = (used: number) => t("{0} used", [formatBytes(used)]);',
+  ].join("\n"),
+  // Past a "de" phrase: "1 B de intercambio usados".
+  "src/app/refuse/swap.tsx": [
+    'import { t } from "@/app/lib/i18n";',
+    'import { formatBytes } from "@/app/bytes";',
+    'export const a = (swap: number) => t("{0} swap used", [formatBytes(swap)]);',
+  ].join("\n"),
+  // A one-form whose translation still agrees with more than one.
+  "src/app/refuse/one-form.tsx": [
+    'import { tCount } from "@/app/lib/i18n";',
+    'export const a = (used: number) => tCount(used, "{0} B used", "{0} used", [used]);',
+  ].join("\n"),
+  // The word agrees with the part, {0}, which is not the count that chooses.
+  "src/app/refuse/part.tsx": [
+    'import { tCount } from "@/app/lib/i18n";',
+    'export const a = (picked: number, total: number) => tCount(total, "{0} of 1 selected", "{0} of {1} selected", [picked, total]);',
+  ].join("\n"),
+  "src/app/accept.tsx": [
+    'import { t, tCount } from "@/app/lib/i18n";',
+    'import { formatBytes } from "@/app/bytes";',
+    'export const a = (used: number) => tCount(used, "1 B used", "{0} used", [formatBytes(used)]);',
+    // "en caché" agrees with nothing.
+    'export const b = (n: number) => t("{0} cached", [n]);',
+    // A name is not an amount.
+    'export const c = (label: string) => t("{0} available", [label]);',
+    'export const d = (picked: number, total: number) => tCount(picked, "1 of {1} selected", "{0} of {1} selected", [picked, total]);',
+    "// never-one: the cache always holds at least 2 bytes here.",
+    'export const e = (n: number) => t("{0} used", [formatBytes(n)]);',
+  ].join("\n"),
+};
+for (const [file, text] of Object.entries(amountFiles)) {
+  mkdirSync(dirname(join(amountRoot, file)), { recursive: true });
+  writeFileSync(join(amountRoot, file), text + "\n");
+}
+
+describe("check-localizations, amounts", () => {
+  it("refuses a word that agrees with an amount for every amount, a one-form that still agrees with more, and a part chosen by the whole, and lets a counted amount, a name, words that agree with nothing and a never-one amount through", () => {
+    const run = spawnSync(process.execPath, [join(WEB, "tools/check-localizations.cjs"), amountRoot], { encoding: "utf8" });
+    expect(run.status).toBe(1);
+    const everyAmount = (site: string, source: string, value: string, word: string) =>
+      `${site}: ${JSON.stringify(source)} is es ${JSON.stringify(value)}, whose "${word}" agrees with the amount at {0} in the plural for every amount, so it reads wrong at 1; write it with its one-form, tCount(n, "1 …", "{0} …") (lib/i18n; richCount for elements), with n the amount in its smallest unit (bytes, tokens), or mark an amount that is never 1 with // never-one: <reason>`;
+    expect(run.stderr.trim().split("\n").sort()).toEqual([
+      'src/app/refuse/one-form.tsx:2: the one-form "{0} B used" is for an amount of 1, but its es "{0} B usados" says "usados" after {0}; write the singular',
+      'src/app/refuse/part.tsx:2: "{0} of {1} selected" is es "{0} de {1} seleccionados", whose "seleccionados" agrees with {0}, but {0} is not tCount\'s n (total); give that amount a tCount of its own, or mark an amount that is never 1 there with // never-one: <reason>',
+      everyAmount("src/app/refuse/swap.tsx:3", "{0} swap used", "{0} de intercambio usados", "usados"),
+      everyAmount("src/app/refuse/used.tsx:3", "{0} used", "{0} usados", "usados"),
+    ]);
+  }, 30_000);
+});

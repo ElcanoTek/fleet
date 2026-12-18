@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { expect, it } from "vitest";
-import { localizeError, localizeServerMessage } from "./errors";
+import { localizeError, localizeProbeDetail, localizeServerMessage } from "./errors";
 
 it("localizes known HTTP errors and preserves unknown diagnostic content", () => {
   expect(localizeError("File not found", "es")).toBe("No se encontró el archivo");
@@ -394,4 +394,23 @@ it("translates each count's server message in words that agree with it", () => {
     .toBe("fleet se ha reiniciado automáticamente 2 veces desde el último inicio manual; last run ended with Result=signal");
   expect(localizeServerMessage("fleet has restarted itself 2 times since the last manual start; last run ended with Result=signal", "pt"))
     .toBe("fleet reiniciou-se automaticamente 2 vezes desde o último início manual; last run ended with Result=signal");
+});
+
+// QA #2102 (FU-67): a connection test's detail is the server's display
+// message, or a refusal it passes on as it is (a provider row's region); a
+// library's error stays as sent inside fleet's words.
+it("reads a connection test's detail as a display message, then as a known refusal", () => {
+  expect(localizeProbeDetail("no API key is stored — type bedrock requires one", "es")).toBe("no hay ninguna clave de API guardada; el tipo bedrock la necesita");
+  expect(localizeProbeDetail('region "mars-1" is not an AWS Region name, such as us-east-1', "pt")).toBe("a região «mars-1» não é um nome de região AWS, como us-east-1");
+  expect(localizeProbeDetail("endpoint unreachable: dial tcp: i/o timeout", "es")).toBe("no se puede acceder al punto de conexión: dial tcp: i/o timeout");
+  expect(localizeProbeDetail("a detail from a newer server", "es")).toBe("a detail from a newer server");
+  expect(localizeProbeDetail("connected — key accepted", "en")).toBe("connected — key accepted");
+});
+
+// A unit's state was "fleet.service active", which matched the browser's
+// count of a chat's patrols ("{0} active", "{0} activos") and read
+// "fleet.service activos". It is a sentence of its own.
+it("says a system unit is active in words of its own", () => {
+  expect(localizeServerMessage("fleet.service is active", "es")).toBe("fleet.service está activo");
+  expect(localizeServerMessage("fleet.service is active", "pt")).toBe("fleet.service está ativo");
 });

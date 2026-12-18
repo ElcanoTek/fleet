@@ -100,47 +100,56 @@ func TestConnectorOutageDeadLettersDoNotParkTheChain(t *testing.T) {
 // bounded. A connector that never comes back (a typo'd or decommissioned
 // host) dead-letters the first two occurrences without parking, and the third
 // consecutive outage dead-letter parks the chain with a reason that names the
-// connector and the streak (ADR-0077).
+// connector and the streak (ADR-0077). A run that recorded no connector names
+// gets a reason without them, worded whole rather than with English in its
+// place, since the Operations Center shows the reason translated.
 func TestConnectorOutageParksAfterThreeConsecutiveOccurrences(t *testing.T) {
 	t.Parallel()
 
-	store, _ := newTestStore(t)
-	store.SetTimezone("UTC")
-	ctx := context.Background()
-	const detail = "pages (DNS lookup failed (no such host))"
+	for _, tc := range []struct{ name, detail, prefix string }{
+		{"named", "pages (DNS lookup failed (no such host))", "A required connector has been unreachable for 3 consecutive occurrences: pages (DNS lookup failed (no such host)). Each one"},
+		{"unnamed", "", "A required connector has been unreachable for 3 consecutive occurrences. Each one"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			store, _ := newTestStore(t)
+			store.SetTimezone("UTC")
+			ctx := context.Background()
 
-	current := newDailyTask(t, store)
-	seen := map[uuid.UUID]bool{}
-	for i := 1; i <= 3; i++ {
-		owner := uuid.New()
-		if _, err := store.leaseTaskToOwner(current.ID, owner); err != nil {
-			t.Fatal(err)
-		}
-		dl, err := store.DeadLetterTaskWithOutcomeWithContext(ctx, current.ID, owner, "connector unavailable", 1, models.RunOutcomeConnectorUnavailable, detail)
-		if err != nil {
-			t.Fatal(err)
-		}
-		seen[current.ID] = true
-		succ := successorsOf(t, store, seen)
-		if i < 3 {
-			if dl.RecurrenceParkedReason != nil || len(succ) != 1 {
-				t.Fatalf("outage %d: parked=%v successors=%d, want no park and one successor", i, dl.RecurrenceParkedReason, len(succ))
+			current := newDailyTask(t, store)
+			seen := map[uuid.UUID]bool{}
+			for i := 1; i <= 3; i++ {
+				owner := uuid.New()
+				if _, err := store.leaseTaskToOwner(current.ID, owner); err != nil {
+					t.Fatal(err)
+				}
+				dl, err := store.DeadLetterTaskWithOutcomeWithContext(ctx, current.ID, owner, "connector unavailable", 1, models.RunOutcomeConnectorUnavailable, tc.detail)
+				if err != nil {
+					t.Fatal(err)
+				}
+				seen[current.ID] = true
+				succ := successorsOf(t, store, seen)
+				if i < 3 {
+					if dl.RecurrenceParkedReason != nil || len(succ) != 1 {
+						t.Fatalf("outage %d: parked=%v successors=%d, want no park and one successor", i, dl.RecurrenceParkedReason, len(succ))
+					}
+					current = succ[0]
+					continue
+				}
+				if len(succ) != 0 {
+					t.Fatalf("the third consecutive outage spawned %d successor(s), want the chain parked", len(succ))
+				}
+				if dl.RecurrenceParkedReason == nil ||
+					!strings.HasPrefix(*dl.RecurrenceParkedReason, tc.prefix) ||
+					!strings.Contains(*dl.RecurrenceParkedReason, "replay this occurrence to resume the schedule") {
+					t.Fatalf("park reason = %v, want it to start %q", dl.RecurrenceParkedReason, tc.prefix)
+				}
+				got, _ := store.GetTask(current.ID)
+				if got.RecurrenceParkedAt == nil || got.RecurrenceParkedReason == nil || *got.RecurrenceParkedReason != *dl.RecurrenceParkedReason {
+					t.Fatalf("the park must be persisted with its reason: %+v", got)
+				}
 			}
-			current = succ[0]
-			continue
-		}
-		if len(succ) != 0 {
-			t.Fatalf("the third consecutive outage spawned %d successor(s), want the chain parked", len(succ))
-		}
-		if dl.RecurrenceParkedReason == nil ||
-			!strings.HasPrefix(*dl.RecurrenceParkedReason, "A required connector has been unreachable for 3 consecutive occurrences: "+detail+".") ||
-			!strings.Contains(*dl.RecurrenceParkedReason, "replay this occurrence to resume the schedule") {
-			t.Fatalf("park reason = %v, want the connector and the streak named", dl.RecurrenceParkedReason)
-		}
-		got, _ := store.GetTask(current.ID)
-		if got.RecurrenceParkedAt == nil || got.RecurrenceParkedReason == nil || *got.RecurrenceParkedReason != *dl.RecurrenceParkedReason {
-			t.Fatalf("the park must be persisted with its reason: %+v", got)
-		}
+		})
 	}
 }
 

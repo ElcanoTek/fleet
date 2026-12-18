@@ -64,6 +64,7 @@ export function coversOnlyText(approved: number, left: number): string {
       [approved, left],
     );
   }
+  // never-one: {0} is the approved count; one approved returns above.
   return tCount(
     left,
     "Covers only the {0} selected; 1 left out of the call.",

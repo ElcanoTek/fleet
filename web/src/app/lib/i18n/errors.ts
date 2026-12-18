@@ -39,6 +39,17 @@ export function localizeServerMessage(source: string, language: Language = getLa
   return localizeKnownMessage(source, language, display, 1);
 }
 
+/** A connection test's detail (Settings → Admin → Providers, and the
+ * guardrail test in Features): a display message the server owns, or, where
+ * the test stopped on a refusal the HTTP inventory holds (a provider row's
+ * region or base_url, the detector's own errors), that error. Anything else
+ * (a library's error inside "endpoint unreachable: …", the detector's
+ * reason) stays as sent. */
+export function localizeProbeDetail(source: string, language: Language = getLanguage()): string {
+  const display = localizeServerMessage(source, language);
+  return display !== source ? display : localizeError(source, language);
+}
+
 // A wrapped error is a few levels deep: "apply guardrail_mode: guardrail
 // mode block requires guardrail_url: guardrail detector URL is required" is
 // three, a sidebar layout item's refusal four.

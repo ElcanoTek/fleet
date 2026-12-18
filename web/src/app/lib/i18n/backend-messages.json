@@ -2,6 +2,7 @@
   "exact": [
     "\"confirm\": true required for all_matching bulk delete",
     "\"shared\" is required",
+    "2 consecutive occurrences were dead-lettered. Replay this occurrence to resume the schedule.",
     "API key not found",
     "Admin access required",
     "Artifacts are private to the task creator",
@@ -117,6 +118,7 @@
     "Workspace is only available for completed tasks",
     "Your team is set in Auth by an administrator.",
     "a Stop in this conversation cancelled this message before it started",
+    "a bedrock base_url is an endpoint's origin with no path, query or credentials, such as https://bedrock-runtime.us-east-1.amazonaws.com",
     "a chat can only be shared with your team from inside a project that is shared with that team",
     "a credential argument contains \"[REDACTED]\", the placeholder the conversation shows in place of a secret, not a credential; ask the user to submit the credential again with show_ui and pass the reference that submission gives you",
     "a deletion of this account is already running",
@@ -148,6 +150,8 @@
     "approval_timeout_seconds must be between 1 and 604800, or null to clear",
     "approved_values goes with an approval; to decline, send approved false without it",
     "approved_values is null: send the approved values, or leave the field out to approve the whole action",
+    "archive failed",
+    "archived the chat",
     "at least one of soft_usd, hard_usd, soft_tokens, hard_tokens is required",
     "attachment name is unusable as a staged filename",
     "authorization server does not support dynamic client registration; provide a client_id (and secret) manually",
@@ -196,6 +200,7 @@
     "could not load approval",
     "could not load the decision model list from OpenRouter",
     "could not read request body",
+    "could not read the chat; ask again",
     "could not read your chat order",
     "could not read your memories to draft with; try again",
     "could not record that",
@@ -212,6 +217,7 @@
     "custom connectors require remote MCP storage to be configured on this server",
     "custom_tools is required and must define at least one tool",
     "dead-task sweep is not available",
+    "deleted permanently; its files are reclaimed by the workspace sweep",
     "direction must be 'asc' or 'desc'",
     "dry_run previews a schedule change: send cron and/or timezone",
     "each file needs a lowercase hex sha256 and a positive size",
@@ -232,6 +238,7 @@
     "expected an object",
     "expected multipart/form-data",
     "expected_duration_minutes must be \u003e 0",
+    "expired: the server did not pick it up in time; ask again",
     "expires_at must be a unix timestamp in the future",
     "export failed",
     "external access lookup failed",
@@ -262,6 +269,7 @@
     "from must be before to",
     "grantee required",
     "guardrail detector URL is required",
+    "guardrail detector unavailable",
     "guardrail probe unavailable",
     "import failed",
     "input is no longer queued",
@@ -274,6 +282,7 @@
     "internal error",
     "internal error (nothing from this upload was saved)",
     "internal server error",
+    "interrupted: the server stopped while carrying it out; check the chat and ask again if needed",
     "invalid JSON",
     "invalid JSON body",
     "invalid JSON payload",
@@ -401,6 +410,7 @@
     "nothing to change: send prompt (with expect_sha256), cron and/or timezone (with expect_def_version), or status",
     "nothing to do: enable delete_conversations and/or sweep_files",
     "nothing to update (provide role, team_id and/or ops_scope)",
+    "nothing was running; queued inputs cancelled",
     "notice text is required",
     "notification settings unavailable",
     "offset must be a non-negative integer",
@@ -465,6 +475,8 @@
     "remote mcp seat already exists: this connection already has an unlabeled seat",
     "request too large",
     "response writer does not support flushing",
+    "restored from the recycle bin; its patrols stay paused",
+    "restored the chat from the archive",
     "restoring the previous value failed — set it again",
     "retry.keys is empty; leave retry out instead",
     "rolling back the persisted row failed — run Reset",
@@ -503,6 +515,7 @@
     "staged path is occupied by a non-regular file",
     "state must be attention, running, patrols, noted or archived",
     "stopped after 10 redirects",
+    "stopped the running turn; queued inputs cancelled",
     "store returned nil approval",
     "store unavailable",
     "stored notification secrets cannot be decrypted (was FLEET_MCP_OAUTH_ENCRYPTION_KEY rotated?)",
@@ -531,7 +544,9 @@
     "the account's user API keys could not be updated before the deletion; nothing was deleted",
     "the assistant could not draft this patrol; try again or edit the draft yourself",
     "the browser session has ended",
+    "the chat is archived or Lockdown",
     "the chat made with this client_request_id was deleted; retry with a new one",
+    "the chat no longer exists",
     "the chat rollout failed after 1 scheduled task was updated; run the rollout again",
     "the chat was moved since",
     "the connectors in mcp_servers could not be checked; try again",
@@ -596,6 +611,7 @@
     "unauthorized",
     "unknown persona_studio action",
     "unknown project subresource",
+    "unknown request kind",
     "unknown search type (only \"conversations\" is indexed)",
     "unknown setting key",
     "unknown skill",
@@ -950,6 +966,12 @@
       ]
     },
     {
+      "message": "{0}. Every occurrence would dead-letter the same way, so the schedule stopped on the first one. Replay this occurrence with a corrected prompt (fleet sched dlq replay --prompt-file) to resume the schedule.",
+      "fields": [
+        "%v"
+      ]
+    },
+    {
       "message": "{0} (also failed saving fallback retry state: {1})",
       "fields": [
         "%w",
@@ -1058,6 +1080,19 @@
     {
       "message": "1 task already exists: {0}",
       "fields": [
+        "%s"
+      ]
+    },
+    {
+      "message": "A required connector has been unreachable for {0} consecutive occurrences. Each one dead-lettered before it could start, so the schedule stopped. Fix the connector (its host, URL or credentials), then replay this occurrence to resume the schedule.",
+      "fields": [
+        "%d"
+      ]
+    },
+    {
+      "message": "A required connector has been unreachable for {0} consecutive occurrences: {1}. Each one dead-lettered before it could start, so the schedule stopped. Fix the connector (its host, URL or credentials), then replay this occurrence to resume the schedule.",
+      "fields": [
+        "%d",
         "%s"
       ]
     },
@@ -1565,10 +1600,22 @@
       ]
     },
     {
+      "message": "decode guardrail verdict: {0}",
+      "fields": [
+        "%w"
+      ]
+    },
+    {
       "message": "delegation depth {0} exceeds this server's maximum of {1} (FLEET_A2A_MAX_DELEGATION_DEPTH): the delegation chain is too deep, do the work locally",
       "fields": [
         "%d",
         "%d"
+      ]
+    },
+    {
+      "message": "delete failed: {0}",
+      "fields": [
+        "%v"
       ]
     },
     {
@@ -1714,10 +1761,23 @@
       ]
     },
     {
+      "message": "guardrail detector returned HTTP {0}",
+      "fields": [
+        "%d"
+      ]
+    },
+    {
       "message": "guardrail mode {0} requires guardrail_url: {1}",
       "fields": [
         "%s",
         "%w"
+      ]
+    },
+    {
+      "message": "guardrail: text exceeds detector body limit: {0} bytes \u003e {1}",
+      "fields": [
+        "%d",
+        "%d"
       ]
     },
     {
@@ -2692,6 +2752,24 @@
       ]
     },
     {
+      "message": "mcp selection references server {0} which is not in the active catalog — it is either misspelled or configured-but-gated-off (its default-seat credentials are unset; every connector needs its bare default-seat env set before a named account can be selected)",
+      "fields": [
+        "%q"
+      ]
+    },
+    {
+      "message": "mcp selection references server {0} which is neither in the active bundle catalog nor among the task owner's hosted connections — it is either misspelled, a bundle server configured-but-gated-off (its default-seat credentials are unset), or a hosted connection the owner has not connected",
+      "fields": [
+        "%v"
+      ]
+    },
+    {
+      "message": "mcp selection references servers {0} which are neither in the active bundle catalog nor among the task owner's hosted connections — each is either misspelled, a bundle server configured-but-gated-off (its default-seat credentials are unset), or a hosted connection the owner has not connected",
+      "fields": [
+        "%v"
+      ]
+    },
+    {
       "message": "mcp_selection[{0}] has no server",
       "fields": [
         "%d"
@@ -2720,6 +2798,25 @@
       "fields": [
         "%q",
         "%s"
+      ]
+    },
+    {
+      "message": "moved to the recycle bin ({0} patrols paused); deleted for good after {1} days unless restored",
+      "fields": [
+        "%d",
+        "%d"
+      ]
+    },
+    {
+      "message": "moved to the recycle bin (1 patrol paused); deleted for good after {0} days unless restored",
+      "fields": [
+        "%d"
+      ]
+    },
+    {
+      "message": "moved to the recycle bin; deleted for good after {0} days unless restored",
+      "fields": [
+        "%d"
       ]
     },
     {
@@ -2907,6 +3004,12 @@
       ]
     },
     {
+      "message": "permanent delete failed: {0}",
+      "fields": [
+        "%v"
+      ]
+    },
+    {
       "message": "persist enabled connectors: {0}",
       "fields": [
         "%w"
@@ -3009,6 +3112,24 @@
       "message": "refuse.code {0} is not a valid code",
       "fields": [
         "%q"
+      ]
+    },
+    {
+      "message": "region {0} has its endpoints outside amazonaws.com: set base_url to its Bedrock Runtime endpoint",
+      "fields": [
+        "%q"
+      ]
+    },
+    {
+      "message": "region {0} is not an AWS Region name, such as us-east-1",
+      "fields": [
+        "%q"
+      ]
+    },
+    {
+      "message": "region applies only to a bedrock provider, not to type {0}",
+      "fields": [
+        "%s"
       ]
     },
     {
@@ -3451,6 +3572,12 @@
       ]
     },
     {
+      "message": "the chat's queue is full ({0} waiting)",
+      "fields": [
+        "%d"
+      ]
+    },
+    {
       "message": "the connector name {0} is already a built-in connector's, so a test under it would not reach the saved connector; save it under another name",
       "fields": [
         "%q"
@@ -3577,6 +3704,23 @@
       "message": "too many tags: {0} (max {1})",
       "fields": [
         "%d",
+        "%d"
+      ]
+    },
+    {
+      "message": "transferred from {0} to {1} ({2} patrols moved, {3} paused)",
+      "fields": [
+        "%s",
+        "%s",
+        "%d",
+        "%d"
+      ]
+    },
+    {
+      "message": "transferred from {0} to {1} (1 patrol moved, {2} paused)",
+      "fields": [
+        "%s",
+        "%s",
         "%d"
       ]
     },

@@ -10,10 +10,14 @@
     "OPENROUTER_API_KEY unset but mock mode is on",
     "Range is 0.25x-1x the median; actual cost depends on task complexity. Estimate is local arithmetic over a chars/4 token heuristic and advisory pricing — not a live model call.",
     "`podman info` fails for the service user",
+    "authentication failed — Bedrock refused the key: check that it is current, that region is the one it was made in, and that it allows bedrock:ListAsyncInvokes, which this test calls",
+    "authentication failed — the endpoint rejected the API key",
     "caddy: API routing",
     "caddy: trusted proxies",
     "chat database",
     "collector unavailable",
+    "connected — endpoint returned no model catalog",
+    "connected — key accepted",
     "consider: sudo fleet cleanup (and confirm fleet-maintenance.timer is enabled)",
     "disk statistics unavailable",
     "filling up, nothing is failing yet: see what holds the space in Settings → Admin → Server (storage); old downloads that can be fetched again are kept until FLEET_DOWNLOAD_RETENTION_DAYS is set",
@@ -21,9 +25,11 @@
     "fleet-backup.timer installed but not enabled — it will never fire",
     "fleet-backup.timer is enabled but not active — it will not fire until it is started",
     "fleet-web.service (the retired Next.js web tier) is still installed — it holds the port fleet serves the web UI on",
+    "guardrail is off or has no configured detector",
     "host statistics collector unavailable",
     "host uptime unavailable",
     "install it: scripts/bootstrap.sh --enable-service",
+    "invalid probe URL (check base_url)",
     "memory statistics unavailable",
     "merge the @fleet_api + @fleet_chat_webhooks blocks from deploy/Caddyfile into it, then: systemctl reload caddy",
     "model API key",
@@ -141,15 +147,14 @@
       ]
     },
     {
-      "message": "{0} active",
+      "message": "{0} is activating",
       "fields": [
         "%v"
       ]
     },
     {
-      "message": "{0} is {1}",
+      "message": "{0} is active",
       "fields": [
-        "%v",
         "%v"
       ]
     },
@@ -168,6 +173,12 @@
     },
     {
       "message": "{0} is operator-managed — FLEET_TRUSTED_PROXIES should name the addresses that front connects from",
+      "fields": [
+        "%v"
+      ]
+    },
+    {
+      "message": "{0} is reloading",
       "fields": [
         "%v"
       ]
@@ -261,9 +272,45 @@
       ]
     },
     {
+      "message": "endpoint answered HTTP {0} (check base_url and type)",
+      "fields": [
+        "%d"
+      ]
+    },
+    {
+      "message": "endpoint redirected to another host (HTTP {0}), which turns do not follow either (check base_url)",
+      "fields": [
+        "%d"
+      ]
+    },
+    {
+      "message": "endpoint unreachable: {0}",
+      "fields": [
+        "%v"
+      ]
+    },
+    {
+      "message": "no API key is stored — type {0} requires one",
+      "fields": [
+        "%s"
+      ]
+    },
+    {
       "message": "no automatic restarts since the last manual start{0}",
       "fields": [
         "%v"
+      ]
+    },
+    {
+      "message": "no base_url is set — type {0} requires one",
+      "fields": [
+        "%s"
+      ]
+    },
+    {
+      "message": "no connection test for provider type {0}",
+      "fields": [
+        "%q"
       ]
     },
     {
@@ -326,6 +373,12 @@
       "message": "unit {0}",
       "fields": [
         "%v"
+      ]
+    },
+    {
+      "message": "unknown provider type {0}",
+      "fields": [
+        "%q"
       ]
     }
   ]

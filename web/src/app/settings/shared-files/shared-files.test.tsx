@@ -228,3 +228,36 @@ describe("SharedFilesPage", () => {
     expect(await screen.findByText(/No shared files yet/)).toBeInTheDocument();
   });
 });
+
+// FU-70 (QA #2102): "usados" agrees with the library's size, so one byte read
+// "1 B de 100,0 MB usados". At 1 B the meter takes its one-form; any larger
+// size is written with decimals or as more than one byte, which both
+// languages count in the plural.
+for (const [language, one, many] of [
+  ["es", ["1 B de 100,0 MB usado", "1 B usado; sin límite"], ["1,5 MB de 100,0 MB usados", "2 B usados; sin límite"]],
+  ["pt", ["1 B de 100,0 MB utilizado", "1 B utilizado — sem limite"], ["1,5 MB de 100,0 MB utilizados", "2 B utilizados — sem limite"]],
+] as const) {
+  it(`${language}: the usage meter agrees with the library's size, at 1 B and above`, async () => {
+    window.history.replaceState({}, "", `/?lang=${language}`);
+    vi.resetModules();
+    try {
+      const { default: Localized } = await import("./page");
+      const cases: [Library, string][] = [
+        [{ files: [REPORT], total_bytes: 1, max_total_bytes: LIBRARY.max_total_bytes }, one[0]],
+        [{ files: [REPORT], total_bytes: 1, max_total_bytes: 0 }, one[1]],
+        [LIBRARY, many[0]],
+        [{ files: [REPORT], total_bytes: 2, max_total_bytes: 0 }, many[1]],
+      ];
+      for (const [library, text] of cases) {
+        vi.stubGlobal("fetch", mockFetch(library));
+        render(<Localized />);
+        expect(await screen.findByTestId("usage-meter")).toHaveTextContent(text);
+        cleanup();
+      }
+    } finally {
+      cleanup();
+      window.history.replaceState({}, "", "/");
+      vi.resetModules();
+    }
+  });
+}
