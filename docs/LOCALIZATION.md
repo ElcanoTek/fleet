@@ -221,33 +221,44 @@ con {0}?"). Put each value or element in a placeholder of the whole message,
 with `rich` for elements (`rich("{0} is shared with {1}, and you’re not in
 that team…", <strong>…</strong>, <strong>…</strong>)`), and choose between
 whole messages rather than gluing an optional clause on (`" and holds the API
-key you provide"`). Words of the message that need an element of their own,
-such as a word in bold, are a wrap slot: `rich("…reads them in {0:every}
-chat…", (words) => <strong>{words}</strong>)` calls the function with the
-language's own words for the slot ("{0:todos} los chats"), keeping the slot
-number. A heading beside a sentence, or labels between `" · "` separators,
-are not pieces of one sentence. The check fails on a message shaped like a
-piece: one that starts with `,`, `;`, `.`, `:` or `)`, or with a dash and a
-lowercase word; one that ends on `(`, an opening quote or `[`; a lone
-function word (`"of"`, `"the"`); a message that starts after a leading space
-with a word that continues a sentence (`" and …"`, `" is …"`) or ends before a
-trailing space on one that needs more (`"… with "`). It also fails on a
-message that starts or ends with such a word (`"Shared with"`, `"or pick a
-different model"`) where other words are beside it on that side: in its JSX
-element (text, a value or another element, also across a phrase element such
-as `<strong>` that holds only the message), in a `+` with other text, or as a
-value of another message; on two or more messages with other words between
-them in one element; and on a message in a template literal that has words of
-its own (`` `${t("Delete")} ${title}?` ``). A message that is complete
-on its own where the check cannot tell, such as the label of the buttons after
-it or a screen-reader label after the visible one (`", account menu"`),
-carries a `// whole-message: <reason>` comment (`{/* whole-message: <reason>
-*/}` in JSX) on its line or just above it, or above the JSX expression that
-shows it; the check also fails on such a marker with nothing under it that it
-would refuse. It reads the source, not values: a piece returned by a function
-or a verb passed into another message (`t("{0} task {1}", [t("Delete"), …])`)
-is not caught, so write those as whole messages too and pin them with a test
-in each language.
+key you provide"`). A count and the words after it are one counted message
+(`"1 shared by your team"`, `"{0} shared by your team"`), never
+`{count} {t("shared by your team")}`. Words of the message that need an
+element of their own, such as a word in bold or a button, are a wrap slot:
+`rich("…reads them in {0:every} chat…", (words) => <strong>{words}</strong>)`
+calls the function with the language's own words for the slot ("{0:todos}
+los chats"), keeping the slot number; `t` does not fill one. A component
+whose element is a compact inline box, such as a name chip, sets
+`keepsPunctuation = true` on itself, and `rich` then holds the punctuation a
+translation puts right after it (`"{0}?"`, `"{1}, so"`) in one no-wrap span
+with it, so a "?" never starts a line alone in any browser. A heading beside
+a sentence, or labels between `" · "` separators, are not pieces of one
+sentence. The check fails on a message shaped like a piece: one that starts
+with `,`, `;`, `.`, `:` or `)`, or with a dash and a lowercase word; one that
+ends on `(`, an opening quote or `[`; a lone function word (`"of"`,
+`"the"`); a message that starts after a leading space with a word that
+continues a sentence (`" and …"`, `" is …"`) or ends before a trailing space
+on one that needs more (`"… with "`). It also fails on a message that starts
+or ends with such a word (`"Shared with"`, `"or pick a different model"`, a
+`" · "` label such as `"· last by"`) where other words are beside it on that
+side: in its JSX element (text, a value or another element, also across a
+phrase element such as `<strong>` that holds only the message), in a `+`
+with other text, or as a value of another message; on a message that starts
+in lowercase right after a value in its element; on two or more messages
+with other words between them in one element; on a message in a template
+literal that has words of its own (`` `${t("Delete")} ${title}?` ``); and on
+a wrap slot given to `t`. A message that is complete on its own where the
+check cannot tell, such as a screen-reader label after the visible one
+(`", account menu"`), carries a `// whole-message: <reason>` comment
+(`{/* whole-message: <reason> */}` in JSX), its reason in a few words, on
+its line or just above it, or above the JSX expression that shows it. A
+marker covers one finding; the check fails on a marker without a reason and
+on one with nothing under it that it would refuse. It reads the source, not
+values: a piece returned by a function, a verb passed into another message
+(`t("{0} task {1}", [t("Delete"), …])`) or a sentence split across sibling
+elements (a button, then `"or drag files here"` in the next span) is not
+caught, so write those as whole messages too and pin them with a test in
+each language.
 
 Go's `TestCoreMetadataLocalizations`
 covers the built-in catalog, skills and default bundle. When HTTP errors

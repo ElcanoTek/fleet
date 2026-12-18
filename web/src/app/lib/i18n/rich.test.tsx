@@ -5,6 +5,7 @@ import { rich } from "./rich";
 const translations: Record<string, string> = {
   "Owner {0}, link {1}": "Link {1}; owner {0}",
   "Read in {0:every} chat, by {1}": "Leído por {1} en {0:todos} los chats",
+  "Stop sharing {0} with {1}?": "¿Dejar de compartir {0}, con {1}?",
 };
 vi.mock("./index", () => ({
   t: (source: string) => translations[source] ?? source,
@@ -31,4 +32,21 @@ it("wraps the language's own words of a wrap slot, in the language's order", () 
   expect(container.querySelector("strong")?.textContent).toBe("todos");
   const plain = render(<p>{rich("Read in {0:every} chat, by {1}")}</p>);
   expect(plain.container.textContent).toBe("Leído por {1} en todos los chats");
+});
+
+// A chip keeps the punctuation a translation puts right after it on its
+// line: both go in one no-wrap span. Other elements are left alone, so a
+// long name in bold still wraps.
+it("holds closing punctuation with an element that keeps it, and only with one", () => {
+  function Chip({ name }: { name: string }) {
+    return <span data-chip>{name}</span>;
+  }
+  Chip.keepsPunctuation = true;
+  const { container } = render(<p>{rich("Stop sharing {0} with {1}?", <b>Q3</b>, <Chip name="Platform" />)}</p>);
+  expect(container.textContent).toBe("¿Dejar de compartir Q3, con Platform?");
+  const held = container.querySelector("[data-chip]")?.parentElement;
+  expect(held?.className).toBe("whitespace-nowrap");
+  expect(held?.textContent).toBe("Platform?");
+  // <b> is followed by a comma here too, and is not held with it.
+  expect(container.querySelector("b")?.parentElement?.tagName).toBe("P");
 });

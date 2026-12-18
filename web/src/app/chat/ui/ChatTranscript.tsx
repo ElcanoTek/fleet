@@ -1278,14 +1278,14 @@ export function ChatTranscript({
                                   <span className="inline-block size-1.5 shrink-0 rounded-full bg-[var(--color-warning)]" />
                                   <span>
         {isConversationOwner
-                                      ? rich("Conversation is {0}% full — {1} or start a new session for complex tasks.", Math.round(message.contextPressure.pct * 100), (
+                                      ? rich("Conversation is {0}% full — {1:summarize earlier messages} or start a new session for complex tasks.", Math.round(message.contextPressure.pct * 100), (words) => (
                                         <button
                                           type="button"
                                           disabled={isStreaming || isSummarizing}
                                           className="font-medium underline hover:text-[var(--color-text-primary)] disabled:opacity-50"
                                           onClick={() => setConfirmSummarize(true)}
                                         >
-                                          {tr("summarize earlier messages")}
+                                          {words}
                                         </button>
                                       ))
                                       : tr("Conversation is {0}% full — consider starting a new session for complex tasks.", [Math.round(message.contextPressure.pct * 100)])}

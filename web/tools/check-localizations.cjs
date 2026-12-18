@@ -414,14 +414,21 @@ const LABEL_AFTER = /^(?:$|\s*[·),;:.—–])/;
 //    label of its own and does not count, and whitespace, a separator, an
 //    icon or a form control is not words;
 //  - a message in a template literal that has words or sentence
-//    punctuation of its own (`${t("Delete")} ${title}?`).
-// A message that is whole by itself beside other text (the label of the
-// toggle buttons after it, a screen-reader label after the visible one)
-// carries a "// whole-message: <reason>" comment ({/* whole-message:
-// <reason> */} in JSX) on its line or in the comment lines just above it,
-// or above the JSX expression that shows it; a marker with nothing under it
-// that the check would refuse fails too.
-const WHOLE_MESSAGE = /(?:\/\/|\/\*)\s*whole-message:\s*\S/;
+//    punctuation of its own (`${t("Delete")} ${title}?`);
+//  - a " · " label that ends with such a word where words follow it
+//    ("· last by" + a name);
+//  - a message that starts in lowercase right after a value in its JSX
+//    element ({count} {t("shared by your team")}: "1 compartidos");
+//  - a wrap slot ("{0:every}") given to t(), which shows it as it is.
+// A message that is whole by itself beside other text (a screen-reader
+// label after the visible one) carries a "// whole-message: <reason>"
+// comment ({/* whole-message: <reason> */} in JSX), its reason in a few
+// words, on its line or in the comment lines just above it, or above the
+// JSX expression that shows it. A marker covers one finding; one without a
+// reason, or with nothing under it that the check would refuse, fails too.
+// The marker names its reason in a few words; one without fails.
+const WHOLE_MESSAGE = /(?:\/\/|\/\*)\s*whole-message:(?:\s+[\p{L}\p{N}"“‘'(][^\s]*){3,}/u;
+const WHOLE_MESSAGE_ANY = /(?:\/\/|\/\*)\s*whole-message:/;
 const JOINING = "and|or|but|nor|so|to|for|with|without|of|from|in|into|on|onto|at|by|as|than|that|via|per|using|plus|then|also|because|unless|if|when|while";
 const PIECE_START = new RegExp(`^(${JOINING}|is|are|was|were|will|would|can|could|has|have|had|isn[’']t|aren[’']t|wasn[’']t|won[’']t|doesn[’']t|don[’']t|where|which|who)\\b`);
 const PIECE_END = new RegExp(`\\b(${JOINING}|the|a|an|is|are|was|were|be|its|their|your|our|my|every|each|about|between|through|after|before|since|until)$`);
@@ -431,7 +438,13 @@ const PIECE_ALONE = /^(?:your|my|our|their|its|his|her|every|each|the|a|an|this|
 // glued to other words; null for a message that can stand alone.
 function pieceShape(source) {
   const text = source.trim();
-  if (!text || text.startsWith("·") || text.startsWith("…")) return null;
+  if (!text || text.startsWith("…")) return null;
+  // A " · " label stands alone, unless it ends on a word that needs what
+  // follows it ("· last by" + a name).
+  if (text.startsWith("·")) {
+    const end = PIECE_END.exec(text)?.[1];
+    return end ? { always: false, side: 1, why: `ends with "${end}"` } : null;
+  }
   if (PIECE_ALONE.test(text)) return { always: true, why: "is a single word of a sentence" };
   // A dash before a capital starts a label of its own ("— No team").
   if (/^(?:[,;.:)\]]|[—–]\s*[\p{Ll}{])/u.test(text)) return { always: true, why: `starts in the middle of a sentence ("${text.slice(0, 1)}")` };
@@ -538,6 +551,19 @@ function gluedTo(call, side = 0) {
   if (ts.isArrayLiteralExpression(p) && ts.isCallExpression(p.parent) && messageCall(p.parent) && p.parent.arguments[1] === p) return "as a value of another message";
   if (ts.isCallExpression(p) && p.expression.getText() === "rich" && p.arguments.indexOf(value) > 0) return "as a value of another message";
   return null;
+}
+// valueBefore: the value shown just before a message in its JSX element
+// (`{count} {t("shared by your team")}`), past whitespace; null when the
+// sibling before it is text, an element or another message.
+function valueBefore(call) {
+  const value = carried(call);
+  const child = value.parent;
+  if (!child || !ts.isJsxExpression(child) || !child.parent || !(ts.isJsxElement(child.parent) || ts.isJsxFragment(child.parent))) return null;
+  const before = neighbour(child.parent.children, child, -1);
+  if (!before || !ts.isJsxExpression(before) || !before.expression) return null;
+  const expression = before.expression;
+  if (messagesIn(expression).length > 0 || ts.isStringLiteralLike(expression) || ts.isJsxElement(expression) || ts.isJsxSelfClosingElement(expression) || ts.isJsxFragment(expression)) return null;
+  return valueWords(expression) ? expression : null;
 }
 // templateWords: a template literal's own text has words or sentence
 // punctuation (not a separator, a quote or a unit's space).
@@ -839,11 +865,12 @@ for (const file of files) {
   // pieceFinding records a whole-message finding unless a marker covers it:
   // above the node, or above the JSX expression that shows it ({cond ?
   // t(…) : ""} spread over lines).
+  // A marker covers one finding: a second one under it is reported.
   const pieceFinding = (node, what) => {
     const holder = carried(node).parent;
     for (const anchor of holder && ts.isJsxExpression(holder) ? [node, holder] : [node]) {
       const marker = markerAbove(anchor, WHOLE_MESSAGE);
-      if (marker >= 0) return void usedWholeMessage.add(marker);
+      if (marker >= 0 && !usedWholeMessage.has(marker)) return void usedWholeMessage.add(marker);
     }
     untranslated(node, what);
   };
@@ -901,7 +928,12 @@ for (const file of files) {
     }
     if (!registry && messageCall(node)) {
       const template = carried(node).parent && ts.isTemplateSpan(carried(node).parent) ? carried(node).parent.parent : null;
+      const rich = node.expression.getText(sourceFile) === "rich";
       for (const source of new Set(literals(node.arguments[0]))) {
+        if (!rich && /\{\d+:[^{}]*\}/.test(source)) {
+          untranslated(node, `${JSON.stringify(source)} has a wrap slot ({0:…}), which only rich() fills; t() would show it as it is`);
+          break;
+        }
         const shape = pieceShape(source);
         const glue = shape && !shape.always ? gluedTo(node, shape.side) : null;
         if (shape && (shape.always || glue)) {
@@ -910,6 +942,11 @@ for (const file of files) {
         }
         if (template && templateWords(template)) {
           pieceFinding(node, `${JSON.stringify(source)} is glued into ${template.getText(sourceFile).split("\n")[0]}, whose own words or punctuation Spanish and Portuguese cannot reorder; ${WRITE_WHOLE}`);
+          break;
+        }
+        const value = /^\s*\p{Ll}/u.test(source) ? valueBefore(node) : null;
+        if (value) {
+          pieceFinding(node, `${JSON.stringify(source)} starts in lowercase right after {${value.getText(sourceFile)}} in its element: it is a piece of a sentence, which Spanish and Portuguese cannot reorder or make agree; ${WRITE_WHOLE}`);
           break;
         }
       }
@@ -972,7 +1009,9 @@ for (const file of files) {
     if (MACHINE_FORMAT.test(text) && !usedMarkers.has(line)) {
       failures.push(`${path.relative(root, file)}:${line + 1}: a // machine-format: marker with no formatter under it that names another locale; remove it`);
     }
-    if (WHOLE_MESSAGE.test(text) && !usedWholeMessage.has(line)) {
+    if (WHOLE_MESSAGE_ANY.test(text) && !WHOLE_MESSAGE.test(text)) {
+      failures.push(`${path.relative(root, file)}:${line + 1}: a // whole-message: marker without its reason; say in a few words why the message is whole there`);
+    } else if (WHOLE_MESSAGE.test(text) && !usedWholeMessage.has(line)) {
       failures.push(`${path.relative(root, file)}:${line + 1}: a // whole-message: marker with no message or element under it that the check would refuse as a piece of a sentence; remove it`);
     }
     if (NEVER_ONE.test(text) && !usedNeverOne.has(line)) {

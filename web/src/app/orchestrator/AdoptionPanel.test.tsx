@@ -137,7 +137,7 @@ describe("AdoptionPanel", () => {
     await screen.findByTestId("adoption-totals");
 
     // Headcount tile: active users with the seat denominator + adoption rate.
-    expect(screen.getByText(/of 4 seats · 50% adoption/)).toBeTruthy();
+    expect(screen.getByText(/^4 seats · 50% adoption$/)).toBeTruthy();
     // Deltas: active users 2 vs 1 and spend $4 vs $2 are both ▲ 100%; the
     // tokens tile reads 1620 vs 1000 = ▲ 62%.
     expect(screen.getAllByText(/▲ 100%/)).toHaveLength(2);

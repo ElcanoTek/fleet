@@ -219,7 +219,9 @@ function AdoptionTotalsTiles({ report }: { report: AdoptionReport }) {
         </span>
         <span className="usage-tile-sub">
           {seatsKnown
-            ? tr(t.registered_users === 1 ? "of 1 seat · {1}% adoption" : "of {0} seats · {1}% adoption", [plain.format(t.registered_users), adoptionPct])
+            ? t.registered_users === 1
+              ? tr("1 seat · {0}% adoption", [adoptionPct])
+              : tr("{0} seats · {1}% adoption", [plain.format(t.registered_users), adoptionPct])
             : tr("seat roster unavailable")}
         </span>
       </Card>

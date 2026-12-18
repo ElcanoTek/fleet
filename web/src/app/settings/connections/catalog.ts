@@ -1,4 +1,6 @@
 import { formatNumber, t as tr } from "@/app/lib/i18n";
+import { rich } from "@/app/lib/i18n/rich";
+import type { ReactNode } from "react";
 // Pure helpers for the connector directory on the connections page (#538 +
 // the directory expansion): category labels/ordering, search filtering, and
 // provenance/auth presentation. Kept out of the page component so vitest can
@@ -369,6 +371,17 @@ export function fillPlaceholders(
 export function placeholderValueOK(v: string): boolean {
   const t = v.trim();
   return t !== "" && !/[\s{}]/.test(t);
+}
+
+// operatorSentence is the consent step's sentence about who runs an
+// endpoint, chosen by the entry's provenance (never by its translated badge
+// label, which reads "Agregador" in Spanish): an aggregator hosts access to
+// other vendors' services; any other operator is neither the vendor nor the
+// workspace.
+export function operatorSentence(provenance: string, operator: ReactNode): ReactNode {
+  return provenance === "third_party"
+    ? rich("This endpoint is operated by {0} — a platform that hosts access to other vendors' services, not the services themselves.", operator)
+    : rich("This endpoint is operated by {0} — not the vendor of the underlying service, and not your workspace.", operator);
 }
 
 // probeNote is what the add-time probe found, as a sentence of its own after

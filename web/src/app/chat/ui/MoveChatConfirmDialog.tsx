@@ -193,6 +193,7 @@ export function TeamChip({ team }: { team?: string }) {
     </NameChip>
   );
 }
+TeamChip.keepsPunctuation = true;
 
 export function MoveChatConfirmDialog({
   confirm,

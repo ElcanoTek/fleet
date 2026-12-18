@@ -37,8 +37,8 @@ const cases = {
     failed: "Failed · 3 attempts",
     probe: "Gmail connected. 3 tools available; key verified.",
     email: "Not a valid email: \"ana@example\" — missing domain.",
-    retrying: "Retrying (HTTP 503)…",
-    compacted: ["Older context was summarized to make room (1 earlier message).", "Older context was summarized to make room (4 earlier messages)."],
+    aggregator: "This endpoint is operated by Acme Hub — a platform that hosts access to other vendors' services, not the services themselves.",
+    community: "This endpoint is operated by Acme Hub — not the vendor of the underlying service, and not your workspace.",
   },
   es: {
     moveTitle: "¿Mover a Bento?",
@@ -47,11 +47,11 @@ const cases = {
     archive: "Al archivar, este chat deja de compartirse con Elcano, junto con su archivo compartido. Los compañeros que crearon una rama conservan sus copias. Si lo desarchivas, volverá a ser Solo tú.",
     owner: "Propietario: sam@x.com. Solo el propietario puede editarlo, compartirlo o eliminarlo.",
     editHint: "↵Intro para enviar · Esc para cancelar",
-    failed: "Falló tras 3 intentos",
+    failed: "Fallido tras 3 intentos",
     probe: "Se ha conectado Gmail. 3 herramientas disponibles; clave verificada.",
     email: "Correo no válido: «ana@example» — falta el dominio.",
-    retrying: "Reintentando (HTTP 503)…",
-    compacted: ["Se ha resumido el contexto anterior para hacer espacio (1 mensaje anterior).", "Se ha resumido el contexto anterior para hacer espacio (4 mensajes anteriores)."],
+    aggregator: "Este punto de conexión lo opera Acme Hub, una plataforma que aloja el acceso a servicios de otros proveedores, no los servicios en sí.",
+    community: "Este punto de conexión lo opera Acme Hub, que no es el proveedor del servicio subyacente ni tu espacio de trabajo.",
   },
   pt: {
     moveTitle: "Mover para Bento?",
@@ -63,8 +63,8 @@ const cases = {
     failed: "Falhou após 3 tentativas",
     probe: "Ligação a Gmail estabelecida. 3 ferramentas disponíveis; chave verificada.",
     email: "E-mail inválido: «ana@example» — falta o domínio.",
-    retrying: "A tentar novamente (HTTP 503)…",
-    compacted: ["O contexto anterior foi resumido para libertar espaço (1 mensagem anterior).", "O contexto anterior foi resumido para libertar espaço (4 mensagens anteriores)."],
+    aggregator: "Este ponto de ligação é operado por Acme Hub, uma plataforma que aloja o acesso a serviços de outros fornecedores, não os próprios serviços.",
+    community: "Este ponto de ligação é operado por Acme Hub, que não é o fornecedor do serviço subjacente nem a sua área de trabalho.",
   },
 } as const;
 
@@ -144,17 +144,25 @@ describe.each(Object.entries(cases))("whole sentences in %s", (language, want) =
     expect(screen.getByText(want.failed)).toBeInTheDocument();
   });
 
-  it("writes a connection's notice, an email error, a retry and a compaction as whole sentences", async () => {
+  it("writes a connection's notice and an email error as whole sentences", async () => {
     await inLanguage(language);
-    const { t, formatNumber } = await import("@/app/lib/i18n");
+    const { t } = await import("@/app/lib/i18n");
     const { withProbeNote } = await import("@/app/settings/connections/catalog");
     const { describeEmailError } = await import("@/app/shared/lib/validation");
     expect(withProbeNote(t("{0} connected.", ["Gmail"]), 3, true)).toBe(want.probe);
     expect(describeEmailError("ana@example")).toBe(want.email);
-    expect(t("Retrying (HTTP {0})…", [503])).toBe(want.retrying);
-    expect([
-      t("Older context was summarized to make room (1 earlier message)."),
-      t("Older context was summarized to make room ({0} earlier messages).", [formatNumber(4)]),
-    ]).toEqual(want.compacted);
+  });
+
+  // The consent step names who runs an endpoint by the entry's provenance.
+  // It once compared the translated badge with "Aggregator", so a Spanish or
+  // Portuguese page always said an aggregator was not the vendor.
+  it("says an aggregator hosts other vendors' services, and any other operator is neither vendor nor workspace", async () => {
+    await inLanguage(language);
+    const { operatorSentence } = await import("@/app/settings/connections/catalog");
+    const aggregator = render(<p>{operatorSentence("third_party", <strong>Acme Hub</strong>)}</p>);
+    expect(aggregator.container.textContent).toBe(want.aggregator);
+    aggregator.unmount();
+    const community = render(<p>{operatorSentence("community", <strong>Acme Hub</strong>)}</p>);
+    expect(community.container.textContent).toBe(want.community);
   });
 });

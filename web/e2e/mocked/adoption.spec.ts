@@ -138,7 +138,7 @@ test("admin deep-links ?tab=adoption and the exec audit renders end to end", asy
 
   // KPI tiles: headcount with the seat denominator, and trend deltas.
   const totals = page.getByTestId("adoption-totals");
-  await expect(totals).toContainText("of 5 seats · 60% adoption");
+  await expect(totals).toContainText("5 seats · 60% adoption");
   await expect(totals).toContainText("▲ 50%"); // active users 3 vs 2
 
   // Two small multiples over the shared day axis (never a dual-axis chart).

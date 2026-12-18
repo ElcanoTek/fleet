@@ -30,27 +30,37 @@ async function boot(page: Page) {
 }
 
 // Real layout is essential: jsdom cannot catch grid blockifying an inline chip
-// or leaving a comma/question mark on a separate anonymous grid row.
-async function expectInlineChips(dialog: Locator, count: number) {
+// or leaving a comma/question mark on a separate anonymous grid row. The
+// punctuation a sentence puts right after a chip ("…with Platform, so",
+// "Stop sharing with Platform?") is measured where it is, after the chip's
+// own no-wrap box, and must sit in a no-wrap box with the chip: a browser
+// may break after an inline box (WebKit does), which would start a line
+// with the "?" alone. `punctuated` is how many chips have some.
+async function expectInlineChips(dialog: Locator, count: number, punctuated = 0) {
   const chips = dialog.locator("[data-name-chip]");
   await expect(chips).toHaveCount(count);
   const measurements = await chips.evaluateAll((elements) => elements.map((chip) => {
     const rect = chip.getBoundingClientRect();
     const style = getComputedStyle(chip);
     const wrapper = chip.parentElement!;
-    const punctuation = chip.nextSibling;
+    const after = chip.nextSibling?.textContent?.trim() ? chip.nextSibling : wrapper.nextSibling;
+    const closing = after?.nodeType === Node.TEXT_NODE ? /^[,.;:!?…)\]»”’]+/u.exec(after.textContent ?? "")?.[0] ?? "" : "";
     let suffixOnSameLine = true;
-    if (punctuation?.nodeType === Node.TEXT_NODE && punctuation.textContent?.trim()) {
+    let suffixHeld = true;
+    if (after && closing) {
       const range = document.createRange();
-      range.selectNodeContents(punctuation);
+      range.setStart(after, 0);
+      range.setEnd(after, closing.length);
       const suffixRect = range.getBoundingClientRect();
       suffixOnSameLine = suffixRect.top < rect.bottom && suffixRect.bottom > rect.top && Math.abs(suffixRect.left - rect.right) < 5;
+      const holder = after.parentElement!;
+      suffixHeld = holder.contains(chip) && getComputedStyle(holder).whiteSpace === "nowrap";
     }
     return {
       display: style.display, width: rect.width,
       border: Number.parseFloat(style.borderTopWidth), background: style.backgroundColor,
       nowrap: getComputedStyle(wrapper).whiteSpace,
-      suffixOnSameLine,
+      closing, suffixOnSameLine, suffixHeld,
       fits: rect.left >= 0 && rect.right <= window.innerWidth,
     };
   }));
@@ -61,8 +71,10 @@ async function expectInlineChips(dialog: Locator, count: number) {
     expect(chip.background).not.toBe("rgba(0, 0, 0, 0)");
     expect(chip.nowrap).toBe("nowrap");
     expect(chip.suffixOnSameLine).toBe(true);
+    expect(chip.suffixHeld).toBe(true);
     expect(chip.fits).toBe(true);
   }
+  expect(measurements.filter((chip) => chip.closing).length).toBe(punctuated);
 }
 
 // B32/B35: the move and remove confirmations say it in one sentence, which
@@ -103,11 +115,28 @@ for (const width of [1280, 390]) {
       await loginViaCookie(context);
       await boot(page);
     });
-    for (const action of ["move", "remove", "delete", "transfer", "unshare"] as const) {
+    for (const action of ["move", "remove", "delete", "transfer", "unshare", "stop-sharing"] as const) {
       test(`${action} keeps identity chips inline with punctuation`, async ({ page }) => {
         let dialog: Locator;
         let chipCount = 2;
-        if (action === "move" || action === "remove") {
+        // move: "…shared with [Platform], so"; remove: "…with [Platform], along
+        // with…"; stop-sharing: "Stop sharing with [Platform]?".
+        let punctuated = 1;
+        let cancel = "Cancel";
+        if (action === "stop-sharing") {
+          // The project home's row pill: Platform → Only you asks first.
+          await page.route("**/api/projects/p-team/conversations", (route) => route.fulfill({ json: { conversations: [
+            { id: "c-shared", title: "Shared findings", updated_at: 1_700_000_400, team_visible: true },
+          ] } }));
+          await page.getByRole("button", { name: "Open project Research" }).click();
+          const row = page.getByTestId("project-chat-row").filter({ hasText: "Shared findings" });
+          await row.getByRole("button", { name: "Who can see this chat: Platform" }).click();
+          await page.getByRole("menu", { name: "Who can see this chat" }).getByRole("menuitem", { name: /^Only you/ }).click();
+          dialog = page.getByTestId("row-unshare-confirm");
+          await expect(dialog).toContainText("Stop sharing with Platform?");
+          chipCount = 1;
+          cancel = "Keep sharing";
+        } else if (action === "move" || action === "remove") {
           await page.getByRole("button", { name: "Project Research (1 chat)", exact: true }).click();
           await page.getByRole("button", { name: "Conversation options for Shared findings" }).click();
           await page.getByRole("menuitem", { name: "Move to project", exact: true }).click();
@@ -121,10 +150,12 @@ for (const width of [1280, 390]) {
             await page.getByRole("menuitem", { name: "Delete project", exact: true }).click();
             dialog = page.getByTestId("rail-delete-project-confirm");
             chipCount = 0;
+            punctuated = 0;
           } else {
             await page.getByRole("menuitem", { name: "Project settings…" }).click();
             const settings = page.getByRole("dialog", { name: "Settings for Research" });
             chipCount = 0;
+            punctuated = 0;
             if (action === "transfer") {
               // B30: the member picker lives inside settings.
               await settings.getByRole("button", { name: "Transfer…", exact: true }).click();
@@ -142,11 +173,11 @@ for (const width of [1280, 390]) {
         await expect(dialog).toBeVisible();
         await page.setViewportSize({ width, height: 900 });
         await expect(dialog).toHaveCSS("opacity", "1");
-        await expectInlineChips(dialog, chipCount);
+        await expectInlineChips(dialog, chipCount, punctuated);
         if (action === "move" || action === "remove") await expectCompactSentence(dialog);
         if (action === "delete") await expectWarningList(dialog);
         await page.screenshot({ path: `/tmp/fleet-confirm-${action}-${width}.png`, animations: "disabled" });
-        await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+        await dialog.getByRole("button", { name: cancel, exact: true }).click();
         await expect(dialog).toBeHidden();
       });
     }

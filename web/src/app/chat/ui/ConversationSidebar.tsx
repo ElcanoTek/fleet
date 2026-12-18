@@ -1,4 +1,4 @@
-import { t as tr } from "@/app/lib/i18n";
+import { formatNumber, t as tr } from "@/app/lib/i18n";
 // The sidebar's lists (docs/SIDEBAR.md), inside the shared NavRail frame: the
 // search / new-chat / + row, then Pinned, Projects and Chats in the person's
 // own order, all in the rail's one scroller. A row is its title with at most
@@ -1074,7 +1074,10 @@ export function ConversationSidebar({
                       className="rounded text-left text-[var(--color-link)] transition hover:text-[var(--color-text-primary)] focus-visible:outline-none focus-visible:shadow-[var(--focus-ring)]"
                       onClick={openHome}
                     >
-                      {emptyState.count} {tr("shared by your team")} <span aria-hidden="true">&rarr;</span>
+                      {emptyState.count === 1
+                        ? tr("1 shared by your team")
+                        : tr("{0} shared by your team", [formatNumber(emptyState.count)])}{" "}
+                      <span aria-hidden="true">&rarr;</span>
                     </button>
                   </>
                 ) : emptyState.kind === "team-count-unknown" ? (

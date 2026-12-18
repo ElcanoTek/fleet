@@ -251,24 +251,20 @@ export default function SharedFilesPage() {
                         <ConnRow
                           key={file.id}
                           name={file.name}
-                          sub={
-                            <>
-                              {formatBytes(file.size_bytes)}
-                              {file.description ? <> · {file.description}</> : null}
-                              {file.origin === "chat" ? (
-                                <>
-                                  {" "}
-                                  {tr("· written by chats")}
-                                  {file.updated_by ? <> {tr("· last by")}{" "}{file.updated_by}</> : null}
-                                  {file.folder_index ? <> {tr("· folder index")}</> : null}
-                                </>
-                              ) : file.uploaded_by ? (
-                                <> {tr("· uploaded by")}{" "}{file.uploaded_by}</>
-                              ) : null}
-                              {tr(" · updated ")}
-                              {formatDate(file.updated_at)}
-                            </>
-                          }
+                          sub={[
+                            formatBytes(file.size_bytes),
+                            file.description,
+                            ...(file.origin === "chat"
+                              ? [
+                                  tr("written by chats"),
+                                  file.updated_by ? tr("last by {0}", [file.updated_by]) : "",
+                                  file.folder_index ? tr("folder index") : "",
+                                ]
+                              : [file.uploaded_by ? tr("uploaded by {0}", [file.uploaded_by]) : ""]),
+                            tr("updated {0}", [formatDate(file.updated_at)]),
+                          ]
+                            .filter(Boolean)
+                            .join(" · ")}
                           actions={
                             <>
                               <a

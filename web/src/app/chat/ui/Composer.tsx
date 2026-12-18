@@ -1782,9 +1782,9 @@ export function Composer({
                                 <span className={POP_TITLE}>{tr("Share this chat")}</span>
                                 <span className="truncate text-[0.7rem] text-[var(--color-text-muted)]">
                                   {isMultiplayer
-                                    ? tr("Multiplayer active{0}", [alsoLink ? tr(" · public link on") : ""])
+                                    ? alsoLink ? tr("Multiplayer active · public link on") : tr("Multiplayer active")
                                     : isTeamShared
-                                      ? tr("Shared with your team{0}", [alsoLink ? tr(" · public link on") : ""])
+                                      ? alsoLink ? tr("Shared with your team · public link on") : tr("Shared with your team")
                                       : isLinkShared
                                         ? tr("Public link active — anyone with the link can read")
                                         : tr("Share with your team, by link, or start multiplayer")}

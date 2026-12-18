@@ -297,7 +297,7 @@ describe("AnalyticsPage", () => {
     });
     expect(within(banner).getByTestId("monthly-included-share").textContent).toBe("83.3%");
     expect(within(banner).getByTestId("monthly-billed-spend").textContent).toBe("42.50 credits");
-    expect(within(banner).getByText(/of 100\.00 credits soft spend limit \(42\.5%\)/)).toBeTruthy();
+    expect(within(banner).getByText(/^42\.5% of the 100\.00 credits soft spend limit/)).toBeTruthy();
     // Every bucket is included or billed here, so no third tier is named;
     // the title has the exact counts behind the rounded figures.
     const split = within(banner).getByTestId("monthly-tier-split");
@@ -370,7 +370,7 @@ describe("AnalyticsPage", () => {
       expect(within(banner).getByTestId("monthly-billed-spend").textContent).toBe("0.00 credits");
     });
     expect(within(banner).getByTestId("monthly-included-share").textContent).toBe("80.0%");
-    expect(within(banner).getByText(/of 100\.00 credits soft spend limit \(0\.0%\)/)).toBeTruthy();
+    expect(within(banner).getByText(/^0\.0% of the 100\.00 credits soft spend limit/)).toBeTruthy();
     // The default-model bucket has no price data: named, so the parts add up
     // to the 10M total.
     expect(within(banner).getByTestId("monthly-tier-split").textContent).toBe(

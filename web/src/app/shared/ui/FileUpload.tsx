@@ -197,7 +197,7 @@ export function FileUpload({
         </button>
         <span className="file-attach-hint">
         {/* never-one: maxFiles is DEFAULT_MAX_FILES (10); no caller sets another. */}
-        {rich("or drag anywhere onto this dialog — {0} per file, up to {1} files", formatFileSize(maxFileBytes, 0), maxFiles)}
+        {rich("Drag files anywhere onto this dialog — {0} per file, up to {1} files", formatFileSize(maxFileBytes, 0), maxFiles)}
       </span>
         <input
           ref={inputRef}

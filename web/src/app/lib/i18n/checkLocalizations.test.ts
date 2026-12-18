@@ -206,7 +206,7 @@ afterAll(() => rmSync(wholeRoot, { recursive: true, force: true }));
 const wholeSources = [
   "Delete", ", along with your files", "No skills match “", "every", "Shared with", "or pick a different model",
   " and by public link", "Retrying", "Please wait", "and repair", "{0} {1}", "Shared with {0}", "Add to",
-  "— No team", " · Please wait", " — missing: {0}",
+  "— No team", " · Please wait", " — missing: {0}", "· last by", "shared by your team", "Read in {0:every} chat", "Owner:", "Add to:",
 ];
 const wholeCatalog = (language: "es" | "pt") => JSON.stringify(Object.fromEntries(wholeSources.map((source) => [source, `${source} (${language})`])));
 const wholeFiles: Record<string, string> = {
@@ -265,11 +265,45 @@ const wholeFiles: Record<string, string> = {
     "// whole-message: nothing below is a piece of a sentence.",
     'export const a = t("Delete");',
   ].join("\n"),
+  // A " · " label that ends on a word needing what follows it.
+  "src/app/refuse/dot-label.tsx": [
+    'import { t } from "@/app/lib/i18n";',
+    'export const A = ({ size, name }: { size: string; name: string }) => <p>{size}{" "}{t("· last by")} {name}</p>;',
+  ].join("\n"),
+  // A count's words after the count: "1 compartidos" in Spanish.
+  "src/app/refuse/after-value.tsx": [
+    'import { t } from "@/app/lib/i18n";',
+    'export const A = ({ count }: { count: number }) => <button>{count} {t("shared by your team")}</button>;',
+  ].join("\n"),
+  // t() does not fill a wrap slot: the page would read "{0:every}".
+  "src/app/refuse/wrap-in-t.tsx": [
+    'import { t } from "@/app/lib/i18n";',
+    'export const a = t("Read in {0:every} chat");',
+  ].join("\n"),
+  // A marker names its reason, and covers one finding.
+  "src/app/refuse/marker-reason.tsx": [
+    'import { t } from "@/app/lib/i18n";',
+    "export const A = () => (",
+    "  <p>",
+    "    {/* whole-message: label */}",
+    '    {t("Add to")}',
+    '    <button>{t("Delete")}</button>',
+    "  </p>",
+    ");",
+  ].join("\n"),
+  "src/app/refuse/marker-twice.tsx": [
+    'import { t } from "@/app/lib/i18n";',
+    "// whole-message: the first label on this line stands alone.",
+    'export const a = (team: string) => [t("Shared with") + team, t("Shared with") + team];',
+  ].join("\n"),
   "src/app/accept.tsx": [
     'import { t } from "@/app/lib/i18n";',
     'import { rich } from "@/app/lib/i18n/rich";',
     "export const A = ({ team, name, missing }: { team: string; name: string; missing: string }) => (",
     "  <div>",
+    "    <p>{t(\"Owner:\")} {name}</p>",
+    "    <p>{t(\"Add to:\")}<button>{t(\"Delete\")}</button></p>",
+    "    <p>{rich(\"Read in {0:every} chat\", (words) => <b>{words}</b>)}</p>",
     "    <p>{rich(\"Shared with {0}\", <strong>{team}</strong>)}</p>",
     "    <p>{t(\"Retrying\")}<span> · </span>{t(\"Please wait\")}</p>",
     "    <p>{t(\"Delete\")}{t(\" · Please wait\")}</p>",
@@ -304,9 +338,14 @@ describe("check-localizations, whole sentences", () => {
     const run = spawnSync(process.execPath, [join(WEB, "tools/check-localizations.cjs"), wholeRoot], { encoding: "utf8" });
     expect(run.status).toBe(1);
     expect(run.stderr.trim().split("\n").sort()).toEqual([
+      `src/app/refuse/after-value.tsx:2: "shared by your team" starts in lowercase right after {count} in its element: it is a piece of a sentence, which Spanish and Portuguese cannot reorder or make agree; ${advice}`,
       piece("src/app/refuse/alone.tsx:2", "every", "is a single word of a sentence"),
+      piece("src/app/refuse/dot-label.tsx:2", "· last by", 'ends with "by" and is glued to other words here (beside other words in its element)'),
       piece("src/app/refuse/glued-end.tsx:2", "Shared with", 'ends with "with" and is glued to other words here (beside other words in its element)'),
       piece("src/app/refuse/glued-start.tsx:2", "or pick a different model", 'starts with "or" and is glued to other words here (beside other words in its element)'),
+      "src/app/refuse/marker-reason.tsx:4: a // whole-message: marker without its reason; say in a few words why the message is whole there",
+      piece("src/app/refuse/marker-reason.tsx:5", "Add to", 'ends with "to" and is glued to other words here (beside other words in its element)'),
+      piece("src/app/refuse/marker-twice.tsx:3", "Shared with", 'ends with "with" and is glued to other words here (in a + with other text)'),
       "src/app/refuse/marker.tsx:2: a // whole-message: marker with no message or element under it that the check would refuse as a piece of a sentence; remove it",
       piece("src/app/refuse/opener.tsx:2", "No skills match “", "ends on an opening bracket or quote"),
       piece("src/app/refuse/phrase.tsx:2", "and repair", 'starts with "and" and is glued to other words here (beside other words in its element)'),
@@ -316,6 +355,7 @@ describe("check-localizations, whole sentences", () => {
       piece("src/app/refuse/space.tsx:2", " and by public link", 'starts with " and", to follow other text'),
       `src/app/refuse/template.tsx:2: "Delete" is glued into \`\${t("Delete")} \${title}?\`, whose own words or punctuation Spanish and Portuguese cannot reorder; ${advice}`,
       piece("src/app/refuse/value.tsx:2", "Shared with", 'ends with "with" and is glued to other words here (as a value of another message)'),
+      'src/app/refuse/wrap-in-t.tsx:2: "Read in {0:every} chat" has a wrap slot ({0:…}), which only rich() fills; t() would show it as it is',
     ]);
   }, 30_000);
 });

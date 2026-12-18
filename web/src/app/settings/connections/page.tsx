@@ -31,6 +31,7 @@ import {
   provenanceBadge,
   setupLink,
   withProbeNote,
+  operatorSentence,
   MS365_GRAPH_DELEGATED_PERMISSIONS,
   type CatalogBundled,
   type CatalogResponse,
@@ -3567,9 +3568,7 @@ function ConnectionsPageInner() {
                 </ConnBadge>
               </div>
               <p id="connect-consent-warning" className="mb-3 text-[0.8125rem] text-[var(--color-text-secondary)]">
-        {rich(consentFor.entry.provenance === "third_party"
-                  ? "This endpoint is operated by {0} — a platform that hosts access to other vendors' services, not the services themselves."
-                  : "This endpoint is operated by {0} — not the vendor of the underlying service, and not your workspace.", (
+        {operatorSentence(consentFor.entry.provenance, (
                   <strong className="text-[var(--color-text-primary)]">
                     {consentFor.entry.vendor || tr("an unnamed operator")}
                   </strong>
