@@ -721,14 +721,26 @@ describe("check-localizations, quote marks", () => {
 // it in Spanish and Portuguese where English shows nothing: "{0} used" is
 // "{0} usados", which read "1 B usados" at one byte. The English has no
 // plural noun for countedNouns to see, so the check reads the translations:
-// a placeholder right before a plural participle or adjective (past a "de"
-// phrase, and in a part of a whole the first amount) is a count like any
-// other.
+// a placeholder right before a plural participle or adjective (past a unit
+// and a "de" phrase, and in a part of a whole the first amount) is a count
+// like any other, and a one-form's written 1 takes the singular. A server
+// message writes its 1 as a message of its own, so a template's amount is
+// never a bare 1 and its word is plural.
 const amountRoot = mkdtempSync(join(tmpdir(), "check-localizations-amounts-"));
 afterAll(() => rmSync(amountRoot, { recursive: true, force: true }));
 
 const amountCatalog = (language: "es" | "pt") => JSON.stringify({
-  "1 B used": language === "es" ? "1 B usado" : "1 B utilizado",
+  "1 B used": language === "es" ? "1 B usados" : "1 B utilizado",
+  "1 B available": language === "es" ? "1 B disponible" : "1 B disponível",
+  "1 included": language === "es" ? "1 incluidos" : "1 incluído",
+  "{0} included": language === "es" ? "{0} incluidos" : "{0} incluídos",
+  "{0} inactive": language === "es" ? "{0} inactivos" : "{0} inativos",
+  "{0} unavailable": language === "es" ? "{0} no disponibles" : "{0} indisponíveis",
+  "{0} GiB free": language === "es" ? "{0} GiB libres" : "{0} GiB livres",
+  // The server's messages (the inventories below).
+  "{0} free on disk": language === "es" ? "{0} libre en el disco" : "{0} livres no disco",
+  "1 B free on disk": language === "es" ? "1 B libres en el disco" : "1 B livre no disco",
+  "{0} of {1} free": language === "es" ? "{0} de {1} libres" : "{0} de {1} livres",
   "{0} used": language === "es" ? "{0} usados" : "{0} utilizados",
   "{0} B used": language === "es" ? "{0} B usados" : "{0} B utilizados",
   "{0} swap used": language === "es" ? "{0} de intercambio usados" : "{0} de swap utilizados",
@@ -741,8 +753,13 @@ const amountCatalog = (language: "es" | "pt") => JSON.stringify({
 const amountFiles: Record<string, string> = {
   "src/app/lib/i18n/es.json": amountCatalog("es"),
   "src/app/lib/i18n/pt.json": amountCatalog("pt"),
-  "src/app/lib/i18n/backend-messages.json": JSON.stringify({ exact: [], formatted: [] }),
-  "src/app/lib/i18n/server-display-messages.json": JSON.stringify({ exact: [], formatted: [] }),
+  // A server amount is never a bare 1 (its 1 is a message of its own), so
+  // "libre" after it is wrong; "1 B libres" is wrong the other way.
+  "src/app/lib/i18n/backend-messages.json": JSON.stringify({ exact: [], formatted: [{ message: "{0} of {1} free", fields: ["%s", "%s"] }] }),
+  "src/app/lib/i18n/server-display-messages.json": JSON.stringify({
+    exact: ["1 B free on disk"],
+    formatted: [{ message: "{0} free on disk", fields: ["%s"] }],
+  }),
   "src/app/bytes.ts": "export const formatBytes = (n: number) => `${n} B`;",
   // One message for every amount: "1 B usados".
   "src/app/refuse/used.tsx": [
@@ -766,10 +783,24 @@ const amountFiles: Record<string, string> = {
     'import { tCount } from "@/app/lib/i18n";',
     'export const a = (picked: number, total: number) => tCount(total, "{0} of 1 selected", "{0} of {1} selected", [picked, total]);',
   ].join("\n"),
+  // A written 1 in a one-form's translation is the amount (FU-70 review).
+  "src/app/refuse/written-one.tsx": [
+    'import { tCount } from "@/app/lib/i18n";',
+    'import { formatBytes } from "@/app/bytes";',
+    'export const a = (used: number) => tCount(used, "1 B used", "{0} used", [formatBytes(used)]);',
+    'export const b = (tokens: number) => tCount(tokens, "1 included", "{0} included", [tokens]);',
+  ].join("\n"),
+  // More adjectives, and binary and decimal units.
+  "src/app/refuse/more-words.tsx": [
+    'import { t } from "@/app/lib/i18n";',
+    'export const a = (n: number) => t("{0} inactive", [n]);',
+    'export const b = (n: number) => t("{0} unavailable", [n]);',
+    'export const c = (gib: number) => t("{0} GiB free", [gib]);',
+  ].join("\n"),
   "src/app/accept.tsx": [
     'import { t, tCount } from "@/app/lib/i18n";',
     'import { formatBytes } from "@/app/bytes";',
-    'export const a = (used: number) => tCount(used, "1 B used", "{0} used", [formatBytes(used)]);',
+    'export const a = (free: number) => tCount(free, "1 B available", "{0} available", [formatBytes(free)]);',
     // "en caché" agrees with nothing.
     'export const b = (n: number) => t("{0} cached", [n]);',
     // A name is not an amount.
@@ -785,16 +816,27 @@ for (const [file, text] of Object.entries(amountFiles)) {
 }
 
 describe("check-localizations, amounts", () => {
-  it("refuses a word that agrees with an amount for every amount, a one-form that still agrees with more, and a part chosen by the whole, and lets a counted amount, a name, words that agree with nothing and a never-one amount through", () => {
+  it("refuses a word that agrees with an amount for every amount, a one-form (or its written 1) that still agrees with more, a part chosen by the whole, and a server amount's word in the wrong number, and lets a counted amount, a name, words that agree with nothing and a never-one amount through", () => {
     const run = spawnSync(process.execPath, [join(WEB, "tools/check-localizations.cjs"), amountRoot], { encoding: "utf8" });
     expect(run.status).toBe(1);
     const everyAmount = (site: string, source: string, value: string, word: string) =>
       `${site}: ${JSON.stringify(source)} is es ${JSON.stringify(value)}, whose "${word}" agrees with the amount at {0} in the plural for every amount, so it reads wrong at 1; write it with its one-form, tCount(n, "1 …", "{0} …") (lib/i18n; richCount for elements), with n the amount in its smallest unit (bytes, tokens), or mark an amount that is never 1 with // never-one: <reason>`;
+    const writtenOne = (site: string, one: string, value: string, word: string) =>
+      `${site}: the one-form ${JSON.stringify(one)} is for an amount of 1, but its es ${JSON.stringify(value)} says "${word}" after 1; write the singular`;
+    const everyAmountIn = (site: string, language: string, source: string, value: string, word: string) =>
+      `${site}: ${JSON.stringify(source)} is ${language} ${JSON.stringify(value)}, whose "${word}" agrees with the amount at {0} in the plural for every amount, so it reads wrong at 1; write it with its one-form, tCount(n, "1 …", "{0} …") (lib/i18n; richCount for elements), with n the amount in its smallest unit (bytes, tokens), or mark an amount that is never 1 with // never-one: <reason>`;
     expect(run.stderr.trim().split("\n").sort()).toEqual([
+      'es: server message "1 B free on disk" is "1 B libres en el disco", whose "libres" agrees with 1 in the plural; write the singular',
+      'es: server message "{0} free on disk" is "{0} libre en el disco", whose "libre" after {0} is singular; the server writes an amount of 1 as a message of its own (with the literal 1), so this amount is never a bare 1: write the plural',
+      everyAmountIn("src/app/refuse/more-words.tsx:2", "es", "{0} inactive", "{0} inactivos", "inactivos"),
+      everyAmountIn("src/app/refuse/more-words.tsx:3", "pt", "{0} unavailable", "{0} indisponíveis", "indisponíveis"),
+      everyAmountIn("src/app/refuse/more-words.tsx:4", "es", "{0} GiB free", "{0} GiB libres", "libres"),
       'src/app/refuse/one-form.tsx:2: the one-form "{0} B used" is for an amount of 1, but its es "{0} B usados" says "usados" after {0}; write the singular',
       'src/app/refuse/part.tsx:2: "{0} of {1} selected" is es "{0} de {1} seleccionados", whose "seleccionados" agrees with {0}, but {0} is not tCount\'s n (total); give that amount a tCount of its own, or mark an amount that is never 1 there with // never-one: <reason>',
       everyAmount("src/app/refuse/swap.tsx:3", "{0} swap used", "{0} de intercambio usados", "usados"),
       everyAmount("src/app/refuse/used.tsx:3", "{0} used", "{0} usados", "usados"),
+      writtenOne("src/app/refuse/written-one.tsx:3", "1 B used", "1 B usados", "usados"),
+      writtenOne("src/app/refuse/written-one.tsx:4", "1 included", "1 incluidos", "incluidos"),
     ]);
   }, 30_000);
 });

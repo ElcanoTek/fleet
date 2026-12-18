@@ -254,8 +254,7 @@ func checkDisk(name, path string) Check {
 		return c
 	}
 	usedPct := 100 - float64(avail)*100/float64(total)
-	detail := fmt.Sprintf("%s: %.1f%% used, %s free", path, usedPct, humanBytes(avail))
-	c.Detail = detail
+	c.Detail = diskDetail(path, usedPct, avail)
 	switch diskBand(usedPct) {
 	case StatusFail:
 		c.Status, c.Fix = StatusFail, "run on the box: sudo fleet cleanup (reclaims dangling podman layers + build caches); check `systemctl status fleet-maintenance.timer` — the hourly in-process sweep and this daily timer should be keeping ahead of this"
@@ -665,6 +664,19 @@ func firstLine(s string) string {
 		return s[:i]
 	}
 	return s
+}
+
+// diskDetail is a disk check's detail. An amount of 1 is a message of its
+// own, as a count's is: the System check shows it translated, where the word
+// after an amount agrees with it ("1 B libre", "1,5 GiB libres"). The browser's
+// message inventory reads a `detail` variable's sentences
+// (scripts/check_localizations_test.go), so both are written to one.
+func diskDetail(path string, usedPct float64, avail uint64) string {
+	detail := fmt.Sprintf("%s: %.1f%% used, %s free", path, usedPct, humanBytes(avail))
+	if avail == 1 {
+		detail = fmt.Sprintf("%s: %.1f%% used, 1 B free", path, usedPct)
+	}
+	return detail
 }
 
 func humanBytes(b uint64) string {

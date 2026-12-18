@@ -232,6 +232,9 @@
     "endpoint and keys (auth, p256dh) are required",
     "endpoint is required",
     "event is required",
+    "execution requirements: completion.blocked_when needs completion.any_succeeded; it qualifies how that predicate completed the run",
+    "execution requirements: nothing follows the marker; put the JSON object on the line directly after it",
+    "execution requirements: the line after the marker is blank; put the JSON object on the line directly after it",
     "expect_version must be a number",
     "expected a list",
     "expected a list of strings",
@@ -1684,6 +1687,98 @@
       "message": "encode test_call.tool_args: {0}",
       "fields": [
         "%w"
+      ]
+    },
+    {
+      "message": "execution requirements: completion.blocked_when.in must list 1 to {0} values (got {1})",
+      "fields": [
+        "%d",
+        "%d"
+      ]
+    },
+    {
+      "message": "execution requirements: completion.blocked_when.tool {0} is not listed in completion.any_succeeded; list it there too, spelled the same way",
+      "fields": [
+        "%q"
+      ]
+    },
+    {
+      "message": "execution requirements: invalid JSON object after the marker ({0})",
+      "fields": [
+        "%s"
+      ]
+    },
+    {
+      "message": "execution requirements: invalid argument name {0} in completion.blocked_when.argument; a top-level argument name, allowed ^[A-Za-z_][A-Za-z0-9_]{0,63}$",
+      "fields": [
+        "%q"
+      ]
+    },
+    {
+      "message": "execution requirements: invalid argument name {0} in completion.blocked_when.detail_argument; a top-level argument name, allowed ^[A-Za-z_][A-Za-z0-9_]{0,63}$",
+      "fields": [
+        "%q"
+      ]
+    },
+    {
+      "message": "execution requirements: invalid serialization_key {0}; allowed ^[A-Za-z0-9_.:/-]{1,200}$",
+      "fields": [
+        "%q"
+      ]
+    },
+    {
+      "message": "execution requirements: invalid server or tool identifier {0} in {1}[{2}]; allowed ^[a-zA-Z0-9_.-]{1,200}$",
+      "fields": [
+        "%q",
+        "%s",
+        "%d"
+      ]
+    },
+    {
+      "message": "execution requirements: invalid tool identifier {0} in completion.blocked_when.tool; allowed ^[a-zA-Z0-9_.-]{1,200}$",
+      "fields": [
+        "%q"
+      ]
+    },
+    {
+      "message": "execution requirements: invalid value {0} in completion.blocked_when.in[{1}]; each value is 1 to {2} printable characters",
+      "fields": [
+        "%q",
+        "%d",
+        "%d"
+      ]
+    },
+    {
+      "message": "execution requirements: the {0} marker appears more than once; keep exactly one",
+      "fields": [
+        "%q"
+      ]
+    },
+    {
+      "message": "execution requirements: the JSON line after the marker is {0} bytes; at most {1}",
+      "fields": [
+        "%d",
+        "%d"
+      ]
+    },
+    {
+      "message": "execution requirements: too many completion tools (at most {0})",
+      "fields": [
+        "%d"
+      ]
+    },
+    {
+      "message": "execution requirements: too many servers or tools (at most {0} mcp_servers and {1} required_tools)",
+      "fields": [
+        "%d",
+        "%d"
+      ]
+    },
+    {
+      "message": "execution requirements: unknown roster {0} (supported: {1})",
+      "fields": [
+        "%q",
+        "%q"
       ]
     },
     {

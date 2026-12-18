@@ -220,6 +220,27 @@ func TestHelpers(t *testing.T) {
 	}
 }
 
+// TestDiskDetailOneByteIsItsOwnMessage: the System check shows a disk's
+// detail translated, and the word after the free amount agrees with it in
+// Spanish and Portuguese, so one byte is a message of its own and every
+// other amount (written by humanBytes, with decimals above a byte) takes the
+// plural (FU-70, QA #2102).
+func TestDiskDetailOneByteIsItsOwnMessage(t *testing.T) {
+	for _, tc := range []struct {
+		avail uint64
+		want  string
+	}{
+		{1, "/var: 99.0% used, 1 B free"},
+		{2, "/var: 99.0% used, 2 B free"},
+		{1024, "/var: 99.0% used, 1.0 KiB free"},
+		{1536 * 1024 * 1024, "/var: 99.0% used, 1.5 GiB free"},
+	} {
+		if got := diskDetail("/var", 99, tc.avail); got != tc.want {
+			t.Errorf("diskDetail(%d) = %q, want %q", tc.avail, got, tc.want)
+		}
+	}
+}
+
 func currentUsername(t *testing.T) string {
 	t.Helper()
 	u, err := user.Current()

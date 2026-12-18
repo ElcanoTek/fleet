@@ -1,5 +1,4 @@
-import { t as tr } from "@/app/lib/i18n";
-import { formatNumber, getLanguage } from "@/app/lib/i18n";
+import { formatNumber, getLanguage, tCount } from "@/app/lib/i18n";
 // Pure formatting helpers for the orchestrator view. Ported from moc's
 // assets/js/utils.js. The HTML-escaping helpers are intentionally dropped:
 // React escapes text content by default, so there is no innerHTML path to
@@ -46,12 +45,19 @@ export function isValidEmail(email: unknown): boolean {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
 }
 
+// formatFileSize is a size shown alone (a file's, a limit's), as short as it
+// reads: up to `decimals` decimals, none when they are zero, so 1024 bytes
+// is "1 KB". A word after a size agrees with it in Spanish and Portuguese,
+// and its one-form is chosen by the size in bytes (docs/LOCALIZATION.md), so
+// this never fills a message with such a word: formatBytes does, writing
+// every unit above a byte with decimals. Bytes are a count of their own
+// ("1 byte", "512 bytes").
 export function formatFileSize(bytes: number, decimals = 2): string {
-  if (bytes === 0) return `0 ${tr("Bytes")}`;
   const k = 1024;
+  if (bytes < k) return tCount(bytes, "{0} byte", "{0} bytes", [formatNumber(bytes)]);
   const dm = decimals < 0 ? 0 : decimals;
-  const sizes = [tr("Bytes"), "KB", "MB", "GB", "TB"];
-  const i = Math.floor(Math.log(bytes) / Math.log(k));
+  const sizes = ["", "KB", "MB", "GB", "TB"];
+  const i = Math.min(Math.floor(Math.log(bytes) / Math.log(k)), sizes.length - 1);
   return formatNumber(bytes / Math.pow(k, i), { maximumFractionDigits: dm, useGrouping: false }) + " " + sizes[i];
 }
 

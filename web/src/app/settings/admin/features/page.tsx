@@ -1127,7 +1127,9 @@ function GuardrailActions() {
         <ActStatus state={probe.ok ? "ok" : "err"}>
           {probe.ok ? "✓" : "✕"} {probe.profile ? `${probe.profile} (${modeLabel(probe.mode)})` : ""}
           {probe.ok ? ` — ${probe.flagged ? tr("flagged") : tr("not flagged")}` : ""}
-          {probe.detail ? ` — ${localizeProbeDetail(probe.detail)}` : ""}
+          {/* A failed test's detail is fleet's own error; a passing one's is
+              the detector's verdict reason, its text, shown as it is. */}
+          {probe.detail ? ` — ${probe.ok ? probe.detail : localizeProbeDetail(probe.detail)}` : ""}
           {probe.latency_ms > 0 ? tr(" ({0} ms)", [probe.latency_ms]) : ""}
         </ActStatus>
       ) : null}

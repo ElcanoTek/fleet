@@ -127,6 +127,13 @@
       ]
     },
     {
+      "message": "{0}: {1}% used, 1 B free",
+      "fields": [
+        "%s",
+        "%.1f"
+      ]
+    },
+    {
       "message": "{0} (fleet-managed) routes /v1 + the fixed API paths to the orchestrator at {1}, header-trust stripped",
       "fields": [
         "%v",

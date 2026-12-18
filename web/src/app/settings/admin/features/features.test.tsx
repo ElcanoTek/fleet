@@ -635,7 +635,8 @@ describe("FeaturesAdminPage reload", () => {
 
 // FU-67 (QA #2102): a mode setting's options and the guardrail test's mode
 // and detail were the server's English values in every language. They read
-// in the interface language; a detail this build does not know stays as sent.
+// in the interface language; a detail this build does not know, and a
+// passing test's (the detector's own reason), stay as sent.
 for (const [language, options, off, failed] of [
   ["es", ["Desactivado", "Observar", "Ocultar", "Bloquear"], "la protección está desactivada o no tiene un detector configurado", "el detector de protección respondió HTTP 503"],
   ["pt", ["Desativado", "Observar", "Ocultar", "Bloquear"], "a proteção está desativada ou não tem um detetor configurado", "o detetor de proteção respondeu HTTP 503"],
@@ -647,6 +648,9 @@ for (const [language, options, off, failed] of [
       { ok: false, mode: "off", profile: "", flagged: false, detail: "guardrail is off or has no configured detector", latency_ms: 0 },
       { ok: false, mode: "block", profile: "prompt-injection", flagged: false, detail: "guardrail detector returned HTTP 503", latency_ms: 3 },
       { ok: false, mode: "observe", profile: "prompt-injection", flagged: false, detail: "detector said: upstream overloaded", latency_ms: 3 },
+      // A passing test's detail is the detector's verdict reason: its text,
+      // shown as sent even when it reads like one of fleet's messages.
+      { ok: true, mode: "observe", profile: "prompt-injection", flagged: true, detail: "guardrail detector returned HTTP 503", latency_ms: 3 },
     ];
     try {
       const { default: Localized } = await import("./page");
@@ -663,6 +667,10 @@ for (const [language, options, off, failed] of [
       await waitFor(() => expect(probe).toHaveTextContent(`prompt-injection (${options[3]}) — ${failed}`));
       fireEvent.click(screen.getByTestId("guardrail-probe-run"));
       await waitFor(() => expect(probe).toHaveTextContent(`prompt-injection (${options[1]}) — detector said: upstream overloaded`));
+      fireEvent.click(screen.getByTestId("guardrail-probe-run"));
+      await waitFor(() => expect(probe).toHaveTextContent(/✓/));
+      expect(probe).toHaveTextContent("— guardrail detector returned HTTP 503");
+      expect(probe).not.toHaveTextContent(failed);
     } finally {
       cleanup();
       window.history.replaceState(null, "", "/");

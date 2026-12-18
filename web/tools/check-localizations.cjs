@@ -601,30 +601,86 @@ function countedNouns(source) {
 // PLURAL_ADJECTIVES. A preposition or an article after the placeholder
 // ("{0} en caché", "{0} de {1}") is not one. In a part of a whole ("{0} de
 // {1} seleccionados", "{0}/{1} completados") the word agrees with the part,
-// the first amount.
-const PART_OF = /\{(\d+)\}[^\S\n]*(?:\/|(?:de|of)(?:[^\S\n]+(?:los|las|estos|estas))?|dos|das|destes|destas)[^\S\n]*$/u;
-const PLURAL_ADJECTIVES = new Set([
-  "disponibles", "libres", "restantes", "pendientes", "totales", "nuevos", "nuevas", "activos", "activas",
-  "disponíveis", "livres", "pendentes", "totais", "novos", "novas", "ativos", "ativas",
+// the first amount. With literalOne it also reads a written 1 ("1 B
+// usados"), for a one-form's translation, where the amount is that 1.
+const AMOUNT_AT = String.raw`(?:\{(\d+)\}|(?<![\p{L}\p{N}.,{])(1))`;
+// A unit's symbol ("{0} MB usados", "1 GiB libre") or a "de" phrase ("{0} de
+// intercambio usados") between the amount and its word belongs to the
+// amount.
+const AMOUNT_WORD = new RegExp(String.raw`${AMOUNT_AT}(?:[^\S\n]+(?:[KMGTP]i?B|kB|B)\b)?(?:[^\S\n]+(?:de|do|da)[^\S\n]+\p{L}+)?[^\S\n]+(\p{L}+)`, "gu");
+const PART_OF = new RegExp(String.raw`${AMOUNT_AT}[^\S\n]*(?:\/|(?:de|of)(?:[^\S\n]+(?:los|las|estos|estas))?|dos|das|destes|destas)[^\S\n]*$`, "u");
+// Each plural adjective, with its singular (FU-70's inventory check reads
+// the singular after a server amount).
+const AMOUNT_ADJECTIVES = new Map([
+  ["disponibles", "disponible"], ["libres", "libre"], ["restantes", "restante"], ["pendientes", "pendiente"], ["totales", "total"],
+  ["nuevos", "nuevo"], ["nuevas", "nueva"], ["activos", "activo"], ["activas", "activa"], ["inactivos", "inactivo"], ["inactivas", "inactiva"],
+  ["visibles", "visible"], ["recurrentes", "recurrente"], ["anteriores", "anterior"],
+  ["disponíveis", "disponível"], ["indisponíveis", "indisponível"], ["livres", "livre"], ["pendentes", "pendente"], ["totais", "total"],
+  ["novos", "novo"], ["novas", "nova"], ["ativos", "ativo"], ["ativas", "ativa"], ["inativos", "inativo"], ["inativas", "inativa"],
+  ["visíveis", "visível"], ["recorrentes", "recorrente"],
 ]);
-const PLURAL_PARTICIPLE = /^(?:\p{L}+(?:ad|id|íd)[oa]s|(?:puest|hech|abiert|escrit|vist|vuelt|dich|cubiert|rot|abert|feit|post|dit|pag|ganh|gast)[oa]s)$/u;
-function agreeingAmounts(source) {
+const PLURAL_ADJECTIVES = new Set(AMOUNT_ADJECTIVES.keys());
+const SINGULAR_ADJECTIVES = new Set(AMOUNT_ADJECTIVES.values());
+const PARTICIPLE_STEM = String.raw`(?:\p{L}+(?:ad|id|íd)|puest|hech|abiert|escrit|vist|vuelt|dich|cubiert|rot|abert|feit|post|dit|pag|ganh|gast)`;
+const PLURAL_PARTICIPLE = new RegExp(String.raw`^${PARTICIPLE_STEM}[oa]s$`, "u");
+const SINGULAR_PARTICIPLE = new RegExp(String.raw`^${PARTICIPLE_STEM}[oa]$`, "u");
+// amountsIn: each amount in one translation with the word after it, and
+// whether that word agrees in the plural or the singular. index is the
+// placeholder's number, or null for a written 1.
+function amountsIn(value, language, literalOne = false) {
+  const found = [];
+  for (const m of value.matchAll(AMOUNT_WORD)) {
+    if (m[2] !== undefined && !literalOne) continue;
+    const word = m[3].toLocaleLowerCase(language);
+    const plural = PLURAL_PARTICIPLE.test(word) || PLURAL_ADJECTIVES.has(word);
+    if (!plural && !SINGULAR_PARTICIPLE.test(word) && !SINGULAR_ADJECTIVES.has(word)) continue;
+    let index = m[1] === undefined ? null : Number(m[1]);
+    for (let before = value.slice(0, m.index), part; (part = PART_OF.exec(before)); before = before.slice(0, part.index)) {
+      if (part[2] !== undefined && !literalOne) break;
+      index = part[1] === undefined ? null : Number(part[1]);
+    }
+    found.push({ index, language, word, value, plural });
+  }
+  return found;
+}
+function agreeingAmounts(source, literalOne = false) {
   const found = [];
   for (const [language, catalog] of catalogs) {
     const value = catalog[source];
     if (typeof value !== "string") continue;
-    // A unit's symbol ("{0} MB usados") or a "de" phrase ("{0} de
-    // intercambio usados") between the amount and its word belongs to the
-    // amount.
-    for (const m of value.matchAll(/\{(\d+)\}(?:[^\S\n]+[KMGT]?B\b)?(?:[^\S\n]+(?:de|do|da)[^\S\n]+\p{L}+)?[^\S\n]+(\p{L}+)/gu)) {
-      const word = m[2].toLocaleLowerCase(language);
-      if (!PLURAL_PARTICIPLE.test(word) && !PLURAL_ADJECTIVES.has(word)) continue;
-      let index = Number(m[1]);
-      for (let before = value.slice(0, m.index), part; (part = PART_OF.exec(before)); before = before.slice(0, part.index)) index = Number(part[1]);
-      found.push({ index, language, word, value });
-    }
+    found.push(...amountsIn(value, language, literalOne).filter((amount) => amount.plural));
   }
   return found;
+}
+// The server's messages (backend-messages.json, server-display-messages.json)
+// write an amount of 1 as a message of its own, with the literal 1, as they
+// do a count ("…, 1 B free" beside "…, %s free"), so a template's amount is
+// never a bare 1: the word that agrees with it is plural, and a written 1's
+// is singular. The inventory says only how a value is formatted, not where
+// it comes from, so this reads the amounts the English names: a placeholder
+// right before "used", "free", "available", … Whether a %d amount can be 1
+// is the Go side's to say (a constant cap, "{0} pending" of 20, cannot).
+const SERVER_AMOUNT = /\{(\d+)\}[^\S\n]+(?:used|free|available|remaining|left|pending|billed|included|selected|active|inactive|total)\b/gu;
+function serverAmounts() {
+  for (const file of ["backend-messages.json", "server-display-messages.json"]) {
+    const errors = JSON.parse(fs.readFileSync(path.join(root, "src/app/lib/i18n", file), "utf8"));
+    for (const source of [...errors.exact, ...errors.formatted.map((entry) => entry.message)]) {
+      const named = new Set([...source.matchAll(SERVER_AMOUNT)].map((m) => Number(m[1])));
+      const one = /(?<![\p{L}\p{N}.,{])1[^\S\n]+(?:[KMGTP]i?B|kB|B)?[^\S\n]*(?:used|free|available|remaining|left|pending|billed|included|selected|active|inactive|total)\b/u.test(source);
+      if (named.size === 0 && !one) continue;
+      for (const [language, catalog] of catalogs) {
+        const value = catalog[source];
+        if (typeof value !== "string") continue;
+        for (const amount of amountsIn(value, language, true)) {
+          if (amount.index === null && one && amount.plural) {
+            failures.push(`${language}: server message ${JSON.stringify(source)} is ${JSON.stringify(value)}, whose "${amount.word}" agrees with 1 in the plural; write the singular`);
+          } else if (amount.index !== null && named.has(amount.index) && !amount.plural) {
+            failures.push(`${language}: server message ${JSON.stringify(source)} is ${JSON.stringify(value)}, whose "${amount.word}" after {${amount.index}} is singular; the server writes an amount of 1 as a message of its own (with the literal 1), so this amount is never a bare 1: write the plural`);
+          }
+        }
+      }
+    }
+  }
 }
 // notCount: a value that is plainly not a number: text, an element, a
 // translated phrase, or a name (a team, a person, a project, a model), as a
@@ -1393,9 +1449,10 @@ for (const file of files) {
           }
           // A one-form's translation that still makes a word agree with
           // more than one after n ("{0} B usados" for "1 B used").
-          for (const amount of mismatch ? [] : agreeingAmounts(one.text)) {
-            if (!showsN(values[amount.index])) continue;
-            mismatch = `the one-form ${JSON.stringify(one.text)} is for an amount of 1, but its ${amount.language} ${JSON.stringify(amount.value)} says "${amount.word}" after {${amount.index}}; write the singular`;
+          for (const amount of mismatch ? [] : agreeingAmounts(one.text, true)) {
+            if (amount.index !== null && !showsN(values[amount.index])) continue;
+            const where = amount.index === null ? "1" : `{${amount.index}}`;
+            mismatch = `the one-form ${JSON.stringify(one.text)} is for an amount of 1, but its ${amount.language} ${JSON.stringify(amount.value)} says "${amount.word}" after ${where}; write the singular`;
             break;
           }
           if (mismatch) untranslated(node, mismatch);
@@ -1481,6 +1538,7 @@ for (const file of files) {
   });
 }
 hedgedEntries();
+serverAmounts();
 quoteEntries();
 if (failures.length) {
   process.stderr.write([...new Set(failures)].join("\n") + "\n");

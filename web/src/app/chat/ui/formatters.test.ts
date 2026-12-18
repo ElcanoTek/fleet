@@ -1,7 +1,10 @@
+import { readFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { formatBytes, stripMarkdown } from "./formatters";
 import { formatBytes as formatAdminBytes } from "@/app/settings/admin/lib";
 import { formatBytes as formatLogBytes } from "@/app/orchestrator/logTimeline";
+import { formatFileSize } from "@/app/shared/lib/format";
 
 // Item B3: the project home's chat previews are plain text with no markdown
 // pipeline behind them, so the server's raw last-message snippet reached the
@@ -157,5 +160,38 @@ describe("formatBytes", () => {
         }
       }
     }
+  });
+
+  // formatFileSize writes a size as short as it reads, so 1024 bytes is a
+  // bare "1 KB": it must never fill a message whose one-form a size in bytes
+  // chooses, where "1 KB" would take the plural form ("1 KB usados").
+  it("keeps formatFileSize, which writes a bare 1 KB, out of every one-form chosen by bytes", () => {
+    expect(formatFileSize(1024)).toBe("1 KB");
+    expect(formatFileSize(1)).toBe("1 byte");
+    expect(formatFileSize(512)).toBe("512 bytes");
+    const root = join(import.meta.dirname ?? __dirname, "../..");
+    const sources = (dir: string): string[] =>
+      readdirSync(dir, { withFileTypes: true }).flatMap((entry) =>
+        entry.isDirectory()
+          ? sources(join(dir, entry.name))
+          : /\.tsx?$/.test(entry.name) && !/\.test\.tsx?$/.test(entry.name) ? [join(dir, entry.name)] : [],
+      );
+    const offenders: string[] = [];
+    let byBytes = 0;
+    for (const file of sources(root)) {
+      const text = readFileSync(file, "utf8");
+      for (const start of [...text.matchAll(/\b(?:tCount|richCount)\(/g)].map((m) => m.index + m[0].length)) {
+        let depth = 1;
+        let end = start;
+        for (; end < text.length && depth > 0; end++) depth += text[end] === "(" ? 1 : text[end] === ")" ? -1 : 0;
+        const call = text.slice(start, end);
+        if (!/"1 [KMGT]?i?B\b/.test(call)) continue;
+        byBytes++;
+        if (call.includes("formatFileSize")) offenders.push(`${file}: ${call.slice(0, 80)}`);
+      }
+    }
+    // The server page, the storage panel and the shared-file meter.
+    expect(byBytes).toBeGreaterThanOrEqual(6);
+    expect(offenders).toEqual([]);
   });
 });

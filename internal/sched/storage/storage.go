@@ -2556,11 +2556,14 @@ func deadLetterParkReason(ctx context.Context, tx *sql.Tx, current *models.Task)
 	return "", true
 }
 
-// parkReason is a recurring task's recurrence_parked_reason. The Operations
-// Center shows it translated: each format is in the browser's message
-// inventory (scripts/check_localizations_test.go reads parkReason's calls), so
-// a reason is worded here and nowhere else, with values (a count, connector
-// names, a prompt's own error) only where its format says.
+// parkReason is a recurring task's recurrence_parked_reason when the
+// scheduler parks it. The Operations Center shows it translated: each format
+// is in the browser's message inventory (scripts/check_localizations_test.go
+// reads parkReason's calls, and lists the EXECUTION REQUIREMENTS errors one
+// quotes), with values (a count, connector names, a prompt's own error) only
+// where its format says. An administrator who pauses a task's schedule
+// (store.AdminPauseRecurringTask, the dead-task sweep) parks it with
+// the reason they typed instead, which shows as typed.
 func parkReason(format string, args ...any) string {
 	return fmt.Sprintf(format, args...)
 }

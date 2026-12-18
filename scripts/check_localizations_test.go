@@ -609,6 +609,10 @@ var verbatimSources = []verbatimSource{
 	{path: "internal/sched/models/budgets.go", funcs: []string{"BudgetCreate.Validate"}, min: 9},
 	// The Operations Center task form: prompt, tags, run-if gate and SLA.
 	{path: "internal/sched/models/prompt_length.go", funcs: []string{"ValidateTaskPromptLength"}, min: 2},
+	// A prompt's EXECUTION REQUIREMENTS line: why a recurring task's schedule
+	// stopped quotes its error ("%v. Every occurrence would dead-letter…"),
+	// which the Operations Center shows translated (parkReason).
+	{path: "internal/sched/models/execution_requirements.go", funcs: []string{"ParseExecutionRequirements", "decodeExecutionRequirements", "validateBlockedWhen"}, min: 15},
 	{path: "internal/sched/models/models.go", funcs: []string{"RunIf.Validate", "NormalizeAndValidateTags", "ValidateSLA"}, min: 9},
 	// Stopping a task that already finished.
 	{path: "internal/sched/storage/storage.go", funcs: []string{"Storage.CancelTaskAtomic"}, min: 2},
