@@ -139,6 +139,10 @@ func (g *modelOutputBoundaryTool) SetProviderOptions(opts fantasy.ProviderOption
 }
 func (g *modelOutputBoundaryTool) Run(ctx context.Context, params fantasy.ToolCall) (fantasy.ToolResponse, error) {
 	ctx = ensureOutputGovernanceState(ctx)
+	// One settle scope for the call, so the passes here and the framing's
+	// inside share one afterRunSettleBudget (settleContext).
+	ctx, closeSettle := withSettleScope(ctx)
+	defer closeSettle()
 	resp, err := g.inner.Run(ctx, params)
 	name := g.info.Name
 	if err != nil {
@@ -374,7 +378,7 @@ func boundModelVisibleToolResponseExact(ctx context.Context, toolName, toolCallI
 	artifactPath := ""
 	if !encodedBinary {
 		var artifactErr error
-		artifactPath, artifactErr = tools.StageModelOutputArtifact(ctx, toolName, toolCallID, format, content)
+		artifactPath, artifactErr = stageModelOutputArtifact(ctx, toolName, toolCallID, format, content)
 		switch {
 		case artifactErr == nil:
 			metrics.RecordToolOutputArtifact("success")
@@ -415,6 +419,20 @@ func boundModelVisibleToolResponseExact(ctx context.Context, toolName, toolCallI
 	metrics.RecordToolOutputTruncation(toolName, format)
 	logging.From(ctx).Info("agentcore: bounded tool output", "tool", env.Tool, "from_bytes", len(content), "to_bytes", len(resp.Content), "limit", limit, "format", format, "binary_suppressed", encodedBinary)
 	return resp
+}
+
+// stageModelOutputArtifact stages content as the call's full-output artifact.
+// The result is kept whether or not its run still runs, so staging runs on
+// settleContext: a call that was running when its run ended keeps its
+// artifact, and its envelope names the file instead of telling the model to
+// re-run the tool. On a live run it is bounded as it always was, by the run
+// (each sandbox file op has its own limit); once the run has ended, by what is
+// left of afterRunSettleBudget. When the run's end poisoned the sandbox it
+// fails at once, and the envelope has no artifact, as for any failed staging.
+func stageModelOutputArtifact(ctx context.Context, toolName, toolCallID, format, content string) (string, error) {
+	sctx, release := settleContext(ctx)
+	defer release()
+	return tools.StageModelOutputArtifact(sctx, toolName, toolCallID, format, content)
 }
 
 func boundedToolName(name string) string {

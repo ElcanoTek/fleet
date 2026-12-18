@@ -570,6 +570,190 @@ func TestRunGovernedToolCallRefusesOnceTheRunHasEnded(t *testing.T) {
 	}
 }
 
+// stoppingHookExecutor runs a hook command that the run's end lands in: the
+// Stop kills it, as it kills a sandbox exec.
+type stoppingHookExecutor struct {
+	stop context.CancelFunc
+	ran  atomic.Int32
+}
+
+func (e *stoppingHookExecutor) RunBash(ctx context.Context, _ string) (string, error) {
+	e.ran.Add(1)
+	e.stop()
+	<-ctx.Done()
+	return "", ctx.Err()
+}
+
+// stoppingPolicy decides as its inner policy does, and the run ends while it
+// decides.
+type stoppingPolicy struct {
+	Policy
+	stop     context.CancelFunc
+	recorded atomic.Int32
+}
+
+func (p *stoppingPolicy) BeforeToolCall(name, id, input string) (bool, string) {
+	defer p.stop()
+	return p.Policy.BeforeToolCall(name, id, input)
+}
+
+func (p *stoppingPolicy) RecordToolResult(name, input, result string, ok bool) {
+	p.recorded.Add(1)
+	p.Policy.RecordToolResult(name, input, result, ok)
+}
+func (p *stoppingPolicy) Unwrap() Policy { return p.Policy }
+
+// stoppingJournal writes an intent the run's end lands in, and records each
+// outcome as outcomeJournal does.
+type stoppingJournal struct {
+	outcomeJournal
+	stop    context.CancelFunc
+	intents atomic.Int32
+}
+
+func (j *stoppingJournal) ToolIntent(context.Context, string, string, string) error {
+	j.intents.Add(1)
+	j.stop()
+	return nil
+}
+
+// TestACallWhoseRunEndsWhileItsGatesRunIsNotRun: the run ends while a gate
+// before the call runs (its pre_tool_use hook, the policy gate, validation or
+// the journal intent). The call is not run: its handler never starts, its
+// result is the not-run refusal, flagged as such, and no post_tool_use hook
+// or policy result record sees it. What the gates it reached saw stays
+// consistent: an admission the policy made is handed back, so an identical
+// send can go out, and an intent already journaled gets the refusal as its
+// outcome, so crash recovery does not read the call as one that may have run.
+func TestACallWhoseRunEndsWhileItsGatesRunIsNotRun(t *testing.T) {
+	type gates struct {
+		hooks    *hookEngine
+		policy   Policy
+		journal  TurnJournal
+		validate func() (string, bool)
+		// check runs after the call, with what the test needs to inspect.
+		check func(t *testing.T)
+	}
+	preHook := func(enforce bool) func(stop context.CancelFunc) gates {
+		return func(stop context.CancelFunc) gates {
+			exec := &stoppingHookExecutor{stop: stop}
+			policy := &spyPolicy{inner: passPolicy{}}
+			journal := &spyJournal{}
+			return gates{
+				hooks: &hookEngine{
+					hooks: []LifecycleHook{
+						{ID: "pre", Event: HookPreToolUse, Matcher: "*", Command: "pre", Enforce: enforce},
+						{ID: "post", Event: HookPostToolUse, Matcher: "*", Command: "post"},
+					},
+					exec: exec,
+					mode: ModeInteractive.String(),
+				},
+				policy:  policy,
+				journal: journal,
+				check: func(t *testing.T) {
+					if n := exec.ran.Load(); n != 1 {
+						t.Errorf("%d hook command(s) ran, want the pre_tool_use hook only", n)
+					}
+					before, recorded := policy.seen()
+					intents, outcomes := journal.seen()
+					if len(before)+len(recorded)+len(intents)+len(outcomes) != 0 {
+						t.Errorf("a call stopped in its pre_tool_use hook reached policy before=%v recorded=%v, journal intents=%v outcomes=%v",
+							before, recorded, intents, outcomes)
+					}
+				},
+			}
+		}
+	}
+	// After admission the call's intent is journaled, and the refusal is
+	// journaled as its outcome on a live context.
+	assertAdmittedNotRun := func(t *testing.T, policy *stoppingPolicy, intents int32, journal *outcomeJournal) {
+		t.Helper()
+		if n := policy.recorded.Load(); n != 0 {
+			t.Errorf("the policy recorded %d result(s) for a call that was not run", n)
+		}
+		// The admission was handed back: an identical send is not refused
+		// as one already running.
+		mustAdmit(t, policy.Policy, "identical send after the not-run one")
+		journal.mu.Lock()
+		outcomes := slices.Clone(journal.outcomes)
+		journal.mu.Unlock()
+		if intents != 1 || len(outcomes) != 1 || outcomes[0].text != NotRunRefusal || !outcomes[0].isErr || outcomes[0].ctxErr != nil {
+			t.Errorf("journal: %d intent(s), outcomes %+v, want one intent and the not-run refusal as its outcome, on a live context", intents, outcomes)
+		}
+	}
+	cases := []struct {
+		name  string
+		gates func(stop context.CancelFunc) gates
+	}{
+		{name: "an advisory pre_tool_use hook", gates: preHook(false)},
+		{name: "an enforce pre_tool_use hook", gates: preHook(true)},
+		{name: "the policy gate", gates: func(stop context.CancelFunc) gates {
+			policy := &stoppingPolicy{Policy: NewInteractivePolicy(0, 0, &stubApprovalSink{returnID: PreApprovedSentinel}, nil), stop: stop}
+			journal := &stoppingJournal{stop: func() {}}
+			return gates{policy: policy, journal: journal, check: func(t *testing.T) {
+				assertAdmittedNotRun(t, policy, journal.intents.Load(), &journal.outcomeJournal)
+			}}
+		}},
+		{name: "validation", gates: func(stop context.CancelFunc) gates {
+			policy := &stoppingPolicy{Policy: NewInteractivePolicy(0, 0, &stubApprovalSink{returnID: PreApprovedSentinel}, nil), stop: func() {}}
+			journal := &stoppingJournal{stop: func() {}}
+			return gates{policy: policy, journal: journal,
+				validate: func() (string, bool) { stop(); return "", true },
+				check: func(t *testing.T) {
+					assertAdmittedNotRun(t, policy, journal.intents.Load(), &journal.outcomeJournal)
+				}}
+		}},
+		{name: "the journal intent", gates: func(stop context.CancelFunc) gates {
+			policy := &stoppingPolicy{Policy: NewInteractivePolicy(0, 0, &stubApprovalSink{returnID: PreApprovedSentinel}, nil), stop: func() {}}
+			journal := &stoppingJournal{stop: stop}
+			return gates{policy: policy, journal: journal, check: func(t *testing.T) {
+				assertAdmittedNotRun(t, policy, journal.intents.Load(), &journal.outcomeJournal)
+			}}
+		}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			ctx, stop := context.WithCancel(context.Background())
+			defer stop()
+			ctx = ensureOutputGovernanceState(ctx)
+			sink := newStreamSink(nil)
+			ctx = withToolTiming(ctx, sink)
+			state := &toolPanicState{phase: panicPhaseToolExecute}
+			ctx = context.WithValue(ctx, toolPanicStateKey{}, state)
+			g := c.gates(stop)
+			var executed atomic.Bool
+			resp, err := runGovernedToolCall(ctx, toolCallFraming{
+				name:     inflightEmailTool,
+				policy:   g.policy,
+				hooks:    g.hooks,
+				journal:  g.journal,
+				validate: g.validate,
+				execute: func(context.Context) toolCallOutcome {
+					executed.Store(true)
+					return toolCallOutcome{resp: fantasy.NewTextResponse(emailAccepted)}
+				},
+			}, fantasy.ToolCall{ID: "call-1", Name: inflightEmailTool, Input: inflightEmailInput})
+			if err != nil {
+				t.Fatalf("err = %v, want the refusal as a result, not a Go error", err)
+			}
+			if executed.Load() {
+				t.Error("the call ran on a run that had ended")
+			}
+			if resp.Content != NotRunRefusal || !resp.IsError {
+				t.Errorf("response = %q (is_err %v), want the not-run refusal", resp.Content, resp.IsError)
+			}
+			sink.onToolResult("call-1", inflightEmailTool, resp.Content, resp.IsError)
+			if entries, _ := sink.snapshot(); len(entries) != 1 || !entries[0].NotRun {
+				t.Errorf("sink entries = %+v, want the result flagged not run", entries)
+			}
+			if !state.notRun {
+				t.Error("the dispatch state was not flagged not run")
+			}
+			g.check(t)
+		})
+	}
+}
+
 // A provider may reuse a call id within a step. Each not-run mark flags one
 // result, and only the refusal itself: a sibling under the same id that ran
 // and failed stays a failure, whichever result is recorded first.

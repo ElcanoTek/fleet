@@ -52,8 +52,24 @@ Neither `pre_tool_use` nor `post_tool_use` fires for a tool call fleet does
 not run because its run had already ended when the call came up (a Stop, a
 time limit, a lost lease, a shutdown, or a scheduled run's own `sleep`): the
 call gets a fixed "Not run" result and nothing else happens. An audit built on
-these hooks sees no event for such a call. See
+these hooks sees no event for such a call. A call whose run ends while its
+`pre_tool_use` hooks run, or after them while fleet's own gates run, is not
+run either and gets the same result, whatever the hooks decided: its
+`pre_tool_use` hooks have already fired (a hook the Stop cut short has its
+`hook.decision` event like any other), and no `post_tool_use` hook fires. See
 [AGENT-RUNTIME.md](AGENT-RUNTIME.md#a-stopped-run-starts-no-more-tool-calls).
+
+A call that was already running when its run ended has run, so its
+`post_tool_use` hooks do fire, each within its own `timeout_seconds` (plus a
+5 s grace), on a context the run's end does not cancel; together with the
+rest of the call's settling they then get 10 s at most. An audit built on
+these hooks sees every call that ran, with one exception: when the Stop
+killed the call's own sandbox command (a `bash` or `run_python` call), the
+sandbox is retired and fleet starts no new one for a run that has ended, so
+the hooks fail at once and their `hook.decision` events read as exec errors.
+Before, their sandbox exec failed at once for every such call, and the
+`hook.decision` event read as a timeout. See
+[AGENT-RUNTIME.md](AGENT-RUNTIME.md#a-call-that-was-running-keeps-its-result).
 
 ## The stdin/stdout contract
 

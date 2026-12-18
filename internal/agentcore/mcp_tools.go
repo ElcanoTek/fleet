@@ -696,7 +696,9 @@ func (g *policyGuardedTool) call(ctx context.Context, name string, params fantas
 // workspace guardrail. The separate model-output boundary then renders and caps
 // the governed response before it can become model context, transcript/SSE data,
 // or policy accounting. The caller's outer panicContainedTool attributes and
-// contains a panic in any configurable pass.
+// contains a panic in any configurable pass. Redaction runs in-process; the
+// guardrail's detector checks the text on settleContext (screenToolOutput), so
+// a call that was running when its run ended is screened like any other.
 func governToolOutput(ctx context.Context, toolName, text string) (string, bool) {
 	if text == "" {
 		return "", false
@@ -905,7 +907,9 @@ func (m *mcpTool) call(ctx context.Context, toolName string, params fantasy.Tool
 	// on its own timeout, callCtx is expired by definition, and a dead context
 	// would fail-close the guardrail (rewriting a timeout into a fake guardrail
 	// block), skip post_tool_use hooks, and abort artifact staging inside
-	// boundModelVisibleToolResponse. callCtx scopes the broker call only.
+	// boundModelVisibleToolResponse. callCtx scopes the broker call only. The
+	// same goes for ctx itself once the run ends while the call is in flight,
+	// so each of those passes runs on settleContext (settle_context.go).
 	if err != nil {
 		setToolPanicPhase(ctx, panicPhaseOutputRedact)
 		// Transport errors are untrusted connector output. Evaluate Error directly

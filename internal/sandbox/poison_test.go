@@ -245,6 +245,44 @@ func TestSandbox_ReplacementFailsClosed(t *testing.T) {
 		}
 	})
 
+	// A call's result is settled (its post_tool_use hooks, the staging of an
+	// over-limit output) on a context detached from the run's cancellation.
+	// When the run's end poisoned the sandbox, that context is live, but the
+	// run it works for is over: no container is started for it.
+	t.Run("the run its caller works for has ended", func(t *testing.T) {
+		old := &poisonableImpl{}
+		builds := 0
+		sb := &Sandbox{mode: ModeContainer, impl: old}
+		sb.setReplace(func(context.Context) (*Sandbox, error) {
+			builds++
+			return &Sandbox{mode: ModeContainer, impl: &poisonableImpl{}}, nil
+		})
+		if err := sb.BindFileOpRoot(ctx, "/workspace/conv"); err != nil {
+			t.Fatalf("BindFileOpRoot: %v", err)
+		}
+		old.poison.Store(true)
+		run, stop := context.WithCancel(ctx)
+		stop()
+		settle := WithRunContext(context.WithoutCancel(run), run)
+		if settle.Err() != nil || !RunEnded(settle) {
+			t.Fatalf("settle context: err=%v run ended=%v, want a live context whose run has ended", settle.Err(), RunEnded(settle))
+		}
+		if _, err := sb.RunBash(settle, BashRequest{Command: "true"}); !errors.Is(err, ErrPoisoned) {
+			t.Errorf("RunBash = %v, want ErrPoisoned", err)
+		}
+		if _, err := sb.RunFileOp(settle, FileOpRequest{Op: FileOpWrite, Path: "/workspace/conv/out.txt", Root: "/workspace/conv"}); !errors.Is(err, ErrPoisoned) {
+			t.Errorf("RunFileOp = %v, want ErrPoisoned", err)
+		}
+		if builds != 0 {
+			t.Errorf("%d replacement(s) started for a run that has ended, want none", builds)
+		}
+		// The same detached context with its run still live does replace.
+		live := WithRunContext(context.WithoutCancel(ctx), ctx)
+		if _, err := sb.RunBash(live, BashRequest{Command: "true"}); err != nil || builds != 1 {
+			t.Errorf("live run: RunBash = %v after %d build(s), want one replacement", err, builds)
+		}
+	})
+
 	t.Run("failed attempts are bounded too", func(t *testing.T) {
 		old := &poisonableImpl{}
 		builds := 0
