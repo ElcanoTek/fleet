@@ -863,19 +863,26 @@ func TestNarrowApproval_ErrorsNeverEchoAHugeValue(t *testing.T) {
 	}
 }
 
-func TestQuoteClientValue(t *testing.T) {
+func TestClipClientValue(t *testing.T) {
 	t.Parallel()
 
-	if got := quoteClientValue("ap-1"); got != `"ap-1"` {
+	if got := clipClientValue("ap-1"); got != "ap-1" {
 		t.Fatalf("short = %s", got)
 	}
 	exact := strings.Repeat("é", maxQuotedClientRunes)
-	if got := quoteClientValue(exact); got != fmt.Sprintf("%q", exact) {
+	if got := clipClientValue(exact); got != exact {
 		t.Fatalf("exactly at the bound = %s, want it whole", got)
 	}
-	got := quoteClientValue(exact + "\nmore")
-	if got != fmt.Sprintf("%q…", exact) {
+	if got := clipClientValue(exact + "\nmore"); got != exact+"…" {
 		t.Fatalf("over the bound = %s, want the first %d characters and an ellipsis", got, maxQuotedClientRunes)
+	}
+	// The ellipsis is inside the quotes, so a reply names one Go-quoted
+	// value that the web UI can quote in the reader's language.
+	if got := quoteClientValue(exact + "\nmore"); got != fmt.Sprintf("%q", exact+"…") {
+		t.Fatalf("quoted over the bound = %s", got)
+	}
+	if got := fmt.Sprintf("approval %q is not in this approval group", clipClientValue(strings.Repeat("a", 5000))); len(got) > 200 || !strings.Contains(got, `"`+strings.Repeat("a", maxQuotedClientRunes)+`…" is not`) {
+		t.Fatalf("a refusal = %.300s (%d bytes), want the value cut, in one pair of quotes", got, len(got))
 	}
 }
 

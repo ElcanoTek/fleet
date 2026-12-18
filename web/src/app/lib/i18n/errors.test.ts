@@ -319,6 +319,34 @@ it("quotes a server message's plain %q value the way the language does", () => {
   // A doctor detail's %q (a unit's state) is quoted the same way.
   expect(localizeServerMessage('fleet.service is "failed"', "es")).toBe("fleet.service está «failed»");
   expect(localizeServerMessage('fleet.service is "failed"', "pt")).toBe("fleet.service está «failed»");
+  // A value that already holds « or » keeps Go's quotes rather than reading
+  // ««x»», and so does one the server writes as key=value, which is code.
+  expect(localizeError('approval "«x»" is not in this approval group', "es")).toBe(
+    'La aprobación "«x»" no pertenece a este grupo de aprobaciones',
+  );
+  expect(localizeError('invalid connector preference: kind="remote" connector_id="gmail"', "pt")).toBe(
+    'preferência de conector inválida: kind="remote" connector_id="gmail"',
+  );
+});
+
+// The approval refusals quote the client's value with %q now (it was quoted
+// by hand and printed with %s, so the catalog field was %s and its value kept
+// Go's quotes): one sentence read «recipients» beside "to".
+it("quotes every value of an approval refusal the same way, a cut one included", () => {
+  expect(
+    localizeError(
+      'this card now narrows "recipients", not "to" (fleet\'s policy changed after it was shown): reload it and decide again',
+      "es",
+    ),
+  ).toBe("Esta tarjeta ahora limita «recipients», no «to» (la política de Fleet cambió después de mostrarse): vuelve a cargarla y decide de nuevo");
+  const cut = `${"a".repeat(80)}…`;
+  expect(localizeError(`approval "${cut}" is not in this approval group`, "pt")).toBe(
+    `A aprovação «${cut}» não pertence a este grupo de aprovações`,
+  );
+  // A group decision names the card, then the narrowing's own refusal.
+  expect(localizeError('approval "ap-1": approved_values names "bob@example.com" more than once\n', "es")).toBe(
+    "Aprobación «ap-1»: approved_values contiene «bob@example.com» más de una vez",
+  );
 });
 
 it("knows a refusal whose reason is a constant passed as a value", () => {

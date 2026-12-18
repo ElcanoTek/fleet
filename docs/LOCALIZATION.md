@@ -315,8 +315,8 @@ the dialog that moves, archives or deletes a chat fills twelve messages
 with the chat's title, and its `"Delete {0}?"` is also the heading of the
 project dialogs, which name a project unquoted. The catalogs are European
 Portuguese today. Brazilian Portuguese quotes with “ ”, so if the catalogs
-move to pt-BR (an open choice from QA #2102), the 149 Portuguese entries
-that write « » change to “ ”, and the check's « » rule
+move to pt-BR (an open choice from QA #2102), every Portuguese entry that
+writes « » changes to “ ”, and the check's « » rule
 (`curlyOutsideGuillemets` in `tools/check-localizations.cjs`) applies to
 Spanish alone. Quote marks glued around a value in code
 (`` `“${title}”` ``, `“{title}”` or `&quot;{title}&quot;` in JSX, `"“" +
@@ -338,9 +338,14 @@ finding, and the check fails on one without a reason or with nothing under
 it. A Go `%q` value arrives in a server message in Go's straight quotes
 (`"big.mov"`). `localizeError` and `localizeServerMessage` quote a plain one
 again in the interface language's marks (`«big.mov»`, as the browser's own
-upload check says it), which covers the 198 server message templates with a
-`%q` value; one with Go's escapes (`"say \"hi\".txt"`), whose escapes show
-what the string holds, a rune and a list stay as the server sent them.
+upload check quotes it), in every server message template with a `%q`
+value. One with Go's escapes (`"say \"hi\".txt"`), whose escapes show what
+the string holds, a rune, a list, a value that holds « or », and one
+written as `key="value"` stay as the server sent them. Only a `%q` field
+is quoted again, so a Go message that names a value a person reads prints
+it with `%q`, not as a string quoted by hand and printed with `%s`: that
+value kept Go's quotes beside the translated ones (an approval refusal read
+«recipients», no "to").
 
 A word that describes a thing, such as a state, a badge, a filter or the
 heading of a list, takes that thing's gender and number in Spanish and

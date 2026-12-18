@@ -638,6 +638,11 @@ const quoteFiles: Record<string, string> = {
     ");",
   ].join("\n"),
   "src/app/refuse/jsx-element.tsx": "export const F = ({ x }: { x: string }) => <p>“<strong>{x}</strong>”</p>;",
+  // Only a direct console.* argument is a log line: a toast inside one shows.
+  "src/app/refuse/console-call.tsx": [
+    "declare function showToast(message: string): string;",
+    "export const i = (x: string) => console.warn(showToast(`“${x}”`));",
+  ].join("\n"),
   // A marker covers one finding: the second one under it is reported.
   "src/app/refuse/marker-one.tsx": [
     "// literal-quote: the ids the CLI reads back as they are",
@@ -665,7 +670,7 @@ const quoteFiles: Record<string, string> = {
     "// literal-quote: a JSON key the server reads as it is",
     "export const g = (key: string) => `\"${key}\": true`;",
     // A developer's log line is never shown on a page.
-    "export const h = (id: string) => console.warn(`no row \"${id}\"`, \"“\" + id + \"”\");",
+    "export const h = (id: string) => console.warn(`no row \"${id}\"`, (\"“\" + id + \"”\"));",
     // The marker sits above the child that shows the value, inside the element.
     "export const H = ({ id }: { id: string }) => (",
     "  <p>",
@@ -695,6 +700,7 @@ describe("check-localizations, quote marks", () => {
       curly("es", "Name ‘{0}’", "Nombre ‘{0}’", "‘ ’"),
       straight("es", 'Run "{0}"', '"{0}"', 'Ejecutar "{0}"'),
       curly("pt", "Reset with “Reset”", "Repor com “Repor”"),
+      `src/app/refuse/console-call.tsx:2: \`“\${x}”\` ${GLUED}`,
       `src/app/refuse/jsx-element.tsx:1: “<strong>{x}</strong>” ${GLUED}`,
       `src/app/refuse/jsx-lines.tsx:4: “{title}” ${GLUED}`,
       `src/app/refuse/jsx-quotes.tsx:1: “{title}” ${GLUED}`,

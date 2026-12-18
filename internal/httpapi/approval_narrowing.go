@@ -174,7 +174,7 @@ func narrowApproval(a *store.Approval, approved []string, shownArg string) (*app
 		return nil, errors.New("narrowed_arg is missing: send the argument the card narrows with the approved values")
 	}
 	if shownArg != arg {
-		return nil, fmt.Errorf("this card now narrows %q, not %s (fleet's policy changed after it was shown): reload it and decide again", arg, quoteClientValue(shownArg))
+		return nil, fmt.Errorf("this card now narrows %q, not %q (fleet's policy changed after it was shown): reload it and decide again", arg, clipClientValue(shownArg))
 	}
 	if len(approved) == 0 {
 		return nil, fmt.Errorf("approved_values is empty: to leave every %s out, decline the action", arg)
@@ -198,10 +198,10 @@ func narrowApproval(a *store.Approval, approved []string, shownArg string) (*app
 			return nil, fmt.Errorf("approved_values item %d is longer than %d characters, so it is not one of the staged %s", i+1, maxNarrowableValueRunes, arg)
 		}
 		if !inStaged[v] {
-			return nil, fmt.Errorf("approved_values names %s, which is not one of the staged %s", quoteClientValue(v), arg)
+			return nil, fmt.Errorf("approved_values names %q, which is not one of the staged %s", clipClientValue(v), arg)
 		}
 		if picked[v] {
-			return nil, fmt.Errorf("approved_values names %s more than once", quoteClientValue(v))
+			return nil, fmt.Errorf("approved_values names %q more than once", clipClientValue(v))
 		}
 		picked[v] = true
 	}
@@ -232,23 +232,33 @@ func narrowApproval(a *store.Approval, approved []string, shownArg string) (*app
 // reply quotes back.
 const maxQuotedClientRunes = 80
 
-// quoteClientValue quotes a client-sent string (an approval id, an approved
-// value, an argument name) for an error reply, cut to maxQuotedClientRunes
-// characters: a request may carry one value of megabytes, and an error must
-// never echo it whole. A cut value is marked with an ellipsis after the
-// closing quote, so it cannot be read as the value itself.
-func quoteClientValue(s string) string {
+// clipClientValue cuts a client-sent string (an approval id, an approved
+// value, an argument name) to maxQuotedClientRunes characters for an error
+// reply: a request may carry one value of megabytes, and an error must never
+// echo it whole. A cut value ends with an ellipsis. The reply prints it with
+// %q, so the value and its ellipsis are one Go-quoted string: the web UI
+// knows the message by its %q field and quotes that value in the reader's
+// language («ap-1» in Spanish and Portuguese, web/src/app/lib/i18n/errors.ts),
+// where a value quoted here and printed with %s kept Go's quotes beside the
+// translated ones.
+func clipClientValue(s string) string {
 	if len(s) <= maxQuotedClientRunes {
-		return fmt.Sprintf("%q", s)
+		return s
 	}
 	n := 0
 	for i := range s {
 		if n == maxQuotedClientRunes {
-			return fmt.Sprintf("%q…", s[:i])
+			return s[:i] + "…"
 		}
 		n++
 	}
-	return fmt.Sprintf("%q", s)
+	return s
+}
+
+// quoteClientValue is clipClientValue's value in Go's quotes, for a list of
+// them (the unknown connectors a project names).
+func quoteClientValue(s string) string {
+	return fmt.Sprintf("%q", clipClientValue(s))
 }
 
 // requestedNarrowing checks a request's approved_values (nil when it names

@@ -56,10 +56,14 @@ const QUOTED = /^(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|`[^`]*`|\[[\s\S]*\])$/;
 // «big.mov» (QA #2102). So a %q capture that is one plain quoted string is
 // quoted again in the interface language's marks. One with an escape (\",
 // \n, \u00a0) keeps Go's form, whose escapes show what the string holds, and
-// so do a rune ('x'), a backquoted string (%#q) and a list.
-const PLAIN_QUOTED = /^"[^"\\]*"$/;
-function requote(field: string, value: string, language: Language): string {
-  return field === "%q" && PLAIN_QUOTED.test(value) ? translate(language, "“{0}”", [value.slice(1, -1)]) : value;
+// so do a rune ('x'), a backquoted string (%#q) and a list; so does a value
+// that holds « or » itself, which would read ««x»», and one the template
+// writes as key=value (kind="remote"), which is code.
+const PLAIN_QUOTED = /^"[^"\\«»]*"$/;
+function requote(field: string, value: string, language: Language, before: string): string {
+  return field === "%q" && !before.endsWith("=") && PLAIN_QUOTED.test(value)
+    ? translate(language, "“{0}”", [value.slice(1, -1)])
+    : value;
 }
 
 // fits is whether value can be what Go printed for field: digits for %d,
@@ -122,7 +126,7 @@ function localizeTrimmed(
     // one token, such as a setting key ("%s: invalid number %q"), or is
     // itself a known message ("%w; choose a workspace model …").
     if (nested && parts[0] === "" && !SINGLE_TOKEN.test(values[0] ?? "") && localized[0] === values[0]) continue;
-    return translate(language, message, localized.map((value, index) => requote(fields[index], value, language)));
+    return translate(language, message, localized.map((value, index) => requote(fields[index], value, language, parts[index])));
   }
   return source;
 }

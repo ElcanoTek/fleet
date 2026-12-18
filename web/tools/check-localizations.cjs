@@ -354,14 +354,19 @@ function gluedQuotes(node) {
   }
   return [];
 }
-// consoleText is whether `node` is, or is inside, an argument of
-// console.*(…): a developer's log line, never shown on a page.
+// consoleText is whether `node` is an argument of console.*(…), directly or
+// through + chains, parentheses and template spans: a developer's log line,
+// never shown on a page. A call in between (console.warn(showToast(…)))
+// shows its own argument, so the climb stops there.
 const consoleText = (node) => {
-  for (let child = node, p = node.parent; p && !ts.isFunctionLike(p) && !ts.isBlock(p) && !ts.isSourceFile(p); child = p, p = p.parent) {
-    if (ts.isCallExpression(p) && p.arguments.includes(child) && ts.isPropertyAccessExpression(p.expression) &&
-      ts.isIdentifier(p.expression.expression) && p.expression.expression.text === "console") return true;
+  let child = node;
+  let p = node.parent;
+  while (p && (plusChain(p) || ts.isParenthesizedExpression(p) || ts.isTemplateSpan(p) || ts.isTemplateExpression(p))) {
+    child = p;
+    p = p.parent;
   }
-  return false;
+  return !!p && ts.isCallExpression(p) && p.arguments.includes(child) && ts.isPropertyAccessExpression(p.expression) &&
+    ts.isIdentifier(p.expression.expression) && p.expression.expression.text === "console";
 };
 const files = [];
 function walk(dir) {
