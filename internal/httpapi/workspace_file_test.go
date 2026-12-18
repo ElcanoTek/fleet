@@ -4,14 +4,17 @@ import (
 	"context"
 	"encoding/json"
 	"io/fs"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/ElcanoTek/fleet/internal/config"
+	"github.com/ElcanoTek/fleet/internal/logging"
 	"github.com/ElcanoTek/fleet/internal/store"
 	"github.com/ElcanoTek/fleet/internal/tools"
 )
@@ -449,8 +452,29 @@ func TestPrivateStashThatCannotBeOpenedCountsAsSwapped(t *testing.T) {
 // both recovered, a participant whose account was removed during their turn
 // loses only their own stashed tree, the transfer's skill purge reaches the
 // owner's stashed copy, and removing the conversation removes its stash and
-// nothing above it. Not parallel: it sets the workspace root.
+// nothing above it.
+//
+// It runs twice: with the stash and the conversation directory on one
+// filesystem, where every move is a rename, and as if they were on two (the
+// Helm chart keeps them on separate claims), where every rename fails with
+// EXDEV and the tree is copied instead. Both must keep the same trees: every
+// symbolic link — relative, absolute, to a directory, dangling — as a link
+// with the same target, and every file and directory with its mode. Not
+// parallel: it sets the workspace root and replaces moveRename.
 func TestPrivateWorkspaceSwapRoundTrip(t *testing.T) {
+	t.Run("one filesystem", func(t *testing.T) { privateWorkspaceSwapRoundTrip(t, false) })
+	t.Run("two filesystems", func(t *testing.T) { privateWorkspaceSwapRoundTrip(t, true) })
+}
+
+func privateWorkspaceSwapRoundTrip(t *testing.T, acrossVolumes bool) {
+	copies := 0
+	if acrossVolumes {
+		moveRename = func(*os.Root, string, *os.Root, string) error {
+			copies++
+			return syscall.EXDEV
+		}
+		t.Cleanup(func() { moveRename = renameBetween })
+	}
 	wsRoot := t.TempDir()
 	t.Setenv("FLEET_WORKSPACE_ROOT", wsRoot)
 	s := memberFixture(t, "owner@x.com", "part@x.com", "other@x.com")
@@ -477,9 +501,17 @@ func TestPrivateWorkspaceSwapRoundTrip(t *testing.T) {
 	must(os.Symlink("a.txt", filepath.Join(wsDir, uploadsDir, "rel-link")))
 	must(os.Symlink("/etc/hostname", filepath.Join(wsDir, uploadsDir, "abs-link")))
 	must(os.Symlink("sub", filepath.Join(wsDir, uploadsDir, "dir-link")))
+	must(os.Symlink("missing.txt", filepath.Join(wsDir, uploadsDir, "gone-rel")))
+	must(os.Symlink("/nonexistent-fleet-test/gone", filepath.Join(wsDir, uploadsDir, "gone-abs")))
+	must(os.Symlink("../a.txt", filepath.Join(wsDir, uploadsDir, "sub", "up")))
+	must(os.Symlink("../no-such-dir/", filepath.Join(wsDir, uploadsDir, "sub", "gone-dir")))
 	must(os.MkdirAll(filepath.Join(wsDir, userSkillsRoot, "s1"), 0o750))
 	must(os.WriteFile(filepath.Join(wsDir, userSkillsRoot, "s1", "SKILL.md"), []byte("skill"), 0o644))
+	must(os.WriteFile(filepath.Join(wsDir, userSkillsRoot, "s1", "run.sh"), []byte("#!/bin/sh\n"), 0o755))
 	must(os.Symlink("../../"+uploadsDir+"/a.txt", filepath.Join(wsDir, userSkillsRoot, "s1", "link")))
+	must(os.Symlink("../../"+uploadsDir+"/sub", filepath.Join(wsDir, userSkillsRoot, "s1", "refs")))
+	must(os.Symlink("../missing-skill", filepath.Join(wsDir, userSkillsRoot, "s1", "gone")))
+	must(os.Symlink("/etc", filepath.Join(wsDir, userSkillsRoot, "abs-dir")))
 	ownerAtt := linkTreeSnapshot(t, filepath.Join(wsDir, uploadsDir))
 	ownerSk := linkTreeSnapshot(t, filepath.Join(wsDir, userSkillsRoot))
 	ownerBack := func(step string) {
@@ -503,9 +535,14 @@ func TestPrivateWorkspaceSwapRoundTrip(t *testing.T) {
 	if got := linkTreeSnapshot(t, filepath.Join(stashDir, "owner", uploadsDir)); got != ownerAtt {
 		t.Fatalf("the stashed owner attachments differ:\n%s\nwant\n%s", got, ownerAtt)
 	}
-	must(os.MkdirAll(filepath.Join(wsDir, uploadsDir), 0o750))
+	if got := linkTreeSnapshot(t, filepath.Join(stashDir, "owner", userSkillsRoot)); got != ownerSk {
+		t.Fatalf("the stashed owner skills differ:\n%s\nwant\n%s", got, ownerSk)
+	}
+	must(os.MkdirAll(filepath.Join(wsDir, uploadsDir, "pdir"), 0o750))
 	must(os.WriteFile(filepath.Join(wsDir, uploadsDir, "p.txt"), []byte("part"), 0o600))
 	must(os.Symlink("p.txt", filepath.Join(wsDir, uploadsDir, "plink")))
+	must(os.Symlink("/nonexistent-fleet-test/p", filepath.Join(wsDir, uploadsDir, "pgone")))
+	must(os.Symlink("..", filepath.Join(wsDir, uploadsDir, "pdir", "back")))
 	must(os.MkdirAll(filepath.Join(wsDir, userSkillsRoot, "ps"), 0o750))
 	partAtt := linkTreeSnapshot(t, filepath.Join(wsDir, uploadsDir))
 
@@ -598,5 +635,63 @@ func TestPrivateWorkspaceSwapRoundTrip(t *testing.T) {
 	}
 	if _, err := os.Stat(base); err != nil {
 		t.Fatalf("the stash base was removed: %v", err)
+	}
+	if acrossVolumes && copies == 0 {
+		t.Fatal("no move went through the copy that replaces a rename across filesystems")
+	}
+}
+
+// The copy that replaces a rename across filesystems does not recreate a
+// FIFO (it holds no data): the FIFO is left out with a warning that names it,
+// and the rest of the tree arrives as it was. Not parallel: it replaces
+// moveRename and the default logger.
+func TestPrivateDirCopyAcrossVolumesLogsWhatItLeavesOut(t *testing.T) {
+	moveRename = func(*os.Root, string, *os.Root, string) error { return syscall.EXDEV }
+	t.Cleanup(func() { moveRename = renameBetween })
+	var logs lockedLogBuf
+	prev := slog.Default()
+	slog.SetDefault(slog.New(logging.NewHandler("json", &logs, slog.LevelDebug)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	srcDir, dstDir := t.TempDir(), t.TempDir()
+	tree := filepath.Join(srcDir, uploadsDir)
+	must(os.MkdirAll(filepath.Join(tree, "sub"), 0o750))
+	must(os.WriteFile(filepath.Join(tree, "sub", "a.txt"), []byte("a"), 0o640))
+	must(os.Symlink("a.txt", filepath.Join(tree, "sub", "link")))
+	pipe := filepath.Join(tree, "sub", "pipe")
+	must(syscall.Mkfifo(pipe, 0o600))
+	var want []string
+	for _, line := range strings.Split(linkTreeSnapshot(t, tree), "\n") {
+		if !strings.HasPrefix(line, filepath.Join("sub", "pipe")+" ") {
+			want = append(want, line)
+		}
+	}
+	src, err := os.OpenRoot(srcDir)
+	must(err)
+	defer src.Close()
+	dst, err := os.OpenRoot(dstDir)
+	must(err)
+	defer dst.Close()
+
+	must(movePrivateDirIfPresent(src, uploadsDir, dst, uploadsDir))
+	if got := linkTreeSnapshot(t, filepath.Join(dstDir, uploadsDir)); got != strings.Join(want, "\n") {
+		t.Fatalf("the copied tree differs:\n%s\nwant\n%s", got, strings.Join(want, "\n"))
+	}
+	if _, err := os.Lstat(tree); !os.IsNotExist(err) {
+		t.Fatalf("the source tree was kept after the move: %v", err)
+	}
+	warned := false
+	for _, rec := range logs.records(t) {
+		if p, _ := rec["path"].(string); rec["level"] == "WARN" && strings.HasSuffix(p, filepath.Join(uploadsDir, "sub", "pipe")) {
+			warned = true
+		}
+	}
+	if !warned {
+		t.Fatalf("leaving out the FIFO was not logged as a warning naming it: %v", logs.records(t))
 	}
 }

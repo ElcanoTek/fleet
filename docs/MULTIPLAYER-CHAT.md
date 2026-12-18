@@ -62,6 +62,25 @@ When an allowed participant submits `POST /chat` on a multiplayer conversation:
     participant's `user-skills/` directory is removed, their `attachments/` are
     moved back to their per-participant stash, and the owner's `attachments/`
     and `user-skills/` are restored.
+  - Each of those moves is a rename. When the stash and the workspace are on
+    different filesystems (the Helm chart keeps them on separate claims), the
+    rename fails and the tree is copied and then removed. The copy keeps
+    what the rename keeps (`copyDirBetween`):
+    - every symbolic link stays a link with the same target, whether it is
+      relative, absolute, to a directory or dangling; it is read and
+      recreated, never followed;
+    - files and directories keep their permission bits.
+
+    It does not keep everything:
+    - a hard link arrives as a separate file with the same content;
+    - modification times are not kept;
+    - a FIFO, socket or device node holds no data and is left out, with a
+      warning in the server log that names it.
+
+    The copy used to leave out every symbolic link inside `attachments/` and
+    `user-skills/` and reset modes to 0644 for files and 0755 for
+    directories, so on such an install each participant swap lost the links.
+    Fixed in December 2026 (follow-up to the #2102 QA round).
   - Approved actions read the workspace under the same isolation, for the
     person who approved it: an approved bash command and the reads of an
     approved call's workspace-file references (`takeApprovalSandbox`), and the

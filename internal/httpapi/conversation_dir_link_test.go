@@ -53,8 +53,8 @@ func linkOutsideTree(t *testing.T) string {
 	return dir
 }
 
-// linkTreeSnapshot lists every entry under dir with its mode and a content
-// hash for regular files.
+// linkTreeSnapshot lists every entry under dir with its mode, the target of
+// each symbolic link and a content hash for regular files.
 func linkTreeSnapshot(t *testing.T, dir string) string {
 	t.Helper()
 	var out []string
@@ -68,6 +68,13 @@ func linkTreeSnapshot(t *testing.T, dir string) string {
 		}
 		rel, _ := filepath.Rel(dir, p)
 		entry := rel + " " + info.Mode().String()
+		if info.Mode()&fs.ModeSymlink != 0 {
+			target, rerr := os.Readlink(p)
+			if rerr != nil {
+				return rerr
+			}
+			entry += " -> " + target
+		}
 		if info.Mode().IsRegular() {
 			b, rerr := os.ReadFile(p)
 			if rerr != nil {

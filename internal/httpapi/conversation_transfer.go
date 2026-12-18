@@ -279,7 +279,8 @@ func openRealSubdir(parent *os.Root, name string) (*os.Root, error) {
 // inside dst, which must not exist; both are directories the caller opened,
 // and both names are single path components. A rename is tried first; when it
 // fails (EXDEV, when the two are on different filesystems) the entry is copied
-// beside dstName (copyEntryBetween, no link followed), renamed into place
+// beside dstName with what the rename would have kept (copyEntryBetween: a
+// symbolic link as the same link, no link followed), renamed into place
 // there, and only then removed from src, so dstName never holds a partial
 // copy.
 func moveAcrossVolumes(src *os.Root, srcName string, dst *os.Root, dstName string) error {
@@ -298,10 +299,6 @@ func moveAcrossVolumes(src *os.Root, srcName string, dst *os.Root, dstName strin
 	}
 	return src.RemoveAll(srcName)
 }
-
-// moveRename is the rename moveAcrossVolumes tries first (renameBetween); a
-// test replaces it to run the copy that follows a rename across filesystems.
-var moveRename = renameBetween
 
 // recoverWorkspaceForTransfer finishes a participant workspace swap that a
 // crashed process left behind (recoverInterruptedParticipantWorkspace), under

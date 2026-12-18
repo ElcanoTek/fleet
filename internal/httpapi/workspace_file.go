@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log/slog"
 	"mime"
 	"net/http"
 	"os"
@@ -19,6 +20,7 @@ import (
 
 	"github.com/ElcanoTek/fleet/internal/accountdelete"
 	"github.com/ElcanoTek/fleet/internal/pgtext"
+	"github.com/ElcanoTek/fleet/internal/safe"
 	"github.com/ElcanoTek/fleet/internal/store"
 	"github.com/ElcanoTek/fleet/internal/tools"
 )
@@ -981,8 +983,10 @@ func openStashDirIfPresent(stash *os.Root, name string) (*os.Root, error) {
 // the conversation side without following a symbolic link — so the move can
 // land nowhere else. A non-directory at srcName (a file, or a symbolic link
 // the sandbox planted) is removed, never followed or moved. Across
-// filesystems the tree is copied (no link followed) and then renamed into
-// place.
+// filesystems (the Helm chart keeps the stash and the workspace on separate
+// claims) the tree is copied with what a rename would have kept, symbolic
+// links included and none of them followed (copyDirBetween), and then
+// renamed into place.
 func movePrivateDirIfPresent(src *os.Root, srcName string, dst *os.Root, dstName string) error {
 	info, err := src.Lstat(srcName)
 	if err != nil {
@@ -997,7 +1001,7 @@ func movePrivateDirIfPresent(src *os.Root, srcName string, dst *os.Root, dstName
 	if err := dst.RemoveAll(dstName); err != nil {
 		return err
 	}
-	if err := renameBetween(src, srcName, dst, dstName); err == nil {
+	if err := moveRename(src, srcName, dst, dstName); err == nil {
 		return nil
 	}
 	tmpDst := dstName + ".tmp"
@@ -1029,9 +1033,38 @@ func renameBetween(src *os.Root, srcName string, dst *os.Root, dstName string) e
 	return unix.Renameat(int(sf.Fd()), srcName, int(df.Fd()), dstName)
 }
 
-// copyEntryBetween copies srcName inside src — a regular file or a directory
-// tree — to dstName inside dst (copyFileBetween, copyDirBetween). Anything
-// else, a symbolic link included, is refused rather than followed.
+// moveRename is the rename movePrivateDirIfPresent and moveAcrossVolumes try
+// first (renameBetween); a test replaces it to run the copy that follows a
+// rename across filesystems.
+var moveRename = renameBetween
+
+// The copy that stands in for a rename across filesystems (copyEntryBetween,
+// copyDirBetween) keeps what the rename would have kept, so a private tree
+// is the same whether or not the stash and the workspace share a volume:
+//
+//   - A symbolic link is recreated as a link with the same target text
+//     (copyLinkBetween). It is read and made, never followed, and its target
+//     is not judged: a rename would have kept it whatever it names, and every
+//     host-side reader of the workspace or the stash follows a link only
+//     while it stays inside the directory that reader opened
+//     (tools.WorkspaceDir.Resolve, tools.OpenNoFollow).
+//   - Files and directories keep their permission bits. They are set once
+//     the entry is written, so the umask cannot narrow them and a read-only
+//     directory is still filled; setuid, setgid and sticky bits are not
+//     carried over. The copy is owned by the server's uid, which is the
+//     sandbox's own (podman's keep-id mapping, the chart's runAsUser), so
+//     the sandbox can use it as it could the original.
+//   - A hard link arrives as a file of its own with the same content: a hard
+//     link cannot span two filesystems.
+//   - Modification times are not kept.
+//
+// A FIFO, socket or device node holds no data and is not recreated:
+// copyEntryBetween refuses one, and copyDirBetween leaves it out of the tree
+// with a warning that names it.
+
+// copyEntryBetween copies srcName inside src — a regular file, a directory
+// tree or a symbolic link — to dstName inside dst (copyFileBetween,
+// copyDirBetween, copyLinkBetween). Anything else is refused.
 func copyEntryBetween(src *os.Root, srcName string, dst *os.Root, dstName string) error {
 	info, err := src.Lstat(srcName)
 	if err != nil {
@@ -1042,22 +1075,36 @@ func copyEntryBetween(src *os.Root, srcName string, dst *os.Root, dstName string
 		return copyDirBetween(src, srcName, dst, dstName)
 	case info.Mode().IsRegular():
 		return copyFileBetween(src, srcName, dst, dstName)
+	case info.Mode()&fs.ModeSymlink != 0:
+		return copyLinkBetween(src, srcName, dst, dstName)
 	default:
 		return &fs.PathError{Op: "copy", Path: srcName, Err: tools.ErrNotRegularFile}
 	}
 }
 
+// copyLinkBetween recreates the symbolic link srcName inside src as dstName
+// inside dst, with the same target text. The link is read (readlinkat) and
+// made (symlinkat) without being followed. dstName must not exist: symlinkat
+// refuses any entry already there.
+func copyLinkBetween(src *os.Root, srcName string, dst *os.Root, dstName string) error {
+	target, err := src.Readlink(srcName)
+	if err != nil {
+		return err
+	}
+	return dst.Symlink(target, dstName)
+}
+
 // copyFileBetween copies the regular file srcName inside src to a new file
-// dstName inside dst (0o644, the sandbox uid must read it), opening the
-// source with no link followed. dstName must not exist: it is created with
-// O_EXCL, which refuses any entry already there, a symbolic link included.
+// dstName inside dst with the source's permission bits, opening the source
+// with no link followed. dstName must not exist: it is created with O_EXCL,
+// which refuses any entry already there, a symbolic link included.
 func copyFileBetween(src *os.Root, srcName string, dst *os.Root, dstName string) error {
-	in, _, err := tools.OpenNoFollow(src, srcName)
+	in, info, err := tools.OpenNoFollow(src, srcName)
 	if err != nil {
 		return err
 	}
 	defer in.Close()
-	out, err := dst.OpenFile(dstName, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	out, err := dst.OpenFile(dstName, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return err
 	}
@@ -1065,25 +1112,33 @@ func copyFileBetween(src *os.Root, srcName string, dst *os.Root, dstName string)
 		_ = out.Close()
 		return err
 	}
+	if err := out.Chmod(info.Mode().Perm()); err != nil {
+		_ = out.Close()
+		return err
+	}
 	return out.Close()
 }
 
 // copyDirBetween copies the tree srcName inside src to a new directory
-// dstName inside dst: directories 0o755 and regular files 0o644 (the sandbox
-// uid must read them). dstName must not exist: it is created with Mkdir,
-// which refuses any entry already there, a symbolic link included, and the
-// copy is written through that new directory, opened without following a
-// link. Symbolic links and special files in the source are skipped, each
-// source directory is opened through its parent with no link followed
-// (tools.WalkNoFollow, which also walks names that are not UTF-8), and each
-// file is opened with no link followed.
+// dstName inside dst: directories and regular files with their permission
+// bits, symbolic links as links with the same target (copyLinkBetween).
+// dstName must not exist: it is created with Mkdir, which refuses any entry
+// already there, a symbolic link included, and the copy is written through
+// that new directory, opened without following a link. Each source directory
+// is opened through its parent with no link followed (tools.WalkNoFollow,
+// which also walks names that are not UTF-8), and each file is opened with no
+// link followed. A FIFO, socket or device node is left out with a warning.
 func copyDirBetween(src *os.Root, srcName string, dst *os.Root, dstName string) error {
 	from, err := tools.OpenSubdirNoFollow(src, srcName)
 	if err != nil {
 		return err
 	}
 	defer from.Close()
-	if err := dst.Mkdir(dstName, 0o755); err != nil {
+	top, err := from.Stat(".")
+	if err != nil {
+		return err
+	}
+	if err := dst.Mkdir(dstName, 0o700); err != nil {
 		return err
 	}
 	to, err := tools.OpenSubdirNoFollow(dst, dstName)
@@ -1091,16 +1146,43 @@ func copyDirBetween(src *os.Root, srcName string, dst *os.Root, dstName string) 
 		return err
 	}
 	defer to.Close()
-	return tools.WalkNoFollow(from, func(rel string, d fs.DirEntry, parent *os.Root, err error) error {
+	type dirPerm struct {
+		rel  string
+		perm fs.FileMode
+	}
+	dirs := []dirPerm{{".", top.Mode().Perm()}}
+	err = tools.WalkNoFollow(from, func(rel string, d fs.DirEntry, parent *os.Root, err error) error {
 		if err != nil {
 			return err // a directory that cannot be copied fails the move; nothing is dropped
 		}
-		if d.IsDir() {
-			return to.Mkdir(rel, 0o755)
-		}
-		if !d.Type().IsRegular() {
+		switch {
+		case d.IsDir():
+			info, err := parent.Lstat(d.Name())
+			if err != nil {
+				return err
+			}
+			dirs = append(dirs, dirPerm{rel, info.Mode().Perm()})
+			return to.Mkdir(rel, 0o700)
+		case d.Type().IsRegular():
+			return copyFileBetween(parent, d.Name(), to, rel)
+		case d.Type()&fs.ModeSymlink != 0:
+			return copyLinkBetween(parent, d.Name(), to, rel)
+		default:
+			slog.Warn("workspace: a FIFO, socket or device node was left out of a private directory copied across filesystems",
+				"path", safe.LogSafe(filepath.Join(from.Name(), rel)), "type", d.Type().String())
 			return nil
 		}
-		return copyFileBetween(parent, d.Name(), to, rel)
 	})
+	if err != nil {
+		return err
+	}
+	// Each directory gets its bits once everything in it is written, the
+	// deepest first: one made read-only or unsearchable earlier would refuse
+	// what is still to be written below it.
+	for i := len(dirs) - 1; i >= 0; i-- {
+		if err := to.Chmod(dirs[i].rel, dirs[i].perm); err != nil {
+			return err
+		}
+	}
+	return nil
 }

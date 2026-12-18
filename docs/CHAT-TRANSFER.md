@@ -100,7 +100,16 @@ client that has gone away does not skip it) the handler:
   out of the participant stash and into the workspace, where an owner's
   attachments live, so links from their earlier turns keep resolving. The
   two can be on different volumes (they are in the Helm chart), so an entry
-  that cannot be renamed across is copied and then removed. The conversation
+  that cannot be renamed across is copied and then removed. The copy keeps
+  what the rename would have kept, as the participant swap's copy does
+  ([MULTIPLAYER-CHAT.md](MULTIPLAYER-CHAT.md)): a symbolic link, on its own
+  or inside a directory, arrives as a link with the same target and is never
+  followed, and files and directories keep their permission bits. A FIFO,
+  socket or device node is not moved on its own: it stays in the participant
+  stash, and the transfer logs that it could not be moved. Inside a
+  directory, one is left out, with a warning in the log. A symbolic link
+  used to be refused and left in the stash, and links inside a directory
+  were dropped. Fixed in December 2026. The conversation
   directory is opened without following a symbolic link and every rename or
   copy goes through the opened directories. A symbolic link at
   `attachments/` holds no attachment data and is replaced with a real
