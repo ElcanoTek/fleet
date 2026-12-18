@@ -21,7 +21,11 @@ self.addEventListener("activate", (event) => {
 // notifications received after every tab has closed. No API response is cached.
 const LANGUAGE_CACHE = "fleet-display-language";
 const LANGUAGE_URL = "/__fleet_display_language";
-const supportedLanguage = (value) => ["en", "es", "pt", "de", "fr", "it", "hi", "bn", "uk", "zh", "ja", "ko"].includes(value) ? value : null;
+const supportedLanguage = (value) => {
+  const raw = typeof value === "string" ? value.trim().toLowerCase().split(/[-_]/)[0] : "";
+  const base = raw === "iw" ? "he" : raw;
+  return ["en", "es", "pt", "de", "fr", "it", "hi", "bn", "uk", "zh", "ja", "ko", "ru", "ar", "he"].includes(base) ? base : null;
+};
 let displayLanguage;
 self.addEventListener("message", (event) => {
   if (event.origin !== self.location.origin) return;
@@ -44,7 +48,14 @@ async function notificationLanguage() {
     const saved = await cache.match(LANGUAGE_URL);
     displayLanguage = supportedLanguage(await saved?.text());
   } catch { /* Fall back to the browser when storage is unavailable. */ }
-  return displayLanguage || supportedLanguage(self.navigator?.language?.split(/[-_]/)[0]) || "en";
+  if (displayLanguage) return displayLanguage;
+  if (Array.isArray(self.navigator?.languages)) {
+    for (const candidate of self.navigator.languages) {
+      const matched = supportedLanguage(candidate);
+      if (matched) return matched;
+    }
+  }
+  return supportedLanguage(self.navigator?.language) || "en";
 }
 
 // These are the fixed prefixes emitted by internal/webpush. The suffix can
@@ -181,6 +192,42 @@ const notificationPrefixes = {
     "✗ Not applied: ": "✗ 적용되지 않음: ",
     "✓ Done: ": "✓ 완료: ",
     "⏸ Waiting for you: the chat did not continue on its own": "⏸ 응답 대기 중: 채팅이 자동으로 계속되지 않았습니다",
+  },
+  ru: {
+    "✓ Task complete: ": "✓ Задача выполнена: ",
+    "✗ Task failed: ": "✗ Ошибка задачи: ",
+    "⚠ Blocked: ": "⚠ Заблокировано: ",
+    "⚠ Budget alert: ": "⚠ Предупреждение о бюджете: ",
+    "✎ Progress note: ": "✎ Заметка о ходе работы: ",
+    "⏸ Waiting for your answer: ": "⏸ Ожидание вашего ответа: ",
+    "⚠ Approval needed: ": "⚠ Требуется подтверждение: ",
+    "✗ Not applied: ": "✗ Не применено: ",
+    "✓ Done: ": "✓ Готово: ",
+    "⏸ Waiting for you: the chat did not continue on its own": "⏸ Ожидание ответа: чат не продолжился автоматически",
+  },
+  ar: {
+    "✓ Task complete: ": "✓ اكتملت المهمة: ",
+    "✗ Task failed: ": "✗ فشلت المهمة: ",
+    "⚠ Blocked: ": "⚠ محجوب: ",
+    "⚠ Budget alert: ": "⚠ تنبيه الميزانية: ",
+    "✎ Progress note: ": "✎ ملاحظة التقدم: ",
+    "⏸ Waiting for your answer: ": "⏸ بانتظار إجابتك: ",
+    "⚠ Approval needed: ": "⚠ يلزم الاعتماد: ",
+    "✗ Not applied: ": "✗ لم يُطبَّق: ",
+    "✓ Done: ": "✓ تم: ",
+    "⏸ Waiting for you: the chat did not continue on its own": "⏸ بانتظارك: لم تستمر المحادثة تلقائياً",
+  },
+  he: {
+    "✓ Task complete: ": "✓ המשימה הושלמה: ",
+    "✗ Task failed: ": "✗ המשימה נכשלה: ",
+    "⚠ Blocked: ": "⚠ חסום: ",
+    "⚠ Budget alert: ": "⚠ התראת תקציב: ",
+    "✎ Progress note: ": "✎ הערת התקדמות: ",
+    "⏸ Waiting for your answer: ": "⏸ ממתין לתשובתך: ",
+    "⚠ Approval needed: ": "⚠ נדרש אישור: ",
+    "✗ Not applied: ": "✗ לא הוחל: ",
+    "✓ Done: ": "✓ בוצע: ",
+    "⏸ Waiting for you: the chat did not continue on its own": "⏸ ממתין לך: הצ׳אט לא המשיך אוטומטית",
   },
 };
 

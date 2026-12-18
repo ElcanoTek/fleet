@@ -13,14 +13,14 @@ const ORIGIN = "https://fleet.example.com";
 
 type Listener = (event: unknown) => void;
 
-function loadWorker(language = "en", saved?: string, denyStorage = false) {
+function loadWorker(language = "en", saved?: string, denyStorage = false, languages?: string[]) {
   const listeners: Record<string, Listener> = {};
   // Each call returns its own promise, so the test can check that exactly
   // that promise was handed to event.waitUntil.
   const showNotification = vi.fn(() => Promise.resolve());
   const scope = {
     location: new URL(`${ORIGIN}/sw.js`),
-    navigator: { language },
+    navigator: { language, ...(languages ? { languages } : {}) },
     caches: {
       open: vi.fn(async () => {
         if (denyStorage) throw new Error("Storage denied");
@@ -84,6 +84,15 @@ describe("sw.js push", () => {
     expect(waitUntil).not.toHaveBeenCalled();
     const [title] = await push({ json: () => ({ title: "✓ Done: Save" }) }, worker);
     expect(title).toBe("✓ Concluído: Save");
+  });
+
+  it("walks navigator.languages and supports ru, ar, he, and legacy iw", async () => {
+    const [ruTitle] = await push({ json: () => ({ title: "✓ Done: report" }) }, loadWorker("pl-PL", undefined, true, ["pl-PL", "ru-RU"]));
+    expect(ruTitle).toBe("✓ Готово: report");
+    const [arTitle] = await push({ json: () => ({ title: "✓ Done: report" }) }, loadWorker("ar-SA", undefined, true));
+    expect(arTitle).toBe("✓ تم: report");
+    const [heTitle] = await push({ json: () => ({ title: "✓ Done: report" }) }, loadWorker("iw-IL", undefined, true));
+    expect(heTitle).toBe("✓ בוצע: report");
   });
 
   it.each(["https://untrusted.example", "https://fleet.example.com.untrusted.example", "null", "", undefined])(

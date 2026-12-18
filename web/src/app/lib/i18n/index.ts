@@ -9,9 +9,12 @@ import uk from "./uk.json";
 import zh from "./zh.json";
 import ja from "./ja.json";
 import ko from "./ko.json";
+import ru from "./ru.json";
+import ar from "./ar.json";
+import he from "./he.json";
 import { readPref, writePref } from "@/app/shared/lib/storage";
 
-export type Language = "en" | "es" | "pt" | "de" | "fr" | "it" | "hi" | "bn" | "uk" | "zh" | "ja" | "ko";
+export type Language = "en" | "es" | "pt" | "de" | "fr" | "it" | "hi" | "bn" | "uk" | "zh" | "ja" | "ko" | "ru" | "ar" | "he";
 export const LANGUAGE_KEY = "elcano.language";
 export const LANGUAGE_COOKIE = "elcano_language";
 export const LANGUAGES: readonly { value: Language; label: string }[] = [
@@ -27,13 +30,37 @@ export const LANGUAGES: readonly { value: Language; label: string }[] = [
   { value: "zh", label: "中文" },
   { value: "ja", label: "日本語" },
   { value: "ko", label: "한국어" },
+  { value: "ru", label: "Русский" },
+  { value: "ar", label: "العربية" },
+  { value: "he", label: "עברית" },
 ];
 
 const SUPPORTED_LANGUAGES = new Set<string>(LANGUAGES.map((entry) => entry.value));
+const RTL_LANGUAGES = new Set<Language>(["ar", "he"]);
+
+export function isRTL(lang: Language = language): boolean {
+  return RTL_LANGUAGES.has(lang);
+}
+
+export function languageDir(lang: Language = language): "rtl" | "ltr" {
+  return isRTL(lang) ? "rtl" : "ltr";
+}
 
 export function supportedLanguage(value: string | null | undefined): Language | null {
-  const base = value?.trim().toLowerCase().split(/[-_]/)[0];
+  const raw = value?.trim().toLowerCase().split(/[-_]/)[0];
+  const base = raw === "iw" ? "he" : raw;
   return base && SUPPORTED_LANGUAGES.has(base) ? (base as Language) : null;
+}
+
+function browserLanguage(): Language | null {
+  if (typeof navigator === "undefined") return null;
+  if (Array.isArray(navigator.languages) && navigator.languages.length > 0) {
+    for (const candidate of navigator.languages) {
+      const matched = supportedLanguage(candidate);
+      if (matched) return matched;
+    }
+  }
+  return supportedLanguage(navigator.language);
 }
 
 export function detectLanguage(): Language {
@@ -42,7 +69,7 @@ export function detectLanguage(): Language {
   const saved = supportedLanguage(readPref(LANGUAGE_KEY));
   const cookie = typeof document === "undefined" ? null : document.cookie.split(";")
     .map((part) => part.trim()).find((part) => part.startsWith(`${LANGUAGE_COOKIE}=`))?.split("=")[1];
-  return requested ?? saved ?? supportedLanguage(cookie) ?? supportedLanguage(navigator.language) ?? "en";
+  return requested ?? saved ?? supportedLanguage(cookie) ?? browserLanguage() ?? "en";
 }
 
 // Language changes reload this document: module-level menu definitions and
@@ -52,6 +79,10 @@ const language = detectLanguage();
 export function getLanguage(): Language { return language; }
 
 export function rememberLanguage(next: Language): void {
+  if (typeof document !== "undefined") {
+    document.documentElement.lang = next;
+    document.documentElement.dir = languageDir(next);
+  }
   writePref(LANGUAGE_KEY, next);
   // This is a host-only display preference, not a session credential. The
   // cookie also carries it across a full-page SSO round trip when localStorage
@@ -74,7 +105,7 @@ export function changeLanguage(next: Language): void {
   window.location.assign(languageURL(next, window.location.href));
 }
 
-const catalogs: Record<Language, Readonly<Record<string, string>>> = { en: {}, es, pt, de, fr, it, hi, bn, uk, zh, ja, ko };
+const catalogs: Record<Language, Readonly<Record<string, string>>> = { en: {}, es, pt, de, fr, it, hi, bn, uk, zh, ja, ko, ru, ar, he };
 
 // Bootstrap contains public branding copy for everyone, and the full bundle
 // catalog only after /client-config has authorized this session. Read it

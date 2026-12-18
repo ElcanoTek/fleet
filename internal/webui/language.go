@@ -3,6 +3,8 @@ package webui
 import (
 	"net/http"
 	"net/url"
+	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -25,23 +27,113 @@ func requestLanguage(r *http.Request) string {
 func normalizeLanguage(value string) string {
 	base := strings.ToLower(strings.TrimSpace(value))
 	base, _, _ = strings.Cut(strings.ReplaceAll(base, "_", "-"), "-")
+	// Return constant string literals per case so CodeQL sees the taint chain
+	// from user-controlled query/cookie/header values broken before rendering
+	// into <html lang="..."> or redirect URLs.
 	switch base {
-	case "en", "es", "pt", "de", "fr", "it", "hi", "bn", "uk", "zh", "ja", "ko":
-		return base
+	case "en":
+		return "en"
+	case "es":
+		return "es"
+	case "pt":
+		return "pt"
+	case "de":
+		return "de"
+	case "fr":
+		return "fr"
+	case "it":
+		return "it"
+	case "hi":
+		return "hi"
+	case "bn":
+		return "bn"
+	case "uk":
+		return "uk"
+	case "zh":
+		return "zh"
+	case "ja":
+		return "ja"
+	case "ko":
+		return "ko"
+	case "ru":
+		return "ru"
+	case "ar":
+		return "ar"
+	case "he", "iw":
+		return "he"
 	default:
 		return ""
 	}
 }
 
-// The browser uses its first language when there is no explicit preference.
+func languageDir(lang string) string {
+	switch normalizeLanguage(lang) {
+	case "ar", "he":
+		return "rtl"
+	default:
+		return "ltr"
+	}
+}
+
+type acceptLanguageCandidate struct {
+	tag string
+	q   float64
+}
+
+func parseAcceptLanguage(header string) string {
+	if strings.TrimSpace(header) == "" {
+		return ""
+	}
+	var candidates []acceptLanguageCandidate
+	for part := range strings.SplitSeq(header, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		tag, params, hasParams := strings.Cut(part, ";")
+		tag = strings.TrimSpace(tag)
+		if tag == "" {
+			continue
+		}
+		q := 1.0
+		valid := true
+		if hasParams {
+			for param := range strings.SplitSeq(params, ";") {
+				k, v, ok := strings.Cut(strings.TrimSpace(param), "=")
+				if !ok || !strings.EqualFold(strings.TrimSpace(k), "q") {
+					continue
+				}
+				parsed, err := strconv.ParseFloat(strings.TrimSpace(v), 64)
+				if err != nil || parsed < 0 || parsed > 1 {
+					valid = false
+					break
+				}
+				q = parsed
+			}
+		}
+		if !valid || q == 0 {
+			continue
+		}
+		candidates = append(candidates, acceptLanguageCandidate{tag: tag, q: q})
+	}
+	sort.SliceStable(candidates, func(i, j int) bool {
+		return candidates[i].q > candidates[j].q
+	})
+	for _, c := range candidates {
+		if selected := normalizeLanguage(c.tag); selected != "" {
+			return selected
+		}
+	}
+	return ""
+}
+
+// The browser uses its preference list when there is no explicit choice.
 // Match that choice for the initial HTML and public share metadata as well.
 func pageLanguage(r *http.Request) string {
 	if selected := requestLanguage(r); selected != "" {
 		return selected
 	}
-	first, _, _ := strings.Cut(r.Header.Get("Accept-Language"), ",")
-	first, _, _ = strings.Cut(first, ";")
-	if selected := normalizeLanguage(first); selected != "" {
+	if selected := parseAcceptLanguage(r.Header.Get("Accept-Language")); selected != "" {
 		return selected
 	}
 	return "en"
@@ -79,6 +171,9 @@ func localizedPageTitle(title, locale string) string {
 		"zh": {"Analytics": "数据分析", "Guides": "指南", "Patrols": "巡检", "Chat guide": "聊天指南", "Background tasks guide": "后台任务指南"},
 		"ja": {"Analytics": "アナリティクス", "Guides": "ガイド", "Patrols": "パトロール", "Chat guide": "チャットガイド", "Background tasks guide": "バックグラウンドタスクガイド"},
 		"ko": {"Analytics": "분석", "Guides": "가이드", "Patrols": "패트롤", "Chat guide": "채팅 가이드", "Background tasks guide": "백그라운드 작업 가이드"},
+		"ru": {"Analytics": "Аналитика", "Guides": "Руководства", "Patrols": "Патрули", "Chat guide": "Руководство по чату", "Background tasks guide": "Руководство по фоновым задачам"},
+		"ar": {"Analytics": "التحليلات", "Guides": "الأدلة", "Patrols": "الدوريات", "Chat guide": "دليل المحادثة", "Background tasks guide": "دليل المهام في الخلفية"},
+		"he": {"Analytics": "אנליטיקה", "Guides": "מדריכים", "Patrols": "סיורים", "Chat guide": "מדריך צ׳אט", "Background tasks guide": "מדריך משימות רקע"},
 	}
 	if value := messages[locale][title]; value != "" {
 		return value
@@ -172,6 +267,27 @@ var defaultBrandingMessages = map[string]map[string]string{
 		"Welcome aboard.": "환영합니다.",
 		"Sign in to your workspace and pick up where you left off.": "워크스페이스에 로그인하고 이전 작업에서 바로 이어서 진행하세요.",
 		"An AI workspace with real tool use.":                       "실제 도구를 활용하는 AI 워크스페이스.",
+	},
+	"ru": {
+		"Fleet — your team's AI workspace":                                                        "Fleet — ИИ-пространство вашей команды",
+		"Persistent multi-turn conversations with real tool use across files, data, and the web.": "Постоянные многошаговые диалоги с реальным использованием инструментов для работы с файлами, данными и вебом.",
+		"Welcome aboard.": "Добро пожаловать.",
+		"Sign in to your workspace and pick up where you left off.": "Войдите в рабочее пространство и продолжите с того места, где остановились.",
+		"An AI workspace with real tool use.":                       "Рабочее пространство ИИ с реальным использованием инструментов.",
+	},
+	"ar": {
+		"Fleet — your team's AI workspace":                                                        "Fleet — مساحة عمل الذكاء الاصطناعي لفريقك",
+		"Persistent multi-turn conversations with real tool use across files, data, and the web.": "محادثات مستمرة متعددة الأدوار مع استخدام فعلي للأدوات عبر الملفات والبيانات والويب.",
+		"Welcome aboard.": "مرحباً بك.",
+		"Sign in to your workspace and pick up where you left off.": "سجّل الدخول إلى مساحة عملك وواصل من حيث توقفت.",
+		"An AI workspace with real tool use.":                       "مساحة عمل ذكاء اصطناعي مع استخدام فعلي للأدوات.",
+	},
+	"he": {
+		"Fleet — your team's AI workspace":                                                        "Fleet — סביבת העבודה החכמה של הצוות שלך",
+		"Persistent multi-turn conversations with real tool use across files, data, and the web.": "שיחות מתמשכות מרובות-תורות עם שימוש אמיתי בכלים על פני קבצים, נתונים והאינטרנט.",
+		"Welcome aboard.": "ברוכים הבאים.",
+		"Sign in to your workspace and pick up where you left off.": "התחברו לסביבת העבודה והמשיכו בדיוק מאיפה שהפסקתם.",
+		"An AI workspace with real tool use.":                       "סביבת עבודה של AI עם שימוש אמיתי בכלים.",
 	},
 }
 

@@ -444,7 +444,7 @@ func (g *Gateway) renderIndex(w http.ResponseWriter, r *http.Request, status int
 		return
 	}
 	var out strings.Builder
-	out.WriteString(strings.Replace(head, `<html lang="en"`, `<html lang="`+locale+`"`, 1))
+	out.WriteString(strings.Replace(head, `<html lang="en"`, `<html lang="`+locale+`" dir="`+languageDir(locale)+`"`, 1))
 	out.WriteString(g.headTags(pageTitle, b))
 	out.WriteString(mid)
 	out.WriteString(`<script type="application/json" id="fleet-bootstrap">`)
