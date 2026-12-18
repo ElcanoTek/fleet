@@ -685,7 +685,7 @@ function FeatRow({
             {meta.label}
           </span>
           {overridden ? (
-            <ConnBadge variant="overridden">{tr("Overridden")}</ConnBadge>
+            <ConnBadge variant="overridden">{tr("Overridden\u0004value")}</ConnBadge>
           ) : (
             <ConnBadge variant="neutral">{tr("Server default")}</ConnBadge>
           )}

@@ -183,8 +183,8 @@ export function DensityControl({ layout, onChange }: { layout: SidebarLayout; on
         label={tr("Density")}
         value={layout.compact ? "compact" : "comfortable"}
         options={[
-          { value: "comfortable", label: tr("Comfortable") },
-          { value: "compact", label: tr("Compact") },
+          { value: "comfortable", label: tr("Comfortable\u0004density") },
+          { value: "compact", label: tr("Compact\u0004density") },
         ]}
         onChange={(v) => onChange({ ...layout, compact: v === "compact" || undefined })}
       />
@@ -302,7 +302,7 @@ function PinnedSection({ pins, entries }: { pins: SidebarPins; entries: PickerEn
   const candidates = (entries ?? []).filter(
     (e) =>
       (e.kind === "chat" || e.kind === "project") &&
-      e.detail !== tr("Archived") &&
+      e.detail !== tr("Archived\u0004chat") &&
       !pinnedRefs.has(`${e.kind}:${e.ref}`) &&
       (!pins.canPin || pins.canPin(e.kind, e.ref)),
   );
@@ -325,7 +325,7 @@ function PinnedSection({ pins, entries }: { pins: SidebarPins; entries: PickerEn
     <section aria-labelledby="sidebar-pinned-heading" className="grid gap-2">
       <div className="flex items-center justify-between gap-2">
         <h3 id="sidebar-pinned-heading" className={HEADING}>
-          {tr("Pinned")}
+          {tr("Pinned\u0004items")}
         </h3>
         <Popover open={open} onOpenChange={setOpen}>
           <PopoverTrigger asChild>
@@ -725,7 +725,7 @@ function ItemRow({
         ) : null}
         {item.hidden ? (
           <span className="rounded-full border border-dashed border-[var(--color-border-strong)] px-1.5 py-px text-[0.64rem] font-medium text-[var(--color-text-secondary)]">
-            {tr("Hidden")}
+            {tr("Hidden\u0004item")}
           </span>
         ) : null}
         {item.label && !builtin && item.kind !== "page" ? (
@@ -835,7 +835,7 @@ function IconPicker({
               }}
               className="h-8 rounded-md px-2 text-[0.75rem] text-[var(--color-text-muted)] transition hover:text-[var(--color-text-primary)]"
             >
-              {tr("Default")}
+              {tr("Default\u0004icon")}
             </button>
           ) : null}
         </form>
@@ -1089,7 +1089,7 @@ function SectionsSection({ layout, onChange }: { layout: SidebarLayout; onChange
             options={[
               { value: "chats", label: tr("In Chats") },
               { value: "own", label: tr("Own list") },
-              { value: "hidden", label: tr("Hidden") },
+              { value: "hidden", label: tr("Hidden\u0004chats") },
             ]}
             onChange={(mode) => onChange(setTeamChatsMode(layout, mode))}
           />

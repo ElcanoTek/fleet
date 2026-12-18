@@ -271,7 +271,7 @@ export function ToolsLibrary({
             </div>
             <nav aria-label={tr("Categories")} className={RAIL_NAV}>
               <div className={RAIL_LABEL}>{tr("Categories")}</div>
-              {[{ id: "all", name: tr("All") }, ...presentCats].map((c) => (
+              {[{ id: "all", name: tr("All\u0004categories") }, ...presentCats].map((c) => (
                 <RailButton
                   key={c.id}
                   active={cat === c.id}

@@ -424,7 +424,7 @@ function MonthlyAllowanceBanner() {
             {softLimit > 0 ? (
               <span>
         {tr("{0}% of the {1} soft spend limit", [formatFixed(limitPct, 1), formatCredits(softLimit)])}
-        {limitSource === "admin" ? tr(" · custom") : null}
+        {limitSource === "admin" ? tr(" · custom\u0004limit") : null}
       </span>
             ) : (
               <span>{tr("Soft spend limit: Unlimited (advisory)")}</span>
@@ -712,7 +712,7 @@ function ModelUsageTab() {
       </li>
           <li>
         {rich("{0} {1} models (pinned with {2} or a {3} pricing override) count 100% toward token volume and the monthly token allowance, and accrue {4} toward billed credit spend and credit budget lines. {5} models accrue metered provider or override rates. {6} indicates runs where no price was reported.", <strong className="text-[var(--color-text-primary)]">
-              {tr("Model Tiers & Budget Impact:")}</strong>, <strong>{tr("Included (0 credits)")}</strong>, <code className="font-[family-name:var(--font-code)] text-[0.75rem]">free: true</code>, <code className="font-[family-name:var(--font-code)] text-[0.75rem]">0</code>, <strong>{formatCredits(0)}</strong>, <strong>{tr("Billed")}</strong>, <strong>{tr("No price data")}</strong>)}
+              {tr("Model Tiers & Budget Impact:")}</strong>, <strong>{tr("Included (0 credits)")}</strong>, <code className="font-[family-name:var(--font-code)] text-[0.75rem]">free: true</code>, <code className="font-[family-name:var(--font-code)] text-[0.75rem]">0</code>, <strong>{formatCredits(0)}</strong>, <strong>{tr("Billed\u0004tokens")}</strong>, <strong>{tr("No price data")}</strong>)}
       </li>
         </ul>
       </details>
@@ -780,7 +780,7 @@ function ModelUsageTab() {
                         {tr("No price data")}</Badge>
                     ) : (
                       <Badge variant="outline" className="border-[var(--color-border-strong)] bg-[var(--color-surface-3)] text-[0.7rem] font-medium text-[var(--color-text-secondary)]">
-                        {tr("Billed")}</Badge>
+                        {tr("Billed\u0004tokens")}</Badge>
                     )}
                   </TableCell>
                   <TableCell
@@ -1240,7 +1240,7 @@ function OutliersAndFrictionTab() {
                         className="font-[family-name:var(--font-code)] text-[0.76rem]"
                         title={t.error_message || undefined}
                       >
-                        {runStateLabel(t.status)}
+                        {runStateLabel(t.status, "task")}
                       </span>
                     </TableCell>
                     <TableCell className="font-[family-name:var(--font-code)] text-[0.76rem] text-[var(--color-text-secondary)]">

@@ -7,8 +7,8 @@ afterEach(() => {
 
 it.each([
   { language: "en", tools: "2 tools", house: "Fleet Tools", blocked: "blocked" },
-  { language: "es", tools: "2 herramientas", house: "Herramientas de Fleet", blocked: "bloqueado" },
-  { language: "pt", tools: "2 ferramentas", house: "Ferramentas do Fleet", blocked: "bloqueado" },
+  { language: "es", tools: "2 herramientas", house: "Herramientas de Fleet", blocked: "bloqueada" },
+  { language: "pt", tools: "2 ferramentas", house: "Ferramentas do Fleet", blocked: "bloqueada" },
 ])("localizes $language connector and status labels", async (copy) => {
   window.history.replaceState({}, "", `/?lang=${copy.language}`);
   vi.resetModules();
@@ -19,11 +19,11 @@ it.each([
   expect(orderedCategories([{ id: "house", name: "Fleet Tools" }])[0])
     .toEqual({ id: "house", name: copy.house });
   for (const children of [undefined, "blocked"]) {
-    const badge = RunStatusChip({ state: "blocked", children });
+    const badge = RunStatusChip({ state: "blocked", noun: "task", children });
     expect(badge.props.children).toBe(copy.blocked);
     expect(badge.props.className).toContain("status-blocked");
   }
-  expect(runStateLabel("Save")).toBe("Save");
-  expect(RunStatusChip({ state: "blocked", children: "Customer status" }).props.children)
+  expect(runStateLabel("Save", "task")).toBe("Save");
+  expect(RunStatusChip({ state: "blocked", noun: "task", children: "Customer status" }).props.children)
     .toBe("Customer status");
 });

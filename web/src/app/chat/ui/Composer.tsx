@@ -1197,7 +1197,7 @@ export function Composer({
                           // badges — green is the only differentiator.
                           pill = (
                             <StatusChip tone="success" className="shrink-0 tabular-nums">
-                              {tr("recommended")}
+                              {tr("recommended\u0004model")}
                             </StatusChip>
                           );
                         } else if (model.pinTag) {
@@ -1801,7 +1801,7 @@ export function Composer({
                               {isMultiplayer ? (
                                 tr("Multiplayer")
                               ) : isTeamShared ? (
-                                tr("Shared")
+                                tr("Shared\u0004chat")
                               ) : isLinkShared ? (
                                 tr("Link on")
                               ) : (
@@ -1909,7 +1909,7 @@ export function Composer({
                                   },
                                   {
                                     id: "autonomous" as const,
-                                    label: tr("Autonomous"),
+                                    label: tr("Autonomous\u0004mode"),
                                     aria: tr("Autonomous mode: run live platform actions without asking"),
                                   },
                                 ]
@@ -2242,7 +2242,7 @@ export function Composer({
                                 <>
                                   <div role="group" aria-label={tr("Your personas")} className="grid gap-[0.1rem]">
                                     <div aria-hidden="true" className={groupHead}>
-                                      {tr("Yours")}
+                                      {tr("Yours\u0004personas")}
                                     </div>
                                     {userPersonas.map((p) =>
                                       option(
@@ -2351,7 +2351,7 @@ export function Composer({
                       }
                     >
                       <Icon name="zap" className="size-3.5 text-[var(--color-warning-icon)]" />
-                      <span>{tr("Autonomous")}</span>
+                      <span>{tr("Autonomous\u0004mode")}</span>
                     </button>
                   ) : (onChangeApprovalMode || toggleAutoApprove) &&
                     effectiveApprovalMode === "auto" ? (

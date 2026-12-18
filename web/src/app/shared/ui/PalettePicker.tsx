@@ -150,7 +150,7 @@ export function PalettePicker({
                 }}
               >
                 <Dots colors={paletteColors(field, v) ?? []} />
-                {parseCustomPalette(v, names) ? tr("Custom") : <span className="capitalize">{label(v)}</span>}
+                {parseCustomPalette(v, names) ? tr("Custom\u0004palette") : <span className="capitalize">{label(v)}</span>}
               </button>
             ))}
           </div>

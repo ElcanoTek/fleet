@@ -1176,8 +1176,8 @@ export function TeamLearningsPanel({
                         // menu, and Icon renders aria-hidden.
                         <span
                           role="img"
-                          aria-label={tr("Pinned")}
-                          title={tr("Pinned")}
+                          aria-label={tr("Pinned\u0004learning")}
+                          title={tr("Pinned\u0004learning")}
                           className="flex shrink-0 items-center text-[var(--color-accent)]"
                         >
                           <Icon name="pin" className="size-3" />
@@ -1186,7 +1186,7 @@ export function TeamLearningsPanel({
                       <span>
                         {learningAuthor(m) || tr("unknown")}
                         {m.created_at ? ` · ${formatDay(m.created_at)}` : ""}
-                        {retired ? tr(" · retired") : ""}
+                        {retired ? tr(" · retired\u0004learning") : ""}
                       </span>
                       {canManage(m) ? (
                         <span className="ml-auto flex items-center">

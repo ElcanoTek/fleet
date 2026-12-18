@@ -55,10 +55,10 @@ function formatGeneratedAt(iso: string): string {
 }
 
 const STATUS_META: Record<DoctorStatus, { icon: string; className: string; label: string }> = {
-  ok: { icon: "check", className: "text-[var(--color-success)]", label: tr("ok") },
+  ok: { icon: "check", className: "text-[var(--color-success)]", label: tr("ok\u0004check") },
   warn: { icon: "alert-triangle", className: "text-[var(--color-warning)]", label: tr("warning") },
   fail: { icon: "alert-triangle", className: "text-[var(--color-danger)]", label: tr("failing") },
-  skip: { icon: "info", className: "text-[var(--color-text-muted)]", label: tr("skipped") },
+  skip: { icon: "info", className: "text-[var(--color-text-muted)]", label: tr("skipped\u0004check") },
 };
 
 export default function AdminDoctorPage() {

@@ -269,9 +269,9 @@ export function pinnedEntries<C extends { id?: string }, P extends { id: string 
 // teammates' only; "patrols" the chats that check in on a schedule.
 export type ChatScope = "all" | "mine" | "shared" | "patrols";
 export const CHAT_SCOPES: readonly { value: ChatScope; label: string }[] = [
-  { value: "all", label: tr("All") },
-  { value: "mine", label: tr("Mine") },
-  { value: "shared", label: tr("Shared") },
+  { value: "all", label: tr("All\u0004chats") },
+  { value: "mine", label: tr("Mine\u0004chats") },
+  { value: "shared", label: tr("Shared\u0004chats") },
   { value: "patrols", label: tr("Patrols") },
 ];
 

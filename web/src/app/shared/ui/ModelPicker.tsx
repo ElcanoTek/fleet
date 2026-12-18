@@ -151,7 +151,7 @@ export function ModelPicker({ id, value, onChange, placeholder, ...rest }: Model
                   {/* recommended > operator pin tag > workspace, the same
                       precedence as the chat picker's pill. */}
                   {model.recommended ? (
-                    <StatusChip tone="success" className="model-picker-badge">{tr("recommended")}</StatusChip>
+                    <StatusChip tone="success" className="model-picker-badge">{tr("recommended\u0004model")}</StatusChip>
                   ) : model.pinTag ? (
                     <StatusChip tone="warning" className="model-picker-badge">{model.pinTag}</StatusChip>
                   ) : model.workspace ? (

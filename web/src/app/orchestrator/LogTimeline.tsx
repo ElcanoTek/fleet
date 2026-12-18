@@ -376,7 +376,7 @@ export function ToolOutput({
         {parsed.kind === "shell" ? (
           <Pill tone={parsed.exitCode === 0 ? "ok" : "error"}>{tr("exit {0}", [parsed.exitCode])}</Pill>
         ) : (
-          <Pill tone={parsed.ok ? "ok" : "error"}>{parsed.ok ? tr("ok") : tr("error")}</Pill>
+          <Pill tone={parsed.ok ? "ok" : "error"}>{parsed.ok ? tr("ok\u0004step") : tr("error")}</Pill>
         )}
         {parsed.ms !== undefined ? <span>
         {rich("{0} ms", parsed.ms.toLocaleString(getLanguage()))}
@@ -474,7 +474,7 @@ export const ToolStepCard = memo(function ToolStepCard({
     <Pill tone="running">{tr("Running…")}</Pill>
   ) : failed ? (
     <Pill tone="error">
-      {(tool.repeats ?? 1) > 1 ? tr("Failed · {0} attempts", [tool.repeats]) : tr("Failed")}
+      {(tool.repeats ?? 1) > 1 ? tr("Failed · {0} attempts", [tool.repeats]) : tr("Failed\u0004step")}
     </Pill>
   ) : tool.resultRaw !== undefined ? (
     <Pill tone="ok">{tr("Done")}</Pill>

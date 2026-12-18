@@ -340,7 +340,7 @@ export function TasksTable({
           >
             {STATUS_OPTIONS.map((s) => (
               <NativeSelectOption key={s || "all"} value={s}>
-                {s ? runStateLabel(s) : tr("All")}
+                {s ? runStateLabel(s, "task") : tr("All\u0004statuses")}
               </NativeSelectOption>
             ))}
           </NativeSelect>
@@ -356,7 +356,7 @@ export function TasksTable({
             value={filters.createdBy}
             onChange={(e) => onFilters({ createdBy: e.target.value })}
           >
-            <NativeSelectOption value="">{tr("All")}</NativeSelectOption>
+            <NativeSelectOption value="">{tr("All\u0004creators")}</NativeSelectOption>
             <NativeSelectOption value="me">{tr("My Tasks")}</NativeSelectOption>
           </NativeSelect>
         </div>
@@ -379,7 +379,7 @@ export function TasksTable({
                   if (e.target.value) toggleTag(e.target.value);
                 }}
               >
-                <NativeSelectOption value="">{filters.tags.length > 0 ? tr("Add tag…") : tr("All")}</NativeSelectOption>
+                <NativeSelectOption value="">{filters.tags.length > 0 ? tr("Add tag…") : tr("All\u0004tags")}</NativeSelectOption>
                 {unselectedTags.map((tag) => (
                   <NativeSelectOption key={tag} value={tag}>
                     {tag}
@@ -537,7 +537,7 @@ export function TasksTable({
                         column the logs badge sits above them. */}
                     <span className="task-row-actions">
                       <StatusChip tone={hasLogs ? "run-assigned" : "neutral"} className={`logs-badge${hasLogs ? "" : " no-logs"}`}>
-                        {hasLogs ? tr("View") : tr("None")}
+                        {hasLogs ? tr("View") : tr("None\u0004log")}
                       </StatusChip>
                       <span className="task-row-buttons">
                         {onRunNow && isRunnable(task.status) ? (

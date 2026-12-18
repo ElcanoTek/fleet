@@ -86,7 +86,7 @@ export function ApprovalModesInfoModal({
         <div className="rounded-[var(--radius-md)] border border-transparent p-3 [background:linear-gradient(var(--color-warning-tint),var(--color-warning-tint))_padding-box,linear-gradient(135deg,#f59e0b,#ec4899,#8b5cf6)_border-box]">
           <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--color-warning-text)]">
             <Icon name="zap" className="size-3.5 shrink-0 text-[var(--color-warning-icon)]" />
-            <span>{tr("Autonomous")}</span>
+            <span>{tr("Autonomous\u0004mode")}</span>
           </div>
           <p className="m-0 mt-1 text-xs leading-relaxed text-[var(--color-text-primary)]">
             {tr("Executes live platform actions and eligible prefilled forms (after a 10s countdown) with receipt cards; external messages, calendar invites, schedules, destructive storage or permission changes, git push, and deployment-blocked actions still require approval.")}

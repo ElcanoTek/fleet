@@ -966,7 +966,7 @@ export function ShareDialog({
                   {tr("Multiplayer mode")}
                   {isMultiplayer ? (
                     <span className="rounded-full bg-[color-mix(in_srgb,var(--color-accent)_18%,transparent)] px-2 py-0.5 text-[0.68rem] font-semibold text-[var(--color-accent)]">
-                      {tr("Active")}
+                      {tr("Active\u0004multiplayer")}
                     </span>
                   ) : null}
                 </h3>

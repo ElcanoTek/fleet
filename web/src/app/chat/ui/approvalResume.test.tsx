@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { ApprovalCard } from "./ApprovalCards";
 import { UserTurn } from "./ChatTranscript";
-import { QueuedInputs, queuedInputLabel } from "./QueuedInputs";
+import { QueuedInputs } from "./QueuedInputs";
 import { historyToMessages, type Approval, type HistoryEntry, type Message } from "./history";
 import { showsEmptyReplyNotice } from "./transcriptRows";
 import {
@@ -66,8 +66,9 @@ describe("QueuedInputs", () => {
       id: "r1", client_input_id: "approval-resume:ap1", mode: "resume", state: "queued",
       position: 1, message_preview: NOTICE, has_attachments: false,
     };
-    expect(queuedInputLabel(row)).toBe("auto-continue");
-    render(<QueuedInputs items={[row]} onRemove={() => {}} onSendNow={() => {}} />);
+    const { container } = render(<QueuedInputs items={[row]} onRemove={() => {}} onSendNow={() => {}} />);
+    expect(container.querySelector('[data-status="auto-continue"]')).not.toBeNull();
+    expect(screen.getByText("auto-continue")).toBeInTheDocument();
     expect(screen.getByText(/continue after the approval/i)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Remove from queue" })).toBeInTheDocument();
   });

@@ -2203,7 +2203,7 @@ export function TaskCreateModal({
                         max={10000}
                         step={1}
                         inputMode="numeric"
-                        placeholder={tr("default")}
+                        placeholder={tr("default\u0004value")}
                         aria-describedby="max-iterations-help"
                         value={maxIterations}
                         onChange={(e) => setMaxIterations(e.target.value)}
@@ -2254,7 +2254,7 @@ export function TaskCreateModal({
                         min={1}
                         step={1}
                         inputMode="numeric"
-                        placeholder={tr("none")}
+                        placeholder={tr("none\u0004duration")}
                         aria-describedby="duration-help"
                         value={expectedDuration}
                         onChange={(e) => setExpectedDuration(e.target.value)}
@@ -2288,7 +2288,7 @@ export function TaskCreateModal({
                         min={128}
                         step={128}
                         inputMode="numeric"
-                        placeholder={tr("default")}
+                        placeholder={tr("default\u0004value")}
                         aria-describedby="sandbox-memory-help"
                         value={sandboxMemory}
                         onChange={(e) => setSandboxMemory(e.target.value)}
@@ -2305,7 +2305,7 @@ export function TaskCreateModal({
                         min={0.1}
                         step={0.5}
                         inputMode="decimal"
-                        placeholder={tr("default")}
+                        placeholder={tr("default\u0004value")}
                         aria-describedby="sandbox-cpus-help"
                         value={sandboxCpus}
                         onChange={(e) => setSandboxCpus(e.target.value)}
@@ -2322,7 +2322,7 @@ export function TaskCreateModal({
                         min={16}
                         step={16}
                         inputMode="numeric"
-                        placeholder={tr("default")}
+                        placeholder={tr("default\u0004value")}
                         aria-describedby="sandbox-pids-help"
                         value={sandboxPids}
                         onChange={(e) => setSandboxPids(e.target.value)}

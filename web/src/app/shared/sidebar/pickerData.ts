@@ -76,7 +76,7 @@ export async function loadPickerEntries(): Promise<PickerEntry[]> {
   // is never shared with the team.
   for (const c of archived?.conversations ?? []) {
     if (patrolIds.has(c.id)) continue;
-    out.push({ group: "chats", kind: "chat", ref: c.id, title: c.title || "", detail: tr("Archived"), shared: false });
+    out.push({ group: "chats", kind: "chat", ref: c.id, title: c.title || "", detail: tr("Archived\u0004chat"), shared: false });
   }
   for (const c of shared?.conversations ?? []) {
     if (patrolIds.has(c.id)) continue;

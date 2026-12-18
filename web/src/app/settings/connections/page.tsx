@@ -157,7 +157,7 @@ const POPULAR_CONNECTORS = new Map([
 
 const STATUS_LABEL: Record<string, string> = {
   login_required: tr("Sign-in needed"),
-  connected: tr("Connected"),
+  connected: tr("Connected\u0004seat"),
   needs_reauth: tr("Sign-in needed"),
   error: tr("Error"),
 };
@@ -1249,7 +1249,7 @@ function MS365SetupDialog({
             <h3 className="m-0 text-[1rem] font-semibold">
               {tr("Microsoft 365 (Built-in Graph Connector)")}
             </h3>
-            <ConnBadge variant="success">{tr("Recommended")}</ConnBadge>
+            <ConnBadge variant="success">{tr("Recommended\u0004connector")}</ConnBadge>
           </div>
           <p className="mb-0 mt-1 text-[0.78rem] text-[var(--color-text-secondary)]">
             {tr("Connects Outlook Mail & Attachments, Microsoft Teams, Calendar, OneDrive, SharePoint, To Do & Contacts in one sign-in.")}
@@ -2545,7 +2545,7 @@ function ConnectionsPageInner() {
                                   variant="overridden"
                                   title={tr("Chats and tasks use this login unless a conversation or task picks another.")}
                                 >
-                                  {tr("Default")}
+                                  {tr("Default\u0004seat")}
                                 </ConnBadge>
                               ) : null}
                               <ConnBadge variant={statusVariant(s.status)}>
@@ -3156,7 +3156,7 @@ function ConnectionsPageInner() {
                       ].join(" ")}
                     >
                       <Icon name="grid" className="size-[0.8rem] shrink-0" />
-                      <span>{tr("All")}</span>
+                      <span>{tr("All\u0004connectors")}</span>
                       <span className="rounded-[var(--radius-pill)] bg-[var(--color-overlay-soft)] px-1.5 py-[0.05rem] text-[0.68rem] text-[var(--color-text-muted)]">
                         {thirdParty.length}
                       </span>

@@ -298,7 +298,7 @@ export default function AdminSweepPage() {
                 value={kindFilter}
                 onChange={(e) => setKindFilter(e.target.value as "" | "patrol" | "task")}
               >
-                <option value="">{tr("All")}</option>
+                <option value="">{tr("All\u0004types")}</option>
                 <option value="patrol">{tr("Patrols")}</option>
                 <option value="task">{tr("Recurring tasks")}</option>
               </select>

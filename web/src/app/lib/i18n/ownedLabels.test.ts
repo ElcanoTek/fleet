@@ -13,6 +13,7 @@ for (const language of ["es", "pt"] as const) {
     vi.resetModules();
     const { memoryKindLabel, budgetScopeLabel, budgetWindowLabel, warningSeverityLabel, messageRoleLabel, usageSourceLabel } = await import("./ownedLabels");
     const { runStateLabel } = await import("@/app/shared/ui/StatusChip");
+    const taskStateLabel = (value: string) => runStateLabel(value, "task");
     expect(memoryKindLabel("preference")).toBe(language === "es" ? "preferencia" : "preferência");
     expect(memoryKindLabel("fact")).toBe(language === "es" ? "hecho" : "facto");
     expect(budgetScopeLabel("user")).toBe(language === "es" ? "usuario" : "utilizador");
@@ -20,8 +21,8 @@ for (const language of ["es", "pt"] as const) {
     expect(warningSeverityLabel("warning")).toBe(language === "es" ? "advertencia" : "aviso");
     expect(messageRoleLabel("assistant")).toBe(language === "es" ? "asistente" : "assistente");
     expect(usageSourceLabel("tasks")).toBe(language === "es" ? "tareas" : "tarefas");
-    expect(runStateLabel("running")).not.toBe("running");
-    for (const label of [memoryKindLabel, budgetScopeLabel, budgetWindowLabel, warningSeverityLabel, messageRoleLabel, usageSourceLabel, runStateLabel]) {
+    expect(taskStateLabel("running")).not.toBe("running");
+    for (const label of [memoryKindLabel, budgetScopeLabel, budgetWindowLabel, warningSeverityLabel, messageRoleLabel, usageSourceLabel, taskStateLabel]) {
       expect(label("Customer custom value {0}")).toBe("Customer custom value {0}");
       expect(label("constructor")).toBe("constructor");
     }
@@ -45,18 +46,21 @@ for (const language of ["es", "pt"] as const) {
     const labels = await import("./ownedLabels");
     const { translate } = await import(".");
     const catalog: Record<string, string> = language === "es" ? es : pt;
-    const vocabularies: [string, readonly string[], (value: never) => string][] = [
-      ["engagement tier", labels.ENGAGEMENT_TIERS, labels.engagementTierLabel],
-      ["budget status", labels.BUDGET_STATES, labels.budgetStateLabel],
+    // A word the catalogs translate per noun ("ok\u0004budget", FU-39) is
+    // looked up with the noun the vocabulary names.
+    const vocabularies: [string, readonly string[], (value: never) => string, string?][] = [
+      ["engagement tier", labels.ENGAGEMENT_TIERS, labels.engagementTierLabel, "user"],
+      ["budget status", labels.BUDGET_STATES, labels.budgetStateLabel, "budget"],
       ["budget scope", BUDGET_SCOPES, labels.budgetScopeLabel],
       ["budget window", BUDGET_WINDOWS, labels.budgetWindowLabel],
       ["report source", USAGE_SOURCES, labels.usageSourceLabel],
     ];
-    for (const [name, values, label] of vocabularies) {
+    for (const [name, values, label, noun] of vocabularies) {
       for (const value of values) {
         const shown = label(value as never);
-        expect(Object.hasOwn(catalog, value), `${name} ${value} has a ${language} catalog entry`).toBe(true);
-        expect(shown, `${name} ${value}`).toBe(translate(language, value));
+        const source = noun && Object.hasOwn(catalog, `${value}\u0004${noun}`) ? `${value}\u0004${noun}` : value;
+        expect(Object.hasOwn(catalog, source), `${name} ${value} has a ${language} catalog entry`).toBe(true);
+        expect(shown, `${name} ${value}`).toBe(translate(language, source));
         // "chat" is the same word in Spanish and Portuguese.
         if (value !== "chat") expect(shown, `${name} ${value} is not left in English`).not.toBe(value);
       }

@@ -359,3 +359,92 @@ describe("check-localizations, whole sentences", () => {
     ]);
   }, 30_000);
 });
+
+// QA #2102 (FU-39): Admin → Chats called a patrol "ACTIVO" / "ATIVO" because
+// it shared the tasks' "active". A word the catalogs translate per noun
+// ("active\u0004patrol") is never used without one, in any case or after a
+// " · ", the catalogs keep no entry without one beside the pairs, each noun
+// is one the check knows the gender of, and each pair's word agrees with it
+// unless the phrase holds a noun of its own. A describing word shown alone
+// on a badge or as an option's label names its noun before any pair exists.
+const nounRoot = mkdtempSync(join(tmpdir(), "check-localizations-nouns-"));
+afterAll(() => rmSync(nounRoot, { recursive: true, force: true }));
+const nounCatalog = (language: "es" | "pt") =>
+  JSON.stringify(
+    language === "es"
+      ? {
+        Archived: "Archivado", "Archived\u0004chats": "Archivados", "active\u0004patrol": "activo", "active\u0004task": "activa",
+        "paused\u0004patrol": "en pausa", "ok\u0004widget": "correcto", "alerted\u0004budget": "alerta enviada",
+        "Hidden\u0004item": "Oculto", Pinned: "Fijado", All: "Todos", Patrol: "Patrulla", Untitled: "Sin título", Created: "Creado",
+      }
+      : {
+        Archived: "Arquivado", "Archived\u0004chats": "Arquivados", "active\u0004patrol": "ativa", "active\u0004task": "ativa",
+        "paused\u0004patrol": "em pausa", "ok\u0004widget": "correto", "alerted\u0004budget": "alerta enviado",
+        "Hidden\u0004item": "Oculto", Pinned: "Fixado", All: "Todos", Patrol: "Patrulha", Untitled: "Sem título", Created: "Criado",
+      },
+  );
+const nounFiles: Record<string, string> = {
+  "src/app/lib/i18n/es.json": nounCatalog("es"),
+  "src/app/lib/i18n/pt.json": nounCatalog("pt"),
+  "src/app/lib/i18n/backend-messages.json": JSON.stringify({ exact: [], formatted: [] }),
+  "src/app/lib/i18n/server-display-messages.json": JSON.stringify({ exact: [], formatted: [] }),
+  "src/app/refuse/bare.tsx": [
+    'import { t } from "@/app/lib/i18n";',
+    'export const A = () => <span>{t("active")}</span>;',
+  ].join("\n"),
+  "src/app/refuse/case.tsx": [
+    'import { t } from "@/app/lib/i18n";',
+    'export const A = () => <span>{t("archived")}</span>;',
+    'export const B = () => <span>{t(" · Archived")}</span>;',
+  ].join("\n"),
+  "src/app/refuse/badge.tsx": [
+    'import { t } from "@/app/lib/i18n";',
+    'export const A = () => <ConnBadge>{t("Pinned")}</ConnBadge>;',
+  ].join("\n"),
+  "src/app/refuse/option.tsx": [
+    'import { t } from "@/app/lib/i18n";',
+    'export const OPTIONS = [{ value: "all", label: t("All") }];',
+  ].join("\n"),
+  "src/app/accept.tsx": [
+    'import { t } from "@/app/lib/i18n";',
+    "export const A = () => (",
+    "  <ul>",
+    '    <li>{t("Archived\\u0004chats")}</li>',
+    '    <li>{t("Archived")}</li>',
+    '    <li>{t("active\\u0004patrol")}</li>',
+    '    <li>{t("active\\u0004task")}</li>',
+    '    <li>{t("paused\\u0004patrol")}</li>',
+    '    <li>{t("ok\\u0004widget")}</li>',
+    '    <li>{t("alerted\\u0004budget")}</li>',
+    '    <li><ConnBadge>{t("Hidden\\u0004item")}</ConnBadge></li>',
+    '    <li><ConnBadge>{t("Patrol")}</ConnBadge></li>',
+    '    <li><StatusChip>{t("Untitled")}</StatusChip></li>',
+    "  </ul>",
+    ");",
+    'export const FIELDS = [{ label: t("Created"), node: null }];',
+  ].join("\n"),
+};
+for (const [file, text] of Object.entries(nounFiles)) {
+  mkdirSync(dirname(join(nounRoot, file)), { recursive: true });
+  writeFileSync(join(nounRoot, file), text + "\n");
+}
+
+describe("check-localizations, words that agree with a noun", () => {
+  const bare = (site: string, source: string, pairs: string) =>
+    `${site}: ${JSON.stringify(source)} agrees with the thing it describes in Spanish and Portuguese, and the catalogs translate it per noun (${pairs}); name its noun after \\u0004: t(${JSON.stringify(`${source}\u0004<noun>`).replace("\u0004", "\\u0004")})`;
+  it("refuses a word used without its noun (any case, after a \" · \"), an entry kept without one, an unknown noun, a word of the other gender and a describing word alone on a badge or an option, and lets phrases with nouns of their own, nouns and fields through", () => {
+    const run = spawnSync(process.execPath, [join(WEB, "tools/check-localizations.cjs"), nounRoot], { encoding: "utf8" });
+    expect(run.status).toBe(1);
+    expect(run.stderr.trim().split("\n").sort()).toEqual([
+      '"Archived" is a word the catalogs translate per noun ("Archived\\u0004chats"); give its uses a noun and remove its entry without one from es.json and pt.json',
+      '"ok\\u0004widget" names the noun "widget", which tools/check-localizations.cjs does not know; add it to NOUNS with the gender and number of its Spanish and Portuguese word',
+      'es: "activo" for "active\\u0004patrol" is masculine singular, but the es word for a patrol is feminine singular (NOUNS)',
+      bare("src/app/accept.tsx:5", "Archived", '"Archived\\u0004chats"'),
+      'src/app/refuse/badge.tsx:2: "Pinned" is shown alone in <ConnBadge>, where it describes a thing it does not name, and es "Fijado" agrees with one thing; name the thing after \\u0004: t("Pinned\\u0004<noun>")',
+      bare("src/app/refuse/bare.tsx:2", "active", '"active\\u0004patrol", "active\\u0004task"'),
+      bare("src/app/refuse/case.tsx:2", "archived", '"Archived\\u0004chats"'),
+      bare("src/app/refuse/case.tsx:3", " · Archived", '"Archived\\u0004chats"'),
+      'src/app/refuse/option.tsx:2: "All" is shown alone as an option\'s label, where it describes a thing it does not name, and es "Todos" agrees with one thing; name the thing after \\u0004: t("All\\u0004<noun>")',
+    ]);
+  }, 30_000);
+});

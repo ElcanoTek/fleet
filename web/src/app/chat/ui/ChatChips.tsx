@@ -67,7 +67,7 @@ export type PendingAttachment = {
 export function ModelValidationBadge({ tier }: { tier: Extract<ModelTier, "tested" | "experimental"> }) {
   return (
     <StatusChip tone={tier === "tested" ? "accent" : "neutral"} className="shrink-0 tabular-nums">
-      {tier === "tested" ? tr("tested") : tr("experimental")}
+      {tier === "tested" ? tr("tested\u0004model") : tr("experimental")}
     </StatusChip>
   );
 }
@@ -158,7 +158,7 @@ export function TurnSummaryChip({
 }) {
   const parts: ReactNode[] = [];
   const executionCount = toolCalls.length + pythonStreams.length;
-  if (summary.cancelled) parts.push(<span key="stopped">{tr("stopped")}</span>);
+  if (summary.cancelled) parts.push(<span key="stopped">{tr("stopped\u0004turn")}</span>);
   parts.push(<span key="cost">{formatCredits(summary.costUsd)}</span>);
   if (summary.durationMs > 0) parts.push(<span key="duration">{formatDuration(summary.durationMs)}</span>);
   if (executionCount > 0) {
@@ -214,7 +214,7 @@ export function OtherUserTurnDetailsPill({
     >
       <Icon name="lock" className="size-3 shrink-0 opacity-75" aria-hidden="true" />
       <span>
-        {[cancelled ? tr("stopped") : "", tr("Turn details hidden for other users' turns"), modelLabel].filter(Boolean).join(" · ")}
+        {[cancelled ? tr("stopped\u0004turn") : "", tr("Turn details hidden for other users' turns"), modelLabel].filter(Boolean).join(" · ")}
       </span>
     </p>
   );

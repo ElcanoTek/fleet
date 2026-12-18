@@ -29,13 +29,13 @@ const USAGE_SOURCE: Readonly<Record<string, string>> = { tasks: t("tasks"), chat
 export const ENGAGEMENT_TIERS = ["power", "regular", "light"] as const;
 export type EngagementTier = (typeof ENGAGEMENT_TIERS)[number];
 const ENGAGEMENT_TIER = {
-  power: t("power"), regular: t("regular"), light: t("light"),
+  power: t("power"), regular: t("regular"), light: t("light\u0004user"),
 } satisfies Record<EngagementTier, string>;
 
 export const BUDGET_STATES = ["ok", "alerted", "exhausted"] as const;
 export type BudgetState = (typeof BUDGET_STATES)[number];
 const BUDGET_STATE = {
-  ok: t("ok"), alerted: t("alerted"), exhausted: t("exhausted"),
+  ok: t("ok\u0004budget"), alerted: t("alerted"), exhausted: t("exhausted"),
 } satisfies Record<BudgetState, string>;
 
 // A principal (an API key or an account) that nothing has now (#2105 QA):

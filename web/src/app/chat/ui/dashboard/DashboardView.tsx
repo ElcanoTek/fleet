@@ -537,7 +537,7 @@ function Panel(props: PanelProps) {
         ) : null}
         {retired ? (
           <span className="dash-tag" title={tr("From before this conversation was summarized")}>
-            {tr("archived")}
+            {tr("archived\u0004panel")}
           </span>
         ) : null}
         <div className="flex shrink-0 items-center">

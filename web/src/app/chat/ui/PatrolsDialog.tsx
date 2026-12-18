@@ -58,13 +58,13 @@ const REPEAT_PRESETS = [
   { id: "6h", label: tr("Every 6h"), cron: "0 */6 * * *" },
   { id: "weekdays", label: tr("Weekdays 9am"), cron: "0 9 * * 1-5" },
   { id: "daily", label: tr("Daily 9am"), cron: "0 9 * * *" },
-  { id: "custom", label: tr("Custom"), cron: "" },
+  { id: "custom", label: tr("Custom\u0004schedule"), cron: "" },
 ] as const;
 
 const ONCE_PRESETS = [
   { id: "t30m", label: tr("In 30m"), seconds: 1800 },
   { id: "t2h", label: tr("In 2h"), seconds: 7200 },
-  { id: "tcustom", label: tr("Custom"), seconds: 0 },
+  { id: "tcustom", label: tr("Custom\u0004schedule"), seconds: 0 },
 ] as const;
 
 type PresetId =

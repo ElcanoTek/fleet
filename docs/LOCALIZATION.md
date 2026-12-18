@@ -260,6 +260,72 @@ elements (a button, then `"or drag files here"` in the next span) is not
 caught, so write those as whole messages too and pin them with a test in
 each language.
 
+A word that describes a thing, such as a state, a badge, a filter or the
+heading of a list, takes that thing's gender and number in Spanish and
+Portuguese: a patrol ("patrulla", "patrulha") is "activa" / "ativa", a
+chat "activo" / "ativo", a list of archived chats "Archivados" /
+"Arquivados". English uses one word for all of them, and the catalogs are
+keyed by the English, so a word shared by things of different genders
+reads wrong for some of them (Admin → Chats once called a patrol "ACTIVO",
+the tasks' word). Where one English word needs different words for
+different things, each message names its thing after `\u0004`:
+`t("active\u0004patrol")`, `t("Archived\u0004chats")`. That is the
+character gettext uses for its context mark, but here the context comes
+after the English and the catalogs stay JSON, so this is not a `.po`
+format. English shows the text before the mark, so it does not change;
+the catalogs translate each pair (`"active\u0004patrol": "activa"`). Name
+the thing as the interface does, in the singular for one thing and the
+plural for a list or a filter of several (`Pinned\u0004memory` on a
+memory's badge, `Pinned\u0004memories` on the filter), and not its
+gender: one noun can have different genders in the two languages
+("recuerdo" is masculine, "memória" feminine). `runStateLabel(state,
+noun)` and `RunStatusChip`'s `noun` take `"task"`, `"run"` or `"patrol"`
+for a status. A message that is a sentence or a phrase ("Shared with
+workspace", "Turn it on") already has its noun and needs no mark; the
+switch states "On" and "Off" stay the one pair "Activado" /
+"Desactivado" ("Ativado" / "Desativado") wherever a switch or a filter
+shows them, and "Done" stays the finishing button's "Listo" /
+"Concluído".
+
+Once a word is translated per noun, the engine catalog has no entry for
+it without one. `bundleText()` falls back to the engine catalog, so a
+client bundle that showed such a word on its own ("Default", "Active",
+"All", "None", …) and relied on the engine's translation now shows the
+English; the bundle translates it in its own catalog.
+
+The check fails on:
+
+- a message used without a noun where the catalogs translate its word per
+  noun, in any case and after a `" · "` (`t("Active")`, `t("active")` or
+  `t(" · active")` beside `"Active\u0004skill"`), so a new place that
+  shows the word chooses its noun; and on the catalogs keeping an entry
+  without a noun for such a word;
+- a noun that `NOUNS` in `web/tools/check-localizations.cjs` does not know.
+  Each entry says the gender and number of the Spanish and Portuguese
+  word, so add one there with the first message that names it;
+- a translation whose word that agrees (past "no", "siempre", an
+  article, …) ends in the other gender's or number's ending
+  (`"active\u0004patrol": "activo"`). A phrase that starts with a
+  preposition ("en pausa", "sin título") or with a noun followed by its
+  own participle ("alerta enviada") agrees with nothing and passes;
+- one describing word shown alone on a badge, a chip or a tag
+  (`<ConnBadge>`, `<StatusChip>`, `<Pill>`, `<ResultTag>`, …), in an
+  `<option>`, or as the `label` of an option (`{ value, label }` or
+  `{ id, label }` in an array), without a noun, when its Spanish or
+  Portuguese ends like a word that agrees. "Describing" is a participle
+  ("Pinned", "Hidden") or one of the adjectives and pronouns listed in
+  the check ("Active", "All", "Mine", "Default", "Custom", …); a noun
+  ("Patrol", "Week") names its own thing and passes.
+
+It reads the catalogs and those places, not the screen: a describing
+word shown elsewhere (in a sentence-like span, a field's label, a
+toast), or one the list does not name, has no pairs until someone adds
+them, so its first use for a thing of another gender is not caught.
+When a shared word (a state, `Active`, `Default`, `Shared`) is shown
+about a new thing, check its translation for that thing, and give it a
+noun if it differs. `src/app/lib/i18n/nounAgreement.test.tsx` pins each
+place that shows such a word and its words in each language.
+
 Go's `TestCoreMetadataLocalizations`
 covers the built-in catalog, skills and default bundle. When HTTP errors
 change, run `cd web && npm run gen:localizations` to regenerate the known

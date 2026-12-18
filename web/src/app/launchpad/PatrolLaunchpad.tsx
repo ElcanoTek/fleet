@@ -1469,7 +1469,7 @@ function WhyStep({ readOnly }: { readOnly: boolean }) {
           <Icon name="arrow-right" className="size-3 text-[var(--color-text-muted)]" />
           <span className="rounded-full border border-[var(--color-border)] px-2 py-0.5">{tr("⚡ Act for me")}</span>
           <Icon name="arrow-right" className="size-3 text-[var(--color-text-muted)]" />
-          <span className="rounded-full border border-[var(--color-border)] px-2 py-0.5">{tr("Autonomous")}</span>
+          <span className="rounded-full border border-[var(--color-border)] px-2 py-0.5">{tr("Autonomous\u0004mode")}</span>
         </p>
         <p className="mt-1.5">
         {rich("Start with {0}. Once you trust its calls, flip on ⚡ Auto-approve in the Patrol bar any time. {1}", <strong className="text-[var(--color-text-primary)]">{tr("Suggest & ask")}</strong>, <a

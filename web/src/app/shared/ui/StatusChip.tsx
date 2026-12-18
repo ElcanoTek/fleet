@@ -3,23 +3,41 @@ import { t } from "@/app/lib/i18n";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 
-// Task statuses and the live task stream's own words (running, succeeded,
-// failed, stopped, paused, and sleeping: the last frame of a run that put
-// itself to sleep, internal/runner runEndWord).
-const RUN_STATE_LABELS: Readonly<Record<string, string>> = {
-  pending: t("pending"), scheduled: t("scheduled"), assigned: t("assigned"),
-  leased: t("leased"), running: t("running"), proposed: t("proposed"),
-  success: t("success"), succeeded: t("succeeded"), active: t("active"), idle: t("idle"),
-  error: t("error"), failed: t("failed"), blocked: t("blocked"), cancelled: t("cancelled"),
-  stopped: t("stopped"), paused: t("paused"), queued: t("queued"), completed: t("completed"),
-  sleeping: t("sleeping"),
-  paused_awaiting_wake: t("paused_awaiting_wake"), paused_awaiting_input: t("paused_awaiting_input"),
-  dead_lettered: t("dead_lettered"), warning: t("warning"), skipped: t("skipped"), unknown: t("unknown"),
-};
+// The things a lifecycle state is shown for. Spanish and Portuguese make a
+// state agree with its thing ("tarea programada", "ejecución detenida",
+// "patrulla activa"), so each has its own words, its noun named after
+// lib/i18n's "\u0004" context mark. One map for all three once showed a
+// patrol as "ACTIVO" (QA #2102).
+export type StateNoun = "task" | "run" | "patrol";
+const STATE_LABELS = {
+  // A task's status (internal/sched/models TaskStatus), the board's
+  // "blocked" outcome chip, and "unknown" for a task with no status.
+  task: {
+    pending: t("pending"), scheduled: t("scheduled\u0004task"), leased: t("leased\u0004task"),
+    running: t("running"), success: t("success"), error: t("error"),
+    cancelled: t("cancelled\u0004task"), dead_lettered: t("dead_lettered\u0004task"),
+    paused_awaiting_wake: t("paused_awaiting_wake"), paused_awaiting_input: t("paused_awaiting_input"),
+    blocked: t("blocked\u0004task"), unknown: t("unknown"),
+  },
+  // A run as the live task stream names it: "leased" before it starts,
+  // "running", then how it ended (internal/runner runEndWord: succeeded,
+  // failed, stopped, sleeping for a run that put itself to sleep, paused).
+  run: {
+    leased: t("leased\u0004run"), running: t("running"), succeeded: t("succeeded\u0004run"),
+    failed: t("failed\u0004run"), stopped: t("stopped\u0004run"), sleeping: t("sleeping"), paused: t("paused"),
+  },
+  // A patrol's status (sched.chat_schedules).
+  patrol: {
+    active: t("active\u0004patrol"), paused: t("paused"),
+    completed: t("completed\u0004patrol"), cancelled: t("cancelled\u0004patrol"),
+  },
+} satisfies Record<StateNoun, Readonly<Record<string, string>>>;
 
-/** Display known lifecycle states without changing IDs or custom labels. */
-export function runStateLabel(state: string): string {
-  return Object.hasOwn(RUN_STATE_LABELS, state) ? RUN_STATE_LABELS[state] : state;
+/** Display a known lifecycle state of a task, a run or a patrol in words
+ * that agree with it, without changing IDs or custom labels. */
+export function runStateLabel(state: string, noun: StateNoun): string {
+  const labels: Readonly<Record<string, string>> = STATE_LABELS[noun];
+  return Object.hasOwn(labels, state) ? labels[state] : state;
 }
 
 // StatusChip — the one pill/badge recipe for small status-tinted labels
@@ -183,14 +201,17 @@ export function StatusChip({
 
 // RunStatusChip is a lifecycle state on the shared chip. The `status-badge
 // status-<state>` classes stay as the stable hooks tests and e2e selectors use.
+// `noun` is what the state belongs to: a task's badge, or a run's live chip.
 export function RunStatusChip({
   state,
+  noun,
   children,
   title,
   testId,
   className,
 }: {
   state: string;
+  noun: StateNoun;
   children?: ReactNode;
   title?: string;
   testId?: string;
@@ -204,7 +225,7 @@ export function RunStatusChip({
       testId={testId}
       className={`status-badge status-${state}${className ? ` ${className}` : ""}`}
     >
-      {children == null || children === state ? runStateLabel(state) : children}
+      {children == null || children === state ? runStateLabel(state, noun) : children}
     </StatusChip>
   );
 }

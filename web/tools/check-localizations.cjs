@@ -22,6 +22,146 @@ for (const [language, catalog] of catalogs) {
     if (!keys.has(source)) failures.push(`${language}: unexpected key ${JSON.stringify(source)}`);
   }
 }
+// A word that describes a thing (a state, a badge, a filter, a heading of a
+// list) takes that thing's gender and number in Spanish and Portuguese: a
+// patrol is "activa", a chat "activo", a list of archived chats
+// "Archivados". The patrol badge in Admin → Chats read "ACTIVO" for a
+// "patrulla" while it shared the tasks' "active" (QA #2102). So where one
+// English word needs different words for different things, each message
+// names its thing after "\u0004", the character gettext uses for its
+// context mark (t("active\u0004patrol"); English shows "active"), and the
+// catalogs translate each pair. The check fails on:
+//  - a message used without a noun when the catalogs translate its word per
+//    noun (t("Active"), t("active") or t(" · active") where
+//    "Active\u0004skill" exists), so a new place that shows the word chooses
+//    its noun instead of taking another thing's gender, and on the catalogs
+//    keeping an entry without one for it;
+//  - a noun NOUNS below does not know: each says which gender and number
+//    the word for it has in each language (es "recuerdo" is masculine, pt
+//    "memória" feminine), as the interface names it;
+//  - a translation whose word that agrees (past "no", "siempre", an
+//    article) ends in the other gender's or number's ending ("-o", "-a",
+//    "-os", "-as") for its noun ("active\u0004patrol": "activo"). A phrase
+//    that starts with a preposition ("en pausa", "sin título") or with a
+//    noun of its own followed by its participle ("alerta enviada") agrees
+//    with nothing and is let through;
+//  - one word shown alone on a badge, a chip, a tag or as a filter's option
+//    (<ConnBadge>, <StatusChip>, <option>, an options array's label:) whose
+//    translation ends like a word that agrees, without a noun: such a word
+//    describes a thing it does not name (BADGE_WORDS, in the file loop).
+// It reads the catalogs and those places, not the screen: a word whose every
+// use describes one thing has no pairs yet, so its first use elsewhere for a
+// thing of another gender is not caught; give it a noun then
+// (docs/LOCALIZATION.md).
+const NOUN_CONTEXT = "\u0004";
+const englishText = (source) => source.split(NOUN_CONTEXT)[0];
+// bareWord: a message's English as the check compares it, so "Archived",
+// "archived" and " · archived" are one word.
+const bareWord = (source) => englishText(source).trim().replace(/^·\s*/, "").toLowerCase();
+const NOUNS = {
+  task: { es: "f", pt: "f" }, // tarea, tarefa
+  run: { es: "f", pt: "f" }, // ejecución, execução
+  patrol: { es: "f", pt: "f" }, // patrulla, patrulha
+  turn: { es: "m", pt: "m" }, // turno
+  step: { es: "m", pt: "m" }, // paso, passo (of a run's log)
+  reason: { es: "m", pt: "m" }, // motivo
+  memory: { es: "m", pt: "f" }, // recuerdo, memória
+  memories: { es: "m.pl", pt: "f.pl" },
+  learning: { es: "m", pt: "f" }, // aprendizaje, aprendizagem (a team learning)
+  skill: { es: "f", pt: "f" }, // habilidad, competência
+  multiplayer: { es: "m", pt: "m" }, // chat colaborativo
+  persona: { es: "m", pt: "m" }, // perfil
+  personas: { es: "m.pl", pt: "m.pl" },
+  prompt: { es: "f", pt: "f" }, // instrucción, instrução
+  prompts: { es: "f.pl", pt: "f.pl" },
+  seat: { es: "f", pt: "f" }, // cuenta, conta (a connector login)
+  server: { es: "m", pt: "m" }, // servidor
+  provider: { es: "m", pt: "m" }, // proveedor, fornecedor
+  model: { es: "m", pt: "m" }, // modelo
+  tokens: { es: "m.pl", pt: "m.pl" },
+  connector: { es: "m", pt: "m" }, // conector
+  connectors: { es: "m.pl", pt: "m.pl" },
+  categories: { es: "f.pl", pt: "f.pl" }, // categorías, categorias
+  icon: { es: "m", pt: "m" }, // icono, ícone
+  item: { es: "m", pt: "m" }, // elemento (of the sidebar, of a list)
+  items: { es: "m.pl", pt: "m.pl" },
+  chat: { es: "m", pt: "m" },
+  chats: { es: "m.pl", pt: "m.pl" },
+  conversation: { es: "f", pt: "f" }, // conversación, conversa
+  conversations: { es: "f.pl", pt: "f.pl" }, // (the sidebar's list)
+  panel: { es: "m", pt: "m" }, // panel, painel (a dashboard card)
+  file: { es: "m", pt: "m" }, // archivo, ficheiro
+  attachment: { es: "m", pt: "m" }, // adjunto, anexo
+  check: { es: "f", pt: "f" }, // comprobación, verificação
+  budget: { es: "m", pt: "m" }, // presupuesto, orçamento
+  log: { es: "m", pt: "m" }, // registro, registo
+  limit: { es: "m", pt: "m" }, // límite, limite
+  user: { es: "m", pt: "m" }, // usuario, utilizador
+  duration: { es: "f", pt: "f" }, // duración, duração
+  access: { es: "m", pt: "m" }, // acceso, acesso
+  value: { es: "m", pt: "m" }, // valor (a setting's)
+  mode: { es: "m", pt: "m" }, // modo (of approval)
+  schedule: { es: "m", pt: "m" }, // horario, horário
+  palette: { es: "f", pt: "f" }, // paleta
+  theme: { es: "m", pt: "m" }, // tema
+  density: { es: "f", pt: "f" }, // densidad, densidade
+  resources: { es: "m.pl", pt: "m.pl" }, // recursos
+  statuses: { es: "m.pl", pt: "m.pl" }, // estados (a filter's "All")
+  creators: { es: "m.pl", pt: "m.pl" }, // creadores, criadores
+  tags: { es: "f.pl", pt: "f.pl" }, // etiquetas
+  types: { es: "m.pl", pt: "m.pl" }, // tipos
+};
+// Words that come before the word that agrees ("en pausa", "no compartida",
+// "sempre ativo"), and nouns of a state phrase that agree with nothing.
+const LEADING_WORDS = { es: /^(?:no|siempre|ya|muy|la|el|los|las|un|una)$/, pt: /^(?:não|sempre|já|muito|o|os|as|um|uma)$/ };
+// A phrase that starts with a preposition ("en pausa", "sin título", "em
+// espera") holds a noun of its own and agrees with nothing.
+const PREPOSITIONS = { es: /^(?:en|sin|de|por|con|para|a)$/, pt: /^(?:em|sem|de|por|com|para|a|à)$/ };
+const UNINFLECTED = new Set(["pausa", "espera", "cola", "fila", "ejecución", "execução", "éxito", "sucesso", "error", "erro"]);
+// A participle after a phrase's first word agrees with that word, a noun of
+// the phrase's own ("alerta enviada", "límite alcanzado", "teste falhado").
+const PARTICIPLE = /^(?:\p{L}+(?:ad|id|íd)[oa]s?|(?:puest|hech|abiert|escrit|vist|vuelt|dich|abert|feit|post)[oa]s?)$/u;
+const lowerWords = (value, language) => value.toLocaleLowerCase(language).split(/[^\p{L}]+/u).filter(Boolean);
+// agreeingWord: the word of a translation that agrees with the thing it is
+// about (past "no", "siempre", an article), or null for a phrase that
+// agrees with nothing: one that starts with a preposition, a noun of state
+// (UNINFLECTED) or a noun with its own participle.
+function agreeingWord(value, language) {
+  const words = lowerWords(value, language);
+  const at = words.findIndex((w) => !LEADING_WORDS[language].test(w));
+  const word = words[at];
+  if (!word || PREPOSITIONS[language].test(word) || UNINFLECTED.has(word) || PARTICIPLE.test(words[at + 1] ?? "")) return null;
+  return word;
+}
+const ENDINGS = [[/os$/, "m.pl"], [/as$/, "f.pl"], [/o$/, "m"], [/a$/, "f"]];
+const NUMBER_NAME = { m: "masculine singular", f: "feminine singular", "m.pl": "masculine plural", "f.pl": "feminine plural" };
+// nounPairs: each English message the catalogs translate per noun, with
+// those messages.
+const nounPairs = new Map();
+for (const source of keys) {
+  if (!source.includes(NOUN_CONTEXT)) continue;
+  const [english, noun] = source.split(NOUN_CONTEXT);
+  nounPairs.set(bareWord(english), [...(nounPairs.get(bareWord(english)) ?? []), source]);
+  if (!Object.hasOwn(NOUNS, noun)) {
+    failures.push(`${JSON.stringify(source)} names the noun "${noun}", which tools/check-localizations.cjs does not know; add it to NOUNS with the gender and number of its Spanish and Portuguese word`);
+    continue;
+  }
+  for (const [language, catalog] of catalogs) {
+    const value = catalog[source];
+    if (typeof value !== "string") continue;
+    const word = agreeingWord(value, language);
+    if (!word) continue;
+    const reads = ENDINGS.find(([ending]) => ending.test(word))?.[1];
+    const wants = NOUNS[noun][language];
+    if (reads && reads !== wants) {
+      failures.push(`${language}: ${JSON.stringify(value)} for ${JSON.stringify(source)} is ${NUMBER_NAME[reads]}, but the ${language} word for a ${noun} is ${NUMBER_NAME[wants]} (NOUNS)`);
+    }
+  }
+}
+for (const source of keys) {
+  const pairs = source.includes(NOUN_CONTEXT) ? null : nounPairs.get(bareWord(source));
+  if (pairs) failures.push(`${JSON.stringify(source)} is a word the catalogs translate per noun (${pairs.map((p) => JSON.stringify(p)).join(", ")}); give its uses a noun and remove its entry without one from es.json and pt.json`);
+}
 for (const file of ["backend-messages.json", "server-display-messages.json"]) {
   const errors = JSON.parse(fs.readFileSync(path.join(root, "src/app/lib/i18n", file), "utf8"));
   for (const source of [...errors.exact, ...errors.formatted.map((entry) => entry.message)]) {
@@ -237,7 +377,7 @@ const NOT_PLURAL = new Set(["ms", "pts", "is", "was", "has", "does", "its", "thi
 const COUNTED_NOUN = /\{(\d+)\}((?:[^\S\n]+(?:[a-z]+(?:-[a-z]+)?))*?)[^\S\n]+((?:[a-z]+-)?(?:[a-z]+s|people|children|men|women))\b/g;
 function countedNouns(source) {
   const found = [];
-  for (const m of source.matchAll(COUNTED_NOUN)) {
+  for (const m of englishText(source).matchAll(COUNTED_NOUN)) {
     const between = m[2].trim().split(/\s+/).filter(Boolean);
     if (between.length > 2) continue;
     if (between.some((w) => NOT_PLURAL.has(w) || /^(?:and|or|to|in|for|from|with|at|by|on|per|the|a|an)$/.test(w))) continue;
@@ -436,7 +576,8 @@ const PIECE_ALONE = /^(?:your|my|our|their|its|his|her|every|each|the|a|an|this|
 // pieceShape: why a message's English reads as a piece of a sentence, and
 // whether that holds wherever it is used (always) or only where it is
 // glued to other words; null for a message that can stand alone.
-function pieceShape(source) {
+function pieceShape(message) {
+  const source = englishText(message);
   const text = source.trim();
   if (!text || text.startsWith("…")) return null;
   // A " · " label stands alone, unless it ends on a word that needs what
@@ -842,6 +983,34 @@ function registryEnglishShown(element) {
   for (const { prop, text } of english.defaults) if (!given.has(prop)) shown.push(`default ${prop}=${JSON.stringify(text)} (${file}); pass ${prop}={t(…)}`);
   return shown;
 }
+// BADGE_WORDS: one word shown alone on a badge, a chip or a tag, or as a
+// filter's option, describes a thing it does not name ("Active" on a skill's
+// badge, "All" over a list of memories), so a translation that agrees ("-o",
+// "-a", "-os", "-as") agrees with whatever thing it was first written for
+// (pt "Todos" over "memórias"). badgePlace says where such a word is shown
+// alone, or null.
+// The English is one describing word: a participle ("Pinned", "Hidden") or
+// an adjective or pronoun such words stand for ("Active", "All", "Mine").
+// A noun ("Patrol", "Week") names its own thing and is let through, and so
+// is "Done", which is mostly a button's word ("Listo", "Concluído").
+const ONE_WORD = /^(?:·\s*)?(?:\p{L}{2,}(?:ed|en)|active|inactive|all|none|mine|yours|ours|default|custom|private|public|new|open|live|idle|autonomous|comfortable|compact|light|dark|inline|unknown|ready|manual|automatic|optional|required|available|unavailable|primary|personal|current)$/iu;
+const AGREES = /^\p{L}+(?:o|a|os|as)$/u;
+const BADGE_TAG = /(?:Badge|Chip|Pill|Tag)$/;
+const OPTION_TAG = /^(?:option|NativeSelectOption|SelectItem)$/;
+function badgePlace(node) {
+  const value = carried(node);
+  const p = value.parent;
+  if (p && ts.isJsxExpression(p) && p.parent && ts.isJsxElement(p.parent)) {
+    const tag = p.parent.openingElement.tagName.getText();
+    if (BADGE_TAG.test(tag) || OPTION_TAG.test(tag)) return `in <${tag}>`;
+  }
+  // An option: { value | id, label } in an array (a summary's { label, node }
+  // rows are fields, which name what they show).
+  if (p && ts.isPropertyAssignment(p) && p.initializer === value && p.name.getText() === "label" &&
+    ts.isObjectLiteralExpression(p.parent) && p.parent.parent && ts.isArrayLiteralExpression(p.parent.parent) &&
+    p.parent.properties.some((prop) => prop.name && ["value", "id"].includes(prop.name.getText()))) return "as an option's label";
+  return null;
+}
 for (const file of files) {
   const sourceFile = program.getSourceFile(file);
   const registry = isRegistry(sourceFile);
@@ -994,8 +1163,19 @@ for (const file of files) {
       }
       for (const source of literals(node.arguments[0])) {
         if (!source.trim()) continue;
-        if (LIST_GLUE.test(source)) untranslated(node, `${JSON.stringify(source)} glues a list by hand; use formatList (lib/i18n) or richList (lib/i18n/rich)`);
+        if (LIST_GLUE.test(englishText(source))) untranslated(node, `${JSON.stringify(source)} glues a list by hand; use formatList (lib/i18n) or richList (lib/i18n/rich)`);
         messages.add(source);
+        const pairs = source.includes(NOUN_CONTEXT) ? null : nounPairs.get(bareWord(source));
+        if (pairs) {
+          untranslated(node, `${JSON.stringify(source)} agrees with the thing it describes in Spanish and Portuguese, and the catalogs translate it per noun (${pairs.map((p) => JSON.stringify(p)).join(", ")}); name its noun after \\u0004: t(${JSON.stringify(`${source}${NOUN_CONTEXT}<noun>`)})`);
+          continue;
+        }
+        const place = source.includes(NOUN_CONTEXT) || !ONE_WORD.test(source.trim()) ? null : badgePlace(node);
+        const agrees = place && catalogs.map(([language, catalog]) => [language, catalog[source]])
+          .find(([language, value]) => typeof value === "string" && AGREES.test(agreeingWord(value, language) ?? ""));
+        if (agrees) {
+          untranslated(node, `${JSON.stringify(source)} is shown alone ${place}, where it describes a thing it does not name, and ${agrees[0]} ${JSON.stringify(agrees[1])} agrees with one thing; name the thing after \\u0004: t(${JSON.stringify(`${source}${NOUN_CONTEXT}<noun>`)})`);
+        }
         for (const [language, catalog] of catalogs) if (!Object.hasOwn(catalog, source)) {
           const line = sourceFile.getLineAndCharacterOfPosition(node.getStart()).line + 1;
           failures.push(`${path.relative(root, file)}:${line}: ${language} missing ${JSON.stringify(source)}`);

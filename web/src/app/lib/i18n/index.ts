@@ -91,16 +91,34 @@ export function t(source: string, values: readonly unknown[] = []): string {
   return translate(language, source, values);
 }
 
+/**
+ * A word that describes a thing takes that thing's gender and number in
+ * Spanish and Portuguese: an active patrol is "activa", an active chat
+ * "activo", a list of archived chats "Archivados". English writes the word
+ * once, so a message whose translation depends on its noun names that noun
+ * after "\u0004", gettext's context mark: t("active\u0004patrol"). The
+ * catalogs translate each pair ("active\u0004patrol": "activa"), and English
+ * shows the words before the mark ("active"). The patrol badge in Admin →
+ * Chats read "ACTIVO" for a "patrulla" while it shared the tasks' "active"
+ * (QA #2102). tools/check-localizations.cjs keeps a word the catalogs
+ * translate per noun from being used without one.
+ */
+const NOUN_CONTEXT = "\u0004";
+function englishText(source: string): string {
+  const mark = source.indexOf(NOUN_CONTEXT);
+  return mark < 0 ? source : source.slice(0, mark);
+}
+
 export function translate(locale: Language, source: string, values: readonly unknown[] = []): string {
   if (typeof source !== "string") return "";
-  return interpolate(lookup(catalogs[locale], source) ?? source, values);
+  return interpolate(lookup(catalogs[locale], source) ?? englishText(source), values);
 }
 
 /** Only for bundle-owned branding and metadata, never engine UI or user records.
  * A deployment's wording wins over the engine's translation of the same key. */
 export function bundleText(source: string, values: readonly unknown[] = []): string {
   if (typeof source !== "string") return "";
-  return interpolate(lookup(bundleCatalog, source) ?? lookup(catalogs[language], source) ?? source, values);
+  return interpolate(lookup(bundleCatalog, source) ?? lookup(catalogs[language], source) ?? englishText(source), values);
 }
 
 function interpolate(message: string, values: readonly unknown[]): string {

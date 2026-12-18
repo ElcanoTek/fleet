@@ -165,7 +165,7 @@ export const APPROVAL_MODE_OPTIONS: ReadonlyArray<{
   },
   {
     id: "autonomous",
-    label: tr("Autonomous"),
+    label: tr("Autonomous\u0004mode"),
     desc: tr("Runs live platform actions unattended with receipt cards; external messages, schedules, destructive changes, and git push still ask."),
   },
 ];
