@@ -198,8 +198,8 @@ export function SettingsSearch() {
                   onMouseDown={(e) => {
                     // Prevent input blur from closing before click fires.
                     e.preventDefault();
-                    navigateTo(entry);
                   }}
+                  onClick={() => navigateTo(entry)}
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="text-[0.84rem] font-semibold">{entry.title}</span>
