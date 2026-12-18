@@ -123,11 +123,11 @@ describe("ChatReorderList", () => {
 
     fireEvent.pointerDown(rowOf("a"), pointer("mouse", 20));
     fireEvent.pointerMove(rowOf("a"), pointer("mouse", 100));
-    fireEvent.keyDown(window, { key: "Escape" });
+    fireEvent.keyDown(document.body, { key: "Escape" });
     expect(onDone).not.toHaveBeenCalled();
     fireEvent.pointerUp(rowOf("a"), pointer("mouse", 100));
     expect(onReorder).not.toHaveBeenCalled();
-    fireEvent.keyDown(window, { key: "Escape" });
+    fireEvent.keyDown(document.body, { key: "Escape" });
     expect(onDone).toHaveBeenCalledTimes(1);
   });
 
@@ -169,7 +169,7 @@ describe("ChatReorderList", () => {
   it("leaves the Escape of a menu opened over the rail to that menu, and stays on", () => {
     // One Escape closes one layer: the account menu (or the Customize gear's
     // popover) opened while the mode is on closes, and the mode waits for the
-    // next Escape.
+    // next Escape. The menu marks the key used as it closes.
     const onDone = vi.fn();
     render(<ChatReorderList label="Pinned chats, in order" hint="Set the order." chats={chats} onReorder={() => {}} onDone={onDone} />);
     const menu = document.createElement("div");
@@ -177,7 +177,7 @@ describe("ChatReorderList", () => {
     const item = document.createElement("button");
     menu.appendChild(item);
     document.body.appendChild(menu);
-    const menuEscape = vi.fn();
+    const menuEscape = vi.fn((e: KeyboardEvent) => e.preventDefault());
     menu.addEventListener("keydown", menuEscape);
     try {
       item.focus();
@@ -209,7 +209,42 @@ describe("ChatReorderList", () => {
     const onDone = vi.fn();
     render(<ChatReorderList label="Pinned chats, in order" hint="Set the order." chats={chats} onReorder={() => {}} onDone={onDone} />);
     fireEvent.click(screen.getByTestId("chat-reorder-done"));
-    fireEvent.keyDown(document, { key: "Escape" });
+    fireEvent.keyDown(document.body, { key: "Escape" });
     expect(onDone).toHaveBeenCalledTimes(2);
+  });
+
+  it("leaves the mode on an Escape nothing took, with the focus on a list that is part of the page", () => {
+    // A chart's bars: a listbox, but no layer, and no Escape of its own.
+    const onDone = vi.fn();
+    render(<ChatReorderList label="Pinned chats, in order" hint="Set the order." chats={chats} onReorder={() => {}} onDone={onDone} />);
+    const bars = document.createElement("div");
+    bars.setAttribute("role", "listbox");
+    const bar = document.createElement("div");
+    bar.setAttribute("role", "option");
+    bar.tabIndex = 0;
+    bars.appendChild(bar);
+    document.body.appendChild(bars);
+    try {
+      bar.focus();
+      fireEvent.keyDown(bar, { key: "Escape" });
+      expect(onDone).toHaveBeenCalledTimes(1);
+    } finally {
+      bars.remove();
+    }
+  });
+
+  it("stays on for an Escape a Radix layer above closed on", () => {
+    // Radix layers listen on the document in the capture phase and mark the
+    // key used as they close: the mode hears it after them.
+    const onDone = vi.fn();
+    render(<ChatReorderList label="Pinned chats, in order" hint="Set the order." chats={chats} onReorder={() => {}} onDone={onDone} />);
+    const radix = (e: KeyboardEvent) => e.preventDefault();
+    document.addEventListener("keydown", radix, true);
+    try {
+      fireEvent.keyDown(document.body, { key: "Escape" });
+      expect(onDone).not.toHaveBeenCalled();
+    } finally {
+      document.removeEventListener("keydown", radix, true);
+    }
   });
 });

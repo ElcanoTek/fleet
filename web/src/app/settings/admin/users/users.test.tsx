@@ -8,6 +8,7 @@ import {
   within,
 } from "@testing-library/react";
 import AdminUsersPage from "./page";
+import { panelBeside } from "@/test/panelBeside";
 import { setBootstrapForTest } from "@/app/lib/bootstrap";
 import {
   parseOwnedSharedProjects,
@@ -302,6 +303,21 @@ describe("AdminUsersPage", () => {
     expect(screen.getByRole("button", { name: "Save" })).toBeInTheDocument();
     fireEvent.keyDown(document, { key: "Escape" });
     expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+  });
+
+  // One Escape closes one layer (docs/WEB-UI-RULES.md, "Keyboard and focus"):
+  // the popover uses the one it closes on, so the sidebar (NavRail's drawers)
+  // and the Customize panel beside the page stay.
+  it("closes the popover on the Escape the Customize panel beside the page passed on, and the panel stays", async () => {
+    render(<AdminUsersPage />);
+    await screen.findByText("bob@x.com");
+    const panel = panelBeside();
+
+    openKebab("bob@x.com");
+    const pop = screen.getByRole("dialog", { name: "Edit bob@x.com" });
+    expect(fireEvent.keyDown(pop, { key: "Escape" })).toBe(false);
+    expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+    expect(panel.closed()).toBe(false);
   });
 
   // The popover used to keep itself open by swallowing every click with an

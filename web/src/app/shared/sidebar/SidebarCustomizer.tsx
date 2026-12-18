@@ -4,7 +4,7 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "
 import { useIsAdmin } from "@/app/settings/useIsAdmin";
 import { Button } from "@/components/ui/button";
 import { CloseButton } from "@/app/shared/ui/CloseButton";
-import { passEscapeToFocusedLayer } from "@/app/shared/ui/escapeLayers";
+import { passEscapeOn, useCloseOnLeftOverEscape } from "@/app/shared/ui/escapeLayers";
 import { Link } from "@/app/lib/Link";
 import { SidebarEditor } from "./SidebarEditor";
 import { useCustomizeAccess } from "./useCanCustomize";
@@ -61,6 +61,7 @@ function returnFocusAfterClose(opener: HTMLElement | null) {
 export function SidebarCustomizer() {
   const open = useSidebarCustomizerOpen();
   const contentRef = useRef<HTMLDivElement | null>(null);
+  useCloseOnLeftOverEscape(open, () => setSidebarCustomizerOpen(false));
   const { layout, source, status, saving, saveError, workspace } = useSidebar();
   const isAdmin = useIsAdmin() === "admin";
   const { canCustomize, account, retry: retryAccount } = useCustomizeAccess();
@@ -77,11 +78,12 @@ export function SidebarCustomizer() {
           // Non-modal: a click on the rail (to try a shortcut) must not close
           // the panel. Escape and the close button still do.
           onInteractOutside={(e) => e.preventDefault()}
-          // So a menu or dialog opened from the sidebar on top of it, which
-          // holds the focus, takes its own Escape, and the panel stays for
-          // the next one. Radix asks the panel first (escapeLayers.ts).
+          // With the focus outside it (in the sidebar, or a menu, dialog or
+          // rename field opened there), an Escape is first for what has the
+          // focus: Radix asks the panel first, so it passes the key on, and
+          // closes only if nothing took it (escapeLayers.ts).
           ref={contentRef}
-          onEscapeKeyDown={(e) => passEscapeToFocusedLayer(e, contentRef.current)}
+          onEscapeKeyDown={(e) => passEscapeOn(e, contentRef.current)}
           // Radix calls this a moment after the panel has gone (a timer).
           onCloseAutoFocus={(e) => {
             e.preventDefault();

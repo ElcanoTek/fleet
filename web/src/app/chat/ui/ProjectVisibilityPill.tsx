@@ -46,8 +46,8 @@ export function ProjectVisibilityPill({
     // preventDefault says this Escape is used, so chat's own Escape
     // shortcuts (leave dashboard view, close the sidebar) skip it: one
     // Escape closes one layer (docs/WEB-UI-RULES.md, "Keyboard and focus").
-    // One the Customize panel passed on is still this popover's
-    // (escapeLayers.ts).
+    // One the Customize panel passed on is this popover's unless something
+    // took it first (escapeLayers.ts).
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || escapeUsed(e)) return;
       e.preventDefault();

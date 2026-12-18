@@ -1161,13 +1161,17 @@ function NameInput({
         setFocused(true);
       }}
       onBlur={() => setFocused(false)}
+      // A phone keyboard's Enter key says Done.
+      enterKeyHint="done"
       onKeyDown={(e) => {
-        // Done: show the name as stored (trimmed), and keep the focus here.
-        // Blurring did the same but left the focus on the page, so the next
-        // Tab started from its top.
+        // Done: show the name as stored (trimmed). On a touch screen the
+        // field lets go of the focus, so the on-screen keyboard goes away;
+        // with a keyboard it keeps the focus here (leaving it on the page
+        // would start the next Tab from its top).
         if (e.key === "Enter") {
           e.preventDefault();
-          setDraft(value);
+          if (window.matchMedia?.("(pointer: coarse)").matches) e.currentTarget.blur();
+          else setDraft(value);
         }
       }}
       onChange={(e) => {

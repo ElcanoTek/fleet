@@ -660,8 +660,8 @@ export default function AdminUsersPage() {
       setMenu(null);
     };
     // Used, so the sidebar under the page (NavRail's drawers) leaves it be.
-    // One the Customize panel passed on is still this menu's
-    // (escapeLayers.ts).
+    // One the Customize panel passed on is this menu's unless something
+    // took it first (escapeLayers.ts).
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || escapeUsed(e)) return;
       e.preventDefault();

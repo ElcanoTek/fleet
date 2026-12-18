@@ -601,10 +601,13 @@ describe("ProvidersAdminPage", () => {
     expect(save).toHaveTextContent("Confirm catch-all");
     expect(screen.getByTestId("provider-catch-all-warning")).toHaveTextContent(/CATCH-ALL/);
     expect(posts()).toHaveLength(0);
-    // Escape disarms without submitting.
-    fireEvent.keyDown(save, { key: "Escape" });
+    // Escape disarms without submitting, and is used doing so (fireEvent
+    // returns false), so a layer beside the page stays for the next one.
+    expect(fireEvent.keyDown(save, { key: "Escape" })).toBe(false);
     expect(save).toHaveTextContent("Create provider");
     expect(posts()).toHaveLength(0);
+    // Disarmed, there is nothing for it to close.
+    expect(fireEvent.keyDown(save, { key: "Escape" })).toBe(true);
     // Arm again and confirm → the POST fires.
     fireEvent.click(save);
     fireEvent.click(save);

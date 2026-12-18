@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { useRef, useState } from "react";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { DialogShell } from "./DialogShell";
-import { passEscapeToFocusedLayer } from "./escapeLayers";
+import { passEscapeOn } from "./escapeLayers";
 
 // DialogShell is the one modal-dialog base for the chat and settings surfaces
 // (QA finding B-2, widened to every modal). The defect it fixes is a
@@ -186,13 +186,13 @@ describe("DialogShell", () => {
 
   it("closes on an Escape the Customize panel under it passed on", () => {
     // The panel is a Radix layer that stays open beside the page and hears
-    // Escape first; with the focus in this dialog it keeps itself open and
+    // Escape first; with the focus outside it, it keeps itself open and
     // passes the key on (escapeLayers.ts). Here a capture listener on the
     // document stands in for it.
     const onDismiss = vi.fn();
     const panel = document.createElement("div");
     document.body.append(panel);
-    const underneath = (e: KeyboardEvent) => passEscapeToFocusedLayer(e, panel);
+    const underneath = (e: KeyboardEvent) => passEscapeOn(e, panel);
     document.addEventListener("keydown", underneath, true);
     try {
       render(
@@ -204,6 +204,32 @@ describe("DialogShell", () => {
       cancel.focus();
       fireEvent.keyDown(cancel, { key: "Escape" });
       expect(onDismiss).toHaveBeenCalledTimes(1);
+    } finally {
+      document.removeEventListener("keydown", underneath, true);
+      panel.remove();
+    }
+  });
+
+  it("leaves a passed-on Escape a control inside it took: the list closes, the dialog stays", () => {
+    // The panel passes the key on, and a combobox in the dialog closes its
+    // list with it (preventDefault): that is taken, and the dialog stays.
+    const onDismiss = vi.fn();
+    const onListEscape = vi.fn((e: { preventDefault: () => void }) => e.preventDefault());
+    const panel = document.createElement("div");
+    document.body.append(panel);
+    const underneath = (e: KeyboardEvent) => passEscapeOn(e, panel);
+    document.addEventListener("keydown", underneath, true);
+    try {
+      render(
+        <DialogShell label="Settings" scrimLabel="Close settings" onDismiss={onDismiss}>
+          <input aria-label="Model" role="combobox" aria-expanded="true" aria-controls="models" onKeyDown={onListEscape} />
+        </DialogShell>,
+      );
+      const model = screen.getByRole("combobox", { name: "Model" });
+      model.focus();
+      fireEvent.keyDown(model, { key: "Escape" });
+      expect(onListEscape).toHaveBeenCalledTimes(1);
+      expect(onDismiss).not.toHaveBeenCalled();
     } finally {
       document.removeEventListener("keydown", underneath, true);
       panel.remove();

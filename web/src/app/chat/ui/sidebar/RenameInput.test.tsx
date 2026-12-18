@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { afterEach, describe, expect, it } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { RenameInput } from "./RenameInput";
 
 afterEach(cleanup);
@@ -71,5 +71,88 @@ describe("RenameInput", () => {
     await Promise.resolve();
     expect(screen.queryByRole("textbox")).toBeNull();
     expect(document.activeElement).toBe(elsewhere);
+  });
+});
+
+// A rename the server accepts moves the row a moment later: a chat's last
+// activity is bumped, and the activity sort draws it under Today, a new node
+// in a new group. The focus handed to its ⋯ button follows it there.
+function DatedList({ onSaved }: { onSaved: (move: () => void) => void }) {
+  const [editing, setEditing] = useState(true);
+  const [name, setName] = useState("Revenue board");
+  const [group, setGroup] = useState<"older" | "today">("older");
+  const row = (
+    <div data-conversation-id="c2">
+      {editing ? (
+        <RenameInput
+          label="Rename Revenue board"
+          value={name}
+          onCommit={(v) => {
+            setName(v);
+            setEditing(false);
+            onSaved(() => setGroup("today"));
+          }}
+          onCancel={() => setEditing(false)}
+        />
+      ) : (
+        <>
+          <a href="/chat?c=c2">{name}</a>
+          <button type="button" aria-haspopup="menu" aria-label={`Conversation options for ${name}`}>
+            ⋯
+          </button>
+        </>
+      )}
+    </div>
+  );
+  return (
+    <section aria-label="Chats">
+      <div role="group" aria-label="Today" key="today">
+        {group === "today" ? row : null}
+      </div>
+      <div role="group" aria-label="Older" key="older">
+        {group === "older" ? row : null}
+        <div data-conversation-id="c3">
+          <a href="/chat?c=c3">Scratch notes</a>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+describe("RenameInput on a row the saved name moves", () => {
+  async function renamed() {
+    let move = () => {};
+    render(<DatedList onSaved={(m) => (move = m)} />);
+    const field = screen.getByRole("textbox", { name: "Rename Revenue board" });
+    fireEvent.change(field, { target: { value: "Board 2027" } });
+    fireEvent.keyDown(field, { key: "Enter" });
+    const kebab = () => screen.getByRole("button", { name: "Conversation options for Board 2027" });
+    await waitFor(() => expect(document.activeElement).toBe(kebab()));
+    return { move, kebab };
+  }
+
+  it("keeps the focus on the row's ⋯ button where the row lands", async () => {
+    const { move, kebab } = await renamed();
+    act(move);
+    expect(within(screen.getByRole("group", { name: "Today" })).getByRole("button")).toBe(kebab());
+    await waitFor(() => expect(document.activeElement).toBe(kebab()));
+  });
+
+  it("stops following once the person presses the pointer elsewhere", async () => {
+    const { move } = await renamed();
+    fireEvent.pointerDown(document.body);
+    (document.activeElement as HTMLElement).blur();
+    act(move);
+    await Promise.resolve();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it("stops following once the focus goes elsewhere", async () => {
+    const { move } = await renamed();
+    screen.getByRole("link", { name: "Scratch notes" }).focus();
+    act(move);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(document.activeElement).toBe(screen.getByRole("link", { name: "Scratch notes" }));
   });
 });

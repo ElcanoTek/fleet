@@ -254,7 +254,12 @@ export function InlineConfirmButton({
       }}
       onBlur={() => setArmed(false)}
       onKeyDown={(e) => {
-        if (e.key === "Escape") setArmed(false);
+        // Escape disarms, and is used doing so: a layer beside the page (the
+        // Customize panel) stays for the next one (docs/WEB-UI-RULES.md).
+        if (e.key === "Escape" && armed) {
+          e.preventDefault();
+          setArmed(false);
+        }
       }}
       className={
         armed

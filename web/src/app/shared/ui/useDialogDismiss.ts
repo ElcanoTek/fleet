@@ -21,8 +21,9 @@ export function useDialogDismiss(open: boolean, onDismiss: () => void) {
       // popover or tooltip, a useDialogA11y dialog stacked on this one, all
       // of which hear the key before this bubble-phase listener). One Escape
       // closes one layer (docs/WEB-UI-RULES.md, "Keyboard and focus"). A key
-      // the Customize panel under this dialog passed on is not used: the
-      // panel heard it first and left it to the dialog (escapeLayers.ts).
+      // the Customize panel under this dialog passed on is used only if
+      // something took it after the panel did: the panel hears it first and
+      // leaves it to what has the focus (escapeLayers.ts).
       if (escapeUsed(e)) return;
       e.stopPropagation();
       onDismiss();

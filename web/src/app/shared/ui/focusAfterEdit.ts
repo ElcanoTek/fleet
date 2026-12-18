@@ -32,9 +32,83 @@ export function useFocusBackAfterEdit(
     armed.current = false;
     if (lost()) targetRef.current()?.focus({ preventScroll: true });
   }, [editing]);
+  // The edit can end by taking the editor's owner with it (a resent
+  // message's row is replaced by the new turn's): no effect runs here again,
+  // so the hand-off waits for that commit to be done instead.
+  useLayoutEffect(
+    () => () => {
+      if (!armed.current) return;
+      armed.current = false;
+      const target = targetRef.current;
+      queueMicrotask(() => {
+        if (lost()) target()?.focus({ preventScroll: true });
+      });
+    },
+    [],
+  );
   return useCallback(() => {
     armed.current = true;
   }, []);
+}
+
+// The controls of a row that can take the focus, the ⋯ button first (where
+// Rename was chosen). One not drawn (a collapsed rail hides the ⋯ button)
+// refuses the focus: asking is the test, and the first that takes it wins.
+function focusRowControl(row: Element): boolean {
+  const controls = [
+    ...row.querySelectorAll<HTMLElement>('[aria-haspopup="menu"]'),
+    ...row.querySelectorAll<HTMLElement>("a[href], button:not([disabled])"),
+  ];
+  for (const el of controls) {
+    el.focus({ preventScroll: true });
+    if (document.activeElement === el) return true;
+  }
+  return false;
+}
+
+// The attributes a sidebar row is known by, whichever node draws it.
+const ROW_IDS = ["data-conversation-id", "data-project-id"];
+
+let stopFollowing: (() => void) | null = null;
+
+// A rename the server accepts can move its row a moment later: it bumps a
+// chat's last activity, so the activity sort moves it to Today, and a
+// project's list is read again. React then draws the row anew in its new
+// place, or moves its node there, and either way the focus on its ⋯ button
+// falls to <body>. So the focus follows the row, found again by its id in the
+// same section, each time the page is redrawn, until the person moves it
+// themselves: the focus going anywhere else, or a press of the pointer, ends
+// it, and so does the row going.
+function followRow(at: Element): void {
+  stopFollowing?.();
+  const row = at.closest(ROW_IDS.map((a) => `[${a}]`).join(", "));
+  const attr = row ? ROW_IDS.find((a) => row.hasAttribute(a)) : undefined;
+  if (!row || !attr) return;
+  const id = row.getAttribute(attr);
+  const section = row.closest("section");
+  const isRow = (el: Element) => el.closest(`[${attr}]`)?.getAttribute(attr) === id;
+  const find = () => {
+    const scope = section?.isConnected ? section : document.body;
+    return [...scope.querySelectorAll(`[${attr}]`)].find((el) => el.getAttribute(attr) === id);
+  };
+  const observer = new MutationObserver(() => {
+    if (!lost()) return;
+    const now = find();
+    if (!now || !focusRowControl(now)) stop();
+  });
+  const onFocusIn = (e: FocusEvent) => {
+    if (!(e.target instanceof Element && isRow(e.target))) stop();
+  };
+  const stop = () => {
+    observer.disconnect();
+    document.removeEventListener("focusin", onFocusIn, true);
+    document.removeEventListener("pointerdown", stop, true);
+    if (stopFollowing === stop) stopFollowing = null;
+  };
+  observer.observe(document.body, { childList: true, subtree: true });
+  document.addEventListener("focusin", onFocusIn, true);
+  document.addEventListener("pointerdown", stop, true);
+  stopFollowing = stop;
 }
 
 /**
@@ -42,7 +116,8 @@ export function useFocusBackAfterEdit(
  * while it has the focus (Enter saved, Escape cancelled), the focus goes to
  * the row's ⋯ button, where Rename was chosen, or to the row itself where the
  * button is not shown. The row is the field's parent element, which stays
- * while the field and the row's own controls take turns in it.
+ * while the field and the row's own controls take turns in it. A row the
+ * saved name then moves keeps the focus where it lands (followRow).
  */
 export function useFocusBackToRow(ref: RefObject<HTMLElement | null>): void {
   useLayoutEffect(() => {
@@ -54,17 +129,7 @@ export function useFocusBackToRow(ref: RefObject<HTMLElement | null>): void {
       // The row's own controls come back in the same commit, after this:
       // look once it is done.
       queueMicrotask(() => {
-        if (!lost() || !row.isConnected) return;
-        const controls = [
-          ...row.querySelectorAll<HTMLElement>('[aria-haspopup="menu"]'),
-          ...row.querySelectorAll<HTMLElement>("a[href], button:not([disabled])"),
-        ];
-        // One not drawn (a collapsed rail hides the ⋯ button) refuses the
-        // focus: asking is the test, and the first that takes it wins.
-        for (const el of controls) {
-          el.focus({ preventScroll: true });
-          if (document.activeElement === el) return;
-        }
+        if (lost() && row.isConnected && focusRowControl(row)) followRow(row);
       });
     };
   }, [ref]);

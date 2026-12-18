@@ -1,6 +1,6 @@
 import { test, expect, type Locator, type Page, type Route } from "@playwright/test";
 import { loginViaCookie } from "./_session";
-import { mockChatBoot } from "./_mocks";
+import { fulfillRecordedTurn, mockChatBoot } from "./_mocks";
 
 // One Escape closes one layer: the one on top (docs/WEB-UI-RULES.md,
 // "Keyboard and focus"). A menu, popover or panel opened from a sidebar that floats over
@@ -328,6 +328,16 @@ test.describe("a layer opened from the sidebar over the open Customize panel", (
       },
     },
     {
+      name: "a chat's rename field",
+      open: async (page: Page) => {
+        await rowMenu(page).click();
+        await page.getByRole("menuitem", { name: /^Rename/ }).click();
+        const field = page.getByRole("textbox", { name: "Rename Revenue board" });
+        await expect(field).toBeFocused();
+        return field;
+      },
+    },
+    {
       name: "a chat's Delete… dialog",
       open: async (page: Page) => {
         await rowMenu(page).click();
@@ -375,23 +385,122 @@ test.describe("a layer opened from the sidebar over the open Customize panel", (
   }
 });
 
+// With the focus outside the open panel, Escape is first for what has the
+// focus: one that uses it (a rename field, a chart's details) closes alone,
+// and the next Escape, with nothing there to take it, closes the panel.
+test.describe("Escape with the focus on the page beside the open Customize panel", () => {
+  test("in the chat's title rename field, ends only the rename", async ({ page }) => {
+    await boot(page, 1360, "/chat?c=c2");
+    await openPanelFromAccountMenu(page);
+    const title = page.getByRole("button", { name: "Revenue board", description: "Click to rename" });
+    await title.click();
+    const field = page.getByRole("textbox", { name: "Rename chat" });
+    await expect(field).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(field).toHaveCount(0);
+    await expect(panel(page)).toBeVisible();
+    await expect(title).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(panel(page)).toHaveCount(0);
+    await expect(title).toBeFocused();
+  });
+
+  test("on a bar of a usage chart (a list that is part of the page), closes its details, then the panel", async ({ page }) => {
+    await page.setViewportSize({ width: 1360, height: 860 });
+    await page.route("**/api/sidebar", (r: Route) => r.fulfill({ json: { layout: null, workspace_default: null } }));
+    // Two users' spend, as usage-bars.spec.ts answers it.
+    const bucket = (key: string, cost: number) => ({
+      key,
+      cost_usd: cost,
+      prompt_tokens: 800_000,
+      completion_tokens: 200_000,
+      chat_prompt_tokens: 400_000,
+      chat_completion_tokens: 100_000,
+      cached_tokens: 160_000,
+      uncached_tokens: 240_000,
+      cache_hit_rate_pct: 40,
+      task_cost_usd: cost / 2,
+      chat_cost_usd: cost / 2,
+      task_iterations: 12,
+      chat_turns: 30,
+    });
+    await page.route("**/api/orchestrator/**", (r: Route) => {
+      const url = new URL(r.request().url());
+      const path = url.pathname.replace("/api/orchestrator", "");
+      if (path === "/me") return r.fulfill({ json: { authenticated: true, username: "e2e", role: "admin" } });
+      if (path === "/admin/usage") {
+        const from = url.searchParams.get("from") ?? "";
+        return r.fulfill({
+          json: {
+            group_by: url.searchParams.get("group_by") ?? "user",
+            from: url.searchParams.get("to") ? from : `${from}T00:00:00Z`,
+            to: url.searchParams.get("to") ?? new Date().toISOString(),
+            buckets: [bucket("alice@example.com", 120), bucket("bob@example.com", 50)],
+            totals: bucket("", 0),
+            sources: ["tasks", "chat"],
+            note: "Cost figures cover only runs with model pricing available.",
+          },
+        });
+      }
+      if (path === "/admin/budgets") return r.fulfill({ json: { budgets: [] } });
+      return r.fulfill({ json: {} });
+    });
+    await page.goto("/analytics?tab=usage");
+    const bar = page.getByRole("option", { name: /^alice@example\.com/ });
+    await expect(bar).toBeVisible();
+    await openPanelFromAccountMenu(page);
+    await bar.focus();
+    await expect(page.getByTestId("chart-tip")).toBeVisible();
+
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("chart-tip")).toBeHidden();
+    await expect(panel(page)).toBeVisible();
+    // Nothing on the bar takes this one: it is the panel's.
+    await page.keyboard.press("Escape");
+    await expect(panel(page)).toHaveCount(0);
+    await expect(bar).toBeFocused();
+  });
+});
+
 // An inline editor that goes away when Enter or Escape ends the edit hands the
 // focus back to what it was opened from; it used to go with the editor, to
 // the page, so the next Tab started from the top.
 test.describe("an inline editor ended from the keyboard hands the focus back", () => {
-  for (const key of ["Escape", "Enter"]) {
-    test(`a sidebar chat's rename field, ended by ${key}, to the row's ⋯ button`, async ({ page }) => {
-      await boot(page, 1360, "/chat");
-      const kebab = page.getByRole("button", { name: "Conversation options for Revenue board" });
-      await kebab.click();
-      await page.getByRole("menuitem", { name: /^Rename/ }).click();
-      const field = page.getByRole("textbox", { name: "Rename Revenue board" });
-      await expect(field).toBeFocused();
-      await page.keyboard.press(key);
-      await expect(field).toHaveCount(0);
-      await expect(kebab).toBeFocused();
-    });
+  test("a sidebar chat's rename field, ended by Escape, to the row's ⋯ button", async ({ page }) => {
+    await boot(page, 1360, "/chat");
+    const kebab = page.getByRole("button", { name: "Conversation options for Revenue board" });
+    await kebab.click();
+    await page.getByRole("menuitem", { name: /^Rename/ }).click();
+    const field = page.getByRole("textbox", { name: "Rename Revenue board" });
+    await expect(field).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(field).toHaveCount(0);
+    await expect(kebab).toBeFocused();
+  });
 
+  test("a sidebar chat's rename field, saved by Enter, to the row's ⋯ button where the saved name moves the row", async ({ page }) => {
+    // The server bumps a renamed chat's last activity, so the row moves from
+    // Older to Today: a new row, which the focus follows.
+    await boot(page, 1360, "/chat", (p) =>
+      p.route("**/api/conversations/c2/rename", (r: Route) => r.fulfill({ json: {} })),
+    );
+    const older = page.locator('[data-date-group="older"]');
+    const today = page.locator('[data-date-group="today"]');
+    await older.getByRole("button", { name: "Conversation options for Revenue board" }).click();
+    await page.getByRole("menuitem", { name: /^Rename/ }).click();
+    const field = page.getByRole("textbox", { name: "Rename Revenue board" });
+    await expect(field).toBeFocused();
+    await field.fill("Revenue board 2027");
+    const renamed = page.waitForResponse("**/api/conversations/c2/rename");
+    await page.keyboard.press("Enter");
+    await renamed;
+    const kebab = today.getByRole("button", { name: "Conversation options for Revenue board 2027" });
+    await expect(kebab).toHaveCount(1);
+    await expect(older.locator('[data-conversation-id="c2"]')).toHaveCount(0);
+    await expect(kebab).toBeFocused();
+  });
+
+  for (const key of ["Escape", "Enter"]) {
     test(`the chat's title, ended by ${key}, to the title`, async ({ page }) => {
       await boot(page, 1360, "/chat?c=c2");
       const title = page.getByRole("button", { name: "Revenue board", description: "Click to rename" });
@@ -404,24 +513,25 @@ test.describe("an inline editor ended from the keyboard hands the focus back", (
     });
   }
 
+  const history = (p: Page) => p.route(/\/api\/conversations\/c1(?:\?|$)/, (r: Route) =>
+    r.request().method() !== "GET"
+      ? r.fulfill({ json: {} })
+      : r.fulfill({
+          json: {
+            conversation: { id: "c1", title: "Q3 pipeline review", persona: "default", model: "test-model", pinned: true },
+            history: [
+              { id: 1, role: "user", type: "text", content: { text: "Pull the pipeline", sender_email: "e2e@example.com" } },
+              { id: 2, role: "assistant", type: "text", content: { text: "Here it is." } },
+              { id: 3, role: "assistant", type: "turn_summary", content: { cost_usd: 0.001 } },
+            ],
+            pending_approvals: [],
+            resolved_approvals: [],
+            pending_memory_proposals: [],
+          },
+        }),
+  );
+
   test("a message being edited, ended by Escape, to its Edit button", async ({ page }) => {
-    const history = (p: Page) => p.route(/\/api\/conversations\/c1(?:\?|$)/, (r: Route) =>
-      r.request().method() !== "GET"
-        ? r.fulfill({ json: {} })
-        : r.fulfill({
-            json: {
-              conversation: { id: "c1", title: "Q3 pipeline review", persona: "default", model: "test-model", pinned: true },
-              history: [
-                { id: 1, role: "user", type: "text", content: { text: "Pull the pipeline", sender_email: "e2e@example.com" } },
-                { id: 2, role: "assistant", type: "text", content: { text: "Here it is." } },
-                { id: 3, role: "assistant", type: "turn_summary", content: { cost_usd: 0.001 } },
-              ],
-              pending_approvals: [],
-              resolved_approvals: [],
-              pending_memory_proposals: [],
-            },
-          }),
-    );
     await boot(page, 1360, "/chat?c=c1", history);
     const edit = page.getByRole("button", { name: "Edit", exact: true });
     await edit.click();
@@ -429,5 +539,19 @@ test.describe("an inline editor ended from the keyboard hands the focus back", (
     await page.keyboard.press("Escape");
     await expect(page.getByRole("button", { name: "Resend" })).toHaveCount(0);
     await expect(edit).toBeFocused();
+  });
+
+  test("a message resent by Enter, to the composer: Edit is hidden while the new turn runs", async ({ page }) => {
+    await boot(page, 1360, "/chat?c=c1", async (p) => {
+      await history(p);
+      await p.route("**/api/conversations/c1/truncate*", (r: Route) => r.fulfill({ json: {} }));
+      await p.route("**/api/chat", (r: Route) => fulfillRecordedTurn(r, "tool-loop", "c1"));
+    });
+    await page.getByRole("button", { name: "Edit", exact: true }).click();
+    await expect(page.getByRole("button", { name: "Resend" })).toBeVisible();
+    await page.keyboard.type(" by region");
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("button", { name: "Resend" })).toHaveCount(0);
+    await expect(page.locator("#promptInput")).toBeFocused();
   });
 });

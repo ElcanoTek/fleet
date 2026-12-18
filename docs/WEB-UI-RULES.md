@@ -321,30 +321,37 @@ they see).
   view. Two halves keep it:
   - A layer that closes on Escape marks the key used: `preventDefault`
     (Radix does; so do `Menu`, `useDialogA11y`, the rename fields, the
-    composer's skill popover and `ToolsPopover`), or it stops the key
-    outright (`DialogShell`, and the composer's model, Tools, persona and
-    More pickers, whose React handlers only call `stopPropagation`).
+    message editor, a generative card's confirmation, an armed Confirm
+    button in Settings, the composer's skill popover and `ToolsPopover`), or
+    it stops the key outright
+    (`DialogShell`, and the composer's model, Tools, persona and More
+    pickers, whose React handlers only call `stopPropagation`).
   - Anything under a layer skips a used key (`event.defaultPrevented`):
     chat's Escape shortcuts (`useKeyboardShortcuts` skips every
     default-prevented key, for every binding), NavRail's drawers,
     `DialogShell` under a stacked dialog. These listen in the bubble phase,
-    on `window` or `document`, so the layers have had the key first. A
-    capture-phase listener hears the key before any layer, so the one that
-    must (`ChatReorderList`, which stops the key for its mode) leaves it to a
-    layer that has the focus. A look for an open `[role="dialog"]` made in
-    the bubble phase is no guard: the layer this Escape closed has already
-    left the page.
-  - One layer sits under others and still hears the key first: the
-    Customize panel, a Radix sheet that stays open while the sidebar beside
-    it is used (Radix listens on the document, capture phase). While the
-    focus is in a menu or dialog outside it, or on a control whose popup is
-    open, it keeps itself open and passes the key on
-    (`passEscapeToFocusedLayer`, `web/src/app/shared/ui/escapeLayers.ts`).
-    It can only stay open by `preventDefault`, so the layer that holds the
-    focus reads the key with `escapeUsed`, which counts a passed-on key as
-    its own; handlers further down still see a used key. A new Radix layer
-    that stays open while the focus is elsewhere (`modal={false}`,
-    `onInteractOutside`, `onFocusOutside`) does the same:
+    on `window` or `document`, so the layers have had the key first. A look
+    for an open `[role="dialog"]` made in the bubble phase is no guard: the
+    layer this Escape closed has already left the page.
+  - A layer that stays while the focus goes elsewhere hears the key before
+    whatever has the focus: the Customize panel (a Radix sheet beside the
+    sidebar; Radix listens on the document, capture phase) and the pinned
+    chats' reorder mode (`ChatReorderList`). With the focus outside it, such
+    a layer does not decide: it passes the key on (`passEscapeOn`,
+    `web/src/app/shared/ui/escapeLayers.ts`) and closes only if nothing took
+    it, from a `window` listener that hears the key last
+    (`useCloseOnLeftOverEscape`). Whatever calls `preventDefault` or stops
+    the key after the pass took it: a menu, a dialog, a rename field, a
+    combobox closing its list. A list that is part of the page (a chart's
+    bars) takes nothing, so the panel closes. A handler nearer the focus
+    that skips a used key reads it with `escapeUsed` instead, which counts a
+    passed-on key as not used until something takes it. Radix closes a
+    layer only for a key nobody has default-prevented, so a pass comes after
+    the Radix layers above have heard it: from the Radix layer's own
+    `onEscapeKeyDown` (Radix asks only the layer on top), or else from a
+    capture-phase listener on `<html>`. A new Radix layer that stays open
+    while the focus is elsewhere (an `onInteractOutside` or
+    `onFocusOutside` that calls `preventDefault`) passes Escape on too:
     `escapeLayers.test.ts` fails until it does.
   Chat's own Escapes take their turn in one list (`chat-experience.tsx`,
   "shortcut catalog"): select mode, the drawer over a dashboard, a focused
@@ -360,15 +367,26 @@ they see).
   message being edited) would take the focus with it, to the page. Ended
   from the keyboard or its own buttons, it hands the focus back
   (`web/src/app/shared/ui/focusAfterEdit.ts`): the sidebar's rename field
-  (`RenameInput`) to its row's ⋯ button, or the row; the chat's title, the
-  admin team rename and the message editor to the control the edit started
-  from (`useFocusBackAfterEdit`). An edit that ended because the focus went
+  (`RenameInput`) to its row's ⋯ button, or the row, and follows the row if
+  the saved name moves it (a chat's rename bumps its last activity, so it
+  moves to Today; it is found again by `data-conversation-id` or
+  `data-project-id` in its section, until the person moves the focus or
+  presses the pointer); the chat's title, the admin team rename and the
+  message editor to the control the edit started from
+  (`useFocusBackAfterEdit`). A message resent from the keyboard (Enter, or
+  Resend pressed with a key) starts a new turn that hides Edit, so the focus
+  goes on to the composer; a tap or click on Resend leaves it, so a phone's
+  keyboard does not open. An edit that ended because the focus went
   elsewhere leaves it there. A field that stays (the Customize panel's
-  names) keeps the focus on Enter rather than blurring.
+  names) keeps the focus on Enter rather than blurring, except on a touch
+  screen, where Enter (Done, `enterKeyHint="done"`) lets go of the field so
+  the on-screen keyboard goes away.
 - A control that uses a shortcut's key for itself takes it from the
   shortcut (a used key runs none). cmdk menus use `Ctrl+N/P/J/K` to move
   their highlight, and `Ctrl+K` is search from anywhere, so every `<Command>`
-  sets `vimBindings={false}` (`useKeyboardShortcuts.test.ts` checks).
+  sets `vimBindings={false}`, the one inside Flag's `<CommandDialog>`
+  (`web/src/components/ui/command.tsx`) too (`useKeyboardShortcuts.test.ts`
+  checks).
 - A group of `role="radio"` buttons takes its keys and its one Tab stop from
   `web/src/app/shared/ui/radioGroupKeys.ts`: the arrows move and check; in a
   group whose choice is saved at once (`RADIO_MANUAL`) they only move the
@@ -647,13 +665,18 @@ see a class list built over several lines or an inline style;
   only, the focus is back on its opener, and the next Escape closes the
   sidebar. Also a chat's rename field, the Customize panel's close button
   and **Done** by keyboard, the dialogs opened from the sidebar's menus, a
-  menu, `DialogShell` and `useDialogA11y` dialog opened from the sidebar over
-  the open Customize panel (in chat view and over a dashboard), and the
-  inline editors ended by Enter or Escape. A new layer over a sidebar gets a
-  row there. `useKeyboardShortcuts.test.ts` pins the hook's rule for every
-  binding and the cmdk menus' keys; `Menu.test.tsx` the menu's hand-back;
-  `escapeLayers.test.ts` that each Radix layer that stays open beside the
-  page passes Escape on.
+  menu, a rename field, `DialogShell` and `useDialogA11y` dialog opened from
+  the sidebar over the open Customize panel (in chat view and over a
+  dashboard), the chat's title rename and a chart's bars beside the open
+  panel, and the inline editors ended by Enter or Escape (a renamed chat
+  that moves to Today, a message resent by Enter). A new layer over a
+  sidebar gets a row there. `useKeyboardShortcuts.test.ts` pins the hook's
+  rule for every binding and the cmdk menus' keys (every `<Command>` in
+  `src/app` and `src/components`); `Menu.test.tsx` the menu's hand-back;
+  `escapeLayers.test.ts` the pass-on, and that each Radix layer in
+  `src/app` and `src/components` whose outside handler calls
+  `preventDefault` (read per element, whatever its parameter is called)
+  passes Escape on.
 
 - `web/src/app/layoutDefaults.test.ts`: the four defaults exist, no grid in
   `globals.css` goes without declared columns, label titles do not break

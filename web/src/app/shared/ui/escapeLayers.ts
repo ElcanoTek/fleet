@@ -3,53 +3,108 @@
 //
 // A layer that closes on Escape marks the key used (preventDefault), and a
 // handler under it skips a used key. That holds while the layer on top hears
-// the key first. One layer can sit under another and still hear it first: a
+// the key first. One layer can sit under others and still hear it first: a
 // Radix layer that stays open while the focus goes elsewhere (the Customize
 // panel, a sheet beside the page). Radix layers listen on the document in the
-// capture phase, before a menu's or a house dialog's own listener, so the
-// panel closed on an Escape meant for a menu or a dialog opened from the
-// sidebar on top of it: with it (a menu, Download chat…), or instead of it
+// capture phase, before a menu, a house dialog, a rename field or anything
+// else the focus is in, so the panel closed on an Escape meant for one of
+// them: with it (a menu, Download chat…, a rename), or instead of it
 // (Delete…: DialogShell skipped the key the panel had used).
 //
-// Such a layer passes the key on: while the focus is in another layer outside
-// it, it stays open (in Radix, by preventDefault in onEscapeKeyDown: the only
-// way to keep it open) and marks the key passed on. The layer that holds the
-// focus reads a passed-on key as still its own (escapeUsed), while every
-// handler further down still sees a used key.
+// Such a layer does not decide on its own while the focus is outside it: it
+// passes the key on to whatever has the focus, and closes only if nothing
+// took it. Radix keeps a layer open only for a default-prevented Escape, so
+// passing on means preventDefault, and that one event's preventDefault,
+// stopPropagation and stopImmediatePropagation are wrapped to record a taker:
+// whatever calls one of them from then on took the key. A window bubble-phase
+// listener, which hears the key last, then closes the layer if the key is
+// still nobody's (escapeLeftOver), and takes it, so a second layer that passed
+// the same key on stays for the next one: one Escape, one layer.
+//
+// A pass must come after the Radix layers above have heard the key: Radix
+// closes a layer only for an Escape nobody has default-prevented, so a pass
+// made before them would keep a menu over the passing layer open. A Radix
+// layer passes from its own onEscapeKeyDown, which Radix calls only for the
+// layer on top. Anything else passes from a capture-phase listener on <html>,
+// which runs after every document capture listener (Radix's among them) and
+// before the bubble phase (ChatReorderList).
 
-/** An element that is a layer of its own: a focus inside it is that layer's. */
-export const LAYER_SELECTOR = '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]';
+import { useEffect, useLayoutEffect, useRef } from "react";
 
-// A control whose popup is open and keeps the focus on itself (the project
-// visibility pill, the admin Users row menu): the popup is a layer, and the
-// Escape is for it. A disclosure (aria-expanded, no popup) is not.
-const OPEN_POPUP_TRIGGER = '[aria-expanded="true"][aria-haspopup]:not([aria-haspopup="false"])';
+type Pass = { taken: boolean };
+const passed = new WeakMap<Event, Pass>();
 
-const passedOn = new WeakSet<Event>();
+const TAKERS = ["preventDefault", "stopPropagation", "stopImmediatePropagation"] as const;
 
 /**
  * For the onEscapeKeyDown of a Radix layer that stays open while the focus
- * goes elsewhere (modal={false}, or one that keeps itself open on an outside
- * interaction). With the focus in another layer outside `surface` (a menu,
- * popover or dialog opened on top of it), or on a control outside it whose
- * popup is open, keeps `surface` open and passes the key on to that layer.
- * Returns whether it did.
+ * goes elsewhere (one that refuses to close on an outside interaction). With
+ * the focus outside `surface`, keeps `surface` open for now and passes the key
+ * on to whatever has the focus. Returns whether it did. The layer closes from
+ * a window listener when escapeLeftOver(event) says nothing took it.
  */
-export function passEscapeToFocusedLayer(event: KeyboardEvent, surface: Element | null): boolean {
+export function passEscapeOn(event: KeyboardEvent, surface: Element | null): boolean {
   const active = document.activeElement;
-  if (!surface || !(active instanceof Element) || surface.contains(active)) return false;
-  if (!active.closest(LAYER_SELECTOR) && !active.matches(OPEN_POPUP_TRIGGER)) return false;
+  if (surface && active instanceof Element && surface.contains(active)) return false;
+  // Passed on already by a layer that heard it first: the same pass.
+  const already = passed.get(event);
+  if (already) return !already.taken;
   event.preventDefault();
-  passedOn.add(event);
+  const pass: Pass = { taken: false };
+  passed.set(event, pass);
+  for (const name of TAKERS) {
+    const own = event[name].bind(event);
+    Object.defineProperty(event, name, {
+      configurable: true,
+      value: () => {
+        pass.taken = true;
+        own();
+      },
+    });
+  }
   return true;
+}
+
+/**
+ * Whether a key was passed on (passEscapeOn) and nothing took it: the layer
+ * that passed it closes. Ask from a window bubble-phase listener, which hears
+ * the key after everything else; one stopped on the way never gets there.
+ */
+export function escapeLeftOver(event: KeyboardEvent): boolean {
+  const pass = passed.get(event);
+  return pass !== undefined && !pass.taken;
 }
 
 /**
  * Whether something nearer the focus has used this key already. For a layer
  * that holds the focus and must leave a key an inner control has used: a key
- * passed on by a layer under it (passEscapeToFocusedLayer) is not used, it is
- * this layer's. A handler under every layer reads event.defaultPrevented.
+ * passed on by a layer under it is used only once something takes it after
+ * the pass. A handler under every layer reads event.defaultPrevented, which
+ * a passed-on key always has: it is either taken, or the passing layer's.
  */
 export function escapeUsed(event: KeyboardEvent): boolean {
-  return event.defaultPrevented && !passedOn.has(event);
+  const pass = passed.get(event);
+  return pass ? pass.taken : event.defaultPrevented;
+}
+
+/**
+ * While `open`, closes the layer that passed an Escape on when nothing took
+ * it: from a window bubble-phase listener, after every other handler. It
+ * takes the key as it closes, so another layer that passed it stays.
+ */
+export function useCloseOnLeftOverEscape(open: boolean, close: () => void): void {
+  const closeRef = useRef(close);
+  useLayoutEffect(() => {
+    closeRef.current = close;
+  });
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || !escapeLeftOver(e)) return;
+      e.preventDefault();
+      closeRef.current();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open]);
 }

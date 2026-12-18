@@ -3,6 +3,7 @@ import { join, relative } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { renderHook, cleanup, act } from "@testing-library/react";
 import { useLayoutEffect } from "react";
+import { jsxOpeningTags, propValue } from "@/test/jsxTags";
 import {
   matchesShortcut,
   useKeyboardShortcuts,
@@ -266,7 +267,7 @@ describe("useKeyboardShortcuts", () => {
 // use Ctrl+N/P/J/K to move their highlight (its "vim bindings"), and
 // Ctrl+K is search, from anywhere: each cmdk menu in the app turns them off.
 describe("cmdk menus leave the shortcuts' keys alone", () => {
-  const APP_DIR = join(import.meta.dirname ?? __dirname, "..", "..");
+  const SRC = join(import.meta.dirname ?? __dirname, "..", "..", "..");
   function sources(dir: string): string[] {
     return readdirSync(dir).flatMap((name) => {
       const path = join(dir, name);
@@ -275,32 +276,25 @@ describe("cmdk menus leave the shortcuts' keys alone", () => {
     });
   }
 
-  // The opening tag from `start`: up to the first ">" outside braces (a
-  // prop's arrow function has one inside).
-  function openingTag(text: string, start: number): string {
-    let depth = 0;
-    for (let i = start; i < text.length; i++) {
-      if (text[i] === "{") depth++;
-      else if (text[i] === "}") depth--;
-      else if (text[i] === ">" && depth === 0) return text.slice(start, i + 1);
-    }
-    return text.slice(start);
+  // Every <Command>, the app's own and the one inside Flag's <CommandDialog>
+  // (components/ui/command.tsx), so a <CommandDialog> turns them off too.
+  function menus() {
+    return [join(SRC, "app"), join(SRC, "components")].flatMap(sources).flatMap((path) => {
+      const text = readFileSync(path, "utf8");
+      if (!/from "@\/components\/ui\/command"|from "cmdk"/.test(text)) return [];
+      return jsxOpeningTags(text)
+        .filter((t) => t.name === "Command")
+        .map((t) => ({ at: `${relative(SRC, path)}:${t.line}`, off: propValue(t.text, "vimBindings") === "false" }));
+    });
   }
 
   it("has every <Command> turn off cmdk's Ctrl+N/P/J/K", () => {
-    const menus: string[] = [];
-    const missing: string[] = [];
-    for (const path of sources(APP_DIR)) {
-      const text = readFileSync(path, "utf8");
-      if (!/from "@\/components\/ui\/command"|from "cmdk"/.test(text)) continue;
-      for (const match of text.matchAll(/<Command(?=[\s>])/g)) {
-        const at = `${relative(APP_DIR, path)}:${text.slice(0, match.index).split("\n").length}`;
-        menus.push(at);
-        if (!/vimBindings=\{false\}/.test(openingTag(text, match.index))) missing.push(at);
-      }
-    }
-    // The scan finds the Customize panel's two pickers, so it is reading the code.
-    expect(menus.length).toBeGreaterThanOrEqual(2);
-    expect(missing).toEqual([]);
+    const found = menus();
+    // The scan finds the Customize panel's two pickers and <CommandDialog>'s
+    // menu, so it is reading the code.
+    const files = found.map((m) => m.at.replace(/:\d+$/, ""));
+    expect(files.filter((f) => f === "app/shared/sidebar/SidebarEditor.tsx")).toHaveLength(2);
+    expect(files).toContain("components/ui/command.tsx");
+    expect(found.filter((m) => !m.off).map((m) => m.at)).toEqual([]);
   });
 });
