@@ -19,6 +19,7 @@ func TestRequestLanguage(t *testing.T) {
 		{"hi-IN", "", "hi"}, {"bn_BD", "", "bn"}, {"uk-UA", "en", "uk"},
 		{"zh-CN", "", "zh"}, {"ja-JP", "en", "ja"}, {"", "ko-KR", "ko"},
 		{"ru-RU", "", "ru"}, {"ar-SA", "en", "ar"}, {"he-IL", "", "he"}, {"iw-IL", "", "he"}, {"", "iw", "he"},
+		{"pl-PL", "", "pl"}, {"nl-BE", "en", "nl"}, {"", "tr-TR", "tr"},
 		{"", "", ""}, {"-", "_", ""}, {" ", "", ""}, {"en", "es", "en"},
 	} {
 		r := httptest.NewRequest(http.MethodGet, "/?lang="+url.QueryEscape(tc.query), nil)
@@ -68,7 +69,9 @@ func TestAcceptLanguagePreferenceListAndQualityOrder(t *testing.T) {
 		header string
 		want   string
 	}{
-		{"pl-PL,uk-UA;q=0.9,en-US;q=0.8", "uk"},
+		{"cs-CZ,uk-UA;q=0.9,en-US;q=0.8", "uk"},
+		{"sv-SE,pl-PL;q=0.8,nl-NL;q=0.9", "nl"},
+		{"sv-SE,tr-TR;q=0.7", "tr"},
 		{"sv-SE,ru-RU;q=0.8,ar-EG;q=0.9", "ar"},
 		{"sv-SE,iw-IL;q=0.7", "he"},
 		{"de-DE;q=0,he-IL;q=0.5", "he"},
@@ -135,7 +138,7 @@ func TestPublicMetadataLocalizationDoesNotMutateCachedBranding(t *testing.T) {
 	if localizedPageTitle("Chat guide", "es") != "Guía del chat" || localizedPageTitle("Customer title", "pt") != "Customer title" {
 		t.Fatal("owned titles must translate without changing arbitrary titles")
 	}
-	for _, lang := range []string{"de", "fr", "it", "hi", "bn", "uk", "zh", "ja", "ko", "ru", "ar", "he"} {
+	for _, lang := range []string{"de", "fr", "it", "hi", "bn", "uk", "zh", "ja", "ko", "ru", "ar", "he", "pl", "nl", "tr"} {
 		if localizedPageTitle("Chat guide", lang) == "Chat guide" {
 			t.Fatalf("expected localized Chat guide title for %s", lang)
 		}
@@ -295,7 +298,7 @@ func TestLocalizedAdminAliasesDoNotTrustRequestHosts(t *testing.T) {
 }
 
 func TestLogoutCarriesURLLanguageWithoutPreferenceCookie(t *testing.T) {
-	for _, language := range []string{"es", "pt", "de", "fr", "it", "hi", "bn", "uk", "zh", "ja", "ko", "ru", "ar", "he"} {
+	for _, language := range []string{"es", "pt", "de", "fr", "it", "hi", "bn", "uk", "zh", "ja", "ko", "ru", "ar", "he", "pl", "nl", "tr"} {
 		for _, central := range []bool{false, true} {
 			e := newTestEnv(t, withOrigin(testOrigin))
 			want := testOrigin + "/login?lang=" + language + "&manual=1"

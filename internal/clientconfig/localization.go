@@ -26,7 +26,7 @@ func localizationSlots(text string) []string {
 
 func loadLocalizations(dir string) (Localizations, error) {
 	out := Localizations{}
-	for _, language := range []string{"es", "pt", "de", "fr", "it", "hi", "bn", "uk", "zh", "ja", "ko", "ru", "ar", "he"} {
+	for _, language := range []string{"es", "pt", "de", "fr", "it", "hi", "bn", "uk", "zh", "ja", "ko", "ru", "ar", "he", "pl", "nl", "tr"} {
 		path := filepath.Join(dir, "locales", language+".json")
 		data, err := os.ReadFile(path) // #nosec G304 — fixed filename under the operator-selected bundle.
 		if errors.Is(err, os.ErrNotExist) {

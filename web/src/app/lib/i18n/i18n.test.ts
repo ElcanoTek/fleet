@@ -13,6 +13,9 @@ import ko from "./ko.json";
 import ru from "./ru.json";
 import ar from "./ar.json";
 import he from "./he.json";
+import pl from "./pl.json";
+import nl from "./nl.json";
+import tr from "./tr.json";
 import { detectLanguage, isRTL, LANGUAGE_KEY, languageDir, languageURL, rememberLanguage, supportedLanguage, translate } from ".";
 
 afterEach(() => {
@@ -43,6 +46,9 @@ describe("language selection", () => {
     expect(supportedLanguage("he-IL")).toBe("he");
     expect(supportedLanguage("iw-IL")).toBe("he");
     expect(supportedLanguage("iw")).toBe("he");
+    expect(supportedLanguage("pl-PL")).toBe("pl");
+    expect(supportedLanguage("nl-NL")).toBe("nl");
+    expect(supportedLanguage("tr-TR")).toBe("tr");
     expect(supportedLanguage("sv")).toBeNull();
     expect(supportedLanguage(null)).toBeNull();
   });
@@ -77,12 +83,15 @@ describe("language selection", () => {
   });
 
   it("walks navigator.languages in preference order and falls back to navigator.language", () => {
-    vi.spyOn(navigator, "languages", "get").mockReturnValue(["pl-PL", "uk-UA", "en-US"]);
-    vi.spyOn(navigator, "language", "get").mockReturnValue("pl-PL");
+    vi.spyOn(navigator, "languages", "get").mockReturnValue(["cs-CZ", "uk-UA", "en-US"]);
+    vi.spyOn(navigator, "language", "get").mockReturnValue("cs-CZ");
     expect(detectLanguage()).toBe("uk");
 
     vi.spyOn(navigator, "languages", "get").mockReturnValue(["sv-SE", "iw-IL"]);
     expect(detectLanguage()).toBe("he");
+
+    vi.spyOn(navigator, "languages", "get").mockReturnValue(["sv-SE", "nl-BE"]);
+    expect(detectLanguage()).toBe("nl");
 
     vi.spyOn(navigator, "languages", "get").mockReturnValue([]);
     vi.spyOn(navigator, "language", "get").mockReturnValue("ru-RU");
@@ -117,7 +126,7 @@ describe("translations", () => {
   });
 
   it("has matching catalogs with every interpolation preserved", () => {
-    const allCatalogs = [es, pt, de, fr, itCatalog, hi, bn, uk, zh, ja, ko, ru, ar, he];
+    const allCatalogs = [es, pt, de, fr, itCatalog, hi, bn, uk, zh, ja, ko, ru, ar, he, pl, nl, tr];
     const baseKeys = Object.keys(es).sort();
     for (const catalog of allCatalogs.slice(1)) {
       expect(Object.keys(catalog).sort()).toEqual(baseKeys);

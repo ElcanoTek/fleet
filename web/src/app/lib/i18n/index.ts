@@ -12,9 +12,12 @@ import ko from "./ko.json";
 import ru from "./ru.json";
 import ar from "./ar.json";
 import he from "./he.json";
+import pl from "./pl.json";
+import nl from "./nl.json";
+import tr from "./tr.json";
 import { readPref, writePref } from "@/app/shared/lib/storage";
 
-export type Language = "en" | "es" | "pt" | "de" | "fr" | "it" | "hi" | "bn" | "uk" | "zh" | "ja" | "ko" | "ru" | "ar" | "he";
+export type Language = "en" | "es" | "pt" | "de" | "fr" | "it" | "hi" | "bn" | "uk" | "zh" | "ja" | "ko" | "ru" | "ar" | "he" | "pl" | "nl" | "tr";
 export const LANGUAGE_KEY = "elcano.language";
 export const LANGUAGE_COOKIE = "elcano_language";
 export const LANGUAGES: readonly { value: Language; label: string }[] = [
@@ -33,6 +36,9 @@ export const LANGUAGES: readonly { value: Language; label: string }[] = [
   { value: "ru", label: "Русский" },
   { value: "ar", label: "العربية" },
   { value: "he", label: "עברית" },
+  { value: "pl", label: "Polski" },
+  { value: "nl", label: "Nederlands" },
+  { value: "tr", label: "Türkçe" },
 ];
 
 const SUPPORTED_LANGUAGES = new Set<string>(LANGUAGES.map((entry) => entry.value));
@@ -105,7 +111,7 @@ export function changeLanguage(next: Language): void {
   window.location.assign(languageURL(next, window.location.href));
 }
 
-const catalogs: Record<Language, Readonly<Record<string, string>>> = { en: {}, es, pt, de, fr, it, hi, bn, uk, zh, ja, ko, ru, ar, he };
+const catalogs: Record<Language, Readonly<Record<string, string>>> = { en: {}, es, pt, de, fr, it, hi, bn, uk, zh, ja, ko, ru, ar, he, pl, nl, tr };
 
 // Bootstrap contains public branding copy for everyone, and the full bundle
 // catalog only after /client-config has authorized this session. Read it
