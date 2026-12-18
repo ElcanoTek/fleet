@@ -639,6 +639,119 @@ test("a settled card reads its result card, and Retry failed sends a user turn",
   await expect(unwritten.getByText("📓")).toBeVisible();
 });
 
+// Every card reads a record the generic card's way (approvalRecord.ts), not
+// only the generic card: after a reload, an Autonomous email to its owner
+// that was sent, one whose send failed and one its turn's end kept from
+// running, and an optional connector turned on without asking, each show the
+// record's notebook and say what became of the call, never a person's
+// decision or a plain ✓. A chat_patrol card is never recorded today (it
+// always asks), but reads a record that was not run the same way.
+test("a specialized card reloads a record as a record: sent, failed, not sent, ran without asking, not run", async ({ page }) => {
+  await mockChatBoot(page, { conversations: [{ id: "conv-records", title: "Records thread" }] });
+  await page.route(/\/api\/conversations\/conv-records(?:\?|$)/, (r: Route) => {
+    if (r.request().method() !== "GET") return r.fulfill({ json: {} });
+    return r.fulfill({
+      json: {
+        conversation: { id: "conv-records", title: "Records thread", persona: "default", model: "test-model", pinned: false },
+        history: [
+          { id: 1, role: "user", type: "text", content: { text: "email me the numbers and read my mail" } },
+          { id: 2, role: "assistant", type: "text", content: { text: "On it." } },
+        ],
+        pending_approvals: [],
+        resolved_approvals: [
+          {
+            approval_id: "ap-email-ran",
+            tool: "send_email",
+            summary: { tool: "send_email", to: ["owner@example.com"], subject: "Q2 numbers" },
+            status: "approved",
+            is_err: false,
+            recorded: true,
+            result_text: "Ran without asking: this chat is in Autonomous mode. Email sent to owner@example.com.",
+          },
+          {
+            approval_id: "ap-email-failed",
+            tool: "send_email",
+            summary: { tool: "send_email", to: ["owner@example.com"], subject: "Q3 draft" },
+            status: "approved",
+            is_err: true,
+            recorded: true,
+            result_text: "Ran without asking: this chat is in Autonomous mode. Error: the mail service refused the message.",
+          },
+          {
+            approval_id: "ap-email-not-run",
+            tool: "send_email",
+            summary: { tool: "send_email", to: ["owner@example.com"], subject: "Q3 numbers" },
+            status: "approved",
+            is_err: true,
+            not_run: true,
+            recorded: true,
+            result_text: "Approved without asking. Not run: the run ended before this call started, so it did nothing.",
+          },
+          {
+            approval_id: "ap-connectors-ran",
+            tool: "enable_mcp_connectors",
+            summary: { connectors: ["gmail", "slack"], labels: ["Gmail", "Slack"], reason: "to read your mail" },
+            status: "approved",
+            is_err: false,
+            recorded: true,
+            result_text: "Ran without asking: this chat is in Autonomous mode. Enabled optional MCP connectors gmail, slack.",
+          },
+          {
+            approval_id: "ap-patrol-not-run",
+            tool: "chat_patrol",
+            summary: {
+              tool: "chat_patrol",
+              args: [{ key: "cron", value: "0 9 * * *" }],
+              patrol: { action: "create", kind: "patrol", title: "Morning pacing", cron: "0 9 * * *", timezone: "UTC", prompt: "Check pacing." },
+            },
+            status: "approved",
+            is_err: true,
+            not_run: true,
+            recorded: true,
+            result_text: "Approved without asking. Not run: the run ended before this call started, so it did nothing.",
+          },
+        ],
+        pending_memory_proposals: [],
+      },
+    });
+  });
+  await page.goto("/chat");
+  const row = page.locator('[data-conversation-id="conv-records"]');
+  await row.waitFor({ timeout: 15_000 });
+  await row.click();
+
+  const sent = page.locator('[data-approval-id="ap-email-ran"]');
+  await expect(sent).toHaveAttribute("data-record-outcome", "ran");
+  await expect(sent.getByText("Email sent without asking", { exact: true })).toBeVisible();
+  await expect(sent.getByText("📓")).toBeVisible();
+  await expect(sent).not.toContainText("✓");
+
+  // A send that failed is still a record, with the danger border so the
+  // failure is seen.
+  const failed = page.locator('[data-approval-id="ap-email-failed"]');
+  await expect(failed).toHaveAttribute("data-record-outcome", "failed");
+  await expect(failed.getByText("Send failed", { exact: true })).toBeVisible();
+  await expect(failed.getByText("📓")).toBeVisible();
+  await expect(failed).toHaveAttribute("style", /--color-danger-border/);
+
+  const email = page.locator('[data-approval-id="ap-email-not-run"]');
+  await expect(email).toHaveAttribute("data-record-outcome", "not_run");
+  await expect(email.getByText("Not sent", { exact: true })).toBeVisible();
+  await expect(email.getByText("📓")).toBeVisible();
+  await expect(email).not.toHaveAttribute("style", /--color-danger-border/);
+
+  const ran = page.locator('[data-approval-id="ap-connectors-ran"]');
+  await expect(ran).toHaveAttribute("data-record-outcome", "ran");
+  await expect(ran.getByText("Enable MCP connectors · ran without asking")).toBeVisible();
+  await expect(ran.getByText("📓")).toBeVisible();
+  await expect(ran).not.toContainText("✓");
+
+  const patrol = page.locator('[data-approval-id="ap-patrol-not-run"]');
+  await expect(patrol).toHaveAttribute("data-record-outcome", "not_run");
+  await expect(patrol.getByTestId("generic-action-title")).toHaveText("The patrol “Morning pacing” · not run");
+  await expect(patrol.getByText("📓")).toBeVisible();
+});
+
 // Approval narrowing (docs/APPROVAL-NARROWING.md): a pending readable card of
 // a tool in agent_policy.critical_tool_narrowable_args has a checkbox on every
 // row that names a staged value. Unticking one shows it Left out, the button

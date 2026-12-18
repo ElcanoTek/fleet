@@ -149,8 +149,10 @@ describe("the generic critical-action card", () => {
         resultText: "Not run without asking: its record could not be written.",
         summary: { tool: "bash", args: [{ key: "command", value: "git push origin main" }] },
       });
-      expect(screen.getByText("Command not run")).toBeTruthy();
-      expect(screen.queryByText(/Command (declined|failed)/)).toBeNull();
+      // A record, as on every card (approvalRecord.ts): 📓, muted.
+      expect(screen.getByText("Command · not run")).toBeTruthy();
+      expect(screen.getByText("📓")).toBeTruthy();
+      expect(screen.queryByText(/declined|failed/)).toBeNull();
       cleanup();
     }
   });
@@ -290,26 +292,27 @@ describe("the connectors card's list, in each language", () => {
 
 // QA #2102 follow-up: the connector card read "MCP connector(s) enabled ✓"
 // whether it named one connector or three, and Spanish and Portuguese always
-// said "Conectores". Its words agree with how many connectors it names.
+// said "Conectores". Its words agree with how many connectors it names, its
+// record's too (a connector turned on without asking, approvalRecord.ts).
 describe("the connectors card's words agree with how many it names", () => {
   const cases = {
     en: {
-      1: ["Enabling the connector…", "Enabling the connector and continuing the turn…", "Auto-enabled MCP connector ✓", "MCP connector enabled ✓"],
-      2: ["Enabling the connectors…", "Enabling the connectors and continuing the turn…", "Auto-enabled MCP connectors ✓", "MCP connectors enabled ✓"],
+      1: ["Enabling the connector…", "Enabling the connector and continuing the turn…", "Enable MCP connector · ran without asking", "MCP connector enabled ✓"],
+      2: ["Enabling the connectors…", "Enabling the connectors and continuing the turn…", "Enable MCP connectors · ran without asking", "MCP connectors enabled ✓"],
     },
     es: {
-      1: ["Activando el conector…", "Activando el conector y continuando el turno…", "Conector MCP activado automáticamente ✓", "Conector MCP activado ✓"],
-      2: ["Activando los conectores…", "Activando los conectores y continuando el turno…", "Conectores MCP activados automáticamente ✓", "Conectores MCP activados ✓"],
+      1: ["Activando el conector…", "Activando el conector y continuando el turno…", "Activar conector MCP · ejecutado sin preguntar", "Conector MCP activado ✓"],
+      2: ["Activando los conectores…", "Activando los conectores y continuando el turno…", "Activar conectores MCP · ejecutado sin preguntar", "Conectores MCP activados ✓"],
     },
     pt: {
-      1: ["A ativar o conector…", "A ativar o conector e a continuar o turno…", "Conector MCP ativado automaticamente ✓", "Conector MCP ativado ✓"],
-      2: ["A ativar os conectores…", "A ativar os conectores e a continuar o turno…", "Conectores MCP ativados automaticamente ✓", "Conectores MCP ativados ✓"],
+      1: ["A ativar o conector…", "A ativar o conector e a continuar o turno…", "Ativar conector MCP · executado sem perguntar", "Conector MCP ativado ✓"],
+      2: ["A ativar os conectores…", "A ativar os conectores e a continuar o turno…", "Ativar conectores MCP · executado sem perguntar", "Conectores MCP ativados ✓"],
     },
   } as const;
   for (const lang of ["en", "es", "pt"] as const) {
     for (const count of [1, 2] as const) {
       it(`${lang}, ${count}`, async () => {
-        const [enabling, continuing, autoEnabled, enabled] = cases[lang][count];
+        const [enabling, continuing, ranWithoutAsking, enabled] = cases[lang][count];
         window.history.replaceState(null, "", `/?lang=${lang}`);
         vi.resetModules();
         try {
@@ -328,7 +331,7 @@ describe("the connectors card's words agree with how many it names", () => {
           expect(screen.getByText(continuing)).toBeTruthy();
           running.unmount();
           const recorded = show({ status: "approved", recorded: true });
-          expect(screen.getByText(autoEnabled)).toBeTruthy();
+          expect(screen.getByText(ranWithoutAsking)).toBeTruthy();
           recorded.unmount();
           show({ status: "approved" });
           expect(screen.getByText(enabled)).toBeTruthy();

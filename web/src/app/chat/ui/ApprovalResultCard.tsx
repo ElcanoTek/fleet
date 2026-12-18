@@ -23,6 +23,7 @@ import type {
   ApprovalResultOutcome,
 } from "./history";
 import { Icon } from "./Icon";
+import { recordTitles } from "./approvalRecord";
 import { StatusChip, type StatusTone } from "@/app/shared/ui/StatusChip";
 import {
   CARD_ITEMS_VISIBLE,
@@ -356,13 +357,17 @@ export function ApprovalResultCardView({
   // so "Retry failed" would ask for a call that runs straight away (the
   // server leaves the retry out of a record's card too).
   const retryKeys = recorded ? [] : (result.retryKeys ?? []);
-  const title = recorded ? tr("{0} · ran without asking", [result.title]) : result.title;
+  // A record's title is every record's (approvalRecord.ts). It shows here
+  // only once its call ran: a failure, an unknown outcome or a call not run
+  // carries no outcome card.
+  const title = recorded ? recordTitles(result.title).ran : result.title;
   return (
     <div
       data-approval-id={approval.id}
       data-tool={approval.tool}
       data-testid="generic-action-card"
       data-result-outcome={result.outcome}
+      data-record-outcome={recorded ? "ran" : undefined}
       className="rounded-[var(--radius-lg)] border px-4 py-3 text-[0.8125rem] leading-[1.5] text-[var(--color-text-primary)]"
       style={{ borderColor: tone.border, background: tone.bg }}
     >

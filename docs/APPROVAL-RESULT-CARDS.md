@@ -296,7 +296,7 @@ context, with "Not run without asking: its record could not be written."
 or stages the card it must ask with. A reload tags that declined row
 `recorded` and flags it `not_run` (the one declined row with an outcome
 flag), so the web and API clients read it as not run:
-"{action} · not run" (**Not sent**, **Command not run**), never a person's
+"{action} · not run" (**Not sent** for an email), never a person's
 "cancelled" or "declined". The web also matches the exact text, for a
 payload without the flag; `testdata/contracts/approval-record-outcomes.json`
 pins every record outcome the reload reports to the web's reading of it
@@ -310,6 +310,72 @@ share one 10-second bound. The gate that recorded the call holds the turn's
 orchestration lock while these writes run (as it does while any card is
 staged), so a slow database holds the turn's other gates for up to that
 bound, after the failed write's own time.
+
+### Every card reads a record the same way (web: `approvalRecord.ts`)
+
+A record can land on any card, not only the generic one: an Autonomous
+email to its owner lands on the email card, and an optional connector turned
+on without asking (Auto-approve or Autonomous mode) on the connectors card.
+Only the generic card used to read one as a record. The email card had the
+record's words but a send's look: an Autonomous email to its owner read
+**Email sent ✓** in the green frame of a send a person approved. The
+connectors card read **Auto-enabled MCP connector ✓** in its plain frame, and
+it and the other cards read a record's status as a person's decision
+("Connector enablement declined" for a record fleet declined because it
+could not be written, "Approved — outcome not recorded" for one whose outcome
+is unknown, "Task scheduled ✓", "Command executed").
+
+Now every card reads a record through one helper, `approvalRecordView`
+(`web/src/app/chat/ui/approvalRecord.ts`):
+
+- **The outcome** (`recordOutcome`) is read once: `not_run` for a record that
+  was not run (the `not_run` flag, or the record fleet declined because it
+  could not be written), then
+  `failed`, `unknown` (`execution_unknown`) or `ran`. A row that is not a
+  record (a person's decision, a pending card) has none, and its card reads
+  as before.
+- **The title** is "{subject} · ran without asking", "{subject} · failed",
+  "{subject} · ran without asking, outcome unknown" or "{subject} · not run"
+  (`recordTitles`). The subject is what the card names the action by: the
+  generic card's action ("Deploy page"), a readable card's title ("Update 2
+  deals", a chat_patrol card's "The patrol “Morning pacing”"), **Enable MCP
+  connector** (or **connectors**), **Command**, **Schedule task**, **Change
+  scheduled tasks** or **Stop scheduled tasks**, **Switch to {model}** and
+  **Preview the email**. The email send card keeps its own words: **Email
+  sent without asking**, **Send failed**, **Email may have been sent** and
+  **Not sent**. A readable card's record therefore says "Update 2 deals · not
+  run" and "Update 2 deals · failed", the way its "ran without asking" title
+  already read, where it said "Not run · Update 2 deals" and "Not applied ·
+  Update 2 deals" before. The subjects fleet's own cards name are verb
+  phrases or masculine nouns in Spanish and Portuguese, because the
+  suffixes' past participles ("ejecutado", "fallido", "executado") are
+  masculine. A readable card's title is its describer's: a chat_patrol
+  card's ("La patrulla «…»") is feminine, so its record would read with a
+  masculine ending, but chat_patrol is never recorded today (see below); a
+  bundle's describer writes its own titles.
+- **The look** is the record's on every card: 📓 in place of the card's own
+  icon, the muted frame, and the danger border for a call that ran and
+  failed (one that was not run did nothing and stays muted). The card's root
+  carries `data-record-outcome`.
+- **A record that ran with an outcome card** (`ApprovalResultCardView`) keeps
+  its completed-card layout and its book icon, and takes its title from the
+  same helper.
+
+`ApprovalCard` chooses a card by its kind (`approvalCardKind`), and
+`ApprovalCards.records.test.tsx` renders every kind with every row the
+reload reads a record as (`testdata/contracts/approval-record-outcomes.json`).
+Its table of cards is keyed by the kind, so a new card does not compile until
+it has a row there, and its test fails until it reads a record through the
+helper.
+
+Which records a card can show today is the server's to say. The connectors
+card shows only a record that ran (the connectors are enabled in the same
+write as the record). `bash`, `schedule_task`, `manage_tasks`,
+`suggest_advanced_model` and `preview_email` are never recorded, and
+the `chat_patrol` and `connector_studio` calls that stage a card are on the
+Autonomous hard-block floor, so they always ask. Their cards read a record the
+same way all the same, so a later change that records one of them shows it as
+a record.
 
 ### The completed card (web: `ApprovalResultCard.tsx`)
 
