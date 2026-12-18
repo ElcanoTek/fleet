@@ -176,10 +176,25 @@ export function isStagedForApproval(tc: ToolCall, approvalIds: ReadonlySet<strin
   return m !== null && approvalIds.has(m[1]);
 }
 
+// The result fleet gives a call that a stop kept from starting: the turn was
+// stopped while an earlier call of the same step ran, and the calls after it
+// were not run (internal/agentcore NotRunRefusal, recorded in
+// testdata/contracts/chat-stream/stopped-mid-step.sse). It is an is_err
+// result, so the model treats the call as not run, but nothing failed.
+export const NOT_RUN_AFTER_STOP = "Not run: the run was stopped before this call started, so it did nothing.";
+
+// isNotRunAfterStop reports whether an error chip is a call that a stop kept
+// from starting: its result is exactly fleet's not-run text AND its turn was
+// stopped. The cross-check keeps a tool's own error with the same words red.
+export function isNotRunAfterStop(tc: ToolCall, turnStopped: boolean | undefined): boolean {
+  return turnStopped === true && tc.state === "error" && tc.resultText === NOT_RUN_AFTER_STOP;
+}
+
 export function ToolChip({
   tc,
   taskTrackerDisplay,
   stagedForApproval = false,
+  notRun = false,
 }: {
   tc: ToolCall;
   taskTrackerDisplay: TaskTrackerDisplay | null;
@@ -188,10 +203,13 @@ export function ToolChip({
   // the card's state (pending, expired, running or decided): until a reload
   // the chip keeps the placeholder result, and the card says how it went.
   stagedForApproval?: boolean;
+  // The turn was stopped before the call started (isNotRunAfterStop): a
+  // neutral chip tagged "not run", not an error. It did nothing.
+  notRun?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const label = prettyToolName(tc.name);
-  const isErr = tc.state === "error" && !stagedForApproval;
+  const isErr = tc.state === "error" && !stagedForApproval && !notRun;
   const stateStyle: React.CSSProperties =
     isErr
       ? {
@@ -222,6 +240,11 @@ export function ToolChip({
         {stagedForApproval ? (
           <span data-testid="tool-chip-staged" className="text-[var(--color-text-muted)]">
             {tr("· sent for approval")}
+          </span>
+        ) : null}
+        {notRun ? (
+          <span data-testid="tool-chip-not-run" className="text-[var(--color-text-muted)]">
+            {tr("· not run\u0004call")}
           </span>
         ) : null}
         {tc.state === "pending" ? (

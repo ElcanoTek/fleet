@@ -1183,6 +1183,50 @@ error only after Fantasy's tool goroutines settle. See
 
 ---
 
+## A stopped run starts no more tool calls
+
+When a model step asks for several tool calls, fantasy dispatches all of them
+(one after another, or in a goroutine each for a tool marked parallel, at most
+five at a time) and checks the run's context only once the whole step has
+returned. A **Stop**, the turn or task time limit, a lost lease or a shutdown
+that lands while the step's first call runs therefore used to leave the rest
+to run anyway. Calls that reach the sandbox or an MCP server failed on the
+ended context, but in-process tools did their work regardless (`sleep`
+recorded its park, a memory or note was written, a card was staged), so what a
+Stop mid-step left behind depended on timing.
+
+The first gate of `runGovernedToolCall` (`refuseAfterRunEnded` in
+`tool_call_framing.go`, whose comment records why it sits there) now answers
+every call that starts after the run's context has ended with a fixed error
+result, `agentcore.NotRunRefusal`:
+
+> Not run: the run was stopped before this call started, so it did nothing.
+
+- **Paired, not dropped.** It is an in-band result like every other refusal,
+  so each call still has exactly one result: in the turn's saved history, the
+  session log and the chat stream (`tool.result` with `is_err: true`; the
+  `stopped-mid-step.sse` contract recording), and on both the interactive and
+  the scheduled path. In chat, the next turn's model reads from that history
+  that those calls did nothing.
+- **Seen by nothing else.** No `pre_tool_use` or `post_tool_use` hook runs, the
+  policy neither admits nor records the call (it uses no tool budget), and the
+  journal writes no intent or outcome for it. The run ends cancelled as before,
+  so the refusal does not feed the tool-error streak.
+- **Drawn as not run.** The web chat draws such a call's chip as a neutral
+  chip tagged **not run** rather than in the danger colour, but only on a turn
+  that ended stopped (live and after a reload); the Operations Center log
+  shows its text as the step's error.
+- **Not an interrupt.** A call that had already started is not cut short: it
+  sees the ended context and stops as its own code allows (the sandbox kills
+  its exec, the broker abandons its send, an in-process tool finishes).
+
+Tests: `internal/agentcore/run_ended_refusal_test.go` (sequential, parallel,
+a call waiting for a parallel slot, a scheduled `sleep`, and the framing
+directly) and `internal/agent/stop_mid_step_test.go` (the chat Manager and the
+scheduled Agent).
+
+---
+
 ## The `send_email` duplicate guard
 
 Within one chat turn, or one scheduled run, fleet refuses a `send_email`

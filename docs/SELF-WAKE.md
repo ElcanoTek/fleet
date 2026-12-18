@@ -58,28 +58,31 @@ them).
   recurring task never accumulates cycles across occurrences — each
   occurrence is a new task row.
 - **A park belongs to the run that asked for it.** The wake handler is
-  bound to the run's claim (its lease token), not to the task. Once a run's
-  context is cancelled, the step's remaining tool calls are still
-  dispatched; any that reach the sandbox or an MCP server fail on the
-  cancelled context, but `sleep` and `wake_on_event` record their park in
-  process without consulting it. So a run whose lease was lost, and whose
-  task this process has already claimed again, can still make that call.
-  It parks nothing and cancels nothing, and the tool tells the model it
-  could not park. A park the old run recorded in the instant before the
-  new claim took over is the old run's alone, and the old run can no
-  longer park the task. Only another process's lease recovery can hand a
-  task to a new claim while its old run still runs here, and one
-  control-plane process is the only supported shape (ADR-0122): this
-  process's own recovery never takes a row a run here still holds. The
-  per-claim handler keeps that from depending on the deployment shape.
-  Before, such a call cancelled the new run, and the task parked on the old
-  run's note.
-- **A stop beats a park.** When a run is stopped and also asked to park
-  (a `sleep` in the same step as a **Stop**, in either order), it ends
+  bound to the run's claim (its lease token), not to the task. Once a
+  run's context is cancelled, the step's tool calls that have not started
+  are not run (agentcore answers each with a fixed "Not run" result; see
+  AGENT-RUNTIME.md, "A stopped run starts no more tool calls"). A `sleep`
+  or `wake_on_event` that had already started when the context ended still
+  records its park in process without consulting it, so a run whose lease
+  was lost, and whose task this process has already claimed again, can
+  still make that call. It parks nothing and cancels nothing, and the tool
+  tells the model it could not park. A park the old run recorded in the
+  instant before the new claim took over is the old run's alone, and the
+  old run can no longer park the task. Only another process's lease
+  recovery can hand a task to a new claim while its old run still runs
+  here, and one control-plane process is the only supported shape
+  (ADR-0122): this process's own recovery never takes a row a run here
+  still holds. The per-claim handler keeps that from depending on the
+  deployment shape. Before, such a call cancelled the new run, and the
+  task parked on the old run's note.
+- **A stop beats a park.** When a run is stopped and also asked to park (a
+  `sleep` in the same step as a **Stop**, in either order), it ends
   `stopped`: the stop has already cancelled the task, so no park is
-  attempted. Before, the runner tried the park anyway, logged a failed park
-  write as an error and the task as sleeping, and a run that returned no
-  session stored "Sleeping …" as its transcript instead of who stopped it.
+  attempted. A `sleep` that had not started when the stop came is not run
+  at all, so it records no park either. Before, the runner tried the park
+  anyway, logged a failed park write as an error and the task as sleeping,
+  and a run that returned no session stored "Sleeping …" as its transcript
+  instead of who stopped it.
 - **Cost accumulates:** each wake cycle re-runs the same task id; transcript
   cost adds up on the same task exactly as ask-resume cycles do, and
   per-attempt transcripts are preserved by run-log history

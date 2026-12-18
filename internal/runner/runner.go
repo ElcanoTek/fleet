@@ -1800,11 +1800,11 @@ func (p *Pool) sendToDeadLetter(ctx context.Context, task *models.Task, session 
 // lease-guarded pause write.
 //
 // The handler is the claim's, not the task's. A run's tool calls can outlive
-// its claim: once a run's context is cancelled, the step's remaining tool
-// calls are still dispatched; any that reach the sandbox or an MCP server fail
-// on the cancelled context, but sleep records its park in process without
-// consulting it. So a stale run (its lease lost and the task claimed again by
-// this pool) can still call sleep while the next claim of the task runs. Keyed
+// its claim: agentcore refuses every call that starts after the run's context
+// has ended (refuseAfterRunEnded), but a sleep already past that check when
+// the context ends still records its park in process without consulting it.
+// So a stale run (its lease lost and the task claimed again by this pool) can
+// still call sleep while the next claim of the task runs. Keyed
 // by task alone, that call cancelled the next claim's run and left a marker
 // the next run took as its own park: the task parked on the stale run's note
 // and the next run's work was cut short. Only reachable when another process

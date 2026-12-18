@@ -110,6 +110,8 @@ const NOUNS = {
   creators: { es: "m.pl", pt: "m.pl" }, // creadores, criadores
   tags: { es: "f.pl", pt: "f.pl" }, // etiquetas
   types: { es: "m.pl", pt: "m.pl" }, // tipos
+  call: { es: "f", pt: "f" }, // llamada, chamada (a tool call's chip)
+  record: { es: "m", pt: "m" }, // registro, registo (of an approved action's result card)
 };
 // Words that come before the word that agrees ("en pausa", "no compartida",
 // "sempre ativo"), and nouns of a state phrase that agree with nothing.

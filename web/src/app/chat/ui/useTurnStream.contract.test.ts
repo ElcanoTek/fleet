@@ -3,6 +3,7 @@ import path from "node:path";
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { useTurnStream } from "./useTurnStream";
+import { isNotRunAfterStop } from "./ToolChips";
 import type { Message } from "./history";
 import { closedStream, createTurnStreamHarness } from "./turnStreamTestHarness";
 
@@ -208,6 +209,24 @@ describe("chat stream contract (recorded from the Go producer)", () => {
     // Without this recording the card assertions above would be vacuous.
     const frames = readRecording("show-ui-by-reference.sse").frames;
     expect(frames.some((f) => f.event === "tool.result" && typeof f.data.card === "string")).toBe(true);
+  });
+
+  it("draws the calls a stop kept from starting as not run", async () => {
+    // The producer's not-run text (agentcore.NotRunRefusal) and the chip's
+    // matcher (isNotRunAfterStop) meet here: the recording is the Go text,
+    // the replay is the hook's transcript.
+    const { raw, frames } = readRecording("stopped-mid-step.sse");
+    const refused = frames
+      .filter((f) => f.event === "tool.result" && f.data.is_err === true)
+      .map((f) => String(f.data.id));
+    expect(refused.length).toBeGreaterThan(0);
+    const assistant = (await replay(raw)).findLast((m) => m.role === "assistant");
+    expect(assistant?.cancelled).toBe(true);
+    const calls = assistant?.toolCalls ?? [];
+    expect(calls.length).toBeGreaterThan(refused.length);
+    for (const tc of calls) {
+      expect(isNotRunAfterStop(tc, assistant?.cancelled), tc.id).toBe(refused.includes(tc.id));
+    }
   });
 
   it.each(recordings)("%s renders what the producer streamed", async (name) => {

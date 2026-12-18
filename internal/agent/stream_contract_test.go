@@ -46,6 +46,10 @@ type contractScenario struct {
 	about  string
 	steps  []fakellm.Step
 	cancel bool // cancel the turn once the model has stalled
+	// stopAfterResult, when set, stops the turn the moment the tool.result of
+	// this call id is emitted: after that call and before the next one of
+	// its step, the way a Stop lands while a step is running.
+	stopAfterResult string
 	// inputKind is TurnInput.InputKind: a turn fleet started itself, whose
 	// input the clients render as a notice rather than the user's words.
 	inputKind string
@@ -116,6 +120,21 @@ func contractScenarios() []contractScenario {
 			about:  "the user stops the turn while the model is stalled",
 			steps:  []fakellm.Step{{Kind: fakellm.StepText, Text: "never sent", Delay: time.Minute}},
 			cancel: true,
+		},
+		{
+			name: "stopped-mid-step",
+			about: "the user stops the turn after the first of a step's three tool calls: the other two are not run, " +
+				"and each still gets its result (agentcore.NotRunRefusal)",
+			steps: []fakellm.Step{
+				fakellm.ToolStep(
+					fakellm.ToolCall{ID: "call_contract_stop_1", Name: "bash", Arguments: `{"command":"echo CONTRACT_STOP_FIRST"}`},
+					fakellm.ToolCall{ID: "call_contract_stop_2", Name: "bash", Arguments: `{"command":"echo CONTRACT_STOP_SECOND"}`},
+					fakellm.ToolCall{ID: "call_contract_stop_3", Name: "write_file",
+						Arguments: `{"path":"contract-not-run.txt","content":"never written"}`},
+				),
+				fakellm.TextStep("never sent"),
+			},
+			stopAfterResult: "call_contract_stop_1",
 		},
 	}
 }
@@ -197,6 +216,13 @@ func recordContractTurn(t *testing.T, sc contractScenario) []byte {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	sink := &recordingSink{}
+	if sc.stopAfterResult != "" {
+		sink.onEmit = func(event string, payload any) {
+			if p, ok := payload.(map[string]any); ok && event == "tool.result" && p["id"] == sc.stopAfterResult {
+				cancel()
+			}
+		}
+	}
 	if sc.cancel {
 		go func() {
 			// Cancel once the turn is under way (turn.started is out and the

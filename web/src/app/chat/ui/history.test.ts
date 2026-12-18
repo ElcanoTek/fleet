@@ -28,6 +28,7 @@ import {
   type ToolCall,
   type TurnSummary,
 } from "./history";
+import { NOT_RUN_AFTER_STOP, isNotRunAfterStop } from "./ToolChips";
 import { showsEmptyReplyNotice } from "./transcriptRows";
 
 // Small helper so test fixtures read like a transcript.
@@ -490,6 +491,41 @@ describe("historyToMessages — a stopped turn replayed from history", () => {
     expect(stopped.cancelled).toBe(true);
     expect(stopped.summary?.cancelled).toBe(true);
     expect(showsEmptyReplyNotice(stopped)).toBe(false);
+  });
+
+  // A Stop that lands while the step's first call runs leaves the step's other
+  // calls unstarted: fleet answers each with a fixed "Not run" result (the
+  // chat-stream recording stopped-mid-step.sse). After a reload they still
+  // draw as not run, and the call the stop interrupted still as failed.
+  it("still draws the calls a stop kept from starting as not run", () => {
+    const notRunCall: HistoryEntry = {
+      id: 45,
+      role: "assistant",
+      type: "tool_call",
+      content: { id: "call_2", name: "write_file", input: '{"path":"notes.txt","content":"x"}' },
+    };
+    const notRunResult: HistoryEntry = {
+      id: 46,
+      role: "tool",
+      type: "tool_result",
+      content: { id: "call_2", name: "write_file", text: NOT_RUN_AFTER_STOP, is_err: true },
+    };
+    const msgs = historyToMessages([
+      prompt,
+      sleepCall,
+      notRunCall,
+      cancelledResult,
+      notRunResult,
+      { ...summary({ cancelled: true }), id: 47 },
+    ]);
+    expect(msgs).toHaveLength(2);
+    const stopped = msgs[1];
+    expect(stopped.cancelled).toBe(true);
+    const [interrupted, notRun] = stopped.toolCalls ?? [];
+    expect(interrupted).toMatchObject({ id: "call_1", state: "error" });
+    expect(notRun).toMatchObject({ id: "call_2", state: "error", resultText: NOT_RUN_AFTER_STOP });
+    expect(isNotRunAfterStop(interrupted, stopped.cancelled)).toBe(false);
+    expect(isNotRunAfterStop(notRun, stopped.cancelled)).toBe(true);
   });
 
   it("leaves a completed turn with no written reply to the safety net", () => {

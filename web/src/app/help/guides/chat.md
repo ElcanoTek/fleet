@@ -794,7 +794,7 @@ your eye lands on the answer and then on anything that needs you:
 
 | Part | What it is |
 | --- | --- |
-| Execution trail | A row of chips, one per tool the assistant used: a file it read, a connector it called, code it ran. Click a chip to see exactly what went in and what came back. This is how you check the work. A chip in the danger colour is a call that failed; the chip of an action that went to an approval card is not: it is marked **sent for approval**, and the card says whether it ran. Shown only when **Show details** is on (for turns run under another person's account in a multiplayer or shared chat, **Turn details hidden for other users' turns** appears instead of their private tool calls, reasoning, and per-turn cost figures). |
+| Execution trail | A row of chips, one per tool the assistant used: a file it read, a connector it called, code it ran. Click a chip to see exactly what went in and what came back. This is how you check the work. A chip in the danger colour is a call that failed; the chip of an action that went to an approval card is not: it is marked **sent for approval**, and the card says whether it ran. Nor is the chip of a call that never started because the turn was stopped: it is marked **not run**, and the call did nothing. Shown only when **Show details** is on (for turns run under another person's account in a multiplayer or shared chat, **Turn details hidden for other users' turns** appears instead of their private tool calls, reasoning, and per-turn cost figures). |
 | Reasoning | The assistant's narrated thinking. Also shown only when **Show details** is on. |
 | Working notes | While a reply is in progress, the short notes the assistant writes between steps ("Let me look up the deal first."). Shown only when **Show details** is on, and only until you reload the page: the saved conversation keeps the answer, not the notes. With details off, a status line takes their place: **Thinking**, or the step under way, such as **Running shell** or the plan item it is working on. |
 | The answer | Text, tables, charts, and images. Code and data come in copyable blocks. When the assistant produces an HTML report, it renders as an **HTML preview** with a **Show source** toggle. |
@@ -1958,7 +1958,9 @@ marked **Turn stopped.** with **Retry** on the latest turn, and it still reads
 that way after a reload. A turn the platform ends early is marked the same way:
 one that reaches the per-turn time limit (4 hours by default) or cost or
 token ceiling, or one a server restart cut off partway, which also carries a
-note saying so.
+note saying so. When a turn stops while the assistant is using tools, a call
+already running ends as its tool allows, and the calls it asked for that had
+not started yet are not run: their chips are marked **not run**.
 Typing and sending while a turn is running does not stop it: the assistant
 reads your message at its next step and takes it into account, and the message
 appears in the conversation where it was read. Until then it waits under the

@@ -57,7 +57,7 @@ export const RESULT_STATUS_LABEL: Record<ApprovalResultItemStatus, string> = {
   needs_check: tr("Needs a check"),
   unclear: tr("Outcome unclear"),
   skipped: tr("Already done"),
-  not_run: tr("Not run"),
+  not_run: tr("Not run\u0004record"),
 };
 
 // The icon each status shows (the bundled sprite, web/public/icons); a
