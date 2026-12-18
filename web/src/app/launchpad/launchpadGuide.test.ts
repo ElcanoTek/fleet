@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { GUIDES, readGuide } from "@/app/help/guideContent";
+import { GUIDE_LANGUAGES, GUIDES, readGuide } from "@/app/help/guideContent";
 import { extractHeadings } from "@/app/help/headings";
-import { LANGUAGES, translate } from "@/app/lib/i18n";
+import { translate } from "@/app/lib/i18n";
 import { planSteps } from "./PatrolLaunchpad";
 
 // The Chat guide's "Patrol Launchpad" section lists the steps the Launchpad's
@@ -30,7 +30,7 @@ describe("the Chat guide's Patrol Launchpad steps", () => {
   const english = readGuide(chat, "en");
   const plan = planSteps();
 
-  it.each(LANGUAGES.map((l) => l.value))("%s lists the plan's steps under the counter's numbers", (lang) => {
+  it.each(GUIDE_LANGUAGES)("%s lists the plan's steps under the counter's numbers", (lang) => {
     const section = launchpadSection(readGuide(chat, lang), english);
     const items = [...section.matchAll(/^(\d+)\. \*\*(.+?)\.\*\*/gm)].map((m) => ({ number: Number(m[1]), title: m[2] }));
     expect(items).toEqual(plan.map((s) => ({ number: s.number, title: translate(lang, s.title) })));

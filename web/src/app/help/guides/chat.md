@@ -611,13 +611,16 @@ longer than about 2,000 characters also lands on the start page, except the
 link for your team, which still opens its chat without the rest of the link.
 A message a link puts in the composer is never sent until you press Send.
 
-**Settings → General → Language** selects **English**, **Español**, or
-**Português** for the interface and these guides. Your choice is saved in this
-browser. Before you choose, the platform uses your browser's language when it
-is supported, otherwise English. Changing the language reloads the current
-page and keeps its path and section; the URL's `lang` parameter also preserves
-the choice when browser storage is unavailable. Conversations, files, prompts
-you saved, and other content you wrote stay in their original language.
+**Settings → General → Language** selects the interface language: **English**,
+**Español**, **Português**, **Deutsch**, **Français**, **Italiano**,
+**हिन्दी**, **বাংলা**, or **Українська**. These guides are translated into
+**English**, **Español**, and **Português**; the other languages fall back to
+English for the guides. Your choice is saved in this browser. Before you choose,
+the platform uses your browser's language when it is supported, otherwise
+English. Changing the language reloads the current page and keeps its path and
+section; the URL's `lang` parameter also preserves the choice when browser
+storage is unavailable. Conversations, files, prompts you saved, and other
+content you wrote stay in their original language.
 
 **Settings → General → Browser notifications** turns on alerts in the browser
 you are using, even while the tab is in the background. By default you get one

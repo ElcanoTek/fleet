@@ -50,6 +50,13 @@ const CONTENT: Partial<Record<Language, Record<string, string>>> = {
   pt: { "chat.md": chatGuidePt, "operations-center.md": operationsCenterGuidePt },
 };
 
+/** Languages that ship their own guide Markdown (others intentionally fall back to English). */
+export const GUIDE_LANGUAGES = Object.keys(CONTENT) as Language[];
+
+export function hasTranslatedGuide(language: Language): boolean {
+  return language !== "en" && language in CONTENT;
+}
+
 /**
  * One guide's Markdown. The filename comes from the GUIDES table above — never
  * from the request — so a bad URL segment is a not-found from findGuide.
