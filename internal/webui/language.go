@@ -61,6 +61,12 @@ func normalizeLanguage(value string) string {
 		return "ar"
 	case "he", "iw":
 		return "he"
+	case "pl":
+		return "pl"
+	case "nl":
+		return "nl"
+	case "tr":
+		return "tr"
 	default:
 		return ""
 	}
@@ -174,6 +180,9 @@ func localizedPageTitle(title, locale string) string {
 		"ru": {"Analytics": "Аналитика", "Guides": "Руководства", "Patrols": "Патрули", "Chat guide": "Руководство по чату", "Background tasks guide": "Руководство по фоновым задачам"},
 		"ar": {"Analytics": "التحليلات", "Guides": "الأدلة", "Patrols": "الدوريات", "Chat guide": "دليل المحادثة", "Background tasks guide": "دليل المهام في الخلفية"},
 		"he": {"Analytics": "אנליטיקה", "Guides": "מדריכים", "Patrols": "סיורים", "Chat guide": "מדריך צ׳אט", "Background tasks guide": "מדריך משימות רקע"},
+		"pl": {"Analytics": "Analityka", "Guides": "Przewodniki", "Patrols": "Patrole", "Chat guide": "Przewodnik po czacie", "Background tasks guide": "Przewodnik po zadaniach w tle"},
+		"nl": {"Analytics": "Analyse", "Guides": "Handleidingen", "Patrols": "Patrouilles", "Chat guide": "Chathandleiding", "Background tasks guide": "Handleiding voor achtergrondtaken"},
+		"tr": {"Analytics": "Analitik", "Guides": "Kılavuzlar", "Patrols": "Devriyeler", "Chat guide": "Sohbet kılavuzu", "Background tasks guide": "Arka plan görevleri kılavuzu"},
 	}
 	if value := messages[locale][title]; value != "" {
 		return value
@@ -288,6 +297,27 @@ var defaultBrandingMessages = map[string]map[string]string{
 		"Welcome aboard.": "ברוכים הבאים.",
 		"Sign in to your workspace and pick up where you left off.": "התחברו לסביבת העבודה והמשיכו בדיוק מאיפה שהפסקתם.",
 		"An AI workspace with real tool use.":                       "סביבת עבודה של AI עם שימוש אמיתי בכלים.",
+	},
+	"pl": {
+		"Fleet — your team's AI workspace":                                                        "Fleet — przestrzeń robocza AI dla Twojego zespołu",
+		"Persistent multi-turn conversations with real tool use across files, data, and the web.": "Trwałe, wieloetapowe rozmowy z rzeczywistym użyciem narzędzi w plikach, danych i sieci.",
+		"Welcome aboard.": "Witamy na pokładzie.",
+		"Sign in to your workspace and pick up where you left off.": "Zaloguj się do swojej przestrzeni roboczej i kontynuuj od miejsca, w którym skończyłeś.",
+		"An AI workspace with real tool use.":                       "Przestrzeń robocza AI z rzeczywistym użyciem narzędzi.",
+	},
+	"nl": {
+		"Fleet — your team's AI workspace":                                                        "Fleet — de AI-werkruimte van je team",
+		"Persistent multi-turn conversations with real tool use across files, data, and the web.": "Blijvende meerstapsgesprekken met echt toolgebruik voor bestanden, gegevens en het web.",
+		"Welcome aboard.": "Welkom aan boord.",
+		"Sign in to your workspace and pick up where you left off.": "Log in op je werkruimte en ga verder waar je was gebleven.",
+		"An AI workspace with real tool use.":                       "Een AI-werkruimte met echt toolgebruik.",
+	},
+	"tr": {
+		"Fleet — your team's AI workspace":                                                        "Fleet — ekibinizin yapay zeka çalışma alanı",
+		"Persistent multi-turn conversations with real tool use across files, data, and the web.": "Dosyalar, veriler ve web genelinde gerçek araç kullanımıyla kalıcı çok turlu sohbetler.",
+		"Welcome aboard.": "Hoş geldiniz.",
+		"Sign in to your workspace and pick up where you left off.": "Çalışma alanınıza giriş yapın ve kaldığınız yerden devam edin.",
+		"An AI workspace with real tool use.":                       "Gerçek araç kullanımına sahip bir yapay zeka çalışma alanı.",
 	},
 }
 

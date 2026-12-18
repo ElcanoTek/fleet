@@ -86,13 +86,19 @@ describe("sw.js push", () => {
     expect(title).toBe("✓ Concluído: Save");
   });
 
-  it("walks navigator.languages and supports ru, ar, he, and legacy iw", async () => {
-    const [ruTitle] = await push({ json: () => ({ title: "✓ Done: report" }) }, loadWorker("pl-PL", undefined, true, ["pl-PL", "ru-RU"]));
+  it("walks navigator.languages and supports ru, ar, he, legacy iw, pl, nl, and tr", async () => {
+    const [ruTitle] = await push({ json: () => ({ title: "✓ Done: report" }) }, loadWorker("cs-CZ", undefined, true, ["cs-CZ", "ru-RU"]));
     expect(ruTitle).toBe("✓ Готово: report");
     const [arTitle] = await push({ json: () => ({ title: "✓ Done: report" }) }, loadWorker("ar-SA", undefined, true));
     expect(arTitle).toBe("✓ تم: report");
     const [heTitle] = await push({ json: () => ({ title: "✓ Done: report" }) }, loadWorker("iw-IL", undefined, true));
     expect(heTitle).toBe("✓ בוצע: report");
+    const [plTitle] = await push({ json: () => ({ title: "✓ Done: report" }) }, loadWorker("pl-PL", undefined, true));
+    expect(plTitle).toBe("✓ Gotowe: report");
+    const [nlTitle] = await push({ json: () => ({ title: "✓ Done: report" }) }, loadWorker("nl-NL", undefined, true));
+    expect(nlTitle).toBe("✓ Klaar: report");
+    const [trTitle] = await push({ json: () => ({ title: "✓ Done: report" }) }, loadWorker("tr-TR", undefined, true));
+    expect(trTitle).toBe("✓ Tamamlandı: report");
   });
 
   it.each(["https://untrusted.example", "https://fleet.example.com.untrusted.example", "null", "", undefined])(

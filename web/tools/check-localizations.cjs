@@ -9,7 +9,7 @@ const ts = createRequire(path.join(__dirname, "openapi-typescript/package.json")
 // The tree checked is web/, or the root given (the checker's own fixture test).
 const defaultRoot = path.resolve(path.join(__dirname, ".."));
 const root = path.resolve(process.argv[2] ?? defaultRoot);
-const ALL_LANGUAGES = ["es", "pt", "de", "fr", "it", "hi", "bn", "uk", "zh", "ja", "ko", "ru", "ar", "he"];
+const ALL_LANGUAGES = ["es", "pt", "de", "fr", "it", "hi", "bn", "uk", "zh", "ja", "ko", "ru", "ar", "he", "pl", "nl", "tr"];
 const ROMANCE_LANGUAGES = new Set(["es", "pt"]);
 const catalogLanguages = root === defaultRoot
   ? ALL_LANGUAGES

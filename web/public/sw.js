@@ -24,7 +24,7 @@ const LANGUAGE_URL = "/__fleet_display_language";
 const supportedLanguage = (value) => {
   const raw = typeof value === "string" ? value.trim().toLowerCase().split(/[-_]/)[0] : "";
   const base = raw === "iw" ? "he" : raw;
-  return ["en", "es", "pt", "de", "fr", "it", "hi", "bn", "uk", "zh", "ja", "ko", "ru", "ar", "he"].includes(base) ? base : null;
+  return ["en", "es", "pt", "de", "fr", "it", "hi", "bn", "uk", "zh", "ja", "ko", "ru", "ar", "he", "pl", "nl", "tr"].includes(base) ? base : null;
 };
 let displayLanguage;
 self.addEventListener("message", (event) => {
@@ -228,6 +228,42 @@ const notificationPrefixes = {
     "✗ Not applied: ": "✗ לא הוחל: ",
     "✓ Done: ": "✓ בוצע: ",
     "⏸ Waiting for you: the chat did not continue on its own": "⏸ ממתין לך: הצ׳אט לא המשיך אוטומטית",
+  },
+  pl: {
+    "✓ Task complete: ": "✓ Zadanie ukończone: ",
+    "✗ Task failed: ": "✗ Zadanie nie powiodło się: ",
+    "⚠ Blocked: ": "⚠ Zablokowane: ",
+    "⚠ Budget alert: ": "⚠ Alert budżetowy: ",
+    "✎ Progress note: ": "✎ Notatka o postępie: ",
+    "⏸ Waiting for your answer: ": "⏸ Oczekiwanie na Twoją odpowiedź: ",
+    "⚠ Approval needed: ": "⚠ Wymagane zatwierdzenie: ",
+    "✗ Not applied: ": "✗ Nie zastosowano: ",
+    "✓ Done: ": "✓ Gotowe: ",
+    "⏸ Waiting for you: the chat did not continue on its own": "⏸ Oczekiwanie na Ciebie: czat nie był kontynuowany automatycznie",
+  },
+  nl: {
+    "✓ Task complete: ": "✓ Taak voltooid: ",
+    "✗ Task failed: ": "✗ Taak mislukt: ",
+    "⚠ Blocked: ": "⚠ Geblokkeerd: ",
+    "⚠ Budget alert: ": "⚠ Budgetmelding: ",
+    "✎ Progress note: ": "✎ Voortgangsnotitie: ",
+    "⏸ Waiting for your answer: ": "⏸ Wachten op je antwoord: ",
+    "⚠ Approval needed: ": "⚠ Goedkeuring vereist: ",
+    "✗ Not applied: ": "✗ Niet toegepast: ",
+    "✓ Done: ": "✓ Klaar: ",
+    "⏸ Waiting for you: the chat did not continue on its own": "⏸ Wachten op jou: de chat ging niet automatisch verder",
+  },
+  tr: {
+    "✓ Task complete: ": "✓ Görev tamamlandı: ",
+    "✗ Task failed: ": "✗ Görev başarısız: ",
+    "⚠ Blocked: ": "⚠ Engellendi: ",
+    "⚠ Budget alert: ": "⚠ Bütçe uyarısı: ",
+    "✎ Progress note: ": "✎ İlerleme notu: ",
+    "⏸ Waiting for your answer: ": "⏸ Yanıtınız bekleniyor: ",
+    "⚠ Approval needed: ": "⚠ Onay gerekli: ",
+    "✗ Not applied: ": "✗ Uygulanmadı: ",
+    "✓ Done: ": "✓ Tamamlandı: ",
+    "⏸ Waiting for you: the chat did not continue on its own": "⏸ Sizi bekliyor: sohbet otomatik olarak devam etmedi",
   },
 };
 
