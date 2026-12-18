@@ -68,4 +68,15 @@ describe("ApprovalAlertsRow", () => {
     });
     expect(container.firstChild).toBeNull();
   });
+
+  it("ignores empty or non-matching JSON responses without crashing", async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(jsonResponse({}));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const { container } = render(<ApprovalAlertsRow />);
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+    expect(container.firstChild).toBeNull();
+  });
 });

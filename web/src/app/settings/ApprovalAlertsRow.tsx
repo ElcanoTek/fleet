@@ -34,7 +34,18 @@ export function ApprovalAlertsRow() {
         return (await res.json()) as UserAlertPrefsPayload;
       })
       .then((payload) => {
-        if (live && payload) setData(payload);
+        if (
+          live &&
+          payload &&
+          typeof payload === "object" &&
+          Array.isArray(payload.rules)
+        ) {
+          setData({
+            muted: Boolean(payload.muted),
+            muted_rules: Array.isArray(payload.muted_rules) ? payload.muted_rules : [],
+            rules: payload.rules,
+          });
+        }
       })
       .catch(() => {
         // Non-critical row on General settings: stay quiet if endpoint is unavailable.
@@ -61,7 +72,12 @@ export function ApprovalAlertsRow() {
       if (!res.ok) {
         throw new Error(await responseErrorText(res, tr("Couldn't save your approval alert preference.")));
       }
-      setData((await res.json()) as UserAlertPrefsPayload);
+      const updated = (await res.json()) as Partial<UserAlertPrefsPayload>;
+      setData({
+        muted: Boolean(updated.muted),
+        muted_rules: Array.isArray(updated.muted_rules) ? updated.muted_rules : [],
+        rules: Array.isArray(updated.rules) ? updated.rules : [],
+      });
     } catch (e: unknown) {
       setError(errorMessage(e, tr("Couldn't save your approval alert preference.")));
     } finally {
