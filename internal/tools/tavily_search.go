@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/ElcanoTek/fleet/internal/config/envreg"
+	"github.com/ElcanoTek/fleet/internal/plural"
 )
 
 // TavilySearchTool performs web searches using Tavily API (designed for AI agents)
@@ -155,7 +156,7 @@ func (t *TavilySearchTool) formatResults(response *TavilySearchResponse) string 
 		return result.String()
 	}
 
-	fmt.Fprintf(&result, "Found %d search results:\n\n", len(response.Results))
+	fmt.Fprintf(&result, "Found %s:\n\n", plural.Count(len(response.Results), "search result", "search results"))
 
 	for i, res := range response.Results {
 		fmt.Fprintf(&result, "%d. %s\n", i+1, res.Title)

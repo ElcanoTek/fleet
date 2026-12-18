@@ -151,8 +151,17 @@ func TestImportTaskDefinitions_CreateAndConflict(t *testing.T) {
 
 	// conflict=error → error when a name collides.
 	st2 := newFakeDefinitionStore(&models.Task{ID: uuid.New(), Name: "alpha", Prompt: "old", Recurrence: "0 9 * * *"})
-	if _, err := importTaskDefinitions(context.Background(), st2, bytes.NewReader(body), "", false, models.TaskImportConflictError); err == nil {
-		t.Fatal("conflict=error should abort on collision")
+	if _, err := importTaskDefinitions(context.Background(), st2, bytes.NewReader(body), "", false, models.TaskImportConflictError); err == nil || err.Error() != "1 task already exists: alpha" {
+		t.Fatalf("conflict=error should abort on collision with %q, got %v", "1 task already exists: alpha", err)
+	}
+	// Two collisions: the words agree with 2, and the names are listed in
+	// order (QA #2102: "1 task(s) already exist").
+	st2b := newFakeDefinitionStore(
+		&models.Task{ID: uuid.New(), Name: "beta", Prompt: "old", Recurrence: "0 10 * * *"},
+		&models.Task{ID: uuid.New(), Name: "alpha", Prompt: "old", Recurrence: "0 9 * * *"},
+	)
+	if _, err := importTaskDefinitions(context.Background(), st2b, bytes.NewReader(body), "", false, models.TaskImportConflictError); err == nil || err.Error() != "2 tasks already exist: alpha, beta" {
+		t.Fatalf("conflict=error should abort on collisions with %q, got %v", "2 tasks already exist: alpha, beta", err)
 	}
 
 	// conflict=skip → alpha skipped, beta created.

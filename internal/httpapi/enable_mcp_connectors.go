@@ -13,6 +13,7 @@ import (
 	"github.com/ElcanoTek/fleet/internal/logging"
 	"github.com/ElcanoTek/fleet/internal/metrics"
 	"github.com/ElcanoTek/fleet/internal/pgtext"
+	"github.com/ElcanoTek/fleet/internal/plural"
 	"github.com/ElcanoTek/fleet/internal/safe"
 	"github.com/ElcanoTek/fleet/internal/store"
 	"github.com/ElcanoTek/fleet/internal/tools"
@@ -502,7 +503,7 @@ func (s *Server) newEnableMCPConnectorsHandler(
 				Status:          "already_enabled",
 				Connectors:      safeReq,
 				EnabledOptional: promptSafeSlice(currentEnabled),
-				Message:         fmt.Sprintf("Connector(s) %s are already enabled in this conversation — their tools are already active.", strings.Join(safeReq, ", ")),
+				Message:         alreadyEnabledMessage(safeReq),
 			}, nil
 		}
 
@@ -565,11 +566,12 @@ func (s *Server) autoApproveEnableMCPConnectors(
 	turnStager *approvalStager,
 ) (*tools.EnableMCPConnectorsResult, error) {
 	safeAdded := promptSafeSlice(newlyAdded)
-	recordText := fmt.Sprintf("%s: auto-approved enabling optional MCP connector(s) %s for this conversation.",
-		notifyRecordResultPrefix, strings.Join(safeAdded, ", "))
+	connectors := plural.Word(len(safeAdded), "connector", "connectors")
+	recordText := fmt.Sprintf("%s: auto-approved enabling optional MCP %s %s for this conversation.",
+		notifyRecordResultPrefix, connectors, strings.Join(safeAdded, ", "))
 	if turnStager != nil && turnStager.isAutonomous() {
-		recordText = fmt.Sprintf("%s: this chat is in Autonomous mode. Enabled optional MCP connector(s) %s.",
-			notifyRecordResultPrefix, strings.Join(safeAdded, ", "))
+		recordText = fmt.Sprintf("%s: this chat is in Autonomous mode. Enabled optional MCP %s %s.",
+			notifyRecordResultPrefix, connectors, strings.Join(safeAdded, ", "))
 	}
 	expiry := int64(0)
 	if turnStager != nil {
@@ -698,9 +700,10 @@ func (s *Server) autoApproveEnableMCPConnectors(
 		logging.From(ctx).Info("audit: approval resume skipped", "conv_id", safe.LogSafe(conv.ID), "reason", safe.LogSafe(autoRes.ResumeSkipped), "recent_resumes", autoRes.RecentResumes, "max_per_hour", maxPerHour, "approval_id", safe.LogSafe(approval.ID))
 	}
 
-	msg := fmt.Sprintf("Auto-approved and enabled optional MCP connector(s) [%s] for this conversation. Stopping this step now so your turn automatically continues with their tools mounted.", strings.Join(safeAdded, ", "))
+	connectors, their := plural.Word(len(safeAdded), "connector", "connectors"), plural.Word(len(safeAdded), "its", "their")
+	msg := fmt.Sprintf("Auto-approved and enabled optional MCP %s [%s] for this conversation. Stopping this step now so your turn automatically continues with %s tools mounted.", connectors, strings.Join(safeAdded, ", "), their)
 	if !resumed {
-		msg = fmt.Sprintf("Auto-approved and enabled optional MCP connector(s) [%s] for this conversation. Automatic turn continuation was not queued (resume cap, queue limit, or pending state), so their tools will be mounted on the next turn — finish what you can with your current tools and let the user know.", strings.Join(safeAdded, ", "))
+		msg = fmt.Sprintf("Auto-approved and enabled optional MCP %s [%s] for this conversation. Automatic turn continuation was not queued (resume cap, queue limit, or pending state), so %s tools will be mounted on the next turn — finish what you can with your current tools and let the user know.", connectors, strings.Join(safeAdded, ", "), their)
 	}
 
 	return &tools.EnableMCPConnectorsResult{
@@ -825,11 +828,12 @@ func (s *Server) stageEnableMCPConnectorsApproval(
 		Connectors: safeAdded,
 		ApprovalID: approval.ID,
 		Message: fmt.Sprintf(
-			"APPROVAL_REQUIRED: Enabling optional MCP connector(s) [%s] has been staged for explicit user approval (approval_id=%s). "+
+			"APPROVAL_REQUIRED: Enabling optional MCP %s [%s] has been staged for explicit user approval (approval_id=%s). "+
 				"Do NOT call enable_mcp_connectors again and do NOT try to work around the missing connector with bash or other tools. "+
-				"Briefly explain to the user which connector(s) you suggested enabling and why, and wait for them to click Approve — "+
-				"your turn will resume automatically with those connectors mounted as soon as they approve.",
-			strings.Join(safeAdded, ", "), approval.ID,
+				"Briefly explain to the user which %s you suggested enabling and why, and wait for them to click Approve — "+
+				"your turn will resume automatically with %s mounted as soon as they approve.",
+			plural.Word(len(safeAdded), "connector", "connectors"), strings.Join(safeAdded, ", "), approval.ID,
+			plural.Word(len(safeAdded), "connector", "connectors"), plural.Word(len(safeAdded), "that connector", "those connectors"),
 		),
 	}, nil
 }
@@ -882,7 +886,7 @@ func (s *Server) runStagedEnableMCPConnectors(ctx context.Context, user, convID 
 			}
 			_ = s.store.SetOptionalMCPServers(ctx, callerEmail, convID, merged)
 		}
-		return fmt.Sprintf("Enabled optional MCP connector(s) for this conversation: %s. Their tools are now active and mounted in your roster — proceed with the user's request.", strings.Join(promptSafeSlice(args.Connectors), ", ")), nil
+		return enabledConnectorsMessage(promptSafeSlice(args.Connectors)), nil
 	}
 
 	conv, err := s.getOwnedOrMultiplayerConversation(ctx, user, convID)
@@ -924,8 +928,23 @@ func (s *Server) runStagedEnableMCPConnectors(ctx context.Context, user, convID 
 	if err := s.store.SetOptionalMCPServers(ctx, callerEmail, convID, merged); err != nil {
 		return "", fmt.Errorf("persist enabled connectors: %w", err)
 	}
-	return fmt.Sprintf(
-		"Enabled optional MCP connector(s) for this conversation: %s. Their tools are now active and mounted in your roster — proceed with the user's request.",
-		strings.Join(promptSafeSlice(toEnable), ", "),
-	), nil
+	return enabledConnectorsMessage(promptSafeSlice(toEnable)), nil
+}
+
+// enabledConnectorsMessage tells the model which optional connectors it just
+// enabled, in words that agree with how many.
+func enabledConnectorsMessage(names []string) string {
+	if len(names) == 1 {
+		return fmt.Sprintf("Enabled the optional MCP connector %s for this conversation. Its tools are now active and mounted in your roster — proceed with the user's request.", names[0])
+	}
+	return fmt.Sprintf("Enabled optional MCP connectors for this conversation: %s. Their tools are now active and mounted in your roster — proceed with the user's request.", strings.Join(names, ", "))
+}
+
+// alreadyEnabledMessage tells the model the connectors it asked for were
+// enabled already, in words that agree with how many.
+func alreadyEnabledMessage(names []string) string {
+	if len(names) == 1 {
+		return fmt.Sprintf("Connector %s is already enabled in this conversation — its tools are already active.", names[0])
+	}
+	return fmt.Sprintf("Connectors %s are already enabled in this conversation — their tools are already active.", strings.Join(names, ", "))
 }

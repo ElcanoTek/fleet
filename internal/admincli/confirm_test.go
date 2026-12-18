@@ -168,13 +168,27 @@ func TestConfirmAccountDeletion(t *testing.T) {
 			t.Fatalf("id %q, exit %d; want the shown account's id, 0 (output %q)", id, code, out)
 		}
 		for _, w := range []string{"permanently deletes the account ann@x.com (role admin)", "conversations: 12", "projects it owns: 1", "memories: 34", "remote MCP connections: 2", "user API keys", "Type ann@x.com to confirm",
-			"Kept: 3 team learning(s) it wrote in other people's projects",
+			"Kept: 3 team learnings it wrote in other people's projects stay there",
 			"only its database rows", "api_keys.json", "docs/BACKUP_RESTORE.md"} {
 			if !strings.Contains(out.String(), w) {
 				t.Errorf("prompt %q does not say %q", out, w)
 			}
 		}
 	})
+	// One team learning kept: the sentence agrees with 1 (QA #2102).
+	t.Run("one kept team learning", func(t *testing.T) {
+		t.Parallel()
+		one := sum
+		one.KeptTeamLearnings = 1
+		c, out := ttyAnswering("ann@x.com\n")
+		if _, code := confirmAccountDeletion(ctx, &fakeDeletionPreflight{summary: one}, "remove", "ann@x.com", false, c); code != 0 {
+			t.Fatalf("exit %d (output %q)", code, out)
+		}
+		if want := "Kept: 1 team learning it wrote in another person's project stays there as written, shown as written by a deleted account; only the project's owner can delete it.\n"; !strings.Contains(out.String(), want) {
+			t.Errorf("prompt %q does not say %q", out, want)
+		}
+	})
+
 	t.Run("a wrong answer deletes nothing", func(t *testing.T) {
 		t.Parallel()
 		c, out := ttyAnswering("y\n")

@@ -43,6 +43,7 @@ import (
 	"github.com/ElcanoTek/fleet/internal/config"
 	"github.com/ElcanoTek/fleet/internal/config/envreg"
 	"github.com/ElcanoTek/fleet/internal/dbschema"
+	"github.com/ElcanoTek/fleet/internal/plural"
 	"github.com/ElcanoTek/fleet/internal/sandbox"
 )
 
@@ -398,7 +399,7 @@ func checkManifest(bundle *clientconfig.Bundle, bundleErr error, cfg *config.Con
 	res.Status = statusOK
 	res.Detail = manifestPath
 	if n := len(bundle.Plugins); n > 0 {
-		res.Detail = fmt.Sprintf("%s (%d agent plugin(s) loaded)", manifestPath, n)
+		res.Detail = fmt.Sprintf("%s (%s loaded)", manifestPath, plural.Count(n, "agent plugin", "agent plugins"))
 	}
 	return res
 }
@@ -744,7 +745,7 @@ func checkMCPCatalog(bundle *clientconfig.Bundle, bundleErr error) checkResult {
 		res.Detail = "no servers declared"
 		return res
 	}
-	res.Detail = fmt.Sprintf("%d server(s): structure ok%s", len(bundle.MCPCatalog), catalogAccountHeadroomNotes(bundle.MCPCatalog))
+	res.Detail = fmt.Sprintf("%s: structure ok%s", plural.Count(len(bundle.MCPCatalog), "server", "servers"), catalogAccountHeadroomNotes(bundle.MCPCatalog))
 	return res
 }
 
@@ -1488,14 +1489,20 @@ func checkCredentials(bundle *clientconfig.Bundle, bundleErr error) checkResult 
 		}
 	}
 	// A non-optional server whose gate var(s) are unset is a blocking failure.
-	blockingMissing := requiredGateVarsMissing(bundle)
+	blockingMissing, blockedServers := requiredGateVarsMissing(bundle)
 
 	present := len(referenced) - len(missing)
 	if len(blockingMissing) > 0 {
 		res.Blocking = true
 		res.Status = statusFail
-		res.Detail = fmt.Sprintf("%d/%d referenced vars present; required gate var(s) missing for non-optional server(s): %s",
-			present, len(referenced), strings.Join(blockingMissing, ", "))
+		// One var can gate several servers and one server several vars, so
+		// each count chooses its own words.
+		res.Detail = fmt.Sprintf("%d/%d referenced vars present; %s %s %s missing, so %s will not start",
+			present, len(referenced),
+			plural.Word(len(blockingMissing), "required gate var", "required gate vars"),
+			strings.Join(blockingMissing, ", "),
+			plural.Word(len(blockingMissing), "is", "are"),
+			plural.Count(blockedServers, "non-optional server", "non-optional servers"))
 		return res
 	}
 	if len(missingCreds) > 0 {
@@ -1514,7 +1521,11 @@ func checkCredentials(bundle *clientconfig.Bundle, bundleErr error) checkResult 
 			present, len(referenced), strings.Join(defaultsInEffect, ", "))
 		return res
 	}
-	res.Detail = fmt.Sprintf("all %d referenced vars present", len(referenced))
+	if len(referenced) == 1 {
+		res.Detail = "1 referenced var present"
+	} else {
+		res.Detail = fmt.Sprintf("all %d referenced vars present", len(referenced))
+	}
 	return res
 }
 
@@ -1535,19 +1546,21 @@ func missingEnvNames(names []string) []string {
 // blocking: a non-optional server the operator intends to ship would silently
 // fail to enable. Optional servers are excluded (a user opts into those per
 // conversation, so an absent credential just leaves them off). Returns names
-// only, never values.
-func requiredGateVarsMissing(bundle *clientconfig.Bundle) []string {
+// only, never values, and how many servers they keep from enabling.
+func requiredGateVarsMissing(bundle *clientconfig.Bundle) (missing []string, servers int) {
 	seen := map[string]bool{}
-	var missing []string
-	add := func(name string) {
+	// unset reports whether name is a gate var the env leaves empty, and
+	// lists it once.
+	unset := func(name string) bool {
 		name = strings.TrimSpace(name)
-		if name == "" || seen[name] {
-			return
+		if name == "" || strings.TrimSpace(envreg.Unregistered(name)) != "" {
+			return false
 		}
-		if strings.TrimSpace(envreg.Unregistered(name)) == "" {
+		if !seen[name] {
 			seen[name] = true
 			missing = append(missing, name)
 		}
+		return true
 	}
 	for i := range bundle.MCPCatalog {
 		s := &bundle.MCPCatalog[i]
@@ -1560,12 +1573,18 @@ func requiredGateVarsMissing(bundle *clientconfig.Bundle) []string {
 		// legitimately provision only one group, so a partial group is not a hard
 		// failure.
 		if len(s.EnabledGroups) == 0 {
+			blocked := false
 			for _, v := range s.EnabledEnv {
-				add(v)
+				if unset(v) {
+					blocked = true
+				}
+			}
+			if blocked {
+				servers++
 			}
 		}
 	}
-	return missing
+	return missing, servers
 }
 
 // ── 6. sandbox (blocking when container-backed) ──
@@ -1943,9 +1962,9 @@ func emitHuman(out io.Writer, results []checkResult, blockingFailures int, passe
 	case passed && warnCount(results) == 0:
 		fmt.Fprintln(out, "All checks passed.")
 	case passed:
-		fmt.Fprintf(out, "All blocking checks passed (%d warning(s)).\n", warnCount(results))
+		fmt.Fprintf(out, "All blocking checks passed (%s).\n", plural.Count(warnCount(results), "warning", "warnings"))
 	default:
-		fmt.Fprintf(out, "%d blocking check(s) failed. Fix the above before starting Fleet.\n", blockingFailures)
+		fmt.Fprintf(out, "%s failed. Fix the above before starting Fleet.\n", plural.Count(blockingFailures, "blocking check", "blocking checks"))
 	}
 }
 

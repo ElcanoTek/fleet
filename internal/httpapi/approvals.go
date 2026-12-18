@@ -35,6 +35,7 @@ import (
 	"github.com/ElcanoTek/fleet/internal/mcp"
 	"github.com/ElcanoTek/fleet/internal/metrics"
 	"github.com/ElcanoTek/fleet/internal/pgtext"
+	"github.com/ElcanoTek/fleet/internal/plural"
 	"github.com/ElcanoTek/fleet/internal/safe"
 	"github.com/ElcanoTek/fleet/internal/sched/models"
 	"github.com/ElcanoTek/fleet/internal/store"
@@ -1698,8 +1699,8 @@ func (a *approvalStager) stageSuggestionGated(reason, source string) (string, st
 					what = "answered"
 				}
 				return "", fmt.Sprintf(
-					"SUGGESTION_SUPPRESSED: the user %s a model-switch suggestion %d user turn(s) ago; cooldown is %d turn(s). Do not stage another suggestion right now — keep working with the current model.",
-					what, n, agentcore.SuggestAdvancedCooldownTurns,
+					"SUGGESTION_SUPPRESSED: the user %s a model-switch suggestion %s ago; cooldown is %s. Do not stage another suggestion right now — keep working with the current model.",
+					what, plural.Count(n, "user turn", "user turns"), plural.Count(agentcore.SuggestAdvancedCooldownTurns, "turn", "turns"),
 				), nil
 			}
 		}

@@ -532,6 +532,7 @@
     "the assistant could not draft this patrol; try again or edit the draft yourself",
     "the browser session has ended",
     "the chat made with this client_request_id was deleted; retry with a new one",
+    "the chat rollout failed after 1 scheduled task was updated; run the rollout again",
     "the chat was moved since",
     "the connectors in mcp_servers could not be checked; try again",
     "the conversation's input queue is full; try again once it drains",
@@ -545,6 +546,7 @@
     "the new owner must be a member of the project's team",
     "the new owner's email is required",
     "the note's text is required",
+    "the only listed group is not valid",
     "the patrol changed since you opened it; reload and edit again",
     "the patrol's instructions changed since you opened them; reload and edit again",
     "the pinned note changed since you opened it; reload and edit again",
@@ -634,7 +636,7 @@
       ]
     },
     {
-      "message": "{0} task(s) already exist: {1}",
+      "message": "{0} tasks already exist: {1}",
       "fields": [
         "%d",
         "%s"
@@ -1051,6 +1053,12 @@
       "message": "{0}; choose a workspace model using \u003cprovider-name\u003e/\u003cmodel\u003e, or ask an admin to configure its provider in Settings → Admin → Model providers",
       "fields": [
         "%w"
+      ]
+    },
+    {
+      "message": "1 task already exists: {0}",
+      "fields": [
+        "%s"
       ]
     },
     {
@@ -3437,7 +3445,7 @@
       ]
     },
     {
-      "message": "the chat rollout failed after {0} scheduled task(s) were updated; run the rollout again",
+      "message": "the chat rollout failed after {0} scheduled tasks were updated; run the rollout again",
       "fields": [
         "%d"
       ]

@@ -19,6 +19,7 @@ import (
 	"github.com/ElcanoTek/fleet/internal/cron"
 	"github.com/ElcanoTek/fleet/internal/identity"
 	"github.com/ElcanoTek/fleet/internal/pgtext"
+	"github.com/ElcanoTek/fleet/internal/plural"
 	"github.com/ElcanoTek/fleet/internal/sched/models"
 	"github.com/ElcanoTek/fleet/internal/sched/storage"
 	"github.com/ElcanoTek/fleet/internal/store"
@@ -335,10 +336,16 @@ func (cat chatCatalog) shipsPersona(p string) bool {
 // bundle does not ship, set on n imported conversations: what their turns do
 // now (httpapi.bundlePersonaRunsDefault) and how to fix it.
 func (cat chatCatalog) unknownPersonaWarning(name string, n int) string {
-	if cat.narrowed[clientconfig.PersonaBaseName(name)] {
-		return fmt.Sprintf("persona %q (set on %d conversation(s)) is not in the loaded bundle's personas/, and the manifest sets it a tool policy — every turn on those conversations will fail until the persona file is added or the conversations are reassigned", name, n)
+	narrowed := cat.narrowed[clientconfig.PersonaBaseName(name)]
+	switch {
+	case narrowed && n == 1:
+		return fmt.Sprintf("persona %q (set on 1 conversation) is not in the loaded bundle's personas/, and the manifest sets it a tool policy — every turn on that conversation will fail until the persona file is added or the conversation is reassigned", name)
+	case narrowed:
+		return fmt.Sprintf("persona %q (set on %d conversations) is not in the loaded bundle's personas/, and the manifest sets it a tool policy — every turn on those conversations will fail until the persona file is added or the conversations are reassigned", name, n)
+	case n == 1:
+		return fmt.Sprintf("persona %q (set on 1 conversation) is not in the loaded bundle's personas/ — that conversation will run on the default persona until the persona is added or the conversation is reassigned", name)
 	}
-	return fmt.Sprintf("persona %q (set on %d conversation(s)) is not in the loaded bundle's personas/ — those conversations will run on the default persona until the persona is added or the conversations are reassigned", name, n)
+	return fmt.Sprintf("persona %q (set on %d conversations) is not in the loaded bundle's personas/ — those conversations will run on the default persona until the persona is added or the conversations are reassigned", name, n)
 }
 
 // importChatSection applies users → conversations → memories, in that order
@@ -476,7 +483,7 @@ func importChatSection(ctx context.Context, chatStore *store.Store, sec *chatSec
 	// then every turn on it fails until the persona file is added or the
 	// conversation is reassigned.
 	for _, name := range sortedKeys(unknownServers) {
-		stats.warnf("optional MCP server %q (enabled on %d conversation(s)) is not in the loaded catalog — the opt-in will be inert until a catalog server with that exact name exists", name, unknownServers[name])
+		stats.warnf("optional MCP server %q (enabled on %s) is not in the loaded catalog — the opt-in will be inert until a catalog server with that exact name exists", name, plural.Count(unknownServers[name], "conversation", "conversations"))
 	}
 	for _, name := range sortedKeys(unknownPersonas) {
 		stats.warnf("%s", cat.unknownPersonaWarning(name, unknownPersonas[name]))
@@ -489,7 +496,7 @@ func importChatSection(ctx context.Context, chatStore *store.Store, sec *chatSec
 		if n, err := chatStore.BackfillSearchContent(ctx); err != nil {
 			stats.warnf("FTS backfill: %v (the server re-runs it at startup)", err)
 		} else if n > 0 {
-			fmt.Printf("indexed %d imported message(s) for search\n", n)
+			fmt.Printf("indexed %s for search\n", plural.Count(n, "imported message", "imported messages"))
 		}
 	}
 	return nil
@@ -824,16 +831,16 @@ func printImportSummary(stats *importStats, dryRun bool) {
 		fmt.Println(line)
 	}
 	if stats.tasksWithFiles > 0 {
-		fmt.Printf("note: %d task(s) reference attachment files — copy them from the legacy DATA_DIR (docs/LEGACY-IMPORT.md step 4)\n", stats.tasksWithFiles)
+		fmt.Printf("note: %s %s attachment files — copy them from the legacy DATA_DIR (docs/LEGACY-IMPORT.md step 4)\n", plural.Count(stats.tasksWithFiles, "task", "tasks"), plural.Word(stats.tasksWithFiles, "references", "reference"))
 	}
 	if stats.liveTasksImported > 0 {
-		fmt.Printf("note: %d live task(s) imported with fleet's runtime defaults — sandbox egress OFF (allow_network=false) and no MCP server selection. v1 runs had full egress and prompt-driven MCP loading, so re-scope tasks that need network or connectors before their next run (docs/LEGACY-IMPORT.md).\n", stats.liveTasksImported)
+		fmt.Printf("note: %s imported with fleet's runtime defaults — sandbox egress OFF (allow_network=false) and no MCP server selection. v1 runs had full egress and prompt-driven MCP loading, so re-scope tasks that need network or connectors before their next run (docs/LEGACY-IMPORT.md).\n", plural.Count(stats.liveTasksImported, "live task", "live tasks"))
 	}
 	for _, w := range stats.warnings {
 		fmt.Printf("warning: %s\n", w)
 	}
 	if stats.errors > 0 {
-		fmt.Printf("%d record(s) failed — fix and re-run; records already present in fleet are skipped on re-import (pass --overwrite to replace them)\n", stats.errors)
+		fmt.Printf("%s failed — fix and re-run; records already present in fleet are skipped on re-import (pass --overwrite to replace them)\n", plural.Count(stats.errors, "record", "records"))
 	}
 }
 

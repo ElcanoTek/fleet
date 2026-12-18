@@ -216,7 +216,7 @@ func (p *astParser) primary() (*evalNode, error) {
 				return nil, err
 			}
 			if len(args) < arity[0] || (arity[1] >= 0 && len(args) > arity[1]) {
-				return nil, p.failf("%s() takes %d..%d argument(s), got %d", t.text, arity[0], arity[1], len(args))
+				return nil, p.failf("%s() takes %s, got %d", t.text, arityText(arity), len(args))
 			}
 			return &evalNode{kind: evalCall, name: t.text, args: args}, nil
 		}

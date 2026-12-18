@@ -53,6 +53,7 @@ import (
 	"github.com/ElcanoTek/fleet/internal/clientconfig"
 	"github.com/ElcanoTek/fleet/internal/config"
 	"github.com/ElcanoTek/fleet/internal/mcp"
+	"github.com/ElcanoTek/fleet/internal/plural"
 )
 
 // mcpTestOptions are the parsed `fleet mcp test` flags + positional names.
@@ -515,9 +516,13 @@ func emitMCPTestReport(w io.Writer, report mcpTestReport, jsonOutput bool) int {
 			}
 		}
 		if report.Passed {
-			fmt.Fprintf(w, "\nall %d server(s) connected\n", len(report.Results))
+			if len(report.Results) == 1 {
+				fmt.Fprint(w, "\n1 server connected\n")
+			} else {
+				fmt.Fprintf(w, "\nall %d servers connected\n", len(report.Results))
+			}
 		} else {
-			fmt.Fprintf(w, "\n%d of %d server(s) FAILED\n", report.Failed, len(report.Results))
+			fmt.Fprintf(w, "\n%d of %s FAILED\n", report.Failed, plural.Count(len(report.Results), "server", "servers"))
 		}
 	}
 	if report.Passed {

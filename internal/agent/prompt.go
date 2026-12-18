@@ -814,7 +814,11 @@ func writeHostedSkipNotice(sb *strings.Builder, skipped []skippedConnector) {
 		return
 	}
 	sb.WriteString("## Hosted connectors not mounted this turn\n\n")
-	sb.WriteString("Hosted connector(s) the user has set up that could NOT be mounted this turn. Their `mcp_*` tools are unavailable; if the user asks for them, say so plainly instead of working around it, with the reason below — do not tell the user to reconnect a connector listed as not responding.\n")
+	if len(skipped) == 1 {
+		sb.WriteString("A hosted connector the user has set up could NOT be mounted this turn. Its `mcp_*` tools are unavailable; if the user asks for them, say so plainly instead of working around it, with the reason below — do not tell the user to reconnect a connector listed as not responding.\n")
+	} else {
+		sb.WriteString("Hosted connectors the user has set up could NOT be mounted this turn. Their `mcp_*` tools are unavailable; if the user asks for them, say so plainly instead of working around it, with the reason below — do not tell the user to reconnect a connector listed as not responding.\n")
+	}
 	groups := []struct {
 		reason string
 		text   string
@@ -1119,5 +1123,5 @@ func writeAvailableOptionalConnectorsSection(sb *strings.Builder, available []Op
 	sb.WriteString("\nIf the user's request needs data or actions from one of these connectors:\n")
 	sb.WriteString("- Do **NOT** flail with `tool_search`, `bash`, or `run_python` workarounds trying to reach a connector that is turned off.\n")
 	sb.WriteString("- Call `enable_mcp_connectors(connectors=[\"<name>\"], reason=\"<why it is needed>\")` right away.\n")
-	sb.WriteString("- When auto-approve is on, Fleet enables the connector(s) immediately and automatically continues your turn with their tools mounted (or, if the conversation's hourly auto-resume cap or queue limit is reached, mounts them on the next turn). When auto-approve is off, Fleet shows an approval card and automatically continues your turn when the user clicks **Approve** (within those same resume limits).\n\n")
+	sb.WriteString("- When auto-approve is on, Fleet enables the connectors you name immediately and automatically continues your turn with their tools mounted (or, if the conversation's hourly auto-resume cap or queue limit is reached, mounts them on the next turn). When auto-approve is off, Fleet shows an approval card and automatically continues your turn when the user clicks **Approve** (within those same resume limits).\n\n")
 }

@@ -39,6 +39,7 @@ import (
 	"unicode/utf16"
 	"unicode/utf8"
 
+	"github.com/ElcanoTek/fleet/internal/plural"
 	"github.com/ElcanoTek/fleet/internal/truncate"
 )
 
@@ -513,7 +514,7 @@ func Validate(raw []byte) (Card, []Issue) {
 	}
 	if len(v.issues) > maxIssuesReported {
 		extra := len(v.issues) - maxIssuesReported
-		v.issues = append(v.issues[:maxIssuesReported], Issue{Message: fmt.Sprintf("…and %d more issue(s)", extra)})
+		v.issues = append(v.issues[:maxIssuesReported], Issue{Message: fmt.Sprintf("…and %s", plural.Count(extra, "more issue", "more issues"))})
 	}
 	return c, v.issues
 }
@@ -1677,7 +1678,7 @@ func (v *validator) chartRules(path string, obj map[string]any) {
 	for i, s := range series {
 		if m, ok := s.(map[string]any); ok {
 			if vals, ok := m["values"].([]any); ok && len(vals) != len(labels) {
-				v.addf(fmt.Sprintf("%s.series[%d].values", path, i), "has %d values but there are %d labels", len(vals), len(labels))
+				v.addf(fmt.Sprintf("%s.series[%d].values", path, i), "has %s but there %s %s", plural.Count(len(vals), "value", "values"), plural.Word(len(labels), "is", "are"), plural.Count(len(labels), "label", "labels"))
 			}
 		}
 	}
@@ -1863,11 +1864,11 @@ func (v *validator) checkCollectionValue(path, typ string, obj map[string]any, v
 // submitted without being validated, so its default must already comply.
 func (v *validator) itemCount(path string, obj map[string]any, n int) {
 	if hi, ok := obj["max_items"].(float64); ok && float64(n) > hi {
-		v.addf(path, "has %d items, more than max_items %v", n, hi)
+		v.addf(path, "has %s, more than max_items %v", plural.Count(n, "item", "items"), hi)
 	}
 	if lo, ok := obj["min_items"].(float64); ok && float64(n) < lo {
 		if dis, _ := obj["disabled"].(bool); dis {
-			v.addf(path, "has %d items, fewer than min_items %v, and the input is disabled (the user cannot add any)", n, lo)
+			v.addf(path, "has %s, fewer than min_items %v, and the input is disabled (the user cannot add any)", plural.Count(n, "item", "items"), lo)
 		}
 	}
 }
@@ -2548,7 +2549,7 @@ func (v *validator) checkFieldPath(path string) string {
 		return fmt.Sprintf("%q is not a field of repeater %q", m[3], m[1])
 	}
 	if idx, err := strconv.Atoi(m[2]); err != nil || idx >= root.items {
-		return fmt.Sprintf("repeater %q opens with %d item(s); there is no item %s", m[1], root.items, m[2])
+		return fmt.Sprintf("repeater %q opens with %s; there is no item %s", m[1], plural.Count(root.items, "item", "items"), m[2])
 	}
 	if msg := disabledTarget(root); msg != "" {
 		return msg

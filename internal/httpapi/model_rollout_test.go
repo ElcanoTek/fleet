@@ -354,8 +354,24 @@ func TestModelRollout_TaskFailureAbortsBeforeChatAndPartialError207(t *testing.T
 		t.Fatalf("decode 207 response: %v", err)
 	}
 	// The chat phase's error is logged; partial_error is fixed text.
-	if partial.TasksUpdated != 2 || !strings.Contains(partial.PartialError, "after 2 scheduled task(s) were updated") || strings.Contains(partial.PartialError, "chat db unavailable") {
+	if partial.TasksUpdated != 2 || partial.PartialError != "the chat rollout failed after 2 scheduled tasks were updated; run the rollout again" {
 		t.Fatalf("unexpected 207 body: %+v", partial)
+	}
+	// One task updated: the message's words agree with 1 (QA #2102: "1
+	// scheduled task(s) were updated").
+	s.taskModelRollout = func(_ context.Context, _ models.TaskModelRollout, _ bool) (models.TaskModelRolloutResult, error) {
+		return models.TaskModelRolloutResult{ScannedCount: 3, UpdatedCount: 1, PrimaryUpdatedCount: 1}, nil
+	}
+	w = do(t, h, http.MethodPost, "/admin/models/rollout", map[string]any{"model": "google/gemini-4-hydrogen"}, "boss@x.com")
+	if w.Code != http.StatusMultiStatus {
+		t.Fatalf("status = %d, want 207: %s", w.Code, w.Body.String())
+	}
+	partial = ModelRolloutResponse{}
+	if err := json.Unmarshal(w.Body.Bytes(), &partial); err != nil {
+		t.Fatalf("decode 207 response: %v", err)
+	}
+	if partial.TasksUpdated != 1 || partial.PartialError != "the chat rollout failed after 1 scheduled task was updated; run the rollout again" {
+		t.Fatalf("unexpected 207 body for 1 task: %+v", partial)
 	}
 }
 

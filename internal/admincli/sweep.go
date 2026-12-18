@@ -8,6 +8,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/ElcanoTek/fleet/internal/plural"
 	"github.com/ElcanoTek/fleet/internal/store"
 )
 
@@ -114,8 +115,9 @@ func sweepScan(argv []string, out io.Writer) int {
 		return writeJSONOut(out, rep)
 	}
 
-	fmt.Fprintf(out, "Dead-task sweep (%dd lookback): %d flagged of %d active patrols + %d active recurring tasks (flagged spend: $%.2f)\n\n",
-		rep.LookbackDays, rep.FlaggedCount, rep.TotalActivePatrols, rep.TotalActiveTasks, rep.FlaggedSpendUSD)
+	fmt.Fprintf(out, "Dead-task sweep (%dd lookback): %d flagged of %s + %s (flagged spend: $%.2f)\n\n",
+		rep.LookbackDays, rep.FlaggedCount, plural.Count(rep.TotalActivePatrols, "active patrol", "active patrols"),
+		plural.Count(rep.TotalActiveTasks, "active recurring task", "active recurring tasks"), rep.FlaggedSpendUSD)
 	if len(rep.Candidates) == 0 {
 		fmt.Fprintln(out, "No dead, failing, or high-burn patrols or recurring tasks found.")
 		return 0
@@ -259,7 +261,7 @@ func printSweepPausePreview(out io.Writer, items []store.SweepPauseItem, reason 
 			"note":     notePreview,
 		})
 	}
-	fmt.Fprintf(out, "Preview (no changes made; pass --yes to execute): would pause %d item(s):\n", len(items))
+	fmt.Fprintf(out, "Preview (no changes made; pass --yes to execute): would pause %s:\n", plural.Count(len(items), "item", "items"))
 	for _, it := range items {
 		fmt.Fprintf(out, "  - [%s] %s\n", it.Kind, it.ID)
 	}
@@ -306,7 +308,7 @@ func printSweepPauseResult(out, errOut io.Writer, res store.AdminSweepPauseResul
 		}
 		return 0
 	}
-	fmt.Fprintf(out, "Paused %d item(s) (%d failed):\n", res.PausedCount, res.FailedCount)
+	fmt.Fprintf(out, "Paused %s (%d failed):\n", plural.Count(res.PausedCount, "item", "items"), res.FailedCount)
 	for _, r := range res.Results {
 		state := "paused"
 		if r.Error != "" {
@@ -321,7 +323,7 @@ func printSweepPauseResult(out, errOut io.Writer, res store.AdminSweepPauseResul
 			extra += " · existing note preserved"
 		}
 		if r.CancelledRuns > 0 {
-			extra += fmt.Sprintf(" · %d scheduled run(s) cancelled", r.CancelledRuns)
+			extra += fmt.Sprintf(" · %s cancelled", plural.Count(r.CancelledRuns, "scheduled run", "scheduled runs"))
 		}
 		fmt.Fprintf(out, "  - [%s] %s (%s) — %s%s\n", r.Kind, shortScheduleID(r.ID), r.Title, state, extra)
 	}

@@ -20,6 +20,7 @@ import (
 	"github.com/ElcanoTek/fleet/internal/config"
 	"github.com/ElcanoTek/fleet/internal/logging"
 	"github.com/ElcanoTek/fleet/internal/mcp"
+	"github.com/ElcanoTek/fleet/internal/plural"
 	"github.com/ElcanoTek/fleet/internal/sandbox"
 	"github.com/ElcanoTek/fleet/internal/tools"
 )
@@ -1470,8 +1471,8 @@ func persistUnverifiedPartial(session *LogSession, res agentcore.Result) {
 	}
 	t := "completion_unverified"
 	session.AddMessageWithMetadata(roleUser, fmt.Sprintf(
-		"[unverified] Completion checks exhausted after %d rounds; the run failed verification. %d critical actions completed. External effects have not been rolled back. Any assistant text below is partial work, not a verified completion.",
-		res.Rounds, res.CriticalActionsExecuted), nil, nil, &t, nil, nil, "")
+		"[unverified] Completion checks exhausted after %d rounds; the run failed verification. %s completed. External effects have not been rolled back. Any assistant text below is partial work, not a verified completion.",
+		res.Rounds, plural.Count(res.CriticalActionsExecuted, "critical action", "critical actions")), nil, nil, &t, nil, nil, "")
 	if text := strings.TrimSpace(res.FinalText); text != "" {
 		session.AddMessageWithMetadata(roleAssistant, text, nil, nil, &t, nil, nil, "")
 	}
@@ -1585,7 +1586,7 @@ func scheduledTerminalError(ctx context.Context, res agentcore.Result) error {
 // produced nothing. It never claims verification: those checks did not run.
 func budgetStopFacts(res agentcore.Result) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "%d critical action(s) completed", res.CriticalActionsExecuted)
+	fmt.Fprintf(&b, "%s completed", plural.Count(res.CriticalActionsExecuted, "critical action", "critical actions"))
 	switch {
 	case len(res.CriticalActionsOutstanding) > 0:
 		fmt.Fprintf(&b, "; still outstanding: %s", strings.Join(res.CriticalActionsOutstanding, ", "))

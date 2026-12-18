@@ -23,6 +23,7 @@ import (
 	"github.com/ElcanoTek/fleet/internal/mcpoauth"
 	"github.com/ElcanoTek/fleet/internal/pgtext"
 	"github.com/ElcanoTek/fleet/internal/playwrightrunner"
+	"github.com/ElcanoTek/fleet/internal/plural"
 	"github.com/ElcanoTek/fleet/internal/redact"
 	"github.com/ElcanoTek/fleet/internal/remotemcp"
 	"github.com/ElcanoTek/fleet/internal/store"
@@ -2005,7 +2006,7 @@ func (s *Server) connectorStudioCreateCustom(ctx context.Context, user string, c
 		"has_storage_state":    hasStorageState,
 		"shared_with_everyone": strings.EqualFold(strings.TrimSpace(params.ShareScope), "everyone"),
 		"settings_url":         "/settings/connections",
-		"message":              fmt.Sprintf("Custom connector %q %s and enabled for this conversation (%d tools: %s). It is also visible and manageable in Settings → Connections.", server.Name, saved, len(server.CustomTools), strings.Join(toolNames, ", ")),
+		"message":              fmt.Sprintf("Custom connector %q %s and enabled for this conversation (%s: %s). It is also visible and manageable in Settings → Connections.", server.Name, saved, plural.Count(len(server.CustomTools), "tool", "tools"), strings.Join(toolNames, ", ")),
 	}, nil
 }
 

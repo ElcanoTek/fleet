@@ -11,6 +11,7 @@ import (
 
 	"github.com/ElcanoTek/fleet/internal/config/envreg"
 	"github.com/ElcanoTek/fleet/internal/hostgit"
+	"github.com/ElcanoTek/fleet/internal/plural"
 )
 
 // The client bundle checkout is the one tree on a fleet box that nothing
@@ -110,7 +111,7 @@ func reportBundleResidue(w io.Writer) {
 	if !ok {
 		return
 	}
-	fmt.Fprintf(w, "\nclient bundle checkout holds %d untracked file(s), %s (%s)\n", count, humanBytes(bytes), dir)
+	fmt.Fprintf(w, "\nclient bundle checkout holds %s, %s (%s)\n", plural.Count(count, "untracked file", "untracked files"), humanBytes(bytes), dir)
 	fmt.Fprintln(w, "  MCP connector output written into the bundle; nothing reclaims it and it is one 'git add -A' from being committed.")
 	fmt.Fprintf(w, "  review: git -C %s status --porcelain -uall\n", dir)
 	fmt.Fprintf(w, "  remove: git -C %s clean -nd   (drop -n to apply)\n", dir)

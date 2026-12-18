@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"charm.land/fantasy/providers/vercel"
+
+	"github.com/ElcanoTek/fleet/internal/plural"
 )
 
 // Test-connection probe for admin-managed LLM providers. ProbeProvider makes
@@ -191,10 +193,10 @@ func ProbeProvider(ctx context.Context, cfg ProviderConfig) ProbeResult {
 	case len(served) == 0:
 		res.Detail = "connected — endpoint returned no model catalog"
 	case len(res.MissingModels) > 0:
-		res.Detail = fmt.Sprintf("connected — %d models served, but %d listed model(s) not reported by the endpoint",
-			len(served), len(res.MissingModels))
+		res.Detail = fmt.Sprintf("connected — %s served, but %s not reported by the endpoint",
+			plural.Count(len(served), "model", "models"), plural.Count(len(res.MissingModels), "listed model", "listed models"))
 	default:
-		res.Detail = fmt.Sprintf("connected — %d models served", len(served))
+		res.Detail = fmt.Sprintf("connected — %s served", plural.Count(len(served), "model", "models"))
 	}
 	return res
 }

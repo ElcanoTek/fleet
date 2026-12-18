@@ -14,6 +14,7 @@ import (
 
 	"github.com/ElcanoTek/fleet/internal/agent"
 	"github.com/ElcanoTek/fleet/internal/logging"
+	"github.com/ElcanoTek/fleet/internal/plural"
 	"github.com/ElcanoTek/fleet/internal/safe"
 	"github.com/ElcanoTek/fleet/internal/store"
 	"github.com/ElcanoTek/fleet/internal/tools"
@@ -359,7 +360,7 @@ func (s *Server) executeClaimedAdminRequest(ctx context.Context, st adminChatSto
 			return
 		}
 		s.finishAdminRequest(ctx, st, r, store.AdminRequestDone,
-			fmt.Sprintf("transferred from %s to %s (%d patrols moved, %d paused)", res.FromEmail, res.ToEmail, res.PatrolsMoved, res.PatrolsPaused),
+			adminTransferResult(res.FromEmail, res.ToEmail, res.PatrolsMoved, res.PatrolsPaused),
 			fmt.Sprintf("An administrator transferred this chat from %s to %s. Reason: %s", res.FromEmail, res.ToEmail, r.Reason))
 	case store.AdminRequestArchive:
 		archive := r.Payload == "archive"
@@ -418,8 +419,25 @@ func (s *Server) adminDeleteToBin(ctx context.Context, st adminChatStore, r stor
 		s.finishAdminRequest(ctx, st, r, store.AdminRequestFailed, "delete failed: "+adminRequestFailure(ctx, err), "")
 		return
 	}
-	s.finishAdminRequest(ctx, st, r, store.AdminRequestDone,
-		fmt.Sprintf("moved to the recycle bin (%d patrol(s) paused); deleted for good after %d days unless restored", paused, store.AdminRecycleBinDays), "")
+	s.finishAdminRequest(ctx, st, r, store.AdminRequestDone, adminBinResult(paused), "")
+}
+
+// adminTransferResult is a carried-out transfer's result line, its words
+// agreeing with the count of patrols moved.
+func adminTransferResult(from, to string, moved, paused int) string {
+	return fmt.Sprintf("transferred from %s to %s (%s moved, %d paused)", from, to, plural.Count(moved, "patrol", "patrols"), paused)
+}
+
+// adminBinResult is a carried-out delete's result line, its words agreeing
+// with the count of patrols it paused.
+func adminBinResult(paused int) string {
+	switch paused {
+	case 0:
+		return fmt.Sprintf("moved to the recycle bin; deleted for good after %d days unless restored", store.AdminRecycleBinDays)
+	case 1:
+		return fmt.Sprintf("moved to the recycle bin (1 patrol paused); deleted for good after %d days unless restored", store.AdminRecycleBinDays)
+	}
+	return fmt.Sprintf("moved to the recycle bin (%d patrols paused); deleted for good after %d days unless restored", paused, store.AdminRecycleBinDays)
 }
 
 // adminMoveToBin carries out adminDeleteToBin's move through the delete

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -13,6 +12,8 @@ import (
 	"charm.land/bubbles/v2/viewport"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+
+	"github.com/ElcanoTek/fleet/internal/plural"
 )
 
 // altView wraps the rendered frame in an alt-screen tea.View (bubbletea v2 has no
@@ -748,11 +749,11 @@ func (m *model) render() string {
 	case m.reviewBusy:
 		status = styleTool.Render("resolving approval / loading conversation…")
 	case len(m.pending) > 0:
-		n := strconv.Itoa(len(m.pending))
-		status = styleTool.Render("⚠ "+n+" approval"+pluralS(len(m.pending))+" pending") + styleDim.Render(" — /approve · /deny")
+		n := len(m.pending)
+		status = styleTool.Render("⚠ "+plural.Count(n, "approval", "approvals")+" pending") + styleDim.Render(" — /approve · /deny")
 		for _, a := range m.pending {
 			if a.executing {
-				status = styleTool.Render("⚠ "+n+" approval card"+pluralS(len(m.pending))+" (includes running actions)") + styleDim.Render(" — /approvals")
+				status = styleTool.Render("⚠ "+plural.Count(n, "approval card", "approval cards")+" (includes running actions)") + styleDim.Render(" — /approvals")
 				break
 			}
 		}
@@ -807,13 +808,6 @@ func orDefault(s, def string) string {
 		return def
 	}
 	return s
-}
-
-func pluralS(n int) string {
-	if n == 1 {
-		return ""
-	}
-	return "s"
 }
 
 func shortID(id string) string {

@@ -124,6 +124,15 @@ func TestExpandContextHandles_Cap(t *testing.T) {
 	if !found {
 		t.Errorf("expected an over-cap notice, got %v", notices)
 	}
+	// One over the cap: the notice's words agree with 1.
+	msg.Reset()
+	for i := 0; i < maxContextHandles+1; i++ {
+		fmt.Fprintf(&msg, ` @file:"f%d.txt"`, i)
+	}
+	_, notices = expandContextHandles(context.Background(), msg.String(), dir)
+	if joined := strings.Join(notices, "\n"); !strings.Contains(joined, fmt.Sprintf("1 additional context handle ignored (max %d per message)", maxContextHandles)) {
+		t.Errorf("expected a notice for one dropped handle, got %v", notices)
+	}
 }
 
 // Handles expand in MESSAGE order across both kinds, and the cap keeps the
@@ -159,7 +168,7 @@ func TestExpandContextHandles_MessageOrderAcrossKinds(t *testing.T) {
 	// 1 file + maxContextHandles urls + 1 file = two over the cap: the last
 	// url and last.txt are dropped, first.txt (written first) is kept.
 	joined := strings.Join(notices, "\n")
-	if !strings.Contains(joined, "2 additional context handle(s) ignored") {
+	if !strings.Contains(joined, "2 additional context handles ignored") {
 		t.Errorf("expected exactly two dropped handles, got %v", notices)
 	}
 	// The url notices keep message order: /0 before /1.

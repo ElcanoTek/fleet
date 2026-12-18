@@ -34,6 +34,7 @@ import (
 	"github.com/ElcanoTek/fleet/internal/config"
 	"github.com/ElcanoTek/fleet/internal/logging"
 	"github.com/ElcanoTek/fleet/internal/mcp"
+	"github.com/ElcanoTek/fleet/internal/plural"
 	"github.com/ElcanoTek/fleet/internal/reclaim"
 	"github.com/ElcanoTek/fleet/internal/sandbox"
 	"github.com/ElcanoTek/fleet/internal/sched/models"
@@ -1394,7 +1395,7 @@ func (r *Runner) buildTaskRemoteOverlay(ctx context.Context, task *models.Task, 
 		logging.From(ctx).Error("scheduled task: remote-mcp overlay unavailable", "task_id", task.ID, "err", err)
 		if len(remotePins) > 0 {
 			overlay.Close()
-			return nil, fmt.Errorf("scheduled task pins hosted connection seat(s) %v but the remote MCP overlay is unavailable: %w", pinnedNames(remotePins), err)
+			return nil, fmt.Errorf("scheduled task pins hosted connection %s %v but the remote MCP overlay is unavailable: %w", plural.Word(len(remotePins), "seat", "seats"), pinnedNames(remotePins), err)
 		}
 		return nil, nil
 	}
@@ -1579,8 +1580,15 @@ func pinnedNames(pins map[string]string) []string {
 // unknownMCPSelectionError mirrors agentcore.BindMCPSelection's message for a
 // selection entry that is neither a bundle server nor a hosted connection.
 func unknownMCPSelectionError(pins map[string]string) error {
+	if len(pins) == 1 {
+		return fmt.Errorf(
+			"mcp selection references server %v which is neither in the active bundle catalog nor "+
+				"among the task owner's hosted connections — it is either misspelled, a bundle server "+
+				"configured-but-gated-off (its default-seat credentials are unset), or a hosted connection "+
+				"the owner has not connected", pinnedNames(pins))
+	}
 	return fmt.Errorf(
-		"mcp selection references server(s) %v which are neither in the active bundle catalog nor "+
+		"mcp selection references servers %v which are neither in the active bundle catalog nor "+
 			"among the task owner's hosted connections — each is either misspelled, a bundle server "+
 			"configured-but-gated-off (its default-seat credentials are unset), or a hosted connection "+
 			"the owner has not connected", pinnedNames(pins))
@@ -2152,8 +2160,10 @@ func renderUserSkillsSection(docs []UserSkillDoc) string {
 			b.WriteString("\n")
 		}
 	}
-	if dropped > 0 {
-		fmt.Fprintf(&b, "\n(%d more skill(s) were omitted for space.)\n", dropped)
+	if dropped == 1 {
+		b.WriteString("\n(1 more skill was omitted for space.)\n")
+	} else if dropped > 1 {
+		fmt.Fprintf(&b, "\n(%d more skills were omitted for space.)\n", dropped)
 	}
 	return b.String()
 }

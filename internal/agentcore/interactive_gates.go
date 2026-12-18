@@ -416,7 +416,11 @@ func supersededNote(sink ApprovalStager, toolCallID string) string {
 	if n <= 0 {
 		return ""
 	}
-	return fmt.Sprintf(" This call REPLACED %d older pending card(s) for this same tool (from an earlier turn, or from earlier in this turn): those were "+
+	if n == 1 {
+		return " This call REPLACED 1 older pending card for this same tool (from an earlier turn, or from earlier in this turn): it was " +
+			"rejected as superseded and will NOT run. Tell the user it is gone; never describe it as waiting for approval."
+	}
+	return fmt.Sprintf(" This call REPLACED %d older pending cards for this same tool (from an earlier turn, or from earlier in this turn): those were "+
 		"rejected as superseded and will NOT run. Tell the user they are gone; never describe them as waiting for approval.", n)
 }
 

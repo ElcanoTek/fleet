@@ -13,6 +13,7 @@ import (
 
 	"github.com/ElcanoTek/fleet/internal/accountdelete"
 	"github.com/ElcanoTek/fleet/internal/agent"
+	"github.com/ElcanoTek/fleet/internal/plural"
 )
 
 // SweepAttachments deletes regular files under dir whose mtime is older
@@ -78,7 +79,7 @@ func SweepAttachments(dir string, ttl time.Duration, keep func(path string) (boo
 		return nil
 	})
 	if firstKeepErr != nil {
-		walkErr = errors.Join(walkErr, fmt.Errorf("kept %d aged files whose use could not be checked: %w", unchecked, firstKeepErr))
+		walkErr = errors.Join(walkErr, fmt.Errorf("kept %s whose use could not be checked: %w", plural.Count(unchecked, "aged file", "aged files"), firstKeepErr))
 	}
 	return removed, walkErr
 }

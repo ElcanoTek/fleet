@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/ElcanoTek/fleet/internal/pgtext"
+	"github.com/ElcanoTek/fleet/internal/plural"
 )
 
 // Sweep defaults and bounds.
@@ -389,7 +390,7 @@ func (s *Store) sweepActivePatrols(ctx context.Context, opts SweepOptions, cutof
 
 		if errTurnsWin >= opts.MinBadRuns || fireFailures >= opts.MinBadRuns {
 			addSig("failing_runs", SweepSeverityHigh,
-				fmt.Sprintf("%d failed turns and %d dispatch failures in %dd", errTurnsWin, fireFailures, opts.LookbackDays))
+				fmt.Sprintf("%s and %s in %dd", plural.Count(errTurnsWin, "failed turn", "failed turns"), plural.Count(fireFailures, "dispatch failure", "dispatch failures"), opts.LookbackDays))
 		}
 		if pendingApprovals > 0 {
 			pSev := SweepSeverityMedium
@@ -397,7 +398,7 @@ func (s *Store) sweepActivePatrols(ctx context.Context, opts SweepOptions, cutof
 				pSev = SweepSeverityHigh
 			}
 			addSig("pending_approval", pSev,
-				fmt.Sprintf("%d unresolved approval card(s) waiting in chat", pendingApprovals))
+				fmt.Sprintf("%s waiting in chat", plural.Count(pendingApprovals, "unresolved approval card", "unresolved approval cards")))
 		}
 		if busyWin >= opts.MinBadRuns || (busyWin > 0 && queuedWin == 0) {
 			bSev := SweepSeverityMedium
@@ -405,7 +406,7 @@ func (s *Store) sweepActivePatrols(ctx context.Context, opts SweepOptions, cutof
 				bSev = SweepSeverityHigh
 			}
 			addSig("busy_skips", bSev,
-				fmt.Sprintf("%d scheduled run(s) skipped as busy in %dd", busyWin, opts.LookbackDays))
+				fmt.Sprintf("%s skipped as busy in %dd", plural.Count(busyWin, "scheduled run", "scheduled runs"), opts.LookbackDays))
 		}
 		if sameConvActive > 1 {
 			addSig("duplicate_schedule", SweepSeverityMedium,
@@ -419,15 +420,15 @@ func (s *Store) sweepActivePatrols(ctx context.Context, opts SweepOptions, cutof
 			}
 			if lastHumanAt == 0 {
 				addSig("high_burn_unattended", sSev,
-					fmt.Sprintf("$%.2f across %d runs in %dd with no human follow-up", spendWin, queuedWin, opts.LookbackDays))
+					fmt.Sprintf("$%.2f across %s in %dd with no human follow-up", spendWin, plural.Count(queuedWin, "run", "runs"), opts.LookbackDays))
 			} else {
 				addSig("high_burn_unattended", sSev,
-					fmt.Sprintf("$%.2f across %d runs in %dd with no human activity in %dd+", spendWin, queuedWin, opts.LookbackDays, opts.IdleHumanDays))
+					fmt.Sprintf("$%.2f across %s in %dd with no human activity in %dd+", spendWin, plural.Count(queuedWin, "run", "runs"), opts.LookbackDays, opts.IdleHumanDays))
 			}
 		}
 		if looksLikeSimulationOrTest(title, prompt) && queuedWin >= opts.MinBadRuns {
 			addSig("simulation_or_test", SweepSeverityLow,
-				fmt.Sprintf("simulation/test patrol ran %d times in %dd", queuedWin, opts.LookbackDays))
+				fmt.Sprintf("simulation/test patrol ran %s in %dd", plural.Word(queuedWin, "once", fmt.Sprintf("%d times", queuedWin)), opts.LookbackDays))
 		}
 
 		if len(signals) == 0 && !opts.IncludeHealthy {
@@ -595,15 +596,15 @@ func (s *Store) sweepRecurringTasks(ctx context.Context, opts SweepOptions, cuto
 
 		if errWin >= opts.MinBadRuns || (errWin > 0 && okWin == 0) {
 			addSig("failing_runs", SweepSeverityHigh,
-				fmt.Sprintf("%d error/dead-letter run(s) vs %d ok in %dd", errWin, okWin, opts.LookbackDays))
+				fmt.Sprintf("%s vs %d ok in %dd", plural.Count(errWin, "error/dead-letter run", "error/dead-letter runs"), okWin, opts.LookbackDays))
 		}
 		if badOutcomeWin >= opts.MinBadRuns || (badOutcomeWin > 0 && okWin == 0) {
 			addSig("blocked_or_degraded", SweepSeverityHigh,
-				fmt.Sprintf("%d blocked/degraded run(s) vs %d ok in %dd", badOutcomeWin, okWin, opts.LookbackDays))
+				fmt.Sprintf("%s vs %d ok in %dd", plural.Count(badOutcomeWin, "blocked/degraded run", "blocked/degraded runs"), okWin, opts.LookbackDays))
 		}
 		if maxSkips >= opts.MinBadRuns && okWin == 0 {
 			addSig("repeated_skips", SweepSeverityMedium,
-				fmt.Sprintf("%d skipped run(s) with 0 healthy runs in %dd", maxSkips, opts.LookbackDays))
+				fmt.Sprintf("%s with 0 healthy runs in %dd", plural.Count(maxSkips, "skipped run", "skipped runs"), opts.LookbackDays))
 		}
 
 		if len(signals) == 0 && !opts.IncludeHealthy {
@@ -827,7 +828,7 @@ func (s *Store) AdminPauseRecurringTask(ctx context.Context, a AdminActor, idOrL
 		}, nil
 	}
 
-	if err := recordAdminAction(ctx, tx, a, "task_pause", "", lineage, why, fmt.Sprintf("cancelled %d scheduled run(s)", cancelled)); err != nil {
+	if err := recordAdminAction(ctx, tx, a, "task_pause", "", lineage, why, "cancelled "+plural.Count(cancelled, "scheduled run", "scheduled runs")); err != nil {
 		return AdminPauseTaskResult{}, err
 	}
 	if err := tx.Commit(); err != nil {

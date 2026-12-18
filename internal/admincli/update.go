@@ -21,6 +21,7 @@ import (
 	"golang.org/x/term"
 
 	"github.com/ElcanoTek/fleet/internal/hostgit"
+	"github.com/ElcanoTek/fleet/internal/plural"
 	"github.com/ElcanoTek/fleet/internal/release"
 	"github.com/ElcanoTek/fleet/internal/version"
 )
@@ -170,7 +171,7 @@ func updateCheck() int {
 	if n == 0 {
 		fmt.Printf("fleet checkout is even with upstream (%s).\n", branch)
 	} else {
-		fmt.Printf("fleet checkout is %d commit(s) behind upstream on %s — `fleet update` installs the newest RELEASE (below), which may not include the newest commits yet.\n", n, branch)
+		fmt.Printf("fleet checkout is %s behind upstream on %s — `fleet update` installs the newest RELEASE (below), which may not include the newest commits yet.\n", plural.Count(n, "commit", "commits"), branch)
 	}
 	bundleStale := clientBundleCheck()
 	if rc := releaseCheck(); rc != 0 {
@@ -256,7 +257,7 @@ func clientBundleCheck() bool {
 	}
 	n, _ := strconv.Atoi(behind)
 	if n > 0 {
-		fmt.Printf("client bundle is %d commit(s) behind upstream on %s (%s) — connector names/descriptions, personas and protocols come from here.\n", n, bundleBranch, dir)
+		fmt.Printf("client bundle is %s behind upstream on %s (%s) — connector names/descriptions, personas and protocols come from here.\n", plural.Count(n, "commit", "commits"), bundleBranch, dir)
 		fmt.Printf("  refresh it: git -C %s status -sb   then   sudo fleet update\n", dir)
 		return true
 	}
@@ -271,7 +272,7 @@ func clientBundleCheck() bool {
 			behindDefault, derr := git("rev-list", "--count", "HEAD..origin/"+def)
 			bd, _ := strconv.Atoi(behindDefault)
 			if derr == nil && bd > 0 {
-				fmt.Printf("client bundle is on branch %s, not %s (%s) — current with its own branch but %d commit(s) behind %s.\n", bundleBranch, def, dir, bd, def)
+				fmt.Printf("client bundle is on branch %s, not %s (%s) — current with its own branch but %s behind %s.\n", bundleBranch, def, dir, plural.Count(bd, "commit", "commits"), def)
 				fmt.Printf("  `fleet update` will NOT fix this: it fast-forwards %s, which is not where merges land.\n", bundleBranch)
 				fmt.Printf("  put it back: git -C %s checkout %s && git -C %s pull\n", dir, def, dir)
 				return true

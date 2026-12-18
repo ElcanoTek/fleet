@@ -565,9 +565,13 @@ func restartChurnVerdict(short, nRestarts, result string) Check {
 		c.Status = StatusFail
 		c.Detail = fmt.Sprintf("%s has restarted itself %d times — it is crash-looping, not serving steadily%s", short, n, lastRun)
 		c.Fix = fmt.Sprintf("run on the box: journalctl -u %s -n 100 (the restarts are self-inflicted; is-active stays \"active\" throughout)", short)
+	case n == 1:
+		c.Status = StatusWarn
+		c.Detail = fmt.Sprintf("%s has restarted itself once since the last manual start%s", short, lastRun)
+		c.Fix = fmt.Sprintf("run on the box: journalctl -u %s -n 100", short)
 	default:
 		c.Status = StatusWarn
-		c.Detail = fmt.Sprintf("%s has restarted itself %d time(s) since the last manual start%s", short, n, lastRun)
+		c.Detail = fmt.Sprintf("%s has restarted itself %d times since the last manual start%s", short, n, lastRun)
 		c.Fix = fmt.Sprintf("run on the box: journalctl -u %s -n 100", short)
 	}
 	return c

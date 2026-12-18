@@ -375,7 +375,7 @@ SERVICE_USER=svc
 	if err != nil {
 		t.Fatalf("bash: %v\n%s", err, out)
 	}
-	if !strings.Contains(string(out), "holds 1 untracked file(s)") {
+	if !strings.Contains(string(out), "holds 1 untracked file, ") {
 		t.Errorf("residue not reported:\n%s", out)
 	}
 	after, err := os.Stat(index)
@@ -388,5 +388,19 @@ SERVICE_USER=svc
 	}
 	if _, err := os.Stat(filepath.Join(home, ".gitconfig")); err == nil {
 		t.Errorf("check_bundle_residue wrote %s — root's gitconfig grows a safe.directory line every run", filepath.Join(home, ".gitconfig"))
+	}
+
+	// Two files: the words agree with the count, as in fleet doctor's Go
+	// half (QA #2102: "1 untracked file(s)").
+	if err := os.WriteFile(filepath.Join(bundle, "notes.txt"), []byte("n\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cmd = exec.Command("bash", "-c", script)
+	cmd.Env = append(os.Environ(), "BUNDLE="+bundle, "HOME="+home, "GIT_CONFIG_NOSYSTEM=1")
+	if out, err = cmd.CombinedOutput(); err != nil {
+		t.Fatalf("bash: %v\n%s", err, out)
+	}
+	if !strings.Contains(string(out), "holds 2 untracked files, ") {
+		t.Errorf("two files not counted:\n%s", out)
 	}
 }

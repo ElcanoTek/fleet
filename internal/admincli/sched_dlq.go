@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/ElcanoTek/fleet/internal/plural"
 	"github.com/ElcanoTek/fleet/internal/sched/models"
 	"github.com/ElcanoTek/fleet/internal/sched/storage"
 )
@@ -95,7 +96,7 @@ func schedDLQList(argv []string) int {
 	if err := renderDLQTable(os.Stdout, tasks); err != nil {
 		return errf(5, "render: %v", err)
 	}
-	fmt.Fprintf(os.Stderr, "%d dead-lettered task(s)\n", len(tasks))
+	fmt.Fprintf(os.Stderr, "%s\n", plural.Count(len(tasks), "dead-lettered task", "dead-lettered tasks"))
 	return 0
 }
 

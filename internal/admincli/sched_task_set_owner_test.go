@@ -73,7 +73,7 @@ func TestSetTaskOwnerCLI(t *testing.T) {
 		if st.gotTask != taskID || st.gotOwner != owner.ID {
 			t.Fatalf("SetTaskOwner(%s, %s), want (%s, %s)", st.gotTask, st.gotOwner, taskID, owner.ID)
 		}
-		if !strings.Contains(out.String(), "now owned by owner@example.com (2 row(s)") {
+		if !strings.Contains(out.String(), "now owned by owner@example.com (2 rows") {
 			t.Fatalf("output = %q", out.String())
 		}
 	})

@@ -83,7 +83,7 @@ func TestMCPLoadServers_HTTP_BindsRequestedServers(t *testing.T) {
 	}
 
 	txt := resp.Content
-	if !strings.Contains(txt, "Loaded 1 server(s): test_http_server") {
+	if !strings.Contains(txt, "Loaded 1 server: test_http_server. Its tools are registered") {
 		t.Errorf("unexpected response text: %q", txt)
 	}
 

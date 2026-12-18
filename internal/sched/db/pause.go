@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/ElcanoTek/fleet/internal/plural"
 	"github.com/ElcanoTek/fleet/internal/sched/models"
 )
 
@@ -48,7 +49,7 @@ func (db *Database) ExpirePausedTasks(ctx context.Context, windowMinutes int) ([
 		  AND paused_at < $4
 		RETURNING `+taskColumns,
 		string(models.TaskStatusError),
-		fmt.Sprintf("expired: awaited input for more than %d minute(s) with no answer", windowMinutes),
+		fmt.Sprintf("expired: awaited input for more than %s with no answer", plural.Count(windowMinutes, "minute", "minutes")),
 		string(models.TaskStatusPausedAwaitingInput), cutoff)
 	if err != nil {
 		return nil, err

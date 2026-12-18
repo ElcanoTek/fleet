@@ -51,7 +51,7 @@ providers:
 		t.Fatalf("load bundle: %v", err)
 	}
 	overlapErr := requireOverlap(t, bundle, pasted)
-	if !strings.Contains(overlapErr.Error(), "1 fields") {
+	if !strings.Contains(overlapErr.Error(), "(1 field);") {
 		t.Fatalf("missing actionable diagnostic: %v", overlapErr)
 	}
 	wrapped := fmt.Errorf("start production MCP broker: %w", overlapErr)

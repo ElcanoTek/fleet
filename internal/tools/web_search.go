@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"golang.org/x/net/html"
+
+	"github.com/ElcanoTek/fleet/internal/plural"
 )
 
 // SearchResult represents a single search result from DuckDuckGo
@@ -346,7 +348,7 @@ func (t *WebSearchTool) formatSearchResults(results []SearchResult) string {
 	}
 
 	var sb strings.Builder
-	fmt.Fprintf(&sb, "Found %d search results:\n\n", len(results))
+	fmt.Fprintf(&sb, "Found %s:\n\n", plural.Count(len(results), "search result", "search results"))
 
 	for _, result := range results {
 		fmt.Fprintf(&sb, "%d. %s\n", result.Position, result.Title)

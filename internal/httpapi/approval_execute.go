@@ -1048,8 +1048,8 @@ func rejectionMessages(toolName string) (claim, history string) {
 		return "User declined the task change.",
 			"User declined the task change. No tasks were modified."
 	case toolName == tools.EnableMCPConnectorsToolName:
-		return "User declined to enable the suggested MCP connector(s).",
-			"User declined to enable the suggested MCP connector(s). Do not retry enable_mcp_connectors for these connectors unless the user asks."
+		return "User declined the connector suggestion.",
+			"User declined the connector suggestion. Do not retry enable_mcp_connectors for what it suggested unless the user asks."
 	case tools.IsEmailToolName(toolName):
 		return "User declined to send.", "User declined to send this email."
 	default:

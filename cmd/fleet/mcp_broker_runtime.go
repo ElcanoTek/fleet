@@ -22,6 +22,7 @@ import (
 	"github.com/ElcanoTek/fleet/internal/mcp"
 	"github.com/ElcanoTek/fleet/internal/mcpbroker"
 	"github.com/ElcanoTek/fleet/internal/ms365mcp"
+	"github.com/ElcanoTek/fleet/internal/plural"
 	"github.com/ElcanoTek/fleet/internal/redact"
 	"github.com/ElcanoTek/fleet/internal/safe"
 	"github.com/ElcanoTek/fleet/internal/scheduledrun"
@@ -472,7 +473,7 @@ func validateConnectorParentEnvSeparation(bundle *clientconfig.Bundle) error {
 		// metadata (or a pasted credential in an invalid manifest). Putting
 		// them on the returned error re-taints log.Fatalf even when Error()
 		// never prints them (CodeQL alert #179).
-		return fmt.Errorf("connector environment overlaps parent-owned configuration (%d fields); separate connector env/account variables from provider api_key_env and fleet runtime variables", n)
+		return fmt.Errorf("connector environment overlaps parent-owned configuration (%s); separate connector env/account variables from provider api_key_env and fleet runtime variables", plural.Count(n, "field", "fields"))
 	}
 	return nil
 }

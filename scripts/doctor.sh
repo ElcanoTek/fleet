@@ -1026,9 +1026,18 @@ elif ! mig_json="$(FLEET_ENV_FILE="$ENV_FILE" "$id_cli" migrate status --json 2>
 elif [[ -n "$(jq -r '.problem // ""' <<<"$mig_json")" ]]; then
   fail "migrations: fleet will not start on this database: $(jq -r '.problem' <<<"$mig_json")"
 elif (( $(jq -r '(.unknown // []) | length' <<<"$mig_json") > 0 )); then
-  fail "migrations: core.schema_versions has version(s) $(jq -r '[.unknown[].version] | join(", ")' <<<"$mig_json") this release does not ship (a newer fleet migrated this database; fleet will not start) — run that release, or restore a backup taken before it"
+  # The words agree with how many versions, as in fleet status (QA #2102).
+  if (( $(jq -r '.unknown | length' <<<"$mig_json") == 1 )); then
+    fail "migrations: core.schema_versions has version $(jq -r '.unknown[0].version' <<<"$mig_json"), which this release does not ship (a newer fleet migrated this database; fleet will not start) — run that release, or restore a backup taken before it"
+  else
+    fail "migrations: core.schema_versions has versions $(jq -r '[.unknown[].version] | join(", ")' <<<"$mig_json"), which this release does not ship (a newer fleet migrated this database; fleet will not start) — run that release, or restore a backup taken before it"
+  fi
 elif (( $(jq -r '(.mismatched // []) | length' <<<"$mig_json") > 0 )); then
-  fail "migrations: version(s) $(jq -r '[.mismatched[].version] | join(", ")' <<<"$mig_json") were recorded from a different file than this release ships (an edited migration; fleet will not start) — see docs/MIGRATIONS.md"
+  if (( $(jq -r '.mismatched | length' <<<"$mig_json") == 1 )); then
+    fail "migrations: version $(jq -r '.mismatched[0].version' <<<"$mig_json") was recorded from a different file than this release ships (an edited migration; fleet will not start) — see docs/MIGRATIONS.md"
+  else
+    fail "migrations: versions $(jq -r '[.mismatched[].version] | join(", ")' <<<"$mig_json") were recorded from a different file than this release ships (an edited migration; fleet will not start) — see docs/MIGRATIONS.md"
+  fi
 elif [[ "$(jq -r '.dirty' <<<"$mig_json")" == "true" ]]; then
   fail "migrations: core.schema_versions has a DIRTY version (a migration was left half-applied; fleet will not start) — see docs/MIGRATIONS.md, then: fleet migrate force <version>"
 elif [[ "$(jq -r '.adopted' <<<"$mig_json")" != "true" ]]; then
@@ -1417,7 +1426,11 @@ check_bundle_residue() {
     bytes=$(( bytes + $(du -sb "$dir/$f" 2>/dev/null | awk '{print $1}' || echo 0) ))
   done
   human="$(numfmt --to=iec --suffix=B "$bytes" 2>/dev/null || echo "${bytes}B")"
-  advise "client bundle checkout holds ${count} untracked file(s), ${human} (${dir})"
+  if (( count == 1 )); then
+    advise "client bundle checkout holds 1 untracked file, ${human} (${dir})"
+  else
+    advise "client bundle checkout holds ${count} untracked files, ${human} (${dir})"
+  fi
   advise "  MCP connector output written into the bundle; nothing reclaims it and it is one 'git add -A' from being committed"
   advise "  review: git -C ${dir} status --porcelain -uall   —   then remove: sudo -u ${SERVICE_USER} git -C ${dir} clean -nd   (drop -n to apply)"
 }

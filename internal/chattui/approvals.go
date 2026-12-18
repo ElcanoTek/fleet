@@ -14,6 +14,7 @@ import (
 
 	"github.com/ElcanoTek/fleet/internal/croncount"
 	"github.com/ElcanoTek/fleet/internal/cronzone"
+	"github.com/ElcanoTek/fleet/internal/plural"
 	"github.com/ElcanoTek/fleet/internal/truncate"
 )
 
@@ -221,7 +222,7 @@ func formatApprovalSummary(tool string, summary any) string {
 					// per-minute cron by more than an order of magnitude.
 					when += fmt.Sprintf(" (≥%d runs/month)", n)
 				} else {
-					when += fmt.Sprintf(" (≈%d runs/month)", n)
+					when += fmt.Sprintf(" (≈%s/month)", plural.Count(n, "run", "runs"))
 				}
 			}
 		} else if runAt := strField(m, "run_at"); runAt != "" {
@@ -331,7 +332,7 @@ func chatPatrolSummaryLine(p map[string]any) string {
 		}
 		if n, ok := p["max_runs"].(float64); ok {
 			if n > 0 {
-				changes = append(changes, fmt.Sprintf("stops after %d runs", int(n)))
+				changes = append(changes, "stops after "+plural.Count(int(n), "run", "runs"))
 			} else {
 				changes = append(changes, "no run limit")
 			}

@@ -12,6 +12,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/ElcanoTek/fleet/internal/plural"
 	"github.com/ElcanoTek/fleet/internal/tools"
 )
 
@@ -146,7 +147,7 @@ collect:
 		}
 	}
 	if dropped > 0 {
-		notices = append(notices, fmt.Sprintf("%d additional context handle(s) ignored (max %d per message)", dropped, maxContextHandles))
+		notices = append(notices, fmt.Sprintf("%s ignored (max %d per message)", plural.Count(dropped, "additional context handle", "additional context handles"), maxContextHandles))
 	}
 	return blocks, notices
 }

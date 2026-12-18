@@ -9,6 +9,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/ElcanoTek/fleet/internal/plural"
 )
 
 // Run runs a package's tests with testdb in background mode, from the
@@ -205,7 +207,7 @@ func (s *server) shutdown() error {
 	b.errMu.Lock()
 	defer b.errMu.Unlock()
 	if b.firstErr != nil {
-		return fmt.Errorf("%d background drop(s) failed; first: %w", b.failed, b.firstErr)
+		return fmt.Errorf("%s failed; first: %w", plural.Count(b.failed, "background drop", "background drops"), b.firstErr)
 	}
 	return nil
 }

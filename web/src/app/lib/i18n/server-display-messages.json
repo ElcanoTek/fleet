@@ -76,7 +76,7 @@
       ]
     },
     {
-      "message": "{0} has restarted itself {1} time(s) since the last manual start{2}",
+      "message": "{0} has restarted itself {1} times since the last manual start{2}",
       "fields": [
         "%s",
         "%d",
@@ -88,6 +88,13 @@
       "fields": [
         "%s",
         "%d",
+        "%s"
+      ]
+    },
+    {
+      "message": "{0} has restarted itself once since the last manual start{1}",
+      "fields": [
+        "%s",
         "%s"
       ]
     },

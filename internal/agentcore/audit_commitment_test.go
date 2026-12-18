@@ -662,7 +662,7 @@ func TestConfirmAudit_ConfirmTrailerNamesOutstandingDeclarations(t *testing.T) {
 	if resp.IsError {
 		t.Fatalf("follow-up audit should pass: %s", resp.Content)
 	}
-	if !strings.Contains(resp.Content, "All 1 critical actions executed. Finish now.") {
+	if !strings.Contains(resp.Content, "1 critical action executed. Finish now.") {
 		t.Fatalf("trailer with nothing outstanding should count the executed call and say finish: %s", resp.Content)
 	}
 }

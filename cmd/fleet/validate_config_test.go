@@ -636,6 +636,45 @@ func TestCheckCredentialsSplitsDefaultsFromMissing(t *testing.T) {
 	}
 }
 
+// TestCheckCredentialsBlockingWordsAgreeWithEachCount: one gate var can keep
+// several non-optional servers from starting, and one server can need
+// several, so the blocking detail counts the vars and the servers each in
+// words of its own (QA #2102: "required gate var(s) missing for
+// non-optional server(s)").
+func TestCheckCredentialsBlockingWordsAgreeWithEachCount(t *testing.T) {
+	for _, name := range []string{"VC_GATE_ONE", "VC_GATE_TWO"} {
+		t.Setenv(name, "")
+		os.Unsetenv(name)
+	}
+	for _, c := range []struct{ manifest, want string }{
+		{`mcp_servers:
+  - name: first
+    type: stdio
+    command: /bin/true
+    enabled_env: [VC_GATE_ONE]
+  - name: second
+    type: stdio
+    command: /bin/true
+    enabled_env: [VC_GATE_ONE]
+`, "required gate var VC_GATE_ONE is missing, so 2 non-optional servers will not start"},
+		{`mcp_servers:
+  - name: only
+    type: stdio
+    command: /bin/true
+    enabled_env: [VC_GATE_ONE, VC_GATE_TWO]
+`, "required gate vars VC_GATE_ONE, VC_GATE_TWO are missing, so 1 non-optional server will not start"},
+	} {
+		bundle, err := clientconfig.Load(mcpTestBundle(t, c.manifest))
+		if err != nil {
+			t.Fatalf("load bundle: %v", err)
+		}
+		res := checkCredentials(bundle, nil)
+		if res.Status != statusFail || !res.Blocking || !strings.HasSuffix(res.Detail, c.want) {
+			t.Errorf("creds = %s blocking=%v %q, want a blocking failure ending %q", res.Status, res.Blocking, res.Detail, c.want)
+		}
+	}
+}
+
 // TestCheckDatabaseSkipNetwork: with --skip-network-checks the DB check validates
 // the DSN + distinctness without a live probe and stays blocking.
 func TestCheckDatabaseSkipNetwork(t *testing.T) {
@@ -889,7 +928,7 @@ func TestCheckMCPCatalog(t *testing.T) {
 				clientconfig.ServerDef{Name: "remote", Type: "http", URL: "https://example.invalid/mcp", Always: true},
 			),
 			wantStatus: statusOK,
-			wantDetail: "2 server(s): structure ok",
+			wantDetail: "2 servers: structure ok",
 		},
 		{
 			name:       "http server with empty url fails",

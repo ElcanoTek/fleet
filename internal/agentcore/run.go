@@ -15,6 +15,7 @@ import (
 
 	"github.com/ElcanoTek/fleet/internal/logging"
 	"github.com/ElcanoTek/fleet/internal/mcp"
+	"github.com/ElcanoTek/fleet/internal/plural"
 	"github.com/ElcanoTek/fleet/internal/tools"
 )
 
@@ -799,8 +800,8 @@ func Run(ctx context.Context, mode Mode, cfg RunConfig, deps Deps) (result Resul
 			if !eng.windowCheckpointActive() {
 				budget := eng.resendBudget()
 				eng.logSession.AddMessage(roleUser, fmt.Sprintf(
-					"[context_checkpoint] resent prompt %d tokens reached %s; the tool loop paused after %d step(s) so the history can be compacted before the next call (checkpoint %d)",
-					resent, eng.resendCheckpointReached(budget), steps, eng.resendCheckpoints), nil, nil)
+					"[context_checkpoint] resent prompt %d tokens reached %s; the tool loop paused after %s so the history can be compacted before the next call (checkpoint %d)",
+					resent, eng.resendCheckpointReached(budget), plural.Count(steps, "step", "steps"), eng.resendCheckpoints), nil, nil)
 				sink.emit(evtContextCheckpoint, eng.withResendFloorFields(map[string]any{
 					evtFieldUsedTokens:   resent,
 					evtFieldResendBudget: budget,
@@ -809,8 +810,8 @@ func Run(ctx context.Context, mode Mode, cfg RunConfig, deps Deps) (result Resul
 				}, budget))
 			} else {
 				eng.logSession.AddMessage(roleUser, fmt.Sprintf(
-					"[context_checkpoint] prompt %d tokens reached the window-compaction threshold (%d of a %d-token window); the tool loop paused after %d step(s) so the history can be compacted before the next call (checkpoint %d)",
-					resent, eng.checkpointThreshold(activeModel), contextWindowForActiveModel(activeModel), steps, eng.resendCheckpoints), nil, nil)
+					"[context_checkpoint] prompt %d tokens reached the window-compaction threshold (%d of a %d-token window); the tool loop paused after %s so the history can be compacted before the next call (checkpoint %d)",
+					resent, eng.checkpointThreshold(activeModel), contextWindowForActiveModel(activeModel), plural.Count(steps, "step", "steps"), eng.resendCheckpoints), nil, nil)
 			}
 			// The emit is an observer boundary like every other: an observer
 			// that failed on it has already doomed the run, so stop here rather

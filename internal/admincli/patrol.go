@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ElcanoTek/fleet/internal/plural"
 	"github.com/ElcanoTek/fleet/internal/store"
 )
 
@@ -363,7 +364,7 @@ func patrolSetPrompt(argv []string, stdin io.Reader, out, errW io.Writer) int {
 		fmt.Fprintln(out, "note: a run of this patrol had already started; it may finish with the old prompt (stop it in the chat if it must not)")
 	}
 	if after.QueuedRunsUpdated > 0 {
-		fmt.Fprintf(out, "%d run(s) already waiting in the chat's queue will start with the new prompt\n", after.QueuedRunsUpdated)
+		fmt.Fprintf(out, "%s already waiting in the chat's queue will start with the new prompt\n", plural.Count(after.QueuedRunsUpdated, "run", "runs"))
 	}
 	return 0
 }

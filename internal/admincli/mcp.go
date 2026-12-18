@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/ElcanoTek/fleet/internal/creds"
+	"github.com/ElcanoTek/fleet/internal/plural"
 )
 
 // cmdMCP dispatches `fleet mcp account set|list|del` — the MCP credential
@@ -415,7 +416,7 @@ func mcpAccountDel(argv []string) int {
 			removed++
 		}
 	}
-	fmt.Printf("removed %d key(s) for server %q account %q from %s\n", removed, server, account, path)
+	fmt.Printf("removed %s for server %q account %q from %s\n", plural.Count(removed, "key", "keys"), server, account, path)
 	printEnvApplyHint()
 	return 0
 }

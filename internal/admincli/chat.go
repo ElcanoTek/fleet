@@ -11,6 +11,7 @@ import (
 	"github.com/ElcanoTek/fleet/internal/agentcore"
 	"github.com/ElcanoTek/fleet/internal/chattui"
 	"github.com/ElcanoTek/fleet/internal/config"
+	"github.com/ElcanoTek/fleet/internal/plural"
 	"github.com/ElcanoTek/fleet/internal/store"
 )
 
@@ -165,7 +166,7 @@ func runChatSetModelWithNotify(ctx context.Context, st chatModelStore, outW, err
 				}
 				fmt.Fprintf(outW, "%s\t%s\tmodel %s → %s\n", c.ID, c.UserEmail, cur, model)
 			}
-			fmt.Fprintf(errW, "dry-run: %d conversation(s) would be re-assigned (%d notified)\n", updated, notified)
+			fmt.Fprintf(errW, "dry-run: %s would be re-assigned (%d notified)\n", plural.Count(updated, "conversation", "conversations"), notified)
 			return 0
 		}
 		for _, c := range convs {
@@ -175,7 +176,7 @@ func runChatSetModelWithNotify(ctx context.Context, st chatModelStore, outW, err
 			}
 			fmt.Fprintf(outW, "%s\t%s\tmodel %s → %s\n", c.ID, c.UserEmail, cur, model)
 		}
-		fmt.Fprintf(errW, "dry-run: %d conversation(s) would be re-assigned\n", len(convs))
+		fmt.Fprintf(errW, "dry-run: %s would be re-assigned\n", plural.Count(len(convs), "conversation", "conversations"))
 		return 0
 	}
 
@@ -201,7 +202,7 @@ func runChatSetModelWithNotify(ctx context.Context, st chatModelStore, outW, err
 				fmt.Fprintf(errW, "re-assign conversation model: %v\n", err)
 				return 5
 			}
-			fmt.Fprintf(errW, "re-assigned model on %d conversation(s) (%d notified)\n", res.UpdatedCount, res.NotifiedCount)
+			fmt.Fprintf(errW, "re-assigned model on %s (%d notified)\n", plural.Count(res.UpdatedCount, "conversation", "conversations"), res.NotifiedCount)
 			return 0
 		}
 	}
@@ -211,7 +212,7 @@ func runChatSetModelWithNotify(ctx context.Context, st chatModelStore, outW, err
 		fmt.Fprintf(errW, "re-assign conversation model: %v\n", err)
 		return 5
 	}
-	fmt.Fprintf(errW, "re-assigned model on %d conversation(s)\n", updated)
+	fmt.Fprintf(errW, "re-assigned model on %s\n", plural.Count(updated, "conversation", "conversations"))
 	return 0
 }
 

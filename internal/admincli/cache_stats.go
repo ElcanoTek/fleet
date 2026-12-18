@@ -10,6 +10,8 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"github.com/ElcanoTek/fleet/internal/plural"
 )
 
 func printJSONTo(w io.Writer, v any) int {
@@ -187,13 +189,17 @@ func buildCacheStatsReport(ctx context.Context, db *sql.DB, days int, dim, disab
 	} else {
 		switch rep.Status {
 		case "no_data":
-			rep.Summary = fmt.Sprintf("no chat turns recorded in the last %d day(s)", days)
+			if days == 1 {
+				rep.Summary = "no chat turns recorded in the last day"
+			} else {
+				rep.Summary = fmt.Sprintf("no chat turns recorded in the last %d days", days)
+			}
 		case "broken":
-			rep.Summary = fmt.Sprintf("0.0%% cache hit rate across %d turns (%d prompt tokens, 0 cached) — prompt caching appears broken", tot.Turns, tot.PromptTokens)
+			rep.Summary = fmt.Sprintf("0.0%% cache hit rate across %s (%d prompt tokens, 0 cached) — prompt caching appears broken", plural.Count(tot.Turns, "turn", "turns"), tot.PromptTokens)
 		case "low":
-			rep.Summary = fmt.Sprintf("low cache hit rate %.1f%% across %d turns (%d cached / %d prompt tokens, %d cache misses)", tot.CacheHitRatePct, tot.Turns, tot.CachedTokens, tot.PromptTokens, tot.UncachedTokens)
+			rep.Summary = fmt.Sprintf("low cache hit rate %.1f%% across %s (%d cached / %d prompt tokens, %d cache misses)", tot.CacheHitRatePct, plural.Count(tot.Turns, "turn", "turns"), tot.CachedTokens, tot.PromptTokens, tot.UncachedTokens)
 		default:
-			rep.Summary = fmt.Sprintf("%.1f%% cache hit rate across %d turns (%d cached / %d prompt tokens, %d cache misses, $%.2f)", tot.CacheHitRatePct, tot.Turns, tot.CachedTokens, tot.PromptTokens, tot.UncachedTokens, tot.CostUSD)
+			rep.Summary = fmt.Sprintf("%.1f%% cache hit rate across %s (%d cached / %d prompt tokens, %d cache misses, $%.2f)", tot.CacheHitRatePct, plural.Count(tot.Turns, "turn", "turns"), tot.CachedTokens, tot.PromptTokens, tot.UncachedTokens, tot.CostUSD)
 		}
 	}
 	return rep, nil

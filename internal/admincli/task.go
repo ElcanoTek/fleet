@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -16,6 +17,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/ElcanoTek/fleet/internal/pgtext"
+	"github.com/ElcanoTek/fleet/internal/plural"
 	"github.com/ElcanoTek/fleet/internal/sched/models"
 	"github.com/ElcanoTek/fleet/internal/sched/storage"
 )
@@ -106,7 +108,7 @@ func taskExport(argv []string) int {
 	if err != nil {
 		return errf(5, "export: %v", err)
 	}
-	fmt.Fprintf(os.Stderr, "exported %d task definition(s) as %s\n", n, *format)
+	fmt.Fprintf(os.Stderr, "exported %s as %s\n", plural.Count(n, "task definition", "task definitions"), *format)
 	return 0
 }
 
@@ -160,8 +162,8 @@ func taskImport(argv []string) int {
 	if *dryRun {
 		prefix = "dry-run: "
 	}
-	fmt.Fprintf(os.Stderr, "%s%d created, %d skipped, %d replaced, %d error(s) (total %d)\n",
-		prefix, resp.Created, resp.Skipped, resp.Replaced, resp.Errors, resp.Total)
+	fmt.Fprintf(os.Stderr, "%s%d created, %d skipped, %d replaced, %s (total %d)\n",
+		prefix, resp.Created, resp.Skipped, resp.Replaced, plural.Count(resp.Errors, "error", "errors"), resp.Total)
 	if resp.Errors > 0 {
 		return 6
 	}
@@ -264,7 +266,11 @@ func importTaskDefinitions(ctx context.Context, st definitionStore, r io.Reader,
 		for n := range existing {
 			colliding = append(colliding, n)
 		}
-		return nil, fmt.Errorf("%d task(s) already exist: %s", len(existing), strings.Join(colliding, ", "))
+		if len(colliding) == 1 {
+			return nil, fmt.Errorf("1 task already exists: %s", colliding[0])
+		}
+		slices.Sort(colliding)
+		return nil, fmt.Errorf("%d tasks already exist: %s", len(colliding), strings.Join(colliding, ", "))
 	}
 
 	resp := &models.TaskImportResponse{DryRun: dryRun, Total: len(envelope.Tasks), Results: []models.TaskImportResult{}}

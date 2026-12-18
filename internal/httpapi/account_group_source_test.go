@@ -55,6 +55,16 @@ func TestParseSourcedAccountGroups(t *testing.T) {
 			t.Errorf("%s: accepted", name)
 		}
 	}
+	// The refusal's words agree with how many groups were listed (QA #2102:
+	// "none of the 1 listed groups is valid").
+	for text, want := range map[string]string{
+		`{"groups": [{"name": ""}]}`:                "the only listed group is not valid",
+		`{"groups": [{"name": ""}, {"name": "A"}]}`: "none of the 2 listed groups is valid",
+	} {
+		if _, err := parseSourcedAccountGroups(text); err == nil || err.Error() != want {
+			t.Errorf("%s: got %v, want %q", text, err, want)
+		}
+	}
 }
 
 func TestMergedAccountGroups(t *testing.T) {

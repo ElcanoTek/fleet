@@ -98,7 +98,7 @@ func TestConnectorOutageDeadLettersAsSuchOnceTheInfraBudgetIsSpent(t *testing.T)
 	if task.RunOutcomeDetail == nil || *task.RunOutcomeDetail != "pages (DNS lookup failed (no such host))" {
 		t.Fatalf("run_outcome_detail = %v, want the failed connector and its cause", task.RunOutcomeDetail)
 	}
-	if task.DeadLetterReason == nil || !strings.HasPrefix(*task.DeadLetterReason, "connector unavailable after 2 infra re-run(s) (connector_unavailable): ") ||
+	if task.DeadLetterReason == nil || !strings.HasPrefix(*task.DeadLetterReason, "connector unavailable after 2 infra re-runs (connector_unavailable): ") ||
 		!strings.Contains(*task.DeadLetterReason, "server pages failed to connect this run") {
 		t.Fatalf("dead_letter_reason = %v", task.DeadLetterReason)
 	}

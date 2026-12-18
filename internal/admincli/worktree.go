@@ -11,6 +11,7 @@ import (
 	"syscall"
 
 	"github.com/ElcanoTek/fleet/internal/config/envreg"
+	"github.com/ElcanoTek/fleet/internal/plural"
 	"github.com/ElcanoTek/fleet/internal/worktree"
 )
 
@@ -118,7 +119,7 @@ func worktreePrune(argv []string) int {
 	for _, path := range res.Removed {
 		fmt.Printf("%s %s\n", verb, worktree.SanitizeForTerminal(path))
 	}
-	fmt.Printf("%s %d worktree dir(s); kept %d newer than %s\n", verb, res.Count(), res.Kept, olderThan.String())
+	fmt.Printf("%s %s; kept %d newer than %s\n", verb, plural.Count(res.Count(), "worktree dir", "worktree dirs"), res.Kept, olderThan.String())
 	return 0
 }
 

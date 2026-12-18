@@ -162,10 +162,72 @@ for (const source of keys) {
   const pairs = source.includes(NOUN_CONTEXT) ? null : nounPairs.get(bareWord(source));
   if (pairs) failures.push(`${JSON.stringify(source)} is a word the catalogs translate per noun (${pairs.map((p) => JSON.stringify(p)).join(", ")}); give its uses a noun and remove its entry without one from es.json and pt.json`);
 }
+// A count picks its whole message, in Go as in the browser, so no message
+// and no translation hedges a plural: "task(s)", "tarea(s)",
+// "cartão(ões)", or a word and its plural joined by a slash ("1
+// vez/veces", "vez/vezes"). "http(s)" and "http/https" are schemes, and
+// "GB/GBs" an abbreviation, not a count. Checked here: the server's
+// messages (backend-messages.json, server-display-messages.json, generated
+// from the Go handlers), and every entry of es.json and pt.json, its
+// English and its translations, whether the browser, the server or a
+// bundle uses it (hedgedEntries, after the file loop). Each message the
+// browser's t() calls use is checked where it is used (the literal loop,
+// below). The Go side has its own check of every string literal
+// (scripts/check_hedged_plurals_test.go).
+const HEDGED_PLURAL = /[\p{L}]\((?:s|es|ies|ns|as|os|ões)\)/u;
+// NOT_A_PLURAL: pairs that look like a word and its plural and are not.
+const NOT_A_PLURAL = new Set(["http/https", "ws/wss", "ftp/ftps", "smtp/smtps", "imap/imaps", "pop/pops"]);
+// pluralOf: whether other is a plural of one in English, Spanish or
+// Portuguese ("task/tasks", "match/matches", "entry/entries", "vez/veces",
+// "vez/vezes", "tarea/tareas", "ação/ações", "papel/papéis").
+function pluralOf(one, other) {
+  const a = one.toLowerCase();
+  const b = other.toLowerCase();
+  return b === `${a}s` || b === `${a}es` ||
+    (a.endsWith("y") && b === `${a.slice(0, -1)}ies`) ||
+    (a.endsWith("z") && b === `${a.slice(0, -1)}ces`) ||
+    (a.endsWith("ão") && (b === `${a.slice(0, -2)}ões` || b === `${a.slice(0, -2)}ães`)) ||
+    (/[aeo]l$/u.test(a) && b === `${a.slice(0, -2)}${{ a: "ai", e: "éi", o: "ói" }[a.at(-2)]}s`);
+}
+function slashPlural(text) {
+  for (const [pair, one, other] of text.matchAll(/(?<![\p{L}\p{N}])(\p{L}+)\/(\p{L}+)(?![\p{L}\p{N}])/gu)) {
+    // An abbreviation ("GB/GBs", "ID/IDs") is not a word that agrees.
+    if (NOT_A_PLURAL.has(pair.toLowerCase()) || one === one.toUpperCase()) continue;
+    if (pluralOf(one, other)) return true;
+  }
+  return false;
+}
+function hedgesPlural(text) {
+  const words = text.replace(/https?\(s\)/giu, "");
+  return HEDGED_PLURAL.test(words) || slashPlural(words);
+}
+// reportedHedges: English messages whose hedge is already reported where
+// the message is made (a Go handler, a t() call), so its catalog entry is
+// not reported a second time.
+const reportedHedges = new Set();
 for (const file of ["backend-messages.json", "server-display-messages.json"]) {
   const errors = JSON.parse(fs.readFileSync(path.join(root, "src/app/lib/i18n", file), "utf8"));
   for (const source of [...errors.exact, ...errors.formatted.map((entry) => entry.message)]) {
     for (const [language, catalog] of catalogs) if (!Object.hasOwn(catalog, source)) failures.push(`${language}: missing server message ${JSON.stringify(source)}`);
+    if (hedgesPlural(source)) {
+      reportedHedges.add(source);
+      failures.push(`${file}: ${JSON.stringify(source)} hedges a plural; write the Go message once for 1 and once for more (internal/plural), then npm run gen:localizations`);
+    }
+  }
+}
+// hedgedEntries reports, after the file loop, each catalog entry that
+// hedges: its English (unless reported where it is made) and each
+// translation.
+function hedgedEntries() {
+  for (const source of keys) {
+    if (!reportedHedges.has(source) && hedgesPlural(englishText(source))) {
+      failures.push(`es.json, pt.json: ${JSON.stringify(source)} hedges a plural; write the message once for 1 and once for more where it is made, and remove this entry if nothing uses it`);
+    }
+    for (const [language, catalog] of catalogs) {
+      if (typeof catalog[source] === "string" && hedgesPlural(catalog[source])) {
+        failures.push(`${language}: ${JSON.stringify(source)} hedges a plural in ${JSON.stringify(catalog[source])}; translate it in words that agree with its count (a message whose count can be 1 has a one-form of its own)`);
+      }
+    }
   }
 }
 const files = [];
@@ -402,7 +464,6 @@ function notCount(value) {
   const name = ts.isPropertyAccessExpression(named) ? named.name.text : ts.isIdentifier(named) ? named.text : "";
   return NAME_LIKE.test(name);
 }
-const HEDGED_PLURAL = /[\p{L}]\((?:s|es|ns|as|os|ões)\)/u;
 // countTerms: the names a count is written with: a variable, a property
 // chain (data.total, rows.length) or an element (step[1]), as a value or a
 // comparison reaches them through formatters, conversions and arithmetic
@@ -1155,15 +1216,14 @@ for (const file of files) {
             }
           }
         });
-        for (const [language, catalog] of catalogs) {
-          if (typeof catalog[source] === "string" && HEDGED_PLURAL.test(catalog[source].replace(/https?\(s\)/g, ""))) {
-            untranslated(node, `${language} hedges a plural in ${JSON.stringify(catalog[source])}; choose the message by count instead`);
-          }
-        }
       }
       for (const source of literals(node.arguments[0])) {
         if (!source.trim()) continue;
         if (LIST_GLUE.test(englishText(source))) untranslated(node, `${JSON.stringify(source)} glues a list by hand; use formatList (lib/i18n) or richList (lib/i18n/rich)`);
+        if (hedgesPlural(englishText(source))) {
+          reportedHedges.add(source);
+          untranslated(node, `${JSON.stringify(source)} hedges a plural; choose the message by count (n === 1 ? t("1 …") : t("{0} …", [n])), or by how many things it names`);
+        }
         messages.add(source);
         const pairs = source.includes(NOUN_CONTEXT) ? null : nounPairs.get(bareWord(source));
         if (pairs) {
@@ -1199,6 +1259,7 @@ for (const file of files) {
     }
   });
 }
+hedgedEntries();
 if (failures.length) {
   process.stderr.write([...new Set(failures)].join("\n") + "\n");
   process.exitCode = 1;

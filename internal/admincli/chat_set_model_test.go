@@ -58,7 +58,7 @@ func TestChatSetModel_DryRunAndApply(t *testing.T) {
 	if !strings.Contains(outBuf.String(), "conv-2\tbob@example.com\tmodel <none> → google/gemini-4-hydrogen") {
 		t.Errorf("dry-run stdout missing conv-2 line: %s", outBuf.String())
 	}
-	if !strings.Contains(errBuf.String(), "dry-run: 2 conversation(s) would be re-assigned") {
+	if !strings.Contains(errBuf.String(), "dry-run: 2 conversations would be re-assigned") {
 		t.Errorf("dry-run stderr = %s", errBuf.String())
 	}
 	if st.lastModel != "" {
@@ -74,7 +74,7 @@ func TestChatSetModel_DryRunAndApply(t *testing.T) {
 	if st.lastModel != "google/gemini-4-hydrogen" || st.lastFrom != "anthropic/claude-opus-5.5" {
 		t.Errorf("store call = (%q, %q), want (google/gemini-4-hydrogen, anthropic/claude-opus-5.5)", st.lastModel, st.lastFrom)
 	}
-	if !strings.Contains(errBuf.String(), "re-assigned model on 2 conversation(s)") {
+	if !strings.Contains(errBuf.String(), "re-assigned model on 2 conversations") {
 		t.Errorf("apply stderr = %s", errBuf.String())
 	}
 	if !st.lastIncludeLockdown {
@@ -161,7 +161,7 @@ func TestChatSetModelWithNotify_DryRunMatchesExecution(t *testing.T) {
 	if !strings.Contains(outBuf.String(), "conv-active") || !strings.Contains(outBuf.String(), "conv-empty") {
 		t.Errorf("notified dry-run missing changed conversations: %s", outBuf.String())
 	}
-	if !strings.Contains(errBuf.String(), "dry-run: 2 conversation(s) would be re-assigned (1 notified)") {
+	if !strings.Contains(errBuf.String(), "dry-run: 2 conversations would be re-assigned (1 notified)") {
 		t.Errorf("notified dry-run stderr = %s", errBuf.String())
 	}
 }

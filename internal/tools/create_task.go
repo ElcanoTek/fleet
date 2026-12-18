@@ -10,6 +10,7 @@ import (
 	"charm.land/fantasy"
 	"github.com/google/uuid"
 
+	"github.com/ElcanoTek/fleet/internal/plural"
 	"github.com/ElcanoTek/fleet/internal/sched/models"
 )
 
@@ -149,7 +150,7 @@ func NewCreateTaskTool(cfg CreateTaskConfig) fantasy.AgentTool {
 			if n := counter.Add(1); int(n) > maxCreations {
 				counter.Add(-1)
 				return fantasy.NewTextErrorResponse(fmt.Sprintf(
-					"create_task limit reached: a single run may spawn at most %d follow-up task(s).", maxCreations,
+					"create_task limit reached: a single run may spawn at most %s.", plural.Count(maxCreations, "follow-up task", "follow-up tasks"),
 				)), nil
 			}
 

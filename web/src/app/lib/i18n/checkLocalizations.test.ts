@@ -177,9 +177,10 @@ describe("check-localizations, counted messages", () => {
     const run = spawnSync(process.execPath, [join(WEB, "tools/check-localizations.cjs"), countRoot], { encoding: "utf8" });
     expect(run.status).toBe(1);
     expect(run.stderr.trim().split("\n").sort()).toEqual([
+      'es: "Paused {0} item(s)" hedges a plural in "Se pausaron {0} elemento(s)"; translate it in words that agree with its count (a message whose count can be 1 has a one-form of its own)',
+      'pt: "Paused {0} item(s)" hedges a plural in "{0} item(ns) pausado(s)"; translate it in words that agree with its count (a message whose count can be 1 has a one-form of its own)',
       everyCount("src/app/refuse/counted.tsx:2", "{0} files"),
-      'src/app/refuse/hedge.tsx:2: es hedges a plural in "Se pausaron {0} elemento(s)"; choose the message by count instead',
-      'src/app/refuse/hedge.tsx:2: pt hedges a plural in "{0} item(ns) pausado(s)"; choose the message by count instead',
+      'src/app/refuse/hedge.tsx:2: "Paused {0} item(s)" hedges a plural; choose the message by count (n === 1 ? t("1 …") : t("{0} …", [n])), or by how many things it names',
       "src/app/refuse/marker.tsx:2: a // never-one: marker with no message under it that puts a count before a plural noun; remove it",
       // An earlier if that does not return chooses nothing.
       everyCount("src/app/refuse/no-return.tsx:4", "{0} files"),
@@ -445,6 +446,84 @@ describe("check-localizations, words that agree with a noun", () => {
       bare("src/app/refuse/case.tsx:2", "archived", '"Archived\\u0004chats"'),
       bare("src/app/refuse/case.tsx:3", " · Archived", '"Archived\\u0004chats"'),
       'src/app/refuse/option.tsx:2: "All" is shown alone as an option\'s label, where it describes a thing it does not name, and es "Todos" agrees with one thing; name the thing after \\u0004: t("All\\u0004<noun>")',
+    ]);
+  }, 30_000);
+});
+
+// QA #2102: server messages read "1 task(s) already exist" and "se ha
+// reiniciado automáticamente 1 vez/veces", the connector card "MCP
+// connector(s) enabled ✓". A message with a count is written once for 1 and
+// once for more; no message the browser shows, made by Go or by a t() call,
+// and no translation in the catalogs hedges a plural, whether or not the
+// message holds its count.
+const serverRoot = mkdtempSync(join(tmpdir(), "check-localizations-server-"));
+afterAll(() => rmSync(serverRoot, { recursive: true, force: true }));
+
+const serverCatalog = (language: "es" | "pt") => JSON.stringify({
+  "{0} task(s) already exist: {1}": language === "es" ? "Ya existen {0} tareas: {1}" : "Já existem {0} tarefas: {1}",
+  "1 task already exists: {0}": language === "es" ? "Ya existe 1 tarea: {0}" : "Já existe 1 tarefa: {0}",
+  "{0} tasks already exist: {1}": language === "es" ? "Ya existen {0} tarea(s): {1}" : "Já existem {0} tarefas: {1}",
+  "{0} has restarted itself {1} times{2}": language === "es" ? "{0} se ha reiniciado {1} vez/veces{2}" : "{0} reiniciou-se {1} vez/vezes{2}",
+  "the 2 matches were removed": language === "es" ? "Se eliminaron las 2 coincidencia(s)" : "Foram removidas as 2 correspondências",
+  "{0}: want an http(s) URL": language === "es" ? "{0}: se espera una URL http(s)" : "{0}: é esperado um URL http(s)",
+  "read/write and entrada/salida": language === "es" ? "lectura/escritura y entrada/salida" : "leitura/escrita e entrada/saída",
+  // Schemes and abbreviations joined by a slash are not a hedge.
+  "Up to 2 GB/GBs per file over http/https or ws/wss; IDs/ID listed": language === "es"
+    ? "Hasta 2 GB/GBs por archivo por http/https o ws/wss; IDs/ID indicados"
+    : "Até 2 GB/GBs por ficheiro por http/https ou ws/wss; IDs/ID indicados",
+  // Entries no message made today uses, and a message without its count.
+  "more field(s)": language === "es" ? "campos más" : "mais campos",
+  "{0} action/actions left": language === "es" ? "Quedan {0} acciones" : "Restam {0} ações",
+  "Connector enabled": language === "es" ? "Conector(es) activado(s)" : "Conector/conectores ativado",
+  "Saved the change": language === "es" ? "Cambio guardado" : "Alteração/alterações guardada",
+  // Used by a t() call below.
+  "Enabling connector(s)…": language === "es" ? "Activando conectores…" : "A ativar conectores…",
+});
+const serverFiles: Record<string, string> = {
+  "src/app/lib/i18n/es.json": serverCatalog("es"),
+  "src/app/lib/i18n/pt.json": serverCatalog("pt"),
+  "src/app/lib/i18n/backend-messages.json": JSON.stringify({
+    exact: ["the 2 matches were removed", "read/write and entrada/salida"],
+    formatted: [
+      { message: "{0} task(s) already exist: {1}", fields: ["%d", "%s"] },
+      { message: "1 task already exists: {0}", fields: ["%s"] },
+      { message: "{0} tasks already exist: {1}", fields: ["%d", "%s"] },
+      { message: "{0}: want an http(s) URL", fields: ["%s"] },
+    ],
+  }),
+  "src/app/lib/i18n/server-display-messages.json": JSON.stringify({
+    exact: [],
+    formatted: [{ message: "{0} has restarted itself {1} times{2}", fields: ["%s", "%d", "%s"] }],
+  }),
+  "src/app/card.tsx": [
+    'import { t } from "@/app/lib/i18n";',
+    'export const a = t("Enabling connector(s)…");',
+    'export const b = t("Up to 2 GB/GBs per file over http/https or ws/wss; IDs/ID listed");',
+  ].join("\n"),
+};
+for (const [file, text] of Object.entries(serverFiles)) {
+  mkdirSync(dirname(join(serverRoot, file)), { recursive: true });
+  writeFileSync(join(serverRoot, file), text + "\n");
+}
+
+describe("check-localizations, hedged plurals in every message and translation", () => {
+  const translation = (language: string, source: string, value: string) =>
+    `${language}: ${JSON.stringify(source)} hedges a plural in ${JSON.stringify(value)}; translate it in words that agree with its count (a message whose count can be 1 has a one-form of its own)`;
+  it("refuses a hedge in a server message, a t() message, a catalog entry or a translation, with or without a count, and lets http(s), schemes and abbreviations through", () => {
+    const run = spawnSync(process.execPath, [join(WEB, "tools/check-localizations.cjs"), serverRoot], { encoding: "utf8" });
+    expect(run.status).toBe(1);
+    expect(run.stderr.trim().split("\n").sort()).toEqual([
+      'backend-messages.json: "{0} task(s) already exist: {1}" hedges a plural; write the Go message once for 1 and once for more (internal/plural), then npm run gen:localizations',
+      'es.json, pt.json: "more field(s)" hedges a plural; write the message once for 1 and once for more where it is made, and remove this entry if nothing uses it',
+      'es.json, pt.json: "{0} action/actions left" hedges a plural; write the message once for 1 and once for more where it is made, and remove this entry if nothing uses it',
+      translation("es", "Connector enabled", "Conector(es) activado(s)"),
+      translation("es", "the 2 matches were removed", "Se eliminaron las 2 coincidencia(s)"),
+      translation("es", "{0} has restarted itself {1} times{2}", "{0} se ha reiniciado {1} vez/veces{2}"),
+      translation("es", "{0} tasks already exist: {1}", "Ya existen {0} tarea(s): {1}"),
+      translation("pt", "Connector enabled", "Conector/conectores ativado"),
+      translation("pt", "Saved the change", "Alteração/alterações guardada"),
+      translation("pt", "{0} has restarted itself {1} times{2}", "{0} reiniciou-se {1} vez/vezes{2}"),
+      'src/app/card.tsx:2: "Enabling connector(s)…" hedges a plural; choose the message by count (n === 1 ? t("1 …") : t("{0} …", [n])), or by how many things it names',
     ]);
   }, 30_000);
 });
