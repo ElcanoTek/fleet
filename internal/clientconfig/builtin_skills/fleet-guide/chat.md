@@ -1462,7 +1462,9 @@ You can mute all approval alerts — or turn off individual channels such as ema
 or a shared Slack channel — for yourself under **Settings → General → Approval
 alerts** without affecting teammates. Administrators can add, edit, reorder,
 test, disable, or reset workspace approval alert rules to the bundle defaults
-live under **Settings → Admin → Approval alerts**.
+live under **Settings → Admin → Approval alerts**. You can also press `/` or use
+the search bar at the top of **Settings** to jump straight to any personal or
+admin setting.
 
 A deployment can also **group** chosen actions (booking the same plan in
 several external systems, for example): when the assistant asks for two or

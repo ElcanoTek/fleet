@@ -23,6 +23,7 @@ import { AppSidebar } from "@/app/shared/sidebar/AppSidebar";
 import { PageTopBar } from "@/app/shared/ui/PageTopBar";
 import { usePageStartsAtTop } from "@/app/shared/ui/usePageStartsAtTop";
 import { SetNav } from "./SetNav";
+import { SettingsSearch } from "./SettingsSearch";
 
 export default function SettingsLayout({ children }: { children: ReactNode }) {
   const pathname = usePathname();
@@ -56,15 +57,18 @@ export default function SettingsLayout({ children }: { children: ReactNode }) {
         <main ref={mainRef} className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]">
           <div className="mx-auto flex w-full max-w-[74rem] items-start gap-9 px-6 pb-14 pt-7 max-[900px]:flex-col max-[900px]:gap-5">
             <SetNav />
-            <div
-              key={pathname}
-              // w-full: below 900px this column stacks under the nav, where
-              // without a set width it sized to its content, so a page with a
-              // table or a file field (Users, Shared files) came out wider
-              // than a phone. The help layout already does this.
-              className="w-full min-w-0 max-w-[46rem] flex-1 motion-safe:animate-set-fade"
-            >
-              {children}
+            <div className="w-full min-w-0 max-w-[46rem] flex-1">
+              <SettingsSearch />
+              <div
+                key={pathname}
+                // w-full: below 900px this column stacks under the nav, where
+                // without a set width it sized to its content, so a page with a
+                // table or a file field (Users, Shared files) came out wider
+                // than a phone. The help layout already does this.
+                className="w-full min-w-0 motion-safe:animate-set-fade"
+              >
+                {children}
+              </div>
             </div>
           </div>
         </main>
