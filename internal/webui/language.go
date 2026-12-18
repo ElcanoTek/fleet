@@ -27,12 +27,40 @@ func requestLanguage(r *http.Request) string {
 func normalizeLanguage(value string) string {
 	base := strings.ToLower(strings.TrimSpace(value))
 	base, _, _ = strings.Cut(strings.ReplaceAll(base, "_", "-"), "-")
-	if base == "iw" {
-		base = "he"
-	}
+	// Return constant string literals per case so CodeQL sees the taint chain
+	// from user-controlled query/cookie/header values broken before rendering
+	// into <html lang="..."> or redirect URLs.
 	switch base {
-	case "en", "es", "pt", "de", "fr", "it", "hi", "bn", "uk", "zh", "ja", "ko", "ru", "ar", "he":
-		return base
+	case "en":
+		return "en"
+	case "es":
+		return "es"
+	case "pt":
+		return "pt"
+	case "de":
+		return "de"
+	case "fr":
+		return "fr"
+	case "it":
+		return "it"
+	case "hi":
+		return "hi"
+	case "bn":
+		return "bn"
+	case "uk":
+		return "uk"
+	case "zh":
+		return "zh"
+	case "ja":
+		return "ja"
+	case "ko":
+		return "ko"
+	case "ru":
+		return "ru"
+	case "ar":
+		return "ar"
+	case "he", "iw":
+		return "he"
 	default:
 		return ""
 	}
