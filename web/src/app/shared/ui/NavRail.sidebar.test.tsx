@@ -223,6 +223,30 @@ describe("NavRail — drag the edge to resize", () => {
     fireEvent.doubleClick(screen.getByTestId("rail-resize"));
     expect(setWidth).toHaveBeenCalledWith(null);
   });
+
+  it("mirrors pointer and keyboard resize in RTL layouts", () => {
+    document.documentElement.dir = "rtl";
+    try {
+      const setWidth = withWidth({ width: 320 });
+      const aside = document.querySelector("aside") as HTMLElement;
+      vi.spyOn(aside, "getBoundingClientRect").mockReturnValue({
+        left: 680, right: 1000, top: 0, bottom: 800, width: 320, height: 800, x: 680, y: 0, toJSON: () => ({}),
+      });
+      const handle = screen.getByTestId("rail-resize");
+      expect(handle.className).toContain("-end-[5px]");
+      fireEvent.pointerDown(handle, { button: 0, pointerId: 1, clientX: 680 });
+      fireEvent.pointerMove(handle, { pointerId: 1, clientX: 600 });
+      fireEvent.pointerUp(handle, { pointerId: 1 });
+      expect(setWidth).toHaveBeenCalledWith(400);
+
+      fireEvent.keyDown(handle, { key: "ArrowLeft" });
+      expect(setWidth).toHaveBeenCalledWith(336);
+      fireEvent.keyDown(handle, { key: "ArrowRight" });
+      expect(setWidth).toHaveBeenCalledWith(304);
+    } finally {
+      document.documentElement.removeAttribute("dir");
+    }
+  });
 });
 
 describe("useRailCollapse — the width is this screen's, and is remembered", () => {

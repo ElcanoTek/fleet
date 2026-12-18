@@ -395,8 +395,9 @@ export function NavRail({
   };
   const onResizePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!dragging || !setWidth) return;
-    const left = asideRef.current?.getBoundingClientRect().left ?? 0;
-    setWidth(e.clientX - left);
+    const rect = asideRef.current?.getBoundingClientRect();
+    const rtl = typeof document !== "undefined" && document.documentElement.dir === "rtl";
+    setWidth(rtl ? (rect?.right ?? window.innerWidth) - e.clientX : e.clientX - (rect?.left ?? 0));
   };
   const endResize = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!dragging) return;
@@ -407,7 +408,9 @@ export function NavRail({
     if (!setWidth) return;
     if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
       e.preventDefault();
-      setWidth(widthNow() + (e.key === "ArrowRight" ? RAIL_KEY_STEP : -RAIL_KEY_STEP));
+      const rtl = typeof document !== "undefined" && document.documentElement.dir === "rtl";
+      const expandKey = rtl ? "ArrowLeft" : "ArrowRight";
+      setWidth(widthNow() + (e.key === expandKey ? RAIL_KEY_STEP : -RAIL_KEY_STEP));
     } else if (e.key === "Home") {
       e.preventDefault();
       setWidth(RAIL_MIN_WIDTH);
@@ -694,7 +697,7 @@ export function NavRail({
             data-testid="rail-resize"
             data-dragging={dragging ? "true" : undefined}
             title={tr("Drag to resize the sidebar")}
-            className="rail-resize absolute inset-y-0 -right-[5px] z-10 hidden w-[9px] cursor-col-resize touch-none sm:block any-pointer-coarse:hidden"
+            className="rail-resize absolute inset-y-0 -end-[5px] z-10 hidden w-[9px] cursor-col-resize touch-none sm:block any-pointer-coarse:hidden"
             onPointerDown={onResizePointerDown}
             onPointerMove={onResizePointerMove}
             onPointerUp={endResize}
