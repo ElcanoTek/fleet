@@ -1886,11 +1886,16 @@ export function ConversationSidebar({
           </button>
         ) : searchFocused ? null : (
           // The shortcut, where a keyboard is likely: a keycap inside the
-          // field's inline-end edge. Decorative (the field's aria-keyshortcuts
-          // says it to a screen reader).
-          <Kbd aria-hidden="true" className="pointer-events-none absolute end-2 any-pointer-coarse:hidden">
-            {searchShortcut}
-          </Kbd>
+          // field's inline-end edge. Wrap <Kbd> in a span so `end-2` resolves
+          // against the RTL container instead of `kbd`'s own `direction: ltr`
+          // isolation rule in globals.css. Decorative (the field's
+          // aria-keyshortcuts says it to a screen reader).
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute end-2 inline-flex items-center any-pointer-coarse:hidden"
+          >
+            <Kbd>{searchShortcut}</Kbd>
+          </span>
         )}
       </div>
       {/* The icon strip keeps only the + (its menu starts a chat too) and
