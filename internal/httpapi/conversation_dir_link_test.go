@@ -237,6 +237,18 @@ func TestConversationDirSymlinkIsNeverFollowed(t *testing.T) {
 	}
 }
 
+// openTestStash opens dir as a conversation's private stash, the way
+// openConversationStash hands it to the swap steps, and closes it with the test.
+func openTestStash(t *testing.T, dir string) *os.Root {
+	t.Helper()
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = root.Close() })
+	return root
+}
+
 // After a participant turn the owner's stash directory is removed once it is
 // empty, and a recovery check with nothing to recover does not open (or
 // create) the conversation directory at all.
@@ -257,7 +269,7 @@ func TestPrivateStashLeavesNoEmptyOwnerDir(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := rollbackOwnerStash(ws.Root, stash); err != nil {
+	if err := rollbackOwnerStash(ws.Root, openTestStash(t, stash)); err != nil {
 		t.Fatal(err)
 	}
 	_ = ws.Close()
@@ -274,7 +286,7 @@ func TestPrivateStashLeavesNoEmptyOwnerDir(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(stash, "owner"), 0o750); err != nil {
 		t.Fatal(err)
 	}
-	if err := recoverInterruptedParticipantWorkspace(other, stash, nil); err != nil {
+	if err := recoverInterruptedParticipantWorkspace(other, openTestStash(t, stash), nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Lstat(filepath.Join(wsRoot, other)); !os.IsNotExist(err) {
@@ -652,7 +664,7 @@ func TestRecoveryDoesNotTreatAnUnreadableOwnerStashAsEmpty(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.Chmod(ownerDir, 0o750) })
-	if err := recoverInterruptedParticipantWorkspace("conv-unreadable", stash, nil); err == nil {
+	if err := recoverInterruptedParticipantWorkspace("conv-unreadable", openTestStash(t, stash), nil); err == nil {
 		t.Fatal("recovery reported nothing to do over an owner stash it could not read")
 	}
 }

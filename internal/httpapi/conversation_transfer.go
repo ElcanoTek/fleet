@@ -177,10 +177,17 @@ func (s *Server) purgeOwnerSkills(ctx context.Context, convID string) error {
 	default:
 		firstErr = err
 	}
-	if stash, err := s.privateWorkspaceStashDir(convID); err == nil {
-		if err := os.RemoveAll(filepath.Join(stash, "owner", userSkillsRoot)); err != nil && firstErr == nil {
+	stash, err := s.openConversationStash(convID, false)
+	switch {
+	case err != nil:
+		if firstErr == nil {
 			firstErr = err
 		}
+	case stash != nil:
+		if err := stash.RemoveAll(filepath.Join("owner", userSkillsRoot)); err != nil && firstErr == nil {
+			firstErr = err
+		}
+		_ = stash.Close()
 	}
 	return firstErr
 }
@@ -205,11 +212,12 @@ func (s *Server) purgeOwnerSkills(ctx context.Context, convID string) error {
 // conversation directory by the opener, every other failure here).
 func (s *Server) promoteParticipantAttachments(ctx context.Context, convID, newOwner string) {
 	defer s.workspaceSwapLocks.lock(convID)()
-	stash, err := s.privateWorkspaceStashDir(convID)
-	if err != nil {
-		return
+	stash, err := s.openConversationStash(convID, false)
+	if err != nil || stash == nil {
+		return // no stash for the chat (or none that opens): nothing to move
 	}
-	src, err := openStashDirIfPresent(filepath.Join(stash, "participants", participantDigest(newOwner), uploadsDir))
+	src, err := openStashDirIfPresent(stash, filepath.Join("participants", participantDigest(newOwner), uploadsDir))
+	_ = stash.Close()
 	if err != nil || src == nil {
 		return // nothing stashed for them
 	}
@@ -300,10 +308,11 @@ var moveRename = renameBetween
 // the swap lock. The caller holds the conversation's workspace lock.
 func (s *Server) recoverWorkspaceForTransfer(convID string) error {
 	defer s.workspaceSwapLocks.lock(convID)()
-	stash, err := s.privateWorkspaceStashDir(convID)
-	if err != nil {
+	stash, err := s.openConversationStash(convID, false)
+	if err != nil || stash == nil {
 		return err
 	}
+	defer stash.Close()
 	return recoverInterruptedParticipantWorkspace(convID, stash, s.stashOwner)
 }
 

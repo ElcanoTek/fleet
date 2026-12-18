@@ -245,12 +245,69 @@ func (s *Server) privateWorkspaceStashDir(convID string) (string, error) {
 	return filepath.Join(root, convID), nil
 }
 
-func (s *Server) removeConversationPrivateStash(convID string) {
-	stashDir, err := s.privateWorkspaceStashDir(convID)
+// openPrivateStashBase opens the directory that holds every conversation's
+// private stash (privateWorkspaceStashRoot) as an os.Root, creating it first
+// when create is set. Without create, a base that does not exist yet opens as
+// nil: no conversation has stashed anything.
+func (s *Server) openPrivateStashBase(create bool) (*os.Root, error) {
+	base, err := s.privateWorkspaceStashRoot()
 	if err != nil {
+		return nil, err
+	}
+	if create {
+		// The one stash directory made by path: the base is server
+		// configuration (EMAIL_ATTACHMENT_DIR, else beside the workspace root)
+		// and names no conversation or participant. Everything under it is
+		// made through the opened root.
+		if err := os.MkdirAll(base, 0o750); err != nil { //nolint:gosec,nolintlint // G703: base comes from server configuration, never from request input. gosec's taint analysis reaches it through the *Server value on some call-graph orders and not others, so the directive is exempt from the unused check.
+			return nil, err
+		}
+	}
+	root, err := os.OpenRoot(base)
+	if !create && errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	return root, err
+}
+
+// openConversationStash opens convID's private stash directory
+// (privateWorkspaceStashDir) as an os.Root. Every step of a participant
+// workspace swap works inside it by fixed names and a participant's digest,
+// so none of them can reach outside it. With create the directory is made
+// first when missing; without, a stash that does not exist opens as nil:
+// nothing was ever stashed for the conversation, and there is nothing to
+// recover or restore from it.
+func (s *Server) openConversationStash(convID string, create bool) (*os.Root, error) {
+	if convID == "" || !filepath.IsLocal(convID) || strings.ContainsAny(convID, `/\`) {
+		return nil, errors.New("invalid conversation id")
+	}
+	base, err := s.openPrivateStashBase(create)
+	if err != nil || base == nil {
+		return nil, err
+	}
+	defer base.Close()
+	if create {
+		if err := base.MkdirAll(convID, 0o750); err != nil {
+			return nil, err
+		}
+	}
+	stash, err := base.OpenRoot(convID)
+	if !create && errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	return stash, err
+}
+
+func (s *Server) removeConversationPrivateStash(convID string) {
+	if convID == "" || !filepath.IsLocal(convID) || strings.ContainsAny(convID, `/\`) {
 		return
 	}
-	_ = os.RemoveAll(stashDir)
+	base, err := s.openPrivateStashBase(false)
+	if err != nil || base == nil {
+		return
+	}
+	defer base.Close()
+	_ = base.RemoveAll(convID)
 }
 
 // purgeParticipantPrivateStashes removes userEmail's participant trees from
@@ -500,7 +557,7 @@ func (s *Server) sweepOrphanPrivateWorkspaceStashes(ctx context.Context) {
 		if s.beforeStashRecovery != nil {
 			s.beforeStashRecovery(convID)
 		}
-		s.recoverIdleParticipantWorkspace(convID, filepath.Join(root, convID))
+		s.recoverIdleParticipantWorkspace(convID)
 	}
 }
 
@@ -516,12 +573,17 @@ func (s *Server) sweepOrphanPrivateWorkspaceStashes(ctx context.Context) {
 // into the participant's workspace, and the end of that turn would then
 // delete the owner's skills and move the owner's attachments into the
 // participant's stash.
-func (s *Server) recoverIdleParticipantWorkspace(convID, stashRoot string) {
+func (s *Server) recoverIdleParticipantWorkspace(convID string) {
 	defer s.workspaceSwapLocks.lock(convID)()
 	if s.isParticipantWorkspaceActiveInMemory(convID, "") {
 		return
 	}
-	_ = recoverInterruptedParticipantWorkspace(convID, stashRoot, s.stashOwner)
+	stash, err := s.openConversationStash(convID, false)
+	if err != nil || stash == nil {
+		return
+	}
+	defer stash.Close()
+	_ = recoverInterruptedParticipantWorkspace(convID, stash, s.stashOwner)
 }
 
 func (s *Server) isParticipantWorkspaceActive(convID, ownerEmail string) bool {
@@ -531,12 +593,20 @@ func (s *Server) isParticipantWorkspaceActive(convID, ownerEmail string) bool {
 	if s.isParticipantWorkspaceActiveInMemory(convID, ownerEmail) {
 		return true
 	}
-	stashRoot, err := s.privateWorkspaceStashDir(convID)
+	stash, err := s.openConversationStash(convID, false)
 	if err != nil {
-		return false
+		// The stash is there but cannot be opened (no file descriptor left,
+		// its permissions): whether it holds a half-done swap cannot be told,
+		// so the owner's private files count as swapped out, as when the
+		// recovery below fails.
+		return true
 	}
-	_, activeErr := os.Stat(filepath.Join(stashRoot, "active-participant"))
-	_, phaseErr := os.Stat(filepath.Join(stashRoot, "swap-phase"))
+	if stash == nil {
+		return false // never stashed: nothing was swapped out
+	}
+	defer stash.Close()
+	_, activeErr := stash.Stat("active-participant")
+	_, phaseErr := stash.Stat("swap-phase")
 	if activeErr != nil && phaseErr != nil {
 		return false
 	}
@@ -544,7 +614,7 @@ func (s *Server) isParticipantWorkspaceActive(convID, ownerEmail string) bool {
 	// swap-phase marker left on disk came from an interrupted earlier process.
 	// Recover the owner's private workspace directories immediately before
 	// serving the request; fail closed if recovery cannot complete.
-	if err := recoverInterruptedParticipantWorkspace(convID, stashRoot, s.stashOwner); err != nil {
+	if err := recoverInterruptedParticipantWorkspace(convID, stash, s.stashOwner); err != nil {
 		return true
 	}
 	return false
@@ -647,12 +717,17 @@ func validPrivateWorkspaceConv(conv *store.Conversation) bool {
 func (s *Server) activateLockedPrivateWorkspace(conv *store.Conversation, user string, unlock func()) error {
 	swapUnlock := s.workspaceSwapLocks.lock(conv.ID)
 	defer swapUnlock()
-	stashRoot, err := s.privateWorkspaceStashDir(conv.ID)
+	stash, err := s.openConversationStash(conv.ID, false)
 	if err != nil {
 		unlock()
 		return err
 	}
-	if err := recoverInterruptedParticipantWorkspace(conv.ID, stashRoot, s.stashOwner); err != nil {
+	defer func() {
+		if stash != nil {
+			_ = stash.Close()
+		}
+	}()
+	if err := recoverInterruptedParticipantWorkspace(conv.ID, stash, s.stashOwner); err != nil {
 		unlock()
 		return err
 	}
@@ -672,33 +747,38 @@ func (s *Server) activateLockedPrivateWorkspace(conv *store.Conversation, user s
 		return err
 	}
 	defer ws.Close()
-	ownerStash, err := openStashDir(filepath.Join(stashRoot, "owner"))
+	if stash == nil {
+		if stash, err = s.openConversationStash(conv.ID, true); err != nil {
+			unlock()
+			return err
+		}
+	}
+	ownerStash, err := openStashDir(stash, "owner")
 	if err != nil {
 		unlock()
 		return err
 	}
 	defer ownerStash.Close()
-	phaseFile := filepath.Join(stashRoot, "swap-phase")
-	if err := os.WriteFile(phaseFile, []byte("stashing-owner"), 0o600); err != nil {
+	if err := stash.WriteFile("swap-phase", []byte("stashing-owner"), 0o600); err != nil {
 		unlock()
 		return err
 	}
 	s.setParticipantWorkspaceActive(conv.ID, user, unlock)
 	for _, dirName := range privateWorkspaceDirs {
 		if err := movePrivateDirIfPresent(ws.Root, dirName, ownerStash, dirName); err != nil {
-			_ = rollbackOwnerStash(ws.Root, stashRoot)
+			_ = rollbackOwnerStash(ws.Root, stash)
 			s.clearParticipantWorkspaceActive(conv.ID)
 			return fmt.Errorf("stash owner %s: %w", dirName, err)
 		}
 	}
-	if err := writeStashMarker(stashRoot, "active-participant", pgtext.EmailKey(user)); err != nil {
-		_ = rollbackOwnerStash(ws.Root, stashRoot)
+	if err := stash.WriteFile("active-participant", []byte(pgtext.EmailKey(user)), 0o600); err != nil {
+		_ = rollbackOwnerStash(ws.Root, stash)
 		s.clearParticipantWorkspaceActive(conv.ID)
 		return err
 	}
-	_ = os.Remove(phaseFile)
-	if err := restoreParticipantAttachments(ws.Root, stashRoot, user); err != nil {
-		_ = restoreParticipantWorkspaceToOwner(ws.Root, stashRoot, user)
+	_ = stash.Remove("swap-phase")
+	if err := restoreParticipantAttachments(ws.Root, stash, user); err != nil {
+		_ = restoreParticipantWorkspaceToOwner(ws.Root, stash, user)
 		s.clearParticipantWorkspaceActive(conv.ID)
 		return fmt.Errorf("restore participant attachments: %w", err)
 	}
@@ -718,36 +798,39 @@ func (s *Server) restoreTurnPrivateWorkspace(conv *store.Conversation, user stri
 	swapUnlock := s.workspaceSwapLocks.lock(conv.ID)
 	defer swapUnlock()
 	if conv.UserEmail != "" && !pgtext.SameEmail(conv.UserEmail, user) {
-		if stashRoot, err := s.privateWorkspaceStashDir(conv.ID); err == nil {
-			if ws, werr := tools.EnsureConversationDir(context.Background(), conv.ID); werr == nil {
-				_ = restoreParticipantWorkspaceToOwner(ws.Root, stashRoot, s.stashOwner(user))
-				_ = ws.Close()
+		if ws, werr := tools.EnsureConversationDir(context.Background(), conv.ID); werr == nil {
+			participant := s.stashOwner(user)
+			// A stash that cannot be opened stays nil: the participant's skills
+			// still leave the workspace, and the restore stops there.
+			stash, _ := s.openConversationStash(conv.ID, participant != "")
+			_ = restoreParticipantWorkspaceToOwner(ws.Root, stash, participant)
+			if stash != nil {
+				_ = stash.Close()
 			}
-			if s.takeParticipantWorkspacePurged(conv.ID, user) {
-				_ = os.RemoveAll(filepath.Join(stashRoot, "participants", participantDigest(user))) //nolint:gosec,nolintlint // server-derived stash path; gosec flags this on some analyses and not others (see PR #1917), so the unused-directive check is waived here
+			_ = ws.Close()
+		}
+		if s.takeParticipantWorkspacePurged(conv.ID, user) {
+			if stash, err := s.openConversationStash(conv.ID, false); err == nil && stash != nil {
+				_ = stash.RemoveAll(filepath.Join("participants", participantDigest(user)))
+				_ = stash.Close()
 			}
 		}
 	}
 	s.clearParticipantWorkspaceActive(conv.ID)
 }
 
-func writeStashMarker(stashRoot, name, val string) error {
-	root, err := os.OpenRoot(stashRoot)
-	if err != nil {
-		return err
-	}
-	defer root.Close()
-	return root.WriteFile(name, []byte(val), 0o600)
-}
-
 // recoverInterruptedParticipantWorkspace finishes a swap an earlier process
-// left half done. The conversation directory is opened (created if missing,
-// never followed if it is a symbolic link) only when there is something to
-// move back into it. stashFor, when set, names who the participant's staged
-// files go back to (Server.stashOwner: "" removes them instead).
-func recoverInterruptedParticipantWorkspace(convID, stashRoot string, stashFor func(email string) string) error {
-	marker := filepath.Join(stashRoot, "active-participant")
-	raw, err := os.ReadFile(marker) //nolint:gosec // server-derived stashRoot
+// left half done in the conversation's opened stash (openConversationStash;
+// nil when it has none, which leaves nothing to do). The conversation
+// directory is opened (created if missing, never followed if it is a symbolic
+// link) only when there is something to move back into it. stashFor, when
+// set, names who the participant's staged files go back to
+// (Server.stashOwner: "" removes them instead).
+func recoverInterruptedParticipantWorkspace(convID string, stash *os.Root, stashFor func(email string) string) error {
+	if stash == nil {
+		return nil
+	}
+	raw, err := stash.ReadFile("active-participant")
 	if err == nil {
 		ws, werr := tools.EnsureConversationDir(context.Background(), convID)
 		if werr != nil {
@@ -758,7 +841,7 @@ func recoverInterruptedParticipantWorkspace(convID, stashRoot string, stashFor f
 		if stashFor != nil {
 			participant = stashFor(participant)
 		}
-		return restoreParticipantWorkspaceToOwner(ws.Root, stashRoot, participant)
+		return restoreParticipantWorkspaceToOwner(ws.Root, stash, participant)
 	}
 	if !os.IsNotExist(err) {
 		return err
@@ -770,12 +853,11 @@ func recoverInterruptedParticipantWorkspace(convID, stashRoot string, stashFor f
 	// Nothing to recover — no phase marker and no owner files waiting in the
 	// stash — means the conversation directory is not opened at all (an
 	// empty owner/ left by an earlier version is removed).
-	_, phaseErr := os.Stat(filepath.Join(stashRoot, "swap-phase"))
-	ownerDir := filepath.Join(stashRoot, "owner")
-	ownerEntries, ownerErr := os.ReadDir(ownerDir)
+	_, phaseErr := stash.Stat("swap-phase")
+	ownerEntries, ownerErr := fs.ReadDir(stash.FS(), "owner")
 	if phaseErr != nil && (errors.Is(ownerErr, fs.ErrNotExist) || (ownerErr == nil && len(ownerEntries) == 0)) {
 		if ownerErr == nil {
-			_ = os.Remove(ownerDir) // only if empty
+			_ = stash.Remove("owner") // only if empty
 		}
 		return nil
 	}
@@ -786,13 +868,13 @@ func recoverInterruptedParticipantWorkspace(convID, stashRoot string, stashFor f
 		return err
 	}
 	defer ws.Close()
-	return rollbackOwnerStash(ws.Root, stashRoot)
+	return rollbackOwnerStash(ws.Root, stash)
 }
 
 // restoreParticipantAttachments moves a participant's earlier staged
-// attachments from the stash into the opened conversation directory.
-func restoreParticipantAttachments(ws *os.Root, stashRoot, participantEmail string) error {
-	part, err := openStashDirIfPresent(filepath.Join(stashRoot, "participants", participantDigest(participantEmail)))
+// attachments from the opened stash into the opened conversation directory.
+func restoreParticipantAttachments(ws, stash *os.Root, participantEmail string) error {
+	part, err := openStashDirIfPresent(stash, filepath.Join("participants", participantDigest(participantEmail)))
 	if err != nil || part == nil {
 		return err
 	}
@@ -800,12 +882,21 @@ func restoreParticipantAttachments(ws *os.Root, stashRoot, participantEmail stri
 	return movePrivateDirIfPresent(part, uploadsDir, ws, uploadsDir)
 }
 
-func restoreParticipantWorkspaceToOwner(ws *os.Root, stashRoot, participantEmail string) error {
+// restoreParticipantWorkspaceToOwner ends a participant's swap: their user
+// skills are removed, their staged attachments go to their tree in the opened
+// stash (or are removed when participantEmail is ""), and the owner's files
+// come back (rollbackOwnerStash). A nil stash (none exists, or it could not be
+// opened) has nowhere to keep a participant's attachments, so they stay where
+// they are and an error is returned to the caller.
+func restoreParticipantWorkspaceToOwner(ws, stash *os.Root, participantEmail string) error {
 	if err := ws.RemoveAll(userSkillsRoot); err != nil {
 		return err
 	}
 	if participantEmail != "" {
-		part, err := openStashDir(filepath.Join(stashRoot, "participants", participantDigest(participantEmail)))
+		if stash == nil {
+			return errors.New("no private stash to keep the participant's attachments in")
+		}
+		part, err := openStashDir(stash, filepath.Join("participants", participantDigest(participantEmail)))
 		if err != nil {
 			return err
 		}
@@ -817,16 +908,25 @@ func restoreParticipantWorkspaceToOwner(ws *os.Root, stashRoot, participantEmail
 	} else if err := ws.RemoveAll(uploadsDir); err != nil {
 		return err
 	}
-	phaseFile := filepath.Join(stashRoot, "swap-phase")
-	_ = os.WriteFile(phaseFile, []byte("restoring-owner"), 0o600)
-	if err := os.Remove(filepath.Join(stashRoot, "active-participant")); err != nil && !os.IsNotExist(err) {
+	if stash == nil {
+		return nil // no stash: no marker to clear and no owner files to bring back
+	}
+	_ = stash.WriteFile("swap-phase", []byte("restoring-owner"), 0o600)
+	if err := stash.Remove("active-participant"); err != nil && !os.IsNotExist(err) {
 		return err
 	}
-	return rollbackOwnerStash(ws, stashRoot)
+	return rollbackOwnerStash(ws, stash)
 }
 
-func rollbackOwnerStash(ws *os.Root, stashRoot string) error {
-	ownerStash, err := openStashDirIfPresent(filepath.Join(stashRoot, "owner"))
+// rollbackOwnerStash moves the owner's private directories from owner/ in
+// the opened stash back into the conversation directory, clears the swap
+// markers and removes the emptied owner/. A nil stash has nothing to bring
+// back.
+func rollbackOwnerStash(ws, stash *os.Root) error {
+	if stash == nil {
+		return nil
+	}
+	ownerStash, err := openStashDirIfPresent(stash, "owner")
 	if err != nil {
 		return err
 	}
@@ -844,31 +944,31 @@ func rollbackOwnerStash(ws *os.Root, stashRoot string) error {
 			}
 		}
 	}
-	if err := os.Remove(filepath.Join(stashRoot, "active-participant")); err != nil && !os.IsNotExist(err) {
+	if err := stash.Remove("active-participant"); err != nil && !os.IsNotExist(err) {
 		return err
 	}
-	if err := os.Remove(filepath.Join(stashRoot, "swap-phase")); err != nil && !os.IsNotExist(err) {
+	if err := stash.Remove("swap-phase"); err != nil && !os.IsNotExist(err) {
 		return err
 	}
 	// Leave no empty owner/ behind: an empty one would send every later
 	// recovery check into opening the conversation directory for nothing.
-	_ = os.Remove(filepath.Join(stashRoot, "owner")) // only if empty
+	_ = stash.Remove("owner") // only if empty
 	return nil
 }
 
-// openStashDir creates (if missing) and opens a directory of the host-only
-// private stash. No sandbox mounts the stash, so its path is opened as given.
-func openStashDir(dir string) (*os.Root, error) {
-	if err := os.MkdirAll(dir, 0o750); err != nil { //nolint:gosec // server-derived stash path
+// openStashDir creates (if missing) and opens the directory name inside the
+// opened stash.
+func openStashDir(stash *os.Root, name string) (*os.Root, error) {
+	if err := stash.MkdirAll(name, 0o750); err != nil {
 		return nil, err
 	}
-	return os.OpenRoot(dir)
+	return stash.OpenRoot(name)
 }
 
-// openStashDirIfPresent opens a stash directory, or returns nil when it does
-// not exist.
-func openStashDirIfPresent(dir string) (*os.Root, error) {
-	r, err := os.OpenRoot(dir)
+// openStashDirIfPresent opens the directory name inside the opened stash, or
+// returns nil when it does not exist.
+func openStashDirIfPresent(stash *os.Root, name string) (*os.Root, error) {
+	r, err := stash.OpenRoot(name)
 	if os.IsNotExist(err) {
 		return nil, nil
 	}
