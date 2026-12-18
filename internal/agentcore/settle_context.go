@@ -158,11 +158,12 @@ func (s *settleScope) close() {
 }
 
 // newSettleDeadline returns a context that ends afterRunSettleBudget after
-// run ends, or at once if stop is called first. The budget is read here, once,
-// so a test that shortens it cannot race the goroutine that waits it out.
+// run ends, or at once if stop is called first. It keeps run's values, so
+// logging and trace correlation carry over. The budget is read here, once, so
+// a test that shortens it cannot race the goroutine that waits it out.
 func newSettleDeadline(run context.Context) (context.Context, func()) {
 	budget := afterRunSettleBudget
-	done, cancel := context.WithCancel(context.Background())
+	done, cancel := context.WithCancel(context.WithoutCancel(run))
 	stopAfter := context.AfterFunc(run, func() {
 		t := time.NewTimer(budget)
 		defer t.Stop()
