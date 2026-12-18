@@ -7,8 +7,15 @@ const path = require("node:path");
 const { createRequire } = require("node:module");
 const ts = createRequire(path.join(__dirname, "openapi-typescript/package.json"))("typescript");
 // The tree checked is web/, or the root given (the checker's own fixture test).
-const root = path.resolve(process.argv[2] ?? path.join(__dirname, ".."));
-const catalogs = ["es", "pt"].map((language) => [language, JSON.parse(fs.readFileSync(path.join(root, `src/app/lib/i18n/${language}.json`), "utf8"))]);
+const defaultRoot = path.resolve(path.join(__dirname, ".."));
+const root = path.resolve(process.argv[2] ?? defaultRoot);
+const ALL_LANGUAGES = ["es", "pt", "de", "fr", "it", "hi", "bn", "uk"];
+const ROMANCE_LANGUAGES = new Set(["es", "pt"]);
+const catalogLanguages = root === defaultRoot
+  ? ALL_LANGUAGES
+  : ALL_LANGUAGES.filter((language) => fs.existsSync(path.join(root, `src/app/lib/i18n/${language}.json`)));
+const catalogs = catalogLanguages.map((language) => [language, JSON.parse(fs.readFileSync(path.join(root, `src/app/lib/i18n/${language}.json`), "utf8"))]);
+const romanceCatalogs = catalogs.filter(([language]) => ROMANCE_LANGUAGES.has(language));
 const failures = [];
 // A rich() slot that wraps words of the message ("{0:every}") keeps its
 // number and holds the language's own words, which may differ.
@@ -149,7 +156,7 @@ for (const source of keys) {
     failures.push(`${JSON.stringify(source)} names the noun "${noun}", which tools/check-localizations.cjs does not know; add it to NOUNS with the gender and number of its Spanish and Portuguese word`);
     continue;
   }
-  for (const [language, catalog] of catalogs) {
+  for (const [language, catalog] of romanceCatalogs) {
     const value = catalog[source];
     if (typeof value !== "string") continue;
     const word = agreeingWord(value, language);
@@ -286,9 +293,11 @@ function quoteEntries() {
     for (const [language, catalog] of catalogs) {
       const value = catalog[source];
       if (typeof value !== "string") continue;
-      const curly = curlyOutsideGuillemets(value);
-      if (curly) {
-        failures.push(`${language}: ${JSON.stringify(source)} quotes with ${curly === "‘" ? "‘ ’" : "“ ”"} in ${JSON.stringify(value)}; Spanish and European Portuguese quote with « », and “ ” only inside « »`);
+      if (ROMANCE_LANGUAGES.has(language)) {
+        const curly = curlyOutsideGuillemets(value);
+        if (curly) {
+          failures.push(`${language}: ${JSON.stringify(source)} quotes with ${curly === "‘" ? "‘ ’" : "“ ”"} in ${JSON.stringify(value)}; Spanish and European Portuguese quote with « », and “ ” only inside « »`);
+        }
       }
       const straight = PLACEHOLDER_IN_STRAIGHT_QUOTES.exec(value);
       if (straight && !literalQuoted.has(source)) {
@@ -646,7 +655,7 @@ function amountsIn(value, language, literalOne = false) {
 }
 function agreeingAmounts(source, literalOne = false) {
   const found = [];
-  for (const [language, catalog] of catalogs) {
+  for (const [language, catalog] of romanceCatalogs) {
     const value = catalog[source];
     if (typeof value !== "string") continue;
     found.push(...amountsIn(value, language, literalOne).filter((amount) => amount.plural));
@@ -669,7 +678,7 @@ function serverAmounts() {
       const named = new Set([...source.matchAll(SERVER_AMOUNT)].map((m) => Number(m[1])));
       const one = /(?<![\p{L}\p{N}.,{])1[^\S\n]+(?:[KMGTP]i?B|kB|B)?[^\S\n]*(?:used|free|available|remaining|left|pending|billed|included|selected|active|inactive|total)\b/u.test(source);
       if (named.size === 0 && !one) continue;
-      for (const [language, catalog] of catalogs) {
+      for (const [language, catalog] of romanceCatalogs) {
         const value = catalog[source];
         if (typeof value !== "string") continue;
         for (const amount of amountsIn(value, language, true)) {
@@ -1505,7 +1514,7 @@ for (const file of files) {
           continue;
         }
         const place = source.includes(NOUN_CONTEXT) || !ONE_WORD.test(source.trim()) ? null : badgePlace(node);
-        const agrees = place && catalogs.map(([language, catalog]) => [language, catalog[source]])
+        const agrees = place && romanceCatalogs.map(([language, catalog]) => [language, catalog[source]])
           .find(([language, value]) => typeof value === "string" && AGREES.test(agreeingWord(value, language) ?? ""));
         if (agrees) {
           untranslated(node, `${JSON.stringify(source)} is shown alone ${place}, where it describes a thing it does not name, and ${agrees[0]} ${JSON.stringify(agrees[1])} agrees with one thing; name the thing after \\u0004: t(${JSON.stringify(`${source}${NOUN_CONTEXT}<noun>`)})`);
@@ -1545,5 +1554,5 @@ if (failures.length) {
   process.stderr.write([...new Set(failures)].join("\n") + "\n");
   process.exitCode = 1;
 } else {
-  process.stdout.write(`Localization: ${messages.size} source messages and ${keys.size} catalog entries checked for es/pt.\n`);
+  process.stdout.write(`Localization: ${messages.size} source messages and ${keys.size} catalog entries checked for ${catalogLanguages.join("/")}.\n`);
 }

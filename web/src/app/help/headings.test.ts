@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { GUIDES, readGuide } from "./guideContent";
+import { GUIDES, hasTranslatedGuide, readGuide } from "./guideContent";
 import { LANGUAGES } from "@/app/lib/i18n";
 import { extractHeadings, slugify } from "./headings";
 
@@ -68,9 +68,11 @@ for (const { value: language } of LANGUAGES) {
       expect(dangling).toEqual([]);
       const links = (value: string) => [...value.matchAll(/\]\(([^)]+)\)/g)].map((m) => m[1]);
       expect(links(content)).toEqual(links(english));
-      if (language !== "en") {
+      if (hasTranslatedGuide(language)) {
         expect(content).not.toBe(english);
         expect(headings[0].text).not.toBe(canonical[0].text);
+      } else {
+        expect(content).toBe(english);
       }
     });
 
@@ -83,7 +85,7 @@ for (const { value: language } of LANGUAGES) {
     // Spanish and European Portuguese quote with « », and “ ” only inside
     // them, in the guides as in the interface (docs/LOCALIZATION.md). Code
     // keeps its own quotes.
-    it.skipIf(language === "en").each(GUIDES)("$slug quotes its prose with « »", (guide) => {
+    it.skipIf(!hasTranslatedGuide(language)).each(GUIDES)("$slug quotes its prose with « »", (guide) => {
       let prose = readGuide(guide, language).replace(/```[\s\S]*?```|`[^`]+`/g, "");
       for (let inner = /«[^«»]*»/g; inner.test(prose); inner.lastIndex = 0) prose = prose.replace(inner, "");
       expect(prose.match(/.{0,30}[“”‘].{0,30}/g) ?? []).toEqual([]);

@@ -94,8 +94,11 @@ reply in, and emails its result to the recipients you give it (see the Chat
 guide's "Patrol Launchpad" and "The Patrols page" sections). The guides
 open from the account menu, beside **Settings**.
 
-**Settings → General → Language** changes the interface and these guides to
-**English**, **Español**, or **Português**. The choice belongs to this browser;
+**Settings → General → Language** changes the interface to **English**,
+**Español**, **Português**, **Deutsch**, **Français**, **Italiano**,
+**हिन्दी**, **বাংলা**, or **Українська** (these guides are available in
+**English**, **Español**, and **Português**, and fall back to English for the
+other languages). The choice belongs to this browser;
 before a choice is saved, a supported browser language is used, otherwise
 English. Changing it reloads the current page, preserving its path and section,
 and writes `lang` in the URL so the choice also works without browser storage.

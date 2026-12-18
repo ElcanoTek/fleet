@@ -26,12 +26,8 @@ func normalizeLanguage(value string) string {
 	base := strings.ToLower(strings.TrimSpace(value))
 	base, _, _ = strings.Cut(strings.ReplaceAll(base, "_", "-"), "-")
 	switch base {
-	case "en":
-		return "en"
-	case "es":
-		return "es"
-	case "pt":
-		return "pt"
+	case "en", "es", "pt", "de", "fr", "it", "hi", "bn", "uk":
+		return base
 	default:
 		return ""
 	}
@@ -74,6 +70,12 @@ func localizedPageTitle(title, locale string) string {
 	messages := map[string]map[string]string{
 		"es": {"Analytics": "Analítica", "Guides": "Guías", "Patrols": "Patrullas", "Chat guide": "Guía del chat", "Background tasks guide": "Guía de tareas en segundo plano"},
 		"pt": {"Analytics": "Análise", "Guides": "Guias", "Patrols": "Patrulhas", "Chat guide": "Guia do chat", "Background tasks guide": "Guia de tarefas em segundo plano"},
+		"de": {"Analytics": "Analysen", "Guides": "Anleitungen", "Patrols": "Patrouillen", "Chat guide": "Chat-Anleitung", "Background tasks guide": "Anleitung für Hintergrundaufgaben"},
+		"fr": {"Analytics": "Analytique", "Guides": "Guides", "Patrols": "Patrouilles", "Chat guide": "Guide du chat", "Background tasks guide": "Guide des tâches en arrière-plan"},
+		"it": {"Analytics": "Analisi", "Guides": "Guide", "Patrols": "Pattuglie", "Chat guide": "Guida alla chat", "Background tasks guide": "Guida alle attività in background"},
+		"hi": {"Analytics": "एनालिटिक्स", "Guides": "गाइड", "Patrols": "पेट्रोल", "Chat guide": "चैट गाइड", "Background tasks guide": "बैकग्राउंड कार्य गाइड"},
+		"bn": {"Analytics": "অ্যানালিটিক্স", "Guides": "গাইড", "Patrols": "প্যাট্রোল", "Chat guide": "চ্যাট গাইড", "Background tasks guide": "ব্যাকগ্রাউন্ড টাস্ক গাইড"},
+		"uk": {"Analytics": "Аналітика", "Guides": "Посібники", "Patrols": "Патрулі", "Chat guide": "Посібник із чату", "Background tasks guide": "Посібник із фонових завдань"},
 	}
 	if value := messages[locale][title]; value != "" {
 		return value
@@ -104,6 +106,48 @@ var defaultBrandingMessages = map[string]map[string]string{
 		"Welcome aboard.": "Boas-vindas a bordo.",
 		"Sign in to your workspace and pick up where you left off.": "Inicie sessão no seu espaço de trabalho e retome onde ficou.",
 		"An AI workspace with real tool use.":                       "Um espaço de trabalho de IA que usa ferramentas reais.",
+	},
+	"de": {
+		"Fleet — your team's AI workspace":                                                        "Fleet — der KI-Arbeitsbereich Ihres Teams",
+		"Persistent multi-turn conversations with real tool use across files, data, and the web.": "Dauerhafte mehrstufige Unterhaltungen mit echtem Werkzeugeinsatz über Dateien, Daten und das Web hinweg.",
+		"Welcome aboard.": "Willkommen an Bord.",
+		"Sign in to your workspace and pick up where you left off.": "Melden Sie sich in Ihrem Arbeitsbereich an und machen Sie dort weiter, wo Sie aufgehört haben.",
+		"An AI workspace with real tool use.":                       "Ein KI-Arbeitsbereich mit echtem Werkzeugeinsatz.",
+	},
+	"fr": {
+		"Fleet — your team's AI workspace":                                                        "Fleet — l’espace de travail IA de votre équipe",
+		"Persistent multi-turn conversations with real tool use across files, data, and the web.": "Des conversations persistantes en plusieurs échanges avec une véritable utilisation d’outils sur les fichiers, les données et le Web.",
+		"Welcome aboard.": "Bienvenue à bord.",
+		"Sign in to your workspace and pick up where you left off.": "Connectez-vous à votre espace de travail et reprenez là où vous vous êtes arrêté.",
+		"An AI workspace with real tool use.":                       "Un espace de travail IA avec une véritable utilisation d’outils.",
+	},
+	"it": {
+		"Fleet — your team's AI workspace":                                                        "Fleet — lo spazio di lavoro IA del tuo team",
+		"Persistent multi-turn conversations with real tool use across files, data, and the web.": "Conversazioni persistenti a più turni con uso reale di strumenti su file, dati e Web.",
+		"Welcome aboard.": "Benvenuto a bordo.",
+		"Sign in to your workspace and pick up where you left off.": "Accedi al tuo spazio di lavoro e riprendi da dove avevi lasciato.",
+		"An AI workspace with real tool use.":                       "Uno spazio di lavoro IA con uso reale di strumenti.",
+	},
+	"hi": {
+		"Fleet — your team's AI workspace":                                                        "Fleet — आपकी टीम का AI कार्यक्षेत्र",
+		"Persistent multi-turn conversations with real tool use across files, data, and the web.": "फ़ाइलों, डेटा और वेब पर वास्तविक टूल उपयोग के साथ निरंतर बहु-चरणीय बातचीत।",
+		"Welcome aboard.": "स्वागत है।",
+		"Sign in to your workspace and pick up where you left off.": "अपने कार्यक्षेत्र में साइन इन करें और वहीं से जारी रखें जहाँ आपने छोड़ा था।",
+		"An AI workspace with real tool use.":                       "वास्तविक टूल उपयोग वाला AI कार्यक्षेत्र।",
+	},
+	"bn": {
+		"Fleet — your team's AI workspace":                                                        "Fleet — আপনার দলের AI কর্মক্ষেত্র",
+		"Persistent multi-turn conversations with real tool use across files, data, and the web.": "ফাইল, ডেটা এবং ওয়েব জুড়ে বাস্তব টুল ব্যবহারের সাথে নিরবচ্ছিন্ন বহু-পর্বের কথোপকথন।",
+		"Welcome aboard.": "স্বাগতম।",
+		"Sign in to your workspace and pick up where you left off.": "আপনার কর্মক্ষেত্রে সাইন ইন করুন এবং যেখানে শেষ করেছিলেন সেখান থেকে চালিয়ে যান।",
+		"An AI workspace with real tool use.":                       "বাস্তব টুল ব্যবহারসহ একটি AI কর্মক্ষেত্র।",
+	},
+	"uk": {
+		"Fleet — your team's AI workspace":                                                        "Fleet — ШІ-простір вашої команди",
+		"Persistent multi-turn conversations with real tool use across files, data, and the web.": "Тривалі багатокрокові розмови зі справжнім використанням інструментів для файлів, даних і вебу.",
+		"Welcome aboard.": "Ласкаво просимо.",
+		"Sign in to your workspace and pick up where you left off.": "Увійдіть у свій робочий простір і продовжуйте з того місця, де зупинилися.",
+		"An AI workspace with real tool use.":                       "Робочий простір ШІ зі справжнім використанням інструментів.",
 	},
 }
 

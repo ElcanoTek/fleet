@@ -1,19 +1,33 @@
 import es from "./es.json";
 import pt from "./pt.json";
+import de from "./de.json";
+import fr from "./fr.json";
+import it from "./it.json";
+import hi from "./hi.json";
+import bn from "./bn.json";
+import uk from "./uk.json";
 import { readPref, writePref } from "@/app/shared/lib/storage";
 
-export type Language = "en" | "es" | "pt";
+export type Language = "en" | "es" | "pt" | "de" | "fr" | "it" | "hi" | "bn" | "uk";
 export const LANGUAGE_KEY = "elcano.language";
 export const LANGUAGE_COOKIE = "elcano_language";
 export const LANGUAGES: readonly { value: Language; label: string }[] = [
   { value: "en", label: "English" },
   { value: "es", label: "Español" },
   { value: "pt", label: "Português" },
+  { value: "de", label: "Deutsch" },
+  { value: "fr", label: "Français" },
+  { value: "it", label: "Italiano" },
+  { value: "hi", label: "हिन्दी" },
+  { value: "bn", label: "বাংলা" },
+  { value: "uk", label: "Українська" },
 ];
+
+const SUPPORTED_LANGUAGES = new Set<string>(LANGUAGES.map((entry) => entry.value));
 
 export function supportedLanguage(value: string | null | undefined): Language | null {
   const base = value?.trim().toLowerCase().split(/[-_]/)[0];
-  return base === "en" || base === "es" || base === "pt" ? base : null;
+  return base && SUPPORTED_LANGUAGES.has(base) ? (base as Language) : null;
 }
 
 export function detectLanguage(): Language {
@@ -54,7 +68,7 @@ export function changeLanguage(next: Language): void {
   window.location.assign(languageURL(next, window.location.href));
 }
 
-const catalogs: Record<Language, Readonly<Record<string, string>>> = { en: {}, es, pt };
+const catalogs: Record<Language, Readonly<Record<string, string>>> = { en: {}, es, pt, de, fr, it, hi, bn, uk };
 
 // Bootstrap contains public branding copy for everyone, and the full bundle
 // catalog only after /client-config has authorized this session. Read it

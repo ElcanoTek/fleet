@@ -44,16 +44,23 @@ export function findGuide(slug: string): Guide | undefined {
   return GUIDES.find((g) => g.slug === slug);
 }
 
-const CONTENT: Record<Language, Record<string, string>> = {
+const CONTENT: Partial<Record<Language, Record<string, string>>> = {
   en: { "chat.md": chatGuide, "operations-center.md": operationsCenterGuide },
   es: { "chat.md": chatGuideEs, "operations-center.md": operationsCenterGuideEs },
   pt: { "chat.md": chatGuidePt, "operations-center.md": operationsCenterGuidePt },
 };
+
+/** Languages that ship their own guide Markdown (others intentionally fall back to English). */
+export const GUIDE_LANGUAGES = Object.keys(CONTENT) as Language[];
+
+export function hasTranslatedGuide(language: Language): boolean {
+  return language !== "en" && language in CONTENT;
+}
 
 /**
  * One guide's Markdown. The filename comes from the GUIDES table above — never
  * from the request — so a bad URL segment is a not-found from findGuide.
  */
 export function readGuide(guide: Guide, language: Language = getLanguage()): string {
-  return CONTENT[language][guide.file] ?? CONTENT.en[guide.file] ?? "";
+  return CONTENT[language]?.[guide.file] ?? CONTENT.en?.[guide.file] ?? "";
 }

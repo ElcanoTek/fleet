@@ -5,7 +5,7 @@ import { useEffect } from "react";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import type { AdminPatrol } from "@/app/settings/admin/chats/api";
 import type { Task } from "@/app/shared/lib/orchestratorApi";
-import { translate, type Language } from ".";
+import { translate } from ".";
 
 // QA #2102 (FU-39): a word that describes a thing takes the thing's gender
 // and number in Spanish and Portuguese. Admin → Chats showed a patrol
@@ -25,9 +25,10 @@ afterEach(() => {
 });
 
 const LANGUAGES = ["en", "es", "pt"] as const;
-type Words = Record<Language, string>;
+type TestedLanguage = (typeof LANGUAGES)[number];
+type Words = Record<TestedLanguage, string>;
 
-async function inLanguage(lang: Language) {
+async function inLanguage(lang: TestedLanguage) {
   window.history.replaceState({}, "", `/?lang=${lang}`);
   vi.resetModules();
   return {
@@ -194,7 +195,7 @@ describe.each(LANGUAGES)("%s", (lang) => {
     const filters = await screen.findByRole("group", { name: translate(lang, "Filter memories") });
     // pt once read "Todos · Fixadas · Ativas · Retiradas": "All" kept the
     // chats' word while the others agreed with "memórias".
-    const words: Record<Language, string[]> = {
+    const words: Record<TestedLanguage, string[]> = {
       en: ["All", "Pinned", "Active", "Retired"],
       es: ["Todos", "Fijados", "Activos", "Retirados"],
       pt: ["Todas", "Fixadas", "Ativas", "Retiradas"],
