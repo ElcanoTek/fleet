@@ -94,14 +94,18 @@ export function t(source: string, values: readonly unknown[] = []): string {
 /**
  * Quote marks belong to the language: English writes “Q3”, Spanish and
  * European Portuguese «Q3» (with “ ” only inside « »). A message that quotes
- * a value writes the quotes in the message (t("Delete “{0}”?", [title])), and
+ * a value writes the quotes in the message (t("Share “{0}”", [title])), and
  * its translations write their own. quoted() is for a quoted value no
  * message holds: a label or a list item ("search «zebra»", a log step's
- * query), or one quoted name that fills several messages. Its message is
- * "“{0}”", translated «{0}», so English quote characters glued around a
- * value in code (`“${title}”`) never reach a Spanish or Portuguese page
- * (QA #2102); tools/check-localizations.cjs refuses those, and translations
- * that wrap a value in “ ” or " " (docs/LOCALIZATION.md).
+ * query). It is also for one quoted name that fills many messages, some of
+ * them shared with uses that do not quote it: MoveChatConfirmDialog fills
+ * twelve with a chat's title, and its "Delete {0}?" is the project dialogs'
+ * unquoted heading too. Its message is "“{0}”", translated «{0}», so English
+ * quote characters glued around a value in code (`“${title}”`) never reach a
+ * Spanish or Portuguese page (QA #2102); tools/check-localizations.cjs
+ * refuses those, and translations that wrap a value in “ ” or " "
+ * (docs/LOCALIZATION.md). errors.ts quotes a server message's plain %q
+ * value with it too.
  */
 export function quoted(value: string): string {
   return t("“{0}”", [value]);

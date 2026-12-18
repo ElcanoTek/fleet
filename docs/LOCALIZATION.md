@@ -302,33 +302,45 @@ search with “ ” (“Q3”); Spanish and European Portuguese write « » («Q
 the first choice of the Real Academia Española and the norm in Portugal,
 with “ ” only for a quote inside one («la plantilla “Q3”»). A message that
 quotes a value writes the quotes in the message, so each translation writes
-its own: `t("Delete “{0}”?", [title])`, translated `"¿Eliminar «{0}»?"`;
+its own: `t("Share “{0}”", [title])`, translated `"Compartir «{0}»"`;
 with `rich`, the quotes stay in the message and the element holds the value
 (`rich("Are you sure you want to delete “{0}”?", <strong>{title}</strong>)`).
 That keeps the sentence whole, so a translation can also move the name or
 drop the quotes where its grammar names the thing another way. A quoted
 value that no message holds (a label such as a log step's search, a chip,
-the names in a list) or one quoted name that fills several messages of a
-dialog goes through `quoted(value)` from `lib/i18n`, whose message is
-`"“{0}”"`, translated `"«{0}»"`. The catalogs are European Portuguese today;
-Brazilian Portuguese quotes with “ ”, so a pt-BR catalog would translate
-these messages with “ ” instead. Quote marks glued around a value in code
+the names in a list) goes through `quoted(value)` from `lib/i18n`, whose
+message is `"“{0}”"`, translated `"«{0}»"`. So does one quoted name that
+fills many messages, some of them shared with uses that do not quote it:
+the dialog that moves, archives or deletes a chat fills twelve messages
+with the chat's title, and its `"Delete {0}?"` is also the heading of the
+project dialogs, which name a project unquoted. The catalogs are European
+Portuguese today. Brazilian Portuguese quotes with “ ”, so if the catalogs
+move to pt-BR (an open choice from QA #2102), the 149 Portuguese entries
+that write « » change to “ ”, and the check's « » rule
+(`curlyOutsideGuillemets` in `tools/check-localizations.cjs`) applies to
+Spanish alone. Quote marks glued around a value in code
 (`` `“${title}”` ``, `“{title}”` or `&quot;{title}&quot;` in JSX, `"“" +
 title`) reached Spanish and Portuguese pages as English quotes (QA #2102),
 and so did a translation that kept them. The check fails on a translation
 that quotes with “ ” or ‘ ’ outside « », on one that wraps a placeholder in
 straight quotes (`"{0}"`, `'{0}'`), and on quote marks glued around a value
-in a template literal, in JSX text or with `+`, outside machine text and
-`translate="no"`. Straight quotes around words are code in a message (a
-JSON key, an option value such as `"archive"`) and pass, and so does an
-attribute's value in a selector or markup (`` `[data-id="${id}"]` ``). Code
-that quotes a machine value something reads as it is (a template's id in a
-prompt the assistant receives, a tool's argument) carries a
-`// literal-quote: <reason>` comment on its line or just above it, at the
-`t()` call for a message whose translations keep straight quotes; the check
-fails on such a marker without a reason or with nothing under it. A Go `%q`
-value in a server message is Go's own quoting, whose escapes show a control
-character, so it stays as the server sent it.
+in a template literal, in JSX text or with `+`, outside machine text,
+`translate="no"` and a `console.*` argument. Straight quotes around words
+are code in a message (a JSON key, an option value such as `"archive"`)
+and pass, and so does an attribute's value in a selector or markup
+(`` `[data-id="${id}"]` ``). Code that quotes a machine value something
+reads as it is (a template's id in a prompt the assistant receives, a
+tool's argument) carries a `// literal-quote: <reason>` comment on the
+quoted value's line or just above it (in JSX, above the child that shows
+it), at the `t()` call for a message whose translations keep straight
+quotes. A marker covers one
+finding, and the check fails on one without a reason or with nothing under
+it. A Go `%q` value arrives in a server message in Go's straight quotes
+(`"big.mov"`). `localizeError` and `localizeServerMessage` quote a plain one
+again in the interface language's marks (`«big.mov»`, as the browser's own
+upload check says it), which covers the 198 server message templates with a
+`%q` value; one with Go's escapes (`"say \"hi\".txt"`), whose escapes show
+what the string holds, a rune and a list stay as the server sent them.
 
 A word that describes a thing, such as a state, a badge, a filter or the
 heading of a list, takes that thing's gender and number in Spanish and
@@ -440,7 +452,8 @@ caught error's `.message` put straight into state or a toast. A capture that
 holds an error or another message (`%w`, `%v`, or a `%s` of `err.Error()` or
 `fmt.Sprintf`) is translated too when it is itself a known message, so a
 wrapper's words and the reason inside it read in one language; a name, a
-`%q` value or an ID stays as it is, and so does a tool's error unless its
+`%q` value or an ID stays as it is (a plain `%q` value only takes the
+language's quote marks, above), and so does a tool's error unless its
 words happen to read as a Fleet message. Inside a capture, a template that
 starts with a value counts only when that value is one token (a setting key)
 or a known message itself, so a library's text that ends like a Fleet

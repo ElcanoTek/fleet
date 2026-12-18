@@ -206,8 +206,10 @@ function archiveSharedText(team: ReactNode, count: number | null | undefined): R
   return rich("Archiving stops sharing this chat with {0}, along with its shared files. Teammates who branched it keep their copies. If you unarchive it, it comes back as Only you.", team);
 }
 
-// One quoted name fills each of this dialog's sentences, so it is quoted
-// once, in the interface language's marks (quoted, lib/i18n).
+// One quoted name fills twelve of this dialog's messages, and its "Delete
+// {0}?" is also the project dialogs' heading, which names a project
+// unquoted; so the name is quoted once, in the interface language's marks
+// (quoted, lib/i18n), rather than in each message.
 function quotedTitle(title?: string): string {
   return quoted(title?.trim() || tr("This chat"));
 }

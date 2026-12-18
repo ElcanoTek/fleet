@@ -24,8 +24,9 @@ const display = prepare(displayMessages);
 // wrapped error, "invalid setting value: %w") is itself translated when it is
 // a known message, so a refusal built from two of them reads in one
 // language; anything else in it (a name, a filename, a tool's error, an ID, a
-// %s or %q value) stays literal. Surrounding whitespace is ignored: Go's
-// http.Error ends every body with a newline.
+// %s or %q value) stays literal, though a plain %q value takes the language's
+// quote marks (requote). Surrounding whitespace is ignored: Go's http.Error
+// ends every body with a newline.
 export function localizeError(source: string, language: Language = getLanguage()): string {
   return localizeKnownMessage(source, language, errors, MAX_NESTING);
 }
@@ -33,7 +34,7 @@ export function localizeError(source: string, language: Language = getLanguage()
 /** Only use for owned doctor/forecast fields, the usage and adoption reports'
  * notes and the host-statistics warnings, never user text or tool errors.
  * Its captures hold machine values (a podman error, a path), so they are
- * never translated. */
+ * never translated; a plain %q value only takes the language's quote marks. */
 export function localizeServerMessage(source: string, language: Language = getLanguage()): string {
   return localizeKnownMessage(source, language, display, 1);
 }
@@ -47,6 +48,19 @@ const SINGLE_TOKEN = /^\S+$/;
 // What Go's %q prints: a quoted string (inner quotes escaped), a quoted
 // rune, a backquoted string (%#q), or a list of them ([]string).
 const QUOTED = /^(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|`[^`]*`|\[[\s\S]*\])$/;
+
+// Go's %q quotes a value as Go code does ("big.mov"). In a Spanish or
+// Portuguese sentence that value is a name a person reads, which those
+// languages quote «big.mov»: the server's 413 for a file over the upload
+// limit read "big.mov" where the browser's own check for the same file read
+// «big.mov» (QA #2102). So a %q capture that is one plain quoted string is
+// quoted again in the interface language's marks. One with an escape (\",
+// \n, \u00a0) keeps Go's form, whose escapes show what the string holds, and
+// so do a rune ('x'), a backquoted string (%#q) and a list.
+const PLAIN_QUOTED = /^"[^"\\]*"$/;
+function requote(field: string, value: string, language: Language): string {
+  return field === "%q" && PLAIN_QUOTED.test(value) ? translate(language, "“{0}”", [value.slice(1, -1)]) : value;
+}
 
 // fits is whether value can be what Go printed for field: digits for %d,
 // and for %q one quoted string, so it cannot swallow the words of a template
@@ -108,7 +122,7 @@ function localizeTrimmed(
     // one token, such as a setting key ("%s: invalid number %q"), or is
     // itself a known message ("%w; choose a workspace model …").
     if (nested && parts[0] === "" && !SINGLE_TOKEN.test(values[0] ?? "") && localized[0] === values[0]) continue;
-    return translate(language, message, localized);
+    return translate(language, message, localized.map((value, index) => requote(fields[index], value, language)));
   }
   return source;
 }

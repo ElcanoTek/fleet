@@ -254,12 +254,14 @@ function hedgedEntries() {
 //    (`“${title}”`, `"${name}"`), in JSX text (“{title}”, &quot;{title}&quot;)
 //    or with + ("“" + title + "”"). An attribute's value in a selector or in
 //    markup (`[data-id="${id}"]`, `href="${url}"`) is code and passes, and so
-//    does anything inside machine text or translate="no"; other code quoting
-//    carries the literal-quote marker on its line or just above it.
+//    does anything inside machine text or translate="no", and a console.*
+//    argument (a developer's log line). Other code quoting carries the
+//    literal-quote marker on the quoted value's line or just above it (in
+//    JSX, above the child that shows the value, not the element around it).
 // A marker covers one finding; one without a reason, or with nothing under
-// it that the check would refuse, fails too. Go's %q values are Go's own
-// quoting of a value (its escapes show a control character) and stay as
-// the server sent them (errors.ts).
+// it that the check would refuse, fails too. A server message's plain %q
+// value is quoted again in the interface language's marks (requote,
+// errors.ts); one with Go's escapes stays as the server sent it.
 const LITERAL_QUOTE = /(?:\/\/|\/\*)\s*literal-quote:(?:\s+[\p{L}\p{N}"“‘'(][^\s]*){3,}/u;
 const LITERAL_QUOTE_ANY = /(?:\/\/|\/\*)\s*literal-quote:/;
 const OPENING_QUOTE = /[“‘«„‚‹]$/u;
@@ -283,8 +285,9 @@ function quoteEntries() {
     for (const [language, catalog] of catalogs) {
       const value = catalog[source];
       if (typeof value !== "string") continue;
-      if (curlyOutsideGuillemets(value)) {
-        failures.push(`${language}: ${JSON.stringify(source)} quotes with “ ” in ${JSON.stringify(value)}; Spanish and European Portuguese quote with « », and “ ” only inside « »`);
+      const curly = curlyOutsideGuillemets(value);
+      if (curly) {
+        failures.push(`${language}: ${JSON.stringify(source)} quotes with ${curly === "‘" ? "‘ ’" : "“ ”"} in ${JSON.stringify(value)}; Spanish and European Portuguese quote with « », and “ ” only inside « »`);
       }
       const straight = PLACEHOLDER_IN_STRAIGHT_QUOTES.exec(value);
       if (straight && !literalQuoted.has(source)) {
@@ -295,9 +298,13 @@ function quoteEntries() {
 }
 // The quote characters a JSX child shows as text: JSX text with its
 // entities decoded, or a string literal in braces; null for anything else.
+// JSX drops whitespace that holds a line break at either end of its text,
+// so “⏎{title}⏎” shows “Q3” and is glued as tightly as “{title}”.
 const QUOTE_ENTITIES = { "&ldquo;": "“", "&rdquo;": "”", "&lsquo;": "‘", "&rsquo;": "’", "&laquo;": "«", "&raquo;": "»", "&bdquo;": "„", "&quot;": '"', "&apos;": "'", "&#34;": '"', "&#39;": "'", "&#8220;": "“", "&#8221;": "”", "&#x201c;": "“", "&#x201d;": "”" };
 function childText(child) {
-  if (ts.isJsxText(child)) return child.text.replace(/&(?:[a-z]+|#\d+|#x[\da-f]+);/gi, (e) => QUOTE_ENTITIES[e.toLowerCase()] ?? e);
+  if (ts.isJsxText(child)) {
+    return child.text.replace(/^\s*\n\s*|\s*\n\s*$/g, "").replace(/&(?:[a-z]+|#\d+|#x[\da-f]+);/gi, (e) => QUOTE_ENTITIES[e.toLowerCase()] ?? e);
+  }
   if (ts.isJsxExpression(child) && child.expression && ts.isStringLiteralLike(child.expression)) return child.expression.text;
   return null;
 }
@@ -311,20 +318,23 @@ const straightAround = (before, after) => {
 const plusChain = (node) => ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.PlusToken;
 const lastLiteral = (node) => (ts.isStringLiteralLike(node) ? node : plusChain(node) ? lastLiteral(node.right) : null);
 const firstLiteral = (node) => (ts.isStringLiteralLike(node) ? node : plusChain(node) ? firstLiteral(node.left) : null);
-// gluedQuotes: how `node` glues quote marks around a value, as a finding
-// names it, or "".
+// gluedQuotes: where `node` glues quote marks around a value, as findings:
+// `text` names the quoting, `at` is the node a finding and its marker sit on
+// (in JSX the child that shows the value, so a marker above one child
+// covers that child, not the element's others).
 function gluedQuotes(node) {
   if (ts.isTemplateExpression(node)) {
     let before = node.head.text;
     for (const span of node.templateSpans) {
       const after = span.literal.text;
-      if (OPENING_QUOTE.test(before) || straightAround(before, after)) return node.getText().split("\n")[0];
+      if (OPENING_QUOTE.test(before) || straightAround(before, after)) return [{ text: node.getText().split("\n")[0], at: node }];
       before = after;
     }
-    return "";
+    return [];
   }
   if (ts.isJsxElement(node) || ts.isJsxFragment(node)) {
     const children = node.children;
+    const found = [];
     for (let i = 0; i + 1 < children.length; i++) {
       const before = childText(children[i]);
       const value = children[i + 1];
@@ -332,18 +342,27 @@ function gluedQuotes(node) {
       if (before === null || childText(value) !== null || (ts.isJsxExpression(value) && !value.expression)) continue;
       const after = i + 2 < children.length ? childText(children[i + 2]) ?? "" : "";
       const open = OPENING_QUOTE.exec(before)?.[0] ?? straightAround(before, after);
-      if (open) return `${open}${value.getText()}${after.slice(0, 1)}`;
+      if (open) found.push({ text: `${open}${value.getText()}${after.slice(0, 1)}`, at: value });
     }
-    return "";
+    return found;
   }
   if (plusChain(node) && !firstLiteral(node.right) && !ts.isStringLiteralLike(node.right)) {
     const before = lastLiteral(node.left)?.text ?? "";
-    if (OPENING_QUOTE.test(before)) return node.getText().split("\n")[0];
+    if (OPENING_QUOTE.test(before)) return [{ text: node.getText().split("\n")[0], at: node }];
     const outer = node.parent;
-    if (outer && plusChain(outer) && outer.left === node && straightAround(before, firstLiteral(outer.right)?.text ?? "")) return outer.getText().split("\n")[0];
+    if (outer && plusChain(outer) && outer.left === node && straightAround(before, firstLiteral(outer.right)?.text ?? "")) return [{ text: outer.getText().split("\n")[0], at: outer }];
   }
-  return "";
+  return [];
 }
+// consoleText is whether `node` is, or is inside, an argument of
+// console.*(…): a developer's log line, never shown on a page.
+const consoleText = (node) => {
+  for (let child = node, p = node.parent; p && !ts.isFunctionLike(p) && !ts.isBlock(p) && !ts.isSourceFile(p); child = p, p = p.parent) {
+    if (ts.isCallExpression(p) && p.arguments.includes(child) && ts.isPropertyAccessExpression(p.expression) &&
+      ts.isIdentifier(p.expression.expression) && p.expression.expression.text === "console") return true;
+  }
+  return false;
+};
 const files = [];
 function walk(dir) {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -1228,10 +1247,11 @@ for (const file of files) {
       }
     }
     if (!registry && (ts.isTemplateExpression(node) || ts.isJsxElement(node) || ts.isJsxFragment(node) || plusChain(node)) && !machineText(node) &&
+      !consoleText(node) &&
       !(ts.isJsxElement(node) && (MACHINE_TEXT_TAGS.has(node.openingElement.tagName.getText(sourceFile)) || translateNo(node.openingElement)))) {
-      const glued = gluedQuotes(node);
-      if (glued && !literalQuoteMarker(node)) {
-        untranslated(node, `${glued} glues quote marks around a value in code, so Spanish and Portuguese pages show English quotes; quote it with quoted() (lib/i18n), write the quotes into the whole message, or mark code quoting with // literal-quote: <reason>`);
+      for (const { text, at } of gluedQuotes(node)) {
+        if (literalQuoteMarker(at)) continue;
+        untranslated(at, `${text} glues quote marks around a value in code, so Spanish and Portuguese pages show English quotes; quote it with quoted() (lib/i18n), write the quotes into the whole message, or mark code quoting with // literal-quote: <reason>`);
       }
     }
     if (!registry && (ts.isJsxElement(node) || ts.isJsxFragment(node))) {

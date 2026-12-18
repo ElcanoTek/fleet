@@ -11,10 +11,11 @@ it("localizes known HTTP errors and preserves unknown diagnostic content", () =>
 });
 
 it("preserves captured filenames, markup and slot-looking values without recursion", () => {
-  // The handler formats the filename with %q, so it arrives quoted.
+  // The handler formats the filename with %q, so it arrives quoted; Spanish
+  // quotes it « » (requote, errors.ts), still without reading {1} as a slot.
   const value = '"<img src=x>{1}.csv"';
   expect(localizeError(`${value} is over this server's 10 MB upload limit`, "es"))
-    .toBe(`${value} supera el límite de subida de 10 MB de este servidor`);
+    .toBe("«<img src=x>{1}.csv» supera el límite de subida de 10 MB de este servidor");
   expect(localizeError("3 items, over the 2-item limit", "pt"))
     .toBe("3 elementos; excede o limite de 2 elementos");
   expect(localizeError("many items, over the two-item limit", "es"))
@@ -65,10 +66,10 @@ it("translates the chat-schedule store's refusals", () => {
     "programación de chat no válida: la patrulla debe dejar al menos 5m0s entre ejecuciones",
   );
   expect(localizeError('invalid chat schedule: invalid timezone "Mars/Olympus"', "pt")).toBe(
-    'agendamento de chat inválido: fuso horário "Mars/Olympus" inválido',
+    'agendamento de chat inválido: fuso horário «Mars/Olympus» inválido',
   );
   expect(localizeError('invalid chat schedule: cron expression "0 9 30 2 *" never fires', "es")).toBe(
-    'programación de chat no válida: la expresión cron "0 9 30 2 *" nunca se activa',
+    'programación de chat no válida: la expresión cron «0 9 30 2 *» nunca se activa',
   );
   expect(localizeError("invalid chat schedule: duration_seconds must be between 10 and 2592000", "pt")).toBe(
     "agendamento de chat inválido: duration_seconds tem de estar entre 10 e 2592000",
@@ -81,9 +82,9 @@ it("translates the chat-schedule store's refusals", () => {
 it("translates the persona store's refusals, a patrol's schedule included", () => {
   expect(
     localizeError('invalid persona: patrol "Morning sweep": patrol cadence must be at least 5m0s between runs', "es"),
-  ).toBe('perfil no válido: patrulla "Morning sweep": la patrulla debe dejar al menos 5m0s entre ejecuciones');
+  ).toBe('perfil no válido: patrulla «Morning sweep»: la patrulla debe dejar al menos 5m0s entre ejecuciones');
   expect(localizeError('invalid persona: patrol "Desk: EU": invalid timezone "Mars/Olympus"', "pt")).toBe(
-    'perfil inválido: patrulha "Desk: EU": fuso horário "Mars/Olympus" inválido',
+    'perfil inválido: patrulha «Desk: EU»: fuso horário «Mars/Olympus» inválido',
   );
   expect(localizeError("invalid persona: patrol 2 needs a title", "es")).toBe(
     "perfil no válido: la patrulla 2 necesita un título",
@@ -101,17 +102,17 @@ it("translates the persona store's refusals, a patrol's schedule included", () =
 it("translates a cron expression the server refuses, the field and the problem included", () => {
   expect(
     localizeError('invalid chat schedule: invalid cron expression "61 * * * *": the minute field allows 0 to 59; 61 is out of range\n', "es"),
-  ).toBe('programación de chat no válida: expresión cron "61 * * * *" no válida: el campo de minutos admite valores de 0 a 59; 61 está fuera de rango');
+  ).toBe('programación de chat no válida: expresión cron «61 * * * *» no válida: el campo de minutos admite valores de 0 a 59; 61 está fuera de rango');
   expect(
     localizeError('invalid chat schedule: invalid cron expression "0 9 * * FOO": the day-of-week field has a value the scheduler can\'t read: "FOO"', "pt"),
-  ).toBe('agendamento de chat inválido: expressão cron "0 9 * * FOO" inválida: o campo do dia da semana tem um valor que o agendador não consegue ler: "FOO"');
+  ).toBe('agendamento de chat inválido: expressão cron «0 9 * * FOO» inválida: o campo do dia da semana tem um valor que o agendador não consegue ler: «FOO»');
   expect(
     localizeError(
       'invalid chat schedule: invalid cron expression "0 9 * *": a cron expression has 5 fields (minute, hour, day of month, month, day of week); this one has 4',
       "es",
     ),
   ).toBe(
-    'programación de chat no válida: expresión cron "0 9 * *" no válida: una expresión cron tiene 5 campos (minuto, hora, día del mes, mes y día de la semana); esta tiene 4',
+    'programación de chat no válida: expresión cron «0 9 * *» no válida: una expresión cron tiene 5 campos (minuto, hora, día del mes, mes y día de la semana); esta tiene 4',
   );
   expect(
     localizeError(
@@ -119,15 +120,15 @@ it("translates a cron expression the server refuses, the field and the problem i
       "pt",
     ),
   ).toBe(
-    'agendamento de chat inválido: expressão cron "@reboot" inválida: não é um agendamento que o servidor conheça; use 5 campos, ou @hourly, @daily, @weekly, @monthly, @yearly, ou @every com uma duração como @every 30m',
+    'agendamento de chat inválido: expressão cron «@reboot» inválida: não é um agendamento que o servidor conheça; use 5 campos, ou @hourly, @daily, @weekly, @monthly, @yearly, ou @every com uma duração como @every 30m',
   );
   // A persona's suggested patrol, whose title may hold ": ".
   expect(
     localizeError('invalid persona: patrol "Desk: EU": invalid cron expression "0 24 * * *": the hour field allows 0 to 23; 24 is out of range', "pt"),
-  ).toBe('perfil inválido: patrulha "Desk: EU": expressão cron "0 24 * * *" inválida: o campo das horas aceita valores de 0 a 23; 24 está fora do intervalo');
+  ).toBe('perfil inválido: patrulha «Desk: EU»: expressão cron «0 24 * * *» inválida: o campo das horas aceita valores de 0 a 23; 24 está fora do intervalo');
   expect(
     localizeError('invalid persona: patrol "Desk: EU": invalid cron expression "5-1 * * * *": the minute field has a value the scheduler can\'t read: "5-1"', "es"),
-  ).toBe('perfil no válido: patrulla "Desk: EU": expresión cron "5-1 * * * *" no válida: el campo de minutos tiene un valor que el programador no puede leer: "5-1"');
+  ).toBe('perfil no válido: patrulla «Desk: EU»: expresión cron «5-1 * * * *» no válida: el campo de minutos tiene un valor que el programador no puede leer: «5-1»');
 });
 
 // Every refusal the server records for the patrol schedule contract
@@ -144,7 +145,7 @@ it("translates every schedule refusal the server records, leaving no English", (
     for (const lang of ["es", "pt"] as const) {
       const shown = localizeError(error!, lang);
       expect(shown, `${name} (${lang})`).not.toBe(error);
-      expect(shown.replace(/"(?:[^"\\]|\\.)*"/g, '""'), `${name} (${lang}): ${shown}`).not.toMatch(english);
+      expect(shown.replace(/"(?:[^"\\]|\\.)*"|«[^«»]*»/g, '""'), `${name} (${lang}): ${shown}`).not.toMatch(english);
     }
   }
 });
@@ -163,14 +164,14 @@ it("translates every task recurrence refusal the server records, leaving no Engl
     for (const lang of ["es", "pt"] as const) {
       const shown = localizeError(error!, lang);
       expect(shown, `${name} (${lang})`).not.toBe(error);
-      expect(shown.replace(/"(?:[^"\\]|\\.)*"/g, '""').replace(/\bCRON_TZ=/g, ""), `${name} (${lang}): ${shown}`).not.toMatch(english);
+      expect(shown.replace(/"(?:[^"\\]|\\.)*"|«[^«»]*»/g, '""').replace(/\bCRON_TZ=/g, ""), `${name} (${lang}): ${shown}`).not.toMatch(english);
     }
   }
   expect(localizeError('invalid recurrence "0 0 9 * * *": a cron expression has 5 fields (minute, hour, day of month, month, day of week); this one has 6', "es")).toBe(
-    'recurrencia "0 0 9 * * *" no válida: una expresión cron tiene 5 campos (minuto, hora, día del mes, mes y día de la semana); esta tiene 6',
+    'recurrencia «0 0 9 * * *» no válida: una expresión cron tiene 5 campos (minuto, hora, día del mes, mes y día de la semana); esta tiene 6',
   );
   expect(localizeError('invalid recurrence "61 * * * *": the minute field allows 0 to 59; 61 is out of range', "pt")).toBe(
-    'recorrência "61 * * * *" inválida: o campo dos minutos aceita valores de 0 a 59; 61 está fora do intervalo',
+    'recorrência «61 * * * *» inválida: o campo dos minutos aceita valores de 0 a 59; 61 está fora do intervalo',
   );
 });
 
@@ -193,7 +194,7 @@ it("translates the refusals of an administrator's chat and patrol changes", () =
 // registry's own refusal.
 it("translates a settings refusal, its trailing newline and the refusal it wraps", () => {
   expect(localizeError('invalid setting value: monthly_soft_spend_limit_usd: invalid number "abc"\n', "es")).toBe(
-    'valor de configuración no válido: monthly_soft_spend_limit_usd: número "abc" no válido',
+    'valor de configuración no válido: monthly_soft_spend_limit_usd: número «abc» no válido',
   );
   expect(
     localizeError(
@@ -229,7 +230,7 @@ it("translates a refusal wrapped three deep, and leaves an unknown inner error l
 
 it("translates budget and admin user refusals from outside the handlers", () => {
   expect(localizeError('scope must be one of user|key (got "team")', "es")).toBe(
-    'el ámbito debe ser user|key (se recibió "team")',
+    'el ámbito debe ser user|key (se recibió «team»)',
   );
   expect(
     localizeError(
@@ -237,13 +238,14 @@ it("translates budget and admin user refusals from outside the handlers", () => 
       "pt",
     ),
   ).toBe(
-    'não existe nenhuma conta com o email "ghost@example.com": o principal_id do orçamento de um utilizador é o email de uma conta existente (Definições → Administração → Utilizadores)',
+    'não existe nenhuma conta com o email «ghost@example.com»: o principal_id do orçamento de um utilizador é o email de uma conta existente (Definições → Administração → Utilizadores)',
   );
   expect(localizeError("team name must not contain control characters", "es")).toBe(
     "el nombre del equipo no puede contener caracteres de control",
   );
-  expect(localizeError('tag "A B" contains invalid character " " (allowed: a-z, 0-9, \'-\', \'.\')', "pt")).toBe(
-    'a etiqueta "A B" contém o caráter inválido " " (são permitidos: a-z, 0-9, \'-\', \'.\')',
+  // Go prints the character as a rune (%q of r), which keeps Go's quotes.
+  expect(localizeError(`tag "A B" contains invalid character ' ' (allowed: a-z, 0-9, '-', '.')`, "pt")).toBe(
+    `a etiqueta «A B» contém o caráter inválido ' ' (são permitidos: a-z, 0-9, '-', '.')`,
   );
 });
 
@@ -272,15 +274,15 @@ it("translates the Users delete refusal and a chat turn refused for its model", 
       "pt",
     ),
   ).toBe(
-    'não foi possível resolver o modelo: nenhum fornecedor configurado disponibiliza o modelo "acme/x1"; escolha um modelo da área de trabalho com <provider-name>/<model> ou peça a um administrador para configurar o respetivo fornecedor em Definições → Administração → Fornecedores de modelos',
+    'não foi possível resolver o modelo: nenhum fornecedor configurado disponibiliza o modelo «acme/x1»; escolha um modelo da área de trabalho com <provider-name>/<model> ou peça a um administrador para configurar o respetivo fornecedor em Definições → Administração → Fornecedores de modelos',
   );
-  expect(localizeError('model "gpt-x" not allowed in lockdown mode', "es")).toBe('modelo "gpt-x" no permitido en modo de bloqueo');
+  expect(localizeError('model "gpt-x" not allowed in lockdown mode', "es")).toBe('modelo «gpt-x» no permitido en modo de bloqueo');
 });
 
 it("lets a quoted value hold the words that follow it, and reads a refusal four levels deep", () => {
   // %q is the filename, and the name itself holds " is ".
   expect(localizeError('"what is new.pdf" is 12 MB — over this server\'s 10 MB per-file upload limit', "es")).toBe(
-    '"what is new.pdf" ocupa 12 MB; supera el límite de subida por archivo de 10 MB de este servidor',
+    '«what is new.pdf» ocupa 12 MB; supera el límite de subida por archivo de 10 MB de este servidor',
   );
   expect(localizeError('item 3: item "chat-1": invalid sidebar layout: label is longer than 60 characters', "pt")).not.toMatch(
     /invalid sidebar layout|label is longer/,
@@ -291,6 +293,32 @@ it("lets a quoted value hold the words that follow it, and reads a refusal four 
   );
   // What a teammate sees of someone else's failed turn.
   expect(localizeError("Turn failed.", "pt")).not.toBe("Turn failed.");
+});
+
+// QA #2102 follow-up: the server's 413 for a file over the upload limit
+// quoted its name "big.mov" inside a Spanish or Portuguese sentence, where
+// the browser's own check for the same file wrote «big.mov». A plain %q value
+// now takes the language's quote marks; one Go escaped keeps Go's form, whose
+// escapes show what the string holds, and English keeps the server's text.
+it("quotes a server message's plain %q value the way the language does", () => {
+  const over = "is 30.0 MB — over this server's 25.0 MB per-file upload limit";
+  expect(localizeError(`"big.mov" ${over}\n`, "es")).toBe(
+    "«big.mov» ocupa 30.0 MB; supera el límite de subida por archivo de 25.0 MB de este servidor",
+  );
+  expect(localizeError(`"big.mov" ${over}\n`, "pt")).toBe(
+    "«big.mov» ocupa 30.0 MB; excede o limite de envio por ficheiro de 25.0 MB deste servidor",
+  );
+  expect(localizeError(`"big.mov" ${over}\n`, "en")).toBe(`"big.mov" ${over}\n`);
+  // An escaped quote, or a character Go spells out, stays as Go wrote it.
+  expect(localizeError(`"say \\"hi\\".mov" ${over}`, "es")).toBe(
+    '"say \\"hi\\".mov" ocupa 30.0 MB; supera el límite de subida por archivo de 25.0 MB de este servidor',
+  );
+  expect(localizeError(`"tab\\there.mov" ${over}`, "pt")).toBe(
+    '"tab\\there.mov" ocupa 30.0 MB; excede o limite de envio por ficheiro de 25.0 MB deste servidor',
+  );
+  // A doctor detail's %q (a unit's state) is quoted the same way.
+  expect(localizeServerMessage('fleet.service is "failed"', "es")).toBe("fleet.service está «failed»");
+  expect(localizeServerMessage('fleet.service is "failed"', "pt")).toBe("fleet.service está «failed»");
 });
 
 it("knows a refusal whose reason is a constant passed as a value", () => {

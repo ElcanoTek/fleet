@@ -41,12 +41,12 @@ const REFUSALS: Record<string, string> = {
 
 const EXPECTED = {
   es: {
-    limit: 'valor de configuración no válido: monthly_soft_spend_limit_usd: número "abc" no válido',
+    limit: 'valor de configuración no válido: monthly_soft_spend_limit_usd: número «abc» no válido',
     timeout:
       "valor de configuración no válido: approval_timeout_seconds: 5 está fuera del intervalo (debe estar entre 60 y 604800)",
   },
   pt: {
-    limit: 'valor de definição inválido: monthly_soft_spend_limit_usd: número "abc" inválido',
+    limit: 'valor de definição inválido: monthly_soft_spend_limit_usd: número «abc» inválido',
     timeout:
       "valor de definição inválido: approval_timeout_seconds: 5 está fora do intervalo (tem de estar entre 60 e 604800)",
   },
@@ -63,12 +63,12 @@ const SCHEDULE_EXPECTED = {
   es: {
     change: "Cambiar horario",
     refusal:
-      'programación de chat no válida: expresión cron "61 * * * *" no válida: el campo de minutos admite valores de 0 a 59; 61 está fuera de rango',
+      'programación de chat no válida: expresión cron «61 * * * *» no válida: el campo de minutos admite valores de 0 a 59; 61 está fuera de rango',
   },
   pt: {
     change: "Alterar horário",
     refusal:
-      'agendamento de chat inválido: expressão cron "61 * * * *" inválida: o campo dos minutos aceita valores de 0 a 59; 61 está fora do intervalo',
+      'agendamento de chat inválido: expressão cron «61 * * * *» inválida: o campo dos minutos aceita valores de 0 a 59; 61 está fora do intervalo',
   },
 } as const;
 

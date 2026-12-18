@@ -608,6 +608,7 @@ const quoteCatalog = (language: "es" | "pt") => JSON.stringify({
   'Run "{0}"': language === "es" ? 'Ejecutar "{0}"' : "Executar «{0}»",
   "Mode '{0}'": language === "es" ? "Modo '{0}'" : "Modo «{0}»",
   "Reset with “Reset”": language === "es" ? "Restablece con «Restablecer»" : "Repor com “Repor”",
+  "Name ‘{0}’": language === "es" ? "Nombre ‘{0}’" : "Nome «{0}»",
   // Quotes inside « », an apostrophe and code words in straight quotes pass.
   "Say “the {0} template”": language === "es" ? "Di «la plantilla “{0}”»" : "Diga «o modelo “{0}”»",
   "Rock ’n’ roll": "Rock ’n’ roll",
@@ -626,6 +627,24 @@ const quoteFiles: Record<string, string> = {
     "export const D = ({ title }: { title: string }) => <strong>&quot;{title}&quot;</strong>;",
   ].join("\n"),
   "src/app/refuse/plus.tsx": 'export const d = (title: string) => "“" + title + "”";',
+  // JSX drops the line breaks around {title}: it still shows “Q3”.
+  "src/app/refuse/jsx-lines.tsx": [
+    "export const E = ({ title }: { title: string }) => (",
+    "  <p>",
+    "    “",
+    "    {title}",
+    "    ”",
+    "  </p>",
+    ");",
+  ].join("\n"),
+  "src/app/refuse/jsx-element.tsx": "export const F = ({ x }: { x: string }) => <p>“<strong>{x}</strong>”</p>;",
+  // A marker covers one finding: the second one under it is reported.
+  "src/app/refuse/marker-one.tsx": [
+    "// literal-quote: the ids the CLI reads back as they are",
+    "export const g = (a: string, b: string) => [`\"${a}\"`, `\"${b}\"`];",
+    "// literal-quote: the ids the CLI reads back as they are",
+    "export const G = ({ a, b }: { a: string; b: string }) => <p>“{a}”, “{b}”</p>;",
+  ].join("\n"),
   "src/app/refuse/marker.tsx": [
     'import { t } from "@/app/lib/i18n";',
     "// literal-quote: nothing below quotes a value",
@@ -645,6 +664,15 @@ const quoteFiles: Record<string, string> = {
     "export const f = t('Pick \"archive\" or \"unarchive\"');",
     "// literal-quote: a JSON key the server reads as it is",
     "export const g = (key: string) => `\"${key}\": true`;",
+    // A developer's log line is never shown on a page.
+    "export const h = (id: string) => console.warn(`no row \"${id}\"`, \"“\" + id + \"”\");",
+    // The marker sits above the child that shows the value, inside the element.
+    "export const H = ({ id }: { id: string }) => (",
+    "  <p>",
+    "    {/* literal-quote: the id the CLI reads back as it is */}",
+    "    “{id}”",
+    "  </p>",
+    ");",
   ].join("\n"),
 };
 for (const [file, text] of Object.entries(quoteFiles)) {
@@ -654,8 +682,8 @@ for (const [file, text] of Object.entries(quoteFiles)) {
 
 describe("check-localizations, quote marks", () => {
   const GLUED = "glues quote marks around a value in code, so Spanish and Portuguese pages show English quotes; quote it with quoted() (lib/i18n), write the quotes into the whole message, or mark code quoting with // literal-quote: <reason>";
-  const curly = (language: string, source: string, value: string) =>
-    `${language}: ${JSON.stringify(source)} quotes with “ ” in ${JSON.stringify(value)}; Spanish and European Portuguese quote with « », and “ ” only inside « »`;
+  const curly = (language: string, source: string, value: string, marks = "“ ”") =>
+    `${language}: ${JSON.stringify(source)} quotes with ${marks} in ${JSON.stringify(value)}; Spanish and European Portuguese quote with « », and “ ” only inside « »`;
   const straight = (language: string, source: string, quotedValue: string, value: string) =>
     `${language}: ${JSON.stringify(source)} wraps a value in straight quotes (${quotedValue}) in ${JSON.stringify(value)}; quote a name or a value a person reads with « », or mark a machine value the message quotes with // literal-quote: <reason> at its t() call`;
   it("refuses English quotes in a translation, straight quotes around its value, quotes glued around a value in code and a stray or reasonless literal-quote marker, and lets « », inner quotes, code words, selectors, machine text and marked code through", () => {
@@ -664,10 +692,15 @@ describe("check-localizations, quote marks", () => {
     expect(run.stderr.trim().split("\n").sort()).toEqual([
       curly("es", "Delete “{0}”?", "¿Eliminar “{0}”?"),
       straight("es", "Mode '{0}'", "'{0}'", "Modo '{0}'"),
+      curly("es", "Name ‘{0}’", "Nombre ‘{0}’", "‘ ’"),
       straight("es", 'Run "{0}"', '"{0}"', 'Ejecutar "{0}"'),
       curly("pt", "Reset with “Reset”", "Repor com “Repor”"),
+      `src/app/refuse/jsx-element.tsx:1: “<strong>{x}</strong>” ${GLUED}`,
+      `src/app/refuse/jsx-lines.tsx:4: “{title}” ${GLUED}`,
       `src/app/refuse/jsx-quotes.tsx:1: “{title}” ${GLUED}`,
       `src/app/refuse/jsx-quotes.tsx:2: "{title}" ${GLUED}`,
+      `src/app/refuse/marker-one.tsx:2: \`"\${b}"\` ${GLUED}`,
+      `src/app/refuse/marker-one.tsx:4: “{b}” ${GLUED}`,
       "src/app/refuse/marker.tsx:2: a // literal-quote: marker with no quoted value under it that the check would refuse; remove it",
       "src/app/refuse/marker.tsx:4: a // literal-quote: marker without its reason; say in a few words what reads the quoted value as it is",
       `src/app/refuse/marker.tsx:5: \`"\${id}"\` ${GLUED}`,
