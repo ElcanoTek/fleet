@@ -2526,16 +2526,23 @@ func deadLetterParkReason(ctx context.Context, tx *sql.Tx, current *models.Task)
 		if streak < connectorOutageParkStreak {
 			return "", true
 		}
-		connectors := "a required connector"
-		if current.RunOutcomeDetail != nil && strings.TrimSpace(*current.RunOutcomeDetail) != "" {
+		// The connectors' names are the only value in the reason (parkReason):
+		// a run that recorded none has its own sentence.
+		connectors := ""
+		if current.RunOutcomeDetail != nil {
 			connectors = strings.TrimSpace(*current.RunOutcomeDetail)
 		}
-		return fmt.Sprintf("A required connector has been unreachable for %d consecutive occurrences: %s. "+
+		if connectors == "" {
+			return parkReason("A required connector has been unreachable for %d consecutive occurrences. "+
+				"Each one dead-lettered before it could start, so the schedule stopped. "+
+				"Fix the connector (its host, URL or credentials), then replay this occurrence to resume the schedule.", streak), true
+		}
+		return parkReason("A required connector has been unreachable for %d consecutive occurrences: %s. "+
 			"Each one dead-lettered before it could start, so the schedule stopped. "+
 			"Fix the connector (its host, URL or credentials), then replay this occurrence to resume the schedule.", streak, connectors), true
 	}
 	if rerr := models.ValidateExecutionRequirements(current.Prompt); rerr != nil {
-		return fmt.Sprintf("%v. Every occurrence would dead-letter the same way, so the schedule stopped on the first one. "+
+		return parkReason("%v. Every occurrence would dead-letter the same way, so the schedule stopped on the first one. "+
 			"Replay this occurrence with a corrected prompt (fleet sched dlq replay --prompt-file) to resume the schedule.", rerr), true
 	}
 	parked, perr := predecessorIsDeadLettered(ctx, tx, current)
@@ -2544,9 +2551,21 @@ func deadLetterParkReason(ctx context.Context, tx *sql.Tx, current *models.Task)
 		return "", false
 	}
 	if parked {
-		return "2 consecutive occurrences were dead-lettered. Replay this occurrence to resume the schedule.", true
+		return parkReason("2 consecutive occurrences were dead-lettered. Replay this occurrence to resume the schedule."), true
 	}
 	return "", true
+}
+
+// parkReason is a recurring task's recurrence_parked_reason when the
+// scheduler parks it. The Operations Center shows it translated: each format
+// is in the browser's message inventory (scripts/check_localizations_test.go
+// reads parkReason's calls, and lists the EXECUTION REQUIREMENTS errors one
+// quotes), with values (a count, connector names, a prompt's own error) only
+// where its format says. An administrator who pauses a task's schedule
+// (store.AdminPauseRecurringTask, the dead-task sweep) parks it with
+// the reason they typed instead, which shows as typed.
+func parkReason(format string, args ...any) string {
+	return fmt.Sprintf(format, args...)
 }
 
 // predecessorIsDeadLettered reports whether this occurrence's immediate

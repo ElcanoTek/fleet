@@ -13,6 +13,7 @@ import { t as tr } from "@/app/lib/i18n";
 // Nothing here types as the owner.
 
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { localizeError } from "@/app/lib/i18n/errors";
 import { responseErrorText } from "@/app/lib/responseError";
 import { usePageMemory, usePageMemoryObject } from "@/app/shared/hooks/usePageMemory";
 import { errorMessage } from "@/app/shared/lib/errorMessage";
@@ -91,14 +92,19 @@ export function useRequestFollower(onDone: () => void, keepAs: string) {
       following.current = id;
       const current = () => run.current === gen;
       const settle = () => setFollowed((cur) => (cur && cur.id === id ? null : cur));
+      // A request's result is a line the server recorded in English
+      // ("archived the chat"); each is a known server message, so it reads
+      // in the interface language (localizeError), as its failure does.
       const describe = (r: AdminRequest): [string, boolean] => {
-        if (r.state === "failed") return [tr("Failed: {0}", [r.result ?? ""]), true];
+        if (r.state === "failed") return [tr("Failed: {0}", [localizeError(r.result ?? "")]), true];
         if (r.state === "pending") return [tr("Waiting for the server…"), false];
         if (r.state === "running") return [tr("The server is carrying it out…"), false];
-        if (r.kind !== "message") return [tr("Done: {0}", [r.result ?? ""]), true];
+        if (r.kind !== "message") return [tr("Done: {0}", [localizeError(r.result ?? "")]), true];
         if (r.input_state === "queued") return [tr("Queued in the chat (waits for any running turn)…"), false];
-        if (r.input_state === "running") return [tr("The turn is running…"), false];
-        return [tr("The turn ended ({0}).", [r.input_state || tr("removed")]), true];
+        // A message steered into a running turn is still running, as
+        // `fleet chats` reads it.
+        if (r.input_state === "running" || r.input_state === "injected") return [tr("The turn is running…"), false];
+        return [turnEndedText(r.input_state), true];
       };
       const check = () => {
         fetch(`/api/admin/chat-requests/${encodeURIComponent(id)}`, { cache: "no-store" })
@@ -167,6 +173,24 @@ export function useRequestFollower(onDone: () => void, keepAs: string) {
     if (keptId !== null && following.current !== keptId) track(keptId, keptStarted, null);
   }, [keptId, keptStarted, track]);
   return { status, failed, follow, setStatus, setFailed };
+}
+
+// turnEndedText says how an administrator's message ended, by its queue
+// row's state: a whole sentence for each, never the state's English name.
+function turnEndedText(state: string | undefined): string {
+  switch (state) {
+    case "completed":
+      return tr("The turn ended.");
+    case "cancelled":
+      return tr("The message was cancelled.");
+    case undefined:
+    case "":
+      // The row is gone, as `fleet chats` says.
+      return tr("The queued message is gone: its chat or its owner’s account was deleted, or its finished record was purged.");
+    default:
+      // A state this build does not know (a newer server's) shows as sent.
+      return tr("The turn ended ({0}).", [state]);
+  }
 }
 
 /** postRequest records an admin request (message, stop, transfer, delete…). */

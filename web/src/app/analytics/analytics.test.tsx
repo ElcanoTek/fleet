@@ -772,3 +772,40 @@ for (const language of ["es", "pt"] as const) {
     }
   });
 }
+
+// FU-70 (QA #2102): "{0} included · {1} billed" was one message for both
+// counts, so Spanish and Portuguese wrote "1 incluidos · 1 facturados". Each
+// tier is its own label, agreeing with its own count of tokens.
+for (const [language, one, many] of [
+  ["es", "1 incluido · 1 facturado", "2 incluidos · 3 facturados"],
+  ["pt", "1 incluído · 1 faturado", "2 incluídos · 3 faturados"],
+] as const) {
+  it(`${language}: the month's token split agrees with each tier's count, at 1 and above`, async () => {
+    window.history.replaceState(null, "", `/analytics?lang=${language}`);
+    vi.resetModules();
+    const bucket = { label: "", task_cost_usd: 0, cached_tokens: 0, uncached_tokens: 0, cache_hit_rate_pct: 0, task_iterations: 0, chat_turns: 1 };
+    const report = (included: number, billed: number) => ({
+      ...SAMPLE_MODEL_REPORT,
+      buckets: [
+        { ...bucket, key: "acme/small:free", cost_usd: 0, chat_cost_usd: 0, prompt_tokens: included, completion_tokens: 0 },
+        { ...bucket, key: "anthropic/claude-opus-4-6", cost_usd: 0.01, chat_cost_usd: 0.01, prompt_tokens: billed, completion_tokens: 0 },
+      ],
+      totals: { ...SAMPLE_MODEL_REPORT.totals, cost_usd: 0.01, task_cost_usd: 0, chat_cost_usd: 0.01, prompt_tokens: included + billed, completion_tokens: 0 },
+    });
+    try {
+      const { AnalyticsPage: Localized } = await import("./page");
+      for (const [included, billed, text] of [[1, 1, one], [2, 3, many]] as const) {
+        usageMock.mockResolvedValue(report(included, billed));
+        render(<Localized />);
+        const banner = await screen.findByTestId("analytics-monthly-banner");
+        await waitFor(() => expect(within(banner).getByTestId("monthly-tier-split").textContent).toBe(text));
+        expect(within(banner).getByTestId("monthly-tier-split").getAttribute("title")).toBe(text);
+        cleanup();
+      }
+    } finally {
+      cleanup();
+      window.history.replaceState(null, "", "/analytics");
+      vi.resetModules();
+    }
+  });
+}

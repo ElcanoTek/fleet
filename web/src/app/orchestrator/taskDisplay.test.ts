@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { Task, TaskStatus } from "@/app/shared/lib/orchestratorApi";
 
@@ -150,4 +150,45 @@ describe("task status predicates", () => {
   it("lists exactly the Go terminal statuses", () => {
     expect([...TERMINAL_TASK_STATUSES].sort()).toEqual(["cancelled", "dead_lettered", "error", "success"]);
   });
+});
+
+// QA #2102 (FU-67's sweep): why a schedule stopped is recorded by the server
+// in English, and the Operations Center showed it as recorded in every
+// language. Each reason is a known server message; the connectors it names
+// stay as recorded.
+describe("why a schedule stopped, in each interface language", () => {
+  afterEach(() => {
+    window.history.replaceState(null, "", "/");
+    vi.resetModules();
+  });
+  const parked = (reason: string): Task => ({ ...recurring, recurrence_parked_at: "2026-09-22T18:00:05Z", recurrence_parked_reason: reason });
+  const outage = "A required connector has been unreachable for 3 consecutive occurrences: pages. Each one dead-lettered before it could start, so the schedule stopped. Fix the connector (its host, URL or credentials), then replay this occurrence to resume the schedule.";
+  // A prompt whose EXECUTION REQUIREMENTS line is malformed parks on its
+  // first occurrence, with the parser's error quoted in the reason.
+  const malformed = "execution requirements: the line after the marker is blank; put the JSON object on the line directly after it. Every occurrence would dead-letter the same way, so the schedule stopped on the first one. Replay this occurrence with a corrected prompt (fleet sched dlq replay --prompt-file) to resume the schedule.";
+  for (const [language, twice, named, quoted] of [
+    [
+      "es",
+      "2 ejecuciones seguidas terminaron con fallo definitivo. Repite esta ejecución para reanudar la programación.",
+      "No se ha podido acceder a un conector necesario en 3 ejecuciones seguidas: pages. Cada una terminó con fallo definitivo antes de empezar, así que la programación se detuvo. Corrige el conector (su servidor, su URL o sus credenciales) y repite esta ejecución para reanudar la programación.",
+      "requisitos de ejecución: la línea después del marcador está vacía; pon el objeto JSON en la línea siguiente. Todas las ejecuciones terminarían con el mismo fallo definitivo, así que la programación se detuvo en la primera. Repite esta ejecución con un prompt corregido (fleet sched dlq replay --prompt-file) para reanudar la programación.",
+    ],
+    [
+      "pt",
+      "2 execuções seguidas terminaram com falha definitiva. Repita esta execução para retomar o agendamento.",
+      "Não foi possível aceder a um conector necessário em 3 execuções seguidas: pages. Cada uma terminou com falha definitiva antes de começar, por isso o agendamento parou. Corrija o conector (o servidor, o URL ou as credenciais) e repita esta execução para retomar o agendamento.",
+      "requisitos de execução: a linha a seguir ao marcador está vazia; coloque o objeto JSON na linha imediatamente a seguir. Todas as execuções terminariam com a mesma falha definitiva, por isso o agendamento parou na primeira. Repita esta execução com um prompt corrigido (fleet sched dlq replay --prompt-file) para retomar o agendamento.",
+    ],
+  ] as const) {
+    it(language, async () => {
+      window.history.replaceState(null, "", `/?lang=${language}`);
+      vi.resetModules();
+      const display = await import("./taskDisplay");
+      expect(display.scheduleStoppedReason(parked("2 consecutive occurrences were dead-lettered. Replay this occurrence to resume the schedule."))).toBe(twice);
+      expect(display.scheduleStoppedReason(parked(outage))).toBe(named);
+      expect(display.scheduleStoppedReason(parked(malformed))).toBe(quoted);
+      // A reason this build does not know shows as recorded.
+      expect(display.scheduleStoppedReason(parked("a reason from a newer server"))).toBe("a reason from a newer server");
+    });
+  }
 });

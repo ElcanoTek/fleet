@@ -1054,6 +1054,11 @@ describe("Branch opens the branch before anything is sent", () => {
     expect(backend.chatBodies).toEqual([]);
     expect(composer()).toHaveAttribute("readonly");
 
+    // The branch is named in the interface language, not left to the
+    // server's English default.
+    const branch = backend.fetchMock.mock.calls.find(([u, init]) => String(u).endsWith("/branch") && init?.method === "POST");
+    expect(JSON.parse(String(branch?.[1]?.body))).toEqual({ branch_point_message_id: 2, title: `${CONVS[0].title} (branch)` });
+
     await backend.release();
     await waitFor(() => expect(screen.getByTitle("Click to rename")).toHaveTextContent("New conversation"));
     trySend("meant for the branch");

@@ -101,7 +101,7 @@ function UsageBar({ label, used, total }: { label: string; used: number; total: 
     <div className="mt-3">
       <div className="mb-1.5 flex justify-between gap-3 text-xs text-[var(--color-text-muted)]">
         <span>
-        {rich("{0} used", formatBytes(used))}
+        {tCount(used, "1 B used", "{0} used", [formatBytes(used)])}
       </span>
         <span>
         {rich("{0} total", formatBytes(total))}
@@ -261,14 +261,21 @@ export function ServerStatsView({ allowCleanup = true }: { allowCleanup?: boolea
         {
           title: tr("Memory"),
           value: stats.memory.available ? `${formatFixed(percent(stats.memory.used_bytes, stats.memory.total_bytes), 1)}%` : "—",
+          // One label per amount, each agreeing with it ("1 B disponible",
+          // "2 GB disponibles"; FU-70).
           sub: stats.memory.available
-            ? tr("{0} available{1}", [formatBytes(stats.memory.available_bytes), stats.memory.swap_total_bytes > 0 ? tr(" · {0} swap used", [formatBytes(stats.memory.swap_used_bytes)]) : ""])
+            ? [
+                tCount(stats.memory.available_bytes, "1 B available", "{0} available", [formatBytes(stats.memory.available_bytes)]),
+                ...(stats.memory.swap_total_bytes > 0
+                  ? [tCount(stats.memory.swap_used_bytes, "1 B swap used", "{0} swap used", [formatBytes(stats.memory.swap_used_bytes)])]
+                  : []),
+              ].join(" · ")
             : tr("unavailable"),
         },
         {
           title: tr("Root disk"),
           value: stats.disk.available ? `${formatFixed(stats.disk.usage_percent, 1)}%` : "—",
-          sub: stats.disk.available ? tr("{0} available", [formatBytes(stats.disk.available_bytes)]) : tr("unavailable"),
+          sub: stats.disk.available ? tCount(stats.disk.available_bytes, "1 B available", "{0} available", [formatBytes(stats.disk.available_bytes)]) : tr("unavailable"),
         },
         {
           title: tr("Network in"),

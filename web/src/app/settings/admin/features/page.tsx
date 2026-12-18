@@ -1,6 +1,6 @@
 import { formatFixed, tCount } from "@/app/lib/i18n";
 import { rich } from "@/app/lib/i18n/rich";
-import { localizeError } from "@/app/lib/i18n/errors";
+import { localizeError, localizeProbeDetail } from "@/app/lib/i18n/errors";
 import { t as tr } from "@/app/lib/i18n";
 // Settings → Admin → Features (fleet-unified settings pass): every workspace
 // feature setting the server registers (GET /api/admin/settings), with its
@@ -390,6 +390,26 @@ function metaFor(key: string): SettingMeta {
   return META[key] ?? { label: humanizeVarName(key), description: "" };
 }
 
+// modeLabel names a mode setting's value (PII redaction, the guardrail,
+// frustration detection) in the interface language. A value this build does
+// not know (a newer server's) shows as sent, as a setting's key does.
+function modeLabel(value: string): string {
+  switch (value) {
+    case "off":
+      return tr("Off");
+    case "observe":
+      return tr("Observe");
+    case "redact":
+      return tr("Redact");
+    case "block":
+      return tr("Block");
+    case "suggest":
+      return tr("Suggest");
+    default:
+      return humanizeVarName(value);
+  }
+}
+
 export default function FeaturesAdminPage() {
   // Client-side visibility gate only — every /api/admin call below is
   // independently authorized server-side regardless of what renders here.
@@ -756,7 +776,7 @@ function FeatRow({
         ) : setting.kind === "enum" ? (
           <Segmented
             value={setting.value}
-            options={(setting.enum ?? []).map((o) => ({ value: o, label: humanizeVarName(o) }))}
+            options={(setting.enum ?? []).map((o) => ({ value: o, label: modeLabel(o) }))}
             onChange={(next) => {
               // Re-picking the active option must not fire a workspace write.
               if (next !== setting.value) onSave(next);
@@ -1105,9 +1125,11 @@ function GuardrailActions() {
       </div>
       {probe !== "idle" && probe !== "running" ? (
         <ActStatus state={probe.ok ? "ok" : "err"}>
-          {probe.ok ? "✓" : "✕"} {probe.profile ? `${probe.profile} (${probe.mode})` : ""}
+          {probe.ok ? "✓" : "✕"} {probe.profile ? `${probe.profile} (${modeLabel(probe.mode)})` : ""}
           {probe.ok ? ` — ${probe.flagged ? tr("flagged") : tr("not flagged")}` : ""}
-          {probe.detail ? ` — ${probe.detail}` : ""}
+          {/* A failed test's detail is fleet's own error; a passing one's is
+              the detector's verdict reason, its text, shown as it is. */}
+          {probe.detail ? ` — ${probe.ok ? probe.detail : localizeProbeDetail(probe.detail)}` : ""}
           {probe.latency_ms > 0 ? tr(" ({0} ms)", [probe.latency_ms]) : ""}
         </ActStatus>
       ) : null}

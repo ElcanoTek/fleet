@@ -1,4 +1,5 @@
 import { getLanguage, formatNumber, tCount } from "@/app/lib/i18n";
+import { localizeProbeDetail } from "@/app/lib/i18n/errors";
 import { t as tr } from "@/app/lib/i18n";
 import { rich } from "@/app/lib/i18n/rich";
 // Settings → Admin → Providers (fleet-unified settings pass): the admin
@@ -351,6 +352,33 @@ type ProbeResult = {
   missing_models?: string[];
   latency_ms: number;
 };
+
+// probeText is a finished probe in the interface language. A probe that read
+// the provider's model catalog is worded here from its counts, so each agrees
+// with its own number ("1 modelo", "2 modelos"), which the server's English
+// detail ("12 models served") cannot; any other detail is a known server
+// message, or a library's error that stays as sent (localizeProbeDetail).
+function probeText(probe: ProbeResult): string {
+  const served = probe.served_model_count ?? 0;
+  if (!probe.ok || served <= 0) return localizeProbeDetail(probe.detail);
+  const missing = probe.missing_models?.length ?? 0;
+  if (missing === 0) return tCount(served, "connected — 1 model served", "connected — {0} models served", [formatNumber(served)]);
+  if (served === 1) {
+    return tCount(
+      missing,
+      "connected — 1 model served, but 1 listed model not reported by the endpoint",
+      "connected — 1 model served, but {1} listed models not reported by the endpoint",
+      [formatNumber(served), formatNumber(missing)],
+    );
+  }
+  // never-one: {0} is the served count; one served returns above.
+  return tCount(
+    missing,
+    "connected — {0} models served, but 1 listed model not reported by the endpoint",
+    "connected — {0} models served, but {1} listed models not reported by the endpoint",
+    [formatNumber(served), formatNumber(missing)],
+  );
+}
 
 // ClampInfo — the explainer clamped to ~3 lines with an expand affordance.
 // Local (not the shared ClampText) because the copy carries inline <code>
@@ -975,7 +1003,7 @@ function ProvidersAdmin() {
                   ) : probe ? (
                     <span className="mt-[0.1rem]" data-testid={`probe-result-${p.id}`}>
                       <ActStatus state={probe.ok ? "ok" : "err"}>
-                        {probe.ok ? "✓" : "✗"} {probe.detail}
+                        {probe.ok ? "✓" : "✗"} {probeText(probe)}
                         {probe.latency_ms > 0 ? tr(" · {0}ms", [probe.latency_ms]) : ""}
                         {/* whole-message: a label of its own after the probe's detail, like the latency before it. */}
                         {probe.missing_models && probe.missing_models.length > 0

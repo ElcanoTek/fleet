@@ -170,7 +170,7 @@ export function StoragePanel({ allowCleanup = true }: { allowCleanup?: boolean }
         {
           title: tr("Chat data on disk"),
           value: formatBytes(chatDataBytes),
-          sub: tr("{0} free of {1}", [formatBytes(data.disk_available_bytes), formatBytes(data.disk_total_bytes)]),
+          sub: tCount(data.disk_available_bytes, "1 B free of {1}", "{0} free of {1}", [formatBytes(data.disk_available_bytes), formatBytes(data.disk_total_bytes)]),
         },
         {
           title: tr("Attachment uploads"),

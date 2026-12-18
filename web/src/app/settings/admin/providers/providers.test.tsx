@@ -650,3 +650,72 @@ describe("ProvidersAdminPage", () => {
     });
   });
 });
+
+// FU-67 (QA #2102): the connection test's result line was the server's
+// English detail, shown as sent in every language. A probe that read the
+// catalog is worded from its counts, each agreeing with its own number; any
+// other detail is a known server message, translated, or a library's error
+// that stays as sent inside it.
+for (const [language, lines] of [
+  [
+    "es",
+    [
+      "conectado: sirve 1 modelo",
+      "conectado: sirve 12 modelos",
+      "conectado: sirve 1 modelo, pero el punto de conexión no informa de 1 modelo de la lista",
+      "conectado: sirve 1 modelo, pero el punto de conexión no informa de 2 modelos de la lista",
+      "conectado: sirve 12 modelos, pero el punto de conexión no informa de 1 modelo de la lista",
+      "conectado: sirve 12 modelos, pero el punto de conexión no informa de 2 modelos de la lista",
+      "conectado: clave aceptada",
+      "no se puede acceder al punto de conexión: dial tcp: connection refused",
+    ],
+  ],
+  [
+    "pt",
+    [
+      "ligado — disponibiliza 1 modelo",
+      "ligado — disponibiliza 12 modelos",
+      "ligado — disponibiliza 1 modelo, mas o endpoint não indica 1 modelo da lista",
+      "ligado — disponibiliza 1 modelo, mas o endpoint não indica 2 modelos da lista",
+      "ligado — disponibiliza 12 modelos, mas o endpoint não indica 1 modelo da lista",
+      "ligado — disponibiliza 12 modelos, mas o endpoint não indica 2 modelos da lista",
+      "ligado — chave aceite",
+      "não é possível aceder ao endpoint: dial tcp: connection refused",
+    ],
+  ],
+] as const) {
+  it(`${language}: the connection test's result reads in the interface language, at 1 model and more`, async () => {
+    window.history.replaceState(null, "", `/?lang=${language}`);
+    vi.resetModules();
+    const probes = [
+      { ok: true, detail: "connected — 1 model served", served_model_count: 1 },
+      { ok: true, detail: "connected — 12 models served", served_model_count: 12 },
+      { ok: true, detail: "connected — 1 model served, but 1 listed model not reported by the endpoint", served_model_count: 1, missing_models: ["a"] },
+      { ok: true, detail: "connected — 1 model served, but 2 listed models not reported by the endpoint", served_model_count: 1, missing_models: ["a", "b"] },
+      { ok: true, detail: "connected — 12 models served, but 1 listed model not reported by the endpoint", served_model_count: 12, missing_models: ["a"] },
+      { ok: true, detail: "connected — 12 models served, but 2 listed models not reported by the endpoint", served_model_count: 12, missing_models: ["a", "b"] },
+      { ok: true, detail: "connected — key accepted" },
+      { ok: false, detail: "endpoint unreachable: dial tcp: connection refused" },
+    ];
+    try {
+      const { default: Localized } = await import("./page");
+      for (const [i, probe] of probes.entries()) {
+        vi.stubGlobal("fetch", vi.fn().mockImplementation(async (url: string, init?: RequestInit) =>
+          String(url).endsWith("/test") && init?.method === "POST"
+            ? jsonResponse({ ...probe, latency_ms: 5 })
+            : jsonResponse({ providers: [ROW] }),
+        ));
+        render(<Localized />);
+        fireEvent.click(await screen.findByRole("button", { name: language === "es" ? "Probar" : "Testar" }));
+        const result = await screen.findByTestId(`probe-result-${ROW.id}`);
+        expect(result.textContent).toContain(lines[i]);
+        expect(result.textContent).not.toContain(probe.detail);
+        cleanup();
+      }
+    } finally {
+      cleanup();
+      window.history.replaceState(null, "", "/");
+      vi.resetModules();
+    }
+  });
+}

@@ -1,5 +1,10 @@
+import { readFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { formatBytes, stripMarkdown } from "./formatters";
+import { formatBytes as formatAdminBytes } from "@/app/settings/admin/lib";
+import { formatBytes as formatLogBytes } from "@/app/orchestrator/logTimeline";
+import { formatFileSize } from "@/app/shared/lib/format";
 
 // Item B3: the project home's chat previews are plain text with no markdown
 // pipeline behind them, so the server's raw last-message snippet reached the
@@ -139,5 +144,54 @@ describe("formatBytes", () => {
     expect(formatBytes(2048)).toBe("2.0 KB");
     expect(formatBytes(5 * MB)).toBe("5.0 MB");
     expect(formatBytes(1536 * MB)).toBe("1.5 GB");
+  });
+
+  // FU-70 (QA #2102): a label after a byte size agrees with it in Spanish and
+  // Portuguese ("1 B usado", "2 B usados"), and its one-form is chosen by the
+  // size in bytes. That holds only while each formatter writes a bare 1 for
+  // one byte alone: one of any larger unit is written with decimals ("1.0
+  // KB"), which both languages count in the plural (docs/LOCALIZATION.md).
+  it("writes a bare 1 only for one byte, in each byte formatter", () => {
+    for (const format of [formatBytes, formatAdminBytes, formatLogBytes]) {
+      expect(format(1)).toBe("1 B");
+      for (let unit = 1024; unit <= 1024 ** 4; unit *= 1024) {
+        for (const n of [unit, unit + 1, Math.round(unit * 1.04)]) {
+          expect(format(n), `${n} bytes`).not.toMatch(/^1 /);
+        }
+      }
+    }
+  });
+
+  // formatFileSize writes a size as short as it reads, so 1024 bytes is a
+  // bare "1 KB": it must never fill a message whose one-form a size in bytes
+  // chooses, where "1 KB" would take the plural form ("1 KB usados").
+  it("keeps formatFileSize, which writes a bare 1 KB, out of every one-form chosen by bytes", () => {
+    expect(formatFileSize(1024)).toBe("1 KB");
+    expect(formatFileSize(1)).toBe("1 byte");
+    expect(formatFileSize(512)).toBe("512 bytes");
+    const root = join(import.meta.dirname ?? __dirname, "../..");
+    const sources = (dir: string): string[] =>
+      readdirSync(dir, { withFileTypes: true }).flatMap((entry) =>
+        entry.isDirectory()
+          ? sources(join(dir, entry.name))
+          : /\.tsx?$/.test(entry.name) && !/\.test\.tsx?$/.test(entry.name) ? [join(dir, entry.name)] : [],
+      );
+    const offenders: string[] = [];
+    let byBytes = 0;
+    for (const file of sources(root)) {
+      const text = readFileSync(file, "utf8");
+      for (const start of [...text.matchAll(/\b(?:tCount|richCount)\(/g)].map((m) => m.index + m[0].length)) {
+        let depth = 1;
+        let end = start;
+        for (; end < text.length && depth > 0; end++) depth += text[end] === "(" ? 1 : text[end] === ")" ? -1 : 0;
+        const call = text.slice(start, end);
+        if (!/"1 [KMGT]?i?B\b/.test(call)) continue;
+        byBytes++;
+        if (call.includes("formatFileSize")) offenders.push(`${file}: ${call.slice(0, 80)}`);
+      }
+    }
+    // The server page, the storage panel and the shared-file meter.
+    expect(byBytes).toBeGreaterThanOrEqual(6);
+    expect(offenders).toEqual([]);
   });
 });

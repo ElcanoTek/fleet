@@ -1052,9 +1052,10 @@ func (s *Store) FailStaleAdminRequests(ctx context.Context, now time.Time, lease
 	}
 	res, err := s.db.ExecContext(ctx,
 		`UPDATE chat.admin_requests
-		    SET state = 'failed', result = 'interrupted: the server stopped while carrying it out; check the chat and ask again if needed', updated_at = $1
+		    SET state = 'failed', result = $4, updated_at = $1
 		  WHERE state = 'running' AND updated_at < $2 AND NOT (id = ANY($3::text[]))`,
-		now.Unix(), now.Add(-leaseTTL).Unix(), held)
+		now.Unix(), now.Add(-leaseTTL).Unix(), held,
+		adminResult("interrupted: the server stopped while carrying it out; check the chat and ask again if needed"))
 	if err != nil {
 		return 0, err
 	}
@@ -1067,14 +1068,24 @@ func (s *Store) FailStaleAdminRequests(ctx context.Context, now time.Time, lease
 	// state has moved on.
 	res, err = s.db.ExecContext(ctx,
 		`UPDATE chat.admin_requests
-		    SET state = 'failed', result = 'expired: the server did not pick it up in time; ask again', updated_at = $1
+		    SET state = 'failed', result = $3, updated_at = $1
 		  WHERE state = 'pending' AND created_at < $2`,
-		now.Unix(), now.Add(-AdminRequestPendingTTL).Unix())
+		now.Unix(), now.Add(-AdminRequestPendingTTL).Unix(),
+		adminResult("expired: the server did not pick it up in time; ask again"))
 	if err != nil {
 		return int(n), err
 	}
 	m, err := res.RowsAffected()
 	return int(n + m), err
+}
+
+// adminResult is a result line the store records for an administrator's
+// request (one it settles itself, or a message the chat refused), which the
+// admin chats page shows in the reader's language. Like httpapi's
+// adminResult, each format given here joins the browser's message
+// inventory (verbatimSources, scripts/check_localizations_test.go).
+func adminResult(format string, args ...any) string {
+	return fmt.Sprintf(format, args...)
 }
 
 // AdminRequestPendingTTL is how long a request may wait for the server
@@ -1170,13 +1181,13 @@ func (s *Store) QueueAdminMessage(ctx context.Context, requestID string) (row In
 		return InputQueueRow{}, true, tx.Commit()
 	}
 	if errors.Is(err, sql.ErrNoRows) {
-		return fail("the chat no longer exists")
+		return fail(adminResult("the chat no longer exists"))
 	}
 	if err != nil {
 		return InputQueueRow{}, false, err
 	}
 	if archived || lockdown {
-		return fail("the chat is archived or Lockdown")
+		return fail(adminResult("the chat is archived or Lockdown"))
 	}
 	var pending int
 	if err := tx.QueryRowContext(ctx,
@@ -1185,7 +1196,7 @@ func (s *Store) QueueAdminMessage(ctx context.Context, requestID string) (row In
 		return InputQueueRow{}, false, err
 	}
 	if pending >= MaxAdminQueuedInputs {
-		return fail(fmt.Sprintf("the chat's queue is full (%d waiting)", pending))
+		return fail(adminResult("the chat's queue is full (%d waiting)", pending))
 	}
 	row, created, err := s.insertInputTx(ctx, tx, InputQueueRow{
 		ID: uuid.NewString(), ConversationID: r.ConversationID, UserEmail: owner,

@@ -35,8 +35,16 @@ setting's own reason) and one whose words come from a package outside the
 handlers (settings, budgets, the store's input checks, API keys, the sidebar,
 the shared file library, a chat turn refused for its model).
 System-check diagnostics, cost-forecast notes, the usage and adoption reports'
-notes and the server statistics' host warnings have a separate known-message
-inventory, applied only to those owned fields.
+notes, the server statistics' host warnings and the connection tests' details
+(Settings → Admin → Providers, and the guardrail test in Features) have a
+separate known-message inventory, applied only to those owned fields
+(`localizeServerMessage`; a connection test's detail falls back to
+`localizeError` for the refusals it passes on, `localizeProbeDetail`). That
+inventory reads the `Name`, `Detail`, `Fix` and `Note` fields and the
+warnings of the files `collectServerDisplayMessages` lists, and fails on a
+message there worded with `internal/plural` ("12 models served"), which no
+browser translates: the page words that one from the response's counts
+instead, and `unshownDisplayMessages` names it with the reason.
 Unknown tool errors and interpolated details remain literal, so a refusal
 whose detail is another library's text is worded by fleet instead: a cron
 expression the server refuses is described by the chat-schedule store, field
@@ -245,10 +253,60 @@ threshold, a second count chosen by a branch around the call) carries a
 `// never-one: <reason>` comment (`{/* never-one: <reason> */}` in JSX) on
 the call's line or just above it; the check also fails on such a marker
 with no counted message under it. The check reads the source, not values: a
-count that arrives through a function's return, and a participle that only
-Spanish and Portuguese show (`"{0} selected"`, "{0} seleccionados"), are not
-caught, so write those with `tCount` too and pin them with a test at 1 and
-at 2.
+count that arrives through a function's return is not caught, so write it
+with `tCount` too and pin it with a test at 1 and at 2.
+
+An amount agrees like a count, though English shows nothing: a participle or
+an adjective after it is plural in Spanish and Portuguese ("{0} used", "{0}
+usados"; "{0} available", "{0} disponibles"), so one byte read "1 B usados"
+and one token "1 incluidos". English has no plural noun there for the check
+to see, so it reads the translations: a placeholder followed by a plural
+participle (`-ados`, `-idos`, `-adas`, `-idas` and the irregular ones,
+`puestos`, `hechos`, `feitos`, …) or one of the plural adjectives it lists
+(`disponibles`, `libres`, `inactivos`, `visibles`, `recurrentes`,
+`anteriores`, `disponíveis`, `indisponíveis`, `livres`, …), past a unit's
+symbol (`"{0} MB usados"`, `"{0} GiB libres"`) and a "de" phrase naming
+what it is of (`"{0} de intercambio usados"`), is a count, and the message
+needs its one-form like any other. In a part of a whole (`"{0} de {1}
+usados"`, `"{0} of {1} selected"`) the word agrees with the first amount,
+the part, so the part is the count that chooses. A placeholder whose value
+is not an amount (a name, `"{0} disponibles"` for a model's label) passes.
+A one-form whose translation still says the plural word fails too, whether
+its amount is a placeholder or written out: `tCount(bytes, "1 B used", …)`
+translated "1 B usados" is refused.
+
+The server's messages (`backend-messages.json`,
+`server-display-messages.json`) write an amount of 1 as a message of its
+own with the literal 1, as they write a count's one-form (the System
+check's `"%s: %.1f%% used, 1 B free"` beside `"…, %s free"`). So the check
+reads each translation of a server message whose English puts an amount
+before "used", "free", "available", "pending", … the other way round: the
+word after its placeholder must be plural (`"{2} libres"`), and after its
+written 1 singular. Whether a `%d` amount there can be 1 is the Go side's
+to say: `"input queue is full (%d pending)"` writes a constant cap of 20.
+
+Which amount is 1 follows how it is written, not its value. Spanish (RAE,
+*Ortografía*, "escritura con cifras") and European Portuguese
+(Ciberdúvidas, "1,5 milhões") put a noun or a participle after a number
+written with decimals in the plural ("1,5 millones", "1,0 KB usados");
+only a bare 1 takes the singular. Brazilian Portuguese agrees with the
+integer part ("1,5 milhão"), which the catalogs, European Portuguese, do
+not follow. So an amount's one-form is chosen by the amount in its smallest
+unit, `tCount(bytes, "1 B used", "{0} used", [formatBytes(bytes)])`:
+`formatBytes` (`chat/ui/formatters.ts`, `settings/admin/lib.ts`,
+`orchestrator/logTimeline.ts`) writes every unit above a byte with
+decimals below 10 ("1.0 KB", "1.00 GB"), so a bare 1 is one byte and
+nothing else, which `formatters.test.ts` pins for all three.
+`formatFileSize` (`shared/lib/format.ts`) is not one of them: it writes a
+size shown alone (a file's, an upload limit's) as short as it reads, so
+1024 bytes is a bare "1 KB", and it never fills a message whose one-form
+bytes choose (`formatters.test.ts` reads every `tCount` and `richCount`
+with a "1 B" one-form for it). A count of
+tokens is a count (`tCount(tokens, "1 included", "{0} included")`, even
+shown shortened as "2 M"). Credits are written with two decimals ("1,00
+créditos"), always plural, and carry a never-one marker saying so; a
+formatter that writes a bare whole number above the smallest unit (a whole
+"1 KB", "1 crédito") would need its own one-form.
 
 A sentence is one message, however many values or elements it holds. Built
 from pieces (`t("Owner:")` + a name + `t(". Only the owner can edit…")`, or
@@ -436,7 +494,9 @@ an entry no literal uses fails too. `http(s)` is a scheme and passes.
 The inventory (`web/src/app/lib/i18n/backend-messages.json`) is every
 message the handlers in `internal/httpapi`, `internal/sched/handlers` and
 `internal/webui` build (as a writer's argument, as the `"error"` of a JSON
-body or as a turn failure's message, from a literal or a package constant),
+body or as a turn failure's message, from a literal or a package constant,
+or as an administrator request's result line through `adminResult`, which
+Settings → Admin → Chats shows after "Done:" or "Failed:"),
 plus the errors they answer with `err.Error()` from other packages: a
 sentinel or error type a handler branches on with `errors.Is` / `errors.As`
 before answering its text, directly or through a predicate of its package
@@ -445,9 +505,22 @@ over; followed automatically, with the sentinel's `%w` wraps), every
 `store.InputError`, and the validators listed in
 `verbatimSources` in `scripts/check_localizations_test.go`. A handler that
 starts answering a new validator's text as it is adds that validator there.
+Text a server records and a page shows later is listed there too, built
+through a named helper the entry reads, so a new sentence cannot skip the
+inventory: the store's `adminResult` (requests that expired or were
+interrupted, and a message the chat refused) and `parkReason`
+(`recurrence_parked_reason`, why a recurring task's schedule stopped, which
+the Operations Center shows). A value in such a sentence is a name or a
+count only; English filler in its place ("a required connector") is
+written as a sentence of its own. A reason quoting a prompt's EXECUTION
+REQUIREMENTS error (`"%v. Every occurrence would dead-letter…"`) has that
+error's validators (`ParseExecutionRequirements` and the functions it
+calls) listed too, so the whole reason reads in one language. A reason an
+administrator typed (pausing a task's schedule, the dead-task sweep) shows
+as typed.
 That list is where the line is drawn: log lines, CLI output and API-only
-validation no form sends (task loop and worktree settings, retry policies,
-execution requirements in a prompt) stay English, and so does text recorded
+validation no form sends (task loop and worktree settings, retry policies)
+stay English, and so does text recorded
 in a transcript (a reply that says which model failed). In the browser, read
 a failed response with `responseErrorText` and show a caught error with
 `errorMessage`; both translate. `src/app/serverErrorText.test.ts` checks the

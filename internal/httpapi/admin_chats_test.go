@@ -433,6 +433,42 @@ func TestAdminChatArchive_WaitsBehindAnEarlierRequest(t *testing.T) {
 	}
 }
 
+// An archive request's result line says what was done, in a sentence of its
+// own that Settings → Admin → Chats shows translated after "Done:". Restoring
+// a chat used to record "restored this chat from the archive the chat".
+func TestAdminChatArchive_ResultLines(t *testing.T) {
+	srv, st, _, h := adminChatsFixture(t)
+	ctx := context.Background()
+	conv, err := st.CreateConversation(ctx, "owner@x", "Old work", "victoria", "m1", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range []struct{ body, want string }{
+		{`{"archived":true,"reason":"client finished"}`, "archived the chat"},
+		{`{"archived":false,"reason":"client is back"}`, "restored the chat from the archive"},
+	} {
+		// A pending stop makes the archive wait, so its request is followed
+		// to the end rather than reported done at once.
+		if _, err := st.CreateAdminRequest(ctx, store.AdminRequestInput{
+			Actor: store.AdminActor{Email: "robbie@ops", Via: store.AdminViaCLI}, Kind: store.AdminRequestStop,
+			ConversationID: conv.ID, Reason: "runaway turn",
+		}); err != nil {
+			t.Fatal(err)
+		}
+		rec := adminDo(t, h, "admin@x", http.MethodPatch, "/admin/chats/"+conv.ID, step.body)
+		var body struct {
+			Request store.AdminRequest `json:"request"`
+		}
+		if rec.Code != http.StatusAccepted || json.Unmarshal(rec.Body.Bytes(), &body) != nil || body.Request.ID == "" {
+			t.Fatalf("%s = %d %s", step.body, rec.Code, rec.Body.String())
+		}
+		srv.KickQueuedChatScheduleTurns(ctx)
+		if r, err := st.GetAdminRequest(ctx, body.Request.ID); err != nil || r.State != store.AdminRequestDone || r.Result != step.want {
+			t.Fatalf("%s: request = %+v, %v; want done with %q", step.body, r, err, step.want)
+		}
+	}
+}
+
 // A chat whose requests wait behind one still running (here a claim another
 // server process holds) does not hold up another chat's request: the same
 // scheduler pass carries that one out.

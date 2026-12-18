@@ -1,5 +1,5 @@
 import { getLanguage } from "@/app/lib/i18n";
-import { t as tr } from "@/app/lib/i18n";
+import { t as tr, tCount } from "@/app/lib/i18n";
 import { rich } from "@/app/lib/i18n/rich";
 // Settings → Shared files — the cross-chat shared file library. Admins stage
 // files once; every conversation's agent can then read them (mounted read-only
@@ -418,8 +418,8 @@ function UsageMeter({ library, isAdmin }: { library: Library; isAdmin: boolean }
           data-testid="usage-meter"
         >
           {capped
-            ? tr("{0} of {1} used", [formatBytes(library.total_bytes), formatBytes(library.max_total_bytes)])
-            : tr("{0} used — no limit", [formatBytes(library.total_bytes)])}
+            ? tCount(library.total_bytes, "1 B of {1} used", "{0} of {1} used", [formatBytes(library.total_bytes), formatBytes(library.max_total_bytes)])
+            : tCount(library.total_bytes, "1 B used — no limit", "{0} used — no limit", [formatBytes(library.total_bytes)])}
         </span>
       </ConnPanelHead>
       {isAdmin ? (
