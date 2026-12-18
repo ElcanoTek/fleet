@@ -149,7 +149,7 @@ func TestMCPCatalogLintVerdicts(t *testing.T) {
 			t.Fatalf("exit %d, want 1 (dead links); output:\n%s", code, out)
 		}
 		for _, want := range []string{
-			"checking 10 link(s) across 3 host(s)",
+			"checking 10 links across 3 hosts, 2 hosts at a time,",
 			"OK   200  alive  docs_url",
 			"OK   200  moved  docs_url",
 			"OK   200  headless  docs_url",
@@ -160,6 +160,7 @@ func TestMCPCatalogLintVerdicts(t *testing.T) {
 			"DEAD 000  unresolvable  docs_url  http://nowhere.invalid/docs  — could not resolve host (after 2 retries)",
 			"WARN 404  rerouted  docs_url  " + hostA + "/regional  — HTTP 404 after a redirect to " + hostA + "/us/regional",
 			"links: 10  ok: 6  warn: 2  dead: 2",
+			"2 documentation links look dead:",
 		} {
 			if !strings.Contains(out, want) {
 				t.Errorf("output lacks %q:\n%s", want, out)
@@ -219,7 +220,8 @@ func TestMCPCatalogLintVerdicts(t *testing.T) {
 
 	t.Run("strict fails on a warning", func(t *testing.T) {
 		out, code := run(t, "--only", "alive,walled", "--strict")
-		if code != 1 || !strings.Contains(out, "--strict: 1 link(s)") {
+		// One warning: the words agree with 1 (QA #2102: "1 link(s)").
+		if code != 1 || !strings.Contains(out, "--strict: 1 link did not answer 2xx") {
 			t.Fatalf("exit %d, want 1 under --strict; output:\n%s", code, out)
 		}
 	})
@@ -312,7 +314,8 @@ func TestMCPCatalogLintConfirmationAndHeadThrottleFallback(t *testing.T) {
 			t.Fatalf("expected exit 0 after confirmation, got %v:\n%s", err, out)
 		}
 		for _, want := range []string{
-			"re-checking 1 dead link(s) after 0.05s to confirm...",
+			"checking 3 links across 1 host, ",
+			"re-checking 1 dead link after 0.05s to confirm...",
 			"OK   200  flap  docs_url",
 			"OK   200  head503  docs_url",
 			"WARN 503  both503  docs_url",
@@ -337,6 +340,9 @@ func TestMCPCatalogLintConfirmationAndHeadThrottleFallback(t *testing.T) {
 		}
 		if !strings.Contains(string(out), "DEAD 404  gone  docs_url") {
 			t.Errorf("output lacks DEAD verdict:\n%s", out)
+		}
+		if !strings.Contains(string(out), "1 documentation link looks dead:") {
+			t.Errorf("the dead-link line does not agree with 1:\n%s", out)
 		}
 	})
 }

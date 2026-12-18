@@ -507,6 +507,16 @@ def validate_doc(doc):
     return doc
 
 
+def _count(n, one, other=None):
+    """n and the noun that agrees with it: "1 slide", "2 slides".
+
+    other is the plural when it is not one + "s". The agent reads these
+    lines and repeats them, so they agree with the count instead of hedging
+    the noun (QA #2102).
+    """
+    return "%d %s" % (n, one if n == 1 else (other or one + "s"))
+
+
 def collab_field_label(names):
     """Render collab field names for an operator warning.
 
@@ -681,7 +691,9 @@ def cmd_new(args):
     parent = os.path.dirname(os.path.abspath(path))
     os.makedirs(parent, exist_ok=True)
     _splice(path, raw, doc)
-    print("created %s — %d slide(s), ready to author" % (path, len(doc["slides"])))
+    print(
+        "created %s — %s, ready to author" % (path, _count(len(doc["slides"]), "slide"))
+    )
     print("offline-only deck: no update check, no live collaboration, no network")
     print("next: bento_doc.py get %s -o doc.json" % path)
     print(
@@ -726,7 +738,9 @@ def cmd_get(args):
     payload = json.dumps(doc, ensure_ascii=False, indent=2) + "\n"
     if args.output:
         _write_atomic(args.output, payload.encode("utf-8"))
-        print("wrote %s (%d slides)" % (args.output, len(doc.get("slides", []))))
+        print(
+            "wrote %s (%s)" % (args.output, _count(len(doc.get("slides", [])), "slide"))
+        )
     else:
         sys.stdout.write(payload)
     return 0
@@ -782,8 +796,12 @@ def cmd_set(args):
 
     _splice(args.deck, raw, incoming)
     print(
-        "updated %s — %d slide(s), %d bytes of document"
-        % (args.deck, len(incoming["slides"]), len(_encode_block(incoming)))
+        "updated %s — %s, %d bytes of document"
+        % (
+            args.deck,
+            _count(len(incoming["slides"]), "slide"),
+            len(_encode_block(incoming)),
+        )
     )
     if had_collab:
         sys.stderr.write(
@@ -828,12 +846,12 @@ def cmd_validate(args):
     slides = doc["slides"]
     elements = sum(len(s["elements"]) for s in slides)
     print(
-        "%s OK: %s, %d slide(s), %d element(s), %dx%d"
+        "%s OK: %s, %s, %s, %dx%d"
         % (
             args.path,
             kind,
-            len(slides),
-            elements,
+            _count(len(slides), "slide"),
+            _count(elements, "element"),
             doc["size"]["width"],
             doc["size"]["height"],
         )
@@ -965,15 +983,15 @@ def cmd_pdf(args):
     pages = len(bento_pdf.visible_slides(doc))
     skipped = len(doc["slides"]) - pages
     print(
-        "%s: %d page(s), %.0f KB%s"
+        "%s: %s, %.0f KB%s"
         % (
             out,
-            pages,
+            _count(pages, "page"),
             len(data) / 1024.0,
             ""
             if not skipped
-            else " (%d hidden/state slide(s) left out, as in the app's own "
-            "export)" % skipped,
+            else " (%s left out, as in the app's own "
+            "export)" % _count(skipped, "hidden/state slide"),
         )
     )
     for warning in warnings:

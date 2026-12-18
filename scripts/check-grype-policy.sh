@@ -26,6 +26,9 @@
 #
 # Usage: check-grype-policy.sh [GRYPE_JSON]   (default grype-results.json)
 set -euo pipefail
+# Counted words that agree with their count ("1 finding", "2 findings").
+# shellcheck source=lib/plural.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib/plural.sh"
 
 report="${1:-grype-results.json}"
 if [[ ! -r "$report" ]]; then
@@ -52,7 +55,7 @@ if [[ -z "$findings" ]]; then
 fi
 
 count="$(awk 'NF { count++ } END { print count + 0 }' <<<"$findings")"
-echo "Grype policy: $count fixable CRITICAL/HIGH finding(s):" >&2
+echo "Grype policy: $(plural "$count" "fixable CRITICAL/HIGH finding"):" >&2
 awk -F $'\t' '{ printf "  %s  %s %s %s  fix: %s\n", $1, $2, $3, $4, $5 }' <<<"$findings" >&2
 echo "An rpm: rebuild against Fedora latest or update the affected RPM; do not shadow it with an ad-hoc language-package pin." >&2
 echo "A python package under /usr/local: bump its hash-locked pin (pip-compile --generate-hashes) to the fixed version." >&2

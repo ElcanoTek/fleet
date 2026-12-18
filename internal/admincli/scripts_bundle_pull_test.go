@@ -170,7 +170,7 @@ func TestUpdateFailsWhenTheBundlePullFails(t *testing.T) {
 	script := string(body)
 	for _, want := range []string{
 		"BUNDLE_PULL_FAILED=1\n    BUNDLE_STALE_WHY=\"git pull --ff-only was refused in ${CLIENT_DIR}\"",
-		"BUNDLE_PULL_FAILED=1\n      BUNDLE_STALE_WHY=\"${CLIENT_DIR} is still ${_bundle_behind} commit(s) behind its upstream after the pull\"",
+		"BUNDLE_PULL_FAILED=1\n      BUNDLE_STALE_WHY=\"${CLIENT_DIR} is still $(plural \"$_bundle_behind\" commit) behind its upstream after the pull\"",
 		"BUNDLE_PULL_FAILED_EXIT=3",
 		`exit "$BUNDLE_PULL_FAILED_EXIT"`,
 	} {

@@ -68,6 +68,9 @@ MAINT_TIMER="fleet-maintenance.timer"
 # Idempotent safe.directory trust for the root-run git calls below.
 # shellcheck source=lib/git.sh
 . "$SCRIPT_DIR/lib/git.sh"
+# Counted words that agree with their count ("1 image", "2 images").
+# shellcheck source=lib/plural.sh
+. "$SCRIPT_DIR/lib/plural.sh"
 # Retiring the Next.js web tier (ADR-0091); its ok/warn lines map onto
 # doctor's info/advise (defined below, before anything calls it).
 # shellcheck source=lib/web-tier.sh
@@ -307,7 +310,7 @@ else
     if [[ "$broken_count" -ge "${enabled_count:-0}" ]]; then
       advise "ALL enabled dnf repos fail metadata refresh — network problem, not repo drift; leaving repos alone"
     elif [[ "$CHECK_ONLY" == "1" ]]; then
-      fail "broken dnf repo(s) will abort plain dnf transactions: $(echo "$broken_repos" | tr '\n' ' ')"
+      fail "$(plural_word "$broken_count" "broken dnf repo" "broken dnf repos") will abort plain dnf transactions: $(echo "$broken_repos" | tr '\n' ' ')"
     else
       # config-manager ships in dnf5-plugins (dnf5) / dnf-plugins-core (dnf4).
       if ! dnf config-manager --help >/dev/null 2>&1; then
@@ -1338,7 +1341,7 @@ check_root_podman_store() {
   # image/container counts above came from.
   graphroot="$(podman info --format '{{.Store.GraphRoot}}' 2>/dev/null || true)"
   size="$(dir_bytes "${graphroot:-/var/lib/containers/storage}")"
-  advise "root's podman store holds ${images} image(s) and ${containers} container(s), $(human_bytes "$size") — fleet sandboxes run in ${SERVICE_USER}'s rootless store, so these are not fleet's"
+  advise "root's podman store holds $(plural "$images" image) and $(plural "$containers" container), $(human_bytes "$size") — fleet sandboxes run in ${SERVICE_USER}'s rootless store, so these are not fleet's"
   advise "  review: podman images -a   —   reclaim if nothing of yours uses them: podman system prune -a"
 }
 check_root_podman_store
@@ -1555,7 +1558,7 @@ if [[ -e "$SRC_DIR/.git" ]]; then
     n_dirty="$(printf '%s\n' "$dirty_paths" | wc -l | tr -d ' ')"
     dirty_sample="$(printf '%s\n' "$dirty_paths" | head -3 | awk '{print $NF}' | paste -sd ' ' -)"
     [[ "$n_dirty" -gt 3 ]] && dirty_sample="${dirty_sample} …"
-    advise "checkout has ${n_dirty} modified/untracked path(s) — the units, scripts and generic bundle it ships may not be the release's: ${dirty_sample} (inspect: git -C ${SRC_DIR} status)"
+    advise "checkout has $(plural "$n_dirty" "modified/untracked path") — the units, scripts and generic bundle it ships may not be the release's: ${dirty_sample} (inspect: git -C ${SRC_DIR} status)"
   else
     pass "checkout is clean"
   fi
@@ -1566,13 +1569,13 @@ fi
 # ── summary ──────────────────────────────────────────────────────────────────
 echo
 if [[ "$n_fail" -gt 0 ]]; then
-  printf '%s✗ doctor: %d ok, %d fixed, %d advisories, %d PROBLEMS%s\n' \
-    "$c_red" "$n_ok" "$n_fixed" "$n_warn" "$n_fail" "$c_reset"
+  printf '%s✗ doctor: %d ok, %d fixed, %s, %s%s\n' \
+    "$c_red" "$n_ok" "$n_fixed" "$(plural "$n_warn" advisory advisories)" "$(plural "$n_fail" PROBLEM PROBLEMS)" "$c_reset"
   exit 1
 elif [[ "$n_fixed" -gt 0 ]]; then
-  printf '%s✓ doctor: %d ok, %d fixed, %d advisories — box repaired%s\n' \
-    "$c_green" "$n_ok" "$n_fixed" "$n_warn" "$c_reset"
+  printf '%s✓ doctor: %d ok, %d fixed, %s — box repaired%s\n' \
+    "$c_green" "$n_ok" "$n_fixed" "$(plural "$n_warn" advisory advisories)" "$c_reset"
 else
-  printf '%s✓ doctor: %d ok, %d advisories — box healthy%s\n' \
-    "$c_green" "$n_ok" "$n_warn" "$c_reset"
+  printf '%s✓ doctor: %d ok, %s — box healthy%s\n' \
+    "$c_green" "$n_ok" "$(plural "$n_warn" advisory advisories)" "$c_reset"
 fi

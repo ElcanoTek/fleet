@@ -49,6 +49,8 @@ FLEET_WEB_ENV_CARRY_KEYS=(
 # unit and written in the form every fleet.env reader agrees on (#1838).
 # shellcheck source=envfile.sh
 . "$(dirname "${BASH_SOURCE[0]}")/envfile.sh"
+# shellcheck source=plural.sh
+. "$(dirname "${BASH_SOURCE[0]}")/plural.sh"
 
 # fleet__web_env_get FILE KEY — KEY's value as fleet-web.service saw it
 # (systemd EnvironmentFile= rules, last assignment wins); empty when absent.
@@ -80,7 +82,7 @@ fleet_migrate_web_env() {
     [[ "$host" == *:* && "$host" != \[* ]] && host="[${host}]"
     if upsert_env_file "$new" FLEET_WEB_ADDR "${host}:${port}"; then n=$((n + 1)); fi
   fi
-  (( n > 0 )) && ok "carried ${n} browser-tier setting(s) from ${old} into ${new}"
+  (( n > 0 )) && ok "carried $(plural "$n" "browser-tier setting") from ${old} into ${new}"
   return 0
 }
 

@@ -450,6 +450,19 @@ class TextEncoder:
         self.samples = []
 
     def encode(self, text):
+        """The WinAnsi bytes text is written as, counting what it gives up."""
+        return self._winansi(text, count=True)
+
+    def codes(self, text):
+        """The WinAnsi code points a string will occupy, for measurement.
+
+        Measuring counts nothing: a line is measured (often more than once,
+        to wrap it) before it is written, and only writing it drops a
+        character, so each one is counted once.
+        """
+        return self._winansi(text, count=False)
+
+    def _winansi(self, text, count):
         out = bytearray()
         for ch in text:
             sub = _TRANSLIT.get(ch, ch)
@@ -458,23 +471,26 @@ class TextEncoder:
                     out += c.encode("cp1252")
                 except UnicodeEncodeError:
                     out += b"?"
-                    self.dropped += 1
-                    if ch not in self.samples and len(self.samples) < 6:
-                        self.samples.append(ch)
+                    if count:
+                        self.dropped += 1
+                        if ch not in self.samples and len(self.samples) < 6:
+                            self.samples.append(ch)
         return bytes(out)
-
-    def codes(self, text):
-        """The WinAnsi code points a string will occupy, for measurement."""
-        return self.encode(text)
 
     def warning(self):
         if not self.dropped:
             return None
         shown = " ".join("%r" % c for c in self.samples)
+        if self.dropped == 1:
+            dropped = "1 character has no glyph in the PDF core fonts and was"
+        else:
+            dropped = (
+                "%d characters have no glyph in the PDF core fonts and were"
+                % self.dropped
+            )
         return (
-            "%d character(s) have no glyph in the PDF core fonts and were "
-            "written as '?' (%s). Text outside Western European scripts "
-            "needs the deck's own Export PDF (print) button." % (self.dropped, shown)
+            "%s written as '?' (%s). Text outside Western European scripts "
+            "needs the deck's own Export PDF (print) button." % (dropped, shown)
         )
 
 

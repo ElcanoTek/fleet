@@ -25,6 +25,9 @@
 #   scripts/go-test.sh --race --only='/internal/agentcore$'
 #   scripts/go-test.sh --list --skip='/scripts$'
 set -euo pipefail
+# Counted words that agree with their count ("1 package", "2 packages").
+# shellcheck source=lib/plural.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib/plural.sh"
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
@@ -143,7 +146,7 @@ if [[ -n "${FLEET_TEST_DATABASE_URL:-}" ]] && command -v psql >/dev/null 2>&1; t
 fi
 
 start="$(date +%s)"
-echo "==> go test ${#ALL[@]} package(s) at ${bound_note}"
+echo "==> go test $(plural "${#ALL[@]}" package) at ${bound_note}"
 st=0
 go test "${TAGS[@]}" "${RACE[@]}" "${COUNT[@]}" "${COVER[@]}" "${BOUND[@]}" "${ALL[@]}" || st=$?
 echo "==> go test finished in $(( $(date +%s) - start ))s (exit ${st})"

@@ -57,6 +57,9 @@
 # (e.g. a shallow checkout with no origin/main) it prints a note and passes,
 # since there is nothing it can reliably diff.
 set -euo pipefail
+# Counted words that agree with their count ("1 problem", "2 problems").
+# shellcheck source=lib/plural.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib/plural.sh"
 
 # The one migration directory (ADR-0107).
 MIGRATION_DIR='internal/migrations/sql/'
@@ -349,11 +352,11 @@ done
 
 if [ "$violations" -gt 0 ]; then
   echo ""
-  echo "check-migrations: $violations problem(s) found."
+  echo "check-migrations: $(plural "$violations" problem) found."
   echo "See docs/MIGRATIONS.md for the safe zero-downtime alternative, or add a"
   echo "  -- migration-lint: allow-dangerous <justification>"
   echo "comment line to the file if the pattern is intentional and reviewed."
   exit 1
 fi
 
-echo "check-migrations: ${#files[@]} migration file(s) checked, no problem found."
+echo "check-migrations: $(plural "${#files[@]}" "migration file") checked, no problem found."

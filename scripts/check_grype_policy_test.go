@@ -78,6 +78,11 @@ func TestCheckGrypePolicy(t *testing.T) {
 			if !strings.Contains(string(out), tt.wantText) {
 				t.Errorf("output does not contain %q:\n%s", tt.wantText, out)
 			}
+			// Each blocking report holds one match: the words agree with 1
+			// (QA #2102: "1 fixable CRITICAL/HIGH finding(s)").
+			if tt.wantFail && !strings.Contains(string(out), "Grype policy: 1 fixable CRITICAL/HIGH finding:\n") {
+				t.Errorf("the count line does not agree with 1:\n%s", out)
+			}
 		})
 	}
 }

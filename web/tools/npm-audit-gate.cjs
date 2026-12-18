@@ -72,6 +72,11 @@ function lockCopies(name) {
     .map(([p, meta]) => ({ path: p, dev: meta.dev === true }));
 }
 
+/** n and the noun that agrees with it: "1 advisory", "2 advisories" (QA #2102). */
+function count(n, one, other = `${one}s`) {
+  return `${n} ${n === 1 ? one : other}`;
+}
+
 function main() {
   const register = JSON.parse(fs.readFileSync(REGISTER, "utf8"));
   const accepted = register.accepted ?? [];
@@ -121,12 +126,12 @@ function main() {
 
   if (blocking.length || problems.length) {
     console.error(
-      `\nnpm audit gate: ${blocking.length} advisory(ies) not accepted, ${problems.length} register problem(s). ` +
+      `\nnpm audit gate: ${count(blocking.length, "advisory", "advisories")} not accepted, ${count(problems.length, "register problem")}. ` +
         "Fix the dependency (npm update / overrides); see docs/SCANNING.md before touching npm-audit-accepted.json.",
     );
     process.exit(1);
   }
-  console.log(`npm audit gate: ok (${found.length} advisory(ies) reported, ${waived.length} accepted by the register).`);
+  console.log(`npm audit gate: ok (${count(found.length, "advisory", "advisories")} reported, ${waived.length} accepted by the register).`);
 }
 
 main();

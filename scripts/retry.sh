@@ -22,6 +22,9 @@
 # (`--retry … --retry-all-errors`, `-o Acquire::Retries=5`), which
 # scripts/check_network_retries_test.go pins in every workflow.
 set -euo pipefail
+# Counted words that agree with their count ("1 time", "2 times").
+# shellcheck source=lib/plural.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib/plural.sh"
 
 attempts=3
 delay=10
@@ -54,7 +57,7 @@ while :; do
     exit 0
   fi
   if [ "$attempt" -ge "$attempts" ]; then
-    echo "::error::${what} failed ${attempts} time(s) (last exit ${rc}) — likely a network or upstream outage reaching it from this runner"
+    echo "::error::${what} failed $(plural "$attempts" time) (last exit ${rc}) — likely a network or upstream outage reaching it from this runner"
     exit "$rc"
   fi
   wait_s=$(( attempt * delay ))

@@ -216,7 +216,8 @@ jobs:
           status=$(cat semgrep.status 2>/dev/null || echo 1)
           count=$(jq '(.results // []) | length' semgrep.json 2>/dev/null || echo '?')
           if [ "$status" != "0" ]; then
-            echo "::error::Semgrep found ${count} unsuppressed finding(s) — see the summary above."
+            findings=findings; [ "$count" = 1 ] && findings=finding
+            echo "::error::Semgrep found ${count} unsuppressed ${findings} — see the summary above."
             echo "Fix the finding, or, if it is a false positive, add a line-level"
             echo "\`nosemgrep: <rule-id>\` comment stating WHY. Both are reviewable in the diff."
             exit 1

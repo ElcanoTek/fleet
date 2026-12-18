@@ -9,7 +9,8 @@
 // literals (scripts/check_localizations_test.go), and Spanish and
 // Portuguese change more words than the noun for a count of 1
 // (docs/LOCALIZATION.md). scripts/check_hedged_plurals_test.go fails on a
-// "(s)" hedge in a Go string literal.
+// "(s)" hedge in a Go string literal, and on one in a shell script, Python
+// file or workflow; scripts/lib/plural.sh is this package for the shell.
 package plural
 
 import "fmt"

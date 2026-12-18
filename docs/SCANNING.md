@@ -352,7 +352,7 @@ ADVISORY — below the High band; triage in the Security tab (<n>):
   [error] sec-sev=6.1  go/log-injection  <file>:<line>
   ...
 
-totals: <n> finding(s) — <n> blocking, <n> accepted, <n> advisory
+totals: <n> findings — <n> blocking, <n> accepted, <n> advisory
 rule metadata resolved: <n>
 files in the go database: <n>
 ```

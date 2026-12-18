@@ -43,6 +43,15 @@ func TestCheckMigrations(t *testing.T) {
 				t.Errorf("check-migrations.sh %s: failed=%v, want %v\noutput:\n%s",
 					tc.fixture, failed, tc.wantFail, out)
 			}
+			// One file, one problem at most: the words agree with 1
+			// (QA #2102: "1 problem(s) found", "1 migration file(s)").
+			want := "check-migrations: 1 migration file checked, no problem found."
+			if tc.wantFail {
+				want = "check-migrations: 1 problem found."
+			}
+			if !strings.Contains(string(out), want) {
+				t.Errorf("check-migrations.sh %s: output lacks %q:\n%s", tc.fixture, want, out)
+			}
 		})
 	}
 }
