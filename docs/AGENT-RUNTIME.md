@@ -1219,7 +1219,10 @@ result, `agentcore.NotRunRefusal`:
   on the flag. The text is only a fallback for a record without it
   (`web/src/app/shared/lib/notRun.ts`); transcripts keep it, so a change to
   the text adds a line there rather than replacing one. Crash recovery flags
-  a call the turn journal proves never dispatched the same way.
+  a call the same way when the turn journal shows it never dispatched and
+  the stream shows no answer for it (or only this one). A call a gate
+  answered during the turn (a hook or policy block, a validation refusal)
+  never dispatched either, but it stays the failure it read as then.
 - **Seen by nothing else.** No `pre_tool_use` or `post_tool_use` hook runs, the
   policy neither admits nor records the call (it uses no tool budget), and the
   journal writes no intent or outcome for it. The run ends cancelled as before,
@@ -1229,7 +1232,9 @@ result, `agentcore.NotRunRefusal`:
   chip tagged **not run** rather than in the danger colour, live and after a
   reload. The Operations Center log shows the step as **Not run**, neither
   ringed in the step strip nor counted under **Errors**; the admin chat
-  transcript, `fleet chats show` and the terminal client say "not run" too.
+  transcript, `fleet chats show`, the terminal client, the chat's Markdown
+  and HTML exports, a run's Discuss digest and the transcript a "save to the
+  prompt library" draft is written from say "not run" too.
   ACP has no such state, so an editor sees the call as failed.
 - **Not an interrupt.** A call that had already started is not cut short: it
   sees the ended context and stops as its own code allows (the sandbox kills

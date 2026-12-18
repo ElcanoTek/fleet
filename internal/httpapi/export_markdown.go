@@ -63,7 +63,11 @@ func renderConversationMarkdown(conv *store.Conversation, history []agent.Histor
 				continue
 			}
 			errMark := ""
-			if c.IsErr {
+			switch {
+			case c.NotRun:
+				// The turn ended before the call started: it did nothing.
+				errMark = " (not run)"
+			case c.IsErr:
 				errMark = " ⚠ error"
 			}
 			fmt.Fprintf(&b, "\n**Output%s:**\n```\n%s\n```\n\n---\n", errMark, c.Text)

@@ -531,10 +531,12 @@ func TestRecovery_BlockedCallGetsNeverDispatchedNotUnknown(t *testing.T) {
 	}
 	// Journal ACTIVE (call-1 dispatched and completed); call-2 has a tool.call
 	// SSE event but NO intent row — the barrier proves it never dispatched.
+	// The policy refused it, and the ledger holds that answer.
 	journalIntent(t, s, "t1", 3, "call-1", "bash", `{}`)
 	journalResult(t, s, "t1", 4, "call-1", "ok")
 	seedEvent(t, s, "t1", 1, "tool.call", map[string]any{"id": "call-1", "name": "bash", "input": `{}`})
 	seedEvent(t, s, "t1", 2, "tool.call", map[string]any{"id": "call-2", "name": "send_email", "input": `{}`})
+	seedEvent(t, s, "t1", 3, "tool.result", map[string]any{"id": "call-2", "name": "send_email", "text": "refused by policy", "is_err": true})
 
 	got := recoveredHistory(t, s, convID)
 	assertPaired(t, got)
@@ -549,9 +551,9 @@ func TestRecovery_BlockedCallGetsNeverDispatchedNotUnknown(t *testing.T) {
 		}
 		if strings.Contains(c.Text, "did NOT execute") {
 			sawNeverDispatched = true
-			// Flagged not run, so the web draws it as not run, not failed.
-			if !c.NotRun || !c.IsErr {
-				t.Errorf("never-dispatched %s: is_err=%v not_run=%v, want both", c.ID, c.IsErr, c.NotRun)
+			// Refused during the turn: still a failure, not "not run".
+			if c.NotRun || !c.IsErr {
+				t.Errorf("refused %s: is_err=%v not_run=%v, want an error that is not flagged not run", c.ID, c.IsErr, c.NotRun)
 			}
 		} else if c.NotRun {
 			t.Errorf("%s ran (%q) but is flagged not run", c.ID, c.Text)
@@ -565,6 +567,76 @@ func TestRecovery_BlockedCallGetsNeverDispatchedNotUnknown(t *testing.T) {
 	}
 	if sawUnknown {
 		t.Fatal("never-dispatched call misclassified as unknown outcome")
+	}
+}
+
+// A never-dispatched call is flagged not run only when the ledger shows no
+// answer for it, or only the not-run refusal: one a gate answered during the
+// turn (a hook or policy block) stays the failure it read as then.
+func TestRecovery_NeverDispatchedCallIsNotRunOnlyWhenNotAnswered(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name       string
+		answers    []map[string]any // tool.result frames for call-2
+		wantNotRun bool
+	}{
+		{name: "no answer before the crash", wantNotRun: true},
+		{name: "answered as not run", answers: []map[string]any{
+			{"id": "call-2", "name": "write_file", "text": "Not run: the run ended before this call started, so it did nothing.", "is_err": true, "not_run": true},
+		}, wantNotRun: true},
+		{name: "blocked by a hook", answers: []map[string]any{
+			{"id": "call-2", "name": "write_file", "text": "blocked by pre_tool_use hook", "is_err": true},
+		}},
+		{name: "refused, then a reused id answered as not run", answers: []map[string]any{
+			{"id": "call-2", "name": "write_file", "text": "refused by policy", "is_err": true},
+			{"id": "call-2", "name": "write_file", "text": "Not run: the run ended before this call started, so it did nothing.", "is_err": true, "not_run": true},
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			s := newTestStore(t)
+			ctx := context.Background()
+			convID := seedConvAndTurn(t, s, "t1")
+			if _, err := s.CommitUserMessage(ctx, convID, "t1", userEntry(t, "q")); err != nil {
+				t.Fatal(err)
+			}
+			journalIntent(t, s, "t1", 3, "call-1", "bash", `{}`)
+			journalResult(t, s, "t1", 4, "call-1", "ok")
+			seedEvent(t, s, "t1", 1, "tool.call", map[string]any{"id": "call-1", "name": "bash", "input": `{}`})
+			seedEvent(t, s, "t1", 2, "tool.call", map[string]any{"id": "call-2", "name": "write_file", "input": `{}`})
+			for i, a := range tc.answers {
+				seedEvent(t, s, "t1", uint64(3+i), "tool.result", a)
+			}
+
+			got := recoveredHistory(t, s, convID)
+			assertPaired(t, got)
+			var found bool
+			for _, e := range got {
+				if e.Type != "tool_result" {
+					continue
+				}
+				var c agent.ToolResultContent
+				if err := json.Unmarshal(e.Content, &c); err != nil {
+					t.Fatalf("tool_result content: %v", err)
+				}
+				switch c.ID {
+				case "call-1":
+					if c.NotRun {
+						t.Errorf("call-1 ran but is flagged not run")
+					}
+				case "call-2":
+					found = true
+					if !c.IsErr || c.NotRun != tc.wantNotRun {
+						t.Errorf("call-2: is_err=%v not_run=%v, want is_err=true not_run=%v", c.IsErr, c.NotRun, tc.wantNotRun)
+					}
+				}
+			}
+			if !found {
+				t.Fatal("call-2 has no recovered result")
+			}
+		})
 	}
 }
 

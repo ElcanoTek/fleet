@@ -30,6 +30,7 @@ func TestRenderConversationMarkdown(t *testing.T) {
 		entry(t, "assistant", "tool_call", agent.ToolCallContent{Name: "bash", Input: `{"command":"ls"}`}),
 		entry(t, "tool", "tool_result", agent.ToolResultContent{Name: "bash", Text: "main.go", IsErr: false}),
 		entry(t, "tool", "tool_result", agent.ToolResultContent{Name: "bash", Text: "boom", IsErr: true}),
+		entry(t, "tool", "tool_result", agent.ToolResultContent{Name: "write_file", Text: "skipped", IsErr: true, NotRun: true}),
 		entry(t, "assistant", "summary", agent.SummaryContent{Text: "fixed it\nshipped", Model: "anthropic/claude"}),
 		entry(t, "assistant", "text", agent.TextContent{Text: "done"}),
 	}
@@ -47,6 +48,7 @@ func TestRenderConversationMarkdown(t *testing.T) {
 		"```json\n{\"command\":\"ls\"}\n```",
 		"**Output:**\n```\nmain.go\n```",
 		"**Output ⚠ error:**\n```\nboom\n```",
+		"**Output (not run):**\n```\nskipped\n```", // a call the turn ended before starting is not an error
 		"> **Summary** (by anthropic/claude)",
 		"> fixed it\n> shipped", // multi-line summary stays quoted
 		"## Assistant\n\ndone",

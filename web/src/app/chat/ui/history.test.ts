@@ -531,10 +531,10 @@ describe("historyToMessages — a stopped turn replayed from history", () => {
     expect(isNotRun(notRun)).toBe(true);
   });
 
-  // Crash recovery flags a call the turn journal proves never ran (it never
-  // dispatched before the restart): it draws as not run too, though the turn
-  // ended in an error, not a stop.
-  it("draws a call recovery proved never ran as not run", () => {
+  // Crash recovery flags a call that never dispatched and was not answered
+  // before the restart: it draws as not run too, though the turn ended in an
+  // error, not a stop.
+  it("draws a call recovery flagged as not run as not run", () => {
     const msgs = historyToMessages([
       prompt,
       sleepCall,

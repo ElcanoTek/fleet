@@ -202,10 +202,12 @@ func releaseAdmittedCall(policy Policy, name, input string) {
 // Clients do not match this text: the result carries the structured not-run
 // flag (RunEntry.NotRun, "not_run" on the tool.result frame and in the stored
 // history and run log). The text is what the model reads, and it is persisted
-// in transcripts, so a client that falls back to matching it (ToolChips.tsx
-// and logTimeline.ts, for a record without the flag) must keep accepting every
-// text that ever shipped if this one changes. The chat stream contract records
-// it (testdata/contracts/chat-stream/stopped-mid-step.sse).
+// in transcripts, so the web's fallback matcher for a record without the flag
+// (NOT_RUN_TEXTS in web/src/app/shared/lib/notRun.ts, which the chat chip, the
+// Operations Center log and the admin transcript share) must keep accepting
+// every text that ever shipped if this one changes: add the new text there,
+// keep the old. The chat stream contract records it
+// (testdata/contracts/chat-stream/stopped-mid-step.sse).
 const NotRunRefusal = "Not run: the run ended before this call started, so it did nothing."
 
 // refuseAfterRunEnded is the first gate of runGovernedToolCall: once the run's

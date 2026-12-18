@@ -213,9 +213,12 @@ type streamSink struct {
 	// cards resolved to until their results are recorded, one per occurrence
 	// of the id (show_ui_source.go).
 	shownCards map[string][]shownCard
-	// notRun holds the ids of calls refuseAfterRunEnded answered, until their
-	// results are recorded: those results carry the not-run flag (markNotRun).
-	notRun map[string]bool
+	// notRun counts, per call id, the calls refuseAfterRunEnded answered whose
+	// results are not recorded yet: those results carry the not-run flag
+	// (markNotRun). A provider may reuse a call id, so each occurrence is
+	// counted, and only a result with the refusal's own text takes one: a
+	// sibling under the same id that ran and failed is not flagged.
+	notRun map[string]int
 }
 
 func newStreamSink(obs Observer, attribution ...panicAttribution) *streamSink {
@@ -380,8 +383,12 @@ func (s *streamSink) onToolResult(id, name, text string, isErr bool) {
 		}
 	}
 	card := s.takeShownCard(id, name, text, isErr)
-	notRun := isErr && s.notRun[id]
-	delete(s.notRun, id)
+	notRun := isErr && text == NotRunRefusal && s.notRun[id] > 0
+	if notRun {
+		if s.notRun[id]--; s.notRun[id] == 0 {
+			delete(s.notRun, id)
+		}
+	}
 	s.entries = append(s.entries, RunEntry{
 		Role: roleTool, Type: "tool_result",
 		ToolCallID: id, ToolName: name, Text: text, IsErr: isErr, Card: card, NotRun: notRun,
@@ -433,9 +440,9 @@ func (s *streamSink) noteToolNotRun(id string) {
 	}
 	s.mu.Lock()
 	if s.notRun == nil {
-		s.notRun = make(map[string]bool)
+		s.notRun = make(map[string]int)
 	}
-	s.notRun[id] = true
+	s.notRun[id]++
 	s.mu.Unlock()
 }
 

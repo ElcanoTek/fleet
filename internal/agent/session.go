@@ -228,9 +228,9 @@ type ToolResultContent struct {
 	SenderEmail string `json:"sender_email,omitempty"`
 	// NotRun marks the result of a call that was not run (agentcore
 	// RunEntry.NotRun: its run had ended first; or, from crash recovery, a
-	// call the journal proves never executed). The web draws the call as not
-	// run rather than failed. Display data only; omitted otherwise, so other
-	// rows are unchanged.
+	// call the journal shows never dispatched and the stream shows no answer
+	// for). The web draws the call as not run rather than failed. Display
+	// data only; omitted otherwise, so other rows are unchanged.
 	NotRun bool `json:"not_run,omitempty"`
 }
 

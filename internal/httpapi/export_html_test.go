@@ -76,6 +76,30 @@ func TestRenderConversationHTML_FullScope(t *testing.T) {
 	}
 }
 
+// A call the turn ended before starting did nothing: the full export labels it
+// not run, not as a tool error; a call that failed still reads as one.
+func TestRenderConversationHTML_NotRunCall(t *testing.T) {
+	t.Parallel()
+
+	conv, history := htmlFixture(t)
+	history = append(history,
+		entry(t, "assistant", "tool_call", agent.ToolCallContent{Name: "write_file", Input: `{}`}),
+		entry(t, "tool", "tool_result", agent.ToolResultContent{Name: "write_file", Text: "skipped", IsErr: true, NotRun: true}),
+		entry(t, "assistant", "tool_call", agent.ToolCallContent{Name: "bash", Input: `{}`}),
+		entry(t, "tool", "tool_result", agent.ToolResultContent{Name: "bash", Text: "boom", IsErr: true}),
+	)
+	page := renderConversationHTML(conv, history, time.Unix(0, 0).UTC(), scopeFull)
+	if !strings.Contains(page, "<summary>Tool call not run: write_file</summary>") {
+		t.Errorf("not-run call not labelled not run\n%s", page)
+	}
+	if strings.Contains(page, "Tool error: write_file") {
+		t.Error("not-run call labelled as a tool error")
+	}
+	if !strings.Contains(page, "<summary>Tool error: bash</summary>") {
+		t.Error("failed call lost its tool error label")
+	}
+}
+
 // TestRenderConversationHTML_EscapesUntrustedText is the security test for this
 // renderer. Message text is model- and tool-authored and the export is opened
 // from a file:// origin, so NOTHING in a message may become live markup — the

@@ -119,6 +119,13 @@ func workflowTranscriptFromHistory(history []agent.HistoryEntry) string {
 			if json.Unmarshal(e.Content, &c) != nil || !c.IsErr {
 				continue
 			}
+			if c.NotRun {
+				// Not a pitfall: the run ended before the call started, so the
+				// [tool: …] line above it did nothing.
+				flush()
+				b.WriteString("[not run]\n")
+				continue
+			}
 			text := strings.TrimSpace(c.Text)
 			if text == "" {
 				continue

@@ -126,7 +126,11 @@ func renderConversationHTML(conv *store.Conversation, history []agent.HistoryEnt
 				continue
 			}
 			label := "Tool result"
-			if c.IsErr {
+			switch {
+			case c.NotRun:
+				// The turn ended before the call started: it did nothing.
+				label = "Tool call not run"
+			case c.IsErr:
 				label = "Tool error"
 			}
 			if c.Name != "" {

@@ -569,3 +569,26 @@ func TestRunGovernedToolCallRefusesOnceTheRunHasEnded(t *testing.T) {
 			before, recorded, intents, outcomes, validated.Load(), executed.Load())
 	}
 }
+
+// A provider may reuse a call id within a step. Each not-run mark flags one
+// result, and only the refusal itself: a sibling under the same id that ran
+// and failed stays a failure, whichever result is recorded first.
+func TestNotRunMarksAreCountedPerOccurrence(t *testing.T) {
+	sink := newStreamSink(nil)
+	sink.noteToolNotRun("dup")
+	sink.noteToolNotRun("dup")
+	sink.onToolResult("dup", "bash", "exit status 1", true)
+	sink.onToolResult("dup", "write_file", NotRunRefusal, true)
+	sink.onToolResult("dup", "write_file", NotRunRefusal, true)
+	sink.onToolResult("dup", "write_file", NotRunRefusal, true) // no mark left
+	got := make([]bool, 0, len(sink.entries))
+	for _, e := range sink.entries {
+		got = append(got, e.NotRun)
+	}
+	if want := []bool{false, true, true, false}; !slices.Equal(got, want) {
+		t.Fatalf("not-run flags = %v, want %v", got, want)
+	}
+	if len(sink.notRun) != 0 {
+		t.Fatalf("marks left over: %v", sink.notRun)
+	}
+}

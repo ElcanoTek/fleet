@@ -319,7 +319,7 @@ func TestDiscussDigest(t *testing.T) {
 		case strings.HasPrefix(r.URL.Path, "/tasks/"):
 			_, _ = io.WriteString(w, `{"id":"t1","name":"","prompt":"Summarize the inbox","status":"done","result":"ok","artifacts":[{"name":"a.csv"},null]}`)
 		case strings.HasPrefix(r.URL.Path, "/logs/"):
-			_, _ = io.WriteString(w, `{"cost":0.12345,"messages":[{"role":"user","content":"hi"},{"tool_name":"bash","is_error":true,"content":"boom"}]}`)
+			_, _ = io.WriteString(w, `{"cost":0.12345,"messages":[{"role":"user","content":"hi"},{"tool_name":"bash","is_error":true,"content":"boom"},{"tool_name":"write_file","is_error":true,"not_run":true,"content":"skipped"}]}`)
 		}
 	}
 	e.chat.respond = func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, `{"ID":"c-77"}`) }
@@ -329,7 +329,7 @@ func TestDiscussDigest(t *testing.T) {
 	}
 	var seed struct{ Title, Seed string }
 	_ = json.Unmarshal([]byte(e.chat.last(t).Body), &seed)
-	for _, want := range []string{"- ID: t1", "- Status: done", "- Cost: 0.1235 credits", "## Result\nok", "## Artifacts\n- a.csv", "[user] hi", "[tool:bash (error)] boom"} {
+	for _, want := range []string{"- ID: t1", "- Status: done", "- Cost: 0.1235 credits", "## Result\nok", "## Artifacts\n- a.csv", "[user] hi", "[tool:bash (error)] boom", "[tool:write_file (not run)] skipped"} {
 		if !strings.Contains(seed.Seed, want) {
 			t.Errorf("seed lacks %q:\n%s", want, seed.Seed)
 		}
@@ -352,6 +352,7 @@ func TestDigestBudget(t *testing.T) {
 			Content  string `json:"content"`
 			ToolName string `json:"tool_name"`
 			IsError  bool   `json:"is_error"`
+			NotRun   bool   `json:"not_run"`
 		}{Role: "assistant", Content: strings.Repeat("x", 3000)})
 	}
 	d := formatDigest(discussTask{ID: "t"}, log)

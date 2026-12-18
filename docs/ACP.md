@@ -1002,7 +1002,7 @@ Stream events map onto `session/update`:
 | --- | --- |
 | `text.delta` | `agent_message_chunk` |
 | `reasoning.delta` | `agent_thought_chunk` |
-| `tool.call` / `tool.result` | `tool_call` (title = tool name, `in_progress`) / `tool_call_update` (`completed` or `failed`; `pending` for a call that fleet staged as an approval card, whose placeholder result is not a failure; a call whose staging itself failed stays `failed`) |
+| `tool.call` / `tool.result` | `tool_call` (title = tool name, `in_progress`) / `tool_call_update` (`completed` or `failed`; `pending` for a call that fleet staged as an approval card, whose placeholder result is not a failure; a call whose staging itself failed stays `failed`; a call fleet did not run because the turn had ended first, which the web marks **not run** (`not_run` on the frame), is `failed` too: ACP has no such status, and its text says the call did nothing) |
 | `text.replace` | fleet's final text is the turn's last model step that wrote text, not the whole turn, so it is compared with the text streamed since the last tool call (or with the latest step that streamed text, and failing that with the whole turn), ignoring surrounding whitespace. Nothing when it matches; the missing suffix when it extends it; otherwise the final text after a `— revised answer —` line (see below) |
 | `tool.approval_required` | When the turn ends, however it ends (completed, cancelled, timed out or errored), a text pointer to the approval in fleet. A `preview_email` card is display-only (its one action is Dismiss), so it gets a "draft preview is open, nothing was sent" pointer, never approve instructions, and its tool call shows `completed`. |
 | `turn.policy_blocked` | Stop reason `refusal` |
