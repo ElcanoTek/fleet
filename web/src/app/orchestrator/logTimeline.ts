@@ -12,6 +12,7 @@ import { t as tr } from "@/app/lib/i18n";
 
 import type { LogMessage, LogToolCall } from "@/app/shared/lib/orchestratorApi";
 import { plural } from "@/app/shared/lib/format";
+import { isNotRunResult } from "@/app/shared/lib/notRun";
 
 // ── tool identity ────────────────────────────────────────────────────────────
 
@@ -465,6 +466,8 @@ export type ToolStep = {
   argsRaw: string;
   resultRaw?: string;
   isError: boolean;
+  /** Not run: the run ended before the call started (shared/lib/notRun.ts). */
+  notRun?: boolean;
   pending?: boolean;
   /** Identical failed attempts folded into this one (live view). */
   repeats?: number;
@@ -540,6 +543,7 @@ export function buildTimeline(messages: LogMessage[]): TimelineItem[] {
             argsRaw: shown.input,
             resultRaw: result?.content,
             isError: Boolean(result?.is_error),
+            notRun: isNotRunResult(Boolean(result?.is_error), result?.not_run, result?.content),
             startedAt: m.created_at,
             endedAt: result?.created_at,
           },
@@ -561,6 +565,7 @@ export function buildTimeline(messages: LogMessage[]): TimelineItem[] {
           argsRaw: "",
           resultRaw: m.content,
           isError: Boolean(m.is_error),
+          notRun: isNotRunResult(Boolean(m.is_error), m.not_run, m.content),
           endedAt: m.created_at,
         },
       });
@@ -571,8 +576,12 @@ export function buildTimeline(messages: LogMessage[]): TimelineItem[] {
   return items;
 }
 
-/** Whether a tool step ended in failure, by every signal parseToolResult reads. */
+/**
+ * Whether a tool step ended in failure, by every signal parseToolResult reads.
+ * A step the run ended before starting did not fail: it was not run.
+ */
 export function stepFailed(tool: ToolStep): boolean {
+  if (tool.notRun) return false;
   if (tool.isError) return true;
   if (tool.resultRaw === undefined) return false;
   return !parseToolResult(tool.name, tool.resultRaw, tool.isError).ok;

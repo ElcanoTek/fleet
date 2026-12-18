@@ -77,12 +77,13 @@ func TestManagerRunTurn_StopMidStepKeepsWhatDidNotRun(t *testing.T) {
 				id, calls[id], len(results[id]), len(res.NewHistory))
 		}
 	}
-	if first := results["call_first"][0]; first.IsErr || !containsProbe(first.Text, "STOP_MID_STEP_FIRST") {
-		t.Errorf("the call the stop followed: result %q (is_err %v), want its own output", first.Text, first.IsErr)
+	if first := results["call_first"][0]; first.IsErr || first.NotRun || !containsProbe(first.Text, "STOP_MID_STEP_FIRST") {
+		t.Errorf("the call the stop followed: result %q (is_err %v, not_run %v), want its own output", first.Text, first.IsErr, first.NotRun)
 	}
+	// The saved rows carry the not-run flag the web draws the chip from.
 	for _, id := range []string{"call_second", "call_third"} {
-		if r := results[id][0]; r.Text != agentcore.NotRunRefusal || !r.IsErr {
-			t.Errorf("%s: result %q (is_err %v), want the not-run refusal", id, r.Text, r.IsErr)
+		if r := results[id][0]; r.Text != agentcore.NotRunRefusal || !r.IsErr || !r.NotRun {
+			t.Errorf("%s: result %q (is_err %v, not_run %v), want the not-run refusal flagged not run", id, r.Text, r.IsErr, r.NotRun)
 		}
 	}
 	sink.mu.Lock()
@@ -155,7 +156,7 @@ func TestExecute_StopMidStepParksNothing(t *testing.T) {
 			sleepResults = append(sleepResults, m)
 		}
 	}
-	if len(sleepResults) != 1 || sleepResults[0].Content != agentcore.NotRunRefusal || !sleepResults[0].IsError {
-		t.Errorf("the sleep's results in the session log = %+v, want one not-run refusal", sleepResults)
+	if len(sleepResults) != 1 || sleepResults[0].Content != agentcore.NotRunRefusal || !sleepResults[0].IsError || !sleepResults[0].NotRun {
+		t.Errorf("the sleep's results in the session log = %+v, want one not-run refusal flagged not run", sleepResults)
 	}
 }

@@ -137,7 +137,8 @@ func (b *taskStreamBuffer) Emit(event string, payload any) {
 //   - text.delta   → agent_message  (an assistant output chunk)
 //   - text.replace → agent_message with replace=true (authoritative final text)
 //   - tool.call    → tool_call      (a tool invocation: name + raw JSON input)
-//   - tool.result  → tool_result    (a tool result: name + output + error flag)
+//   - tool.result  → tool_result    (a tool result: name + output + error flag,
+//     and not_run for a call not run because the run had ended)
 //
 // Reasoning / enforcement / context-pressure events are intentionally not
 // forwarded to the live stream — they are loop internals, not run-log output the
@@ -172,13 +173,19 @@ func (b *taskStreamBuffer) Observe(eventType string, payload map[string]any) {
 		})
 	case "tool.result":
 		isErr, _ := payload["is_err"].(bool)
-		b.Emit("tool_result", map[string]any{
+		frame := map[string]any{
 			"type":    "tool_result",
 			"call_id": payload["id"],
 			"name":    payload["name"],
 			"output":  payload["text"],
 			"error":   isErr,
-		})
+		}
+		// A call not run because the run had ended (agentcore's not_run):
+		// the live view draws it as not run, as the stored log does.
+		if notRun, _ := payload["not_run"].(bool); notRun {
+			frame["not_run"] = true
+		}
+		b.Emit("tool_result", frame)
 	case "fleet.context_checkpoint", "fleet.context_compacted", "fleet.completion_predicate":
 		// The scheduled tool loop paused at the resend budget / the history was
 		// compacted (docs/SCHEDULED-COMPACTION-CHECKPOINTS.md) / the task's

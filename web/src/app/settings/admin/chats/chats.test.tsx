@@ -1857,6 +1857,15 @@ describe("helpers", () => {
     expect(toRows([{ id: 10, created_at: 10, role: "user", type: "text", text: "" }])).toEqual([]);
     // One reply stored in two pieces reads as one.
     expect(rows[1]).toMatchObject({ kind: "assistant", text: "Hello there." });
+    // A call the turn ended before starting is not a tool error: it was not run.
+    const tools = toRows([
+      { id: 1, created_at: 1, role: "tool", type: "tool_result", tool: "bash", text: "exit 1", is_error: true },
+      { id: 2, created_at: 2, role: "tool", type: "tool_result", tool: "write_file", text: "Not run: the run ended before this call started, so it did nothing.", is_error: true, not_run: true },
+    ]);
+    expect(tools).toMatchObject([
+      { kind: "tool", error: true, notRun: false },
+      { kind: "tool", error: true, notRun: true },
+    ]);
   });
 
   it("joins a refreshed latest page onto earlier pages, and drops them rather than show a hole", () => {

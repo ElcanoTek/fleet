@@ -1794,6 +1794,8 @@ func (p *Pool) sendToDeadLetter(ctx context.Context, task *models.Task, session 
 
 // wakeHandlerFor builds the run-context wake handler for one claim of a task
 // (token): record the spec for that claim + fire that claim's cancel. The
+// cancel ends the run's step too: agentcore answers any call after the sleep
+// in the same step as not run (refuseAfterRunEnded), so the run parks once. The
 // cycle cap is enforced HERE (the tool surfaces the error to the model and the
 // run continues) so a confused agent can't sleep-loop a task forever;
 // task.WakeCycles is the lifetime park counter incremented under the

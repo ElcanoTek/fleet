@@ -77,6 +77,8 @@ export type TranscriptEntry = {
   tool?: string;
   text: string;
   is_error?: boolean;
+  // A call the turn ended before starting (shared/lib/notRun.ts).
+  not_run?: boolean;
   truncated?: boolean;
   /** File names of images attached to a user message (never their paths). */
   images?: string[];

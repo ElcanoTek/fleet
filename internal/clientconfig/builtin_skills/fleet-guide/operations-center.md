@@ -542,8 +542,10 @@ start page, so open the task from the board from there.
 The transcript reads as a timeline. Each tool call is one row with its result
 folded in. The row shows a step number, an icon and colour for the kind of tool
 (Python, shell, files, email, outbound send, audit, plan, other connectors),
-a one-line summary, and Done or Failed. Click a row to open it; an open row
-shows the tool's whole name and summary. Python and
+a one-line summary, and Done or Failed. A call the run ended before starting
+(it was stopped, or put itself to sleep, while an earlier call of the same step
+ran) shows Not run instead: it did nothing, and it does not count as a failure.
+Click a row to open it; an open row shows the tool's whole name and summary. Python and
 shell steps show their code highlighted and their output as terminal text.
 Other tools show their arguments as labelled rows and their result as
 formatted JSON. A failed step shows its error line even when it is closed. Long code

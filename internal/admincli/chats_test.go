@@ -662,3 +662,16 @@ func TestChatsNotice_JSON(t *testing.T) {
 		t.Fatalf("notice json = %v\n%s", err, out.String())
 	}
 }
+
+// TestTranscriptLabel_NotRun: a call the turn ended before starting reads as
+// not run in `fleet chats show`, not as a tool error; a real error still does.
+func TestTranscriptLabel_NotRun(t *testing.T) {
+	notRun := store.AdminTranscriptEntry{Type: "tool_result", Tool: "write_file", IsErr: true, NotRun: true}
+	if got := transcriptLabel(notRun, "o@x.co"); got != "tool result (not run): write_file" {
+		t.Errorf("not-run label = %q", got)
+	}
+	failed := store.AdminTranscriptEntry{Type: "tool_result", Tool: "bash", IsErr: true}
+	if got := transcriptLabel(failed, "o@x.co"); got != "tool result (error): bash" {
+		t.Errorf("error label = %q", got)
+	}
+}

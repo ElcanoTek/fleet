@@ -48,6 +48,13 @@ re-read them).
 `turn_end` does **not** fire on a cancelled or budget-stopped run (the run
 context is already dead, so a sandbox exec cannot run).
 
+Neither `pre_tool_use` nor `post_tool_use` fires for a tool call fleet does
+not run because its run had already ended when the call came up (a Stop, a
+time limit, a lost lease, a shutdown, or a scheduled run's own `sleep`): the
+call gets a fixed "Not run" result and nothing else happens. An audit built on
+these hooks sees no event for such a call. See
+[AGENT-RUNTIME.md](AGENT-RUNTIME.md#a-stopped-run-starts-no-more-tool-calls).
+
 ## The stdin/stdout contract
 
 Each hook receives a single bounded JSON object on **stdin**:

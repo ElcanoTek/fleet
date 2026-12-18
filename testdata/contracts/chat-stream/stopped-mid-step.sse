@@ -23,11 +23,11 @@ data: {"duration_ms":0,"id":"call_contract_stop_1","is_err":false,"name":"bash",
 
 id: 6
 event: tool.result
-data: {"duration_ms":0,"id":"call_contract_stop_2","is_err":true,"name":"bash","text":"Not run: the run was stopped before this call started, so it did nothing."}
+data: {"duration_ms":0,"id":"call_contract_stop_2","is_err":true,"name":"bash","not_run":true,"text":"Not run: the run ended before this call started, so it did nothing."}
 
 id: 7
 event: tool.result
-data: {"duration_ms":0,"id":"call_contract_stop_3","is_err":true,"name":"write_file","text":"Not run: the run was stopped before this call started, so it did nothing."}
+data: {"duration_ms":0,"id":"call_contract_stop_3","is_err":true,"name":"write_file","not_run":true,"text":"Not run: the run ended before this call started, so it did nothing."}
 
 id: 8
 event: turn.cancelled

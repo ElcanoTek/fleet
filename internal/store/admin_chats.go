@@ -489,6 +489,9 @@ type AdminTranscriptEntry struct {
 	Tool  string `json:"tool,omitempty"`
 	Text  string `json:"text"`
 	IsErr bool   `json:"is_error,omitempty"`
+	// NotRun marks a tool result for a call that was not run
+	// (agent.ToolResultContent.NotRun).
+	NotRun bool `json:"not_run,omitempty"`
 	// Images names the images attached to a user message, by file name only:
 	// the files stay in the owner's workspace, and their paths are not an
 	// administrator's to read. A message can be nothing but images.
@@ -601,7 +604,7 @@ func decodeTranscriptContent(e *AdminTranscriptEntry, content []byte) {
 	case "tool_result":
 		var c agent.ToolResultContent
 		if json.Unmarshal(content, &c) == nil {
-			e.Tool, e.Text, e.IsErr = c.Name, c.Text, c.IsErr
+			e.Tool, e.Text, e.IsErr, e.NotRun = c.Name, c.Text, c.IsErr, c.NotRun
 		}
 	}
 }

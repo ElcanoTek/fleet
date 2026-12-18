@@ -243,6 +243,34 @@ func TestTaskStreamBuffer_ObserveMapsRunEvents(t *testing.T) {
 	if c := strings.Count(body, "\nevent: "); c != 4 {
 		t.Errorf("expected 4 forwarded SSE frames, got %d:\n%s", c, body)
 	}
+	if strings.Contains(body, "not_run") {
+		t.Errorf("a call that ran must not carry not_run:\n%s", body)
+	}
+}
+
+// TestTaskStreamBuffer_ForwardsNotRun: a result for a call the run ended
+// before starting (agentcore's not_run) keeps the flag on the live frame, so
+// the run log draws it as not run rather than failed.
+func TestTaskStreamBuffer_ForwardsNotRun(t *testing.T) {
+	t.Parallel()
+
+	buf := newTaskStreamBuffer()
+	buf.Observe("tool.result", map[string]any{
+		"id": "call-2", "name": "write_file", "is_err": true, "not_run": true,
+		"text": "Not run: the run ended before this call started, so it did nothing.",
+	})
+	buf.Finish()
+
+	rw := newSSERecorder()
+	if err := buf.Attach(context.Background(), 0, rw); err != nil {
+		t.Fatalf("Attach: %v", err)
+	}
+	body := rw.Body()
+	for _, want := range []string{"event: tool_result", `"call_id":"call-2"`, `"error":true`, `"not_run":true`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("expected %q in stream:\n%s", want, body)
+		}
+	}
 }
 
 // TestTaskStreamRegistry_Lifecycle: register exposes a buffer via Lookup; release

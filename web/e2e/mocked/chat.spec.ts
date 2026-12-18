@@ -181,7 +181,7 @@ test("a stop during a step's first call marks the calls it kept from starting as
   await expect(conversation.getByRole("button", { name: /bash/ }).first()).not.toContainText("not run");
   await conversation.getByRole("button", { name: /write_file · not run/ }).click();
   await expect(
-    conversation.getByText("Not run: the run was stopped before this call started, so it did nothing."),
+    conversation.getByText("Not run: the run ended before this call started, so it did nothing."),
   ).toBeVisible();
 });
 

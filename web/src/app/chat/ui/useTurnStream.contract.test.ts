@@ -3,7 +3,8 @@ import path from "node:path";
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { useTurnStream } from "./useTurnStream";
-import { isNotRunAfterStop } from "./ToolChips";
+import { isNotRun } from "./ToolChips";
+import { NOT_RUN_TEXTS } from "@/app/shared/lib/notRun";
 import type { Message } from "./history";
 import { closedStream, createTurnStreamHarness } from "./turnStreamTestHarness";
 
@@ -93,8 +94,9 @@ const CONSUMED: Record<string, Record<string, JsonType>> = {
 // Fields the hook reads when present: their type is checked on every frame
 // that carries them, and the oracle below expects them on screen.
 const OPTIONAL: Record<string, Record<string, JsonType>> = {
-  // A show_ui card drawn by reference carries its validated spec here.
-  "tool.result": { card: "string" },
+  // A show_ui card drawn by reference carries its validated spec here; a call
+  // fleet did not run because the turn had ended carries not_run.
+  "tool.result": { card: "string", not_run: "boolean" },
 };
 
 const recordings = readdirSync(CONTRACT_DIR)
@@ -120,6 +122,7 @@ function expectedFrom(frames: Frame[]) {
         state: result ? (result.is_err ? "error" : "done") : "running",
         resultText: result ? String(result.text) : undefined,
         card: typeof result?.card === "string" ? result.card : undefined,
+        notRun: result?.not_run === true ? true : undefined,
       };
     });
   const terminal = frames.findLast((f) => f.event.startsWith("turn.") && f.event !== "turn.started");
@@ -212,20 +215,25 @@ describe("chat stream contract (recorded from the Go producer)", () => {
   });
 
   it("draws the calls a stop kept from starting as not run", async () => {
-    // The producer's not-run text (agentcore.NotRunRefusal) and the chip's
-    // matcher (isNotRunAfterStop) meet here: the recording is the Go text,
-    // the replay is the hook's transcript.
+    // The producer's not-run results (agentcore.NotRunRefusal, flagged
+    // not_run) and the chip's matcher (isNotRun) meet here: the recording is
+    // what Go sends, the replay is the hook's transcript.
     const { raw, frames } = readRecording("stopped-mid-step.sse");
     const refused = frames
-      .filter((f) => f.event === "tool.result" && f.data.is_err === true)
+      .filter((f) => f.event === "tool.result" && f.data.not_run === true)
       .map((f) => String(f.data.id));
     expect(refused.length).toBeGreaterThan(0);
+    for (const f of frames.filter((f) => f.event === "tool.result" && refused.includes(String(f.data.id)))) {
+      // Every not-run result is an error with fleet's text, which the
+      // fallback matcher (shared/lib/notRun.ts) must know.
+      expect(f.data.is_err).toBe(true);
+      expect(NOT_RUN_TEXTS).toContain(String(f.data.text));
+    }
     const assistant = (await replay(raw)).findLast((m) => m.role === "assistant");
-    expect(assistant?.cancelled).toBe(true);
     const calls = assistant?.toolCalls ?? [];
     expect(calls.length).toBeGreaterThan(refused.length);
     for (const tc of calls) {
-      expect(isNotRunAfterStop(tc, assistant?.cancelled), tc.id).toBe(refused.includes(tc.id));
+      expect(isNotRun(tc), tc.id).toBe(refused.includes(tc.id));
     }
   });
 
@@ -241,13 +249,14 @@ describe("chat stream contract (recorded from the Go producer)", () => {
     expect(assistant.content).toBe(want.text);
     expect(assistant.narration).toBe(want.narration);
     expect(
-      (assistant.toolCalls ?? []).map(({ id, name: tool, input, state, resultText, card }) => ({
+      (assistant.toolCalls ?? []).map(({ id, name: tool, input, state, resultText, card, notRun }) => ({
         id,
         name: tool,
         input,
         state,
         resultText,
         card,
+        notRun,
       })),
     ).toEqual(want.tools);
 

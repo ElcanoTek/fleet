@@ -543,10 +543,20 @@ func TestRecovery_BlockedCallGetsNeverDispatchedNotUnknown(t *testing.T) {
 		if e.Type != "tool_result" {
 			continue
 		}
-		if strings.Contains(string(e.Content), "did NOT execute") {
-			sawNeverDispatched = true
+		var c agent.ToolResultContent
+		if err := json.Unmarshal(e.Content, &c); err != nil {
+			t.Fatalf("tool_result content: %v", err)
 		}
-		if strings.Contains(string(e.Content), "outcome is UNKNOWN") {
+		if strings.Contains(c.Text, "did NOT execute") {
+			sawNeverDispatched = true
+			// Flagged not run, so the web draws it as not run, not failed.
+			if !c.NotRun || !c.IsErr {
+				t.Errorf("never-dispatched %s: is_err=%v not_run=%v, want both", c.ID, c.IsErr, c.NotRun)
+			}
+		} else if c.NotRun {
+			t.Errorf("%s ran (%q) but is flagged not run", c.ID, c.Text)
+		}
+		if strings.Contains(c.Text, "outcome is UNKNOWN") {
 			sawUnknown = true
 		}
 	}

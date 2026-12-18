@@ -39,6 +39,7 @@ const (
 	attrToolInputBytes    = attribute.Key("fleet.tool.input_bytes")
 	attrToolOutputBytes   = attribute.Key("fleet.tool.output_bytes")
 	attrToolIsError       = attribute.Key("fleet.tool.is_error")
+	attrToolNotRun        = attribute.Key("fleet.tool.not_run")
 )
 
 // tracedModel wraps a fantasy.LanguageModel with one span per provider call.
@@ -211,14 +212,19 @@ func startToolSpan(ctx context.Context, name string, call fantasy.ToolCall) (con
 
 // endToolSpan records the response's size and error bit and ends the span. A
 // tool-level error (IsError) is a failed call from the trace's point of view
-// even though the loop carries on; its class is "tool_error".
-func endToolSpan(span trace.Span, resp fantasy.ToolResponse, err error) {
+// even though the loop carries on; its class is "tool_error". A call the
+// framing did not run because its run had ended (notRun, markNotRun) is not:
+// it is marked fleet.tool.not_run and keeps an unset status.
+func endToolSpan(span trace.Span, resp fantasy.ToolResponse, err error, notRun bool) {
 	if span.IsRecording() {
 		span.SetAttributes(
 			attrToolOutputBytes.Int(len(resp.Content)+len(resp.Data)),
 			attrToolIsError.Bool(resp.IsError),
 		)
-		if err == nil && resp.IsError {
+		if notRun {
+			span.SetAttributes(attrToolNotRun.Bool(true))
+		}
+		if err == nil && resp.IsError && !notRun {
 			span.SetAttributes(telemetry.AttrErrClass.String("tool_error"))
 			span.SetStatus(codes.Error, "tool_error")
 		}

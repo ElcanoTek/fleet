@@ -237,6 +237,56 @@ test("a task link opens that task's log", async ({ page }) => {
   await expect(page).toHaveURL(/\/orchestrator$/);
 });
 
+// A run that went to sleep mid-step: the call after its sleep was not run
+// (the park ended the run), and its stored result is flagged not_run. The
+// step reads "Not run", not "Failed", and is neither drawn nor counted as an
+// error.
+test("a call the run ended before starting reads as not run in the log", async ({ page }) => {
+  await mockOrchestrator(page, {});
+  await page.route("**/api/orchestrator/logs/**", (route: Route) =>
+    route.fulfill({
+      json: {
+        id: "sess-3",
+        title: "Parked run",
+        messages: [
+          { id: "m1", role: "user", content: LINKED_TASK.prompt },
+          {
+            id: "m2",
+            role: "assistant",
+            content: "",
+            tool_calls: [
+              { id: "c1", name: "sleep", arguments: '{"seconds":3600,"note":"check the report"}' },
+              { id: "c2", name: "write_file", arguments: '{"path":"report.md","content":"x"}' },
+            ],
+          },
+          { id: "m3", role: "tool", tool_call_id: "c1", tool_name: "sleep", content: "Sleeping until 10:00." },
+          {
+            id: "m4",
+            role: "tool",
+            tool_call_id: "c2",
+            tool_name: "write_file",
+            content: "Not run: the run ended before this call started, so it did nothing.",
+            is_error: true,
+            not_run: true,
+          },
+        ],
+      },
+    }),
+  );
+  await page.goto(`/orchestrator/tasks/${LINKED_TASK.id}`);
+
+  const dialog = page.getByRole("dialog", { name: "Task Logs" });
+  await expect(dialog).toBeVisible();
+  const steps = dialog.getByTestId("log-tool-step");
+  await expect(steps).toHaveCount(2);
+  const notRun = steps.nth(1);
+  await expect(notRun).toContainText("Not run");
+  await expect(notRun).not.toContainText("Failed");
+  await expect(notRun).not.toHaveClass(/lt-step--error/);
+  await notRun.getByRole("button").first().click();
+  await expect(notRun).toContainText("Not run: the run ended before this call started, so it did nothing.");
+});
+
 test("a link that is not a task id is not fetched, and says so", async ({ page }) => {
   // A one-task fetch, or the list path ".." would collapse it to. The board's
   // own /tasks/tags and /tasks/upcoming reads are not task fetches.

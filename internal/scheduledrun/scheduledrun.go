@@ -2061,6 +2061,7 @@ func convertLogSession(ls *agent.LogSession) *models.LogSession {
 			ToolCallID:  m.ToolCallID,
 			ToolName:    m.ToolName,
 			IsError:     m.IsError,
+			NotRun:      m.NotRun,
 		}
 		for _, tc := range m.ToolCalls {
 			mm.ToolCalls = append(mm.ToolCalls, models.LogToolCall{

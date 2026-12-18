@@ -2486,7 +2486,7 @@ func mapRunEntriesWithSender(entries []agentcore.RunEntry, senderEmail string) [
 			}))
 		case "tool_result":
 			out = append(out, mustEntry("tool", "tool_result", ToolResultContent{
-				ID: e.ToolCallID, Name: e.ToolName, Text: e.Text, IsErr: e.IsErr, Card: e.Card,
+				ID: e.ToolCallID, Name: e.ToolName, Text: e.Text, IsErr: e.IsErr, Card: e.Card, NotRun: e.NotRun,
 			}))
 		}
 	}

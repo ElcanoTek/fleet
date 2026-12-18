@@ -330,6 +330,31 @@ describe("LogViewer live run status", () => {
     expect(screen.queryByText("Running…")).toBeNull();
   });
 
+  // A call the run ended before starting comes back flagged not_run: its
+  // step reads "Not run", not "Failed", and is not drawn as an error.
+  it("shows a call the run ended before starting as not run, not failed", async () => {
+    render(<LogViewer task={LIVE} onClose={() => {}} />);
+    await send({ type: "tool_call", call_id: "c1", name: "sleep", input: '{"seconds":60}' });
+    act(() => sendFrame({ type: "tool_call", call_id: "c2", name: "write_file", input: '{"path":"a.txt"}' }));
+    act(() => sendFrame({ type: "tool_result", call_id: "c1", name: "sleep", output: "Sleeping until 10:00.", error: false }));
+    act(() =>
+      sendFrame({
+        type: "tool_result",
+        call_id: "c2",
+        name: "write_file",
+        output: "Not run: the run ended before this call started, so it did nothing.",
+        error: true,
+        not_run: true,
+      }),
+    );
+
+    await waitFor(() => expect(screen.getByText("Not run")).toBeTruthy());
+    const steps = screen.getAllByTestId("live-tool-entry");
+    expect(steps).toHaveLength(2);
+    expect(steps[1].className).not.toContain("lt-step--error");
+    expect(within(steps[1]).queryByText("Failed")).toBeNull();
+  });
+
   it("says the run ended, not that it is waiting, when it ends with no activity", async () => {
     render(<LogViewer task={LIVE} onClose={() => {}} />);
     expect(screen.getByText("Waiting for activity…")).toBeTruthy();

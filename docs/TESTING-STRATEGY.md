@@ -97,9 +97,10 @@ producer**, replayed by every consumer:
   (`internal/contracttest.Expect`, and its TypeScript twin in
   `useTurnStream.contract.test.ts`): the final text, each tool call and how it
   ended, and the terminal state. The web side also declares the events and
-  field types it reads (`CONSUMED`). A renamed or retyped field, or an event
-  the web has never handled, fails there even after the recordings are
-  regenerated.
+  field types it reads (`CONSUMED`), and the fields it reads when present
+  (`OPTIONAL`: a by-reference card's `card`, a not-run call's `not_run`). A
+  renamed or retyped field, or an event the web has never handled, fails
+  there even after the recordings are regenerated.
 - **Mutation-checked.** Renaming `is_err` in a recording fails the web field
   check. A hook that stops honoring `is_err` fails the web replay. A
   translator that stops honoring it fails the ACP replay.

@@ -599,7 +599,9 @@ func buildRecoveredEntries(journal []TurnJournalRow, events []TurnEvent) ([]agen
 		}
 		maxSeq++
 		synthesized = append(synthesized, synthesizedResult{Seq: maxSeq, CallID: callID, ToolName: name, Content: text})
-		appendJSON("tool", "tool_result", agent.ToolResultContent{ID: callID, Name: name, Text: text, IsErr: true})
+		// A call that never dispatched is flagged not run, like one a stop kept
+		// from starting, so the web draws it as not run rather than failed.
+		appendJSON("tool", "tool_result", agent.ToolResultContent{ID: callID, Name: name, Text: text, IsErr: true, NotRun: text == recoveredNeverDispatchedText})
 	}
 
 	for _, ev := range events {

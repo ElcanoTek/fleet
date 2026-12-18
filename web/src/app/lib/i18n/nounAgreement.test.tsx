@@ -277,6 +277,7 @@ const SITES: { file: string; key: string; count: number; words: Words }[] = [
   { file: "app/lib/i18n/ownedLabels.ts", key: "light\u0004user", count: 1, words: { en: "light", es: "ocasional", pt: "ocasional" } },
   { file: "app/lib/i18n/ownedLabels.ts", key: "ok\u0004budget", count: 1, words: { en: "ok", es: "correcto", pt: "correto" } },
   { file: "app/orchestrator/LogTimeline.tsx", key: "Failed\u0004step", count: 1, words: { en: "Failed", es: "Fallido", pt: "Falhou" } },
+  { file: "app/orchestrator/LogTimeline.tsx", key: "Not run\u0004step", count: 1, words: { en: "Not run", es: "No ejecutado", pt: "Não executado" } },
   { file: "app/orchestrator/LogTimeline.tsx", key: "ok\u0004step", count: 1, words: { en: "ok", es: "correcto", pt: "correto" } },
   { file: "app/orchestrator/LogViewer.tsx", key: "Blocked\u0004reason", count: 1, words: { en: "Blocked", es: "Motivo del bloqueo", pt: "Motivo do bloqueio" } },
   { file: "app/orchestrator/TaskCreateModal.tsx", key: "default\u0004value", count: 4, words: { en: "default", es: "predeterminado", pt: "predefinição" } },

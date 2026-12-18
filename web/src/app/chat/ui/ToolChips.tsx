@@ -25,6 +25,7 @@ import { WorkspaceImage } from "./WorkspaceImage";
 import { resolveWorkspaceHref } from "./workspaceHref";
 import { StatusChip } from "@/app/shared/ui/StatusChip";
 import { plural } from "@/app/shared/lib/format";
+import { isNotRunResult } from "@/app/shared/lib/notRun";
 
 // The syntax highlighter (CodeHighlight: the vendored Prism tokenizer +
 // grammars) would be one of the larger pieces of the initial /chat bundle,
@@ -176,18 +177,11 @@ export function isStagedForApproval(tc: ToolCall, approvalIds: ReadonlySet<strin
   return m !== null && approvalIds.has(m[1]);
 }
 
-// The result fleet gives a call that a stop kept from starting: the turn was
-// stopped while an earlier call of the same step ran, and the calls after it
-// were not run (internal/agentcore NotRunRefusal, recorded in
-// testdata/contracts/chat-stream/stopped-mid-step.sse). It is an is_err
-// result, so the model treats the call as not run, but nothing failed.
-export const NOT_RUN_AFTER_STOP = "Not run: the run was stopped before this call started, so it did nothing.";
-
-// isNotRunAfterStop reports whether an error chip is a call that a stop kept
-// from starting: its result is exactly fleet's not-run text AND its turn was
-// stopped. The cross-check keeps a tool's own error with the same words red.
-export function isNotRunAfterStop(tc: ToolCall, turnStopped: boolean | undefined): boolean {
-  return turnStopped === true && tc.state === "error" && tc.resultText === NOT_RUN_AFTER_STOP;
+// isNotRun reports whether a chip is a call fleet did not run because its turn
+// ended before the call started (shared/lib/notRun.ts): the result's not_run
+// flag, or fleet's exact not-run text on a record without the flag.
+export function isNotRun(tc: ToolCall): boolean {
+  return isNotRunResult(tc.state === "error", tc.notRun, tc.resultText);
 }
 
 export function ToolChip({
@@ -203,8 +197,8 @@ export function ToolChip({
   // the card's state (pending, expired, running or decided): until a reload
   // the chip keeps the placeholder result, and the card says how it went.
   stagedForApproval?: boolean;
-  // The turn was stopped before the call started (isNotRunAfterStop): a
-  // neutral chip tagged "not run", not an error. It did nothing.
+  // The turn ended before the call started (isNotRun): a neutral chip tagged
+  // "not run", not an error. It did nothing.
   notRun?: boolean;
 }) {
   const [open, setOpen] = useState(false);

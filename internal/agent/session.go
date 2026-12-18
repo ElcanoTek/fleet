@@ -226,6 +226,12 @@ type ToolResultContent struct {
 	// are unchanged.
 	Card        string `json:"card,omitempty"`
 	SenderEmail string `json:"sender_email,omitempty"`
+	// NotRun marks the result of a call that was not run (agentcore
+	// RunEntry.NotRun: its run had ended first; or, from crash recovery, a
+	// call the journal proves never executed). The web draws the call as not
+	// run rather than failed. Display data only; omitted otherwise, so other
+	// rows are unchanged.
+	NotRun bool `json:"not_run,omitempty"`
 }
 
 // SummaryContent for Type=summary. Inserted by the user-initiated

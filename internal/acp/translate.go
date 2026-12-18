@@ -210,6 +210,10 @@ func (t *translator) handle(ev chattui.Event) {
 				t.awaiting[name]--
 				status = acpsdk.ToolCallStatusPending
 			case isErr:
+				// Includes a call fleet did not run because the turn had
+				// ended (not_run): ACP has no such state, and of its four,
+				// failed is the one that does not claim the call did
+				// anything.
 				status = acpsdk.ToolCallStatusFailed
 			}
 			t.send(acpsdk.UpdateToolCall(acpsdk.ToolCallId(id), acpsdk.WithUpdateStatus(status)))
