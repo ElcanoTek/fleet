@@ -15,8 +15,8 @@ for (const language of ["es", "pt"] as const) {
     const { runStateLabel } = await import("@/app/shared/ui/StatusChip");
     const taskStateLabel = (value: string) => runStateLabel(value, "task");
     expect(memoryKindLabel("preference")).toBe(language === "es" ? "preferencia" : "preferência");
-    expect(memoryKindLabel("fact")).toBe(language === "es" ? "hecho" : "facto");
-    expect(budgetScopeLabel("user")).toBe(language === "es" ? "usuario" : "utilizador");
+    expect(memoryKindLabel("fact")).toBe(language === "es" ? "hecho" : "fato");
+    expect(budgetScopeLabel("user")).toBe(language === "es" ? "usuario" : "usuário");
     expect(budgetWindowLabel("month")).toBe(language === "es" ? "mes" : "mês");
     expect(warningSeverityLabel("warning")).toBe(language === "es" ? "advertencia" : "aviso");
     expect(messageRoleLabel("assistant")).toBe(language === "es" ? "asistente" : "assistente");

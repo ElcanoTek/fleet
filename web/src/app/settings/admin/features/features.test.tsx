@@ -639,7 +639,7 @@ describe("FeaturesAdminPage reload", () => {
 // passing test's (the detector's own reason), stay as sent.
 for (const [language, options, off, failed] of [
   ["es", ["Desactivado", "Observar", "Ocultar", "Bloquear"], "la protección está desactivada o no tiene un detector configurado", "el detector de protección respondió HTTP 503"],
-  ["pt", ["Desativado", "Observar", "Ocultar", "Bloquear"], "a proteção está desativada ou não tem um detetor configurado", "o detetor de proteção respondeu HTTP 503"],
+  ["pt", ["Desativado", "Observar", "Ocultar", "Bloquear"], "a proteção está desativada ou não tem um detector configurado", "o detector de proteção respondeu HTTP 503"],
 ] as const) {
   it(`${language}: a mode's options, and the guardrail test's mode and detail, read in the interface language`, async () => {
     window.history.replaceState(null, "", `/?lang=${language}`);

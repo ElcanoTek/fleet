@@ -1918,12 +1918,12 @@ for (const [language, lines] of [
   [
     "pt",
     [
-      "Concluído: o turno em curso foi parado; as entradas em fila foram canceladas",
+      "Concluído: o turno em andamento foi parado; as entradas em fila foram canceladas",
       "Concluído: transferido de ana@example.com para bo@example.com (1 patrulha movida, 0 em pausa)",
       "Concluído: transferido de ana@example.com para bo@example.com (2 patrulhas movidas, 1 em pausa)",
-      "Falhou: não foi possível eliminar: o chat já não existe",
+      "Falhou: não foi possível excluir: o chat já não existe",
       "A mensagem foi cancelada.",
-      "A mensagem em fila já não existe: o chat ou a conta do proprietário foi eliminado, ou o registo concluído foi purgado.",
+      "A mensagem em fila já não existe: o chat ou a conta do proprietário foi excluído, ou o registro concluído foi purgado.",
     ],
   ],
 ] as const) {

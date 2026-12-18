@@ -104,7 +104,7 @@ describe.each([
   ],
   [
     "pt",
-    "A tentar novamente (HTTP 503)…",
+    "Tentando novamente (HTTP 503)…",
     "A conversa está a 82% da capacidade — resuma as mensagens anteriores ou inicie uma nova sessão para tarefas complexas.",
     "resuma as mensagens anteriores",
     ["O contexto anterior foi resumido para libertar espaço (1 mensagem anterior).", "O contexto anterior foi resumido para libertar espaço (4 mensagens anteriores)."],

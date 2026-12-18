@@ -689,8 +689,8 @@ describe("a participant's running reply", () => {
     ],
     [
       "pt",
-      "Arquivar desativa o modo colaborativo, por isso as pessoas que participam neste chat perdem o acesso. Se o desarquivar, volta a ser Apenas para si.",
-      "Este chat ainda está a responder a ana@example.com; essa resposta é interrompida quando essa pessoa perder o acesso.",
+      "Arquivar desativa o modo colaborativo, por isso as pessoas que participam neste chat perdem o acesso. Se o desarquivar, volta a ser Apenas você.",
+      "Este chat ainda está respondendo a ana@example.com; essa resposta é interrompida quando essa pessoa perder o acesso.",
     ],
   ] as const) {
     it(`archive of a Multiplayer chat with no team names its participants, in ${lang}`, async () => {

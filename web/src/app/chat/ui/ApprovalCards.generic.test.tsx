@@ -305,8 +305,8 @@ describe("the connectors card's words agree with how many it names", () => {
       2: ["Activando los conectores…", "Activando los conectores y continuando el turno…", "Activar conectores MCP · ejecutado sin preguntar", "Conectores MCP activados ✓"],
     },
     pt: {
-      1: ["A ativar o conector…", "A ativar o conector e a continuar o turno…", "Ativar conector MCP · executado sem perguntar", "Conector MCP ativado ✓"],
-      2: ["A ativar os conectores…", "A ativar os conectores e a continuar o turno…", "Ativar conectores MCP · executado sem perguntar", "Conectores MCP ativados ✓"],
+      1: ["Ativando o conector…", "Ativando o conector e a continuar o turno…", "Ativar conector MCP · executado sem perguntar", "Conector MCP ativado ✓"],
+      2: ["Ativando os conectores…", "Ativando os conectores e a continuar o turno…", "Ativar conectores MCP · executado sem perguntar", "Conectores MCP ativados ✓"],
     },
   } as const;
   for (const lang of ["en", "es", "pt"] as const) {

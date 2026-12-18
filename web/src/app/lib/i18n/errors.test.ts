@@ -42,11 +42,11 @@ it("translates an account deletion's refusals and its warnings of steps left", (
     localizeError("some of the account's requests or turns are still running; nothing was deleted; try again", "es"),
   ).toBe("algunas solicitudes o turnos de la cuenta siguen en curso; no se eliminó nada; inténtalo de nuevo");
   expect(localizeError("a deletion of this account is already running", "pt")).toBe(
-    "já está em curso uma eliminação desta conta",
+    "já está em andamento uma exclusão desta conta",
   );
   expect(
     localizeError("removing the account's uploads failed: disk full; the server's hourly maintenance pass tries again", "pt"),
-  ).toBe("não foi possível eliminar os ficheiros carregados da conta: disk full; a manutenção horária do servidor volta a tentar");
+  ).toBe("não foi possível excluir os arquivos carregados da conta: disk full; a manutenção horária do servidor volta a tentar");
 });
 
 it("translates the archived chat refusals of starting, resuming and running a patrol", () => {
@@ -72,7 +72,7 @@ it("translates the chat-schedule store's refusals", () => {
     'programación de chat no válida: la expresión cron «0 9 30 2 *» nunca se activa',
   );
   expect(localizeError("invalid chat schedule: duration_seconds must be between 10 and 2592000", "pt")).toBe(
-    "agendamento de chat inválido: duration_seconds tem de estar entre 10 e 2592000",
+    "agendamento de chat inválido: duration_seconds precisa estar entre 10 e 2592000",
   );
 });
 
@@ -90,7 +90,7 @@ it("translates the persona store's refusals, a patrol's schedule included", () =
     "perfil no válido: la patrulla 2 necesita un título",
   );
   expect(localizeError("invalid persona: you can keep at most 20 personas; delete one first", "pt")).toBe(
-    "perfil inválido: pode ter no máximo 20 perfis; elimine um primeiro",
+    "perfil inválido: pode ter no máximo 20 perfis; exclua um primeiro",
   );
 });
 
@@ -202,7 +202,7 @@ it("translates a settings refusal, its trailing newline and the refusal it wraps
       "pt",
     ),
   ).toBe(
-    "valor de definição inválido: monthly_soft_spend_limit_usd: -5 está fora do intervalo (tem de estar entre 1 e 1000000, ou ser exatamente 0)",
+    "valor de configuração inválido: monthly_soft_spend_limit_usd: -5 está fora do intervalo (precisa estar entre 1 e 1000000, ou ser exatamente 0)",
   );
   expect(localizeError("invalid setting value: approval_timeout_seconds: 5 is out of range (must be between 60 and 604800)", "es")).toBe(
     "valor de configuración no válido: approval_timeout_seconds: 5 está fuera del intervalo (debe estar entre 60 y 604800)",
@@ -238,14 +238,14 @@ it("translates budget and admin user refusals from outside the handlers", () => 
       "pt",
     ),
   ).toBe(
-    'não existe nenhuma conta com o email «ghost@example.com»: o principal_id do orçamento de um utilizador é o email de uma conta existente (Definições → Administração → Utilizadores)',
+    'não existe nenhuma conta com o email «ghost@example.com»: o principal_id do orçamento de um usuário é o email de uma conta existente (Configurações → Administração → Usuários)',
   );
   expect(localizeError("team name must not contain control characters", "es")).toBe(
     "el nombre del equipo no puede contener caracteres de control",
   );
   // Go prints the character as a rune (%q of r), which keeps Go's quotes.
   expect(localizeError(`tag "A B" contains invalid character ' ' (allowed: a-z, 0-9, '-', '.')`, "pt")).toBe(
-    `a etiqueta «A B» contém o caráter inválido ' ' (são permitidos: a-z, 0-9, '-', '.')`,
+    `a etiqueta «A B» contém o caractere inválido ' ' (são permitidos: a-z, 0-9, '-', '.')`,
   );
 });
 
@@ -274,7 +274,7 @@ it("translates the Users delete refusal and a chat turn refused for its model", 
       "pt",
     ),
   ).toBe(
-    'não foi possível resolver o modelo: nenhum fornecedor configurado disponibiliza o modelo «acme/x1»; escolha um modelo da área de trabalho com <provider-name>/<model> ou peça a um administrador para configurar o respetivo fornecedor em Definições → Administração → Fornecedores de modelos',
+    'não foi possível resolver o modelo: nenhum fornecedor configurado disponibiliza o modelo «acme/x1»; escolha um modelo da área de trabalho com <provider-name>/<model> ou peça a um administrador para configurar o respectivo fornecedor em Configurações → Administração → Fornecedores de modelos',
   );
   expect(localizeError('model "gpt-x" not allowed in lockdown mode', "es")).toBe('modelo «gpt-x» no permitido en modo de bloqueo');
 });
@@ -306,7 +306,7 @@ it("quotes a server message's plain %q value the way the language does", () => {
     "«big.mov» ocupa 30.0 MB; supera el límite de subida por archivo de 25.0 MB de este servidor",
   );
   expect(localizeError(`"big.mov" ${over}\n`, "pt")).toBe(
-    "«big.mov» ocupa 30.0 MB; excede o limite de envio por ficheiro de 25.0 MB deste servidor",
+    "«big.mov» ocupa 30.0 MB; excede o limite de envio por arquivo de 25.0 MB deste servidor",
   );
   expect(localizeError(`"big.mov" ${over}\n`, "en")).toBe(`"big.mov" ${over}\n`);
   // An escaped quote, or a character Go spells out, stays as Go wrote it.
@@ -314,7 +314,7 @@ it("quotes a server message's plain %q value the way the language does", () => {
     '"say \\"hi\\".mov" ocupa 30.0 MB; supera el límite de subida por archivo de 25.0 MB de este servidor',
   );
   expect(localizeError(`"tab\\there.mov" ${over}`, "pt")).toBe(
-    '"tab\\there.mov" ocupa 30.0 MB; excede o limite de envio por ficheiro de 25.0 MB deste servidor',
+    '"tab\\there.mov" ocupa 30.0 MB; excede o limite de envio por arquivo de 25.0 MB deste servidor',
   );
   // A doctor detail's %q (a unit's state) is quoted the same way.
   expect(localizeServerMessage('fleet.service is "failed"', "es")).toBe("fleet.service está «failed»");
@@ -356,7 +356,7 @@ it("knows a refusal whose reason is a constant passed as a value", () => {
       "pt",
     ),
   ).toBe(
-    'participante "bad\\@x": um participante não pode conter um caráter de controlo ou de formatação, uma barra invertida nem um caráter que imite uma letra ASCII',
+    'participante "bad\\@x": um participante não pode conter um caractere de controle ou de formatação, uma barra invertida nem um caractere que imite uma letra ASCII',
   );
   expect(
     localizeError("email has a character an address may not hold: a control or format character, or a look-alike of an ASCII letter", "es"),

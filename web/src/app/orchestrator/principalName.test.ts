@@ -35,7 +35,7 @@ describe("principalName", () => {
 
   for (const [lang, marks] of [
     ["es", { deletedKey: "(clave eliminada)", missingKey: "(clave inexistente)", deletedAccount: "(cuenta eliminada)", noAccount: "(sin cuenta)" }],
-    ["pt", { deletedKey: "(chave eliminada)", missingKey: "(chave inexistente)", deletedAccount: "(conta eliminada)", noAccount: "(sem conta)" }],
+    ["pt", { deletedKey: "(chave excluída)", missingKey: "(chave inexistente)", deletedAccount: "(conta excluída)", noAccount: "(sem conta)" }],
   ] as const) {
     it(`${lang}: translates the marks, not a key name that looks like one`, async () => {
       window.history.replaceState(null, "", `/?lang=${lang}`);

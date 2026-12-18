@@ -673,14 +673,14 @@ for (const [language, lines] of [
   [
     "pt",
     [
-      "ligado — disponibiliza 1 modelo",
-      "ligado — disponibiliza 12 modelos",
-      "ligado — disponibiliza 1 modelo, mas o endpoint não indica 1 modelo da lista",
-      "ligado — disponibiliza 1 modelo, mas o endpoint não indica 2 modelos da lista",
-      "ligado — disponibiliza 12 modelos, mas o endpoint não indica 1 modelo da lista",
-      "ligado — disponibiliza 12 modelos, mas o endpoint não indica 2 modelos da lista",
-      "ligado — chave aceite",
-      "não é possível aceder ao endpoint: dial tcp: connection refused",
+      "conectado — disponibiliza 1 modelo",
+      "conectado — disponibiliza 12 modelos",
+      "conectado — disponibiliza 1 modelo, mas o endpoint não indica 1 modelo da lista",
+      "conectado — disponibiliza 1 modelo, mas o endpoint não indica 2 modelos da lista",
+      "conectado — disponibiliza 12 modelos, mas o endpoint não indica 1 modelo da lista",
+      "conectado — disponibiliza 12 modelos, mas o endpoint não indica 2 modelos da lista",
+      "conectado — chave aceite",
+      "não é possível acessar o endpoint: dial tcp: connection refused",
     ],
   ],
 ] as const) {

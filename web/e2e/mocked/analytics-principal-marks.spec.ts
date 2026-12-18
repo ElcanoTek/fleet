@@ -181,12 +181,12 @@ const EXPECTED = {
     unattributed: "(sin atribuir)",
   },
   pt: {
-    deletedAccount: "(conta eliminada)",
+    deletedAccount: "(conta excluída)",
     noAccount: "(sem conta)",
-    deletedKey: "(chave eliminada)",
+    deletedKey: "(chave excluída)",
     noKey: "(chave inexistente)",
     missingReason: "Um endereço de e-mail sem conta",
-    deletedReason: "Uma conta eliminada já não é uma pessoa",
+    deletedReason: "Uma conta excluída já não é uma pessoa",
     unattributed: "(sem atribuição)",
   },
 } as const;

@@ -143,9 +143,9 @@ describe("library helpers", () => {
         "Se aplica a 1 conexión", "Se aplica a 2 conexiones",
       ]],
       ["pt", [
-        "Aplica-se a 1 ligação apresentada", "Aplica-se a 2 ligações apresentadas",
-        "Aplica-se a 1 ligação em SSP", "Aplica-se a 2 ligações em SSP",
-        "Aplica-se a 1 ligação", "Aplica-se a 2 ligações",
+        "Aplica-se a 1 conexão apresentada", "Aplica-se a 2 conexões apresentadas",
+        "Aplica-se a 1 conexão em SSP", "Aplica-se a 2 conexões em SSP",
+        "Aplica-se a 1 conexão", "Aplica-se a 2 conexões",
       ]],
     ])("agrees with 1 and 2 in each scope (%s)", async (lang, want) => {
       window.history.replaceState(null, "", `/?lang=${lang}`);

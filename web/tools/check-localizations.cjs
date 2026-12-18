@@ -120,7 +120,7 @@ const LEADING_WORDS = { es: /^(?:no|siempre|ya|muy|la|el|los|las|un|una)$/, pt: 
 // A phrase that starts with a preposition ("en pausa", "sin título", "em
 // espera") holds a noun of its own and agrees with nothing.
 const PREPOSITIONS = { es: /^(?:en|sin|de|por|con|para|a)$/, pt: /^(?:em|sem|de|por|com|para|a|à)$/ };
-const UNINFLECTED = new Set(["pausa", "espera", "cola", "fila", "ejecución", "execução", "éxito", "sucesso", "error", "erro"]);
+const UNINFLECTED = new Set(["pausa", "espera", "cola", "fila", "ejecución", "execução", "éxito", "sucesso", "error", "erro", "padrão"]);
 // A participle after a phrase's first word agrees with that word, a noun of
 // the phrase's own ("alerta enviada", "límite alcanzado", "teste falhado").
 const PARTICIPLE = /^(?:\p{L}+(?:ad|id|íd)[oa]s?|(?:puest|hech|abiert|escrit|vist|vuelt|dich|abert|feit|post)[oa]s?)$/u;

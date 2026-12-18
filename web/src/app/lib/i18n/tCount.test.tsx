@@ -32,7 +32,7 @@ describe("tCount", () => {
   it.each([
     ["en", ["1 shared file will stop being shared too.", "2 shared files will stop being shared too."]],
     ["es", ["1 archivo compartido también dejará de compartirse.", "2 archivos compartidos también dejarán de compartirse."]],
-    ["pt", ["1 ficheiro partilhado também deixará de ser partilhado.", "2 ficheiros partilhados também deixarão de ser partilhados."]],
+    ["pt", ["1 arquivo compartilhado também deixará de ser compartilhado.", "2 arquivos compartilhados também deixarão de ser compartilhados."]],
   ])("chooses the whole sentence, verb included (%s)", async (lang, [one, two]) => {
     const { tCount } = await i18n(lang);
     const text = (n: number) => tCount(n, "1 shared file will stop being shared too.", "{0} shared files will stop being shared too.");
@@ -105,7 +105,7 @@ describe("richCount", () => {
   it.each([
     ["en", "1 of these is shared with Elcano", "2 of these are shared with Elcano"],
     ["es", "1 de estas está compartida con Elcano", "2 de estas están compartidas con Elcano"],
-    ["pt", "1 destas está partilhada com Elcano", "2 destas estão partilhadas com Elcano"],
+    ["pt", "1 destas está compartilhada com Elcano", "2 destas estão compartilhadas com Elcano"],
   ])("chooses the form by count and fills it with elements (%s)", async (lang, one, two) => {
     const { richCount } = await i18n(lang);
     const node = (n: number) => richCount(n, "{0} of these is shared with {1}", "{0} of these are shared with {1}", n, <strong>Elcano</strong>);

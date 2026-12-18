@@ -5,7 +5,7 @@ import { mockChatBoot, mockShellBasics } from "./_mocks";
 const languages = [
   { code: "en", language: "Language", settings: "Settings", signIn: "Sign in", email: "Email", password: "Password" },
   { code: "es", language: "Idioma", settings: "Configuración", signIn: "Iniciar sesión", email: "Correo electrónico", password: "Contraseña" },
-  { code: "pt", language: "Idioma", settings: "Definições", signIn: "Iniciar sessão", email: "Email", password: "Palavra-passe" },
+  { code: "pt", language: "Idioma", settings: "Configurações", signIn: "Entrar", email: "Email", password: "Senha" },
 ] as const;
 
 for (const language of languages) {
@@ -37,7 +37,7 @@ test("settings selector persists across reloads and ordinary navigation", async 
   await page.goto("/settings");
   await expect(page.locator("html")).toHaveAttribute("lang", "es");
   await page.getByRole("combobox", { name: "Idioma" }).selectOption("pt");
-  await expect(page.getByRole("heading", { name: "Definições", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Configurações", exact: true })).toBeVisible();
 });
 
 test("language changes reach an existing service worker through same-origin messages", async ({ page }) => {
@@ -47,7 +47,7 @@ test("language changes reach an existing service worker through same-origin mess
     await navigator.serviceWorker.ready;
   });
   await page.getByRole("combobox", { name: "Language" }).selectOption("pt");
-  await expect(page.getByRole("button", { name: "Iniciar sessão", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Entrar", exact: true })).toBeVisible();
   await expect.poll(() => page.evaluate(async () => {
     const cache = await caches.open("fleet-display-language");
     return (await cache.match("/__fleet_display_language"))?.text();
@@ -85,13 +85,13 @@ for (const language of [
     await loginViaCookie(context);
     await mockShellBasics(page);
     await page.goto(`/settings?lang=${language.code}`);
-    const signOut = language.code === "es" ? "Cerrar sesión" : "Terminar sessão";
+    const signOut = language.code === "es" ? "Cerrar sesión" : "Sair";
     await page.getByTestId("account-menu-button").click();
     await page.getByRole("menuitem", { name: signOut }).click();
     await page.getByRole("dialog").getByRole("button", { name: signOut }).click();
     await expect(page).toHaveURL((url) => url.pathname === "/login" && url.searchParams.get("manual") === "1" && url.searchParams.get("lang") === language.code);
     await expect(page.locator("html")).toHaveAttribute("lang", language.code);
-    await expect(page.getByRole("button", { name: language.code === "es" ? "Iniciar sesión" : "Iniciar sessão", exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: language.code === "es" ? "Iniciar sesión" : "Entrar", exact: true })).toBeVisible();
   });
 
   test(`${language.code}: bundle forms translate display labels and preserve option values`, async ({ page, context }) => {

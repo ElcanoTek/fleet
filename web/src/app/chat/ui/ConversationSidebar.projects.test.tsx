@@ -206,7 +206,7 @@ describe("ConversationSidebar — a project's empty state is viewer-aware", () =
   // "1 compartidos por tu equipo" (QA #2102).
   it.each([
     ["es", "Aún no tienes chats · 1 compartido por tu equipo →", "Aún no tienes chats · 3 compartidos por tu equipo →"],
-    ["pt", "Ainda não tem chats · 1 partilhado pela sua equipa →", "Ainda não tem chats · 3 partilhados pela sua equipa →"],
+    ["pt", "Ainda não tem chats · 1 compartilhado pela sua equipe →", "Ainda não tem chats · 3 compartilhados pela sua equipe →"],
   ])("words the count with its own participle, in %s", async (language, one, three) => {
     window.history.replaceState(null, "", `/?lang=${language}`);
     vi.resetModules();
