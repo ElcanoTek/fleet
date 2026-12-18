@@ -1,13 +1,13 @@
 # Interface languages
 
-Fleet supports English, Spanish and Portuguese. Choose **Language** on the
+Fleet supports 9 interface languages: English (`en`), Spanish (`es`), Portuguese (`pt`), German (`de`), French (`fr`), Italian (`it`), Hindi (`hi`), Bengali (`bn`), and Ukrainian (`uk`). Choose **Language** on the
 sign-in screen or in **Settings → General**. The choice reloads the current
 page, retaining its path, query parameters and fragment so every menu, cached
 label and guide uses the same language. Finish or save an open draft first.
 
-The browser resolves `?lang=en|es|pt`, then `localStorage["elcano.language"]`,
+The browser resolves `?lang=en|es|pt|de|fr|it|hi|bn|uk`, then `localStorage["elcano.language"]`,
 then the host-only `elcano_language` cookie, then its preferred language, with
-English as the fallback. Regional tags such as `es-MX` and `pt-BR` resolve to
+English as the fallback. Regional tags such as `es-MX`, `pt-BR`, `de-AT`, `fr-CA`, `hi-IN`, `bn-BD`, and `uk-UA` resolve to
 the base language. The cookie is a one-year display preference with
 `SameSite=Lax` and `Secure` on HTTPS; it is not an authentication credential.
 Denied browser storage does not prevent rendering or sign-in. The explicit
@@ -72,7 +72,7 @@ and prompt forms are translated before the user submits them.
 
 ## Client bundles
 
-A bundle may include `locales/es.json` and `locales/pt.json`, each a JSON
+A bundle may include `locales/<lang>.json` for any supported non-English language (`es`, `pt`, `de`, `fr`, `it`, `hi`, `bn`, `uk`), each a JSON
 object mapping the exact English display source to a translated string.
 These files are optional and require no manifest field or environment
 variable, so older Fleet versions can continue loading the same bundle.
@@ -114,7 +114,7 @@ categories and bundle persona labels. It checks the active bundle catalog first,
 then the engine catalog. `t` and `rich` consult only the engine catalog. Keep raw
 option values, connector IDs and user-created content outside these lookups.
 
-Add both translations to `web/src/app/lib/i18n/es.json` and `pt.json`.
+Add translations to every non-English catalog under `web/src/app/lib/i18n/` (`es.json`, `pt.json`, `de.json`, `fr.json`, `it.json`, `hi.json`, `bn.json`, `uk.json`).
 `npm run check:localizations` (also part of web lint) checks source coverage,
 catalog parity and interpolation fields. It also fails on English that reaches
 the screen without the catalog: JSX text, a string or template literal rendered
@@ -577,7 +577,7 @@ message is not half-translated; the server-display inventory never
 translates captures.
 
 Guides live under `web/src/app/help/guides/{es,pt}` alongside the English
-sources. Preserve their English section anchors and run `make sync-guides`
+sources; languages without translated guides yet (`de`, `fr`, `it`, `hi`, `bn`, `uk`) fall back cleanly to the English guide. Preserve their English section anchors and run `make sync-guides`
 after editing; see [USER-GUIDES.md](USER-GUIDES.md). Browser tests cover the
 three languages, narrow layouts, persistence, blocked storage and unchanged
 user content. Run the full web and Go gates before submitting changes.

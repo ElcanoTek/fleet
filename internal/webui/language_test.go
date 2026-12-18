@@ -14,7 +14,9 @@ import (
 
 func TestRequestLanguage(t *testing.T) {
 	for _, tc := range []struct{ query, cookie, want string }{
-		{"es-MX", "pt", "es"}, {"", "pt-BR", "pt"}, {"fr", "es", "es"},
+		{"es-MX", "pt", "es"}, {"", "pt-BR", "pt"}, {"ja", "es", "es"},
+		{"de-DE", "", "de"}, {"fr-CA", "en", "fr"}, {"", "it-IT", "it"},
+		{"hi-IN", "", "hi"}, {"bn_BD", "", "bn"}, {"uk-UA", "en", "uk"},
 		{"", "", ""}, {"-", "_", ""}, {" ", "", ""}, {"en", "es", "en"},
 	} {
 		r := httptest.NewRequest(http.MethodGet, "/?lang="+url.QueryEscape(tc.query), nil)
@@ -71,6 +73,15 @@ func TestPublicMetadataLocalizationDoesNotMutateCachedBranding(t *testing.T) {
 	}
 	if localizedPageTitle("Chat guide", "es") != "Guía del chat" || localizedPageTitle("Customer title", "pt") != "Customer title" {
 		t.Fatal("owned titles must translate without changing arbitrary titles")
+	}
+	for _, lang := range []string{"de", "fr", "it", "hi", "bn", "uk"} {
+		if localizedPageTitle("Chat guide", lang) == "Chat guide" {
+			t.Fatalf("expected localized Chat guide title for %s", lang)
+		}
+		fb := localizedBranding(Branding{LoginTitle: "Welcome aboard."}, lang)
+		if fb.LoginTitle == "Welcome aboard." {
+			t.Fatalf("expected localized fallback branding for %s", lang)
+		}
 	}
 }
 
@@ -223,7 +234,7 @@ func TestLocalizedAdminAliasesDoNotTrustRequestHosts(t *testing.T) {
 }
 
 func TestLogoutCarriesURLLanguageWithoutPreferenceCookie(t *testing.T) {
-	for _, language := range []string{"es", "pt"} {
+	for _, language := range []string{"es", "pt", "de", "fr", "it", "hi", "bn", "uk"} {
 		for _, central := range []bool{false, true} {
 			e := newTestEnv(t, withOrigin(testOrigin))
 			want := testOrigin + "/login?lang=" + language + "&manual=1"

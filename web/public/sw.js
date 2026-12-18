@@ -21,7 +21,7 @@ self.addEventListener("activate", (event) => {
 // notifications received after every tab has closed. No API response is cached.
 const LANGUAGE_CACHE = "fleet-display-language";
 const LANGUAGE_URL = "/__fleet_display_language";
-const supportedLanguage = (value) => ["en", "es", "pt"].includes(value) ? value : null;
+const supportedLanguage = (value) => ["en", "es", "pt", "de", "fr", "it", "hi", "bn", "uk"].includes(value) ? value : null;
 let displayLanguage;
 self.addEventListener("message", (event) => {
   if (event.origin !== self.location.origin) return;
@@ -73,6 +73,78 @@ const notificationPrefixes = {
     "✗ Not applied: ": "✗ Não aplicado: ",
     "✓ Done: ": "✓ Concluído: ",
     "⏸ Waiting for you: the chat did not continue on its own": "⏸ A aguardar a sua resposta: a conversa não continuou automaticamente",
+  },
+  de: {
+    "✓ Task complete: ": "✓ Aufgabe abgeschlossen: ",
+    "✗ Task failed: ": "✗ Aufgabe fehlgeschlagen: ",
+    "⚠ Blocked: ": "⚠ Blockiert: ",
+    "⚠ Budget alert: ": "⚠ Budgetwarnung: ",
+    "✎ Progress note: ": "✎ Fortschrittsnotiz: ",
+    "⏸ Waiting for your answer: ": "⏸ Warten auf Ihre Antwort: ",
+    "⚠ Approval needed: ": "⚠ Genehmigung erforderlich: ",
+    "✗ Not applied: ": "✗ Nicht angewendet: ",
+    "✓ Done: ": "✓ Erledigt: ",
+    "⏸ Waiting for you: the chat did not continue on its own": "⏸ Warten auf Sie: Der Chat wurde nicht automatisch fortgesetzt",
+  },
+  fr: {
+    "✓ Task complete: ": "✓ Tâche terminée : ",
+    "✗ Task failed: ": "✗ Échec de la tâche : ",
+    "⚠ Blocked: ": "⚠ Bloqué : ",
+    "⚠ Budget alert: ": "⚠ Alerte de budget : ",
+    "✎ Progress note: ": "✎ Note d’avancement : ",
+    "⏸ Waiting for your answer: ": "⏸ En attente de votre réponse : ",
+    "⚠ Approval needed: ": "⚠ Approbation requise : ",
+    "✗ Not applied: ": "✗ Non appliqué : ",
+    "✓ Done: ": "✓ Terminé : ",
+    "⏸ Waiting for you: the chat did not continue on its own": "⏸ En attente de votre réponse : le chat ne s’est pas poursuivi automatiquement",
+  },
+  it: {
+    "✓ Task complete: ": "✓ Attività completata: ",
+    "✗ Task failed: ": "✗ Attività non riuscita: ",
+    "⚠ Blocked: ": "⚠ Bloccata: ",
+    "⚠ Budget alert: ": "⚠ Avviso di budget: ",
+    "✎ Progress note: ": "✎ Nota di avanzamento: ",
+    "⏸ Waiting for your answer: ": "⏸ In attesa della tua risposta: ",
+    "⚠ Approval needed: ": "⚠ Approvazione richiesta: ",
+    "✗ Not applied: ": "✗ Non applicato: ",
+    "✓ Done: ": "✓ Fatto: ",
+    "⏸ Waiting for you: the chat did not continue on its own": "⏸ In attesa della tua risposta: la chat non è proseguita automaticamente",
+  },
+  hi: {
+    "✓ Task complete: ": "✓ कार्य पूर्ण: ",
+    "✗ Task failed: ": "✗ कार्य विफल: ",
+    "⚠ Blocked: ": "⚠ अवरुद्ध: ",
+    "⚠ Budget alert: ": "⚠ बजट चेतावनी: ",
+    "✎ Progress note: ": "✎ प्रगति नोट: ",
+    "⏸ Waiting for your answer: ": "⏸ आपके उत्तर की प्रतीक्षा में: ",
+    "⚠ Approval needed: ": "⚠ स्वीकृति आवश्यक: ",
+    "✗ Not applied: ": "✗ लागू नहीं किया गया: ",
+    "✓ Done: ": "✓ पूर्ण: ",
+    "⏸ Waiting for you: the chat did not continue on its own": "⏸ आपकी प्रतीक्षा में: चैट स्वतः आगे नहीं बढ़ी",
+  },
+  bn: {
+    "✓ Task complete: ": "✓ কাজ সম্পন্ন: ",
+    "✗ Task failed: ": "✗ কাজ ব্যর্থ: ",
+    "⚠ Blocked: ": "⚠ অবরুদ্ধ: ",
+    "⚠ Budget alert: ": "⚠ বাজেট সতর্কতা: ",
+    "✎ Progress note: ": "✎ অগ্রগতির নোট: ",
+    "⏸ Waiting for your answer: ": "⏸ আপনার উত্তরের অপেক্ষায়: ",
+    "⚠ Approval needed: ": "⚠ অনুমোদন প্রয়োজন: ",
+    "✗ Not applied: ": "✗ প্রয়োগ করা হয়নি: ",
+    "✓ Done: ": "✓ সম্পন্ন: ",
+    "⏸ Waiting for you: the chat did not continue on its own": "⏸ আপনার অপেক্ষায়: চ্যাট নিজে থেকে এগিয়ে যায়নি",
+  },
+  uk: {
+    "✓ Task complete: ": "✓ Завдання виконано: ",
+    "✗ Task failed: ": "✗ Помилка завдання: ",
+    "⚠ Blocked: ": "⚠ Заблоковано: ",
+    "⚠ Budget alert: ": "⚠ Попередження про бюджет: ",
+    "✎ Progress note: ": "✎ Нотатка про перебіг: ",
+    "⏸ Waiting for your answer: ": "⏸ Очікування вашої відповіді: ",
+    "⚠ Approval needed: ": "⚠ Потрібне підтвердження: ",
+    "✗ Not applied: ": "✗ Не застосовано: ",
+    "✓ Done: ": "✓ Готово: ",
+    "⏸ Waiting for you: the chat did not continue on its own": "⏸ Очікування на вас: чат не продовжився автоматично",
   },
 };
 
