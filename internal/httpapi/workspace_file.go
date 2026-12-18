@@ -594,8 +594,15 @@ func (s *Server) isParticipantWorkspaceActive(convID, ownerEmail string) bool {
 		return true
 	}
 	stash, err := s.openConversationStash(convID, false)
-	if err != nil || stash == nil {
-		return false
+	if err != nil {
+		// The stash is there but cannot be opened (no file descriptor left,
+		// its permissions): whether it holds a half-done swap cannot be told,
+		// so the owner's private files count as swapped out, as when the
+		// recovery below fails.
+		return true
+	}
+	if stash == nil {
+		return false // never stashed: nothing was swapped out
 	}
 	defer stash.Close()
 	_, activeErr := stash.Stat("active-participant")
@@ -880,7 +887,7 @@ func restoreParticipantAttachments(ws, stash *os.Root, participantEmail string) 
 // stash (or are removed when participantEmail is ""), and the owner's files
 // come back (rollbackOwnerStash). A nil stash (none exists, or it could not be
 // opened) has nowhere to keep a participant's attachments, so they stay where
-// they are and that is reported.
+// they are and an error is returned to the caller.
 func restoreParticipantWorkspaceToOwner(ws, stash *os.Root, participantEmail string) error {
 	if err := ws.RemoveAll(userSkillsRoot); err != nil {
 		return err

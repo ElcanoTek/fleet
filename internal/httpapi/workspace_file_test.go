@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
 	"io/fs"
 	"net/http"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/ElcanoTek/fleet/internal/config"
 	"github.com/ElcanoTek/fleet/internal/store"
+	"github.com/ElcanoTek/fleet/internal/tools"
 )
 
 // TestWorkspaceFile_HappyPath: a file written into the per-conversation
@@ -406,5 +408,195 @@ func TestPrivateStashDoesNotFollowALinkOutOfIt(t *testing.T) {
 	}
 	if _, err := os.Lstat(filepath.Join(wsDir, uploadsDir)); !os.IsNotExist(err) {
 		t.Fatalf("files from outside the stash reached the conversation directory: %v", err)
+	}
+}
+
+// A conversation's stash that exists but cannot be opened (here its base is
+// not searchable) may hold a half-done swap, so the owner's private files
+// count as swapped out: isParticipantWorkspaceActive answers true, as it
+// does when a recovery fails, rather than serving the conversation directory
+// as the owner's.
+func TestPrivateStashThatCannotBeOpenedCountsAsSwapped(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("directory permissions do not stop root")
+	}
+	t.Parallel()
+	attach := t.TempDir()
+	s := &Server{cfg: &config.Config{EmailAttachmentDir: attach}}
+	if s.isParticipantWorkspaceActive("conv-1", "owner@x.com") {
+		t.Fatal("a conversation that never stashed anything counts as swapped")
+	}
+	stash, err := s.openConversationStash("conv-1", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = stash.Close()
+	base := filepath.Join(attach, store.AttachmentPrivateStashDir)
+	if err := os.Chmod(base, 0o000); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(base, 0o750) })
+	if !s.isParticipantWorkspaceActive("conv-1", "owner@x.com") {
+		t.Fatal("a stash that cannot be opened counts as holding no swap")
+	}
+}
+
+// A participant swap, end to end, over an owner workspace with internal and
+// outward symbolic links and a stash base reached through a symbolic link:
+// the owner's trees leave the conversation directory and come back link for
+// link, a participant's files are kept between their turns, a crash in the
+// middle of a turn and one while the owner's files were being stashed are
+// both recovered, a participant whose account was removed during their turn
+// loses only their own stashed tree, the transfer's skill purge reaches the
+// owner's stashed copy, and removing the conversation removes its stash and
+// nothing above it. Not parallel: it sets the workspace root.
+func TestPrivateWorkspaceSwapRoundTrip(t *testing.T) {
+	wsRoot := t.TempDir()
+	t.Setenv("FLEET_WORKSPACE_ROOT", wsRoot)
+	s := memberFixture(t, "owner@x.com", "part@x.com", "other@x.com")
+	realAttach := t.TempDir()
+	attachLink := filepath.Join(t.TempDir(), "attach-link")
+	if err := os.Symlink(realAttach, attachLink); err != nil {
+		t.Fatal(err)
+	}
+	s.cfg.EmailAttachmentDir = attachLink
+	conv := &store.Conversation{ID: "conv-rt", UserEmail: "owner@x.com"}
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	ws, err := tools.EnsureConversationDir(context.Background(), conv.ID)
+	must(err)
+	_ = ws.Close()
+	wsDir := filepath.Join(wsRoot, conv.ID)
+	must(os.MkdirAll(filepath.Join(wsDir, uploadsDir, "sub"), 0o750))
+	must(os.WriteFile(filepath.Join(wsDir, uploadsDir, "a.txt"), []byte("owner-a"), 0o600))
+	must(os.WriteFile(filepath.Join(wsDir, uploadsDir, "sub", "b.txt"), []byte("owner-b"), 0o640))
+	must(os.Symlink("a.txt", filepath.Join(wsDir, uploadsDir, "rel-link")))
+	must(os.Symlink("/etc/hostname", filepath.Join(wsDir, uploadsDir, "abs-link")))
+	must(os.Symlink("sub", filepath.Join(wsDir, uploadsDir, "dir-link")))
+	must(os.MkdirAll(filepath.Join(wsDir, userSkillsRoot, "s1"), 0o750))
+	must(os.WriteFile(filepath.Join(wsDir, userSkillsRoot, "s1", "SKILL.md"), []byte("skill"), 0o644))
+	must(os.Symlink("../../"+uploadsDir+"/a.txt", filepath.Join(wsDir, userSkillsRoot, "s1", "link")))
+	ownerAtt := linkTreeSnapshot(t, filepath.Join(wsDir, uploadsDir))
+	ownerSk := linkTreeSnapshot(t, filepath.Join(wsDir, userSkillsRoot))
+	ownerBack := func(step string) {
+		t.Helper()
+		if got := linkTreeSnapshot(t, filepath.Join(wsDir, uploadsDir)); got != ownerAtt {
+			t.Fatalf("%s: the owner's attachments differ:\n%s\nwant\n%s", step, got, ownerAtt)
+		}
+		if got := linkTreeSnapshot(t, filepath.Join(wsDir, userSkillsRoot)); got != ownerSk {
+			t.Fatalf("%s: the owner's skills differ:\n%s\nwant\n%s", step, got, ownerSk)
+		}
+	}
+	stashDir, err := s.privateWorkspaceStashDir(conv.ID)
+	must(err)
+	partTree := filepath.Join(stashDir, "participants", participantDigest("part@x.com"))
+
+	// 1. A participant's turn starts: the owner's trees move to the stash whole.
+	must(s.activateTurnPrivateWorkspace(conv, "part@x.com"))
+	if _, err := os.Lstat(filepath.Join(wsDir, uploadsDir)); !os.IsNotExist(err) {
+		t.Fatalf("the owner's attachments stayed in the conversation directory: %v", err)
+	}
+	if got := linkTreeSnapshot(t, filepath.Join(stashDir, "owner", uploadsDir)); got != ownerAtt {
+		t.Fatalf("the stashed owner attachments differ:\n%s\nwant\n%s", got, ownerAtt)
+	}
+	must(os.MkdirAll(filepath.Join(wsDir, uploadsDir), 0o750))
+	must(os.WriteFile(filepath.Join(wsDir, uploadsDir, "p.txt"), []byte("part"), 0o600))
+	must(os.Symlink("p.txt", filepath.Join(wsDir, uploadsDir, "plink")))
+	must(os.MkdirAll(filepath.Join(wsDir, userSkillsRoot, "ps"), 0o750))
+	partAtt := linkTreeSnapshot(t, filepath.Join(wsDir, uploadsDir))
+
+	// 2. The turn ends: the owner's trees are back, the participant's files are
+	// kept in their stash, and no marker is left.
+	s.restoreTurnPrivateWorkspace(conv, "part@x.com")
+	ownerBack("turn end")
+	if got := linkTreeSnapshot(t, filepath.Join(partTree, uploadsDir)); got != partAtt {
+		t.Fatalf("the participant's stash differs:\n%s\nwant\n%s", got, partAtt)
+	}
+	for _, n := range []string{"owner", "active-participant", "swap-phase"} {
+		if _, err := os.Lstat(filepath.Join(stashDir, n)); !os.IsNotExist(err) {
+			t.Fatalf("%s was left in the stash: %v", n, err)
+		}
+	}
+
+	// 3. Their next turn gets their files back.
+	must(s.activateTurnPrivateWorkspace(conv, "part@x.com"))
+	if got := linkTreeSnapshot(t, filepath.Join(wsDir, uploadsDir)); got != partAtt {
+		t.Fatalf("the participant's files did not come back:\n%s\nwant\n%s", got, partAtt)
+	}
+
+	// 4. The process stops mid-turn (the in-memory state is lost, the markers
+	// stay): the next check recovers the owner's files and keeps the
+	// participant's.
+	s.clearParticipantWorkspaceActive(conv.ID)
+	if s.isParticipantWorkspaceActive(conv.ID, conv.UserEmail) {
+		t.Fatal("the recovery of an interrupted turn failed")
+	}
+	ownerBack("crash recovery")
+	if got := linkTreeSnapshot(t, filepath.Join(partTree, uploadsDir)); got != partAtt {
+		t.Fatalf("the participant's stash after recovery differs:\n%s\nwant\n%s", got, partAtt)
+	}
+
+	// 5. The process stopped while the owner's files were being stashed.
+	must(os.MkdirAll(filepath.Join(stashDir, "owner"), 0o750))
+	must(os.Rename(filepath.Join(wsDir, uploadsDir), filepath.Join(stashDir, "owner", uploadsDir)))
+	must(os.WriteFile(filepath.Join(stashDir, "swap-phase"), []byte("stashing-owner"), 0o600))
+	if s.isParticipantWorkspaceActive(conv.ID, conv.UserEmail) {
+		t.Fatal("the recovery of an interrupted stash failed")
+	}
+	ownerBack("phase recovery")
+
+	// 6. Another participant's turn leaves their files in their own tree; then
+	// part@x.com's account is removed during their turn: their tree goes, and
+	// the other participant's and the owner's files stay.
+	must(s.activateTurnPrivateWorkspace(conv, "other@x.com"))
+	must(os.MkdirAll(filepath.Join(wsDir, uploadsDir), 0o750))
+	must(os.WriteFile(filepath.Join(wsDir, uploadsDir, "o.txt"), []byte("other"), 0o600))
+	s.restoreTurnPrivateWorkspace(conv, "other@x.com")
+	otherTree := filepath.Join(stashDir, "participants", participantDigest("other@x.com"))
+	otherBefore := linkTreeSnapshot(t, otherTree)
+	must(s.activateTurnPrivateWorkspace(conv, "part@x.com"))
+	s.markParticipantWorkspacePurged(conv.ID, "part@x.com")
+	s.restoreTurnPrivateWorkspace(conv, "part@x.com")
+	if _, err := os.Lstat(partTree); !os.IsNotExist(err) {
+		t.Fatalf("the removed account's stash tree was kept: %v", err)
+	}
+	if got := linkTreeSnapshot(t, otherTree); got != otherBefore {
+		t.Fatalf("another participant's stash changed:\n%s\nwant\n%s", got, otherBefore)
+	}
+	ownerBack("purge")
+
+	// 7. The transfer's skill purge reaches the owner's copy in the stash.
+	must(s.activateTurnPrivateWorkspace(conv, "part@x.com"))
+	must(s.purgeOwnerSkills(context.Background(), conv.ID))
+	if _, err := os.Lstat(filepath.Join(stashDir, "owner", userSkillsRoot)); !os.IsNotExist(err) {
+		t.Fatalf("the owner's stashed skills were kept: %v", err)
+	}
+	s.restoreTurnPrivateWorkspace(conv, "part@x.com")
+	if got := linkTreeSnapshot(t, filepath.Join(wsDir, uploadsDir)); got != ownerAtt {
+		t.Fatalf("the owner's attachments after the skill purge differ:\n%s\nwant\n%s", got, ownerAtt)
+	}
+
+	// 8. Removing the conversation removes its stash; the stash base, the link
+	// to it and the directory it points at stay. What the stash made is not
+	// open to other users.
+	base := filepath.Join(realAttach, store.AttachmentPrivateStashDir)
+	fi, err := os.Stat(base)
+	must(err)
+	if fi.Mode().Perm()&0o007 != 0 {
+		t.Errorf("the stash base is open to other users: %v", fi.Mode())
+	}
+	s.removeConversationPrivateStash(conv.ID)
+	if _, err := os.Lstat(stashDir); !os.IsNotExist(err) {
+		t.Fatalf("the conversation's stash was kept: %v", err)
+	}
+	if fi, err := os.Lstat(attachLink); err != nil || fi.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("the link to the attachment directory changed: %v %v", fi, err)
+	}
+	if _, err := os.Stat(base); err != nil {
+		t.Fatalf("the stash base was removed: %v", err)
 	}
 }
