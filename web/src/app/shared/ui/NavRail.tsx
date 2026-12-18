@@ -429,7 +429,7 @@ export function NavRail({
   // [data-tip] item the pointer or the keyboard is on. It is decoration: every
   // item also has a name a screen reader announces.
   const bodyRef = useRef<HTMLDivElement | null>(null);
-  const [tip, setTip] = useState<{ text: string; top: number; left: number } | null>(null);
+  const [tip, setTip] = useState<{ text: string; top: number; left?: number; right?: number } | null>(null);
   useEffect(() => {
     const body = bodyRef.current;
     if (!body || !collapsed) return;
@@ -440,7 +440,12 @@ export function NavRail({
       // no pointer to move away the label would stay.
       if (e.type === "focusin" && !el.matches(":focus-visible")) return;
       const r = el.getBoundingClientRect();
-      setTip({ text: el.getAttribute("data-tip") ?? "", top: Math.round(r.top + r.height / 2), left: Math.round(r.right + 8) });
+      const rtl = typeof document !== "undefined" && document.documentElement.dir === "rtl";
+      setTip({
+        text: el.getAttribute("data-tip") ?? "",
+        top: Math.round(r.top + r.height / 2),
+        ...(rtl ? { right: Math.round(window.innerWidth - r.left + 8) } : { left: Math.round(r.right + 8) }),
+      });
     };
     const hide = () => setTip(null);
     body.addEventListener("pointerover", show);
@@ -709,7 +714,11 @@ export function NavRail({
       </aside>
       {tip && tip.text && typeof document !== "undefined"
         ? createPortal(
-            <span aria-hidden="true" className="rail-tip" style={{ top: tip.top, left: tip.left }}>
+            <span
+              aria-hidden="true"
+              className="rail-tip"
+              style={{ top: tip.top, ...(tip.right !== undefined ? { right: tip.right } : { left: tip.left }) }}
+            >
               {tip.text}
             </span>,
             document.body,
