@@ -29,6 +29,7 @@ import (
 	"time"
 
 	"github.com/ElcanoTek/fleet/internal/agentcore"
+	"github.com/ElcanoTek/fleet/internal/connstatus"
 	"github.com/ElcanoTek/fleet/internal/logging"
 	"github.com/ElcanoTek/fleet/internal/mcp"
 	"github.com/ElcanoTek/fleet/internal/mcpoauth"
@@ -64,7 +65,7 @@ type TokenStore interface {
 	LoadServerSecrets(ctx context.Context, server *store.RemoteMCPServer) (clientSecret, registrationToken string, err error)
 	GetRemoteMCPAPIKey(ctx context.Context, server *store.RemoteMCPServer) (string, error)
 	SetRemoteMCPAPIKey(ctx context.Context, userEmail, id, apiKey string) error
-	SetRemoteMCPStatus(ctx context.Context, userEmail, id, status, detail string) error
+	SetRemoteMCPStatus(ctx context.Context, userEmail, id, status string, detail connstatus.Detail) error
 	// Seats (#988).
 	SetRemoteMCPDefaultSeat(ctx context.Context, userEmail, id string) error
 	RenameRemoteMCPAccount(ctx context.Context, userEmail, id, label string) error

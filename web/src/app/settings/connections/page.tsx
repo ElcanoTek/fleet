@@ -90,6 +90,8 @@ type RemoteServer = {
   url: string;
   transport: string;
   status: string;
+  // Why a seat needs its user again, in the server's English; the row shows
+  // it through localizeError.
   status_detail?: string;
   // oauth | open | api_key — drives the row's connect affordance (OAuth
   // servers get Connect/Reconnect; api_key servers get Update key; open
@@ -2836,8 +2838,11 @@ function ConnectionsPageInner() {
                           }
                         >
                           {s.status_detail ? (
+                            // Why the seat needs its user again, recorded by
+                            // the server in English (internal/connstatus):
+                            // shown in the interface language.
                             <span className="text-[0.72rem] text-[var(--color-warning)] [overflow-wrap:anywhere]">
-                              {s.status_detail}
+                              {localizeError(s.status_detail)}
                             </span>
                           ) : null}
                         </ConnRow>

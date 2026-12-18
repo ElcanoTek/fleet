@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/ElcanoTek/fleet/internal/agent"
+	"github.com/ElcanoTek/fleet/internal/connstatus"
 	"github.com/ElcanoTek/fleet/internal/remotemcp"
 	"github.com/ElcanoTek/fleet/internal/secretbox"
 	"github.com/ElcanoTek/fleet/internal/store"
@@ -176,7 +177,7 @@ func TestConversationMCPServersGETListsRemoteServer(t *testing.T) {
 	srv, st, row, user := remoteMCPFixture(t)
 	ctx := context.Background()
 
-	if err := st.SetRemoteMCPStatus(ctx, user, row.ID, store.RemoteMCPStatusConnected, ""); err != nil {
+	if err := st.SetRemoteMCPStatus(ctx, user, row.ID, store.RemoteMCPStatusConnected, connstatus.Detail{}); err != nil {
 		t.Fatalf("SetRemoteMCPStatus: %v", err)
 	}
 	conv, err := st.CreateConversation(ctx, user, "t", "victoria", "", false)
@@ -235,7 +236,7 @@ func TestCreateConversationSeedsConnectedRemoteMCPServer(t *testing.T) {
 	}
 	ctx := context.Background()
 
-	if err := st.SetRemoteMCPStatus(ctx, user, row.ID, store.RemoteMCPStatusConnected, ""); err != nil {
+	if err := st.SetRemoteMCPStatus(ctx, user, row.ID, store.RemoteMCPStatusConnected, connstatus.Detail{}); err != nil {
 		t.Fatalf("SetRemoteMCPStatus: %v", err)
 	}
 

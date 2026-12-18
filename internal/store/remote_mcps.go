@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/ElcanoTek/fleet/internal/connstatus"
 	"github.com/ElcanoTek/fleet/internal/secretbox"
 )
 
@@ -297,17 +298,18 @@ func (s *Store) CreateRemoteMCPServer(ctx context.Context, in RemoteMCPServerInp
 	// is_default is decided in the same statement that inserts the row: the
 	// seat is the default iff no other seat of this name already holds it. The
 	// partial unique index makes a concurrent double-insert fail loudly rather
-	// than yield two defaults.
+	// than yield two defaults. status_detail is left to its default, the empty
+	// string: only setRemoteMCPStatus writes a reason into it.
 	err = s.withAccountRow(ctx, email, func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, `
 		INSERT INTO remote_mcp_servers (
-			id, user_email, name, url, resource, transport, status, status_detail,
+			id, user_email, name, url, resource, transport, status,
 			issuer, authorization_endpoint, token_endpoint, registration_endpoint, revocation_endpoint,
 			scopes, auth_methods, client_id, client_secret_enc, registration_access_token_enc,
 			auth_kind, api_key_header, api_key_query, api_key_prefix, api_key_enc,
 			account, is_default, custom_tools,
 			created_at, updated_at)
-		VALUES ($1,$2,$3,$4,$23,$5,$6,'',$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$24,$20,
+		VALUES ($1,$2,$3,$4,$23,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$24,$20,
 			$22,
 			NOT EXISTS (SELECT 1 FROM remote_mcp_servers d WHERE d.user_email = $2 AND d.name = $3 AND d.is_default),
 			$25::jsonb,
@@ -577,13 +579,30 @@ func (s *Store) RenameRemoteMCPAccount(ctx context.Context, userEmail, id, label
 	return nil
 }
 
-// SetRemoteMCPStatus updates the connection status + a non-secret detail string.
-func (s *Store) SetRemoteMCPStatus(ctx context.Context, userEmail, id, status, detail string) error {
-	_, err := s.db.ExecContext(ctx,
-		`UPDATE remote_mcp_servers SET status = $3, status_detail = $4, updated_at = $5 WHERE user_email = $1 AND id = $2`,
-		normalizeEmail(userEmail), id, status, detail, time.Now().Unix())
+// SetRemoteMCPStatus updates the connection status + a non-secret detail,
+// which Settings → Connections shows translated (internal/connstatus).
+func (s *Store) SetRemoteMCPStatus(ctx context.Context, userEmail, id, status string, detail connstatus.Detail) error {
+	_, err := setRemoteMCPStatus(ctx, s.db, userEmail, id, status, detail, time.Now().Unix())
 	return err
 }
+
+// setRemoteMCPStatus is the one statement that writes a reason into
+// remote_mcp_servers.status_detail, on the pool or in a transaction. It
+// takes a connstatus.Detail, never a plain string, so each reason a row
+// records is one the browser's message inventory holds and Settings →
+// Connections shows in the interface language. Every other statement sets
+// the column to the empty string or is a reviewed read, and a new row takes
+// the column's default (the empty string): TestConnectionStatusDetailWrites
+// (scripts) fails on any other mention of it.
+func setRemoteMCPStatus(ctx context.Context, db execer, userEmail, id, status string, detail connstatus.Detail, now int64) (sql.Result, error) {
+	return db.ExecContext(ctx,
+		`UPDATE remote_mcp_servers SET status = $3, status_detail = $4, updated_at = $5 WHERE user_email = $1 AND id = $2`,
+		normalizeEmail(userEmail), id, status, detail.String(), now)
+}
+
+// reauthDetailSignedOut is the status_detail of a connection its user signed
+// out of (ClearOAuthTokens).
+var reauthDetailSignedOut = connstatus.Detailf("signed out — reconnect to use")
 
 // LoadServerSecrets reads + decrypts the client secret and registration token
 // for a server (host-side use only; never returned to a browser).
@@ -702,10 +721,7 @@ func (s *Store) ClearOAuthTokens(ctx context.Context, userEmail, id string) erro
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	res, err := tx.ExecContext(ctx,
-		`UPDATE remote_mcp_servers SET status = $3, status_detail = $4, updated_at = $5
-		 WHERE id = $1 AND user_email = $2`,
-		id, email, RemoteMCPStatusNeedsReauth, "signed out — reconnect to use", now)
+	res, err := setRemoteMCPStatus(ctx, tx, email, id, RemoteMCPStatusNeedsReauth, reauthDetailSignedOut, now)
 	if err != nil {
 		return err
 	}
@@ -756,7 +772,7 @@ type RefreshResult struct {
 	// ReauthDetail is the user-facing reason shown in the connections UI when
 	// NeedReauth is set. Empty falls back to the generic expiry wording, so a
 	// caller that doesn't classify keeps the previous behavior.
-	ReauthDetail string
+	ReauthDetail connstatus.Detail
 }
 
 // RefreshFunc performs the network token refresh for the given current tokens.
@@ -766,10 +782,14 @@ type RefreshResult struct {
 // for transient failures (the transaction rolls back).
 type RefreshFunc func(ctx context.Context, current RemoteMCPTokens) (RefreshResult, error)
 
-// ReauthDetailNoRefreshToken is the status_detail written when a login's
+// reauthDetailNoRefreshToken is the status_detail written when a login's
 // access token expired and the authorization server never issued a refresh
 // token to renew it with. Static text: never the server's own words.
-const ReauthDetailNoRefreshToken = "the login expired and the authorization server issued no refresh token — reconnect to use"
+var reauthDetailNoRefreshToken = connstatus.Detailf("the login expired and the authorization server issued no refresh token — reconnect to use")
+
+// reauthDetailExpired is the status_detail of a terminal refresh failure
+// whose RefreshFunc named no cause of its own.
+var reauthDetailExpired = connstatus.Detailf("authorization expired — reconnect required")
 
 // EnsureFreshToken returns a valid access token for server, refreshing if the
 // stored one expires within marginSeconds. It serializes concurrent callers for
@@ -837,9 +857,7 @@ func (s *Store) EnsureFreshToken(ctx context.Context, server *RemoteMCPServer, m
 		// (#1006). Same commit discipline as the terminal branch below so the
 		// status sticks; the failure counter is untouched because no refresh
 		// was attempted.
-		if _, err := tx.ExecContext(ctx,
-			`UPDATE remote_mcp_servers SET status = $2, status_detail = $3, updated_at = $4 WHERE id = $1`,
-			server.ID, RemoteMCPStatusNeedsReauth, ReauthDetailNoRefreshToken, now); err != nil {
+		if _, err := setRemoteMCPStatus(ctx, tx, email, server.ID, RemoteMCPStatusNeedsReauth, reauthDetailNoRefreshToken, now); err != nil {
 			return "", err
 		}
 		committed = true
@@ -857,16 +875,14 @@ func (s *Store) EnsureFreshToken(ctx context.Context, server *RemoteMCPServer, m
 		// Terminal: mark needs_reauth + bump the failure counter, then COMMIT so
 		// the status sticks. Return the sentinel for graceful degradation.
 		detail := res.ReauthDetail
-		if detail == "" {
-			detail = "authorization expired — reconnect required"
+		if detail.IsZero() {
+			detail = reauthDetailExpired
 		}
 		if _, err := tx.ExecContext(ctx,
 			`UPDATE remote_mcp_oauth SET failed_refresh_count = failed_refresh_count + 1 WHERE server_id = $1`, server.ID); err != nil {
 			return "", err
 		}
-		if _, err := tx.ExecContext(ctx,
-			`UPDATE remote_mcp_servers SET status = $2, status_detail = $3, updated_at = $4 WHERE id = $1`,
-			server.ID, RemoteMCPStatusNeedsReauth, detail, now); err != nil {
+		if _, err := setRemoteMCPStatus(ctx, tx, email, server.ID, RemoteMCPStatusNeedsReauth, detail, now); err != nil {
 			return "", err
 		}
 		committed = true

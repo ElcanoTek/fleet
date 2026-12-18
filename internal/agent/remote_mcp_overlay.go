@@ -14,6 +14,7 @@ import (
 	"unicode"
 
 	"github.com/ElcanoTek/fleet/internal/agentcore"
+	"github.com/ElcanoTek/fleet/internal/connstatus"
 	"github.com/ElcanoTek/fleet/internal/logging"
 	"github.com/ElcanoTek/fleet/internal/mcp"
 	"github.com/ElcanoTek/fleet/internal/mcpbroker"
@@ -145,7 +146,7 @@ var remoteMCPMountTimeout = 60 * time.Second
 // because it is the owner's token that died — the same row the refresh path
 // already marks on invalid_grant.
 type RemoteMCPStatusMarker interface {
-	MarkRemoteMCPUnauthorized(ctx context.Context, ownerEmail, serverID, detail string) error
+	MarkRemoteMCPUnauthorized(ctx context.Context, ownerEmail, serverID string, detail connstatus.Detail) error
 }
 
 // RemoteMCPOverlayResolver is an optional extension of RemoteMCPResolver that
@@ -630,7 +631,7 @@ func recordRefusedMount(ctx context.Context, resolver RemoteMCPResolver, email, 
 	if owner == "" {
 		owner = email
 	}
-	detail := fmt.Sprintf("the server rejected the stored credential (HTTP %d) — reconnect, or update the key, to use", hs.StatusCode)
+	detail := connstatus.Detailf("the server rejected the stored credential (HTTP %d) — reconnect, or update the key, to use", hs.StatusCode)
 	if merr := marker.MarkRemoteMCPUnauthorized(ctx, owner, conn.ID, detail); merr != nil {
 		logging.From(ctx).Error("remote-mcp: could not record the credential rejection", "reg_name", regName, "err", merr)
 	}

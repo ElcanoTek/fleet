@@ -12,6 +12,7 @@ import (
 	"github.com/ElcanoTek/fleet/internal/agent"
 	"github.com/ElcanoTek/fleet/internal/agentcore"
 	"github.com/ElcanoTek/fleet/internal/clientconfig"
+	"github.com/ElcanoTek/fleet/internal/connstatus"
 	"github.com/ElcanoTek/fleet/internal/pgtext"
 	"github.com/ElcanoTek/fleet/internal/remotemcp"
 	"github.com/ElcanoTek/fleet/internal/store"
@@ -148,10 +149,10 @@ func (m *memRemoteMCPStore) SetRemoteMCPAPIKey(_ context.Context, _, id, apiKey 
 	m.apiKeys[id] = apiKey
 	return nil
 }
-func (m *memRemoteMCPStore) SetRemoteMCPStatus(_ context.Context, _, id, status, detail string) error {
+func (m *memRemoteMCPStore) SetRemoteMCPStatus(_ context.Context, _, id, status string, detail connstatus.Detail) error {
 	if r, ok := m.servers[id]; ok {
 		r.Status = status
-		r.StatusDetail = detail
+		r.StatusDetail = detail.String()
 	}
 	return nil
 }

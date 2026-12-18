@@ -17,6 +17,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/ElcanoTek/fleet/internal/agentcore"
+	"github.com/ElcanoTek/fleet/internal/connstatus"
 	"github.com/ElcanoTek/fleet/internal/mcp"
 	"github.com/ElcanoTek/fleet/internal/mcpbroker"
 )
@@ -85,8 +86,8 @@ func (f *fakeResolver) MCPDataPlaneHTTPClient() *http.Client {
 
 // MarkRemoteMCPUnauthorized records the call as "owner|serverID|detail" so
 // tests can assert who was marked and why.
-func (f *fakeResolver) MarkRemoteMCPUnauthorized(_ context.Context, owner, id, detail string) error {
-	f.marked = append(f.marked, owner+"|"+id+"|"+detail)
+func (f *fakeResolver) MarkRemoteMCPUnauthorized(_ context.Context, owner, id string, detail connstatus.Detail) error {
+	f.marked = append(f.marked, owner+"|"+id+"|"+detail.String())
 	return nil
 }
 

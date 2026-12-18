@@ -3,6 +3,8 @@ package mcpoauth
 import (
 	"errors"
 	"fmt"
+
+	"github.com/ElcanoTek/fleet/internal/connstatus"
 )
 
 // OAuthError is a parsed RFC 6749 §5.2 token-endpoint error response. The
@@ -83,17 +85,18 @@ func IsTerminalRefreshError(err error) bool {
 // marked needs-reauth. It is shown in the connections UI, so it names the cause
 // rather than assuming expiry. Never includes the AS's error_description, which
 // is attacker-influenced free text from a user-supplied server.
-func ReauthDetail(err error) string {
+// Settings → Connections shows it in the interface language (internal/connstatus).
+func ReauthDetail(err error) connstatus.Detail {
 	var oe *OAuthError
 	if !errors.As(err, &oe) {
-		return "authorization expired — reconnect required"
+		return connstatus.Detailf("authorization expired — reconnect required")
 	}
 	switch oe.Code {
 	case "invalid_client", "incorrect_client_credentials":
-		return "the authorization server no longer recognizes this client — reconnect required"
+		return connstatus.Detailf("the authorization server no longer recognizes this client — reconnect required")
 	case "unauthorized_client":
-		return "this client is not permitted to refresh access — reconnect required"
+		return connstatus.Detailf("this client is not permitted to refresh access — reconnect required")
 	default:
-		return "authorization expired — reconnect required"
+		return connstatus.Detailf("authorization expired — reconnect required")
 	}
 }

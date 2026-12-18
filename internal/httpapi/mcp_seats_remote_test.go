@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ElcanoTek/fleet/internal/connstatus"
 	"github.com/ElcanoTek/fleet/internal/store"
 )
 
@@ -30,7 +31,7 @@ func TestConversationMCPServersSeats(t *testing.T) {
 		t.Fatalf("create work seat: %v", err)
 	}
 	for _, id := range []string{row.ID, work.ID} {
-		if err := st.SetRemoteMCPStatus(ctx, user, id, store.RemoteMCPStatusConnected, ""); err != nil {
+		if err := st.SetRemoteMCPStatus(ctx, user, id, store.RemoteMCPStatusConnected, connstatus.Detail{}); err != nil {
 			t.Fatalf("SetRemoteMCPStatus: %v", err)
 		}
 	}

@@ -100,6 +100,19 @@ func TestBackendErrorCatalog(t *testing.T) {
 	for _, source := range verbatimSources {
 		collectVerbatimSource(t, &packages, source, messages)
 	}
+	// Why a hosted connection needs its user again (status_detail), which
+	// Settings → Connections shows translated: every connstatus.Detailf, the
+	// only way to word one (check_connection_status_test.go).
+	details, problems := connectionStatusDetails(t, &packages, connectionStatusRoots)
+	for _, problem := range problems {
+		t.Error(problem)
+	}
+	if len(details) < minConnectionStatusDetails {
+		t.Fatalf("only %d connection status details found, want at least %d: inspect connectionStatusDetails", len(details), minConnectionStatusDetails)
+	}
+	for detail := range details {
+		messages[detail] = true
+	}
 	// The chat-schedule store's refusals ("invalid chat schedule: patrol
 	// cadence must be …") reach the browser as they are: writeScheduleError
 	// answers ErrInvalidChatSchedule with err.Error(). So do the persona

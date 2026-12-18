@@ -123,8 +123,8 @@ func TestTokenRequest2xxErrorBodyIsOAuthError(t *testing.T) {
 	if !IsTerminalRefreshError(err) {
 		t.Error("a dead GitHub refresh token must be terminal")
 	}
-	if ReauthDetail(err) != "authorization expired — reconnect required" {
-		t.Errorf("ReauthDetail = %q", ReauthDetail(err))
+	if got := ReauthDetail(err).String(); got != "authorization expired — reconnect required" {
+		t.Errorf("ReauthDetail = %q", got)
 	}
 
 	body = `{"error":"incorrect_client_credentials","error_description":"The client_id and/or client_secret passed are incorrect."}`
@@ -132,8 +132,8 @@ func TestTokenRequest2xxErrorBodyIsOAuthError(t *testing.T) {
 	if !errors.As(err, &oe) || oe.Code != "incorrect_client_credentials" {
 		t.Fatalf("exchange err = %v, want OAuthError incorrect_client_credentials", err)
 	}
-	if !strings.Contains(ReauthDetail(err), "no longer recognizes this client") {
-		t.Errorf("ReauthDetail = %q, want the client-credentials wording", ReauthDetail(err))
+	if got := ReauthDetail(err).String(); !strings.Contains(got, "no longer recognizes this client") {
+		t.Errorf("ReauthDetail = %q, want the client-credentials wording", got)
 	}
 
 	// A 200 with neither a token nor an error keeps the plain diagnostic.
@@ -405,7 +405,7 @@ func TestReauthDetailNamesCauseAndNeverEchoesServerText(t *testing.T) {
 		{"unauthorized_client", "not permitted to refresh"},
 		{"invalid_grant", "authorization expired"},
 	} {
-		got := ReauthDetail(&OAuthError{Code: tc.code, Description: injected, HTTPStatus: 400})
+		got := ReauthDetail(&OAuthError{Code: tc.code, Description: injected, HTTPStatus: 400}).String()
 		if !strings.Contains(got, tc.wantPart) {
 			t.Errorf("ReauthDetail(%q) = %q, want it to mention %q", tc.code, got, tc.wantPart)
 		}
@@ -413,7 +413,7 @@ func TestReauthDetailNamesCauseAndNeverEchoesServerText(t *testing.T) {
 			t.Errorf("ReauthDetail(%q) echoed the server's error_description: %q", tc.code, got)
 		}
 	}
-	if got := ReauthDetail(errors.New("boom")); got != "authorization expired — reconnect required" {
+	if got := ReauthDetail(errors.New("boom")).String(); got != "authorization expired — reconnect required" {
 		t.Errorf("non-OAuth error detail = %q, want the generic fallback", got)
 	}
 }
