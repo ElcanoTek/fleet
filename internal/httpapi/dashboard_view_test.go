@@ -71,8 +71,11 @@ func TestDashboardBoardIsListed(t *testing.T) {
 	for i := range many {
 		many[i] = dashboardBoardPanel{Title: "P", CardID: fmt.Sprintf("c%d", i)}
 	}
-	if out := appendDashboardViewBlock("", chatViewDashboard, many); !strings.Contains(out, "…and 3 more panel(s).") {
+	if out := appendDashboardViewBlock("", chatViewDashboard, many); !strings.Contains(out, "…and 3 more panels.") {
 		t.Errorf("an oversized board is not bounded:\n%s", out)
+	}
+	if out := appendDashboardViewBlock("", chatViewDashboard, many[:maxDashboardBoardPanels+1]); !strings.Contains(out, "…and 1 more panel.") {
+		t.Errorf("one panel over the bound: the words must agree with 1:\n%s", out)
 	}
 }
 

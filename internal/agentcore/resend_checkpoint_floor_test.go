@@ -309,7 +309,7 @@ func TestRun_ResendCheckpoint_SmallPrefixKeepsThePlainBudget(t *testing.T) {
 	if len(lines) != len(want) {
 		t.Fatalf("checkpoint breadcrumbs = %d, want %d", len(lines), len(want))
 	}
-	first := fmt.Sprintf("[context_checkpoint] resent prompt %d tokens reached FLEET_CONTEXT_RESEND_BUDGET_TOKENS; the tool loop paused after %d step(s) so the history can be compacted before the next call (checkpoint 1)", sr.sizes[want[0]-1], want[0])
+	first := fmt.Sprintf("[context_checkpoint] resent prompt %d tokens reached FLEET_CONTEXT_RESEND_BUDGET_TOKENS; the tool loop paused after %d steps so the history can be compacted before the next call (checkpoint 1)", sr.sizes[want[0]-1], want[0])
 	if lines[0] != first {
 		t.Errorf("checkpoint breadcrumb changed:\n got  %q\n want %q", lines[0], first)
 	}

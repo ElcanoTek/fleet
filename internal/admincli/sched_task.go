@@ -18,6 +18,7 @@ import (
 	"github.com/ElcanoTek/fleet/internal/cron"
 	"github.com/ElcanoTek/fleet/internal/cronzone"
 	"github.com/ElcanoTek/fleet/internal/pgtext"
+	"github.com/ElcanoTek/fleet/internal/plural"
 	"github.com/ElcanoTek/fleet/internal/sched/db"
 	"github.com/ElcanoTek/fleet/internal/sched/models"
 	"github.com/ElcanoTek/fleet/internal/sched/storage"
@@ -161,7 +162,7 @@ func listTasks(st taskListStore, w, errW io.Writer, status string, limit int, as
 		return err
 	}
 	if total > len(tasks) {
-		fmt.Fprintf(errW, "showing %d of %d task(s); raise --limit or add --status to narrow\n", len(tasks), total)
+		fmt.Fprintf(errW, "showing %d of %s; raise --limit or add --status to narrow\n", len(tasks), plural.Count(total, "task", "tasks"))
 	}
 	return nil
 }
@@ -371,7 +372,7 @@ func schedTaskTag(argv []string) int {
 	if err != nil {
 		return errf(5, "update tags: %v", err)
 	}
-	fmt.Fprintf(os.Stderr, "task %s now has %d tag(s): %s\n", updated.ID, len(updated.Tags), strings.Join(updated.Tags, ", "))
+	fmt.Fprintf(os.Stderr, "task %s now has %s: %s\n", updated.ID, plural.Count(len(updated.Tags), "tag", "tags"), strings.Join(updated.Tags, ", "))
 	return 0
 }
 
@@ -526,7 +527,7 @@ func setTaskOwnerWithOptions(ctx context.Context, st taskOwnerStore, w io.Writer
 		}
 		return errf(5, "set owner: %v", err)
 	}
-	fmt.Fprintf(w, "task %s is now owned by %s (%d row(s) of its chain updated)\n", taskID, owner.Username, len(updated))
+	fmt.Fprintf(w, "task %s is now owned by %s (%s of its chain updated)\n", taskID, owner.Username, plural.Count(len(updated), "row", "rows"))
 	return 0
 }
 
@@ -661,7 +662,7 @@ func schedTaskSetCredentials(argv []string) int {
 	if *doClear {
 		fmt.Fprintf(os.Stderr, "cleared credential allowlist on task %s (now inherits global)\n", updated.ID)
 	} else {
-		fmt.Fprintf(os.Stderr, "set credential allowlist on task %s (%d permitted pair(s))\n", updated.ID, len(updated.CredentialAllowlist))
+		fmt.Fprintf(os.Stderr, "set credential allowlist on task %s (%s)\n", updated.ID, plural.Count(len(updated.CredentialAllowlist), "permitted pair", "permitted pairs"))
 	}
 	return 0
 }
@@ -708,7 +709,7 @@ func schedTaskSetModel(argv []string) int {
 			fmt.Print(formatSetModelDryRun(t, *model, fallbackArg))
 			n++
 		}
-		fmt.Fprintf(os.Stderr, "dry-run: %d scheduled task(s) would be re-assigned\n", n)
+		fmt.Fprintf(os.Stderr, "dry-run: %s would be re-assigned\n", plural.Count(n, "scheduled task", "scheduled tasks"))
 		return 0
 	}
 
@@ -720,7 +721,7 @@ func schedTaskSetModel(argv []string) int {
 	if err != nil {
 		return errf(5, "re-assign model: %v", err)
 	}
-	fmt.Fprintf(os.Stderr, "re-assigned model on %d scheduled task(s)\n", updated)
+	fmt.Fprintf(os.Stderr, "re-assigned model on %s\n", plural.Count(updated, "scheduled task", "scheduled tasks"))
 	return 0
 }
 
@@ -798,7 +799,7 @@ func schedTaskExport(argv []string) int {
 	if err != nil {
 		return errf(5, "export: %v", err)
 	}
-	fmt.Fprintf(os.Stderr, "exported %d scheduled task(s)\n", n)
+	fmt.Fprintf(os.Stderr, "exported %s\n", plural.Count(n, "scheduled task", "scheduled tasks"))
 	return 0
 }
 
@@ -820,7 +821,7 @@ func schedTaskImport(argv []string) int {
 	if err != nil {
 		return errf(5, "import: %v", err)
 	}
-	fmt.Fprintf(os.Stderr, "imported %d scheduled task(s)\n", n)
+	fmt.Fprintf(os.Stderr, "imported %s\n", plural.Count(n, "scheduled task", "scheduled tasks"))
 	return 0
 }
 

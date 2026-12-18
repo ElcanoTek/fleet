@@ -11,6 +11,7 @@ import (
 
 	"charm.land/fantasy"
 
+	"github.com/ElcanoTek/fleet/internal/plural"
 	"github.com/ElcanoTek/fleet/internal/sandbox"
 )
 
@@ -181,7 +182,7 @@ func runEditFile(ctx context.Context, sb *sandbox.Sandbox, params EditFileParams
 	if err != nil {
 		return "", fileOpError("edit", err)
 	}
-	out := fmt.Sprintf("Successfully replaced %d occurrence(s) in %s", res.ReplacedCount, validPath)
+	out := fmt.Sprintf("Successfully replaced %s in %s", plural.Count(res.ReplacedCount, "occurrence", "occurrences"), validPath)
 	if res.DiffNote == "" {
 		out += fmt.Sprintf(" (+%d/-%d lines)", res.Added, res.Removed)
 	}

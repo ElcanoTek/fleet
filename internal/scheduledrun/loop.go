@@ -11,6 +11,7 @@ import (
 
 	"github.com/ElcanoTek/fleet/internal/agentcore"
 	"github.com/ElcanoTek/fleet/internal/logging"
+	"github.com/ElcanoTek/fleet/internal/plural"
 	"github.com/ElcanoTek/fleet/internal/sandbox"
 	"github.com/ElcanoTek/fleet/internal/sched/models"
 	"github.com/ElcanoTek/fleet/internal/scorers"
@@ -101,11 +102,11 @@ func runLoop(
 		// (mirrors the per-run ceiling, applied across runs).
 		if !deadline.IsZero() && now().After(deadline) {
 			stopped(i, "time_budget_exceeded")
-			return lastSession, fmt.Errorf("loop time budget (%ds) exceeded after %d iteration(s)", lc.TimeBudgetSeconds, i-1)
+			return lastSession, fmt.Errorf("loop time budget (%ds) exceeded after %s", lc.TimeBudgetSeconds, plural.Count(i-1, "iteration", "iterations"))
 		}
 		if lc.MaxCostUSD > 0 && accumCost >= lc.MaxCostUSD {
 			stopped(i, "cost_ceiling_exceeded")
-			return lastSession, fmt.Errorf("loop cost ceiling (%.4f credits) reached after %d iteration(s) (%.4f credits accrued)", lc.MaxCostUSD, i-1, accumCost)
+			return lastSession, fmt.Errorf("loop cost ceiling (%.4f credits) reached after %s (%.4f credits accrued)", lc.MaxCostUSD, plural.Count(i-1, "iteration", "iterations"), accumCost)
 		}
 
 		it := &models.TaskIteration{
@@ -148,7 +149,7 @@ func runLoop(
 		priorOutput = scorers.LastAssistantMessage(session)
 		logging.From(ctx).Warn("scheduled loop task: iteration did not pass; retrying", "task_id", taskID, "iteration", i, "max_iter", maxIter, "result", result)
 	}
-	return lastSession, fmt.Errorf("loop exhausted %d iteration(s) without passing exit condition %q", maxIter, lc.ExitCondition)
+	return lastSession, fmt.Errorf("loop exhausted %s without passing exit condition %q", plural.Count(maxIter, "iteration", "iterations"), lc.ExitCondition)
 }
 
 // recordIteration upserts a telemetry row best-effort. It uses a cancel-detached

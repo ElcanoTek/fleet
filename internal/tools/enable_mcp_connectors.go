@@ -65,10 +65,10 @@ func enableMCPConnectorsHandlerFromContext(ctx context.Context) EnableMCPConnect
 const enableMCPConnectorsDescription = `Enable one or more connected Optional MCP connectors for THIS conversation so their tools become available.
 
 Check the "Available Optional MCP Connectors (not currently enabled)" section in your system prompt before searching for tools or attempting bash/python workarounds. When a user's request requires an optional MCP connector listed there:
-1. Call enable_mcp_connectors with the connector name(s) and a clear one-sentence reason.
+1. Call enable_mcp_connectors with the name of each connector you need and a clear one-sentence reason.
 2. Only request connectors that are listed as available/connected.
-3. If auto-approve is enabled for this conversation, the connector(s) are enabled immediately and your turn automatically resumes with their tools mounted (unless the conversation's hourly auto-resume cap or input queue limit is reached, in which case the tool result tells you they will be mounted on the next turn so you can finish your current reply).
-4. If auto-approve is off, an approval card is shown to the user; explain briefly which connector(s) you suggested and wait — when the user clicks Approve, your turn automatically resumes with those connectors enabled (when within the conversation's hourly auto-resume and queue limits).`
+3. If auto-approve is enabled for this conversation, the connectors you name are enabled immediately and your turn automatically resumes with their tools mounted (unless the conversation's hourly auto-resume cap or input queue limit is reached, in which case the tool result tells you they will be mounted on the next turn so you can finish your current reply).
+4. If auto-approve is off, an approval card is shown to the user; explain briefly what you suggested enabling and wait — when the user clicks Approve, your turn automatically resumes with what you asked for enabled (when within the conversation's hourly auto-resume and queue limits).`
 
 // NewEnableMCPConnectorsTool constructs the interactive enable_mcp_connectors tool.
 func NewEnableMCPConnectorsTool() fantasy.AgentTool {

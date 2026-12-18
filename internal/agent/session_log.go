@@ -13,6 +13,7 @@ import (
 	"github.com/ElcanoTek/fleet/internal/agentcore"
 	"github.com/ElcanoTek/fleet/internal/config/envreg"
 	"github.com/ElcanoTek/fleet/internal/logging"
+	"github.com/ElcanoTek/fleet/internal/plural"
 )
 
 // Scheduled-mode session log (the captain's-log JSON substrate). The in-memory
@@ -190,7 +191,7 @@ func truncateLogSession(ctx context.Context, session *LogSession, maxSize int) [
 			msgs = append(msgs, LogMessage{
 				ID:        fmt.Sprintf("msg-truncated-%d", time.Now().Unix()),
 				Role:      "system",
-				Content:   fmt.Sprintf("[Log truncated: %d messages omitted to stay within %s limit]", skipped, maxSessionLogFileSizeLabel),
+				Content:   fmt.Sprintf("[Log truncated: %s omitted to stay within %s limit]", plural.Count(skipped, "message", "messages"), maxSessionLogFileSizeLabel),
 				CreatedAt: time.Now().Unix(),
 			})
 		}
@@ -210,7 +211,7 @@ func truncateLogSession(ctx context.Context, session *LogSession, maxSize int) [
 		{
 			ID:        fmt.Sprintf("msg-truncated-%d", time.Now().Unix()),
 			Role:      "system",
-			Content:   fmt.Sprintf("[Log truncated: %d messages omitted to stay within %s limit]", len(original)-2, maxSessionLogFileSizeLabel),
+			Content:   fmt.Sprintf("[Log truncated: %s omitted to stay within %s limit]", plural.Count(len(original)-2, "message", "messages"), maxSessionLogFileSizeLabel),
 			CreatedAt: time.Now().Unix(),
 		},
 		original[len(original)-1],

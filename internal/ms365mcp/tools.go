@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/ElcanoTek/fleet/internal/plural"
 )
 
 const (
@@ -778,7 +780,7 @@ func interpolateGraphPath(pattern string, args map[string]any) (string, error) {
 		return encodeGraphPathSegment(val)
 	})
 	if len(missing) > 0 {
-		return "", fmt.Errorf("missing required path parameter(s): %s", strings.Join(missing, ", "))
+		return "", fmt.Errorf("missing required path %s: %s", plural.Word(len(missing), "parameter", "parameters"), strings.Join(missing, ", "))
 	}
 	return out, nil
 }

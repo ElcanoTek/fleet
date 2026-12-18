@@ -57,8 +57,17 @@ func TestImportUnknownPersonaWarningSaysWhatTheTurnsDo(t *testing.T) {
 		{"personas/narrow.yaml", "every turn on those conversations will fail", "default persona"},
 	} {
 		got := cat.unknownPersonaWarning(tc.persona, 2)
-		if !strings.Contains(got, tc.want) || strings.Contains(got, tc.notWant) || !strings.Contains(got, "set on 2 conversation(s)") {
+		if !strings.Contains(got, tc.want) || strings.Contains(got, tc.notWant) || !strings.Contains(got, "set on 2 conversations") {
 			t.Errorf("%s: warning = %q, want it to say %q", tc.persona, got, tc.want)
+		}
+	}
+	// One conversation: the words agree with 1 (QA #2102: "conversation(s)").
+	for persona, want := range map[string]string{
+		"gone":   "persona \"gone\" (set on 1 conversation) is not in the loaded bundle's personas/ — that conversation will run on the default persona until the persona is added or the conversation is reassigned",
+		"narrow": "persona \"narrow\" (set on 1 conversation) is not in the loaded bundle's personas/, and the manifest sets it a tool policy — every turn on that conversation will fail until the persona file is added or the conversation is reassigned",
+	} {
+		if got := cat.unknownPersonaWarning(persona, 1); got != want {
+			t.Errorf("%s at 1: warning = %q, want %q", persona, got, want)
 		}
 	}
 }

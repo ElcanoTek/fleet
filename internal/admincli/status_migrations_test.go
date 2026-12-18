@@ -24,8 +24,8 @@ func TestStatusFailsWhatTheRunnerRefuses(t *testing.T) {
 		fails              bool
 	}{
 		{"current", ``, "adopted (core.schema_versions)", false},
-		{"unknown version", `INSERT INTO core.schema_versions (version, name, checksum) VALUES (400, '0400_from_a_newer_fleet', 'x')`, "version(s) 400 are not shipped", true},
-		{"edited migration", `UPDATE core.schema_versions SET checksum = 'edited' WHERE version = 120`, "version(s) 120 were recorded from a different file", true},
+		{"unknown version", `INSERT INTO core.schema_versions (version, name, checksum) VALUES (400, '0400_from_a_newer_fleet', 'x')`, "version 400 is not shipped", true},
+		{"edited migration", `UPDATE core.schema_versions SET checksum = 'edited' WHERE version = 120`, "version 120 was recorded from a different file", true},
 		{"dirty", `UPDATE core.schema_versions SET dirty = true WHERE version = 177`, "DIRTY", true},
 	} {
 		t.Run(c.name, func(t *testing.T) {

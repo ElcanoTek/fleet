@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/ElcanoTek/fleet/internal/genui"
+	"github.com/ElcanoTek/fleet/internal/plural"
 )
 
 // chatViewDashboard is the chatRequest.View value the web client sends while
@@ -96,7 +97,7 @@ func dashboardBoardLines(board []dashboardBoardPanel) []string {
 		lines = append(lines, fmt.Sprintf("%d. %q (card_id %s%s): %s", len(lines)+1, title, id, pinned, how))
 	}
 	if skipped > 0 {
-		lines = append(lines, fmt.Sprintf("…and %d more panel(s).", skipped))
+		lines = append(lines, fmt.Sprintf("…and %s.", plural.Count(skipped, "more panel", "more panels")))
 	}
 	return lines
 }

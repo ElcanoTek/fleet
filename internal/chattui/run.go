@@ -25,7 +25,7 @@ func Run(argv []string) int {
 	fs.StringVar(&f.Email, "email", "", "the account your API key must act as — a check, the key is the identity (default $FLEET_USER_EMAIL)")
 	fs.StringVar(&f.TokenFile, "token-file", "", "RETIRED (ADR-0108): the shared server token is gone; use --key-file")
 	fs.StringVar(&f.EnvFile, "env-file", "", "server env file to auto-read the server address from when not set otherwise (default $FLEET_ENV_FILE, else .env.local, else /etc/fleet/fleet.env)")
-	fs.StringVar(&f.Model, "model", "", "model slug for the turn(s) (default: the conversation/server default)")
+	fs.StringVar(&f.Model, "model", "", "model slug for each turn (default: the conversation/server default)")
 	fs.StringVar(&f.Persona, "persona", "", "persona for a NEW conversation")
 	conv := fs.String("conversation", "", "resume an existing conversation by id")
 	msg := fs.String("message", "", "non-interactive: send one message, print the buffered final reply to stdout when the turn ends, exit")

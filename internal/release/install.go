@@ -24,6 +24,8 @@ import (
 	"syscall"
 	"time"
 	"unicode"
+
+	"github.com/ElcanoTek/fleet/internal/plural"
 )
 
 // File names inside the install dir. The live binary is always <dir>/fleet so
@@ -471,7 +473,7 @@ func Rollback(ctx context.Context, o InstallOptions) error {
 			}
 			return o.restartLive(rbCtx, fmt.Errorf("%w — the swap was undone", err))
 		}
-		o.logf("undid migration(s) %s: the database is at version %d", joinVersions(undone), downTo)
+		o.logf("undid %s %s: the database is at version %d", plural.Word(len(undone), "migration", "migrations"), joinVersions(undone), downTo)
 	}
 	if o.NoRestart {
 		return nil

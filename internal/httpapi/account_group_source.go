@@ -258,7 +258,10 @@ func parseSourcedAccountGroups(text string) ([]clientconfig.AccountGroup, error)
 		seen[normalized[0].ID] = true
 		out = append(out, normalized[0])
 	}
-	if len(out) == 0 && len(listed) > 0 {
+	if len(out) == 0 && len(listed) == 1 {
+		return nil, errors.New("the only listed group is not valid")
+	}
+	if len(out) == 0 && len(listed) > 1 {
 		return nil, fmt.Errorf("none of the %d listed groups is valid", len(listed))
 	}
 	return out, nil

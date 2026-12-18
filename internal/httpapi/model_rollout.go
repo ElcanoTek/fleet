@@ -339,7 +339,11 @@ func (s *Server) executeModelRolloutLocked(ctx context.Context, req ModelRollout
 	}
 	if err := s.runChatRolloutPhase(ctx, t, req.DryRun, &out); err != nil {
 		if !req.DryRun && out.TasksUpdated > 0 {
-			out.PartialError = fmt.Errorf("the chat rollout failed after %d scheduled task(s) were updated; run the rollout again", out.TasksUpdated).Error()
+			if out.TasksUpdated == 1 {
+				out.PartialError = errors.New("the chat rollout failed after 1 scheduled task was updated; run the rollout again").Error()
+			} else {
+				out.PartialError = fmt.Errorf("the chat rollout failed after %d scheduled tasks were updated; run the rollout again", out.TasksUpdated).Error()
+			}
 			logging.From(ctx).Warn("Model rollout partially completed",
 				"actor", safe.LogSafe(userFromCtx(ctx)),
 				"tasks_updated", out.TasksUpdated,

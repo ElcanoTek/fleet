@@ -15,6 +15,7 @@ import (
 	_ "github.com/jackc/pgx/v5/stdlib" // registers the "pgx" database/sql driver
 
 	"github.com/ElcanoTek/fleet/internal/migrations"
+	"github.com/ElcanoTek/fleet/internal/plural"
 )
 
 const migrateUsage = "usage: fleet migrate status [--database-url <dsn>] [--json]\n" +
@@ -165,14 +166,14 @@ func cmdMigrateDown(argv []string) int {
 	if *dryRun {
 		return 0
 	}
-	if code := confirmBulkMutation(noConfirm(), fmt.Sprintf("this will run %d down migration(s) against the live database.", len(plan.Steps))); code != 0 {
+	if code := confirmBulkMutation(noConfirm(), fmt.Sprintf("this will run %s against the live database.", plural.Count(len(plan.Steps), "down migration", "down migrations"))); code != 0 {
 		return code
 	}
 	done, err := migrations.Down(ctx, db, *to, false)
 	if err != nil {
 		return errf(5, "down --to %d: %v", *to, err)
 	}
-	fmt.Printf("undid %d migration(s); the database is at version %d\n", len(done.Steps), *to)
+	fmt.Printf("undid %s; the database is at version %d\n", plural.Count(len(done.Steps), "migration", "migrations"), *to)
 	return 0
 }
 

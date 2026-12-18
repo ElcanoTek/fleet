@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/ElcanoTek/fleet/internal/pgtext"
+	"github.com/ElcanoTek/fleet/internal/plural"
 	"github.com/ElcanoTek/fleet/internal/sched/models"
 	"github.com/ElcanoTek/fleet/internal/sched/storage"
 )
@@ -209,13 +210,13 @@ func schedTaskBatchCreate(argv []string) int {
 // printBatchResult renders the batch outcome as a human-readable summary on
 // stdout, mirroring the issue's example output.
 func printBatchResult(r models.BatchTaskResult, atomic bool) {
-	fmt.Printf("Submitted %d task(s) (%s mode)\n", len(r.Created)+len(r.Failed), modeLabel(atomic))
-	fmt.Printf("Created %d task(s):\n", r.Count)
+	fmt.Printf("Submitted %s (%s mode)\n", plural.Count(len(r.Created)+len(r.Failed), "task", "tasks"), modeLabel(atomic))
+	fmt.Printf("Created %s:\n", plural.Count(r.Count, "task", "tasks"))
 	for _, c := range r.Created {
 		fmt.Printf("  [%d] %s\n", c.Index, c.ID)
 	}
 	if len(r.Failed) > 0 {
-		fmt.Printf("Failed %d task(s):\n", len(r.Failed))
+		fmt.Printf("Failed %s:\n", plural.Count(len(r.Failed), "task", "tasks"))
 		for _, f := range r.Failed {
 			fmt.Printf("  [%d] %s\n", f.Index, f.Error)
 		}

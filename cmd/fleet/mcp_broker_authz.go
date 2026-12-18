@@ -219,5 +219,8 @@ func validateScopeSelection(selection agentcore.MCPSelection, enabled map[string
 		return nil
 	}
 	sort.Strings(unknown)
-	return fmt.Errorf("mcp-broker: scope selection names server(s) this credential owner does not have enabled: %v", unknown)
+	if len(unknown) == 1 {
+		return fmt.Errorf("mcp-broker: scope selection names a server this credential owner does not have enabled: %v", unknown)
+	}
+	return fmt.Errorf("mcp-broker: scope selection names servers this credential owner does not have enabled: %v", unknown)
 }

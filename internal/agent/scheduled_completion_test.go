@@ -751,7 +751,7 @@ func TestScheduledCompletionAfterCommittedWrite(t *testing.T) {
 					t.Fatalf("review/abort loop: reviews=%d model calls=%d", reviewer.calls, calls)
 				}
 				logJSON, _ := json.Marshal(a.logSession.SnapshotMessages())
-				for _, text := range []string{"completion_unverified", "1 critical actions completed", "have not been rolled back", "Report published; inspection recorded."} {
+				for _, text := range []string{"completion_unverified", "1 critical action completed", "have not been rolled back", "Report published; inspection recorded."} {
 					if !strings.Contains(string(logJSON), text) {
 						t.Errorf("lost terminal evidence: %s", text)
 					}

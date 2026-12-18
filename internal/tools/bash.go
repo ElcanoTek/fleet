@@ -15,6 +15,7 @@ import (
 	"charm.land/fantasy"
 
 	"github.com/ElcanoTek/fleet/internal/logging"
+	"github.com/ElcanoTek/fleet/internal/plural"
 	"github.com/ElcanoTek/fleet/internal/sandbox"
 )
 
@@ -673,7 +674,7 @@ func runBashWithSandbox(ctx context.Context, sb *sandbox.Sandbox, params BashPar
 func bashCancellationMessage(out sandbox.BashResult, timeoutSeconds int) string {
 	msg := "command cancelled before it finished"
 	if out.TimedOut {
-		msg = fmt.Sprintf("command timed out after %d seconds", timeoutSeconds)
+		msg = "command timed out after " + plural.Count(timeoutSeconds, "second", "seconds")
 	}
 	if out.CleanupConfirmed {
 		msg += "; the command and its child processes were killed"

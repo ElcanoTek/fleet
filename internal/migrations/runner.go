@@ -14,6 +14,7 @@ import (
 
 	"github.com/ElcanoTek/fleet/internal/dbschema"
 	"github.com/ElcanoTek/fleet/internal/logging"
+	"github.com/ElcanoTek/fleet/internal/plural"
 )
 
 // Table is the one migration ledger.
@@ -181,11 +182,11 @@ func (e ChecksumError) Error() string {
 	for _, r := range e.Rows {
 		parts = append(parts, fmt.Sprintf("%d (ledger %s %.12s, build %s %.12s)", r.Version, r.LedgerName, r.LedgerSum, r.BuildName, r.BuildSum))
 	}
-	return fmt.Sprintf("%s records version(s) %s with a different name or checksum than this build ships: a shipped "+
+	return fmt.Sprintf("%s records %s %s with a different name or checksum than this build ships: a shipped "+
 		"migration was edited after this database ran it, so its schema is not what the file now says. Shipped migrations "+
 		"are append-only — restore the original file and add a new migration instead. If the database has been brought "+
 		"to what the edited file does by hand, record that with `fleet migrate force <version>` (docs/MIGRATIONS.md)",
-		Table, strings.Join(parts, ", "))
+		Table, plural.Word(len(e.Rows), "version", "versions"), strings.Join(parts, ", "))
 }
 
 // ledgerRow is one row of core.schema_versions.
@@ -256,9 +257,9 @@ func readLedger(ctx context.Context, q querier) (map[int]ledgerRow, error) {
 type DirtyError struct{ Versions []int }
 
 func (e DirtyError) Error() string {
-	return fmt.Sprintf("%s has dirty version(s) %s: a migration was left half-applied, so fleet refuses to start. "+
+	return fmt.Sprintf("%s has dirty %s %s: a migration was left half-applied, so fleet refuses to start. "+
 		"Inspect the database, repair or undo what the migration did, then record the last version that is "+
-		"really applied with `fleet migrate force <version>` and restart (docs/MIGRATIONS.md)", Table, joinInts(e.Versions))
+		"really applied with `fleet migrate force <version>` and restart (docs/MIGRATIONS.md)", Table, plural.Word(len(e.Versions), "version", "versions"), joinInts(e.Versions))
 }
 
 // UnknownVersionError is the refusal of a ledger holding versions this build
@@ -269,9 +270,9 @@ type UnknownVersionError struct {
 }
 
 func (e UnknownVersionError) Error() string {
-	return fmt.Sprintf("the database has migration version(s) %s that this build does not ship (it knows up to %d): "+
+	return fmt.Sprintf("the database has migration %s %s that this build does not ship (it knows up to %d): "+
 		"a newer fleet migrated it. Refusing to downgrade — run the newer release, or restore a backup taken "+
-		"before it (docs/MIGRATIONS.md)", joinInts(e.Versions), e.Latest)
+		"before it (docs/MIGRATIONS.md)", plural.Word(len(e.Versions), "version", "versions"), joinInts(e.Versions), e.Latest)
 }
 
 // checkLedger refuses dirty rows and versions the set does not have.

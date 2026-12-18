@@ -765,8 +765,12 @@ func (o *orchestrationState) standInClause() string {
 	if len(notes) == 0 {
 		return ""
 	}
+	if len(notes) == 1 {
+		return " This run's tools are narrowed, and this declared tool is not in your tool list; call the " +
+			"registered stand-in instead, with the records it declared: " + notes[0] + "."
+	}
 	return " This run's tools are narrowed, and these declared tools are not in your tool list; call the " +
-		"registered stand-in instead, with the same record(s): " + strings.Join(notes, ", ") + "."
+		"registered stand-ins instead, with the records each declared: " + strings.Join(notes, ", ") + "."
 }
 
 // legacyStandInNote is narrowedStandInNotes' entry for an outstanding legacy
@@ -1441,8 +1445,8 @@ func (o *orchestrationState) commitmentAuthorizes(toolName, rawInput string) (bo
 	o.log().Info("Enforcement: Blocking tool — no outstanding audited commitment matches (#715)", "tool", toolName, "target", target)
 	return false, fmt.Sprintf("BLOCKED: '%s'%s matches no outstanding audited commitment. The confirm_audit "+
 		"approval is bound to the exact tool name (server and client-variant prefix included) and its declared "+
-		"record id(s) — a call on a different MCP server, a different client variant, or a different record "+
-		"cannot ride this audit. Outstanding: %s. Execute the committed action(s) exactly as declared; if this "+
+		"record ids — a call on a different MCP server, a different client variant, or a different record "+
+		"cannot ride this audit. Outstanding: %s. Execute what was committed exactly as declared; if this "+
 		"call is genuinely required, re-run confirm_audit declaring it in typed critical_actions (tool + deal_id) — "+
 		"a re-audit of the same tool with the binding this call carried supersedes the declaration that refused it, "+
 		"provided nothing has executed under that declaration, so the stale entry will not stack — "+

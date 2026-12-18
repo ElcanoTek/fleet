@@ -448,3 +448,55 @@ describe("check-localizations, words that agree with a noun", () => {
     ]);
   }, 30_000);
 });
+
+// QA #2102: server messages read "1 task(s) already exist" and "se ha
+// reiniciado automáticamente 1 vez/veces". A server message with a count is
+// written once for 1 and once for more in Go; neither the generated
+// inventories nor their translations hedge a plural.
+const serverRoot = mkdtempSync(join(tmpdir(), "check-localizations-server-"));
+afterAll(() => rmSync(serverRoot, { recursive: true, force: true }));
+
+const serverCatalog = (language: "es" | "pt") => JSON.stringify({
+  "{0} task(s) already exist: {1}": language === "es" ? "Ya existen {0} tareas: {1}" : "Já existem {0} tarefas: {1}",
+  "1 task already exists: {0}": language === "es" ? "Ya existe 1 tarea: {0}" : "Já existe 1 tarefa: {0}",
+  "{0} tasks already exist: {1}": language === "es" ? "Ya existen {0} tarea(s): {1}" : "Já existem {0} tarefas: {1}",
+  "{0} has restarted itself {1} times{2}": language === "es" ? "{0} se ha reiniciado {1} vez/veces{2}" : "{0} reiniciou-se {1} vez/vezes{2}",
+  "the 2 matches were removed": language === "es" ? "Se eliminaron las 2 coincidencia(s)" : "Foram removidas as 2 correspondências",
+  "{0}: want an http(s) URL": language === "es" ? "{0}: se espera una URL http(s)" : "{0}: é esperado um URL http(s)",
+  "read/write and entrada/salida": language === "es" ? "lectura/escritura y entrada/salida" : "leitura/escrita e entrada/saída",
+});
+const serverFiles: Record<string, string> = {
+  "src/app/lib/i18n/es.json": serverCatalog("es"),
+  "src/app/lib/i18n/pt.json": serverCatalog("pt"),
+  "src/app/lib/i18n/backend-messages.json": JSON.stringify({
+    exact: ["the 2 matches were removed", "read/write and entrada/salida"],
+    formatted: [
+      { message: "{0} task(s) already exist: {1}", fields: ["%d", "%s"] },
+      { message: "1 task already exists: {0}", fields: ["%s"] },
+      { message: "{0} tasks already exist: {1}", fields: ["%d", "%s"] },
+      { message: "{0}: want an http(s) URL", fields: ["%s"] },
+    ],
+  }),
+  "src/app/lib/i18n/server-display-messages.json": JSON.stringify({
+    exact: [],
+    formatted: [{ message: "{0} has restarted itself {1} times{2}", fields: ["%s", "%d", "%s"] }],
+  }),
+};
+for (const [file, text] of Object.entries(serverFiles)) {
+  mkdirSync(dirname(join(serverRoot, file)), { recursive: true });
+  writeFileSync(join(serverRoot, file), text + "\n");
+}
+
+describe("check-localizations, server messages", () => {
+  it("refuses a hedged plural in a server message's English or translation, and lets http(s) and other slashes through", () => {
+    const run = spawnSync(process.execPath, [join(WEB, "tools/check-localizations.cjs"), serverRoot], { encoding: "utf8" });
+    expect(run.status).toBe(1);
+    expect(run.stderr.trim().split("\n").sort()).toEqual([
+      'backend-messages.json: "{0} task(s) already exist: {1}" hedges a plural; write the Go message once for 1 and once for more (internal/plural), then npm run gen:localizations',
+      'es: server message "the 2 matches were removed" hedges a plural in "Se eliminaron las 2 coincidencia(s)"; translate it for its count (a message whose count can be 1 has a one-form of its own in Go)',
+      'es: server message "{0} has restarted itself {1} times{2}" hedges a plural in "{0} se ha reiniciado {1} vez/veces{2}"; translate it for its count (a message whose count can be 1 has a one-form of its own in Go)',
+      'es: server message "{0} tasks already exist: {1}" hedges a plural in "Ya existen {0} tarea(s): {1}"; translate it for its count (a message whose count can be 1 has a one-form of its own in Go)',
+      'pt: server message "{0} has restarted itself {1} times{2}" hedges a plural in "{0} reiniciou-se {1} vez/vezes{2}"; translate it for its count (a message whose count can be 1 has a one-form of its own in Go)',
+    ]);
+  }, 30_000);
+});

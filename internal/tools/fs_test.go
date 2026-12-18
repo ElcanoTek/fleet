@@ -212,7 +212,7 @@ func TestEditFileTool_ReportsTheDiffOrWhyNot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	head := "Successfully replaced 1 occurrence(s) in " + testFile + " (+1/-1 lines)\nold_sha256: " + sha256Hex("first\n"+old) + "\nnew_sha256: " + sha256Hex("FIRST\n"+old) + "\n\n"
+	head := "Successfully replaced 1 occurrence in " + testFile + " (+1/-1 lines)\nold_sha256: " + sha256Hex("first\n"+old) + "\nnew_sha256: " + sha256Hex("FIRST\n"+old) + "\n\n"
 	if !strings.HasPrefix(result, head) || !strings.Contains(result, "-first\n+FIRST\n") {
 		t.Errorf("result = %q, want %q and the diff", result, head)
 	}
@@ -222,7 +222,7 @@ func TestEditFileTool_ReportsTheDiffOrWhyNot(t *testing.T) {
 		t.Fatal(err)
 	}
 	updated := "FIRST\n" + strings.ReplaceAll(old, "same\n", "SAME\n")
-	want := "Successfully replaced 1100 occurrence(s) in " + testFile + "\nold_sha256: " + sha256Hex("FIRST\n"+old) + "\nnew_sha256: " + sha256Hex(updated) + "\n(no diff: the changes, with context, are over 2000 lines)"
+	want := "Successfully replaced 1100 occurrences in " + testFile + "\nold_sha256: " + sha256Hex("FIRST\n"+old) + "\nnew_sha256: " + sha256Hex(updated) + "\n(no diff: the changes, with context, are over 2000 lines)"
 	if result != want {
 		t.Errorf("result = %q, want %q", result, want)
 	}

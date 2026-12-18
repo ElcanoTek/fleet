@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/ElcanoTek/fleet/internal/plural"
 )
 
 // Schema is the database's migration ledger (core.schema_versions,
@@ -259,7 +261,7 @@ func (o *InstallOptions) undoMigrations(ctx context.Context, before []int) ([]in
 	if err != nil {
 		return undone, fmt.Errorf("undo the migrations above version %d: %w", to, err)
 	}
-	o.logf("undid migration(s) %s: the database is at version %d again", joinVersions(undone), to)
+	o.logf("undid %s %s: the database is at version %d again", plural.Word(len(undone), "migration", "migrations"), joinVersions(undone), to)
 	return undone, nil
 }
 

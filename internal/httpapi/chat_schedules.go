@@ -10,6 +10,7 @@ import (
 
 	"github.com/ElcanoTek/fleet/internal/agentcore"
 	"github.com/ElcanoTek/fleet/internal/pgtext"
+	"github.com/ElcanoTek/fleet/internal/plural"
 	"github.com/ElcanoTek/fleet/internal/sched/models"
 	"github.com/ElcanoTek/fleet/internal/store"
 	"github.com/ElcanoTek/fleet/internal/tools"
@@ -235,7 +236,7 @@ func (s *Server) chatPatrolList(ctx context.Context, conv *store.Conversation, u
 	if err != nil {
 		return nil, err
 	}
-	msg := fmt.Sprintf("%d active/paused schedule(s) in this conversation.", len(list))
+	msg := fmt.Sprintf("%s in this conversation.", plural.Count(len(list), "active/paused schedule", "active/paused schedules"))
 	if len(list) == 0 {
 		msg = "No active or paused schedules in this conversation."
 	}
@@ -387,7 +388,7 @@ func (s *Server) chatPatrolCancel(ctx context.Context, conv *store.Conversation,
 		return &tools.ChatPatrolResult{
 			Status:       "ok",
 			Action:       params.Action,
-			Message:      fmt.Sprintf("Cancelled %d schedule(s) in this conversation.", len(active)),
+			Message:      fmt.Sprintf("Cancelled %s in this conversation.", plural.Count(len(active), "schedule", "schedules")),
 			AutoApprove:  conv.AutoApprove,
 			ApprovalMode: conv.EffectiveApprovalMode(),
 			Schedules:    []tools.ChatPatrolScheduleView{},

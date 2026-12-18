@@ -443,7 +443,7 @@ func TestChatsPeople(t *testing.T) {
 	got := out.String()
 	for _, want := range []string{
 		"PERSON", "LAST ACTIVE (UTC)", "stuck@client.example", "2023-11-14 22:13",
-		"7 chat(s): 2 need attention, 4 approval card(s) waiting, 1 running, 3 with patrols, 1 with a note; 5 archived, 6 in the recycle bin",
+		"7 chats: 2 need attention, 4 approval cards waiting, 1 running, 3 with patrols, 1 with a note; 5 archived, 6 in the recycle bin",
 	} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("people missing %q:\n%s", want, got)
@@ -452,6 +452,17 @@ func TestChatsPeople(t *testing.T) {
 	if strings.Index(got, "stuck@") > strings.Index(got, "fine@") {
 		t.Fatalf("people are not in the store's order:\n%s", got)
 	}
+	// At 1 the totals' words agree with 1 (QA #2102: "1 chat(s)").
+	counts := f.overview.AdminChatCounts
+	f.overview.AdminChatCounts = store.AdminChatCounts{Chats: 1, Attention: 1, CardsWaiting: 1}
+	out.Reset()
+	if code := chatsPeople(nil, &out); code != 0 {
+		t.Fatalf("people code %d", code)
+	}
+	if want := "1 chat: 1 needs attention, 1 approval card waiting, 0 running"; !strings.Contains(out.String(), want) {
+		t.Fatalf("people missing %q:\n%s", want, out.String())
+	}
+	f.overview.AdminChatCounts = counts
 	out.Reset()
 	if code := chatsPeople([]string{"--json"}, &out); code != 0 {
 		t.Fatalf("people --json code %d", code)

@@ -11,6 +11,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/ElcanoTek/fleet/internal/plural"
 )
 
 // instanceLabelKey is the podman label every sandbox container carries to
@@ -232,7 +234,7 @@ func PruneOrphanedContainers(ctx context.Context, podmanBinary string) (int, err
 	}
 	args := append([]string{"rm", "-f"}, ids...)
 	if err := exec.CommandContext(ctx, podmanBinary, args...).Run(); err != nil { //nolint:gosec // podmanBinary is operator-configured; args are container IDs from podman's own output
-		return 0, fmt.Errorf("remove %d orphaned sandbox container(s): %w", len(ids), err)
+		return 0, fmt.Errorf("remove %s: %w", plural.Count(len(ids), "orphaned sandbox container", "orphaned sandbox containers"), err)
 	}
 	return len(ids), nil
 }

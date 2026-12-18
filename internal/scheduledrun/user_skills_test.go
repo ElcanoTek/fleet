@@ -26,7 +26,13 @@ func TestRenderUserSkillsSection(t *testing.T) {
 	if !strings.Contains(out, "### small") {
 		t.Error("later small skill should still fit")
 	}
-	if !strings.Contains(out, "omitted for space") {
-		t.Error("dropped skills must be announced, not silent")
+	if !strings.Contains(out, "(1 more skill was omitted for space.)") {
+		t.Errorf("dropped skills must be announced, not silent, in words that agree with 1:\n%s", out)
+	}
+	// Two dropped: the words agree with 2 (QA #2102: "skill(s) were").
+	big := UserSkillDoc{Name: "big", Description: "too big", Body: strings.Repeat("y", userSkillsInlineBudget)}
+	two := renderUserSkillsSection([]UserSkillDoc{docs[0], docs[1], big})
+	if !strings.Contains(two, "(2 more skills were omitted for space.)") {
+		t.Errorf("two dropped skills must be announced in words that agree with 2:\n%s", two)
 	}
 }

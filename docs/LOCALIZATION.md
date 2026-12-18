@@ -332,6 +332,19 @@ change, run `cd web && npm run gen:localizations` to regenerate the known
 message inventory, then translate the new entries. `TestBackendErrorCatalog`
 rejects a stale inventory; it does not change the API's English error contract.
 
+A server message with a count is written in Go once for 1 and once for
+more, with the literal 1 in its one-form (`if n == 1 { "1 task already
+exists: %s" } else { "%d tasks already exist: %s" }`), so the inventory
+holds a message for each and Spanish and Portuguese translate each in words
+that agree with it ("Ya existe 1 tarea", "Ya existen 2 tareas"). English
+that no browser translates (operator CLI output, logs, the model's tool
+results) writes its counted words with `internal/plural` ("1 task", "2
+tasks"; "was" or "were"). `npm run check:localizations` fails on a server
+message, or its translation, that hedges a plural (`task(s)`, `tarea(s)`,
+`vez/veces`), and `TestNoHedgedPluralsInGoStrings` (`scripts/`) on such a
+hedge in any Go string literal outside tests. `http(s)` is a scheme and
+passes.
+
 The inventory (`web/src/app/lib/i18n/backend-messages.json`) is every
 message the handlers in `internal/httpapi`, `internal/sched/handlers` and
 `internal/webui` build (as a writer's argument, as the `"error"` of a JSON

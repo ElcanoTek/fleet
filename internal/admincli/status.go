@@ -18,6 +18,7 @@ import (
 	"github.com/ElcanoTek/fleet/internal/config"
 	"github.com/ElcanoTek/fleet/internal/config/envreg"
 	"github.com/ElcanoTek/fleet/internal/migrations"
+	"github.com/ElcanoTek/fleet/internal/plural"
 	"github.com/ElcanoTek/fleet/internal/sandbox"
 	"github.com/ElcanoTek/fleet/internal/systemd"
 )
@@ -93,7 +94,7 @@ func checkBundle(r *report, dir string) *clientconfig.Bundle {
 		r.fail("client bundle", fmt.Sprintf("load failed: %v", err))
 		return nil
 	}
-	r.pass("client bundle", fmt.Sprintf("loaded %s (app=%q, %d MCP server(s))", b.Dir, b.Branding.AppName, len(b.MCPCatalog)))
+	r.pass("client bundle", fmt.Sprintf("loaded %s (app=%q, %s)", b.Dir, b.Branding.AppName, plural.Count(len(b.MCPCatalog), "MCP server", "MCP servers")))
 	return b
 }
 
@@ -464,7 +465,7 @@ func (r *report) finish() int {
 		fmt.Fprintln(r.summary, "✓ healthy — all required checks passed")
 		return 0
 	}
-	fmt.Fprintf(r.summary, "✗ unhealthy — %d check(s) failed\n", r.failed)
+	fmt.Fprintf(r.summary, "✗ unhealthy — %s failed\n", plural.Count(r.failed, "check", "checks"))
 	return 6
 }
 

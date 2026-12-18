@@ -192,7 +192,7 @@ func TestRunModelRollout_DryRunAndSyncAndWorkspaceTiers(t *testing.T) {
 	if chatSt.rolloutCalls != 0 {
 		t.Fatalf("dry-run called RolloutConversationModel %d times", chatSt.rolloutCalls)
 	}
-	if !strings.Contains(errBuf.String(), "dry-run: 2 chat(s) (1 notified) and 4 task(s) (4 recurring) would be updated") {
+	if !strings.Contains(errBuf.String(), "dry-run: 2 chats (1 notified) and 4 tasks (4 recurring) would be updated") {
 		t.Errorf("unexpected dry-run summary: %s", errBuf.String())
 	}
 
@@ -224,7 +224,7 @@ func TestRunModelRollout_DryRunAndSyncAndWorkspaceTiers(t *testing.T) {
 	if chatSt.settingsWritten["default_model"] != "google/gemini-4-hydrogen" || chatSt.settingsWritten["advanced_model"] != "anthropic/claude-opus-5.5" {
 		t.Errorf("workspace settings written = %+v", chatSt.settingsWritten)
 	}
-	if !strings.Contains(errBuf.String(), "rolled out models: 2 chat(s) updated (1 notified), 4 task(s) updated (4 recurring)") {
+	if !strings.Contains(errBuf.String(), "rolled out models: 2 chats updated (1 notified), 4 tasks updated (4 recurring)") {
 		t.Errorf("apply stderr = %s", errBuf.String())
 	}
 
@@ -486,7 +486,7 @@ func TestRunModelRollout_TaskFirstAndPartialError(t *testing.T) {
 	if err := json.Unmarshal(out.Bytes(), &jout); err != nil {
 		t.Fatalf("unmarshal partial json: %v (raw=%s)", err, out.String())
 	}
-	if jout.TasksUpdated != 4 || !strings.Contains(jout.PartialError, "4 task(s) updated") {
+	if jout.TasksUpdated != 4 || !strings.Contains(jout.PartialError, "4 tasks updated") {
 		t.Fatalf("unexpected partial json: %+v", jout)
 	}
 
@@ -514,7 +514,7 @@ func TestRunModelRollout_TaskFirstAndPartialError(t *testing.T) {
 	if err := json.Unmarshal(out.Bytes(), &jout); err != nil {
 		t.Fatalf("unmarshal tier-committed partial json: %v (raw=%s)", err, out.String())
 	}
-	if jout.WorkspaceTiersUpdated["default_model"] != targetSlug || !strings.Contains(jout.PartialError, "workspace model tier(s) updated before task rollout failed") {
+	if jout.WorkspaceTiersUpdated["default_model"] != targetSlug || !strings.Contains(jout.PartialError, "2 workspace model tiers updated before task rollout failed") {
 		t.Fatalf("unexpected tier-committed partial json: %+v", jout)
 	}
 }

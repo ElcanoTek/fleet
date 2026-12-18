@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -205,7 +206,12 @@ func (h *Handlers) HandleTaskImport(w http.ResponseWriter, r *http.Request) {
 		for n := range existing {
 			colliding = append(colliding, n)
 		}
-		writeError(w, http.StatusConflict, fmt.Sprintf("%d task(s) already exist: %s", len(existing), strings.Join(colliding, ", ")))
+		if len(colliding) == 1 {
+			writeError(w, http.StatusConflict, fmt.Sprintf("1 task already exists: %s", colliding[0]))
+		} else {
+			slices.Sort(colliding)
+			writeError(w, http.StatusConflict, fmt.Sprintf("%d tasks already exist: %s", len(colliding), strings.Join(colliding, ", ")))
+		}
 		return
 	}
 

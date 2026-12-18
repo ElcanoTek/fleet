@@ -46,6 +46,7 @@ import (
 	"github.com/ElcanoTek/fleet/internal/metrics"
 	"github.com/ElcanoTek/fleet/internal/notify"
 	"github.com/ElcanoTek/fleet/internal/observability"
+	"github.com/ElcanoTek/fleet/internal/plural"
 	"github.com/ElcanoTek/fleet/internal/safe"
 	"github.com/ElcanoTek/fleet/internal/sched/models"
 	"github.com/ElcanoTek/fleet/internal/sched/storage"
@@ -1692,7 +1693,7 @@ func (p *Pool) handleRunFailure(ctx context.Context, task *models.Task, session 
 
 	p.clearPendingQA(ctx, task, leaseOwner)
 	if task.RetryPolicy.ShouldRetryClass(class) {
-		reason := fmt.Sprintf("retry budget exhausted after %d attempt(s) (%s): %v", task.AttemptCount+1, class, runErr)
+		reason := fmt.Sprintf("retry budget exhausted after %s (%s): %v", plural.Count(task.AttemptCount+1, "attempt", "attempts"), class, runErr)
 		if p.sendToDeadLetter(ctx, task, session, runErr, reason, "retry_exhausted", outcome, outcomeDetail, leaseOwner, start) {
 			p.notifyTerminal(ctx, task, notify.StatusFailure, session, time.Since(start))
 			p.maybeAnalyzeFailure(task, session, runErr)
@@ -1702,7 +1703,7 @@ func (p *Pool) handleRunFailure(ctx context.Context, task *models.Task, session 
 
 	reason := fmt.Sprintf("non-retryable failure (%s): %v", class, runErr)
 	if outcome != "" {
-		reason = fmt.Sprintf("connector unavailable after %d infra re-run(s) (%s): %v", task.InfraRetryCount, class, runErr)
+		reason = fmt.Sprintf("connector unavailable after %s (%s): %v", plural.Count(task.InfraRetryCount, "infra re-run", "infra re-runs"), class, runErr)
 	}
 	if p.sendToDeadLetter(ctx, task, session, runErr, reason, class, outcome, outcomeDetail, leaseOwner, start) {
 		p.notifyTerminal(ctx, task, notify.StatusFailure, session, time.Since(start))

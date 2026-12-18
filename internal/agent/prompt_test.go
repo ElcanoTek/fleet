@@ -431,10 +431,15 @@ func TestBuildSystemPrompt_HostedMCPRoster(t *testing.T) {
 	// A connector that could not be mounted is named under its own heading, so
 	// the model sends the user to reconnect it rather than improvising.
 	skipped := build(hostedMCPRoster{skipped: []skippedConnector{{name: "github_personal", reason: SkipReasonNeedsReauth}}})
-	for _, want := range []string{"## Hosted connectors not mounted this turn", "could NOT be mounted this turn", "`github_personal`: need reconnecting", "Settings → Connections"} {
+	for _, want := range []string{"## Hosted connectors not mounted this turn", "A hosted connector the user has set up could NOT be mounted this turn. Its `mcp_*` tools are unavailable", "`github_personal`: need reconnecting", "Settings → Connections"} {
 		if !strings.Contains(skipped, want) {
 			t.Errorf("skipped-connector notice missing %q\n--- prompt ---\n%s", want, skipped)
 		}
+	}
+	// Two skipped: the words agree with 2 (QA #2102: "connector(s)").
+	two := build(hostedMCPRoster{skipped: []skippedConnector{{name: "github_personal", reason: SkipReasonNeedsReauth}, {name: "github_work", reason: SkipReasonNeedsReauth}}})
+	if want := "Hosted connectors the user has set up could NOT be mounted this turn. Their `mcp_*` tools are unavailable"; !strings.Contains(two, want) {
+		t.Errorf("two skipped connectors: notice missing %q\n--- prompt ---\n%s", want, two)
 	}
 	if again := build(hostedMCPRoster{skipped: []skippedConnector{{name: "github_personal", reason: SkipReasonNeedsReauth}}}); again != skipped {
 		t.Error("prompt is not byte-stable across two builds with the same input (prompt-cache contract)")

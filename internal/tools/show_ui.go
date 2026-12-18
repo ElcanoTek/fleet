@@ -9,6 +9,7 @@ import (
 	"charm.land/fantasy"
 
 	"github.com/ElcanoTek/fleet/internal/genui"
+	"github.com/ElcanoTek/fleet/internal/plural"
 	"github.com/ElcanoTek/fleet/internal/truncate"
 )
 
@@ -87,7 +88,7 @@ Layout: section {title?, description?, children, collapsible?, collapsed?} · co
 Display: heading {text} · text {text, markdown?, tone?: default|muted} · callout {text, title?, tone?: neutral|info|success|warning|danger} · badges {items:[{text, tone?}]} · stat {label, value, caption?, tone?} · facts {items:[{label, value}]} · table {columns:[{key, label?, align?}], rows:[{<key>: string|number|bool|null}], templates?: bool (set true to evaluate {{ expr }} templates in string cells; row_key stays static), select?: none|single|multi, row_key?, id?, value?, required?, disabled? (the last four only when select is single|multi)} · status_list {items:[{status: pass|fail|warn|info|pending, label, detail?, field? (an input path, same form as field_errors)}]} · progress {value (expr), max?, label?, caption?, tone?} · chart {kind: bar|line, labels:[...], series:[{name, values:[numbers or expr strings]}], title?, unit?} · diff {rows:[{label, before?, after?}], title?} · code {text, language?} · link {text, url (https)}
 Inputs (all take id (required, unique; letters, digits and '_' only — never '-'), label?, help?, required?, disabled?, value? = default):
   text_input {placeholder?, multiline?, min_length?, max_length?, format?: text|email|url|password} · number {min?, max?, step?, prefix?, suffix?} · slider {min, max, step?, prefix?, suffix?} · select {options} · choice {options, variant?: segmented|radio} · multi_select {options?, allow_custom?, max_items?} · toggle {} · date {min?, max?} (YYYY-MM-DD) · list_input {placeholder?, max_items?, dedupe?} (paste one item per line → string array) · include_exclude {options?, allow_custom?, include_label?, exclude_label?} (value {include:[], exclude:[]}) · repeater {fields:[components], item_label?, min_items?, max_items?, add_label?} (a list of items the user can add/remove/duplicate; value is [{field_id: value}]; no nested repeaters)
-Options are strings or {value, label?, description?}. A selectable table submits the row_key value(s) of the chosen rows under its id.
+Options are strings or {value, label?, description?}. A selectable table submits the row_key of each chosen row under its id.
 
 EXPRESSIONS — used in {{ }} templates (text, heading, callout, stat value/caption, facts value, table string cells when templates: true, status_list label/detail, progress caption, badges text, copy action message, description, help, item_label) and in visible_if / disabled_if / progress value / chart series values. Read input ids by name; inside a repeater's fields also that item's fields and index (1-based); from outside, repeater_id.field is the array of that field across items ('.' only after an input name: unique(rows.cpm), not unique(rows).cpm). Operators: + - * / % == != < <= > >= && || ! ?: ( ) and literals ('text', 12.5, true, false, null). Functions: ` + "len count sum avg min max abs floor ceil round(x, digits?) fixed(x, digits) commas(x, digits?) compact(x, digits?) number string upper lower join(list, sep?) contains(list|text, x) empty unique" + `. Example: "${{ commas(round(events * cpm)) }}", visible_if "channel == 'Video'".
 
@@ -207,7 +208,7 @@ func ShowUIResult(callID string, input []byte) fantasy.ToolResponse {
 	card, issues := genui.Validate(input)
 	if len(issues) > 0 {
 		var b strings.Builder
-		fmt.Fprintf(&b, "UI_INVALID: the card was NOT shown — the spec has %d problem(s). Fix them and call %s again:\n", len(issues), ShowUIToolName)
+		fmt.Fprintf(&b, "UI_INVALID: the card was NOT shown — the spec has %s. Fix %s and call %s again:\n", plural.Count(len(issues), "problem", "problems"), plural.Word(len(issues), "it", "them"), ShowUIToolName)
 		for _, is := range issues {
 			b.WriteString("- ")
 			b.WriteString(is.String())

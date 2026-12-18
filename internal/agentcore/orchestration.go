@@ -994,7 +994,8 @@ func (o *orchestrationState) checkEmailSafety(toolName, toolCallID, rawInput str
 
 	if o.sendEmailSuccessCount >= maxSendEmailCallsPerTurn {
 		o.log().Info("Enforcement: blocking tool — per-turn limit reached", "tool", toolName, "limit", maxSendEmailCallsPerTurn)
-		return true, fmt.Sprintf("Safety limit: send_email already executed %d time(s) in this turn. Further sends blocked. Ask the user before sending more.",
+		// maxSendEmailCallsPerTurn is a constant above 1, so "times" agrees.
+		return true, fmt.Sprintf("Safety limit: send_email already executed %d times in this turn. Further sends blocked. Ask the user before sending more.",
 			maxSendEmailCallsPerTurn)
 	}
 	fp := emailDedupKey(rawInput)

@@ -15,6 +15,7 @@ import (
 
 	"github.com/ElcanoTek/fleet/internal/agentcore"
 	"github.com/ElcanoTek/fleet/internal/croncount"
+	"github.com/ElcanoTek/fleet/internal/plural"
 	"github.com/ElcanoTek/fleet/internal/store"
 	"github.com/ElcanoTek/fleet/internal/tools"
 	"github.com/ElcanoTek/fleet/internal/truncate"
@@ -513,7 +514,7 @@ func formatTaskMutationReport(action string, res *TaskMutationResult, link strin
 	if res == nil || len(res.Changed) == 0 {
 		b.WriteString("Nothing changed: the selector matched no task you can edit.\n")
 	} else {
-		fmt.Fprintf(&b, "%s %d task(s):\n", verb, len(res.Changed))
+		fmt.Fprintf(&b, "%s %s:\n", verb, plural.Count(len(res.Changed), "task", "tasks"))
 		for _, e := range res.Changed {
 			fmt.Fprintf(&b, "  • %s (%s)", e.Label, e.ID)
 			if e.Detail != "" {

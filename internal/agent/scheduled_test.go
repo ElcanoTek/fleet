@@ -405,7 +405,7 @@ func TestScheduledTerminalErrorBudgetStopCarriesFacts(t *testing.T) {
 		t.Fatalf("budget stop returned %v, want ErrCostCeilingExceeded", landed)
 	}
 	msg := landed.Error()
-	for _, want := range []string{"8.2862 credits", "1 critical action(s) completed", "no declared critical action is outstanding", "deliverable most likely landed", "had written its final summary", "end-of-run checks did not run", "not been rolled back"} {
+	for _, want := range []string{"8.2862 credits", "1 critical action completed", "no declared critical action is outstanding", "deliverable most likely landed", "had written its final summary", "end-of-run checks did not run", "not been rolled back"} {
 		if !strings.Contains(msg, want) {
 			t.Errorf("reason %q should contain %q", msg, want)
 		}
@@ -426,7 +426,7 @@ func TestScheduledTerminalErrorBudgetStopCarriesFacts(t *testing.T) {
 	}
 
 	nothing := scheduledTerminalError(context.Background(), agentcore.Result{StoppedByBudget: true, Cancelled: true})
-	if msg := nothing.Error(); !strings.Contains(msg, "0 critical action(s) completed") || strings.Contains(msg, "most likely landed") || strings.Contains(msg, "final summary") {
+	if msg := nothing.Error(); !strings.Contains(msg, "0 critical actions completed") || strings.Contains(msg, "most likely landed") || strings.Contains(msg, "final summary") {
 		t.Errorf("reason %q for a run that produced nothing must say so plainly", msg)
 	}
 }
@@ -447,7 +447,7 @@ func TestScheduledTerminalErrorBudgetStopNamesTheCeiling(t *testing.T) {
 		t.Fatalf("token stop returned %v, want ErrCostCeilingExceeded", token)
 	}
 	msg := token.Error()
-	for _, want := range []string{"TOKEN_CEILING_REACHED", "2000 uncached tokens", "ceiling of 2000", "0 critical action(s) completed"} {
+	for _, want := range []string{"TOKEN_CEILING_REACHED", "2000 uncached tokens", "ceiling of 2000", "0 critical actions completed"} {
 		if !strings.Contains(msg, want) {
 			t.Errorf("token-stop message %q should contain %q", msg, want)
 		}
@@ -463,7 +463,7 @@ func TestScheduledTerminalErrorBudgetStopNamesTheCeiling(t *testing.T) {
 		Usage:            agentcore.RunUsage{CostUSD: 0.026},
 	})
 	cmsg := cost.Error()
-	for _, want := range []string{"COST_CEILING_REACHED", "$0.0260", "$0.03", "0 critical action(s) completed"} {
+	for _, want := range []string{"COST_CEILING_REACHED", "$0.0260", "$0.03", "0 critical actions completed"} {
 		if !strings.Contains(cmsg, want) {
 			t.Errorf("cost-stop message %q should contain %q", cmsg, want)
 		}

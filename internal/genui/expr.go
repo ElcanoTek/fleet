@@ -9,6 +9,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/ElcanoTek/fleet/internal/plural"
 	"github.com/ElcanoTek/fleet/internal/truncate"
 )
 
@@ -386,9 +387,9 @@ func (p *exprParser) primary() error {
 func arityText(a [2]int) string {
 	switch {
 	case a[1] < 0:
-		return fmt.Sprintf("at least %d argument(s)", a[0])
+		return "at least " + plural.Count(a[0], "argument", "arguments")
 	case a[0] == a[1]:
-		return fmt.Sprintf("%d argument(s)", a[0])
+		return plural.Count(a[0], "argument", "arguments")
 	default:
 		return fmt.Sprintf("%d-%d arguments", a[0], a[1])
 	}

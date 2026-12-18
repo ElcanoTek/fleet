@@ -889,7 +889,7 @@ func TestCheckMCPCatalog(t *testing.T) {
 				clientconfig.ServerDef{Name: "remote", Type: "http", URL: "https://example.invalid/mcp", Always: true},
 			),
 			wantStatus: statusOK,
-			wantDetail: "2 server(s): structure ok",
+			wantDetail: "2 servers: structure ok",
 		},
 		{
 			name:       "http server with empty url fails",

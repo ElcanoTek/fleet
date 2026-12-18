@@ -72,12 +72,12 @@ func TestCheckTaskMCPSelection(t *testing.T) {
 		{
 			name:    "ownerless copy pinning a hosted connection (prod 2026-10-26)",
 			task:    &models.Task{MCPSelection: sel(models.MCPChoice{Server: "browserbase"})},
-			wantErr: "mcp selection references server(s) [browserbase] which are neither in the active bundle catalog nor among the task owner's hosted connections",
+			wantErr: "mcp selection references server [browserbase] which is neither in the active bundle catalog nor among the task owner's hosted connections",
 		},
 		{
 			name:    "owner without that connection",
 			task:    &models.Task{CreatedBy: &stranger, MCPSelection: sel(models.MCPChoice{Server: "browserbase"})},
-			wantErr: "[browserbase] which are neither in the active bundle catalog",
+			wantErr: "[browserbase] which is neither in the active bundle catalog",
 		},
 		{
 			name:    "owner that no longer resolves to an email",
@@ -183,5 +183,19 @@ func TestCheckTaskMCPSelection_NoHostedConnections(t *testing.T) {
 	err := r.CheckTaskMCPSelection(context.Background(), bad)
 	if err == nil || !strings.Contains(err.Error(), `server "browserbase" which is not in the active catalog`) {
 		t.Fatalf("err = %v, want the binder's unknown-server refusal", err)
+	}
+}
+
+// The refusal's words agree with how many servers it names (QA #2102:
+// "server(s) [x] which are").
+func TestUnknownMCPSelectionErrorAgreesWithItsCount(t *testing.T) {
+	t.Parallel()
+	one := unknownMCPSelectionError(map[string]string{"browserbsae": ""}).Error()
+	if want := "mcp selection references server [browserbsae] which is neither in the active bundle catalog nor among the task owner's hosted connections — it is either misspelled"; !strings.HasPrefix(one, want) {
+		t.Errorf("one server: %q, want it to start %q", one, want)
+	}
+	two := unknownMCPSelectionError(map[string]string{"browserbsae": "", "gihtub": ""}).Error()
+	if want := "mcp selection references servers [browserbsae gihtub] which are neither in the active bundle catalog nor among the task owner's hosted connections — each is either misspelled"; !strings.HasPrefix(two, want) {
+		t.Errorf("two servers: %q, want it to start %q", two, want)
 	}
 }

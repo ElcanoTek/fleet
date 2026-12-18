@@ -11,6 +11,7 @@ import (
 	"unicode/utf16"
 
 	"github.com/ElcanoTek/fleet/internal/cronzone"
+	"github.com/ElcanoTek/fleet/internal/plural"
 )
 
 // Discuss-a-run digest bounds.
@@ -133,7 +134,7 @@ func formatDigest(task discussTask, log discussLog) string {
 	for i := len(rendered) - 1; i >= 0; i-- {
 		used += jsLen(rendered[i]) + 1
 		if used > digestTotalChars {
-			kept = append(kept, fmt.Sprintf("[…%d earlier transcript message(s) omitted…]", i+1))
+			kept = append(kept, fmt.Sprintf("[…%s omitted…]", plural.Count(i+1, "earlier transcript message", "earlier transcript messages")))
 			break
 		}
 		kept = append(kept, rendered[i])

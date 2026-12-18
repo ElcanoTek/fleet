@@ -17,6 +17,8 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+
+	"github.com/ElcanoTek/fleet/internal/plural"
 )
 
 // Execer is what Ensure needs: *sql.Conn and *sql.DB both satisfy it.
@@ -163,7 +165,7 @@ func (r Readiness) Problem() string {
 		}
 		return "the role must own the existing store schemas and everything in them, but found: " + strings.Join(shown, "; ")
 	case len(r.MissingCreate) > 0:
-		return "the role cannot create schema(s) " + strings.Join(r.MissingCreate, ", ") + ": it needs CREATE on the database"
+		return "the role cannot create " + plural.Word(len(r.MissingCreate), "schema ", "schemas ") + strings.Join(r.MissingCreate, ", ") + ": it needs CREATE on the database"
 	}
 	return ""
 }

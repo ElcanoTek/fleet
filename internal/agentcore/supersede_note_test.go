@@ -27,7 +27,7 @@ func TestCriticalGateNamesSupersededCards(t *testing.T) {
 	if !blocked || !strings.Contains(msg, "approval_id=appr-9") {
 		t.Fatalf("blocked=%v msg=%q, want the staged card", blocked, msg)
 	}
-	if !strings.Contains(msg, "REPLACED 3 older pending card(s)") || !strings.Contains(msg, "will NOT run") {
+	if !strings.Contains(msg, "REPLACED 3 older pending cards") || !strings.Contains(msg, "will NOT run") {
 		t.Fatalf("msg = %q, want the superseded cards named", msg)
 	}
 
@@ -119,7 +119,7 @@ func TestGatedToolsNameSupersededCards(t *testing.T) {
 			if !blocked || !strings.Contains(msg, "approval_id=appr-9") {
 				t.Fatalf("blocked=%v msg=%q, want the staged card", blocked, msg)
 			}
-			if !strings.Contains(msg, "REPLACED 2 older pending card(s)") || !strings.Contains(msg, "will NOT run") {
+			if !strings.Contains(msg, "REPLACED 2 older pending cards") || !strings.Contains(msg, "will NOT run") {
 				t.Fatalf("msg = %q, want the superseded cards named", msg)
 			}
 			if _, msg := tc.check(o, "call-3"); strings.Contains(msg, "REPLACED") {
@@ -223,7 +223,7 @@ func TestStagingFailureNamesSupersededCards(t *testing.T) {
 		o := newOrchestrationState(NewLogSession())
 		o.setApprovalSink(sink)
 		blocked, msg := check(o)
-		if !blocked || !strings.Contains(msg, "insert failed") || !strings.Contains(msg, "REPLACED 1 older pending card(s)") {
+		if !blocked || !strings.Contains(msg, "insert failed") || !strings.Contains(msg, "REPLACED 1 older pending card for") {
 			t.Errorf("%s: blocked=%v msg=%q, want the failure and the replaced card named", name, blocked, msg)
 		}
 	}

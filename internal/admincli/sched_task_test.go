@@ -420,7 +420,7 @@ func TestListTasks_NotesGoToErrW(t *testing.T) {
 	if err := listTasks(st, &out, &errW, "", 1, false); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(errW.String(), "showing 1 of 7 task(s)") {
+	if !strings.Contains(errW.String(), "showing 1 of 7 tasks") {
 		t.Errorf("truncation note missing from errW: %q", errW.String())
 	}
 	if strings.Contains(out.String(), "showing") {

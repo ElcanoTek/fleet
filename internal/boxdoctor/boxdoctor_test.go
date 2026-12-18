@@ -253,6 +253,15 @@ func TestRestartChurnVerdict(t *testing.T) {
 	if !strings.Contains(c.Fix, "journalctl -u fleet") {
 		t.Errorf("fix %q should point at the unit's journal", c.Fix)
 	}
+	// The detail's words agree with the count, which is most often 1 (QA
+	// #2102: "restarted itself 1 time(s)", "1 vez/veces").
+	if want := "fleet has restarted itself 2 times since the last manual start; last run ended with Result=signal"; c.Detail != want {
+		t.Errorf("2 restarts: detail %q, want %q", c.Detail, want)
+	}
+	c = restartChurnVerdict("fleet", "1", "")
+	if want := "fleet has restarted itself once since the last manual start"; c.Status != StatusWarn || c.Detail != want {
+		t.Errorf("1 restart: got %s %q, want warn %q", c.Status, c.Detail, want)
+	}
 	// Crash-loop territory. This is the case checkUnits cannot see at all:
 	// Restart=always keeps is-active reporting "active" throughout.
 	c = restartChurnVerdict("fleet", "17", "core-dump")

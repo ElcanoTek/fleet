@@ -331,7 +331,7 @@ func TestBackgroundDropFailureIsReported(t *testing.T) {
 	defer func() { _ = s.admin.Close() }()
 	s.dropLater("not_a_testdb_database")
 	err = s.shutdown()
-	if err == nil || !strings.Contains(err.Error(), "1 background drop(s) failed") {
+	if err == nil || !strings.Contains(err.Error(), "1 background drop failed") {
 		t.Fatalf("shutdown = %v, want the failed drop reported", err)
 	}
 }

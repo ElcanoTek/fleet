@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/ElcanoTek/fleet/internal/config"
+	"github.com/ElcanoTek/fleet/internal/plural"
 	"github.com/ElcanoTek/fleet/internal/sched/models"
 	"github.com/ElcanoTek/fleet/internal/settings"
 	"github.com/ElcanoTek/fleet/internal/store"
@@ -688,8 +689,8 @@ func previewModelRollout(ctx context.Context, chatSt modelRolloutChatStore, task
 		emitRolloutJSON(outW, jout)
 		return 0
 	}
-	fmt.Fprintf(errW, "dry-run: %d chat(s) (%d notified) and %d task(s) (%d recurring) would be updated\n",
-		jout.ChatsUpdated, jout.ChatsNotified, jout.TasksUpdated, jout.RecurringTasksUpdated)
+	fmt.Fprintf(errW, "dry-run: %s (%d notified) and %s (%d recurring) would be updated\n",
+		plural.Count(jout.ChatsUpdated, "chat", "chats"), jout.ChatsNotified, plural.Count(jout.TasksUpdated, "task", "tasks"), jout.RecurringTasksUpdated)
 	return 0
 }
 
@@ -1022,7 +1023,7 @@ func executeLockedModelRolloutPlan(
 		taskRes, err = taskSt.RolloutTaskModels(ctx, plan.taskRollout, false)
 		if err != nil {
 			if tiersCommitted {
-				partialMsg := fmt.Sprintf("rollout tasks: %v (workspace model tier(s) updated before task rollout failed; re-run the same command once resolved)", err)
+				partialMsg := fmt.Sprintf("rollout tasks: %v (%s updated before task rollout failed; re-run the same command once resolved)", err, plural.Count(len(plan.tierActions), "workspace model tier", "workspace model tiers"))
 				emitPartialRolloutFailure(outW, errW, opts.asJSON, plan, taskRes, partialMsg)
 				return 5
 			}
@@ -1037,7 +1038,11 @@ func executeLockedModelRolloutPlan(
 		chatRes, err = chatSt.RolloutConversationModel(ctx, plan.chatTarget, plan.chatFrom, plan.includeLockdown, opts.notify)
 		if err != nil {
 			if tiersCommitted || taskRes.UpdatedCount > 0 {
-				partialMsg := formatChatRolloutPartialError(err, tiersCommitted, taskRes.UpdatedCount)
+				tiers := 0
+				if tiersCommitted {
+					tiers = len(plan.tierActions)
+				}
+				partialMsg := formatChatRolloutPartialError(err, tiers, taskRes.UpdatedCount)
 				emitPartialRolloutFailure(outW, errW, opts.asJSON, plan, taskRes, partialMsg)
 				return 5
 			}
@@ -1073,8 +1078,8 @@ func executeLockedModelRolloutPlan(
 		return 0
 	}
 
-	fmt.Fprintf(errW, "rolled out models: %d chat(s) updated (%d notified), %d task(s) updated (%d recurring)\n",
-		chatRes.UpdatedCount, chatRes.NotifiedCount, taskRes.UpdatedCount, taskRes.RecurringUpdatedCount)
+	fmt.Fprintf(errW, "rolled out models: %s updated (%d notified), %s updated (%d recurring)\n",
+		plural.Count(chatRes.UpdatedCount, "chat", "chats"), chatRes.NotifiedCount, plural.Count(taskRes.UpdatedCount, "task", "tasks"), taskRes.RecurringUpdatedCount)
 	return 0
 }
 
@@ -1113,14 +1118,19 @@ func emitPartialRolloutFailureWithChats(
 	fmt.Fprintln(errW, partialMsg)
 }
 
-func formatChatRolloutPartialError(err error, tiersCommitted bool, tasksUpdated int) string {
+// formatChatRolloutPartialError says what the rollout changed before the chat
+// phase failed: tiers is how many workspace model tiers it committed (0 for
+// none), tasksUpdated how many tasks.
+func formatChatRolloutPartialError(err error, tiers, tasksUpdated int) string {
+	tierText := plural.Count(tiers, "workspace model tier", "workspace model tiers")
+	taskText := plural.Count(tasksUpdated, "task", "tasks")
 	switch {
-	case tiersCommitted && tasksUpdated > 0:
-		return fmt.Sprintf("rollout conversations: %v (workspace model tier(s) and %d task(s) updated before chat rollout failed)", err, tasksUpdated)
-	case tiersCommitted:
-		return fmt.Sprintf("rollout conversations: %v (workspace model tier(s) updated before chat rollout failed)", err)
+	case tiers > 0 && tasksUpdated > 0:
+		return fmt.Sprintf("rollout conversations: %v (%s and %s updated before chat rollout failed)", err, tierText, taskText)
+	case tiers > 0:
+		return fmt.Sprintf("rollout conversations: %v (%s updated before chat rollout failed)", err, tierText)
 	default:
-		return fmt.Sprintf("rollout conversations: %v (%d task(s) updated before chat rollout failed)", err, tasksUpdated)
+		return fmt.Sprintf("rollout conversations: %v (%s updated before chat rollout failed)", err, taskText)
 	}
 }
 
@@ -1128,7 +1138,7 @@ func modelResetCmd(argv []string) int {
 	fs := flag.NewFlagSet("model reset", flag.ContinueOnError)
 	dbURL := fs.String("database-url", "", "Postgres DSN (default: DATABASE_URL)")
 	tier := fs.String("tier", "all", "tier to reset: all, default (chats), task (tasks), or fallback")
-	rollout := fs.Bool("rollout", true, "also sync existing chats/tasks to the reverted effective tier(s)")
+	rollout := fs.Bool("rollout", true, "also sync existing chats/tasks to the reverted effective tiers")
 	notify := fs.Bool("notify", true, "insert a UI-only model upgrade notice into active chats whose model changes")
 	serverAddr := fs.String("server", "", "orchestrator address for live tier reload (default FLEET_ORCHESTRATOR_ADDR or 127.0.0.1:8000)")
 	adminKey := fs.String("admin-key", "", "admin API key for live tier reload (default ADMIN_API_KEY env or fleet.env)")

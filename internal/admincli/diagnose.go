@@ -317,9 +317,17 @@ func describeMigrationReport(rep migrations.Report) string {
 	case rep.Problem != "":
 		state = "REFUSED: " + rep.Problem
 	case len(rep.Unknown) > 0:
-		state = fmt.Sprintf("REFUSED: version(s) %s are not shipped by this build (a newer fleet migrated the database)", infoVersions(rep.Unknown))
+		if len(rep.Unknown) == 1 {
+			state = fmt.Sprintf("REFUSED: version %s is not shipped by this build (a newer fleet migrated the database)", infoVersions(rep.Unknown))
+		} else {
+			state = fmt.Sprintf("REFUSED: versions %s are not shipped by this build (a newer fleet migrated the database)", infoVersions(rep.Unknown))
+		}
 	case len(rep.Mismatched) > 0:
-		state = fmt.Sprintf("REFUSED: version(s) %s were recorded from a different file than this build ships (an edited migration; docs/MIGRATIONS.md)", infoVersions(rep.Mismatched))
+		if len(rep.Mismatched) == 1 {
+			state = fmt.Sprintf("REFUSED: version %s was recorded from a different file than this build ships (an edited migration; docs/MIGRATIONS.md)", infoVersions(rep.Mismatched))
+		} else {
+			state = fmt.Sprintf("REFUSED: versions %s were recorded from a different file than this build ships (an edited migration; docs/MIGRATIONS.md)", infoVersions(rep.Mismatched))
+		}
 	case rep.Dirty:
 		state = "DIRTY (a migration was left half-applied: fleet migrate force)"
 	}

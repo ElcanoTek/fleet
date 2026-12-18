@@ -18,6 +18,7 @@ import (
 	"charm.land/fantasy/providers/openrouter"
 
 	"github.com/ElcanoTek/fleet/internal/observability"
+	"github.com/ElcanoTek/fleet/internal/plural"
 )
 
 // engine holds the per-run model + resilience state the enforcement loop and
@@ -430,7 +431,7 @@ func (e *engine) forceCompactMessageHistory(ctx context.Context, messages []fant
 	}
 
 	summary := e.compactionSummary(ctx, middle, tail,
-		"were dropped to fit the model's context window after the provider rejected the prompt size.")
+		"dropped to fit the model's context window after the provider rejected the prompt size.")
 
 	e.logCompactionSummary(summary)
 	out, record := e.spliceCompaction(head, middle, tail, summary)
@@ -445,7 +446,7 @@ func (e *engine) forceCompactMessageHistory(ctx context.Context, messages []fant
 // compactionSummary is the message that stands in for dropped: the engine's
 // compactionSummarizer when set, else a deterministic placeholder tagged with
 // compactionSummaryPrefix that counts the dropped messages and gives reason
-// (the rest of the sentence after "N earlier messages"). Either way it ends
+// (the rest of the sentence after "N earlier messages were"). Either way it ends
 // with the full text of the skill files dropped read or carried and kept no
 // longer shows (skill_reattach.go), so a skill's instructions outlive the
 // messages that read them.
@@ -454,8 +455,8 @@ func (e *engine) compactionSummary(ctx context.Context, dropped, kept []fantasy.
 	if e.compactionSummarizer != nil {
 		summary = e.compactionSummarizer(ctx, e.compactionSummarizeInput(dropped))
 	} else {
-		summary = fantasy.NewUserMessage(fmt.Sprintf("%s] %d earlier messages %s",
-			compactionSummaryPrefix, len(dropped), reason))
+		summary = fantasy.NewUserMessage(fmt.Sprintf("%s] %s %s %s",
+			compactionSummaryPrefix, plural.Count(len(dropped), "earlier message", "earlier messages"), plural.Word(len(dropped), "was", "were"), reason))
 	}
 	return withSkillsReattached(summary, dropped, kept, skillReattachBudget(e.currentModel()))
 }
@@ -740,7 +741,7 @@ func (e *engine) proactiveCompactKeeping(ctx context.Context, source, kept []fan
 	keep := messages[head+midpoint:]
 
 	summary := e.compactionSummary(ctx, droppable, keep,
-		"were summarized to relieve context-window pressure before the prompt overflowed.")
+		"summarized to relieve context-window pressure before the prompt overflowed.")
 
 	out, record := e.spliceCompaction(messages[:head], droppable, keep, summary)
 

@@ -43,6 +43,7 @@ import (
 	"github.com/ElcanoTek/fleet/internal/config"
 	"github.com/ElcanoTek/fleet/internal/config/envreg"
 	"github.com/ElcanoTek/fleet/internal/dbschema"
+	"github.com/ElcanoTek/fleet/internal/plural"
 	"github.com/ElcanoTek/fleet/internal/sandbox"
 )
 
@@ -398,7 +399,7 @@ func checkManifest(bundle *clientconfig.Bundle, bundleErr error, cfg *config.Con
 	res.Status = statusOK
 	res.Detail = manifestPath
 	if n := len(bundle.Plugins); n > 0 {
-		res.Detail = fmt.Sprintf("%s (%d agent plugin(s) loaded)", manifestPath, n)
+		res.Detail = fmt.Sprintf("%s (%s loaded)", manifestPath, plural.Count(n, "agent plugin", "agent plugins"))
 	}
 	return res
 }
@@ -744,7 +745,7 @@ func checkMCPCatalog(bundle *clientconfig.Bundle, bundleErr error) checkResult {
 		res.Detail = "no servers declared"
 		return res
 	}
-	res.Detail = fmt.Sprintf("%d server(s): structure ok%s", len(bundle.MCPCatalog), catalogAccountHeadroomNotes(bundle.MCPCatalog))
+	res.Detail = fmt.Sprintf("%s: structure ok%s", plural.Count(len(bundle.MCPCatalog), "server", "servers"), catalogAccountHeadroomNotes(bundle.MCPCatalog))
 	return res
 }
 
@@ -1494,8 +1495,12 @@ func checkCredentials(bundle *clientconfig.Bundle, bundleErr error) checkResult 
 	if len(blockingMissing) > 0 {
 		res.Blocking = true
 		res.Status = statusFail
-		res.Detail = fmt.Sprintf("%d/%d referenced vars present; required gate var(s) missing for non-optional server(s): %s",
-			present, len(referenced), strings.Join(blockingMissing, ", "))
+		missing := "required gate vars missing for non-optional servers"
+		if len(blockingMissing) == 1 {
+			missing = "a required gate var missing for a non-optional server"
+		}
+		res.Detail = fmt.Sprintf("%d/%d referenced vars present; %s: %s",
+			present, len(referenced), missing, strings.Join(blockingMissing, ", "))
 		return res
 	}
 	if len(missingCreds) > 0 {
@@ -1514,7 +1519,11 @@ func checkCredentials(bundle *clientconfig.Bundle, bundleErr error) checkResult 
 			present, len(referenced), strings.Join(defaultsInEffect, ", "))
 		return res
 	}
-	res.Detail = fmt.Sprintf("all %d referenced vars present", len(referenced))
+	if len(referenced) == 1 {
+		res.Detail = "1 referenced var present"
+	} else {
+		res.Detail = fmt.Sprintf("all %d referenced vars present", len(referenced))
+	}
 	return res
 }
 
@@ -1943,9 +1952,9 @@ func emitHuman(out io.Writer, results []checkResult, blockingFailures int, passe
 	case passed && warnCount(results) == 0:
 		fmt.Fprintln(out, "All checks passed.")
 	case passed:
-		fmt.Fprintf(out, "All blocking checks passed (%d warning(s)).\n", warnCount(results))
+		fmt.Fprintf(out, "All blocking checks passed (%s).\n", plural.Count(warnCount(results), "warning", "warnings"))
 	default:
-		fmt.Fprintf(out, "%d blocking check(s) failed. Fix the above before starting Fleet.\n", blockingFailures)
+		fmt.Fprintf(out, "%s failed. Fix the above before starting Fleet.\n", plural.Count(blockingFailures, "blocking check", "blocking checks"))
 	}
 }
 

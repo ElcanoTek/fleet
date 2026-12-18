@@ -20,6 +20,7 @@ import (
 	"unicode"
 
 	"github.com/ElcanoTek/fleet/internal/config/envreg"
+	"github.com/ElcanoTek/fleet/internal/plural"
 )
 
 const (
@@ -550,7 +551,7 @@ func ActiveWorkForService(ctx context.Context, unit, schedDSNVal, chatDSNVal str
 			}
 		}
 		if !hasTurnItem {
-			items = append(items, fmt.Sprintf("%d in-memory chat turn(s) active", memTurns))
+			items = append(items, plural.Count(memTurns, "in-memory chat turn", "in-memory chat turns")+" active")
 		}
 	}
 	if memApprovals > 0 {
@@ -562,7 +563,7 @@ func ActiveWorkForService(ctx context.Context, unit, schedDSNVal, chatDSNVal str
 			}
 		}
 		if !hasApprovalItem {
-			items = append(items, fmt.Sprintf("%d in-memory approval execution(s) active", memApprovals))
+			items = append(items, plural.Count(memApprovals, "in-memory approval execution", "in-memory approval executions")+" active")
 		}
 	}
 

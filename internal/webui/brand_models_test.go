@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -354,11 +355,18 @@ func TestDigestBudget(t *testing.T) {
 		}{Role: "assistant", Content: strings.Repeat("x", 3000)})
 	}
 	d := formatDigest(discussTask{ID: "t"}, log)
-	if !strings.Contains(d, "earlier transcript message(s) omitted") || !strings.Contains(d, "[…truncated…]") || len(d) > 40_000 {
+	if !regexp.MustCompile(`\[…\d+ earlier transcript messages omitted…\]`).MatchString(d) || !strings.Contains(d, "[…truncated…]") || len(d) > 40_000 {
 		t.Fatalf("len %d", len(d))
 	}
 	if !strings.Contains(formatDigest(discussTask{ID: "t"}, discussLog{}), "(empty transcript)") {
 		t.Fatal("empty transcript")
+	}
+	// One message over the budget: the marker's words agree with 1 (QA
+	// #2102: "message(s)").
+	log.Messages = log.Messages[:12]
+	if d := formatDigest(discussTask{ID: "t"}, log); !strings.Contains(d, "[…1 earlier transcript message omitted…]") {
+		_, transcript, _ := strings.Cut(d, "## Transcript")
+		t.Fatalf("12 long messages: want one omitted, got %q", transcript[:min(len(transcript), 120)])
 	}
 }
 

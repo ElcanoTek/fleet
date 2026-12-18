@@ -276,10 +276,14 @@ func TestExportImport_ConflictSemantics(t *testing.T) {
 		return w
 	}
 
-	// conflict=error (default) → 409, nothing written.
+	// conflict=error (default) → 409, nothing written. The refusal's words
+	// agree with its count (QA #2102: "1 task(s) already exist").
 	w := post("")
 	if w.Code != http.StatusConflict {
 		t.Fatalf("error: status %d, want 409 (%s)", w.Code, w.Body.String())
+	}
+	if got := errorDetail(t, w); got != "1 task already exists: existing" {
+		t.Errorf("409 detail = %q, want %q", got, "1 task already exists: existing")
 	}
 	// The "fresh" task must NOT have been created.
 	if tk, _ := store.GetTaskByName(context.Background(), "fresh"); tk != nil {
@@ -333,6 +337,10 @@ func TestExportImport_ConflictSemantics(t *testing.T) {
 	r.ServeHTTP(w, req)
 	if w.Code != http.StatusConflict {
 		t.Fatalf("dry_run+error: status %d, want 409 (%s)", w.Code, w.Body.String())
+	}
+	// Both names collide now: the plural message, names in order.
+	if got := errorDetail(t, w); got != "2 tasks already exist: existing, fresh" {
+		t.Errorf("409 detail = %q, want %q", got, "2 tasks already exist: existing, fresh")
 	}
 }
 

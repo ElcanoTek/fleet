@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/ElcanoTek/fleet/internal/config"
+	"github.com/ElcanoTek/fleet/internal/plural"
 )
 
 // Backup/restore wrap pg_dump -Fc / pg_restore for the chat and sched Postgres
@@ -226,7 +227,7 @@ func runPgRestoreAll(ctx context.Context, dsn, inPath string) error {
 	case slices.Equal(got, []string{config.PublicSchema}):
 		return fmt.Errorf("%s is a dump of the removed two-database layout (its tables are in schema public); fleet restores only whole-database dumps taken since M4 (fleet-all-<stamp>.dump) — see docs/BACKUP_RESTORE.md for importing an old one by hand", inPath)
 	case len(missing) > 0:
-		return fmt.Errorf("%s is not a whole-fleet dump (it lacks schema(s) %s; it holds %s): fleet restores only whole-database dumps (fleet backup --db=all writes fleet-all-<stamp>.dump)", inPath, strings.Join(missing, ", "), strings.Join(got, ", "))
+		return fmt.Errorf("%s is not a whole-fleet dump (it lacks %s %s; it holds %s): fleet restores only whole-database dumps (fleet backup --db=all writes fleet-all-<stamp>.dump)", inPath, plural.Word(len(missing), "schema", "schemas"), strings.Join(missing, ", "), strings.Join(got, ", "))
 	case !tocHasTable(toc, config.IdentitySchema, "users"):
 		return fmt.Errorf("%s has no %s.users table (a pre-M4 dump taken before the one identity table); refusing to restore it", inPath, config.IdentitySchema)
 	case !tocHasTable(toc, config.IdentitySchema, "schema_versions"):
@@ -531,7 +532,7 @@ func isTerminal(f *os.File) bool {
 func cmdBackup(argv []string) int {
 	fs := flag.NewFlagSet("backup", flag.ContinueOnError)
 	db := fs.String("db", "all", "which database to back up: chat|sched|all")
-	out := fs.String("out", "", "output directory for the dump file(s) (else FLEET_BACKUP_DIR from the shell or the env file, else .)")
+	out := fs.String("out", "", "output directory for the dump files (else FLEET_BACKUP_DIR from the shell or the env file, else .)")
 	prune := fs.Bool("prune", false, "after backing up, delete dumps and connector-state archives older than FLEET_BACKUP_RETENTION_DAYS (default 30)")
 	chatURL := fs.String("chat-database-url", "", "chat Postgres DSN (else DATABASE_URL, schema chat)")
 	schedURL := fs.String("sched-database-url", "", "sched Postgres DSN (else DATABASE_URL, schema sched)")
@@ -586,7 +587,7 @@ func cmdBackup(argv []string) int {
 		if err != nil {
 			return errf(5, "prune: %v", err)
 		}
-		fmt.Fprintf(os.Stderr, "pruned %d old backup(s) older than %d days\n", n, days)
+		fmt.Fprintf(os.Stderr, "pruned %s older than %s\n", plural.Count(n, "old backup", "old backups"), plural.Count(days, "day", "days"))
 	}
 	if stateErr != nil {
 		return errf(5, "backup: %v", stateErr)

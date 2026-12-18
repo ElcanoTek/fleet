@@ -162,10 +162,40 @@ for (const source of keys) {
   const pairs = source.includes(NOUN_CONTEXT) ? null : nounPairs.get(bareWord(source));
   if (pairs) failures.push(`${JSON.stringify(source)} is a word the catalogs translate per noun (${pairs.map((p) => JSON.stringify(p)).join(", ")}); give its uses a noun and remove its entry without one from es.json and pt.json`);
 }
+// A count picks its whole message, in Go as in the browser, so neither an
+// English message nor its translation hedges a plural: "task(s)",
+// "tarea(s)", "cartão(ões)", or a word and its plural joined by a slash
+// ("1 vez/veces", "vez/vezes"). "http(s)" is a scheme, not a count. The
+// browser's messages are checked where they are used (the counted-message
+// rules below); the server's (backend-messages.json, server-display-
+// messages.json, generated from the Go handlers) are checked here, English
+// and translations alike. The Go side has its own check of every string
+// literal (scripts/check_hedged_plurals_test.go).
+const HEDGED_PLURAL = /[\p{L}]\((?:s|es|ies|ns|as|os|ões)\)/u;
+function slashPlural(text) {
+  for (const [, one, other] of text.matchAll(/(\p{L}+)\/(\p{L}+)/gu)) {
+    let common = 0;
+    while (common < one.length && one[common].toLowerCase() === other[common]?.toLowerCase()) common += 1;
+    if (other.length > one.length && /s$/iu.test(other) && common >= Math.max(2, one.length - 1)) return true;
+  }
+  return false;
+}
+function hedgesPlural(text) {
+  const words = text.replace(/https?\(s\)/giu, "");
+  return HEDGED_PLURAL.test(words) || slashPlural(words);
+}
 for (const file of ["backend-messages.json", "server-display-messages.json"]) {
   const errors = JSON.parse(fs.readFileSync(path.join(root, "src/app/lib/i18n", file), "utf8"));
   for (const source of [...errors.exact, ...errors.formatted.map((entry) => entry.message)]) {
     for (const [language, catalog] of catalogs) if (!Object.hasOwn(catalog, source)) failures.push(`${language}: missing server message ${JSON.stringify(source)}`);
+    if (hedgesPlural(source)) {
+      failures.push(`${file}: ${JSON.stringify(source)} hedges a plural; write the Go message once for 1 and once for more (internal/plural), then npm run gen:localizations`);
+    }
+    for (const [language, catalog] of catalogs) {
+      if (typeof catalog[source] === "string" && hedgesPlural(catalog[source])) {
+        failures.push(`${language}: server message ${JSON.stringify(source)} hedges a plural in ${JSON.stringify(catalog[source])}; translate it for its count (a message whose count can be 1 has a one-form of its own in Go)`);
+      }
+    }
   }
 }
 const files = [];
@@ -402,7 +432,6 @@ function notCount(value) {
   const name = ts.isPropertyAccessExpression(named) ? named.name.text : ts.isIdentifier(named) ? named.text : "";
   return NAME_LIKE.test(name);
 }
-const HEDGED_PLURAL = /[\p{L}]\((?:s|es|ns|as|os|ões)\)/u;
 // countTerms: the names a count is written with: a variable, a property
 // chain (data.total, rows.length) or an element (step[1]), as a value or a
 // comparison reaches them through formatters, conversions and arithmetic
@@ -1156,7 +1185,7 @@ for (const file of files) {
           }
         });
         for (const [language, catalog] of catalogs) {
-          if (typeof catalog[source] === "string" && HEDGED_PLURAL.test(catalog[source].replace(/https?\(s\)/g, ""))) {
+          if (typeof catalog[source] === "string" && hedgesPlural(catalog[source])) {
             untranslated(node, `${language} hedges a plural in ${JSON.stringify(catalog[source])}; choose the message by count instead`);
           }
         }

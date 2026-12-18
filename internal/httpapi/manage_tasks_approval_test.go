@@ -116,7 +116,7 @@ func TestFormatTaskMutationReportNamesEveryTask(t *testing.T) {
 		},
 	}, "https://fleet.example/orchestrator")
 
-	for _, want := range []string{"Updated 2 task(s)", "TWC daily refresh", "id-1", "Skipped 1", "Someone else's job", "you did not create this task", "https://fleet.example/orchestrator"} {
+	for _, want := range []string{"Updated 2 tasks:\n", "TWC daily refresh", "id-1", "Skipped 1", "Someone else's job", "you did not create this task", "https://fleet.example/orchestrator"} {
 		if !strings.Contains(report, want) {
 			t.Errorf("report missing %q:\n%s", want, report)
 		}
@@ -130,8 +130,8 @@ func TestFormatTaskMutationReportNamesEveryTask(t *testing.T) {
 	}
 	if !strings.Contains(formatTaskMutationReport("stop", &TaskMutationResult{
 		Changed: []TaskMutationEntry{{ID: "x", Label: "Job", Detail: "stopped"}},
-	}, ""), "Stopped 1 task(s)") {
-		t.Error("a stop report must use the stop verb")
+	}, ""), "Stopped 1 task:\n") {
+		t.Error("a stop report must use the stop verb, its words agreeing with 1")
 	}
 }
 

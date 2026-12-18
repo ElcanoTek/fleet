@@ -10,6 +10,7 @@ import (
 
 	"github.com/ElcanoTek/fleet/internal/agentcore"
 	"github.com/ElcanoTek/fleet/internal/creds"
+	"github.com/ElcanoTek/fleet/internal/plural"
 )
 
 // Load-on-demand MCP loader tools for the scheduled driver. mcp_list_servers
@@ -88,7 +89,7 @@ func (a *Agent) renderMCPCatalog() string {
 		case !sc.Enabled:
 			disabled = append(disabled, name)
 		case loadedSet[name]:
-			loaded = append(loaded, fmt.Sprintf("%s (%d tools)", name, toolsByServer[name]))
+			loaded = append(loaded, fmt.Sprintf("%s (%s)", name, plural.Count(toolsByServer[name], "tool", "tools")))
 		default:
 			availableNames = append(availableNames, name)
 			entry := name
@@ -196,7 +197,7 @@ func (a *Agent) loadMCPServers(ctx context.Context, names []string, account stri
 
 	var b strings.Builder
 	if len(loadedNow) > 0 {
-		fmt.Fprintf(&b, "Loaded %d server(s): %s. Their tools are registered for your NEXT turn.\n", len(loadedNow), strings.Join(loadedNow, ", "))
+		fmt.Fprintf(&b, "Loaded %s: %s. %s tools are registered for your NEXT turn.\n", plural.Count(len(loadedNow), "server", "servers"), strings.Join(loadedNow, ", "), plural.Word(len(loadedNow), "Its", "Their"))
 	} else {
 		b.WriteString("No new servers loaded.\n")
 	}

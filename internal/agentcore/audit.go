@@ -8,6 +8,8 @@ import (
 	"strings"
 
 	"charm.land/fantasy"
+
+	"github.com/ElcanoTek/fleet/internal/plural"
 )
 
 // Scheduled-mode audit gating + critical-action machinery (lifted from cutlass
@@ -633,7 +635,7 @@ func (o *orchestrationState) checkFinishEnforcement() (bool, []string) {
 			return false, []string{emailInDoubtFinishNudge(rest)}
 		}
 		o.log().Info("Enforcement: pending critical actions. Rejecting finish.", "pending", len(o.pendingCriticalActions))
-		return false, []string{fmt.Sprintf("Audit passed. Execute pending action(s): %v. Then finish.", names)}
+		return false, []string{fmt.Sprintf("Audit passed. Execute pending %s: %v. Then finish.", plural.Word(len(names), "action", "actions"), names)}
 	}
 
 	// finishOwed drops settled-failed creates once the summary email has
@@ -697,7 +699,7 @@ func emailInDoubtFinishNudge(otherOwed []string) string {
 	msg := "A send_email in this run ended without a clear result, so an email this run owes may already have been delivered. " +
 		"Do NOT send that email again, and do NOT alter its content to make it look different. "
 	if len(otherOwed) > 0 {
-		msg += fmt.Sprintf("Execute the other outstanding action(s) first: %v. Send any other owed email whose content differs. ", otherOwed)
+		msg += fmt.Sprintf("Execute the other outstanding %s first: %v. Send any other owed email whose content differs. ", plural.Word(len(otherOwed), "action", "actions"), otherOwed)
 	}
 	return msg + "Then call confirm_audit(success=false, user_visible_summary=...) saying the email may or may not have been delivered and should be checked."
 }
@@ -835,9 +837,14 @@ func buildConfirmAuditTool(orch *orchestrationState) fantasy.AgentTool {
 				if outstanding := orch.outstandingCommitmentSummary(); len(outstanding) > 0 {
 					standIns := orch.standInClause()
 					return fantasy.NewTextResponse(fmt.Sprintf("Audit Confirmed: \"%s\".\n%s\n"+
-						"Declared and not yet executed: %s. Execute exactly those call(s) now — the same tool "+
-						"name(s) and record(s) as declared — then finish.%s%s",
+						"Declared and not yet executed: %s. Execute exactly what was declared now — the tool and the "+
+						"records each declaration names — then finish.%s%s",
 						input.Reasoning, evidence, strings.Join(outstanding, ", "), standIns, orch.settledFailedNote())), nil
+				}
+				if orch.criticalExecutedCount == 1 {
+					return fantasy.NewTextResponse(fmt.Sprintf("Audit Confirmed: \"%s\".\n%s\n"+
+						"1 critical action executed. Finish now.",
+						input.Reasoning, evidence)), nil
 				}
 				return fantasy.NewTextResponse(fmt.Sprintf("Audit Confirmed: \"%s\".\n%s\n"+
 					"All %d critical actions executed. Finish now.",
@@ -859,11 +866,11 @@ func buildConfirmAuditTool(orch *orchestrationState) fantasy.AgentTool {
 				orch.selfAuditConfirmedOnce = true
 				return fantasy.NewTextErrorResponse(fmt.Sprintf(
 					"Audit Abort Refused: every declared critical action already executed successfully "+
-						"(%d critical call(s) completed in this run) and nothing is outstanding. There is nothing to "+
+						"(%s completed in this run) and nothing is outstanding. There is nothing to "+
 						"abort — the work is done and aborting cannot undo it. Finish now and report the completed "+
 						"result; put any reservations in your final summary as quality flags. Do NOT repeat the action "+
 						"and do NOT call confirm_audit(success=false) again.",
-					orch.criticalExecutedCount)), nil
+					plural.Count(orch.criticalExecutedCount, "critical call", "critical calls"))), nil
 			}
 
 			// An abort says the declared critical work will NOT be done, so the

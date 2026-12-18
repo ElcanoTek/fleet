@@ -11,6 +11,7 @@ import (
 	"charm.land/fantasy"
 
 	"github.com/ElcanoTek/fleet/internal/config/envreg"
+	"github.com/ElcanoTek/fleet/internal/plural"
 	"github.com/ElcanoTek/fleet/internal/tools"
 	trunc "github.com/ElcanoTek/fleet/internal/truncate"
 )
@@ -305,8 +306,8 @@ func (t *deferredToolCall) Run(ctx context.Context, tc fantasy.ToolCall) (fantas
 	info := tool.Info()
 	if missing := missingRequiredArguments(info.Required, info.Parameters, args); len(missing) > 0 {
 		return fantasy.NewTextErrorResponse(fmt.Sprintf(
-			"tool_call: %s requires argument(s) it did not receive: %s. Run tool_describe %q for the schema, then call again with every required argument.",
-			name, strings.Join(missing, ", "), name)), nil
+			"tool_call: %s requires %s it did not receive: %s. Run tool_describe %q for the schema, then call again with every required argument.",
+			name, plural.Word(len(missing), "an argument", "arguments"), strings.Join(missing, ", "), name)), nil
 	}
 
 	// Dispatch through the real tool's Run with the SAME call id, so its policy

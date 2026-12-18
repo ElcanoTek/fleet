@@ -306,3 +306,36 @@ it("knows a refusal whose reason is a constant passed as a value", () => {
     localizeError("email has a character an address may not hold: a control or format character, or a look-alike of an ASCII letter", "es"),
   ).not.toMatch(/^email has/);
 });
+
+// QA #2102: a server message with a count is one message for 1 and one for
+// more, so Spanish and Portuguese agree with it ("Ya existe 1 tarea", never
+// "Ya existen 1 tareas" or "1 vez/veces").
+it("translates each count's server message in words that agree with it", () => {
+  expect(localizeError("1 task already exists: nightly-report", "es")).toBe("Ya existe 1 tarea: nightly-report");
+  expect(localizeError("1 task already exists: nightly-report", "pt")).toBe("Já existe 1 tarefa: nightly-report");
+  expect(localizeError("2 tasks already exist: alpha, beta", "es")).toBe("Ya existen 2 tareas: alpha, beta");
+  expect(localizeError("2 tasks already exist: alpha, beta", "pt")).toBe("Já existem 2 tarefas: alpha, beta");
+
+  expect(localizeError("the chat rollout failed after 1 scheduled task was updated; run the rollout again", "es"))
+    .toBe("la actualización de modelo en los chats falló después de actualizar 1 tarea programada; vuelve a ejecutarla");
+  expect(localizeError("the chat rollout failed after 1 scheduled task was updated; run the rollout again", "pt"))
+    .toBe("a atualização de modelo nas conversas falhou depois de ser atualizada 1 tarefa agendada; execute-a novamente");
+  expect(localizeError("the chat rollout failed after 2 scheduled tasks were updated; run the rollout again", "es"))
+    .toBe("la actualización de modelo en los chats falló después de actualizar 2 tareas programadas; vuelve a ejecutarla");
+  expect(localizeError("the chat rollout failed after 2 scheduled tasks were updated; run the rollout again", "pt"))
+    .toBe("a atualização de modelo nas conversas falhou depois de serem atualizadas 2 tarefas agendadas; execute-a novamente");
+
+  expect(localizeError("the only listed group is not valid", "es")).toBe("El único grupo indicado no es válido");
+  expect(localizeError("the only listed group is not valid", "pt")).toBe("O único grupo indicado não é válido");
+  expect(localizeError("none of the 2 listed groups is valid", "es")).toBe("Ninguno de los 2 grupos indicados es válido");
+  expect(localizeError("none of the 2 listed groups is valid", "pt")).toBe("Nenhum dos 2 grupos indicados é válido");
+
+  expect(localizeServerMessage("fleet has restarted itself once since the last manual start", "es"))
+    .toBe("fleet se ha reiniciado automáticamente una vez desde el último inicio manual");
+  expect(localizeServerMessage("fleet has restarted itself once since the last manual start", "pt"))
+    .toBe("fleet reiniciou-se automaticamente uma vez desde o último início manual");
+  expect(localizeServerMessage("fleet has restarted itself 2 times since the last manual start; last run ended with Result=signal", "es"))
+    .toBe("fleet se ha reiniciado automáticamente 2 veces desde el último inicio manual; last run ended with Result=signal");
+  expect(localizeServerMessage("fleet has restarted itself 2 times since the last manual start; last run ended with Result=signal", "pt"))
+    .toBe("fleet reiniciou-se automaticamente 2 vezes desde o último início manual; last run ended with Result=signal");
+});

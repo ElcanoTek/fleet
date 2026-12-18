@@ -15,6 +15,7 @@ import (
 	"github.com/ElcanoTek/fleet/internal/config/envreg"
 	"github.com/ElcanoTek/fleet/internal/creds"
 	"github.com/ElcanoTek/fleet/internal/pgtext"
+	"github.com/ElcanoTek/fleet/internal/plural"
 	"github.com/ElcanoTek/fleet/internal/sched/apikeys"
 	"github.com/ElcanoTek/fleet/internal/store"
 )
@@ -193,7 +194,11 @@ func accountDeletionWarning(sum store.AccountDeletionSummary) string {
 	fmt.Fprintf(&b, "  - remote MCP connections: %d (with their stored sign-ins)\n", sum.RemoteMCPServers)
 	b.WriteString("  - its skills, personas, schedules, settings, user API keys, uploads and Operations Center access\n")
 	if sum.KeptTeamLearnings > 0 {
-		fmt.Fprintf(&b, "Kept: %d team learning(s) it wrote in other people's projects stay there as written, shown as written by a deleted account; only each project's owner can delete them.\n", sum.KeptTeamLearnings)
+		if sum.KeptTeamLearnings == 1 {
+			b.WriteString("Kept: 1 team learning it wrote in another person's project stays there as written, shown as written by a deleted account; only the project's owner can delete it.\n")
+		} else {
+			fmt.Fprintf(&b, "Kept: %d team learnings it wrote in other people's projects stay there as written, shown as written by a deleted account; only each project's owner can delete them.\n", sum.KeptTeamLearnings)
+		}
 	}
 	b.WriteString("No fleet command brings it back. A fleet backup dump holds only its database rows; its uploads, private workspace\n" +
 		"files and user API keys (api_keys.json) come back only from the file-level backups docs/BACKUP_RESTORE.md describes.")
@@ -210,7 +215,7 @@ const exitDeletedStepsLeft = 6
 // steps were left.
 func deletedExitCode(res accountdelete.Result) int {
 	if len(res.Problems) > 0 {
-		fmt.Fprintf(os.Stderr, "the account is deleted, with %d step(s) left (warnings above)\n", len(res.Problems))
+		fmt.Fprintf(os.Stderr, "the account is deleted, with %s left (warnings above)\n", plural.Count(len(res.Problems), "step", "steps"))
 		return exitDeletedStepsLeft
 	}
 	return 0

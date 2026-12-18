@@ -14,6 +14,7 @@ import (
 
 	"github.com/ElcanoTek/fleet/internal/agent"
 	"github.com/ElcanoTek/fleet/internal/pgtext"
+	"github.com/ElcanoTek/fleet/internal/plural"
 	"github.com/ElcanoTek/fleet/internal/store"
 )
 
@@ -305,8 +306,9 @@ func chatsPeople(argv []string, out io.Writer) int {
 	if err := renderTable(out, []string{"PERSON", "CHATS", "ATTENTION", "CARDS", "RUNNING", "PATROLS", "NOTES", "LAST ACTIVE (UTC)"}, rows); err != nil {
 		return errf(1, "%v", err)
 	}
-	fmt.Fprintf(out, "\n%d chat(s): %d need attention, %d approval card(s) waiting, %d running, %d with patrols, %d with a note; %d archived, %d in the recycle bin\n",
-		o.Chats, o.Attention, o.CardsWaiting, o.Running, o.Patrols, o.Noted, o.Archived, o.Deleted)
+	fmt.Fprintf(out, "\n%s: %d %s attention, %s waiting, %d running, %d with patrols, %d with a note; %d archived, %d in the recycle bin\n",
+		plural.Count(o.Chats, "chat", "chats"), o.Attention, plural.Word(o.Attention, "needs", "need"), plural.Count(o.CardsWaiting, "approval card", "approval cards"),
+		o.Running, o.Patrols, o.Noted, o.Archived, o.Deleted)
 	if o.PeopleTruncated {
 		fmt.Fprintf(out, "only the first %d people are listed (the totals cover everyone); narrow with --search, --user or --active-days\n", len(o.People))
 	}
@@ -433,7 +435,7 @@ func chatsShow(argv []string, out io.Writer) int {
 	fmt.Fprintf(out, "persona:     %s\n", c.Persona)
 	fmt.Fprintf(out, "updated:     %s UTC (created %s)\n", fmtTime(c.UpdatedAt), fmtTime(c.CreatedAt))
 	fmt.Fprintf(out, "state:       running=%t archived=%t lockdown=%t multiplayer=%t team_shared=%t\n", c.TurnRunning, c.Archived, c.Lockdown, c.Multiplayer, c.TeamShared)
-	fmt.Fprintf(out, "waiting:     %d approval card(s), %d queued input(s)\n", c.PendingApprovals, len(queue))
+	fmt.Fprintf(out, "waiting:     %s, %s\n", plural.Count(c.PendingApprovals, "approval card", "approval cards"), plural.Count(len(queue), "queued input", "queued inputs"))
 	if len(c.Attention) > 0 {
 		fmt.Fprintf(out, "attention:   %s\n", attentionText(c))
 	}
@@ -526,7 +528,7 @@ func chatsHistory(argv []string, out io.Writer) int {
 	if *before > 0 {
 		which = fmt.Sprintf("before entry %d,", *before)
 	}
-	fmt.Fprintf(out, "%s — %s (owner %s)%s, %s %d entries\n\n", c.Title, c.ID, c.OwnerEmail, binnedSuffix(c), which, len(entries))
+	fmt.Fprintf(out, "%s — %s (owner %s)%s, %s %s\n\n", c.Title, c.ID, c.OwnerEmail, binnedSuffix(c), which, plural.Count(len(entries), "entry", "entries"))
 	for _, e := range entries {
 		text := strings.TrimSpace(e.Text)
 		for _, img := range e.Images {
