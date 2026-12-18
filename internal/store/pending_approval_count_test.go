@@ -11,6 +11,7 @@ func TestListFiltered_PopulatesPendingApprovalCount(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()
 	const user = "alice@example.com"
+	seedAccount(t, s, user)
 
 	cPending, err := s.CreateConversation(ctx, user, "Needs approval", "default", "m1", false)
 	if err != nil {

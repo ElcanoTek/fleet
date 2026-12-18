@@ -2282,13 +2282,13 @@ export function ChatExperience({
     let earliest = 0;
     for (const m of messages) {
       for (const a of m.approvals ?? []) {
-        if (a.status === "pending" && !a.executing && a.expiresAt && a.expiresAt > 0) {
+        if (a.status === "pending" && !a.executing && a.expiresAt && a.expiresAt > approvalClockSec) {
           if (earliest === 0 || a.expiresAt < earliest) earliest = a.expiresAt;
         }
       }
     }
     return earliest;
-  }, [messages]);
+  }, [messages, approvalClockSec]);
   useEffect(() => {
     if (earliestPendingApprovalExpiry === 0) return;
     const now = Math.floor(Date.now() / 1000);
