@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -15,6 +16,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/ElcanoTek/fleet/internal/config"
+	"github.com/ElcanoTek/fleet/internal/plural"
 	"github.com/ElcanoTek/fleet/internal/sched/models"
 	"github.com/ElcanoTek/fleet/internal/sched/storage"
 )
@@ -407,6 +409,33 @@ func TestActiveWorkAndWaitIdle_DB(t *testing.T) {
 		t.Fatalf("expected WaitIdle success to leave drain file set for caller: %v", statErr)
 	}
 	ClearUpdateDrain()
+}
+
+// TestIdleLibInMemoryItemsAgreeWithCount pins scripts/lib/idle.sh's
+// in-memory work items to the words the Go gate writes for them: "1
+// in-memory chat turn active" at 1, never "1 in-memory chat turn(s) active"
+// (QA #2102). The probes are stubbed, so no server or database is needed.
+func TestIdleLibInMemoryItemsAgreeWithCount(t *testing.T) {
+	if _, err := exec.LookPath("bash"); err != nil {
+		t.Skip("bash not available")
+	}
+	lib := filepath.Join(repoRootFromTest(t), "scripts", "lib", "idle.sh")
+	for _, n := range []int{1, 2} {
+		cmd := exec.Command("bash", "-c", `. "$1"; n="$2"
+fleet_service_runtime_state() { echo "active|0"; }
+fleet_probe_in_memory_counts() { echo "$n|$n|1|ok"; }
+fleet_resolve_dsn() { :; }
+fleet_active_work_summary /nonexistent/fleet.env`, "_", lib, strconv.Itoa(n))
+		out, err := cmd.Output()
+		if err == nil {
+			t.Fatalf("n=%d: in-memory work must read as active (exit 1), got exit 0", n)
+		}
+		want := plural.Count(n, "in-memory chat turn", "in-memory chat turns") + " active;" +
+			plural.Count(n, "in-memory approval execution", "in-memory approval executions") + " active"
+		if got := strings.TrimSpace(string(out)); got != want {
+			t.Errorf("n=%d: summary = %q, want %q", n, got, want)
+		}
+	}
 }
 
 func TestProbeInMemoryCountsAcceptsDraining503(t *testing.T) {

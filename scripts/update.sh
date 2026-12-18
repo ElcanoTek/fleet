@@ -156,6 +156,9 @@ REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 # Idempotent safe.directory trust for the root-run git calls below.
 # shellcheck source=lib/git.sh
 . "$SCRIPT_DIR/lib/git.sh"
+# Counted words that agree with their count ("1 commit", "2 commits").
+# shellcheck source=lib/plural.sh
+. "$SCRIPT_DIR/lib/plural.sh"
 
 # Retiring the Next.js web tier on an upgraded box (ADR-0091).
 # shellcheck source=lib/web-tier.sh
@@ -848,7 +851,7 @@ elif [[ -n "$CLIENT_CONFIG_PIN" ]]; then
       _pin_behind="$(git -C "$CLIENT_DIR" rev-list --count 'HEAD..@{upstream}' 2>/dev/null || echo 0)"
       if [[ "${_pin_behind:-0}" != "0" ]]; then
         BUNDLE_STALE=1
-        BUNDLE_STALE_WHY="pinned to ${CLIENT_CONFIG_PIN}, which is ${_pin_behind} commit(s) behind its upstream"
+        BUNDLE_STALE_WHY="pinned to ${CLIENT_CONFIG_PIN}, which is $(plural "$_pin_behind" commit) behind its upstream"
       fi
     fi
   else
@@ -896,7 +899,7 @@ if [[ -e "$CLIENT_DIR/.git" ]]; then
     if [[ "${_bundle_behind:-0}" != "0" ]]; then
       BUNDLE_STALE=1
       BUNDLE_PULL_FAILED=1
-      BUNDLE_STALE_WHY="${CLIENT_DIR} is still ${_bundle_behind} commit(s) behind its upstream after the pull"
+      BUNDLE_STALE_WHY="${CLIENT_DIR} is still $(plural "$_bundle_behind" commit) behind its upstream after the pull"
     fi
   fi
 
@@ -915,7 +918,7 @@ if [[ -e "$CLIENT_DIR/.git" ]]; then
       _behind_default="$(git -C "$CLIENT_DIR" rev-list --count "HEAD..origin/${_bundle_default}" 2>/dev/null || echo 0)"
       if [[ "${_behind_default:-0}" != "0" ]]; then
         BUNDLE_STALE=1
-        BUNDLE_STALE_WHY="${CLIENT_DIR} is on branch ${bundle_branch}, not ${_bundle_default} — current with its own branch but ${_behind_default} commit(s) behind ${_bundle_default}"
+        BUNDLE_STALE_WHY="${CLIENT_DIR} is on branch ${bundle_branch}, not ${_bundle_default} — current with its own branch but $(plural "$_behind_default" commit) behind ${_bundle_default}"
       else
         info "bundle is on ${bundle_branch}, not ${_bundle_default} (not behind it — deliberate branch tracking)"
       fi
@@ -1639,6 +1642,13 @@ fi
 # both-files-exist check, never force-installed (a MISSING pair gets an
 # explicit install offer after this loop instead).
 NEED_DAEMON_RELOAD=0
+# The units rewritten below, each named once, so the reload line agrees with
+# how many there are.
+RELOAD_UNITS=()
+need_daemon_reload() {
+  NEED_DAEMON_RELOAD=1
+  [[ " ${RELOAD_UNITS[*]} " == *" $1 "* ]] || RELOAD_UNITS+=("$1")
+}
 if command -v systemctl >/dev/null 2>&1; then
   for unit in fleet.service fleet-backup.service fleet-backup.timer fleet-maintenance.service fleet-maintenance.timer; do
     installed="/etc/systemd/system/$unit"
@@ -1657,7 +1667,7 @@ if command -v systemctl >/dev/null 2>&1; then
     if [[ "$unit" == "fleet.service" && "$DRY_RUN" != "1" ]] && grep -q '^TimeoutStopSec=60s$' "$installed" 2>/dev/null; then
       if sed -i 's/^TimeoutStopSec=60s$/TimeoutStopSec=330s/' "$installed" 2>/dev/null; then
         ok "migrated $installed TimeoutStopSec=60s → 330s (matches 300s default drain grace)"
-        NEED_DAEMON_RELOAD=1
+        need_daemon_reload "$unit"
       fi
     fi
     # Migrate pre-subgroup fleet.service units in place even when --adopt-units is
@@ -1668,7 +1678,7 @@ if command -v systemctl >/dev/null 2>&1; then
       && ! grep -q '^DelegateSubgroup=' "$installed" 2>/dev/null; then
       if sed -i 's/^Delegate=yes$/Delegate=yes\nDelegateSubgroup=supervisor/' "$installed" 2>/dev/null; then
         ok "migrated $installed: added DelegateSubgroup=supervisor under Delegate=yes"
-        NEED_DAEMON_RELOAD=1
+        need_daemon_reload "$unit"
       fi
     fi
     # Byte-identical → nothing to do.
@@ -1710,7 +1720,7 @@ if command -v systemctl >/dev/null 2>&1; then
     if [[ "$do_adopt" == "1" ]]; then
       if install -m 0644 "$shipped" "$installed" 2>/dev/null; then
         ok "adopted $shipped → $installed"
-        NEED_DAEMON_RELOAD=1
+        need_daemon_reload "$unit"
       else
         die "could not install $shipped → $installed (need root? re-run with sudo, or adopt manually) — live unit left in place"
       fi
@@ -1885,9 +1895,9 @@ info "application migrations run inside each service on start — update.sh runs
 # freshly-installed unit rather than the cached old definition.
 if [[ "$NEED_DAEMON_RELOAD" == "1" ]] && command -v systemctl >/dev/null 2>&1; then
   if [[ "$DRY_RUN" == "1" ]]; then
-    info "[dry-run] would run: systemctl daemon-reload (adopted unit file(s))"
+    info "[dry-run] would run: systemctl daemon-reload ($(plural_word "${#RELOAD_UNITS[@]}" "adopted unit file" "adopted unit files"))"
   elif systemctl daemon-reload 2>/dev/null; then
-    ok "systemctl daemon-reload — adopted unit file(s) now live"
+    ok "systemctl daemon-reload — $(plural_word "${#RELOAD_UNITS[@]}" "adopted unit file" "adopted unit files") now live"
   else
     warn "systemctl daemon-reload failed (need root?) — run it before the restart, or the old unit stays cached"
   fi

@@ -313,7 +313,9 @@ jobs:
           fi
           total=$(jq -r '.total' "$CLASSIFIED")
           meta=$(jq -r '.ruleMetaCount' "$CLASSIFIED")
-          echo "$LANGUAGE: $total finding(s), $meta rule metadata entr(ies)"
+          findings=findings; [ "$total" = 1 ] && findings=finding
+          entries=entries; [ "$meta" = 1 ] && entries=entry
+          echo "$LANGUAGE: $total $findings, $meta rule metadata $entries"
           # VACUITY CHECK. Severity banding depends on resolving each result's
           # rule metadata, and CodeQL puts that in tool.extensions[].rules[] —
           # not tool.driver.rules[]. A first cut of the filter read only the
@@ -322,7 +324,7 @@ jobs:
           # below is what would have caught that: findings but no rule metadata
           # means the lookup is broken and the gate is not evaluating anything.
           if [ "$total" != "0" ] && [ "$meta" = "0" ]; then
-            echo "::error::$LANGUAGE: $total finding(s) but ZERO rule metadata resolved — severity banding is inoperative, so this gate would pass vacuously. Fix the rule lookup in .github/codeql-gate.jq."
+            echo "::error::$LANGUAGE: $total $findings but ZERO rule metadata resolved — severity banding is inoperative, so this gate would pass vacuously. Fix the rule lookup in .github/codeql-gate.jq."
             exit 1
           fi
 
@@ -362,7 +364,7 @@ jobs:
               "",
               tier("ADVISORY — below the High band; triage in the Security tab"; .advisory),
               "",
-              "totals: \(.total) finding(s) — \(.blocking | length) blocking, \(.accepted | length) accepted, \(.advisory | length) advisory",
+              "totals: \(.total) \(if .total == 1 then "finding" else "findings" end) — \(.blocking | length) blocking, \(.accepted | length) accepted, \(.advisory | length) advisory",
               "rule metadata resolved: \(.ruleMetaCount)"
             ' "$CLASSIFIED"
             echo '```'
@@ -420,7 +422,8 @@ jobs:
             exit 1
           fi
           if [ "$count" != "0" ]; then
-            echo "::error::CodeQL found ${count} blocking finding(s) for ${LANGUAGE} — see the summary above."
+            findings=findings; [ "$count" = 1 ] && findings=finding
+            echo "::error::CodeQL found ${count} blocking ${findings} for ${LANGUAGE} — see the summary above."
             jq -r '.blocking[] | "  \(.rule)  \(.file):\(.line)  (security-severity \(.sev))"' "$CLASSIFIED"
             echo ""
             echo "Fix it. If it is a false positive the honest options are a code"

@@ -159,8 +159,13 @@ func TestRetryScript(t *testing.T) {
 	if n, _ := os.ReadFile(counter); strings.TrimSpace(string(n)) != "3" {
 		t.Fatalf("ran %q times, want 3", strings.TrimSpace(string(n)))
 	}
-	if !strings.Contains(string(out), "::error::the thing failed 3 time(s)") {
+	if !strings.Contains(string(out), "::error::the thing failed 3 times (last exit 7)") {
 		t.Fatalf("missing ::error:: annotation:\n%s", out)
+	}
+	// One attempt: the words agree with 1 (QA #2102: "failed 1 time(s)").
+	out, _ = exec.Command("bash", script, "--attempts", "1", "--delay", "0", "--what", "the thing", "--", "false").CombinedOutput()
+	if !strings.Contains(string(out), "::error::the thing failed 1 time (last exit 1)") {
+		t.Fatalf("one attempt: missing or hedged ::error:: annotation:\n%s", out)
 	}
 
 	// Bad usage is exit 2 and runs nothing.

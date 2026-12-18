@@ -23,7 +23,10 @@ got="$(jq -r '
        | if length == 0 then ["none"] else . end)[] ]
   | if length == 0 then "none" else unique | join(",") end' "$report")"
 if [[ "$got" != "$commit" ]]; then
-  echo "the verified provenance names source commit(s) ${got}, not the release commit ${commit}" >&2
+  # got is one commit, "none", or several joined by commas.
+  named="source commit"
+  [[ "$got" == *,* ]] && named="source commits"
+  echo "the verified provenance names ${named} ${got}, not the release commit ${commit}" >&2
   exit 1
 fi
 echo "provenance names the release commit ${commit}"

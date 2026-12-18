@@ -34,6 +34,8 @@ import (
 	"strings"
 
 	"charm.land/fantasy"
+
+	"github.com/ElcanoTek/fleet/internal/plural"
 )
 
 const (
@@ -428,8 +430,18 @@ const (
 	skillTrailerTail = " bytes]"
 )
 
-// skillOmittedLine is the aggregate line for n files past the budget.
+// skillOmittedLine is the aggregate line for n files past the budget: "- 1
+// more skill file read earlier …", "- 2 more skill files read earlier …".
 func skillOmittedLine(n int) string {
+	return fmt.Sprintf("- %s read earlier did not fit here. Check the skill list in your instructions and read again any you are still following.", plural.Count(n, "more skill file", "more skill files"))
+}
+
+// skillOmittedLineAnyCount is the aggregate line as it was written for every
+// count before it agreed with 1 (QA #2102): "- 1 more skill files read
+// earlier …". A summary is stored with the conversation and its block is
+// parsed again at the next compaction, so the parser still accepts it; the
+// block it writes then uses skillOmittedLine.
+func skillOmittedLineAnyCount(n int) string {
 	return fmt.Sprintf("- %d more skill files read earlier did not fit here. Check the skill list in your instructions and read again any you are still following.", n)
 }
 
@@ -535,9 +547,11 @@ func parseSkillReattachBlock(text string) []skillFileCopy {
 			continue
 		}
 		if !strings.HasPrefix(region, "\n"+skillCopyBegin) {
+			// "file" is how both forms of the line begin after the count.
 			var n int
-			if _, err := fmt.Sscanf(region, "\n- %d more skill files", &n); err == nil && n > 0 &&
-				strings.HasPrefix(region, "\n"+skillOmittedLine(n)+"\n") {
+			if _, err := fmt.Sscanf(region, "\n- %d more skill file", &n); err == nil && n > 0 &&
+				(strings.HasPrefix(region, "\n"+skillOmittedLine(n)+"\n") ||
+					strings.HasPrefix(region, "\n"+skillOmittedLineAnyCount(n)+"\n")) {
 				out = append(out, skillFileCopy{carriedOmitted: n})
 			}
 			return out

@@ -491,6 +491,17 @@ hedge in any Go string literal outside tests, except the few its allowlist
 names with a reason (JavaScript source the Playwright runner sends);
 an entry no literal uses fails too. `http(s)` is a scheme and passes.
 
+The same holds outside Go. The shell scripts print their counts with
+`scripts/lib/plural.sh` (`plural 1 commit` is "1 commit", `plural 2 entry
+entries` is "2 entries"; `plural_word "$n" looks look` picks a verb), and
+Python, the workflows' inline steps and the JavaScript tools use a
+conditional or a small helper of their own. `TestNoHedgedPluralsInScripts`
+(`scripts/`) reads every tracked shell script, Python file, Makefile,
+workflow and JavaScript file outside `web/src` (testdata excepted), and
+fails on a line that hedges a plural; a line that is only a comment is not
+read, and its allowlist (Python code such as `float(s)`) works as the Go
+check's does.
+
 The inventory (`web/src/app/lib/i18n/backend-messages.json`) is every
 message the handlers in `internal/httpapi`, `internal/sched/handlers` and
 `internal/webui` build (as a writer's argument, as the `"error"` of a JSON

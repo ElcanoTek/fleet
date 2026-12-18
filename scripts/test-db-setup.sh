@@ -25,6 +25,9 @@
 # Run --templates when no test run is active (a live run would rebuild a
 # template it loses, but pays the migration again).
 set -euo pipefail
+# Counted words that agree with their count ("1 database", "2 databases").
+# shellcheck source=lib/plural.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib/plural.sh"
 
 DSN="${FLEET_TEST_DATABASE_URL:-postgres://fleet:fleet@localhost:5432/postgres?sslmode=disable}"
 
@@ -61,7 +64,7 @@ if [[ "${1:-}" == "--gc" ]]; then
     psqlq -c "DROP DATABASE IF EXISTS \"${db}\" WITH (FORCE)"
     echo "dropped ${db}"
   done
-  echo "gc: dropped ${#dead[@]} leftover database(s)$([[ "$templates" -eq 1 ]] && echo " and ${#tmpl[@]} template(s)")"
+  echo "gc: dropped $(plural "${#dead[@]}" "leftover database")$([[ "$templates" -eq 1 ]] && echo " and $(plural "${#tmpl[@]}" template)")"
   exit 0
 fi
 

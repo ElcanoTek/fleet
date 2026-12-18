@@ -55,6 +55,9 @@
 # GITHUB_STEP_SUMMARY is set, a Markdown table of the non-OK links is
 # appended to it.
 set -euo pipefail
+# Counted words that agree with their count ("1 link", "2 links").
+# shellcheck source=lib/plural.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib/plural.sh"
 
 CATALOG="internal/clientconfig/builtin_remote_catalog.yaml"
 FIELDS="docs_url"
@@ -336,7 +339,8 @@ if (( total == 0 )); then
   echo "no $FIELDS links found in $CATALOG${ONLY:+ for --only $ONLY}" >&2
   exit 2
 fi
-echo "checking $total link(s) across $(find "$WORK/hosts" -type f | wc -l | tr -d ' ') host(s), $CONCURRENCY host(s) at a time, ${DELAY}s between links on a host"
+n_hosts="$(find "$WORK/hosts" -type f | wc -l | tr -d ' ')"
+echo "checking $(plural "$total" link) across $(plural "$n_hosts" host), $(plural "$CONCURRENCY" host) at a time, ${DELAY}s between links on a host"
 
 xargs_rc=0
 find "$WORK/hosts" -type f -print0 | xargs -0 -P "$CONCURRENCY" -I{} bash -c 'process_host "$1"' _ {} || xargs_rc=$?
@@ -349,7 +353,7 @@ if (( xargs_rc == 0 )) && awk -v d="$CONFIRM_DELAY" 'BEGIN { exit !(d > 0) }'; t
   awk -F "$US" '$1 == "DEAD" { print $3 "\t" $4 "\t" $5 }' "$RESULTS" > "$DEAD_FIRST"
   dead_first_count="$(wc -l < "$DEAD_FIRST" | tr -d ' ')"
   if (( dead_first_count > 0 )); then
-    echo "re-checking $dead_first_count dead link(s) after ${CONFIRM_DELAY}s to confirm..."
+    echo "re-checking $(plural "$dead_first_count" "dead link") after ${CONFIRM_DELAY}s to confirm..."
     sleep "$CONFIRM_DELAY"
     mkdir -p "$WORK/confirm_hosts"
     while IFS=$'\t' read -r name field url; do
@@ -401,15 +405,15 @@ fi
 # (a worker died, xargs could not start one). Say so instead of exiting 0.
 checked=$((ok + warn + dead))
 if (( checked != total )) || (( xargs_rc != 0 )); then
-  echo "$((total - checked)) link(s) produced no result (xargs exit $xargs_rc); the run is incomplete" >&2
+  echo "$(plural "$((total - checked))" link) produced no result (xargs exit $xargs_rc); the run is incomplete" >&2
   exit 2
 fi
 if (( dead > 0 )); then
-  echo "$dead documentation link(s) look dead: fix the docs_url, or hide the entry with remote_mcp_catalog_hidden (docs/MCP-CATALOG.md); --help explains the verdicts" >&2
+  echo "$(plural "$dead" "documentation link") $(plural_word "$dead" looks look) dead: fix the docs_url, or hide the entry with remote_mcp_catalog_hidden (docs/MCP-CATALOG.md); --help explains the verdicts" >&2
   exit 1
 fi
 if (( STRICT )) && (( warn > 0 )); then
-  echo "--strict: $warn link(s) did not answer 2xx" >&2
+  echo "--strict: $(plural "$warn" link) did not answer 2xx" >&2
   exit 1
 fi
 exit 0

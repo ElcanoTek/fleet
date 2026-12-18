@@ -1408,15 +1408,15 @@ guard_preexisting() {
     fi
     return 0
   fi
-  local found=""
+  local found="" exist="exists" was="was"
   [[ "$role_exists" == "yes" ]] && found="role '${role}'"
   if [[ "$db_exists" == "yes" ]]; then
-    [[ -n "$found" ]] && found+=" and "
+    [[ -n "$found" ]] && { found+=" and "; exist="exist"; was="were"; }
     found+="database '${db}'"
   fi
   local msg
   msg="$(printf '%s\n' \
-    "Postgres ${found} already exist(s) on this cluster but was NOT provisioned by this script" \
+    "Postgres ${found} already ${exist} on this cluster but ${was} NOT provisioned by this script" \
     "  (no matching ${envkey} DSN in ${ENV_FILE}). It likely belongs to something else — e.g. a" \
     "  legacy chat/moc install. Proceeding would rotate that role's password (locking out whatever" \
     "  still uses it, including a later legacy export) and run fleet's migrations on that database." \
@@ -1818,7 +1818,7 @@ if [[ "$ENABLE_SERVICE" == "1" ]]; then
     else
       _admin_emails="$ADMIN_EMAILS_ARG"
       if [[ -z "$_admin_emails" ]]; then
-        printf 'Admin email(s), comma-separated (blank to skip): '
+        printf 'Admin emails, comma-separated (blank to skip): '
         read -r _admin_emails
       fi
       _fleet_bin="$INSTALL_DIR/fleet"; [[ -x "$_fleet_bin" ]] || _fleet_bin="$(command -v fleet || true)"

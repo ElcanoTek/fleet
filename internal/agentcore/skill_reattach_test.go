@@ -11,6 +11,7 @@ package agentcore
 import (
 	"context"
 	"encoding/json"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -552,5 +553,51 @@ func TestCompaction_OmittedSkillCountCarriesForward(t *testing.T) {
 	}
 	if total(first) != len(paths) || total(second) != len(paths) {
 		t.Fatalf("every file must stay named or counted: first %d, second %d, want %d", total(first), total(second), len(paths))
+	}
+}
+
+// TestSkillReattachBlock_OmittedLineAgreesWithCount: the aggregate line says
+// "1 more skill file" at 1 (QA #2102), and a summary stored before that, whose
+// line read "1 more skill files" for every count, still parses, so the count
+// it carries is not lost at the next compaction.
+func TestSkillReattachBlock_OmittedLineAgreesWithCount(t *testing.T) {
+	const rest = " read earlier did not fit here. Check the skill list in your instructions and read again any you are still following."
+	for n, want := range map[int]string{1: "- 1 more skill file" + rest, 2: "- 2 more skill files" + rest} {
+		if got := skillOmittedLine(n); got != want {
+			t.Errorf("skillOmittedLine(%d) = %q, want %q", n, got, want)
+		}
+	}
+
+	carried := func(t *testing.T, block string) int {
+		t.Helper()
+		got := parseSkillReattachBlock("summary" + block)
+		if len(got) != 2 || got[0].path != testSkillPath || got[1].path != "" {
+			t.Fatalf("parsed %+v, want the re-read line and the aggregate line", got)
+		}
+		return got[1].carriedOmitted
+	}
+	for _, n := range []int{1, 2, 37} {
+		block := renderSkillReattachBlock([]skillFileCopy{{path: testSkillPath}, {carriedOmitted: n}})
+		if got := carried(t, block); got != n {
+			t.Errorf("n=%d: the aggregate line parsed as %d", n, got)
+		}
+	}
+
+	// The block as it was stored before the line agreed with 1, with its
+	// trailer counting its own (one byte longer) text.
+	block := renderSkillReattachBlock([]skillFileCopy{{path: testSkillPath}, {carriedOmitted: 1}})
+	body := block[:strings.LastIndex(block, skillTrailerOpen)]
+	stored := strings.Replace(body, "\n- 1 more skill file"+rest+"\n", "\n- 1 more skill files"+rest+"\n", 1)
+	if stored == body {
+		t.Fatal("the rendered block holds no aggregate line for 1")
+	}
+	stored += skillTrailerOpen + strconv.Itoa(len(stored)) + skillTrailerTail
+	if got := carried(t, stored); got != 1 {
+		t.Fatalf("the stored line \"1 more skill files\" parsed as %d, want 1", got)
+	}
+	// The next compaction writes it in the words that agree with 1.
+	again := renderSkillReattachBlock(parseSkillReattachBlock("summary" + stored))
+	if !strings.Contains(again, "\n- 1 more skill file read earlier") {
+		t.Errorf("re-rendered block:\n%s", again)
 	}
 }

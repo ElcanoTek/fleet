@@ -1247,10 +1247,10 @@ func TestBentoPdfExportMatchesTheAppsPageSelection(t *testing.T) {
 	if err != nil {
 		t.Fatalf("pdf: %v\n%s%s", err, stdout, stderr)
 	}
-	if !strings.Contains(stdout, "2 page(s)") {
+	if !strings.Contains(stdout, ": 2 pages, ") {
 		t.Errorf("pdf reported %q; want 2 pages (4 slides, 2 of them hidden/state)", stdout)
 	}
-	if !strings.Contains(stdout, "hidden/state slide(s) left out") {
+	if !strings.Contains(stdout, "(2 hidden/state slides left out") {
 		t.Errorf("pdf did not say which slides it left out:\n%s", stdout)
 	}
 	wantLink := "download link (use this EXACT text, do not rebuild it): [Q4_Review.pdf](Q4_Review.pdf)"
@@ -1453,6 +1453,80 @@ func TestBentoPdfRendererIsStandardLibraryOnly(t *testing.T) {
 				module)
 		}
 	}
+}
+
+// The helper's lines are read by the agent, which repeats them to the user:
+// each count agrees with its number, so one slide is "1 slide", never "1
+// slide(s)" or "1 slides" (QA #2102).
+func TestBentoHelperCountsAgreeWithTheirNumber(t *testing.T) {
+	helper := bentoHelper(t)
+	dir := t.TempDir()
+	deck := "One.bento.html"
+	mustRun := func(args ...string) string {
+		t.Helper()
+		stdout, stderr, err := runHelper(t, helper, dir, args...)
+		if err != nil {
+			t.Fatalf("%v: %v\n%s%s", args, err, stdout, stderr)
+		}
+		return stdout
+	}
+	wantIn := func(out string, wants ...string) {
+		t.Helper()
+		for _, want := range wants {
+			if !strings.Contains(out, want) {
+				t.Errorf("output lacks %q:\n%s", want, out)
+			}
+		}
+	}
+
+	wantIn(mustRun("new", "--blank", deck), "One.bento.html — 1 slide, ready to author")
+	wantIn(mustRun("get", deck, "-o", "one.json"), "wrote one.json (1 slide)")
+
+	doc := map[string]any{
+		"format": "bento/slides", "version": 1, "title": "One",
+		"size": map[string]any{"width": 1280, "height": 720},
+		"theme": map[string]any{
+			"background": "#fff", "color": "#111", "accent": "#f00",
+			"fontFamily": "system-ui, sans-serif",
+		},
+		"slides": []any{
+			bentoTextSlide("s1", "Opening headline"),
+			withKey(bentoTextSlide("s2", "Appendix material"), "hidden", true),
+		},
+	}
+	payload, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "two.json"), payload, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	wantIn(mustRun("validate", "two.json"), "two.json OK: document, 2 slides, 2 elements, 1280x720")
+	wantIn(mustRun("set", deck, "two.json"), "updated One.bento.html — 2 slides, ")
+	wantIn(mustRun("pdf", deck), ": 1 page, ", "(1 hidden/state slide left out")
+
+	doc["slides"] = doc["slides"].([]any)[:1]
+	payload, err = json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "one-slide.json"), payload, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	wantIn(mustRun("validate", "one-slide.json"), "one-slide.json OK: document, 1 slide, 1 element, 1280x720")
+	wantIn(mustRun("set", deck, "one-slide.json"), "updated One.bento.html — 1 slide, ")
+
+	// The PDF encoder's note about text it could not draw.
+	script := `import sys; sys.path.insert(0, sys.argv[1]); import bento_pdf
+for text in sys.argv[2:]:
+    e = bento_pdf.TextEncoder(); e.encode(text); print(e.warning())`
+	out, err := exec.Command("python3", "-I", "-c", script, filepath.Dir(helper), "\u4e2d", "\u4e2d\u6587").CombinedOutput()
+	if err != nil {
+		t.Fatalf("encoder: %v\n%s", err, out)
+	}
+	wantIn(string(out),
+		"1 character has no glyph in the PDF core fonts and was written as '?'",
+		"2 characters have no glyph in the PDF core fonts and were written as '?'")
 }
 
 // bentoTextSlide is a minimal printable slide carrying one text element, so a

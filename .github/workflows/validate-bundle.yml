@@ -490,10 +490,12 @@ jobs:
                     "would pass having checked nothing. Name at least one check; the "
                     "floor is `mcp_catalog`.")
           if unknown:
-              print(f"\n❌ **Unknown check name(s) in `gate_checks`:** {', '.join(unknown)} — "
+              names = "name" if len(unknown) == 1 else "names"
+              print(f"\n❌ **Unknown check {names} in `gate_checks`:** {', '.join(unknown)} — "
                     f"valid names are {', '.join(sorted(by_name))}.")
           if failed:
-              print(f"\n❌ **Gated check(s) not ok:** {', '.join(f'`{g}`' for g in failed)}")
+              checks = "check" if len(failed) == 1 else "checks"
+              print(f"\n❌ **Gated {checks} not ok:** {', '.join(f'`{g}`' for g in failed)}")
               for g in failed:
                   c = by_name[g]
                   print(f"\n- `{g}` ({c.get('status','?')}): {c.get('detail','')}")

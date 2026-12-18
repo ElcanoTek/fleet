@@ -5,6 +5,10 @@
 # and detached approval executions) without sourcing the 0600 env file and
 # without placing database passwords on psql's command line.
 
+# Counted words that agree with their count ("1 in-memory chat turn").
+# shellcheck source=plural.sh
+. "$(dirname "${BASH_SOURCE[0]}")/plural.sh"
+
 # fleet_uri_decode_var STR — decodes RFC 3986 percent-encoded bytes (%XX) in STR
 # into REPLY_DECODED without command-substitution newline stripping.
 fleet_uri_decode_var() {
@@ -1041,10 +1045,10 @@ fleet_active_work_summary() {
   fi
 
   if (( mem_turns > 0 && has_chat_turn_item == 0 )); then
-    items+=("${mem_turns} in-memory chat turn(s) active")
+    items+=("$(plural "$mem_turns" "in-memory chat turn") active")
   fi
   if (( mem_approvals > 0 && has_approval_item == 0 )); then
-    items+=("${mem_approvals} in-memory approval execution(s) active")
+    items+=("$(plural "$mem_approvals" "in-memory approval execution") active")
   fi
 
   if (( ${#items[@]} == 0 )); then

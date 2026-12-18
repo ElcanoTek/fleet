@@ -471,10 +471,16 @@ class TextEncoder:
         if not self.dropped:
             return None
         shown = " ".join("%r" % c for c in self.samples)
+        if self.dropped == 1:
+            dropped = "1 character has no glyph in the PDF core fonts and was"
+        else:
+            dropped = (
+                "%d characters have no glyph in the PDF core fonts and were"
+                % self.dropped
+            )
         return (
-            "%d character(s) have no glyph in the PDF core fonts and were "
-            "written as '?' (%s). Text outside Western European scripts "
-            "needs the deck's own Export PDF (print) button." % (self.dropped, shown)
+            "%s written as '?' (%s). Text outside Western European scripts "
+            "needs the deck's own Export PDF (print) button." % (dropped, shown)
         )
 
 
