@@ -2277,13 +2277,38 @@ export function ChatExperience({
   // (Initial-load mount effect moved below its callback dependencies — see
   // "mount effects, hoisted below their callback dependencies".)
 
+  const [approvalClockSec, setApprovalClockSec] = useState(() => Math.floor(Date.now() / 1000));
+  const earliestPendingApprovalExpiry = useMemo(() => {
+    let earliest = 0;
+    for (const m of messages) {
+      for (const a of m.approvals ?? []) {
+        if (a.status === "pending" && !a.executing && a.expiresAt && a.expiresAt > 0) {
+          if (earliest === 0 || a.expiresAt < earliest) earliest = a.expiresAt;
+        }
+      }
+    }
+    return earliest;
+  }, [messages]);
+  useEffect(() => {
+    if (earliestPendingApprovalExpiry === 0) return;
+    const now = Math.floor(Date.now() / 1000);
+    if (earliestPendingApprovalExpiry <= approvalClockSec) return;
+    const delayMs = Math.max(0, (earliestPendingApprovalExpiry - now) * 1000) + 250;
+    const timer = window.setTimeout(() => setApprovalClockSec(Math.floor(Date.now() / 1000)), delayMs);
+    return () => window.clearTimeout(timer);
+  }, [earliestPendingApprovalExpiry, approvalClockSec]);
+
   const activePendingApprovalCount = useMemo(() => {
     let n = 0;
     for (const m of messages) {
-      for (const a of m.approvals ?? []) if (a.status === "pending" && !a.executing) n += 1;
+      for (const a of m.approvals ?? []) {
+        if (a.status === "pending" && !a.executing && (!a.expiresAt || a.expiresAt > approvalClockSec)) {
+          n += 1;
+        }
+      }
     }
     return n;
-  }, [messages]);
+  }, [messages, approvalClockSec]);
 
   const effectiveConversations = useMemo(() => {
     if (!activeConversationId || messages.length === 0) return conversations;
@@ -2999,10 +3024,18 @@ export function ChatExperience({
   const railTeamSharedConversations = useMemo(() => {
     const mine = userEmail.trim().toLowerCase();
     if (!mine) return [];
-    return teamSharedConversations.filter(
+    const base = teamSharedConversations.filter(
       (c) => (c.user_email ?? "").trim().toLowerCase() !== mine,
     );
-  }, [teamSharedConversations, userEmail]);
+    if (!activeConversationId || messages.length === 0) return base;
+    const cur = base.find((c) => c.id === activeConversationId);
+    if (!cur || !cur.multiplayer || (cur.pending_approval_count ?? 0) === activePendingApprovalCount) {
+      return base;
+    }
+    return base.map((c) =>
+      c.id === activeConversationId ? { ...c, pending_approval_count: activePendingApprovalCount } : c,
+    );
+  }, [teamSharedConversations, userEmail, activeConversationId, messages.length, activePendingApprovalCount]);
   // Bumped around every pin of a teammate's chat (togglePin): a shared-list
   // read that overlapped one is stale and is read again instead of applied.
   const teamSharedGenRef = useRef(0);
