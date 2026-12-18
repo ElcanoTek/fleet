@@ -4160,6 +4160,12 @@ tr.sla-row-fail {
   max-height: none;
   flex: 1 1 auto;
 }
+/* The live view's summary is the body's first block and scrolls away with
+   the prompt: above the body, a long tag or creator left a phone one step in
+   view (#2102 QA, FU-38). */
+.modal-log.live-activity-modal > .modal-body > .task-summary {
+  margin: 0 0 0.75rem;
+}
 .live-activity-message {
   padding: 0.7rem 0.8rem;
   border-radius: var(--radius-md);
@@ -7062,7 +7068,8 @@ select.mcp-server-picker__account-select {
   line-height: 1.5;
 }
 /* The task's prompt card on its own, where no stored transcript leads with
-   it: first in the live view, and after "No transcript available". */
+   it: in the live view, under the summary and above the steps, and after
+   "No transcript available". */
 .log-task-prompt {
   margin-bottom: 0.6rem;
 }

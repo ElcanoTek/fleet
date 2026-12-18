@@ -1,4 +1,4 @@
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { Checklist, parseTaskTrackerOutput, type ChecklistState } from "./Checklist";
 import { LogViewer } from "./LogViewer";
@@ -16,11 +16,6 @@ vi.mock("@/app/shared/lib/orchestratorApi", () => ({
     cancelTask: vi.fn(),
   },
 }));
-
-beforeAll(() => {
-  // jsdom has no scrollIntoView; LiveTaskView calls it on new activity.
-  Element.prototype.scrollIntoView = vi.fn();
-});
 
 afterEach(() => cleanup());
 

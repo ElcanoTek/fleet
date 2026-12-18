@@ -140,10 +140,10 @@ the task's name, the row's first line, and press `Enter`.
 Where the list is too narrow for its table (on a phone or a tablet, in a
 small window, or beside a wide sidebar), each task is a card instead, with
 the same buttons. A card leaves out when the task was created and by whom;
-the task's summary shows both. A creator's name may be cut short in the
-table, and a long tag on its chip; open the task to read both in full in its
-summary, which also lists the task's tags and its whole ID. A tag you filter
-by shows in full in the filter bar.
+the task's summary shows both. The table may cut a creator's name short,
+and a long tag is cut short on its chip; the summary shows every tag, the
+creator and the task's ID in full, and a tag you filter by shows in full in
+the filter bar.
 
 A repeating task that runs at a set time of day names the time zone it runs in
 under its schedule — for example **🔄 9:00 AM · Mon–Fri** with
@@ -562,7 +562,8 @@ filter chips (**Errors**, each tool, each model) narrow the timeline, and
 **Expand all** / **Collapse all** open or close every step.
 
 For a **running** task the same view attaches live, streaming each step as it
-happens, in the same step rows, under the task's prompt. When the run maintains a plan,
+happens, in the same step rows, under the task's summary and prompt, and
+keeps the newest step in view unless you have scrolled up. When the run maintains a plan,
 the live view shows it as a checklist ticking from to-do to done. A **Stop run**
 button is there if a live run needs halting; the record will note who stopped it.
 When the run ends, the status beside the view's title and in the task's summary

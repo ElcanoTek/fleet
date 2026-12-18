@@ -235,8 +235,10 @@ away, or it stops being cut short.
 - Background tasks: a task's summary lists its tags (each whole, in its
   chip's colour), its whole creator and its whole ID; the filter bar's chip
   shows a tag whole, wrapping; a record's title shows the task's whole title
-  and wraps; the live view, and a record with no transcript, show the task's
-  prompt as their first card (the title's tooltip held it); an open step's
+  and wraps; the live view (under the summary, which scrolls with the steps
+  there so a long tag leaves the steps their room on a phone) and a record
+  with no transcript show the task's prompt as a card (the title's tooltip
+  held it); an open step's
   row shows its tool's whole name and summary; and Upcoming's List view
   shows each run's whole name, which the Week board clamps to two lines.
 - Elsewhere a value that had only its tooltip now wraps: a project's name in
@@ -247,10 +249,10 @@ away, or it stops being cut short.
 - `web/src/app/cutShortValues.test.ts` (below) lists every element cut short
   under a tooltip with where a touch screen shows its whole value. Its "not
   yet" entries are what is left: a chat's title (the sidebar, the chat's
-  header and the dashboard cut it short, and only its owner's rename field
-  holds it whole), a queued message, and an account group's, an account's
-  and an MCP catalog chip's names, whose tooltips hold a reason rather than
-  the name.
+  header and the dashboard cut it short; the Share dialog's heading shows it
+  whole, but its owner's one-line rename field does not on a phone), a
+  queued message, and an account group's, an account's and an MCP catalog
+  chip's names, whose tooltips hold a reason rather than the name.
 
 ### Clickable rows and cards
 
@@ -667,13 +669,20 @@ see a class list built over several lines or an inline style;
   value ("shown:"), why there is no value to show ("not a value:"), or that
   there is none yet ("not yet:"); it is compared exactly. It does not see a
   class list built outside the `className` attribute, a title in a spread, a
-  value cut short in code (`id.slice(0, 8)`), or one with no tooltip at all.
+  value cut short in code (`id.slice(0, 8)`), a title passed to a component
+  that cuts short inside it, or one with no tooltip at all. It also pins the
+  project home's heading, where the sidebar's "shown:" entry sends a reader,
+  as never cut short.
   `web/e2e/mocked/task-tags-readable.spec.ts`: Background tasks at 320 and
   390px with touch, in English, Spanish and Portuguese, with a 60-character
   tag, a long creator and a 120-character title: by tapping alone, the
   task's summary shows every tag, the creator and the ID whole and in view,
   the record's title shows the whole title, a record with no transcript
-  shows the prompt, and the filter bar's chip shows the tag whole.
+  shows the prompt, and the filter bar's chip shows the tag whole. A running
+  task's live view at 320×568 and 390×844, with a 97-character tag, keeps
+  the steps' box at least half the window (and 300px), the newest step in
+  it and the dialog's header in view, with the tag whole in the summary
+  above the steps.
 - `web/src/app/radioGroups.test.ts`: every `role="radio"` has the shared
   radio-group keys and Tab stop.
 - `web/src/app/clickableRows.test.ts`: no element in fleet's source wears

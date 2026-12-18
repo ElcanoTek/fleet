@@ -26,10 +26,13 @@ import { describe, expect, it } from "vitest";
  * so a new one fails until it says where its value can be read.
  *
  * What it does not see: a class list built in a variable or a helper outside
- * the className attribute, a title passed through a spread, a box that clips
- * with `overflow: hidden` but no ellipsis, a value cut short in code
+ * the className attribute, a title passed through a spread, a title passed
+ * to a component that cuts its text short inside it, a box that clips with
+ * `overflow: hidden` but no ellipsis, a value cut short in code
  * (`id.slice(0, 8)`), and a value cut short with no tooltip at all (there the
- * rest is gone on every screen, not only a touch one).
+ * rest is gone on every screen, not only a touch one). The places a "shown:"
+ * entry sends a reader to are pinned below where they are headings of their
+ * own (WHOLE), so they cannot start cutting the value short unnoticed.
  * web/e2e/mocked/task-tags-readable.spec.ts checks Background tasks in a
  * phone window, by tapping alone, with a 60-character tag, a long creator
  * and a 120-character title.
@@ -110,12 +113,18 @@ const ALLOWED: Record<string, { count: number; why: string }> = {
   },
   "app/chat/ui/chat-experience.tsx <button>": {
     count: 1,
-    why: "not yet: the chat header's title; its owner's tap opens the rename field holding it, and nobody else has a way to read it whole",
+    why: "not yet: the chat header's title; the Share dialog's heading shows it whole, to its owner and a team viewer alike, but its owner's tap opens a one-line rename field that does not show a long title on a phone (FU-62)",
   },
   "app/chat/ui/dashboard/DashboardView.tsx <h1>": {
     count: 1,
     why: "not yet: the dashboard's title, the chat's, cut short as in the chat's header",
   },
+};
+
+// "path (relative to src) <Tag>" → the expression a heading there shows,
+// which a "shown:" entry above names as the place its whole value is read.
+const WHOLE: Record<string, string> = {
+  "app/chat/ui/ProjectHome.tsx <h1>": "project.name",
 };
 
 type Node = { type: string; start: number; [key: string]: unknown };
@@ -239,6 +248,31 @@ describe("a value cut short has all of it somewhere a touch screen shows", () =>
     expect(cut).toBeGreaterThan(100);
     const expected = Object.fromEntries(Object.entries(ALLOWED).map(([key, v]) => [key, v.count]));
     expect(found, where.join("\n")).toEqual(expected);
+  });
+
+  it("keeps whole the headings a shown: entry sends the reader to", () => {
+    const cssClasses = ellipsisClasses();
+    for (const [key, expression] of Object.entries(WHOLE)) {
+      const [rel, tag] = key.split(" ");
+      const file = join(SRC_DIR, rel);
+      const code = readFileSync(file, "utf8");
+      const result = parseSync(file, code, { lang: "tsx" });
+      const headings: Node[] = [];
+      walk(result.program, (n) => {
+        if (n.type !== "JSXElement" || `<${jsxName((n.openingElement as Node).name as Node)}>` !== tag) return;
+        const children = n.children as Node[];
+        const shows = children.some(
+          (c) =>
+            c.type === "JSXExpressionContainer" &&
+            code.slice((c.expression as Node).start, (c.expression as { end: number }).end) === expression,
+        );
+        if (shows) headings.push(n);
+      });
+      expect(headings, `${key} showing {${expression}}`).toHaveLength(1);
+      const words = classWords(headings[0]);
+      expect(cutsShort(words, cssClasses), `${key}: ${words.join(" ")}`).toBe(false);
+      expect(words, key).not.toContain("min-w-0");
+    }
   });
 
   it("finds the stylesheet's ellipsis classes", () => {
