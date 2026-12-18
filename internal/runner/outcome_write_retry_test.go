@@ -385,7 +385,7 @@ func TestOutcomeWriteRetried_WakePark(t *testing.T) {
 	var pool *Pool
 	pool = newOutcomeTestPool(store, TaskRunnerFunc(func(_ context.Context, tk *models.Task) (*models.LogSession, error) {
 		calls.Add(1)
-		if err := pool.wakeHandlerFor(tk)(tools.WakeSpec{WakeAt: time.Now().Add(time.Hour), Note: "check the deploy"}); err != nil {
+		if err := pool.wakeHandlerFor(tk, heldClaim(pool, tk.ID))(tools.WakeSpec{WakeAt: time.Now().Add(time.Hour), Note: "check the deploy"}); err != nil {
 			return nil, err
 		}
 		return &models.LogSession{ID: "s-" + tk.ID.String()}, nil
@@ -419,9 +419,7 @@ func TestOutcomeWriteRetried_AskPause(t *testing.T) {
 	var pool *Pool
 	pool = newOutcomeTestPool(store, TaskRunnerFunc(func(_ context.Context, tk *models.Task) (*models.LogSession, error) {
 		calls.Add(1)
-		pool.mu.Lock()
-		pool.pauseRequested[tk.ID] = "which environment?"
-		pool.mu.Unlock()
+		requestAskPause(pool, tk.ID, "which environment?")
 		return &models.LogSession{ID: "s-" + tk.ID.String()}, nil
 	}), Config{Notifier: notif})
 	stop := runPool(t, pool)

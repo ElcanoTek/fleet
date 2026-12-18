@@ -25,8 +25,10 @@ import (
 // carries intent across the gap.
 //
 // The handler is installed on the run context by the runner pool, which owns
-// the DB + the per-task cancel (the same seam the removed ask tool used). Absent handler → the
-// tools aren't registered, so the model never sees a capability it can't use.
+// the DB + the cancel of the run's claim (the same seam the removed ask tool
+// used); a handler whose claim no longer holds the task parks nothing and
+// returns an error. Absent handler → the tools aren't registered, so the
+// model never sees a capability it can't use.
 
 // Wake bounds. The minimum stops a busy-loop of sub-tick sleeps (the sweep
 // runs every ~30s anyway); the maximum keeps a mistyped deadline from

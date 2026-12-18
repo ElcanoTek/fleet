@@ -457,10 +457,11 @@ func (p *Pool) endRunStream(task *models.Task, token uuid.UUID, run *runStream) 
 	if !stopped {
 		// An operator stop the run did not consume: it panicked first, or the
 		// stop came in after it read its markers. The marker stays until
-		// tryClaim's cleanup, which runs after this.
+		// tryClaim's cleanup, which runs after this. Only a stop recorded
+		// for this claim (claimMarker) is this run's.
 		p.mu.Lock()
 		if cur, ok := p.active[task.ID]; ok && cur.token == token {
-			stoppedBy, stopped = p.stopRequested[task.ID]
+			stoppedBy, stopped = markerFor(p.stopRequested, task.ID, token)
 		}
 		p.mu.Unlock()
 	}

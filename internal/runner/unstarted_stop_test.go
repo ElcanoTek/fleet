@@ -150,16 +150,25 @@ func TestRunWhoseRowWasTakenBeforeItStartedNeverRuns(t *testing.T) {
 // token (#581). A stale run (its lease recovered, the task re-claimed under a
 // new token) must leave them to the fresh claim's run, or the stale run ends
 // "stopped" or parked in its place and the run they were meant for loses them.
+// And each marker names the claim it was recorded for: one recorded for an
+// earlier claim, still there when the next claim takes over, is not the next
+// claim's, or that run ends stopped or parked on a request it never made.
 func TestRunMarkersAreTakenOnlyByTheClaimThatHoldsTheTask(t *testing.T) {
 	t.Parallel()
 
 	taskID, stale, fresh := uuid.New(), uuid.New(), uuid.New()
+	markAll := func(pool *Pool, claim uuid.UUID) {
+		pool.stopRequested[taskID] = claimMarker[string]{token: claim, value: "alice"}
+		pool.pauseRequested[taskID] = claimMarker[string]{token: claim, value: "which environment?"}
+		pool.wakeRequested[taskID] = claimMarker[tools.WakeSpec]{token: claim, value: tools.WakeSpec{Note: "later"}}
+	}
 	pool := &Pool{
 		active:         map[uuid.UUID]activeRun{taskID: {token: fresh}},
-		stopRequested:  map[uuid.UUID]string{taskID: "alice"},
-		pauseRequested: map[uuid.UUID]string{taskID: "which environment?"},
-		wakeRequested:  map[uuid.UUID]tools.WakeSpec{taskID: {Note: "later"}},
+		stopRequested:  map[uuid.UUID]claimMarker[string]{},
+		pauseRequested: map[uuid.UUID]claimMarker[string]{},
+		wakeRequested:  map[uuid.UUID]claimMarker[tools.WakeSpec]{},
 	}
+	markAll(pool, fresh)
 
 	if m := pool.takeRunMarkers(taskID, stale); m.stopped || m.paused || m.wakeParked {
 		t.Fatalf("a stale claim took the fresh claim's markers: %+v", m)
@@ -171,8 +180,19 @@ func TestRunMarkersAreTakenOnlyByTheClaimThatHoldsTheTask(t *testing.T) {
 	if m := pool.takeRunMarkers(taskID, fresh); m.stopped || m.paused || m.wakeParked {
 		t.Fatalf("the markers were taken twice: %+v", m)
 	}
+
+	// Recorded for the stale claim while it still held the task; the fresh
+	// claim took over before the stale run read them.
+	markAll(pool, stale)
+	if m := pool.takeRunMarkers(taskID, fresh); m.stopped || m.paused || m.wakeParked {
+		t.Fatalf("the fresh claim took markers recorded for the stale one: %+v", m)
+	}
+	if n := len(pool.stopRequested) + len(pool.pauseRequested) + len(pool.wakeRequested); n != 0 {
+		t.Errorf("%d marker(s) of the stale claim left behind; the fresh claim's take drops them", n)
+	}
+
 	delete(pool.active, taskID)
-	pool.stopRequested[taskID] = "bob"
+	pool.stopRequested[taskID] = claimMarker[string]{token: fresh, value: "bob"}
 	if m := pool.takeRunMarkers(taskID, fresh); m.stopped {
 		t.Fatal("a claim no longer in active took a stop marker")
 	}
