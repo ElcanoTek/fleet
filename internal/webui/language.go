@@ -26,7 +26,7 @@ func normalizeLanguage(value string) string {
 	base := strings.ToLower(strings.TrimSpace(value))
 	base, _, _ = strings.Cut(strings.ReplaceAll(base, "_", "-"), "-")
 	switch base {
-	case "en", "es", "pt", "de", "fr", "it", "hi", "bn", "uk":
+	case "en", "es", "pt", "de", "fr", "it", "hi", "bn", "uk", "zh", "ja", "ko":
 		return base
 	default:
 		return ""
@@ -76,6 +76,9 @@ func localizedPageTitle(title, locale string) string {
 		"hi": {"Analytics": "एनालिटिक्स", "Guides": "गाइड", "Patrols": "पेट्रोल", "Chat guide": "चैट गाइड", "Background tasks guide": "बैकग्राउंड कार्य गाइड"},
 		"bn": {"Analytics": "অ্যানালিটিক্স", "Guides": "গাইড", "Patrols": "প্যাট্রোল", "Chat guide": "চ্যাট গাইড", "Background tasks guide": "ব্যাকগ্রাউন্ড টাস্ক গাইড"},
 		"uk": {"Analytics": "Аналітика", "Guides": "Посібники", "Patrols": "Патрулі", "Chat guide": "Посібник із чату", "Background tasks guide": "Посібник із фонових завдань"},
+		"zh": {"Analytics": "数据分析", "Guides": "指南", "Patrols": "巡检", "Chat guide": "聊天指南", "Background tasks guide": "后台任务指南"},
+		"ja": {"Analytics": "アナリティクス", "Guides": "ガイド", "Patrols": "パトロール", "Chat guide": "チャットガイド", "Background tasks guide": "バックグラウンドタスクガイド"},
+		"ko": {"Analytics": "분석", "Guides": "가이드", "Patrols": "패트롤", "Chat guide": "채팅 가이드", "Background tasks guide": "백그라운드 작업 가이드"},
 	}
 	if value := messages[locale][title]; value != "" {
 		return value
@@ -148,6 +151,27 @@ var defaultBrandingMessages = map[string]map[string]string{
 		"Welcome aboard.": "Ласкаво просимо.",
 		"Sign in to your workspace and pick up where you left off.": "Увійдіть у свій робочий простір і продовжуйте з того місця, де зупинилися.",
 		"An AI workspace with real tool use.":                       "Робочий простір ШІ зі справжнім використанням інструментів.",
+	},
+	"zh": {
+		"Fleet — your team's AI workspace":                                                        "Fleet — 您团队的 AI 工作区",
+		"Persistent multi-turn conversations with real tool use across files, data, and the web.": "跨文件、数据和网络的持久化多轮对话，支持真实工具调用。",
+		"Welcome aboard.": "欢迎使用。",
+		"Sign in to your workspace and pick up where you left off.": "登录您的工作区，从上次中断的地方继续。",
+		"An AI workspace with real tool use.":                       "支持真实工具调用的 AI 工作区。",
+	},
+	"ja": {
+		"Fleet — your team's AI workspace":                                                        "Fleet — チームのための AI ワークスペース",
+		"Persistent multi-turn conversations with real tool use across files, data, and the web.": "ファイル、データ、Web にわたる実際のツール活用を備えた永続的なマルチターン会話。",
+		"Welcome aboard.": "ようこそ。",
+		"Sign in to your workspace and pick up where you left off.": "ワークスペースにサインインして、前回の続きから再開しましょう。",
+		"An AI workspace with real tool use.":                       "実際のツールを活用できる AI ワークスペース。",
+	},
+	"ko": {
+		"Fleet — your team's AI workspace":                                                        "Fleet — 팀을 위한 AI 워크스페이스",
+		"Persistent multi-turn conversations with real tool use across files, data, and the web.": "파일, 데이터, 웹 전반에서 실제 도구를 활용하는 지속형 멀티턴 대화.",
+		"Welcome aboard.": "환영합니다.",
+		"Sign in to your workspace and pick up where you left off.": "워크스페이스에 로그인하고 이전 작업에서 바로 이어서 진행하세요.",
+		"An AI workspace with real tool use.":                       "실제 도구를 활용하는 AI 워크스페이스.",
 	},
 }
 

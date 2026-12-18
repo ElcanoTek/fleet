@@ -1,13 +1,13 @@
 # Interface languages
 
-Fleet supports 9 interface languages: English (`en`), Spanish (`es`), Portuguese (`pt`), German (`de`), French (`fr`), Italian (`it`), Hindi (`hi`), Bengali (`bn`), and Ukrainian (`uk`). Choose **Language** on the
+Fleet supports 12 interface languages: English (`en`), Spanish (`es`), Portuguese (`pt`), German (`de`), French (`fr`), Italian (`it`), Hindi (`hi`), Bengali (`bn`), Ukrainian (`uk`), Simplified Chinese (`zh`), Japanese (`ja`), and Korean (`ko`). Choose **Language** on the
 sign-in screen or in **Settings → General**. The choice reloads the current
 page, retaining its path, query parameters and fragment so every menu, cached
 label and guide uses the same language. Finish or save an open draft first.
 
-The browser resolves `?lang=en|es|pt|de|fr|it|hi|bn|uk`, then `localStorage["elcano.language"]`,
+The browser resolves `?lang=en|es|pt|de|fr|it|hi|bn|uk|zh|ja|ko`, then `localStorage["elcano.language"]`,
 then the host-only `elcano_language` cookie, then its preferred language, with
-English as the fallback. Regional tags such as `es-MX`, `pt-BR`, `de-AT`, `fr-CA`, `hi-IN`, `bn-BD`, and `uk-UA` resolve to
+English as the fallback. Regional tags such as `es-MX`, `pt-BR`, `de-AT`, `fr-CA`, `hi-IN`, `bn-BD`, `uk-UA`, `zh-CN`, `ja-JP`, and `ko-KR` resolve to
 the base language. The cookie is a one-year display preference with
 `SameSite=Lax` and `Secure` on HTTPS; it is not an authentication credential.
 Denied browser storage does not prevent rendering or sign-in. The explicit
@@ -72,7 +72,7 @@ and prompt forms are translated before the user submits them.
 
 ## Client bundles
 
-A bundle may include `locales/<lang>.json` for any supported non-English language (`es`, `pt`, `de`, `fr`, `it`, `hi`, `bn`, `uk`), each a JSON
+A bundle may include `locales/<lang>.json` for any supported non-English language (`es`, `pt`, `de`, `fr`, `it`, `hi`, `bn`, `uk`, `zh`, `ja`, `ko`), each a JSON
 object mapping the exact English display source to a translated string.
 These files are optional and require no manifest field or environment
 variable, so older Fleet versions can continue loading the same bundle.
@@ -114,7 +114,7 @@ categories and bundle persona labels. It checks the active bundle catalog first,
 then the engine catalog. `t` and `rich` consult only the engine catalog. Keep raw
 option values, connector IDs and user-created content outside these lookups.
 
-Add translations to every non-English catalog under `web/src/app/lib/i18n/` (`es.json`, `pt.json`, `de.json`, `fr.json`, `it.json`, `hi.json`, `bn.json`, `uk.json`).
+Add translations to every non-English catalog under `web/src/app/lib/i18n/` (`es.json`, `pt.json`, `de.json`, `fr.json`, `it.json`, `hi.json`, `bn.json`, `uk.json`, `zh.json`, `ja.json`, `ko.json`).
 `npm run check:localizations` (also part of web lint) checks source coverage,
 catalog parity and interpolation fields. It also fails on English that reaches
 the screen without the catalog: JSX text, a string or template literal rendered
