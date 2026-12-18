@@ -229,7 +229,9 @@ export function SavePromptDialog({
               </span>
               <p className="m-0 text-sm text-[var(--color-text-primary)]">
                 {targetKind === "skill"
-                  ? tr("Saved skill “/{0}”{1}.", [skillName || toSkillSlug(draft.name), draft.visibility === "workspace" ? tr(" (shared with workspace)") : ""])
+                  ? draft.visibility === "workspace"
+                    ? tr("Saved skill “/{0}” (shared with workspace).", [skillName || toSkillSlug(draft.name)])
+                    : tr("Saved skill “/{0}”.", [skillName || toSkillSlug(draft.name)])
                   : tr("Saved “{0}” to your library.", [draft.name.trim() || "workflow"])}
               </p>
               <p className="m-0 text-xs text-[var(--color-text-muted)]">
@@ -300,7 +302,7 @@ export function SavePromptDialog({
                     }}
                     className="mt-0.5"
                   />{" "}
-                  {tr("Agent Skill (/")}{skillName || toSkillSlug(draft.name)}{tr(") — Auto-loaded by the agent when relevant or via /skill-name")}
+                  {tr("Agent Skill (/{0}) — Auto-loaded by the agent when relevant or via /skill-name", [skillName || toSkillSlug(draft.name)])}
                 </label>
               </div>
               {targetKind === "skill" ? (

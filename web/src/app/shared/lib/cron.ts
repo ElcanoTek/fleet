@@ -214,7 +214,7 @@ export function describeCronExpression(expr: unknown): string {
     const domAll = dom === "*";
     const dowAll = dow === "*";
     if (!domAll && !dowAll) {
-      result += tr(", {0} or {1}", [domStr, dowStr]);
+      result = tr("{0}, {1} or {2}", [timeStr, domStr, dowStr]);
     } else if (!domAll) {
       result += `, ${domStr}`;
     } else if (!dowAll) {

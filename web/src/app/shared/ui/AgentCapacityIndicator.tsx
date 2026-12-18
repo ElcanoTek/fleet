@@ -91,6 +91,7 @@ export function AgentCapacityIndicator({ collapsed }: { collapsed: boolean }) {
               {reading.in_use}/{reading.total}
             </span>
           ) : null}
+          {/* whole-message: a second label after the visible count, as a list of two, not a sentence the count starts. */}
           <span className="sr-only">{tr(", agent capacity details")}</span>
         </button>
       </PopoverTrigger>

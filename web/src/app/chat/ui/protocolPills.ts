@@ -294,8 +294,7 @@ export const DEFAULT_PILLS: ProtocolPill[] = [
     desc: tr("Attach a CSV and ask questions — I'll run Python to dig in."),
     cta: tr("Start analysis"),
     starterPrompt:
-      tr("I'd like to analyze a dataset. Ask me what you need to know, then load it with ") +
-      tr("Python and walk me through what stands out."),
+      tr("I'd like to analyze a dataset. Ask me what you need to know, then load it with Python and walk me through what stands out."),
   },
   {
     id: "draft",

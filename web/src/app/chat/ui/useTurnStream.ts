@@ -3973,9 +3973,11 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
     if (!response.ok || !response.body) {
       const errorText = await response.text();
       if (response.status === 429) {
-        const retry = response.headers.get("Retry-After") ?? tr("a moment");
+        const retry = (response.headers.get("Retry-After") ?? "").replace(/\D/g, "");
         throw new Error(
-          tr("Rate limit reached. Try again in {0}s.", [retry.replace(/\D/g, "")]),
+          retry
+            ? tr("Rate limit reached. Try again in {0}s.", [retry])
+            : tr("Rate limit reached. Try again in a moment."),
         );
       }
       if (response.status === 409) {

@@ -3013,7 +3013,7 @@ function IncludeExcludeInput({ c, value, onChange, inputId }: Parameters<Rendere
       {!locked && taken.size < MAX_CHOICE_ITEMS ? (
         <div className="grid min-w-0 gap-1">
           <div className="flex items-center gap-1 text-[0.72rem] text-[var(--color-text-muted)]">
-            {tr("Add to")}
+            {tr("Add to:")}
             {(["include", "exclude"] as const).map((k) => (
               <button
                 key={k}

@@ -311,8 +311,9 @@ export function ServerStatsView({ allowCleanup = true }: { allowCleanup?: boolea
             10s-poll failure flicker the whole page out and back. */}
         {error ? (
           <NoticeBanner tone="danger" data-testid="server-stats-error" className={stats ? "mb-3" : undefined}>
-            {tr("Server statistics unavailable:")}{" "}{error}
-            {stats ? tr(" — showing the last successful sample.") : ""}
+            {stats
+              ? tr("Server statistics unavailable: {0} — showing the last successful sample.", [error])
+              : tr("Server statistics unavailable: {0}", [error])}
           </NoticeBanner>
         ) : null}
         {!stats ? (

@@ -1,6 +1,6 @@
 import { localizeError } from "@/app/lib/i18n/errors";
 import { rich } from "@/app/lib/i18n/rich";
-import { getLanguage } from "@/app/lib/i18n";
+import { formatNumber, getLanguage } from "@/app/lib/i18n";
 import { t as tr } from "@/app/lib/i18n";
 // ChatTranscript — the scrollable conversation transcript extracted from
 // ChatExperience (issue #169 decomposition, slice 8). This is a *presentational*
@@ -1258,10 +1258,9 @@ export function ChatTranscript({
                                   title={message.retrying.message ? localizeError(message.retrying.message) : undefined}
                                 >
                                   <span className="inline-block size-1.5 animate-pulse rounded-full bg-[var(--color-text-muted)]" />
-                                  {tr("Retrying")}
                                   {message.retrying.statusCode
-                                    ? tr(" (HTTP {0})…", [message.retrying.statusCode])
-                                    : "…"}
+                                    ? tr("Retrying (HTTP {0})…", [message.retrying.statusCode])
+                                    : tr("Retrying…")}
                                   {message.retrying.delayMs > 0 ? (
                                     <span className="text-[var(--color-text-muted)]">
         {rich("next attempt in {0}s", Math.max(1, Math.round(message.retrying.delayMs / 1000)))}
@@ -1278,21 +1277,18 @@ export function ChatTranscript({
                                 >
                                   <span className="inline-block size-1.5 shrink-0 rounded-full bg-[var(--color-warning)]" />
                                   <span>
-        {rich("Conversation is {0}% full — {1}", Math.round(message.contextPressure.pct * 100), isConversationOwner ? (
-                                      <>
+        {isConversationOwner
+                                      ? rich("Conversation is {0}% full — {1:summarize earlier messages} or start a new session for complex tasks.", Math.round(message.contextPressure.pct * 100), (words) => (
                                         <button
                                           type="button"
                                           disabled={isStreaming || isSummarizing}
                                           className="font-medium underline hover:text-[var(--color-text-primary)] disabled:opacity-50"
                                           onClick={() => setConfirmSummarize(true)}
                                         >
-                                          {tr("summarize earlier messages")}
-                                        </button>{" "}
-                                        {tr("or start a new session for complex tasks.")}
-                                      </>
-                                    ) : (
-                                      tr("consider starting a new session for complex tasks.")
-                                    ))}
+                                          {words}
+                                        </button>
+                                      ))
+                                      : tr("Conversation is {0}% full — consider starting a new session for complex tasks.", [Math.round(message.contextPressure.pct * 100)])}
       </span>
                                 </div>
                               ) : null}
@@ -1300,10 +1296,11 @@ export function ChatTranscript({
                               {message.contextCompacted ? (
                                 <div className="flex items-center gap-2 rounded-[0.75rem] border border-[var(--color-border-strong)] bg-[var(--color-overlay-soft)] px-3 py-2 text-[0.75rem] text-[var(--color-text-secondary)]">
                                   <span className="inline-block size-1.5 shrink-0 rounded-full bg-[var(--color-accent)]" />
-                                  {tr("Older context was summarized to make room")}
                                   {message.contextCompacted.removedTurns > 0
-                                    ? tr(message.contextCompacted.removedTurns === 1 ? " ({0} earlier message)." : " ({0} earlier messages).", [message.contextCompacted.removedTurns])
-                                    : "."}
+                                    ? message.contextCompacted.removedTurns === 1
+                                      ? tr("Older context was summarized to make room (1 earlier message).")
+                                      : tr("Older context was summarized to make room ({0} earlier messages).", [formatNumber(message.contextCompacted.removedTurns)])
+                                    : tr("Older context was summarized to make room.")}
                                   {message.contextCompacted.keptSkills?.length
                                     ? " " + tr("Skill instructions kept in full: {0}.", [message.contextCompacted.keptSkills.join(", ")])
                                     : null}
@@ -1423,7 +1420,7 @@ export function ChatTranscript({
                                             void loadCatalogModels();
                                           }}
                                         >
-                                          {canRetry ? tr("or pick a different model") : tr("Open model picker")}
+                                          {canRetry ? tr("Pick a different model") : tr("Open model picker")}
                                         </button>
                                       </>
                                     )}
@@ -1960,13 +1957,14 @@ function UserBubble({
           {/* keys and the row is tight on width.                    */}
           <span className="hidden text-[0.65rem] text-[var(--color-text-muted)] sm:inline">
             {/* "↵" is for the eye; a screen reader is told the key's name. */}
-            <kbd className="font-mono">
-              <span aria-hidden="true">↵</span>
-              <span className="sr-only">{tr("Enter")}</span>
-            </kbd>{" "}
-            {tr("to send")}
+            {rich("{0} to send", (
+              <kbd className="font-mono">
+                <span aria-hidden="true">↵</span>
+                <span className="sr-only">{tr("Enter")}</span>
+              </kbd>
+            ))}
             <span className="opacity-60"> · </span>
-            <kbd className="font-mono">{tr("Esc")}</kbd> {tr("to cancel")}
+            {rich("{0} to cancel", <kbd className="font-mono">{tr("Esc")}</kbd>)}
           </span>
           <button
             type="button"

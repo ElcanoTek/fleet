@@ -664,9 +664,7 @@ export function ShareDialog({
               <>
                 <p className={BODY}>
                   {state === "other-team" && project ? (
-                    <>
-                      <strong className={STRONG}>{project.name}</strong> {tr("is shared with")}{" "}<strong className={STRONG}>{project.team_id}</strong>{tr(", and you’re not in that team. To share this chat with your team, move it to a project shared with your team.")}
-                    </>
+                    rich("{0} is shared with {1}, and you’re not in that team. To share this chat with your team, move it to a project shared with your team.", <strong className={STRONG}>{project.name}</strong>, <strong className={STRONG}>{project.team_id}</strong>)
                   ) : (
                     <>
                       {tr("To share a chat with your team, it needs to be in a project shared with your team. Pick one and this chat will move into it.")}

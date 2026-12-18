@@ -626,7 +626,7 @@ export function checkField(c: Component, v: unknown): string {
       if (step !== undefined && step > 0) {
         const base = typeof c.min === "number" ? c.min : 0;
         const k = (n - base) / step;
-        if (Math.abs(k - Math.round(k)) > 1e-9) return tr("Must be in steps of {0}{1}", [step, base ? tr(" from {0}", [base]) : ""]);
+        if (Math.abs(k - Math.round(k)) > 1e-9) return base ? tr("Must be in steps of {0} from {1}", [step, base]) : tr("Must be in steps of {0}", [step]);
       }
       return "";
     }

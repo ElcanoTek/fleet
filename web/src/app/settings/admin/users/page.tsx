@@ -989,10 +989,9 @@ export default function AdminUsersPage() {
       intro={
         <>
           {centralAuth
-            ? tr("View activity of everyone in the workspace. People, roles and teams are managed in Auth. ")
-            : tr("View activity and manage roles of everyone in the workspace. ")}
-          {tr("Numbers here show conversations and scheduled tasks per account; for windowed spend, model usage, friction signals, and the team adoption audit, open")}{" "}
-          <Link href="/analytics">{tr("Analytics")}</Link>.
+            ? tr("View activity of everyone in the workspace. People, roles and teams are managed in Auth.")
+            : tr("View activity and manage roles of everyone in the workspace.")}{" "}
+          {rich("Numbers here show conversations and scheduled tasks per account; for windowed spend, model usage, friction signals, and the team adoption audit, open {0}.", <Link href="/analytics">{tr("Analytics")}</Link>)}
         </>
       }
     >
@@ -1192,10 +1191,11 @@ export default function AdminUsersPage() {
                             // repeating "ops: admin" would present one grant as two.
                             opsScopeOf(account) !== "admin" ? (
                               <RoleBadge
-                                title={tr("Background tasks {0}", [{
-                                    run: tr("contributor (creates tasks)"),
-                                    view: tr("viewer (read-only)"),
-                                  }[opsScopeOf(account) as "run" | "view"]])}
+                                title={
+                                  opsScopeOf(account) === "run"
+                                    ? tr("Background tasks contributor (creates tasks)")
+                                    : tr("Background tasks viewer (read-only)")
+                                }
                               >
                                 {tr("ops: {0}", [{
                                     run: "contributor",
@@ -1513,14 +1513,15 @@ export default function AdminUsersPage() {
               ) : null}
               {addedPassword ? (
                 <p className="mt-2 text-[0.75rem] text-[var(--color-text-muted)]">
-                  {tr("Created")}{" "}
-                  <span className="text-[var(--color-text-secondary)]">
-                    {addedPassword.email}
-                  </span>{" "}
-                  {tr("— password (shown once):")}{" "}
-                  <code className="font-[family-name:var(--font-code)] text-[var(--color-text-secondary)]">
-                    {addedPassword.password}
-                  </code>
+                  {rich("Created {0} — password (shown once): {1}", (
+                    <span className="text-[var(--color-text-secondary)]">
+                      {addedPassword.email}
+                    </span>
+                  ), (
+                    <code className="font-[family-name:var(--font-code)] text-[var(--color-text-secondary)]">
+                      {addedPassword.password}
+                    </code>
+                  ))}
                 </p>
               ) : null}
               <p className="mt-2 text-[0.75rem] text-[var(--color-text-muted)]">

@@ -281,7 +281,7 @@ export function ApprovalCountdown({
         <span>{tr("⏱ Timed out — the action was not taken.")}</span>
       ) : (
         <span>
-          {tr("⏱ Auto-denying in")}{" "}<span className="font-mono">{approvalTimeLeft(remaining)}</span>
+          {rich("⏱ Auto-denying in {0}", <span className="font-mono">{approvalTimeLeft(remaining)}</span>)}
         </span>
       )}
     </div>

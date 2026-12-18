@@ -53,7 +53,7 @@ const SERVER_CONFIG: ServerConfig = {
 const noop = () => {};
 const asyncNoop = async () => {};
 
-function renderSidebar(overrides: Record<string, unknown> = {}) {
+function renderSidebar(overrides: Record<string, unknown> = {}, Sidebar = ConversationSidebar) {
   const props = {
     sidebarOpen: true,
     setSidebarOpen: noop,
@@ -113,7 +113,7 @@ function renderSidebar(overrides: Record<string, unknown> = {}) {
     onMoveToProject: noop,
     ...overrides,
   } as unknown as Parameters<typeof ConversationSidebar>[0];
-  return render(<ConversationSidebar {...props} />);
+  return render(<Sidebar {...props} />);
 }
 
 // Expanding a project row is what reveals its chat list (and so its empty
@@ -200,6 +200,29 @@ describe("ConversationSidebar — a project's empty state is viewer-aware", () =
         name: "Open Quant — 1 chat shared by your team",
       }),
     ).toHaveTextContent("1 shared by your team");
+  });
+
+  // The count and its words are one counted message: Spanish once read
+  // "1 compartidos por tu equipo" (QA #2102).
+  it.each([
+    ["es", "Aún no tienes chats · 1 compartido por tu equipo →", "Aún no tienes chats · 3 compartidos por tu equipo →"],
+    ["pt", "Ainda não tem chats · 1 partilhado pela sua equipa →", "Ainda não tem chats · 3 partilhados pela sua equipa →"],
+  ])("words the count with its own participle, in %s", async (language, one, three) => {
+    window.history.replaceState(null, "", `/?lang=${language}`);
+    vi.resetModules();
+    try {
+      const { ConversationSidebar: Localized } = await import("./ConversationSidebar");
+      const { t } = await import("@/app/lib/i18n");
+      for (const [count, line] of [[1, one], [3, three]] as const) {
+        const view = renderSidebar({ teamSharedChatCounts: { "p-shared": count } }, Localized);
+        fireEvent.click(screen.getByRole("button", { name: t("Project {0} ({1} chats)", ["Quant", 0]) }));
+        expect(emptyLine("p-shared")).toBe(line);
+        view.unmount();
+      }
+    } finally {
+      window.history.replaceState(null, "", "/");
+      vi.resetModules();
+    }
   });
 
   it("says just “No chats yet” when a team-shared project really is empty", () => {

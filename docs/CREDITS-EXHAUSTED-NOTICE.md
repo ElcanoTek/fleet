@@ -15,7 +15,7 @@
   - Uses the same `CreditsExhaustedMessage` when `/conversations/{id}/summarize` fails due to exhausted credits.
 - **Chat transcript card (`web/src/app/chat/ui/history.ts`, `web/src/app/chat/ui/ChatTranscript.tsx`)**:
   - Adds `"credits_exhausted"` to `ModelSelectionReason` (and maps legacy `status_code === 402` with `reason === "fatal"` to `"credits_exhausted"`).
-  - Renders the card title **"Out of credits"** with a clickable **`Contact licensing@elcanotek.com`** (`mailto:licensing@elcanotek.com?subject=Fleet%20Credits`) link and **Retry**, omitting `"or pick a different model"`.
+  - Renders the card title **"Out of credits"** with a clickable **`Contact licensing@elcanotek.com`** (`mailto:licensing@elcanotek.com?subject=Fleet%20Credits`) link and **Retry**, omitting **Pick a different model**.
 
 ## Deviations and deferred scope
 

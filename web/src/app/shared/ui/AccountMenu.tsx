@@ -146,6 +146,7 @@ export function AccountMenu({
         </span>
         {/* The name is the button's own text (WCAG 2.5.3 Label in Name): the
             visible email, then what the button does, for screen readers. */}
+        {/* whole-message: a second label after the email, as a list of two, not a sentence the email starts. */}
         <span className="sr-only">{tr(", account menu")}</span>
         <Icon
           name="selector"

@@ -1,5 +1,6 @@
 import { getLanguage } from "@/app/lib/i18n";
 import { t as tr } from "@/app/lib/i18n";
+import { rich } from "@/app/lib/i18n/rich";
 // Settings → Shared files — the cross-chat shared file library. Admins stage
 // files once; every conversation's agent can then read them (mounted read-only
 // into each sandbox at shared/<name>), and every member can browse/download
@@ -190,11 +191,10 @@ export default function SharedFilesPage() {
       title={tr("Shared files")}
       intro={
         <>
-          {tr("A file library every conversation shares: the agent can read each file at")}{" "}
-          <CodeChip>shared/&lt;name&gt;</CodeChip> {tr("(read-only) in every conversation's sandbox, and any member can download it here.")}
+          {rich("A file library every conversation shares: the agent can read each file at {0} (read-only) in every conversation's sandbox, and any member can download it here.", <CodeChip>shared/&lt;name&gt;</CodeChip>)}{" "}
           {isAdmin
-            ? tr(" Admins upload and manage files here. Text files a conversation saved for every chat (a team log, for example) are marked “written by chats”; admins can rename or delete those too.")
-            : tr(" Admins manage uploads. Text files a conversation saved for every chat (a team log, for example) are marked “written by chats”.")}
+            ? tr("Admins upload and manage files here. Text files a conversation saved for every chat (a team log, for example) are marked “written by chats”; admins can rename or delete those too.")
+            : tr("Admins manage uploads. Text files a conversation saved for every chat (a team log, for example) are marked “written by chats”.")}
         </>
       }
     >
@@ -251,24 +251,20 @@ export default function SharedFilesPage() {
                         <ConnRow
                           key={file.id}
                           name={file.name}
-                          sub={
-                            <>
-                              {formatBytes(file.size_bytes)}
-                              {file.description ? <> · {file.description}</> : null}
-                              {file.origin === "chat" ? (
-                                <>
-                                  {" "}
-                                  {tr("· written by chats")}
-                                  {file.updated_by ? <> {tr("· last by")}{" "}{file.updated_by}</> : null}
-                                  {file.folder_index ? <> {tr("· folder index")}</> : null}
-                                </>
-                              ) : file.uploaded_by ? (
-                                <> {tr("· uploaded by")}{" "}{file.uploaded_by}</>
-                              ) : null}
-                              {tr(" · updated ")}
-                              {formatDate(file.updated_at)}
-                            </>
-                          }
+                          sub={[
+                            formatBytes(file.size_bytes),
+                            file.description,
+                            ...(file.origin === "chat"
+                              ? [
+                                  tr("written by chats"),
+                                  file.updated_by ? tr("last by {0}", [file.updated_by]) : "",
+                                  file.folder_index ? tr("folder index") : "",
+                                ]
+                              : [file.uploaded_by ? tr("uploaded by {0}", [file.uploaded_by]) : ""]),
+                            tr("updated {0}", [formatDate(file.updated_at)]),
+                          ]
+                            .filter(Boolean)
+                            .join(" · ")}
                           actions={
                             <>
                               <a
@@ -428,7 +424,7 @@ function UsageMeter({ library, isAdmin }: { library: Library; isAdmin: boolean }
       </ConnPanelHead>
       {isAdmin ? (
         <ConnPanelSub>
-          {tr("The cap is the")}{" "}<CodeChip>shared_files_max_total_mb</CodeChip> {tr("setting in Settings → Admin → Features (0 = unlimited).")}
+          {rich("The cap is the {0} setting in Settings → Admin → Features (0 = unlimited).", <CodeChip>shared_files_max_total_mb</CodeChip>)}
         </ConnPanelSub>
       ) : null}
     </ConnPanel>

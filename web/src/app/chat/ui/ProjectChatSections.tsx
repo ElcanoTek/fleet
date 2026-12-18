@@ -116,7 +116,7 @@ function NewChatButton({
               onNewChat(true);
             }}
           >
-            {tr("Shared with")}{" "}{teamName}
+            {tr("Shared with {0}", [teamName])}
           </MenuItem>
         </Menu>
       ) : null}
@@ -405,14 +405,10 @@ export function YourChatsSection({
       {unshare ? (
         <ConfirmDialog
           title={tr("Stop sharing “{0}” with {1}?", [unshare.chat.title || tr("Untitled"), teamName])}
-          titleContent={
-            <>
-              {tr("Stop sharing with")}{" "}
-              <NameChip icon={<TeamGlyph className="size-3 shrink-0" />} suffix="?">
-                {teamName}
-              </NameChip>
-            </>
-          }
+          titleContent={rich(
+            "Stop sharing with {0}?",
+            <NameChip icon={<TeamGlyph className="size-3 shrink-0" />}>{teamName}</NameChip>,
+          )}
           confirmLabel={unshareReplies.settled ? tr("Stop sharing") : tr("Checking…")}
           cancelLabel={tr("Keep sharing")}
           confirmTone="danger"

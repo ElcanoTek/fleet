@@ -184,6 +184,8 @@ export function NameChip({
     </span>
   );
 }
+// In a rich() sentence, the punctuation after the chip stays on its line.
+NameChip.keepsPunctuation = true;
 
 // ReplyLine is the sentence naming a reply the action stops, at the end of a
 // confirmation's copy. It is always there, and polite: the server's answer

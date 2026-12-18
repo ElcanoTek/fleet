@@ -367,11 +367,11 @@ export function ProjectSettingsDialog({
       <div className="flex items-center gap-3 rounded-[var(--radius-md)] border border-[var(--color-border)] px-3 py-2.5 text-[0.8rem] leading-[1.45] text-[var(--color-text-secondary)]">
         <span className="flex min-w-0 flex-1 flex-col gap-0.5">
           <span>
-            {tr("Owner:")}{" "}
-            <span className="text-[var(--color-text-primary)]">
-              {project.owner_email}
-            </span>
-            {tr(". Only the owner can edit, share, or delete.")}
+            {rich("Owner: {0}. Only the owner can edit, share, or delete.", (
+              <span className="text-[var(--color-text-primary)]">
+                {project.owner_email}
+              </span>
+            ))}
           </span>
           {canTransfer ? null : (
             <span className="text-[var(--color-text-muted)]">

@@ -1,4 +1,6 @@
-import { t as tr } from "@/app/lib/i18n";
+import { formatNumber, t as tr } from "@/app/lib/i18n";
+import { rich } from "@/app/lib/i18n/rich";
+import type { ReactNode } from "react";
 // Pure helpers for the connector directory on the connections page (#538 +
 // the directory expansion): category labels/ordering, search filtering, and
 // provenance/auth presentation. Kept out of the page component so vitest can
@@ -371,25 +373,51 @@ export function placeholderValueOK(v: string): boolean {
   return t !== "" && !/[\s{}]/.test(t);
 }
 
-// toolCountSuffix renders the validation probe's observed tool count for a
-// success notice — " — 12 tools available" — or nothing when the count is
-// absent or zero (it is decorative, never blocking).
-export function toolCountSuffix(count: number | undefined): string {
-  if (!count || count <= 0) return "";
-  return tr(count === 1 ? " — {0} tool available" : " — {0} tools available", [count]);
+// operatorSentence is the consent step's sentence about who runs an
+// endpoint, chosen by the entry's provenance (never by its translated badge
+// label, which reads "Agregador" in Spanish): an aggregator hosts access to
+// other vendors' services; any other operator is neither the vendor nor the
+// workspace.
+export function operatorSentence(provenance: string, operator: ReactNode): ReactNode {
+  return provenance === "third_party"
+    ? rich("This endpoint is operated by {0} — a platform that hosts access to other vendors' services, not the services themselves.", operator)
+    : rich("This endpoint is operated by {0} — not the vendor of the underlying service, and not your workspace.", operator);
 }
 
-// keyVerifiedSuffix words the api_key confirmation honestly. The add-time
-// probe counts a key as verified only when the vendor answered a deliberately
-// invalid key differently from the real one (at the handshake or at one
-// read-only tool call). When it did not — the vendor validates arguments
-// before it authenticates, the tool needs no key, the key is not allowed that
-// tool, or the control probe simply got no answer — nothing was proven, and
-// the notice says so without guessing at the cause: the key is checked on
-// the user's first real call. Undefined (an open or OAuth add) says nothing.
-export function keyVerifiedSuffix(verified: boolean | undefined): string {
-  if (verified === undefined) return "";
-  return verified ? tr("; key verified") : tr("; the key could not be verified now — it is checked on your first call");
+// probeNote is what the add-time probe found, as a sentence of its own after
+// a success notice ("Gmail connected. 12 tools available; key verified."),
+// or "" when it found nothing to say. Each combination is one message, so
+// Spanish and Portuguese write its clauses and its count their own way.
+//
+// The observed tool count is decorative, never blocking: an absent or zero
+// count says nothing. The key is worded honestly. The add-time probe counts
+// a key as verified only when the vendor answered a deliberately invalid key
+// differently from the real one (at the handshake or at one read-only tool
+// call). When it did not — the vendor validates arguments before it
+// authenticates, the tool needs no key, the key is not allowed that tool, or
+// the control probe simply got no answer — nothing was proven, and the note
+// says so without guessing at the cause: the key is checked on the user's
+// first real call. Undefined (an open or OAuth add) says nothing of the key.
+export function probeNote(count: number | undefined, verified: boolean | undefined): string {
+  const tools = count && count > 0 ? count : 0;
+  if (verified === undefined) {
+    if (!tools) return "";
+    return tools === 1 ? tr("1 tool available.") : tr("{0} tools available.", [formatNumber(tools)]);
+  }
+  if (verified) {
+    if (!tools) return tr("Key verified.");
+    return tools === 1 ? tr("1 tool available; key verified.") : tr("{0} tools available; key verified.", [formatNumber(tools)]);
+  }
+  if (!tools) return tr("The key could not be verified now — it is checked on your first call.");
+  return tools === 1
+    ? tr("1 tool available; the key could not be verified now — it is checked on your first call.")
+    : tr("{0} tools available; the key could not be verified now — it is checked on your first call.", [formatNumber(tools)]);
+}
+
+// withProbeNote puts probeNote's sentence, if any, after a whole notice.
+export function withProbeNote(notice: string, count: number | undefined, verified: boolean | undefined): string {
+  const note = probeNote(count, verified);
+  return note ? `${notice} ${note}` : notice;
 }
 
 // setupLink is the best "how do I connect this?" destination: the explicit

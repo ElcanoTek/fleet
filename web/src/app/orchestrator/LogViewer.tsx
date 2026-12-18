@@ -977,7 +977,9 @@ function LogViewerBody({
       onResubmitted?.();
     } catch (err) {
       showToast(
-        tr("{0} failed: {1}", [actionLabel, errorMessage(err, tr("unknown error"))]),
+        hasRun
+          ? tr("Resubmit failed: {0}", [errorMessage(err, tr("unknown error"))])
+          : tr("Run now failed: {0}", [errorMessage(err, tr("unknown error"))]),
         "error",
       );
     } finally {

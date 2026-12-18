@@ -719,6 +719,36 @@ describe("ShareDialog — other team's project", () => {
     );
     expect(screen.getByRole("button", { name: "Move and share" })).toBeEnabled();
   });
+
+  // One message with the project and the team in it, not pieces around two
+  // chips that Spanish and Portuguese could not reorder (QA #2102).
+  it.each([
+    ["en", "Knowertech is shared with Reklaim Ops, and you’re not in that team. To share this chat with your team, move it to a project shared with your team."],
+    ["es", "Knowertech se comparte con Reklaim Ops, y no perteneces a ese equipo. Para compartir este chat con tu equipo, muévelo a un proyecto compartido con él."],
+    ["pt", "Knowertech é partilhado com Reklaim Ops, e não pertence a essa equipa. Para partilhar este chat com a sua equipa, mova-o para um projeto partilhado com ela."],
+  ])("says so in one sentence, in %s", async (language, sentence) => {
+    window.history.replaceState(null, "", `/?lang=${language}`);
+    vi.resetModules();
+    try {
+      const { ShareDialog: Localized } = await import("./ShareDialog");
+      const { ChatToastProvider: Toasts } = await import("./ChatToasts");
+      render(
+        <Toasts>
+          <Localized
+            {...dialogProps({
+              conversation: inTeamProject,
+              project: project({ team_id: "Reklaim Ops" }),
+              teamSharedProjects: [project({ id: "p2", name: "Bento", team_id: "Elcano" })],
+            })}
+          />
+        </Toasts>,
+      );
+      expect(teamBlock()).toHaveTextContent(sentence);
+    } finally {
+      window.history.replaceState(null, "", "/");
+      vi.resetModules();
+    }
+  });
 });
 
 describe("ShareDialog — the public link row", () => {

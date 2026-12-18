@@ -348,7 +348,7 @@ export function ProjectsModal({
               <div className="grid gap-1">
                 <label className="flex items-center gap-2 text-[0.8125rem] text-[var(--color-text-secondary)]">
                   <input type="checkbox" checked={teamShared} onChange={(e) => setTeamShared(e.target.checked)} />
-                  {tr("Share with my team (")}{me.team_id}{tr(") — members can chat in it and read/write its team learnings")}
+                  {tr("Share with my team ({0}) — members can chat in it and read/write its team learnings", [me.team_id])}
                 </label>
                 <Link
                   href="/settings/team"

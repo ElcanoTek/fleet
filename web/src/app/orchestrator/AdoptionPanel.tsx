@@ -89,7 +89,11 @@ function DeltaChip({ cur, prev, what }: { cur: number; prev: number; what: strin
   return (
     <span
       className={`adoption-delta ${up ? "adoption-delta-up" : "adoption-delta-down"}`}
-      title={tr("{0} {1}% vs the previous period ({2})", [up ? tr("Up") : tr("Down"), Math.abs(pct), what])}
+      title={
+        up
+          ? tr("Up {0}% vs the previous period ({1})", [Math.abs(pct), what])
+          : tr("Down {0}% vs the previous period ({1})", [Math.abs(pct), what])
+      }
     >
       {up ? "▲" : "▼"} {Math.abs(pct)}%
     </span>
@@ -215,7 +219,9 @@ function AdoptionTotalsTiles({ report }: { report: AdoptionReport }) {
         </span>
         <span className="usage-tile-sub">
           {seatsKnown
-            ? tr(t.registered_users === 1 ? "of 1 seat · {1}% adoption" : "of {0} seats · {1}% adoption", [plain.format(t.registered_users), adoptionPct])
+            ? t.registered_users === 1
+              ? tr("1 seat · {0}% adoption", [adoptionPct])
+              : tr("{0} seats · {1}% adoption", [plain.format(t.registered_users), adoptionPct])
             : tr("seat roster unavailable")}
         </span>
       </Card>

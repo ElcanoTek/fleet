@@ -1,5 +1,4 @@
 import { rich } from "@/app/lib/i18n/rich";
-import { getLanguage } from "@/app/lib/i18n";
 import { formatNumber, t as tr } from "@/app/lib/i18n";
 // Small presentational chips and badges extracted from chat-experience.tsx
 // (slice 4 of #169). These are the glanceable, self-contained bits of chrome
@@ -159,6 +158,7 @@ export function TurnSummaryChip({
 }) {
   const parts: ReactNode[] = [];
   const executionCount = toolCalls.length + pythonStreams.length;
+  if (summary.cancelled) parts.push(<span key="stopped">{tr("stopped")}</span>);
   parts.push(<span key="cost">{formatCredits(summary.costUsd)}</span>);
   if (summary.durationMs > 0) parts.push(<span key="duration">{formatDuration(summary.durationMs)}</span>);
   if (executionCount > 0) {
@@ -183,7 +183,6 @@ export function TurnSummaryChip({
 
   return (
     <p className="text-[0.7rem] text-[var(--color-text-muted)] tabular-nums self-start break-words">
-      {summary.cancelled ? tr("stopped · ") : ""}
       {parts.map((part, index) => (
         <span key={index}>
           {index > 0 ? " · " : null}
@@ -215,7 +214,7 @@ export function OtherUserTurnDetailsPill({
     >
       <Icon name="lock" className="size-3 shrink-0 opacity-75" aria-hidden="true" />
       <span>
-        {rich("{0}Turn details hidden for other users' turns{1}", cancelled ? tr("stopped · ") : "", modelLabel ? ` · ${modelLabel}` : "")}
+        {[cancelled ? tr("stopped") : "", tr("Turn details hidden for other users' turns"), modelLabel].filter(Boolean).join(" · ")}
       </span>
     </p>
   );
@@ -259,13 +258,15 @@ export function SummaryBanner({
   const caption: ReactNode[] = [];
   if (meta?.model) {
     caption.push(
-      <>
-        {tr("Summarized by")}{" "}<span className="font-medium">{shortModelName(meta.model)}</span>
-      </>,
+      rich("Summarized by {0}", <span className="font-medium">{shortModelName(meta.model)}</span>),
     );
   }
   if (meta?.costUsd && meta.costUsd > 0) caption.push(formatCredits(meta.costUsd));
-  if (meta?.promptTokens) caption.push(<>{meta.promptTokens.toLocaleString(getLanguage())} {tr("prompt tokens condensed")}</>);
+  if (meta?.promptTokens) {
+    caption.push(meta.promptTokens === 1
+      ? tr("1 prompt token condensed")
+      : tr("{0} prompt tokens condensed", [formatNumber(meta.promptTokens)]));
+  }
   return (
     <div className="rounded-[0.85rem] border border-[var(--color-border-strong)] bg-[var(--color-overlay-soft)] p-3 sm:p-4">
       <div className="flex items-center justify-between gap-2 pb-2">

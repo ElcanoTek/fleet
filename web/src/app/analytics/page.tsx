@@ -423,7 +423,8 @@ function MonthlyAllowanceBanner() {
           <div className="mt-1 text-[0.76rem] text-[var(--color-text-secondary)]">
             {softLimit > 0 ? (
               <span>
-        {rich("of {0} soft spend limit ({1}%){2}", formatCredits(softLimit), formatFixed(limitPct, 1), limitSource === "admin" ? tr(" · custom") : "")}
+        {tr("{0}% of the {1} soft spend limit", [formatFixed(limitPct, 1), formatCredits(softLimit)])}
+        {limitSource === "admin" ? tr(" · custom") : null}
       </span>
             ) : (
               <span>{tr("Soft spend limit: Unlimited (advisory)")}</span>

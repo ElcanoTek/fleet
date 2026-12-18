@@ -31,12 +31,11 @@ export function validateCronExpression(cron: unknown, timezone = "UTC", now?: Da
 // is specific ("missing domain") rather than a generic rejection.
 export function describeEmailError(email: string): string {
   const trimmed = email.trim();
-  let reason = "";
   const at = trimmed.indexOf("@");
-  if (at < 0) reason = tr(" — missing @.");
-  else if (at === 0) reason = tr(" — missing the part before @.");
-  else if (!/\.[^\s@.]+$/.test(trimmed.slice(at + 1))) reason = tr(" — missing domain.");
-  return tr("Not a valid email: \"{0}\"{1}", [trimmed, reason ? reason : "."]);
+  if (at < 0) return tr("Not a valid email: \"{0}\" — missing @.", [trimmed]);
+  if (at === 0) return tr("Not a valid email: \"{0}\" — missing the part before @.", [trimmed]);
+  if (!/\.[^\s@.]+$/.test(trimmed.slice(at + 1))) return tr("Not a valid email: \"{0}\" — missing domain.", [trimmed]);
+  return tr("Not a valid email: \"{0}\".", [trimmed]);
 }
 
 export function validatePrompt(prompt: unknown): ValidationResult {
