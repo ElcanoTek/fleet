@@ -942,14 +942,30 @@ func Run(ctx context.Context, mode Mode, cfg RunConfig, deps Deps) (result Resul
 		eng.markRunLocalMessages(messages[beforeEnforceLen:]...)
 	}
 
-	// Round-cap exhaustion is a hard error, but the rounds it burned are paid
-	// for: return the accumulated transcript + usage ALONGSIDE the error (the
-	// same partial-result-with-error contract as the ErrCommittedSideEffects
-	// path above) instead of an empty Result that dropped up to 20 rounds of
-	// billed work from every layer above (#1125). The scheduled driver — the
-	// only mode that can reach this cap — keys off ErrMaxEnforcementRounds to
-	// persist that carried transcript into the session log, marked as
-	// round-cap-truncated, before it returns the error (#1271).
+	return roundCapResult(ctx, sink, usageOrch, label, activeModel, swappedToFallback)
+}
+
+// roundCapResult is Run's end once every enforcement round's finish was
+// refused.
+//
+// Round-cap exhaustion is a hard error, but the rounds it burned are paid
+// for: return the accumulated transcript + usage ALONGSIDE the error (the
+// same partial-result-with-error contract as the ErrCommittedSideEffects
+// path in streamErrorResult) instead of an empty Result that dropped up to
+// 20 rounds of billed work from every layer above (#1125). The scheduled
+// driver — the only mode that can reach this cap — keys off
+// ErrMaxEnforcementRounds to persist that carried transcript into the session
+// log, marked as round-cap-truncated, before it returns the error (#1271).
+//
+// A run whose context ended is cancelled instead, as at the top of every
+// other round: the last round's finish gate was cut short by the run's end (a
+// verifier stopped mid-judgement refuses the finish), and that refusal is not
+// a round the run used up.
+func roundCapResult(ctx context.Context, sink *streamSink, usageOrch *orchestrationState, label string, activeModel fantasy.LanguageModel, swappedToFallback bool) (Result, error) {
+	if ctx.Err() != nil {
+		//nolint:nilerr // deliberate: a cancel is a clean stop — partial transcript, no error.
+		return cancelledResult(sink, usageOrch, label, activeModel, swappedToFallback, maxEnforcementRounds), nil
+	}
 	res := cancelledResult(sink, usageOrch, label, activeModel, swappedToFallback, maxEnforcementRounds)
 	res.Cancelled = false
 	return withAuditVerdict(res, usageOrch), fmt.Errorf("%w (%d) exceeded without task completion", ErrMaxEnforcementRounds, maxEnforcementRounds)

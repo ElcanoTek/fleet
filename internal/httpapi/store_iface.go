@@ -266,8 +266,13 @@ type chatStore interface {
 	SetApprovalResultCard(ctx context.Context, userEmail, approvalID, cardJSON string) (bool, error)
 	// SetApprovalRecordRefused rewrites a notify-mode record or Autonomous
 	// receipt whose call was refused before it ran: the refusal becomes its
-	// failed outcome. False when the row is no longer such a record.
+	// failed outcome, and the row stays a record. False when the row is no
+	// longer such a record.
 	SetApprovalRecordRefused(ctx context.Context, userEmail, approvalID, refusal string) (bool, error)
+	// SetApprovalRecordFailed marks such a record whose call ran and failed
+	// as a failed outcome, keeping its text. False when the row is no longer
+	// such a record.
+	SetApprovalRecordFailed(ctx context.Context, userEmail, approvalID string) (bool, error)
 	GetApproval(ctx context.Context, userEmail, approvalID string) (*store.Approval, error)
 	ClaimApproval(ctx context.Context, userEmail, approvalID, newStatus, resultText string) (bool, error)
 	// ClaimApprovalNarrowed approves a pending card the person narrowed,

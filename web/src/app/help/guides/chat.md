@@ -1540,7 +1540,9 @@ describe the change first, then approve the card once you agree with it.
 
 Which tools are gated and which merely report is set per deployment, not by the
 assistant, and it is worth knowing which is which for anything that touches a
-system outside the conversation. Your administrator can tell you.
+system outside the conversation. Your administrator can tell you. The card of
+an action that ran without asking and then failed says it failed, not that it
+ran.
 
 ### Two gentler cards
 

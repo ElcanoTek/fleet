@@ -5,12 +5,15 @@ import { hydrateResolvedApproval, type Message } from "./history";
 import { closedStream, createTurnStreamHarness } from "./turnStreamTestHarness";
 
 // A call fleet recorded as run without asking (a notify-mode record, or
-// Autonomous mode's receipt) that was then refused before it ran: the live
-// card and the reloaded one stop saying it ran (tool.action_record_refused,
-// the resolved row's is_err and not_run).
+// Autonomous mode's receipt) that was then refused before it ran, or ran and
+// failed: the live card and the reloaded one stop saying it ran
+// (tool.action_record_failed, the resolved row's is_err and not_run), and
+// both stay a record, since no one decided it.
 
-const CONV = "conv-record-refused";
+const CONV = "conv-record-failed";
 const NOT_RUN = "Not run: the run ended before this call started, so it did nothing.";
+const RECORD = "Ran without asking: Autonomous mode is on for this chat.";
+const REFUSED = (refusal: string) => `Approved without asking. ${refusal}`;
 
 function sse(frames: Array<{ event: string; data: unknown }>): string {
   return frames
@@ -58,55 +61,68 @@ const recorded = {
     approval_id: "ap-1",
     tool: "mcp_pages_deploy_page",
     summary: { tool: "mcp_pages_deploy_page" },
-    result_text: "Ran without asking: Autonomous mode is on for this chat.",
+    result_text: RECORD,
   },
 };
 
-describe("a recorded call refused before it ran", () => {
-  it("turns the live record into a not-run card when the turn ended first", async () => {
+describe("a recorded call refused before it ran, or that failed", () => {
+  it("turns the live record into a not-run record when the turn ended first", async () => {
     const m = await replay([
       { event: "tool.call", data: { id: "c1", name: "mcp_pages_deploy_page", input: "{}" } },
       recorded,
       { event: "tool.result", data: { id: "c1", name: "mcp_pages_deploy_page", text: NOT_RUN, is_err: true, not_run: true } },
       {
-        event: "tool.action_record_refused",
-        data: { approval_id: "ap-1", tool: "mcp_pages_deploy_page", result_text: NOT_RUN, is_err: true, not_run: true },
+        event: "tool.action_record_failed",
+        data: { approval_id: "ap-1", tool: "mcp_pages_deploy_page", result_text: REFUSED(NOT_RUN), is_err: true, not_run: true },
       },
       { event: "turn.cancelled", data: { model: "vendor/one" } },
     ]);
     const card = m.approvals?.find((a) => a.id === "ap-1");
-    expect(card).toMatchObject({ status: "failed", recorded: false, notRun: true, resultText: NOT_RUN });
+    expect(card).toMatchObject({ status: "failed", recorded: true, notRun: true, resultText: REFUSED(NOT_RUN) });
   });
 
-  it("turns the live record into a failed card when its arguments were refused", async () => {
+  it("turns the live record into a failed record when its arguments were refused", async () => {
     const refusal = "invalid arguments: unexpected end of JSON input";
     const m = await replay([
       { event: "tool.call", data: { id: "c1", name: "mcp_pages_deploy_page", input: "{" } },
       recorded,
       { event: "tool.result", data: { id: "c1", name: "mcp_pages_deploy_page", text: refusal, is_err: true } },
       {
-        event: "tool.action_record_refused",
-        data: { approval_id: "ap-1", tool: "mcp_pages_deploy_page", result_text: refusal, is_err: true },
+        event: "tool.action_record_failed",
+        data: { approval_id: "ap-1", tool: "mcp_pages_deploy_page", result_text: REFUSED(refusal), is_err: true },
       },
       { event: "turn.completed", data: { model: "vendor/one" } },
     ]);
     const card = m.approvals?.find((a) => a.id === "ap-1");
-    expect(card).toMatchObject({ status: "failed", recorded: false, resultText: refusal });
+    expect(card).toMatchObject({ status: "failed", recorded: true, resultText: REFUSED(refusal) });
     expect(card?.notRun).toBeUndefined();
   });
 
-  it("reloads the refused record as not run, or as failed", () => {
+  it("turns the live record into a failed record, keeping its text, when the call ran and failed", async () => {
+    const m = await replay([
+      { event: "tool.call", data: { id: "c1", name: "mcp_pages_deploy_page", input: "{}" } },
+      recorded,
+      { event: "tool.result", data: { id: "c1", name: "mcp_pages_deploy_page", text: "upstream 500", is_err: true } },
+      { event: "tool.action_record_failed", data: { approval_id: "ap-1", tool: "mcp_pages_deploy_page", is_err: true } },
+      { event: "turn.completed", data: { model: "vendor/one" } },
+    ]);
+    const card = m.approvals?.find((a) => a.id === "ap-1");
+    expect(card).toMatchObject({ status: "failed", recorded: true, resultText: RECORD });
+    expect(card?.notRun).toBeUndefined();
+  });
+
+  it("reloads the record as not run, or as failed, and still as a record", () => {
     const notRun = hydrateResolvedApproval({
       approval_id: "ap-1",
       tool: "mcp_pages_deploy_page",
       summary: {},
       status: "approved",
-      result_text: NOT_RUN,
+      result_text: REFUSED(NOT_RUN),
       is_err: true,
       not_run: true,
-      recorded: false,
+      recorded: true,
     });
-    expect(notRun).toMatchObject({ status: "failed", notRun: true, recorded: false });
+    expect(notRun).toMatchObject({ status: "failed", notRun: true, recorded: true });
     // A row from a server without the flag: the not-run text still says so.
     const byText = hydrateResolvedApproval({
       approval_id: "ap-2",
@@ -122,10 +138,11 @@ describe("a recorded call refused before it ran", () => {
       tool: "mcp_pages_deploy_page",
       summary: {},
       status: "approved",
-      result_text: "invalid arguments: unexpected end of JSON input",
+      result_text: RECORD,
       is_err: true,
+      recorded: true,
     });
-    expect(failed.status).toBe("failed");
+    expect(failed).toMatchObject({ status: "failed", recorded: true });
     expect(failed.notRun).toBeUndefined();
   });
 });

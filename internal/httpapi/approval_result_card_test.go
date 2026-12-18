@@ -349,7 +349,13 @@ func TestApprovalResultCardPayload_OnlyOnARecordedSuccess(t *testing.T) {
 // take a result card.
 type recordStageStore struct {
 	stageStore
-	cards map[string]string
+	cards  map[string]string
+	failed []string
+}
+
+func (s *recordStageStore) SetApprovalRecordFailed(_ context.Context, _, id string) (bool, error) {
+	s.failed = append(s.failed, id)
+	return true, nil
 }
 
 func (s *recordStageStore) ResolveApproval(context.Context, string, string, string, string) error {
@@ -366,8 +372,8 @@ func (s *recordStageStore) SetApprovalResultCard(_ context.Context, _, id, card 
 
 // A notify-mode tool in critical_tool_result_cards: once its call returns,
 // the record stores the card the result carried and pushes it to the live
-// card. A failed call, an undeclared tool or an unknown call id changes
-// nothing.
+// card. A failed call marks its record failed instead; an undeclared tool's
+// success and an unknown call id change nothing.
 func TestRecordActionResult_StoresTheRecordsCard(t *testing.T) {
 	useResultCardPolicy(t)
 	allocated := `{"campaign_id": "ELC07375", "result_card": {"outcome": "done", "title": "Campaign ID ELC07375 allocated", "items": []}}`
@@ -397,22 +403,23 @@ func TestRecordActionResult_StoresTheRecordsCard(t *testing.T) {
 		t.Fatal("a record takes its result once")
 	}
 
-	// A failed call leaves the record as written.
+	// A failed call stores no card: its record is marked failed.
 	st2 := &recordStageStore{}
 	a2 := &approvalStager{ctx: context.Background(), store: st2, conversationID: "c1", userEmail: "u@e.com", sink: &eventSink{}}
 	_ = a2.RecordAction("mcp_deal_sheet_next_campaign_id", "call-2", `{}`, "")
 	a2.RecordActionResult("mcp_deal_sheet_next_campaign_id", "call-2", allocated, false)
-	if len(st2.cards) != 0 {
-		t.Fatalf("a failed call stored %v", st2.cards)
+	if len(st2.cards) != 0 || len(st2.failed) != 1 {
+		t.Fatalf("a failed call stored cards %v, marked failed %v", st2.cards, st2.failed)
 	}
 
-	// A notify tool that did not opt in is never tracked.
+	// A notify tool that did not opt in stores no card from a result that
+	// succeeded, and its record is settled all the same.
 	st3 := &recordStageStore{}
 	a3 := &approvalStager{ctx: context.Background(), store: st3, conversationID: "c1", userEmail: "u@e.com", sink: &eventSink{}}
 	_ = a3.RecordAction("mcp_pages_deploy_page", "call-3", `{}`, "")
 	a3.RecordActionResult("mcp_pages_deploy_page", "call-3", allocated, true)
-	if len(st3.cards) != 0 || len(a3.recordIDs) != 0 {
-		t.Fatalf("an undeclared tool stored %v (tracked %v)", st3.cards, a3.recordIDs)
+	if len(st3.cards)+len(st3.failed) != 0 || len(a3.recordIDs) != 0 {
+		t.Fatalf("an undeclared tool stored %v, failed %v (tracked %v)", st3.cards, st3.failed, a3.recordIDs)
 	}
 }
 

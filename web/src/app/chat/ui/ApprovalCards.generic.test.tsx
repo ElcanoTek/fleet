@@ -75,24 +75,42 @@ describe("the generic critical-action card", () => {
     expect(screen.queryByRole("button", { name: "Approve & run" })).toBeNull();
   });
 
-  it("renders a record whose call was refused before it ran as not run, or as failed", () => {
+  it("renders a record whose call was not run, or failed, as such, and still as a record", () => {
     renderCard({
       tool: "mcp_pages_deploy_page",
       status: "failed",
+      recorded: true,
       notRun: true,
-      resultText: "Not run: the run ended before this call started, so it did nothing.",
+      resultText: "Approved without asking. Not run: the run ended before this call started, so it did nothing.",
       summary: { tool: "mcp_pages_deploy_page" },
     });
     expect(screen.getByText(/Deploy page · not run/)).toBeTruthy();
     expect(screen.queryByText(/ran without asking|failed/)).toBeNull();
+    expect(screen.getByText("📓")).toBeTruthy();
+    expect(screen.getByTestId("generic-action-card").style.borderColor).toBe("var(--color-border-strong)");
     cleanup();
     renderCard({
       tool: "mcp_pages_deploy_page",
       status: "failed",
-      resultText: "invalid arguments: unexpected end of JSON input",
+      recorded: true,
+      resultText: "Ran without asking: this chat is in Autonomous mode.",
       summary: { tool: "mcp_pages_deploy_page" },
     });
     expect(screen.getByText(/Deploy page · failed/)).toBeTruthy();
+    expect(screen.getByText("📓")).toBeTruthy();
+    // A record is information, not a decision: muted chrome, not the
+    // danger colour of a failed approval.
+    expect(screen.getByTestId("generic-action-card").style.borderColor).toBe("var(--color-border-strong)");
+    cleanup();
+    renderCard({
+      tool: "mcp_pages_deploy_page",
+      status: "failed",
+      resultText: "upstream 500",
+      summary: { tool: "mcp_pages_deploy_page" },
+    });
+    expect(screen.getByText(/Deploy page · failed/)).toBeTruthy();
+    expect(screen.getByText("🛠️")).toBeTruthy();
+    expect(screen.getByTestId("generic-action-card").style.borderColor).toBe("var(--color-danger-border)");
   });
 
   it("renders resolved outcomes with action verbs", () => {

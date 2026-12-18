@@ -97,21 +97,26 @@ type toolGate struct {
 	admitsSend bool
 }
 
-// runGateChain runs gates in order and returns the first refusal. The gates
-// after the send gate are meant never to refuse a send_email (each matches
-// only its own tools; TestGateChains_LaterGatesPassEmailThrough pins it),
-// because the send gate's admission can already have recorded a durable
-// receipt for the send. Should one refuse anyway, the admission is undone
+// runGateChain runs gates in order and returns the first refusal. A gate can
+// admit a call before a later gate refuses it: the send gate holds a
+// send_email's payload in flight, and a gate may write a record saying the
+// action ran without asking (a notify-mode record, an Autonomous receipt from
+// the send, bash, browser, connector_studio, chat_patrol or critical-tool
+// gate). The gates are meant never to refuse a call an earlier gate admitted
+// (each matches only its own tools; TestGateChains_LaterGatesPassEmailThrough
+// pins it for the send). Should one refuse anyway, the admission is undone
 // (releaseAdmittedToolCall): the payload the send gate held in flight is
 // handed back, so it cannot refuse an identical retry for the rest of the
-// turn as "already running", and a receipt recorded for the send is told it
-// did not run.
+// turn as "already running", and a record a gate wrote for the call is told
+// it did not run. A refusal the run's end caused (the gate's stage failed
+// because the run ended: noteStageFailure) tells the record so.
 func runGateChain(o *orchestrationState, gates []toolGate, toolName, toolCallID, rawInput string) (bool, string) {
 	admitted := false
+	records := o.admissionRecordCount(toolCallID)
 	for _, g := range gates {
 		if blocked, msg := g.check(toolName, toolCallID, rawInput); blocked {
-			if admitted {
-				o.releaseAdmittedToolCall(toolName, toolCallID, rawInput, msg, false)
+			if admitted || o.admissionRecordCount(toolCallID) > records {
+				o.releaseAdmittedToolCall(toolName, toolCallID, rawInput, msg, o.stageEndedWithRunNoted(toolCallID))
 			}
 			return true, msg
 		}

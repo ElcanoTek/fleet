@@ -117,10 +117,10 @@ func (s *resultRecordingStager) RecordActionResult(toolName, toolCallID, resultT
 	s.results = append(s.results, strings.Join([]string{toolName, toolCallID, map[bool]string{true: "ok", false: "failed"}[succeeded], resultText}, " "))
 }
 
-// A notify-mode tool in critical_tool_result_cards: once the recorded call
-// returns, its record is handed the result once (to show the outcome card it
-// carries). A call of another tool, or a second result for the same call, is
-// not handed over.
+// Once a recorded call returns, its record is handed the result once: to
+// settle a failure, and for a tool in critical_tool_result_cards to show the
+// outcome card it carries. A result for another input, or a second result for
+// the same call, is not handed over.
 func TestNotifyRecordIsHandedItsCallsResult(t *testing.T) {
 	t.Cleanup(func() { ConfigureAgentPolicy(testFixturePolicy()) })
 	ConfigureAgentPolicy(AgentPolicy{
@@ -137,21 +137,22 @@ func TestNotifyRecordIsHandedItsCallsResult(t *testing.T) {
 			t.Fatalf("%s blocked: %s", call[0], msg)
 		}
 	}
-	o.recordToolResult("mcp_pages_deploy_page", `{"k":"v"}`, `{"version":2}`, true)
+	o.recordToolResult("mcp_pages_deploy_page", `{"k":"v"}`, `{"version":2}`, false)
 	o.recordToolResult("mcp_deal_sheet_next_campaign_id", `{"k":"other"}`, `{"campaign_id":"X"}`, true)
-	if len(sink.results) != 0 {
-		t.Fatalf("handed over %v, want nothing for an undeclared tool or another call's input", sink.results)
+	if len(sink.results) != 1 || sink.results[0] != `mcp_pages_deploy_page call-2 failed {"version":2}` {
+		t.Fatalf("handed over %v, want the failed call's result and nothing for another call's input", sink.results)
 	}
 	o.recordToolResult("mcp_deal_sheet_next_campaign_id", `{"k":"v"}`, `{"campaign_id":"ELC1"}`, true)
 	o.recordToolResult("mcp_deal_sheet_next_campaign_id", `{"k":"v"}`, `{"campaign_id":"ELC2"}`, true)
-	if len(sink.results) != 1 || sink.results[0] != `mcp_deal_sheet_next_campaign_id call-1 ok {"campaign_id":"ELC1"}` {
-		t.Fatalf("handed over %v, want the one recorded call's result, once", sink.results)
+	if len(sink.results) != 2 || sink.results[1] != `mcp_deal_sheet_next_campaign_id call-1 ok {"campaign_id":"ELC1"}` {
+		t.Fatalf("handed over %v, want each recorded call's result, once", sink.results)
 	}
 }
 
-// Without critical_tool_result_cards a notify record is never handed a
-// result: the record behaves exactly as before.
-func TestNotifyRecordWithoutResultCardsIsNotHandedAResult(t *testing.T) {
+// Without critical_tool_result_cards a notify record is handed its call's
+// result all the same: a failure settles it as failed (the stager stores no
+// card for a tool that did not opt in to result cards).
+func TestNotifyRecordWithoutResultCardsIsHandedItsResult(t *testing.T) {
 	t.Cleanup(func() { ConfigureAgentPolicy(testFixturePolicy()) })
 	ConfigureAgentPolicy(AgentPolicy{
 		CriticalToolSuffixes: []string{"next_campaign_id"},
@@ -163,9 +164,9 @@ func TestNotifyRecordWithoutResultCardsIsNotHandedAResult(t *testing.T) {
 	if blocked, _ := o.checkCriticalToolApproval("mcp_deal_sheet_next_campaign_id", "call-1", `{}`); blocked {
 		t.Fatal("notify must not block")
 	}
-	o.recordToolResult("mcp_deal_sheet_next_campaign_id", `{}`, `{"campaign_id":"ELC1"}`, true)
-	if len(sink.results) != 0 || len(o.notifyRecordedCalls) != 0 {
-		t.Fatalf("results = %v, pending = %v; want none", sink.results, o.notifyRecordedCalls)
+	o.recordToolResult("mcp_deal_sheet_next_campaign_id", `{}`, `{"error":"quota"}`, false)
+	if len(sink.results) != 1 || sink.results[0] != `mcp_deal_sheet_next_campaign_id call-1 failed {"error":"quota"}` || len(o.notifyRecordedCalls) != 0 {
+		t.Fatalf("results = %v, pending = %v; want the failure handed over once", sink.results, o.notifyRecordedCalls)
 	}
 }
 
@@ -251,6 +252,39 @@ func TestNotifyModeDeclinedRecordIsStaged(t *testing.T) {
 			}
 			if strings.Contains(logs.String(), "record failed") {
 				t.Fatalf("a decline was logged as a record failure:\n%s", logs.String())
+			}
+		})
+	}
+}
+
+// Every gate that admits a call by writing an Autonomous receipt hands the
+// receipt its call's result, so a call that ran and failed says so: the
+// bash, browser, connector_studio and chat_patrol gates as much as the
+// critical-tool and send gates.
+func TestEveryAutonomousReceiptIsHandedItsCallsResult(t *testing.T) {
+	for _, tc := range []struct {
+		tool, input string
+		gate        func(o *orchestrationState) func(string, string, string) (bool, string)
+	}{
+		{"bash", `{"command":"apt-get install -y jq"}`, func(o *orchestrationState) func(string, string, string) (bool, string) { return o.checkBashSafety }},
+		{"playwright_browser", `{"action":"steps","steps":[{"action":"click","selector":"#submit"}]}`, func(o *orchestrationState) func(string, string, string) (bool, string) { return o.checkBrowserSafety }},
+		{"connector_studio", `{"action":"connect_mcp","url":"https://mcp.example.com"}`, func(o *orchestrationState) func(string, string, string) (bool, string) {
+			return o.checkConnectorStudioSafety
+		}},
+		{"chat_patrol", `{"action":"create","prompt":"check","cron":"0 * * * *"}`, func(o *orchestrationState) func(string, string, string) (bool, string) {
+			return o.checkChatPatrolSafety
+		}},
+	} {
+		t.Run(tc.tool, func(t *testing.T) {
+			sink := &resultRecordingStager{recordingStager: recordingStager{stageID: RecordedSentinel}}
+			o := newOrchestrationState(NewLogSession())
+			o.setApprovalSink(sink)
+			if blocked, msg := tc.gate(o)(tc.tool, "call-1", tc.input); blocked {
+				t.Fatalf("a receipt blocked the call: %s", msg)
+			}
+			o.recordToolResult(tc.tool, tc.input, "exit status 1", false)
+			if want := tc.tool + " call-1 failed exit status 1"; len(sink.results) != 1 || sink.results[0] != want {
+				t.Fatalf("handed over %v, want [%s]", sink.results, want)
 			}
 		})
 	}

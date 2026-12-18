@@ -826,21 +826,52 @@ func (s *Store) SetApprovalResultCard(ctx context.Context, userEmail, approvalID
 	return n == 1, err
 }
 
+// NotifyRecordRefusedPrefix opens the result text of a record whose call was
+// refused before it ran (SetApprovalRecordRefused). The row is still a record,
+// not a person's decision: the mode approved the call without asking, and it
+// never ran. httpapi tags a reloaded row `recorded` by either prefix, and no
+// other write produces this one.
+const NotifyRecordRefusedPrefix = "Approved without asking"
+
+// RefusedRecordText is the result text SetApprovalRecordRefused writes for
+// refusal: NotifyRecordRefusedPrefix, then the refusal as the model read it,
+// last, so a reader can match a known refusal (the not-run text) as a suffix.
+func RefusedRecordText(refusal string) string {
+	return NotifyRecordRefusedPrefix + ". " + refusal
+}
+
 // SetApprovalRecordRefused rewrites a notify-mode record (approved, is_err
 // false, the record text, no result card) whose call was refused before it
-// ran: result_text becomes refusal and is_err true, so the row no longer says
-// the action ran without asking. It reports whether a row was updated; any
-// other row, another user's included, is left unchanged.
+// ran: result_text becomes RefusedRecordText(refusal) and is_err true, so the
+// row no longer says the action ran, and its prefix still marks it a record.
+// The record's undo hint goes with the old text: nothing ran to undo. It
+// reports whether a row was updated; any other row, another user's included,
+// is left unchanged.
 //
 // Unlike SetApprovalResult it appends nothing to the conversation's history:
 // the call was refused inside its own turn, whose history already carries the
 // refusal as the call's result.
 func (s *Store) SetApprovalRecordRefused(ctx context.Context, userEmail, approvalID, refusal string) (bool, error) {
+	return s.settleApprovalRecord(ctx, userEmail, approvalID, sql.NullString{String: RefusedRecordText(refusal), Valid: true})
+}
+
+// SetApprovalRecordFailed marks a notify-mode record (as above) whose call ran
+// and failed: is_err becomes true, and the record text stays, since the
+// action did run without asking. It reports whether a row was updated.
+func (s *Store) SetApprovalRecordFailed(ctx context.Context, userEmail, approvalID string) (bool, error) {
+	return s.settleApprovalRecord(ctx, userEmail, approvalID, sql.NullString{})
+}
+
+// settleApprovalRecord sets is_err on a record that has not settled, and its
+// result text when resultText is valid. A record settles once: a second write,
+// a record with its result card, and any row that is not a record are left
+// as they are.
+func (s *Store) settleApprovalRecord(ctx context.Context, userEmail, approvalID string, resultText sql.NullString) (bool, error) {
 	res, err := s.db.ExecContext(ctx,
-		`UPDATE approvals SET result_text = $1, is_err = TRUE
+		`UPDATE approvals SET result_text = COALESCE($1, result_text), is_err = TRUE
 		 WHERE id = $2 AND user_email = $3 AND status = 'approved' AND is_err = FALSE
 		   AND result_card_json IS NULL AND starts_with(result_text, $4)`,
-		refusal, approvalID, userEmail, NotifyRecordResultPrefix)
+		resultText, approvalID, userEmail, NotifyRecordResultPrefix)
 	if err != nil {
 		return false, err
 	}

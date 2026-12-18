@@ -63,7 +63,7 @@ func (o *orchestrationState) checkBashSafety(toolName, toolCallID, rawInput stri
 	switch id {
 	case PreApprovedSentinel, RecordedSentinel:
 		// Session pre-approval or recorded autonomous action: run without a blocking card.
-		o.noteAdmissionRecord(id, toolCallID)
+		o.noteAdmissionRecord(id, toolName, toolCallID, rawInput)
 		return false, ""
 	case PreDeniedSentinel:
 		return true, fmt.Sprintf("APPROVAL_DENIED: %s - the user pre-denied bash for this conversation (session policy). Do NOT retry.", reason)
@@ -182,7 +182,7 @@ func (o *orchestrationState) checkBrowserSafety(toolName, toolCallID, rawInput s
 	}
 	switch id {
 	case PreApprovedSentinel, RecordedSentinel:
-		o.noteAdmissionRecord(id, toolCallID)
+		o.noteAdmissionRecord(id, toolName, toolCallID, rawInput)
 		return false, ""
 	case PreDeniedSentinel:
 		return true, fmt.Sprintf("APPROVAL_DENIED: %s - the user pre-denied %s for this conversation (session policy). Do NOT retry.", reason, toolName)
@@ -220,7 +220,7 @@ func (o *orchestrationState) checkConnectorStudioSafety(toolName, toolCallID, ra
 	}
 	switch id {
 	case PreApprovedSentinel, RecordedSentinel:
-		o.noteAdmissionRecord(id, toolCallID)
+		o.noteAdmissionRecord(id, toolName, toolCallID, rawInput)
 		return false, ""
 	case PreDeniedSentinel:
 		return true, "APPROVAL_DENIED: the user pre-denied connector_studio for this conversation (session policy). Do NOT retry."
@@ -285,7 +285,7 @@ func (o *orchestrationState) checkChatPatrolSafety(toolName, toolCallID, rawInpu
 	}
 	switch id {
 	case PreApprovedSentinel, RecordedSentinel:
-		o.noteAdmissionRecord(id, toolCallID)
+		o.noteAdmissionRecord(id, toolName, toolCallID, rawInput)
 		return false, ""
 	case PreDeniedSentinel:
 		return true, "APPROVAL_DENIED: the user pre-denied chat_patrol for this conversation (session policy). Do NOT retry."
@@ -354,13 +354,11 @@ func (o *orchestrationState) checkCriticalToolApproval(toolName, toolCallID, raw
 				}
 				o.log().Warn("notify-mode record failed — falling back to a blocking approval", "tool", toolName, "err", err)
 			default:
-				o.noteAdmissionRecord(RecordedSentinel, toolCallID)
-				// A tool in critical_tool_result_cards: its record waits for the
-				// call's result, to show the outcome card it carries
-				// (recordToolResult hands it over). Display only.
-				if _, ok := o.approvalSink.(ActionResultRecorder); ok && ApprovalResultCard(toolName) {
-					o.notifyRecordedCalls = append(o.notifyRecordedCalls, notifyRecordedCall{tool: toolName, rawInput: rawInput, toolCallID: toolCallID})
-				}
+				// The record waits for the call's result: a failure settles it
+				// as failed, and a tool in critical_tool_result_cards shows the
+				// outcome card its result carries (recordToolResult hands it
+				// over).
+				o.noteAdmissionRecord(RecordedSentinel, toolName, toolCallID, rawInput)
 				return false, ""
 			}
 		} else {
@@ -393,12 +391,9 @@ func (o *orchestrationState) checkCriticalToolApproval(toolName, toolCallID, raw
 		// Session pre-approval (#300): run the tool without a card.
 		return false, ""
 	case RecordedSentinel:
-		// Autonomous mode: recorded in chat.approvals with a receipt card; attach
-		// the tool's outcome result_card once the call returns.
-		o.noteAdmissionRecord(id, toolCallID)
-		if _, ok := o.approvalSink.(ActionResultRecorder); ok && ApprovalResultCard(toolName) {
-			o.notifyRecordedCalls = append(o.notifyRecordedCalls, notifyRecordedCall{tool: toolName, rawInput: rawInput, toolCallID: toolCallID})
-		}
+		// Autonomous mode: recorded in chat.approvals with a receipt card; its
+		// result settles the receipt once the call returns.
+		o.noteAdmissionRecord(id, toolName, toolCallID, rawInput)
 		return false, ""
 	case PreDeniedSentinel:
 		return true, fmt.Sprintf("APPROVAL_DENIED: the user pre-denied %s for this conversation (session policy). Do NOT retry; tell the user it was blocked by their own pre-approval setting.", toolName)

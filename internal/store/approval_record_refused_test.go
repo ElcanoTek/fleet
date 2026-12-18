@@ -7,8 +7,9 @@ import (
 
 // SetApprovalRecordRefused rewrites only a record of a call that has not
 // settled: approved, is_err false, the record text, no result card. The
-// refusal becomes its failed outcome, once; any other row, another user's
-// included, is left as it was.
+// refusal becomes its failed outcome, once, under the refused-record prefix,
+// so the row is still a record; any other row, another user's included, is
+// left as it was.
 func TestSetApprovalRecordRefused(t *testing.T) {
 	t.Parallel()
 
@@ -44,14 +45,22 @@ func TestSetApprovalRecordRefused(t *testing.T) {
 	if err != nil || got == nil {
 		t.Fatalf("GetApproval: %v %v", got, err)
 	}
-	if got.Status != "approved" || !got.IsErr.Valid || !got.IsErr.Bool || got.ResultText != refusal {
-		t.Fatalf("row = status %q is_err %+v result %q, want approved, failed, with the refusal", got.Status, got.IsErr, got.ResultText)
+	want := NotifyRecordRefusedPrefix + ". " + refusal
+	if got.Status != "approved" || !got.IsErr.Valid || !got.IsErr.Bool || got.ResultText != want || RefusedRecordText(refusal) != want {
+		t.Fatalf("row = status %q is_err %+v result %q, want approved, failed, with %q", got.Status, got.IsErr, got.ResultText, want)
 	}
 	if ok, err := s.SetApprovalRecordRefused(ctx, user, a.ID, "another refusal"); err != nil || ok {
 		t.Fatalf("a second write: ok=%v err=%v, want refused", ok, err)
 	}
-	if got, _ := s.GetApproval(ctx, user, a.ID); got == nil || got.ResultText != refusal {
+	if ok, err := s.SetApprovalRecordFailed(ctx, user, a.ID); err != nil || ok {
+		t.Fatalf("a failure after the refusal: ok=%v err=%v, want refused", ok, err)
+	}
+	if got, _ := s.GetApproval(ctx, user, a.ID); got == nil || got.ResultText != want {
 		t.Fatalf("a second write changed the row: %+v", got)
+	}
+	// A refused record is never given a result card.
+	if ok, err := s.SetApprovalResultCard(ctx, user, a.ID, `{"outcome":"done","title":"Done","items":[]}`); err != nil || ok {
+		t.Fatalf("a card on a refused record: ok=%v err=%v, want refused", ok, err)
 	}
 
 	// A record whose call's result already settled its card is not
@@ -76,5 +85,51 @@ func TestSetApprovalRecordRefused(t *testing.T) {
 		if ok, err := s.SetApprovalRecordRefused(ctx, user, id, refusal); err != nil || ok {
 			t.Fatalf("%s row: ok=%v err=%v, want refused", name, ok, err)
 		}
+		if ok, err := s.SetApprovalRecordFailed(ctx, user, id); err != nil || ok {
+			t.Fatalf("%s row marked failed: ok=%v err=%v, want refused", name, ok, err)
+		}
+	}
+}
+
+// SetApprovalRecordFailed marks a record whose call ran and failed: is_err
+// set, the record text kept (the action did run without asking), once, and
+// only on the owner's own unsettled record.
+func TestSetApprovalRecordFailed(t *testing.T) {
+	t.Parallel()
+
+	s := newTestStore(t)
+	seedAccount(t, s, "alice@example.com")
+	ctx := context.Background()
+	const user = "alice@example.com"
+	const record = NotifyRecordResultPrefix + ": this chat is in Autonomous mode. Undo with rollback_page."
+	conv, err := s.CreateConversation(ctx, user, "t", "victoria", "m", false)
+	if err != nil {
+		t.Fatalf("CreateConversation: %v", err)
+	}
+	a, err := s.CreateApproval(ctx, conv.ID, user, "mcp_x_deploy_page", "call_1", `{}`, 0, ApprovalSeat{Server: "x"})
+	if err != nil {
+		t.Fatalf("CreateApproval: %v", err)
+	}
+	if err := s.ResolveApproval(ctx, user, a.ID, "approved", record); err != nil {
+		t.Fatalf("ResolveApproval: %v", err)
+	}
+	if ok, err := s.SetApprovalRecordFailed(ctx, "bob@example.com", a.ID); err != nil || ok {
+		t.Fatalf("another user's write: ok=%v err=%v, want refused", ok, err)
+	}
+	if ok, err := s.SetApprovalRecordFailed(ctx, user, a.ID); err != nil || !ok {
+		t.Fatalf("a record: ok=%v err=%v", ok, err)
+	}
+	got, err := s.GetApproval(ctx, user, a.ID)
+	if err != nil || got == nil {
+		t.Fatalf("GetApproval: %v %v", got, err)
+	}
+	if got.Status != "approved" || !got.IsErr.Valid || !got.IsErr.Bool || got.ResultText != record {
+		t.Fatalf("row = status %q is_err %+v result %q, want approved, failed, with the record text", got.Status, got.IsErr, got.ResultText)
+	}
+	if ok, err := s.SetApprovalRecordRefused(ctx, user, a.ID, "late refusal"); err != nil || ok {
+		t.Fatalf("a refusal after the failure: ok=%v err=%v, want refused", ok, err)
+	}
+	if ok, err := s.SetApprovalResultCard(ctx, user, a.ID, `{"outcome":"done","title":"Done","items":[]}`); err != nil || ok {
+		t.Fatalf("a card on a failed record: ok=%v err=%v, want refused", ok, err)
 	}
 }

@@ -552,6 +552,16 @@ test("a settled card reads its result card, and Retry failed sends a user turn",
             result_text: '{"updated":1}',
             card: { title: "Update 1 deal", items: [] },
           },
+          {
+            approval_id: "ap-record-not-run",
+            tool: "mcp_pages_deploy_page",
+            summary: { tool: "mcp_pages_deploy_page", args: [] },
+            status: "approved",
+            is_err: true,
+            not_run: true,
+            recorded: true,
+            result_text: "Approved without asking. Not run: the run ended before this call started, so it did nothing.",
+          },
         ],
         pending_memory_proposals: [],
       },
@@ -592,6 +602,12 @@ test("a settled card reads its result card, and Retry failed sends a user turn",
   await expect(plain.getByTestId("generic-action-title")).toHaveText("Applied · Update 1 deal");
   await expect(plain.getByTestId("approval-result-card")).toHaveCount(0);
   await expect(plain.getByTestId("approval-result")).toContainText('{"updated":1}');
+
+  // A record whose call its turn's end refused before it ran stays a record
+  // (notebook, muted) and says it was not run, not that it ran or failed.
+  const notRun = page.locator('[data-approval-id="ap-record-not-run"]');
+  await expect(notRun.getByTestId("generic-action-title")).toHaveText("Deploy page · not run");
+  await expect(notRun.getByText("📓")).toBeVisible();
 });
 
 // Approval narrowing (docs/APPROVAL-NARROWING.md): a pending readable card of

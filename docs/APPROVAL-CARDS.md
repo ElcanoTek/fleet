@@ -211,9 +211,10 @@ per conversation — approvals are one row per human-gated action, so the cap is
 a pathological-payload bound, not a UX limit). Each card re-attaches to the
 message holding its `tool_call_id`, falling back to the last assistant message
 for rows that predate call-id capture, mock turns, and promote cards. Notify
-records are recognized by their stable `"Ran without asking"` result prefix
-(the approvals table stores no mode column; the prefix is the durable trace of
-how the row resolved) and carry `recorded: true` so the card renders its
+records are recognized by their stable `"Ran without asking"` result prefix,
+or `"Approved without asking"` for a record whose call was refused before it
+ran (the approvals table stores no mode column; the prefix is the durable trace
+of how the row resolved), and carry `recorded: true` so the card renders its
 informational form.
 
 ## Timeouts: what changed and what did not

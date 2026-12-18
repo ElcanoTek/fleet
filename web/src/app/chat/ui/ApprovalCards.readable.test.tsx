@@ -145,7 +145,12 @@ describe("the readable approval card", () => {
     // A record of a call refused before it ran because its turn ended.
     [
       "not run",
-      { resultText: "Not run: the run ended before this call started, so it did nothing.", status: "failed" as const, notRun: true },
+      {
+        resultText: "Approved without asking. Not run: the run ended before this call started, so it did nothing.",
+        status: "failed" as const,
+        notRun: true,
+        recorded: true,
+      },
       /^Not run · Update 2 deals$/,
     ],
   ])("resolves %s to a one-line outcome with the result below", (_, patch, title) => {

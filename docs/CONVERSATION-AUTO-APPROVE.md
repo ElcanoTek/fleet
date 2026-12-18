@@ -86,8 +86,9 @@ high-consequence gates.
      first, or its arguments or the turn journal refused it) has its receipt
      rewritten as a failed outcome with the refusal, and its card says the
      action was **not run** (the turn ended first; **Not sent** for an
-     email) or failed, instead of "ran without asking"
-     (docs/APPROVAL-RESULT-CARDS.md#notify-records).
+     email) or failed, instead of "ran without asking". A call that ran and
+     failed has its receipt marked failed too. Either way the card stays a
+     receipt (docs/APPROVAL-RESULT-CARDS.md#notify-records).
    - **Always excluded even in `Autonomous` mode** (still stage an explicit card):
      - Bundle-blocked suffixes configured in `agent_policy.critical_tool_autonomous_blocked`
        (for example, destructive resource-deletion or external vendor-messaging

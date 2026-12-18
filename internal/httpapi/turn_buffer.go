@@ -692,7 +692,7 @@ func sanitizeTurnEventForViewerWithCards(name string, data []byte, viewerEmail, 
 		return sanitizeQueueUpdatedEvent(data, viewerEmail)
 	case "turn.completed", "turn.cancelled", "turn.error", "turn.model_required":
 		return sanitizeTerminalTurnEvent(name, data, viewerEmail, convOwnerEmail)
-	case "tool.approval_required", "tool.approval_card_fallback", "tool.approval_superseded", "tool.action_recorded", "tool.action_record_card", "tool.action_record_refused", "tool.auto_resolved", "tool.call", "tool.result", "reasoning.start", "reasoning.delta", "reasoning.end", "memory.proposed", "patrol.updated":
+	case "tool.approval_required", "tool.approval_card_fallback", "tool.approval_superseded", "tool.action_recorded", "tool.action_record_card", "tool.action_record_failed", "tool.auto_resolved", "tool.call", "tool.result", "reasoning.start", "reasoning.delta", "reasoning.end", "memory.proposed", "patrol.updated":
 		if len(data) == 0 {
 			return data, true
 		}

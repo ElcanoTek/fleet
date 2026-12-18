@@ -340,3 +340,229 @@ func TestACallRefusedBeforeAdmissionTellsNoRecord(t *testing.T) {
 		t.Errorf("record told %+v for a call no admission recorded", got)
 	}
 }
+
+// criticalRecordSink is recordingRefusalSink with notify mode's recorder too:
+// a bundle critical tool configured notify is recorded (RecordAction), and
+// one configured approve is staged, where Stage answers RecordedSentinel, as
+// Autonomous mode's receipt does.
+type criticalRecordSink struct {
+	recordingRefusalSink
+	recorded []string
+}
+
+func (s *criticalRecordSink) RecordAction(toolName, _, _, _ string) error {
+	s.recorded = append(s.recorded, toolName)
+	return nil
+}
+
+const criticalRecordTool = "mcp_deals_execute_plan"
+
+// TestARecordedCriticalCallRefusedAfterAdmissionTellsItsRecord (FU-73): the
+// bundle critical-tool gate admits a call by writing a record that says it
+// ran without asking, as an Autonomous receipt or a notify-mode record. When
+// the call is then refused before it runs, by the run's end or its own
+// argument check, the record is told, with the refusal the model reads.
+func TestARecordedCriticalCallRefusedAfterAdmissionTellsItsRecord(t *testing.T) {
+	t.Cleanup(func() { ConfigureAgentPolicy(testFixturePolicy()) })
+	for _, mode := range []string{"autonomous receipt", "notify-mode record"} {
+		for _, c := range []struct {
+			name     string
+			runEnded bool
+			framing  func(policy Policy, stop context.CancelFunc) toolCallFraming
+		}{
+			{name: "the run ended while the gates ran", runEnded: true, framing: func(policy Policy, stop context.CancelFunc) toolCallFraming {
+				return toolCallFraming{policy: &stoppingPolicy{Policy: policy, stop: stop}, journal: &outcomeJournal{}}
+			}},
+			{name: "the argument check refused it", framing: func(policy Policy, _ context.CancelFunc) toolCallFraming {
+				return toolCallFraming{policy: policy, journal: &outcomeJournal{},
+					validate: func() (string, bool) { return "invalid arguments: unexpected end of JSON input", false }}
+			}},
+		} {
+			t.Run(mode+"/"+c.name, func(t *testing.T) {
+				p := AgentPolicy{CriticalToolSuffixes: []string{"execute_plan"}}
+				if mode == "notify-mode record" {
+					p.CriticalToolModes = map[string]string{"execute_plan": ApprovalModeNotify}
+				}
+				ConfigureAgentPolicy(p)
+				ctx, stop := context.WithCancel(governedCallTestContext(t))
+				defer stop()
+				sink := &criticalRecordSink{recordingRefusalSink: recordingRefusalSink{stubApprovalSink: stubApprovalSink{returnID: RecordedSentinel}}}
+				f := c.framing(NewInteractivePolicy(0, 0, sink, nil), stop)
+				f.name = criticalRecordTool
+				f.execute = func(context.Context) toolCallOutcome { t.Fatal("a refused call ran"); return toolCallOutcome{} }
+				resp, err := runGovernedToolCall(ctx, f, fantasy.ToolCall{ID: "call-1", Name: criticalRecordTool, Input: `{"plan_id":"p1"}`})
+				if err != nil || !resp.IsError {
+					t.Fatalf("resp=%+v err=%v, want the refusal as a result", resp, err)
+				}
+				if writes := len(sink.staged) + len(sink.recorded); writes != 1 {
+					t.Fatalf("staged %v, recorded %v: want the call's record written once", sink.staged, sink.recorded)
+				}
+				want := recordRefusal{tool: criticalRecordTool, callID: "call-1", refusal: resp.Content, runEnded: c.runEnded}
+				if got := sink.refusals(); len(got) != 1 || got[0] != want {
+					t.Errorf("record told %+v, want %+v", got, want)
+				}
+			})
+		}
+	}
+}
+
+// stoppingIntentJournal is a turn journal whose intent write the run's end
+// lands in: the write fails with the run's context.
+type stoppingIntentJournal struct {
+	outcomeJournal
+	stop context.CancelFunc
+}
+
+func (j *stoppingIntentJournal) ToolIntent(ctx context.Context, _, _, _ string) error {
+	j.stop()
+	return fmt.Errorf("insert intent: %w", ctx.Err())
+}
+
+// An intent write the run's end cut short is the run's end, not an
+// unavailable journal: the call is answered as not run, and its record is
+// told it was not run, rather than "tool not executed: the durable turn
+// journal is unavailable".
+func TestAnIntentWriteTheRunsEndCutShortIsNotRun(t *testing.T) {
+	ctx, stop := context.WithCancel(governedCallTestContext(t))
+	defer stop()
+	sink := &recordingRefusalSink{stubApprovalSink: stubApprovalSink{returnID: RecordedSentinel}}
+	resp, err := runGovernedToolCall(ctx, toolCallFraming{
+		name: inflightEmailTool, policy: NewInteractivePolicy(0, 0, sink, nil), journal: &stoppingIntentJournal{stop: stop},
+		execute: func(context.Context) toolCallOutcome { t.Fatal("a refused call ran"); return toolCallOutcome{} },
+	}, fantasy.ToolCall{ID: "call-1", Name: inflightEmailTool, Input: inflightEmailInput})
+	if err != nil || resp.Content != NotRunRefusal {
+		t.Fatalf("resp=%q err=%v, want the not-run refusal", resp.Content, err)
+	}
+	want := recordRefusal{tool: inflightEmailTool, callID: "call-1", refusal: NotRunRefusal, runEnded: true}
+	if got := sink.refusals(); len(got) != 1 || got[0] != want {
+		t.Errorf("record told %+v, want %+v", got, want)
+	}
+}
+
+// stoppingProposer is a memory proposer whose stage write the run's end
+// lands in.
+type stoppingProposer struct{ stop context.CancelFunc }
+
+func (p *stoppingProposer) Propose(string, string) (string, error) {
+	p.stop()
+	return "", fmt.Errorf("insert proposal: %w", context.Canceled)
+}
+
+// A proposal whose stage the run's end cut short is not run, as a card's is:
+// its result is the not-run refusal, not "MEMORY_PROPOSAL_FAILED: could not
+// stage proposal (…)", which read as a failure to report.
+func TestAProposalWhoseStageTheRunsEndCutShortIsNotRun(t *testing.T) {
+	ctx, stop := context.WithCancel(governedCallTestContext(t))
+	defer stop()
+	policy := NewInteractivePolicy(0, 0, nil, &stoppingProposer{stop: stop})
+	policy.orch.setRunContext(ctx)
+	resp, err := runGovernedToolCall(ctx, toolCallFraming{
+		name: "propose_memory", policy: policy, journal: &outcomeJournal{},
+		execute: func(context.Context) toolCallOutcome {
+			t.Fatal("a proposal ran its tool body")
+			return toolCallOutcome{}
+		},
+	}, fantasy.ToolCall{ID: "call-1", Name: "propose_memory", Input: `{"content":"prefers CSV","kind":"preference"}`})
+	if err != nil || resp.Content != NotRunRefusal {
+		t.Fatalf("resp=%q err=%v, want the not-run refusal", resp.Content, err)
+	}
+}
+
+// TestALaterGateRefusingARecordedAdmissionTellsTheRecord: the gate chain
+// undoes the admission of any gate that wrote a record for the call, not only
+// the send gate's, when a later gate refuses it. The record is told with the
+// refusal, as not run when the run's end caused it, and once. A call no gate
+// recorded tells nothing.
+func TestALaterGateRefusingARecordedAdmissionTellsTheRecord(t *testing.T) {
+	for _, c := range []struct {
+		name               string
+		record, runEnded   bool
+		wantTold, wantText string
+	}{
+		{name: "a gate recorded the call", record: true, wantTold: "refused by a later gate", wantText: "refused by a later gate"},
+		{name: "the run's end refused it", record: true, runEnded: true, wantTold: "could not stage", wantText: "could not stage"},
+		{name: "no gate recorded it"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			sink := &recordingRefusalSink{}
+			o := newOrchestrationState(NewLogSession())
+			o.setApprovalSink(sink)
+			ctx, stop := context.WithCancel(context.Background())
+			defer stop()
+			o.setRunContext(ctx)
+			gates := []toolGate{
+				{name: "recording", check: func(toolName, toolCallID, rawInput string) (bool, string) {
+					if c.record {
+						o.mu.Lock()
+						o.noteAdmissionRecord(RecordedSentinel, toolName, toolCallID, rawInput)
+						o.mu.Unlock()
+					}
+					return false, ""
+				}},
+				{name: "refusing", check: func(toolName, toolCallID, _ string) (bool, string) {
+					if c.runEnded {
+						stop()
+						o.mu.Lock()
+						o.stageEndedWithRun("approval stage failed", toolName, toolCallID, context.Canceled)
+						o.mu.Unlock()
+						return true, "could not stage"
+					}
+					return true, "refused by a later gate"
+				}},
+			}
+			if blocked, _ := runGateChain(o, gates, "bash", "call-1", `{"command":"ls"}`); !blocked {
+				t.Fatal("the refusal was lost")
+			}
+			got := sink.refusals()
+			if c.wantTold == "" {
+				if len(got) != 0 {
+					t.Fatalf("record told %+v for a call no gate recorded", got)
+				}
+				return
+			}
+			want := recordRefusal{tool: "bash", callID: "call-1", refusal: c.wantText, runEnded: c.runEnded}
+			if len(got) != 1 || got[0] != want {
+				t.Fatalf("record told %+v, want %+v", got, want)
+			}
+			if len(o.notifyRecordedCalls) != 0 || o.admissionRecordCount("call-1") != 0 {
+				t.Fatalf("the undone admission is still pending: waiting %v, count %d", o.notifyRecordedCalls, o.admissionRecordCount("call-1"))
+			}
+			// The framing still takes the run's-end note for its answer.
+			if c.runEnded && !o.takeStageEndedWithRun("call-1") {
+				t.Error("the gate chain took the run's-end note the framing answers with")
+			}
+		})
+	}
+}
+
+// lastRoundStoppingPolicy refuses every finish; on the last enforcement round
+// the run's end lands in its finish gate (as in a verifier stopped while it
+// judged), which then refuses the finish.
+type lastRoundStoppingPolicy struct {
+	*roundsPolicy
+	stop context.CancelFunc
+}
+
+func (p *lastRoundStoppingPolicy) CanFinish(round int) (bool, []string) {
+	if round == maxEnforcementRounds-1 {
+		p.stop()
+	}
+	return false, []string{"keep going"}
+}
+
+// TestAStopInTheLastRoundsFinishGateEndsTheRunCancelled: a Stop that lands
+// in the last enforcement round's finish gate ends the run cancelled, as it
+// does in any earlier round, not as a round-cap failure ("max enforcement
+// rounds exceeded") the run did not reach.
+func TestAStopInTheLastRoundsFinishGateEndsTheRunCancelled(t *testing.T) {
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	res, err := Run(ctx, ModeScheduled, RunConfig{}, Deps{
+		Input:  stubInput{system: "sys", user: "do the task", label: "last-round-stop"},
+		Policy: &lastRoundStoppingPolicy{roundsPolicy: newRoundsPolicy(nil, maxEnforcementRounds+1), stop: stop},
+		Model:  &mockModel{},
+	})
+	if err != nil || !res.Cancelled {
+		t.Fatalf("Run: cancelled=%v err=%v, want a cancelled run", res.Cancelled, err)
+	}
+}

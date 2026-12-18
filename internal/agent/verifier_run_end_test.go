@@ -59,3 +59,39 @@ func TestAStopWhileTheVerifierJudgesEndsTheRunCancelled(t *testing.T) {
 		}
 	}
 }
+
+// TestExecute_AnErrorAfterTheRunEndedWritesNoFatalLine: an error Execute
+// returns once the run's context has ended (a Stop, the time limit, a lost
+// lease, a shutdown) is still returned, but the run's end is what the runner
+// reports, as chat's failedTurnResult does a turn: no "[fatal]" line goes into
+// the transcript. The same error on a live run writes one.
+func TestExecute_AnErrorAfterTheRunEndedWritesNoFatalLine(t *testing.T) {
+	fatalLines := func(a *Agent) int {
+		n := 0
+		for _, m := range a.logSession.SnapshotMessages() {
+			if strings.HasPrefix(m.Content, "[fatal] ") {
+				n++
+			}
+		}
+		return n
+	}
+	ended, stop := context.WithCancel(context.Background())
+	stop()
+	a := newTestScheduledAgent(t, nil)
+	a.model = nil
+	if err := a.Execute(ended, "do the thing"); err == nil {
+		t.Fatal("the error was not returned")
+	}
+	if n := fatalLines(a); n != 0 {
+		t.Errorf("%d [fatal] lines after the run ended, want none", n)
+	}
+
+	live := newTestScheduledAgent(t, nil)
+	live.model = nil
+	if err := live.Execute(context.Background(), "do the thing"); err == nil {
+		t.Fatal("the error was not returned")
+	}
+	if n := fatalLines(live); n != 1 {
+		t.Errorf("%d [fatal] lines on a live run, want 1", n)
+	}
+}

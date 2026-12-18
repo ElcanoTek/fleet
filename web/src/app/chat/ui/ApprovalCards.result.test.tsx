@@ -161,8 +161,9 @@ describe("a resolved email approval's result", () => {
     renderCard({
       tool: "mcp_sendgrid_send_email",
       status: "failed",
+      recorded: true,
       notRun: true,
-      resultText: "Not run: the run ended before this call started, so it did nothing.",
+      resultText: "Approved without asking. Not run: the run ended before this call started, so it did nothing.",
       summary: { subject: "Weekly report", content: "body", content_type: "text/plain" },
     });
     expect(screen.getByText("Not sent")).toBeTruthy();

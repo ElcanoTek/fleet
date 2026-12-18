@@ -2847,11 +2847,12 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
     }
 
     // A call fleet recorded as run without asking (a notify-mode record, or
-    // Autonomous mode's receipt) was refused before it ran: its card stops
-    // saying it ran. It reads as not run when the turn ended first (the
-    // server's not_run flag, or the not-run text), and as failed, with the
-    // refusal, otherwise.
-    if (event.event === "tool.action_record_refused") {
+    // Autonomous mode's receipt) failed, or was refused before it ran: its
+    // card stops saying it ran, and stays a record (no one decided it). It
+    // reads as not run when the turn ended first (the server's not_run flag,
+    // or the not-run text), and as failed otherwise. A call that ran and
+    // failed keeps its record text, so the event carries none.
+    if (event.event === "tool.action_record_failed") {
       const p = payload as { approval_id: string; result_text?: string; not_run?: boolean };
       const resultText = (p.result_text ?? "").trim();
       patchAssistantMessage(ctx.target, ctx.assistantId, (m) => ({
@@ -2862,7 +2863,6 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
                 ...a,
                 status: "failed" as ApprovalStatus,
                 resultText: resultText || a.resultText,
-                recorded: false,
                 notRun: isNotRunResult(true, p.not_run, resultText) || undefined,
                 resultCard: undefined,
               }

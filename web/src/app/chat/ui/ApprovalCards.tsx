@@ -1262,17 +1262,19 @@ function GenericActionCard({
               : tr("{0} · failed", [action]);
 
   // A record is information, not a past decision — muted chrome, like the
-  // dismissed-preview state, so it never masquerades as an approval. So is a
-  // recorded call that was not run (approval.notRun): it did nothing.
+  // dismissed-preview state, so it never masquerades as an approval. It
+  // stays a record whatever its outcome: a recorded call that failed, or was
+  // not run, keeps the record's chrome and 📓, and its title says what
+  // happened. So is a call that was not run (approval.notRun): it did nothing.
   const statusStyle: React.CSSProperties =
     executing
       ? { borderColor: "var(--color-border-strong)", color: "var(--color-text-secondary)" }
       : stopped
       ? { borderColor: "var(--color-warning-border)", color: "var(--color-text-primary)" }
+      : recorded
+      ? { borderColor: "var(--color-border-strong)", color: "var(--color-text-secondary)" }
       : approval.status === "approved"
-      ? recorded
-        ? { borderColor: "var(--color-border-strong)", color: "var(--color-text-secondary)" }
-        : { borderColor: "var(--color-success-border)", color: "var(--color-success-text)" }
+      ? { borderColor: "var(--color-success-border)", color: "var(--color-success-text)" }
       : approval.notRun
         ? { borderColor: "var(--color-border-strong)", color: "var(--color-text-secondary)" }
       : approval.status === "rejected"
