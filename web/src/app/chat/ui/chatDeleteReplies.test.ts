@@ -48,8 +48,8 @@ describe("bulkDeleteStopsRepliesText", () => {
     expect(es.bulkDeleteStopsRepliesText(4, 1)).toBe("Uno de estos chats aún está respondiendo; al eliminarlo, se detiene esa respuesta.");
     expect(es.bulkDeleteStopsRepliesText(4, 3)).toBe("3 de estos chats aún están respondiendo; al eliminarlos, se detienen esas respuestas.");
     const pt = await inLanguage("pt");
-    expect(pt.deleteStopsReplyText(true)).toBe("Este chat ainda está a responder; eliminá-lo interrompe a resposta.");
-    expect(pt.bulkDeleteStopsRepliesText(4, 1)).toBe("Um destes chats ainda está a responder; eliminá-lo interrompe essa resposta.");
-    expect(pt.bulkDeleteStopsRepliesText(4, 3)).toBe("3 destes chats ainda estão a responder; eliminá-los interrompe essas respostas.");
+    expect(pt.deleteStopsReplyText(true)).toBe("Este chat ainda está respondendo; excluí-lo interrompe a resposta.");
+    expect(pt.bulkDeleteStopsRepliesText(4, 1)).toBe("Um destes chats ainda está respondendo; excluí-lo interrompe essa resposta.");
+    expect(pt.bulkDeleteStopsRepliesText(4, 3)).toBe("3 destes chats ainda estão respondendo; excluí-los interrompe essas respostas.");
   });
 });

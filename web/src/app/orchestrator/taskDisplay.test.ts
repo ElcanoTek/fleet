@@ -176,7 +176,7 @@ describe("why a schedule stopped, in each interface language", () => {
     [
       "pt",
       "2 execuções seguidas terminaram com falha definitiva. Repita esta execução para retomar o agendamento.",
-      "Não foi possível aceder a um conector necessário em 3 execuções seguidas: pages. Cada uma terminou com falha definitiva antes de começar, por isso o agendamento parou. Corrija o conector (o servidor, o URL ou as credenciais) e repita esta execução para retomar o agendamento.",
+      "Não foi possível acessar um conector necessário em 3 execuções seguidas: pages. Cada uma terminou com falha definitiva antes de começar, por isso o agendamento parou. Corrija o conector (o servidor, o URL ou as credenciais) e repita esta execução para retomar o agendamento.",
       "requisitos de execução: a linha a seguir ao marcador está vazia; coloque o objeto JSON na linha imediatamente a seguir. Todas as execuções terminariam com a mesma falha definitiva, por isso o agendamento parou na primeira. Repita esta execução com um prompt corrigido (fleet sched dlq replay --prompt-file) para retomar o agendamento.",
     ],
   ] as const) {

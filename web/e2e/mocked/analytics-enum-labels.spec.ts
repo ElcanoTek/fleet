@@ -136,7 +136,7 @@ const EXPECTED = {
   },
   pt: {
     tier: ["intensivo", "habitual", "ocasional"],
-    scope: ["utilizador", "chave", "projeto"],
+    scope: ["usuário", "chave", "projeto"],
     window: ["dia", "semana", "mês"],
     status: ["correto", "alerta enviado", "esgotado"],
   },

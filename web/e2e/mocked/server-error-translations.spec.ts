@@ -46,9 +46,9 @@ const EXPECTED = {
       "valor de configuración no válido: approval_timeout_seconds: 5 está fuera del intervalo (debe estar entre 60 y 604800)",
   },
   pt: {
-    limit: 'valor de definição inválido: monthly_soft_spend_limit_usd: número «abc» inválido',
+    limit: 'valor de configuração inválido: monthly_soft_spend_limit_usd: número «abc» inválido',
     timeout:
-      "valor de definição inválido: approval_timeout_seconds: 5 está fora do intervalo (tem de estar entre 60 e 604800)",
+      "valor de configuração inválido: approval_timeout_seconds: 5 está fora do intervalo (precisa estar entre 60 e 604800)",
   },
 } as const;
 

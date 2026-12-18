@@ -170,7 +170,7 @@ describe("the participant's line", () => {
     );
     locale.current = "pt";
     expect(participantReplyStopsText("ana@example.com")).toBe(
-      "Este chat ainda está a responder a ana@example.com; essa resposta é interrompida quando essa pessoa perder o acesso.",
+      "Este chat ainda está respondendo a ana@example.com; essa resposta é interrompida quando essa pessoa perder o acesso.",
     );
   });
 });
