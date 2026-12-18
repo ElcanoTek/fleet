@@ -29,7 +29,7 @@ const USAGE_SOURCE: Readonly<Record<string, string>> = { tasks: t("tasks"), chat
 export const ENGAGEMENT_TIERS = ["power", "regular", "light"] as const;
 export type EngagementTier = (typeof ENGAGEMENT_TIERS)[number];
 const ENGAGEMENT_TIER = {
-  power: t("power"), regular: t("regular"), light: t("light"),
+  power: t("power"), regular: t("regular"), light: t("light\u0004user"),
 } satisfies Record<EngagementTier, string>;
 
 export const BUDGET_STATES = ["ok", "alerted", "exhausted"] as const;

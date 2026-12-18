@@ -183,8 +183,8 @@ export function DensityControl({ layout, onChange }: { layout: SidebarLayout; on
         label={tr("Density")}
         value={layout.compact ? "compact" : "comfortable"}
         options={[
-          { value: "comfortable", label: tr("Comfortable") },
-          { value: "compact", label: tr("Compact") },
+          { value: "comfortable", label: tr("Comfortable\u0004density") },
+          { value: "compact", label: tr("Compact\u0004density") },
         ]}
         onChange={(v) => onChange({ ...layout, compact: v === "compact" || undefined })}
       />

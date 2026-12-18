@@ -49,7 +49,7 @@ for (const language of ["es", "pt"] as const) {
     // A word the catalogs translate per noun ("ok\u0004budget", FU-39) is
     // looked up with the noun the vocabulary names.
     const vocabularies: [string, readonly string[], (value: never) => string, string?][] = [
-      ["engagement tier", labels.ENGAGEMENT_TIERS, labels.engagementTierLabel],
+      ["engagement tier", labels.ENGAGEMENT_TIERS, labels.engagementTierLabel, "user"],
       ["budget status", labels.BUDGET_STATES, labels.budgetStateLabel, "budget"],
       ["budget scope", BUDGET_SCOPES, labels.budgetScopeLabel],
       ["budget window", BUDGET_WINDOWS, labels.budgetWindowLabel],

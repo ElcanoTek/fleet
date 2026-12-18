@@ -1184,9 +1184,9 @@ export function TeamLearningsPanel({
                         </span>
                       ) : null}
                       <span>
-                        {learningAuthor(m) || tr("unknown\u0004author")}
+                        {learningAuthor(m) || tr("unknown")}
                         {m.created_at ? ` · ${formatDay(m.created_at)}` : ""}
-                        {retired ? tr(" · retired") : ""}
+                        {retired ? tr(" · retired\u0004learning") : ""}
                       </span>
                       {canManage(m) ? (
                         <span className="ml-auto flex items-center">

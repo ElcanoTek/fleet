@@ -148,7 +148,7 @@ for (const language of ["es", "pt"] as const) {
 
     const rows = await screen.findAllByTestId("adoption-row");
     const tiers = rows.map((row) => row.querySelector(".adoption-tier")?.textContent);
-    expect(tiers).toEqual([t("power"), t("regular"), t("light")]);
+    expect(tiers).toEqual([t("power"), t("regular"), t("light\u0004user")]);
     for (const english of ["power", "regular", "light"]) expect(tiers).not.toContain(english);
 
     expect(screen.getByTestId("adoption-note").textContent).toBe(t(ADOPTION_NOTE));

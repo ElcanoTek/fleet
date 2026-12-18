@@ -54,8 +54,8 @@ function Avatar({ email, className }: { email: string; className?: string }) {
 
 const THEME_OPTIONS = [
   { value: "system", label: tr("System") },
-  { value: "light", label: tr("Light") },
-  { value: "dark", label: tr("Dark") },
+  { value: "light", label: tr("Light\u0004theme") },
+  { value: "dark", label: tr("Dark\u0004theme") },
 ] as const;
 
 const MENU_GROUP_HEADING =

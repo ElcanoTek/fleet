@@ -17,7 +17,7 @@ const STATE_LABELS = {
     running: t("running"), success: t("success"), error: t("error"),
     cancelled: t("cancelled\u0004task"), dead_lettered: t("dead_lettered\u0004task"),
     paused_awaiting_wake: t("paused_awaiting_wake"), paused_awaiting_input: t("paused_awaiting_input"),
-    blocked: t("blocked\u0004task"), unknown: t("unknown\u0004task"),
+    blocked: t("blocked\u0004task"), unknown: t("unknown"),
   },
   // A run as the live task stream names it: "leased" before it starts,
   // "running", then how it ended (internal/runner runEndWord: succeeded,

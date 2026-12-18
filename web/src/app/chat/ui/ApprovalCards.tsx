@@ -994,7 +994,7 @@ export function ApprovalCard({
                 <span className="font-medium text-[var(--color-text-primary)]">{a.name}</span>
                 {"inline" in a ? (
                   <StatusChip tone="neutral" className="ml-1.5">
-                    {tr("inline")}
+                    {tr("inline\u0004attachment")}
                   </StatusChip>
                 ) : null}
                 {a.path !== a.name ? (
@@ -2634,8 +2634,8 @@ function EmailPreview({
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--color-border)] bg-[var(--color-surface-inset)] px-2 py-1.5 text-[0.7rem]">
         <div className="flex flex-wrap items-center gap-2">
           <SegGroup label={tr("Inbox")}>
-            <SegButton active={inbox === "light"} onClick={() => onInboxChange("light")}>{tr("Light")}</SegButton>
-            <SegButton active={inbox === "dark"} onClick={() => onInboxChange("dark")}>{tr("Dark")}</SegButton>
+            <SegButton active={inbox === "light"} onClick={() => onInboxChange("light")}>{tr("Light\u0004theme")}</SegButton>
+            <SegButton active={inbox === "dark"} onClick={() => onInboxChange("dark")}>{tr("Dark\u0004theme")}</SegButton>
           </SegGroup>
           {canShowDesktop ? (
             <SegGroup label={tr("Size")}>

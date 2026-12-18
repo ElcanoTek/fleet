@@ -261,8 +261,8 @@ function PromptsPageInner() {
           label={tr("Prompt filter")}
           value={scope}
           options={[
-            { value: "all", label: tr("All") },
-            { value: "yours", label: tr("Yours") },
+            { value: "all", label: tr("All\u0004prompts") },
+            { value: "yours", label: tr("Yours\u0004prompts") },
             { value: "workspace", label: tr("Workspace") },
             { value: "deployment", label: tr("Deployment") },
           ]}
@@ -418,7 +418,7 @@ function PromptsPageInner() {
                           >
                             {p.visibility === "workspace"
                               ? tr("Workspace")
-                              : tr("Private")}
+                              : tr("Private\u0004prompt")}
                           </ConnBadge>
                           {isFormPrompt(p) ? (
                             <ConnBadge variant="neutral">{tr("Form")}</ConnBadge>

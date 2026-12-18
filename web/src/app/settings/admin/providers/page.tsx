@@ -924,7 +924,7 @@ function ProvidersAdmin() {
                       ) : null}
                     </>
                   }
-                  sub={`${typeLabel}${regionPart} · ${modelsPart}${windowPart}${p.enabled ? "" : tr(" · disabled")}`}
+                  sub={`${typeLabel}${regionPart} · ${modelsPart}${windowPart}${p.enabled ? "" : tr(" · disabled\u0004provider")}`}
                   actions={
                     <>
                       <button

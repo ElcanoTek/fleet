@@ -384,7 +384,7 @@ export function ChatBadges({ chat }: { chat: AdminChat }) {
       ) : null}
       {chat.has_note ? <ConnBadge variant="overridden">{chat.note_seen ? tr("note seen") : tr("note pinned")}</ConnBadge> : null}
       {chat.multiplayer ? <ConnBadge>{tr("Multiplayer")}</ConnBadge> : null}
-      {chat.archived ? <ConnBadge>{tr("archived")}</ConnBadge> : null}
+      {chat.archived ? <ConnBadge>{tr("archived\u0004chat")}</ConnBadge> : null}
       {chat.lockdown ? <ConnBadge variant="overridden">{tr("Lockdown")}</ConnBadge> : null}
       {chat.purges_at ? (
         <ConnBadge variant="warn">{tr("deleted · gone {0}", [new Date(chat.purges_at * 1000).toLocaleDateString(getLanguage())])}</ConnBadge>

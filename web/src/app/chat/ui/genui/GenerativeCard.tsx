@@ -2391,7 +2391,7 @@ function Diff({ c }: { c: Component }) {
   const empty = (
     <>
       <span aria-hidden>—</span>
-      <span className="sr-only">{tr("none")}</span>
+      <span className="sr-only">{tr("none\u0004value")}</span>
     </>
   );
   const title = str(c.title).trim();
@@ -2979,7 +2979,7 @@ function IncludeExcludeInput({ c, value, onChange, inputId }: Parameters<Rendere
           {names[k]} ({v[k].length})
         </div>
         <div className="flex flex-wrap gap-1">
-          {v[k].length === 0 ? <span className="text-[0.72rem] text-[var(--color-text-muted)]">{tr("None")}</span> : null}
+          {v[k].length === 0 ? <span className="text-[0.72rem] text-[var(--color-text-muted)]">{tr("None\u0004item")}</span> : null}
           {v[k].map((x) => (
             <Chip
               key={x}

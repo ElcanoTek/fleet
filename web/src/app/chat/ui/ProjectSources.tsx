@@ -418,7 +418,7 @@ export function ProjectSources({
                     <span className="block font-[family-name:var(--font-code)] text-[0.65rem] text-[var(--color-text-muted)]">
                       {meta}
                       {sharedMark ? (
-                        <span className="text-[var(--color-accent)]"> {tr("· Shared")}</span>
+                        <span className="text-[var(--color-accent)]"> {tr("· Shared\u0004file")}</span>
                       ) : null}
                     </span>
                   </span>

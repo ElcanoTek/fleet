@@ -29,7 +29,7 @@ export type MemoryProject = { id: string; name: string; teamShared: boolean };
 type MemoryFilter = "all" | "pinned" | "active" | "retired";
 
 const MEMORY_FILTERS: { id: MemoryFilter; label: string }[] = [
-  { id: "all", label: tr("All") },
+  { id: "all", label: tr("All\u0004memories") },
   { id: "pinned", label: tr("Pinned\u0004memories") },
   { id: "active", label: tr("Active\u0004memories") },
   { id: "retired", label: tr("Retired\u0004memories") },
@@ -350,7 +350,7 @@ export function MemoryManagerDialog({
                           <span>
                             {sourceLabel}
                             {learned ? tr(" · learned {0}", [learned]) : ""}
-                            {retired ? tr(" · retired") : ""}
+                            {retired ? tr(" · retired\u0004memory") : ""}
                           </span>
                         </span>
                         <div className="flex flex-wrap items-center gap-1.5">

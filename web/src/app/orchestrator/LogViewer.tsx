@@ -233,7 +233,7 @@ function TaskSummary({
   const blocked = blockedReason(task);
   if (blocked) {
     items.push({
-      label: tr("Blocked"),
+      label: tr("Blocked\u0004reason"),
       node: <span data-testid="blocked-reason">{blocked}</span>,
     });
   }

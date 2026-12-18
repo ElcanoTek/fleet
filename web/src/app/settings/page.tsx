@@ -24,8 +24,8 @@ import { LanguageSelect } from "@/app/shared/ui/LanguageSelect";
 
 const THEME_OPTIONS = [
   { value: "system", label: t("System") },
-  { value: "light", label: t("Light") },
-  { value: "dark", label: t("Dark") },
+  { value: "light", label: t("Light\u0004theme") },
+  { value: "dark", label: t("Dark\u0004theme") },
 ] as const satisfies readonly { value: ThemePreference; label: string }[];
 
 function SendOnEnterRow() {

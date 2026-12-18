@@ -26,12 +26,6 @@ function queuedInputKind(it: QueuedInput): string {
   return "queued";
 }
 
-// The row's kind in the interface language (the guides name the resume row
-// "continuación automática", "continuação automática").
-export function queuedInputLabel(it: QueuedInput): string {
-  return tr(queuedInputKind(it));
-}
-
 // What the row's chip says will happen to it. assistant is the chat's
 // assistant name ("" when unknown); sending is what Send now answered for the
 // row, while the row is still listed.

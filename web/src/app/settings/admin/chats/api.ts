@@ -231,7 +231,7 @@ export function initials(email: string): string {
 
 /** approvalModeLabel names a chat's approval mode the way the chat does. */
 export function approvalModeLabel(mode: string): string {
-  if (mode === "autonomous") return tr("Autonomous");
+  if (mode === "autonomous") return tr("Autonomous\u0004mode");
   if (mode === "auto") return tr("Auto-approve");
   if (mode === "notify") return tr("Notify");
   return tr("Manual");

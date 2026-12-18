@@ -108,7 +108,7 @@ type OpsScope = (typeof OPS_SCOPES)[number];
 const OPS_SCOPE_OPTIONS = [
   {
     value: "none",
-    label: tr("None"),
+    label: tr("None\u0004access"),
     description: tr("No access to Background tasks."),
   },
   {

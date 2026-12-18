@@ -364,7 +364,7 @@ export function PromptLibrary({
                                       ? <span translate="no">Git</span>
                                       : kind === "workspace"
                                         ? tr("Workspace")
-                                        : tr("Private")}
+                                        : tr("Private\u0004prompt")}
                                   </span>
                                   {isFormPrompt(p) ? <span className="shrink-0 whitespace-nowrap">{tr("· Form")}</span> : null}
                                   {p.path ? (

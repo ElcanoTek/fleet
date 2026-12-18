@@ -128,7 +128,7 @@ Seguem-se os itens do topo, que ficam à vista por cima das suas listas: **Patru
 | **Chats da equipa** | Conversas que os colegas partilham consigo ou abrem em **Modo colaborativo**. Por predefinição estão em **Chats**, entre os seus, cada uma com a inicial do proprietário; ao [personalizar](#customizing-your-sidebar) pode dar-lhes uma lista **Chats da equipa** própria ou ocultá-las. O menu `⋮` de cada linha inclui **Fixar**, **Mover para o topo** e **Definir como página inicial** (nenhum numa conta **Leitor**, só de leitura) e **Copiar ligação**. **Fixar** move o chat para a sua lista **Fixados**, só para si: nada muda para o proprietário nem para mais ninguém, e não impede que o chat do proprietário expire. **Copiar ligação** copia: para um chat partilhado com a sua equipa, a ligação de equipa, que o abre para qualquer pessoa da sua equipa; para um chat ao qual foi adicionado em modo colaborativo, a ligação do chat, que o abre para as pessoas que nele participam. Um chat colaborativo em que participa também tem **Descarregar chat…**. Mudar o nome, arquivar, mover e eliminar continuam a ser do proprietário do chat. |
 | **Arquivadas** | No fundo de **Chats**, depois de arquivar algum chat, e recolhido por predefinição. Conversas que pôs de lado sem eliminar; abra-o para recuperar uma. |
 
-**Pesquisar na barra.** Escreva no campo de pesquisa e os grupos acima dão lugar a uma única lista de resultados. A pesquisa percorre todos os seus chats (fixados, temporários e arquivados num projeto), os **Chats da equipa** dos seus colegas, os seus **Projetos** e os seus chats **Arquivados**, independentemente das listas que tenha recolhido ou ocultado na barra lateral. Limpe o campo e a barra volta a ficar exatamente como a deixou.
+**Pesquisar na barra.** Escreva no campo de pesquisa e os grupos acima dão lugar a uma única lista de resultados. A pesquisa percorre todos os seus chats (fixados, temporários e arquivados num projeto), os **Chats da equipa** dos seus colegas, os seus **Projetos** e a sua lista **Arquivadas**, independentemente das listas que tenha recolhido ou ocultado na barra lateral. Limpe o campo e a barra volta a ficar exatamente como a deixou.
 
 - Cada palavra que escrever tem de aparecer no nome, por qualquer ordem; maiúsculas e acentos não contam. As palavras encontradas ficam realçadas.
 - Os resultados são agrupados pelo sítio onde estão (**Chats**, **Chats da equipa**, **Projetos**, **Arquivadas**), cada grupo com o seu número. Um chat de um projeto mostra o nome do projeto antes do título, e um chat de patrulha tem a sua marca de patrulha.
@@ -159,7 +159,7 @@ Os administradores gerem o acesso das contas em **Definições → Administraç�
 A barra lateral é sua para organizar. A **roda dentada** no topo da barra abre um painel breve com as opções que mais se alteram:
 
 - **O Fleet abre em** escolhe a sua página inicial: **O último chat que teve aberto** (a predefinição), **Tarefas em segundo plano**, qualquer coisa que mantenha no topo da barra ou qualquer coisa que tenha fixado.
-- **Densidade** alterna as linhas entre **Confortável** e **Compacto**.
+- **Densidade** alterna as linhas entre **Confortável** e **Compacta**.
 - **Mostrar** ativa ou desativa **Patrulhas**, **Tarefas em segundo plano**, **Projetos** e **Chats partilhados por colegas**.
 
 **Mais opções**, nesse painel, ou **Personalizar barra lateral**, no menu da conta, abre o painel completo. Abre-se à direita e deixa a barra lateral à vista, por isso cada alteração aparece nela à medida que a faz. As alterações ficam guardadas na sua conta pouco depois, pelo que a sua barra lateral é a mesma em qualquer navegador onde inicie sessão. Uma conta **Leitor**, só de leitura, pode abrir ambos os painéis, mas não alterar nada.
@@ -171,7 +171,7 @@ A barra lateral é sua para organizar. A **roda dentada** no topo da barra abre 
 - **Listas** ordena, muda o nome, oculta ou recolhe **Fixados**, **Projetos** e **Chats**. A pesquisa continua a encontrar o que está numa lista oculta ou recolhida.
 - **Chats partilhados por colegas** coloca os chats dos seus colegas **Em Chats** (misturados com os seus; a predefinição), numa **Lista própria** (uma lista **Chats da equipa** que pode pôr por cima ou por baixo dos seus chats) ou **Ocultos** (não aparecem; a pesquisa continua a encontrá-los).
 - **Agrupar chats por data** ativa ou desativa os títulos **Hoje**, **Ontem**, **Esta semana** e **Mais antigos** em Chats, e **Estado nas linhas** faz o mesmo ao estado à direita de cada linha.
-- **Densidade** é **Confortável** ou **Compacto**, como no painel breve.
+- **Densidade** é **Confortável** ou **Compacta**, como no painel breve.
 
 **Mover para o topo**, no menu de um chat, de um projeto ou do chat de um colega, mantém-no entre os itens do topo sem abrir o painel (um chat que leu pela última vez como painel fica como painel). Sai então da lista onde estava e mantém o seu menu `⋮` no topo: passe o cursor pela linha (num ecrã tátil o `⋮` aparece sempre) e o mesmo menu está lá, onde a opção diz agora **Remover do topo** e a devolve à sua lista. Uma página ou uma tarefa em segundo plano mantida no topo tem um menu `⋮` curto próprio com **Remover do topo** e **Definir como página inicial**. **Patrulhas** e **Tarefas em segundo plano** não têm menu. **Definir como página inicial**, nos mesmos menus, faz desse chat, painel ou projeto a página em que o fleet abre; não tem de ser um item do topo, e a opção diz então **Remover como página inicial**. **Repor predefinição** no painel devolve-o à barra lateral do seu espaço de trabalho. Um chat mantido no topo que já não consegue abrir aparece esbatido, para o poder remover.
 
@@ -582,7 +582,7 @@ Existe uma única biblioteca, acessível a partir de três locais: **Biblioteca 
 | Tipo | O que é |
 | --- | --- |
 | Instruções da instalação | Incluídos na instalação e atualizados a partir de fora da aplicação. Só de leitura, marcado como **Git** na lista. Use-os tal como estão ou insira um e adapte-o para criar o seu próprio prompt. |
-| Prompts do espaço de trabalho | Criados pela sua equipa. Cada um é **Privado**, visível apenas para o autor, ou **Espaço de trabalho**, visível em toda a instalação. Só o autor ou um administrador os pode editar ou eliminar. Quando um administrador elimina a conta do autor, os prompts **Privados** são eliminados com ela; os prompts de **Espaço de trabalho** mantêm-se, assinalados como **Partilhado por uma conta eliminada**, e só um administrador os pode editar ou eliminar. |
+| Prompts do espaço de trabalho | Criados pela sua equipa. Cada um tem a etiqueta **Privada**, visível apenas para o autor, ou **Espaço de trabalho**, visível em toda a instalação. Só o autor ou um administrador os pode editar ou eliminar. Quando um administrador elimina a conta do autor, os prompts com a etiqueta **Privada** são eliminados com ela; os prompts de **Espaço de trabalho** mantêm-se, assinalados como **Partilhado por uma conta eliminada**, e só um administrador os pode editar ou eliminar. |
 
 ### Usar um prompt
 

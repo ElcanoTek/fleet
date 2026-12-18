@@ -474,7 +474,7 @@ export const ToolStepCard = memo(function ToolStepCard({
     <Pill tone="running">{tr("Running…")}</Pill>
   ) : failed ? (
     <Pill tone="error">
-      {(tool.repeats ?? 1) > 1 ? tr("Failed · {0} attempts", [tool.repeats]) : tr("Failed")}
+      {(tool.repeats ?? 1) > 1 ? tr("Failed · {0} attempts", [tool.repeats]) : tr("Failed\u0004step")}
     </Pill>
   ) : tool.resultRaw !== undefined ? (
     <Pill tone="ok">{tr("Done")}</Pill>

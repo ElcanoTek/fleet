@@ -337,7 +337,7 @@ export function ServerStatsView({ allowCleanup = true }: { allowCleanup?: boolea
           <div className="mb-3 flex flex-wrap items-center gap-2">
             <h3 className="m-0 text-[0.98rem] font-semibold text-[var(--color-text-primary)]">{tr("Host resources")}</h3>
             <ConnBadge variant={stats.available ? "success" : "warn"}>
-              {stats.available ? tr("reporting") : tr("limited")}
+              {stats.available ? tr("reporting") : tr("limited\u0004resources")}
             </ConnBadge>
             {ag.fleet_version ? (
               <span className="font-[family-name:var(--font-code)] text-xs text-[var(--color-text-muted)]">

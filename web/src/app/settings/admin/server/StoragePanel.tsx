@@ -226,7 +226,7 @@ export function StoragePanel({ allowCleanup = true }: { allowCleanup?: boolean }
                     <span className="min-w-0 break-words text-[var(--color-text-secondary)] sm:truncate">
                       {w.orphaned ? tr("(orphaned — reclaimed on next sweep)") : w.title || tr("(untitled)")}
                       {w.user_email ? <span className="text-[var(--color-text-muted)]"> · {w.user_email}</span> : null}
-                      {w.pinned ? <span className="text-[var(--color-text-muted)]"> {tr("· pinned")}</span> : null}
+                      {w.pinned ? <span className="text-[var(--color-text-muted)]"> {tr("· pinned\u0004conversation")}</span> : null}
                     </span>
                     <span className="shrink-0 font-medium tabular-nums text-[var(--color-text-primary)]">
                       {formatBytes(w.bytes)}
