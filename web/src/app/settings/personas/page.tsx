@@ -779,7 +779,7 @@ export default function PersonasPage() {
               <div key={w} data-testid={`workspace-persona-${w}`} className={ROW}>
                 <div className={ROW_HEAD}>
                   <span className="text-[0.85rem] font-medium text-[var(--color-text-primary)]">{titleCase(w)}</span>
-                  {w === defaultPersona ? <ConnBadge variant="success">{tr("Default")}</ConnBadge> : null}
+                  {w === defaultPersona ? <ConnBadge variant="success">{tr("Default\u0004persona")}</ConnBadge> : null}
                   <span className="ml-auto inline-flex gap-[0.35rem]">
                     <button
                       type="button"

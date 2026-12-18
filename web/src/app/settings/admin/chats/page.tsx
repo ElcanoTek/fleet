@@ -189,7 +189,7 @@ function Overview({ version, onOpen }: { version: number; onOpen: (id: string) =
             {tr("Open chats")}
           </DirChip>
           <DirChip active={filter === "archived"} ariaPressed={filter === "archived"} onClick={() => setFilter("archived")} count={overview?.archived}>
-            {tr("Archived")}
+            {tr("Archived\u0004chats")}
           </DirChip>
           <DirChip active={filter === "bin"} ariaPressed={filter === "bin"} onClick={() => setFilter("bin")} count={overview?.deleted}>
             {tr("Recycle bin")}

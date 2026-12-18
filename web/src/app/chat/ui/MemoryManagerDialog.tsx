@@ -30,9 +30,9 @@ type MemoryFilter = "all" | "pinned" | "active" | "retired";
 
 const MEMORY_FILTERS: { id: MemoryFilter; label: string }[] = [
   { id: "all", label: tr("All") },
-  { id: "pinned", label: tr("Pinned") },
-  { id: "active", label: tr("Active") },
-  { id: "retired", label: tr("Retired") },
+  { id: "pinned", label: tr("Pinned\u0004memories") },
+  { id: "active", label: tr("Active\u0004memories") },
+  { id: "retired", label: tr("Retired\u0004memories") },
 ];
 
 /** The heading's count: "3 active · 1 pinned". Each count picks its own
@@ -318,7 +318,7 @@ export function MemoryManagerDialog({
                         ? tr("Auto-extracted from chat")
                         : tr("Saved from chat")
                       : memory.source === "proposed"
-                        ? tr("Proposed")
+                        ? tr("Proposed\u0004memory")
                         : tr("Manual");
                   const learned = memory.learned_at
                     ? new Date(
@@ -336,7 +336,7 @@ export function MemoryManagerDialog({
                     >
                       <p className="whitespace-pre-wrap text-[0.85rem] leading-[1.5] text-[var(--color-text-primary)]">
                         {memory.pinned ? (
-                          <span title={tr("Pinned")}>📌 </span>
+                          <span title={tr("Pinned\u0004memory")}>📌 </span>
                         ) : null}
                         {memory.content}
                       </p>

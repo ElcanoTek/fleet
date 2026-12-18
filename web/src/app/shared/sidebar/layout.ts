@@ -637,7 +637,7 @@ export function builtinName(id: BuiltinId): string {
 export function sectionName(id: SectionId): string {
   switch (id) {
     case "pinned":
-      return tr("Pinned");
+      return tr("Pinned\u0004items");
     case "projects":
       return tr("Projects");
     case "chats":

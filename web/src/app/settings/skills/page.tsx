@@ -623,10 +623,10 @@ export default function SkillsPage() {
                       }
                     >
                       {sk.status === "active"
-                        ? tr("Active")
+                        ? tr("Active\u0004skill")
                         : sk.status === "proposed"
                           ? tr("Proposed by agent")
-                          : tr("Disabled")}
+                          : tr("Disabled\u0004skill")}
                     </ConnBadge>
                     {sk.visibility === "workspace" ? (
                       <ConnBadge variant="neutral">

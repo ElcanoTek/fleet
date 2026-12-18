@@ -182,7 +182,7 @@ function TaskSummary({
     {
       label: tr("Status"),
       node: runStatus ? (
-        <RunStatusChip state={runStatus} testId="summary-run-status" />
+        <RunStatusChip state={runStatus} noun="run" testId="summary-run-status" />
       ) : (
         <TaskStatusBadge task={task} />
       ),
@@ -755,7 +755,7 @@ function LiveTaskView({
               this title's tooltip, which a touch screen never shows. */}
           <h3 className="live-activity-title">
             {tr("Live activity")}
-            <RunStatusChip state={runStatus} className="ml-2" testId="live-run-status" />
+            <RunStatusChip state={runStatus} noun="run" className="ml-2" testId="live-run-status" />
           </h3>
           <div style={{ display: "flex", gap: "0.5rem", alignItems: "center" }}>
             {canStop && !terminal ? (

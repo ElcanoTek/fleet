@@ -175,7 +175,7 @@ for (const language of ["es", "pt"] as const) {
     const cells = rows.map((row) => [...row.querySelectorAll("td")].map((td) => td.textContent ?? ""));
     expect(cells.map((c) => c[0])).toEqual([t("user"), t("key"), t("project")]);
     expect(cells.map((c) => c[2])).toEqual([t("day"), t("week"), t("month")]);
-    expect(cells.map((c) => c[6])).toEqual([t("ok"), t("alerted"), t("exhausted")]);
+    expect(cells.map((c) => c[6])).toEqual([t("ok\u0004budget"), t("alerted"), t("exhausted")]);
     for (const english of ["user", "key", "project", "day", "week", "month", "ok", "alerted", "exhausted"]) {
       for (const c of cells) expect([c[0], c[2], c[6]]).not.toContain(english);
     }

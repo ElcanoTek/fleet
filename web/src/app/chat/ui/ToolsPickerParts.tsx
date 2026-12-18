@@ -366,7 +366,7 @@ export function SeatMenu({
         ) : null}
         <span className="min-w-0 flex-1 truncate">{triggerLabel}</span>
         {variant === "field" && chosen.length === 1 && selected.isDefault ? (
-          <span className="shrink-0 text-[0.7rem] text-[var(--color-text-subtle)]">{tr("Default")}</span>
+          <span className="shrink-0 text-[0.7rem] text-[var(--color-text-subtle)]">{tr("Default\u0004seat")}</span>
         ) : null}
         <Icon
           name="chevron-down"
@@ -441,7 +441,7 @@ export function SeatMenu({
                       ) : null}
                       <span className="min-w-0 flex-1 truncate">{o.label}</span>
                       {o.isDefault ? (
-                        <span className="shrink-0 text-[0.66rem] text-[var(--color-text-subtle)]">{tr("Default")}</span>
+                        <span className="shrink-0 text-[0.66rem] text-[var(--color-text-subtle)]">{tr("Default\u0004seat")}</span>
                       ) : null}
                       {several ? null : (
                         <span className="flex size-3.5 shrink-0 items-center justify-center text-[var(--color-accent)]">

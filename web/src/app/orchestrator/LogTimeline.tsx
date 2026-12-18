@@ -376,7 +376,7 @@ export function ToolOutput({
         {parsed.kind === "shell" ? (
           <Pill tone={parsed.exitCode === 0 ? "ok" : "error"}>{tr("exit {0}", [parsed.exitCode])}</Pill>
         ) : (
-          <Pill tone={parsed.ok ? "ok" : "error"}>{parsed.ok ? tr("ok") : tr("error")}</Pill>
+          <Pill tone={parsed.ok ? "ok" : "error"}>{parsed.ok ? tr("ok\u0004step") : tr("error")}</Pill>
         )}
         {parsed.ms !== undefined ? <span>
         {rich("{0} ms", parsed.ms.toLocaleString(getLanguage()))}

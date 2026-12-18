@@ -260,6 +260,46 @@ elements (a button, then `"or drag files here"` in the next span) is not
 caught, so write those as whole messages too and pin them with a test in
 each language.
 
+A word that describes a thing, such as a state, a badge, a filter or the
+heading of a list, takes that thing's gender and number in Spanish and
+Portuguese: a patrol ("patrulla", "patrulha") is "activa" / "ativa", a
+chat "activo" / "ativo", a list of archived chats "Archivados" /
+"Arquivados". English uses one word for all of them, and the catalogs are
+keyed by the English, so a word shared by things of different genders
+reads wrong for some of them (Admin → Chats once called a patrol "ACTIVO",
+the tasks' word). Where one English word needs different words for
+different things, each message names its thing after `\u0004`, gettext's
+context mark: `t("active\u0004patrol")`, `t("Archived\u0004chats")`.
+English shows the text before the mark, so it does not change; the
+catalogs translate each pair (`"active\u0004patrol": "activa"`). Name the
+thing as the interface does, in the singular for one thing and the plural
+for a list or a filter of several (`Pinned\u0004memory` on a memory's
+badge, `Pinned\u0004memories` on the filter), and not its gender: one
+noun can have different genders in the two languages ("recuerdo" is
+masculine, "memória" feminine). `runStateLabel(state, noun)` and
+`RunStatusChip`'s `noun` take `"task"`, `"run"` or `"patrol"` for a
+status. A message that is a sentence or a phrase ("Shared with
+workspace", "Turn it on") already has its noun and needs no mark; the
+switch states "On" and "Off" stay the one pair "Activado" /
+"Desactivado" ("Ativado" / "Desativado") wherever a switch or a filter
+shows them.
+
+The check fails on a message used without a noun where the catalogs
+translate it per noun (`t("Active")` beside `"Active\u0004skill"`), so a
+new place that shows the word chooses its noun; on the catalogs keeping
+an entry without a noun beside the pairs; on a noun that `NOUNS` in
+`web/tools/check-localizations.cjs` does not know (each says the gender
+and number of the Spanish and Portuguese word, so add one there with the
+first message that names it); and on a translation whose first word that
+agrees (past "en", "no", "siempre", …) ends in the other gender's or
+number's ending (`"active\u0004patrol": "activo"`). It reads the
+catalogs, not the screen: a word every use of which describes one thing
+has no pairs yet, so its first use for a thing of another gender is not
+caught. When a shared word (a state, `Active`, `Default`, `Shared`) is
+shown about a new thing, check its translation for that thing, and give
+it a noun if it differs. `src/app/lib/i18n/nounAgreement.test.tsx` pins
+each place that shows such a word and its words in each language.
+
 Go's `TestCoreMetadataLocalizations`
 covers the built-in catalog, skills and default bundle. When HTTP errors
 change, run `cd web && npm run gen:localizations` to regenerate the known

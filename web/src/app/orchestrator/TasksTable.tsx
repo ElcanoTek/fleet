@@ -340,7 +340,7 @@ export function TasksTable({
           >
             {STATUS_OPTIONS.map((s) => (
               <NativeSelectOption key={s || "all"} value={s}>
-                {s ? runStateLabel(s) : tr("All")}
+                {s ? runStateLabel(s, "task") : tr("All")}
               </NativeSelectOption>
             ))}
           </NativeSelect>

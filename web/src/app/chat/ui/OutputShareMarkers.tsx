@@ -91,7 +91,7 @@ export function OutputShareMarker({
       ) : (
         <LockGlyph className="size-[0.65rem]" />
       )}
-      <span>{shared ? tr("Shared") : tr("Not shared")}</span>
+      <span>{shared ? tr("Shared\u0004file") : tr("Not shared")}</span>
     </button>
   );
 }

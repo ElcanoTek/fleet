@@ -271,7 +271,7 @@ export type ChatScope = "all" | "mine" | "shared" | "patrols";
 export const CHAT_SCOPES: readonly { value: ChatScope; label: string }[] = [
   { value: "all", label: tr("All") },
   { value: "mine", label: tr("Mine") },
-  { value: "shared", label: tr("Shared") },
+  { value: "shared", label: tr("Shared\u0004chats") },
   { value: "patrols", label: tr("Patrols") },
 ];
 

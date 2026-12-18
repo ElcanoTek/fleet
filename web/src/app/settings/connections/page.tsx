@@ -157,7 +157,7 @@ const POPULAR_CONNECTORS = new Map([
 
 const STATUS_LABEL: Record<string, string> = {
   login_required: tr("Sign-in needed"),
-  connected: tr("Connected"),
+  connected: tr("Connected\u0004seat"),
   needs_reauth: tr("Sign-in needed"),
   error: tr("Error"),
 };
@@ -2545,7 +2545,7 @@ function ConnectionsPageInner() {
                                   variant="overridden"
                                   title={tr("Chats and tasks use this login unless a conversation or task picks another.")}
                                 >
-                                  {tr("Default")}
+                                  {tr("Default\u0004seat")}
                                 </ConnBadge>
                               ) : null}
                               <ConnBadge variant={statusVariant(s.status)}>

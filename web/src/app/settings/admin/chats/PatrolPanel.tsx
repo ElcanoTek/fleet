@@ -165,7 +165,7 @@ export function PatrolPanel({ patrol, onDone }: { patrol: AdminPatrol; onDone: (
   return (
     <ConnPanel>
       <ConnPanelHead title={patrol.title || tr("Untitled patrol")}>
-        <ConnBadge variant={patrol.status === "active" ? "success" : "neutral"}>{runStateLabel(patrol.status)}</ConnBadge>
+        <ConnBadge variant={patrol.status === "active" ? "success" : "neutral"}>{runStateLabel(patrol.status, "patrol")}</ConnBadge>
       </ConnPanelHead>
       <ConnPanelSub>
         {patrol.cron

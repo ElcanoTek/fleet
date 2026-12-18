@@ -1122,9 +1122,9 @@ export function ConversationSidebar({
   const pinnedReordering = reorderScope === PINNED_ORDER_SCOPE && canReorderPinned && Boolean(onReorderChats);
   const pinnedSection =
     pinnedSec.hidden || pinned.length === 0 ? null : (
-      <section key="pinned" aria-label={pinnedSec.label || tr("Pinned")} data-testid="pinned-section" className="mb-1">
+      <section key="pinned" aria-label={pinnedSec.label || tr("Pinned\u0004items")} data-testid="pinned-section" className="mb-1">
         <SectionHeading
-          label={pinnedSec.label || tr("Pinned")}
+          label={pinnedSec.label || tr("Pinned\u0004items")}
           open={pinnedOpen}
           onToggle={() => setPinnedOpen((o) => !o)}
         >
@@ -1652,7 +1652,7 @@ export function ConversationSidebar({
   const unreadLists = [
     teamSharedLoaded ? null : sectionLabel("team", tr("Team chats")),
     projectsLoaded ? null : sectionLabel("projects", tr("Projects")),
-    archivedLoaded ? null : tr("Archived"),
+    archivedLoaded ? null : tr("Archived\u0004conversations"),
   ].filter((x): x is string => x !== null);
   // A hit in a chat someone shared with the person (it carries the owner's
   // email) opens through the shared door, as its row does. If the shared
@@ -1753,7 +1753,7 @@ export function ConversationSidebar({
         </SearchGroup>
       ) : null}
       {archivedMatches.length > 0 ? (
-        <SearchGroup testId="search-group-archived" title={tr("Archived")} count={archivedMatches.length}>
+        <SearchGroup testId="search-group-archived" title={tr("Archived\u0004conversations")} count={archivedMatches.length}>
           {archivedMatches.map((c) => renderArchivedRow(c, true))}
         </SearchGroup>
       ) : null}
@@ -1783,7 +1783,7 @@ export function ConversationSidebar({
                     {proj ? <span className="text-[var(--color-text-muted)]">{proj.name} › </span> : null}
                     {r.title || tr("Untitled")}
                   </span>
-                  {archived ? <ResultTag>{tr("Archived")}</ResultTag> : null}
+                  {archived ? <ResultTag>{tr("Archived\u0004chat")}</ResultTag> : null}
                   <RowStatus
                     status={{
                       patrol: isPatrol(r.conversation_id)

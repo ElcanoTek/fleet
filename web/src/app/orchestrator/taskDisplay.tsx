@@ -136,11 +136,11 @@ export function TaskStatusBadge({ task }: { task: Task }) {
   const blocked = blockedReason(task);
   if (blocked) {
     return (
-      <RunStatusChip state="blocked" title={tr("Blocked: {0}", [blocked])} testId="status-blocked" />
+      <RunStatusChip state="blocked" noun="task" title={tr("Blocked: {0}", [blocked])} testId="status-blocked" />
     );
   }
   return (
-    <RunStatusChip state={task.status ?? "unknown"}>
+    <RunStatusChip state={task.status ?? "unknown"} noun="task">
       {/* A status shown as its name ("paused_awaiting_input", in English)
           may wrap after an underscore where its pill may wrap (the Recent
           Tasks table, in a narrow column), as a translated status wraps
@@ -148,7 +148,7 @@ export function TaskStatusBadge({ task }: { task: Task }) {
           where each of BreakAfter's marks would be a flex item of its own. */}
       {task.status ? (
         <span>
-          <BreakAfter text={runStateLabel(task.status)} separator="_" />
+          <BreakAfter text={runStateLabel(task.status, "task")} separator="_" />
         </span>
       ) : (
         "-"

@@ -22,6 +22,87 @@ for (const [language, catalog] of catalogs) {
     if (!keys.has(source)) failures.push(`${language}: unexpected key ${JSON.stringify(source)}`);
   }
 }
+// A word that describes a thing (a state, a badge, a filter, a heading of a
+// list) takes that thing's gender and number in Spanish and Portuguese: a
+// patrol is "activa", a chat "activo", a list of archived chats
+// "Archivados". The patrol badge in Admin → Chats read "ACTIVO" for a
+// "patrulla" while it shared the tasks' "active" (QA #2102). So where one
+// English word needs different words for different things, each message
+// names its thing after "\u0004", gettext's context mark
+// (t("active\u0004patrol"); English shows "active"), and the catalogs
+// translate each pair. The check fails on:
+//  - a message used without a noun when the catalogs translate it per noun
+//    (t("Active") where "Active\u0004skill" exists), so a new place that
+//    shows the word chooses its noun instead of taking another thing's
+//    gender, and on the catalogs keeping an entry without one for it;
+//  - a noun NOUNS below does not know: each says which gender and number
+//    the word for it has in each language (es "recuerdo" is masculine, pt
+//    "memória" feminine), as the interface names it;
+//  - a translation whose first word that agrees (past "en", "no",
+//    "siempre", …) ends in the other gender's or number's ending ("-o",
+//    "-a", "-os", "-as") for its noun ("active\u0004patrol": "activo").
+// It reads the catalogs, not the screen: a word whose every use describes
+// one thing has no pairs yet, so the first use for a thing of another gender
+// is not caught; give it a noun then (docs/LOCALIZATION.md).
+const NOUN_CONTEXT = "\u0004";
+const englishText = (source) => source.split(NOUN_CONTEXT)[0];
+const NOUNS = {
+  task: { es: "f", pt: "f" }, // tarea, tarefa
+  run: { es: "f", pt: "f" }, // ejecución, execução
+  patrol: { es: "f", pt: "f" }, // patrulla, patrulha
+  turn: { es: "m", pt: "m" }, // turno
+  author: { es: "m", pt: "m" }, // autor
+  memory: { es: "m", pt: "f" }, // recuerdo, memória
+  memories: { es: "m.pl", pt: "f.pl" },
+  learning: { es: "m", pt: "f" }, // aprendizaje, aprendizagem (a team learning)
+  skill: { es: "f", pt: "f" }, // habilidad, competência
+  multiplayer: { es: "m", pt: "m" }, // chat colaborativo
+  persona: { es: "m", pt: "m" }, // perfil
+  seat: { es: "f", pt: "f" }, // cuenta, conta (a connector login)
+  server: { es: "m", pt: "m" }, // servidor
+  icon: { es: "m", pt: "m" }, // icono, ícone
+  item: { es: "m", pt: "m" }, // elemento (of the sidebar)
+  items: { es: "m.pl", pt: "m.pl" },
+  chat: { es: "m", pt: "m" },
+  chats: { es: "m.pl", pt: "m.pl" },
+  conversations: { es: "f.pl", pt: "f.pl" }, // conversaciones, conversas (the sidebar's list)
+  file: { es: "m", pt: "m" }, // archivo, ficheiro
+  check: { es: "f", pt: "f" }, // comprobación, verificação
+  budget: { es: "m", pt: "m" }, // presupuesto, orçamento
+  step: { es: "m", pt: "m" }, // paso, passo
+};
+// Words that come before the word that agrees ("en pausa", "no compartida",
+// "sempre ativo"), and nouns of a state phrase that agree with nothing.
+const LEADING_WORDS = { es: /^(?:en|no|sin|siempre|por|de|a|la|el|los|las|un|una|ya)$/, pt: /^(?:em|não|sem|sempre|por|de|a|o|os|as|um|uma|à|já)$/ };
+const UNINFLECTED = new Set(["pausa", "espera", "cola", "fila", "ejecución", "execução", "éxito", "sucesso", "error", "erro"]);
+const ENDINGS = [[/os$/, "m.pl"], [/as$/, "f.pl"], [/o$/, "m"], [/a$/, "f"]];
+const NUMBER_NAME = { m: "masculine singular", f: "feminine singular", "m.pl": "masculine plural", "f.pl": "feminine plural" };
+// nounPairs: each English message the catalogs translate per noun, with
+// those messages.
+const nounPairs = new Map();
+for (const source of keys) {
+  if (!source.includes(NOUN_CONTEXT)) continue;
+  const [english, noun] = source.split(NOUN_CONTEXT);
+  nounPairs.set(english, [...(nounPairs.get(english) ?? []), source]);
+  if (!Object.hasOwn(NOUNS, noun)) {
+    failures.push(`${JSON.stringify(source)} names the noun "${noun}", which tools/check-localizations.cjs does not know; add it to NOUNS with the gender and number of its Spanish and Portuguese word`);
+    continue;
+  }
+  for (const [language, catalog] of catalogs) {
+    const value = catalog[source];
+    if (typeof value !== "string") continue;
+    const word = value.toLocaleLowerCase(language).split(/[^\p{L}]+/u).find((w) => w && !LEADING_WORDS[language].test(w));
+    if (!word || UNINFLECTED.has(word)) continue;
+    const reads = ENDINGS.find(([ending]) => ending.test(word))?.[1];
+    const wants = NOUNS[noun][language];
+    if (reads && reads !== wants) {
+      failures.push(`${language}: ${JSON.stringify(value)} for ${JSON.stringify(source)} is ${NUMBER_NAME[reads]}, but the ${language} word for a ${noun} is ${NUMBER_NAME[wants]} (NOUNS)`);
+    }
+  }
+}
+for (const [english, pairs] of nounPairs) {
+  if (keys.has(english)) failures.push(`${JSON.stringify(english)} is translated per noun (${pairs.map((p) => JSON.stringify(p)).join(", ")}); remove its entry without a noun from es.json and pt.json`);
+}
 for (const file of ["backend-messages.json", "server-display-messages.json"]) {
   const errors = JSON.parse(fs.readFileSync(path.join(root, "src/app/lib/i18n", file), "utf8"));
   for (const source of [...errors.exact, ...errors.formatted.map((entry) => entry.message)]) {
@@ -237,7 +318,7 @@ const NOT_PLURAL = new Set(["ms", "pts", "is", "was", "has", "does", "its", "thi
 const COUNTED_NOUN = /\{(\d+)\}((?:[^\S\n]+(?:[a-z]+(?:-[a-z]+)?))*?)[^\S\n]+((?:[a-z]+-)?(?:[a-z]+s|people|children|men|women))\b/g;
 function countedNouns(source) {
   const found = [];
-  for (const m of source.matchAll(COUNTED_NOUN)) {
+  for (const m of englishText(source).matchAll(COUNTED_NOUN)) {
     const between = m[2].trim().split(/\s+/).filter(Boolean);
     if (between.length > 2) continue;
     if (between.some((w) => NOT_PLURAL.has(w) || /^(?:and|or|to|in|for|from|with|at|by|on|per|the|a|an)$/.test(w))) continue;
@@ -436,7 +517,8 @@ const PIECE_ALONE = /^(?:your|my|our|their|its|his|her|every|each|the|a|an|this|
 // pieceShape: why a message's English reads as a piece of a sentence, and
 // whether that holds wherever it is used (always) or only where it is
 // glued to other words; null for a message that can stand alone.
-function pieceShape(source) {
+function pieceShape(message) {
+  const source = englishText(message);
   const text = source.trim();
   if (!text || text.startsWith("…")) return null;
   // A " · " label stands alone, unless it ends on a word that needs what
@@ -994,8 +1076,12 @@ for (const file of files) {
       }
       for (const source of literals(node.arguments[0])) {
         if (!source.trim()) continue;
-        if (LIST_GLUE.test(source)) untranslated(node, `${JSON.stringify(source)} glues a list by hand; use formatList (lib/i18n) or richList (lib/i18n/rich)`);
+        if (LIST_GLUE.test(englishText(source))) untranslated(node, `${JSON.stringify(source)} glues a list by hand; use formatList (lib/i18n) or richList (lib/i18n/rich)`);
         messages.add(source);
+        if (nounPairs.has(source)) {
+          untranslated(node, `${JSON.stringify(source)} agrees with the thing it describes in Spanish and Portuguese, and the catalogs translate it per noun (${nounPairs.get(source).map((p) => JSON.stringify(p)).join(", ")}); name its noun after \\u0004: t(${JSON.stringify(`${source}${NOUN_CONTEXT}<noun>`)})`);
+          continue;
+        }
         for (const [language, catalog] of catalogs) if (!Object.hasOwn(catalog, source)) {
           const line = sourceFile.getLineAndCharacterOfPosition(node.getStart()).line + 1;
           failures.push(`${path.relative(root, file)}:${line}: ${language} missing ${JSON.stringify(source)}`);

@@ -1240,7 +1240,7 @@ function OutliersAndFrictionTab() {
                         className="font-[family-name:var(--font-code)] text-[0.76rem]"
                         title={t.error_message || undefined}
                       >
-                        {runStateLabel(t.status)}
+                        {runStateLabel(t.status, "task")}
                       </span>
                     </TableCell>
                     <TableCell className="font-[family-name:var(--font-code)] text-[0.76rem] text-[var(--color-text-secondary)]">

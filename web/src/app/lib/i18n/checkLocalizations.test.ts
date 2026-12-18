@@ -359,3 +359,58 @@ describe("check-localizations, whole sentences", () => {
     ]);
   }, 30_000);
 });
+
+// QA #2102 (FU-39): Admin → Chats called a patrol "ACTIVO" / "ATIVO" because
+// it shared the tasks' "active". A word the catalogs translate per noun
+// ("active\u0004patrol") is never used without one, the catalogs keep no
+// entry without one beside the pairs, each noun is one the check knows the
+// gender of, and each pair's word agrees with it.
+const nounRoot = mkdtempSync(join(tmpdir(), "check-localizations-nouns-"));
+afterAll(() => rmSync(nounRoot, { recursive: true, force: true }));
+const nounCatalog = (language: "es" | "pt") =>
+  JSON.stringify(
+    language === "es"
+      ? { Archived: "Archivado", "Archived\u0004chats": "Archivados", "active\u0004patrol": "activo", "active\u0004task": "activa", "paused\u0004patrol": "en pausa", "ok\u0004widget": "correcto" }
+      : { Archived: "Arquivado", "Archived\u0004chats": "Arquivados", "active\u0004patrol": "ativa", "active\u0004task": "ativa", "paused\u0004patrol": "em pausa", "ok\u0004widget": "correto" },
+  );
+const nounFiles: Record<string, string> = {
+  "src/app/lib/i18n/es.json": nounCatalog("es"),
+  "src/app/lib/i18n/pt.json": nounCatalog("pt"),
+  "src/app/lib/i18n/backend-messages.json": JSON.stringify({ exact: [], formatted: [] }),
+  "src/app/lib/i18n/server-display-messages.json": JSON.stringify({ exact: [], formatted: [] }),
+  "src/app/refuse/bare.tsx": [
+    'import { t } from "@/app/lib/i18n";',
+    'export const A = () => <span>{t("active")}</span>;',
+  ].join("\n"),
+  "src/app/accept.tsx": [
+    'import { t } from "@/app/lib/i18n";',
+    "export const A = () => (",
+    "  <ul>",
+    '    <li>{t("Archived\\u0004chats")}</li>',
+    '    <li>{t("Archived")}</li>',
+    '    <li>{t("active\\u0004patrol")}</li>',
+    '    <li>{t("active\\u0004task")}</li>',
+    '    <li>{t("paused\\u0004patrol")}</li>',
+    '    <li>{t("ok\\u0004widget")}</li>',
+    "  </ul>",
+    ");",
+  ].join("\n"),
+};
+for (const [file, text] of Object.entries(nounFiles)) {
+  mkdirSync(dirname(join(nounRoot, file)), { recursive: true });
+  writeFileSync(join(nounRoot, file), text + "\n");
+}
+
+describe("check-localizations, words that agree with a noun", () => {
+  it("refuses a word used without the noun its catalogs translate it for, an entry kept without one, an unknown noun and a word of the other gender, and lets an uninflected state through", () => {
+    const run = spawnSync(process.execPath, [join(WEB, "tools/check-localizations.cjs"), nounRoot], { encoding: "utf8" });
+    expect(run.status).toBe(1);
+    expect(run.stderr.trim().split("\n").sort()).toEqual([
+      '"Archived" is translated per noun ("Archived\\u0004chats"); remove its entry without a noun from es.json and pt.json',
+      '"ok\\u0004widget" names the noun "widget", which tools/check-localizations.cjs does not know; add it to NOUNS with the gender and number of its Spanish and Portuguese word',
+      'es: "activo" for "active\\u0004patrol" is masculine singular, but the es word for a patrol is feminine singular (NOUNS)',
+      'src/app/accept.tsx:5: "Archived" agrees with the thing it describes in Spanish and Portuguese, and the catalogs translate it per noun ("Archived\\u0004chats"); name its noun after \\u0004: t("Archived\\u0004<noun>")',
+      'src/app/refuse/bare.tsx:2: "active" agrees with the thing it describes in Spanish and Portuguese, and the catalogs translate it per noun ("active\\u0004patrol", "active\\u0004task"); name its noun after \\u0004: t("active\\u0004<noun>")',
+    ]);
+  }, 30_000);
+});

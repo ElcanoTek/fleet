@@ -124,7 +124,7 @@ export function McpServerPicker({ mode, servers, selection, onChange, disabled }
                     className="mcp-server-picker__connected shrink-0"
                     testId={`mcp-remote-${server.name}`}
                   >
-                    {tr("Connected")}
+                    {tr("Connected\u0004server")}
                   </StatusChip>
                   <span className="mcp-server-picker__name">{server.display_name || server.name}</span>
                   {server.description ? (

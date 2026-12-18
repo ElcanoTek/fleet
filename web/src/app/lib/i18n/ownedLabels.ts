@@ -35,7 +35,7 @@ const ENGAGEMENT_TIER = {
 export const BUDGET_STATES = ["ok", "alerted", "exhausted"] as const;
 export type BudgetState = (typeof BUDGET_STATES)[number];
 const BUDGET_STATE = {
-  ok: t("ok"), alerted: t("alerted"), exhausted: t("exhausted"),
+  ok: t("ok\u0004budget"), alerted: t("alerted"), exhausted: t("exhausted"),
 } satisfies Record<BudgetState, string>;
 
 // A principal (an API key or an account) that nothing has now (#2105 QA):

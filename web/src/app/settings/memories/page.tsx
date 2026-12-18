@@ -327,7 +327,7 @@ export default function MemoriesPage() {
                         ? tr("Auto-extracted from chat")
                         : tr("Saved from chat")
                       : memory.source === "proposed"
-                        ? tr("Proposed")
+                        ? tr("Proposed\u0004memory")
                         : tr("Manual");
                   const learned = memory.learned_at
                     ? new Date(memory.learned_at * 1000).toLocaleDateString(getLanguage())
@@ -341,20 +341,20 @@ export default function MemoriesPage() {
                     >
                       <p className="m-0 whitespace-pre-wrap text-[0.85rem] leading-[1.55] text-[var(--color-text-primary)] [overflow-wrap:anywhere]">
                         {memory.pinned ? (
-                          <span title={tr("Pinned")}>📌 </span>
+                          <span title={tr("Pinned\u0004memory")}>📌 </span>
                         ) : null}
                         {memory.content}
                       </p>
                       <div className={ROW_HEAD}>
                         <div className="flex flex-wrap items-center gap-1.5 text-[0.72rem] text-[var(--color-text-muted)]">
                           {memory.pinned ? (
-                            <ConnBadge variant="overridden">{tr("Pinned")}</ConnBadge>
+                            <ConnBadge variant="overridden">{tr("Pinned\u0004memory")}</ConnBadge>
                           ) : null}
                           {memory.kind ? (
                             <ConnBadge variant="neutral">{memoryKindLabel(memory.kind)}</ConnBadge>
                           ) : null}
                           {retired ? (
-                            <ConnBadge variant="warn">{tr("Retired")}</ConnBadge>
+                            <ConnBadge variant="warn">{tr("Retired\u0004memory")}</ConnBadge>
                           ) : null}
                           <span>
                             {sourceLabel}

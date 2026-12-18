@@ -1801,7 +1801,7 @@ export function Composer({
                               {isMultiplayer ? (
                                 tr("Multiplayer")
                               ) : isTeamShared ? (
-                                tr("Shared")
+                                tr("Shared\u0004chat")
                               ) : isLinkShared ? (
                                 tr("Link on")
                               ) : (
