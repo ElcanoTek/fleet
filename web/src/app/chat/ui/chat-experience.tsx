@@ -315,6 +315,9 @@ export type ConversationSummary = {
   // labels is the conversation's tag set (#279) — up to 10, 32 chars each,
   // colored by name-hash. Undefined/empty = unlabeled.
   labels?: string[];
+  // pending_approval_count is the count of non-expired pending approval cards
+  // waiting on the signed-in user in this conversation.
+  pending_approval_count?: number;
   // share_token is the public read-only share token (#226). Empty/undefined =
   // not shared; non-empty = a link badge shows in the sidebar and the Share
   // dialog offers Copy link / Stop sharing. The owner's own GET
@@ -1695,6 +1698,7 @@ export function ChatExperience({
   // Rail organization filters (#258/#279): a set of
   // labels (AND). Driving the sectioned-vs-filtered view in the rail.
   const [filterLabels, setFilterLabels] = useState<string[]>([]);
+  const [filterNeedsApproval, setFilterNeedsApproval] = useState(false);
   // pendingAttachments holds files the user has picked but not yet sent.
   // We upload them to the server on submit, get back metadata with a
   // server-trusted path, and forward that in the /api/chat body. The
@@ -2273,15 +2277,59 @@ export function ChatExperience({
   // (Initial-load mount effect moved below its callback dependencies — see
   // "mount effects, hoisted below their callback dependencies".)
 
-  // The flat filtered list (labels + title query). When no filter is
-  // active this is the full active list, so "select all visible" stays correct.
+  const [approvalClockSec, setApprovalClockSec] = useState(() => Math.floor(Date.now() / 1000));
+  const earliestPendingApprovalExpiry = useMemo(() => {
+    let earliest = 0;
+    for (const m of messages) {
+      for (const a of m.approvals ?? []) {
+        if (a.status === "pending" && !a.executing && a.expiresAt && a.expiresAt > approvalClockSec) {
+          if (earliest === 0 || a.expiresAt < earliest) earliest = a.expiresAt;
+        }
+      }
+    }
+    return earliest;
+  }, [messages, approvalClockSec]);
+  useEffect(() => {
+    if (earliestPendingApprovalExpiry === 0) return;
+    const now = Math.floor(Date.now() / 1000);
+    if (earliestPendingApprovalExpiry <= approvalClockSec) return;
+    const delayMs = Math.max(0, (earliestPendingApprovalExpiry - now) * 1000) + 250;
+    const timer = window.setTimeout(() => setApprovalClockSec(Math.floor(Date.now() / 1000)), delayMs);
+    return () => window.clearTimeout(timer);
+  }, [earliestPendingApprovalExpiry, approvalClockSec]);
+
+  const activePendingApprovalCount = useMemo(() => {
+    let n = 0;
+    for (const m of messages) {
+      for (const a of m.approvals ?? []) {
+        if (a.status === "pending" && !a.executing && (!a.expiresAt || a.expiresAt > approvalClockSec)) {
+          n += 1;
+        }
+      }
+    }
+    return n;
+  }, [messages, approvalClockSec]);
+
+  const effectiveConversations = useMemo(() => {
+    if (!activeConversationId || messages.length === 0) return conversations;
+    const cur = conversations.find((c) => c.id === activeConversationId);
+    if (!cur || (cur.pending_approval_count ?? 0) === activePendingApprovalCount) return conversations;
+    return conversations.map((c) =>
+      c.id === activeConversationId ? { ...c, pending_approval_count: activePendingApprovalCount } : c,
+    );
+  }, [conversations, activeConversationId, messages.length, activePendingApprovalCount]);
+
+  // The flat filtered list (labels + title query + needs-approval). When no
+  // filter is active this is the full active list, so "select all visible"
+  // stays correct.
   const filteredConversations = useMemo(
     () =>
-      filterConversations(conversations, {
+      filterConversations(effectiveConversations, {
         labels: filterLabels,
         query: sidebarQuery,
+        needsApproval: filterNeedsApproval,
       }),
-    [conversations, filterLabels, sidebarQuery],
+    [effectiveConversations, filterLabels, sidebarQuery, filterNeedsApproval],
   );
 
   // Keyboard list-navigation (#306). visibleOrder is the exact top-to-bottom
@@ -2348,7 +2396,7 @@ export function ChatExperience({
       visibleConversationOrder({
         all: conversations,
         filtered: filteredConversations,
-        filtering: filterLabels.length > 0 || sidebarQuery.trim().length > 0,
+        filtering: filterLabels.length > 0 || sidebarQuery.trim().length > 0 || filterNeedsApproval,
         // Must mirror ConversationSidebar's own set, or j/k walks rows the
         // sidebar isn't rendering.
         knownProjectIds:
@@ -2361,6 +2409,7 @@ export function ChatExperience({
       filteredConversations,
       filterLabels,
       sidebarQuery,
+      filterNeedsApproval,
       projects,
       chatOrders,
       recentSort,
@@ -2975,10 +3024,18 @@ export function ChatExperience({
   const railTeamSharedConversations = useMemo(() => {
     const mine = userEmail.trim().toLowerCase();
     if (!mine) return [];
-    return teamSharedConversations.filter(
+    const base = teamSharedConversations.filter(
       (c) => (c.user_email ?? "").trim().toLowerCase() !== mine,
     );
-  }, [teamSharedConversations, userEmail]);
+    if (!activeConversationId || messages.length === 0) return base;
+    const cur = base.find((c) => c.id === activeConversationId);
+    if (!cur || !cur.multiplayer || (cur.pending_approval_count ?? 0) === activePendingApprovalCount) {
+      return base;
+    }
+    return base.map((c) =>
+      c.id === activeConversationId ? { ...c, pending_approval_count: activePendingApprovalCount } : c,
+    );
+  }, [teamSharedConversations, userEmail, activeConversationId, messages.length, activePendingApprovalCount]);
   // Bumped around every pin of a teammate's chat (togglePin): a shared-list
   // read that overlapped one is stale and is read again instead of applied.
   const teamSharedGenRef = useRef(0);
@@ -6796,13 +6853,7 @@ export function ChatExperience({
   // Approval cards still waiting in the open conversation. A waiting card
   // brings a hidden Patrol bar back and turns the clock amber, since a patrol
   // run may be stopped on it.
-  const pendingApprovalCount = useMemo(() => {
-    let n = 0;
-    for (const m of messages) {
-      for (const a of m.approvals ?? []) if (a.status === "pending") n += 1;
-    }
-    return n;
-  }, [messages]);
+  const pendingApprovalCount = activePendingApprovalCount;
 
   // The Patrols & timers dialog, and this browser's per-conversation choice
   // to hide the Patrol bar (patrolBarPrefs). patrolBarHiddenOverride holds
@@ -8518,8 +8569,10 @@ export function ChatExperience({
           searchRef={searchRef}
           filterLabels={filterLabels}
           setFilterLabels={setFilterLabels}
+          filterNeedsApproval={filterNeedsApproval}
+          setFilterNeedsApproval={setFilterNeedsApproval}
           isLoadingHistory={isLoadingHistory}
-          conversations={conversations}
+          conversations={effectiveConversations}
           filteredConversations={filteredConversations}
           activeConversationId={activeConversationId}
           focusedConversationId={focusedConversationId}

@@ -113,6 +113,8 @@ export function ConversationSidebar({
   searchRef,
   filterLabels,
   setFilterLabels,
+  filterNeedsApproval = false,
+  setFilterNeedsApproval,
   isLoadingHistory,
   conversations,
   filteredConversations,
@@ -194,6 +196,8 @@ export function ConversationSidebar({
   searchRef: RefObject<HTMLInputElement | null>;
   filterLabels: string[];
   setFilterLabels: Dispatch<SetStateAction<string[]>>;
+  filterNeedsApproval?: boolean;
+  setFilterNeedsApproval?: Dispatch<SetStateAction<boolean>>;
   isLoadingHistory: boolean;
   conversations: ConversationSummary[];
   filteredConversations: ConversationSummary[];
@@ -565,6 +569,7 @@ export function ConversationSidebar({
     const patrol = isPatrol(c.id) ? patrolInfo.get(c.id) : undefined;
     return {
       streaming: streamingConvs.has(c.id),
+      pendingApprovals: c.pending_approval_count,
       expiresIn: own ? expiresIn(c) : null,
       patrol: isPatrol(c.id) ? { status: patrol?.status ?? "active", nextRunAt: patrol?.next_run_at } : null,
       live: Boolean(c.multiplayer),
@@ -625,6 +630,7 @@ export function ConversationSidebar({
   const filtering = computeIsFiltering({
     labels: filterLabels,
     query: sidebarQuery,
+    needsApproval: filterNeedsApproval,
   });
   const searching = sidebarQuery.trim().length > 0;
   // Unified-search derivations: project names matching the query, and
@@ -641,12 +647,26 @@ export function ConversationSidebar({
   // person's own in filteredConversations. A hidden or folded section never
   // hides a result (docs/SIDEBAR-SEARCH.md).
   const teamMatches = useMemo(
-    () => (searching ? teamSharedConversations.filter((c) => matchesSearch(tokens, c.title, c.user_email)) : []),
-    [searching, teamSharedConversations, tokens],
+    () =>
+      searching
+        ? teamSharedConversations.filter(
+            (c) =>
+              (!filterNeedsApproval || (c.pending_approval_count ?? 0) > 0) &&
+              matchesSearch(tokens, c.title, c.user_email),
+          )
+        : [],
+    [searching, teamSharedConversations, tokens, filterNeedsApproval],
   );
   const archivedMatches = useMemo(
-    () => (searching ? filterConversations(archivedConversations, { labels: filterLabels, query: trimmedQuery }) : []),
-    [searching, archivedConversations, filterLabels, trimmedQuery],
+    () =>
+      searching
+        ? filterConversations(archivedConversations, {
+            labels: filterLabels,
+            query: trimmedQuery,
+            needsApproval: filterNeedsApproval,
+          })
+        : [],
+    [searching, archivedConversations, filterLabels, trimmedQuery, filterNeedsApproval],
   );
   const canCustomize = useCanCustomize();
   const showSection = (id: SectionId) =>
@@ -700,9 +720,13 @@ export function ConversationSidebar({
 
   const toggleLabelFilter = (name: string) =>
     setFilterLabels((ls) => (ls.includes(name) ? ls.filter((l) => l !== name) : [...ls, name]));
+  const toggleNeedsApprovalFilter = setFilterNeedsApproval
+    ? () => setFilterNeedsApproval((v) => !v)
+    : undefined;
   const clearFilters = () => {
     setFilterLabels([]);
     setSidebarQuery("");
+    setFilterNeedsApproval?.(false);
   };
 
   const commitRename = (id: string, title: string) => {
@@ -1247,10 +1271,51 @@ export function ConversationSidebar({
 
   // ── Chats ─────────────────────────────────────────────────────────────────
   const hasTemporary = conversations.some(isTemporary);
+  const needsApprovalChats = useMemo(() => {
+    const ownIds = new Set(conversations.map((c) => c.id));
+    const teamPending = teamSharedConversations.filter(
+      (c) => !ownIds.has(c.id) && (c.pending_approval_count ?? 0) > 0,
+    );
+    return [
+      ...conversations.filter((c) => (c.pending_approval_count ?? 0) > 0),
+      ...teamPending,
+    ];
+  }, [conversations, teamSharedConversations]);
+  const needsApprovalCount = needsApprovalChats.length;
+  const filteredWithMultiplayerApprovals = useMemo(() => {
+    if (!filterNeedsApproval) return filteredConversations;
+    const ownIds = new Set(filteredConversations.map((c) => c.id));
+    const extra = filterConversations(
+      teamSharedConversations.filter((c) => !ownIds.has(c.id)),
+      { labels: filterLabels, query: sidebarQuery, needsApproval: true },
+    );
+    return extra.length > 0 ? [...filteredConversations, ...extra] : filteredConversations;
+  }, [filterNeedsApproval, filteredConversations, teamSharedConversations, filterLabels, sidebarQuery]);
+  const showNeedsApprovalChip = Boolean(toggleNeedsApprovalFilter) && (needsApprovalCount > 0 || filterNeedsApproval);
   const labelFilterChips =
-    filterLabels.length > 0 ? (
+    filterLabels.length > 0 || showNeedsApprovalChip ? (
       <div className="mb-1 mt-0.5 flex items-center gap-1.5 px-1.5 motion-safe:animate-[filter-in_var(--motion-fast)_ease_both]">
         <div className="flex min-w-0 flex-1 flex-wrap gap-1.5">
+          {showNeedsApprovalChip ? (
+            <button
+              type="button"
+              aria-pressed={filterNeedsApproval}
+              data-testid="filter-needs-approval-chip"
+              onClick={toggleNeedsApprovalFilter}
+              className={[
+                "inline-flex items-center gap-1.5 rounded-[var(--radius-pill)] border py-0.5 px-2 text-[0.78rem] transition focus-visible:outline-none focus-visible:shadow-[var(--focus-ring)]",
+                filterNeedsApproval
+                  ? "border-[var(--color-warning-text)] bg-[color-mix(in_srgb,var(--color-warning-text)_14%,transparent)] font-medium text-[var(--color-text-primary)]"
+                  : "border-[var(--color-border)] bg-[var(--color-overlay-soft)] text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]",
+              ].join(" ")}
+            >
+              <span className="inline-block size-1.5 rounded-full bg-[var(--color-warning-text)]" aria-hidden="true" />
+              <span>{tr("Needs approval")}</span>
+              {needsApprovalCount > 0 ? (
+                <span className="tabular-nums text-[var(--color-warning-text)]">{needsApprovalCount}</span>
+              ) : null}
+            </button>
+          ) : null}
           {filterLabels.map((l) => (
             <span
               key={l}
@@ -1268,13 +1333,15 @@ export function ConversationSidebar({
             </span>
           ))}
         </div>
-        <button
-          type="button"
-          className="shrink-0 rounded px-1.5 py-0.5 text-[0.78rem] text-[var(--color-text-muted)] transition hover:text-[var(--color-text-primary)]"
-          onClick={clearFilters}
-        >
-          {tr("Clear")}
-        </button>
+        {filterLabels.length > 0 || filterNeedsApproval ? (
+          <button
+            type="button"
+            className="shrink-0 rounded px-1.5 py-0.5 text-[0.78rem] text-[var(--color-text-muted)] transition hover:text-[var(--color-text-primary)]"
+            onClick={clearFilters}
+          >
+            {tr("Clear")}
+          </button>
+        ) : null}
       </div>
     ) : null;
   const chatsSection = chatsSec.hidden ? null : (
@@ -1291,6 +1358,9 @@ export function ConversationSidebar({
             labels={labelSummaries}
             filterLabels={filterLabels}
             onToggleLabel={toggleLabelFilter}
+            filterNeedsApproval={filterNeedsApproval}
+            onToggleNeedsApproval={toggleNeedsApprovalFilter}
+            needsApprovalCount={needsApprovalCount}
             onSelect={!readOnly && recentOwn.length + pinnedChats.length > 0 ? () => onEnterSelectMode() : undefined}
             onDeleteTemporary={!readOnly && hasTemporary ? () => setConfirmBulkDelete(true) : undefined}
             ttlDays={retention.ttlDays}
@@ -1301,14 +1371,17 @@ export function ConversationSidebar({
         <>
           {labelFilterChips}
           {filtering ? (
-            // A label filter alone: the person's own chats carrying it,
-            // wherever they live.
-            filteredConversations.length === 0 ? (
+            // Filtered list: matching own chats (plus Multiplayer chats when
+            // filtering for pending approvals), wherever they live.
+            filteredWithMultiplayerApprovals.length === 0 ? (
               <p className="m-0 px-2.5 py-1.5 text-[0.82rem] text-[var(--color-text-muted)]">
                 {tr("Nothing matches this filter.")}
               </p>
             ) : (
-              filteredConversations.map(renderRow)
+              filteredWithMultiplayerApprovals.map((c) => {
+                const isOwn = conversations.some((own) => own.id === c.id);
+                return isOwn ? renderRow(c) : renderTeamRow(c);
+              })
             )
           ) : (
             <>

@@ -32,6 +32,8 @@ export type OrganizableConversation = {
   // from Pinned and Chats. (Label filters and search still reach it:
   // filters are explicit user actions.)
   project_id?: string;
+  // Number of non-expired pending approval cards waiting on the signed-in user.
+  pending_approval_count?: number;
 };
 
 export type LabelSummary = { name: string; count: number };
@@ -82,13 +84,14 @@ export function deriveLabels(conversations: readonly OrganizableConversation[]):
 export type ConversationFilter = {
   labels?: readonly string[];
   query?: string;
+  needsApproval?: boolean;
 };
 
 // isFiltering reports whether any active filter is set, so callers can switch
 // between the sectioned view (Pinned/Labels/Temporary) and a flat
 // filtered-results view.
 export function isFiltering(filter: ConversationFilter): boolean {
-  return (filter.labels?.length ?? 0) > 0 || (filter.query?.trim().length ?? 0) > 0;
+  return (filter.labels?.length ?? 0) > 0 || (filter.query?.trim().length ?? 0) > 0 || Boolean(filter.needsApproval);
 }
 
 // ── Search matching (the rail's search) ──────────────────────────────────────
@@ -161,7 +164,11 @@ export function filterConversations<T extends OrganizableConversation>(
 ): T[] {
   const tokens = searchTokens(filter.query);
   const labels = filter.labels ?? [];
+  const needsApproval = Boolean(filter.needsApproval);
   return conversations.filter((c) => {
+    if (needsApproval && (c.pending_approval_count ?? 0) <= 0) {
+      return false;
+    }
     if (labels.length > 0) {
       const own = c.labels ?? [];
       if (!labels.every((l) => own.includes(l))) return false;
