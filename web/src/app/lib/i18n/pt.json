@@ -7555,5 +7555,7 @@
   "Turn desktop push notifications on or off for this browser.": "Ative ou desative as notificações de área de trabalho neste navegador.",
   "Users & roles": "Usuários e funções",
   "View your team roster, teammates, and team details.": "Veja a lista de membros da equipe e seus detalhes.",
-  "Workspace default sidebar": "Barra lateral padrão do espaço de trabalho"
+  "Workspace default sidebar": "Barra lateral padrão do espaço de trabalho",
+  "Template rendering failed. Check the variable names and syntax.": "Falha ao processar o modelo. Verifique os nomes das variáveis e a sintaxe.",
+  "The target MCP tool returned an error. Check the server logs for details.": "A ferramenta MCP de destino retornou um erro. Verifique os logs do servidor para detalhes."
 }

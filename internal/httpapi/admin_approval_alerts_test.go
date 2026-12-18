@@ -1,7 +1,6 @@
 package httpapi
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -165,7 +164,7 @@ func TestAdminApprovalAlerts_CRUDValidationAndLiveDispatch(t *testing.T) {
 		ToolName:       "mcp_pubmatic_update_deal",
 		MCPServer:      "pubmatic",
 	}, "user@x.com", "Q4 deal")
-	s.DrainTurns(context.Background())
+	s.background.wg.Wait()
 
 	calls := broker.snapshot()
 	if len(calls) != 1 {
@@ -187,7 +186,7 @@ func TestAdminApprovalAlerts_CRUDValidationAndLiveDispatch(t *testing.T) {
 		ToolName:       "mcp_pubmatic_update_deal",
 		MCPServer:      "pubmatic",
 	}, "user@x.com", "Q4 deal")
-	s.DrainTurns(context.Background())
+	s.background.wg.Wait()
 	if len(broker.snapshot()) != 1 {
 		t.Fatalf("expected empty admin override to suppress all alerts, got %d calls", len(broker.snapshot()))
 	}
@@ -297,7 +296,7 @@ func TestAdminApprovalAlerts_TestEndpoint(t *testing.T) {
 	if err := json.Unmarshal(fw.Body.Bytes(), &fres); err != nil {
 		t.Fatalf("decode fail: %v", err)
 	}
-	if fres.OK || fres.Code != "call_failed" || !strings.Contains(fres.Detail, "smtp timeout") {
+	if fres.OK || fres.Code != "call_failed" || fres.Detail != "" {
 		t.Fatalf("unexpected fail result: %+v", fres)
 	}
 	_ = time.Second
@@ -339,7 +338,7 @@ func TestUserApprovalAlertPrefs_APIAndDispatchMute(t *testing.T) {
 		ToolName:       "mcp_pubmatic_update_deal",
 		MCPServer:      "pubmatic",
 	}, "user@x.com", "Muted chat")
-	s.DrainTurns(context.Background())
+	s.background.wg.Wait()
 	if len(broker.snapshot()) != 0 {
 		t.Fatalf("expected muted user to receive 0 alerts, got %d", len(broker.snapshot()))
 	}
@@ -352,7 +351,7 @@ func TestUserApprovalAlertPrefs_APIAndDispatchMute(t *testing.T) {
 		ToolName:       "mcp_pubmatic_update_deal",
 		MCPServer:      "pubmatic",
 	}, "boss@x.com", "Boss chat")
-	s.DrainTurns(context.Background())
+	s.background.wg.Wait()
 	if len(broker.snapshot()) != 1 {
 		t.Fatalf("expected unmuted user to receive 1 alert, got %d", len(broker.snapshot()))
 	}

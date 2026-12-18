@@ -940,7 +940,11 @@ function RuleCard({
                   ? tr(
                       "Skipped: the target MCP server is not active or connected for your account.",
                     )
-                  : tr("Test failed: {0}", [testResult.detail ?? tr("unknown error")])}
+                  : testResult.code === "template_error"
+                    ? tr("Template rendering failed. Check the variable names and syntax.")
+                    : testResult.detail
+                      ? tr("Test failed: {0}", [testResult.detail])
+                      : tr("The target MCP tool returned an error. Check the server logs for details.")}
           </NoticeBanner>
         </div>
       ) : null}

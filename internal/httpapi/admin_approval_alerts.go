@@ -24,6 +24,8 @@ import (
 
 	"github.com/ElcanoTek/fleet/internal/agentcore"
 	"github.com/ElcanoTek/fleet/internal/clientconfig"
+	"github.com/ElcanoTek/fleet/internal/logging"
+	"github.com/ElcanoTek/fleet/internal/safe"
 	"github.com/ElcanoTek/fleet/internal/store"
 )
 
@@ -181,10 +183,12 @@ func (s *Server) handleAdminApprovalAlertsTest(w http.ResponseWriter, r *http.Re
 	alertCtx := s.syntheticApprovalAlertContext(caller)
 	renderedArgs, err := renderApprovalAlertArgs(rule.Args, alertCtx)
 	if err != nil {
+		logging.From(r.Context()).Warn("approval alert test: template render failed",
+			"rule", safe.LogSafe(rule.Name),
+			"err", safe.LogSafe(err.Error()))
 		writeJSON(w, r, adminApprovalAlertTestResponse{
-			OK:     false,
-			Code:   "template_error",
-			Detail: err.Error(),
+			OK:   false,
+			Code: "template_error",
 		})
 		return
 	}
@@ -196,11 +200,15 @@ func (s *Server) handleAdminApprovalAlertsTest(w http.ResponseWriter, r *http.Re
 	sent, skipped, callErr := s.sendApprovalAlertViaMCP(ruleCtx, rule, caller, renderedArgs, egress)
 	latencyMS := time.Since(start).Milliseconds()
 	if callErr != nil {
+		logging.From(r.Context()).Warn("approval alert test: MCP call failed",
+			"rule", safe.LogSafe(rule.Name),
+			"server", safe.LogSafe(rule.Server),
+			"tool", safe.LogSafe(rule.Tool),
+			"err", safe.LogSafe(agentcore.RedactSecrets(callErr.Error())))
 		writeJSON(w, r, adminApprovalAlertTestResponse{
 			OK:        false,
 			LatencyMS: latencyMS,
 			Code:      "call_failed",
-			Detail:    agentcore.RedactSecrets(callErr.Error()),
 		})
 		return
 	}
