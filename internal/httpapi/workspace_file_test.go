@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"encoding/json"
+	"io/fs"
 	"net/http"
 	"net/url"
 	"os"
@@ -9,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ElcanoTek/fleet/internal/config"
 	"github.com/ElcanoTek/fleet/internal/store"
 )
 
@@ -313,5 +315,96 @@ func TestWorkspaceFile_AfterTransfer(t *testing.T) {
 	}
 	if w = do(t, h, http.MethodGet, path, nil, "owner@example.com"); w.Code != http.StatusNotFound {
 		t.Errorf("previous owner GET = %d, want 404", w.Code)
+	}
+}
+
+// A conversation's private stash is opened as a directory every swap step
+// works inside (openConversationStash): an id that is not one local name is
+// refused before anything is made, a name inside the stash that leads out of
+// it (`..`, an absolute path) is refused, and nothing is created outside the
+// stash. A stash that was never made opens as nil: nothing to recover.
+func TestPrivateStashRefusesNamesOutsideIt(t *testing.T) {
+	t.Parallel()
+	attach := t.TempDir()
+	s := &Server{cfg: &config.Config{EmailAttachmentDir: attach}}
+	escaped := filepath.Join(attach, "escaped")
+
+	if stash, err := s.openConversationStash("conv-1", false); err != nil || stash != nil {
+		t.Fatalf("a stash never made: %v %v, want nil and no error", stash, err)
+	}
+	for _, id := range []string{"", "..", "../escaped", escaped, "a/b", `a\b`} {
+		for _, create := range []bool{false, true} {
+			if stash, err := s.openConversationStash(id, create); err == nil {
+				if stash != nil {
+					_ = stash.Close()
+				}
+				t.Errorf("conversation id %q (create %v) was accepted", id, create)
+			}
+		}
+	}
+
+	stash, err := s.openConversationStash("conv-1", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stash.Close()
+	for _, name := range []string{"../escaped", "../../escaped", filepath.Join("participants", "..", "..", "escaped"), escaped} {
+		if r, err := openStashDir(stash, name); err == nil {
+			_ = r.Close()
+			t.Errorf("openStashDir(%q) was accepted", name)
+		}
+		if r, err := openStashDirIfPresent(stash, name); err == nil {
+			if r != nil {
+				_ = r.Close()
+			}
+			t.Errorf("openStashDirIfPresent(%q) = %v, want an error", name, r)
+		}
+	}
+
+	var made []string
+	if err := filepath.WalkDir(attach, func(p string, _ fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, _ := filepath.Rel(attach, p)
+		made = append(made, filepath.ToSlash(rel))
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{".", store.AttachmentPrivateStashDir, store.AttachmentPrivateStashDir + "/conv-1"}
+	if strings.Join(made, " ") != strings.Join(want, " ") {
+		t.Fatalf("made %q, want only %q", made, want)
+	}
+}
+
+// Every swap step works inside the opened stash, so an owner/ there that is a
+// symbolic link to a directory outside the stash is not followed: the files
+// it points at are neither moved into the conversation directory nor changed,
+// and the rollback reports that it could not finish.
+func TestPrivateStashDoesNotFollowALinkOutOfIt(t *testing.T) {
+	t.Parallel()
+	stashDir := t.TempDir()
+	outside := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(outside, uploadsDir, "u1"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(outside, uploadsDir, "u1", "f.txt"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(stashDir, "owner")); err != nil {
+		t.Fatal(err)
+	}
+	wsDir := t.TempDir()
+	before := linkTreeSnapshot(t, outside)
+
+	if err := rollbackOwnerStash(openTestStash(t, wsDir), openTestStash(t, stashDir)); err == nil {
+		t.Error("the rollback reported success through a link out of the stash")
+	}
+	if after := linkTreeSnapshot(t, outside); after != before {
+		t.Fatalf("the rollback changed the directory the link points at:\nbefore\n%s\nafter\n%s", before, after)
+	}
+	if _, err := os.Lstat(filepath.Join(wsDir, uploadsDir)); !os.IsNotExist(err) {
+		t.Fatalf("files from outside the stash reached the conversation directory: %v", err)
 	}
 }

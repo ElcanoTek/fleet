@@ -934,7 +934,7 @@ func TestParticipantSwapOfAGoneAccountWritesNoStash(t *testing.T) {
 	if err := os.MkdirAll(stash, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := writeStashMarker(stash, "active-participant", "gone@x.com"); err != nil {
+	if err := os.WriteFile(filepath.Join(stash, "active-participant"), []byte("gone@x.com"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.recoverWorkspaceForTransfer("conv-interrupted"); err != nil {
