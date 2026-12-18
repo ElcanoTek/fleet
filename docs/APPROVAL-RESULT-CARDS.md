@@ -197,7 +197,9 @@ its call runs, so it has no result yet:
   reading of it (`agentcore.ActionOutcome`, `classifyActionResult`: the
   reading `recordToolResult` accounts the call by). A provider may reuse a
   call id from one step to the next, so a record is named by all three, by
-  the gates and by the stager alike: a result settles the record of its own
+  the gates and by the stager alike, the input being the one the model wrote
+  (an Autonomous email receipt stores its arguments with `content_file`
+  inlined, but is tracked by the call's own): a result settles the record of its own
   call and no other, even when another recorded call has the same tool and
   input. Two records under one name are the same call repeated whole, and
   settle oldest first.

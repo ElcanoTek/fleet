@@ -753,7 +753,13 @@ func (a *approvalStager) LiveApprovalModeNotice(_ context.Context) string {
 	}
 }
 
-func (a *approvalStager) recordAutonomousAction(toolName, toolCallID, rawInput string) error {
+// recordAutonomousAction writes an Autonomous receipt for a call: a row
+// resolved approved, saying it ran without asking. rawInput is the input the
+// row stores and summarizes (an email's materialized, with content_file
+// inlined and attachment paths made absolute); callInput is the input the
+// model wrote, which the call's result and refusal come back with, so the
+// receipt is tracked by it (trackRecord).
+func (a *approvalStager) recordAutonomousAction(toolName, toolCallID, callInput, rawInput string) error {
 	if a.store == nil {
 		return errors.New("approval store is not configured")
 	}
@@ -780,8 +786,9 @@ func (a *approvalStager) recordAutonomousAction(toolName, toolCallID, rawInput s
 		a.abandonRecord(toolName, approval.ID, err)
 		return err
 	}
-	// Settled like a notify-mode record (RecordAction).
-	a.trackRecord(recordKey{toolCallID: toolCallID, tool: toolName, rawInput: rawInput}, approval.ID)
+	// Settled like a notify-mode record (RecordAction), by the call's own
+	// input: the one its result and refusal name it by.
+	a.trackRecord(recordKey{toolCallID: toolCallID, tool: toolName, rawInput: callInput}, approval.ID)
 	payload := withApprovalCard(map[string]any{
 		"approval_id": approval.ID,
 		"tool":        toolName,
@@ -1136,7 +1143,11 @@ func (a *approvalStager) logAutonomousRecordFailure(msg, toolName string, err er
 	log.Warn(msg, "tool", safe.LogSafe(toolName), "conv_id", safe.LogSafe(a.conversationID), "err", err)
 }
 
-func (a *approvalStager) tryPreResolveAfterMaterialize(toolName, toolCallID, rawInput string) (string, bool) {
+// tryPreResolveAfterMaterialize lets a call through without a card where the
+// conversation's mode allows it. rawInput is the input after materializing
+// (an email's file arguments inlined); callInput is the call's own, which an
+// Autonomous receipt is tracked by (recordAutonomousAction).
+func (a *approvalStager) tryPreResolveAfterMaterialize(toolName, toolCallID, callInput, rawInput string) (string, bool) {
 	if handlerOnlyApproval(toolName) {
 		return "", false
 	}
@@ -1154,7 +1165,7 @@ func (a *approvalStager) tryPreResolveAfterMaterialize(toolName, toolCallID, raw
 			return "", false
 		}
 		if a.isAutonomous() {
-			if err := a.recordAutonomousAction(toolName, toolCallID, rawInput); err != nil {
+			if err := a.recordAutonomousAction(toolName, toolCallID, callInput, rawInput); err != nil {
 				a.logAutonomousRecordFailure("autonomous-mode email record failed; falling back to a blocking approval card", toolName, err)
 				return "", false
 			}
@@ -1207,7 +1218,7 @@ func (a *approvalStager) tryPreResolveAfterMaterialize(toolName, toolCallID, raw
 		!agentcore.AutonomousBlocked(toolName) &&
 		!agentcore.IsAutonomousHardBlocked(toolName, rawInput) &&
 		!a.isDynamicRemoteServerTool(toolName) {
-		if err := a.recordAutonomousAction(toolName, toolCallID, rawInput); err != nil {
+		if err := a.recordAutonomousAction(toolName, toolCallID, callInput, rawInput); err != nil {
 			a.logAutonomousRecordFailure("autonomous-mode record failed; falling back to a blocking approval card", toolName, err)
 			return "", false
 		}
@@ -1361,6 +1372,10 @@ func (a *approvalStager) stage(toolName, toolCallID, rawInput string, critical b
 	if sentinel, ok := a.tryAutoApproveInTest(toolName); ok {
 		return sentinel, nil
 	}
+	// The input the model wrote: the call's result and refusal come back with
+	// it, so an Autonomous receipt is tracked by it, whatever is rewritten
+	// below for the card and the row.
+	callInput := rawInput
 	// An email is materialized and checked before anything decides it: the
 	// user's session deny or approve, and the self-addressed owner email
 	// below. Each then reads the body and attachment paths the card would
@@ -1384,7 +1399,7 @@ func (a *approvalStager) stage(toolName, toolCallID, rawInput string, critical b
 	if sentinel, ok := a.tryPreResolveSession(toolName, rawInput); ok {
 		return sentinel, nil
 	}
-	if sentinel, ok := a.tryPreResolveAfterMaterialize(toolName, toolCallID, rawInput); ok {
+	if sentinel, ok := a.tryPreResolveAfterMaterialize(toolName, toolCallID, callInput, rawInput); ok {
 		return sentinel, nil
 	}
 

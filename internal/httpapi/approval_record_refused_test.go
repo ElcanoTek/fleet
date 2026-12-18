@@ -4,10 +4,15 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/ElcanoTek/fleet/internal/agentcore"
 	"github.com/ElcanoTek/fleet/internal/store"
+	"github.com/ElcanoTek/fleet/internal/tools"
 )
 
 // refusedRecordStore is a recordStageStore that keeps each refusal written
@@ -344,7 +349,7 @@ func TestARecordThatCouldNotBeWrittenLeavesNoPendingCard(t *testing.T) {
 				})
 				a.convApprovalMode = store.ConversationApprovalAutonomous
 				a.liveApprovalMode = func(context.Context) string { return store.ConversationApprovalAutonomous }
-				return a.recordAutonomousAction("mcp_deals_execute_plan", "call-1", `{"plan_id":"p1"}`)
+				return a.recordAutonomousAction("mcp_deals_execute_plan", "call-1", `{"plan_id":"p1"}`, `{"plan_id":"p1"}`)
 			}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -436,7 +441,7 @@ func TestARecordThatCouldNotBeWrittenReadsAsNotRun(t *testing.T) {
 				failing.stop = stop
 			}
 			a.store = failing
-			if err := a.recordAutonomousAction("mcp_deals_execute_plan", "call-1", `{"plan_id":"p1"}`); err == nil {
+			if err := a.recordAutonomousAction("mcp_deals_execute_plan", "call-1", `{"plan_id":"p1"}`, `{"plan_id":"p1"}`); err == nil {
 				t.Fatal("the record was reported written")
 			}
 			rows, err := s.store.ListResolvedApprovals(ctx, user, a.conversationID)
@@ -475,5 +480,69 @@ func TestRecordsOfOneCallSettleInOrder(t *testing.T) {
 	}
 	if got := a.takeRecord(other); got != "ap-other" || len(a.recordIDs) != 0 {
 		t.Fatalf("takeRecord(other) = %q, records left %v", got, a.recordIDs)
+	}
+}
+
+// An Autonomous self-addressed email whose body and attachments are named by
+// file is stored materialized (content_file inlined, attachment paths made
+// absolute), but its call's result and refusal come back with the input the
+// model wrote. The receipt is settled by that input: a send that failed, had
+// an unknown outcome, or was refused before it ran does not stay "sent".
+func TestAnAutonomousEmailReceiptIsSettledByTheCallsOwnInput(t *testing.T) {
+	t.Setenv("FLEET_WORKSPACE_ROOT", t.TempDir())
+	const convID = "conv_email_receipt_input"
+	convDir := tools.WorkspaceDirForConversation(convID)
+	if err := os.MkdirAll(convDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(convDir) })
+	if err := os.WriteFile(filepath.Join(convDir, "digest.html"), []byte("<p>Daily owner digest</p>"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(convDir, "report.csv"), []byte("deal,spend\nd1,100\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	const tool = "mcp_ses_outbound_send_email"
+	const input = `{"to":["alice@example.com"],"subject":"Morning Digest","content_file":"digest.html",` +
+		`"attachments":[{"filename":"report.csv","path":"report.csv"}]}`
+	for _, tc := range []struct {
+		name   string
+		settle func(a *approvalStager)
+		check  func(st *refusedRecordStore) bool
+	}{
+		{"failed", func(a *approvalStager) {
+			a.RecordActionResult(tool, "call_self", input, `{"status_code":400}`, agentcore.ActionFailed)
+		}, func(st *refusedRecordStore) bool { return slices.Equal(st.failed, []string{"ap-new"}) }},
+		{"outcome unknown", func(a *approvalStager) {
+			a.RecordActionResult(tool, "call_self", input, `{"status_code":503}`, agentcore.ActionOutcomeUnknown)
+		}, func(st *refusedRecordStore) bool { return slices.Equal(st.unknown, []string{"ap-new"}) }},
+		{"refused before it ran", func(a *approvalStager) {
+			a.RecordActionRefused(tool, "call_self", input, agentcore.NotRunRefusal, true)
+		}, func(st *refusedRecordStore) bool { return st.refused["ap-new"] == agentcore.NotRunRefusal }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := &refusedRecordStore{}
+			a := &approvalStager{
+				ctx:              context.Background(),
+				store:            st,
+				conversationID:   convID,
+				userEmail:        "alice@example.com",
+				sink:             &eventSink{},
+				convApprovalMode: store.ConversationApprovalAutonomous,
+				liveApprovalMode: func(context.Context) string { return store.ConversationApprovalAutonomous },
+			}
+			got, err := a.Stage(tool, "call_self", input)
+			if err != nil || got != agentcore.RecordedSentinel {
+				t.Fatalf("Stage = (%q, %v), want RecordedSentinel", got, err)
+			}
+			// The row holds the materialized arguments, not the call's own.
+			if st.created == nil || st.created.ArgsJSON == input || !strings.Contains(st.created.ArgsJSON, "Daily owner digest") {
+				t.Fatalf("stored args = %v, want the materialized email", st.created)
+			}
+			tc.settle(a)
+			if !tc.check(st) {
+				t.Fatalf("receipt not settled: failed=%v unknown=%v refused=%v", st.failed, st.unknown, st.refused)
+			}
+		})
 	}
 }
