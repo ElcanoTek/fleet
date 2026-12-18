@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/google/uuid"
@@ -12,6 +13,7 @@ import (
 	"github.com/ElcanoTek/fleet/internal/agentcore"
 
 	"github.com/ElcanoTek/fleet/internal/config"
+	"github.com/ElcanoTek/fleet/internal/rmtree/rmtreetest"
 	"github.com/ElcanoTek/fleet/internal/sched/models"
 )
 
@@ -113,6 +115,46 @@ func TestStageTaskInputsFailureKeepsNoPartialSnapshot(t *testing.T) {
 	}
 	if names := dirNames(t, runDir); len(names) != 0 {
 		t.Fatalf("failed staging left %v behind", names)
+	}
+}
+
+// TestStageTaskInputsReplacesWhatTheSandboxMadeReadOnly: a previous attempt's
+// sandbox can leave inputs/ (and a stage dir a crash left) with read-only and
+// unsearchable directories in it. The retry still replaces them — with or
+// without attachments of its own — instead of failing to remove the old
+// snapshot, and nothing a link in them led to is touched.
+func TestStageTaskInputsReplacesWhatTheSandboxMadeReadOnly(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		task *models.Task
+		want []string
+	}{
+		{"with attachments", &models.Task{Files: []string{"d_1.csv"}, FileNames: []string{"d.csv"}}, []string{"inputs"}},
+		{"without attachments", &models.Task{}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dataDir := t.TempDir()
+			writeUpload(t, dataDir, "d_1.csv", "v1")
+			r := &Runner{cfg: &config.Config{DataDir: dataDir}}
+			runDir, run := openRunRoot(t)
+			dirs := []string{filepath.Join(runDir, "inputs", "unpacked"), filepath.Join(runDir, inputsStagePrefix+"crashed")}
+			checks := make([]func(testing.TB), 0, len(dirs))
+			for _, dir := range dirs {
+				if err := os.MkdirAll(dir, 0o750); err != nil {
+					t.Fatal(err)
+				}
+				checks = append(checks, rmtreetest.Hostile(t, dir))
+			}
+			if err := r.stageTaskInputs(tc.task, run); err != nil {
+				t.Fatalf("re-stage: %v", err)
+			}
+			for _, check := range checks {
+				check(t)
+			}
+			if names := dirNames(t, runDir); !slices.Equal(names, tc.want) {
+				t.Fatalf("run dir holds %v, want %v", names, tc.want)
+			}
+		})
 	}
 }
 

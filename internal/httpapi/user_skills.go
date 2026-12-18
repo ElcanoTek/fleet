@@ -10,6 +10,7 @@ import (
 
 	"github.com/ElcanoTek/fleet/internal/agent"
 	"github.com/ElcanoTek/fleet/internal/pgtext"
+	"github.com/ElcanoTek/fleet/internal/rmtree"
 	"github.com/ElcanoTek/fleet/internal/store"
 	"github.com/ElcanoTek/fleet/internal/tools"
 )
@@ -297,11 +298,12 @@ func (s *Server) materializeUserSkills(ctx context.Context, user, conversationID
 	}
 	// Remove stale materializations (renamed/disabled/deleted skills). The
 	// names come from listing the opened user-skills/ root itself, and each
-	// removal goes through it, so no entry can reach outside it.
+	// removal goes through it, so no entry can reach outside it. A skill
+	// directory the sandbox made read-only goes too (rmtree.RemoveAll).
 	if dirs, err := fs.ReadDir(root.FS(), "."); err == nil {
 		for _, d := range dirs {
 			if !want[d.Name()] {
-				_ = root.RemoveAll(d.Name())
+				_ = rmtree.RemoveAll(root, d.Name())
 			}
 		}
 	}

@@ -195,7 +195,25 @@ advises on each demoted split admin, unknown role and duplicate username in it.
     keys marked as acting as no one;
   - on disk, under `EMAIL_ATTACHMENT_DIR`: its uploads and its private
     workspace files in multiplayer chats. Its chats' workspace directories are
-    reaped by the orphan-workspace sweep. Its uploads go even where a kept
+    reaped by the orphan-workspace sweep. A private workspace tree holds what
+    the sandbox wrote into the chat's workspace, with the modes the sandbox
+    gave it, so a directory in it can be read-only or unsearchable (`chmod -R
+    a-w`, an archive unpacked with read-only modes). Such a directory does not
+    keep the account's files: each tree is removed through `rmtree.RemoveAll`.
+    When a plain removal fails, every directory in the tree that lacks owner
+    read, write or search gets them, each through its parent's directory
+    opened without following a link, and the removal is tried again; nothing
+    a symbolic link in the tree points at is changed or removed. The same
+    removal serves the maintenance pass's retries below and every other
+    sweep of a tree a sandbox wrote. A tree that still cannot be removed
+    (an I/O error, a directory the server's user may not change) is
+    reported, never dropped: the web route answers 200 with a warning
+    (`removing the account's private workspace files failed: <reason>; the
+    server's hourly maintenance pass tries again`, or the same for its
+    uploads), the server logs it, the CLI prints it, and the tree stays
+    under its `.removing-<digest>-…` name, which the hourly maintenance pass
+    removes once it is an hour old, logging each failure until it succeeds.
+    Its uploads go even where a kept
     chat still refers to them (the references the hourly cleanup keeps
     uploads by, `chat.message_uploads`, see
     [UPLOADS-AND-STORAGE.md](UPLOADS-AND-STORAGE.md)): its own chats go with

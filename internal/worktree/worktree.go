@@ -48,6 +48,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/ElcanoTek/fleet/internal/config/envreg"
+	"github.com/ElcanoTek/fleet/internal/rmtree"
 	"github.com/ElcanoTek/fleet/internal/tools"
 )
 
@@ -1033,6 +1034,11 @@ func closeRoots(roots ...*os.Root) {
 	}
 }
 
+// removeTree removes a checkout or a record, and everything in it, through
+// its parent's Root (rmtree.RemoveAll: what the run's sandbox made read-only
+// goes too, and no link is followed); a test makes it fail.
+var removeTree = rmtree.RemoveAll
+
 // ErrLocked is returned (wrapped) by RemoveWorktree for a worktree whose
 // proven record is locked.
 var ErrLocked = errors.New("worktree is locked")
@@ -1047,10 +1053,12 @@ var ErrRecordNotRemoved = errors.New("worktree record not removed")
 // deleted through a Root on .fleet-worktrees and the record through a Root on
 // .git/worktrees, both opened without following a symlink at any level. A
 // locked worktree is refused (ErrLocked), as `git worktree remove --force`
-// refuses it, and nothing is removed. The record goes only once the
-// checkout is fully gone: a checkout that cannot be removed completely (a
-// directory inside it this process cannot search) keeps its record, and the
-// error says so; only a failure to remove the record after the checkout is
+// refuses it, and nothing is removed. The checkout and the record are
+// removed through removeTree: a directory the run's sandbox made read-only or
+// unsearchable in either goes too. The record goes only once the checkout is
+// fully gone: a checkout that cannot be removed completely (a directory
+// inside it this process may not change) keeps its record, and the error
+// says so; only a failure to remove the record after the checkout is
 // gone is ErrRecordNotRemoved.
 // The checkout is removed only once its record has been read
 // (checkoutLock): a repository that is present but fails its check, or a
@@ -1084,11 +1092,11 @@ func RemoveWorktree(ctx context.Context, root, name string) error {
 	if r.admin != nil {
 		rec, known = fleetRecords(r.admin, r.sub, root).live[name]
 	}
-	if err := r.sub.RemoveAll(name); err != nil {
+	if err := removeTree(r.sub, name); err != nil {
 		return fmt.Errorf("worktree remove: %s was not fully removed, its record is kept: %w", path, err)
 	}
 	if known {
-		if err := r.admin.RemoveAll(rec.id); err != nil {
+		if err := removeTree(r.admin, rec.id); err != nil {
 			return fmt.Errorf("worktree remove: record %s: %w: %w", rec.id, ErrRecordNotRemoved, err)
 		}
 	}
@@ -1176,9 +1184,9 @@ func CreateWorktree(ctx context.Context, root, name, branch string) (recordDir s
 			return
 		}
 		if madeCheckout {
-			err = errors.Join(err, sub.RemoveAll(name))
+			err = errors.Join(err, removeTree(sub, name))
 		}
-		err = errors.Join(err, admin.RemoveAll(name))
+		err = errors.Join(err, removeTree(admin, name))
 	}()
 	record, err := tools.OpenSubdirNoFollow(admin, name)
 	if err != nil {
@@ -1243,10 +1251,10 @@ func validBranch(branch string) error {
 
 // RemoveRecord removes the record .git/worktrees/<id> a run's own setup
 // created, whatever is inside it now (the run's sandbox could write it), by a
-// no-follow RemoveAll through a Root on .git/worktrees. It needs no proof:
-// the caller is the code that created the record and knows its id. Like
-// every other action on the repository, it runs only while root's .git is
-// the one recorded at startup (RepoPin.Check).
+// no-follow removal through a Root on .git/worktrees (removeTree). It needs
+// no proof: the caller is the code that created the record and knows its id.
+// Like every other action on the repository, it runs only while root's .git
+// is the one recorded at startup (RepoPin.Check).
 func RemoveRecord(ctx context.Context, root, id string) error {
 	if id == "" || id != filepath.Base(id) || id == "." || id == ".." {
 		return fmt.Errorf("worktree record: %q is not a record name", id)
@@ -1262,7 +1270,7 @@ func RemoveRecord(ctx context.Context, root, id string) error {
 		return err
 	}
 	defer admin.Close()
-	return admin.RemoveAll(id)
+	return removeTree(admin, id)
 }
 
 // Entry is one per-run worktree as `fleet worktree list` shows it.
@@ -1466,7 +1474,7 @@ func PruneStale(ctx context.Context, root string, olderThan time.Duration, dryRu
 			res.Removed = append(res.Removed, path)
 			continue
 		}
-		if rmErr := sub.RemoveAll(e.Name()); rmErr != nil {
+		if rmErr := removeTree(sub, e.Name()); rmErr != nil {
 			res.Warnings = append(res.Warnings, fmt.Sprintf("remove %s: %v", path, rmErr))
 			continue
 		}
@@ -1484,7 +1492,7 @@ func PruneStale(ctx context.Context, root string, olderThan time.Duration, dryRu
 // pruneRecords removes the given records from .git/worktrees.
 func pruneRecords(admin *os.Root, ids []string, res *Result) {
 	for _, id := range ids {
-		if err := admin.RemoveAll(id); err != nil {
+		if err := removeTree(admin, id); err != nil {
 			res.Warnings = append(res.Warnings, fmt.Sprintf("remove worktree record %s: %v", id, err))
 		}
 	}

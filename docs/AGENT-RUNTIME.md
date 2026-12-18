@@ -2105,8 +2105,10 @@ older one is named in the run's error. The run's cleanup deletes the branch
 only when this checkout created it, and removes the record and branch only
 after the checkout is fully gone: a worktree the run locked
 (`git worktree lock`), or whose checkout cannot be removed completely,
-keeps its record and branch. A `base_branch`
-of `HEAD`, `@` or a pseudo-ref such as `FETCH_HEAD` means the repository's. Listing, removing and reclaiming
+keeps its record and branch. A directory the run made read-only or
+unsearchable in the checkout or its record does not stop the removal
+(`rmtree.RemoveAll`); one the server's user may not change does. A
+`base_branch` of `HEAD`, `@` or a pseudo-ref such as `FETCH_HEAD` means the repository's. Listing, removing and reclaiming
 worktrees and deleting the run's branch also run no git: `internal/worktree`
 deletes the checkout, its record (by the id the run's setup gave it, or, in
 the sweep, only when the checkout and the record name each other) and the

@@ -16,6 +16,7 @@ import (
 	"github.com/ElcanoTek/fleet/internal/identity"
 	"github.com/ElcanoTek/fleet/internal/logging"
 	"github.com/ElcanoTek/fleet/internal/reclaim"
+	"github.com/ElcanoTek/fleet/internal/rmtree"
 	"github.com/ElcanoTek/fleet/internal/safe"
 	"github.com/ElcanoTek/fleet/internal/store"
 )
@@ -551,7 +552,7 @@ func (s *Server) removeOrphanParticipantStashes(ctx context.Context, stashes []p
 			if info, err := os.Lstat(path); err != nil || !reclaim.Settled(info, time.Now()) {
 				continue
 			}
-			if err := os.RemoveAll(path); err != nil {
+			if err := rmtree.RemoveAllPath(path); err != nil {
 				logging.From(ctx).Error("maintenance: removing a set-aside private workspace tree failed", "err", err)
 			}
 			continue

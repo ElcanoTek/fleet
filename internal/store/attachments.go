@@ -14,6 +14,7 @@ import (
 	"github.com/ElcanoTek/fleet/internal/accountdelete"
 	"github.com/ElcanoTek/fleet/internal/agent"
 	"github.com/ElcanoTek/fleet/internal/plural"
+	"github.com/ElcanoTek/fleet/internal/rmtree"
 )
 
 // SweepAttachments deletes regular files under dir whose mtime is older
@@ -288,79 +289,31 @@ func (s *Store) SweepOrphanWorkspaces(ctx context.Context, root string) (int, er
 				if alive, err := s.conversationExists(ctx, e.Name()); err != nil || alive {
 					continue
 				}
-				_ = removeWorkspaceTree(siblingStash, e.Name())
+				if err := removeWorkspaceTree(siblingStash, e.Name()); err != nil {
+					errs = append(errs, fmt.Errorf("remove orphan private workspace stash %s: %w", e.Name(), err))
+				}
 			}
 		}
 	}
 	return removed, errors.Join(errs...)
 }
 
-// removeWorkspaceTree deletes root/name. A plain RemoveAll fails on any
-// directory the agent left without owner rwx — `chmod -R a-w`, `chmod 000 .`,
-// an archive that unpacked read-only modes — because unlinking an entry needs
-// write permission on its PARENT and listing one needs read. On that failure
-// the orphan dir itself and every directory under it are made owner-rwx and
-// the removal retried.
-//
-// Every operation goes through an os.Root opened at the WORKSPACE ROOT, never
-// a host path joined from it. The sandbox can write the workspace, so it could
-// swap an orphan dir for a symlink between the two attempts; Root refuses to
-// resolve any name that escapes it, so a planted link can redirect neither the
-// chmods nor the removal outside the tree. WalkDir does not follow symlinks
-// either, so only real directories are visited.
-// RemoveWorkspaceTree deletes root/name, repairing directory permissions inside
-// root/name first if a sandboxed process left read-only subdirectories behind.
-func RemoveWorkspaceTree(root, name string) error {
-	return removeWorkspaceTree(root, name)
-}
-
+// removeWorkspaceTree deletes root/name through an os.Root opened at root,
+// never a host path joined from it (rmtree.RemoveAll). A plain RemoveAll
+// fails on any directory the agent left without owner rwx — `chmod -R a-w`,
+// `chmod 000 .`, an archive that unpacked read-only modes — because unlinking
+// an entry needs write permission on its PARENT and listing one needs read;
+// rmtree repairs those modes and tries again. The sandbox can write the
+// workspace, so it could swap an orphan dir for a symlink meanwhile: the root
+// refuses any name that escapes it, and no link is followed.
 func removeWorkspaceTree(root, name string) error {
 	r, err := os.OpenRoot(root)
 	if err != nil {
 		return err
 	}
 	defer r.Close()
-	if err := r.RemoveAll(name); err == nil {
-		return nil
-	}
-	// The orphan dir first, through the parent root: an unreadable (0111,
-	// 0000) dir cannot be opened to walk until its own mode is repaired. A
-	// symbolic link at name is never repaired or walked; the walk only runs
-	// in the very directory that was Lstat'ed (os.SameFile), so a link swapped
-	// in between cannot point it at another directory.
-	info, lerr := r.Lstat(name)
-	if lerr != nil || !info.IsDir() {
-		return r.RemoveAll(name)
-	}
-	_ = r.Chmod(name, info.Mode().Perm()|0o700)
-	if removeTreeAfterLstat != nil {
-		removeTreeAfterLstat(name)
-	}
-	// "<name>/." opens name with O_DIRECTORY (and "." relative to it), so a
-	// FIFO swapped in for the directory fails at once instead of blocking
-	// the sweep forever with no writer.
-	if sub, oerr := r.OpenRoot(name + string(filepath.Separator) + "."); oerr == nil {
-		if got, serr := sub.Stat("."); serr != nil || !os.SameFile(info, got) {
-			_ = sub.Close()
-			return r.RemoveAll(name)
-		}
-		_ = fs.WalkDir(sub.FS(), ".", func(path string, d fs.DirEntry, err error) error {
-			if err != nil || !d.IsDir() {
-				return nil //nolint:nilerr // best effort: an unreadable entry just stays unreadable; the RemoveAll below reports what is left.
-			}
-			if info, ierr := d.Info(); ierr == nil && info.Mode().Perm()&0o700 != 0o700 {
-				_ = sub.Chmod(path, info.Mode().Perm()|0o700)
-			}
-			return nil
-		})
-		_ = sub.Close()
-	}
-	return r.RemoveAll(name)
+	return rmtree.RemoveAll(r, name)
 }
-
-// removeTreeAfterLstat is a test seam run between the orphan directory's
-// Lstat and its open in removeWorkspaceTree; nil in production.
-var removeTreeAfterLstat func(name string)
 
 // liveConversationIDs returns the set of conversation ids currently in the DB
 // (including soft-deleted tombstones within their restore window, until

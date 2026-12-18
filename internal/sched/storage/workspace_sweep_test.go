@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/ElcanoTek/fleet/internal/reclaim"
+	"github.com/ElcanoTek/fleet/internal/rmtree/rmtreetest"
 	"github.com/ElcanoTek/fleet/internal/sched/models"
 )
 
@@ -395,4 +396,26 @@ func TestLineageRunning(t *testing.T) {
 	if _, err := s.LineageRunning(ctx, "not-a-uuid"); err == nil {
 		t.Error("a malformed lineage must be an error, which the sweep reads as busy")
 	}
+}
+
+// A finished run's job directory in which its sandbox made directories
+// read-only or unsearchable is reclaimed whole, and nothing a link in it led
+// to is touched.
+func TestReclaimTaskDirRemovesWhatTheSandboxMadeReadOnly(t *testing.T) {
+	t.Parallel()
+	tasksDir := t.TempDir()
+	name := uuid.New().String()
+	dir := filepath.Join(tasksDir, name)
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	check := rmtreetest.Hostile(t, dir)
+	if err := os.Chtimes(dir, longAgo, longAgo); err != nil {
+		t.Fatal(err)
+	}
+	removed, err := reclaimTaskDir(tasksDir, name, "tasks/"+name, func() (bool, error) { return false, nil })
+	if err != nil || !removed {
+		t.Fatalf("reclaimTaskDir = %v, %v; want removed", removed, err)
+	}
+	check(t)
 }

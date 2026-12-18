@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/ElcanoTek/fleet/internal/reclaim"
+	"github.com/ElcanoTek/fleet/internal/rmtree"
 )
 
 // liveTaskStatuses are the statuses that keep a task's job live: it may still
@@ -343,29 +344,14 @@ func looksLikeTaskUUID(name string) bool {
 	return true
 }
 
+// removeTaskWorkspaceTree removes root/name through an os.Root opened at
+// root (rmtree.RemoveAll): a directory the run's sandbox made read-only or
+// unsearchable goes too, and no link in the tree is followed.
 func removeTaskWorkspaceTree(root, name string) error {
 	r, err := os.OpenRoot(root)
 	if err != nil {
 		return err
 	}
 	defer r.Close()
-	if err := r.RemoveAll(name); err == nil {
-		return nil
-	}
-	if info, lerr := r.Lstat(name); lerr == nil && info.IsDir() {
-		_ = r.Chmod(name, info.Mode().Perm()|0o700)
-	}
-	if sub, oerr := r.OpenRoot(name); oerr == nil {
-		_ = fs.WalkDir(sub.FS(), ".", func(path string, d fs.DirEntry, err error) error {
-			if err != nil || !d.IsDir() {
-				return nil //nolint:nilerr // best-effort chmod walk continues past unreadable entries
-			}
-			if info, ierr := d.Info(); ierr == nil && info.Mode().Perm()&0o700 != 0o700 {
-				_ = sub.Chmod(path, info.Mode().Perm()|0o700)
-			}
-			return nil
-		})
-		_ = sub.Close()
-	}
-	return r.RemoveAll(name)
+	return rmtree.RemoveAll(r, name)
 }

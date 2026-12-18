@@ -14,6 +14,7 @@ import (
 
 	"github.com/ElcanoTek/fleet/internal/config/envreg"
 	"github.com/ElcanoTek/fleet/internal/logging"
+	"github.com/ElcanoTek/fleet/internal/rmtree"
 )
 
 // Fleet ships a small pack of generally-useful Agent Skills baked into the
@@ -194,8 +195,9 @@ func (b *Bundle) StageSkillsAt(dir string) error {
 // untrusted path and degrades), nothing but fleet legitimately owns this
 // path, so an untrusted pre-existing entry — a symlink planted by a turn
 // before the read-only mount existed, a stray file, a group/world-writable
-// dir — is REMOVED and the root rebuilt clean, loudly. os.RemoveAll on a
-// symlink removes the link, never what it points at.
+// dir — is REMOVED and the root rebuilt clean, loudly. The removal
+// (rmtree.RemoveAllPath) removes a symlink, never what it points at, and a
+// planted tree with read-only directories in it goes too.
 func ensureStagedRoot(ctx context.Context, dir string) error {
 	if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil { //nolint:gosec // the workspace root is sandbox-readable by design
 		return err
@@ -203,7 +205,7 @@ func ensureStagedRoot(ctx context.Context, dir string) error {
 	if _, err := os.Lstat(dir); err == nil {
 		if verr := verifyExistingDir(dir); verr != nil {
 			logging.From(ctx).Warn("clientconfig: staged skills root is not a trusted directory; replacing it", "dir", dir, "err", verr)
-			if rerr := os.RemoveAll(dir); rerr != nil {
+			if rerr := rmtree.RemoveAllPath(dir); rerr != nil {
 				return fmt.Errorf("replace untrusted staged skills root: %w", rerr)
 			}
 		}
@@ -317,7 +319,7 @@ func syncMergedSkills(ctx context.Context, bundleSkillsDir, merged string, built
 	if mergedEntries, err := os.ReadDir(merged); err == nil {
 		for _, e := range mergedEntries {
 			if !want[e.Name()] {
-				_ = os.RemoveAll(filepath.Join(merged, e.Name()))
+				_ = rmtree.RemoveAllPath(filepath.Join(merged, e.Name()))
 			}
 		}
 	}
@@ -390,7 +392,7 @@ func ensureRealDir(target string) error {
 		if info.IsDir() {
 			return nil
 		}
-		if rerr := os.RemoveAll(target); rerr != nil {
+		if rerr := rmtree.RemoveAllPath(target); rerr != nil {
 			return rerr
 		}
 	}
@@ -410,7 +412,7 @@ func writeFileIfChanged(path string, data []byte) error {
 			if cur, rerr := os.ReadFile(path); rerr == nil && string(cur) == string(data) { // #nosec G304 — path derived from bundle content.
 				return nil
 			}
-		} else if rerr := os.RemoveAll(path); rerr != nil {
+		} else if rerr := rmtree.RemoveAllPath(path); rerr != nil {
 			// A symlink, directory or device where a skill file belongs.
 			return rerr
 		}

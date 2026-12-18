@@ -23,6 +23,7 @@ import (
 	"github.com/ElcanoTek/fleet/internal/accountdelete"
 	"github.com/ElcanoTek/fleet/internal/logging"
 	"github.com/ElcanoTek/fleet/internal/pgtext"
+	"github.com/ElcanoTek/fleet/internal/rmtree"
 	"github.com/ElcanoTek/fleet/internal/safe"
 	"github.com/ElcanoTek/fleet/internal/store"
 	"github.com/ElcanoTek/fleet/internal/tools"
@@ -311,6 +312,10 @@ func (s *Server) openConversationStash(convID string, create bool) (*os.Root, er
 	return stash, err
 }
 
+// removeConversationPrivateStash removes a deleted conversation's private
+// stash: its participants' attachments, and the owner's while a participant's
+// turn was swapped in. One it cannot remove is logged, and the maintenance
+// pass tries again (sweepOrphanPrivateWorkspaceStashes).
 func (s *Server) removeConversationPrivateStash(convID string) {
 	if convID == "" || !filepath.IsLocal(convID) || strings.ContainsAny(convID, `/\`) {
 		return
@@ -320,7 +325,10 @@ func (s *Server) removeConversationPrivateStash(convID string) {
 		return
 	}
 	defer base.Close()
-	_ = removePrivateTree(base, convID)
+	if err := removePrivateTree(base, convID); err != nil {
+		logging.From(context.Background()).Warn("conversations: removing a deleted conversation's private workspace stash failed; the maintenance pass tries again",
+			"err", safe.LogSafe(err.Error()))
+	}
 }
 
 // purgeParticipantPrivateStashes removes userEmail's participant trees from
@@ -550,7 +558,9 @@ func (s *Server) sweepOrphanPrivateWorkspaceStashes(ctx context.Context) {
 		return
 	}
 	if s.store != nil {
-		_, _ = s.store.SweepOrphanWorkspaces(ctx, root)
+		if _, err := s.store.SweepOrphanWorkspaces(ctx, root); err != nil {
+			logging.From(ctx).Error("maintenance: removing the private workspace stash of a deleted conversation failed", "err", safe.LogSafe(err.Error()))
+		}
 	}
 	entries, err := os.ReadDir(root)
 	if err != nil {
@@ -1312,44 +1322,11 @@ func renameDirBetween(src *os.Root, srcName string, info fs.FileInfo, dst *os.Ro
 }
 
 // removePrivateTree removes name inside root (a path in it) and everything
-// below, like root.RemoveAll, also when a directory in it was made read-only
-// or unsearchable (the sandbox can chmod its own files): when the plain
-// removal fails, every directory missing owner rwx gets it, each through its
-// parent's opened directory (tools.WalkNoFollow, which descends no link; the
-// chmod is os.Root.Chmod, as moveEntryBetween's notes say), and the removal
-// is tried again.
+// below it, also when the sandbox made a directory in it read-only or
+// unsearchable: rmtree.RemoveAll, the one removal of every tree the sandbox
+// may have written.
 func removePrivateTree(root *os.Root, name string) error {
-	if err := root.RemoveAll(name); err == nil {
-		return nil
-	}
-	parent, base := root, name
-	if dir, file := filepath.Split(name); dir != "" {
-		p, err := root.OpenRoot(dir)
-		if err != nil {
-			return root.RemoveAll(name)
-		}
-		defer p.Close()
-		parent, base = p, file
-	}
-	ownerRWX(parent, base)
-	if sub, err := tools.OpenSubdirNoFollow(parent, base); err == nil {
-		_ = tools.WalkNoFollow(sub, func(_ string, d fs.DirEntry, dir *os.Root, err error) error {
-			if err == nil && d.IsDir() {
-				ownerRWX(dir, d.Name())
-			}
-			return nil // best effort: what is still in the way is reported by the removal below
-		})
-		_ = sub.Close()
-	}
-	return root.RemoveAll(name)
-}
-
-// ownerRWX gives the directory name inside dir owner read, write and search
-// permission if it lacks any of them. Anything else at name is left alone.
-func ownerRWX(dir *os.Root, name string) {
-	if info, err := dir.Lstat(name); err == nil && info.IsDir() && info.Mode().Perm()&0o700 != 0o700 {
-		_ = dir.Chmod(name, info.Mode().Perm()|0o700)
-	}
+	return rmtree.RemoveAll(root, name)
 }
 
 // readForCopy gives name inside dir (info is its Lstat) — a regular file, or

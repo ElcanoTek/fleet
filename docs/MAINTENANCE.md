@@ -98,7 +98,15 @@ again, just before removing it:
   workspace at once.
 
 Removal goes through a no-follow handle on the parent directory, so a
-candidate replaced by a symbolic link is never followed.
+candidate replaced by a symbolic link is never followed. Every sweep of a
+tree a sandbox wrote (conversation and task workspaces, connector run
+directories, the Multiplayer private stash, the trees of deleted accounts)
+removes it with `rmtree.RemoveAll`: when the plain removal fails, every
+directory in the tree that lacks owner read, write or search gets them, each
+through its parent's opened directory, and the removal is tried once more.
+So a directory the sandbox made read-only or unsearchable does not keep the
+tree on disk. A tree that still cannot be removed is logged, and the next
+pass tries again.
 
 The trees an account deletion moves aside before its database deletion
 commits (`.removing-…`, [IDENTITY.md](IDENTITY.md)) are removed by the pass
