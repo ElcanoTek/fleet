@@ -1,5 +1,11 @@
 # fleet
 
+<div align="center">
+
+**English** | [Español](docs/i18n/README.es.md) | [Português](docs/i18n/README.pt.md) | [Deutsch](docs/i18n/README.de.md) | [Français](docs/i18n/README.fr.md) | [Italiano](docs/i18n/README.it.md) | [Nederlands](docs/i18n/README.nl.md) | [Polski](docs/i18n/README.pl.md) | [Türkçe](docs/i18n/README.tr.md) | [Русский](docs/i18n/README.ru.md) | [Українська](docs/i18n/README.uk.md) | [हिन्दी](docs/i18n/README.hi.md) | [বাংলা](docs/i18n/README.bn.md) | [中文](docs/i18n/README.zh.md) | [日本語](docs/i18n/README.ja.md) | [한국어](docs/i18n/README.ko.md) | [العربية](docs/i18n/README.ar.md) | [עברית](docs/i18n/README.he.md)
+
+</div>
+
 **A general-purpose agent fleet you run yourself — any model, in a
 sandbox, on a budget, connected to your data.**
 
@@ -119,6 +125,11 @@ yourself are already in the box, tested, and governed by the same core:
   **Patrols** (*Chats that check in on a schedule* via the guided Patrol Launchpad
   or `chat_patrol`), **Background tasks** (*Runs without a chat*), and a
   full terminal client (`fleet chat`) — all thin views over the same governed API.
+- **18 built-in interface languages, including full RTL.** The web UI ships
+  localized in 18 languages — English, Spanish, Portuguese, German, French,
+  Italian, Dutch, Polish, Turkish, Russian, Ukrainian, Hindi, Bengali,
+  Simplified Chinese, Japanese, Korean, Arabic, and Hebrew — with full
+  right-to-left (RTL) layout support for Arabic and Hebrew out of the box.
 
 ## Built for trust: governed, auditable delegation
 
