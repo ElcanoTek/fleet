@@ -1642,13 +1642,6 @@ fi
 # both-files-exist check, never force-installed (a MISSING pair gets an
 # explicit install offer after this loop instead).
 NEED_DAEMON_RELOAD=0
-# The units rewritten below, each named once, so the reload line agrees with
-# how many there are.
-RELOAD_UNITS=()
-need_daemon_reload() {
-  NEED_DAEMON_RELOAD=1
-  [[ " ${RELOAD_UNITS[*]} " == *" $1 "* ]] || RELOAD_UNITS+=("$1")
-}
 if command -v systemctl >/dev/null 2>&1; then
   for unit in fleet.service fleet-backup.service fleet-backup.timer fleet-maintenance.service fleet-maintenance.timer; do
     installed="/etc/systemd/system/$unit"
@@ -1667,7 +1660,7 @@ if command -v systemctl >/dev/null 2>&1; then
     if [[ "$unit" == "fleet.service" && "$DRY_RUN" != "1" ]] && grep -q '^TimeoutStopSec=60s$' "$installed" 2>/dev/null; then
       if sed -i 's/^TimeoutStopSec=60s$/TimeoutStopSec=330s/' "$installed" 2>/dev/null; then
         ok "migrated $installed TimeoutStopSec=60s → 330s (matches 300s default drain grace)"
-        need_daemon_reload "$unit"
+        NEED_DAEMON_RELOAD=1
       fi
     fi
     # Migrate pre-subgroup fleet.service units in place even when --adopt-units is
@@ -1678,7 +1671,7 @@ if command -v systemctl >/dev/null 2>&1; then
       && ! grep -q '^DelegateSubgroup=' "$installed" 2>/dev/null; then
       if sed -i 's/^Delegate=yes$/Delegate=yes\nDelegateSubgroup=supervisor/' "$installed" 2>/dev/null; then
         ok "migrated $installed: added DelegateSubgroup=supervisor under Delegate=yes"
-        need_daemon_reload "$unit"
+        NEED_DAEMON_RELOAD=1
       fi
     fi
     # Byte-identical → nothing to do.
@@ -1720,7 +1713,7 @@ if command -v systemctl >/dev/null 2>&1; then
     if [[ "$do_adopt" == "1" ]]; then
       if install -m 0644 "$shipped" "$installed" 2>/dev/null; then
         ok "adopted $shipped → $installed"
-        need_daemon_reload "$unit"
+        NEED_DAEMON_RELOAD=1
       else
         die "could not install $shipped → $installed (need root? re-run with sudo, or adopt manually) — live unit left in place"
       fi
@@ -1895,9 +1888,9 @@ info "application migrations run inside each service on start — update.sh runs
 # freshly-installed unit rather than the cached old definition.
 if [[ "$NEED_DAEMON_RELOAD" == "1" ]] && command -v systemctl >/dev/null 2>&1; then
   if [[ "$DRY_RUN" == "1" ]]; then
-    info "[dry-run] would run: systemctl daemon-reload ($(plural_word "${#RELOAD_UNITS[@]}" "adopted unit file" "adopted unit files"))"
+    info "[dry-run] would run: systemctl daemon-reload (to load what was adopted)"
   elif systemctl daemon-reload 2>/dev/null; then
-    ok "systemctl daemon-reload — $(plural_word "${#RELOAD_UNITS[@]}" "adopted unit file" "adopted unit files") now live"
+    ok "systemctl daemon-reload — what was adopted is now live"
   else
     warn "systemctl daemon-reload failed (need root?) — run it before the restart, or the old unit stays cached"
   fi

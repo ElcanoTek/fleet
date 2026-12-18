@@ -1515,18 +1515,41 @@ func TestBentoHelperCountsAgreeWithTheirNumber(t *testing.T) {
 	}
 	wantIn(mustRun("validate", "one-slide.json"), "one-slide.json OK: document, 1 slide, 1 element, 1280x720")
 	wantIn(mustRun("set", deck, "one-slide.json"), "updated One.bento.html — 1 slide, ")
+}
 
-	// The PDF encoder's note about text it could not draw.
-	script := `import sys; sys.path.insert(0, sys.argv[1]); import bento_pdf
-for text in sys.argv[2:]:
-    e = bento_pdf.TextEncoder(); e.encode(text); print(e.warning())`
-	out, err := exec.Command("python3", "-I", "-c", script, filepath.Dir(helper), "\u4e2d", "\u4e2d\u6587").CombinedOutput()
-	if err != nil {
-		t.Fatalf("encoder: %v\n%s", err, out)
+// The pdf export's note about text the core fonts cannot draw counts each
+// character once, as written: measuring a line to wrap it is not writing it,
+// so a deck whose only such character is one "中" says 1, not 2 (QA #2102).
+func TestBentoPdfCountsEachUndrawableCharacterOnce(t *testing.T) {
+	helper := bentoHelper(t)
+	for _, tc := range []struct {
+		text, want string
+	}{
+		{"Opening \u4e2d", "  note: 1 character has no glyph in the PDF core fonts and was written as '?' ('\u4e2d')."},
+		{"Opening \u4e2d\u6587\u5b57", "  note: 3 characters have no glyph in the PDF core fonts and were written as '?' ('\u4e2d' '\u6587' '\u5b57')."},
+	} {
+		dir := t.TempDir()
+		deck := "Glyphs.bento.html"
+		if _, stderr, err := runHelper(t, helper, dir, "new", deck); err != nil {
+			t.Fatalf("new: %v\n%s", err, stderr)
+		}
+		injectDoc(t, filepath.Join(dir, deck), map[string]any{
+			"format": "bento/slides", "version": 1, "title": "Glyphs",
+			"size": map[string]any{"width": 1280, "height": 720},
+			"theme": map[string]any{
+				"background": "#fff", "color": "#111", "accent": "#f00",
+				"fontFamily": "system-ui, sans-serif",
+			},
+			"slides": []any{bentoTextSlide("s1", tc.text)},
+		})
+		stdout, stderr, err := runHelper(t, helper, dir, "pdf", deck)
+		if err != nil {
+			t.Fatalf("pdf: %v\n%s%s", err, stdout, stderr)
+		}
+		if !strings.Contains(stdout, tc.want) {
+			t.Errorf("%q: pdf notes lack %q:\n%s", tc.text, tc.want, stdout)
+		}
 	}
-	wantIn(string(out),
-		"1 character has no glyph in the PDF core fonts and was written as '?'",
-		"2 characters have no glyph in the PDF core fonts and were written as '?'")
 }
 
 // bentoTextSlide is a minimal printable slide carrying one text element, so a
