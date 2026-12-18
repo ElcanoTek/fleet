@@ -151,7 +151,19 @@ describe("the readable approval card", () => {
         notRun: true,
         recorded: true,
       },
-      /^Not run · Update 2 deals$/,
+      /^Update 2 deals · not run$/,
+    ],
+    // A record of a call that ran and failed: a record still, named the way
+    // every record is (approvalRecord.ts), not as a person's approval that
+    // was not applied.
+    [
+      "recorded, failed",
+      {
+        resultText: "Ran without asking: this chat is in Autonomous mode.",
+        status: "failed" as const,
+        recorded: true,
+      },
+      /^Update 2 deals · failed$/,
     ],
     // A record of a call that ran with an outcome that leaves open whether
     // it took effect.
@@ -173,7 +185,7 @@ describe("the readable approval card", () => {
         notRun: true,
         recorded: true,
       },
-      /^Not run · Update 2 deals$/,
+      /^Update 2 deals · not run$/,
     ],
   ])("resolves %s to a one-line outcome with the result below", (_, patch, title) => {
     renderCard({ card, ...patch });

@@ -55,6 +55,7 @@ import {
   ReadablePendingRecords,
 } from "./ApprovalReadableCard";
 import { ApprovalResultCardView } from "./ApprovalResultCard";
+import { approvalRecordView, recordTitles } from "./approvalRecord";
 import { conversationApiPath, conversationApprovalApiUrl } from "@/app/lib/conversationApiUrl";
 import { Segmented } from "@/app/shared/ui/Segmented";
 import { StatusChip } from "@/app/shared/ui/StatusChip";
@@ -184,6 +185,37 @@ function ApplyAllText({ approval }: { approval: Approval }) {
 // Non-email tools now get GenericActionCard below.
 function isEmailApprovalTool(tool: string): boolean {
   return tool === "preview_email" || tool === "send_email" || tool.endsWith("_send_email");
+}
+
+/**
+ * Every card ApprovalCard renders, named by the card: a tool fleet has a card
+ * of its own for, the generic action card (every other tool, chat_patrol's
+ * readable card and a describer's included), and the email card (a send or a
+ * preview). ApprovalCard chooses by it, so a new card is a new kind, and
+ * ApprovalCards.records.test.tsx, which reads every kind, fails until the new
+ * card reads a record (a call that ran without asking) as the others do
+ * (approvalRecord.ts).
+ */
+export type ApprovalCardKind =
+  | "bash"
+  | "suggest_advanced_model"
+  | "schedule_task"
+  | "manage_tasks"
+  | "enable_mcp_connectors"
+  | "generic"
+  | "email";
+
+/** The card ApprovalCard renders for a call of `tool`. */
+export function approvalCardKind(tool: string): ApprovalCardKind {
+  switch (tool) {
+    case "bash":
+    case "suggest_advanced_model":
+    case "schedule_task":
+    case "manage_tasks":
+    case "enable_mcp_connectors":
+      return tool;
+  }
+  return isEmailApprovalTool(tool) ? "email" : "generic";
 }
 
 // isTimedOutApproval recognizes an auto-denied card by the server's stable
@@ -742,7 +774,8 @@ export function ApprovalCard({
     }
   };
 
-  if (approval.tool === "bash") {
+  const kind = approvalCardKind(approval.tool);
+  if (kind === "bash") {
     return (
       <BashApprovalCard
         approval={card}
@@ -754,7 +787,7 @@ export function ApprovalCard({
     );
   }
 
-  if (approval.tool === "suggest_advanced_model") {
+  if (kind === "suggest_advanced_model") {
     return (
       <SuggestAdvancedModelCard
         approval={approval}
@@ -766,7 +799,7 @@ export function ApprovalCard({
     );
   }
 
-  if (approval.tool === "schedule_task") {
+  if (kind === "schedule_task") {
     return (
       <ScheduleTaskCard
         approval={card}
@@ -778,7 +811,7 @@ export function ApprovalCard({
     );
   }
 
-  if (approval.tool === "manage_tasks") {
+  if (kind === "manage_tasks") {
     return (
       <ManageTasksCard
         approval={card}
@@ -790,7 +823,7 @@ export function ApprovalCard({
     );
   }
 
-  if (approval.tool === "enable_mcp_connectors") {
+  if (kind === "enable_mcp_connectors") {
     return (
       <EnableMCPConnectorsCard
         approval={card}
@@ -807,7 +840,7 @@ export function ApprovalCard({
   // "ran without asking" instead of a fabricated approval story. Before this,
   // a pages deploy fell through to the email chrome below and resolved as
   // "Email sent ✓".
-  if (!isEmailApprovalTool(approval.tool)) {
+  if (kind === "generic") {
     // A chat_patrol create or update reads in plain words (chatPatrolCard.ts):
     // what it sets up or changes, as a readable card of its own making. The
     // schedules it compares against are the chat's while the card waits;
@@ -837,6 +870,10 @@ export function ApprovalCard({
       />
     );
   }
+
+  // The email card, a send or a preview: every other kind returned above, and
+  // a new kind fails to compile here until it does too.
+  const _emailCard: "email" = kind;
 
   // To, Cc and Bcc each get their own line: folding them into one "To:" list
   // hid who was only copied (or blind-copied) — exactly what a reviewer checks
@@ -868,15 +905,32 @@ export function ApprovalCard({
   const isPreviewOnly = approval.tool === "preview_email";
   const effectiveExpanded = expanded;
 
+  // A send that ran without asking (an Autonomous receipt for an email to its
+  // owner) is a record: the record's frame and 📓 (approvalRecord.ts), and
+  // the email's own words for what became of it.
+  const record = approvalRecordView(
+    approval,
+    isPreviewOnly
+      ? recordTitles(tr("Email preview"))
+      : {
+          ran: tr("Email sent without asking"),
+          failed: tr("Send failed"),
+          unknown: tr("Email may have been sent"),
+          not_run: tr("Not sent"),
+        },
+  );
+
   // Pending preview and pending send used to share the same accent border,
   // which made stacked cards visually indistinguishable. They now diverge:
   // preview reads as a quiet draft frame (muted border, dashed via the
   // className below, no background tint); send reads as an action card
   // (accent border + faint accent-tinted background).
-  // A send that was recorded and then not run (approval.notRun) did nothing:
-  // muted like a cancelled send, not a failure.
+  // A send that was not run (approval.notRun) did nothing: muted like a
+  // cancelled send, not a failure.
   const statusStyle: React.CSSProperties =
-    executing
+    record
+      ? record.style
+      : executing
       ? { borderColor: "var(--color-border-strong)", color: "var(--color-text-secondary)" }
       : approval.status === "approved"
       ? isPreviewOnly
@@ -901,7 +955,9 @@ export function ApprovalCard({
   // distinguishes draft cards from action cards before reading the rest.
   // The pending verb-phrase is what every existing e2e test asserts on
   // (e.g. /Send this email\?/i) — substring matches still pass.
-  const title = isPreviewOnly
+  const title = record
+    ? record.title
+    : isPreviewOnly
     ? executing
       ? tr("Dismissing…")
       : approval.status === "pending"
@@ -922,9 +978,7 @@ export function ApprovalCard({
           : approval.status === "rejected"
             ? tr("Send cancelled")
             : approval.status === "execution_unknown"
-              ? approval.recorded
-                ? tr("Email may have been sent")
-                : tr("Approved — outcome not recorded")
+              ? tr("Approved — outcome not recorded")
               : tr("Send failed");
 
   // Pending preview gets a dashed border to signal "draft / not real /
@@ -942,6 +996,7 @@ export function ApprovalCard({
   return (
     <div
       data-approval-id={approval.id}
+      data-record-outcome={record?.outcome}
       className={cn(
         "rounded-[var(--radius-lg)] border px-3 py-2.5 text-[0.8125rem] leading-[1.5]",
         isPendingPreview && "border-dashed",
@@ -951,7 +1006,7 @@ export function ApprovalCard({
     >
       <div className="mb-2 flex items-center justify-between gap-3">
         <div className="flex items-center gap-2">
-          <span aria-hidden>{isPreviewOnly ? "👁" : "📤"}</span>
+          <span aria-hidden>{record ? record.icon : isPreviewOnly ? "👁" : "📤"}</span>
           <span className="font-medium">{title}</span>
         </div>
         {hasBody ? (
@@ -1131,34 +1186,29 @@ export function ApprovalCard({
 }
 
 // readableTitle is a readable card's header line: the describer's plain-words
-// title while the card waits, and a one-line outcome once it has resolved —
-// "Applied", "Stop requested", "Not applied", "Declined", "Timed out — not
-// applied", "Outcome not recorded". The tool's own result still renders below,
-// as on every card.
+// title while the card waits, and a one-line outcome once a person's decision
+// has resolved it — "Applied", "Stop requested", "Not applied", "Declined",
+// "Timed out — not applied", "Outcome not recorded". A record (a call that
+// ran without asking) takes its title from approvalRecord.ts instead. The
+// tool's own result still renders below, as on every card.
 function readableTitle(
   approval: Approval,
   cardTitle: string,
   executing: boolean,
-  recorded: boolean,
   timedOut: boolean,
   stopped: boolean,
 ): string {
   if (executing) return tr("Running · {0}", [cardTitle]);
-  // A recorded call that was not run: its turn ended before it started, or
-  // its record could not be written.
   if (approval.notRun) return tr("Not run · {0}", [cardTitle]);
   switch (approval.status) {
     case "pending":
       return cardTitle;
     case "approved":
-      if (stopped) return tr("Stop requested · {0}", [cardTitle]);
-      return recorded ? tr("{0} · ran without asking", [cardTitle]) : tr("Applied · {0}", [cardTitle]);
+      return stopped ? tr("Stop requested · {0}", [cardTitle]) : tr("Applied · {0}", [cardTitle]);
     case "rejected":
       return timedOut ? tr("Timed out — not applied · {0}", [cardTitle]) : tr("Declined · {0}", [cardTitle]);
     case "execution_unknown":
-      return recorded
-        ? tr("{0} · ran without asking, outcome unknown", [cardTitle])
-        : tr("Outcome not recorded · {0}", [cardTitle]);
+      return tr("Outcome not recorded · {0}", [cardTitle]);
     default:
       return tr("Not applied · {0}", [cardTitle]);
   }
@@ -1243,9 +1293,15 @@ function GenericActionCard({
   // plain-words title, the records, before → after, flags. Absent = the
   // generic layout below, unchanged.
   const readable = approval.card;
+  // A record is information, not a past decision: it reads as every card
+  // reads one (approvalRecord.ts), named by the readable card's title or the
+  // action, so it never masquerades as an approval, whatever its outcome.
+  const record = approvalRecordView(approval, recordTitles(readable ? readable.title : action));
 
-  const title = readable
-    ? readableTitle(approval, readable.title, executing, recorded, timedOut, stopped)
+  const title = record
+    ? record.title
+    : readable
+    ? readableTitle(approval, readable.title, executing, timedOut, stopped)
     : executing
       ? tr("{0} · running", [action])
       : approval.status === "pending"
@@ -1253,8 +1309,6 @@ function GenericActionCard({
       : approval.status === "approved"
         ? stopped
           ? tr("{0} · stop requested", [action])
-          : recorded
-          ? tr("{0} · ran without asking", [action])
           : tr("{0} · completed ✓", [action])
         : approval.notRun
           ? tr("{0} · not run", [action])
@@ -1263,27 +1317,17 @@ function GenericActionCard({
               ? tr("{0} · timed out", [action])
               : tr("{0} · cancelled", [action])
             : approval.status === "execution_unknown"
-              ? recorded
-                ? tr("{0} · ran without asking, outcome unknown", [action])
-                : tr("{0} · outcome not recorded", [action])
+              ? tr("{0} · outcome not recorded", [action])
               : tr("{0} · failed", [action]);
 
-  // A record is information, not a past decision — muted chrome, like the
-  // dismissed-preview state, so it never masquerades as an approval. It
-  // stays a record whatever its outcome: a recorded call that failed, was
-  // not run, or has an unknown outcome keeps the record's 📓, and its title
-  // says what happened. One that ran and failed takes the danger border too,
-  // so the failure is seen. A call that was not run (approval.notRun) stays
-  // muted, record or not: it did nothing.
+  // A call that was not run (approval.notRun) stays muted: it did nothing.
   const statusStyle: React.CSSProperties =
-    executing
+    record
+      ? record.style
+      : executing
       ? { borderColor: "var(--color-border-strong)", color: "var(--color-text-secondary)" }
       : stopped
       ? { borderColor: "var(--color-warning-border)", color: "var(--color-text-primary)" }
-      : recorded && approval.status === "failed" && !approval.notRun
-      ? { borderColor: "var(--color-danger-border)", color: "var(--color-text-secondary)" }
-      : recorded
-      ? { borderColor: "var(--color-border-strong)", color: "var(--color-text-secondary)" }
       : approval.status === "approved"
       ? { borderColor: "var(--color-success-border)", color: "var(--color-success-text)" }
       : approval.notRun
@@ -1484,11 +1528,12 @@ function GenericActionCard({
       data-approval-id={approval.id}
       data-tool={approval.tool}
       data-testid="generic-action-card"
+      data-record-outcome={record?.outcome}
       className="rounded-[var(--radius-lg)] border bg-[var(--color-card-bg)] px-3 py-2.5 text-[0.8125rem] leading-[1.5]"
       style={statusStyle}
     >
       <div className="mb-2 flex min-w-0 items-center gap-2">
-        <span aria-hidden>{recorded ? "📓" : "🛠️"}</span>
+        <span aria-hidden>{record ? record.icon : "🛠️"}</span>
         <span data-testid="generic-action-title" className="min-w-0 break-words font-medium">{title}</span>
       </div>
       {/* A narrowed approval says so on every settled or running card, with
@@ -1604,9 +1649,12 @@ function BashApprovalCard({
   const timeoutSec = approval.summary.timeout_seconds ?? 0;
   const executing = approvalIsExecuting(approval);
   const countdown = useApprovalCountdown(approval.expiresAt, approval.status, executing);
+  const record = approvalRecordView(approval, recordTitles(tr("Command")));
 
   const statusStyle: React.CSSProperties =
-    executing
+    record
+      ? record.style
+      : executing
       ? { borderColor: "var(--color-border-strong)", color: "var(--color-text-secondary)" }
       : approval.status === "approved"
       ? { borderColor: "var(--color-success-border)", color: "var(--color-success-text)" }
@@ -1620,13 +1668,16 @@ function BashApprovalCard({
 
   return (
     <div
+      data-record-outcome={record?.outcome}
       className="rounded-[var(--radius-lg)] border bg-[var(--color-card-bg)] px-3 py-2.5 text-[0.8125rem] leading-[1.5]"
       style={statusStyle}
     >
       <div className="mb-2 flex items-center gap-2">
-        <span aria-hidden>⚡</span>
+        <span aria-hidden>{record ? record.icon : "⚡"}</span>
         <span className="font-medium">
-          {executing
+          {record
+            ? record.title
+            : executing
             ? tr("Command running")
             : approval.status === "pending"
             ? tr("Run this shell command?")
@@ -1786,9 +1837,12 @@ function ScheduleTaskCard({
         ? tr("always-on only ({0})", [alwaysOn.join(", ")])
         : null;
   const noConnectors = s.no_connectors === true || (connectors.length === 0 && alwaysOn.length === 0);
+  const record = approvalRecordView(approval, recordTitles(tr("Schedule task")));
 
   const statusStyle: React.CSSProperties =
-    executing
+    record
+      ? record.style
+      : executing
       ? { borderColor: "var(--color-border-strong)", color: "var(--color-text-secondary)" }
       : approval.status === "approved"
       ? { borderColor: "var(--color-success-border)", color: "var(--color-success-text)" }
@@ -1800,8 +1854,9 @@ function ScheduleTaskCard({
             ? { borderColor: "var(--color-border-strong)", color: "var(--color-text-secondary)" }
           : { borderColor: "var(--color-accent)", color: "var(--color-text-primary)" };
 
-  const title =
-    executing
+  const title = record
+    ? record.title
+    : executing
       ? tr("Scheduling…")
       : approval.status === "pending"
       ? tr("ACTION REQUIRED · Schedule this task?")
@@ -1817,11 +1872,12 @@ function ScheduleTaskCard({
     <div
       data-approval-id={approval.id}
       data-tool="schedule_task"
+      data-record-outcome={record?.outcome}
       className="rounded-[var(--radius-lg)] border bg-[var(--color-card-bg)] px-3 py-2.5 text-[0.8125rem] leading-[1.5]"
       style={statusStyle}
     >
       <div className="mb-2 flex items-center gap-2">
-        <span aria-hidden>🗓️</span>
+        <span aria-hidden>{record ? record.icon : "🗓️"}</span>
         <span className="font-medium">{title}</span>
       </div>
 
@@ -2036,8 +2092,14 @@ function ManageTasksCard({
   const promptBlock =
     "mt-1 max-h-48 overflow-auto whitespace-pre-wrap break-words rounded-md bg-[var(--color-surface-inset)] p-2 font-mono text-[0.72rem] text-[var(--color-text-primary)]";
 
-  const title =
-    executing
+  const record = approvalRecordView(
+    approval,
+    recordTitles(stopping ? tr("Stop scheduled tasks") : tr("Change scheduled tasks")),
+  );
+
+  const title = record
+    ? record.title
+    : executing
       ? stopping
         ? tr("Stopping tasks…")
         : tr("Updating tasks…")
@@ -2056,7 +2118,9 @@ function ManageTasksCard({
             : tr("Change failed");
 
   const statusStyle =
-    executing
+    record
+      ? record.style
+      : executing
       ? { borderColor: "var(--color-border-strong)", color: "var(--color-text-secondary)" }
       : approval.status === "pending"
       ? {
@@ -2069,11 +2133,12 @@ function ManageTasksCard({
       data-approval-id={approval.id}
       data-tool="manage_tasks"
       data-destructive={stopping ? "true" : undefined}
+      data-record-outcome={record?.outcome}
       className="rounded-[var(--radius-lg)] border bg-[var(--color-card-bg)] px-3 py-2.5 text-[0.8125rem] leading-[1.5]"
       style={statusStyle}
     >
       <div className="mb-2 flex items-center gap-2">
-        <span aria-hidden>{stopping ? "🛑" : "✏️"}</span>
+        <span aria-hidden>{record ? record.icon : stopping ? "🛑" : "✏️"}</span>
         <span className="font-medium">{title}</span>
       </div>
 
@@ -2230,21 +2295,29 @@ function EnableMCPConnectorsCard({
   // "MCP connector(s) enabled ✓").
   const connectorCount = labels.length;
 
-  const title = executing
+  // Turned on without asking (Auto-approve or Autonomous mode): a record.
+  const record = approvalRecordView(
+    approval,
+    recordTitles(tCount(connectorCount, "Enable MCP connector", "Enable MCP connectors")),
+  );
+
+  const title = record
+    ? record.title
+    : executing
     ? tCount(connectorCount, "Enabling the connector…", "Enabling the connectors…")
     : approval.status === "pending"
       ? tr("ACTION REQUIRED · Enable {0}?", [tCount(connectorCount, "MCP connector", "MCP connectors")])
       : approval.status === "approved"
-        ? approval.recorded
-          ? tCount(connectorCount, "Auto-enabled MCP connector ✓", "Auto-enabled MCP connectors ✓")
-          : tCount(connectorCount, "MCP connector enabled ✓", "MCP connectors enabled ✓")
+        ? tCount(connectorCount, "MCP connector enabled ✓", "MCP connectors enabled ✓")
         : approval.status === "rejected"
           ? tr("Connector enablement declined")
           : approval.status === "execution_unknown"
             ? tr("Approved — outcome not recorded")
             : tr("Connector enablement failed");
 
-  const statusStyle = executing
+  const statusStyle = record
+    ? record.style
+    : executing
     ? { borderColor: "var(--color-border-strong)", color: "var(--color-text-secondary)" }
     : approval.status === "pending"
       ? { borderColor: "var(--color-accent)" }
@@ -2256,11 +2329,16 @@ function EnableMCPConnectorsCard({
     <div
       data-approval-id={approval.id}
       data-tool="enable_mcp_connectors"
+      data-record-outcome={record?.outcome}
       className="rounded-[var(--radius-lg)] border bg-[var(--color-card-bg)] px-3 py-2.5 text-[0.8125rem] leading-[1.5]"
       style={statusStyle}
     >
       <div className="mb-2 flex items-center gap-2">
-        <Icon name="tools" className="h-3.5 w-3.5 shrink-0 text-[var(--color-text-secondary)]" />
+        {record ? (
+          <span aria-hidden>{record.icon}</span>
+        ) : (
+          <Icon name="tools" className="h-3.5 w-3.5 shrink-0 text-[var(--color-text-secondary)]" />
+        )}
         <span className="font-medium">{title}</span>
       </div>
 
@@ -2433,8 +2511,12 @@ function SuggestAdvancedModelCard({
     }
   };
 
+  const record = approvalRecordView(approval, recordTitles(tr("Switch to {0}", [recommendedLabel])));
+
   const statusStyle: React.CSSProperties =
-    approval.status === "approved"
+    record
+      ? record.style
+      : approval.status === "approved"
       ? { borderColor: "var(--color-success-border)", color: "var(--color-success-text)" }
       : approval.status === "rejected"
         ? { borderColor: "var(--color-border-strong)", color: "var(--color-card-text-muted)" }
@@ -2444,8 +2526,9 @@ function SuggestAdvancedModelCard({
             ? { borderColor: "var(--color-border-strong)", color: "var(--color-text-secondary)" }
           : { borderColor: "var(--color-accent)", color: "var(--color-text-primary)" };
 
-  const title =
-    approval.status === "pending"
+  const title = record
+    ? record.title
+    : approval.status === "pending"
       ? tr("Try {0} for the rest of this chat?", [recommendedLabel])
       : approval.status === "approved"
         ? tr("Switched to {0}", [recommendedLabel])
@@ -2459,11 +2542,12 @@ function SuggestAdvancedModelCard({
     <div
       data-approval-id={approval.id}
       data-tool="suggest_advanced_model"
+      data-record-outcome={record?.outcome}
       className="rounded-[var(--radius-lg)] border bg-[var(--color-card-bg)] px-3 py-2.5 text-[0.8125rem] leading-[1.5]"
       style={statusStyle}
     >
       <div className="mb-2 flex items-center gap-2">
-        <span aria-hidden>✨</span>
+        <span aria-hidden>{record ? record.icon : "✨"}</span>
         <span className="font-medium">{title}</span>
       </div>
       <p className="text-[0.78rem] text-[var(--color-text-secondary)]">{reason}</p>

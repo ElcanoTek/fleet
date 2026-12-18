@@ -54,7 +54,12 @@ A **notify-mode record** (#1153) or an **Autonomous-mode checked plan receipt**
 renders on the same chrome in an informational form: muted border, title
 "... · ran without asking", no buttons, and the persisted record text (plus any
 bundle-authored undo hint or structured `result_card`) as its body. It never
-masquerades as a past human click.
+masquerades as a past human click. Every other card reads a record the same
+way, from one helper: an Autonomous email to its owner reads **Email sent
+without asking**, and an optional connector turned on without asking reads
+"Enable MCP connector · ran without asking", each with the record's 📓 and
+muted frame (docs/APPROVAL-RESULT-CARDS.md, "Every card reads a record the
+same way").
 
 ## Tools that need a decision per call (no apply-all)
 
