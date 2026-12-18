@@ -109,9 +109,12 @@ client that has gone away does not skip it) the handler:
   - hard links within a directory and the holes of sparse files are kept;
   - a read-only directory neither stops the move nor is left half removed;
   - the copy in progress and the source on its way out have names of their
-    own (`.fleet-move-` and 16 random hex digits), so no name in the stash
-    or the workspace is replaced or removed. What an interrupted transfer
-    left in either directory is removed before the next one moves anything.
+    own (`.fleet-move-` and 16 random hex digits), and no rename replaces
+    an entry already there. Those names are reserved: an entry named
+    exactly that way in the participant stash or the workspace's
+    `attachments/` is taken for what an interrupted transfer left, and is
+    removed before the next one moves anything. No other name is replaced
+    or removed.
 
   A FIFO, socket or device node is not moved on its own: it stays in the
   participant stash, and the transfer logs that it could not be moved.

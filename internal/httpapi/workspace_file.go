@@ -772,6 +772,14 @@ func (s *Server) activateLockedPrivateWorkspace(conv *store.Conversation, user s
 		return err
 	}
 	defer ownerStash.Close()
+	// What an earlier move left in either directory goes first, once for the
+	// swap (clearMoveLeftovers).
+	for _, dir := range []*os.Root{ws.Root, ownerStash} {
+		if err := clearMoveLeftovers(dir); err != nil {
+			unlock()
+			return err
+		}
+	}
 	if err := stash.WriteFile("swap-phase", []byte("stashing-owner"), 0o600); err != nil {
 		unlock()
 		return err
@@ -886,12 +894,17 @@ func recoverInterruptedParticipantWorkspace(convID string, stash *os.Root, stash
 
 // restoreParticipantAttachments moves a participant's earlier staged
 // attachments from the opened stash into the opened conversation directory.
+// The caller has cleared the conversation directory of an earlier move's
+// leftovers; the participant's stash is cleared here.
 func restoreParticipantAttachments(ws, stash *os.Root, participantEmail string) error {
 	part, err := openStashDirIfPresent(stash, filepath.Join("participants", participantDigest(participantEmail)))
 	if err != nil || part == nil {
 		return err
 	}
 	defer part.Close()
+	if err := clearMoveLeftovers(part); err != nil {
+		return err
+	}
 	return movePrivateDirIfPresent(context.Background(), part, uploadsDir, ws, uploadsDir)
 }
 
@@ -901,7 +914,10 @@ func restoreParticipantAttachments(ws, stash *os.Root, participantEmail string) 
 // come back (rollbackOwnerStash). A nil stash (none exists, or it could not be
 // opened) has nowhere to keep a participant's attachments, so they stay where
 // they are and an error is returned to the caller. A directory the sandbox
-// made read-only does not stop either removal (removePrivateTree).
+// made read-only does not stop either removal (removePrivateTree). What an
+// earlier move left in the participant's stash is cleared before their
+// attachments go there, and the conversation directory and the owner's
+// stash are cleared by rollbackOwnerStash: each once for the swap.
 func restoreParticipantWorkspaceToOwner(ws, stash *os.Root, participantEmail string) error {
 	if err := removePrivateTree(ws, userSkillsRoot); err != nil {
 		return err
@@ -914,7 +930,10 @@ func restoreParticipantWorkspaceToOwner(ws, stash *os.Root, participantEmail str
 		if err != nil {
 			return err
 		}
-		err = movePrivateDirIfPresent(context.Background(), ws, uploadsDir, part, uploadsDir)
+		err = clearMoveLeftovers(part)
+		if err == nil {
+			err = movePrivateDirIfPresent(context.Background(), ws, uploadsDir, part, uploadsDir)
+		}
 		_ = part.Close()
 		if err != nil {
 			return err
@@ -934,14 +953,23 @@ func restoreParticipantWorkspaceToOwner(ws, stash *os.Root, participantEmail str
 
 // rollbackOwnerStash moves the owner's private directories from owner/ in
 // the opened stash back into the conversation directory, clears the swap
-// markers and removes the emptied owner/. What an interrupted move left on
-// either side (clearMoveLeftovers) goes first: the rest of a source whose
-// copy was already in place, or a partial copy. A directory the conversation
-// directory already holds whole stays, and the stashed one goes: both are
-// whole only when a move across filesystems stopped between its two renames
-// (moveEntryBetween), with the same files on each side, and the stashed one,
-// kept, would come back over the owner's later deletions. A nil stash has
-// nothing to bring back.
+// markers and removes the emptied owner/. What an interrupted move left in
+// either directory goes first (clearMoveLeftovers): the rest of a source
+// whose copy was already in place, or a partial copy.
+//
+// A stashed directory always comes back, over whatever the conversation
+// directory holds at its name (movePrivateDirIfPresent removes that first):
+// the stashed one is the owner's, and the other is not newer owner files.
+// It is either the sandbox's own — a sandbox process that outlives the
+// participant's turn (the persistent REPL keeps one across turns, and a pod
+// can still run briefly after it is deleted) can make an attachments/ there
+// once the participant's has left — or, after a move across filesystems cut
+// short between its two renames (moveEntryBetween), a copy with the same
+// files as the stashed one. The owner cannot have changed it since: while a
+// swap is unfinished, every owner turn and every request for the workspace's
+// files runs this recovery first. Kept in its place, the sandbox's directory
+// would stand in for the owner's, and the next participant turn would move
+// it over the owner's stashed one. A nil stash has nothing to bring back.
 func rollbackOwnerStash(ws, stash *os.Root) error {
 	if stash == nil {
 		return nil
@@ -952,23 +980,17 @@ func rollbackOwnerStash(ws, stash *os.Root) error {
 	}
 	if ownerStash != nil {
 		defer ownerStash.Close()
+	}
+	if err := clearMoveLeftovers(ws); err != nil {
+		return err
+	}
+	if ownerStash != nil {
 		if err := clearMoveLeftovers(ownerStash); err != nil {
-			return err
-		}
-		if err := clearMoveLeftovers(ws); err != nil {
 			return err
 		}
 		for _, dirName := range privateWorkspaceDirs {
 			if _, err := ownerStash.Lstat(dirName); err != nil {
 				continue
-			}
-			if info, err := ws.Lstat(dirName); err == nil && info.IsDir() {
-				if err := removePrivateTree(ownerStash, dirName); err != nil {
-					return err
-				}
-				continue
-			} else if !os.IsNotExist(err) {
-				continue // something else there (or a failed check): the stashed one stays
 			}
 			if err := movePrivateDirIfPresent(context.Background(), ownerStash, dirName, ws, dirName); err != nil {
 				return err
@@ -1011,16 +1033,10 @@ func openStashDirIfPresent(stash *os.Root, name string) (*os.Root, error) {
 // components, and each side is a directory already opened by its caller —
 // the conversation side without following a symbolic link — so the move can
 // land nowhere else. A non-directory at srcName (a file, or a symbolic link
-// the sandbox planted) is removed, never followed or moved. What an earlier
-// move left in either directory (clearMoveLeftovers) goes first; the move
-// itself is moveEntryBetween's.
+// the sandbox planted) is removed, never followed or moved. The move itself
+// is moveEntryBetween's. What an earlier move left in either directory is
+// the caller's to clear (clearMoveLeftovers), once for the swap.
 func movePrivateDirIfPresent(ctx context.Context, src *os.Root, srcName string, dst *os.Root, dstName string) error {
-	if err := clearMoveLeftovers(src); err != nil {
-		return err
-	}
-	if err := clearMoveLeftovers(dst); err != nil {
-		return err
-	}
 	info, err := src.Lstat(srcName)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -1042,11 +1058,12 @@ func movePrivateDirIfPresent(ctx context.Context, src *os.Root, srcName string, 
 // the source on its way out once its copy is in place (moveEntryBetween).
 // The full name is the prefix and 16 random hex digits (isMoveTempName), so
 // it is no name a person picked, and a move never replaces or removes an
-// entry it did not make. Neither is ever the only copy of anything, so
-// whatever finds one removes it (clearMoveLeftovers). One can hold anyone's
-// private files and sit in the conversation directory, which the sandbox
-// mounts and the workspace routes serve, so every name with the prefix is
-// private and never served (isMoveLeftoverPath).
+// entry it did not make. Neither is ever the only copy of anything, so the
+// next swap, recovery or chat transfer that moves through its directory
+// removes it (clearMoveLeftovers). One can hold anyone's private files and
+// sit in the conversation directory, which the sandbox mounts and the
+// workspace routes serve, so every name with the prefix is private and never
+// served (isMoveLeftoverPath).
 const moveTempPrefix = ".fleet-move-"
 
 // newMoveTempName returns a fresh name for a move's copy or source in
@@ -1082,13 +1099,18 @@ func isMoveLeftoverPath(rel string) bool {
 	return strings.HasPrefix(rel, moveTempPrefix) || strings.Contains(rel, "/"+moveTempPrefix)
 }
 
-// clearMoveLeftovers removes from the directory root every entry an earlier
+// clearMoveLeftovers is removeMoveLeftovers. A swap, a recovery and a chat
+// transfer each call it once for every directory they move through, before
+// the first move; a test replaces it to count those calls.
+var clearMoveLeftovers = removeMoveLeftovers
+
+// removeMoveLeftovers removes from the directory root every entry an earlier
 // move left there (isMoveTempName): a partial copy, or the rest of a source
 // whose copy was already in place. Nothing else is touched. Every move runs
 // under the conversation's swap lock, so none is in progress. A leftover that
 // cannot be removed is an error: in the conversation directory it would hold
 // private files where the next turn can read them.
-func clearMoveLeftovers(root *os.Root) error {
+func removeMoveLeftovers(root *os.Root) error {
 	f, err := root.Open(".")
 	if err != nil {
 		return err
@@ -1182,7 +1204,7 @@ func moveEntryBetween(ctx context.Context, src *os.Root, srcName string, info fs
 		// The copy makes tmp with Mkdir, O_EXCL or symlinkat, each of which
 		// refuses a name already there, and everything below tmp is new. So
 		// EEXIST means tmp was taken: it is not this copy's, and stays. (A
-		// partial copy that stays with it goes with the next move's
+		// partial copy that stays with it goes with the next swap's
 		// leftovers, clearMoveLeftovers.)
 		if !errors.Is(err, fs.ErrExist) {
 			_ = removePrivateTree(dst, tmp) // a partial copy, whatever modes it reached
@@ -1223,9 +1245,16 @@ func renameBetween(src *os.Root, srcName string, dst *os.Root, dstName string) e
 // renameNoReplace renames srcName in src to dstName in dst on the two open
 // directories, and fails with EEXIST rather than replace an entry at dstName
 // (renameat2's RENAME_NOREPLACE on Linux, renameatx_np's RENAME_EXCL on
-// macOS). On a filesystem without that rename (NFS, for one) dstName is
-// checked just before a plain renameat(2); every move runs under the
-// conversation's swap lock. Neither name's last component is followed.
+// macOS). Neither name's last component is followed. On a filesystem without
+// that rename (NFS, for one) dstName is checked just before a plain
+// renameat(2). Every move runs under the conversation's swap lock, so no
+// other move makes dstName in between, but the sandbox does not take that
+// lock: in the conversation directory, what it makes at dstName in that
+// window is replaced if renameat(2) can replace it, an empty directory where
+// a directory is moved (the swap moves only directories), a file where a
+// file is (the chat transfer's attachments). Only something the sandbox
+// makes in that window is lost, and the sandbox can as well remove or
+// overwrite it itself.
 func renameNoReplace(src *os.Root, srcName string, dst *os.Root, dstName string) error {
 	sf, err := src.Open(".")
 	if err != nil {

@@ -97,23 +97,40 @@ When an allowed participant submits `POST /chat` on a multiplayer conversation:
     `.fleet-move-` followed by 16 random hex digits, and no rename of a move
     replaces an entry already there. So a move that is cut short (an error,
     a crash) leaves the whole original, the whole copy or both, never a
-    partly removed tree under its real name. The next move, or the recovery
-    of an interrupted swap, removes those leftovers first, and touches no
-    other name. When both are whole, the recovery keeps the conversation
-    directory's copy and removes the stashed one, so files the owner deletes
-    afterwards do not come back.
+    partly removed tree under its real name. Each swap, and the recovery of
+    an interrupted one, removes those leftovers from every directory it
+    moves through, once, before its first move there, and touches no other
+    name.
+
+    The end of a participant's turn, and a recovery, always bring the
+    owner's stashed directories back, over whatever the conversation
+    directory holds at their names. When a move
+    across filesystems stopped with both copies whole, that is the same
+    files. Otherwise it is the sandbox's own: a sandbox process can outlive
+    a participant's turn (the persistent REPL keeps one across turns, and a
+    pod can still run briefly after it is deleted) and make an
+    `attachments/` there after the participant's has left. Kept instead,
+    it would stand in for the owner's, and the next participant turn would
+    move it over the owner's stashed one. The owner cannot have changed the
+    conversation directory's copy in between: while a swap is under way or
+    unfinished, every owner turn and every request for the workspace's files
+    runs the recovery first. The stash is empty afterwards, so files the
+    owner deletes later do not come back.
 
     A leftover can hold anyone's private files, and the ones in the
     conversation directory sit where the sandbox and the workspace routes
     look. So every path with a component that begins with `.fleet-move-` is
     private (`isPrivateWorkspacePath`): it is never an output or listed, and
     the workspace file route serves it to no one, by its own name or
-    through a link. Names that begin with `.fleet-move-` are reserved;
-    exactly `.fleet-move-` and 16 lowercase hex digits beside a moved entry
-    is removed as a leftover.
+    through a link. Names that begin with `.fleet-move-` are reserved:
+    an entry named exactly `.fleet-move-` and 16 lowercase hex digits in a
+    directory a swap moves through (the top of the conversation directory,
+    the owner's and the participant's stash) is removed as a leftover. The
+    chat guide tells users both (`fleet-guide/chat.md`, **Files the
+    assistant makes**).
 
     Before December 2026 (follow-up to the #2102 QA round) the move behaved
-    differently, and the first three differences lost files:
+    differently, and the first four differences lost files:
     - it left out every symbolic link inside `attachments/` and
       `user-skills/`, so on such an install each participant swap lost the
       links;
@@ -126,6 +143,13 @@ When an allowed participant submits `POST /chat` on a multiplayer conversation:
     - its copy in progress was written to `attachments.tmp` or
       `user-skills.tmp`, so a move whose rename failed removed a file of the
       chat with that name;
+    - the recovery left the owner's directory in the stash whenever the
+      conversation directory held anything at its name, and the next
+      participant turn moved that entry over it: after the sandbox had made
+      an `attachments/` there, the owner's attachments were lost. A chat an
+      earlier version left that way gets the owner's stashed directory back
+      at its next turn or the server's next maintenance pass, whichever
+      comes first, over what the conversation directory holds then;
     - it reset modes to 0644 for files and 0755 for directories;
     - it wrote each hard link out as a separate file, and the holes of a
       sparse file as zeros.

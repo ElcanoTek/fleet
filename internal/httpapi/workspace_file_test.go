@@ -1021,10 +1021,10 @@ func unlockedTree(t *testing.T, dir string) map[string]string {
 	return got
 }
 
-// What an interrupted move left in either directory — a partial copy, the
-// rest of a removed source — is cleared before the move, even when a
-// directory in it was made read-only. Names a person gave, the ones earlier
-// versions used for those among them, are left alone.
+// What an interrupted move left in a directory — a partial copy, the rest of
+// a removed source — is cleared (clearMoveLeftovers), even when a directory
+// in it was made read-only. Names a person gave, the ones earlier versions
+// used for those among them, are left alone.
 func TestPrivateMoveClearsReadOnlyLeftovers(t *testing.T) {
 	srcDir, dstDir := t.TempDir(), t.TempDir()
 	t.Cleanup(func() { chmodTreeWritable(srcDir, dstDir) })
@@ -1034,8 +1034,6 @@ func TestPrivateMoveClearsReadOnlyLeftovers(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	must(os.MkdirAll(filepath.Join(srcDir, uploadsDir), 0o750))
-	must(os.WriteFile(filepath.Join(srcDir, uploadsDir, "a.txt"), []byte("a"), 0o600))
 	theirs := []string{
 		uploadsDir + ".fleet-copying", uploadsDir + ".fleet-removing", uploadsDir + ".tmp",
 		moveTempPrefix + "notes", moveTempPrefix + "0123456789ABCDEF", moveTempPrefix + "0123456789abcdef0",
@@ -1059,10 +1057,8 @@ func TestPrivateMoveClearsReadOnlyLeftovers(t *testing.T) {
 	must(err)
 	defer dst.Close()
 
-	must(movePrivateDirIfPresent(context.Background(), src, uploadsDir, dst, uploadsDir))
-	if b, err := os.ReadFile(filepath.Join(dstDir, uploadsDir, "a.txt")); err != nil || string(b) != "a" {
-		t.Fatalf("the moved file = %q, %v", b, err)
-	}
+	must(clearMoveLeftovers(src))
+	must(clearMoveLeftovers(dst))
 	for _, dir := range []string{srcDir, dstDir} {
 		for _, name := range []string{moveTempPrefix + "0123456789abcdef", moveTempPrefix + "fedcba9876543210"} {
 			if _, err := os.Lstat(filepath.Join(dir, name)); !os.IsNotExist(err) {

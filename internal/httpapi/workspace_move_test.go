@@ -3,7 +3,9 @@ package httpapi
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -319,19 +321,235 @@ func TestPrivateFileCopyTakesTheSizeOfTheFileItOpens(t *testing.T) {
 }
 
 // The recovery of an interrupted swap clears what interrupted moves left in
-// the conversation directory and in the owner's stash, even when no
-// directory is moved back. And when a move across filesystems stopped
-// between its two renames, the owner's attachments are whole in both places:
-// the conversation directory's stay, the stashed copy goes, and so the files
-// the owner deletes afterwards do not come back. Not parallel: it sets the
-// workspace root.
-func TestPrivateRecoveryClearsLeftoversAndDropsAStaleWholeCopy(t *testing.T) {
+// the conversation directory and in the owner's stash, and brings the
+// owner's stashed attachments back over whatever the conversation directory
+// holds at their name: the same files (a move across filesystems stopped
+// between its two renames), or what the sandbox made there — a directory, a
+// file, a symbolic link, which is removed and never followed. The stash
+// is then gone, so the files the owner deletes afterwards do not come back.
+// Not parallel: it sets the workspace root.
+func TestPrivateRecoveryClearsLeftoversAndBringsTheStashedCopyBack(t *testing.T) {
+	cases := []struct {
+		name string
+		put  func(att, outside string) error // what the conversation directory holds at attachments/
+	}{
+		{"the same files", func(att, _ string) error {
+			if err := os.Mkdir(att, 0o750); err != nil {
+				return err
+			}
+			return os.WriteFile(filepath.Join(att, "a.txt"), []byte("owner-a"), 0o600)
+		}},
+		{"a directory of the sandbox's", func(att, _ string) error {
+			if err := os.Mkdir(att, 0o755); err != nil {
+				return err
+			}
+			return os.WriteFile(filepath.Join(att, "s.txt"), []byte("sandbox"), 0o644)
+		}},
+		{"a file", func(att, _ string) error { return os.WriteFile(att, []byte("sandbox"), 0o644) }},
+		{"a symbolic link", func(att, outside string) error { return os.Symlink(outside, att) }},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			wsRoot := t.TempDir()
+			t.Setenv("FLEET_WORKSPACE_ROOT", wsRoot)
+			s := memberFixture(t, "owner@x.com")
+			s.cfg.EmailAttachmentDir = t.TempDir()
+			t.Cleanup(func() { chmodTreeWritable(wsRoot, s.cfg.EmailAttachmentDir) })
+			conv := &store.Conversation{ID: "conv-stale", UserEmail: "owner@x.com"}
+			must := func(err error) {
+				t.Helper()
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			ws, err := tools.EnsureConversationDir(context.Background(), conv.ID)
+			must(err)
+			_ = ws.Close()
+			wsDir := filepath.Join(wsRoot, conv.ID)
+			att := filepath.Join(wsDir, uploadsDir)
+			stashDir, err := s.privateWorkspaceStashDir(conv.ID)
+			must(err)
+			ownerDir := filepath.Join(stashDir, "owner")
+			must(os.MkdirAll(filepath.Join(ownerDir, uploadsDir), 0o750))
+			must(os.WriteFile(filepath.Join(ownerDir, uploadsDir, "a.txt"), []byte("owner-a"), 0o600))
+			ownerAtt := linkTreeSnapshot(t, filepath.Join(ownerDir, uploadsDir))
+			outside := t.TempDir()
+			must(os.WriteFile(filepath.Join(outside, "x.txt"), []byte("x"), 0o600))
+			must(tc.put(att, outside))
+			for _, dir := range []string{wsDir, ownerDir} {
+				left := filepath.Join(dir, moveTempPrefix+"0123456789abcdef")
+				must(os.MkdirAll(filepath.Join(left, "ro"), 0o750))
+				must(os.WriteFile(filepath.Join(left, "ro", "f"), []byte("f"), 0o600))
+				must(os.Chmod(filepath.Join(left, "ro"), 0o500))
+			}
+			must(os.WriteFile(filepath.Join(stashDir, "swap-phase"), []byte("restoring-owner"), 0o600))
+
+			if s.isParticipantWorkspaceActive(conv.ID, conv.UserEmail) {
+				t.Fatal("the recovery failed")
+			}
+			if got := linkTreeSnapshot(t, att); got != ownerAtt {
+				t.Fatalf("the owner's attachments after recovery:\n%s\nwant the stashed ones\n%s", got, ownerAtt)
+			}
+			if _, err := os.Lstat(ownerDir); !os.IsNotExist(err) {
+				t.Fatalf("the owner's stash was kept: %v", err)
+			}
+			if left := moveLeftovers(t, wsDir); len(left) > 0 {
+				t.Fatalf("%v was left in the conversation directory", left)
+			}
+			if b, err := os.ReadFile(filepath.Join(outside, "x.txt")); err != nil || string(b) != "x" {
+				t.Fatalf("the link's target was touched: %q, %v", b, err)
+			}
+
+			must(os.RemoveAll(att))
+			if s.isParticipantWorkspaceActive(conv.ID, conv.UserEmail) {
+				t.Fatal("a later check failed")
+			}
+			if _, err := os.Lstat(att); !os.IsNotExist(err) {
+				t.Fatalf("the attachments the owner deleted came back: %v", err)
+			}
+		})
+	}
+}
+
+// sameDir reports whether the open directory root is the directory at path.
+func sameDir(t *testing.T, root *os.Root, path string) bool {
+	t.Helper()
+	a, err := root.Stat(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.Stat(path)
+	return err == nil && os.SameFile(a, b)
+}
+
+// A sandbox process can outlive the participant's turn (the persistent REPL
+// keeps one across turns, and a pod can still run briefly after it is
+// deleted) and make an attachments/ of its own in the conversation directory
+// after the participant's has left it and before the owner's is back. The
+// owner's stashed attachments come back over it, and are still the owner's
+// after the next participant turn, on one filesystem and across two. Not
+// parallel: it sets the workspace root and replaces moveRename and
+// removeMovedSource.
+func TestPrivateRestoreBringsTheOwnersFilesBackOverWhatTheSandboxMade(t *testing.T) {
+	t.Cleanup(func() { moveRename, removeMovedSource = renameBetween, removePrivateTree })
+	makes := []struct {
+		name string
+		make func(att string) error
+	}{
+		{"an empty directory", func(att string) error { return os.Mkdir(att, 0o755) }},
+		{"a directory with a file", func(att string) error {
+			if err := os.Mkdir(att, 0o755); err != nil {
+				return err
+			}
+			return os.WriteFile(filepath.Join(att, "s.txt"), []byte("sandbox"), 0o644)
+		}},
+		{"a file", func(att string) error { return os.WriteFile(att, []byte("sandbox"), 0o644) }},
+	}
+	for _, across := range []bool{false, true} {
+		for _, mk := range makes {
+			t.Run(fmt.Sprintf("across=%v/%s", across, mk.name), func(t *testing.T) {
+				plain := renameBetween
+				if across {
+					plain = func(*os.Root, string, *os.Root, string) error { return syscall.EXDEV }
+				}
+				moveRename, removeMovedSource = plain, removePrivateTree
+				wsRoot := t.TempDir()
+				t.Setenv("FLEET_WORKSPACE_ROOT", wsRoot)
+				s := memberFixture(t, "owner@x.com", "part@x.com")
+				s.cfg.EmailAttachmentDir = t.TempDir()
+				t.Cleanup(func() { chmodTreeWritable(wsRoot, s.cfg.EmailAttachmentDir) })
+				conv := &store.Conversation{ID: "conv-sandbox", UserEmail: "owner@x.com"}
+				must := func(err error) {
+					t.Helper()
+					if err != nil {
+						t.Fatal(err)
+					}
+				}
+				ws, err := tools.EnsureConversationDir(context.Background(), conv.ID)
+				must(err)
+				_ = ws.Close()
+				wsDir := filepath.Join(wsRoot, conv.ID)
+				att := filepath.Join(wsDir, uploadsDir)
+				must(os.MkdirAll(filepath.Join(att, "ro"), 0o750))
+				must(os.WriteFile(filepath.Join(att, "a.txt"), []byte("owner-a"), 0o600))
+				must(os.WriteFile(filepath.Join(att, "ro", "b.txt"), []byte("owner-b"), 0o600))
+				must(os.Chmod(filepath.Join(att, "ro"), 0o500))
+				ownerAtt := linkTreeSnapshot(t, att)
+				stashDir, err := s.privateWorkspaceStashDir(conv.ID)
+				must(err)
+				ownerDir := filepath.Join(stashDir, "owner")
+				partAttDir := filepath.Join(stashDir, "participants", participantDigest("part@x.com"), uploadsDir)
+
+				must(s.activateTurnPrivateWorkspace(conv, "part@x.com"))
+				must(os.MkdirAll(att, 0o755))
+				must(os.WriteFile(filepath.Join(att, "p.txt"), []byte("part-p"), 0o600))
+				partAtt := linkTreeSnapshot(t, att)
+
+				// The sandbox makes its entry as soon as the participant's
+				// attachments have left the conversation directory: after the
+				// rename on one filesystem, after the source's removal across.
+				made := false
+				sandbox := func(root *os.Root) {
+					if !made && sameDir(t, root, wsDir) {
+						made = true
+						must(mk.make(att))
+					}
+				}
+				if across {
+					removeMovedSource = func(root *os.Root, name string) error {
+						err := removePrivateTree(root, name)
+						sandbox(root)
+						return err
+					}
+				} else {
+					moveRename = func(src *os.Root, srcName string, dst *os.Root, dstName string) error {
+						err := renameBetween(src, srcName, dst, dstName)
+						if err == nil && srcName == uploadsDir {
+							sandbox(src)
+						}
+						return err
+					}
+				}
+				s.restoreTurnPrivateWorkspace(conv, "part@x.com")
+				moveRename, removeMovedSource = plain, removePrivateTree
+				if !made {
+					t.Fatal("the sandbox made nothing: the restore moved no attachments out")
+				}
+				check := func(when string) {
+					t.Helper()
+					if s.isParticipantWorkspaceActive(conv.ID, conv.UserEmail) {
+						t.Fatalf("%s: the owner's files count as swapped out", when)
+					}
+					if got := linkTreeSnapshot(t, att); got != ownerAtt {
+						t.Fatalf("%s: the owner's attachments:\n%s\nwant\n%s", when, got, ownerAtt)
+					}
+					if _, err := os.Lstat(ownerDir); !os.IsNotExist(err) {
+						t.Fatalf("%s: the owner's stash is still there: %v", when, err)
+					}
+					if got := linkTreeSnapshot(t, partAttDir); got != partAtt {
+						t.Fatalf("%s: the participant's stashed attachments:\n%s\nwant\n%s", when, got, partAtt)
+					}
+				}
+				check("after the turn")
+				must(s.activateTurnPrivateWorkspace(conv, "part@x.com"))
+				s.restoreTurnPrivateWorkspace(conv, "part@x.com")
+				check("after the next participant turn")
+			})
+		}
+	}
+}
+
+// A swap reads each directory it moves through for an earlier move's
+// leftovers once (clearMoveLeftovers), not once per move: the start of a
+// participant's turn, and its end. Not parallel: it sets the workspace root
+// and replaces clearMoveLeftovers.
+func TestPrivateSwapClearsEachDirectoryOnce(t *testing.T) {
+	t.Cleanup(func() { clearMoveLeftovers = removeMoveLeftovers })
 	wsRoot := t.TempDir()
 	t.Setenv("FLEET_WORKSPACE_ROOT", wsRoot)
-	s := memberFixture(t, "owner@x.com")
+	s := memberFixture(t, "owner@x.com", "part@x.com")
 	s.cfg.EmailAttachmentDir = t.TempDir()
-	t.Cleanup(func() { chmodTreeWritable(wsRoot, s.cfg.EmailAttachmentDir) })
-	conv := &store.Conversation{ID: "conv-stale", UserEmail: "owner@x.com"}
+	conv := &store.Conversation{ID: "conv-clear", UserEmail: "owner@x.com"}
 	must := func(err error) {
 		t.Helper()
 		if err != nil {
@@ -342,38 +560,244 @@ func TestPrivateRecoveryClearsLeftoversAndDropsAStaleWholeCopy(t *testing.T) {
 	must(err)
 	_ = ws.Close()
 	wsDir := filepath.Join(wsRoot, conv.ID)
+	for _, d := range privateWorkspaceDirs {
+		must(os.MkdirAll(filepath.Join(wsDir, d), 0o750))
+		must(os.WriteFile(filepath.Join(wsDir, d, "f"), []byte("owner"), 0o600))
+	}
 	stashDir, err := s.privateWorkspaceStashDir(conv.ID)
 	must(err)
-	ownerDir := filepath.Join(stashDir, "owner")
-	for _, dir := range []string{wsDir, ownerDir} {
-		must(os.MkdirAll(filepath.Join(dir, uploadsDir), 0o750))
-		must(os.WriteFile(filepath.Join(dir, uploadsDir, "a.txt"), []byte("owner-a"), 0o600))
-		left := filepath.Join(dir, moveTempPrefix+"0123456789abcdef")
-		must(os.MkdirAll(filepath.Join(left, "ro"), 0o750))
-		must(os.WriteFile(filepath.Join(left, "ro", "f"), []byte("f"), 0o600))
-		must(os.Chmod(filepath.Join(left, "ro"), 0o500))
+	dirs := map[string]string{
+		"the conversation directory": wsDir,
+		"the owner's stash":          filepath.Join(stashDir, "owner"),
+		"the participant's stash":    filepath.Join(stashDir, "participants", participantDigest("part@x.com")),
 	}
-	must(os.WriteFile(filepath.Join(stashDir, "swap-phase"), []byte("stashing-owner"), 0o600))
+	// A first turn, so the participant has attachments stashed to bring back.
+	must(s.activateTurnPrivateWorkspace(conv, "part@x.com"))
+	must(os.MkdirAll(filepath.Join(wsDir, uploadsDir), 0o755))
+	must(os.WriteFile(filepath.Join(wsDir, uploadsDir, "p"), []byte("part"), 0o600))
+	s.restoreTurnPrivateWorkspace(conv, "part@x.com")
 
-	if s.isParticipantWorkspaceActive(conv.ID, conv.UserEmail) {
-		t.Fatal("the recovery failed")
+	counts := map[string]int{}
+	clearMoveLeftovers = func(root *os.Root) error {
+		which := "another directory"
+		for name, path := range dirs {
+			if sameDir(t, root, path) {
+				which = name
+			}
+		}
+		counts[which]++
+		return removeMoveLeftovers(root)
 	}
-	if _, err := os.Lstat(ownerDir); !os.IsNotExist(err) {
-		t.Fatalf("the owner's stash was kept (a stale copy, or a leftover in it): %v", err)
+	want := map[string]int{"the conversation directory": 1, "the owner's stash": 1, "the participant's stash": 1}
+	for _, step := range []struct {
+		name string
+		run  func()
+	}{
+		{"the turn's start", func() { must(s.activateTurnPrivateWorkspace(conv, "part@x.com")) }},
+		{"the turn's end", func() { s.restoreTurnPrivateWorkspace(conv, "part@x.com") }},
+	} {
+		clear(counts)
+		step.run()
+		if !maps.Equal(counts, want) {
+			t.Errorf("%s cleared %v, want each directory once: %v", step.name, counts, want)
+		}
 	}
-	if left := moveLeftovers(t, wsDir); len(left) > 0 {
-		t.Fatalf("%v was left in the conversation directory", left)
-	}
-	if b, err := os.ReadFile(filepath.Join(wsDir, uploadsDir, "a.txt")); err != nil || string(b) != "owner-a" {
-		t.Fatalf("the owner's attachment = %q, %v", b, err)
-	}
+}
 
-	must(os.RemoveAll(filepath.Join(wsDir, uploadsDir)))
-	if s.isParticipantWorkspaceActive(conv.ID, conv.UserEmail) {
-		t.Fatal("a later check failed")
+// moveStop is what a hook panics with to stop a swap at one of its steps,
+// the way a process that stops there leaves it.
+type moveStop struct{ at string }
+
+// moveStopper counts the steps of a swap — each rename, each removal of a
+// moved source and each name a move takes — and stops the swap at the
+// target-th by panicking with moveStop.
+type moveStopper struct {
+	n, target int
+}
+
+func (h *moveStopper) step(what string) {
+	h.n++
+	if h.n == h.target {
+		panic(moveStop{what})
 	}
-	if _, err := os.Lstat(filepath.Join(wsDir, uploadsDir)); !os.IsNotExist(err) {
-		t.Fatalf("the attachments the owner deleted came back: %v", err)
+}
+
+// install puts the stopper's hooks in place; on one filesystem a rename is
+// a step before it runs and after, across two it fails with EXDEV.
+func (h *moveStopper) install(across bool) {
+	moveRename = func(src *os.Root, srcName string, dst *os.Root, dstName string) error {
+		h.step("rename " + srcName)
+		if across {
+			return syscall.EXDEV
+		}
+		err := renameBetween(src, srcName, dst, dstName)
+		h.step("after rename " + srcName)
+		return err
+	}
+	renameatNoReplace = func(a int, aName string, b int, bName string) error {
+		h.step("rename " + aName + " to " + bName)
+		err := renameatNoReplaceSys(a, aName, b, bName)
+		h.step("after rename " + aName + " to " + bName)
+		return err
+	}
+	removeMovedSource = func(root *os.Root, name string) error {
+		h.step("remove " + name)
+		if f, err := root.Open(name); err == nil {
+			names, _ := f.Readdirnames(-1)
+			_ = f.Close()
+			if len(names) > 0 {
+				_ = removePrivateTree(root, filepath.Join(name, names[0]))
+				h.step("halfway through removing " + name)
+			}
+		}
+		return removePrivateTree(root, name)
+	}
+	newMoveTempName = func() (string, error) {
+		h.step("a temp name")
+		return freshMoveTempName()
+	}
+}
+
+// freshMoveTempName is the newMoveTempName the package starts with.
+var freshMoveTempName = newMoveTempName
+
+// stopsAt runs f and returns the step a moveStop stopped it at, or "" when
+// it ran to the end.
+func stopsAt(f func()) (at string) {
+	defer func() {
+		if r := recover(); r != nil {
+			stop, ok := r.(moveStop)
+			if !ok {
+				panic(r)
+			}
+			at = stop.at
+		}
+	}()
+	f()
+	return ""
+}
+
+// A participant's turn, its start and its end, stopped at every step of its
+// moves in turn (a process stopping there), then recovered as a restarted
+// process does: the owner's attachments and skills are whole in the
+// conversation directory with their modes, the participant's attachments are
+// whole in their stash, nothing is left at a name of a move's, and the next
+// turn runs clean — on one filesystem and across two. Not parallel: it sets
+// the workspace root and replaces the move's hooks.
+func TestPrivateSwapRecoversFromAStopAtEveryStep(t *testing.T) {
+	t.Cleanup(func() {
+		moveRename, renameatNoReplace, removeMovedSource, newMoveTempName = renameBetween, renameatNoReplaceSys, removePrivateTree, freshMoveTempName
+	})
+	for _, across := range []bool{false, true} {
+		plain := renameBetween
+		if across {
+			plain = func(*os.Root, string, *os.Root, string) error { return syscall.EXDEV }
+		}
+		unhook := func() {
+			moveRename, renameatNoReplace, removeMovedSource, newMoveTempName = plain, renameatNoReplaceSys, removePrivateTree, freshMoveTempName
+		}
+		// One server for every step: its database is the slow part of the
+		// fixture, and each step has a conversation and directories of its own.
+		s := memberFixture(t, "owner@x.com", "part@x.com")
+		for k := 1; ; k++ {
+			stopped := true
+			t.Run(fmt.Sprintf("across=%v/step=%d", across, k), func(t *testing.T) {
+				unhook()
+				wsRoot := t.TempDir()
+				t.Setenv("FLEET_WORKSPACE_ROOT", wsRoot)
+				s.cfg.EmailAttachmentDir = t.TempDir()
+				t.Cleanup(func() { chmodTreeWritable(wsRoot, s.cfg.EmailAttachmentDir) })
+				conv := &store.Conversation{ID: fmt.Sprintf("conv-stop-%v-%d", across, k), UserEmail: "owner@x.com"}
+				must := func(err error) {
+					t.Helper()
+					if err != nil {
+						t.Fatal(err)
+					}
+				}
+				ws, err := tools.EnsureConversationDir(context.Background(), conv.ID)
+				must(err)
+				_ = ws.Close()
+				wsDir := filepath.Join(wsRoot, conv.ID)
+				att := filepath.Join(wsDir, uploadsDir)
+				skills := filepath.Join(wsDir, userSkillsRoot)
+				must(os.MkdirAll(filepath.Join(att, "ro"), 0o750))
+				must(os.WriteFile(filepath.Join(att, "a.txt"), []byte("owner-a"), 0o600))
+				must(os.WriteFile(filepath.Join(att, "ro", "b.txt"), []byte("owner-b"), 0o600))
+				must(os.Chmod(filepath.Join(att, "ro"), 0o500))
+				must(os.MkdirAll(filepath.Join(skills, "s1"), 0o750))
+				must(os.WriteFile(filepath.Join(skills, "s1", "SKILL.md"), []byte("owner-skill"), 0o600))
+				ownerAtt, ownerSkills := linkTreeSnapshot(t, att), linkTreeSnapshot(t, skills)
+				stashDir, err := s.privateWorkspaceStashDir(conv.ID)
+				must(err)
+				partDir := filepath.Join(stashDir, "participants", participantDigest("part@x.com"))
+
+				// A first turn, clean: the participant has p1 stashed.
+				must(s.activateTurnPrivateWorkspace(conv, "part@x.com"))
+				must(os.MkdirAll(att, 0o755))
+				must(os.WriteFile(filepath.Join(att, "p1.txt"), []byte("part-p1"), 0o600))
+				s.restoreTurnPrivateWorkspace(conv, "part@x.com")
+
+				// The turn stopped at step k: its start, or its end once the
+				// participant has written p2.
+				h := &moveStopper{target: k}
+				h.install(across)
+				at := stopsAt(func() { must(s.activateLockedPrivateWorkspace(conv, "part@x.com", func() {})) })
+				wroteP2 := false
+				if at == "" {
+					must(os.MkdirAll(att, 0o755))
+					must(os.WriteFile(filepath.Join(att, "p2.txt"), []byte("part-p2"), 0o600))
+					wroteP2 = true
+					at = stopsAt(func() { s.restoreTurnPrivateWorkspace(conv, "part@x.com") })
+				}
+				unhook()
+				if at == "" {
+					stopped = false
+					return // past the last step
+				}
+				// The process stops: what it held in memory is gone.
+				s.clearParticipantWorkspaceActive(conv.ID)
+				check := func(when string) {
+					t.Helper()
+					if s.isParticipantWorkspaceActive(conv.ID, conv.UserEmail) {
+						t.Fatalf("stopped at %q: %s: the recovery failed", at, when)
+					}
+					if got := linkTreeSnapshot(t, att); got != ownerAtt {
+						t.Errorf("stopped at %q: %s: the owner's attachments:\n%s\nwant\n%s", at, when, got, ownerAtt)
+					}
+					if got := linkTreeSnapshot(t, skills); got != ownerSkills {
+						t.Errorf("stopped at %q: %s: the owner's skills:\n%s\nwant\n%s", at, when, got, ownerSkills)
+					}
+					wantPart := map[string]string{"p1.txt": "part-p1"}
+					if wroteP2 {
+						wantPart["p2.txt"] = "part-p2"
+					}
+					for name, content := range wantPart {
+						if b, err := os.ReadFile(filepath.Join(partDir, uploadsDir, name)); err != nil || string(b) != content {
+							t.Errorf("stopped at %q: %s: the participant's %s in their stash = %q, %v", at, when, name, b, err)
+						}
+					}
+					for _, dir := range []string{wsDir, filepath.Join(stashDir, "owner"), partDir} {
+						if left := moveLeftovers(t, dir); len(left) > 0 {
+							t.Errorf("stopped at %q: %s: %v left in %s", at, when, left, dir)
+						}
+					}
+				}
+				check("after the recovery")
+				must(s.activateTurnPrivateWorkspace(conv, "part@x.com"))
+				s.restoreTurnPrivateWorkspace(conv, "part@x.com")
+				check("after the next turn")
+			})
+			if !stopped {
+				t.Logf("across=%v: stopped at each of %d steps", across, k-1)
+				if k < 10 {
+					t.Fatalf("across=%v: the turn ran to its end after %d steps; the hooks are not on its path", across, k-1)
+				}
+				break
+			}
+			if k > 500 {
+				t.Fatalf("across=%v: the turn never ran to its end", across)
+			}
+		}
 	}
 }
 
