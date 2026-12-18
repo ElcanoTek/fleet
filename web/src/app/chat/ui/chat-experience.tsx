@@ -2280,7 +2280,7 @@ export function ChatExperience({
   const activePendingApprovalCount = useMemo(() => {
     let n = 0;
     for (const m of messages) {
-      for (const a of m.approvals ?? []) if (a.status === "pending") n += 1;
+      for (const a of m.approvals ?? []) if (a.status === "pending" && !a.executing) n += 1;
     }
     return n;
   }, [messages]);

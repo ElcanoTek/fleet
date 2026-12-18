@@ -647,12 +647,26 @@ export function ConversationSidebar({
   // person's own in filteredConversations. A hidden or folded section never
   // hides a result (docs/SIDEBAR-SEARCH.md).
   const teamMatches = useMemo(
-    () => (searching ? teamSharedConversations.filter((c) => matchesSearch(tokens, c.title, c.user_email)) : []),
-    [searching, teamSharedConversations, tokens],
+    () =>
+      searching
+        ? teamSharedConversations.filter(
+            (c) =>
+              (!filterNeedsApproval || (c.pending_approval_count ?? 0) > 0) &&
+              matchesSearch(tokens, c.title, c.user_email),
+          )
+        : [],
+    [searching, teamSharedConversations, tokens, filterNeedsApproval],
   );
   const archivedMatches = useMemo(
-    () => (searching ? filterConversations(archivedConversations, { labels: filterLabels, query: trimmedQuery }) : []),
-    [searching, archivedConversations, filterLabels, trimmedQuery],
+    () =>
+      searching
+        ? filterConversations(archivedConversations, {
+            labels: filterLabels,
+            query: trimmedQuery,
+            needsApproval: filterNeedsApproval,
+          })
+        : [],
+    [searching, archivedConversations, filterLabels, trimmedQuery, filterNeedsApproval],
   );
   const canCustomize = useCanCustomize();
   const showSection = (id: SectionId) =>

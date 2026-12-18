@@ -2039,7 +2039,7 @@ func (s *Store) conversationsWithPendingApprovals(ctx context.Context, userEmail
 		   JOIN conversations c ON c.id = a.conversation_id
 		  WHERE a.user_email = $1
 		    AND a.status = 'pending'
-		    AND (a.expires_at = 0 OR a.expires_at > $2)
+		    AND (a.expires_at IS NULL OR a.expires_at = 0 OR a.expires_at > $2)
 		    AND c.deleted_at IS NULL
 		  GROUP BY a.conversation_id`,
 		userEmail, time.Now().Unix(),
