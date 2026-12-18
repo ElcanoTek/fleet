@@ -430,8 +430,13 @@ type outputFile struct {
 
 // isPrivateWorkspacePath reports whether rel lives under one of the owner-private
 // workspace dirs (privateWorkspaceDirs) — uploads, and the owner's
-// materialized private skills. Nothing there is ever an output.
+// materialized private skills — or under a name a private workspace move
+// gives what it has in transit (isMoveLeftoverPath), which can hold anyone's
+// private files. Nothing there is ever an output.
 func isPrivateWorkspacePath(rel string) bool {
+	if isMoveLeftoverPath(rel) {
+		return true
+	}
 	for _, d := range privateWorkspaceDirs {
 		if rel == d || strings.HasPrefix(rel, d+"/") {
 			return true

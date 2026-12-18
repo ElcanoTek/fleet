@@ -62,6 +62,97 @@ When an allowed participant submits `POST /chat` on a multiplayer conversation:
     participant's `user-skills/` directory is removed, their `attachments/` are
     moved back to their per-participant stash, and the owner's `attachments/`
     and `user-skills/` are restored.
+  - Each of those moves is a rename. When the stash and the workspace are on
+    different filesystems (the Helm chart keeps them on separate claims), the
+    rename fails with `EXDEV`, and only then is the tree copied and the
+    original removed; any other failure of the rename is an error. The copy
+    keeps what the rename keeps, as far as a copy can (`copyDirBetween`):
+    - every symbolic link stays a link with the same target, whether it is
+      relative, absolute, to a directory or dangling; it is read and
+      recreated, never followed;
+    - files and directories keep their permission bits;
+    - names in the tree that are hard links to one file stay one file;
+    - the holes of a sparse file stay holes, so the copy takes no more disk
+      than the original.
+
+    It does not keep everything:
+    - setuid, setgid and sticky bits are dropped;
+    - a file also linked from outside the tree arrives as a file of its own,
+      because a hard link cannot span two filesystems;
+    - modification times are not kept;
+    - a FIFO, socket or device node holds no data and is left out. One
+      warning in the server log per copy counts them and names the first
+      few.
+
+    A directory the sandbox made read-only does not stop a move. It gets
+    owner write for the rename that changes its parent, and its own mode
+    back afterwards. A source file or directory its owner cannot read gets
+    owner read (and search) while it is copied, then its own bits back. A
+    process stopped between those two steps leaves the added owner bits on
+    the source. A tree is made writable before it is removed.
+
+    The copy is written under a name of its own beside the destination, and
+    the original is removed only once the copy is complete under its final
+    name: it is first renamed aside, to another such name. Those names are
+    `.fleet-move-` followed by 16 random hex digits, and no rename of a move
+    replaces an entry already there. So a move that is cut short (an error,
+    a crash) leaves the whole original, the whole copy or both, never a
+    partly removed tree under its real name. Each swap, and the recovery of
+    an interrupted one, removes those leftovers from every directory it
+    moves through, once, before its first move there, and touches no other
+    name.
+
+    The end of a participant's turn, and a recovery, always bring the
+    owner's stashed directories back, over whatever the conversation
+    directory holds at their names. When a move
+    across filesystems stopped with both copies whole, that is the same
+    files. Otherwise it is the sandbox's own: a sandbox process can outlive
+    a participant's turn (the persistent REPL keeps one across turns, and a
+    pod can still run briefly after it is deleted) and make an
+    `attachments/` there after the participant's has left. Kept instead,
+    it would stand in for the owner's, and the next participant turn would
+    move it over the owner's stashed one. The owner cannot have changed the
+    conversation directory's copy in between: while a swap is under way or
+    unfinished, every owner turn and every request for the workspace's files
+    runs the recovery first. The stash is empty afterwards, so files the
+    owner deletes later do not come back.
+
+    A leftover can hold anyone's private files, and the ones in the
+    conversation directory sit where the sandbox and the workspace routes
+    look. So every path with a component that begins with `.fleet-move-` is
+    private (`isPrivateWorkspacePath`): it is never an output or listed, and
+    the workspace file route serves it to no one, by its own name or
+    through a link. Names that begin with `.fleet-move-` are reserved:
+    an entry named exactly `.fleet-move-` and 16 lowercase hex digits in a
+    directory a swap moves through (the top of the conversation directory,
+    the owner's and the participant's stash) is removed as a leftover. The
+    chat guide tells users both (`fleet-guide/chat.md`, **Files the
+    assistant makes**).
+
+    Before December 2026 (follow-up to the #2102 QA round) the move behaved
+    differently, and the first four differences lost files:
+    - it left out every symbolic link inside `attachments/` and
+      `user-skills/`, so on such an install each participant swap lost the
+      links;
+    - a read-only directory made the removal of the original fail partway,
+      after the copy was in place, on one filesystem as well, since the
+      rename of a read-only directory then fell back to the copy. The next
+      recovery or turn then replaced the whole copy with what was left of
+      the original, and every later turn of the conversation failed until
+      the directory was made writable again;
+    - its copy in progress was written to `attachments.tmp` or
+      `user-skills.tmp`, so a move whose rename failed removed a file of the
+      chat with that name;
+    - the recovery left the owner's directory in the stash whenever the
+      conversation directory held anything at its name, and the next
+      participant turn moved that entry over it: after the sandbox had made
+      an `attachments/` there, the owner's attachments were lost. A chat an
+      earlier version left that way gets the owner's stashed directory back
+      at its next turn or the server's next maintenance pass, whichever
+      comes first, over what the conversation directory holds then;
+    - it reset modes to 0644 for files and 0755 for directories;
+    - it wrote each hard link out as a separate file, and the holes of a
+      sparse file as zeros.
   - Approved actions read the workspace under the same isolation, for the
     person who approved it: an approved bash command and the reads of an
     approved call's workspace-file references (`takeApprovalSandbox`), and the

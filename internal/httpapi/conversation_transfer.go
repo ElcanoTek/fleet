@@ -171,7 +171,7 @@ func (s *Server) purgeOwnerSkills(ctx context.Context, convID string) error {
 	ws, err := tools.OpenConversationDir(ctx, convID)
 	switch {
 	case err == nil:
-		firstErr = ws.RemoveAll(userSkillsRoot)
+		firstErr = removePrivateTree(ws.Root, userSkillsRoot)
 		_ = ws.Close()
 	case errors.Is(err, fs.ErrNotExist):
 	default:
@@ -184,7 +184,7 @@ func (s *Server) purgeOwnerSkills(ctx context.Context, convID string) error {
 			firstErr = err
 		}
 	case stash != nil:
-		if err := stash.RemoveAll(filepath.Join("owner", userSkillsRoot)); err != nil && firstErr == nil {
+		if err := removePrivateTree(stash, filepath.Join("owner", userSkillsRoot)); err != nil && firstErr == nil {
 			firstErr = err
 		}
 		_ = stash.Close()
@@ -199,7 +199,8 @@ func (s *Server) purgeOwnerSkills(ctx context.Context, convID string) error {
 // the stash rather than overwritten. The stash and the workspace can be on
 // different volumes (the Helm chart puts them on separate claims), so an
 // entry that cannot be renamed across is copied and then removed
-// (moveAcrossVolumes).
+// (moveAcrossVolumes). What an earlier, interrupted move left in either
+// directory goes first (clearMoveLeftovers); if it cannot, nothing moves.
 //
 // The conversation directory is opened without following a symbolic link,
 // and every move goes through the opened directories. A symbolic link at
@@ -248,11 +249,20 @@ func (s *Server) promoteParticipantAttachments(ctx context.Context, convID, newO
 		return
 	}
 	defer dst.Close()
+	for _, dir := range []*os.Root{src, dst} {
+		if err := clearMoveLeftovers(dir); err != nil {
+			warn("conversations: transfer could not move the new owner's attachments", err)
+			return
+		}
+	}
 	for _, e := range entries {
+		if isMoveTempName(e.Name()) {
+			continue // an earlier move's, cleared above
+		}
 		if _, err := dst.Lstat(e.Name()); err == nil {
 			continue
 		}
-		if err := moveAcrossVolumes(src, e.Name(), dst, e.Name()); err != nil {
+		if err := moveAcrossVolumes(ctx, src, e.Name(), dst, e.Name()); err != nil {
 			warn("conversations: transfer could not move an attachment of the new owner", err)
 		}
 	}
@@ -276,32 +286,20 @@ func openRealSubdir(parent *os.Root, name string) (*os.Root, error) {
 }
 
 // moveAcrossVolumes moves the file or directory srcName inside src to dstName
-// inside dst, which must not exist; both are directories the caller opened,
-// and both names are single path components. A rename is tried first; when it
-// fails (EXDEV, when the two are on different filesystems) the entry is copied
-// beside dstName (copyEntryBetween, no link followed), renamed into place
-// there, and only then removed from src, so dstName never holds a partial
-// copy.
-func moveAcrossVolumes(src *os.Root, srcName string, dst *os.Root, dstName string) error {
-	if err := moveRename(src, srcName, dst, dstName); err == nil {
-		return nil
-	}
-	tmp := dstName + ".transfer-tmp"
-	_ = dst.RemoveAll(tmp)
-	if err := copyEntryBetween(src, srcName, dst, tmp); err != nil {
-		_ = dst.RemoveAll(tmp)
+// inside dst, which must not exist (an entry there is never replaced); both
+// are directories the caller opened, and both names are single path
+// components. A rename is tried first; when it fails with EXDEV (the two are
+// on different filesystems) the entry is copied beside dstName, under a name
+// of its own (moveTempPrefix), with what the rename would have kept, renamed
+// into place there, and only then removed from src, by way of one rename
+// aside, so neither name ever holds a partial tree (moveEntryBetween).
+func moveAcrossVolumes(ctx context.Context, src *os.Root, srcName string, dst *os.Root, dstName string) error {
+	info, err := src.Lstat(srcName)
+	if err != nil {
 		return err
 	}
-	if err := dst.Rename(tmp, dstName); err != nil {
-		_ = dst.RemoveAll(tmp)
-		return err
-	}
-	return src.RemoveAll(srcName)
+	return moveEntryBetween(ctx, src, srcName, info, dst, dstName)
 }
-
-// moveRename is the rename moveAcrossVolumes tries first (renameBetween); a
-// test replaces it to run the copy that follows a rename across filesystems.
-var moveRename = renameBetween
 
 // recoverWorkspaceForTransfer finishes a participant workspace swap that a
 // crashed process left behind (recoverInterruptedParticipantWorkspace), under

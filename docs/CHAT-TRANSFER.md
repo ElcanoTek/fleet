@@ -100,7 +100,31 @@ client that has gone away does not skip it) the handler:
   out of the participant stash and into the workspace, where an owner's
   attachments live, so links from their earlier turns keep resolving. The
   two can be on different volumes (they are in the Helm chart), so an entry
-  that cannot be renamed across is copied and then removed. The conversation
+  whose rename fails with `EXDEV` is copied and then removed. The copy and
+  the removal work as the participant swap's do
+  ([MULTIPLAYER-CHAT.md](MULTIPLAYER-CHAT.md)):
+  - a symbolic link, on its own or inside a directory, arrives as a link
+    with the same target and is never followed;
+  - files and directories keep their permission bits;
+  - hard links within a directory and the holes of sparse files are kept;
+  - a read-only directory neither stops the move nor is left half removed;
+  - the copy in progress and the source on its way out have names of their
+    own (`.fleet-move-` and 16 random hex digits), and no rename replaces
+    an entry already there. Those names are reserved: an entry named
+    exactly that way in the participant stash or the workspace's
+    `attachments/` is taken for what an interrupted transfer left, and is
+    removed before the next one moves anything. No other name is replaced
+    or removed.
+
+  A FIFO, socket or device node is not moved on its own: it stays in the
+  participant stash, and the transfer logs that it could not be moved.
+  Inside a directory, one is left out, with a warning in the log.
+
+  Before December 2026, a symbolic link was refused and left in the stash,
+  and links inside a directory were dropped. A read-only directory failed
+  its move after the copy was in place. A copy in progress was written to
+  `<name>.transfer-tmp`, so a workspace attachment with that name was
+  removed. The conversation
   directory is opened without following a symbolic link and every rename or
   copy goes through the opened directories. A symbolic link at
   `attachments/` holds no attachment data and is replaced with a real

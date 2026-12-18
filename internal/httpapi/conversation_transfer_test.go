@@ -9,7 +9,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -305,20 +304,20 @@ func TestMoveAcrossVolumes(t *testing.T) {
 	}
 	defer dstRoot.Close()
 	// copyEntryBetween is the cross-volume half: a plain file and a tree.
-	if err := copyEntryBetween(srcRoot, "a.csv", dstRoot, "copied.csv"); err != nil {
+	if err := copyEntryBetween(context.Background(), srcRoot, "a.csv", dstRoot, "copied.csv"); err != nil {
 		t.Fatalf("copy a file: %v", err)
 	}
 	if got, _ := os.ReadFile(filepath.Join(dst, "copied.csv")); string(got) != "a" {
 		t.Errorf("copied file = %q, want a", got)
 	}
-	if err := copyEntryBetween(srcRoot, "dir", dstRoot, "copied-dir"); err != nil {
+	if err := copyEntryBetween(context.Background(), srcRoot, "dir", dstRoot, "copied-dir"); err != nil {
 		t.Fatalf("copy a tree: %v", err)
 	}
 	if got, _ := os.ReadFile(filepath.Join(dst, "copied-dir", "sub", "b.txt")); string(got) != "b" {
 		t.Errorf("copied tree file = %q, want b", got)
 	}
 	for _, name := range []string{"a.csv", "dir"} {
-		if err := moveAcrossVolumes(srcRoot, name, dstRoot, name); err != nil {
+		if err := moveAcrossVolumes(context.Background(), srcRoot, name, dstRoot, name); err != nil {
 			t.Fatalf("move %s: %v", name, err)
 		}
 		if _, err := os.Lstat(filepath.Join(src, name)); !os.IsNotExist(err) {
@@ -332,47 +331,51 @@ func TestMoveAcrossVolumes(t *testing.T) {
 
 // TestMoveAcrossVolumesCopyFallback runs the copy moveAcrossVolumes falls back
 // to when the rename fails (across filesystems): a file and a tree arrive
-// with the workspace's modes, a stale <name>.transfer-tmp is replaced, a
-// symbolic link is refused and stays in the source, and no .transfer-tmp is
-// left behind.
+// with their modes, as a rename would have kept them, a read-only directory
+// arrives read-only and leaves the source whole, a symbolic link — on its own
+// or inside the tree, dangling or not — arrives as a link with the same
+// target, a FIFO is refused and stays in the source, nothing the copy wrote
+// is left behind, and names beside the destination are left as they were,
+// <name>.transfer-tmp (an earlier version's name for a copy) included.
 func TestMoveAcrossVolumesCopyFallback(t *testing.T) {
 	moveRename = func(*os.Root, string, *os.Root, string) error { return syscall.EXDEV }
 	t.Cleanup(func() { moveRename = renameBetween })
 	src, dst := t.TempDir(), t.TempDir()
-	if err := os.MkdirAll(filepath.Join(src, "dir", "sub"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	for name, body := range map[string]string{"a.csv": "a", filepath.Join("dir", "sub", "b.txt"): "b"} {
-		if err := os.WriteFile(filepath.Join(src, name), []byte(body), 0o600); err != nil {
+	t.Cleanup(func() { chmodTreeWritable(src, dst) })
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := os.Symlink("a.csv", filepath.Join(src, "link")); err != nil {
-		t.Fatal(err)
+	must(os.MkdirAll(filepath.Join(src, "dir", "sub"), 0o750))
+	must(os.MkdirAll(filepath.Join(src, "ro"), 0o750))
+	for name, body := range map[string]string{"a.csv": "a", filepath.Join("dir", "sub", "b.txt"): "b", filepath.Join("ro", "r.txt"): "r"} {
+		must(os.WriteFile(filepath.Join(src, name), []byte(body), 0o640))
 	}
-	// Leftovers of an earlier, interrupted copy.
-	if err := os.MkdirAll(filepath.Join(dst, "dir.transfer-tmp"), 0o755); err != nil {
-		t.Fatal(err)
+	must(os.Chmod(filepath.Join(src, "ro"), 0o500))
+	links := map[string]string{
+		"link":                            "a.csv",
+		"far":                             "/nonexistent-fleet-test/far",
+		filepath.Join("dir", "sub", "up"): "../../a.csv",
 	}
-	if err := os.WriteFile(filepath.Join(dst, "dir.transfer-tmp", "junk"), []byte("x"), 0o644); err != nil {
-		t.Fatal(err)
+	for name, target := range links {
+		must(os.Symlink(target, filepath.Join(src, name)))
 	}
-	if err := os.WriteFile(filepath.Join(dst, "a.csv.transfer-tmp"), []byte("junk"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	must(syscall.Mkfifo(filepath.Join(src, "pipe"), 0o600))
+	// Names a person gave, which earlier versions used for a copy in progress.
+	must(os.MkdirAll(filepath.Join(dst, "dir.transfer-tmp"), 0o755))
+	must(os.WriteFile(filepath.Join(dst, "dir.transfer-tmp", "junk"), []byte("x"), 0o644))
+	must(os.WriteFile(filepath.Join(dst, "a.csv.transfer-tmp"), []byte("junk"), 0o644))
 	srcRoot, err := os.OpenRoot(src)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must(err)
 	defer srcRoot.Close()
 	dstRoot, err := os.OpenRoot(dst)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must(err)
 	defer dstRoot.Close()
 
-	for _, name := range []string{"a.csv", "dir"} {
-		if err := moveAcrossVolumes(srcRoot, name, dstRoot, name); err != nil {
+	for _, name := range []string{"a.csv", "dir", "ro"} {
+		if err := moveAcrossVolumes(context.Background(), srcRoot, name, dstRoot, name); err != nil {
 			t.Fatalf("move %s: %v", name, err)
 		}
 		if _, err := os.Lstat(filepath.Join(src, name)); !os.IsNotExist(err) {
@@ -383,10 +386,12 @@ func TestMoveAcrossVolumesCopyFallback(t *testing.T) {
 		mode fs.FileMode
 		body string
 	}{
-		"a.csv":                              {0o644, "a"},
-		"dir":                                {fs.ModeDir | 0o755, ""},
-		filepath.Join("dir", "sub"):          {fs.ModeDir | 0o755, ""},
-		filepath.Join("dir", "sub", "b.txt"): {0o644, "b"},
+		"a.csv":                              {0o640, "a"},
+		"dir":                                {fs.ModeDir | 0o750, ""},
+		filepath.Join("dir", "sub"):          {fs.ModeDir | 0o750, ""},
+		filepath.Join("dir", "sub", "b.txt"): {0o640, "b"},
+		"ro":                                 {fs.ModeDir | 0o500, ""},
+		filepath.Join("ro", "r.txt"):         {0o640, "r"},
 	} {
 		info, err := os.Lstat(filepath.Join(dst, rel))
 		if err != nil {
@@ -402,25 +407,43 @@ func TestMoveAcrossVolumesCopyFallback(t *testing.T) {
 		}
 	}
 	if _, err := os.Lstat(filepath.Join(dst, "dir", "junk")); !os.IsNotExist(err) {
-		t.Error("the stale copy's content ended up in the moved tree")
+		t.Error("dir.transfer-tmp's content ended up in the moved tree")
 	}
-	if err := moveAcrossVolumes(srcRoot, "link", dstRoot, "link"); err == nil {
-		t.Error("a symbolic link was moved")
-	}
-	if _, err := os.Lstat(filepath.Join(src, "link")); err != nil {
-		t.Errorf("the refused link left the source: %v", err)
-	}
-	if _, err := os.Lstat(filepath.Join(dst, "link")); !os.IsNotExist(err) {
-		t.Errorf("the refused link arrived anyway: %v", err)
-	}
-	entries, err := os.ReadDir(dst)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, e := range entries {
-		if strings.HasSuffix(e.Name(), ".transfer-tmp") {
-			t.Errorf("left behind: %s", e.Name())
+	for _, name := range []string{"link", "far"} {
+		if err := moveAcrossVolumes(context.Background(), srcRoot, name, dstRoot, name); err != nil {
+			t.Fatalf("move %s: %v", name, err)
 		}
+		if _, err := os.Lstat(filepath.Join(src, name)); !os.IsNotExist(err) {
+			t.Errorf("%s is still in the source after the move", name)
+		}
+	}
+	for name, want := range links {
+		got, err := os.Readlink(filepath.Join(dst, name))
+		if err != nil || got != want {
+			t.Errorf("%s arrived as %q (%v), want a link to %q", name, got, err, want)
+		}
+	}
+	if err := moveAcrossVolumes(context.Background(), srcRoot, "pipe", dstRoot, "pipe"); err == nil {
+		t.Error("a FIFO was moved")
+	}
+	if _, err := os.Lstat(filepath.Join(src, "pipe")); err != nil {
+		t.Errorf("the refused FIFO left the source: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(dst, "pipe")); !os.IsNotExist(err) {
+		t.Errorf("the refused FIFO arrived anyway: %v", err)
+	}
+	for _, dir := range []string{src, dst} {
+		if left := moveLeftovers(t, dir); len(left) > 0 {
+			t.Errorf("left behind in %s: %v", dir, left)
+		}
+	}
+	// Names that earlier versions gave a copy in progress are a person's
+	// names now: the move leaves them as they were.
+	if b, err := os.ReadFile(filepath.Join(dst, "a.csv.transfer-tmp")); err != nil || string(b) != "junk" {
+		t.Errorf("a.csv.transfer-tmp = %q, %v", b, err)
+	}
+	if b, err := os.ReadFile(filepath.Join(dst, "dir.transfer-tmp", "junk")); err != nil || string(b) != "x" {
+		t.Errorf("dir.transfer-tmp/junk = %q, %v", b, err)
 	}
 }
 
@@ -461,10 +484,10 @@ func TestCopyEntryBetweenRefusesAnExistingDestination(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer dstRoot.Close()
-	if err := copyEntryBetween(srcRoot, "dir", dstRoot, "dir.tmp"); err == nil {
+	if err := copyEntryBetween(context.Background(), srcRoot, "dir", dstRoot, "dir.tmp"); err == nil {
 		t.Error("a tree was copied onto a symbolic link")
 	}
-	if err := copyEntryBetween(srcRoot, "a.csv", dstRoot, "a.tmp"); err == nil {
+	if err := copyEntryBetween(context.Background(), srcRoot, "a.csv", dstRoot, "a.tmp"); err == nil {
 		t.Error("a file was copied onto a symbolic link")
 	}
 	if _, err := os.Stat(filepath.Join(dst, "elsewhere", "f.txt")); !os.IsNotExist(err) {

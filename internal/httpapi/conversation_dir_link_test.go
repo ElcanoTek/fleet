@@ -53,8 +53,8 @@ func linkOutsideTree(t *testing.T) string {
 	return dir
 }
 
-// linkTreeSnapshot lists every entry under dir with its mode and a content
-// hash for regular files.
+// linkTreeSnapshot lists every entry under dir with its mode, the target of
+// each symbolic link and a content hash for regular files.
 func linkTreeSnapshot(t *testing.T, dir string) string {
 	t.Helper()
 	var out []string
@@ -68,6 +68,13 @@ func linkTreeSnapshot(t *testing.T, dir string) string {
 		}
 		rel, _ := filepath.Rel(dir, p)
 		entry := rel + " " + info.Mode().String()
+		if info.Mode()&fs.ModeSymlink != 0 {
+			target, rerr := os.Readlink(p)
+			if rerr != nil {
+				return rerr
+			}
+			entry += " -> " + target
+		}
 		if info.Mode().IsRegular() {
 			b, rerr := os.ReadFile(p)
 			if rerr != nil {
@@ -455,7 +462,7 @@ func TestNoFollowWalksHandleNonUTF8Names(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer dst.Close()
-		if err := copyDirBetween(src, uploadsDir, dst, "copy"); err != nil {
+		if err := copyDirBetween(context.Background(), src, uploadsDir, dst, "copy"); err != nil {
 			t.Fatalf("copyDirBetween: %v", err)
 		}
 		if b, err := os.ReadFile(filepath.Join(dstDir, "copy", odd, "f.txt")); err != nil || string(b) != "12345" {
@@ -463,7 +470,7 @@ func TestNoFollowWalksHandleNonUTF8Names(t *testing.T) {
 		}
 	})
 
-	t.Run("an unreadable directory fails the copy instead of being dropped", func(t *testing.T) {
+	t.Run("an unreadable directory is copied with its bits instead of being dropped", func(t *testing.T) {
 		locked := filepath.Join(conv, uploadsDir, "locked")
 		if err := os.Mkdir(locked, 0o755); err != nil {
 			t.Fatal(err)
@@ -480,13 +487,27 @@ func TestNoFollowWalksHandleNonUTF8Names(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer src.Close()
-		dst, err := os.OpenRoot(t.TempDir())
+		dstDir := t.TempDir()
+		dst, err := os.OpenRoot(dstDir)
 		if err != nil {
 			t.Fatal(err)
 		}
 		defer dst.Close()
-		if err := copyDirBetween(src, uploadsDir, dst, "copy"); err == nil {
-			t.Fatal("a directory that could not be read was silently left out of the copy")
+		if err := copyDirBetween(context.Background(), src, uploadsDir, dst, "copy"); err != nil {
+			t.Fatalf("a directory its owner cannot read was not copied: %v", err)
+		}
+		for _, dir := range []string{locked, filepath.Join(dstDir, "copy", "locked")} {
+			info, err := os.Lstat(dir)
+			if err != nil || info.Mode().Perm() != 0 {
+				t.Fatalf("%s: %v %v, want mode 0", dir, info, err)
+			}
+		}
+		copied := filepath.Join(dstDir, "copy", "locked")
+		if err := os.Chmod(copied, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if b, err := os.ReadFile(filepath.Join(copied, "keep.txt")); err != nil || string(b) != "k" {
+			t.Fatalf("the unreadable directory's file = %q, %v", b, err)
 		}
 	})
 }
