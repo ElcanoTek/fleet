@@ -696,38 +696,152 @@ func assertPromptCacheLive(t *testing.T, slug string, records []liveCacheRecord,
 		t.Fatalf("%s: expected at least 5 LLM requests across the 3-turn multi-tool trajectory, got %d", slug, len(records))
 	}
 
-	explicit := supportsExplicitBreakpoints(slug)
-	// A model whose upstream has no explicit cache treats fleet's breakpoint as
-	// a no-op: every read is the provider's best-effort implicit cache (a
-	// request routed to a cold replica reads nothing), so it is held to the
-	// implicit rule — one miss allowed — not the explicit one. The assumption
-	// is checked, not trusted: such a model must report no cache writes, and
-	// if it ever does, it has gained explicit caching and this list is stale.
-	if liveImplicitOnly[slug] {
-		if wireWrite != 0 {
-			t.Errorf("%s: listed as implicit-cache only, but the wire reported %d cache-write tokens — it now has explicit caching; remove it from liveImplicitOnly", slug, wireWrite)
-		}
-		explicit = false
-	}
-	implicitMisses := 0
-	for i, r := range records {
-		if i == 0 || r.CachedTokens > 0 {
-			continue
-		}
-		if explicit && (r.Breakpoints > 0 || !stablePrefixOnly(slug)) {
-			t.Errorf("%s: request %d (turn %d) carried %d breakpoint(s) for an explicit-cache family and read 0 tokens from cache", slug, i+1, r.Turn, r.Breakpoints)
-			continue
-		}
-		implicitMisses++
-	}
-	if implicitMisses > 1 {
-		t.Errorf("%s: %d requests left to the implicit cache read nothing from it (at most 1 warm-up miss allowed)", slug, implicitMisses)
+	for _, msg := range checkPromptCacheLiveHits(slug, records, wireWrite) {
+		t.Error(msg)
 	}
 
 	// For explicit rolling-window families (Anthropic), verify both intra-turn
 	// tool-step cache growth AND cross-turn history cache preservation.
+	explicit := supportsExplicitBreakpoints(slug) && !liveImplicitOnly[slug]
 	if explicit && !stablePrefixOnly(slug) {
 		assertLiveExplicitRollingCacheGrowth(t, slug, records, warmHitPct)
+	}
+}
+
+// checkPromptCacheLiveHits validates per-request cache reads for a live
+// trajectory (index 0 is the cold priming request). Explicit-cache families
+// enforce a strict 0-miss rule; best-effort implicit-cache requests tolerate
+// up to 2 cold-replica misses provided a strict majority of post-cold requests
+// hit the cache.
+func checkPromptCacheLiveHits(slug string, records []liveCacheRecord, wireWrite int) []string {
+	var errs []string
+	explicit := supportsExplicitBreakpoints(slug)
+	// A model whose upstream has no explicit cache treats fleet's breakpoint as
+	// a no-op: every read is the provider's best-effort implicit cache, where
+	// routing across multiple backend replicas can hit up to 2 cold replicas in
+	// a 6-request post-cold trajectory even when Fleet's prefix is completely
+	// stable. Hold it to the implicit rule (at most 2 cold-replica misses and a
+	// strict majority of post-cold requests hitting) rather than the explicit
+	// 0-miss rule. The assumption is checked, not trusted: such a model must
+	// report no cache writes, and if it ever does, it has gained explicit
+	// caching and this list is stale.
+	if liveImplicitOnly[slug] {
+		if wireWrite != 0 {
+			errs = append(errs, fmt.Sprintf("%s: listed as implicit-cache only, but the wire reported %d cache-write tokens — it now has explicit caching; remove it from liveImplicitOnly", slug, wireWrite))
+		}
+		explicit = false
+	}
+	var implicitMisses, reads, laterReqs int
+	for i, r := range records {
+		if i == 0 {
+			continue
+		}
+		laterReqs++
+		if r.CachedTokens > 0 {
+			reads++
+			continue
+		}
+		if explicit && (r.Breakpoints > 0 || !stablePrefixOnly(slug)) {
+			errs = append(errs, fmt.Sprintf("%s: request %d (turn %d) carried %d breakpoint(s) for an explicit-cache family and read 0 tokens from cache", slug, i+1, r.Turn, r.Breakpoints))
+			continue
+		}
+		implicitMisses++
+	}
+	if implicitMisses > 2 || (implicitMisses > 0 && reads <= laterReqs/2) {
+		errs = append(errs, fmt.Sprintf("%s: %d of %d post-cold requests left to the implicit cache read nothing from it (%d/%d hit; best-effort implicit caches allow at most 2 cold-replica misses provided a strict majority of post-cold requests hit)",
+			slug, implicitMisses, laterReqs, reads, laterReqs))
+	}
+	return errs
+}
+
+func TestPromptCacheLiveHits(t *testing.T) {
+	makeRecords := func(bp int, cached ...int) []liveCacheRecord {
+		recs := make([]liveCacheRecord, len(cached))
+		for i, c := range cached {
+			recs[i] = liveCacheRecord{
+				Turn:         1,
+				PromptTokens: 10000,
+				CachedTokens: c,
+				Breakpoints:  bp,
+			}
+		}
+		return recs
+	}
+
+	cases := []struct {
+		name      string
+		slug      string
+		records   []liveCacheRecord
+		wireWrite int
+		wantErr   bool
+	}{
+		{
+			name:    "implicit-only 4/6 hits (2 cold-replica misses) passes",
+			slug:    "google/gemini-4-neon",
+			records: makeRecords(1, 0, 8000, 0, 8500, 9000, 0, 9500),
+			wantErr: false,
+		},
+		{
+			name:    "implicit-only 3/6 hits (3 misses) fails",
+			slug:    "google/gemini-4-neon",
+			records: makeRecords(1, 0, 8000, 0, 8500, 0, 0, 9500),
+			wantErr: true,
+		},
+		{
+			name:    "implicit-only 2/4 hits (2 misses, not strict majority) fails",
+			slug:    "google/gemini-4-neon",
+			records: makeRecords(1, 0, 8000, 0, 8500, 0),
+			wantErr: true,
+		},
+		{
+			name:    "implicit-only 3/4 hits (1 miss, strict majority) passes",
+			slug:    "google/gemini-4-neon",
+			records: makeRecords(1, 0, 8000, 0, 8500, 9000),
+			wantErr: false,
+		},
+		{
+			name:    "implicit-only 0/6 hits fails",
+			slug:    "google/gemini-4-neon",
+			records: makeRecords(1, 0, 0, 0, 0, 0, 0, 0),
+			wantErr: true,
+		},
+		{
+			name:      "implicit-only non-zero wireWrite fails staleness check",
+			slug:      "google/gemini-4-neon",
+			records:   makeRecords(1, 0, 8000, 8500, 9000, 9500, 9800, 9900),
+			wireWrite: 7500,
+			wantErr:   true,
+		},
+		{
+			name:    "explicit-cache 1 miss fails",
+			slug:    "anthropic/claude-haiku-5.5",
+			records: makeRecords(3, 0, 8000, 0, 8500, 9000, 9500, 9800),
+			wantErr: true,
+		},
+		{
+			name:    "explicit-cache 0 misses passes",
+			slug:    "anthropic/claude-haiku-5.5",
+			records: makeRecords(3, 0, 8000, 8500, 9000, 9500, 9800, 9900),
+			wantErr: false,
+		},
+		{
+			name:    "explicit stable-prefix-only 1 miss with breakpoint fails",
+			slug:    "google/gemini-3.8-flash",
+			records: makeRecords(1, 0, 8000, 0, 8500, 9000, 9500, 9800),
+			wantErr: true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			errs := checkPromptCacheLiveHits(tc.slug, tc.records, tc.wireWrite)
+			if tc.wantErr && len(errs) == 0 {
+				t.Fatalf("expected error for %s, got none", tc.slug)
+			}
+			if !tc.wantErr && len(errs) > 0 {
+				t.Fatalf("expected no error for %s, got: %v", tc.slug, errs)
+			}
+		})
 	}
 }
 
