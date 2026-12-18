@@ -71,7 +71,7 @@ export function AgentCapacityIndicator({ collapsed }: { collapsed: boolean }) {
           // while its drawer draws the full row, which this keeps right.)
           title={collapsed ? summary : undefined}
           className={cn(
-            "flex w-full min-w-0 items-center gap-2.5 rounded-[var(--radius-md)] px-2.5 py-1.5 text-left text-[0.8rem] text-[var(--color-text-secondary)] transition hover:bg-[var(--rail-hover)] hover:text-[var(--color-text-primary)] focus-visible:outline-none focus-visible:shadow-[var(--focus-ring)] any-pointer-coarse:min-h-11",
+            "flex w-full min-w-0 items-center gap-2.5 rounded-[var(--radius-md)] px-2.5 py-1.5 text-start text-[0.8rem] text-[var(--color-text-secondary)] transition hover:bg-[var(--rail-hover)] hover:text-[var(--color-text-primary)] focus-visible:outline-none focus-visible:shadow-[var(--focus-ring)] any-pointer-coarse:min-h-11",
             open && "bg-[var(--rail-active)] text-[var(--color-text-primary)]",
             // The icon strip: a 2.5rem square with the dot over "5/8".
             collapsed && "sm:mx-auto sm:size-10 sm:flex-col sm:justify-center sm:gap-1 sm:p-0",

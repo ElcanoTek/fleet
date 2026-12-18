@@ -520,7 +520,7 @@ export function NavRail({
           // background-image (the un-hinted arbitrary-value form emits
           // background-color, which drops gradient values); --color-bg
           // underneath keeps the drawer opaque over scrolled content.
-          "rail group/rail fixed inset-y-0 left-0 z-(--layer-sidebar) flex h-[100dvh] w-[min(20rem,88vw)] flex-col border-r border-[var(--color-border)] bg-[var(--color-bg)] bg-[image:var(--sidebar-surface)] pt-[max(0.6rem,env(safe-area-inset-top))] shadow-[var(--shadow-lg)] backdrop-blur-xl transition-[translate,visibility] duration-base max-sm:overflow-hidden",
+          "rail group/rail fixed inset-y-0 start-0 z-(--layer-sidebar) flex h-[100dvh] w-[min(20rem,88vw)] flex-col border-e border-[var(--color-border)] bg-[var(--color-bg)] bg-[image:var(--sidebar-surface)] pt-[max(0.6rem,env(safe-area-inset-top))] shadow-[var(--shadow-lg)] backdrop-blur-xl transition-[translate,visibility] duration-base max-sm:overflow-hidden",
           // Closed on a phone it is also invisible, not only slid off-screen:
           // an off-screen drawer still took keyboard focus (the first Tab
           // stops on every page were its hidden items) and was still read
@@ -528,13 +528,13 @@ export function NavRail({
           // the slide-out has finished. (The property that moves it is
           // `translate`, which is what Tailwind's translate-x-* sets; naming
           // `transform` here left the slide with nothing to animate.)
-          sidebarOpen ? "translate-x-0" : "-translate-x-full max-sm:invisible",
+          sidebarOpen ? "translate-x-0" : "-translate-x-full rtl:translate-x-full max-sm:invisible",
           // ≥sm: in-flow sticky column (or the fixed narrow overlay). The
           // rail surface is the semi-transparent --sidebar-surface gradient
           // over the app-wide --gradient-bg on <body>.
-          "sm:translate-x-0 sm:bg-transparent sm:backdrop-blur-0",
+          "sm:translate-x-0 sm:rtl:translate-x-0 sm:bg-transparent sm:backdrop-blur-0",
           overlay
-            ? "sm:fixed sm:inset-y-0 sm:left-0 sm:z-(--layer-sidebar) sm:shadow-[var(--shadow-md)]"
+            ? "sm:fixed sm:inset-y-0 sm:start-0 sm:z-(--layer-sidebar) sm:shadow-[var(--shadow-md)]"
             : "sm:sticky sm:top-0 sm:z-30 sm:h-screen sm:shadow-none",
           // The width the person set (--rail-w), within what the window can
           // spare; 300px until they drag it, growing with their font size.

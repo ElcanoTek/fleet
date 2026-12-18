@@ -24,11 +24,11 @@ export function AutoContinueNotice({ text }: { text: string }) {
   return (
     <div
       data-testid="auto-continue-notice"
-      className="w-full rounded-[var(--radius-lg)] border border-dashed border-[var(--color-border)] bg-[color-mix(in_srgb,var(--color-overlay-soft)_68%,transparent)] px-3 py-2 text-left text-[0.78rem] leading-[1.55] text-[var(--color-text-secondary)] sm:text-[0.82rem]"
+      className="w-full rounded-[var(--radius-lg)] border border-dashed border-[var(--color-border)] bg-[color-mix(in_srgb,var(--color-overlay-soft)_68%,transparent)] px-3 py-2 text-start text-[0.78rem] leading-[1.55] text-[var(--color-text-secondary)] sm:text-[0.82rem]"
     >
       <button
         type="button"
-        className="flex w-full items-center justify-between gap-3 text-left"
+        className="flex w-full items-center justify-between gap-3 text-start"
         onClick={() => setExpanded((v) => !v)}
         aria-expanded={expanded}
         aria-controls={panelId}
@@ -44,7 +44,10 @@ export function AutoContinueNotice({ text }: { text: string }) {
         </span>
       </button>
       <div id={panelId} hidden={!expanded}>
-        <pre className="mt-2 max-h-72 overflow-auto whitespace-pre-wrap break-words border-t border-[var(--color-border)] pt-2 font-mono text-[0.7rem] leading-[1.5] text-[var(--color-text-secondary)]">
+        <pre
+          dir="auto"
+          className="mt-2 max-h-72 overflow-auto whitespace-pre-wrap break-words border-t border-[var(--color-border)] pt-2 font-mono text-[0.7rem] leading-[1.5] text-[var(--color-text-secondary)]"
+        >
           {text.trim()}
         </pre>
       </div>
@@ -63,11 +66,11 @@ export function PatrolTurnNotice({ text }: { text: string }) {
   return (
     <div
       data-testid="patrol-turn-notice"
-      className="w-full rounded-[var(--radius-lg)] border border-[color-mix(in_srgb,var(--color-accent)_32%,var(--color-border))] bg-[color-mix(in_srgb,var(--color-accent)_6%,var(--color-overlay-soft))] px-3 py-2 text-left text-[0.78rem] leading-[1.55] text-[var(--color-text-secondary)] sm:text-[0.82rem]"
+      className="w-full rounded-[var(--radius-lg)] border border-[color-mix(in_srgb,var(--color-accent)_32%,var(--color-border))] bg-[color-mix(in_srgb,var(--color-accent)_6%,var(--color-overlay-soft))] px-3 py-2 text-start text-[0.78rem] leading-[1.55] text-[var(--color-text-secondary)] sm:text-[0.82rem]"
     >
       <button
         type="button"
-        className="flex w-full items-center justify-between gap-3 text-left"
+        className="flex w-full items-center justify-between gap-3 text-start"
         onClick={() => setExpanded((v) => !v)}
         aria-expanded={expanded}
         aria-controls={panelId}
@@ -84,7 +87,10 @@ export function PatrolTurnNotice({ text }: { text: string }) {
         </span>
       </button>
       <div id={panelId} hidden={!expanded}>
-        <pre className="mt-2 max-h-72 overflow-auto whitespace-pre-wrap break-words border-t border-[var(--color-border)] pt-2 font-mono text-[0.7rem] leading-[1.5] text-[var(--color-text-secondary)]">
+        <pre
+          dir="auto"
+          className="mt-2 max-h-72 overflow-auto whitespace-pre-wrap break-words border-t border-[var(--color-border)] pt-2 font-mono text-[0.7rem] leading-[1.5] text-[var(--color-text-secondary)]"
+        >
           {text.trim()}
         </pre>
       </div>
@@ -103,7 +109,7 @@ export function AdminMessageNotice({ sender, text }: { sender?: string; text: st
   return (
     <div
       data-testid="admin-message-notice"
-      className="w-full rounded-[var(--radius-lg)] border border-[color-mix(in_srgb,var(--color-warning)_32%,var(--color-border))] bg-[color-mix(in_srgb,var(--color-warning)_6%,var(--color-overlay-soft))] px-3 py-2 text-left text-[0.82rem] leading-[1.55] text-[var(--color-text-primary)]"
+      className="w-full rounded-[var(--radius-lg)] border border-[color-mix(in_srgb,var(--color-warning)_32%,var(--color-border))] bg-[color-mix(in_srgb,var(--color-warning)_6%,var(--color-overlay-soft))] px-3 py-2 text-start text-[0.82rem] leading-[1.55] text-[var(--color-text-primary)]"
     >
       <div className="mb-1 flex items-center gap-2 text-[0.7rem] font-semibold uppercase tracking-[0.07em] text-[var(--color-text-secondary)]">
         <Icon name="shield" className="size-3.5 shrink-0 text-[var(--color-warning)]" />
@@ -111,7 +117,7 @@ export function AdminMessageNotice({ sender, text }: { sender?: string; text: st
           {sender ? tr("Message from an administrator · {0}", [sender]) : tr("Message from an administrator")}
         </span>
       </div>
-      <p className="m-0 whitespace-pre-wrap [overflow-wrap:anywhere]">{body}</p>
+      <p dir="auto" className="m-0 whitespace-pre-wrap [overflow-wrap:anywhere]">{body}</p>
     </div>
   );
 }

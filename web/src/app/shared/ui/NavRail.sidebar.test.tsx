@@ -247,6 +247,19 @@ describe("NavRail — drag the edge to resize", () => {
       document.documentElement.removeAttribute("dir");
     }
   });
+
+  it("positions and slides the mobile drawer from the inline-start edge in RTL", () => {
+    const { container } = rail({}, { sidebarOpen: false });
+    const aside = container.querySelector("aside");
+    expect(aside).toHaveClass(
+      "start-0",
+      "border-e",
+      "-translate-x-full",
+      "rtl:translate-x-full",
+      "sm:translate-x-0",
+      "sm:rtl:translate-x-0",
+    );
+  });
 });
 
 describe("useRailCollapse — the width is this screen's, and is remembered", () => {

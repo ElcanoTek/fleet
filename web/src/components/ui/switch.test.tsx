@@ -60,3 +60,32 @@ describe("Switch keeps the focus when it is disabled while it has it", () => {
     expect(sw).not.toHaveAttribute("aria-disabled");
   });
 });
+
+describe("Switch RTL layout classes", () => {
+  it("uses inline-start inset and mirrors checked thumb translation in RTL for default and lg sizes", () => {
+    render(
+      <>
+        <Switch aria-label="Default toggle" />
+        <Switch aria-label="Large toggle" size="lg" />
+      </>,
+    );
+
+    const defaultThumb = screen
+      .getByRole("switch", { name: "Default toggle" })
+      .querySelector('[data-slot="switch-thumb"]');
+    const lgThumb = screen
+      .getByRole("switch", { name: "Large toggle" })
+      .querySelector('[data-slot="switch-thumb"]');
+
+    expect(defaultThumb).toHaveClass(
+      "group-data-[size=default]/switch:ms-[2px]",
+      "group-data-[size=default]/switch:data-[state=checked]:translate-x-[12px]",
+      "group-data-[size=default]/switch:data-[state=checked]:rtl:-translate-x-[12px]",
+    );
+    expect(lgThumb).toHaveClass(
+      "group-data-[size=lg]/switch:ms-[3px]",
+      "group-data-[size=lg]/switch:data-[state=checked]:translate-x-[16px]",
+      "group-data-[size=lg]/switch:data-[state=checked]:rtl:-translate-x-[16px]",
+    );
+  });
+});

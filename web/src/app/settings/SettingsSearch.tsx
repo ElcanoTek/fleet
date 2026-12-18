@@ -87,7 +87,7 @@ export function SettingsSearch() {
       <div className="relative flex items-center">
         <Icon
           name="search"
-          className="pointer-events-none absolute left-3 size-4 text-[var(--color-text-muted)]"
+          className="pointer-events-none absolute start-3 size-4 text-[var(--color-text-muted)]"
         />
         <Input
           ref={inputRef}
@@ -108,7 +108,7 @@ export function SettingsSearch() {
               : tr("Search settings…")
           }
           value={query}
-          className="pl-9 pr-14"
+          className="ps-9 pe-14"
           data-testid="settings-search-input"
           onFocus={() => setOpen(true)}
           onChange={(e) => {
@@ -143,7 +143,7 @@ export function SettingsSearch() {
             }
           }}
         />
-        <div className="absolute right-2 flex items-center gap-1">
+        <div className="absolute end-2 flex items-center gap-1">
           {query ? (
             <Button
               type="button"
@@ -170,7 +170,7 @@ export function SettingsSearch() {
           id={listboxId}
           role="listbox"
           aria-label={tr("Matching settings")}
-          className="absolute left-0 right-0 top-[calc(100%+0.35rem)] z-30 max-h-[24rem] overflow-y-auto rounded-[var(--radius-lg)] border border-[var(--color-border)] bg-[var(--color-surface-1)] p-1.5 shadow-lg"
+          className="absolute inset-x-0 top-[calc(100%+0.35rem)] z-30 max-h-[24rem] overflow-y-auto rounded-[var(--radius-lg)] border border-[var(--color-border)] bg-[var(--color-surface-1)] p-1.5 shadow-lg"
           data-testid="settings-search-results"
         >
           {results.length === 0 ? (
@@ -189,7 +189,7 @@ export function SettingsSearch() {
                   aria-selected={active}
                   data-testid={`settings-search-result-${entry.id}`}
                   className={[
-                    "flex w-full flex-col gap-0.5 rounded-[var(--radius-md)] px-3 py-2 text-left transition",
+                    "flex w-full flex-col gap-0.5 rounded-[var(--radius-md)] px-3 py-2 text-start transition",
                     active
                       ? "bg-[color-mix(in_srgb,var(--color-primary)_16%,transparent)] text-[var(--color-text-primary)]"
                       : "text-[var(--color-text-primary)] hover:bg-[var(--rail-hover)]",

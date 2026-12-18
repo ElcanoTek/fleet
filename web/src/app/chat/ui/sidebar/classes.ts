@@ -13,7 +13,7 @@ export const ROW_ACTIONS_REVEAL =
 // its menu is open); a touch screen always shows it, so there the status
 // stays, to its left.
 export const ROW_CLEAR_FOR_ACTIONS =
-  "group-hover:pr-9 group-focus-within:pr-9 group-has-[[aria-expanded=true]]:pr-9 any-pointer-coarse:pr-11";
+  "group-hover:pe-9 group-focus-within:pe-9 group-has-[[aria-expanded=true]]:pe-9 any-pointer-coarse:pe-11";
 export const STATUS_YIELDS_TO_ACTIONS =
   "group-hover:hidden group-focus-within:hidden group-has-[[aria-expanded=true]]:hidden any-pointer-coarse:!inline-flex";
 

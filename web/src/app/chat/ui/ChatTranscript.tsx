@@ -61,7 +61,7 @@ const MessageMarkdown = memo(function MessageMarkdown({
 }) {
   if (!content.trim()) return null;
   return (
-    <Suspense fallback={<div className="whitespace-pre-wrap">{content}</div>}>
+    <Suspense fallback={<div dir="auto" className="whitespace-pre-wrap">{content}</div>}>
       <AssistantMarkdown
         content={content}
         isStreaming={isStreaming}
@@ -1160,6 +1160,7 @@ export function ChatTranscript({
                               ) : null}
 
                               <div
+                                dir="auto"
                                 className="contents"
                                 data-assistant-reply-body=""
                                 data-assistant-reply-id={message.id}
@@ -2034,6 +2035,7 @@ function UserBubble({
         // invariant is assertable: injected context must never be inside this
         // element (QA finding #6).
         id={bubbleId}
+        dir="auto"
         data-testid="user-message-bubble"
         className="user-bubble min-w-0 [overflow-wrap:anywhere] rounded-[1.1rem] bg-[var(--chat-bubble-user)] px-3 py-2.5 text-[0.875rem] leading-[1.55] text-[var(--color-text-primary)] sm:rounded-[1.25rem] sm:px-4 sm:py-3 sm:text-[0.9375rem] sm:leading-[1.65]"
       >
@@ -2100,7 +2102,7 @@ function ReasoningBlock({ text, label = tr("Thinking") }: { text: string; label?
     <div className="rounded-[var(--radius-lg)] border border-[var(--color-border)] bg-[color-mix(in_srgb,var(--color-overlay-soft)_68%,transparent)] px-3 py-2 text-[0.78rem] leading-[1.55] text-[var(--color-text-secondary)] sm:text-[0.82rem]">
       <button
         type="button"
-        className="flex w-full items-center justify-between gap-3 text-left"
+        className="flex w-full items-center justify-between gap-3 text-start"
         onClick={() => setExpanded((v) => !v)}
         aria-expanded={expanded}
       >
@@ -2112,7 +2114,7 @@ function ReasoningBlock({ text, label = tr("Thinking") }: { text: string; label?
         </span>
       </button>
       {expanded ? (
-        <div className="mt-2">
+        <div dir="auto" className="mt-2">
           <MessageMarkdown content={text} />
         </div>
       ) : null}
@@ -2169,7 +2171,7 @@ function SummarizeProgressCard({
       </span>
       </div>
       {streamingText ? (
-        <div className="mt-3 grid gap-2 border-t border-[var(--color-border)] pt-3 text-[0.85rem] leading-[1.55] text-[var(--color-text-primary)]">
+        <div dir="auto" className="mt-3 grid gap-2 border-t border-[var(--color-border)] pt-3 text-[0.85rem] leading-[1.55] text-[var(--color-text-primary)]">
           <MessageMarkdown content={streamingText} />
         </div>
       ) : null}

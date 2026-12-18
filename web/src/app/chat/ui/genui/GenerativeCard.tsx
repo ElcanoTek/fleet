@@ -2890,14 +2890,14 @@ function Toggle({ c, value, onChange, inputId }: Parameters<Renderer>[0]) {
           on ? "bg-[var(--color-primary-fill)]" : "bg-[var(--color-overlay-strong)]",
         ].join(" ")}
       >
-        <span className={["absolute top-0.5 size-4 rounded-full transition-all", on ? "left-[1.125rem] bg-[var(--color-on-primary-fill)]" : "left-0.5 bg-[var(--color-white)]"].join(" ")} />
+        <span className={["absolute top-0.5 size-4 rounded-full transition-all", on ? "start-[1.125rem] bg-[var(--color-on-primary-fill)]" : "start-0.5 bg-[var(--color-white)]"].join(" ")} />
       </button>
       <span className="text-[0.8125rem]">
         {str(c.label).trim()}
         {/* The same visual marker as every other required field; the
             switch's accessible name already says "(required)". */}
         {c.required === true ? (
-          <span className="ml-0.5 text-[var(--color-danger)]" aria-hidden data-testid="genui-required-mark">
+          <span className="ms-0.5 text-[var(--color-danger)]" aria-hidden data-testid="genui-required-mark">
             *
           </span>
         ) : null}

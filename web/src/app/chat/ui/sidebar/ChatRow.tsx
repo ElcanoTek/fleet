@@ -123,7 +123,7 @@ export function ChatRow({
           data-rail-row=""
           data-testid={testId}
           className={[
-            "flex min-h-[var(--rail-row-h)] w-full min-w-0 items-center gap-2.5 rounded-[var(--radius-md)] pl-2.5 pr-2.5 text-left text-[length:var(--rail-row-text)] leading-tight transition-colors focus-visible:outline-none focus-visible:shadow-[var(--focus-ring)] any-pointer-coarse:min-h-11",
+            "flex min-h-[var(--rail-row-h)] w-full min-w-0 items-center gap-2.5 rounded-[var(--radius-md)] ps-2.5 pe-2.5 text-start text-[length:var(--rail-row-text)] leading-tight transition-colors focus-visible:outline-none focus-visible:shadow-[var(--focus-ring)] any-pointer-coarse:min-h-11",
             selecting ? "" : ROW_CLEAR_FOR_ACTIONS,
             active || (selecting && checked)
               ? "font-medium text-[var(--color-text-primary)]"
@@ -154,7 +154,7 @@ export function ChatRow({
             {titleNode ?? conversation.title}
           </span>
           {showStatus ? (
-            <span className={["ml-auto inline-flex shrink-0", selecting ? "" : STATUS_YIELDS_TO_ACTIONS].join(" ")}>
+            <span className={["ms-auto inline-flex shrink-0", selecting ? "" : STATUS_YIELDS_TO_ACTIONS].join(" ")}>
               <RowStatus status={status} now={now} />
             </span>
           ) : null}
@@ -162,7 +162,7 @@ export function ChatRow({
       )}
 
       {!editing && !selecting ? (
-        <div className="absolute inset-y-0 right-1 flex items-center">{kebab}</div>
+        <div className="absolute inset-y-0 end-1 flex items-center">{kebab}</div>
       ) : null}
     </div>
   );

@@ -46,10 +46,10 @@ export const ADMIN_SUBS = [
 ] as const;
 
 const ITEM_BASE =
-  "relative flex w-full items-center gap-2 rounded-[var(--radius-md)] text-left no-underline transition max-[900px]:w-auto focus-visible:outline-none focus-visible:shadow-[var(--focus-ring)]";
+  "relative flex w-full items-center gap-2 rounded-[var(--radius-md)] text-start no-underline transition max-[900px]:w-auto focus-visible:outline-none focus-visible:shadow-[var(--focus-ring)]";
 
 const ACTIVE_BAR =
-  "before:absolute before:left-0 before:top-1/2 before:h-[0.85rem] before:w-0.5 before:-translate-y-1/2 before:rounded-full before:bg-[var(--color-primary)] max-[900px]:before:hidden";
+  "before:absolute before:start-0 before:top-1/2 before:h-[0.85rem] before:w-0.5 before:-translate-y-1/2 before:rounded-full before:bg-[var(--color-primary)] max-[900px]:before:hidden";
 
 const GROUP_HEADING =
   "px-[0.6rem] pb-[0.2rem] text-[0.65rem] font-bold uppercase tracking-[0.08em] text-[var(--color-text-muted)] max-[900px]:px-1 max-[900px]:pb-1";
