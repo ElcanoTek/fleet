@@ -6,7 +6,7 @@ import { createRoot } from "react-dom/client";
 import "./app/fonts/fonts.css";
 import "./app/globals.css";
 import { App } from "./App";
-import { getLanguage, rememberLanguage } from "./app/lib/i18n";
+import { getLanguage, languageDir, rememberLanguage } from "./app/lib/i18n";
 import { updateNotificationLanguage } from "./app/lib/i18n/notifications";
 import { captureEntryAddress } from "./app/shared/sidebar/home";
 
@@ -14,6 +14,7 @@ import { captureEntryAddress } from "./app/shared/sidebar/home";
 // read before any page strips its link parameters.
 captureEntryAddress();
 document.documentElement.lang = getLanguage();
+document.documentElement.dir = languageDir(getLanguage());
 rememberLanguage(getLanguage());
 void updateNotificationLanguage();
 

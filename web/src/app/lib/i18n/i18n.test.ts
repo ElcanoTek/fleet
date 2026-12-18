@@ -10,12 +10,17 @@ import uk from "./uk.json";
 import zh from "./zh.json";
 import ja from "./ja.json";
 import ko from "./ko.json";
-import { detectLanguage, LANGUAGE_KEY, languageURL, rememberLanguage, supportedLanguage, translate } from ".";
+import ru from "./ru.json";
+import ar from "./ar.json";
+import he from "./he.json";
+import { detectLanguage, isRTL, LANGUAGE_KEY, languageDir, languageURL, rememberLanguage, supportedLanguage, translate } from ".";
 
 afterEach(() => {
   vi.restoreAllMocks();
   localStorage.clear();
   document.cookie = "elcano_language=; Path=/; Max-Age=0";
+  document.documentElement.removeAttribute("dir");
+  document.documentElement.removeAttribute("lang");
   window.history.replaceState({}, "", "/");
 });
 
@@ -33,11 +38,34 @@ describe("language selection", () => {
     expect(supportedLanguage("zh-CN")).toBe("zh");
     expect(supportedLanguage("ja-JP")).toBe("ja");
     expect(supportedLanguage("ko-KR")).toBe("ko");
+    expect(supportedLanguage("ru-RU")).toBe("ru");
+    expect(supportedLanguage("ar-EG")).toBe("ar");
+    expect(supportedLanguage("he-IL")).toBe("he");
+    expect(supportedLanguage("iw-IL")).toBe("he");
+    expect(supportedLanguage("iw")).toBe("he");
     expect(supportedLanguage("sv")).toBeNull();
     expect(supportedLanguage(null)).toBeNull();
   });
 
+  it("identifies RTL languages and sets document direction on selection", () => {
+    expect(isRTL("ar")).toBe(true);
+    expect(isRTL("he")).toBe(true);
+    expect(isRTL("ru")).toBe(false);
+    expect(isRTL("en")).toBe(false);
+    expect(languageDir("ar")).toBe("rtl");
+    expect(languageDir("he")).toBe("rtl");
+    expect(languageDir("ru")).toBe("ltr");
+    expect(languageDir("en")).toBe("ltr");
+    rememberLanguage("ar");
+    expect(document.documentElement.lang).toBe("ar");
+    expect(document.documentElement.dir).toBe("rtl");
+    rememberLanguage("ru");
+    expect(document.documentElement.lang).toBe("ru");
+    expect(document.documentElement.dir).toBe("ltr");
+  });
+
   it("prefers an explicit URL, then a saved choice, then the browser", () => {
+    vi.spyOn(navigator, "languages", "get").mockReturnValue(["pt-BR", "en-US"]);
     vi.spyOn(navigator, "language", "get").mockReturnValue("pt-BR");
     expect(detectLanguage()).toBe("pt");
     localStorage.setItem(LANGUAGE_KEY, "es");
@@ -46,6 +74,19 @@ describe("language selection", () => {
     expect(detectLanguage()).toBe("en");
     window.history.replaceState({}, "", "/settings?lang=unsupported");
     expect(detectLanguage()).toBe("es");
+  });
+
+  it("walks navigator.languages in preference order and falls back to navigator.language", () => {
+    vi.spyOn(navigator, "languages", "get").mockReturnValue(["pl-PL", "uk-UA", "en-US"]);
+    vi.spyOn(navigator, "language", "get").mockReturnValue("pl-PL");
+    expect(detectLanguage()).toBe("uk");
+
+    vi.spyOn(navigator, "languages", "get").mockReturnValue(["sv-SE", "iw-IL"]);
+    expect(detectLanguage()).toBe("he");
+
+    vi.spyOn(navigator, "languages", "get").mockReturnValue([]);
+    vi.spyOn(navigator, "language", "get").mockReturnValue("ru-RU");
+    expect(detectLanguage()).toBe("ru");
   });
 
   it("works when storage is unavailable and keeps existing navigation state", () => {
@@ -76,7 +117,7 @@ describe("translations", () => {
   });
 
   it("has matching catalogs with every interpolation preserved", () => {
-    const allCatalogs = [es, pt, de, fr, itCatalog, hi, bn, uk, zh, ja, ko];
+    const allCatalogs = [es, pt, de, fr, itCatalog, hi, bn, uk, zh, ja, ko, ru, ar, he];
     const baseKeys = Object.keys(es).sort();
     for (const catalog of allCatalogs.slice(1)) {
       expect(Object.keys(catalog).sort()).toEqual(baseKeys);

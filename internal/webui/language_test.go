@@ -18,6 +18,7 @@ func TestRequestLanguage(t *testing.T) {
 		{"de-DE", "", "de"}, {"fr-CA", "en", "fr"}, {"", "it-IT", "it"},
 		{"hi-IN", "", "hi"}, {"bn_BD", "", "bn"}, {"uk-UA", "en", "uk"},
 		{"zh-CN", "", "zh"}, {"ja-JP", "en", "ja"}, {"", "ko-KR", "ko"},
+		{"ru-RU", "", "ru"}, {"ar-SA", "en", "ar"}, {"he-IL", "", "he"}, {"iw-IL", "", "he"}, {"", "iw", "he"},
 		{"", "", ""}, {"-", "_", ""}, {" ", "", ""}, {"en", "es", "en"},
 	} {
 		r := httptest.NewRequest(http.MethodGet, "/?lang="+url.QueryEscape(tc.query), nil)
@@ -62,6 +63,65 @@ func TestPageLanguageMatchesBrowserAndExplicitPreference(t *testing.T) {
 	}
 }
 
+func TestAcceptLanguagePreferenceListAndQualityOrder(t *testing.T) {
+	for _, tc := range []struct {
+		header string
+		want   string
+	}{
+		{"pl-PL,uk-UA;q=0.9,en-US;q=0.8", "uk"},
+		{"sv-SE,ru-RU;q=0.8,ar-EG;q=0.9", "ar"},
+		{"sv-SE,iw-IL;q=0.7", "he"},
+		{"de-DE;q=0,he-IL;q=0.5", "he"},
+		{"fr-FR;q=invalid,ru;q=0.6", "ru"},
+		{"sv-SE,no-NO;q=0.9", "en"},
+		{"", "en"},
+	} {
+		r := httptest.NewRequest(http.MethodGet, "/help", nil)
+		if tc.header != "" {
+			r.Header.Set("Accept-Language", tc.header)
+		}
+		if got := pageLanguage(r); got != tc.want {
+			t.Errorf("Accept-Language=%q: got %q, want %q", tc.header, got, tc.want)
+		}
+	}
+}
+
+func TestLanguageDirAndRenderedHTMLDir(t *testing.T) {
+	for _, tc := range []struct {
+		lang string
+		dir  string
+	}{
+		{"en", "ltr"},
+		{"ru", "ltr"},
+		{"ar", "rtl"},
+		{"he", "rtl"},
+		{"iw", "rtl"},
+	} {
+		if got := languageDir(tc.lang); got != tc.dir {
+			t.Errorf("languageDir(%q) = %q, want %q", tc.lang, got, tc.dir)
+		}
+	}
+	e := newTestEnv(t)
+	if err := e.g.spa.setIndex(strings.Replace(testIndexHTML, "<html>", `<html lang="en">`, 1)); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		query string
+		want  string
+	}{
+		{"lang=ar", `<html lang="ar" dir="rtl">`},
+		{"lang=he", `<html lang="he" dir="rtl">`},
+		{"lang=iw", `<html lang="he" dir="rtl">`},
+		{"lang=ru", `<html lang="ru" dir="ltr">`},
+	} {
+		page := e.do(req("GET", "/login?"+tc.query, ""))
+		body := readBody(t, page)
+		if !strings.Contains(body, tc.want) {
+			t.Errorf("%s: rendered HTML missing %q (got status %d)", tc.query, tc.want, page.StatusCode)
+		}
+	}
+}
+
 func TestPublicMetadataLocalizationDoesNotMutateCachedBranding(t *testing.T) {
 	b := Branding{AppName: "Example", ShareTitle: "Welcome", ShareDescription: "About", Localizations: map[string]map[string]string{
 		"es": {"Welcome": "Bienvenido", "About": "Información"},
@@ -75,7 +135,7 @@ func TestPublicMetadataLocalizationDoesNotMutateCachedBranding(t *testing.T) {
 	if localizedPageTitle("Chat guide", "es") != "Guía del chat" || localizedPageTitle("Customer title", "pt") != "Customer title" {
 		t.Fatal("owned titles must translate without changing arbitrary titles")
 	}
-	for _, lang := range []string{"de", "fr", "it", "hi", "bn", "uk", "zh", "ja", "ko"} {
+	for _, lang := range []string{"de", "fr", "it", "hi", "bn", "uk", "zh", "ja", "ko", "ru", "ar", "he"} {
 		if localizedPageTitle("Chat guide", lang) == "Chat guide" {
 			t.Fatalf("expected localized Chat guide title for %s", lang)
 		}
@@ -235,7 +295,7 @@ func TestLocalizedAdminAliasesDoNotTrustRequestHosts(t *testing.T) {
 }
 
 func TestLogoutCarriesURLLanguageWithoutPreferenceCookie(t *testing.T) {
-	for _, language := range []string{"es", "pt", "de", "fr", "it", "hi", "bn", "uk", "zh", "ja", "ko"} {
+	for _, language := range []string{"es", "pt", "de", "fr", "it", "hi", "bn", "uk", "zh", "ja", "ko", "ru", "ar", "he"} {
 		for _, central := range []bool{false, true} {
 			e := newTestEnv(t, withOrigin(testOrigin))
 			want := testOrigin + "/login?lang=" + language + "&manual=1"

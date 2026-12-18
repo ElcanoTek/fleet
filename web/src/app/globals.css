@@ -9087,3 +9087,27 @@ select.mcp-server-picker__account-select {
 .break-mark::before {
   content: "\200b";
 }
+
+/* ── Right-to-left (Arabic, Hebrew) ─────────────────────────────────── */
+/* Arabic is a connected script: positive letter-spacing breaks glyph joining. */
+[dir="rtl"][lang="ar"],
+[dir="rtl"][lang="ar"] * {
+  letter-spacing: 0;
+}
+
+/* Keep code, keyboard shortcuts, machine identifiers, and URL/email inputs
+   isolated in left-to-right order inside RTL layouts. */
+[dir="rtl"] :is(pre, code, kbd, samp, [translate="no"]) {
+  direction: ltr;
+  unicode-bidi: isolate;
+}
+[dir="rtl"] pre {
+  text-align: left;
+}
+[dir="rtl"] input:is([type="url"], [type="email"], [type="tel"]) {
+  direction: ltr;
+  text-align: right;
+}
+[dir="rtl"] :is(.dash-starter, .dash-pointer) {
+  text-align: right;
+}

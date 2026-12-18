@@ -1,14 +1,17 @@
 # Interface languages
 
-Fleet supports 12 interface languages: English (`en`), Spanish (`es`), Portuguese (`pt`), German (`de`), French (`fr`), Italian (`it`), Hindi (`hi`), Bengali (`bn`), Ukrainian (`uk`), Simplified Chinese (`zh`), Japanese (`ja`), and Korean (`ko`). Choose **Language** on the
+Fleet supports 15 interface languages: English (`en`), Spanish (`es`), Portuguese (`pt`), German (`de`), French (`fr`), Italian (`it`), Hindi (`hi`), Bengali (`bn`), Ukrainian (`uk`), Simplified Chinese (`zh`), Japanese (`ja`), Korean (`ko`), Russian (`ru`), Arabic (`ar`, RTL), and Hebrew (`he`, RTL; legacy tag `iw` normalizes to `he`). Choose **Language** on the
 sign-in screen or in **Settings → General**. The choice reloads the current
 page, retaining its path, query parameters and fragment so every menu, cached
 label and guide uses the same language. Finish or save an open draft first.
 
-The browser resolves `?lang=en|es|pt|de|fr|it|hi|bn|uk|zh|ja|ko`, then `localStorage["elcano.language"]`,
-then the host-only `elcano_language` cookie, then its preferred language, with
-English as the fallback. Regional tags such as `es-MX`, `pt-BR`, `de-AT`, `fr-CA`, `hi-IN`, `bn-BD`, `uk-UA`, `zh-CN`, `ja-JP`, and `ko-KR` resolve to
-the base language. The cookie is a one-year display preference with
+The browser resolves `?lang=en|es|pt|de|fr|it|hi|bn|uk|zh|ja|ko|ru|ar|he`, then `localStorage["elcano.language"]`,
+then the host-only `elcano_language` cookie, then walks its full preferred
+language list (`navigator.languages`, falling back to `navigator.language`), with
+English as the fallback. Regional tags such as `es-MX`, `pt-BR`, `de-AT`, `fr-CA`, `hi-IN`, `bn-BD`, `uk-UA`, `zh-CN`, `ja-JP`, `ko-KR`, `ru-RU`, `ar-SA`, `he-IL`, and legacy `iw-IL` resolve to
+the base language. Arabic (`ar`) and Hebrew (`he`) set `dir="rtl"` on `<html>`
+both in server-rendered HTML and on the client; all other languages set
+`dir="ltr"`. The cookie is a one-year display preference with
 `SameSite=Lax` and `Secure` on HTTPS; it is not an authentication credential.
 Denied browser storage does not prevent rendering or sign-in. The explicit
 URL still carries a selection when storage is unavailable.
@@ -21,7 +24,7 @@ HttpOnly `fleet_oidc_language` cookie and restores it in the return URL on
 success or failure, so an older browser preference cannot replace it. This
 display-only cookie is cleared with the OIDC temporary cookies and on logout.
 Server-rendered page metadata uses the request preference, falling back to
-the browser's language header. Each response localizes a copy of branding,
+the browser's `Accept-Language` header (evaluated in quality order). Each response localizes a copy of branding,
 never the shared branding cache.
 
 ## Translated surfaces
@@ -72,7 +75,7 @@ and prompt forms are translated before the user submits them.
 
 ## Client bundles
 
-A bundle may include `locales/<lang>.json` for any supported non-English language (`es`, `pt`, `de`, `fr`, `it`, `hi`, `bn`, `uk`, `zh`, `ja`, `ko`), each a JSON
+A bundle may include `locales/<lang>.json` for any supported non-English language (`es`, `pt`, `de`, `fr`, `it`, `hi`, `bn`, `uk`, `zh`, `ja`, `ko`, `ru`, `ar`, `he`), each a JSON
 object mapping the exact English display source to a translated string.
 These files are optional and require no manifest field or environment
 variable, so older Fleet versions can continue loading the same bundle.
@@ -114,7 +117,7 @@ categories and bundle persona labels. It checks the active bundle catalog first,
 then the engine catalog. `t` and `rich` consult only the engine catalog. Keep raw
 option values, connector IDs and user-created content outside these lookups.
 
-Add translations to every non-English catalog under `web/src/app/lib/i18n/` (`es.json`, `pt.json`, `de.json`, `fr.json`, `it.json`, `hi.json`, `bn.json`, `uk.json`, `zh.json`, `ja.json`, `ko.json`).
+Add translations to every non-English catalog under `web/src/app/lib/i18n/` (`es.json`, `pt.json`, `de.json`, `fr.json`, `it.json`, `hi.json`, `bn.json`, `uk.json`, `zh.json`, `ja.json`, `ko.json`, `ru.json`, `ar.json`, `he.json`).
 `npm run check:localizations` (also part of web lint) checks source coverage,
 catalog parity and interpolation fields. It also fails on English that reaches
 the screen without the catalog: JSX text, a string or template literal rendered

@@ -96,13 +96,15 @@ open from the account menu, beside **Settings**.
 
 **Settings → General → Language** changes the interface to **English**,
 **Español**, **Português**, **Deutsch**, **Français**, **Italiano**,
-**हिन्दी**, **বাংলা**, **Українська**, **中文**, **日本語**, or **한국어**
-(these guides are available in **English**, **Español**, and **Português**, and
-fall back to English for the other languages). The choice belongs to this browser;
-before a choice is saved, a supported browser language is used, otherwise
-English. Changing it reloads the current page, preserving its path and section,
-and writes `lang` in the URL so the choice also works without browser storage.
-Your task prompts, reports, and other saved content are not translated.
+**हिन्दी**, **বাংলা**, **Українська**, **中文**, **日本語**, **한국어**,
+**Русский**, **العربية**, or **עברית** (**العربية** and **עברית** use
+right-to-left layout; these guides are available in **English**, **Español**,
+and **Português**, and fall back to English for the other languages). The
+choice belongs to this browser; before a choice is saved, the first supported
+language from your browser's preference list is used, otherwise English.
+Changing it reloads the current page, preserving its path and section, and
+writes `lang` in the URL so the choice also works without browser storage. Your
+task prompts, reports, and other saved content are not translated.
 
 ### The tabs
 
