@@ -6,17 +6,17 @@ import { bulkDeleteStopsRepliesText, deleteStopsReplyText } from "./chatDeleteRe
 // stops the chat's running turn since #2324). Read in each language, since
 // the bulk line's count picks the singular or the plural sentence.
 
-const locale = vi.hoisted(() => ({ current: "en" as "en" | "es" | "pt" }));
-vi.mock("@/app/lib/i18n", async (original) => {
-  const i18n = await original<typeof import("@/app/lib/i18n")>();
-  return {
-    ...i18n,
-    t: (source: string, values?: readonly unknown[]) => i18n.translate(locale.current, source, values),
-  };
-});
+// The module as a reader in `lang` loads it: the language is read once, when
+// lib/i18n loads.
+async function inLanguage(lang: "es" | "pt") {
+  window.history.replaceState(null, "", `/?lang=${lang}`);
+  vi.resetModules();
+  return import("./chatDeleteReplies");
+}
 
 afterEach(() => {
-  locale.current = "en";
+  window.history.replaceState(null, "", "/");
+  vi.resetModules();
 });
 
 describe("deleteStopsReplyText", () => {
@@ -42,14 +42,14 @@ describe("bulkDeleteStopsRepliesText", () => {
     expect(bulkDeleteStopsRepliesText(1, 0)).toBe("");
   });
 
-  it("agrees in number in Spanish and Portuguese", () => {
-    locale.current = "es";
-    expect(deleteStopsReplyText(true)).toBe("Este chat aún está respondiendo; al eliminarlo, se detiene la respuesta.");
-    expect(bulkDeleteStopsRepliesText(4, 1)).toBe("Uno de estos chats aún está respondiendo; al eliminarlo, se detiene esa respuesta.");
-    expect(bulkDeleteStopsRepliesText(4, 3)).toBe("3 de estos chats aún están respondiendo; al eliminarlos, se detienen esas respuestas.");
-    locale.current = "pt";
-    expect(deleteStopsReplyText(true)).toBe("Este chat ainda está a responder; eliminá-lo interrompe a resposta.");
-    expect(bulkDeleteStopsRepliesText(4, 1)).toBe("Um destes chats ainda está a responder; eliminá-lo interrompe essa resposta.");
-    expect(bulkDeleteStopsRepliesText(4, 3)).toBe("3 destes chats ainda estão a responder; eliminá-los interrompe essas respostas.");
+  it("agrees in number in Spanish and Portuguese", async () => {
+    const es = await inLanguage("es");
+    expect(es.deleteStopsReplyText(true)).toBe("Este chat aún está respondiendo; al eliminarlo, se detiene la respuesta.");
+    expect(es.bulkDeleteStopsRepliesText(4, 1)).toBe("Uno de estos chats aún está respondiendo; al eliminarlo, se detiene esa respuesta.");
+    expect(es.bulkDeleteStopsRepliesText(4, 3)).toBe("3 de estos chats aún están respondiendo; al eliminarlos, se detienen esas respuestas.");
+    const pt = await inLanguage("pt");
+    expect(pt.deleteStopsReplyText(true)).toBe("Este chat ainda está a responder; eliminá-lo interrompe a resposta.");
+    expect(pt.bulkDeleteStopsRepliesText(4, 1)).toBe("Um destes chats ainda está a responder; eliminá-lo interrompe essa resposta.");
+    expect(pt.bulkDeleteStopsRepliesText(4, 3)).toBe("3 destes chats ainda estão a responder; eliminá-los interrompe essas respostas.");
   });
 });

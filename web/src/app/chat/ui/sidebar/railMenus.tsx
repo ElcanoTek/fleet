@@ -1,4 +1,4 @@
-import { t as tr } from "@/app/lib/i18n";
+import { t as tr, tCount } from "@/app/lib/i18n";
 import { useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { Menu, MenuItem, MenuSeparator } from "@/app/shared/ui/Menu";
@@ -247,9 +247,11 @@ export function ChatsMenu({
               danger
               icon={<Icon name="trash" className="size-4" />}
               testId="delete-temporary-chats"
-              description={ttlDays === 1
-                ? tr("Keeps pinned, filed, shared and patrol chats. Temporary chats go after 1 day without activity anyway.")
-                : tr("Keeps pinned, filed, shared and patrol chats. Temporary chats go after {0} days without activity anyway.", [ttlDays])}
+              description={tCount(
+                ttlDays,
+                "Keeps pinned, filed, shared and patrol chats. Temporary chats go after 1 day without activity anyway.",
+                "Keeps pinned, filed, shared and patrol chats. Temporary chats go after {0} days without activity anyway.",
+              )}
               onClick={() => {
                 close();
                 onDeleteTemporary();

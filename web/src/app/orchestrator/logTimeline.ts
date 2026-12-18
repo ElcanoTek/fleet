@@ -1,4 +1,4 @@
-import { formatFixed } from "@/app/lib/i18n";
+import { formatFixed, tCount, formatNumber } from "@/app/lib/i18n";
 import { t as tr } from "@/app/lib/i18n";
 // Pure model behind the task-log timeline (LogTimeline.tsx). A stored
 // transcript is a flat list of messages — the task prompt, assistant turns,
@@ -11,7 +11,6 @@ import { t as tr } from "@/app/lib/i18n";
 // recognized as events. No React here, so all of it is unit-tested directly.
 
 import type { LogMessage, LogToolCall } from "@/app/shared/lib/orchestratorApi";
-import { plural } from "@/app/shared/lib/format";
 import { isNotRunResult } from "@/app/shared/lib/notRun";
 
 // ── tool identity ────────────────────────────────────────────────────────────
@@ -222,6 +221,7 @@ export function toolCallSummary(name: string, args: Record<string, unknown> | nu
     const lines = code.split("\n").map((l) => l.trim()).filter(Boolean);
     const first = lines[0] ?? "";
     const head = first.startsWith("#") ? first.replace(/^#+\s*/, "") : first;
+    // never-one: a line count is added past the first line only.
     return truncate(head, 140) + (lines.length > 1 ? tr("  ·  {0} lines", [lines.length]) : "");
   }
   if (name === "bash") return truncate(`$ ${str(args.command).split("\n")[0]}`, 140);
@@ -231,7 +231,7 @@ export function toolCallSummary(name: string, args: Record<string, unknown> | nu
     if (list.length === 0) return cmd;
     const done = list.filter((t) => t && t.status === "done").length;
     // Each count is a label of its own, so its noun and participle agree.
-    return [cmd, tr(list.length === 1 ? "{0} item" : "{0} items", [list.length]), done === 1 ? tr("1 done") : tr("{0} done", [done])].join(" · ");
+    return [cmd, tCount(list.length, "{0} item", "{0} items"), tCount(done, "1 done", "{0} done")].join(" · ");
   }
   if (name === "confirm_audit") {
     const verdict = args.success === false ? tr("abort") : tr("pass");
@@ -339,12 +339,12 @@ function jsonHeadline(obj: Record<string, unknown>): string {
     const errors = Array.isArray(obj.errors) ? obj.errors.length : 0;
     const warnings = Array.isArray(obj.warnings) ? obj.warnings.length : 0;
     bits.push(obj.valid ? tr("valid") : tr("invalid"));
-    if (errors) bits.push(plural(errors, "error"));
-    if (warnings) bits.push(plural(warnings, "warning"));
+    if (errors) bits.push(tCount(errors, "{0} error", "{0} errors", [formatNumber(errors)]));
+    if (warnings) bits.push(tCount(warnings, "{0} warning", "{0} warnings", [formatNumber(warnings)]));
   }
-  if (typeof obj.matches_found === "number") bits.push(tr(obj.matches_found === 1 ? "{0} match" : "{0} matches", [obj.matches_found]));
-  else if (typeof obj.match_count === "number") bits.push(tr(obj.match_count === 1 ? "{0} match" : "{0} matches", [obj.match_count]));
-  if (typeof obj.emails_scanned === "number") bits.push(obj.emails_scanned === 1 ? tr("1 scanned") : tr("{0} scanned", [obj.emails_scanned]));
+  if (typeof obj.matches_found === "number") bits.push(tCount(obj.matches_found, "{0} match", "{0} matches"));
+  else if (typeof obj.match_count === "number") bits.push(tCount(obj.match_count, "{0} match", "{0} matches"));
+  if (typeof obj.emails_scanned === "number") bits.push(tCount(obj.emails_scanned, "1 scanned", "{0} scanned"));
   if (typeof obj.saved_to === "string") bits.push(tr("saved {0}", [obj.saved_to.split("/").pop()]));
   if (typeof obj.size_bytes === "number" && bits.length > 0) bits.push(formatBytes(obj.size_bytes));
   if (typeof obj.message_id === "string" && bits.length === 0) bits.push(tr("sent · {0}", [truncate(obj.message_id, 40)]));

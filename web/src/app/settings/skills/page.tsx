@@ -1,5 +1,5 @@
 import { skillDescription } from "@/app/lib/i18n/bundle";
-import { t as tr } from "@/app/lib/i18n";
+import { t as tr, tCount } from "@/app/lib/i18n";
 import { rich } from "@/app/lib/i18n/rich";
 import { useEffect, useRef, useState } from "react";
 
@@ -750,7 +750,7 @@ export default function SkillsPage() {
           className="mb-[0.35rem]"
           value={query}
           onChange={setQuery}
-          placeholder={skills?.length === 1 ? tr("Search 1 skill…") : tr("Search {0} skills…", [skills?.length ?? 0])}
+          placeholder={tCount(skills?.length ?? 0, "Search 1 skill…", "Search {0} skills…")}
           label={tr("Search workspace skills")}
         />
         {skills === null ? (

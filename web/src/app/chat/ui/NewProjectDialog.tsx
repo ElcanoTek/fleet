@@ -1,4 +1,4 @@
-import { t as tr } from "@/app/lib/i18n";
+import { t as tr, tCount } from "@/app/lib/i18n";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { CloseButton } from "@/app/shared/ui/CloseButton";
 import { DialogShell } from "@/app/shared/ui/DialogShell";
@@ -173,7 +173,7 @@ export function ProjectVisibilityChoice({
             noTeam
               ? tr("You’re not on a team")
               : typeof peopleCount === "number"
-                ? tr(peopleCount === 1 ? "{0} person" : "{0} people", [peopleCount])
+                ? tCount(peopleCount, "{0} person", "{0} people")
                 : tr("Your team")
           }
           onPick={() => onChange(true)}

@@ -247,6 +247,7 @@ class Parser {
         this.expect(")");
         if (args.length < arity[0] || (arity[1] >= 0 && args.length > arity[1])) {
           const span = arity[1] < 0 ? "+" : arity[1] !== arity[0] ? `-${arity[1]}` : "";
+          // never-one: {1}{2} is a range or a minimum ("1-3", "1+"), or a count above 1; exactly one reads "takes 1 argument".
           throw new ExprError(tr(arity[0] === 1 && span === "" ? "{0}() takes 1 argument, got {3}" : "{0}() takes {1}{2} arguments, got {3}", [t.text, arity[0], span, args.length]));
         }
         return { t: "call", fn: t.text, args };

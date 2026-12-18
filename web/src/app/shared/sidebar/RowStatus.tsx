@@ -1,4 +1,4 @@
-import { t as tr } from "@/app/lib/i18n";
+import { t as tr, tCount } from "@/app/lib/i18n";
 import type { ReactNode } from "react";
 import { labelChipStyle } from "@/app/shared/lib/labelColors";
 import { Icon } from "@/app/shared/ui/Icon";
@@ -71,9 +71,7 @@ function primaryStatus(s: RowStatusInput, now: number): Shown | null {
     return {
       key: "needs-approval",
       text:
-        s.pendingApprovals === 1
-          ? tr("Waiting for your approval")
-          : tr("Waiting for your approval ({0})", [s.pendingApprovals]),
+        tCount(s.pendingApprovals, "Waiting for your approval", "Waiting for your approval ({0})"),
       node: (
         <span
           data-testid="row-status-needs-approval"
@@ -92,6 +90,7 @@ function primaryStatus(s: RowStatusInput, now: number): Shown | null {
       text:
         s.expiresIn <= 1
           ? tr("Temporary — will be deleted within a day. Send a message in it, pin it, move it into a project or archive it to keep it.")
+          // never-one: a day or less left reads "within a day" above.
           : tr("Temporary — will be deleted in {0} days. Send a message in it, pin it, move it into a project or archive it to keep it.", [s.expiresIn]),
       node: (
         <span className="inline-flex items-center gap-0.5 text-[0.72rem] font-medium tabular-nums text-[var(--color-warning-text)]">

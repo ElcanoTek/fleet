@@ -1,5 +1,5 @@
 import { rich } from "@/app/lib/i18n/rich";
-import { getLanguage } from "@/app/lib/i18n";
+import { getLanguage, tCount } from "@/app/lib/i18n";
 import { t as tr } from "@/app/lib/i18n";
 // Dashboard view (docs/DASHBOARD-VIEW.md): the chat as a live board. The HUD
 // bar replaces the page header, the board of panels fills the screen, and the
@@ -57,7 +57,7 @@ function StatusLight({ status, onApprovals }: { status: BoardStatus; onApprovals
         {/* One line, always: the pill is one line tall, and a label left to
             wrap spilled out of it when the header was tight. */}
         <span className="truncate max-sm:sr-only">
-          {tr(status.count === 1 ? "{0} approval waiting" : "{0} approvals waiting", [status.count])}
+          {tCount(status.count, "{0} approval waiting", "{0} approvals waiting")}
         </span>
       </button>
     );
@@ -531,7 +531,7 @@ function Panel(props: PanelProps) {
           {panel.spec.title}
         </h3>
         {panel.version > 1 ? (
-          <span className="dash-tag" title={tr(panel.version === 2 ? "Updated {0} time" : "Updated {0} times", [panel.version - 1])}>
+          <span className="dash-tag" title={tCount(panel.version - 1, "Updated {0} time", "Updated {0} times")}>
             {tr("v{0}", [panel.version])}
           </span>
         ) : null}

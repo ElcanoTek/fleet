@@ -1,5 +1,5 @@
 import { formatCredits } from "@/app/shared/lib/credits";
-import { formatFixed, formatNumber, getLanguage, t as tr } from "@/app/lib/i18n";
+import { formatFixed, formatNumber, getLanguage, t as tr, tCount } from "@/app/lib/i18n";
 import type { UsageBucket, UsageGroupBy, UsageReport } from "@/app/shared/lib/orchestratorApi";
 import { principalName } from "./principalName";
 import { slotSummary, type SlotDetails, type SlotFigure } from "./TimeColumns";
@@ -82,7 +82,7 @@ export function fmtMeasure(v: number, measure: UsageMeasure): string {
 // credits", "1.2M tokens", "31.0%".
 function fmtAmount(v: number, measure: UsageMeasure): string {
   if (measure !== "tokens") return fmtMeasure(v, measure);
-  return v === 1 ? tr("1 token") : tr("{0} tokens", [compact.format(v)]);
+  return tCount(v, "1 token", "{0} tokens", [compact.format(v)]);
 }
 
 export type BarSplit = { task: number; chat: number };
@@ -185,31 +185,31 @@ export function changeFigure(
   if (measure === "cache" && !now.recorded) return null;
   const nothingNow = measure !== "cache" && !(now.value > 0);
   if (previous.state === "loading") {
-    return { label, value: "…", spoken: tr("Loading…"), sub: tr(days === 1 ? "Comparing with the previous day…" : "Comparing with the previous {0} days…", [days]) };
+    return { label, value: "…", spoken: tr("Loading…"), sub: tCount(days, "Comparing with the previous day…", "Comparing with the previous {0} days…") };
   }
   if (previous.state === "failed") {
-    return { label, value: "—", spoken: tr("Not available"), sub: tr(days === 1 ? "The previous day could not be loaded" : "The previous {0} days could not be loaded", [days]) };
+    return { label, value: "—", spoken: tr("Not available"), sub: tCount(days, "The previous day could not be loaded", "The previous {0} days could not be loaded") };
   }
   if (previous.report.buckets.length === 0) {
     if (nothingNow) return null;
-    return { label, value: "—", spoken: tr("No data"), sub: tr(days === 1 ? "No usage was recorded in the previous day" : "No usage was recorded in the previous {0} days", [days]) };
+    return { label, value: "—", spoken: tr("No data"), sub: tCount(days, "No usage was recorded in the previous day", "No usage was recorded in the previous {0} days") };
   }
   const wanted = new Set(keys);
   const then = previous.report.buckets.filter((b) => wanted.has(b.key));
   if (then.length === 0) {
     if (nothingNow) return null;
     if (measure === "cache") {
-      return { label, value: "—", spoken: tr("No data"), sub: tr(days === 1 ? "no usage in the previous day" : "no usage in the previous {0} days", [days]) };
+      return { label, value: "—", spoken: tr("No data"), sub: tCount(days, "no usage in the previous day", "no usage in the previous {0} days") };
     }
-    return { label, value: `▲ ${tr("from zero")}`, spoken: tr("up from zero"), sub: tr(days === 1 ? "no usage in the previous day" : "no usage in the previous {0} days", [days]) };
+    return { label, value: `▲ ${tr("from zero")}`, spoken: tr("up from zero"), sub: tCount(days, "no usage in the previous day", "no usage in the previous {0} days") };
   }
   const before = sumsOf(then, measure);
   if (measure === "cache") {
     if (!before.recorded) {
-      return { label, value: "—", spoken: tr("Not recorded"), sub: tr(days === 1 ? "cache not recorded in the previous day" : "cache not recorded in the previous {0} days", [days]) };
+      return { label, value: "—", spoken: tr("Not recorded"), sub: tCount(days, "cache not recorded in the previous day", "cache not recorded in the previous {0} days") };
     }
     const points = Math.round((now.value - before.value) * 10) / 10;
-    const sub = tr(days === 1 ? "vs the previous day ({1})" : "vs the previous {0} days ({1})", [days, fmtAmount(before.value, measure)]);
+    const sub = tCount(days, "vs the previous day ({1})", "vs the previous {0} days ({1})", [days, fmtAmount(before.value, measure)]);
     if (points === 0) return { label, value: tr("No change"), sub };
     const amount = formatFixed(Math.abs(points), 1);
     return points > 0
@@ -218,10 +218,10 @@ export function changeFigure(
   }
   if (!(before.value > 0)) {
     if (nothingNow) return null;
-    const sub = measure === "cost" ? tr(days === 1 ? "no cost in the previous day" : "no cost in the previous {0} days", [days]) : tr(days === 1 ? "no tokens in the previous day" : "no tokens in the previous {0} days", [days]);
+    const sub = measure === "cost" ? tCount(days, "no cost in the previous day", "no cost in the previous {0} days") : tCount(days, "no tokens in the previous day", "no tokens in the previous {0} days");
     return { label, value: `▲ ${tr("from zero")}`, spoken: tr("up from zero"), sub };
   }
-  const sub = tr(days === 1 ? "vs the previous day ({1})" : "vs the previous {0} days ({1})", [days, fmtAmount(before.value, measure)]);
+  const sub = tCount(days, "vs the previous day ({1})", "vs the previous {0} days ({1})", [days, fmtAmount(before.value, measure)]);
   const pct = ((now.value - before.value) / before.value) * 100;
   if (pct === 0) return { label, value: tr("No change"), sub };
   const abs = Math.abs(pct);

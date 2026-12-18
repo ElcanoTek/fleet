@@ -1,4 +1,4 @@
-import { t as tr } from "@/app/lib/i18n";
+import { t as tr, tCount } from "@/app/lib/i18n";
 import { useCallback } from "react";
 import type { McpServer, MCPChoice } from "@/app/shared/lib/orchestratorApi";
 import { StatusChip } from "./StatusChip";
@@ -189,7 +189,7 @@ export function McpServerPicker({ mode, servers, selection, onChange, disabled }
                   </span>
                   {available && typeof server.tool_count === "number" ? (
                     <span className="mcp-server-picker__count">
-                      {tr(server.tool_count === 1 ? "{0} tool" : "{0} tools", [server.tool_count])}
+                      {tCount(server.tool_count, "{0} tool", "{0} tools")}
                     </span>
                   ) : null}
                   <span className="mcp-server-picker__desc">
@@ -223,7 +223,7 @@ export function McpServerPicker({ mode, servers, selection, onChange, disabled }
                   <span className="mcp-server-picker__name">{server.name}</span>
                   {enabled && typeof server.tool_count === "number" ? (
                     <span className="mcp-server-picker__count">
-                      {tr(server.tool_count === 1 ? "{0} tool" : "{0} tools", [server.tool_count])}
+                      {tCount(server.tool_count, "{0} tool", "{0} tools")}
                     </span>
                   ) : null}
                   {!enabled && server.description ? (

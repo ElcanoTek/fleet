@@ -1,4 +1,4 @@
-import { t as tr } from "@/app/lib/i18n";
+import { t as tr, tCount } from "@/app/lib/i18n";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { CloseButton } from "@/app/shared/ui/CloseButton";
@@ -226,7 +226,7 @@ export function ToolsLibrary({
           <div className="flex min-h-8 min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-0.5">
             <h2 className="m-0 text-[1.0625rem] font-semibold text-[var(--color-text-primary)]">{tr("Tools & connections")}</h2>
             <span className="text-[0.8rem] tabular-nums text-[var(--color-text-subtle)]">
-        {countOn(servers) === 1 ? tr("1 of {1} on", [1, servers.length]) : tr("{0} of {1} on", [countOn(servers), servers.length])}
+        {tCount(countOn(servers), "1 of {1} on", "{0} of {1} on", [countOn(servers), servers.length])}
       </span>
             {isAdmin ? (
               <a
@@ -312,7 +312,7 @@ export function ToolsLibrary({
                 </div>
                 <div className="mt-0.5 text-[0.78rem] text-[var(--color-text-subtle)]">
                   {[
-                    tr(flat.length === 1 ? "{0} connection" : "{0} connections", [flat.length]),
+                    tCount(flat.length, "{0} connection", "{0} connections"),
                     onCountText(flat.filter(isOn).length),
                   ].join(" · ")}
                   {q ? tr(" · matching ‘{0}’", [q]) : ""}
@@ -606,7 +606,7 @@ function Detail({
             onClick={onToggleTools}
             className="hit-area-touch inline-flex items-center gap-1 self-start text-[0.78rem] text-[var(--color-text-subtle)] transition hover:text-[var(--color-text-secondary)] focus-visible:outline-none focus-visible:shadow-[var(--focus-ring)]"
           >
-            {toolsOpen ? tr("Hide tools") : tr(tools.length === 1 ? "Show {0} tool" : "Show {0} tools", [tools.length])}
+            {toolsOpen ? tr("Hide tools") : tCount(tools.length, "Show {0} tool", "Show {0} tools")}
             <Icon name="chevron-down" className={`size-3 transition-transform ${toolsOpen ? "rotate-180" : ""}`} />
           </button>
           {toolsOpen ? (

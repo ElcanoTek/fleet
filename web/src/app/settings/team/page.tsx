@@ -1,5 +1,5 @@
 import { rich } from "@/app/lib/i18n/rich";
-import { formatNumber, t as tr } from "@/app/lib/i18n";
+import { formatNumber, t as tr, tCount } from "@/app/lib/i18n";
 // Settings → Team (#1157) — the member-facing half of team membership.
 //
 // Teams were writable only from Settings → Admin → Users, so on a box whose
@@ -308,9 +308,12 @@ function LeaveTeamConfirm({
       ? tr("You’ll lose access to any project shared with it.")
       : sharedProjects === 0
         ? tr("You’ll lose access to any project shared with it (there are none right now).")
-        : sharedProjects === 1
-          ? tr("You’ll lose access to 1 team-shared project.")
-          : tr("You’ll lose access to {0} team-shared projects.", [formatNumber(sharedProjects)]);
+        : tCount(
+          sharedProjects,
+          "You’ll lose access to 1 team-shared project.",
+          "You’ll lose access to {0} team-shared projects.",
+          [formatNumber(sharedProjects)],
+        );
   return (
     <DialogShell
       label={tr("Leave {0}?", [team])}
@@ -331,9 +334,12 @@ function LeaveTeamConfirm({
           <li>
         {sharedChats === undefined
               ? tr("Chats you shared with the team stop being shared — they stay yours, teammates just can’t open them any more.")
-              : sharedChats === 1
-                ? tr("1 chat you shared with the team stops being shared — it stays yours, teammates just can’t open it any more.")
-                : tr("{0} chats you shared with the team stop being shared — they stay yours, teammates just can’t open them any more.", [formatNumber(sharedChats)])}
+              : tCount(
+                sharedChats,
+                "1 chat you shared with the team stops being shared — it stays yours, teammates just can’t open it any more.",
+                "{0} chats you shared with the team stop being shared — they stay yours, teammates just can’t open them any more.",
+                [formatNumber(sharedChats)],
+              )}
       </li>
         ) : null}
         <li>

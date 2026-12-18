@@ -1,5 +1,5 @@
 import { rich } from "@/app/lib/i18n/rich";
-import { formatNumber, t as tr } from "@/app/lib/i18n";
+import { formatNumber, t as tr, tCount } from "@/app/lib/i18n";
 import { useEffect, useId, useRef, useState } from "react";
 import { CloseButton } from "@/app/shared/ui/CloseButton";
 import { DialogShell } from "@/app/shared/ui/DialogShell";
@@ -57,9 +57,7 @@ export function makePrivateImpactText(impact: ProjectImpact | null): string {
   const shared = impact.team_shared_chats;
   if (shared > 0)
     parts.push(
-      shared === 1
-        ? tr("1 shared chat will become Only you")
-        : tr("{0} shared chats will become Only you", [formatNumber(shared)]),
+      tCount(shared, "1 shared chat will become Only you", "{0} shared chats will become Only you", [formatNumber(shared)]),
     );
   const mates = impact.chats_from_teammates;
   const people = impact.teammates_with_chats;
@@ -69,13 +67,19 @@ export function makePrivateImpactText(impact: ProjectImpact | null): string {
     // comes from one teammate.
     const known = typeof people === "number" && people > 0;
     parts.push(
+      // Two counts: the chats' count chooses here, the teammates' by tCount.
       mates === 1
         ? tr("1 chat from 1 teammate will move to their unfiled chats, where it can expire")
         : !known
+          // never-one: one chat reads "1 chat from 1 teammate" above.
           ? tr("{0} chats from teammates will move to their unfiled chats, where they can expire", [formatNumber(mates)])
-          : people === 1
-            ? tr("{0} chats from 1 teammate will move to their unfiled chats, where they can expire", [formatNumber(mates)])
-            : tr("{0} chats from {1} teammates will move to their unfiled chats, where they can expire", [formatNumber(mates), formatNumber(people)]),
+          // never-one: {0} is the chats' count; one chat reads "1 chat from 1 teammate" above.
+          : tCount(
+            people,
+            "{0} chats from 1 teammate will move to their unfiled chats, where they can expire",
+            "{0} chats from {1} teammates will move to their unfiled chats, where they can expire",
+            [formatNumber(mates), formatNumber(people)],
+          ),
     );
   } else if (typeof mates !== "number")
     // An older server, or a count it could not work out: say so rather than
@@ -102,13 +106,20 @@ export function deleteChatsText(impact: ProjectImpact | null): string {
   // people's count its noun ("1 persona", "3 personas").
   const people = Math.max(impact.members, 1);
   if (impact.chats === 1) {
-    return people === 1
-      ? tr("1 chat from 1 person leaves the project and becomes temporary. It expires unless someone pins it.")
-      : tr("1 chat from {1} people leaves the project and becomes temporary. It expires unless someone pins it.", [impact.chats, formatNumber(people)]);
+    return tCount(
+      people,
+      "1 chat from 1 person leaves the project and becomes temporary. It expires unless someone pins it.",
+      "1 chat from {1} people leaves the project and becomes temporary. It expires unless someone pins it.",
+      [impact.chats, formatNumber(people)],
+    );
   }
-  return people === 1
-    ? tr("{0} chats from 1 person leave the project and become temporary. They expire unless someone pins them.", [formatNumber(impact.chats)])
-    : tr("{0} chats from {1} people leave the project and become temporary. They expire unless someone pins them.", [formatNumber(impact.chats), formatNumber(people)]);
+  // never-one: {0} is the chats' count; one chat returns above.
+  return tCount(
+    people,
+    "{0} chats from 1 person leave the project and become temporary. They expire unless someone pins them.",
+    "{0} chats from {1} people leave the project and become temporary. They expire unless someone pins them.",
+    [formatNumber(impact.chats), formatNumber(people)],
+  );
 }
 
 // The /impact read both delete confirms (settings panel, rail kebab) and the

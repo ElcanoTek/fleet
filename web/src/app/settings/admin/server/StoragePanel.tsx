@@ -1,5 +1,5 @@
 import { responseErrorText } from "@/app/lib/responseError";
-import { formatList, t as tr } from "@/app/lib/i18n";
+import { formatList, t as tr, tCount, formatNumber } from "@/app/lib/i18n";
 import { rich } from "@/app/lib/i18n/rich";
 // Storage panel for Settings → Admin → Server: byte accounting for the
 // fleet data trees (chat attachment uploads, orchestrator temp uploads,
@@ -21,7 +21,6 @@ import { Label } from "@/components/ui/label";
 import { Separator } from "@/components/ui/separator";
 import { formatBytes } from "../lib";
 import { errorMessage } from "@/app/shared/lib/errorMessage";
-import { plural } from "@/app/shared/lib/format";
 
 type StorageTree = { path: string; bytes: number; files: number };
 
@@ -66,8 +65,9 @@ const CHAT_DATA_WARN_FRACTION = 0.5;
 /** "12 conversations (3 pinned)": each count picks its own form, so the
  * noun and the participle agree with it ("1 conversación (1 fijada)"). */
 function conversationsPinnedText(total: number, pinned: number): string {
-  if (total === 1) return pinned === 1 ? tr("1 conversation (1 pinned)") : tr("1 conversation ({1} pinned)", [total, pinned]);
-  return pinned === 1 ? tr("{0} conversations (1 pinned)", [total]) : tr("{0} conversations ({1} pinned)", [total, pinned]);
+  if (total === 1) return tCount(pinned, "1 conversation (1 pinned)", "1 conversation ({1} pinned)", [total, pinned]);
+  // never-one: {0} is the total; one conversation returns above.
+  return tCount(pinned, "{0} conversations (1 pinned)", "{0} conversations ({1} pinned)", [total, pinned]);
 }
 
 export function StoragePanel({ allowCleanup = true }: { allowCleanup?: boolean } = {}) {
@@ -136,9 +136,9 @@ export function StoragePanel({ allowCleanup = true }: { allowCleanup?: boolean }
         // The counts are a list, in the language's own commas and "and".
         tr("Removed {0} — {1} freed.", [
           formatList([
-            plural(out.deleted_conversations, "conversation"),
-            plural(out.removed_workspaces, "workspace dir"),
-            plural(out.removed_upload_files + out.removed_temp_files, "file"),
+            tCount(out.deleted_conversations, "{0} conversation", "{0} conversations", [formatNumber(out.deleted_conversations)]),
+            tCount(out.removed_workspaces, "{0} workspace dir", "{0} workspace dirs", [formatNumber(out.removed_workspaces)]),
+            tCount(out.removed_upload_files + out.removed_temp_files, "{0} file", "{0} files", [formatNumber(out.removed_upload_files + out.removed_temp_files)]),
           ]),
           formatBytes(out.bytes_freed),
         ]),
@@ -175,12 +175,12 @@ export function StoragePanel({ allowCleanup = true }: { allowCleanup?: boolean }
         {
           title: tr("Attachment uploads"),
           value: formatBytes(data.uploads.bytes),
-          sub: plural(data.uploads.files, "file"),
+          sub: tCount(data.uploads.files, "{0} file", "{0} files", [formatNumber(data.uploads.files)]),
         },
         {
           title: tr("Task file uploads"),
           value: formatBytes(data.temp_uploads.bytes),
-          sub: plural(data.temp_uploads.files, "file"),
+          sub: tCount(data.temp_uploads.files, "{0} file", "{0} files", [formatNumber(data.temp_uploads.files)]),
         },
         {
           title: tr("Workspaces"),
@@ -246,10 +246,27 @@ export function StoragePanel({ allowCleanup = true }: { allowCleanup?: boolean }
                 <span data-testid="storage-cleanup-preview">
                   {previewAtDefault
                     // never-one: days is the server's default cutoff here, a fixed 30 (storageCleanupDefaultDays).
-                    ? tr(data.reclaimable_conversations === 1 ? "A cleanup at {0} days would remove {1} conversation." : "A cleanup at {0} days would remove {1} conversations.", [days, data.reclaimable_conversations])
+                    ? tCount(
+                      data.reclaimable_conversations,
+                      "A cleanup at {0} days would remove {1} conversation.",
+                      "A cleanup at {0} days would remove {1} conversations.",
+                      [days, data.reclaimable_conversations],
+                    )
+                    // Two counts: days chooses here, the conversations by tCount.
                     : days === 1
-                      ? tr(data.reclaimable_conversations === 1 ? "At the default {0}-day cutoff a cleanup would remove 1 conversation; the count at 1 day isn't known until it runs." : "At the default {0}-day cutoff a cleanup would remove {1} conversations; the count at 1 day isn't known until it runs.", [data.default_days, data.reclaimable_conversations])
-                      : tr(data.reclaimable_conversations === 1 ? "At the default {0}-day cutoff a cleanup would remove 1 conversation; the count at {2} days isn't known until it runs." : "At the default {0}-day cutoff a cleanup would remove {1} conversations; the count at {2} days isn't known until it runs.", [data.default_days, data.reclaimable_conversations, days])}
+                      ? tCount(
+                        data.reclaimable_conversations,
+                        "At the default {0}-day cutoff a cleanup would remove 1 conversation; the count at 1 day isn't known until it runs.",
+                        "At the default {0}-day cutoff a cleanup would remove {1} conversations; the count at 1 day isn't known until it runs.",
+                        [data.default_days, data.reclaimable_conversations],
+                      )
+                      // never-one: {2} is days, which reads "1 day" in its own pair above.
+                      : tCount(
+                        data.reclaimable_conversations,
+                        "At the default {0}-day cutoff a cleanup would remove 1 conversation; the count at {2} days isn't known until it runs.",
+                        "At the default {0}-day cutoff a cleanup would remove {1} conversations; the count at {2} days isn't known until it runs.",
+                        [data.default_days, data.reclaimable_conversations, days],
+                      )}
                 </span>
               </p>
               <div className="flex flex-wrap items-center gap-3">

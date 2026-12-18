@@ -1,4 +1,4 @@
-import { getLanguage } from "@/app/lib/i18n";
+import { getLanguage, formatNumber, tCount } from "@/app/lib/i18n";
 import { t as tr } from "@/app/lib/i18n";
 import { rich } from "@/app/lib/i18n/rich";
 // Settings → Admin → Providers (fleet-unified settings pass): the admin
@@ -43,7 +43,6 @@ import { AdminGateFallback } from "../../AdminGateFallback";
 import { responseErrorText } from "@/app/lib/responseError";
 import { errorMessage } from "@/app/shared/lib/errorMessage";
 import { getGatedJson } from "@/app/settings/lib/getGated";
-import { plural } from "@/app/shared/lib/format";
 
 export type LLMProvider = {
   id: string;
@@ -898,7 +897,7 @@ function ProvidersAdmin() {
               const typeLabel = PROVIDER_TYPES[p.type]?.label ?? p.type;
               const modelsPart =
                 p.models.length > 0
-                  ? plural(p.models.length, "model")
+                  ? tCount(p.models.length, "{0} model", "{0} models", [formatNumber(p.models.length)])
                   : tr("catch-all (any model)");
               // A row with no declared window cannot be enabled (rows saved
               // before the field existed may still be): flag it so the admin

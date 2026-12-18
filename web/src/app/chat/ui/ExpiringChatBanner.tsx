@@ -1,4 +1,4 @@
-import { t as tr } from "@/app/lib/i18n";
+import { t as tr, tCount } from "@/app/lib/i18n";
 // The notice inside a temporary chat that is about to be deleted
 // (docs/CHAT-RETENTION.md): how long it has left, and the two ways to keep it
 // from where the person already is. Sending a message restarts the chat's
@@ -28,10 +28,13 @@ export function ExpiringChatBanner({
       <span className="min-w-0 flex-1 basis-56">
         {daysLeft <= 1
           ? tr("This temporary chat will be deleted within a day.")
+          // never-one: a day or less left reads "within a day" above.
           : tr("This temporary chat will be deleted in {0} days.", [daysLeft])}{" "}
-        {ttlDays === 1
-          ? tr("Sending a message keeps it for 1 more day; pinning keeps it for good.")
-          : tr("Sending a message keeps it for another {0} days; pinning keeps it for good.", [ttlDays])}
+        {tCount(
+          ttlDays,
+          "Sending a message keeps it for 1 more day; pinning keeps it for good.",
+          "Sending a message keeps it for another {0} days; pinning keeps it for good.",
+        )}
       </span>
       <button
         type="button"

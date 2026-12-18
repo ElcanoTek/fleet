@@ -1,6 +1,6 @@
 import { warningSeverityLabel } from "@/app/lib/i18n/ownedLabels";
 import { rich } from "@/app/lib/i18n/rich";
-import { t as tr } from "@/app/lib/i18n";
+import { t as tr, tCount, formatNumber } from "@/app/lib/i18n";
 // Tool-call rendering family extracted from chat-experience.tsx (slice 3 of
 // #169). These components turn an agent ToolCall (and run_python output) into
 // the collapsible chips and per-tool input/result views shown under an
@@ -24,7 +24,6 @@ import {
 import { WorkspaceImage } from "./WorkspaceImage";
 import { resolveWorkspaceHref } from "./workspaceHref";
 import { StatusChip } from "@/app/shared/ui/StatusChip";
-import { plural } from "@/app/shared/lib/format";
 import { isNotRunResult } from "@/app/shared/lib/notRun";
 
 // The syntax highlighter (CodeHighlight: the vendored Prism tokenizer +
@@ -92,7 +91,7 @@ export function PythonOutput({
   let stdoutLines = stdout ? 1 : 0;
   for (let i = stdout.indexOf("\n"); i !== -1; i = stdout.indexOf("\n", i + 1)) stdoutLines += 1;
   const summaryBits = [
-    stdoutLines ? plural(stdoutLines, "line") : "",
+    stdoutLines ? tCount(stdoutLines, "{0} line", "{0} lines", [formatNumber(stdoutLines)]) : "",
     stream.executionMs ? `${stream.executionMs}ms` : "",
   ]
     .filter(Boolean)
@@ -913,9 +912,7 @@ export function EmailSendResult({
         ) : null}
         {!failed && warnings.length ? (
           <StatusChip tone="warning">
-            {warnings.length === 1
-              ? tr("1 formatting note")
-              : tr("{0} formatting notes", [warnings.length])}
+            {tCount(warnings.length, "1 formatting note", "{0} formatting notes")}
           </StatusChip>
         ) : null}
       </div>
@@ -982,7 +979,7 @@ function TaskTrackerResult({ result }: { result: Record<string, unknown> }) {
       </span>
         {done ? (
           <span style={{ color: "var(--color-success)" }}>
-        {done === 1 ? tr("✓ 1 done") : tr("✓ {0} done", [done])}
+        {tCount(done, "✓ 1 done", "✓ {0} done")}
       </span>
         ) : null}
         {inProgress ? (
@@ -991,7 +988,7 @@ function TaskTrackerResult({ result }: { result: Record<string, unknown> }) {
       </span>
         ) : null}
         {todo ? <span>
-        {todo === 1 ? tr("○ 1 todo") : tr("○ {0} todo", [todo])}
+        {tCount(todo, "○ 1 todo", "○ {0} todo")}
       </span> : null}
       </div>
       {tasks.length > 0 ? <TaskList tasks={tasks} /> : null}

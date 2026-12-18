@@ -1,4 +1,4 @@
-import { t as tr } from "@/app/lib/i18n";
+import { t as tr, tCount } from "@/app/lib/i18n";
 import { getLanguage } from "@/app/lib/i18n";
 // Assistant markdown renderer, extracted verbatim from chat-experience.tsx
 // (final planned slice of the #169 decomposition). This module owns the
@@ -720,7 +720,12 @@ function InlineHtmlPreview({
           <span className="thinking-dot" />
         </span>
         <span>
-        {html.length === 1 ? tr("Building HTML preview (1 char so far)…") : tr("Building HTML preview ({0} chars so far)…", [html.length.toLocaleString(getLanguage())])}
+        {tCount(
+          html.length,
+          "Building HTML preview (1 char so far)…",
+          "Building HTML preview ({0} chars so far)…",
+          [html.length.toLocaleString(getLanguage())],
+        )}
       </span>
       </div>
     );

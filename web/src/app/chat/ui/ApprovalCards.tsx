@@ -1,7 +1,7 @@
 import { localizeError } from "@/app/lib/i18n/errors";
 import { memoryKindLabel } from "@/app/lib/i18n/ownedLabels";
 import { rich } from "@/app/lib/i18n/rich";
-import { formatList, getLanguage } from "@/app/lib/i18n";
+import { formatList, getLanguage, tCount } from "@/app/lib/i18n";
 import { t as tr } from "@/app/lib/i18n";
 // Approval / email-preview / memory card cluster extracted from
 // chat-experience.tsx (slice 4 of #169). These cards turn a pending
@@ -986,7 +986,7 @@ export function ApprovalCard({
           className="mt-2 rounded-[var(--radius-md)] border border-[var(--color-border-strong)] px-2.5 py-1.5 text-[0.78rem]"
         >
           <div className="mb-1 text-[var(--color-card-text-muted)]">
-            📎 {tr(attachments.length === 1 ? "{0} attachment" : "{0} attachments", [attachments.length])}
+            📎 {tCount(attachments.length, "{0} attachment", "{0} attachments")}
           </div>
           <ul className="grid gap-0.5">
             {attachments.map((a, i) => (
@@ -1745,7 +1745,7 @@ function ScheduleTaskCard({
       : tr("Runs as soon as a worker is free");
   const frequencyLine =
     s.recurring && typeof s.runs_per_month === "number"
-      ? tr(s.runs_per_month === 1 ? "≈ {0} run / month" : "≈ {0} runs / month", [s.runs_per_month >= 1000 ? "1000+" : s.runs_per_month])
+      ? tCount(s.runs_per_month, "≈ {0} run / month", "≈ {0} runs / month", [s.runs_per_month >= 1000 ? "1000+" : s.runs_per_month])
       : null;
   // Connectors the task inherits from this chat (ADR-0068). A scheduled run
   // binds only its saved connectors plus the bundle's always-on ones, so a
@@ -2055,7 +2055,7 @@ function ManageTasksCard({
         {ids.length > 0 ? (
           <div>
             <span className="text-[var(--color-card-text-muted)]">
-              {ids.length === 1 ? tr("Task: ") : tr("Tasks ({0}): ", [ids.length])}
+              {tCount(ids.length, "Task: ", "Tasks ({0}): ")}
             </span>
             <code className="text-[0.72rem]">{ids.join(", ")}</code>
           </div>
@@ -2066,7 +2066,7 @@ function ManageTasksCard({
             {match.join("; ")}
             {s.max_tasks ? (
               <span className="text-[var(--color-card-text-muted)]">
-        {s.max_tasks === 1 ? tr("(refused above 1 match)") : tr("(refused above {0} matches)", [s.max_tasks])}
+        {tCount(s.max_tasks, "(refused above 1 match)", "(refused above {0} matches)")}
       </span>
             ) : null}
           </div>
@@ -2202,16 +2202,16 @@ function EnableMCPConnectorsCard({
   const reason = typeof s.reason === "string" ? s.reason.trim() : "";
   // The card's words agree with how many connectors it names (QA #2102:
   // "MCP connector(s) enabled ✓").
-  const one = labels.length === 1;
+  const connectorCount = labels.length;
 
   const title = executing
-    ? one ? tr("Enabling the connector…") : tr("Enabling the connectors…")
+    ? tCount(connectorCount, "Enabling the connector…", "Enabling the connectors…")
     : approval.status === "pending"
-      ? tr("ACTION REQUIRED · Enable {0}?", [one ? tr("MCP connector") : tr("MCP connectors")])
+      ? tr("ACTION REQUIRED · Enable {0}?", [tCount(connectorCount, "MCP connector", "MCP connectors")])
       : approval.status === "approved"
         ? approval.recorded
-          ? one ? tr("Auto-enabled MCP connector ✓") : tr("Auto-enabled MCP connectors ✓")
-          : one ? tr("MCP connector enabled ✓") : tr("MCP connectors enabled ✓")
+          ? tCount(connectorCount, "Auto-enabled MCP connector ✓", "Auto-enabled MCP connectors ✓")
+          : tCount(connectorCount, "MCP connector enabled ✓", "MCP connectors enabled ✓")
         : approval.status === "rejected"
           ? tr("Connector enablement declined")
           : approval.status === "execution_unknown"
@@ -2242,7 +2242,7 @@ function EnableMCPConnectorsCard({
         {labels.length > 0 ? (
           <div>
             <span className="text-[var(--color-card-text-muted)]">
-              {labels.length === 1 ? tr("Connector: ") : tr("Connectors ({0}): ", [labels.length])}
+              {tCount(labels.length, "Connector: ", "Connectors ({0}): ")}
             </span>
             <span className="font-medium text-[var(--color-text-primary)]">
               {formatList(labels)}
@@ -2261,9 +2261,7 @@ function EnableMCPConnectorsCard({
         executing ? (
           <div className="mt-2.5 flex items-center gap-2 text-[0.75rem] text-[var(--color-text-secondary)]">
             <span>
-              {one
-                ? tr("Enabling the connector and continuing the turn…")
-                : tr("Enabling the connectors and continuing the turn…")}
+              {tCount(connectorCount, "Enabling the connector and continuing the turn…", "Enabling the connectors and continuing the turn…")}
             </span>
           </div>
         ) : (

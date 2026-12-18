@@ -1,7 +1,7 @@
 import { errorMessage } from "@/app/shared/lib/errorMessage";
 import { responseErrorText } from "@/app/lib/responseError";
 import { rich } from "@/app/lib/i18n/rich";
-import { formatNumber, t as tr } from "@/app/lib/i18n";
+import { formatNumber, t as tr, tCount } from "@/app/lib/i18n";
 // The Share dialog (ADR-0057; docs/TEAM-SHARING.md "Share dialog").
 //
 // One team block, always first, and one public-link row below it. The team
@@ -532,9 +532,12 @@ export function ShareDialog({
           {files.total > 0 ? (
             <>
               <span>
-        {files.outputs.length - effectiveUnchecked.length === 1
-                  ? tr("Includes 1 file")
-                  : tr("Includes {0} files", [formatNumber(files.outputs.length - effectiveUnchecked.length)])}
+        {tCount(
+          files.outputs.length - effectiveUnchecked.length,
+          "Includes 1 file",
+          "Includes {0} files",
+          [formatNumber(files.outputs.length - effectiveUnchecked.length)],
+        )}
       </span>
               <span
                 aria-hidden="true"

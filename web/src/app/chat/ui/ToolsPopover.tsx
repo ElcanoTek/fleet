@@ -1,4 +1,4 @@
-import { t as tr } from "@/app/lib/i18n";
+import { t as tr, tCount } from "@/app/lib/i18n";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { Icon } from "@/app/shared/ui/Icon";
 import {
@@ -143,8 +143,8 @@ export function ToolsPopover({
   const scopeOn = scopeRows.filter((s) => s.enabled).length;
   const n = scope.length;
   const bulkTitle = q
-    ? tr(n === 1 ? "Applies to {0} connection shown" : "Applies to {0} connections shown", [n])
-    : tr(n === 1 ? "Applies to {0} connection" : "Applies to {0} connections", [n]);
+    ? tCount(n, "Applies to {0} connection shown", "Applies to {0} connections shown")
+    : tCount(n, "Applies to {0} connection", "Applies to {0} connections");
 
   // Keep the active row in view as the arrows (or a typed search) move it.
   // A row the pointer made active is already under the pointer: scrolling it
@@ -263,7 +263,7 @@ export function ToolsPopover({
         data-testid="chat-mcp-all-actions"
       >
         <span className="min-w-0 flex-1 truncate text-[0.75rem] tabular-nums text-[var(--color-text-subtle)]">
-          {q ? [resultCount === 1 ? tr("1 result") : tr("{0} results", [resultCount]), onCountText(onCount)].join(" · ") : onCountText(onCount)}
+          {q ? [tCount(resultCount, "1 result", "{0} results"), onCountText(onCount)].join(" · ") : onCountText(onCount)}
         </span>
         {n > 0 ? (
           <>
@@ -276,7 +276,7 @@ export function ToolsPopover({
                 if (scopeOn !== n) onSetEnabled(scope, true);
               }}
             >
-              {q ? (n === 1 ? tr("Turn it on") : tr("All {0} on", [n])) : tr("All on")}
+              {q ? tCount(n, "Turn it on", "All {0} on") : tr("All on")}
             </button>
             <button
               type="button"
@@ -287,7 +287,7 @@ export function ToolsPopover({
                 if (scopeOn !== 0) onSetEnabled(scope, false);
               }}
             >
-              {q ? (n === 1 ? tr("Turn it off") : tr("All {0} off", [n])) : tr("All off")}
+              {q ? tCount(n, "Turn it off", "All {0} off") : tr("All off")}
             </button>
           </>
         ) : null}

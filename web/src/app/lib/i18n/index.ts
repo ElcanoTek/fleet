@@ -92,6 +92,46 @@ export function t(source: string, values: readonly unknown[] = []): string {
 }
 
 /**
+ * A count decides the words around it in Spanish and Portuguese: the noun,
+ * its article and adjectives, the participle and the verb ("1 chat
+ * compartido pasará", "2 chats compartidos pasarán"), where English often
+ * changes only the noun's "s". So a message with a count is written twice,
+ * whole: tCount(n, "1 shared chat will become Only you", "{0} shared chats
+ * will become Only you"). `one` is the message for a count of 1, in the
+ * words that say 1 ("1 file", "One action…", "Every minute", or n's
+ * placeholder before the singular noun, "{0} attachment"); `other` is the
+ * message for every other count, 0 included. `values` fill the placeholders
+ * of both messages (`{0}` is n when they are left out), so a count shown
+ * formatted is passed formatted: tCount(n, "1 token", "{0} tokens",
+ * [formatNumber(n)]). Both messages are string literals at the call, so
+ * tools/check-localizations.cjs reads them like any t() message; it accepts
+ * a message that puts a count before a plural noun ("{0} files") only as
+ * the `other` of a tCount (or richCount, lib/i18n/rich) whose n is that
+ * count, or under a never-one comment for a count that is never 1 there
+ * (docs/LOCALIZATION.md).
+ */
+export function tCount(n: number, one: string, other: string, values: readonly unknown[] = [n]): string {
+  return t(countForm(n, one, other), values);
+}
+
+/**
+ * countForm is the one place a count chooses between a message's two forms:
+ * tCount and richCount (lib/i18n/rich) call it, and the check refuses it
+ * anywhere else, where it would hide both messages from the check. English,
+ * Spanish and European Portuguese put exactly 1 in the singular and every
+ * other count (0, 1.5, 2, 21) in the plural, so two forms are all they
+ * need, and a one-form may say 1 in words. A language whose plural rules
+ * put more counts in the singular (French 0 and 1.5, Russian 21) or have
+ * more forms would choose here with Intl.PluralRules, and its singular
+ * messages would show {0} rather than a written 1. Intl.PluralRules("pt")
+ * follows Brazilian Portuguese, where 0 and 1.5 are singular too; the
+ * catalogs are European Portuguese ("pt-PT").
+ */
+export function countForm(n: number, one: string, other: string): string {
+  return n === 1 ? one : other;
+}
+
+/**
  * A word that describes a thing takes that thing's gender and number in
  * Spanish and Portuguese: an active patrol is "activa", an active chat
  * "activo", a list of archived chats "Archivados". English writes the word

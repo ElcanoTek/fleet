@@ -1,5 +1,5 @@
 import { localizeError } from "@/app/lib/i18n/errors";
-import { bundleText } from "@/app/lib/i18n";
+import { bundleText, tCount } from "@/app/lib/i18n";
 import { localizeConnector } from "@/app/lib/i18n/bundle";
 import { rich } from "@/app/lib/i18n/rich";
 import { formatList, t as tr } from "@/app/lib/i18n";
@@ -3098,7 +3098,7 @@ function ConnectionsPageInner() {
                 onClick={() => setCatalogOpen((v) => !v)}
                 className={btnClass({ sm: true, reveal: true })}
               >
-                {catalogOpen ? tr("Hide") : catalog.third_party.length === 1 ? tr("Browse 1 connection") : tr("Browse all {0}", [catalog.third_party.length])}
+                {catalogOpen ? tr("Hide") : tCount(catalog.third_party.length, "Browse 1 connection", "Browse all {0}")}
               </button>
             </div>
             <p className="mb-0 mt-[0.35rem] text-[0.78rem] leading-[1.55] text-[var(--color-text-muted)]">
@@ -3235,9 +3235,7 @@ function ConnectionsPageInner() {
                           : categoryLabel(dirFilter.slug)}
                       </span>
                       <ConnBadge>
-                        {dirHits.length === 1
-                          ? tr("1 connector")
-                          : tr("{0} connectors", [dirHits.length])}
+                        {tCount(dirHits.length, "1 connector", "{0} connectors")}
                       </ConnBadge>
                     </div>
                     <button
@@ -3254,12 +3252,8 @@ function ConnectionsPageInner() {
                   <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                     <p role="status" className="m-0 text-[0.75rem] text-[var(--color-text-muted)]">
                       {activeCategoryFilter
-                        ? dirHits.length === 1
-                          ? tr("1 connector matches in {0}", [categoryLabel(activeCategoryFilter)])
-                          : tr("{0} connectors match in {1}", [dirHits.length, categoryLabel(activeCategoryFilter)])
-                        : dirHits.length === 1
-                          ? tr("1 connector matches")
-                          : tr("{0} connectors match", [dirHits.length])}
+                        ? tCount(dirHits.length, "1 connector matches in {1}", "{0} connectors match in {1}", [dirHits.length, categoryLabel(activeCategoryFilter)])
+                        : tCount(dirHits.length, "1 connector matches", "{0} connectors match")}
                     </p>
                     {activeCategoryFilter ? (
                       <button
@@ -3287,7 +3281,7 @@ function ConnectionsPageInner() {
                           onClick={() => selectDirectoryMode("all")}
                           className={btnClass({ sm: true, variant: "primary" })}
                         >
-                          {tr(allCatalogSearchCount === 1 ? "Show {0} match across all categories" : "Show {0} matches across all categories", [allCatalogSearchCount])}
+                          {tCount(allCatalogSearchCount, "Show {0} match across all categories", "Show {0} matches across all categories")}
                         </button>
                       ) : null}
                       <button
@@ -3361,7 +3355,7 @@ function ConnectionsPageInner() {
                       }
                       className={btnClass({ sm: true })}
                     >
-        {remainingDirHits === 1 ? tr("Show more (1 remaining)") : tr("Show more ({0} remaining)", [remainingDirHits])}
+        {tCount(remainingDirHits, "Show more (1 remaining)", "Show more ({0} remaining)")}
       </button>
                     {remainingDirHits > DIRECTORY_PAGE_SIZE ? (
                       <button
@@ -3478,9 +3472,11 @@ function ConnectionsPageInner() {
             <div>
               <h3 className="m-0 text-[1rem] font-semibold">{tr("Included with your workspace")}</h3>
               <p className="mb-0 mt-1 text-[0.78rem] text-[var(--color-text-muted)]">
-        {catalog.bundled.length === 1
-          ? tr("1 connection. Changes apply to your chats. Scheduled tasks keep the connections they were set up with.")
-          : tr("All {0} connections. Changes apply to your chats. Scheduled tasks keep the connections they were set up with.", [catalog.bundled.length])}
+        {tCount(
+          catalog.bundled.length,
+          "1 connection. Changes apply to your chats. Scheduled tasks keep the connections they were set up with.",
+          "All {0} connections. Changes apply to your chats. Scheduled tasks keep the connections they were set up with.",
+        )}
       </p>
             </div>
             <CloseButton label={tr("Close")} onClick={() => setBundledDialogOpen(false)} />

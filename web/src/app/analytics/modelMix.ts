@@ -1,4 +1,4 @@
-import { formatFixed, getLanguage, t as tr } from "@/app/lib/i18n";
+import { formatFixed, getLanguage, t as tr, tCount } from "@/app/lib/i18n";
 import { formatCredits } from "@/app/shared/lib/credits";
 import type { UsageModelSplit, UsageReport } from "@/app/shared/lib/orchestratorApi";
 import { formatSlotDate } from "@/app/orchestrator/chartAxis";
@@ -170,7 +170,7 @@ const plain = new Intl.NumberFormat(getLanguage());
 
 export function formatMixValue(v: number, measure: MixMeasure): string {
   if (measure === "cost") return formatCredits(v);
-  return v === 1 ? tr("1 token") : tr("{0} tokens", [plain.format(v)]);
+  return tCount(v, "1 token", "{0} tokens", [plain.format(v)]);
 }
 
 type Part = {

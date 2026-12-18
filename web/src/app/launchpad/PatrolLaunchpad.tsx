@@ -1,5 +1,5 @@
-import { rich } from "@/app/lib/i18n/rich";
-import { t as tr } from "@/app/lib/i18n";
+import { rich, richCount } from "@/app/lib/i18n/rich";
+import { t as tr, tCount } from "@/app/lib/i18n";
 // Patrol Launchpad (docs/PATROL-LAUNCHPAD.md) — the guided path from "nothing
 // set up" to "an assistant on patrol, reporting back on a schedule".
 //
@@ -1521,7 +1521,7 @@ function WelcomeStep({
     <div>
       <StepTitle
         kicker={launchedBefore ? tr("Another patrol") : tr("Here’s the plan")}
-        title={tr(flow.length === 1 ? "{0} more step" : "{0} more steps", [flow.length])}
+        title={tCount(flow.length, "{0} more step", "{0} more steps")}
       >
         {rich("A {0} is a check the assistant runs on a schedule, using your connected tools. Each patrol has its own chat, and every run reports back there with what it found, what it recommends, and — if you let it — what it already fixed.", <strong className="text-[var(--color-text-primary)]">{tr("patrol")}</strong>)}
       </StepTitle>
@@ -1547,14 +1547,14 @@ function WelcomeStep({
             ? connectorsFailed
               ? tr("Couldn’t check tools")
               : tr("Checking tools…")
-            : tr(ready === 1 ? "{0} tool ready" : "{0} tools ready", [ready])}
+            : tCount(ready, "{0} tool ready", "{0} tools ready")}
         </ReadyChip>
         <ReadyChip ok={(memories?.length ?? 0) > 0} loading={memories === null && !memoriesFailed}>
           {memories === null
             ? memoriesFailed
               ? tr("Couldn’t check memories")
               : tr("Checking memories…")
-            : tr(memories.length === 1 ? "{0} memory saved" : "{0} memories saved", [memories.length])}
+            : tCount(memories.length, "{0} memory saved", "{0} memories saved")}
         </ReadyChip>
       </div>
       <WhereItLives />
@@ -2369,9 +2369,13 @@ function LaunchStep({
       <StepTitle kicker={tr("Final check")} title={tr("Ready for launch")}>
         {memoriesAdded === 0
           ? rich("Check the plan, polish the instructions if you like, then launch. The patrol and its chat are only created when you press {0}.", launchLabel)
-          : memoriesAdded === 1
-            ? rich("Check the plan, polish the instructions if you like, then launch. The patrol and its chat are only created when you press {0} — the non-negotiable you saved on Ground rules is already in your memories.", launchLabel)
-            : rich("Check the plan, polish the instructions if you like, then launch. The patrol and its chat are only created when you press {0} — the {1} non-negotiables you saved on Ground rules are already in your memories.", launchLabel, memoriesAdded)}
+          : richCount(
+            memoriesAdded,
+            "Check the plan, polish the instructions if you like, then launch. The patrol and its chat are only created when you press {0} — the non-negotiable you saved on Ground rules is already in your memories.",
+            "Check the plan, polish the instructions if you like, then launch. The patrol and its chat are only created when you press {0} — the {1} non-negotiables you saved on Ground rules are already in your memories.",
+            launchLabel,
+            memoriesAdded,
+          )}
       </StepTitle>
       <WhereItLives title={title.trim() || tr("My patrol")} />
       <div className="h-3" aria-hidden="true" />

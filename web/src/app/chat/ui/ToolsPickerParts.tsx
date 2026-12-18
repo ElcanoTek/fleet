@@ -341,6 +341,8 @@ export function SeatMenu({
         aria-expanded={open}
         aria-controls={open ? listId : undefined}
         aria-label={
+          // Several accounts name the list, one names its own label: the
+          // values differ, so this choice keeps its own comparison.
           chosen.length > 1
             ? tr("Accounts for {0}: {1}", [
                 name,

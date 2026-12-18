@@ -1,5 +1,5 @@
 import { rich } from "@/app/lib/i18n/rich";
-import { t as tr } from "@/app/lib/i18n";
+import { t as tr, tCount } from "@/app/lib/i18n";
 import { getLanguage } from "@/app/lib/i18n";
 // GenerativeCard — renders a show_ui card (docs/GENERATIVE-UI.md) from the
 // tool call's own arguments. The spec is model-authored and therefore
@@ -1260,7 +1260,7 @@ function CardBody({
       const paths = blockingPaths();
       if (paths.length > 0) {
         setShowErrors(true);
-        setNotice(paths.length === 1 ? tr("Fix 1 field to continue.") : tr("Fix {0} fields to continue.", [paths.length]));
+        setNotice(tCount(paths.length, "Fix 1 field to continue.", "Fix {0} fields to continue."));
         focusField(paths[0]);
         return false;
       }
@@ -2006,6 +2006,8 @@ function Table({ c, value, onChange, inputId }: Parameters<Renderer>[0]) {
   const allKeys = mode === "multi" ? rows.map(keyAt) : [];
   const selectedSet = new Set(mode === "multi" && Array.isArray(selected) ? (selected as string[]) : []);
   const selectedCount = mode === "multi" ? allKeys.filter((k) => selectedSet.has(k)).length : 0;
+  // The footer counts the selected values as given; selectedCount counts only those a row lists.
+  const picked = Array.isArray(selected) ? selected.length : 0;
   const allSelected = mode === "multi" && allKeys.length > 0 && selectedCount === allKeys.length;
   const someSelected = mode === "multi" && selectedCount > 0 && !allSelected;
   const selectAllRef = useRef<HTMLInputElement | null>(null);
@@ -2114,7 +2116,7 @@ function Table({ c, value, onChange, inputId }: Parameters<Renderer>[0]) {
       {mode !== "none" ? (
         <div className="flex flex-wrap items-center gap-2 text-[0.72rem] text-[var(--color-text-muted)]">
           <span>
-            {mode === "multi" ? tr(Array.isArray(selected) && selected.length === 1 ? "1 of {1} selected" : "{0} of {1} selected", [Array.isArray(selected) ? selected.length : 0, rows.length]) : selected ? tr("Selected: {0}", [String(selected)]) : tr("Select a row")}
+            {mode === "multi" ? tCount(picked, "1 of {1} selected", "{0} of {1} selected", [picked, rows.length]) : selected ? tr("Selected: {0}", [String(selected)]) : tr("Select a row")}
           </span>
           {/* A checked native radio cannot be unchecked from the keyboard, and
               the row itself is not focusable: an optional single choice
@@ -2950,8 +2952,8 @@ function ListInput({ c, value, onChange, inputId }: Parameters<Renderer>[0]) {
         }}
       />
       <div className="text-[0.72rem] text-[var(--color-text-muted)]">
-        {tr(parsed.length === 1 ? "{0} item" : "{0} items", [parsed.length.toLocaleString(getLanguage())])}
-        {dedupe && raw > parsed.length ? tr(raw - parsed.length === 1 ? " · {0} duplicate removed" : " · {0} duplicates removed", [raw - parsed.length]) : ""}
+        {tCount(parsed.length, "{0} item", "{0} items", [parsed.length.toLocaleString(getLanguage())])}
+        {dedupe && raw > parsed.length ? tCount(raw - parsed.length, " · {0} duplicate removed", " · {0} duplicates removed") : ""}
         {max !== undefined ? tr(" · max {0}", [max.toLocaleString(getLanguage())]) : ""}
       </div>
     </div>

@@ -1,6 +1,6 @@
 import { responseErrorText } from "@/app/lib/responseError";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { t as tr } from "@/app/lib/i18n";
+import { t as tr, tCount } from "@/app/lib/i18n";
 import { useRouter } from "@/app/lib/navigation";
 import { formatCredits } from "@/app/shared/lib/credits";
 import { errorMessage } from "@/app/shared/lib/errorMessage";
@@ -247,9 +247,9 @@ export default function AdminSweepPage() {
       }
       // A sentence per count, each agreeing with its own.
       const msg = [
-        totalPaused === 1 ? tr("Paused 1 item.") : tr("Paused {0} items.", [totalPaused]),
-        totalFailed === 0 ? "" : totalFailed === 1 ? tr("1 could not be paused.") : tr("{0} could not be paused.", [totalFailed]),
-        totalPinned === 0 ? "" : totalPinned === 1 ? tr("Pinned 1 note.") : tr("Pinned {0} notes.", [totalPinned]),
+        tCount(totalPaused, "Paused 1 item.", "Paused {0} items."),
+        totalFailed === 0 ? "" : tCount(totalFailed, "1 could not be paused.", "{0} could not be paused."),
+        totalPinned === 0 ? "" : tCount(totalPinned, "Pinned 1 note.", "Pinned {0} notes."),
       ].filter(Boolean).join(" ");
       setPauseFeedback({ text: msg, error: totalFailed > 0 });
       setSelected(new Set());
@@ -599,7 +599,7 @@ export default function AdminSweepPage() {
 
       {selectedCandidates.length > 0 ? (
         <SetSection
-          title={selectedCandidates.length === 1 ? tr("Pause 1 selected item") : tr("Pause {0} selected items", [selectedCandidates.length])}
+          title={tCount(selectedCandidates.length, "Pause 1 selected item", "Pause {0} selected items")}
           intro={tr(
             "Every pause is recorded in the admin audit log. For patrols, you can pin a polite note above the user's chat explaining the pause and reminding them about credits and usage limits.",
           )}
@@ -656,7 +656,7 @@ export default function AdminSweepPage() {
               >
                 {pausing
                   ? tr("Pausing…")
-                  : selectedCandidates.length === 1 ? tr("Pause 1 selected") : tr("Pause {0} selected", [selectedCandidates.length])}
+                  : tCount(selectedCandidates.length, "Pause 1 selected", "Pause {0} selected")}
               </Button>
               <Button type="button" variant="ghost" size="sm" onClick={clearSelection}>
                 {tr("Cancel")}

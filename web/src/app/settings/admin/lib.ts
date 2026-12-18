@@ -1,5 +1,5 @@
 import { formatCredits } from "@/app/shared/lib/credits";
-import { formatFixed } from "@/app/lib/i18n";
+import { formatFixed, tCount } from "@/app/lib/i18n";
 import { t as tr } from "@/app/lib/i18n";
 import { getLanguage } from "@/app/lib/i18n";
 // Shared data helpers for the /settings/admin pages (fleet-unified settings
@@ -64,7 +64,7 @@ export function formatAgo(unixSeconds: number): string {
   const days = Math.floor(seconds / 86400);
   // Spanish and Portuguese spell the unit out ("hace 2 días"), so one day is
   // a message of its own ("hace 1 día").
-  return days === 1 ? tr("1d ago") : tr("{0}d ago", [days]);
+  return tCount(days, "1d ago", "{0}d ago");
 }
 
 // Spend is shown in credits, never with a currency symbol (shared/lib/credits.ts).

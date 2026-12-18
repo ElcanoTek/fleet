@@ -1,4 +1,4 @@
-import { t as tr } from "@/app/lib/i18n";
+import { t as tr, tCount } from "@/app/lib/i18n";
 import { useId, useMemo, useState } from "react";
 import { describeCronExpression } from "@/app/shared/lib/cron";
 import {
@@ -231,7 +231,7 @@ export function PatrolSchedulePicker({
             >
               {HOUR_INTERVAL_OPTIONS.map((hrs) => (
                 <NativeSelectOption key={hrs} value={hrs}>
-                  {hrs === 1 ? tr("Every hour") : tr("Every {0} hours", [hrs])}
+                  {tCount(hrs, "Every hour", "Every {0} hours")}
                 </NativeSelectOption>
               ))}
             </NativeSelect>

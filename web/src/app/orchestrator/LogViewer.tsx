@@ -1,5 +1,5 @@
 import { formatCredits } from "@/app/shared/lib/credits";
-import { formatFixed } from "@/app/lib/i18n";
+import { formatFixed, tCount } from "@/app/lib/i18n";
 import { rich } from "@/app/lib/i18n/rich";
 import { getLanguage } from "@/app/lib/i18n";
 import { t as tr } from "@/app/lib/i18n";
@@ -788,7 +788,12 @@ function LiveTaskView({
             >
               <span className="live-progress-copy">
                 <span className="live-progress-meta">
-        {tr(checklist.summary.done === 1 ? "Progress · 1/{1} done" : "Progress · {0}/{1} done", [checklist.summary.done, checklist.summary.total])}
+        {tCount(
+          checklist.summary.done,
+          "Progress · 1/{1} done",
+          "Progress · {0}/{1} done",
+          [checklist.summary.done, checklist.summary.total],
+        )}
       </span>
                 <span className="live-progress-active">
                   {checklist.activeTask || tr("Plan complete")}
@@ -1353,8 +1358,8 @@ function SLADetail({ task }: { task: Task }) {
   const pct = expected > 0 ? Math.min((actualMin / expected) * 100, 200) : 0;
   const label =
     actualSecs > 0
-      ? tr(expected === 1 ? "{0}m / 1m expected" : "{0}m / {1}m expected", [formatFixed(actualMin, 1), expected])
-      : expected === 1 ? tr("1m expected (not yet complete)") : tr("{0}m expected (not yet complete)", [expected]);
+      ? tCount(expected, "{0}m / 1m expected", "{0}m / {1}m expected", [formatFixed(actualMin, 1), expected])
+      : tCount(expected, "1m expected (not yet complete)", "{0}m expected (not yet complete)");
 
   return (
     <div className="sla-detail" data-testid="sla-detail" data-sla-tone={tone}>

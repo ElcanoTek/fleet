@@ -1,5 +1,5 @@
-import { formatNumber, t as tr } from "@/app/lib/i18n";
-import { rich } from "@/app/lib/i18n/rich";
+import { formatNumber, t as tr, tCount } from "@/app/lib/i18n";
+import { rich, richCount } from "@/app/lib/i18n/rich";
 // The completed card read from the call's own result
 // (docs/APPROVAL-RESULT-CARDS.md). A bundle that lists a critical tool in
 // agent_policy.critical_tool_result_cards returns a `result_card` next to
@@ -125,14 +125,20 @@ export function retryFailedPrompt(approval: Approval, keys: string[]): string {
     // are the items it never reached.
     // One sentence per count: its verbs and pronouns agree with it.
     const list = keys.map((k) => JSON.stringify(k)).join(", ");
-    return n === 1
-      ? tr("Run the remaining 1 item of the approved {1} call (approval_id={2}) that was not run because I stopped it: {3}. Run only this one, and stage the run for my approval.", [n, approval.tool, approval.id, list])
-      : tr("Run the remaining {0} items of the approved {1} call (approval_id={2}) that were not run because I stopped it: {3}. Run only these, and stage the run for my approval.", [formatNumber(n), approval.tool, approval.id, list]);
+    return tCount(
+      n,
+      "Run the remaining 1 item of the approved {1} call (approval_id={2}) that was not run because I stopped it: {3}. Run only this one, and stage the run for my approval.",
+      "Run the remaining {0} items of the approved {1} call (approval_id={2}) that were not run because I stopped it: {3}. Run only these, and stage the run for my approval.",
+      [formatNumber(n), approval.tool, approval.id, list],
+    );
   }
   const list = keys.map((k) => JSON.stringify(k)).join(", ");
-  return n === 1
-    ? tr("Retry the 1 failed item from the approved {1} call (approval_id={2}): {3}. Retry only this one, and stage the retry for my approval.", [n, approval.tool, approval.id, list])
-    : tr("Retry the {0} failed items from the approved {1} call (approval_id={2}): {3}. Retry only these, and stage the retry for my approval.", [formatNumber(n), approval.tool, approval.id, list]);
+  return tCount(
+    n,
+    "Retry the 1 failed item from the approved {1} call (approval_id={2}): {3}. Retry only this one, and stage the retry for my approval.",
+    "Retry the {0} failed items from the approved {1} call (approval_id={2}): {3}. Retry only these, and stage the retry for my approval.",
+    [formatNumber(n), approval.tool, approval.id, list],
+  );
 }
 
 // remainingAfterStop reports whether a retry of `keys` is "the rest of a
@@ -284,8 +290,10 @@ function ResultRecords({ items }: { items: ApprovalResultCardItem[] }) {
             <span aria-hidden className="mr-2 inline-flex align-[-2px]" style={{ color: "var(--color-success-text)" }}>
               <Icon name="check" className="size-3.5" />
             </span>
-            {rich(
-              done.length === 1 ? "{0} record done" : "{0} records done",
+            {richCount(
+              done.length,
+              "{0} record done",
+              "{0} records done",
               <span className="font-semibold text-[var(--color-text-primary)]">{done.length}</span>,
             )}
           </span>
@@ -420,7 +428,7 @@ export function ApprovalResultCardView({
                 : retry === "sending"
                   ? tr("Asking…")
                   : remainingAfterStop(approval, retryKeys)
-                    ? retryKeys.length === 1 ? tr("Run the remaining one") : tr("Run the remaining {0}", [retryKeys.length])
+                    ? tCount(retryKeys.length, "Run the remaining one", "Run the remaining {0}")
                     : tr("Retry failed ({0})", [retryKeys.length])}
             </button>
           ) : null}

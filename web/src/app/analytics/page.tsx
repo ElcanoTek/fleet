@@ -1,8 +1,8 @@
 import { CreditsValue } from "@/app/shared/ui/CreditsValue";
 import { formatCredits } from "@/app/shared/lib/credits";
 import { runStateLabel } from "@/app/shared/ui/StatusChip";
-import { formatFixed } from "@/app/lib/i18n";
-import { rich } from "@/app/lib/i18n/rich";
+import { formatFixed, tCount } from "@/app/lib/i18n";
+import { rich, richCount } from "@/app/lib/i18n/rich";
 import { getLanguage } from "@/app/lib/i18n";
 import { t as tr } from "@/app/lib/i18n";
 import { signOutAfter } from "@/app/shared/signOut";
@@ -490,11 +490,11 @@ function MonthlyAllowanceBanner() {
 // ("1 dificultad", "2 dificultades").
 function signalsText(frustrated: number, struggles: number, upgrades: number, long: boolean): string {
   return [
-    frustrated === 1 ? tr("1 frustrated") : tr("{0} frustrated", [frustrated]),
-    struggles === 1 ? tr("1 struggle") : tr("{0} struggles", [struggles]),
+    tCount(frustrated, "1 frustrated", "{0} frustrated"),
+    tCount(struggles, "1 struggle", "{0} struggles"),
     long
-      ? upgrades === 1 ? tr("1 model upgrade") : tr("{0} model upgrades", [upgrades])
-      : upgrades === 1 ? tr("1 upgrade") : tr("{0} upgrades", [upgrades]),
+      ? tCount(upgrades, "1 model upgrade", "{0} model upgrades")
+      : tCount(upgrades, "1 upgrade", "{0} upgrades"),
   ].join(" · ");
 }
 
@@ -635,14 +635,19 @@ function ModelUsageTab() {
           </div>
           <div className="mt-2 flex items-baseline gap-3">
             <span className="font-[family-name:var(--font-code)] text-[1.4rem] font-bold text-[var(--color-text-primary)]">
-        {includedTokens === 1 ? tr("1 token") : tr("{0} tokens", [fmtTokens(includedTokens)])}
+        {tCount(includedTokens, "1 token", "{0} tokens", [fmtTokens(includedTokens)])}
       </span>
             <span className="text-[0.82rem] text-[var(--color-text-secondary)]">
         {rich("({0}% of workspace volume)", formatFixed(includedPct, 1))}
       </span>
           </div>
           <p className="mt-1 text-[0.78rem] text-[var(--color-text-secondary)]">
-        {tr(includedRuns === 1 ? "{0} · 1 chat turn or task iteration absorbed at no direct cost" : "{0} · {1} chat turns & task iterations absorbed at no direct cost", [tr(includedBuckets.length === 1 ? "{0} model" : "{0} models", [includedBuckets.length]), plain.format(includedRuns)])}
+        {tCount(
+          includedRuns,
+          "{0} · 1 chat turn or task iteration absorbed at no direct cost",
+          "{0} · {1} chat turns & task iterations absorbed at no direct cost",
+          [tCount(includedBuckets.length, "{0} model", "{0} models"), plain.format(includedRuns)],
+        )}
       </p>
         </Card>
 
@@ -659,14 +664,19 @@ function ModelUsageTab() {
           </div>
           <div className="mt-2 flex items-baseline gap-3">
             <span className="font-[family-name:var(--font-code)] text-[1.4rem] font-bold text-[var(--color-text-primary)]">
-        {billedTokens === 1 ? tr("1 token") : tr("{0} tokens", [fmtTokens(billedTokens)])}
+        {tCount(billedTokens, "1 token", "{0} tokens", [fmtTokens(billedTokens)])}
       </span>
             <span className="text-[0.82rem] text-[var(--color-text-secondary)]">
         {rich("({0}% of workspace volume)", formatFixed(billedPct, 1))}
       </span>
           </div>
           <p className="mt-1 text-[0.78rem] text-[var(--color-text-secondary)]">
-        {tr(billedRuns === 1 ? "{0} · 1 chat turn or task iteration on metered models" : "{0} · {1} chat turns & task iterations on metered models", [tr(billedBuckets.length === 1 ? "{0} model" : "{0} models", [billedBuckets.length]), plain.format(billedRuns)])}
+        {tCount(
+          billedRuns,
+          "{0} · 1 chat turn or task iteration on metered models",
+          "{0} · {1} chat turns & task iterations on metered models",
+          [tCount(billedBuckets.length, "{0} model", "{0} models"), plain.format(billedRuns)],
+        )}
       </p>
         </Card>
       </div>
@@ -676,9 +686,14 @@ function ModelUsageTab() {
           className="-mt-2 mb-4 text-[0.78rem] text-[var(--color-text-secondary)]"
           data-testid="tier-unpriced-note"
         >
-          {unpricedTokens === 1
-            ? rich("1 token ({1}% of workspace volume) ran on a model marked {2} in the table below, so neither card counts it.", fmtTokens(unpricedTokens), formatFixed(unpricedPct, 1), <strong>{tr("No price data")}</strong>)
-            : rich("{0} tokens ({1}% of workspace volume) ran on models marked {2} in the table below, so neither card counts them.", fmtTokens(unpricedTokens), formatFixed(unpricedPct, 1), <strong>{tr("No price data")}</strong>)}
+          {richCount(
+            unpricedTokens,
+            "1 token ({1}% of workspace volume) ran on a model marked {2} in the table below, so neither card counts it.",
+            "{0} tokens ({1}% of workspace volume) ran on models marked {2} in the table below, so neither card counts them.",
+            fmtTokens(unpricedTokens),
+            formatFixed(unpricedPct, 1),
+            <strong>{tr("No price data")}</strong>,
+          )}
         </p>
       ) : null}
 

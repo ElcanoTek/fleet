@@ -1,5 +1,5 @@
-import { rich, richList } from "@/app/lib/i18n/rich";
-import { formatNumber, t as tr } from "@/app/lib/i18n";
+import { rich, richList, richCount } from "@/app/lib/i18n/rich";
+import { formatNumber, t as tr, tCount } from "@/app/lib/i18n";
 import { useEffect, useId, useState } from "react";
 import { DialogShell } from "@/app/shared/ui/DialogShell";
 import { Button } from "@/components/ui/button";
@@ -126,7 +126,7 @@ export function BulkDeleteConfirmModal({
   // the confirm never fires over copy that is still missing its number.
   const ready = remaining <= 0 && sharedFiles !== undefined && !checkingReplies;
   // The heading is also the dialog's accessible name, so it is built once.
-  const heading = count === 1 ? tr("Delete 1 conversation?") : tr("Delete {0} conversations?", [formatNumber(count)]);
+  const heading = tCount(count, "Delete 1 conversation?", "Delete {0} conversations?", [formatNumber(count)]);
   // Everything the confirm warns about is its description, read out when it
   // opens.
   const bodyId = `${useId()}-body`;
@@ -144,7 +144,11 @@ export function BulkDeleteConfirmModal({
       </h2>
       <div id={bodyId}>
       <p className="mb-4 text-[0.875rem] leading-[1.6] text-[var(--color-text-secondary)]">
-        {tr(count === 1 ? "{0} conversation will be removed. This cannot be undone." : "{0} conversations will be removed. This cannot be undone.", [count])}
+        {tCount(
+          count,
+          "{0} conversation will be removed. This cannot be undone.",
+          "{0} conversations will be removed. This cannot be undone.",
+        )}
       </p>
       {sharedIds ? (
         <SharedLossCopy groups={groups} total={count} files={sharedFiles} />
@@ -209,10 +213,18 @@ function SharedLossCopy({
   const shared = groups.reduce((n, g) => n + g.conversationIds.length, 0);
   const first = groups[0];
   const firstCount = first.conversationIds.length;
+  // One conversation and several are different sentences (several name
+  // each team in a list), so this choice keeps its own comparison.
   const lead = total === 1
     ? rich("This conversation is shared with {0}.", <TeamChip team={first.team} />)
     : <>{richList([
-      rich(firstCount === 1 ? "{0} of these is shared with {1}" : "{0} of these are shared with {1}", firstCount, <TeamChip team={first.team} />),
+      richCount(
+        firstCount,
+        "{0} of these is shared with {1}",
+        "{0} of these are shared with {1}",
+        firstCount,
+        <TeamChip team={first.team} />,
+      ),
       ...groups.slice(1).map((group) => rich("{0} with {1}", group.conversationIds.length, <TeamChip team={group.team} />)),
     ])}.</>;
   const lossMessages = {

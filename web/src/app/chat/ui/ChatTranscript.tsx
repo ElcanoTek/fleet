@@ -1,6 +1,6 @@
 import { localizeError } from "@/app/lib/i18n/errors";
 import { rich } from "@/app/lib/i18n/rich";
-import { formatNumber, getLanguage } from "@/app/lib/i18n";
+import { formatNumber, getLanguage, tCount } from "@/app/lib/i18n";
 import { t as tr } from "@/app/lib/i18n";
 // ChatTranscript — the scrollable conversation transcript extracted from
 // ChatExperience (issue #169 decomposition, slice 8). This is a *presentational*
@@ -930,7 +930,7 @@ export function ChatTranscript({
                                   onClick={() => setSummaryExpanded(true)}
                                 >
                                   <Icon name="chevron-down" className="size-3" />
-                                  {tr(summaryIndex === 1 ? "Show {0} earlier message, summarized below" : "Show {0} earlier messages, summarized below", [summaryIndex])}
+                                  {tCount(summaryIndex, "Show {0} earlier message, summarized below", "Show {0} earlier messages, summarized below")}
                                 </button>
                               );
                             }
@@ -1300,9 +1300,12 @@ export function ChatTranscript({
                                 <div className="flex items-center gap-2 rounded-[0.75rem] border border-[var(--color-border-strong)] bg-[var(--color-overlay-soft)] px-3 py-2 text-[0.75rem] text-[var(--color-text-secondary)]">
                                   <span className="inline-block size-1.5 shrink-0 rounded-full bg-[var(--color-accent)]" />
                                   {message.contextCompacted.removedTurns > 0
-                                    ? message.contextCompacted.removedTurns === 1
-                                      ? tr("Older context was summarized to make room (1 earlier message).")
-                                      : tr("Older context was summarized to make room ({0} earlier messages).", [formatNumber(message.contextCompacted.removedTurns)])
+                                    ? tCount(
+                                      message.contextCompacted.removedTurns,
+                                      "Older context was summarized to make room (1 earlier message).",
+                                      "Older context was summarized to make room ({0} earlier messages).",
+                                      [formatNumber(message.contextCompacted.removedTurns)],
+                                    )
                                     : tr("Older context was summarized to make room.")}
                                   {message.contextCompacted.keptSkills?.length
                                     ? " " + tr("Skill instructions kept in full: {0}.", [message.contextCompacted.keptSkills.join(", ")])

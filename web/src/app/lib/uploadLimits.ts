@@ -55,6 +55,7 @@ export function screenFilesForUpload<T extends FileSizeLike>(
     error = tr("\"{0}\" is {1} — over this server's {2} per-file upload limit, so it was not attached.", [f.name, formatBytes(f.size), formatBytes(maxBytes)]);
   } else if (rejected.length > 1) {
     const names = rejected.map((f) => `"${f.name}"`).join(", ");
+    // never-one: more than one file here; one file has its own message above.
     error = tr("{0} files are over this server's {1} per-file upload limit and were not attached: {2}.", [rejected.length, formatBytes(maxBytes), names]);
   }
   return { accepted, rejected, error };

@@ -1,6 +1,6 @@
 import { localizeError } from "@/app/lib/i18n/errors";
 import { rich } from "@/app/lib/i18n/rich";
-import { t as tr } from "@/app/lib/i18n";
+import { t as tr, tCount } from "@/app/lib/i18n";
 // The grouped approval card (docs/GROUPED-APPROVALS.md). When one turn stages
 // two or more cards for tools the bundle lists in
 // agent_policy.critical_tool_group_approval, they render as this one card:
@@ -269,7 +269,12 @@ export function ApprovalGroupCard({
       if (data.resume === true) onResumeExpected?.(anyExecuting);
       if (failures.length > 0) {
         setSubmitError(
-          tr(failures.length === 1 ? "One action was not decided ({1})." : "{0} actions were not decided ({1}).", [failures.length, failures.join("; ")]),
+          tCount(
+            failures.length,
+            "One action was not decided ({1}).",
+            "{0} actions were not decided ({1}).",
+            [failures.length, failures.join("; ")],
+          ),
         );
       }
     } catch (err) {
@@ -293,7 +298,7 @@ export function ApprovalGroupCard({
       <div className="mb-2 flex min-w-0 items-center gap-2">
         <span aria-hidden>🛠️</span>
         <span data-testid="approval-group-title" className="min-w-0 break-words font-medium">
-        {approvals.length === 1 ? tr("1 action to approve") : tr("{0} actions to approve", [approvals.length])}
+        {tCount(approvals.length, "1 action to approve", "{0} actions to approve")}
       </span>
       </div>
 
@@ -424,7 +429,7 @@ export function ApprovalGroupCard({
         </div>
         {uncheckedIds.length > 0 && checkedIds.length > 0 ? (
           <p className="text-[0.72rem] text-[var(--color-card-text-muted)]" data-testid="approval-group-unchecked-note">
-            {tr(uncheckedIds.length === 1 ? "The unchecked action is declined." : "The {0} unchecked actions are declined.", [uncheckedIds.length])}
+            {tCount(uncheckedIds.length, "The unchecked action is declined.", "The {0} unchecked actions are declined.")}
           </p>
         ) : null}
         <ApprovalCountdown remaining={countdown.remaining} expired={countdown.expired} />

@@ -1,5 +1,5 @@
 import { rich } from "@/app/lib/i18n/rich";
-import { formatNumber, t as tr } from "@/app/lib/i18n";
+import { formatNumber, t as tr, tCount } from "@/app/lib/i18n";
 // Small presentational chips and badges extracted from chat-experience.tsx
 // (slice 4 of #169). These are the glanceable, self-contained bits of chrome
 // the chat surface scatters around the transcript and composer — model-row
@@ -33,7 +33,6 @@ import { formatBytes, formatDuration, formatTokens } from "./formatters";
 import { formatCredits } from "@/app/shared/lib/credits";
 import { StatusChip } from "@/app/shared/ui/StatusChip";
 import { copyRichText, copyText } from "@/app/shared/lib/clipboard";
-import { plural } from "@/app/shared/lib/format";
 
 // PendingAttachment describes a file the user has picked to send with the
 // next turn. We carry the live File object for display (chip name/size
@@ -163,16 +162,17 @@ export function TurnSummaryChip({
   if (summary.durationMs > 0) parts.push(<span key="duration">{formatDuration(summary.durationMs)}</span>);
   if (executionCount > 0) {
     parts.push(
+      // whole-message: two count labels joined by a plus ("3 tools + 2 logs"), each whole.
       <span key="execution">
-        {toolCalls.length > 0 ? plural(toolCalls.length, "tool") : null}
+        {toolCalls.length > 0 ? tCount(toolCalls.length, "{0} tool", "{0} tools", [formatNumber(toolCalls.length)]) : null}
         {toolCalls.length > 0 && pythonStreams.length > 0 ? " + " : null}
-        {pythonStreams.length > 0 ? plural(pythonStreams.length, "log") : null}
+        {pythonStreams.length > 0 ? tCount(pythonStreams.length, "{0} log", "{0} logs", [formatNumber(pythonStreams.length)]) : null}
       </span>,
     );
   }
   const tokens = summary.promptTokens + summary.completionTokens;
   if (tokens > 0) parts.push(<span key="tokens">
-        {tokens === 1 ? tr("1 token") : tr("{0} tokens", [formatTokens(tokens)])}
+        {tCount(tokens, "1 token", "{0} tokens", [formatTokens(tokens)])}
       </span>);
   const pct = cachedPercent(summary);
   if (pct !== null) parts.push(<span key="cached">
@@ -263,9 +263,7 @@ export function SummaryBanner({
   }
   if (meta?.costUsd && meta.costUsd > 0) caption.push(formatCredits(meta.costUsd));
   if (meta?.promptTokens) {
-    caption.push(meta.promptTokens === 1
-      ? tr("1 prompt token condensed")
-      : tr("{0} prompt tokens condensed", [formatNumber(meta.promptTokens)]));
+    caption.push(tCount(meta.promptTokens, "1 prompt token condensed", "{0} prompt tokens condensed", [formatNumber(meta.promptTokens)]));
   }
   return (
     <div className="rounded-[0.85rem] border border-[var(--color-border-strong)] bg-[var(--color-overlay-soft)] p-3 sm:p-4">
@@ -283,8 +281,8 @@ export function SummaryBanner({
               aria-expanded={summaryExpanded}
             >
               {summaryExpanded
-                ? collapsedRangeCount === 1 ? tr("Collapse 1 earlier turn") : tr("Collapse {0} earlier turns", [formatNumber(collapsedRangeCount)])
-                : collapsedRangeCount === 1 ? tr("Show 1 earlier turn") : tr("Show {0} earlier turns", [formatNumber(collapsedRangeCount)])}
+                ? tCount(collapsedRangeCount, "Collapse 1 earlier turn", "Collapse {0} earlier turns", [formatNumber(collapsedRangeCount)])
+                : tCount(collapsedRangeCount, "Show 1 earlier turn", "Show {0} earlier turns", [formatNumber(collapsedRangeCount)])}
             </button>
           ) : null}
           {onResummarize ? (
@@ -363,7 +361,7 @@ export function ConversationTotalsChip({
   const parts: string[] = [];
   parts.push(`Σ ${formatCredits(totals.costUsd)}`);
   if (totals.cachedPercent !== null) parts.push(tr("{0}% cached", [totals.cachedPercent]));
-  parts.push(plural(totals.turns, "turn"));
+  parts.push(tCount(totals.turns, "{0} turn", "{0} turns", [formatNumber(totals.turns)]));
   if (usage) parts.push(formatContextUsage(usage));
 
   // Only the context-usage cell color-shifts; the rest stays muted so

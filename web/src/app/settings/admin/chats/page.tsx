@@ -1,4 +1,4 @@
-import { t as tr } from "@/app/lib/i18n";
+import { t as tr, tCount } from "@/app/lib/i18n";
 // Settings → Admin → Chats — chat administration (ADR-0115, ADR-0117).
 //
 // The page answers two questions in order. First "who needs help?": the
@@ -158,7 +158,7 @@ function Overview({ version, onOpen }: { version: number; onOpen: (id: string) =
           tone="warn"
           label={tr("Need attention")}
           value={overview?.attention}
-          sub={overview ? (overview.cards_waiting === 1 ? tr("1 card waiting") : tr("{0} cards waiting", [overview.cards_waiting])) : ""}
+          sub={overview ? tCount(overview.cards_waiting, "1 card waiting", "{0} cards waiting") : ""}
           active={filter === "attention"}
           onClick={tile("attention")}
           testId="tile-attention"
@@ -342,15 +342,13 @@ function PeopleList({
                 <span className="flex flex-wrap items-center gap-1.5">
                   <span className="text-[0.75rem] text-[var(--color-text-muted)]">
                     {filter === "all"
-                      ? p.chats === 1
-                        ? tr("1 chat · active {0}", [formatAgo(p.last_active)])
-                        : tr("{0} chats · active {1}", [p.chats, formatAgo(p.last_active)])
-                      : tr(p.chats === 1 ? "{0} of 1 chat · active {2}" : "{0} of {1} chats · active {2}", [shown, p.chats, formatAgo(p.last_active)])}
+                      ? tCount(p.chats, "1 chat · active {1}", "{0} chats · active {1}", [p.chats, formatAgo(p.last_active)])
+                      : tCount(p.chats, "{0} of 1 chat · active {2}", "{0} of {1} chats · active {2}", [shown, p.chats, formatAgo(p.last_active)])}
                   </span>
-                  {p.attention > 0 ? <ConnBadge variant="warn">{p.attention === 1 ? tr("1 needs attention") : tr("{0} need attention", [p.attention])}</ConnBadge> : null}
+                  {p.attention > 0 ? <ConnBadge variant="warn">{tCount(p.attention, "1 needs attention", "{0} need attention")}</ConnBadge> : null}
                   {p.running > 0 ? <ConnBadge variant="success">{tr("{0} running", [p.running])}</ConnBadge> : null}
-                  {p.patrols > 0 ? <ConnBadge>{p.patrols === 1 ? tr("1 with patrols") : tr("{0} with patrols", [p.patrols])}</ConnBadge> : null}
-                  {p.noted > 0 ? <ConnBadge variant="overridden">{p.noted === 1 ? tr("1 note") : tr("{0} notes", [p.noted])}</ConnBadge> : null}
+                  {p.patrols > 0 ? <ConnBadge>{tCount(p.patrols, "1 with patrols", "{0} with patrols")}</ConnBadge> : null}
+                  {p.noted > 0 ? <ConnBadge variant="overridden">{tCount(p.noted, "1 note", "{0} notes")}</ConnBadge> : null}
                 </span>
               </span>
               <Icon name="chevron-right" className={cn("size-4 shrink-0 text-[var(--color-text-muted)] transition-transform", isOpen && "rotate-90")} />

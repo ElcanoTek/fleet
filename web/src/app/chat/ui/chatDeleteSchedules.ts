@@ -1,4 +1,4 @@
-import { t as tr } from "@/app/lib/i18n";
+import { t as tr, tCount } from "@/app/lib/i18n";
 import type { ChatSchedule } from "./history";
 
 // What deleting a chat does to its patrols and timers, for the delete
@@ -50,10 +50,10 @@ export function deleteStopsSchedulesText(count: ChatScheduleCount): string {
   const { patrols, timers } = count;
   if (patrols > 0 && timers > 0) return tr("This also stops its patrols and timers.");
   if (patrols > 0) {
-    return patrols === 1 ? tr("This also stops its patrol.") : tr("This also stops its {0} patrols.", [patrols]);
+    return tCount(patrols, "This also stops its patrol.", "This also stops its {0} patrols.");
   }
   if (timers > 0) {
-    return timers === 1 ? tr("This also stops its timer.") : tr("This also stops its {0} timers.", [timers]);
+    return tCount(timers, "This also stops its timer.", "This also stops its {0} timers.");
   }
   return "";
 }
@@ -66,7 +66,5 @@ export function bulkDeleteStopsSchedulesText(counts: readonly ChatScheduleCount[
   if (counts.length === 1) return deleteStopsSchedulesText(counts[0]);
   const scheduled = counts.filter((c) => c !== null).length;
   if (scheduled === 0) return "";
-  return scheduled === 1
-    ? tr("One of these has a patrol or timer, which stops too.")
-    : tr("{0} of these have patrols or timers, which stop too.", [scheduled]);
+  return tCount(scheduled, "One of these has a patrol or timer, which stops too.", "{0} of these have patrols or timers, which stop too.");
 }

@@ -410,31 +410,35 @@ const allButLast = (node) => ts.isCallExpression(node) && ts.isPropertyAccessExp
 // compartido pasará", "2 chats compartidos pasarán"). English often shows
 // only the noun's "s", so a message written once for every count read "2
 // chats compartidos pasará a Solo tú" and "1 conversa … serão movidos" (QA
-// #2102). So a message is chosen by its count, whole: `n === 1 ? t("1 chat
-// left") : t("{0} chats left", [n])`. The check fails on:
+// #2102). So a message with a count is written twice, whole, and tCount
+// (lib/i18n) or richCount (lib/i18n/rich), the one place the count chooses,
+// picks one: tCount(n, "1 chat left", "{0} chats left"). The check fails on:
 //  - a message whose English puts a placeholder before a plural noun ("{0}
-//    files", "{0} shared files", "of {1} chats", "{0} people") unless that
-//    placeholder's count is compared with 1 around the call: in a ?: or &&
-//    around it or its message, an if around it, or an earlier
-//    `if (…) return` (or throw) in its blocks. The comparison has to name
-//    the count the placeholder shows (the same variable, property chain or
-//    element, through formatters and the const it was set from), so a
-//    comparison of some other count does not choose it. A count that is
-//    never 1 (a fixed option list, a constant, a branch past a threshold)
-//    carries a "// never-one: <reason>" comment (in JSX,
-//    {/* never-one: <reason> */}) on the call's line or in the comment lines
-//    just above it;
-//  - the one-form of such a choice that still has the placeholder before
-//    the plural noun (`n === 1 ? t("{0} files", [n]) : …`): it says "1 …";
-//  - plural() (shared/lib/format), which writes "1 chat" / "2 chats", filling
-//    a placeholder that has words beside it: the phrase is a label, so it
+//    files", "{0} shared files", "of {1} chats", "{0} people") anywhere but
+//    as the other-form of a tCount or richCount whose n is the count that
+//    placeholder shows (values[i] names n, through formatters and the
+//    const it was set from; with no values given, {0} is n). A count that
+//    is never 1 there (a fixed option list, a constant, a branch past a
+//    threshold, a second count chosen by a branch around the call) carries
+//    a "// never-one: <reason>" comment (in JSX, {/* never-one: <reason> */})
+//    on the call's line or in the comment lines just above it;
+//  - a one-form that does not match its other-form: the same message, one
+//    that still puts n's placeholder before the plural noun ("{0} files":
+//    it says "1 …"), or one with a placeholder the other-form does not
+//    have (both are filled from the same values);
+//  - a tCount or richCount whose messages are not string literals at the
+//    call, and outside lib/i18n countForm imported or called, tCount or
+//    richCount imported under another name, or either called through a
+//    namespace (i18n.tCount): the check knows a count's call by its name,
+//    so it reads none of these;
+//  - a counted label ("{0} chats", from tCount or richCount) filling a
+//    placeholder that has words beside it: the phrase is a label, so it
 //    goes between separators (" · ", brackets, ", ", ": ") or alone, never
 //    into a sentence whose other words would have to agree with it;
 //  - a translation that hedges a plural ("tarea(s)", "fijada(s)",
 //    "cartão(ões)") in a message with a placeholder.
 // The check reads the source, not values: a count that arrives through a
-// function's return, or a helper that calls plural() for its caller, is not
-// followed.
+// function's return is not followed.
 const NEVER_ONE = /(?:\/\/|\/\*)\s*never-one:\s*\S/;
 // English words that end in "s" and are not a plural noun.
 const NOT_PLURAL = new Set(["ms", "pts", "is", "was", "has", "does", "its", "this", "as", "us", "plus", "minus", "status", "always", "across", "less", "unless", "thus", "previous", "various", "bonus", "series", "news", "yes", "his", "hers", "ours", "yours", "theirs", "whereas", "perhaps", "afterwards", "towards", "sometimes"]);
@@ -461,14 +465,14 @@ function notCount(value) {
   while (ts.isParenthesizedExpression(value) || ts.isAsExpression(value) || ts.isNonNullExpression(value)) value = value.expression;
   if (ts.isTemplateExpression(value) && !/\p{L}/u.test(templateText(value))) return value.templateSpans.every((span) => notCount(span.expression));
   if (ts.isStringLiteralLike(value) || ts.isTemplateExpression(value) || ts.isJsxElement(value) || ts.isJsxSelfClosingElement(value) || ts.isJsxFragment(value)) return true;
-  if (ts.isCallExpression(value) && /^(?:t|tr|rich|bundleText)$/.test(value.expression.getText())) return true;
+  if (ts.isCallExpression(value) && /^(?:t|tr|rich|bundleText|tCount|richCount)$/.test(value.expression.getText())) return true;
   const named = ts.isCallExpression(value) ? value.expression : value;
   const name = ts.isPropertyAccessExpression(named) ? named.name.text : ts.isIdentifier(named) ? named.text : "";
   return NAME_LIKE.test(name);
 }
 // countTerms: the names a count is written with: a variable, a property
-// chain (data.total, rows.length) or an element (step[1]), as a value or a
-// comparison reaches them through formatters, conversions and arithmetic
+// chain (data.total, rows.length) or an element (step[1]), as a value
+// reaches them through formatters, conversions and arithmetic
 // (formatNumber(n), String(n), n.toLocaleString(), `${n}`, total - shown),
 // and the variable each was set from.
 function countTerms(node, terms = new Set(), seen = new Set()) {
@@ -492,7 +496,6 @@ function countTerms(node, terms = new Set(), seen = new Set()) {
   }
   return terms;
 }
-const EQUALITY = new Set([ts.SyntaxKind.EqualsEqualsEqualsToken, ts.SyntaxKind.EqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsToken]);
 const bare = (node) => (unwraps(node) ? bare(node.expression) : node);
 // valueNodes: a message's values, as an array literal or a const set from one.
 function valueNodes(node) {
@@ -502,86 +505,39 @@ function valueNodes(node) {
   }
   return node && ts.isArrayLiteralExpression(bare(node)) ? [...bare(node).elements] : [];
 }
-// oneTests: the comparisons of a count with 1 in a condition (n === 1,
-// n !== 1, n > 1, n >= 2, n < 2, n <= 1, v === "1", 1 === n), each with the
-// count's side and whether the comparison holding means the count is one.
-const ONE_TESTS = new Map([
-  [ts.SyntaxKind.EqualsEqualsEqualsToken, ["1", true]], [ts.SyntaxKind.EqualsEqualsToken, ["1", true]],
-  [ts.SyntaxKind.ExclamationEqualsEqualsToken, ["1", false]], [ts.SyntaxKind.ExclamationEqualsToken, ["1", false]],
-  [ts.SyntaxKind.GreaterThanToken, ["1", false]], [ts.SyntaxKind.GreaterThanEqualsToken, ["2", false]],
-  [ts.SyntaxKind.LessThanToken, ["2", true]], [ts.SyntaxKind.LessThanEqualsToken, ["1", true]],
-]);
-function oneTests(condition, found = []) {
-  if (ts.isBinaryExpression(condition) && ONE_TESTS.has(condition.operatorToken.kind)) {
-    const [one, holdsForOne] = ONE_TESTS.get(condition.operatorToken.kind);
-    const isOne = (side) => (ts.isNumericLiteral(side) || ts.isStringLiteralLike(side)) && side.text === one;
-    const equality = EQUALITY.has(condition.operatorToken.kind);
-    if (isOne(bare(condition.right))) found.push({ test: condition, count: condition.left, holdsForOne });
-    else if (equality && isOne(bare(condition.left))) found.push({ test: condition, count: condition.right, holdsForOne });
-  }
-  ts.forEachChild(condition, (child) => { oneTests(child, found); });
-  return found;
+// The message calls: t (imported as tr in most files), rich and
+// bundleText take their message first; tCount and richCount take a count,
+// its one-form and its other-form.
+const COUNT_CALL = /^(?:tCount|richCount)$/;
+const countCall = (node) => ts.isCallExpression(node) && COUNT_CALL.test(node.expression.getText());
+// messageArgs: the arguments of a message call that are messages.
+const messageArgs = (call) => (countCall(call) ? call.arguments.slice(1, 3) : call.arguments.slice(0, 1));
+// messageValues: the values of a message call: its array (t, tCount) or
+// its own arguments (rich, richCount), and n when a count call has none.
+function messageValues(call) {
+  const callee = call.expression.getText();
+  if (callee === "rich") return call.arguments.slice(1);
+  if (callee === "richCount") return call.arguments.length > 3 ? call.arguments.slice(3) : [call.arguments[0]];
+  if (callee === "tCount") return call.arguments.length > 3 ? valueNodes(call.arguments[3]) : [call.arguments[0]];
+  return valueNodes(call.arguments[1]);
 }
-// exits: a statement that leaves its block (return or throw, or a block
-// that ends in one), so what follows an `if` with it runs only when the
-// if's condition failed.
-const exits = (st) => !!st && (ts.isReturnStatement(st) || ts.isThrowStatement(st) || (ts.isBlock(st) && exits(st.statements.at(-1))));
-// countChoice: how the code around `node`, in its function, chooses by the
-// count written with `terms` before reaching it: "one" (it is reached when
-// the count is 1), "other", "chosen" (a compound condition compares the
-// count, branch unknown), or null.
-function countChoice(node, terms) {
-  const branch = (condition, holds) => {
-    const tests = oneTests(condition).filter(({ count }) => [...countTerms(count)].some((term) => terms.has(term)));
-    if (!tests.length) return null;
-    if (tests.length > 1 || bare(condition) !== tests[0].test) return "chosen";
-    return holds === tests[0].holdsForOne ? "one" : "other";
-  };
-  for (let at = node; at.parent; at = at.parent) {
-    const p = at.parent;
-    let found = null;
-    if (ts.isConditionalExpression(p) && p.condition !== at) found = branch(p.condition, p.whenTrue === at);
-    else if (ts.isIfStatement(p) && p.expression !== at) found = branch(p.expression, p.thenStatement === at);
-    else if (ts.isBinaryExpression(p) && p.right === at && p.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken) found = branch(p.left, true);
-    else if (ts.isBinaryExpression(p) && p.right === at && p.operatorToken.kind === ts.SyntaxKind.BarBarToken) found = branch(p.left, false);
-    if (!found && (ts.isBlock(p) || ts.isSourceFile(p) || ts.isCaseClause(p) || ts.isDefaultClause(p))) {
-      for (const st of p.statements) {
-        if (st === at) break;
-        if (ts.isIfStatement(st) && exits(st.thenStatement)) found = branch(st.expression, false) ?? found;
-      }
-    }
-    if (found) return found;
-    if (ts.isFunctionLike(p) || ts.isSourceFile(p)) return null;
-  }
-  return null;
-}
-// literalNodes: the string literals a message argument can be, as literals()
-// finds them, so each one's own ?: can be read.
-function literalNodes(node, seen = new Set()) {
-  if (!node || seen.has(node)) return [];
-  const visited = new Set(seen).add(node);
-  if (ts.isStringLiteralLike(node)) return [node];
-  if (ts.isParenthesizedExpression(node) || ts.isAsExpression(node) || ts.isSatisfiesExpression(node)) return literalNodes(node.expression, visited);
-  if (ts.isConditionalExpression(node)) return [...literalNodes(node.whenTrue, visited), ...literalNodes(node.whenFalse, visited)];
-  if (ts.isArrayLiteralExpression(node)) return node.elements.flatMap((el) => literalNodes(el, visited));
-  if (ts.isElementAccessExpression(node)) return literalNodes(node.expression, visited);
-  if (ts.isIdentifier(node)) {
-    const declarations = checker.getSymbolAtLocation(node)?.declarations ?? [];
-    return declarations.flatMap((declaration) => ts.isVariableDeclaration(declaration) ? literalNodes(declaration.initializer, visited) : []);
-  }
-  return [];
-}
-// pluralPhrase: a value that is plural()'s "N things", directly, through ?:
-// or parentheses, or from a const set from one.
-function pluralPhrase(node, seen = new Set()) {
+// countLabel: a value that is a count's label, a tCount or richCount whose
+// other-form is only "{0} things", directly, through ?: or parentheses, or
+// from a const set from one.
+function countLabel(node, seen = new Set()) {
   if (!node || seen.has(node)) return false;
   const visited = new Set(seen).add(node);
-  if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "plural") return true;
-  if (ts.isParenthesizedExpression(node) || ts.isAsExpression(node)) return pluralPhrase(node.expression, visited);
-  if (ts.isConditionalExpression(node)) return pluralPhrase(node.whenTrue, visited) || pluralPhrase(node.whenFalse, visited);
+  if (countCall(node)) {
+    const other = node.arguments[2];
+    if (!other || !ts.isStringLiteralLike(other)) return false;
+    const text = englishText(other.text).trim();
+    return countedNouns(text).some((noun) => noun.text === text);
+  }
+  if (ts.isParenthesizedExpression(node) || ts.isAsExpression(node)) return countLabel(node.expression, visited);
+  if (ts.isConditionalExpression(node)) return countLabel(node.whenTrue, visited) || countLabel(node.whenFalse, visited);
   if (ts.isIdentifier(node)) {
     const declarations = checker.getSymbolAtLocation(node)?.declarations ?? [];
-    return declarations.some((d) => ts.isVariableDeclaration(d) && !!d.parent && (d.parent.flags & ts.NodeFlags.Const) !== 0 && pluralPhrase(d.initializer, visited));
+    return declarations.some((d) => ts.isVariableDeclaration(d) && !!d.parent && (d.parent.flags & ts.NodeFlags.Const) !== 0 && countLabel(d.initializer, visited));
   }
   return false;
 }
@@ -661,7 +617,7 @@ function pieceShape(message) {
   if (end) return { always: false, side: 1, why: `ends with "${end}"` };
   return null;
 }
-const MESSAGE_CALL = /^(?:t|tr|rich)$/;
+const MESSAGE_CALL = /^(?:t|tr|rich|tCount|richCount)$/;
 const messageCall = (node) => ts.isCallExpression(node) && MESSAGE_CALL.test(node.expression.getText());
 // carried is the expression that passes `node` on unchanged: through ?:,
 // ??, ||, && (its right side) and parentheses.
@@ -715,7 +671,7 @@ function valueWords(node) {
 }
 // separatorLabel: a message child whose every message starts with " · ".
 const separatorLabel = (child) => ts.isJsxExpression(child) && !!child.expression && messagesIn(child.expression).length > 0 &&
-  messagesIn(child.expression).every((call) => literals(call.arguments[0]).every((source) => source.trim().startsWith("·")));
+  messagesIn(child.expression).every((call) => messageArgs(call).flatMap((arg) => literals(arg)).every((source) => source.trim().startsWith("·")));
 // Phrase elements that hold words inside a sentence: a message that is
 // all of one (<strong>{t("and repair")}</strong>) is glued where it is.
 const PHRASE_TAGS = /^(?:strong|b|em|i|u|mark|code|kbd|q|small|a|Link)$/;
@@ -752,8 +708,8 @@ function gluedTo(call, side = 0) {
     return ts.isStringLiteralLike(other) && SEPARATOR.test(other.text) ? null : "in a + with other text";
   }
   if (ts.isTemplateSpan(p)) return p.parent.templateSpans.length > 1 || /[\p{L}\p{N}]/u.test(templateText(p.parent)) ? "in a template with other text" : null;
-  if (ts.isArrayLiteralExpression(p) && ts.isCallExpression(p.parent) && messageCall(p.parent) && p.parent.arguments[1] === p) return "as a value of another message";
-  if (ts.isCallExpression(p) && p.expression.getText() === "rich" && p.arguments.indexOf(value) > 0) return "as a value of another message";
+  if (ts.isArrayLiteralExpression(p) && ts.isCallExpression(p.parent) && messageCall(p.parent) && p.parent.arguments[countCall(p.parent) ? 3 : 1] === p) return "as a value of another message";
+  if (ts.isCallExpression(p) && /^rich(?:Count)?$/.test(p.expression.getText()) && p.arguments.indexOf(value) > (countCall(p) ? 2 : 0)) return "as a value of another message";
   return null;
 }
 // valueBefore: the value shown just before a message in its JSX element
@@ -1160,8 +1116,8 @@ for (const file of files) {
     }
     if (!registry && messageCall(node)) {
       const template = carried(node).parent && ts.isTemplateSpan(carried(node).parent) ? carried(node).parent.parent : null;
-      const rich = node.expression.getText(sourceFile) === "rich";
-      for (const source of new Set(literals(node.arguments[0]))) {
+      const rich = /^rich(?:Count)?$/.test(node.expression.getText(sourceFile));
+      for (const source of new Set(messageArgs(node).flatMap((arg) => literals(arg)))) {
         if (!rich && /\{\d+:[^{}]*\}/.test(source)) {
           untranslated(node, `${JSON.stringify(source)} has a wrap slot ({0:…}), which only rich() fills; t() would show it as it is`);
           break;
@@ -1183,48 +1139,93 @@ for (const file of files) {
         }
       }
     }
-    if (ts.isCallExpression(node) && /^(?:t|tr|rich|bundleText)$/.test(node.expression.getText(sourceFile))) {
-      const callee = node.expression.getText(sourceFile);
-      const values = callee === "rich" ? node.arguments.slice(1) : valueNodes(node.arguments[1]);
-      for (const literal of literalNodes(node.arguments[0])) {
-        const source = literal.text;
-        if (!/\{\d+\}/.test(source)) continue;
-        for (const noun of countedNouns(source)) {
-          const value = values[noun.index];
-          if (notCount(value)) continue;
-          const terms = countTerms(value);
-          const choice = countChoice(literal, terms) ?? countChoice(node, terms);
-          if (choice === "one") {
-            untranslated(node, `${JSON.stringify(source)} is chosen for a count of 1 yet still says "${noun.text}"; write the one-form with 1 ("1 …")`);
+    // The check knows a count's call by its name, so outside lib/i18n the
+    // helpers are imported and called by their own names: countForm not at
+    // all, tCount and richCount neither renamed nor through a namespace.
+    if (!path.relative(root, file).split(path.sep).join("/").startsWith("src/app/lib/i18n/")) {
+      const COUNT_FORM = "countForm() hides a count's two messages from this check; call tCount (lib/i18n) or richCount (lib/i18n/rich) with both messages";
+      const helper = (name) => (name === "richCount" ? "lib/i18n/rich" : "lib/i18n");
+      if (ts.isImportSpecifier(node)) {
+        const imported = (node.propertyName ?? node.name).text;
+        if (imported === "countForm") untranslated(node, `imports countForm: ${COUNT_FORM}`);
+        else if (COUNT_CALL.test(imported) && node.name.text !== imported) {
+          untranslated(node, `imports ${imported} as ${node.name.text}; this check reads a count's two messages only in a call named ${imported}, so import it by that name from ${helper(imported)}`);
+        }
+      }
+      if (ts.isCallExpression(node)) {
+        const callee = node.expression;
+        const name = ts.isIdentifier(callee) ? callee.text : ts.isPropertyAccessExpression(callee) ? callee.name.text : "";
+        if (name === "countForm") untranslated(node, COUNT_FORM);
+        else if (COUNT_CALL.test(name) && !ts.isIdentifier(callee)) {
+          untranslated(node, `${callee.getText(sourceFile)}() is not read by this check, which knows a count's call by its name; import ${name} by name from ${helper(name)} and call ${name}(…)`);
+        }
+      }
+    }
+    if (ts.isCallExpression(node) && /^(?:t|tr|rich|bundleText|tCount|richCount)$/.test(node.expression.getText(sourceFile))) {
+      const count = countCall(node);
+      const values = messageValues(node);
+      const neverOne = () => {
+        const marker = markerAbove(node, NEVER_ONE);
+        if (marker >= 0) usedNeverOne.add(marker);
+        return marker >= 0;
+      };
+      if (count) {
+        const [n, one, other] = node.arguments;
+        const nTerms = countTerms(n);
+        const showsN = (value) => !!value && [...countTerms(value)].some((term) => nTerms.has(term));
+        if (!one || !other || !ts.isStringLiteralLike(one) || !ts.isStringLiteralLike(other)) {
+          untranslated(node, `${node.expression.getText(sourceFile)} takes its one-form and its other-form as string literals, which this check reads; write both messages at the call`);
+        } else {
+          for (const noun of countedNouns(other.text)) {
+            const value = values[noun.index];
+            if (notCount(value) || showsN(value) || neverOne()) continue;
+            untranslated(node, `${JSON.stringify(other.text)} puts a count before "${noun.text}", but {${noun.index}} is not ${node.expression.getText(sourceFile)}'s n (${n.getText(sourceFile)}); give that count a tCount of its own, or mark a count that is never 1 there with // never-one: <reason>`);
             break;
           }
-          if (choice) continue;
-          const marker = markerAbove(node, NEVER_ONE);
-          if (marker >= 0) {
-            usedNeverOne.add(marker);
-            continue;
+          // The one-form: a message of its own, which never shows n before
+          // a plural noun, and fills only placeholders the other-form has.
+          const extra = [...one.text.matchAll(/\{(\d+)(?::[^{}]*)?\}/g)].map((m) => m[1]).find((index) => !new RegExp(`\\{${index}(?::[^{}]*)?\\}`).test(other.text));
+          let mismatch = one.text === other.text ? `${JSON.stringify(one.text)} is both the one-form and the other-form; write the one-form for a count of 1 ("1 …")` : null;
+          for (const noun of mismatch ? [] : countedNouns(one.text)) {
+            const value = values[noun.index];
+            if (notCount(value)) continue;
+            if (showsN(value)) mismatch = `${JSON.stringify(one.text)} is the one-form for a count of 1 yet still says "${noun.text}"; write the one-form with 1 ("1 …")`;
+            else if (!neverOne()) mismatch = `${JSON.stringify(one.text)} puts a count before "${noun.text}", but {${noun.index}} is not ${node.expression.getText(sourceFile)}'s n (${n.getText(sourceFile)}); give that count a tCount of its own, or mark a count that is never 1 there with // never-one: <reason>`;
+            if (mismatch) break;
           }
-          untranslated(node, `${JSON.stringify(source)} puts a count before "${noun.text}" for every count, so Spanish and Portuguese cannot make its words agree with 1; choose the message by comparing that count with 1 (n === 1 ? t("1 …") : t("{0} …", [n])), or mark a count that is never 1 with // never-one: <reason>`);
-          break;
+          if (!mismatch && extra !== undefined) {
+            mismatch = `the one-form ${JSON.stringify(one.text)} fills {${extra}}, which the other-form ${JSON.stringify(other.text)} does not have; both forms take the same values, so number the one-form's placeholders as the other-form does`;
+          }
+          if (mismatch) untranslated(node, mismatch);
         }
+      } else {
+        for (const source of new Set(literals(node.arguments[0]))) {
+          for (const noun of countedNouns(source)) {
+            if (notCount(values[noun.index]) || neverOne()) continue;
+            untranslated(node, `${JSON.stringify(source)} puts a count before "${noun.text}" for every count, so Spanish and Portuguese cannot make its words agree with 1; write it with its one-form, tCount(n, "1 …", "{0} …") (lib/i18n; richCount for elements), or mark a count that is never 1 with // never-one: <reason>`);
+            break;
+          }
+        }
+      }
+      for (const source of new Set(messageArgs(node).flatMap((arg) => literals(arg)))) {
         values.forEach((value, index) => {
-          if (!pluralPhrase(value)) return;
+          if (!countLabel(value)) return;
           for (const m of source.matchAll(new RegExp(`\\{${index}\\}`, "g"))) {
             const before = source.slice(0, m.index);
             const after = source.slice(m.index + m[0].length);
             if (!LABEL_BEFORE.test(before) || !LABEL_AFTER.test(after)) {
-              untranslated(node, `${JSON.stringify(source)} puts plural()'s "N things" into a sentence at {${index}}, where Spanish and Portuguese words around it cannot agree with the count; choose the whole message by count, or keep the phrase a label between separators`);
+              untranslated(node, `${JSON.stringify(source)} puts a count's label ("N things") into a sentence at {${index}}, where Spanish and Portuguese words around it cannot agree with the count; write the whole message with tCount, or keep the phrase a label between separators`);
               break;
             }
           }
         });
       }
-      for (const source of literals(node.arguments[0])) {
+      for (const source of messageArgs(node).flatMap((arg) => literals(arg))) {
         if (!source.trim()) continue;
         if (LIST_GLUE.test(englishText(source))) untranslated(node, `${JSON.stringify(source)} glues a list by hand; use formatList (lib/i18n) or richList (lib/i18n/rich)`);
         if (hedgesPlural(englishText(source))) {
           reportedHedges.add(source);
-          untranslated(node, `${JSON.stringify(source)} hedges a plural; choose the message by count (n === 1 ? t("1 …") : t("{0} …", [n])), or by how many things it names`);
+          untranslated(node, `${JSON.stringify(source)} hedges a plural; write the message with its one-form (tCount(n, "1 …", "{0} …")), or choose it by how many things it names`);
         }
         messages.add(source);
         const pairs = source.includes(NOUN_CONTEXT) ? null : nounPairs.get(bareWord(source));

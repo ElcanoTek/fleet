@@ -76,16 +76,24 @@ describe("check-localizations", () => {
 });
 
 // QA #2102: messages written once for every count read "2 chats compartidos
-// pasará a Solo tú" and "1 conversa … serão movidos". A count picks its whole
-// message; plural()'s "N things" is a label, never part of a sentence; a
-// translation does not hedge a plural with "(s)".
+// pasará a Solo tú" and "1 conversa … serão movidos". A message with a count
+// is written twice, whole, and tCount or richCount chooses between them: a
+// counted message passes only as the other-form of one whose n is its count,
+// or under never-one. A count's label ("N things") is never part of a
+// sentence; a translation does not hedge a plural with "(s)".
 const countRoot = mkdtempSync(join(tmpdir(), "check-localizations-counts-"));
 afterAll(() => rmSync(countRoot, { recursive: true, force: true }));
 
 const catalog = (language: "es" | "pt") => JSON.stringify({
   Delete: "Eliminar",
   "1 file": language === "es" ? "1 archivo" : "1 ficheiro",
+  "1 file in {1}": language === "es" ? "1 archivo en {1}" : "1 ficheiro em {1}",
+  "{0} file": language === "es" ? "{0} archivo" : "{0} ficheiro",
   "{0} files": language === "es" ? "{0} archivos" : "{0} ficheiros",
+  "{0} files in 1 folder": language === "es" ? "{0} archivos en 1 carpeta" : "{0} ficheiros em 1 pasta",
+  "{0} files in {1} folders": language === "es" ? "{0} archivos en {1} carpetas" : "{0} ficheiros em {1} pastas",
+  "1 shared chat": language === "es" ? "1 chat compartido" : "1 chat partilhado",
+  "{0} shared chats": language === "es" ? "{0} chats compartidos" : "{0} chats partilhados",
   "{0} will become Only you": language === "es" ? "{0} pasará a Solo tú" : "{0} passará a Apenas para si",
   "Paused {0} item(s)": language === "es" ? "Se pausaron {0} elemento(s)" : "{0} item(ns) pausado(s)",
   "Window: {0} · {1}": language === "es" ? "Periodo: {0} · {1}" : "Período: {0} · {1}",
@@ -98,42 +106,82 @@ const countFiles: Record<string, string> = {
   "src/app/lib/i18n/pt.json": catalog("pt"),
   "src/app/lib/i18n/backend-messages.json": JSON.stringify({ exact: [], formatted: [] }),
   "src/app/lib/i18n/server-display-messages.json": JSON.stringify({ exact: [], formatted: [] }),
+  // A counted message with no one-form: wrong at 1.
   "src/app/refuse/counted.tsx": [
     'import { t } from "@/app/lib/i18n";',
     'export const a = (n: number) => t("{0} files", [n]);',
   ].join("\n"),
-  "src/app/refuse/plural.tsx": [
+  "src/app/refuse/people.tsx": [
     'import { t } from "@/app/lib/i18n";',
-    'import { plural } from "@/app/shared/lib/format";',
-    'export const b = (n: number) => t("{0} will become Only you", [plural(n, "shared chat")]);',
+    'export const k = (n: number) => t("{0} people", [n]);',
   ].join("\n"),
-  "src/app/refuse/hedge.tsx": [
-    'import { t } from "@/app/lib/i18n";',
-    'export const c = (n: number) => (n === 1 ? t("Delete") : t("Paused {0} item(s)", [n]));',
-  ].join("\n"),
-  // Choices that do not choose the count they look at.
-  "src/app/refuse/other-count.tsx": [
-    'import { t } from "@/app/lib/i18n";',
-    'export const g = (page: number, n: number) => (page === 1 ? t("{0} files", [n]) : t("Delete"));',
-  ].join("\n"),
-  "src/app/refuse/no-return.tsx": [
-    'import { t } from "@/app/lib/i18n";',
-    "export function h(n: number) {",
-    '  if (n === 1) console.log("one");',
-    '  return t("{0} files", [n]);',
-    "}",
-  ].join("\n"),
-  "src/app/refuse/same.tsx": [
-    'import { t } from "@/app/lib/i18n";',
-    'export const i = (n: number) => (n === 1 ? t("{0} files", [n]) : t("{0} files", [n]));',
-  ].join("\n"),
+  // `${n}` is the count, not text.
   "src/app/refuse/template.tsx": [
     'import { t } from "@/app/lib/i18n";',
     'export const j = (n: number) => t("{0} files", [`${n}`]);',
   ].join("\n"),
-  "src/app/refuse/people.tsx": [
+  // A comparison by hand is no longer read as choosing the count.
+  "src/app/refuse/by-hand.tsx": [
     'import { t } from "@/app/lib/i18n";',
-    'export const k = (n: number) => t("{0} people", [n]);',
+    'export const a = (n: number) => (n === 1 ? t("1 file") : t("{0} files", [n]));',
+    'export const b = (n: number) => t(n === 1 ? "1 file" : "{0} files", [n]);',
+    "export function c(n: number) {",
+    '  if (n === 1) return t("1 file");',
+    '  return t("{0} files", [n]);',
+    "}",
+  ].join("\n"),
+  // One-forms that do not match their other-form.
+  "src/app/refuse/same.tsx": [
+    'import { tCount } from "@/app/lib/i18n";',
+    'export const i = (n: number) => tCount(n, "{0} files", "{0} files");',
+  ].join("\n"),
+  "src/app/refuse/swapped.tsx": [
+    'import { tCount } from "@/app/lib/i18n";',
+    'export const i = (n: number) => tCount(n, "{0} files", "1 file");',
+  ].join("\n"),
+  "src/app/refuse/extra-placeholder.tsx": [
+    'import { tCount } from "@/app/lib/i18n";',
+    'export const i = (n: number, dir: string) => tCount(n, "1 file in {1}", "{0} files", [n, dir]);',
+  ].join("\n"),
+  // The count shown is not the count that chooses.
+  "src/app/refuse/other-count.tsx": [
+    'import { tCount } from "@/app/lib/i18n";',
+    'export const g = (page: number, n: number) => tCount(page, "1 file", "{0} files", [n]);',
+  ].join("\n"),
+  "src/app/refuse/not-literal.tsx": [
+    'import { tCount } from "@/app/lib/i18n";',
+    'const one = "1 file";',
+    'export const g = (n: number, other: string) => tCount(n, one, other);',
+  ].join("\n"),
+  "src/app/refuse/count-form.tsx": [
+    'import { countForm, t } from "@/app/lib/i18n";',
+    'export const g = (n: number) => t(countForm(n, "1 file", "{0} files"), [n]);',
+  ].join("\n"),
+  // The check knows a count's call by its name.
+  "src/app/refuse/import-count-form.tsx": [
+    'import { countForm as pick } from "@/app/lib/i18n";',
+    "export const f = pick;",
+  ].join("\n"),
+  "src/app/refuse/renamed.tsx": [
+    'import { tCount as count } from "@/app/lib/i18n";',
+    'import { richCount as richCounted } from "@/app/lib/i18n/rich";',
+    'export const a = (n: number) => count(n, "1 file", "{0} files");',
+    'export const b = (n: number) => richCounted(n, "1 file", "{0} files");',
+  ].join("\n"),
+  "src/app/refuse/namespace.tsx": [
+    'import * as i18n from "@/app/lib/i18n";',
+    'import * as rich from "@/app/lib/i18n/rich";',
+    'export const a = (n: number) => i18n.tCount(n, "1 file", "{0} files");',
+    'export const b = (n: number) => i18n.t(i18n.countForm(n, "1 file", "{0} files"), [n]);',
+    'export const c = (n: number) => rich.richCount(n, "1 file", "{0} files");',
+  ].join("\n"),
+  "src/app/refuse/label.tsx": [
+    'import { t, tCount } from "@/app/lib/i18n";',
+    'export const b = (n: number) => t("{0} will become Only you", [tCount(n, "1 shared chat", "{0} shared chats")]);',
+  ].join("\n"),
+  "src/app/refuse/hedge.tsx": [
+    'import { t } from "@/app/lib/i18n";',
+    'export const c = (n: number) => (n === 1 ? t("Delete") : t("Paused {0} item(s)", [n]));',
   ].join("\n"),
   "src/app/refuse/marker.tsx": [
     'import { t } from "@/app/lib/i18n";',
@@ -141,28 +189,30 @@ const countFiles: Record<string, string> = {
     'export const d = t("Delete");',
   ].join("\n"),
   "src/app/accept.tsx": [
-    'import { t } from "@/app/lib/i18n";',
-    'import { plural } from "@/app/shared/lib/format";',
-    'export const a = (n: number) => (n === 1 ? t("1 file") : t("{0} files", [n]));',
-    'export const b = (n: number) => t(n === 1 ? "1 file" : "{0} files", [n]);',
-    "export function c(n: number) {",
-    '  if (n === 1) return t("1 file");',
-    '  return t("{0} files", [n]);',
-    "}",
-    "// never-one: MAX_FILES is 20.",
-    'export const d = t("{0} files", [20]);',
-    'export const e = (n: number) => t("Window: {0} · {1}", [t("Delete"), plural(n, "file")]);',
-    'export const f = (team: string) => t("{0} members can open it", [team]);',
-    'export const g = (d: { files: number }) => (d.files === 1 ? t("1 file") : t("{0} files", [d.files]));',
+    'import { formatNumber, t, tCount } from "@/app/lib/i18n";',
+    'import { richCount } from "@/app/lib/i18n/rich";',
+    'export const a = (n: number) => tCount(n, "1 file", "{0} files");',
+    'export const b = (n: number) => tCount(n, "1 file", "{0} files", [formatNumber(n)]);',
+    'export const c = (d: { files: number }) => tCount(d.files, "1 file", "{0} files");',
     "export function h(rows: string[]) {",
     "  const count = rows.length;",
-    '  return count === 1 ? t("1 file") : t("{0} files", [String(rows.length)]);',
+    '  return tCount(count, "1 file", "{0} files", [String(rows.length)]);',
     "}",
-    "export function i(n: number) {",
-    '  if (n === 1) throw new Error("one file");',
-    '  return t("{0} files", [`${n}`]);',
+    'export const j = (n: number) => tCount(n, "1 person", "{0} people");',
+    // A one-form may show the count's placeholder with its singular noun.
+    'export const k = (n: number) => tCount(n, "{0} file", "{0} files");',
+    'export const l = (n: number) => richCount(n, "1 file", "{0} files", <b>{n}</b>);',
+    // A count's label between separators.
+    'export const e = (n: number) => t("Window: {0} · {1}", [t("Delete"), tCount(n, "{0} file", "{0} files")]);',
+    'export const f = (team: string) => t("{0} members can open it", [team]);',
+    "// never-one: MAX_FILES is 20.",
+    'export const d = t("{0} files", [20]);',
+    // Two counts: one chosen by its own comparison, the other by tCount.
+    "export function m(files: number, folders: number) {",
+    '  if (files === 1) return t("Delete");',
+    "  // never-one: {0} is the files' count; one file returns above.",
+    '  return tCount(folders, "{0} files in 1 folder", "{0} files in {1} folders", [files, folders]);',
     "}",
-    'export const j = (n: number) => (n > 1 ? t("{0} people", [n]) : t("1 person"));',
   ].join("\n"),
 };
 for (const [file, text] of Object.entries(countFiles)) {
@@ -172,24 +222,36 @@ for (const [file, text] of Object.entries(countFiles)) {
 
 describe("check-localizations, counted messages", () => {
   const everyCount = (site: string, noun: string) =>
-    `${site}: "${noun}" puts a count before "${noun}" for every count, so Spanish and Portuguese cannot make its words agree with 1; choose the message by comparing that count with 1 (n === 1 ? t("1 …") : t("{0} …", [n])), or mark a count that is never 1 with // never-one: <reason>`;
-  it("refuses a message written once for every count, a choice that does not choose its count, plural() inside a sentence, a hedged plural and a stray never-one marker", () => {
+    `${site}: "${noun}" puts a count before "${noun}" for every count, so Spanish and Portuguese cannot make its words agree with 1; write it with its one-form, tCount(n, "1 …", "{0} …") (lib/i18n; richCount for elements), or mark a count that is never 1 with // never-one: <reason>`;
+  it("refuses a counted message outside tCount, a one-form that does not match, a count that does not choose, a helper the check cannot read by name, a label inside a sentence, a hedged plural and a stray never-one marker", () => {
     const run = spawnSync(process.execPath, [join(WEB, "tools/check-localizations.cjs"), countRoot], { encoding: "utf8" });
     expect(run.status).toBe(1);
     expect(run.stderr.trim().split("\n").sort()).toEqual([
       'es: "Paused {0} item(s)" hedges a plural in "Se pausaron {0} elemento(s)"; translate it in words that agree with its count (a message whose count can be 1 has a one-form of its own)',
       'pt: "Paused {0} item(s)" hedges a plural in "{0} item(ns) pausado(s)"; translate it in words that agree with its count (a message whose count can be 1 has a one-form of its own)',
+      // A comparison by hand, in each of its shapes, is a message for every count.
+      everyCount("src/app/refuse/by-hand.tsx:2", "{0} files"),
+      everyCount("src/app/refuse/by-hand.tsx:3", "{0} files"),
+      everyCount("src/app/refuse/by-hand.tsx:6", "{0} files"),
+      'src/app/refuse/count-form.tsx:1: imports countForm: countForm() hides a count\'s two messages from this check; call tCount (lib/i18n) or richCount (lib/i18n/rich) with both messages',
+      'src/app/refuse/count-form.tsx:2: countForm() hides a count\'s two messages from this check; call tCount (lib/i18n) or richCount (lib/i18n/rich) with both messages',
       everyCount("src/app/refuse/counted.tsx:2", "{0} files"),
-      'src/app/refuse/hedge.tsx:2: "Paused {0} item(s)" hedges a plural; choose the message by count (n === 1 ? t("1 …") : t("{0} …", [n])), or by how many things it names',
+      'src/app/refuse/extra-placeholder.tsx:2: the one-form "1 file in {1}" fills {1}, which the other-form "{0} files" does not have; both forms take the same values, so number the one-form\'s placeholders as the other-form does',
+      'src/app/refuse/hedge.tsx:2: "Paused {0} item(s)" hedges a plural; write the message with its one-form (tCount(n, "1 …", "{0} …")), or choose it by how many things it names',
+      'src/app/refuse/import-count-form.tsx:1: imports countForm: countForm() hides a count\'s two messages from this check; call tCount (lib/i18n) or richCount (lib/i18n/rich) with both messages',
+      'src/app/refuse/label.tsx:2: "{0} will become Only you" puts a count\'s label ("N things") into a sentence at {0}, where Spanish and Portuguese words around it cannot agree with the count; write the whole message with tCount, or keep the phrase a label between separators',
       "src/app/refuse/marker.tsx:2: a // never-one: marker with no message under it that puts a count before a plural noun; remove it",
-      // An earlier if that does not return chooses nothing.
-      everyCount("src/app/refuse/no-return.tsx:4", "{0} files"),
-      // page === 1 compares another count.
-      everyCount("src/app/refuse/other-count.tsx:2", "{0} files"),
+      'src/app/refuse/namespace.tsx:3: i18n.tCount() is not read by this check, which knows a count\'s call by its name; import tCount by name from lib/i18n and call tCount(…)',
+      'src/app/refuse/namespace.tsx:4: countForm() hides a count\'s two messages from this check; call tCount (lib/i18n) or richCount (lib/i18n/rich) with both messages',
+      'src/app/refuse/namespace.tsx:5: rich.richCount() is not read by this check, which knows a count\'s call by its name; import richCount by name from lib/i18n/rich and call richCount(…)',
+      "src/app/refuse/not-literal.tsx:3: tCount takes its one-form and its other-form as string literals, which this check reads; write both messages at the call",
+      // page chooses, n is shown.
+      'src/app/refuse/other-count.tsx:2: "{0} files" puts a count before "{0} files", but {0} is not tCount\'s n (page); give that count a tCount of its own, or mark a count that is never 1 there with // never-one: <reason>',
       everyCount("src/app/refuse/people.tsx:2", "{0} people"),
-      'src/app/refuse/plural.tsx:3: "{0} will become Only you" puts plural()\'s "N things" into a sentence at {0}, where Spanish and Portuguese words around it cannot agree with the count; choose the whole message by count, or keep the phrase a label between separators',
-      'src/app/refuse/same.tsx:2: "{0} files" is chosen for a count of 1 yet still says "{0} files"; write the one-form with 1 ("1 …")',
-      // `${n}` is the count, not text.
+      'src/app/refuse/renamed.tsx:1: imports tCount as count; this check reads a count\'s two messages only in a call named tCount, so import it by that name from lib/i18n',
+      'src/app/refuse/renamed.tsx:2: imports richCount as richCounted; this check reads a count\'s two messages only in a call named richCount, so import it by that name from lib/i18n/rich',
+      'src/app/refuse/same.tsx:2: "{0} files" is both the one-form and the other-form; write the one-form for a count of 1 ("1 …")',
+      'src/app/refuse/swapped.tsx:2: "{0} files" is the one-form for a count of 1 yet still says "{0} files"; write the one-form with 1 ("1 …")',
       everyCount("src/app/refuse/template.tsx:2", "{0} files"),
     ]);
   }, 30_000);
@@ -523,7 +585,7 @@ describe("check-localizations, hedged plurals in every message and translation",
       translation("pt", "Connector enabled", "Conector/conectores ativado"),
       translation("pt", "Saved the change", "Alteração/alterações guardada"),
       translation("pt", "{0} has restarted itself {1} times{2}", "{0} reiniciou-se {1} vez/vezes{2}"),
-      'src/app/card.tsx:2: "Enabling connector(s)…" hedges a plural; choose the message by count (n === 1 ? t("1 …") : t("{0} …", [n])), or by how many things it names',
+      'src/app/card.tsx:2: "Enabling connector(s)…" hedges a plural; write the message with its one-form (tCount(n, "1 …", "{0} …")), or choose it by how many things it names',
     ]);
   }, 30_000);
 });

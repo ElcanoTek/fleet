@@ -1,4 +1,4 @@
-import { t as tr } from "@/app/lib/i18n";
+import { t as tr, tCount, formatNumber } from "@/app/lib/i18n";
 // Transcript-derived generative-UI state. A card has no server row of its
 // own: its spec IS the show_ui tool call's input (persisted with the turn),
 // or, for a card shown by reference to a tool's result, the validated spec
@@ -24,7 +24,6 @@ import {
   type Submission,
   type UIAutoSubmitState,
 } from "./model";
-import { plural } from "@/app/shared/lib/format";
 
 export type GenUiState = {
   cards: Map<string, CardSpec>;
@@ -268,7 +267,7 @@ export function summarizeValue(v: unknown): string {
       const shown = v.slice(0, 8).map((x) => clip(String(x)));
       return v.length > 8 ? tr("{0} +{1} more", [shown.join(", "), v.length - 8]) : shown.join(", ");
     }
-    return plural(v.length, "item");
+    return tCount(v.length, "{0} item", "{0} items", [formatNumber(v.length)]);
   }
   if (typeof v === "object") {
     const o = v as Record<string, unknown>;
@@ -276,8 +275,8 @@ export function summarizeValue(v: unknown): string {
       const inc = Array.isArray(o.include) ? o.include.length : 0;
       const exc = Array.isArray(o.exclude) ? o.exclude.length : 0;
       return [
-        inc === 1 ? tr("1 included") : tr("{0} included", [inc]),
-        exc === 1 ? tr("1 excluded") : tr("{0} excluded", [exc]),
+        tCount(inc, "1 included", "{0} included"),
+        tCount(exc, "1 excluded", "{0} excluded"),
       ].join(" · ");
     }
   }

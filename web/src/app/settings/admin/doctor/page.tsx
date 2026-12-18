@@ -1,4 +1,4 @@
-import { formatFixed } from "@/app/lib/i18n";
+import { formatFixed, tCount } from "@/app/lib/i18n";
 import { localizeServerMessage } from "@/app/lib/i18n/errors";
 import { rich } from "@/app/lib/i18n/rich";
 import { t as tr } from "@/app/lib/i18n";
@@ -43,7 +43,7 @@ type DoctorReport = {
 
 /** "1 failing" / "3 failing": the noun agrees with the count ("1 fallo"). */
 function failingText(n: number): string {
-  return n === 1 ? tr("1 failing") : tr("{0} failing", [n]);
+  return tCount(n, "1 failing", "{0} failing");
 }
 
 // formatGeneratedAt renders the report's timestamp in the operator's locale so
@@ -125,7 +125,7 @@ export default function AdminDoctorPage() {
         <div className="mb-3 flex flex-wrap items-center gap-2">
           <h3 className="m-0 text-[0.98rem] font-semibold text-[var(--color-text-primary)]">{tr("Server health")}</h3>
           {report ? (
-            <ConnBadge variant={report.healthy ? "success" : "warn"} title={`${failingText(report.summary.fail)} / ${tr(report.summary.warn === 1 ? "{0} warning" : "{0} warnings", [report.summary.warn])}`}>
+            <ConnBadge variant={report.healthy ? "success" : "warn"} title={`${failingText(report.summary.fail)} / ${tCount(report.summary.warn, "{0} warning", "{0} warnings")}`}>
               {report.healthy ? tr("healthy") : failingText(report.summary.fail)}
             </ConnBadge>
           ) : null}
@@ -188,12 +188,12 @@ export default function AdminDoctorPage() {
             {attention.length > 0 ? (
               <NoticeBanner tone={report.healthy ? "warning" : "danger"} data-testid="doctor-attention">
                 {report.summary.fail > 0
-                  ? report.summary.fail === 1
-                    ? tr("1 check failing — run “sudo fleet doctor” on the box to repair.")
-                    : tr("{0} checks failing — run “sudo fleet doctor” on the box to repair.", [report.summary.fail])
-                  : report.summary.warn === 1
-                    ? tr("1 warning — review below.")
-                    : tr("{0} warnings — review below.", [report.summary.warn])}
+                  ? tCount(
+                    report.summary.fail,
+                    "1 check failing — run “sudo fleet doctor” on the box to repair.",
+                    "{0} checks failing — run “sudo fleet doctor” on the box to repair.",
+                  )
+                  : tCount(report.summary.warn, "1 warning — review below.", "{0} warnings — review below.")}
               </NoticeBanner>
             ) : null}
             <ul className="m-0 mt-2 grid list-none gap-0 p-0">

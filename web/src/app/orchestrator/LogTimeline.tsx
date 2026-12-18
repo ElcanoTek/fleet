@@ -1,7 +1,7 @@
 import { Icon } from "@/app/shared/ui/Icon";
 import { messageRoleLabel } from "@/app/lib/i18n/ownedLabels";
 import { rich } from "@/app/lib/i18n/rich";
-import { t as tr } from "@/app/lib/i18n";
+import { t as tr, tCount } from "@/app/lib/i18n";
 import { getLanguage } from "@/app/lib/i18n";
 // The Operations Center transcript, rendered as a timeline (see logTimeline.ts
 // for the model). One card per tool call with its result folded in, colored by
@@ -49,8 +49,8 @@ const HIGHLIGHT_MAX_CHARS = 60_000;
 /** "Showing 3 of 12 messages": the verb and participle agree with the shown
  * count, the noun with the total. */
 function showingOfText(shown: number, total: number): string {
-  if (shown === 1) return total === 1 ? tr("Showing 1 of 1 message") : tr("Showing 1 of {1} messages", [shown, total]);
-  return total === 1 ? tr("Showing {0} of 1 message", [shown]) : tr("Showing {0} of {1} messages", [shown, total]);
+  if (shown === 1) return tCount(total, "Showing 1 of 1 message", "Showing 1 of {1} messages", [shown, total]);
+  return tCount(total, "Showing {0} of 1 message", "Showing {0} of {1} messages", [shown, total]);
 }
 
 /**
@@ -487,6 +487,7 @@ export const ToolStepCard = memo(function ToolStepCard({
     <Pill tone="neutral">{tr("Not run\u0004step")}</Pill>
   ) : failed ? (
     <Pill tone="error">
+      {/* never-one: shown past one attempt; one (or none counted) reads "Failed". */}
       {(tool.repeats ?? 1) > 1 ? tr("Failed · {0} attempts", [tool.repeats]) : tr("Failed\u0004step")}
     </Pill>
   ) : tool.resultRaw !== undefined ? (
@@ -565,7 +566,12 @@ export function PromptCard({ msg }: { msg: Pick<LogMessage, "content" | "created
       <header className="lt-prompt-head">
         <span className="lt-prompt-title">{tr("Task prompt")}</span>
         <span className="lt-prompt-meta">
-        {tr(content.length === 1 ? "1 character{1}" : "{0} characters{1}", [content.length.toLocaleString(getLanguage()), msg.created_at ? ` · ${clock(msg.created_at)}` : ""])}
+        {tCount(
+          content.length,
+          "1 character{1}",
+          "{0} characters{1}",
+          [content.length.toLocaleString(getLanguage()), msg.created_at ? ` · ${clock(msg.created_at)}` : ""],
+        )}
       </span>
         {long ? (
           <button
@@ -611,9 +617,9 @@ function AssistantCard({ msg, final, taskId }: { msg: LogMessage; final: boolean
 }
 
 const EVENT_FIELD_LABEL: Record<string, (v: string) => string> = {
-  removed_turns: (v) => (v === "1" ? tr("1 turn summarized") : tr("{0} turns summarized", [v])),
-  elided_results: (v) => (v === "1" ? tr("1 result trimmed") : tr("{0} results trimmed", [v])),
-  used: (v) => (v === "1" ? tr("1 token resent") : tr("{0} tokens resent", [Number(v).toLocaleString(getLanguage())])),
+  removed_turns: (v) => tCount(Number(v), "1 turn summarized", "{0} turns summarized", [v]),
+  elided_results: (v) => tCount(Number(v), "1 result trimmed", "{0} results trimmed", [v]),
+  used: (v) => tCount(Number(v), "1 token resent", "{0} tokens resent", [Number(v).toLocaleString(getLanguage())]),
   trigger: compactionTriggerLabel,
   effective_budget: (v) => tr("budget {0}", [Number(v).toLocaleString(getLanguage())]),
   raised_budget: (v) => tr("budget raised to {0}", [Number(v).toLocaleString(getLanguage())]),
@@ -843,7 +849,7 @@ function Filters({
         </div>
       ))}
       <div className="log-filters-shown">
-        {selected.size === 0 && !query ? total === 1 ? tr("Showing 1 message") : tr("Showing all {0} messages", [total]) : showingOfText(shown, total)}
+        {selected.size === 0 && !query ? tCount(total, "Showing 1 message", "Showing all {0} messages") : showingOfText(shown, total)}
       </div>
     </div>
   );
