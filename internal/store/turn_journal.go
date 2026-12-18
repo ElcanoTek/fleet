@@ -32,6 +32,7 @@ import (
 	"time"
 
 	"github.com/ElcanoTek/fleet/internal/agent"
+	"github.com/ElcanoTek/fleet/internal/agentcore"
 )
 
 // TurnJournalKind enumerates the two journal record kinds.
@@ -566,6 +567,15 @@ func unansweredOrNotRun(answers map[string]bool, callID string) bool {
 	return !answered || onlyNotRun
 }
 
+// journaledNotRun reports whether a journaled result is the not-run refusal
+// of a call that did nothing. A call whose run ended while its gates ran has
+// its intent and, as its outcome, that refusal (runGovernedToolCall). It stays
+// flagged not run by the same rule as a never-dispatched call: the ledger
+// shows no answer for it, or only the not-run one.
+func journaledNotRun(r TurnJournalRow, answers map[string]bool) bool {
+	return r.IsErr && r.Content == agentcore.NotRunRefusal && unansweredOrNotRun(answers, r.CallID)
+}
+
 func buildRecoveredEntries(journal []TurnJournalRow, events []TurnEvent) ([]agent.HistoryEntry, []synthesizedResult) {
 	intents := make(map[string]TurnJournalRow) // call_id -> intent
 	results := make(map[string]TurnJournalRow) // call_id -> result
@@ -615,7 +625,8 @@ func buildRecoveredEntries(journal []TurnJournalRow, events []TurnEvent) ([]agen
 	var synthesized []synthesizedResult
 	emitResult := func(callID, name string) {
 		if r, ok := results[callID]; ok {
-			appendJSON("tool", "tool_result", agent.ToolResultContent{ID: callID, Name: name, Text: r.Content, IsErr: r.IsErr})
+			appendJSON("tool", "tool_result", agent.ToolResultContent{ID: callID, Name: name, Text: r.Content, IsErr: r.IsErr,
+				NotRun: journaledNotRun(r, answeredNotRun)})
 			return
 		}
 		// No result row. When the journal was ACTIVE for this turn (any rows

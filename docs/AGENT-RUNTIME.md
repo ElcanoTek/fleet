@@ -1219,15 +1219,29 @@ result, `agentcore.NotRunRefusal`:
   on the flag. The text is only a fallback for a record without it
   (`web/src/app/shared/lib/notRun.ts`); transcripts keep it, so a change to
   the text adds a line there rather than replacing one. Crash recovery flags
-  a call the same way when the turn journal shows it never dispatched and
-  the stream shows no answer for it (or only this one). A call a gate
-  answered during the turn (a hook or policy block, a validation refusal)
-  never dispatched either, but it stays the failure it read as then.
+  a call the same way when the turn journal shows it never dispatched, or
+  holds this refusal as its outcome (a run that ended during the gates,
+  below), and the stream shows no answer for it (or only this one). A call
+  a gate answered during the turn (a hook or policy block, a validation
+  refusal) never dispatched either, but it stays the failure it read as
+  then.
 - **Seen by nothing else.** No `pre_tool_use` or `post_tool_use` hook runs, the
   policy neither admits nor records the call (it uses no tool budget), and the
   journal writes no intent or outcome for it. The run ends cancelled as before,
   so the refusal does not feed the tool-error streak. Its `tool.call` span is
   marked `fleet.tool.not_run` and is not a `tool_error`.
+- **Or ended during the gates.** A run can also end while a call's gates run:
+  its `pre_tool_use` hooks (a sandbox exec the Stop kills), the policy gate,
+  validation, or the journal's intent write. `runGovernedToolCall` checks
+  again after the hooks and just before the call, and such a call is not run
+  either, with the same flagged result, whatever the hooks decided (a hook the
+  Stop cut short is not a hook block). The gates it reached have seen it: its
+  `pre_tool_use` hooks ran, and past them the policy admitted it and the
+  journal holds its intent. So the policy hands back what it reserved (an
+  identical `send_email` is not refused as one already running) and records
+  no result, the journal records the refusal as the intent's outcome (else
+  crash recovery would pair the intent with "may have run"), and no
+  `post_tool_use` hook runs.
 - **Drawn as not run.** The web chat draws such a call's chip as a neutral
   chip tagged **not run** rather than in the danger colour, live and after a
   reload. The Operations Center log shows the step as **Not run**, neither
@@ -1240,11 +1254,112 @@ result, `agentcore.NotRunRefusal`:
   sees the ended context and stops as its own code allows (the sandbox kills
   its exec, the broker abandons its send, an in-process tool finishes).
 
+### A call that was running keeps its result
+
+A call that was running when its run ended has run, and its result is kept:
+in the turn's history, the session log, the stream and the turn journal, and
+in chat the next turn's model reads it. So what settles that result after the
+call returns does not run on the ended context. It runs on one that keeps the
+call's values but not the run's cancellation (`settleContext` in
+`settle_context.go`, whose comment records why).
+
+On a live run each step keeps the time limit it had:
+
+| Step | Time limit on a live run |
+|------|--------------------------|
+| The workspace guardrail's screen of the output | the detector's 5 s (`guardrail.CheckTimeout`) |
+| `post_tool_use` hooks, one after another | each hook's `timeout_seconds` (30 s by default) plus 5 s |
+| The screen of the hooks' fragment | 5 s |
+| Staging an over-limit result as a workspace artifact | none of its own: the run's, and each sandbox file op's |
+| The turn journal's outcome write (chat only) | the chat writer's own: three tries of 5 s; agentcore adds 20 s as a backstop |
+
+Once the run has ended, the first four steps also share **one budget of
+10 s** for the call (`afterRunSettleBudget`, twice the detector's limit),
+each step still within its own limit. It is counted from the later of the
+run's end and the call's return, so a call that returns long after a Stop
+still gets all of it. The journal's outcome write is outside it: a lost
+write fails the turn's terminal commit, so it keeps its own limit. The
+other steps after a call take no context, or use only its values: secret
+and PII redaction, the policy's result record, the span's end, the
+`tool.result` frame and the chat's `tool_call_log`.
+
+What that adds, at most, for each call, after the call itself returns:
+
+- **On a live run:** 5 s, plus the post_tool_use hooks' limits added up
+  (35 s each by default), plus 5 s, plus the staging, plus in chat the
+  journal write (about 15 s if every try times out). This is unchanged; only
+  the context it runs on is new.
+- **Once the run has ended:** 10 s, plus in chat the journal write. Only the
+  calls already running settle: the rest of their step is not run (above),
+  and calls of a parallel tool settle side by side, so a step adds that once.
+- **At shutdown:** after `FLEET_SHUTDOWN_GRACE_SECONDS` the runner pool
+  force-cancels its in-flight tasks and waits for them without a limit of
+  its own (`runner.Pool.Run`), and fleet asks systemd for the grace plus
+  30 s (`stopNotifyPayload`). A force-cancelled task's running call ends as
+  its own code allows (the sandbox kills its command, the broker abandons
+  its MCP call, an in-process tool finishes), then settles within the 10 s.
+  Scheduled runs write no turn journal.
+
+Before this, the passes that call out ran on the ended context and failed on
+it (the chat journal writer already ignored the context and bounded its own
+writes; it now gets one the run's end does not cancel, so the contract no
+longer depends on that):
+
+- **The guardrail.** The detector failed, so in `block` mode the result became
+  `[BLOCKED: workspace content guardrail]` with `is_err` set. A write that had
+  completed then read as failed everywhere at once: the policy recorded a
+  failure (a critical write stayed undischarged, and a `send_email` that went
+  out was not recorded as sent), the journal stored the notice, and the next
+  turn's model could retry a write that had already happened. A call that
+  failed lost its own error the same way, including the "(not sent)" an MCP
+  error carries.
+- **The hooks.** `post_tool_use` hooks did not run, so a hook that audits
+  every call missed one that ran, and its `hook.decision` event read as a
+  timeout.
+- **The artifact.** An over-limit result was not staged, so its envelope told
+  the model to re-run the tool instead of naming the file with the full
+  output.
+
+What did not change:
+
+- Every result is still screened. A detector that fails on its own, with an
+  error or by running past its limit, still blocks the text in `block` mode
+  and lets it through in `observe` mode. Only the run's end is no longer read
+  as a detector failure.
+- **No new sandbox for a run that is over.** A Stop that kills a command
+  running in the run's sandbox poisons the sandbox (#796): the call's own
+  `bash`, `run_python` or file operation, a `download_url`'s streamed write,
+  or another call's or hook's command (a call of a tool not marked parallel
+  can run while parallel ones still do). Within a run, a poisoned sandbox is
+  replaced by a fresh one for the next call, but never for a run that has
+  ended: the settle context tells the sandbox which run the work is for
+  (`sandbox.WithRunContext`), and `backend` refuses then, as it does for a
+  caller whose own context is done. So after such a Stop every call still
+  settling has its `post_tool_use` hooks fail at once (their `hook.decision`
+  events read as exec errors), and an over-limit result keeps the envelope
+  without an artifact. A `download_url` whose stream failed aborts its
+  partial file the same way (a later streamed write sweeps it), and
+  `TestNoDetachedContextReachesTheSandboxWithoutItsRun`
+  (`internal/sandbox`) refuses a detached context handed to the sandbox
+  without its run.
+- The gates before a call (`pre_tool_use`, the policy, the journal intent)
+  still run on the run's context, and a call whose run ends before or while
+  they run is not run (above).
+- These steps run on their own context always, not only after the run has
+  ended, so a Stop that lands while one of them runs does not change the
+  result either.
+
 Tests: `internal/agentcore/run_ended_refusal_test.go` (sequential, parallel,
 a call waiting for a parallel slot, a scheduled `sleep` after a stop, a call
-after the run's own park, the span, and the framing directly) and
-`internal/agent/stop_mid_step_test.go` (the chat Manager and the scheduled
-Agent).
+after the run's own park, the span, the framing directly, and a run that ends
+during each gate), `internal/agent/stop_mid_step_test.go` (the chat Manager
+and the scheduled Agent), `internal/agentcore/run_ended_settle_test.go` (a
+call that ran: its result through `Run` in both modes, a native error, an MCP
+answer and an MCP call that was not sent, the guardrail's fail modes, a
+`post_tool_use` hook, an over-limit artifact, the shared budget, when it
+starts, and the live-run limits), `internal/sandbox/poison_test.go` (no
+replacement for a run that has ended) and `internal/store/turn_journal_test.go`
+(crash recovery of a journaled not-run outcome).
 
 ---
 

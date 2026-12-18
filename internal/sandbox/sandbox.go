@@ -429,6 +429,27 @@ func (s *Sandbox) checkReplacement(check func(ctx context.Context, fresh *Sandbo
 	}
 }
 
+type runContextKey struct{}
+
+// WithRunContext records run, the context of the run that work on ctx is for,
+// on a ctx that does not end with it. agentcore settles a finished tool call's
+// result (its post_tool_use hooks, the staging of an over-limit output) on a
+// context detached from the run's cancellation, so that a call which ran keeps
+// its result when the run ends while it runs. That context alone would let a
+// sandbox the end poisoned (the Stop killed the call's own command) start a
+// replacement container for a run that is over. backend reads run through
+// RunEnded and refuses, as it does for a caller whose own context is done.
+func WithRunContext(ctx, run context.Context) context.Context {
+	return context.WithValue(ctx, runContextKey{}, run)
+}
+
+// RunEnded reports whether the run recorded on ctx by WithRunContext has
+// ended. False when none is recorded.
+func RunEnded(ctx context.Context) bool {
+	run, ok := ctx.Value(runContextKey{}).(context.Context)
+	return ok && run != nil && run.Err() != nil
+}
+
 // backend returns the backend a new call runs on. A healthy backend is
 // returned as it is. A poisoned one — an earlier call timed out or was
 // cancelled and its processes could not be proved dead (#796) — is never
@@ -445,9 +466,10 @@ func (s *Sandbox) checkReplacement(check func(ctx context.Context, fresh *Sandbo
 // kernel's variables and anything written outside the mounted workspace.
 //
 // It fails closed. With no way to build a replacement, past
-// maxBackendReplacements, when the caller's context is already done, or when
-// the replacement cannot be started, cannot pass the take path's checks or
-// cannot bind the file root, the call gets ErrPoisoned exactly as before.
+// maxBackendReplacements, when the caller's context is already done or the
+// run it works for has ended (WithRunContext), or when the replacement cannot
+// be started, cannot pass the take path's checks or cannot bind the file
+// root, the call gets ErrPoisoned exactly as before.
 func (s *Sandbox) backend(ctx context.Context) (impl, error) {
 	cur := s.currentImpl()
 	if !cur.poisoned() {
@@ -470,7 +492,7 @@ func (s *Sandbox) backend(ctx context.Context) (impl, error) {
 		// A parallel call replaced it while this one waited on replaceMu.
 		return cur, nil
 	}
-	if build == nil || replaced >= maxBackendReplacements || ctx.Err() != nil {
+	if build == nil || replaced >= maxBackendReplacements || ctx.Err() != nil || RunEnded(ctx) {
 		return nil, ErrPoisoned
 	}
 	s.mu.Lock()

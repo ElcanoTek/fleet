@@ -119,8 +119,30 @@ func seedScreenError(blocked bool, err error) error {
 	return nil
 }
 
+// guardrailCheckTimeout bounds one tool-output screen on its settle context.
+// It is the detector's own time limit (guardrail.CheckTimeout, the HTTP
+// detector's client timeout), so a screen takes no longer on that context
+// than it could on the run's, and a detector with no limit of its own is held
+// to the same one. A var so tests can shorten it.
+var guardrailCheckTimeout = guardrail.CheckTimeout
+
+// screenToolOutput screens text a tool call produced (or a gate's refusal,
+// or a hook's fragment) before it can become model context. The text is kept
+// whether or not its run still runs, so the detector checks it on
+// settleContext rather than on the run's context: the run's end is not a
+// detector failure. A detector that does fail, with an error or by running
+// past guardrailCheckTimeout (or past what is left of afterRunSettleBudget once
+// the run has ended), still blocks the text in block mode and lets it through
+// in observe mode (screenText).
 func screenToolOutput(ctx context.Context, toolName, text string) (string, bool) {
-	blocked, err := screenText(ctx, "tool_output", guardrailScreenSample(text))
+	if currentGuardrail() == nil {
+		return text, false // off: nothing to check, so no context to build
+	}
+	sctx, release := settleContext(ctx)
+	defer release()
+	cctx, cancel := context.WithTimeout(sctx, guardrailCheckTimeout)
+	defer cancel()
+	blocked, err := screenText(cctx, "tool_output", guardrailScreenSample(text))
 	if err != nil || blocked {
 		logging.From(ctx).Warn("guardrail: withheld tool output", "tool", toolName)
 		return "[BLOCKED: workspace content guardrail]", true

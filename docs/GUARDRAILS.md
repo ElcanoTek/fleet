@@ -60,6 +60,17 @@ covers where an injection payload has to sit to survive the model-output cap;
 the tool result the model sees is unchanged by the sampling. The detector
 client also refuses any single request over 1 MiB rather than time out on it.
 
+A tool call that was already running when its run ended (a **Stop**, a time
+limit, a lost lease, a shutdown) keeps its result, so its output is still
+screened, on a context that the run's end does not cancel, within the same
+5 s (and within the 10 s all of that call's settling then shares). The run's
+end is not a detector outage. Before, in `block` mode, such a
+call's output, a completed write included, was replaced with the `[BLOCKED]`
+marker and marked as an error. A detector that fails or runs past its 5 s on
+its own still blocks in `block` mode and lets the text through in `observe`
+mode. See
+[AGENT-RUNTIME.md](AGENT-RUNTIME.md#a-call-that-was-running-keeps-its-result).
+
 ## Honest scope
 
 - Policy is workspace-global; there are no task/persona exceptions in v1.

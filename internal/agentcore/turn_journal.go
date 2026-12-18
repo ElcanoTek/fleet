@@ -1,6 +1,9 @@
 package agentcore
 
-import "context"
+import (
+	"context"
+	"time"
+)
 
 // TurnJournal is the OPTIONAL durable side-effect journal seam (#798). The
 // interactive driver supplies an implementation that persists to the chat
@@ -15,7 +18,9 @@ import "context"
 // before the response returns to the provider loop. An outcome-write failure
 // cannot un-run the tool, so the trunk ignores its error; the driver's
 // implementation degrades itself (blocking further intents and terminal
-// success) instead.
+// success) instead. ToolOutcome's context is not cancelled when the run ends
+// (journalToolOutcome): the record is owed for a call that ran even if its run
+// ended while it ran, so an implementation bounds its own write.
 type TurnJournal interface {
 	ToolIntent(ctx context.Context, callID, toolName, inputJSON string) error
 	ToolOutcome(ctx context.Context, callID, toolName, governedText string, isErr bool) error
@@ -34,13 +39,29 @@ func journalToolIntent(ctx context.Context, journal TurnJournal, toolName, callI
 	return "", true
 }
 
+// journalOutcomeTimeout bounds the outcome write's detached context, in
+// defence against an implementation that waits on it. It is longer than any
+// one write should need: the chat writer bounds its own writes (three tries
+// of 5 s at most) and does not wait on the context, so this never cuts it
+// short.
+const journalOutcomeTimeout = 20 * time.Second
+
 // journalToolOutcome persists the final model-visible bytes. Failures are
 // deliberately not surfaced to the model: the side effect already happened
 // and the result must not be rewritten; the driver's journal implementation
 // records the degradation and fails the turn's terminal success instead.
+//
+// The write runs on ctx's values without its cancellation: the record is owed
+// even when the run ended while the call ran, or while its gates ran (the
+// not-run refusal is then the outcome). It does not share the call's
+// afterRunSettleBudget (settleContext): a durable record is not something to
+// drop when hooks or staging have used that time up, since a lost write fails
+// the turn's terminal commit.
 func journalToolOutcome(ctx context.Context, journal TurnJournal, toolName, callID, governedText string, isErr bool) {
 	if journal == nil {
 		return
 	}
-	_ = journal.ToolOutcome(ctx, callID, toolName, governedText, isErr)
+	jctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), journalOutcomeTimeout)
+	defer cancel()
+	_ = journal.ToolOutcome(jctx, callID, toolName, governedText, isErr)
 }

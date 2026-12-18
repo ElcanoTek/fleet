@@ -62,6 +62,11 @@ type HTTPDetector struct {
 	client *http.Client
 }
 
+// CheckTimeout is how long one HTTPDetector Check may take: its client
+// timeout. A caller that bounds a check itself can use it to give any
+// detector the same time.
+const CheckTimeout = 5 * time.Second
+
 // MaxDetectorBody caps the text a single Check will ship to the detector. The
 // caller (agentcore) samples tool output well below this, so hitting it means a
 // caller forgot to bound its input; failing loudly here is better than a 5 s
@@ -83,7 +88,7 @@ func NewHTTPDetector(rawURL string) (*HTTPDetector, error) {
 	if err := validateDetectorURL(rawURL); err != nil {
 		return nil, err
 	}
-	return &HTTPDetector{url: rawURL, client: &http.Client{Timeout: 5 * time.Second}}, nil
+	return &HTTPDetector{url: rawURL, client: &http.Client{Timeout: CheckTimeout}}, nil
 }
 
 func validateDetectorURL(raw string) error {

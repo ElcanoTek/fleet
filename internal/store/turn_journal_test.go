@@ -640,6 +640,76 @@ func TestRecovery_NeverDispatchedCallIsNotRunOnlyWhenNotAnswered(t *testing.T) {
 	}
 }
 
+// A call whose run ended while its gates ran (after its journal intent) has
+// the not-run refusal journaled as its outcome (runGovernedToolCall). After a
+// crash its recovered result stays flagged not run, by the same ledger rule as
+// a never-dispatched call: no answer before the crash, or only the not-run one.
+func TestRecovery_JournaledNotRunOutcomeStaysNotRun(t *testing.T) {
+	t.Parallel()
+
+	const notRun = "Not run: the run ended before this call started, so it did nothing."
+	cases := []struct {
+		name       string
+		isErr      bool
+		answers    []map[string]any // tool.result frames for call-2
+		wantNotRun bool
+	}{
+		{name: "no answer before the crash", isErr: true, wantNotRun: true},
+		{name: "answered as not run", isErr: true, answers: []map[string]any{
+			{"id": "call-2", "name": "write_file", "text": notRun, "is_err": true, "not_run": true},
+		}, wantNotRun: true},
+		{name: "answered as a failure", isErr: true, answers: []map[string]any{
+			{"id": "call-2", "name": "write_file", "text": notRun, "is_err": true},
+		}},
+		{name: "not an error", answers: []map[string]any{
+			{"id": "call-2", "name": "write_file", "text": notRun},
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			s := newTestStore(t)
+			ctx := context.Background()
+			convID := seedConvAndTurn(t, s, "t1")
+			if _, err := s.CommitUserMessage(ctx, convID, "t1", userEntry(t, "q")); err != nil {
+				t.Fatal(err)
+			}
+			journalIntent(t, s, "t1", 3, "call-2", "write_file", `{}`)
+			if err := s.InsertTurnJournal(ctx, TurnJournalRow{
+				TurnID: "t1", Seq: 4, Kind: TurnJournalResult, CallID: "call-2",
+				ToolName: "write_file", Content: notRun, IsErr: tc.isErr, CreatedAt: time.Now().Unix(),
+			}); err != nil {
+				t.Fatalf("insert result: %v", err)
+			}
+			seedEvent(t, s, "t1", 1, "tool.call", map[string]any{"id": "call-2", "name": "write_file", "input": `{}`})
+			for i, a := range tc.answers {
+				seedEvent(t, s, "t1", uint64(2+i), "tool.result", a)
+			}
+
+			got := recoveredHistory(t, s, convID)
+			assertPaired(t, got)
+			var results []agent.ToolResultContent
+			for _, e := range got {
+				if e.Type != "tool_result" {
+					continue
+				}
+				var c agent.ToolResultContent
+				if err := json.Unmarshal(e.Content, &c); err != nil {
+					t.Fatalf("tool_result content: %v", err)
+				}
+				results = append(results, c)
+			}
+			if len(results) != 1 || results[0].ID != "call-2" {
+				t.Fatalf("recovered results = %+v, want call-2's journaled outcome", results)
+			}
+			if r := results[0]; r.Text != notRun || r.IsErr != tc.isErr || r.NotRun != tc.wantNotRun {
+				t.Errorf("call-2: %q is_err=%v not_run=%v, want the journaled text with is_err=%v not_run=%v",
+					r.Text, r.IsErr, r.NotRun, tc.isErr, tc.wantNotRun)
+			}
+		})
+	}
+}
+
 // #826: an interrupted turn's steered user message must be projected into
 // recovered history. Recovery stamps history_committed_at, which makes boot
 // recovery complete the steer's queue row as "durably in canonical history" —
