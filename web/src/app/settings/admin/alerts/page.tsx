@@ -1,0 +1,1244 @@
+import { t as tr, tCount } from "@/app/lib/i18n";
+// Settings → Admin → Approval alerts (docs/APPROVAL-ALERTS.md): configure
+// deterministic, direct-MCP alerts fired whenever a chat pauses for a blocking
+// approval card. Overrides the bundle manifest's approval_alerts[] live in
+// workspace_settings without editing manifest.yaml or restarting Fleet.
+
+import { useEffect, useId, useMemo, useState } from "react";
+import { useRouter } from "@/app/lib/navigation";
+import { NoticeBanner } from "@/app/shared/ui/NoticeBanner";
+import { Icon } from "@/app/shared/ui/Icon";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
+import { NativeSelect } from "@/components/ui/native-select";
+import { copyText } from "@/app/shared/lib/clipboard";
+import { responseErrorText } from "@/app/lib/responseError";
+import { errorMessage } from "@/app/shared/lib/errorMessage";
+import { getGatedJson } from "@/app/settings/lib/getGated";
+import { formatDate } from "@/app/shared/lib/format";
+import { CodeChip, ConnBadge, SetSwitch } from "../../ui/atoms";
+import { ConnEmpty, ConnPanel, SetSection } from "../../ui/panels";
+import { useIsAdmin } from "../../useIsAdmin";
+import { AdminGateFallback } from "../../AdminGateFallback";
+import {
+  argValueKind,
+  cloneRules,
+  createCustomPreset,
+  createEmailPreset,
+  createSlackPreset,
+  defaultValueForKind,
+  effectiveAudience,
+  effectiveCooldown,
+  effectiveSource,
+  hasStructuredEditor,
+  isRuleEnabled,
+  normalizeRuleForSave,
+  rulesEqual,
+  TEMPLATE_VARS,
+  uniqueRuleName,
+  type AlertAudience,
+  type AlertSource,
+  type ApprovalAlertRule,
+  type ApprovalAlertsPayload,
+  type ApprovalAlertTestResult,
+  type ArgValueKind,
+  type AvailableAlertServer,
+} from "./model";
+
+const SOURCE_LABELS = {
+  auto: tr("Auto (bundle if declared, else remote)"),
+  bundle: tr("Bundle MCP server"),
+  remote: tr("Remote MCP server"),
+} satisfies Record<AlertSource, string>;
+
+const AUDIENCE_LABELS = {
+  actor: tr("Acting user"),
+  owner: tr("Conversation owner"),
+  participants: tr("All participants"),
+  once: tr("Once per conversation"),
+} satisfies Record<AlertAudience, string>;
+
+const AUDIENCE_HELP = {
+  actor: tr("Alerts only the person whose turn staged the approval card."),
+  owner: tr("Alerts only the conversation owner."),
+  participants: tr("Alerts the conversation owner and every active Multiplayer participant."),
+  once: tr("Sends one alert per conversation cooldown window, ideal for a shared Slack channel."),
+} satisfies Record<AlertAudience, string>;
+
+const ARG_KIND_LABELS = {
+  string: tr("Text / template"),
+  boolean: tr("Boolean"),
+  number: tr("Number"),
+  json: tr("JSON"),
+} satisfies Record<ArgValueKind, string>;
+
+const FIELD_LABEL = "block text-[0.76rem] font-semibold text-[var(--color-text-secondary)] mb-1";
+const FIELD_HELP = "mt-1 text-[0.72rem] leading-[1.45] text-[var(--color-text-muted)]";
+
+export default function AdminApprovalAlertsPage() {
+  const admin = useIsAdmin();
+  const router = useRouter();
+  useEffect(() => {
+    if (admin === "member") router.replace("/settings");
+  }, [admin, router]);
+  if (admin !== "admin") return <AdminGateFallback state={admin} />;
+  return <ApprovalAlertsAdmin />;
+}
+
+function ApprovalAlertsAdmin() {
+  const [payload, setPayload] = useState<ApprovalAlertsPayload | null>(null);
+  const [draft, setDraft] = useState<ApprovalAlertRule[]>([]);
+  const [expanded, setExpanded] = useState<Record<number, boolean>>({});
+  const [rawArgsMode, setRawArgsMode] = useState<Record<number, boolean>>({});
+  const [jsonDrafts, setJsonDrafts] = useState<Record<string, string>>({});
+  const [jsonErrors, setJsonErrors] = useState<Record<string, string>>({});
+  const [testResults, setTestResults] = useState<Record<number, ApprovalAlertTestResult>>({});
+  const [testingIndex, setTestingIndex] = useState<number | null>(null);
+  const [copiedVar, setCopiedVar] = useState<string | null>(null);
+
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [loadNonce, setLoadNonce] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const applyPayload = (data: ApprovalAlertsPayload) => {
+    setPayload(data);
+    setDraft(cloneRules(data.rules ?? []));
+    setJsonDrafts({});
+    setJsonErrors({});
+    setTestResults({});
+  };
+
+  useEffect(() => {
+    let live = true;
+    getGatedJson<ApprovalAlertsPayload>("/api/admin/approval-alerts", {
+      label: tr("Approval alerts"),
+    })
+      .then((data) => {
+        if (live && data) {
+          applyPayload(data);
+          setLoadFailed(false);
+          setError(null);
+        }
+      })
+      .catch((e: unknown) => {
+        if (live) {
+          setLoadFailed(true);
+          setError(errorMessage(e, tr("Couldn't load approval alerts.")));
+        }
+      });
+    return () => {
+      live = false;
+    };
+  }, [loadNonce]);
+
+  const loaded = payload !== null && !loadFailed;
+  const dirty = loaded && !rulesEqual(draft, payload.rules ?? []);
+  const hasJsonError = Object.keys(jsonErrors).length > 0;
+
+  const serversByName = useMemo(() => {
+    const map = new Map<string, AvailableAlertServer>();
+    for (const s of payload?.available_servers ?? []) {
+      const existing = map.get(s.name);
+      if (!existing || (s.active && !existing.active)) {
+        map.set(s.name, s);
+      }
+    }
+    return map;
+  }, [payload]);
+
+  const updateRule = (idx: number, patch: Partial<ApprovalAlertRule>) => {
+    setDraft((prev) => prev.map((r, i) => (i === idx ? { ...r, ...patch } : r)));
+    setNotice(null);
+  };
+
+  const updateRuleArg = (idx: number, key: string, value: unknown) => {
+    setDraft((prev) =>
+      prev.map((r, i) => {
+        if (i !== idx) return r;
+        return { ...r, args: { ...(r.args ?? {}), [key]: value } };
+      }),
+    );
+    setNotice(null);
+  };
+
+  const renameRuleArg = (idx: number, oldKey: string, newKey: string) => {
+    const trimmed = newKey;
+    if (oldKey === trimmed) return;
+    setDraft((prev) =>
+      prev.map((r, i) => {
+        if (i !== idx) return r;
+        const next: Record<string, unknown> = {};
+        for (const [k, v] of Object.entries(r.args ?? {})) {
+          next[k === oldKey ? trimmed : k] = v;
+        }
+        return { ...r, args: next };
+      }),
+    );
+    setNotice(null);
+  };
+
+  const removeRuleArg = (idx: number, key: string) => {
+    setDraft((prev) =>
+      prev.map((r, i) => {
+        if (i !== idx) return r;
+        const next = { ...(r.args ?? {}) };
+        delete next[key];
+        return { ...r, args: next };
+      }),
+    );
+    setNotice(null);
+  };
+
+  const addRuleArg = (idx: number) => {
+    setDraft((prev) =>
+      prev.map((r, i) => {
+        if (i !== idx) return r;
+        const existing = r.args ?? {};
+        let k = "arg";
+        let n = 1;
+        while (Object.prototype.hasOwnProperty.call(existing, k)) {
+          n += 1;
+          k = `arg_${n}`;
+        }
+        return { ...r, args: { ...existing, [k]: "" } };
+      }),
+    );
+    setNotice(null);
+  };
+
+  const addPreset = (kind: "email" | "slack" | "custom") => {
+    setDraft((prev) => {
+      const nextRule =
+        kind === "email"
+          ? createEmailPreset(prev)
+          : kind === "slack"
+            ? createSlackPreset(prev)
+            : createCustomPreset(prev);
+      const next = [...prev, nextRule];
+      setExpanded((exp) => ({ ...exp, [next.length - 1]: true }));
+      return next;
+    });
+    setNotice(null);
+  };
+
+  const moveRule = (idx: number, delta: -1 | 1) => {
+    const target = idx + delta;
+    if (target < 0 || target >= draft.length) return;
+    setDraft((prev) => {
+      const next = [...prev];
+      const [item] = next.splice(idx, 1);
+      next.splice(target, 0, item);
+      return next;
+    });
+    setExpanded((prev) => {
+      const next = { ...prev };
+      const a = Boolean(prev[idx]);
+      const b = Boolean(prev[target]);
+      next[idx] = b;
+      next[target] = a;
+      return next;
+    });
+    setTestResults({});
+    setNotice(null);
+  };
+
+  const duplicateRule = (idx: number) => {
+    const src = draft[idx];
+    if (!src) return;
+    const copy = cloneRules([src])[0];
+    copy.name = uniqueRuleName(src.name || "alert-rule", draft);
+    setDraft((prev) => {
+      const next = [...prev];
+      next.splice(idx + 1, 0, copy);
+      return next;
+    });
+    setExpanded((prev) => ({ ...prev, [idx + 1]: true }));
+    setTestResults({});
+    setNotice(null);
+  };
+
+  const removeRule = (idx: number) => {
+    setDraft((prev) => prev.filter((_, i) => i !== idx));
+    setExpanded({});
+    setTestResults({});
+    setNotice(null);
+  };
+
+  const saveRules = async () => {
+    if (hasJsonError) return;
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await fetch("/api/admin/approval-alerts", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ rules: draft.map(normalizeRuleForSave) }),
+      });
+      if (!res.ok) {
+        throw new Error(await responseErrorText(res, tr("Couldn't save approval alerts.")));
+      }
+      applyPayload((await res.json()) as ApprovalAlertsPayload);
+      setNotice(tr("Saved. New approval cards will use these rules right away."));
+    } catch (e: unknown) {
+      setError(errorMessage(e, tr("Couldn't save approval alerts.")));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const resetToBundleDefaults = async () => {
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await fetch("/api/admin/approval-alerts", { method: "DELETE" });
+      if (!res.ok) {
+        throw new Error(await responseErrorText(res, tr("Couldn't reset approval alerts.")));
+      }
+      applyPayload((await res.json()) as ApprovalAlertsPayload);
+      setNotice(tr("Reverted to the bundle manifest defaults."));
+    } catch (e: unknown) {
+      setError(errorMessage(e, tr("Couldn't reset approval alerts.")));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const testRule = async (idx: number) => {
+    const rule = draft[idx];
+    if (!rule) return;
+    setTestingIndex(idx);
+    setError(null);
+    try {
+      const res = await fetch("/api/admin/approval-alerts/test", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ rule: normalizeRuleForSave(rule) }),
+      });
+      if (!res.ok) {
+        const msg = await responseErrorText(res, tr("Couldn't test this rule."));
+        setTestResults((prev) => ({
+          ...prev,
+          [idx]: { ok: false, latency_ms: 0, code: "call_failed", detail: msg },
+        }));
+        return;
+      }
+      const result = (await res.json()) as ApprovalAlertTestResult;
+      setTestResults((prev) => ({ ...prev, [idx]: result }));
+    } catch (e: unknown) {
+      setTestResults((prev) => ({
+        ...prev,
+        [idx]: {
+          ok: false,
+          latency_ms: 0,
+          code: "call_failed",
+          detail: errorMessage(e, tr("Couldn't test this rule.")),
+        },
+      }));
+    } finally {
+      setTestingIndex(null);
+    }
+  };
+
+  const handleCopyVar = async (token: string) => {
+    await copyText(token);
+    setCopiedVar(token);
+    window.setTimeout(() => {
+      setCopiedVar((cur) => (cur === token ? null : cur));
+    }, 1500);
+  };
+
+  const provenance = loadFailed
+    ? tr("Couldn't load approval alerts.")
+    : !loaded
+      ? tr("Loading…")
+      : payload.source === "manifest"
+        ? tr("Using bundle defaults")
+        : payload.updated_by && payload.updated_at
+          ? tr("Customized by {0} · {1}", [
+              payload.updated_by,
+              formatDate(new Date(payload.updated_at * 1000).toISOString()),
+            ])
+          : tr("Customized");
+
+  return (
+    <SetSection
+      title={tr("Approval alerts")}
+      intro={tr(
+        "Send out-of-band alerts through any configured MCP connector (such as Slack or outbound email) whenever a chat pauses for a blocking approval. Rules run in order from top to bottom without invoking an AI model; changes apply live without editing the client bundle.",
+      )}
+    >
+      {error ? <NoticeBanner tone="danger">{error}</NoticeBanner> : null}
+      {notice ? <NoticeBanner tone="success">{notice}</NoticeBanner> : null}
+
+      <div
+        className="mb-4 flex flex-wrap items-center gap-2"
+        data-testid="admin-alerts-actions"
+      >
+        <Button
+          size="sm"
+          disabled={!dirty || busy || hasJsonError}
+          onClick={() => void saveRules()}
+          data-testid="admin-alerts-save"
+        >
+          {tr("Save changes")}
+        </Button>
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={!dirty || busy}
+          onClick={() => {
+            if (payload) applyPayload(payload);
+            setError(null);
+            setNotice(null);
+          }}
+          data-testid="admin-alerts-discard"
+        >
+          {tr("Discard changes")}
+        </Button>
+        {loadFailed ? (
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => setLoadNonce((n) => n + 1)}
+            data-testid="admin-alerts-retry"
+          >
+            {tr("Try again")}
+          </Button>
+        ) : null}
+        <Button
+          size="sm"
+          variant="ghost"
+          disabled={busy || !loaded || payload.source !== "admin"}
+          onClick={() => void resetToBundleDefaults()}
+          data-testid="admin-alerts-reset"
+        >
+          {tr("Reset to bundle defaults")}
+        </Button>
+        <span
+          className="ml-auto text-[0.75rem] text-[var(--color-text-muted)]"
+          data-testid="admin-alerts-provenance"
+        >
+          {provenance}
+        </span>
+      </div>
+
+      {loaded ? (
+        <>
+          <div className="mb-4 flex flex-wrap items-center gap-2" data-testid="admin-alerts-presets">
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={busy}
+              onClick={() => addPreset("email")}
+              data-testid="admin-alerts-add-email"
+            >
+              <Icon name="plus" className="size-3.5" />
+              {tr("Add email alert")}
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={busy}
+              onClick={() => addPreset("slack")}
+              data-testid="admin-alerts-add-slack"
+            >
+              <Icon name="plus" className="size-3.5" />
+              {tr("Add Slack alert")}
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={busy}
+              onClick={() => addPreset("custom")}
+              data-testid="admin-alerts-add-custom"
+            >
+              <Icon name="plus" className="size-3.5" />
+              {tr("Add custom MCP rule")}
+            </Button>
+            <span className="ml-auto text-[0.75rem] text-[var(--color-text-muted)]">
+              {tCount(draft.length, "1 rule", "{0} rules")}
+            </span>
+          </div>
+
+          {draft.length === 0 ? (
+            <ConnEmpty>
+              {tr(
+                "No approval alert rules are configured. Add an email, Slack, or custom MCP rule above, or reset to the bundle manifest defaults.",
+              )}
+            </ConnEmpty>
+          ) : (
+            <div className="grid gap-3" data-testid="admin-alerts-list">
+              {draft.map((rule, idx) => (
+                <RuleCard
+                  key={`${idx}-${rule.name}`}
+                  index={idx}
+                  total={draft.length}
+                  rule={rule}
+                  busy={busy}
+                  testing={testingIndex === idx}
+                  testResult={testResults[idx]}
+                  envGateSatisfied={
+                    (rule.enabled_env?.length ?? 0) === 0
+                      ? true
+                      : (payload.env_gates?.[rule.name] ?? false)
+                  }
+                  expanded={Boolean(expanded[idx])}
+                  rawArgs={Boolean(rawArgsMode[idx])}
+                  availableServers={payload.available_servers ?? []}
+                  selectedServerMeta={serversByName.get(rule.server.trim())}
+                  jsonDrafts={jsonDrafts}
+                  jsonErrors={jsonErrors}
+                  copiedVar={copiedVar}
+                  onToggleExpanded={() =>
+                    setExpanded((prev) => ({ ...prev, [idx]: !prev[idx] }))
+                  }
+                  onToggleRawArgs={() =>
+                    setRawArgsMode((prev) => ({ ...prev, [idx]: !prev[idx] }))
+                  }
+                  onUpdate={(patch) => updateRule(idx, patch)}
+                  onUpdateArg={(key, val) => updateRuleArg(idx, key, val)}
+                  onRenameArg={(oldKey, newKey) => renameRuleArg(idx, oldKey, newKey)}
+                  onRemoveArg={(key) => removeRuleArg(idx, key)}
+                  onAddArg={() => addRuleArg(idx)}
+                  onJsonDraft={(fieldKey, raw, parsedOk, parsedVal) => {
+                    setJsonDrafts((prev) => ({ ...prev, [fieldKey]: raw }));
+                    if (parsedOk) {
+                      setJsonErrors((prev) => {
+                        const next = { ...prev };
+                        delete next[fieldKey];
+                        return next;
+                      });
+                      const argKey = fieldKey.slice(fieldKey.indexOf(":") + 1);
+                      updateRuleArg(idx, argKey, parsedVal);
+                    } else {
+                      setJsonErrors((prev) => ({
+                        ...prev,
+                        [fieldKey]: tr("Enter valid JSON."),
+                      }));
+                    }
+                  }}
+                  onMove={(delta) => moveRule(idx, delta)}
+                  onDuplicate={() => duplicateRule(idx)}
+                  onRemove={() => removeRule(idx)}
+                  onTest={() => void testRule(idx)}
+                  onCopyVar={(token) => void handleCopyVar(token)}
+                />
+              ))}
+            </div>
+          )}
+        </>
+      ) : null}
+    </SetSection>
+  );
+}
+
+function RuleCard({
+  index,
+  total,
+  rule,
+  busy,
+  testing,
+  testResult,
+  envGateSatisfied,
+  expanded,
+  rawArgs,
+  availableServers,
+  selectedServerMeta,
+  jsonDrafts,
+  jsonErrors,
+  copiedVar,
+  onToggleExpanded,
+  onToggleRawArgs,
+  onUpdate,
+  onUpdateArg,
+  onRenameArg,
+  onRemoveArg,
+  onAddArg,
+  onJsonDraft,
+  onMove,
+  onDuplicate,
+  onRemove,
+  onTest,
+  onCopyVar,
+}: {
+  index: number;
+  total: number;
+  rule: ApprovalAlertRule;
+  busy: boolean;
+  testing: boolean;
+  testResult?: ApprovalAlertTestResult;
+  envGateSatisfied: boolean;
+  expanded: boolean;
+  rawArgs: boolean;
+  availableServers: AvailableAlertServer[];
+  selectedServerMeta?: AvailableAlertServer;
+  jsonDrafts: Record<string, string>;
+  jsonErrors: Record<string, string>;
+  copiedVar: string | null;
+  onToggleExpanded: () => void;
+  onToggleRawArgs: () => void;
+  onUpdate: (patch: Partial<ApprovalAlertRule>) => void;
+  onUpdateArg: (key: string, value: unknown) => void;
+  onRenameArg: (oldKey: string, newKey: string) => void;
+  onRemoveArg: (key: string) => void;
+  onAddArg: () => void;
+  onJsonDraft: (fieldKey: string, raw: string, parsedOk: boolean, parsedVal?: unknown) => void;
+  onMove: (delta: -1 | 1) => void;
+  onDuplicate: () => void;
+  onRemove: () => void;
+  onTest: () => void;
+  onCopyVar: (token: string) => void;
+}) {
+  const uid = useId();
+  const enabled = isRuleEnabled(rule);
+  const audience = effectiveAudience(rule);
+  const source = effectiveSource(rule);
+  const cooldown = effectiveCooldown(rule);
+  const envBlocked = enabled && (rule.enabled_env?.length ?? 0) > 0 && !envGateSatisfied;
+  const structuredKind = hasStructuredEditor(rule.tool);
+  const showStructured = structuredKind !== null && !rawArgs;
+  const serverListId = `${uid}-servers`;
+  const toolListId = `${uid}-tools`;
+
+  return (
+    <ConnPanel className="mb-0">
+      <div
+        className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2"
+        data-testid={`admin-alert-rule-${index}`}
+      >
+        <div className="flex flex-1 flex-wrap items-center gap-2">
+          <span
+            className="text-[0.72rem] font-semibold text-[var(--color-text-muted)]"
+            translate="no"
+          >
+            #{index + 1}
+          </span>
+          <SetSwitch
+            small
+            on={enabled}
+            disabled={busy}
+            label={tr("Enable rule {0}", [rule.name || String(index + 1)])}
+            testId={`admin-alert-toggle-${index}`}
+            onToggle={() => onUpdate({ enabled: !enabled })}
+          />
+          <h3 className="m-0 max-w-full text-[0.94rem] font-semibold text-[var(--color-text-primary)]">
+            {rule.name ? (
+              <span translate="no">{rule.name}</span>
+            ) : (
+              tr("Untitled rule")
+            )}
+          </h3>
+          {!enabled ? (
+            <ConnBadge variant="neutral">{tr("Disabled\u0004alert rule")}</ConnBadge>
+          ) : envBlocked ? (
+            <ConnBadge variant="warn">{tr("Env gate blocked")}</ConnBadge>
+          ) : (
+            <ConnBadge variant="success">{tr("Active\u0004alert rule")}</ConnBadge>
+          )}
+          <ConnBadge variant="neutral">{AUDIENCE_LABELS[audience]}</ConnBadge>
+          {rule.stop_on_success ? (
+            <ConnBadge variant="overridden">{tr("Stops fallback")}</ConnBadge>
+          ) : null}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1">
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={busy || index === 0}
+            aria-label={tr("Move rule up")}
+            onClick={() => onMove(-1)}
+          >
+            <Icon name="chevron-down" className="size-3.5 rotate-180" />
+          </Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={busy || index === total - 1}
+            aria-label={tr("Move rule down")}
+            onClick={() => onMove(1)}
+          >
+            <Icon name="chevron-down" className="size-3.5" />
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={busy || testing}
+            onClick={onTest}
+            data-testid={`admin-alert-test-${index}`}
+          >
+            {testing ? tr("Testing…") : tr("Test")}
+          </Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={busy}
+            onClick={onDuplicate}
+          >
+            {tr("Duplicate")}
+          </Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            aria-expanded={expanded}
+            onClick={onToggleExpanded}
+            data-testid={`admin-alert-expand-${index}`}
+          >
+            {expanded ? tr("Collapse") : tr("Edit")}
+          </Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={busy}
+            onClick={onRemove}
+            data-testid={`admin-alert-remove-${index}`}
+          >
+            {tr("Remove")}
+          </Button>
+        </div>
+      </div>
+
+      <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[0.75rem] text-[var(--color-text-muted)]">
+        <CodeChip>{rule.server || "—"}</CodeChip>
+        <span aria-hidden="true">·</span>
+        <CodeChip>{rule.tool || "—"}</CodeChip>
+        <span aria-hidden="true">·</span>
+        <span>
+          {cooldown === 0
+            ? tr("No cooldown")
+            : tr("{0}s cooldown", [cooldown])}
+        </span>
+      </div>
+
+      {envBlocked ? (
+        <div className="mt-3">
+          <NoticeBanner tone="warning">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span>
+                {tCount(
+                  (rule.enabled_env ?? []).length,
+                  "This rule is gated off by an unset host environment variable: {1}. Clear the env gate to control it from this page.",
+                  "This rule is gated off by unset host environment variables: {1}. Clear the env gate to control it from this page.",
+                  [(rule.enabled_env ?? []).length, (rule.enabled_env ?? []).join(", ")],
+                )}
+              </span>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={busy}
+                onClick={() => onUpdate({ enabled_env: [] })}
+                data-testid={`admin-alert-clear-env-${index}`}
+              >
+                {tr("Clear env gate")}
+              </Button>
+            </div>
+          </NoticeBanner>
+        </div>
+      ) : null}
+
+      {testResult ? (
+        <div className="mt-3" data-testid={`admin-alert-test-result-${index}`}>
+          <NoticeBanner
+            tone={testResult.ok ? "success" : testResult.skipped ? "warning" : "danger"}
+          >
+            {testResult.ok
+              ? tr("Test alert delivered in {0} ms.", [testResult.latency_ms])
+              : testResult.code === "env_gate_blocked"
+                ? tr("Skipped: host environment variable gate is not set ({0}).", [
+                    testResult.detail ?? "",
+                  ])
+                : testResult.code === "skipped_inactive"
+                  ? tr(
+                      "Skipped: the target MCP server is not active or connected for your account.",
+                    )
+                  : tr("Test failed: {0}", [testResult.detail ?? tr("unknown error")])}
+          </NoticeBanner>
+        </div>
+      ) : null}
+
+      {expanded ? (
+        <div
+          className="mt-4 grid gap-4 border-t border-[var(--color-border-subtle)] pt-4"
+          data-testid={`admin-alert-editor-${index}`}
+        >
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+            <div>
+              <label htmlFor={`${uid}-name`} className={FIELD_LABEL}>
+                {tr("Rule name")}
+              </label>
+              <Input
+                id={`${uid}-name`}
+                value={rule.name}
+                readOnly={busy}
+                placeholder={tr("e.g. slack-channel or email-owner")}
+                onChange={(e) => onUpdate({ name: e.target.value })}
+              />
+            </div>
+
+            <div>
+              <label htmlFor={`${uid}-source`} className={FIELD_LABEL}>
+                {tr("MCP source")}
+              </label>
+              <NativeSelect
+                id={`${uid}-source`}
+                value={source}
+                onChange={(e) => {
+                  if (busy) return;
+                  onUpdate({ source: e.target.value as AlertSource });
+                }}
+              >
+                {(Object.keys(SOURCE_LABELS) as AlertSource[]).map((k) => (
+                  <option key={k} value={k}>
+                    {SOURCE_LABELS[k]}
+                  </option>
+                ))}
+              </NativeSelect>
+            </div>
+
+            <div>
+              <label htmlFor={`${uid}-server`} className={FIELD_LABEL}>
+                {tr("MCP server")}
+              </label>
+              <Input
+                id={`${uid}-server`}
+                list={serverListId}
+                value={rule.server}
+                readOnly={busy}
+                placeholder={tr("e.g. ses_outbound or slack")}
+                onChange={(e) => onUpdate({ server: e.target.value })}
+              />
+              <datalist id={serverListId}>
+                {availableServers.map((s) => (
+                  <option key={`${s.source}:${s.name}`} value={s.name}>
+                    {s.display_name ? `${s.display_name} (${s.source})` : s.name}
+                  </option>
+                ))}
+              </datalist>
+              {availableServers.length > 0 ? (
+                <div className="mt-1.5 flex flex-wrap gap-1">
+                  {availableServers.slice(0, 6).map((s) => (
+                    <Button
+                      key={`${s.source}:${s.name}`}
+                      size="sm"
+                      variant={rule.server === s.name ? "secondary" : "ghost"}
+                      className="h-6 px-2 text-[0.7rem]"
+                      disabled={busy}
+                      onClick={() =>
+                        onUpdate({
+                          server: s.name,
+                          source: s.source,
+                          tool:
+                            s.tools && s.tools.length === 1 && !rule.tool
+                              ? s.tools[0]
+                              : rule.tool,
+                        })
+                      }
+                    >
+                      <span translate="no">{s.name}</span>
+                      {s.active ? (
+                        <span className="ml-1 text-[var(--color-status-success-fg)]" aria-hidden="true">
+                          ●
+                        </span>
+                      ) : null}
+                    </Button>
+                  ))}
+                </div>
+              ) : null}
+            </div>
+
+            <div>
+              <label htmlFor={`${uid}-tool`} className={FIELD_LABEL}>
+                {tr("MCP tool name")}
+              </label>
+              <Input
+                id={`${uid}-tool`}
+                list={toolListId}
+                value={rule.tool}
+                readOnly={busy}
+                placeholder={tr("e.g. send_email or slack_send_message")}
+                onChange={(e) => onUpdate({ tool: e.target.value })}
+              />
+              <datalist id={toolListId}>
+                {(selectedServerMeta?.tools ?? []).map((tName) => (
+                  <option key={tName} value={tName}>
+                    {tName}
+                  </option>
+                ))}
+              </datalist>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+            <div>
+              <label htmlFor={`${uid}-audience`} className={FIELD_LABEL}>
+                {tr("Audience")}
+              </label>
+              <NativeSelect
+                id={`${uid}-audience`}
+                value={audience}
+                onChange={(e) => {
+                  if (busy) return;
+                  onUpdate({ audience: e.target.value as AlertAudience });
+                }}
+              >
+                {(Object.keys(AUDIENCE_LABELS) as AlertAudience[]).map((k) => (
+                  <option key={k} value={k}>
+                    {AUDIENCE_LABELS[k]}
+                  </option>
+                ))}
+              </NativeSelect>
+              <p className={FIELD_HELP}>{AUDIENCE_HELP[audience]}</p>
+            </div>
+
+            <div>
+              <label htmlFor={`${uid}-cooldown`} className={FIELD_LABEL}>
+                {tr("Cooldown (seconds)")}
+              </label>
+              <Input
+                id={`${uid}-cooldown`}
+                type="number"
+                min={0}
+                value={String(cooldown)}
+                readOnly={busy}
+                onChange={(e) => {
+                  const parsed = Number.parseInt(e.target.value, 10);
+                  onUpdate({
+                    cooldown_seconds: Number.isFinite(parsed) && parsed >= 0 ? parsed : 0,
+                  });
+                }}
+              />
+              <p className={FIELD_HELP}>
+                {tr("Suppresses repeat alerts for the same conversation within this window. Set 0 to disable.")}
+              </p>
+            </div>
+
+            <div>
+              <label htmlFor={`${uid}-account`} className={FIELD_LABEL}>
+                {tr("Named account (optional)")}
+              </label>
+              <Input
+                id={`${uid}-account`}
+                value={rule.account ?? ""}
+                readOnly={busy}
+                placeholder={tr("Default connected seat")}
+                onChange={(e) => onUpdate({ account: e.target.value })}
+              />
+              <p className={FIELD_HELP}>
+                {tr("Leave blank to use the user's default connected seat.")}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-[var(--color-border-subtle)] bg-[var(--color-surface-1)] px-3 py-2.5">
+            <div className="min-w-min flex-1">
+              <div className="text-[0.82rem] font-semibold text-[var(--color-text-primary)]">
+                {tr("Stop evaluating later rules after delivery")}
+              </div>
+              <div className="text-[0.74rem] text-[var(--color-text-muted)]">
+                {tr(
+                  "Enable on a primary channel (such as Slack) so later rules (such as email) only fire as a fallback.",
+                )}
+              </div>
+            </div>
+            <SetSwitch
+              small
+              on={Boolean(rule.stop_on_success)}
+              disabled={busy}
+              label={tr("Stop evaluating later rules after delivery")}
+              onToggle={() => onUpdate({ stop_on_success: !rule.stop_on_success })}
+            />
+          </div>
+
+          <div className="grid gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h4 className="m-0 text-[0.84rem] font-semibold text-[var(--color-text-primary)]">
+                {tr("Tool arguments")}
+              </h4>
+              {structuredKind !== null ? (
+                <Button size="sm" variant="ghost" onClick={onToggleRawArgs}>
+                  {showStructured ? tr("Edit all arguments") : tr("Use guided fields")}
+                </Button>
+              ) : null}
+            </div>
+
+            {showStructured && structuredKind === "email" ? (
+              <div className="grid gap-3">
+                <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                  <div>
+                    <label htmlFor={`${uid}-to`} className={FIELD_LABEL}>
+                      {tr("Recipient email")}
+                    </label>
+                    <Input
+                      id={`${uid}-to`}
+                      translate="no"
+                      value={String(rule.args?.to_email ?? "")}
+                      readOnly={busy}
+                      placeholder="{{.RecipientEmail}}"
+                      onChange={(e) => onUpdateArg("to_email", e.target.value)}
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor={`${uid}-subject`} className={FIELD_LABEL}>
+                      {tr("Subject")}
+                    </label>
+                    <Input
+                      id={`${uid}-subject`}
+                      value={String(rule.args?.subject ?? "")}
+                      readOnly={busy}
+                      onChange={(e) => onUpdateArg("subject", e.target.value)}
+                    />
+                  </div>
+                </div>
+                <div>
+                  <label htmlFor={`${uid}-content`} className={FIELD_LABEL}>
+                    {tr("Message body")}
+                  </label>
+                  <Textarea
+                    id={`${uid}-content`}
+                    rows={5}
+                    value={String(rule.args?.content ?? "")}
+                    readOnly={busy}
+                    onChange={(e) => onUpdateArg("content", e.target.value)}
+                  />
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="w-48">
+                    <label htmlFor={`${uid}-ctype`} className={FIELD_LABEL}>
+                      {tr("Content type")}
+                    </label>
+                    <NativeSelect
+                      id={`${uid}-ctype`}
+                      value={String(rule.args?.content_type ?? "text/plain")}
+                      onChange={(e) => {
+                        if (busy) return;
+                        onUpdateArg("content_type", e.target.value);
+                      }}
+                    >
+                      <option value="text/plain" translate="no">
+                        text/plain
+                      </option>
+                      <option value="text/html" translate="no">
+                        text/html
+                      </option>
+                    </NativeSelect>
+                  </div>
+                  <div className="flex items-center gap-2 pt-4">
+                    <SetSwitch
+                      small
+                      on={rule.args?.private !== false}
+                      disabled={busy}
+                      label={tr("Keep out of shared Outbox")}
+                      onToggle={() => onUpdateArg("private", rule.args?.private === false)}
+                    />
+                    <span className="text-[0.8rem] text-[var(--color-text-secondary)]">
+                      {tr("Keep out of shared Outbox")}
+                    </span>
+                  </div>
+                </div>
+              </div>
+            ) : showStructured && structuredKind === "slack" ? (
+              <div className="grid gap-3">
+                <div>
+                  <label htmlFor={`${uid}-channel`} className={FIELD_LABEL}>
+                    {tr("Slack channel or user ID")}
+                  </label>
+                  <Input
+                    id={`${uid}-channel`}
+                    value={String(rule.args?.channel_id ?? "")}
+                    readOnly={busy}
+                    placeholder={tr("e.g. C0123456789 or U0123456789")}
+                    onChange={(e) => onUpdateArg("channel_id", e.target.value)}
+                  />
+                  <p className={FIELD_HELP}>
+                    {tr("Enter a Slack channel ID (starting with C) or a user ID (starting with U) for a direct message.")}
+                  </p>
+                </div>
+                <div>
+                  <label htmlFor={`${uid}-message`} className={FIELD_LABEL}>
+                    {tr("Slack message")}
+                  </label>
+                  <Textarea
+                    id={`${uid}-message`}
+                    rows={4}
+                    value={String(rule.args?.message ?? "")}
+                    readOnly={busy}
+                    onChange={(e) => onUpdateArg("message", e.target.value)}
+                  />
+                </div>
+              </div>
+            ) : (
+              <div className="grid gap-2.5">
+                {Object.entries(rule.args ?? {}).map(([argKey, argVal], argIdx) => {
+                  const kind = argValueKind(argVal);
+                  const fieldKey = `${index}:${argKey}`;
+                  const jsonErr = jsonErrors[fieldKey];
+                  const jsonText =
+                    jsonDrafts[fieldKey] ??
+                    (kind === "json" ? JSON.stringify(argVal, null, 2) : "");
+                  return (
+                    <div
+                      key={`${argIdx}-${argKey}`}
+                      className="grid grid-cols-1 gap-2 rounded-md border border-[var(--color-border-subtle)] p-2.5 md:grid-cols-[12rem_9rem_1fr_auto]"
+                    >
+                      <Input
+                        aria-label={tr("Argument name")}
+                        value={argKey}
+                        readOnly={busy}
+                        onChange={(e) => onRenameArg(argKey, e.target.value)}
+                      />
+                      <NativeSelect
+                        aria-label={tr("Argument type")}
+                        value={kind}
+                        onChange={(e) => {
+                          if (busy) return;
+                          onUpdateArg(argKey, defaultValueForKind(e.target.value as ArgValueKind));
+                        }}
+                      >
+                        {(Object.keys(ARG_KIND_LABELS) as ArgValueKind[]).map((k) => (
+                          <option key={k} value={k}>
+                            {ARG_KIND_LABELS[k]}
+                          </option>
+                        ))}
+                      </NativeSelect>
+                      <div>
+                        {kind === "boolean" ? (
+                          <div className="flex h-10 items-center gap-2">
+                            <SetSwitch
+                              small
+                              on={Boolean(argVal)}
+                              disabled={busy}
+                              label={tr("Toggle {0}", [argKey])}
+                              onToggle={() => onUpdateArg(argKey, !argVal)}
+                            />
+                            <span className="text-[0.8rem] text-[var(--color-text-secondary)]">
+                              {argVal ? tr("True") : tr("False")}
+                            </span>
+                          </div>
+                        ) : kind === "number" ? (
+                          <Input
+                            aria-label={tr("Argument value")}
+                            type="number"
+                            value={String(argVal)}
+                            readOnly={busy}
+                            onChange={(e) => {
+                              const n = Number(e.target.value);
+                              onUpdateArg(argKey, Number.isFinite(n) ? n : 0);
+                            }}
+                          />
+                        ) : kind === "json" ? (
+                          <div>
+                            <Textarea
+                              aria-label={tr("Argument JSON value")}
+                              rows={3}
+                              value={jsonText}
+                              readOnly={busy}
+                              onChange={(e) => {
+                                const raw = e.target.value;
+                                try {
+                                  const parsed = JSON.parse(raw) as unknown;
+                                  onJsonDraft(fieldKey, raw, true, parsed);
+                                } catch {
+                                  onJsonDraft(fieldKey, raw, false);
+                                }
+                              }}
+                            />
+                            {jsonErr ? (
+                              <p className="mt-1 text-[0.72rem] text-[var(--color-status-error-fg)]">
+                                {jsonErr}
+                              </p>
+                            ) : null}
+                          </div>
+                        ) : (
+                          <Textarea
+                            aria-label={tr("Argument value")}
+                            rows={String(argVal).includes("\n") ? 3 : 1}
+                            value={String(argVal)}
+                            readOnly={busy}
+                            onChange={(e) => onUpdateArg(argKey, e.target.value)}
+                          />
+                        )}
+                      </div>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        disabled={busy}
+                        onClick={() => onRemoveArg(argKey)}
+                      >
+                        {tr("Remove")}
+                      </Button>
+                    </div>
+                  );
+                })}
+                <div>
+                  <Button size="sm" variant="outline" disabled={busy} onClick={onAddArg}>
+                    <Icon name="plus" className="size-3.5" />
+                    {tr("Add argument")}
+                  </Button>
+                </div>
+              </div>
+            )}
+
+            <div className="rounded-md border border-[var(--color-border-subtle)] bg-[var(--color-surface-1)] p-2.5">
+              <div className="mb-1.5 text-[0.72rem] font-semibold text-[var(--color-text-secondary)]">
+                {tr("Template variables (click to copy)")}
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {TEMPLATE_VARS.map((token) => (
+                  <Button
+                    key={token}
+                    size="sm"
+                    variant="ghost"
+                    className="h-6 px-2 font-[family-name:var(--font-code)] text-[0.7rem]"
+                    onClick={() => onCopyVar(token)}
+                  >
+                    <span translate="no">{token}</span>
+                    {copiedVar === token ? (
+                      <span className="ml-1 text-[var(--color-status-success-fg)]">
+                        {tr("Copied")}
+                      </span>
+                    ) : null}
+                  </Button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          <details className="rounded-md border border-[var(--color-border-subtle)] px-3 py-2">
+            <summary className="cursor-pointer text-[0.78rem] font-semibold text-[var(--color-text-secondary)]">
+              {tr("Advanced: host environment gate")}
+            </summary>
+            <div className="mt-2.5">
+              <label htmlFor={`${uid}-env`} className={FIELD_LABEL}>
+                {tr("Required host environment variables (comma-separated)")}
+              </label>
+              <Input
+                id={`${uid}-env`}
+                value={(rule.enabled_env ?? []).join(", ")}
+                readOnly={busy}
+                placeholder={tr("Leave blank to control this rule only from this page")}
+                onChange={(e) =>
+                  onUpdate({
+                    enabled_env: e.target.value
+                      .split(",")
+                      .map((v) => v.trim())
+                      .filter(Boolean),
+                  })
+                }
+              />
+              <p className={FIELD_HELP}>
+                {tr(
+                  "Optional. Every listed host environment variable must be non-empty for this rule to fire.",
+                )}
+              </p>
+            </div>
+          </details>
+        </div>
+      ) : null}
+    </ConnPanel>
+  );
+}

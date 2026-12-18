@@ -208,6 +208,10 @@ func (s *Server) Routes() http.Handler {
 	// delivery attempt host-side.
 	mux.Handle("/admin/notify-settings", auth(member(s.adminMiddleware(http.HandlerFunc(s.handleAdminNotifySettings)))))
 	mux.Handle("/admin/notify-settings/test", auth(member(s.adminMiddleware(http.HandlerFunc(s.handleAdminNotifySettingsTest)))))
+	// Admin-managed direct-MCP approval alert rules (docs/APPROVAL-ALERTS.md):
+	// overrides manifest approval_alerts[] live in workspace_settings.
+	mux.Handle("/admin/approval-alerts", auth(member(s.adminMiddleware(http.HandlerFunc(s.handleAdminApprovalAlerts)))))
+	mux.Handle("/admin/approval-alerts/test", auth(member(s.adminMiddleware(http.HandlerFunc(s.handleAdminApprovalAlertsTest)))))
 	// Guardrail probe: run the live detector over a synthetic sample.
 	mux.Handle("/admin/guardrail/test", auth(member(s.adminMiddleware(http.HandlerFunc(s.handleAdminGuardrailProbe)))))
 	// ipFilterMiddleware (#314) is the outermost application-layer filter: it sits

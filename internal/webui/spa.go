@@ -184,7 +184,7 @@ var helpGuides = map[string]string{"chat": "Chat", "operations-center": "Backgro
 // SPA's not-found page with a 404 status.
 var pagePaths = map[string]bool{
 	"/chat": true, "/patrols": true, "/orchestrator": true, "/analytics": true, "/login": true, "/no-access": true,
-	"/settings": true, "/settings/admin": true, "/settings/admin/doctor": true,
+	"/settings": true, "/settings/admin": true, "/settings/admin/alerts": true, "/settings/admin/doctor": true,
 	"/settings/admin/features": true, "/settings/admin/sidebar": true,
 	"/settings/admin/providers": true, "/settings/admin/server": true,
 	"/settings/admin/users": true, "/settings/admin/chats": true, "/settings/connections": true,

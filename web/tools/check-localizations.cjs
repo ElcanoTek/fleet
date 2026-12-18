@@ -84,6 +84,7 @@ const NOUNS = {
   categories: { es: "f.pl", pt: "f.pl" }, // categorías, categorias
   icon: { es: "m", pt: "m" }, // icono, ícone
   item: { es: "m", pt: "m" }, // elemento (of the sidebar, of a list)
+  "alert rule": { es: "f", pt: "f" }, // regla, regra
   items: { es: "m.pl", pt: "m.pl" },
   chat: { es: "m", pt: "m" },
   chats: { es: "m.pl", pt: "m.pl" },
