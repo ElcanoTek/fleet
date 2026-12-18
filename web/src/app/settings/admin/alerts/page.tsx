@@ -266,6 +266,23 @@ function ApprovalAlertsAdmin() {
     setNotice(null);
   };
 
+  const changeArgKind = (ruleId: string, argId: string, kind: ArgValueKind) => {
+    const fieldKey = `${ruleId}:${argId}`;
+    setJsonDrafts((prev) => {
+      if (!(fieldKey in prev)) return prev;
+      const next = { ...prev };
+      delete next[fieldKey];
+      return next;
+    });
+    setJsonErrors((prev) => {
+      if (!(fieldKey in prev)) return prev;
+      const next = { ...prev };
+      delete next[fieldKey];
+      return next;
+    });
+    updateArgRow(ruleId, argId, { value: defaultValueForKind(kind) });
+  };
+
   const removeArgRow = (ruleId: string, argId: string) => {
     const fieldKey = `${ruleId}:${argId}`;
     setDraft((prev) =>
@@ -656,6 +673,7 @@ function ApprovalAlertsAdmin() {
                     }}
                     onUpdateGuidedArg={(key, val) => updateGuidedArg(item.id, key, val)}
                     onUpdateArgRow={(argId, patch) => updateArgRow(item.id, argId, patch)}
+                    onChangeArgKind={(argId, kind) => changeArgKind(item.id, argId, kind)}
                     onRemoveArgRow={(argId) => removeArgRow(item.id, argId)}
                     onAddArg={() => addArgRow(item.id)}
                     onJsonDraft={(argId, raw, parsedOk, parsedVal) => {
@@ -715,6 +733,7 @@ function RuleCard({
   onEnvGateBlur,
   onUpdateGuidedArg,
   onUpdateArgRow,
+  onChangeArgKind,
   onRemoveArgRow,
   onAddArg,
   onJsonDraft,
@@ -747,6 +766,7 @@ function RuleCard({
   onEnvGateBlur: () => void;
   onUpdateGuidedArg: (key: string, value: unknown) => void;
   onUpdateArgRow: (argId: string, patch: Partial<Pick<ArgRow, "key" | "value">>) => void;
+  onChangeArgKind: (argId: string, kind: ArgValueKind) => void;
   onRemoveArgRow: (argId: string) => void;
   onAddArg: () => void;
   onJsonDraft: (argId: string, raw: string, parsedOk: boolean, parsedVal?: unknown) => void;
@@ -1260,9 +1280,7 @@ function RuleCard({
                         value={kind}
                         onChange={(e) => {
                           if (busy) return;
-                          onUpdateArgRow(row.id, {
-                            value: defaultValueForKind(e.target.value as ArgValueKind),
-                          });
+                          onChangeArgKind(row.id, e.target.value as ArgValueKind);
                         }}
                       >
                         {(Object.keys(ARG_KIND_LABELS) as ArgValueKind[]).map((k) => (

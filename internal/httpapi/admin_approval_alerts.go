@@ -25,7 +25,6 @@ import (
 	"github.com/ElcanoTek/fleet/internal/agentcore"
 	"github.com/ElcanoTek/fleet/internal/clientconfig"
 	"github.com/ElcanoTek/fleet/internal/store"
-	"github.com/ElcanoTek/fleet/internal/tools"
 )
 
 type approvalAlertsConfigStore interface {
@@ -193,7 +192,8 @@ func (s *Server) handleAdminApprovalAlertsTest(w http.ResponseWriter, r *http.Re
 	ruleCtx, cancel := context.WithTimeout(r.Context(), approvalAlertPerRuleTimeout)
 	defer cancel()
 	start := time.Now()
-	sent, skipped, callErr := s.sendApprovalAlertViaMCP(ruleCtx, rule, caller, renderedArgs, tools.HostEgress{})
+	egress, _ := s.browserHostEgress(false)
+	sent, skipped, callErr := s.sendApprovalAlertViaMCP(ruleCtx, rule, caller, renderedArgs, egress)
 	latencyMS := time.Since(start).Milliseconds()
 	if callErr != nil {
 		writeJSON(w, r, adminApprovalAlertTestResponse{
