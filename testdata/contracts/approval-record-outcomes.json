@@ -1,0 +1,84 @@
+[
+  {
+    "name": "a record that ran",
+    "status": "approved",
+    "result_text": "Ran without asking: this chat is in Autonomous mode.",
+    "recorded": true,
+    "flags": {
+      "is_err": false
+    }
+  },
+  {
+    "name": "a record whose call failed",
+    "status": "approved",
+    "result_text": "Ran without asking: this chat is in Autonomous mode.",
+    "recorded": true,
+    "flags": {
+      "is_err": true
+    }
+  },
+  {
+    "name": "a record whose call's outcome is unknown",
+    "status": "approved",
+    "result_text": "Ran without asking, outcome unknown: this chat is in Autonomous mode.",
+    "recorded": true,
+    "flags": {
+      "execution_unknown": true
+    }
+  },
+  {
+    "name": "a record the run's end refused",
+    "status": "approved",
+    "result_text": "Approved without asking. Not run: the run ended before this call started, so it did nothing.",
+    "recorded": true,
+    "flags": {
+      "is_err": true,
+      "not_run": true
+    }
+  },
+  {
+    "name": "a record whose checks failed unexpectedly before it ran",
+    "status": "approved",
+    "result_text": "Approved without asking. Not run: checking this call failed unexpectedly before it started, so it did nothing.",
+    "recorded": true,
+    "flags": {
+      "is_err": true,
+      "not_run": true
+    }
+  },
+  {
+    "name": "a record refused by its argument check",
+    "status": "approved",
+    "result_text": "Approved without asking. invalid arguments: unexpected end of JSON input",
+    "recorded": true,
+    "flags": {
+      "is_err": true
+    }
+  },
+  {
+    "name": "a record whose write committed after it failed",
+    "status": "approved",
+    "result_text": "Approved without asking. Not run: its record could not be written.",
+    "recorded": true,
+    "flags": {
+      "is_err": true,
+      "not_run": true
+    }
+  },
+  {
+    "name": "a record row declined because its record could not be written",
+    "status": "rejected",
+    "result_text": "Not run without asking: its record could not be written.",
+    "recorded": true,
+    "flags": {
+      "not_run": true
+    }
+  },
+  {
+    "name": "a person's decline",
+    "status": "rejected",
+    "result_text": "User declined this action.",
+    "recorded": false,
+    "flags": {}
+  }
+]

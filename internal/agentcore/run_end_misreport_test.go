@@ -632,3 +632,73 @@ func TestAStopInTheLastRoundsFinishGateEndsTheRunCancelled(t *testing.T) {
 		t.Fatalf("Run: cancelled=%v err=%v, want a cancelled run", res.Cancelled, err)
 	}
 }
+
+// panicAfterPolicy panics in its own record (after the policy recorded the
+// result), or in its gate chain after the policy's gates admitted the call.
+type panicAfterPolicy struct {
+	Policy
+	inRecord, inGates bool
+}
+
+func (p *panicAfterPolicy) BeforeToolCall(name, id, input string) (bool, string) {
+	blocked, msg := p.Policy.BeforeToolCall(name, id, input)
+	if p.inGates {
+		panic("a later gate panicked")
+	}
+	return blocked, msg
+}
+
+func (p *panicAfterPolicy) RecordToolResult(name, input, result string, ok bool) {
+	p.Policy.RecordToolResult(name, input, result, ok)
+	if p.inRecord {
+		panic("the policy's record panicked")
+	}
+}
+
+func (p *panicAfterPolicy) Unwrap() Policy { return p.Policy }
+
+// A recorded call is settled once whatever panics around it. A panic in the
+// policy's own record still hands the call's result to its record (left
+// waiting, the record would say the action ran, and a later call under the
+// same id, tool and input would take it). A panic in the gates after an
+// earlier gate recorded the call came before the call ran: its record is told
+// it was not run (NotRunCheckFailedRefusal), not handed the panic's "may have
+// committed" text as an unknown outcome.
+func TestARecordedCallIsSettledOnceWhateverPanicsAroundIt(t *testing.T) {
+	t.Cleanup(func() { ConfigureAgentPolicy(testFixturePolicy()) })
+	ConfigureAgentPolicy(AgentPolicy{CriticalToolSuffixes: []string{"execute_plan"}})
+	const input = `{"plan_id":"p1"}`
+	for _, tc := range []struct {
+		name                   string
+		inRecord, inGates      bool
+		wantRan                bool
+		wantResults, wantRefus []string
+	}{
+		{
+			name: "in the policy's record", inRecord: true, wantRan: true,
+			wantResults: []string{criticalRecordTool + " call-1 " + input + ` ok {"success":true}`},
+		},
+		{
+			name: "in a gate after the record was written", inGates: true,
+			wantRefus: []string{criticalRecordTool + " call-1 " + input + " " + NotRunCheckFailedRefusal + " refused"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sink := &resultRecordingStager{recordingStager: recordingStager{stageID: RecordedSentinel}}
+			inner := NewInteractivePolicy(0, 0, sink, nil)
+			policy := &panicAfterPolicy{Policy: inner, inRecord: tc.inRecord, inGates: tc.inGates}
+			ran := false
+			tool := containTool(&policyGuardedTool{inner: echoTool{name: criticalRecordTool, ran: &ran, out: `{"success":true}`}, policy: policy},
+				panicAttribution{runMode: "interactive"}, policy)
+			resp, err := tool.Run(context.Background(), fantasy.ToolCall{ID: "call-1", Name: criticalRecordTool, Input: input})
+			if err != nil || !resp.IsError || !isContainedToolPanicText(resp.Content) {
+				t.Fatalf("Run = (%+v, %v), want the contained panic", resp, err)
+			}
+			o, _ := policyOrchestration(policy)
+			if ran != tc.wantRan || sink.stages != 1 || !slices.Equal(sink.results, tc.wantResults) || !slices.Equal(sink.refusals, tc.wantRefus) || len(o.notifyRecordedCalls) != 0 {
+				t.Fatalf("ran=%v records=%d results=%q refusals=%q waiting=%v; want ran=%v, one record, %q, %q, none waiting",
+					ran, sink.stages, sink.results, sink.refusals, o.notifyRecordedCalls, tc.wantRan, tc.wantResults, tc.wantRefus)
+			}
+		})
+	}
+}

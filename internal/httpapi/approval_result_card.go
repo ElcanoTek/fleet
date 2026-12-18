@@ -413,6 +413,14 @@ type recordKey struct {
 	toolCallID, tool, rawInput string
 }
 
+// The stager settles the records it writes: the loop finds these optional
+// interfaces on it by assertion, so a signature that drifts from agentcore's
+// would leave every record saying it ran. The compiler checks them here.
+var (
+	_ agentcore.ActionResultRecorder  = (*approvalStager)(nil)
+	_ agentcore.ActionRefusalRecorder = (*approvalStager)(nil)
+)
+
 // trackRecord remembers the record row a notify-mode record or an Autonomous
 // receipt wrote for a call, before the call runs, so its result or its
 // refusal can settle it (recordIDs).
@@ -491,7 +499,7 @@ const unwrittenRecordRefusal = "Not run: its record could not be written."
 // say the action ran.
 //
 // The gate that recorded the call holds the turn's orchestration lock while
-// this runs (agentcore.ActionRecorder), so these two writes, each bounded by
+// this runs (agentcore.ActionRecorder), so these two writes, which share one
 // recordWriteTimeout, hold the turn's other gates for as long as they take.
 func (a *approvalStager) abandonRecord(toolName, approvalID string, err error) {
 	ctx, cancel := a.recordWriteContext()
@@ -616,7 +624,7 @@ func (a *approvalStager) RecordActionRefused(toolName, toolCallID, rawInput, ref
 		"result_text": store.RefusedRecordText(text),
 		"is_err":      true,
 	}
-	if text == agentcore.NotRunRefusal {
+	if notRunResultTexts[store.RefusedRecordText(text)] {
 		payload["not_run"] = true
 	}
 	a.emitUserScoped("tool.action_record_settled", payload)

@@ -2724,9 +2724,18 @@ const approvalExecutingSentinel = store.ApprovalExecutingSentinel
 // resolved approval row. status remains consent; these flags tell the
 // client whether the attempt succeeded, failed, is still running, or was
 // never recorded (legacy rows). The TUI matches executing and
-// execution_unknown by these exact keys.
+// execution_unknown by these exact keys. A declined row has none, but one:
+// a record row fleet declined because its record could not be written
+// (abandonRecord, abandonedRecordText) was not run, and no person declined
+// it, so it carries not_run.
 func approvalOutcomeFlags(a *store.Approval) map[string]any {
-	if a == nil || a.Status != "approved" {
+	if a == nil {
+		return nil
+	}
+	if a.Status == "rejected" && a.ResultText == abandonedRecordText {
+		return map[string]any{"not_run": true}
+	}
+	if a.Status != "approved" {
 		return nil
 	}
 	if a.IsErr.Valid {
@@ -2764,12 +2773,14 @@ func approvalOutcomeFlags(a *store.Approval) map[string]any {
 
 // notRunResultTexts are the result texts of an approved row whose call was not
 // run (approvalOutcomeFlags' not_run): agentcore.NotRunRefusal itself, and the
-// two texts a record is rewritten to when its call was not run
-// (RecordActionRefused, abandonRecord).
+// texts a record is rewritten to when its call was not run: the run's end, a
+// panic in fleet's checks before it ran (RecordActionRefused), and a record
+// that could not be written (abandonRecord).
 var notRunResultTexts = map[string]bool{
-	agentcore.NotRunRefusal:                          true,
-	store.RefusedRecordText(agentcore.NotRunRefusal): true,
-	store.RefusedRecordText(unwrittenRecordRefusal):  true,
+	agentcore.NotRunRefusal:                                     true,
+	store.RefusedRecordText(agentcore.NotRunRefusal):            true,
+	store.RefusedRecordText(agentcore.NotRunCheckFailedRefusal): true,
+	store.RefusedRecordText(unwrittenRecordRefusal):             true,
 }
 
 func (s *Server) approvalOutcomeFlags(a *store.Approval) map[string]any {

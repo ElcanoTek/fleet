@@ -1205,7 +1205,13 @@ var emailUnknownOutcomeMarkers = []string{
 //   - a provider status_code of 500 or above is unknown: a gateway that timed
 //     out (502, 504) or a provider that failed mid-request may have taken the
 //     message;
-//   - an unknown-outcome marker (emailUnknownOutcomeMarkers) is unknown.
+//   - an unknown-outcome marker (emailUnknownOutcomeMarkers) is unknown. For
+//     an email tool (isSummaryEmailTool), whose markers they are, anywhere in
+//     the result. For any other tool, only as a whole word, and only in its
+//     error: the top-level "error" field of a JSON answer, or a plain-text
+//     error answer whole (failureMarkerText). A payload's other fields are
+//     the tool's own data, and a word such as timeout_seconds in an argument
+//     error is not a timeout.
 //
 // Anything else — a 4xx status_code, an error payload or an is-error answer
 // with no such marker, an attachment that could not be prepared — is a
@@ -1228,13 +1234,66 @@ func callOutcomeUnknown(toolName, resultText string) bool {
 	if code, ok := resultStatusCode(resultText); ok && code >= 500 {
 		return true
 	}
-	lower := strings.ToLower(resultText)
+	if isSummaryEmailTool(toolName) {
+		lower := strings.ToLower(resultText)
+		for _, m := range emailUnknownOutcomeMarkers {
+			if strings.Contains(lower, m) {
+				return true
+			}
+		}
+		return false
+	}
+	lower := strings.ToLower(failureMarkerText(resultText))
 	for _, m := range emailUnknownOutcomeMarkers {
-		if strings.Contains(lower, m) {
+		if containsWord(lower, m) {
 			return true
 		}
 	}
 	return false
+}
+
+// failureMarkerText is the part of a non-email call's failed result that
+// unknown-outcome markers are read in (callOutcomeUnknown): the top-level
+// "error" field of a JSON object answer (its string, or its JSON when it is
+// an object), "" when it has none, and a plain-text answer whole, which is
+// the tool's error.
+func failureMarkerText(resultText string) string {
+	trimmed := strings.TrimSpace(resultText)
+	if trimmed == "" || trimmed[0] != '{' {
+		return resultText
+	}
+	var probe struct {
+		Error json.RawMessage `json:"error"`
+	}
+	if err := json.Unmarshal([]byte(trimmed), &probe); err != nil {
+		return resultText
+	}
+	var text string
+	if err := json.Unmarshal(probe.Error, &text); err == nil {
+		return text
+	}
+	return string(probe.Error)
+}
+
+// containsWord reports whether word occurs in s with no letter, digit or
+// underscore on either side.
+func containsWord(s, word string) bool {
+	for i := 0; i+len(word) <= len(s); {
+		j := strings.Index(s[i:], word)
+		if j < 0 {
+			return false
+		}
+		start, end := i+j, i+j+len(word)
+		if (start == 0 || !isWordByte(s[start-1])) && (end == len(s) || !isWordByte(s[end])) {
+			return true
+		}
+		i = start + 1
+	}
+	return false
+}
+
+func isWordByte(b byte) bool {
+	return b == '_' || '0' <= b && b <= '9' || 'a' <= b && b <= 'z' || 'A' <= b && b <= 'Z'
 }
 
 // resultStatusCode returns the top-level numeric status_code of a JSON
@@ -1321,6 +1380,31 @@ func (o *orchestrationState) releaseAdmission(call notifyRecordedCall, refusal s
 	// handOverRecordResult's does.
 	if r, ok := sink.(ActionRefusalRecorder); ok && recorded {
 		r.RecordActionRefused(call.tool, call.toolCallID, call.rawInput, refusal, runEnded)
+	}
+}
+
+// releaseUnrunCall settles, as refused, a record waiting for a call that never
+// ran because fleet's own checks of it panicked (recordRecoveredToolFailure).
+// The panic can come after admittedCallRuns took the admission's count (a
+// wrapper's own work before it reaches the tool), so the waiting entry, not
+// the count, says whether a record waits; the count, if any, is dropped too.
+// The policy has already accounted the call (the in-flight email payload
+// included), so nothing else is handed back.
+func (o *orchestrationState) releaseUnrunCall(toolName, toolCallID, rawInput, refusal string) {
+	if o == nil {
+		return
+	}
+	call := notifyRecordedCall{tool: toolName, rawInput: rawInput, toolCallID: toolCallID}
+	o.mu.Lock()
+	o.takeAdmissionRecordLocked(call)
+	i := slices.Index(o.notifyRecordedCalls, call)
+	if i >= 0 {
+		o.notifyRecordedCalls = slices.Delete(o.notifyRecordedCalls, i, i+1)
+	}
+	sink := o.approvalSink
+	o.mu.Unlock()
+	if r, ok := sink.(ActionRefusalRecorder); ok && i >= 0 {
+		r.RecordActionRefused(toolName, toolCallID, rawInput, refusal, false)
 	}
 }
 

@@ -259,6 +259,36 @@ func TestARecordIsToldThePolicysReadingOfItsResult(t *testing.T) {
 	}
 }
 
+// For a tool that is not an email tool, the unknown-outcome markers are read
+// only in its error, as whole words: the "error" field of a JSON answer, or a
+// plain-text error answer. A word such as timeout_seconds in an argument
+// error, or "timeout" in the payload's own data, is not an unknown outcome.
+// An email tool keeps the send guard's reading, anywhere in the result, so
+// its accounting (may have been sent) is unchanged.
+func TestARecordOfAnotherToolReadsUnknownOutcomeMarkersOnlyInItsError(t *testing.T) {
+	const tool = "mcp_deals_execute_plan"
+	for _, tc := range []struct {
+		name, tool, result string
+		succeeded          bool
+		want               ActionOutcome
+	}{
+		{"an argument error naming a timeout field", tool, `{"success":false,"error":"timeout_seconds must be positive"}`, true, ActionFailed},
+		{"a payload whose data names a timeout", tool, `{"success":false,"error":"plan rejected","plan":{"note":"connection reset nightly"}}`, true, ActionFailed},
+		{"an error field that timed out", tool, `{"success":false,"error":"upstream request timed out"}`, true, ActionOutcomeUnknown},
+		{"an error object that timed out", tool, `{"error":{"code":"outcome_unknown","message":"retry later"}}`, true, ActionOutcomeUnknown},
+		{"a plain-text error that timed out", tool, "request timed out after 30s", false, ActionOutcomeUnknown},
+		{"a plain-text argument error", tool, "invalid timeout_seconds: -1", false, ActionFailed},
+		{"a failure with a 5xx", tool, `{"success":false,"status_code":503}`, true, ActionOutcomeUnknown},
+		{"an email's argument error, as the send guard reads it", "mcp_sendgrid_send_email", `{"success":false,"error":"timeout_seconds must be positive"}`, true, ActionOutcomeUnknown},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := classifyActionResult(tc.tool, tc.result, tc.succeeded); got != tc.want {
+				t.Fatalf("classifyActionResult(%s, %s) = %s, want %s", tc.tool, tc.result, outcomeNames[got], outcomeNames[tc.want])
+			}
+		})
+	}
+}
+
 // A notify-mode call whose arguments the recorder refused (an `action` the MCP
 // tool's schema does not list) is not recorded, does not run, and does not
 // fall back to a card for a call that cannot succeed: the model is told what

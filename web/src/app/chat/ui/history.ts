@@ -477,10 +477,11 @@ export type Approval = {
   /**
    * True when the call this card records was not run: the gates let it through
    * (a notify-mode record, or Autonomous mode's receipt), and then its turn
-   * ended before it started. Its status is "failed" with the not-run text as
-   * resultText, and the card says "not run" instead of "failed". The server
-   * flags it (`not_run`); notRun.ts's text fallback covers a payload without
-   * the flag.
+   * ended before it started (status "failed", the not-run text as
+   * resultText), or its record could not be written and fleet declined the
+   * row (status "rejected"). The card says "not run" instead of "failed" or
+   * "cancelled". The server flags it (`not_run`); notRun.ts's text fallbacks
+   * cover a payload without the flag.
    */
   notRun?: boolean;
   /**
@@ -797,7 +798,9 @@ export function hydrateResolvedApproval(p: {
     resultText: p.result_text,
     recorded: p.recorded,
     notRun:
-      isNotRunResult(status === "failed", p.not_run, p.result_text) || isUnwrittenRecord(status, p.result_text) || undefined,
+      isNotRunResult(status === "failed", p.not_run, p.result_text) ||
+      isUnwrittenRecord(status, p.not_run, p.result_text) ||
+      undefined,
     mcpServer: p.mcp_server,
     mcpAccount: p.mcp_account,
     toolCallId: p.tool_call_id,

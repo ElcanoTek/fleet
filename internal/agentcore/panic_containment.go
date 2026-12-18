@@ -115,11 +115,15 @@ func setToolPanicPhase(ctx context.Context, phase string) {
 	}
 }
 
-// recordPolicyToolResult records a call's result with its policy, then tells
+// recordPolicyToolResult records a call's result with its policy, and tells
 // the record the call's admission wrote, if any, its result
 // (handOverRecordResult). The policy hook carries no call id; the framing
 // does, so the record handed the result is the one this call's admission
-// wrote, found through any wrapping policy (Unwrap).
+// wrote, found through any wrapping policy (Unwrap). The hand-over is
+// deferred, so it happens once even when the policy's own record panics
+// (recordAttempted keeps the recovery from recording again): left waiting,
+// the record would say the action ran, and a later call under the same id,
+// tool and input would take it.
 func recordPolicyToolResult(ctx context.Context, policy Policy, name, callID, input, result string, succeeded bool) {
 	if policy == nil {
 		return
@@ -128,11 +132,18 @@ func recordPolicyToolResult(ctx context.Context, policy Policy, name, callID, in
 		state.phase = panicPhasePolicyRecord
 		state.recordAttempted = true
 	}
-	policy.RecordToolResult(name, input, result, succeeded)
 	if o, ok := policyOrchestration(policy); ok {
-		o.handOverRecordResult(name, callID, input, result, succeeded)
+		defer o.handOverRecordResult(name, callID, input, result, succeeded)
 	}
+	policy.RecordToolResult(name, input, result, succeeded)
 }
+
+// NotRunCheckFailedRefusal is what a record is told when fleet's own checks of
+// its call panicked before the call ran: a later gate, the argument check,
+// the intent write, or a wrapper's own work before the tool is reached
+// (recordRecoveredToolFailure). The call did nothing, so the record says it
+// was not run, not that its outcome is unknown.
+const NotRunCheckFailedRefusal = "Not run: checking this call failed unexpectedly before it started, so it did nothing."
 
 // panicContainedTool is the outermost Fleet-owned dispatch boundary. Fantasy
 // invokes Run in coordinator/parallel worker goroutines, so recovery MUST occur
@@ -213,7 +224,7 @@ func (t *panicContainedTool) Run(ctx context.Context, call fantasy.ToolCall) (re
 			// from being retried. This outer wrapper also surrounds deferred MCP's
 			// logical tool, so it records mcp_<server>_<tool>, not only tool_call.
 			if !state.recordAttempted && panicNeedsFailedAccounting(state.phase) {
-				recordRecoveredToolFailure(ctx, t.policy, t.name, call, resp.Content, t.attribution)
+				recordRecoveredToolFailure(ctx, t.policy, t.name, call, resp.Content, t.attribution, state.phase)
 			}
 			err = nil
 		}
@@ -267,6 +278,13 @@ func panicNeedsFailedAccounting(phase string) bool {
 // recovery code must never become a new process-fatal path. The original tool
 // incident remains the model-visible reference; a broken policy hook receives
 // its own operator incident at the policy.record boundary.
+//
+// A panic in the policy phase (phase panicPhasePolicyBefore: the gates, the
+// argument check, the intent write, or a wrapper's work before the tool is
+// reached) came before the call ran. It is accounted as a failure as before,
+// but a record an earlier gate wrote for it is told it was not run
+// (releaseUnrunCall, NotRunCheckFailedRefusal), not handed the panic's
+// "may have committed" result as an unknown outcome.
 func recordRecoveredToolFailure(
 	ctx context.Context,
 	policy Policy,
@@ -274,6 +292,7 @@ func recordRecoveredToolFailure(
 	call fantasy.ToolCall,
 	result string,
 	attribution panicAttribution,
+	phase string,
 ) {
 	if policy == nil {
 		return
@@ -286,6 +305,13 @@ func recordRecoveredToolFailure(
 			safe.EmitPanicWithMetadataContext(ctx, meta, recovered, nil)
 		}
 	}()
+	if phase == panicPhasePolicyBefore {
+		if o, ok := policyOrchestration(policy); ok {
+			defer o.releaseUnrunCall(name, call.ID, call.Input, NotRunCheckFailedRefusal)
+		}
+		policy.RecordToolResult(name, call.Input, result, false)
+		return
+	}
 	recordPolicyToolResult(ctx, policy, name, call.ID, call.Input, result, false)
 }
 

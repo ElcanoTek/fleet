@@ -1262,7 +1262,8 @@ result, `agentcore.NotRunRefusal`:
   Undoing an admission used to hand back only the `send_email` payload held
   in flight, so a call refused after admission left the record saying it
   ran. Now every refusal after admission (the run's end, the tool's argument
-  check, a failed intent write, a later gate in the chain) tells the record,
+  check, a failed intent write, a later gate in the chain, a panic in any of
+  these before the call ran) tells the record,
   by tool call id, tool and input, with the text the model reads
   (`ActionRefusalRecorder`, `releaseAdmittedToolCall`,
   `releaseGateAdmission`), and drops the waiting entry. The gate chain
@@ -1292,26 +1293,35 @@ result, `agentcore.NotRunRefusal`:
 
   A recorded call that runs is settled by its own result: the framing hands
   the result over by call id, tool and input (`recordPolicyToolResult`,
-  `handOverRecordResult`), with the policy's reading of it
+  `handOverRecordResult`, deferred so a panic in the policy's own record
+  still settles it once), with the policy's reading of it
   (`classifyActionResult`, the one `recordToolResult` accounts the call
   by). A failure, including a clean answer whose payload reports one, is
   marked failed, its record text kept (`SetApprovalRecordFailed`). An
   outcome the policy cannot read as either (a transport failure after the
   request may have gone out, a provider 5xx, a timeout marker, a contained
-  panic: `callOutcomeUnknown`) is left unrecorded (`is_err` NULL,
+  panic in the call: `callOutcomeUnknown`) is left unrecorded (`is_err` NULL,
   `SetApprovalRecordOutcomeUnknown`), its text opening "Ran without asking,
   outcome unknown", and reads as `execution_unknown`: no ✓, and not
-  "failed", since a retry could act twice.
+  "failed", since a retry could act twice. The markers are read as the send
+  guard reads them for an email tool; for any other tool, only as whole
+  words in its error (the JSON `"error"` field, or a plain-text error
+  answer). A panic in fleet's own checks before the call ran
+  (`recordRecoveredToolFailure` in the policy phase) is accounted as a
+  failure as before, and its record is told it was not run
+  (`NotRunCheckFailedRefusal`, `releaseUnrunCall`).
 
   A record row the turn's end (or a store error) left unresolved is
   declined rather than left as a pending card anyone could approve
-  (`abandonRecord`), with a text the web reads as not run rather than as a
-  person's decline. When the write that left it unresolved had in fact
-  committed, the decline finds nothing pending, and the row is rewritten as
-  refused instead (not run). The gate holds the orchestration lock while the
-  stager writes, as it does while any card is staged; each of these writes
-  is bounded at 10 seconds, so a slow database can hold the turn's other
-  gates for that long.
+  (`abandonRecord`), flagged `not_run` on reload, so every client reads it
+  as not run rather than as a person's decline. When the write that left it
+  unresolved had in fact committed, the decline finds nothing pending, and
+  the row is rewritten as refused instead (not run). The gate holds the
+  orchestration lock while the stager writes, as it does while any card is
+  staged. Each settling write is bounded at 10 seconds
+  (`recordWriteTimeout`), and `abandonRecord`'s decline and fallback share
+  one such bound, so a slow database can hold the turn's other gates for up
+  to 10 seconds after the failed write itself.
 - **Drawn as not run.** The web chat draws such a call's chip as a neutral
   chip tagged **not run** rather than in the danger colour, live and after a
   reload. The Operations Center log shows the step as **Not run**, neither

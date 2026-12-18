@@ -199,10 +199,11 @@ its call runs, so it has no result yet:
   call id from one step to the next, so a record is named by all three, by
   the gates and by the stager alike, the input being the one the model wrote
   (an Autonomous email receipt stores its arguments with `content_file`
-  inlined, but is tracked by the call's own): a result settles the record of its own
-  call and no other, even when another recorded call has the same tool and
-  input. Two records under one name are the same call repeated whole, and
-  settle oldest first.
+  inlined, but is tracked by the call's own): a result settles the record of
+  its own call and no other, even when another recorded call has the same
+  tool and input. Two records under one name are the same call repeated
+  whole, and settle oldest first. The hand-over is deferred around the
+  policy's own record, so a panic there still settles the record once.
 - For a member of `critical_tool_result_cards` whose call succeeded, the
   stager stores the card on the record row (an approved row, `is_err` false,
   with the record text) and pushes it to the open card as
@@ -224,11 +225,15 @@ its call runs, so it has no result yet:
   gone out ("Error calling <tool>: …", not "(not sent)" or "(refused by the
   server)"), a provider `status_code` of 500 or above, an unknown-outcome
   marker such as a timeout, or a contained panic (`callOutcomeUnknown`, the
-  rule the send guard uses for "may have been sent"). The stager writes
-  `SetApprovalRecordOutcomeUnknown`: `is_err` NULL, the outcome not recorded,
-  and the text's leading "Ran without asking" becomes "Ran without asking,
-  outcome unknown", the rest (why it ran without asking, the undo hint)
-  kept, since it may well have run. The prefix is what tells the row from a
+  rule the send guard uses for "may have been sent"). An email tool's markers
+  are read anywhere in its result, as the send guard reads them. Any other
+  tool's are read only as whole words in its error: the top-level `"error"`
+  field of a JSON answer, or a plain-text error answer, so an argument error
+  naming `timeout_seconds` is a failure, not an unknown outcome. The stager
+  writes `SetApprovalRecordOutcomeUnknown`: `is_err` NULL, the outcome not
+  recorded, and the text's leading "Ran without asking" becomes "Ran without
+  asking, outcome unknown", the rest (why it ran without asking, the undo
+  hint) kept, since it may well have run. The prefix is what tells the row from a
   record written before `is_err` existed, which reloads as a success. The
   row's outcome flags say `execution_unknown`, the open card is told
   (`tool.action_record_settled {approval_id, tool, execution_unknown,
@@ -249,7 +254,10 @@ example) under **Details**.
 
 A recorded call can also be refused after its record was written and before
 it runs: its run ended first, its own argument check refused it, the turn
-journal could not record its intent, or a later gate refused it. It never
+journal could not record its intent, a later gate refused it, or one of
+fleet's own checks of it panicked (`NotRunCheckFailedRefusal`: the model
+reads the contained panic, and the record says the call was not run, not
+that its outcome is unknown). It never
 returns a result, so no card is coming. The gates tell the stager instead
 (`agentcore.ActionRefusalRecorder.RecordActionRefused`, by call id, tool and
 input), for every record (notify-mode and Autonomous receipts, result-card
@@ -263,15 +271,16 @@ tags a row `recorded` by either prefix (`isNotifyRecordResult`), not as a
 person's decision (a display marker, not proof: docs/APPROVAL-CARDS.md). The
 stager pushes `tool.action_record_settled {approval_id, tool, result_text,
 is_err, not_run?}` under the same `approval_cards` capability. The card keeps
-its record chrome (📓, muted) and says "{action} · not run" (or **Not sent**
-for an email) when the run's end refused it, and "{action} · failed"
-otherwise; a reload reads the same from the row's outcome flags (`not_run`
-when its result is exactly the refused-record prefix and the not-run text).
-Writing the outcome card of a call that did run is also done on a context
-the turn's end does not cancel, so a call that was running when its turn was
-stopped still gets its card. These writes are bounded at 10 seconds each
-(`recordWriteTimeout`), which is how long a slow database can hold a stopped
-turn's end per record.
+its record's 📓. It says "{action} · not run" (or **Not sent** for an email),
+muted, when the call was not run (the run's end, or a panic in fleet's
+checks), and "{action} · failed", with the danger border, for any other
+refusal; a reload reads the same from the row's outcome flags (`not_run`
+when its result is exactly the refused-record prefix and one of fleet's
+not-run texts). Writing the outcome card of a call that did run is also done
+on a context the turn's end does not cancel, so a call that was running when
+its turn was stopped still gets its card. Each settling write is bounded at
+10 seconds (`recordWriteTimeout`), which is how long a slow database can hold
+a stopped turn's end per record.
 
 A record whose row was created but could not be resolved as the record (the
 turn ended between the two writes, or the store failed) is not left as a
@@ -279,16 +288,22 @@ pending card someone could approve: the stager declines it, on the same
 context, with "Not run without asking: its record could not be written."
 (`abandonRecord`). The call does not run from it; it is answered as not run,
 or stages the card it must ask with. A reload tags that declined row
-`recorded`, and the web reads its exact text as not run: "{action} · not
-run" (**Not sent**, **Command not run**), never a person's "cancelled" or
-"declined". A write can also fail after it committed (the turn's end cancels
-it while its commit is answered): the decline then finds nothing pending, and
-the row, approved and saying it ran, is rewritten like a refused record, with
-the not-run text when the turn has ended and "Not run: its record could not
-be written." while it still runs, both flagged `not_run`. The gate that
-recorded the call holds the turn's orchestration lock while these writes run
-(as it does while any card is staged), so a slow database holds the turn's
-other gates for up to their two bounds.
+`recorded` and flags it `not_run` (the one declined row with an outcome
+flag), so the web, an API client and the terminal read it as not run:
+"{action} · not run" (**Not sent**, **Command not run**), never a person's
+"cancelled" or "declined". The web also matches the exact text, for a
+payload without the flag; `testdata/contracts/approval-record-outcomes.json`
+pins every record outcome the reload reports to the web's reading of it
+(`TestApprovalRecordOutcomesContract` and its web twin). A write can also
+fail after it committed (the turn's end cancels it while its commit is
+answered): the decline then finds nothing pending, and the row, approved and
+saying it ran, is rewritten like a refused record, with the not-run text
+when the turn has ended and "Not run: its record could not be written."
+while it still runs, both flagged `not_run`. The decline and that rewrite
+share one 10-second bound. The gate that recorded the call holds the turn's
+orchestration lock while these writes run (as it does while any card is
+staged), so a slow database holds the turn's other gates for up to that
+bound, after the failed write's own time.
 
 ### The completed card (web: `ApprovalResultCard.tsx`)
 
