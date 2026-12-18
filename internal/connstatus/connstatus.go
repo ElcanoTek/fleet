@@ -15,7 +15,8 @@
 // sign), and on Detailf used other than as a direct call. The store writes
 // a reason into the column in one statement, which takes a Detail, and
 // TestConnectionStatusDetailWrites (scripts) fails on any other statement or
-// migration that writes it. docs/LOCALIZATION.md.
+// migration that names the column, except to set it to the empty string or
+// in a reviewed read. docs/LOCALIZATION.md.
 package connstatus
 
 import "fmt"

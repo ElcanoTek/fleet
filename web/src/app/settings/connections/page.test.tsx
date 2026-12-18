@@ -1532,7 +1532,7 @@ describe("a seat's status detail", () => {
         "la autorización ha caducado; hay que restablecer la conexión",
         "el servidor de autorización ya no reconoce este cliente; hay que restablecer la conexión",
         "este cliente no tiene permiso para renovar el acceso; hay que restablecer la conexión",
-        "el inicio de sesión ha caducado y el servidor de autorización no emitió ningún token de actualización; restablece la conexión para usarla",
+        "la sesión ha caducado y el servidor de autorización no ha emitido ningún token de actualización; restablece la conexión para usarla",
         "el servidor rechazó la credencial guardada (HTTP 401); restablece la conexión o actualiza la clave para usarla",
       ],
     ],

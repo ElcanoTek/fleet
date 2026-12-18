@@ -6604,7 +6604,7 @@
   "the email provider returned status {0}": "el proveedor de correo devolvió el estado {0}",
   "the input could not be withdrawn from the queue": "No se pudo retirar la entrada de la cola",
   "the key sent in {0}": "la clave enviada en {0}",
-  "the login expired and the authorization server issued no refresh token — reconnect to use": "el inicio de sesión ha caducado y el servidor de autorización no emitió ningún token de actualización; restablece la conexión para usarla",
+  "the login expired and the authorization server issued no refresh token — reconnect to use": "la sesión ha caducado y el servidor de autorización no ha emitido ningún token de actualización; restablece la conexión para usarla",
   "the message could not be queued behind the running turn; send it again": "No se pudo poner el mensaje en cola tras el turno en ejecución; envíalo de nuevo",
   "the message could not be recorded against its turn; send it again": "No se pudo registrar el mensaje en su turno; envíalo de nuevo",
   "the message is empty": "el mensaje está vacío",

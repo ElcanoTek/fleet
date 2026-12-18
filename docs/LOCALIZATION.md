@@ -547,15 +547,15 @@ than `%d` (a number; `%%` for a percent sign), since a name or an error's
 text would show untranslated inside the sentence, and on `Detailf` used
 other than as a direct call. The store writes a reason into the column in
 one statement, `setRemoteMCPStatus`, which binds the `Detail` it takes.
-`TestConnectionStatusDetailWrites` fails on any other Go string or
-migration (outside the frozen `sql/legacy`) that writes the column, except
-to set it to `''`: reads (`WHERE status_detail = …`) and clean-ups
-(`SET status_detail = ''`) pass, and a new row takes the column's default,
-the empty string. A row keeps the English it was written in,
-and the inventory holds only the words the code writes now, so a row
-written before a reason's words change shows the old words in English
-until the connection is signed in again: change one only with that in
-mind.
+`TestConnectionStatusDetailWrites` fails on any other mention of the column
+in a Go string or a migration (outside tests and the frozen `sql/legacy`)
+unless it sets the column to `''` or is a read listed in its
+`statusDetailReads`; a new read is added there once reviewed. A new row
+takes the column's default, the empty string. A row keeps the English it
+was written in, and the inventory holds only the words the code writes
+now, so a row written before a reason's words change shows the old words
+in English until the connection is signed in again: change one only with
+that in mind.
 That list is where the line is drawn: log lines, CLI output and API-only
 validation no form sends (task loop and worktree settings, retry policies)
 stay English, and so does text recorded

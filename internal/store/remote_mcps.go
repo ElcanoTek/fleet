@@ -590,10 +590,10 @@ func (s *Store) SetRemoteMCPStatus(ctx context.Context, userEmail, id, status st
 // remote_mcp_servers.status_detail, on the pool or in a transaction. It
 // takes a connstatus.Detail, never a plain string, so each reason a row
 // records is one the browser's message inventory holds and Settings →
-// Connections shows in the interface language. Every other statement only
-// reads the column or sets it to the empty string, and a new row takes the
-// column's default (the empty string): TestConnectionStatusDetailWrites
-// (scripts) fails on one that writes it any other way.
+// Connections shows in the interface language. Every other statement sets
+// the column to the empty string or is a reviewed read, and a new row takes
+// the column's default (the empty string): TestConnectionStatusDetailWrites
+// (scripts) fails on any other mention of it.
 func setRemoteMCPStatus(ctx context.Context, db execer, userEmail, id, status string, detail connstatus.Detail, now int64) (sql.Result, error) {
 	return db.ExecContext(ctx,
 		`UPDATE remote_mcp_servers SET status = $3, status_detail = $4, updated_at = $5 WHERE user_email = $1 AND id = $2`,
