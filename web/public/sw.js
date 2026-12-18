@@ -21,7 +21,7 @@ self.addEventListener("activate", (event) => {
 // notifications received after every tab has closed. No API response is cached.
 const LANGUAGE_CACHE = "fleet-display-language";
 const LANGUAGE_URL = "/__fleet_display_language";
-const supportedLanguage = (value) => ["en", "es", "pt", "de", "fr", "it", "hi", "bn", "uk"].includes(value) ? value : null;
+const supportedLanguage = (value) => ["en", "es", "pt", "de", "fr", "it", "hi", "bn", "uk", "zh", "ja", "ko"].includes(value) ? value : null;
 let displayLanguage;
 self.addEventListener("message", (event) => {
   if (event.origin !== self.location.origin) return;
@@ -145,6 +145,42 @@ const notificationPrefixes = {
     "✗ Not applied: ": "✗ Не застосовано: ",
     "✓ Done: ": "✓ Готово: ",
     "⏸ Waiting for you: the chat did not continue on its own": "⏸ Очікування на вас: чат не продовжився автоматично",
+  },
+  zh: {
+    "✓ Task complete: ": "✓ 任务已完成：",
+    "✗ Task failed: ": "✗ 任务失败：",
+    "⚠ Blocked: ": "⚠ 已阻塞：",
+    "⚠ Budget alert: ": "⚠ 预算提醒：",
+    "✎ Progress note: ": "✎ 进度说明：",
+    "⏸ Waiting for your answer: ": "⏸ 等待您的回复：",
+    "⚠ Approval needed: ": "⚠ 需要审批：",
+    "✗ Not applied: ": "✗ 未应用：",
+    "✓ Done: ": "✓ 完成：",
+    "⏸ Waiting for you: the chat did not continue on its own": "⏸ 等待您操作：对话未能自动继续",
+  },
+  ja: {
+    "✓ Task complete: ": "✓ タスク完了：",
+    "✗ Task failed: ": "✗ タスク失敗：",
+    "⚠ Blocked: ": "⚠ ブロック中：",
+    "⚠ Budget alert: ": "⚠ 予算アラート：",
+    "✎ Progress note: ": "✎ 進捗メモ：",
+    "⏸ Waiting for your answer: ": "⏸ 回答をお待ちしています：",
+    "⚠ Approval needed: ": "⚠ 承認が必要です：",
+    "✗ Not applied: ": "✗ 未適用：",
+    "✓ Done: ": "✓ 完了：",
+    "⏸ Waiting for you: the chat did not continue on its own": "⏸ 応答待ち：チャットが自動で続行されませんでした",
+  },
+  ko: {
+    "✓ Task complete: ": "✓ 작업 완료: ",
+    "✗ Task failed: ": "✗ 작업 실패: ",
+    "⚠ Blocked: ": "⚠ 차단됨: ",
+    "⚠ Budget alert: ": "⚠ 예산 알림: ",
+    "✎ Progress note: ": "✎ 진행 메모: ",
+    "⏸ Waiting for your answer: ": "⏸ 답변을 기다리는 중: ",
+    "⚠ Approval needed: ": "⚠ 승인 필요: ",
+    "✗ Not applied: ": "✗ 적용되지 않음: ",
+    "✓ Done: ": "✓ 완료: ",
+    "⏸ Waiting for you: the chat did not continue on its own": "⏸ 응답 대기 중: 채팅이 자동으로 계속되지 않았습니다",
   },
 };
 

@@ -7,6 +7,9 @@ import itCatalog from "./it.json";
 import hi from "./hi.json";
 import bn from "./bn.json";
 import uk from "./uk.json";
+import zh from "./zh.json";
+import ja from "./ja.json";
+import ko from "./ko.json";
 import { detectLanguage, LANGUAGE_KEY, languageURL, rememberLanguage, supportedLanguage, translate } from ".";
 
 afterEach(() => {
@@ -27,7 +30,10 @@ describe("language selection", () => {
     expect(supportedLanguage("hi-IN")).toBe("hi");
     expect(supportedLanguage("bn-BD")).toBe("bn");
     expect(supportedLanguage("uk-UA")).toBe("uk");
-    expect(supportedLanguage("ja")).toBeNull();
+    expect(supportedLanguage("zh-CN")).toBe("zh");
+    expect(supportedLanguage("ja-JP")).toBe("ja");
+    expect(supportedLanguage("ko-KR")).toBe("ko");
+    expect(supportedLanguage("sv")).toBeNull();
     expect(supportedLanguage(null)).toBeNull();
   });
 
@@ -70,7 +76,7 @@ describe("translations", () => {
   });
 
   it("has matching catalogs with every interpolation preserved", () => {
-    const allCatalogs = [es, pt, de, fr, itCatalog, hi, bn, uk];
+    const allCatalogs = [es, pt, de, fr, itCatalog, hi, bn, uk, zh, ja, ko];
     const baseKeys = Object.keys(es).sort();
     for (const catalog of allCatalogs.slice(1)) {
       expect(Object.keys(catalog).sort()).toEqual(baseKeys);
