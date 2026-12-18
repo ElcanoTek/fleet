@@ -7557,5 +7557,8 @@
   "View your team roster, teammates, and team details.": "Consulta los miembros de tu equipo y sus detalles.",
   "Workspace default sidebar": "Barra lateral predeterminada del espacio de trabajo",
   "Template rendering failed. Check the variable names and syntax.": "Error al procesar la plantilla. Comprueba los nombres de variables y la sintaxis.",
-  "The target MCP tool returned an error. Check the server logs for details.": "La herramienta MCP de destino devolvió un error. Revisa los registros del servidor para ver los detalles."
+  "The target MCP tool returned an error. Check the server logs for details.": "La herramienta MCP de destino devolvió un error. Revisa los registros del servidor para ver los detalles.",
+  "Env gate (save to check)": "Compuerta de entorno (guarda para comprobar)",
+  "approval alert preferences unavailable": "preferencias de alertas de aprobación no disponibles",
+  "approval alert settings unavailable": "configuración de alertas de aprobación no disponible"
 }

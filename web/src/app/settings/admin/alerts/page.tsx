@@ -56,7 +56,11 @@ type DraftRuleItem = {
   id: string;
   rule: ApprovalAlertRule;
   argRows: ArgRow[];
+  savedEnvKey?: string;
+  savedEnvOk?: boolean;
 };
+
+type EnvGateState = "clear" | "blocked" | "pending";
 
 let nextClientId = 1;
 function makeClientId(prefix: string): string {
@@ -80,12 +84,19 @@ function argRowsToRecord(rows: ArgRow[]): Record<string, unknown> {
   return out;
 }
 
-function wrapRules(rules: ApprovalAlertRule[]): DraftRuleItem[] {
-  return cloneRules(rules).map((rule) => ({
-    id: makeClientId("rule"),
-    rule,
-    argRows: toArgRows(rule.args),
-  }));
+function wrapRules(rules: ApprovalAlertRule[], envGates?: Record<string, boolean>): DraftRuleItem[] {
+  return cloneRules(rules).map((rule) => {
+    const envs = rule.enabled_env ?? [];
+    const savedEnvKey = envs.join(",");
+    const savedEnvOk = envs.length === 0 ? true : envGates?.[rule.name];
+    return {
+      id: makeClientId("rule"),
+      rule,
+      argRows: toArgRows(rule.args),
+      savedEnvKey,
+      savedEnvOk,
+    };
+  });
 }
 
 function parseEnvGateText(raw: string): string[] {
@@ -141,6 +152,7 @@ function ApprovalAlertsAdmin() {
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [rawArgsMode, setRawArgsMode] = useState<Record<string, boolean>>({});
   const [envGateDrafts, setEnvGateDrafts] = useState<Record<string, string>>({});
+  const [numDrafts, setNumDrafts] = useState<Record<string, string>>({});
   const [jsonDrafts, setJsonDrafts] = useState<Record<string, string>>({});
   const [jsonErrors, setJsonErrors] = useState<Record<string, string>>({});
   const [testResults, setTestResults] = useState<Record<string, ApprovalAlertTestResult>>({});
@@ -155,10 +167,11 @@ function ApprovalAlertsAdmin() {
 
   const applyPayload = (data: ApprovalAlertsPayload) => {
     setPayload(data);
-    setDraft(wrapRules(data.rules ?? []));
+    setDraft(wrapRules(data.rules ?? [], data.env_gates));
     setExpanded({});
     setRawArgsMode({});
     setEnvGateDrafts({});
+    setNumDrafts({});
     setJsonDrafts({});
     setJsonErrors({});
     setTestResults({});
@@ -268,6 +281,12 @@ function ApprovalAlertsAdmin() {
 
   const changeArgKind = (ruleId: string, argId: string, kind: ArgValueKind) => {
     const fieldKey = `${ruleId}:${argId}`;
+    setNumDrafts((prev) => {
+      if (!(fieldKey in prev)) return prev;
+      const next = { ...prev };
+      delete next[fieldKey];
+      return next;
+    });
     setJsonDrafts((prev) => {
       if (!(fieldKey in prev)) return prev;
       const next = { ...prev };
@@ -296,6 +315,11 @@ function ApprovalAlertsAdmin() {
         };
       }),
     );
+    setNumDrafts((prev) => {
+      const next = { ...prev };
+      delete next[fieldKey];
+      return next;
+    });
     setJsonDrafts((prev) => {
       const next = { ...prev };
       delete next[fieldKey];
@@ -406,6 +430,13 @@ function ApprovalAlertsAdmin() {
       return next;
     });
     const prefix = `${ruleId}:`;
+    setNumDrafts((prev) => {
+      const next: Record<string, string> = {};
+      for (const [k, v] of Object.entries(prev)) {
+        if (!k.startsWith(prefix)) next[k] = v;
+      }
+      return next;
+    });
     setJsonDrafts((prev) => {
       const next: Record<string, string> = {};
       for (const [k, v] of Object.entries(prev)) {
@@ -632,6 +663,15 @@ function ApprovalAlertsAdmin() {
                   envGateDrafts[item.id] !== undefined
                     ? parseEnvGateText(envGateDrafts[item.id])
                     : (item.rule.enabled_env ?? []);
+                const currentEnvKey = effectiveEnvList.join(",");
+                const envGateState: EnvGateState =
+                  effectiveEnvList.length === 0
+                    ? "clear"
+                    : item.savedEnvKey === currentEnvKey && item.savedEnvOk !== undefined
+                      ? item.savedEnvOk
+                        ? "clear"
+                        : "blocked"
+                      : "pending";
                 return (
                   <RuleCard
                     key={item.id}
@@ -643,15 +683,12 @@ function ApprovalAlertsAdmin() {
                     testResult={testResults[item.id]}
                     envGateDraft={envGateDrafts[item.id]}
                     effectiveEnvList={effectiveEnvList}
-                    envGateSatisfied={
-                      effectiveEnvList.length === 0
-                        ? true
-                        : (payload.env_gates?.[item.rule.name] ?? false)
-                    }
+                    envGateState={envGateState}
                     expanded={Boolean(expanded[item.id])}
                     rawArgs={Boolean(rawArgsMode[item.id])}
                     availableServers={payload.available_servers ?? []}
                     selectedServerMeta={serversByName.get(item.rule.server.trim())}
+                    numDrafts={numDrafts}
                     jsonDrafts={jsonDrafts}
                     jsonErrors={jsonErrors}
                     copiedVar={copiedVar}
@@ -676,6 +713,29 @@ function ApprovalAlertsAdmin() {
                     onChangeArgKind={(argId, kind) => changeArgKind(item.id, argId, kind)}
                     onRemoveArgRow={(argId) => removeArgRow(item.id, argId)}
                     onAddArg={() => addArgRow(item.id)}
+                    onNumDraft={(argId, raw, commit) => {
+                      const fieldKey = `${item.id}:${argId}`;
+                      if (commit) {
+                        setNumDrafts((prev) => {
+                          const next = { ...prev };
+                          delete next[fieldKey];
+                          return next;
+                        });
+                        const parsed = Number(raw.trim());
+                        if (raw.trim() !== "" && Number.isFinite(parsed)) {
+                          updateArgRow(item.id, argId, { value: parsed });
+                        }
+                        return;
+                      }
+                      setNumDrafts((prev) => ({ ...prev, [fieldKey]: raw }));
+                      const trimmed = raw.trim();
+                      if (trimmed !== "" && trimmed !== "-" && !trimmed.endsWith(".")) {
+                        const parsed = Number(trimmed);
+                        if (Number.isFinite(parsed)) {
+                          updateArgRow(item.id, argId, { value: parsed });
+                        }
+                      }
+                    }}
                     onJsonDraft={(argId, raw, parsedOk, parsedVal) => {
                       const fieldKey = `${item.id}:${argId}`;
                       setJsonDrafts((prev) => ({ ...prev, [fieldKey]: raw }));
@@ -718,11 +778,12 @@ function RuleCard({
   testResult,
   envGateDraft,
   effectiveEnvList,
-  envGateSatisfied,
+  envGateState,
   expanded,
   rawArgs,
   availableServers,
   selectedServerMeta,
+  numDrafts,
   jsonDrafts,
   jsonErrors,
   copiedVar,
@@ -736,6 +797,7 @@ function RuleCard({
   onChangeArgKind,
   onRemoveArgRow,
   onAddArg,
+  onNumDraft,
   onJsonDraft,
   onMove,
   onDuplicate,
@@ -751,11 +813,12 @@ function RuleCard({
   testResult?: ApprovalAlertTestResult;
   envGateDraft?: string;
   effectiveEnvList: string[];
-  envGateSatisfied: boolean;
+  envGateState: EnvGateState;
   expanded: boolean;
   rawArgs: boolean;
   availableServers: AvailableAlertServer[];
   selectedServerMeta?: AvailableAlertServer;
+  numDrafts: Record<string, string>;
   jsonDrafts: Record<string, string>;
   jsonErrors: Record<string, string>;
   copiedVar: string | null;
@@ -769,6 +832,7 @@ function RuleCard({
   onChangeArgKind: (argId: string, kind: ArgValueKind) => void;
   onRemoveArgRow: (argId: string) => void;
   onAddArg: () => void;
+  onNumDraft: (argId: string, raw: string, commit: boolean) => void;
   onJsonDraft: (argId: string, raw: string, parsedOk: boolean, parsedVal?: unknown) => void;
   onMove: (delta: -1 | 1) => void;
   onDuplicate: () => void;
@@ -782,7 +846,8 @@ function RuleCard({
   const audience = effectiveAudience(rule);
   const source = effectiveSource(rule);
   const cooldown = effectiveCooldown(rule);
-  const envBlocked = enabled && effectiveEnvList.length > 0 && !envGateSatisfied;
+  const envBlocked = enabled && envGateState === "blocked";
+  const envPending = enabled && envGateState === "pending";
   const structuredKind = hasStructuredEditor(rule.tool);
   const showStructured = structuredKind !== null && !rawArgs;
   const serverListId = `${uid}-servers`;
@@ -821,6 +886,8 @@ function RuleCard({
             <ConnBadge variant="neutral">{tr("Disabled\u0004alert rule")}</ConnBadge>
           ) : envBlocked ? (
             <ConnBadge variant="warn">{tr("Env gate blocked")}</ConnBadge>
+          ) : envPending ? (
+            <ConnBadge variant="neutral">{tr("Env gate (save to check)")}</ConnBadge>
           ) : (
             <ConnBadge variant="success">{tr("Active\u0004alert rule")}</ConnBadge>
           )}
@@ -1310,13 +1377,12 @@ function RuleCard({
                         ) : kind === "number" ? (
                           <Input
                             aria-label={tr("Argument value")}
-                            type="number"
-                            value={String(row.value)}
+                            type="text"
+                            inputMode="decimal"
+                            value={numDrafts[fieldKey] ?? String(row.value)}
                             readOnly={busy}
-                            onChange={(e) => {
-                              const n = Number(e.target.value);
-                              onUpdateArgRow(row.id, { value: Number.isFinite(n) ? n : 0 });
-                            }}
+                            onChange={(e) => onNumDraft(row.id, e.target.value, false)}
+                            onBlur={(e) => onNumDraft(row.id, e.target.value, true)}
                           />
                         ) : kind === "json" ? (
                           <div>
