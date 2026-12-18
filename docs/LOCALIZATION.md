@@ -210,10 +210,11 @@ never-one comment naming the branch that leaves out 1 (`if (files === 1)
 return …;` then `// never-one: {0} is the files' count; one file returns
 above.` over `tCount(folders, "{0} files in 1 folder", "{0} files in {1}
 folders", [files, folders])`), or it splits into labels joined with
-`" · "`. A choice `tCount` cannot make keeps its own comparison with a short
-comment saying why: a zero form ("within a day"), a one-form that is another
-sentence (it names the one thing), or a pair whose one-form numbers its
-placeholders apart. A list fills a plural message ("At minutes {0} of every
+`" · "`. A one-form numbers its placeholders as its other-form does and
+leaves out the ones it does not show (`"1 result for “{1}”"` beside `"{0}
+results for “{1}”"`). A choice `tCount` cannot make keeps its own
+comparison with a short comment saying why: a zero form ("within a day"),
+or a one-form that is another sentence (it names the one thing). A list fills a plural message ("At minutes {0} of every
 hour", "on the {0} of each month"), and one o'clock takes the singular
 article ("a la 01:30", "à 01:30"), so a time after "at" has a message for
 hour 1 (a clock, not a count, so not `tCount`), and each time in a list
@@ -227,8 +228,11 @@ through formatters and the variable it was set from), so `n === 1 ? t("1
 file") : t("{0} files", [n])` by hand fails too; on a one-form that does not
 match its other-form (the same message, one that still puts n's placeholder
 before the plural noun, or one that fills a placeholder the other-form does
-not have); on a `tCount` whose messages are not string literals, and on
-`countForm` outside `lib/i18n`; on a count's label filling a placeholder
+not have); on a `tCount` whose messages are not string literals; outside
+`lib/i18n`, on `countForm` imported or called, on `tCount` or `richCount`
+imported under another name, and on either called through a namespace
+(`i18n.tCount(…)`), since the check knows a count's call by its name; on a
+count's label filling a placeholder
 that has words beside it; and on any message, catalog entry or translation
 that hedges a plural (`task(s)`, `tarea(s)`, `cartão(ões)`, `vez/veces`),
 whether or not it holds its count: a message that names one thing or

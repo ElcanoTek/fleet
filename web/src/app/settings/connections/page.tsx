@@ -3252,13 +3252,7 @@ function ConnectionsPageInner() {
                   <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                     <p role="status" className="m-0 text-[0.75rem] text-[var(--color-text-muted)]">
                       {activeCategoryFilter
-                        // The one-form numbers its placeholders apart ({0}
-                        // is the category there), so this pair keeps its own
-                        // comparison.
-                        ? dirHits.length === 1
-                          ? tr("1 connector matches in {0}", [categoryLabel(activeCategoryFilter)])
-                          // never-one: one connector reads "1 connector matches" above.
-                          : tr("{0} connectors match in {1}", [dirHits.length, categoryLabel(activeCategoryFilter)])
+                        ? tCount(dirHits.length, "1 connector matches in {1}", "{0} connectors match in {1}", [dirHits.length, categoryLabel(activeCategoryFilter)])
                         : tCount(dirHits.length, "1 connector matches", "{0} connectors match")}
                     </p>
                     {activeCategoryFilter ? (

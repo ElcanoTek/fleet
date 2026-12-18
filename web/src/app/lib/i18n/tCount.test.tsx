@@ -55,6 +55,52 @@ describe("tCount", () => {
   });
 });
 
+// Six one-forms numbered their placeholders apart from their other-forms
+// ("1 result for “{0}”" beside "{0} results for “{1}”"), so their sites
+// chose by hand. Renumbered to the other-form's placeholders, they go
+// through tCount with the same values, and read exactly as before.
+describe("tCount with a one-form renumbered to its other-form", () => {
+  const pairs: [string, string, string, Record<"en" | "es" | "pt", [string, string]>][] = [
+    ["1 result for “{1}”", "{0} results for “{1}”", "pacing", {
+      en: ["1 result for “pacing”", "2 results for “pacing”"],
+      es: ["1 resultado para «pacing»", "2 resultados para «pacing»"],
+      pt: ["1 resultado para «pacing»", "2 resultados para «pacing»"],
+    }],
+    ["a one-shot timer in 1 second (title \"{1}\")", "a one-shot timer in {0} seconds (title \"{1}\")", "Check", {
+      en: ["a one-shot timer in 1 second (title \"Check\")", "a one-shot timer in 2 seconds (title \"Check\")"],
+      es: ["un temporizador de una sola ejecución en 1 segundo (título «Check»)", "un temporizador de una sola ejecución en 2 segundos (título «Check»)"],
+      pt: ["um temporizador de execução única daqui a 1 segundo (título «Check»)", "um temporizador de execução única daqui a 2 segundos (título «Check»)"],
+    }],
+    ["1 seat · {1}% adoption", "{0} seats · {1}% adoption", "50", {
+      en: ["1 seat · 50% adoption", "2 seats · 50% adoption"],
+      es: ["1 plaza · 50 % de adopción", "2 plazas · 50 % de adopción"],
+      pt: ["1 lugar · 50% de adoção", "2 lugares · 50% de adoção"],
+    }],
+    ["1 card waiting {1}", "{0} cards waiting {1}", "2h", {
+      en: ["1 card waiting 2h", "2 cards waiting 2h"],
+      es: ["1 tarjeta en espera 2h", "2 tarjetas en espera 2h"],
+      pt: ["1 cartão aguardando 2h", "2 cartões aguardando 2h"],
+    }],
+    ["1 chat · active {1}", "{0} chats · active {1}", "5m ago", {
+      en: ["1 chat · active 5m ago", "2 chats · active 5m ago"],
+      es: ["1 chat · activo 5m ago", "2 chats · activo 5m ago"],
+      pt: ["1 chat · ativo 5m ago", "2 chats · ativo 5m ago"],
+    }],
+    ["1 connector matches in {1}", "{0} connectors match in {1}", "SSPs", {
+      en: ["1 connector matches in SSPs", "2 connectors match in SSPs"],
+      es: ["1 conector coincide en SSPs", "2 conectores coinciden en SSPs"],
+      pt: ["1 conector corresponde em SSPs", "2 conectores correspondem em SSPs"],
+    }],
+  ];
+
+  it.each(["en", "es", "pt"] as const)("reads as the hand-chosen pair did, at 1 and 2 (%s)", async (lang) => {
+    const { tCount } = await i18n(lang);
+    for (const [one, other, value, want] of pairs) {
+      expect([1, 2].map((n) => tCount(n, one, other, [n, value]))).toEqual(want[lang]);
+    }
+  });
+});
+
 describe("richCount", () => {
   it.each([
     ["en", "1 of these is shared with Elcano", "2 of these are shared with Elcano"],

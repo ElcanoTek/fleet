@@ -247,12 +247,7 @@ export function attentionLabel(chat: AdminChat, nowSec: number): string[] {
       const waited = chat.waiting_since ? formatSpan(nowSec - chat.waiting_since) : "";
       out.push(
         waited
-          // The waited pair numbers its placeholders apart ({0} is the wait
-          // in the one-form), so it keeps its own comparison.
-          ? chat.pending_approvals === 1
-            ? tr("1 card waiting {0}", [waited])
-            // never-one: one card reads "1 card waiting" above.
-            : tr("{0} cards waiting {1}", [chat.pending_approvals, waited])
+          ? tCount(chat.pending_approvals, "1 card waiting {1}", "{0} cards waiting {1}", [chat.pending_approvals, waited])
           : tCount(chat.pending_approvals, "1 card waiting", "{0} cards waiting"),
       );
     } else if (reason === "turn_failed") {

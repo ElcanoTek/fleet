@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   bulkScope,
   connectorStatus,
@@ -125,6 +125,36 @@ describe("library helpers", () => {
     expect(libraryBulkScope(10, { filtered: false })).toBe("Applies to 10 connections");
     expect(libraryBulkScope(5, { filtered: false, categoryName: "SSPs" })).toBe("Applies to 5 connections in SSPs");
     expect(libraryBulkScope(1, { filtered: true, categoryName: "SSPs" })).toBe("Applies to 1 connection shown");
+  });
+
+  // Each scope is one message per count, so the noun and the participle
+  // agree with it in Spanish and Portuguese (FU-60: the shown line was
+  // "que se muestran" and a masculine "apresentados" around a count label).
+  describe("in Spanish and Portuguese", () => {
+    afterEach(() => {
+      window.history.replaceState(null, "", "/");
+      vi.resetModules();
+    });
+
+    it.each([
+      ["es", [
+        "Se aplica a 1 conexión mostrada", "Se aplica a 2 conexiones mostradas",
+        "Se aplica a 1 conexión en SSP", "Se aplica a 2 conexiones en SSP",
+        "Se aplica a 1 conexión", "Se aplica a 2 conexiones",
+      ]],
+      ["pt", [
+        "Aplica-se a 1 ligação apresentada", "Aplica-se a 2 ligações apresentadas",
+        "Aplica-se a 1 ligação em SSP", "Aplica-se a 2 ligações em SSP",
+        "Aplica-se a 1 ligação", "Aplica-se a 2 ligações",
+      ]],
+    ])("agrees with 1 and 2 in each scope (%s)", async (lang, want) => {
+      window.history.replaceState(null, "", `/?lang=${lang}`);
+      vi.resetModules();
+      const { libraryBulkScope: scope } = await import("./toolsPicker");
+      expect([1, 2].map((n) => scope(n, { filtered: true, categoryName: "SSP" }))).toEqual(want.slice(0, 2));
+      expect([1, 2].map((n) => scope(n, { filtered: false, categoryName: "SSP" }))).toEqual(want.slice(2, 4));
+      expect([1, 2].map((n) => scope(n, { filtered: false }))).toEqual(want.slice(4, 6));
+    });
   });
 
   it("forces Misc Tools last and falls back when no list came", () => {

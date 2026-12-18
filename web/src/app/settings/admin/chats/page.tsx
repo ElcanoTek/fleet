@@ -342,12 +342,7 @@ function PeopleList({
                 <span className="flex flex-wrap items-center gap-1.5">
                   <span className="text-[0.75rem] text-[var(--color-text-muted)]">
                     {filter === "all"
-                      // The one-form numbers its placeholders apart ({0} is
-                      // the time there), so this pair keeps its own comparison.
-                      ? p.chats === 1
-                        ? tr("1 chat · active {0}", [formatAgo(p.last_active)])
-                        // never-one: one chat reads "1 chat" above.
-                        : tr("{0} chats · active {1}", [p.chats, formatAgo(p.last_active)])
+                      ? tCount(p.chats, "1 chat · active {1}", "{0} chats · active {1}", [p.chats, formatAgo(p.last_active)])
                       : tCount(p.chats, "{0} of 1 chat · active {2}", "{0} of {1} chats · active {2}", [shown, p.chats, formatAgo(p.last_active)])}
                   </span>
                   {p.attention > 0 ? <ConnBadge variant="warn">{tCount(p.attention, "1 needs attention", "{0} need attention")}</ConnBadge> : null}

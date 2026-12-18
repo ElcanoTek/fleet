@@ -427,7 +427,10 @@ const allButLast = (node) => ts.isCallExpression(node) && ts.isPropertyAccessExp
 //    it says "1 …"), or one with a placeholder the other-form does not
 //    have (both are filled from the same values);
 //  - a tCount or richCount whose messages are not string literals at the
-//    call, or a countForm call outside lib/i18n: the check reads neither;
+//    call, and outside lib/i18n countForm imported or called, tCount or
+//    richCount imported under another name, or either called through a
+//    namespace (i18n.tCount): the check knows a count's call by its name,
+//    so it reads none of these;
 //  - a counted label ("{0} chats", from tCount or richCount) filling a
 //    placeholder that has words beside it: the phrase is a label, so it
 //    goes between separators (" · ", brackets, ", ", ": ") or alone, never
@@ -1136,9 +1139,27 @@ for (const file of files) {
         }
       }
     }
-    if (ts.isCallExpression(node) && node.expression.getText(sourceFile) === "countForm" &&
-      !path.relative(root, file).split(path.sep).join("/").startsWith("src/app/lib/i18n/")) {
-      untranslated(node, "countForm() hides a count's two messages from this check; call tCount (lib/i18n) or richCount (lib/i18n/rich) with both messages");
+    // The check knows a count's call by its name, so outside lib/i18n the
+    // helpers are imported and called by their own names: countForm not at
+    // all, tCount and richCount neither renamed nor through a namespace.
+    if (!path.relative(root, file).split(path.sep).join("/").startsWith("src/app/lib/i18n/")) {
+      const COUNT_FORM = "countForm() hides a count's two messages from this check; call tCount (lib/i18n) or richCount (lib/i18n/rich) with both messages";
+      const helper = (name) => (name === "richCount" ? "lib/i18n/rich" : "lib/i18n");
+      if (ts.isImportSpecifier(node)) {
+        const imported = (node.propertyName ?? node.name).text;
+        if (imported === "countForm") untranslated(node, `imports countForm: ${COUNT_FORM}`);
+        else if (COUNT_CALL.test(imported) && node.name.text !== imported) {
+          untranslated(node, `imports ${imported} as ${node.name.text}; this check reads a count's two messages only in a call named ${imported}, so import it by that name from ${helper(imported)}`);
+        }
+      }
+      if (ts.isCallExpression(node)) {
+        const callee = node.expression;
+        const name = ts.isIdentifier(callee) ? callee.text : ts.isPropertyAccessExpression(callee) ? callee.name.text : "";
+        if (name === "countForm") untranslated(node, COUNT_FORM);
+        else if (COUNT_CALL.test(name) && !ts.isIdentifier(callee)) {
+          untranslated(node, `${callee.getText(sourceFile)}() is not read by this check, which knows a count's call by its name; import ${name} by name from ${helper(name)} and call ${name}(…)`);
+        }
+      }
     }
     if (ts.isCallExpression(node) && /^(?:t|tr|rich|bundleText|tCount|richCount)$/.test(node.expression.getText(sourceFile))) {
       const count = countCall(node);

@@ -7296,12 +7296,7 @@ export function ChatExperience({
           ? tr("cron \"{0}\" (timezone \"{1}\", title \"{2}\")", [input.cron, timezone, input.title])
           : tr("cron \"{0}\" (timezone \"{1}\")", [input.cron, timezone])
         : input.title
-          // The titled pair numbers its placeholders apart ({0} is the title
-          // in the one-form), so it keeps its own comparison.
-          ? seconds === 1
-            ? tr("a one-shot timer in 1 second (title \"{0}\")", [input.title])
-            // never-one: one second reads "a one-shot timer in 1 second" above.
-            : tr("a one-shot timer in {0} seconds (title \"{1}\")", [seconds, input.title])
+          ? tCount(seconds, "a one-shot timer in 1 second (title \"{1}\")", "a one-shot timer in {0} seconds (title \"{1}\")", [seconds, input.title])
           : tCount(seconds, "a one-shot timer in 1 second", "a one-shot timer in {0} seconds");
       const synthesized = tr("{0}\n\nPlease also set up an in-chat patrol using `chat_patrol` ({1}) with those instructions so this chat keeps checking automatically.", [input.prompt, cadenceDesc]);
       await submitPrompt(synthesized);

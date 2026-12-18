@@ -1667,12 +1667,7 @@ export function ConversationSidebar({
           ? messageSearchPending
             ? tr("Searching…")
             : tr("Nothing matches “{0}”.", [trimmedQuery])
-          // The one-form numbers its placeholders apart ({0} is the query
-          // there), so this pair keeps its own comparison.
-          : resultCount === 1
-            ? tr("1 result for “{0}”", [trimmedQuery])
-            // never-one: one result reads "1 result for" above.
-            : tr("{0} results for “{1}”", [resultCount, trimmedQuery])}
+          : tCount(resultCount, "1 result for “{1}”", "{0} results for “{1}”", [resultCount, trimmedQuery])}
       </p>
       <p aria-hidden="true" className={`m-0 px-2.5 pb-1 pt-1.5 ${RAIL_HEADING_CLASS}`}>
         {tCount(resultCount, "1 result", "{0} results")}

@@ -157,6 +157,24 @@ const countFiles: Record<string, string> = {
     'import { countForm, t } from "@/app/lib/i18n";',
     'export const g = (n: number) => t(countForm(n, "1 file", "{0} files"), [n]);',
   ].join("\n"),
+  // The check knows a count's call by its name.
+  "src/app/refuse/import-count-form.tsx": [
+    'import { countForm as pick } from "@/app/lib/i18n";',
+    "export const f = pick;",
+  ].join("\n"),
+  "src/app/refuse/renamed.tsx": [
+    'import { tCount as count } from "@/app/lib/i18n";',
+    'import { richCount as richCounted } from "@/app/lib/i18n/rich";',
+    'export const a = (n: number) => count(n, "1 file", "{0} files");',
+    'export const b = (n: number) => richCounted(n, "1 file", "{0} files");',
+  ].join("\n"),
+  "src/app/refuse/namespace.tsx": [
+    'import * as i18n from "@/app/lib/i18n";',
+    'import * as rich from "@/app/lib/i18n/rich";',
+    'export const a = (n: number) => i18n.tCount(n, "1 file", "{0} files");',
+    'export const b = (n: number) => i18n.t(i18n.countForm(n, "1 file", "{0} files"), [n]);',
+    'export const c = (n: number) => rich.richCount(n, "1 file", "{0} files");',
+  ].join("\n"),
   "src/app/refuse/label.tsx": [
     'import { t, tCount } from "@/app/lib/i18n";',
     'export const b = (n: number) => t("{0} will become Only you", [tCount(n, "1 shared chat", "{0} shared chats")]);',
@@ -205,7 +223,7 @@ for (const [file, text] of Object.entries(countFiles)) {
 describe("check-localizations, counted messages", () => {
   const everyCount = (site: string, noun: string) =>
     `${site}: "${noun}" puts a count before "${noun}" for every count, so Spanish and Portuguese cannot make its words agree with 1; write it with its one-form, tCount(n, "1 …", "{0} …") (lib/i18n; richCount for elements), or mark a count that is never 1 with // never-one: <reason>`;
-  it("refuses a counted message outside tCount, a one-form that does not match, a count that does not choose, a label inside a sentence, a hedged plural and a stray never-one marker", () => {
+  it("refuses a counted message outside tCount, a one-form that does not match, a count that does not choose, a helper the check cannot read by name, a label inside a sentence, a hedged plural and a stray never-one marker", () => {
     const run = spawnSync(process.execPath, [join(WEB, "tools/check-localizations.cjs"), countRoot], { encoding: "utf8" });
     expect(run.status).toBe(1);
     expect(run.stderr.trim().split("\n").sort()).toEqual([
@@ -215,16 +233,23 @@ describe("check-localizations, counted messages", () => {
       everyCount("src/app/refuse/by-hand.tsx:2", "{0} files"),
       everyCount("src/app/refuse/by-hand.tsx:3", "{0} files"),
       everyCount("src/app/refuse/by-hand.tsx:6", "{0} files"),
+      'src/app/refuse/count-form.tsx:1: imports countForm: countForm() hides a count\'s two messages from this check; call tCount (lib/i18n) or richCount (lib/i18n/rich) with both messages',
       'src/app/refuse/count-form.tsx:2: countForm() hides a count\'s two messages from this check; call tCount (lib/i18n) or richCount (lib/i18n/rich) with both messages',
       everyCount("src/app/refuse/counted.tsx:2", "{0} files"),
       'src/app/refuse/extra-placeholder.tsx:2: the one-form "1 file in {1}" fills {1}, which the other-form "{0} files" does not have; both forms take the same values, so number the one-form\'s placeholders as the other-form does',
       'src/app/refuse/hedge.tsx:2: "Paused {0} item(s)" hedges a plural; write the message with its one-form (tCount(n, "1 …", "{0} …")), or choose it by how many things it names',
+      'src/app/refuse/import-count-form.tsx:1: imports countForm: countForm() hides a count\'s two messages from this check; call tCount (lib/i18n) or richCount (lib/i18n/rich) with both messages',
       'src/app/refuse/label.tsx:2: "{0} will become Only you" puts a count\'s label ("N things") into a sentence at {0}, where Spanish and Portuguese words around it cannot agree with the count; write the whole message with tCount, or keep the phrase a label between separators',
       "src/app/refuse/marker.tsx:2: a // never-one: marker with no message under it that puts a count before a plural noun; remove it",
+      'src/app/refuse/namespace.tsx:3: i18n.tCount() is not read by this check, which knows a count\'s call by its name; import tCount by name from lib/i18n and call tCount(…)',
+      'src/app/refuse/namespace.tsx:4: countForm() hides a count\'s two messages from this check; call tCount (lib/i18n) or richCount (lib/i18n/rich) with both messages',
+      'src/app/refuse/namespace.tsx:5: rich.richCount() is not read by this check, which knows a count\'s call by its name; import richCount by name from lib/i18n/rich and call richCount(…)',
       "src/app/refuse/not-literal.tsx:3: tCount takes its one-form and its other-form as string literals, which this check reads; write both messages at the call",
       // page chooses, n is shown.
       'src/app/refuse/other-count.tsx:2: "{0} files" puts a count before "{0} files", but {0} is not tCount\'s n (page); give that count a tCount of its own, or mark a count that is never 1 there with // never-one: <reason>',
       everyCount("src/app/refuse/people.tsx:2", "{0} people"),
+      'src/app/refuse/renamed.tsx:1: imports tCount as count; this check reads a count\'s two messages only in a call named tCount, so import it by that name from lib/i18n',
+      'src/app/refuse/renamed.tsx:2: imports richCount as richCounted; this check reads a count\'s two messages only in a call named richCount, so import it by that name from lib/i18n/rich',
       'src/app/refuse/same.tsx:2: "{0} files" is both the one-form and the other-form; write the one-form for a count of 1 ("1 …")',
       'src/app/refuse/swapped.tsx:2: "{0} files" is the one-form for a count of 1 yet still says "{0} files"; write the one-form with 1 ("1 …")',
       everyCount("src/app/refuse/template.tsx:2", "{0} files"),

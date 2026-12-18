@@ -219,12 +219,7 @@ function AdoptionTotalsTiles({ report }: { report: AdoptionReport }) {
         </span>
         <span className="usage-tile-sub">
           {seatsKnown
-            // The one-form numbers its placeholders apart ({0} is the
-            // adoption there), so this pair keeps its own comparison.
-            ? t.registered_users === 1
-              ? tr("1 seat · {0}% adoption", [adoptionPct])
-              // never-one: one seat reads "1 seat" above.
-              : tr("{0} seats · {1}% adoption", [plain.format(t.registered_users), adoptionPct])
+            ? tCount(t.registered_users, "1 seat · {1}% adoption", "{0} seats · {1}% adoption", [plain.format(t.registered_users), adoptionPct])
             : tr("seat roster unavailable")}
         </span>
       </Card>
