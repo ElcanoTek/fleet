@@ -199,7 +199,8 @@ func (s *Server) purgeOwnerSkills(ctx context.Context, convID string) error {
 // the stash rather than overwritten. The stash and the workspace can be on
 // different volumes (the Helm chart puts them on separate claims), so an
 // entry that cannot be renamed across is copied and then removed
-// (moveAcrossVolumes).
+// (moveAcrossVolumes). What an earlier, interrupted move left in either
+// directory goes first (clearMoveLeftovers); if it cannot, nothing moves.
 //
 // The conversation directory is opened without following a symbolic link,
 // and every move goes through the opened directories. A symbolic link at
@@ -248,7 +249,16 @@ func (s *Server) promoteParticipantAttachments(ctx context.Context, convID, newO
 		return
 	}
 	defer dst.Close()
+	for _, dir := range []*os.Root{src, dst} {
+		if err := clearMoveLeftovers(dir); err != nil {
+			warn("conversations: transfer could not move the new owner's attachments", err)
+			return
+		}
+	}
 	for _, e := range entries {
+		if isMoveTempName(e.Name()) {
+			continue // an earlier move's, cleared above
+		}
 		if _, err := dst.Lstat(e.Name()); err == nil {
 			continue
 		}
@@ -276,19 +286,19 @@ func openRealSubdir(parent *os.Root, name string) (*os.Root, error) {
 }
 
 // moveAcrossVolumes moves the file or directory srcName inside src to dstName
-// inside dst, which must not exist; both are directories the caller opened,
-// and both names are single path components. A rename is tried first; when
-// it fails with EXDEV (the two are on different filesystems) the entry is
-// copied beside dstName (<dstName>.transfer-tmp) with what the rename would
-// have kept, renamed into place there, and only then removed from src, by
-// way of one rename aside, so neither name ever holds a partial tree
-// (moveEntryBetween).
+// inside dst, which must not exist (an entry there is never replaced); both
+// are directories the caller opened, and both names are single path
+// components. A rename is tried first; when it fails with EXDEV (the two are
+// on different filesystems) the entry is copied beside dstName, under a name
+// of its own (moveTempPrefix), with what the rename would have kept, renamed
+// into place there, and only then removed from src, by way of one rename
+// aside, so neither name ever holds a partial tree (moveEntryBetween).
 func moveAcrossVolumes(src *os.Root, srcName string, dst *os.Root, dstName string) error {
 	info, err := src.Lstat(srcName)
 	if err != nil {
 		return err
 	}
-	return moveEntryBetween(src, srcName, info, dst, dstName, dstName+".transfer-tmp")
+	return moveEntryBetween(src, srcName, info, dst, dstName)
 }
 
 // recoverWorkspaceForTransfer finishes a participant workspace swap that a

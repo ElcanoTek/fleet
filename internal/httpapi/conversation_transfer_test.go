@@ -9,7 +9,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -333,10 +332,11 @@ func TestMoveAcrossVolumes(t *testing.T) {
 // TestMoveAcrossVolumesCopyFallback runs the copy moveAcrossVolumes falls back
 // to when the rename fails (across filesystems): a file and a tree arrive
 // with their modes, as a rename would have kept them, a read-only directory
-// arrives read-only and leaves the source whole, a stale <name>.transfer-tmp
-// is replaced, a symbolic link — on its own or inside the tree, dangling or
-// not — arrives as a link with the same target, a FIFO is refused and stays
-// in the source, and nothing the copy wrote is left behind.
+// arrives read-only and leaves the source whole, a symbolic link — on its own
+// or inside the tree, dangling or not — arrives as a link with the same
+// target, a FIFO is refused and stays in the source, nothing the copy wrote
+// is left behind, and names beside the destination are left as they were,
+// <name>.transfer-tmp (an earlier version's name for a copy) included.
 func TestMoveAcrossVolumesCopyFallback(t *testing.T) {
 	moveRename = func(*os.Root, string, *os.Root, string) error { return syscall.EXDEV }
 	t.Cleanup(func() { moveRename = renameBetween })
@@ -363,7 +363,7 @@ func TestMoveAcrossVolumesCopyFallback(t *testing.T) {
 		must(os.Symlink(target, filepath.Join(src, name)))
 	}
 	must(syscall.Mkfifo(filepath.Join(src, "pipe"), 0o600))
-	// Leftovers of an earlier, interrupted copy.
+	// Names a person gave, which earlier versions used for a copy in progress.
 	must(os.MkdirAll(filepath.Join(dst, "dir.transfer-tmp"), 0o755))
 	must(os.WriteFile(filepath.Join(dst, "dir.transfer-tmp", "junk"), []byte("x"), 0o644))
 	must(os.WriteFile(filepath.Join(dst, "a.csv.transfer-tmp"), []byte("junk"), 0o644))
@@ -407,7 +407,7 @@ func TestMoveAcrossVolumesCopyFallback(t *testing.T) {
 		}
 	}
 	if _, err := os.Lstat(filepath.Join(dst, "dir", "junk")); !os.IsNotExist(err) {
-		t.Error("the stale copy's content ended up in the moved tree")
+		t.Error("dir.transfer-tmp's content ended up in the moved tree")
 	}
 	for _, name := range []string{"link", "far"} {
 		if err := moveAcrossVolumes(srcRoot, name, dstRoot, name); err != nil {
@@ -432,14 +432,18 @@ func TestMoveAcrossVolumesCopyFallback(t *testing.T) {
 	if _, err := os.Lstat(filepath.Join(dst, "pipe")); !os.IsNotExist(err) {
 		t.Errorf("the refused FIFO arrived anyway: %v", err)
 	}
-	for dir, suffix := range map[string]string{dst: ".transfer-tmp", src: privateRemovingSuffix} {
-		entries, err := os.ReadDir(dir)
-		must(err)
-		for _, e := range entries {
-			if strings.HasSuffix(e.Name(), suffix) {
-				t.Errorf("left behind in %s: %s", dir, e.Name())
-			}
+	for _, dir := range []string{src, dst} {
+		if left := moveLeftovers(t, dir); len(left) > 0 {
+			t.Errorf("left behind in %s: %v", dir, left)
 		}
+	}
+	// Names that earlier versions gave a copy in progress are a person's
+	// names now: the move leaves them as they were.
+	if b, err := os.ReadFile(filepath.Join(dst, "a.csv.transfer-tmp")); err != nil || string(b) != "junk" {
+		t.Errorf("a.csv.transfer-tmp = %q, %v", b, err)
+	}
+	if b, err := os.ReadFile(filepath.Join(dst, "dir.transfer-tmp", "junk")); err != nil || string(b) != "x" {
+		t.Errorf("dir.transfer-tmp/junk = %q, %v", b, err)
 	}
 }
 

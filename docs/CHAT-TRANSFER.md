@@ -107,7 +107,11 @@ client that has gone away does not skip it) the handler:
     with the same target and is never followed;
   - files and directories keep their permission bits;
   - hard links within a directory and the holes of sparse files are kept;
-  - a read-only directory neither stops the move nor is left half removed.
+  - a read-only directory neither stops the move nor is left half removed;
+  - the copy in progress and the source on its way out have names of their
+    own (`.fleet-move-` and 16 random hex digits), so no name in the stash
+    or the workspace is replaced or removed. What an interrupted transfer
+    left in either directory is removed before the next one moves anything.
 
   A FIFO, socket or device node is not moved on its own: it stays in the
   participant stash, and the transfer logs that it could not be moved.
@@ -115,7 +119,9 @@ client that has gone away does not skip it) the handler:
 
   Before December 2026, a symbolic link was refused and left in the stash,
   and links inside a directory were dropped. A read-only directory failed
-  its move after the copy was in place. The conversation
+  its move after the copy was in place. A copy in progress was written to
+  `<name>.transfer-tmp`, so a workspace attachment with that name was
+  removed. The conversation
   directory is opened without following a symbolic link and every rename or
   copy goes through the opened directories. A symbolic link at
   `attachments/` holds no attachment data and is replaced with a real

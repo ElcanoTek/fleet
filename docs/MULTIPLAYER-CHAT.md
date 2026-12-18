@@ -86,16 +86,34 @@ When an allowed participant submits `POST /chat` on a multiplayer conversation:
 
     A directory the sandbox made read-only does not stop a move. It gets
     owner write for the rename that changes its parent, and its own mode
-    back afterwards. A tree is made writable before it is removed. The
-    original is removed only once the copy is complete under its final name,
-    and it is first renamed aside (`attachments.fleet-removing`). A copy still
-    being written is named `attachments.fleet-copying`. So a move that is cut
-    short (an error, a crash) leaves the whole original, the whole copy or
-    both, never a partly removed tree under its real name. The next move, or
-    the recovery of an interrupted swap, removes those leftovers first.
+    back afterwards. A source file or directory its owner cannot read gets
+    owner read (and search) while it is copied, then its own bits back. A
+    process stopped between those two steps leaves the added owner bits on
+    the source. A tree is made writable before it is removed.
+
+    The copy is written under a name of its own beside the destination, and
+    the original is removed only once the copy is complete under its final
+    name: it is first renamed aside, to another such name. Those names are
+    `.fleet-move-` followed by 16 random hex digits, and no rename of a move
+    replaces an entry already there. So a move that is cut short (an error,
+    a crash) leaves the whole original, the whole copy or both, never a
+    partly removed tree under its real name. The next move, or the recovery
+    of an interrupted swap, removes those leftovers first, and touches no
+    other name. When both are whole, the recovery keeps the conversation
+    directory's copy and removes the stashed one, so files the owner deletes
+    afterwards do not come back.
+
+    A leftover can hold anyone's private files, and the ones in the
+    conversation directory sit where the sandbox and the workspace routes
+    look. So every path with a component that begins with `.fleet-move-` is
+    private (`isPrivateWorkspacePath`): it is never an output or listed, and
+    the workspace file route serves it to no one, by its own name or
+    through a link. Names that begin with `.fleet-move-` are reserved;
+    exactly `.fleet-move-` and 16 lowercase hex digits beside a moved entry
+    is removed as a leftover.
 
     Before December 2026 (follow-up to the #2102 QA round) the move behaved
-    differently, and the first two differences lost files:
+    differently, and the first three differences lost files:
     - it left out every symbolic link inside `attachments/` and
       `user-skills/`, so on such an install each participant swap lost the
       links;
@@ -105,6 +123,9 @@ When an allowed participant submits `POST /chat` on a multiplayer conversation:
       recovery or turn then replaced the whole copy with what was left of
       the original, and every later turn of the conversation failed until
       the directory was made writable again;
+    - its copy in progress was written to `attachments.tmp` or
+      `user-skills.tmp`, so a move whose rename failed removed a file of the
+      chat with that name;
     - it reset modes to 0644 for files and 0755 for directories;
     - it wrote each hard link out as a separate file, and the holes of a
       sparse file as zeros.

@@ -5,6 +5,8 @@ package httpapi
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -156,6 +158,14 @@ func (s *Server) handleWorkspaceFile(w http.ResponseWriter, r *http.Request, con
 		return
 	case err != nil:
 		writeInternalError(w, r, err)
+		return
+	}
+	// What a private workspace move has in transit can be anyone's private
+	// files, and is no workspace file: it is served to no one, whether asked
+	// for by its own name or through a link to it, from the conversation
+	// directory or the stash (isMoveLeftoverPath).
+	if isMoveLeftoverPath(filepath.ToSlash(rel)) {
+		http.Error(w, "file not found", http.StatusNotFound)
 		return
 	}
 	if baseRawDir == rawWsDir && isPrivateWorkspacePath(filepath.ToSlash(rel)) {
@@ -925,9 +935,13 @@ func restoreParticipantWorkspaceToOwner(ws, stash *os.Root, participantEmail str
 // rollbackOwnerStash moves the owner's private directories from owner/ in
 // the opened stash back into the conversation directory, clears the swap
 // markers and removes the emptied owner/. What an interrupted move left on
-// either side (clearPrivateMoveLeftovers) goes first: the rest of a source
-// whose copy was already in place, or a partial copy. A nil stash has nothing
-// to bring back.
+// either side (clearMoveLeftovers) goes first: the rest of a source whose
+// copy was already in place, or a partial copy. A directory the conversation
+// directory already holds whole stays, and the stashed one goes: both are
+// whole only when a move across filesystems stopped between its two renames
+// (moveEntryBetween), with the same files on each side, and the stashed one,
+// kept, would come back over the owner's later deletions. A nil stash has
+// nothing to bring back.
 func rollbackOwnerStash(ws, stash *os.Root) error {
 	if stash == nil {
 		return nil
@@ -938,18 +952,23 @@ func rollbackOwnerStash(ws, stash *os.Root) error {
 	}
 	if ownerStash != nil {
 		defer ownerStash.Close()
+		if err := clearMoveLeftovers(ownerStash); err != nil {
+			return err
+		}
+		if err := clearMoveLeftovers(ws); err != nil {
+			return err
+		}
 		for _, dirName := range privateWorkspaceDirs {
-			if err := clearPrivateMoveLeftovers(ownerStash, dirName); err != nil {
-				return err
-			}
-			if err := clearPrivateMoveLeftovers(ws, dirName); err != nil {
-				return err
-			}
 			if _, err := ownerStash.Lstat(dirName); err != nil {
 				continue
 			}
-			if _, err := ws.Lstat(dirName); !os.IsNotExist(err) {
+			if info, err := ws.Lstat(dirName); err == nil && info.IsDir() {
+				if err := removePrivateTree(ownerStash, dirName); err != nil {
+					return err
+				}
 				continue
+			} else if !os.IsNotExist(err) {
+				continue // something else there (or a failed check): the stashed one stays
 			}
 			if err := movePrivateDirIfPresent(ownerStash, dirName, ws, dirName); err != nil {
 				return err
@@ -993,13 +1012,13 @@ func openStashDirIfPresent(stash *os.Root, name string) (*os.Root, error) {
 // the conversation side without following a symbolic link — so the move can
 // land nowhere else. A non-directory at srcName (a file, or a symbolic link
 // the sandbox planted) is removed, never followed or moved. What an earlier
-// move of either name left behind (clearPrivateMoveLeftovers) goes first;
-// the move itself is moveEntryBetween's.
+// move left in either directory (clearMoveLeftovers) goes first; the move
+// itself is moveEntryBetween's.
 func movePrivateDirIfPresent(src *os.Root, srcName string, dst *os.Root, dstName string) error {
-	if err := clearPrivateMoveLeftovers(src, srcName); err != nil {
+	if err := clearMoveLeftovers(src); err != nil {
 		return err
 	}
-	if err := clearPrivateMoveLeftovers(dst, dstName); err != nil {
+	if err := clearMoveLeftovers(dst); err != nil {
 		return err
 	}
 	info, err := src.Lstat(srcName)
@@ -1015,27 +1034,75 @@ func movePrivateDirIfPresent(src *os.Root, srcName string, dst *os.Root, dstName
 	if err := removePrivateTree(dst, dstName); err != nil {
 		return err
 	}
-	return moveEntryBetween(src, srcName, info, dst, dstName, dstName+privateCopyingSuffix)
+	return moveEntryBetween(src, srcName, info, dst, dstName)
 }
 
-// The names a move between the conversation directory and the stash gives
-// what it has not finished with, beside the name it moves: the copy being
-// written (<name>.fleet-copying) and the source being removed once its copy
-// is in place (<name>.fleet-removing). Neither is ever the only copy of
-// anything, so whatever finds one removes it.
-const (
-	privateCopyingSuffix  = ".fleet-copying"
-	privateRemovingSuffix = ".fleet-removing"
-)
+// moveTempPrefix begins the name a move across filesystems gives what it has
+// not finished with, beside the entry it moves: the copy being written, and
+// the source on its way out once its copy is in place (moveEntryBetween).
+// The full name is the prefix and 16 random hex digits (isMoveTempName), so
+// it is no name a person picked, and a move never replaces or removes an
+// entry it did not make. Neither is ever the only copy of anything, so
+// whatever finds one removes it (clearMoveLeftovers). One can hold anyone's
+// private files and sit in the conversation directory, which the sandbox
+// mounts and the workspace routes serve, so every name with the prefix is
+// private and never served (isMoveLeftoverPath).
+const moveTempPrefix = ".fleet-move-"
 
-// clearPrivateMoveLeftovers removes what an interrupted move of name left
-// beside it in root: a partial copy, or the rest of a source whose copy was
-// already in place. A leftover that cannot be removed is an error: in the
-// conversation directory it would hold private files where the next turn can
-// read them.
-func clearPrivateMoveLeftovers(root *os.Root, name string) error {
-	for _, leftover := range []string{name + privateCopyingSuffix, name + privateRemovingSuffix} {
-		if err := removePrivateTree(root, leftover); err != nil {
+// newMoveTempName returns a fresh name for a move's copy or source in
+// transit: moveTempPrefix and 16 random hex digits. A test replaces it to
+// make the name one already taken.
+var newMoveTempName = func() (string, error) {
+	var b [8]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "", err
+	}
+	return moveTempPrefix + hex.EncodeToString(b[:]), nil
+}
+
+// isMoveTempName reports whether name is one newMoveTempName makes:
+// moveTempPrefix and exactly 16 lowercase hex digits.
+func isMoveTempName(name string) bool {
+	rest, ok := strings.CutPrefix(name, moveTempPrefix)
+	if !ok || len(rest) != 16 {
+		return false
+	}
+	for _, c := range rest {
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+// isMoveLeftoverPath reports whether the slash-separated rel is, or is inside,
+// a name that begins with moveTempPrefix, at any depth: a move's copy or
+// source in transit, or a name made to look like one.
+func isMoveLeftoverPath(rel string) bool {
+	return strings.HasPrefix(rel, moveTempPrefix) || strings.Contains(rel, "/"+moveTempPrefix)
+}
+
+// clearMoveLeftovers removes from the directory root every entry an earlier
+// move left there (isMoveTempName): a partial copy, or the rest of a source
+// whose copy was already in place. Nothing else is touched. Every move runs
+// under the conversation's swap lock, so none is in progress. A leftover that
+// cannot be removed is an error: in the conversation directory it would hold
+// private files where the next turn can read them.
+func clearMoveLeftovers(root *os.Root) error {
+	f, err := root.Open(".")
+	if err != nil {
+		return err
+	}
+	names, err := f.Readdirnames(-1)
+	_ = f.Close()
+	if err != nil {
+		return err
+	}
+	for _, name := range names {
+		if !isMoveTempName(name) {
+			continue
+		}
+		if err := removePrivateTree(root, name); err != nil {
 			return err
 		}
 	}
@@ -1065,6 +1132,14 @@ func clearPrivateMoveLeftovers(root *os.Root, name string) error {
 //     cannot. The copy is owned by the server's uid, which is the
 //     sandbox's own (podman's keep-id mapping, the chart's runAsUser), so the
 //     sandbox can use it as it could the original.
+//   - Owner bits are added only through the opened directories, with
+//     os.Root.Chmod, and only after an Lstat found a directory or a regular
+//     file at the name. os.Root.Chmod never leaves its directory, but it
+//     follows a symbolic link that stays inside it: an entry swapped for such
+//     a link between the Lstat and the chmod would have the link's target, in
+//     the same tree, given the owner bits instead. A process that stops
+//     between adding owner bits (readForCopy, renameDirBetween) and putting
+//     the old ones back leaves the source with the added bits.
 //   - Names in the tree that are hard links to one file stay hard links to
 //     one file. A file also linked from outside the tree arrives as a file of
 //     its own: a hard link cannot span two filesystems.
@@ -1074,20 +1149,22 @@ func clearPrivateMoveLeftovers(root *os.Root, name string) error {
 //     copyEntryBetween refuses one, and copyDirBetween leaves it out of the
 //     tree and logs one warning that counts and names what it left out.
 //
-// The source goes only once its copy is in place under its final name, and
-// it leaves in one rename, to <name>.fleet-removing, before anything in it is
-// deleted. So a move cut short — an error, a crash — leaves the whole source
-// (and perhaps a partial <name>.fleet-copying beside the destination), the
-// whole destination (and perhaps the rest of the source under
-// <name>.fleet-removing), or, between the two renames, both whole; never a
-// partly deleted tree under its own name that a retry would copy over the
-// only whole one.
+// The copy is written under a name of its own beside the destination, and
+// the source goes only once its copy is in place under its final name: it
+// leaves in one rename, to a name of its own, before anything in it is
+// deleted (moveTempPrefix). So a move cut short — an error, a crash — leaves
+// the whole source (and perhaps a partial copy beside the destination), the
+// whole destination (and perhaps the rest of the source beside where it
+// was), or, between the two renames, both whole; never a partly deleted tree
+// under its own name that a retry would copy over the only whole one. No
+// rename of a move replaces an entry already there (renameNoReplace).
 
 // moveEntryBetween moves srcName inside src (info is its Lstat) to dstName
 // inside dst, which must not exist. Across filesystems the copy is written
-// under tmpName in dst and renamed into place, and the source is then renamed
-// aside and removed (removeMovedSource).
-func moveEntryBetween(src *os.Root, srcName string, info fs.FileInfo, dst *os.Root, dstName, tmpName string) error {
+// under a fresh moveTempPrefix name in dst and renamed into place, and the
+// source is then renamed aside, to another such name, and removed
+// (removeMovedSource).
+func moveEntryBetween(src *os.Root, srcName string, info fs.FileInfo, dst *os.Root, dstName string) error {
 	var err error
 	if info.IsDir() {
 		err = renameDirBetween(src, srcName, info, dst, dstName)
@@ -1097,28 +1174,36 @@ func moveEntryBetween(src *os.Root, srcName string, info fs.FileInfo, dst *os.Ro
 	if !errors.Is(err, syscall.EXDEV) {
 		return err // nil when the rename did the move
 	}
-	if err := removePrivateTree(dst, tmpName); err != nil {
+	tmp, err := newMoveTempName()
+	if err != nil {
 		return err
 	}
-	if err := copyEntryBetween(src, srcName, dst, tmpName); err != nil {
-		_ = removePrivateTree(dst, tmpName) // a partial copy, whatever modes it reached
+	if err := copyEntryBetween(src, srcName, dst, tmp); err != nil {
+		// The copy makes tmp with Mkdir, O_EXCL or symlinkat, each of which
+		// refuses a name already there, and everything below tmp is new. So
+		// EEXIST means tmp was taken: it is not this copy's, and stays. (A
+		// partial copy that stays with it goes with the next move's
+		// leftovers, clearMoveLeftovers.)
+		if !errors.Is(err, fs.ErrExist) {
+			_ = removePrivateTree(dst, tmp) // a partial copy, whatever modes it reached
+		}
 		return err
 	}
-	if err := dst.Rename(tmpName, dstName); err != nil {
-		_ = removePrivateTree(dst, tmpName)
+	if err := renameNoReplace(dst, tmp, dst, dstName); err != nil {
+		_ = removePrivateTree(dst, tmp)
 		return err
 	}
 	if !info.IsDir() {
 		return src.Remove(srcName) // one unlink: nothing is left half removed
 	}
-	removing := srcName + privateRemovingSuffix
-	if err := removePrivateTree(src, removing); err != nil {
+	aside, err := newMoveTempName()
+	if err != nil {
 		return err
 	}
-	if err := src.Rename(srcName, removing); err != nil {
+	if err := renameNoReplace(src, srcName, src, aside); err != nil {
 		return err
 	}
-	return removeMovedSource(src, removing)
+	return removeMovedSource(src, aside)
 }
 
 // removeMovedSource removes a moved directory's source once it is out of the
@@ -1130,9 +1215,18 @@ var removeMovedSource = removePrivateTree
 // rename across filesystems.
 var moveRename = renameBetween
 
-// renameBetween renames srcName in src to dstName in dst with renameat(2) on
-// the two open directories. Neither name's last component is followed.
+// renameBetween is the first try of a move: renameNoReplace.
 func renameBetween(src *os.Root, srcName string, dst *os.Root, dstName string) error {
+	return renameNoReplace(src, srcName, dst, dstName)
+}
+
+// renameNoReplace renames srcName in src to dstName in dst on the two open
+// directories, and fails with EEXIST rather than replace an entry at dstName
+// (renameat2's RENAME_NOREPLACE on Linux, renameatx_np's RENAME_EXCL on
+// macOS). On a filesystem without that rename (NFS, for one) dstName is
+// checked just before a plain renameat(2); every move runs under the
+// conversation's swap lock. Neither name's last component is followed.
+func renameNoReplace(src *os.Root, srcName string, dst *os.Root, dstName string) error {
 	sf, err := src.Open(".")
 	if err != nil {
 		return err
@@ -1143,8 +1237,26 @@ func renameBetween(src *os.Root, srcName string, dst *os.Root, dstName string) e
 		return err
 	}
 	defer df.Close()
+	err = renameatNoReplace(int(sf.Fd()), srcName, int(df.Fd()), dstName)
+	if !errors.Is(err, errNoReplaceUnsupported) {
+		return err
+	}
+	if _, err := dst.Lstat(dstName); err == nil {
+		return &os.LinkError{Op: "rename", Old: srcName, New: dstName, Err: fs.ErrExist}
+	} else if !os.IsNotExist(err) {
+		return err
+	}
 	return unix.Renameat(int(sf.Fd()), srcName, int(df.Fd()), dstName)
 }
+
+// errNoReplaceUnsupported is what renameatNoReplace returns when the platform
+// or the filesystem has no rename that refuses to replace.
+var errNoReplaceUnsupported = errors.New("rename without replace is not supported here")
+
+// renameatNoReplace is the platform's rename that refuses to replace
+// (renameatNoReplaceSys); a test replaces it to run the check made where
+// there is none.
+var renameatNoReplace = renameatNoReplaceSys
 
 // modeBits are the bits chmod sets: permissions, setuid, setgid and sticky.
 const modeBits = fs.ModePerm | fs.ModeSetuid | fs.ModeSetgid | fs.ModeSticky
@@ -1177,8 +1289,9 @@ func renameDirBetween(src *os.Root, srcName string, info fs.FileInfo, dst *os.Ro
 // below, like root.RemoveAll, also when a directory in it was made read-only
 // or unsearchable (the sandbox can chmod its own files): when the plain
 // removal fails, every directory missing owner rwx gets it, each through its
-// parent's opened directory with no link followed (tools.WalkNoFollow), and
-// the removal is tried again.
+// parent's opened directory (tools.WalkNoFollow, which descends no link; the
+// chmod is os.Root.Chmod, as moveEntryBetween's notes say), and the removal
+// is tried again.
 func removePrivateTree(root *os.Root, name string) error {
 	if err := root.RemoveAll(name); err == nil {
 		return nil
@@ -1216,8 +1329,9 @@ func ownerRWX(dir *os.Root, name string) {
 // readForCopy gives name inside dir (info is its Lstat) — a regular file, or
 // a directory — the owner read permission, and for a directory search, that
 // copying it needs, if it lacks them, and returns the undo that puts its own
-// bits back. The sandbox runs as the files' owner and can chmod them; a
-// rename moves such an entry as it moves any other.
+// bits back, whether the copy then works or not. The sandbox runs as the
+// files' owner and can chmod them; a rename moves such an entry as it moves
+// any other.
 func readForCopy(dir *os.Root, name string, info fs.FileInfo) (func(), error) {
 	need := fs.FileMode(0o400)
 	if info.IsDir() {
@@ -1227,10 +1341,17 @@ func readForCopy(dir *os.Root, name string, info fs.FileInfo) (func(), error) {
 	if mode&need == need {
 		return func() {}, nil
 	}
-	if err := dir.Chmod(name, mode|need); err != nil {
+	if err := chmodForCopy(dir, name, mode|need); err != nil {
 		return nil, err
 	}
-	return func() { _ = dir.Chmod(name, mode) }, nil
+	return func() { _ = chmodForCopy(dir, name, mode) }, nil
+}
+
+// chmodForCopy is the chmod with which the copy adds owner read and search
+// to a source entry (readForCopy, treeCopy.entry) and takes them back; a test
+// replaces it to make one fail, or do nothing.
+var chmodForCopy = func(dir *os.Root, name string, mode fs.FileMode) error {
+	return dir.Chmod(name, mode)
 }
 
 // copyEntryBetween copies srcName inside src — a regular file, a directory
@@ -1283,7 +1404,7 @@ func copyFileBetween(src *os.Root, srcName string, dst *os.Root, dstName string)
 		return err
 	}
 	defer undo()
-	in, _, err := tools.OpenNoFollow(src, srcName)
+	in, opened, err := tools.OpenNoFollow(src, srcName)
 	if err != nil {
 		return err
 	}
@@ -1292,7 +1413,9 @@ func copyFileBetween(src *os.Root, srcName string, dst *os.Root, dstName string)
 	if err != nil {
 		return err
 	}
-	if err := copyFileData(out, in, info.Size()); err != nil {
+	// The size of the file as opened: it can have changed since the Lstat,
+	// whose mode, from before readForCopy, is the one the copy gets.
+	if err := copyFileData(out, in, opened.Size()); err != nil {
 		_ = out.Close()
 		return err
 	}
@@ -1385,7 +1508,7 @@ func copyDirBetween(src *os.Root, srcName string, dst *os.Root, dstName string) 
 		// The deepest first: each is reached through its parents, which
 		// still have their owner read and search.
 		for i := len(c.opened) - 1; i >= 0; i-- {
-			_ = from.Chmod(c.opened[i].rel, c.opened[i].perm)
+			_ = chmodForCopy(from, c.opened[i].rel, c.opened[i].perm)
 		}
 	}()
 	if err := tools.WalkNoFollow(from, c.entry); err != nil {
@@ -1444,7 +1567,7 @@ func (c *treeCopy) entry(rel string, d fs.DirEntry, parent *os.Root, err error) 
 		c.dirs = append(c.dirs, dirPerm{rel, info.Mode().Perm()})
 		if mode := info.Mode() & modeBits; mode&0o500 != 0o500 {
 			// The walk opens it next; its bits come back once the walk is done.
-			if err := parent.Chmod(d.Name(), mode|0o500); err != nil {
+			if err := chmodForCopy(parent, d.Name(), mode|0o500); err != nil {
 				return err
 			}
 			c.opened = append(c.opened, dirPerm{rel, mode})

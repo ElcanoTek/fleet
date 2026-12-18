@@ -534,6 +534,9 @@ func privateWorkspaceSwapRoundTrip(t *testing.T, acrossVolumes bool) {
 		must(os.Chmod(filepath.Join(wsDir, ro), 0o500))
 	}
 	must(os.Chmod(filepath.Join(wsDir, uploadsDir), 0o500))
+	// Files of the chat beside the private trees, under the names earlier
+	// versions gave a move's copy in progress: every move leaves them be.
+	besides := writeFilesNamedAsContent(t, wsDir, ".fleet-copying", ".fleet-removing", ".tmp")
 	// The trees every step must give back: across filesystems, without the
 	// setuid and sticky bits the copy drops.
 	if acrossVolumes {
@@ -556,6 +559,8 @@ func privateWorkspaceSwapRoundTrip(t *testing.T, acrossVolumes bool) {
 			t.Fatalf("%s: hl-a and sub/hl-b in %s are no longer one file", step, dir)
 		}
 	}
+	stashDir, err := s.privateWorkspaceStashDir(conv.ID)
+	must(err)
 	ownerBack := func(step string) {
 		t.Helper()
 		if got := linkTreeSnapshot(t, filepath.Join(wsDir, uploadsDir)); got != ownerAtt {
@@ -565,9 +570,9 @@ func privateWorkspaceSwapRoundTrip(t *testing.T, acrossVolumes bool) {
 			t.Fatalf("%s: the owner's skills differ:\n%s\nwant\n%s", step, got, ownerSk)
 		}
 		hardLinked(step, filepath.Join(wsDir, uploadsDir))
+		expectFilesNamedAsContent(t, step, wsDir, besides)
+		expectNoMoveLeftovers(t, step, wsDir, filepath.Join(stashDir, "owner"))
 	}
-	stashDir, err := s.privateWorkspaceStashDir(conv.ID)
-	must(err)
 	partTree := filepath.Join(stashDir, "participants", participantDigest("part@x.com"))
 
 	// 1. A participant's turn starts: the owner's trees move to the stash whole.
@@ -823,10 +828,8 @@ func TestPrivateSwapRecoversAMoveCutShortWhileRemovingItsSource(t *testing.T) {
 		t.Fatalf("the participant's stashed files differ after recovery:\n%s\nwant\n%s", got, partAtt)
 	}
 	for _, dir := range []string{wsDir, partTree, filepath.Join(stashDir, "owner")} {
-		for _, suffix := range []string{privateCopyingSuffix, privateRemovingSuffix} {
-			if _, err := os.Lstat(filepath.Join(dir, uploadsDir+suffix)); !os.IsNotExist(err) {
-				t.Errorf("%s%s was left in %s: %v", uploadsDir, suffix, dir, err)
-			}
+		if left := moveLeftovers(t, dir); len(left) > 0 {
+			t.Errorf("%v was left in %s", left, dir)
 		}
 	}
 
@@ -1018,9 +1021,10 @@ func unlockedTree(t *testing.T, dir string) map[string]string {
 	return got
 }
 
-// What an interrupted move left beside either name — a partial copy, the rest
-// of a removed source — is cleared before the move, even when a directory in
-// it was made read-only.
+// What an interrupted move left in either directory — a partial copy, the
+// rest of a removed source — is cleared before the move, even when a
+// directory in it was made read-only. Names a person gave, the ones earlier
+// versions used for those among them, are left alone.
 func TestPrivateMoveClearsReadOnlyLeftovers(t *testing.T) {
 	srcDir, dstDir := t.TempDir(), t.TempDir()
 	t.Cleanup(func() { chmodTreeWritable(srcDir, dstDir) })
@@ -1032,13 +1036,20 @@ func TestPrivateMoveClearsReadOnlyLeftovers(t *testing.T) {
 	}
 	must(os.MkdirAll(filepath.Join(srcDir, uploadsDir), 0o750))
 	must(os.WriteFile(filepath.Join(srcDir, uploadsDir, "a.txt"), []byte("a"), 0o600))
+	theirs := []string{
+		uploadsDir + ".fleet-copying", uploadsDir + ".fleet-removing", uploadsDir + ".tmp",
+		moveTempPrefix + "notes", moveTempPrefix + "0123456789ABCDEF", moveTempPrefix + "0123456789abcdef0",
+	}
 	for _, dir := range []string{srcDir, dstDir} {
-		for _, suffix := range []string{privateCopyingSuffix, privateRemovingSuffix} {
-			left := filepath.Join(dir, uploadsDir+suffix)
+		for _, name := range []string{moveTempPrefix + "0123456789abcdef", moveTempPrefix + "fedcba9876543210"} {
+			left := filepath.Join(dir, name)
 			must(os.MkdirAll(filepath.Join(left, "ro"), 0o750))
 			must(os.WriteFile(filepath.Join(left, "ro", "f"), []byte("f"), 0o600))
 			must(os.Chmod(filepath.Join(left, "ro"), 0o500))
 			must(os.Chmod(left, 0o500))
+		}
+		for _, name := range theirs {
+			must(os.WriteFile(filepath.Join(dir, name), []byte(name), 0o600))
 		}
 	}
 	src, err := os.OpenRoot(srcDir)
@@ -1053,12 +1064,73 @@ func TestPrivateMoveClearsReadOnlyLeftovers(t *testing.T) {
 		t.Fatalf("the moved file = %q, %v", b, err)
 	}
 	for _, dir := range []string{srcDir, dstDir} {
-		for _, suffix := range []string{privateCopyingSuffix, privateRemovingSuffix} {
-			if _, err := os.Lstat(filepath.Join(dir, uploadsDir+suffix)); !os.IsNotExist(err) {
-				t.Errorf("%s%s was left in %s: %v", uploadsDir, suffix, dir, err)
+		for _, name := range []string{moveTempPrefix + "0123456789abcdef", moveTempPrefix + "fedcba9876543210"} {
+			if _, err := os.Lstat(filepath.Join(dir, name)); !os.IsNotExist(err) {
+				t.Errorf("%s was left in %s: %v", name, dir, err)
+			}
+		}
+		for _, name := range theirs {
+			if b, err := os.ReadFile(filepath.Join(dir, name)); err != nil || string(b) != name {
+				t.Errorf("%s in %s = %q, %v: a name the move did not make was touched", name, dir, b, err)
 			}
 		}
 	}
+}
+
+// writeFilesNamedAsContent writes, in dir, one file for each private
+// workspace directory and suffix, named the directory and the suffix and
+// holding its own name, and returns the names.
+func writeFilesNamedAsContent(t *testing.T, dir string, suffixes ...string) []string {
+	t.Helper()
+	names := make([]string, 0, len(privateWorkspaceDirs)*len(suffixes))
+	for _, d := range privateWorkspaceDirs {
+		for _, suffix := range suffixes {
+			names = append(names, d+suffix)
+			if err := os.WriteFile(filepath.Join(dir, d+suffix), []byte(d+suffix), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	return names
+}
+
+// expectFilesNamedAsContent fails the test unless each of names in dir
+// still holds its own name (writeFilesNamedAsContent).
+func expectFilesNamedAsContent(t *testing.T, step, dir string, names []string) {
+	t.Helper()
+	for _, name := range names {
+		if b, err := os.ReadFile(filepath.Join(dir, name)); err != nil || string(b) != name {
+			t.Fatalf("%s: the chat's %s = %q, %v", step, name, b, err)
+		}
+	}
+}
+
+// expectNoMoveLeftovers fails the test if any of dirs holds a name that
+// begins with moveTempPrefix.
+func expectNoMoveLeftovers(t *testing.T, step string, dirs ...string) {
+	t.Helper()
+	for _, dir := range dirs {
+		if left := moveLeftovers(t, dir); len(left) > 0 {
+			t.Fatalf("%s: %v was left in %s", step, left, dir)
+		}
+	}
+}
+
+// moveLeftovers lists the names in dir that begin with moveTempPrefix (none
+// when dir is gone).
+func moveLeftovers(t *testing.T, dir string) []string {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	var left []string
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), moveTempPrefix) {
+			left = append(left, e.Name())
+		}
+	}
+	return left
 }
 
 // device is the filesystem dir is on.
