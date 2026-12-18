@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io/fs"
 	"log/slog"
 	"net/http"
@@ -459,7 +460,10 @@ func TestPrivateStashThatCannotBeOpenedCountsAsSwapped(t *testing.T) {
 // Helm chart keeps them on separate claims), where every rename fails with
 // EXDEV and the tree is copied instead. Both must keep the same trees: every
 // symbolic link — relative, absolute, to a directory, dangling — as a link
-// with the same target, and every file and directory with its mode. Not
+// with the same target, hard links as one file, and every file and directory
+// with its mode, except that the copy drops setuid, setgid and sticky bits.
+// Directories the sandbox made read-only, at the top of attachments/ and
+// below it and in user-skills/, neither stop a move nor lose a file. Not
 // parallel: it sets the workspace root and replaces moveRename.
 func TestPrivateWorkspaceSwapRoundTrip(t *testing.T) {
 	t.Run("one filesystem", func(t *testing.T) { privateWorkspaceSwapRoundTrip(t, false) })
@@ -484,6 +488,7 @@ func privateWorkspaceSwapRoundTrip(t *testing.T, acrossVolumes bool) {
 		t.Fatal(err)
 	}
 	s.cfg.EmailAttachmentDir = attachLink
+	t.Cleanup(func() { chmodTreeWritable(wsRoot, realAttach) })
 	conv := &store.Conversation{ID: "conv-rt", UserEmail: "owner@x.com"}
 	must := func(err error) {
 		t.Helper()
@@ -512,8 +517,45 @@ func privateWorkspaceSwapRoundTrip(t *testing.T, acrossVolumes bool) {
 	must(os.Symlink("../../"+uploadsDir+"/sub", filepath.Join(wsDir, userSkillsRoot, "s1", "refs")))
 	must(os.Symlink("../missing-skill", filepath.Join(wsDir, userSkillsRoot, "s1", "gone")))
 	must(os.Symlink("/etc", filepath.Join(wsDir, userSkillsRoot, "abs-dir")))
+	// Hard links, setuid and sticky bits, and directories the sandbox made
+	// read-only: one below attachments/, one in user-skills/, and attachments/
+	// itself.
+	must(os.WriteFile(filepath.Join(wsDir, uploadsDir, "hl-a"), []byte("one file, two names"), 0o640))
+	must(os.Link(filepath.Join(wsDir, uploadsDir, "hl-a"), filepath.Join(wsDir, uploadsDir, "sub", "hl-b")))
+	suid := filepath.Join(wsDir, uploadsDir, "suid")
+	must(os.WriteFile(suid, []byte("#!/bin/sh\n"), 0o755))
+	must(os.Chmod(suid, os.ModeSetuid|0o755))
+	sticky := filepath.Join(wsDir, uploadsDir, "shared")
+	must(os.Mkdir(sticky, 0o755))
+	must(os.Chmod(sticky, os.ModeSticky|0o777))
+	for _, ro := range []string{filepath.Join(uploadsDir, "ro"), filepath.Join(userSkillsRoot, "s2")} {
+		must(os.MkdirAll(filepath.Join(wsDir, ro), 0o750))
+		must(os.WriteFile(filepath.Join(wsDir, ro, "f.txt"), []byte(ro), 0o644))
+		must(os.Chmod(filepath.Join(wsDir, ro), 0o500))
+	}
+	must(os.Chmod(filepath.Join(wsDir, uploadsDir), 0o500))
+	// The trees every step must give back: across filesystems, without the
+	// setuid and sticky bits the copy drops.
+	if acrossVolumes {
+		must(os.Chmod(suid, 0o755))
+		must(os.Chmod(sticky, 0o777))
+	}
 	ownerAtt := linkTreeSnapshot(t, filepath.Join(wsDir, uploadsDir))
 	ownerSk := linkTreeSnapshot(t, filepath.Join(wsDir, userSkillsRoot))
+	if acrossVolumes {
+		must(os.Chmod(suid, os.ModeSetuid|0o755))
+		must(os.Chmod(sticky, os.ModeSticky|0o777))
+	}
+	hardLinked := func(step, dir string) {
+		t.Helper()
+		a, err := os.Lstat(filepath.Join(dir, "hl-a"))
+		must(err)
+		b, err := os.Lstat(filepath.Join(dir, "sub", "hl-b"))
+		must(err)
+		if !os.SameFile(a, b) {
+			t.Fatalf("%s: hl-a and sub/hl-b in %s are no longer one file", step, dir)
+		}
+	}
 	ownerBack := func(step string) {
 		t.Helper()
 		if got := linkTreeSnapshot(t, filepath.Join(wsDir, uploadsDir)); got != ownerAtt {
@@ -522,6 +564,7 @@ func privateWorkspaceSwapRoundTrip(t *testing.T, acrossVolumes bool) {
 		if got := linkTreeSnapshot(t, filepath.Join(wsDir, userSkillsRoot)); got != ownerSk {
 			t.Fatalf("%s: the owner's skills differ:\n%s\nwant\n%s", step, got, ownerSk)
 		}
+		hardLinked(step, filepath.Join(wsDir, uploadsDir))
 	}
 	stashDir, err := s.privateWorkspaceStashDir(conv.ID)
 	must(err)
@@ -538,12 +581,19 @@ func privateWorkspaceSwapRoundTrip(t *testing.T, acrossVolumes bool) {
 	if got := linkTreeSnapshot(t, filepath.Join(stashDir, "owner", userSkillsRoot)); got != ownerSk {
 		t.Fatalf("the stashed owner skills differ:\n%s\nwant\n%s", got, ownerSk)
 	}
+	hardLinked("stash", filepath.Join(stashDir, "owner", uploadsDir))
+	// The participant's sandbox writes files and makes a directory of each
+	// tree read-only.
 	must(os.MkdirAll(filepath.Join(wsDir, uploadsDir, "pdir"), 0o750))
 	must(os.WriteFile(filepath.Join(wsDir, uploadsDir, "p.txt"), []byte("part"), 0o600))
 	must(os.Symlink("p.txt", filepath.Join(wsDir, uploadsDir, "plink")))
 	must(os.Symlink("/nonexistent-fleet-test/p", filepath.Join(wsDir, uploadsDir, "pgone")))
 	must(os.Symlink("..", filepath.Join(wsDir, uploadsDir, "pdir", "back")))
-	must(os.MkdirAll(filepath.Join(wsDir, userSkillsRoot, "ps"), 0o750))
+	for _, ro := range []string{filepath.Join(uploadsDir, "pro"), filepath.Join(userSkillsRoot, "ps")} {
+		must(os.MkdirAll(filepath.Join(wsDir, ro), 0o750))
+		must(os.WriteFile(filepath.Join(wsDir, ro, "f.txt"), []byte(ro), 0o644))
+		must(os.Chmod(filepath.Join(wsDir, ro), 0o500))
+	}
 	partAtt := linkTreeSnapshot(t, filepath.Join(wsDir, uploadsDir))
 
 	// 2. The turn ends: the owner's trees are back, the participant's files are
@@ -577,9 +627,12 @@ func privateWorkspaceSwapRoundTrip(t *testing.T, acrossVolumes bool) {
 		t.Fatalf("the participant's stash after recovery differs:\n%s\nwant\n%s", got, partAtt)
 	}
 
-	// 5. The process stopped while the owner's files were being stashed.
+	// 5. The process stopped while the owner's files were being stashed. (The
+	// read-only attachments/ needs owner write to change parent.)
 	must(os.MkdirAll(filepath.Join(stashDir, "owner"), 0o750))
+	must(os.Chmod(filepath.Join(wsDir, uploadsDir), 0o700))
 	must(os.Rename(filepath.Join(wsDir, uploadsDir), filepath.Join(stashDir, "owner", uploadsDir)))
+	must(os.Chmod(filepath.Join(stashDir, "owner", uploadsDir), 0o500))
 	must(os.WriteFile(filepath.Join(stashDir, "swap-phase"), []byte("stashing-owner"), 0o600))
 	if s.isParticipantWorkspaceActive(conv.ID, conv.UserEmail) {
 		t.Fatal("the recovery of an interrupted stash failed")
@@ -642,9 +695,9 @@ func privateWorkspaceSwapRoundTrip(t *testing.T, acrossVolumes bool) {
 }
 
 // The copy that replaces a rename across filesystems does not recreate a
-// FIFO (it holds no data): the FIFO is left out with a warning that names it,
-// and the rest of the tree arrives as it was. Not parallel: it replaces
-// moveRename and the default logger.
+// FIFO (it holds no data): the FIFOs are left out with one warning that
+// counts and names them, and the rest of the tree arrives as it was. Not
+// parallel: it replaces moveRename and the default logger.
 func TestPrivateDirCopyAcrossVolumesLogsWhatItLeavesOut(t *testing.T) {
 	moveRename = func(*os.Root, string, *os.Root, string) error { return syscall.EXDEV }
 	t.Cleanup(func() { moveRename = renameBetween })
@@ -663,11 +716,13 @@ func TestPrivateDirCopyAcrossVolumesLogsWhatItLeavesOut(t *testing.T) {
 	must(os.MkdirAll(filepath.Join(tree, "sub"), 0o750))
 	must(os.WriteFile(filepath.Join(tree, "sub", "a.txt"), []byte("a"), 0o640))
 	must(os.Symlink("a.txt", filepath.Join(tree, "sub", "link")))
-	pipe := filepath.Join(tree, "sub", "pipe")
-	must(syscall.Mkfifo(pipe, 0o600))
+	pipes := []string{"pipe", filepath.Join("sub", "pipe")}
+	for _, p := range pipes {
+		must(syscall.Mkfifo(filepath.Join(tree, p), 0o600))
+	}
 	var want []string
 	for _, line := range strings.Split(linkTreeSnapshot(t, tree), "\n") {
-		if !strings.HasPrefix(line, filepath.Join("sub", "pipe")+" ") {
+		if !strings.HasPrefix(line, pipes[0]+" ") && !strings.HasPrefix(line, pipes[1]+" ") {
 			want = append(want, line)
 		}
 	}
@@ -685,13 +740,352 @@ func TestPrivateDirCopyAcrossVolumesLogsWhatItLeavesOut(t *testing.T) {
 	if _, err := os.Lstat(tree); !os.IsNotExist(err) {
 		t.Fatalf("the source tree was kept after the move: %v", err)
 	}
-	warned := false
+	var warnings []map[string]any
 	for _, rec := range logs.records(t) {
-		if p, _ := rec["path"].(string); rec["level"] == "WARN" && strings.HasSuffix(p, filepath.Join(uploadsDir, "sub", "pipe")) {
-			warned = true
+		if rec["level"] == "WARN" {
+			warnings = append(warnings, rec)
 		}
 	}
-	if !warned {
-		t.Fatalf("leaving out the FIFO was not logged as a warning naming it: %v", logs.records(t))
+	if len(warnings) != 1 {
+		t.Fatalf("want one warning for the copy, got %v", logs.records(t))
+	}
+	w := warnings[0]
+	names, _ := w["names"].(string)
+	if w["count"] != float64(2) || !strings.Contains(names, pipes[0]) || !strings.Contains(names, pipes[1]) || w["dir"] != tree {
+		t.Fatalf("the warning does not count and name the FIFOs it left out of %s: %v", tree, w)
+	}
+}
+
+// A move across filesystems that is cut short while it removes its source
+// loses nothing. Here the end of a participant's turn copies their
+// attachments (one directory of them read-only) into their stash, and the
+// removal of the workspace copy stops after one file. The next check
+// recovers: the owner's files are back, the participant's stashed files are
+// whole, nothing the move left behind stays in either place, and the
+// participant's next turn gets their files back and ends cleanly. Not
+// parallel: it sets the workspace root and replaces moveRename and
+// removeMovedSource.
+func TestPrivateSwapRecoversAMoveCutShortWhileRemovingItsSource(t *testing.T) {
+	moveRename = func(*os.Root, string, *os.Root, string) error { return syscall.EXDEV }
+	t.Cleanup(func() { moveRename = renameBetween; removeMovedSource = removePrivateTree })
+	wsRoot := t.TempDir()
+	t.Setenv("FLEET_WORKSPACE_ROOT", wsRoot)
+	s := memberFixture(t, "owner@x.com", "part@x.com")
+	s.cfg.EmailAttachmentDir = t.TempDir()
+	t.Cleanup(func() { chmodTreeWritable(wsRoot, s.cfg.EmailAttachmentDir) })
+	conv := &store.Conversation{ID: "conv-cut", UserEmail: "owner@x.com"}
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	ws, err := tools.EnsureConversationDir(context.Background(), conv.ID)
+	must(err)
+	_ = ws.Close()
+	wsDir := filepath.Join(wsRoot, conv.ID)
+	must(os.MkdirAll(filepath.Join(wsDir, uploadsDir), 0o750))
+	must(os.WriteFile(filepath.Join(wsDir, uploadsDir, "a.txt"), []byte("owner-a"), 0o600))
+	ownerAtt := linkTreeSnapshot(t, filepath.Join(wsDir, uploadsDir))
+	stashDir, err := s.privateWorkspaceStashDir(conv.ID)
+	must(err)
+	partTree := filepath.Join(stashDir, "participants", participantDigest("part@x.com"))
+
+	must(s.activateTurnPrivateWorkspace(conv, "part@x.com"))
+	must(os.MkdirAll(filepath.Join(wsDir, uploadsDir, "ro"), 0o750))
+	must(os.WriteFile(filepath.Join(wsDir, uploadsDir, "p1.txt"), []byte("p1"), 0o600))
+	must(os.WriteFile(filepath.Join(wsDir, uploadsDir, "ro", "f"), []byte("f"), 0o600))
+	must(os.Chmod(filepath.Join(wsDir, uploadsDir, "ro"), 0o500))
+	partAtt := linkTreeSnapshot(t, filepath.Join(wsDir, uploadsDir))
+
+	cut := 0
+	removeMovedSource = func(root *os.Root, name string) error {
+		cut++
+		_ = root.Remove(filepath.Join(name, "p1.txt"))
+		return errors.New("removal cut short")
+	}
+	s.restoreTurnPrivateWorkspace(conv, "part@x.com")
+	removeMovedSource = removePrivateTree
+	if cut == 0 {
+		t.Fatal("the turn's end removed no moved source")
+	}
+
+	// The process stops here: its in-memory state is lost, and the next check
+	// recovers from what is on disk.
+	s.clearParticipantWorkspaceActive(conv.ID)
+	if s.isParticipantWorkspaceActive(conv.ID, conv.UserEmail) {
+		t.Fatal("the recovery after the cut-short move failed")
+	}
+	if got := linkTreeSnapshot(t, filepath.Join(wsDir, uploadsDir)); got != ownerAtt {
+		t.Fatalf("the owner's attachments differ after recovery:\n%s\nwant\n%s", got, ownerAtt)
+	}
+	if got := linkTreeSnapshot(t, filepath.Join(partTree, uploadsDir)); got != partAtt {
+		t.Fatalf("the participant's stashed files differ after recovery:\n%s\nwant\n%s", got, partAtt)
+	}
+	for _, dir := range []string{wsDir, partTree, filepath.Join(stashDir, "owner")} {
+		for _, suffix := range []string{privateCopyingSuffix, privateRemovingSuffix} {
+			if _, err := os.Lstat(filepath.Join(dir, uploadsDir+suffix)); !os.IsNotExist(err) {
+				t.Errorf("%s%s was left in %s: %v", uploadsDir, suffix, dir, err)
+			}
+		}
+	}
+
+	must(s.activateTurnPrivateWorkspace(conv, "part@x.com"))
+	if got := linkTreeSnapshot(t, filepath.Join(wsDir, uploadsDir)); got != partAtt {
+		t.Fatalf("the participant's files did not come back:\n%s\nwant\n%s", got, partAtt)
+	}
+	s.restoreTurnPrivateWorkspace(conv, "part@x.com")
+	if got := linkTreeSnapshot(t, filepath.Join(wsDir, uploadsDir)); got != ownerAtt {
+		t.Fatalf("the owner's attachments differ after the next turn:\n%s\nwant\n%s", got, ownerAtt)
+	}
+	if got := linkTreeSnapshot(t, filepath.Join(partTree, uploadsDir)); got != partAtt {
+		t.Fatalf("the participant's stashed files differ after the next turn:\n%s\nwant\n%s", got, partAtt)
+	}
+}
+
+// A sparse file copied across filesystems keeps its holes: its size and data
+// arrive, and the holes are not written out as zeros. The copy goes to
+// another filesystem when one is at hand (/dev/shm, tmpfs on Linux): within
+// one filesystem the kernel's own copy can keep holes by itself (btrfs, tmpfs
+// do), which would hide a copy that writes them out. Not parallel: it
+// replaces moveRename.
+func TestPrivateDirCopyAcrossVolumesKeepsHoles(t *testing.T) {
+	moveRename = func(*os.Root, string, *os.Root, string) error { return syscall.EXDEV }
+	t.Cleanup(func() { moveRename = renameBetween })
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	const size, middle = 64 << 20, 32 << 20
+	allocated := func(path string) int64 {
+		t.Helper()
+		info, err := os.Stat(path)
+		must(err)
+		st, ok := info.Sys().(*syscall.Stat_t)
+		if !ok {
+			t.Skip("no block count on this platform")
+		}
+		return st.Blocks * 512
+	}
+	srcDir, dstDir := t.TempDir(), t.TempDir()
+	if shm, err := os.MkdirTemp("/dev/shm", "fleet-test-"); err == nil {
+		t.Cleanup(func() { _ = os.RemoveAll(shm) })
+		if device(t, srcDir) != device(t, shm) {
+			dstDir = shm
+		}
+	}
+	must(os.MkdirAll(filepath.Join(srcDir, uploadsDir), 0o750))
+	name := filepath.Join(srcDir, uploadsDir, "sparse.bin")
+	f, err := os.Create(name)
+	must(err)
+	must(f.Truncate(size))
+	_, err = f.WriteAt([]byte("head"), 0)
+	must(err)
+	_, err = f.WriteAt([]byte("middle"), middle)
+	must(err)
+	must(f.Close())
+	if allocated(name) > 1<<20 {
+		t.Skip("this filesystem does not keep holes")
+	}
+	src, err := os.OpenRoot(srcDir)
+	must(err)
+	defer src.Close()
+	dst, err := os.OpenRoot(dstDir)
+	must(err)
+	defer dst.Close()
+
+	must(movePrivateDirIfPresent(src, uploadsDir, dst, uploadsDir))
+	got := filepath.Join(dstDir, uploadsDir, "sparse.bin")
+	info, err := os.Stat(got)
+	must(err)
+	if info.Size() != size {
+		t.Fatalf("size = %d, want %d", info.Size(), size)
+	}
+	if n := allocated(got); n > 1<<20 {
+		t.Fatalf("the copy takes %d bytes on disk: its holes were written out", n)
+	}
+	g, err := os.Open(got)
+	must(err)
+	defer g.Close()
+	for off, want := range map[int64]string{0: "head", middle: "middle", middle / 2: "\x00\x00\x00\x00", size - 4: "\x00\x00\x00\x00"} {
+		buf := make([]byte, len(want))
+		if _, err := g.ReadAt(buf, off); err != nil || string(buf) != want {
+			t.Errorf("at %d: %q (%v), want %q", off, buf, err, want)
+		}
+	}
+}
+
+// A tree with entries its owner cannot read — the sandbox can chmod its own
+// files — moves across filesystems as a rename would move it: every file
+// arrives with its content and its bits, and the source goes. Not parallel:
+// it replaces moveRename.
+func TestPrivateDirCopyAcrossVolumesReadsUnreadableEntries(t *testing.T) {
+	moveRename = func(*os.Root, string, *os.Root, string) error { return syscall.EXDEV }
+	t.Cleanup(func() { moveRename = renameBetween })
+	srcDir, dstDir := t.TempDir(), t.TempDir()
+	t.Cleanup(func() { chmodTreeWritable(srcDir, dstDir) })
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	tree := filepath.Join(srcDir, uploadsDir)
+	for _, d := range []string{"locked", "write-only"} {
+		must(os.MkdirAll(filepath.Join(tree, d), 0o750))
+	}
+	want := map[string]string{
+		".":                                  "d-wx------",
+		"plain.txt":                          "-rw-r----- plain",
+		"locked":                             "d---------",
+		filepath.Join("locked", "f.txt"):     "---------- locked",
+		"write-only":                         "d-wx------",
+		filepath.Join("write-only", "g.txt"): "--w------- write-only",
+		filepath.Join("write-only", "no-read.sh"): "---x------ #!/bin/sh",
+	}
+	for rel, mc := range want {
+		mode, content, _ := strings.Cut(mc, " ")
+		if mode[0] == '-' {
+			must(os.WriteFile(filepath.Join(tree, rel), []byte(content), 0o600))
+		}
+	}
+	// Narrow the bits last, the deepest first.
+	for _, rel := range []string{
+		filepath.Join("locked", "f.txt"), filepath.Join("write-only", "g.txt"),
+		filepath.Join("write-only", "no-read.sh"), "plain.txt", "locked", "write-only", ".",
+	} {
+		mode := fs.FileMode(0)
+		for i, c := range want[rel][1:10] {
+			if c != '-' {
+				mode |= 1 << (8 - i)
+			}
+		}
+		must(os.Chmod(filepath.Join(tree, rel), mode))
+	}
+	src, err := os.OpenRoot(srcDir)
+	must(err)
+	defer src.Close()
+	dst, err := os.OpenRoot(dstDir)
+	must(err)
+	defer dst.Close()
+
+	must(movePrivateDirIfPresent(src, uploadsDir, dst, uploadsDir))
+	if _, err := os.Lstat(tree); !os.IsNotExist(err) {
+		t.Fatalf("the source tree was kept after the move: %v", err)
+	}
+	got := unlockedTree(t, filepath.Join(dstDir, uploadsDir))
+	for rel, w := range want {
+		if got[rel] != w {
+			t.Errorf("%s = %q, want %q", rel, got[rel], w)
+		}
+	}
+	if len(got) != len(want) {
+		t.Errorf("the copied tree holds %v, want %v", got, want)
+	}
+}
+
+// unlockedTree gives every directory under dir owner rwx and every file owner
+// read, the top first, and returns each entry's mode as it was before (and a
+// file's content after a space), by its path relative to dir.
+func unlockedTree(t *testing.T, dir string) map[string]string {
+	t.Helper()
+	got := map[string]string{}
+	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		info, err := os.Lstat(p)
+		if err != nil {
+			return err
+		}
+		rel, _ := filepath.Rel(dir, p)
+		got[rel] = info.Mode().String()
+		if d.IsDir() {
+			return os.Chmod(p, info.Mode().Perm()|0o700)
+		}
+		if err := os.Chmod(p, info.Mode().Perm()|0o400); err != nil {
+			return err
+		}
+		b, err := os.ReadFile(p)
+		got[rel] += " " + string(b)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return got
+}
+
+// What an interrupted move left beside either name — a partial copy, the rest
+// of a removed source — is cleared before the move, even when a directory in
+// it was made read-only.
+func TestPrivateMoveClearsReadOnlyLeftovers(t *testing.T) {
+	srcDir, dstDir := t.TempDir(), t.TempDir()
+	t.Cleanup(func() { chmodTreeWritable(srcDir, dstDir) })
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(os.MkdirAll(filepath.Join(srcDir, uploadsDir), 0o750))
+	must(os.WriteFile(filepath.Join(srcDir, uploadsDir, "a.txt"), []byte("a"), 0o600))
+	for _, dir := range []string{srcDir, dstDir} {
+		for _, suffix := range []string{privateCopyingSuffix, privateRemovingSuffix} {
+			left := filepath.Join(dir, uploadsDir+suffix)
+			must(os.MkdirAll(filepath.Join(left, "ro"), 0o750))
+			must(os.WriteFile(filepath.Join(left, "ro", "f"), []byte("f"), 0o600))
+			must(os.Chmod(filepath.Join(left, "ro"), 0o500))
+			must(os.Chmod(left, 0o500))
+		}
+	}
+	src, err := os.OpenRoot(srcDir)
+	must(err)
+	defer src.Close()
+	dst, err := os.OpenRoot(dstDir)
+	must(err)
+	defer dst.Close()
+
+	must(movePrivateDirIfPresent(src, uploadsDir, dst, uploadsDir))
+	if b, err := os.ReadFile(filepath.Join(dstDir, uploadsDir, "a.txt")); err != nil || string(b) != "a" {
+		t.Fatalf("the moved file = %q, %v", b, err)
+	}
+	for _, dir := range []string{srcDir, dstDir} {
+		for _, suffix := range []string{privateCopyingSuffix, privateRemovingSuffix} {
+			if _, err := os.Lstat(filepath.Join(dir, uploadsDir+suffix)); !os.IsNotExist(err) {
+				t.Errorf("%s%s was left in %s: %v", uploadsDir, suffix, dir, err)
+			}
+		}
+	}
+}
+
+// device is the filesystem dir is on.
+func device(t *testing.T, dir string) uint64 {
+	t.Helper()
+	info, err := os.Stat(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		t.Skip("no device number on this platform")
+	}
+	return uint64(st.Dev) //nolint:unconvert // Dev is uint64 on Linux, int32 on macOS
+}
+
+// chmodTreeWritable gives every directory under dirs owner rwx, so a test
+// that made some read-only can have its temporary directories removed.
+func chmodTreeWritable(dirs ...string) {
+	for _, dir := range dirs {
+		_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+			if err == nil && d.IsDir() {
+				if info, ierr := d.Info(); ierr == nil {
+					_ = os.Chmod(p, info.Mode().Perm()|0o700)
+				}
+			}
+			return nil
+		})
 	}
 }

@@ -64,23 +64,50 @@ When an allowed participant submits `POST /chat` on a multiplayer conversation:
     and `user-skills/` are restored.
   - Each of those moves is a rename. When the stash and the workspace are on
     different filesystems (the Helm chart keeps them on separate claims), the
-    rename fails and the tree is copied and then removed. The copy keeps
-    what the rename keeps (`copyDirBetween`):
+    rename fails with `EXDEV`, and only then is the tree copied and the
+    original removed; any other failure of the rename is an error. The copy
+    keeps what the rename keeps, as far as a copy can (`copyDirBetween`):
     - every symbolic link stays a link with the same target, whether it is
       relative, absolute, to a directory or dangling; it is read and
       recreated, never followed;
-    - files and directories keep their permission bits.
+    - files and directories keep their permission bits;
+    - names in the tree that are hard links to one file stay one file;
+    - the holes of a sparse file stay holes, so the copy takes no more disk
+      than the original.
 
     It does not keep everything:
-    - a hard link arrives as a separate file with the same content;
+    - setuid, setgid and sticky bits are dropped;
+    - a file also linked from outside the tree arrives as a file of its own,
+      because a hard link cannot span two filesystems;
     - modification times are not kept;
-    - a FIFO, socket or device node holds no data and is left out, with a
-      warning in the server log that names it.
+    - a FIFO, socket or device node holds no data and is left out. One
+      warning in the server log per copy counts them and names the first
+      few.
 
-    The copy used to leave out every symbolic link inside `attachments/` and
-    `user-skills/` and reset modes to 0644 for files and 0755 for
-    directories, so on such an install each participant swap lost the links.
-    Fixed in December 2026 (follow-up to the #2102 QA round).
+    A directory the sandbox made read-only does not stop a move. It gets
+    owner write for the rename that changes its parent, and its own mode
+    back afterwards. A tree is made writable before it is removed. The
+    original is removed only once the copy is complete under its final name,
+    and it is first renamed aside (`attachments.fleet-removing`). A copy still
+    being written is named `attachments.fleet-copying`. So a move that is cut
+    short (an error, a crash) leaves the whole original, the whole copy or
+    both, never a partly removed tree under its real name. The next move, or
+    the recovery of an interrupted swap, removes those leftovers first.
+
+    Before December 2026 (follow-up to the #2102 QA round) the move behaved
+    differently, and the first two differences lost files:
+    - it left out every symbolic link inside `attachments/` and
+      `user-skills/`, so on such an install each participant swap lost the
+      links;
+    - a read-only directory made the removal of the original fail partway,
+      after the copy was in place, on one filesystem as well, since the
+      rename of a read-only directory then fell back to the copy. The next
+      recovery or turn then replaced the whole copy with what was left of
+      the original, and every later turn of the conversation failed until
+      the directory was made writable again;
+    - it reset modes to 0644 for files and 0755 for directories;
+    - it wrote each hard link out as a separate file, and the holes of a
+      sparse file as zeros.
   - Approved actions read the workspace under the same isolation, for the
     person who approved it: an approved bash command and the reads of an
     approved call's workspace-file references (`takeApprovalSandbox`), and the

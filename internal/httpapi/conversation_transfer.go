@@ -171,7 +171,7 @@ func (s *Server) purgeOwnerSkills(ctx context.Context, convID string) error {
 	ws, err := tools.OpenConversationDir(ctx, convID)
 	switch {
 	case err == nil:
-		firstErr = ws.RemoveAll(userSkillsRoot)
+		firstErr = removePrivateTree(ws.Root, userSkillsRoot)
 		_ = ws.Close()
 	case errors.Is(err, fs.ErrNotExist):
 	default:
@@ -184,7 +184,7 @@ func (s *Server) purgeOwnerSkills(ctx context.Context, convID string) error {
 			firstErr = err
 		}
 	case stash != nil:
-		if err := stash.RemoveAll(filepath.Join("owner", userSkillsRoot)); err != nil && firstErr == nil {
+		if err := removePrivateTree(stash, filepath.Join("owner", userSkillsRoot)); err != nil && firstErr == nil {
 			firstErr = err
 		}
 		_ = stash.Close()
@@ -277,27 +277,18 @@ func openRealSubdir(parent *os.Root, name string) (*os.Root, error) {
 
 // moveAcrossVolumes moves the file or directory srcName inside src to dstName
 // inside dst, which must not exist; both are directories the caller opened,
-// and both names are single path components. A rename is tried first; when it
-// fails (EXDEV, when the two are on different filesystems) the entry is copied
-// beside dstName with what the rename would have kept (copyEntryBetween: a
-// symbolic link as the same link, no link followed), renamed into place
-// there, and only then removed from src, so dstName never holds a partial
-// copy.
+// and both names are single path components. A rename is tried first; when
+// it fails with EXDEV (the two are on different filesystems) the entry is
+// copied beside dstName (<dstName>.transfer-tmp) with what the rename would
+// have kept, renamed into place there, and only then removed from src, by
+// way of one rename aside, so neither name ever holds a partial tree
+// (moveEntryBetween).
 func moveAcrossVolumes(src *os.Root, srcName string, dst *os.Root, dstName string) error {
-	if err := moveRename(src, srcName, dst, dstName); err == nil {
-		return nil
-	}
-	tmp := dstName + ".transfer-tmp"
-	_ = dst.RemoveAll(tmp)
-	if err := copyEntryBetween(src, srcName, dst, tmp); err != nil {
-		_ = dst.RemoveAll(tmp)
+	info, err := src.Lstat(srcName)
+	if err != nil {
 		return err
 	}
-	if err := dst.Rename(tmp, dstName); err != nil {
-		_ = dst.RemoveAll(tmp)
-		return err
-	}
-	return src.RemoveAll(srcName)
+	return moveEntryBetween(src, srcName, info, dst, dstName, dstName+".transfer-tmp")
 }
 
 // recoverWorkspaceForTransfer finishes a participant workspace swap that a
