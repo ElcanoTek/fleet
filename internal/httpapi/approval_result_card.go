@@ -593,11 +593,13 @@ func (a *approvalStager) RecordActionResult(toolName, toolCallID, rawInput, resu
 // model read, as a failed outcome (is_err), under the refused-record prefix
 // that keeps it a record (store.RefusedRecordText), and the live card is told
 // (tool.action_record_settled). When the run's end refused the call
-// (runEnded) the refusal is agentcore.NotRunRefusal, which marks the row not
-// run for every reader (approvalOutcomeFlags), so the card says the action was
-// not run rather than that it failed. Any other refusal (the tool's argument
-// check, the turn journal, a later gate) reads as the failure it is. A call
-// this stager recorded nothing for changes nothing.
+// (runEnded) the refusal is agentcore.NotRunRefusal, and when fleet's own
+// checks of it panicked before it ran it is agentcore.NotRunCheckFailedRefusal:
+// both mark the row not run for every reader (notRunResultTexts,
+// approvalOutcomeFlags) and set not_run on the event, so the card says the
+// action was not run rather than that it failed. Any other refusal (the tool's
+// argument check, the turn journal, a later gate) reads as the failure it is.
+// A call this stager recorded nothing for changes nothing.
 //
 // The row keeps status approved: that is the consent the mode gave, and the
 // outcome flags, not the status, say what happened (approvalOutcomeFlags).

@@ -1175,17 +1175,24 @@ func maybeSentEmailRefusal(scheduled bool) string {
 		"If it did not arrive, they can ask for it again in a new message: the next turn starts without this record."
 }
 
-// emailUnknownOutcomeMarkers are fragments of a failed send's result that
-// leave open whether the provider took the message: a bundle server's
-// unknown-outcome codes, fleet's restart text, and the timeout and
-// dropped-connection wording of a server reporting its own upstream call
-// (botocore's "Read timeout on endpoint URL", a reset socket). Matched
-// case-insensitively anywhere; a false match only refuses an identical
-// retry for the rest of the turn.
-var emailUnknownOutcomeMarkers = []string{
-	"outcome_unknown", "ambiguous_transport", "outcome is unknown",
+// unknownOutcomeCodes are a failed call's codes for an outcome left open: a
+// bundle server's `<prefix>_outcome_unknown` and `<prefix>_ambiguous_transport`
+// (a transport that died after the request went out), and fleet's restart
+// text. They are distinctive, so they are matched anywhere, case-insensitively.
+var unknownOutcomeCodes = []string{"outcome_unknown", "ambiguous_transport", "outcome is unknown"}
+
+// unknownOutcomeWords are the timeout and dropped-connection wording of a
+// server reporting its own upstream call (botocore's "Read timeout on
+// endpoint URL", a reset socket, a gateway's "Gateway Timeout").
+var unknownOutcomeWords = []string{
 	"timeout", "timed out", "connection reset", "connection aborted", "broken pipe", "remote end closed",
 }
+
+// emailUnknownOutcomeMarkers are fragments of a failed send's result that
+// leave open whether the provider took the message: the codes and the words
+// above. Matched case-insensitively anywhere; a false match only refuses an
+// identical retry for the rest of the turn.
+var emailUnknownOutcomeMarkers = slices.Concat(unknownOutcomeCodes, unknownOutcomeWords)
 
 // callOutcomeUnknown reports whether a FAILED call's result leaves open
 // whether it took effect: for send_email, whether the provider took the
@@ -1205,13 +1212,15 @@ var emailUnknownOutcomeMarkers = []string{
 //   - a provider status_code of 500 or above is unknown: a gateway that timed
 //     out (502, 504) or a provider that failed mid-request may have taken the
 //     message;
-//   - an unknown-outcome marker (emailUnknownOutcomeMarkers) is unknown. For
-//     an email tool (isSummaryEmailTool), whose markers they are, anywhere in
-//     the result. For any other tool, only as a whole word, and only in its
-//     error: the top-level "error" field of a JSON answer, or a plain-text
-//     error answer whole (failureMarkerText). A payload's other fields are
-//     the tool's own data, and a word such as timeout_seconds in an argument
-//     error is not a timeout.
+//   - an email tool's unknown-outcome marker (emailUnknownOutcomeMarkers),
+//     anywhere in the result, is unknown: the send guard's reading;
+//   - for any other tool, anywhere in the result: an unknown-outcome code
+//     (unknownOutcomeCodes), whatever field carries it (error, error_code,
+//     blockers, message), or what a create's result says when the record may
+//     exist (ambiguousCreateOutcome); and an unknown-outcome word
+//     (unknownOutcomeWords) that ends a word, so a code that ends with one
+//     (upstream_timeout) is unknown while a field that only starts with one
+//     (timeout_seconds in an argument error) is not.
 //
 // Anything else — a 4xx status_code, an error payload or an is-error answer
 // with no such marker, an attachment that could not be prepared — is a
@@ -1219,7 +1228,8 @@ var emailUnknownOutcomeMarkers = []string{
 // For send_email, erring towards "unknown" only refuses a retry in this turn,
 // never sends twice, which is the direction this guard must lean; for a
 // recorded call it only says "outcome unknown" where "failed" might have been
-// true (classifyActionResult).
+// true (classifyActionResult), and "failed" where the outcome is open would
+// invite a retry that acts twice.
 func callOutcomeUnknown(toolName, resultText string) bool {
 	switch {
 	case isContainedToolPanicText(resultText):
@@ -1234,8 +1244,8 @@ func callOutcomeUnknown(toolName, resultText string) bool {
 	if code, ok := resultStatusCode(resultText); ok && code >= 500 {
 		return true
 	}
+	lower := strings.ToLower(resultText)
 	if isSummaryEmailTool(toolName) {
-		lower := strings.ToLower(resultText)
 		for _, m := range emailUnknownOutcomeMarkers {
 			if strings.Contains(lower, m) {
 				return true
@@ -1243,48 +1253,34 @@ func callOutcomeUnknown(toolName, resultText string) bool {
 		}
 		return false
 	}
-	lower := strings.ToLower(failureMarkerText(resultText))
-	for _, m := range emailUnknownOutcomeMarkers {
-		if containsWord(lower, m) {
+	for _, m := range unknownOutcomeCodes {
+		if strings.Contains(lower, m) {
+			return true
+		}
+	}
+	if ambiguousCreateOutcome(resultText) {
+		return true
+	}
+	for _, m := range unknownOutcomeWords {
+		if containsWordEnding(lower, m) {
 			return true
 		}
 	}
 	return false
 }
 
-// failureMarkerText is the part of a non-email call's failed result that
-// unknown-outcome markers are read in (callOutcomeUnknown): the top-level
-// "error" field of a JSON object answer (its string, or its JSON when it is
-// an object), "" when it has none, and a plain-text answer whole, which is
-// the tool's error.
-func failureMarkerText(resultText string) string {
-	trimmed := strings.TrimSpace(resultText)
-	if trimmed == "" || trimmed[0] != '{' {
-		return resultText
-	}
-	var probe struct {
-		Error json.RawMessage `json:"error"`
-	}
-	if err := json.Unmarshal([]byte(trimmed), &probe); err != nil {
-		return resultText
-	}
-	var text string
-	if err := json.Unmarshal(probe.Error, &text); err == nil {
-		return text
-	}
-	return string(probe.Error)
-}
-
-// containsWord reports whether word occurs in s with no letter, digit or
-// underscore on either side.
-func containsWord(s, word string) bool {
+// containsWordEnding reports whether word occurs in s with no letter or digit
+// before it and no letter, digit or underscore after it: it may end a code
+// (upstream_timeout) or stand alone (Gateway Timeout), but not start a longer
+// name (timeout_seconds) or sit inside a word.
+func containsWordEnding(s, word string) bool {
 	for i := 0; i+len(word) <= len(s); {
 		j := strings.Index(s[i:], word)
 		if j < 0 {
 			return false
 		}
 		start, end := i+j, i+j+len(word)
-		if (start == 0 || !isWordByte(s[start-1])) && (end == len(s) || !isWordByte(s[end])) {
+		if (start == 0 || !isAlnumByte(s[start-1])) && (end == len(s) || !isAlnumByte(s[end]) && s[end] != '_') {
 			return true
 		}
 		i = start + 1
@@ -1292,8 +1288,8 @@ func containsWord(s, word string) bool {
 	return false
 }
 
-func isWordByte(b byte) bool {
-	return b == '_' || '0' <= b && b <= '9' || 'a' <= b && b <= 'z' || 'A' <= b && b <= 'Z'
+func isAlnumByte(b byte) bool {
+	return '0' <= b && b <= '9' || 'a' <= b && b <= 'z' || 'A' <= b && b <= 'Z'
 }
 
 // resultStatusCode returns the top-level numeric status_code of a JSON
@@ -1383,27 +1379,32 @@ func (o *orchestrationState) releaseAdmission(call notifyRecordedCall, refusal s
 	}
 }
 
-// releaseUnrunCall settles, as refused, a record waiting for a call that never
-// ran because fleet's own checks of it panicked (recordRecoveredToolFailure).
-// The panic can come after admittedCallRuns took the admission's count (a
-// wrapper's own work before it reaches the tool), so the waiting entry, not
-// the count, says whether a record waits; the count, if any, is dropped too.
-// The policy has already accounted the call (the in-flight email payload
-// included), so nothing else is handed back.
-func (o *orchestrationState) releaseUnrunCall(toolName, toolCallID, rawInput, refusal string) {
+// releaseUnrunCall settles, as refused, the record of a call that never ran
+// because fleet's own checks of it panicked (recordRecoveredToolFailure). Only
+// a record this call's own admission wrote is settled: its count is still
+// there (the panic came in the gates, the argument check or the intent
+// write), or the call took it when it started (taken: admittedCallRuns,
+// before a wrapper's own work panicked short of the tool). Another call under
+// the same id, tool and input that wrote one and is running keeps it, so its
+// own result still reaches it. The policy has already accounted the call (the
+// in-flight email payload included), so nothing else is handed back.
+func (o *orchestrationState) releaseUnrunCall(toolName, toolCallID, rawInput, refusal string, taken bool) {
 	if o == nil {
 		return
 	}
 	call := notifyRecordedCall{tool: toolName, rawInput: rawInput, toolCallID: toolCallID}
 	o.mu.Lock()
-	o.takeAdmissionRecordLocked(call)
-	i := slices.Index(o.notifyRecordedCalls, call)
-	if i >= 0 {
-		o.notifyRecordedCalls = slices.Delete(o.notifyRecordedCalls, i, i+1)
+	recorded := o.takeAdmissionRecordLocked(call) || taken
+	if recorded {
+		if i := slices.Index(o.notifyRecordedCalls, call); i >= 0 {
+			o.notifyRecordedCalls = slices.Delete(o.notifyRecordedCalls, i, i+1)
+		} else {
+			recorded = false
+		}
 	}
 	sink := o.approvalSink
 	o.mu.Unlock()
-	if r, ok := sink.(ActionRefusalRecorder); ok && i >= 0 {
+	if r, ok := sink.(ActionRefusalRecorder); ok && recorded {
 		r.RecordActionRefused(toolName, toolCallID, rawInput, refusal, false)
 	}
 }
@@ -1433,13 +1434,14 @@ func (o *orchestrationState) noteAdmissionRecord(recorded *bool, id, toolName, t
 // takeAdmissionRecord takes, once per occurrence, the call's admission record
 // count (noteAdmissionRecord) for a call that is about to run: its record now
 // says what happened, and a later refusal of another call is not this call's.
-func (o *orchestrationState) takeAdmissionRecord(toolName, toolCallID, rawInput string) {
+// It reports whether there was one to take.
+func (o *orchestrationState) takeAdmissionRecord(toolName, toolCallID, rawInput string) bool {
 	if o == nil {
-		return
+		return false
 	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	o.takeAdmissionRecordLocked(notifyRecordedCall{tool: toolName, rawInput: rawInput, toolCallID: toolCallID})
+	return o.takeAdmissionRecordLocked(notifyRecordedCall{tool: toolName, rawInput: rawInput, toolCallID: toolCallID})
 }
 
 // takeAdmissionRecordLocked is takeAdmissionRecord for a caller holding o.mu;

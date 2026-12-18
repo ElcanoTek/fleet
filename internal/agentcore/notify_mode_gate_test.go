@@ -259,25 +259,39 @@ func TestARecordIsToldThePolicysReadingOfItsResult(t *testing.T) {
 	}
 }
 
-// For a tool that is not an email tool, the unknown-outcome markers are read
-// only in its error, as whole words: the "error" field of a JSON answer, or a
-// plain-text error answer. A word such as timeout_seconds in an argument
-// error, or "timeout" in the payload's own data, is not an unknown outcome.
-// An email tool keeps the send guard's reading, anywhere in the result, so
-// its accounting (may have been sent) is unchanged.
-func TestARecordOfAnotherToolReadsUnknownOutcomeMarkersOnlyInItsError(t *testing.T) {
-	const tool = "mcp_deals_execute_plan"
+// For a tool that is not an email tool, the unknown-outcome codes a bundle
+// server spells (`<prefix>_outcome_unknown`, `<prefix>_ambiguous_transport`)
+// are read anywhere in the result, whichever field carries them, and so is
+// what a create's result says when the record may exist. The timeout and
+// dropped-connection words are read as words that end there: a code ending
+// with one (upstream_timeout) or a message saying one is unknown, while a
+// field name that starts with one (timeout_seconds in an argument error) is a
+// plain failure. Reading an open outcome as "failed" would invite a re-run
+// that creates a duplicate. An email tool keeps the send guard's reading,
+// anywhere in the result, so its accounting (may have been sent) is
+// unchanged.
+func TestARecordOfAnotherToolReadsUnknownOutcomeMarkers(t *testing.T) {
+	const tool = "mcp_ttd_create_deal"
 	for _, tc := range []struct {
 		name, tool, result string
 		succeeded          bool
 		want               ActionOutcome
 	}{
 		{"an argument error naming a timeout field", tool, `{"success":false,"error":"timeout_seconds must be positive"}`, true, ActionFailed},
-		{"a payload whose data names a timeout", tool, `{"success":false,"error":"plan rejected","plan":{"note":"connection reset nightly"}}`, true, ActionFailed},
+		{"a plain-text argument error naming a timeout field", tool, "invalid timeout_seconds: -1", false, ActionFailed},
+		{"a plain rejection", tool, `{"success":false,"error":"deal name already taken"}`, true, ActionFailed},
 		{"an error field that timed out", tool, `{"success":false,"error":"upstream request timed out"}`, true, ActionOutcomeUnknown},
-		{"an error object that timed out", tool, `{"error":{"code":"outcome_unknown","message":"retry later"}}`, true, ActionOutcomeUnknown},
+		{"a namespaced outcome_unknown code in error", tool, `{"success":false,"error":"ttd_outcome_unknown"}`, true, ActionOutcomeUnknown},
+		{"a namespaced ambiguous_transport code in error", tool, `{"success":false,"error":"dv360_ambiguous_transport: socket died after send"}`, true, ActionOutcomeUnknown},
+		{"an ambiguous_transport code in error_code", tool, `{"success":false,"error_code":"xandr_create_ambiguous_transport"}`, true, ActionOutcomeUnknown},
+		{"an outcome_unknown code in blockers", tool, `{"success":false,"blockers":["pm_create_outcome_unknown"]}`, true, ActionOutcomeUnknown},
+		{"an error object with a code ending in timeout", tool, `{"success":false,"error":{"code":"upstream_timeout"}}`, true, ActionOutcomeUnknown},
+		{"an outcome_unknown code in an error object", tool, `{"error":{"code":"outcome_unknown","message":"retry later"}}`, true, ActionOutcomeUnknown},
+		{"a timeout in message, with no error field", tool, `{"success":false,"message":"upstream request timed out after 30s"}`, true, ActionOutcomeUnknown},
+		{"error true and a Gateway Timeout message", tool, `{"error":true,"message":"Gateway Timeout"}`, true, ActionOutcomeUnknown},
+		{"a plain-text outcome_unknown code", tool, "ttd_outcome_unknown: transport died after send", false, ActionOutcomeUnknown},
 		{"a plain-text error that timed out", tool, "request timed out after 30s", false, ActionOutcomeUnknown},
-		{"a plain-text argument error", tool, "invalid timeout_seconds: -1", false, ActionFailed},
+		{"a create whose record may exist", tool, `{"success":false,"error":"ttd_create_call_failed","write_state":"unknown"}`, true, ActionOutcomeUnknown},
 		{"a failure with a 5xx", tool, `{"success":false,"status_code":503}`, true, ActionOutcomeUnknown},
 		{"an email's argument error, as the send guard reads it", "mcp_sendgrid_send_email", `{"success":false,"error":"timeout_seconds must be positive"}`, true, ActionOutcomeUnknown},
 	} {

@@ -1304,17 +1304,25 @@ result, `agentcore.NotRunRefusal`:
   `SetApprovalRecordOutcomeUnknown`), its text opening "Ran without asking,
   outcome unknown", and reads as `execution_unknown`: no ✓, and not
   "failed", since a retry could act twice. The markers are read as the send
-  guard reads them for an email tool; for any other tool, only as whole
-  words in its error (the JSON `"error"` field, or a plain-text error
-  answer). A panic in fleet's own checks before the call ran
-  (`recordRecoveredToolFailure` in the policy phase) is accounted as a
-  failure as before, and its record is told it was not run
-  (`NotRunCheckFailedRefusal`, `releaseUnrunCall`).
+  guard reads them for an email tool. For any other tool, a bundle server's
+  unknown-outcome code (`*_outcome_unknown`, `*_ambiguous_transport`) and a
+  create's "the record may exist" answer (`ambiguousCreateOutcome`) are read
+  anywhere in the result, and the timeout and dropped-connection words
+  wherever they end a word, so `upstream_timeout` is unknown and an argument
+  error naming `timeout_seconds` is a failure. A panic in fleet's own checks
+  before the call ran (`recordRecoveredToolFailure` in the policy phase) is
+  accounted as a plain failure (with `NotRunCheckFailedRefusal` as its
+  result, so a send held in flight is handed back rather than kept as "may
+  have been sent"), and the record this call's own admission wrote is told it
+  was not run (`releaseUnrunCall`): one whose count is still there, or that
+  the call took when it started (`admittedCallRuns`, noted on the panic
+  state). Another call under the same id, tool and input keeps its record.
 
   A record row the turn's end (or a store error) left unresolved is
   declined rather than left as a pending card anyone could approve
-  (`abandonRecord`), flagged `not_run` on reload, so every client reads it
-  as not run rather than as a person's decline. When the write that left it
+  (`abandonRecord`), flagged `not_run` on reload, so the web and API
+  clients read it as not run rather than as a person's decline (the terminal
+  and ACP clients do not show resolved record rows). When the write that left it
   unresolved had in fact committed, the decline finds nothing pending, and
   the row is rewritten as refused instead (not run). The gate holds the
   orchestration lock while the stager writes, as it does while any card is

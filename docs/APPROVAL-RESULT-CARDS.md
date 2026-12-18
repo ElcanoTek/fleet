@@ -226,10 +226,16 @@ its call runs, so it has no result yet:
   server)"), a provider `status_code` of 500 or above, an unknown-outcome
   marker such as a timeout, or a contained panic (`callOutcomeUnknown`, the
   rule the send guard uses for "may have been sent"). An email tool's markers
-  are read anywhere in its result, as the send guard reads them. Any other
-  tool's are read only as whole words in its error: the top-level `"error"`
-  field of a JSON answer, or a plain-text error answer, so an argument error
-  naming `timeout_seconds` is a failure, not an unknown outcome. The stager
+  are read anywhere in its result, as the send guard reads them. For any
+  other tool, a bundle server's unknown-outcome code
+  (`<prefix>_outcome_unknown`, `<prefix>_ambiguous_transport`) is read
+  anywhere in the result, whichever field carries it (`error`, `error_code`,
+  `blockers`, a message), and so is what a create's result says when the
+  record may exist (`ambiguousCreateOutcome`). The timeout and
+  dropped-connection words are read anywhere too, but only where a word ends:
+  a code ending with one (`upstream_timeout`) or a message saying one
+  ("Gateway Timeout") is unknown, while a field that starts with one
+  (`timeout_seconds` in an argument error) is a plain failure. The stager
   writes `SetApprovalRecordOutcomeUnknown`: `is_err` NULL, the outcome not
   recorded, and the text's leading "Ran without asking" becomes "Ran without
   asking, outcome unknown", the rest (why it ran without asking, the undo
@@ -289,7 +295,7 @@ context, with "Not run without asking: its record could not be written."
 (`abandonRecord`). The call does not run from it; it is answered as not run,
 or stages the card it must ask with. A reload tags that declined row
 `recorded` and flags it `not_run` (the one declined row with an outcome
-flag), so the web, an API client and the terminal read it as not run:
+flag), so the web and API clients read it as not run:
 "{action} · not run" (**Not sent**, **Command not run**), never a person's
 "cancelled" or "declined". The web also matches the exact text, for a
 payload without the flag; `testdata/contracts/approval-record-outcomes.json`

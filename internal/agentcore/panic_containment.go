@@ -106,8 +106,20 @@ type toolPanicState struct {
 	// notRun is set by markNotRun when the framing refused the call because
 	// its run had ended; the dispatch's tool span then records it as not run.
 	notRun bool
+	// admissionRecordTaken is set when the call started holding a record its
+	// admission wrote (admittedCallRuns), so a panic before the tool is
+	// reached settles that record as not run (releaseUnrunCall).
+	admissionRecordTaken bool
 }
 type toolPanicStateKey struct{}
+
+// noteAdmissionRecordTaken notes, for the panic boundary, that the call took
+// its admission's record when it started (toolPanicState.admissionRecordTaken).
+func noteAdmissionRecordTaken(ctx context.Context) {
+	if state, ok := ctx.Value(toolPanicStateKey{}).(*toolPanicState); ok && state != nil {
+		state.admissionRecordTaken = true
+	}
+}
 
 func setToolPanicPhase(ctx context.Context, phase string) {
 	if state, ok := ctx.Value(toolPanicStateKey{}).(*toolPanicState); ok && state != nil {
@@ -224,7 +236,7 @@ func (t *panicContainedTool) Run(ctx context.Context, call fantasy.ToolCall) (re
 			// from being retried. This outer wrapper also surrounds deferred MCP's
 			// logical tool, so it records mcp_<server>_<tool>, not only tool_call.
 			if !state.recordAttempted && panicNeedsFailedAccounting(state.phase) {
-				recordRecoveredToolFailure(ctx, t.policy, t.name, call, resp.Content, t.attribution, state.phase)
+				recordRecoveredToolFailure(ctx, t.policy, t.name, call, resp.Content, t.attribution, state.phase, state.admissionRecordTaken)
 			}
 			err = nil
 		}
@@ -281,10 +293,13 @@ func panicNeedsFailedAccounting(phase string) bool {
 //
 // A panic in the policy phase (phase panicPhasePolicyBefore: the gates, the
 // argument check, the intent write, or a wrapper's work before the tool is
-// reached) came before the call ran. It is accounted as a failure as before,
-// but a record an earlier gate wrote for it is told it was not run
-// (releaseUnrunCall, NotRunCheckFailedRefusal), not handed the panic's
-// "may have committed" result as an unknown outcome.
+// reached) came before the call ran, and fleet knows nothing was sent. It is
+// accounted as a failure, with NotRunCheckFailedRefusal as its result rather
+// than the panic's "may have committed" text: a plain failure, so a send held
+// in flight is handed back and not kept as "may have been sent" (which would
+// refuse an identical retry). A record this call's admission wrote is told it
+// was not run (releaseUnrunCall; admissionTaken says the call had taken it
+// when it started), so the card and the send guard agree.
 func recordRecoveredToolFailure(
 	ctx context.Context,
 	policy Policy,
@@ -293,6 +308,7 @@ func recordRecoveredToolFailure(
 	result string,
 	attribution panicAttribution,
 	phase string,
+	admissionTaken bool,
 ) {
 	if policy == nil {
 		return
@@ -307,9 +323,9 @@ func recordRecoveredToolFailure(
 	}()
 	if phase == panicPhasePolicyBefore {
 		if o, ok := policyOrchestration(policy); ok {
-			defer o.releaseUnrunCall(name, call.ID, call.Input, NotRunCheckFailedRefusal)
+			defer o.releaseUnrunCall(name, call.ID, call.Input, NotRunCheckFailedRefusal, admissionTaken)
 		}
-		policy.RecordToolResult(name, call.Input, result, false)
+		policy.RecordToolResult(name, call.Input, NotRunCheckFailedRefusal, false)
 		return
 	}
 	recordPolicyToolResult(ctx, policy, name, call.ID, call.Input, result, false)

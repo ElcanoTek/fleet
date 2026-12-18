@@ -180,7 +180,11 @@ func runGovernedToolCall(ctx context.Context, f toolCallFraming, params fantasy.
 		return resp, nil
 	}
 	// The call runs: a record its admission wrote now says what happened.
-	admittedCallRuns(f.policy, f.name, params.ID, params.Input)
+	// Noted for the panic boundary, which settles that record as not run if
+	// the wrapper's own work panics before the tool is reached.
+	if admittedCallRuns(f.policy, f.name, params.ID, params.Input) {
+		noteAdmissionRecordTaken(ctx)
+	}
 	out := f.execute(ctx)
 	// governed is the tool's own governed payload, before fleet's notes and
 	// any post_tool_use fragment are joined to it. It is what the policy
@@ -254,11 +258,13 @@ func releaseAdmittedCall(policy Policy, name, callID, input, resp string, runEnd
 
 // admittedCallRuns tells policy's gates that the call they admitted is about
 // to run, so a later refusal of another call (under a reused id, say) does not
-// undo this call's record (takeAdmissionRecord).
-func admittedCallRuns(policy Policy, name, callID, input string) {
+// undo this call's record (takeAdmissionRecord). It reports whether the call's
+// admission wrote a record.
+func admittedCallRuns(policy Policy, name, callID, input string) bool {
 	if o, ok := policyOrchestration(policy); ok {
-		o.takeAdmissionRecord(name, callID, input)
+		return o.takeAdmissionRecord(name, callID, input)
 	}
+	return false
 }
 
 // policyStageEndedWithRun reports whether policy's gate refused callID because

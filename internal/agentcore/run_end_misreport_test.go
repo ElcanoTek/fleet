@@ -702,3 +702,119 @@ func TestARecordedCallIsSettledOnceWhateverPanicsAroundIt(t *testing.T) {
 		})
 	}
 }
+
+// framedPanicTool runs the shared framing with an execute step that panics
+// before it reaches the tool (as a wrapper's own pre-dispatch work would),
+// after admittedCallRuns took the admission's record.
+type framedPanicTool struct {
+	name   string
+	policy Policy
+}
+
+func (f framedPanicTool) Info() fantasy.ToolInfo {
+	return fantasy.ToolInfo{Name: f.name, Parameters: map[string]any{"type": "object"}}
+}
+func (f framedPanicTool) ProviderOptions() fantasy.ProviderOptions     { return nil }
+func (f framedPanicTool) SetProviderOptions(_ fantasy.ProviderOptions) {}
+func (f framedPanicTool) Run(ctx context.Context, params fantasy.ToolCall) (fantasy.ToolResponse, error) {
+	return runGovernedToolCall(ctx, toolCallFraming{
+		name:   f.name,
+		policy: f.policy,
+		execute: func(context.Context) toolCallOutcome {
+			panic("pre-dispatch work panicked")
+		},
+	}, params)
+}
+
+// A wrapper's own work that panics after the call started (admittedCallRuns
+// took the admission's record) and before it reached the tool: the call did
+// nothing, so its record is told it was not run, and nothing is left waiting
+// for a result.
+func TestAPanicBeforeTheToolAfterTheCallStartedTellsItsRecordNotRun(t *testing.T) {
+	t.Cleanup(func() { ConfigureAgentPolicy(testFixturePolicy()) })
+	ConfigureAgentPolicy(AgentPolicy{CriticalToolSuffixes: []string{"execute_plan"}})
+	const input = `{"plan_id":"p1"}`
+	sink := &resultRecordingStager{recordingStager: recordingStager{stageID: RecordedSentinel}}
+	policy := NewInteractivePolicy(0, 0, sink, nil)
+	tool := containTool(framedPanicTool{name: criticalRecordTool, policy: policy}, panicAttribution{runMode: "interactive"}, policy)
+	resp, err := tool.Run(context.Background(), fantasy.ToolCall{ID: "call-1", Name: criticalRecordTool, Input: input})
+	if err != nil || !isContainedToolPanicText(resp.Content) {
+		t.Fatalf("Run = (%+v, %v), want the contained panic", resp, err)
+	}
+	o, _ := policyOrchestration(policy)
+	want := []string{criticalRecordTool + " call-1 " + input + " " + NotRunCheckFailedRefusal + " refused"}
+	if !slices.Equal(sink.refusals, want) || len(sink.results) != 0 || len(o.notifyRecordedCalls) != 0 {
+		t.Fatalf("refusals=%q results=%q waiting=%v; want %q, no result, none waiting", sink.refusals, sink.results, o.notifyRecordedCalls, want)
+	}
+}
+
+// firstGatePanics panics before any of the policy's gates runs.
+type firstGatePanics struct{ Policy }
+
+func (p firstGatePanics) BeforeToolCall(string, string, string) (bool, string) {
+	panic("the first gate panicked")
+}
+func (p firstGatePanics) Unwrap() Policy { return p.Policy }
+
+// Two calls under one id, tool and input (a provider that reuses ids, a tool
+// in parallel_safe_tools): A was recorded and is running; B panics in its
+// first gate, before anything recorded it. B has no record to settle, so A's
+// record is left waiting and is settled by A's own result, not told "not
+// run" while A's action took effect.
+func TestAPanicBeforeAnyRecordLeavesAnotherCallsRecordUnderTheSameKey(t *testing.T) {
+	t.Cleanup(func() { ConfigureAgentPolicy(testFixturePolicy()) })
+	ConfigureAgentPolicy(AgentPolicy{CriticalToolSuffixes: []string{"execute_plan"}})
+	const input = `{"plan_id":"p1"}`
+	sink := &resultRecordingStager{recordingStager: recordingStager{stageID: RecordedSentinel}}
+	inner := NewInteractivePolicy(0, 0, sink, nil)
+	if blocked, msg := inner.BeforeToolCall(criticalRecordTool, "call-1", input); blocked {
+		t.Fatalf("A refused: %s", msg)
+	}
+	if !admittedCallRuns(inner, criticalRecordTool, "call-1", input) {
+		t.Fatal("A's admission wrote no record")
+	}
+	b := firstGatePanics{Policy: inner}
+	ran := false
+	tool := containTool(&policyGuardedTool{inner: echoTool{name: criticalRecordTool, ran: &ran, out: `{"success":true}`}, policy: b},
+		panicAttribution{runMode: "interactive"}, b)
+	if resp, _ := tool.Run(context.Background(), fantasy.ToolCall{ID: "call-1", Name: criticalRecordTool, Input: input}); ran || !isContainedToolPanicText(resp.Content) {
+		t.Fatalf("B: ran=%v resp=%q, want the contained panic", ran, resp.Content)
+	}
+	recordPolicyToolResult(context.Background(), inner, criticalRecordTool, "call-1", input, `{"success":true}`, true)
+	want := []string{criticalRecordTool + " call-1 " + input + ` ok {"success":true}`}
+	if len(sink.refusals) != 0 || !slices.Equal(sink.results, want) {
+		t.Fatalf("refusals=%q results=%q; want A's record settled by A's own result %q", sink.refusals, sink.results, want)
+	}
+}
+
+// A recorded send whose later gate panics did nothing, and fleet knows it:
+// its record says not run (the card reads "Not sent"), and the send guard
+// agrees. The send held in flight is handed back, and the send is not kept as
+// "may have been sent", so an identical retry goes through the gates afresh
+// rather than being refused as one that may have gone out.
+func TestARecordedSendWhoseGatePanickedIsNotHeldAsMaybeSent(t *testing.T) {
+	sink := &resultRecordingStager{recordingStager: recordingStager{stageID: RecordedSentinel}}
+	inner := NewInteractivePolicy(0, 0, sink, nil)
+	policy := &panicAfterPolicy{Policy: inner, inGates: true}
+	ran := false
+	tool := containTool(&policyGuardedTool{inner: echoTool{name: inflightEmailTool, ran: &ran, out: emailAccepted}, policy: policy},
+		panicAttribution{runMode: "interactive"}, policy)
+	resp, err := tool.Run(context.Background(), fantasy.ToolCall{ID: "call-1", Name: inflightEmailTool, Input: inflightEmailInput})
+	if err != nil || ran || !isContainedToolPanicText(resp.Content) {
+		t.Fatalf("Run = (%q, %v), ran=%v; want the contained panic, nothing sent", resp.Content, err, ran)
+	}
+	want := []string{inflightEmailTool + " call-1 " + inflightEmailInput + " " + NotRunCheckFailedRefusal + " refused"}
+	if !slices.Equal(sink.refusals, want) || len(sink.results) != 0 {
+		t.Fatalf("refusals=%q results=%q; want %q", sink.refusals, sink.results, want)
+	}
+	o, _ := policyOrchestration(policy)
+	o.mu.Lock()
+	inFlight, maybeSent, summaryMaybeSent := len(o.inFlightEmailFingerprints), len(o.maybeSentEmailFingerprints), o.summaryEmailMaybeSent
+	o.mu.Unlock()
+	if inFlight != 0 || maybeSent != 0 || summaryMaybeSent {
+		t.Fatalf("in flight %d, may have been sent %d, summary may have been sent %v; want none", inFlight, maybeSent, summaryMaybeSent)
+	}
+	if blocked, msg := inner.BeforeToolCall(inflightEmailTool, "call-2", inflightEmailInput); blocked {
+		t.Fatalf("an identical retry was refused: %s", msg)
+	}
+}
