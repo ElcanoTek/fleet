@@ -1,4 +1,4 @@
-import { rich } from "@/app/lib/i18n/rich";
+import { rich, richCount } from "@/app/lib/i18n/rich";
 import { t as tr } from "@/app/lib/i18n";
 import { useRef, useState, type RefObject } from "react";
 import { Menu, MenuItem, MenuSeparator } from "@/app/shared/ui/Menu";
@@ -314,7 +314,7 @@ export function YourChatsSection({
         {chats.length > 0 ? <span className={countClass}>{chats.length}</span> : null}
         {teamName && chats.length > 0 ? (
           <span className="text-[0.74rem] text-[var(--color-text-muted)]">
-        {rich(sharedCount === 1 ? "1 of {1} shared with {2}" : "{0} of {1} shared with {2}", sharedCount, chats.length, teamName)}
+        {richCount(sharedCount, "1 of {1} shared with {2}", "{0} of {1} shared with {2}", sharedCount, chats.length, teamName)}
       </span>
         ) : null}
         <span className="flex-1" />

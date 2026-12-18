@@ -1,5 +1,5 @@
 import { rich } from "@/app/lib/i18n/rich";
-import { t as tr } from "@/app/lib/i18n";
+import { t as tr, tCount, formatNumber } from "@/app/lib/i18n";
 // Settings → Admin → Users (fleet-unified settings pass): the admin surface
 // for the RBAC layer (#237) merged with the old /admin usage table. One table
 // joins GET /api/admin/users (provisioned accounts: role/team/ops flag) with
@@ -58,7 +58,6 @@ import { responseErrorText } from "@/app/lib/responseError";
 import { errorMessage } from "@/app/shared/lib/errorMessage";
 import { localizeError } from "@/app/lib/i18n/errors";
 import { getGatedJson } from "@/app/settings/lib/getGated";
-import { plural } from "@/app/shared/lib/format";
 
 export type AdminUser = {
   email: string;
@@ -143,7 +142,7 @@ const opsScopeOf = (u: AdminUser): OpsScope => {
 
 /** "1 admin" / "3 admin": the noun agrees with its count ("1 administrador"). */
 function adminCountText(n: number): string {
-  return n === 1 ? tr("1 admin") : tr("{0} admin", [n]);
+  return tCount(n, "1 admin", "{0} admin");
 }
 
 function PermissionFields({
@@ -940,7 +939,7 @@ export default function AdminUsersPage() {
       const members = out.users_updated ?? 0;
       const projects = out.projects_updated ?? 0;
       setRenameStatus(
-        tr("Renamed \"{0}\" to \"{1}\" ({2}, {3}).", [from, to.trim(), plural(members, "member"), plural(projects, "shared project")]),
+        tr("Renamed \"{0}\" to \"{1}\" ({2}, {3}).", [from, to.trim(), tCount(members, "{0} member", "{0} members", [formatNumber(members)]), tCount(projects, "{0} shared project", "{0} shared projects", [formatNumber(projects)])]),
       );
       setRenameDraft(null);
       setFilterTeam(to.trim());
@@ -1153,10 +1152,10 @@ export default function AdminUsersPage() {
           <p className="mb-2 text-[0.72rem] text-[var(--color-text-muted)]">
         {[
           filtersActive
-            ? tr(allRows.length === 1 ? "{0} of {1} account" : "{0} of {1} accounts", [rows.length, allRows.length])
-            : tr(rows.length === 1 ? "{0} account" : "{0} accounts", [rows.length]),
+            ? tCount(allRows.length, "{0} of {1} account", "{0} of {1} accounts", [rows.length, allRows.length])
+            : tCount(rows.length, "{0} account", "{0} accounts"),
           adminCountText(allRows.filter((r) => r.account?.role === "admin").length),
-          tr(teams.length === 1 ? "{0} team" : "{0} teams", [teams.length]),
+          tCount(teams.length, "{0} team", "{0} teams"),
         ].join(" · ")}
       </p>
 

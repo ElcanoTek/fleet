@@ -1,4 +1,4 @@
-import { getLanguage, sentenceStart, t as tr } from "@/app/lib/i18n";
+import { getLanguage, sentenceStart, t as tr, tCount } from "@/app/lib/i18n";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ChatSchedule, ConversationApprovalMode } from "@/app/chat/ui/history";
 import { AutonomousRiskModal } from "@/app/chat/ui/AutonomousRiskModal";
@@ -1035,9 +1035,7 @@ export function PatrolsView({
           <span className="text-[0.8125rem] text-[var(--color-text-muted)]" data-testid="patrols-count" role="status">
             {tokens.length > 0
               ? tr("{0} of {1}", [shown.length, patrols.length])
-              : patrols.length === 1
-                ? tr("1 patrol")
-                : tr("{0} patrols", [patrols.length])}
+              : tCount(patrols.length, "1 patrol", "{0} patrols")}
           </span>
         </div>
       ) : null}

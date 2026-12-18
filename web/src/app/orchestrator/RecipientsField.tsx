@@ -1,9 +1,9 @@
 import { Icon } from "@/app/shared/ui/Icon";
-import { t as tr } from "@/app/lib/i18n";
+import { t as tr, formatNumber, tCount } from "@/app/lib/i18n";
 import { useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref } from "react";
 import { orchestratorApi, type RecipientUse } from "@/app/shared/lib/orchestratorApi";
 import { describeEmailError } from "@/app/shared/lib/validation";
-import { isValidEmail, plural } from "@/app/shared/lib/format";
+import { isValidEmail } from "@/app/shared/lib/format";
 import { rankRecipientSuggestions } from "./recipientSuggestions";
 
 // RecipientsField — the New Task form's "Email results" chip field: committed
@@ -235,7 +235,7 @@ export function RecipientsField({
                 >
                   <span className="task-suggest-email">{r.email}</span>
                   <span className="task-suggest-meta">
-                    {plural(r.task_count, "task")}
+                    {tCount(r.task_count, "{0} task", "{0} tasks", [formatNumber(r.task_count)])}
                   </span>
                 </button>
               ))}

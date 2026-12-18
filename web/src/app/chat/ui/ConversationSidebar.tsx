@@ -1,4 +1,4 @@
-import { formatNumber, t as tr } from "@/app/lib/i18n";
+import { formatNumber, t as tr, tCount } from "@/app/lib/i18n";
 // The sidebar's lists (docs/SIDEBAR.md), inside the shared NavRail frame: the
 // search / new-chat / + row, then Pinned, Projects and Chats in the person's
 // own order, all in the rail's one scroller. A row is its title with at most
@@ -975,7 +975,7 @@ export function ConversationSidebar({
             <button
               type="button"
               aria-expanded={expanded}
-              aria-label={chats.length === 1 ? tr("Project {0} (1 chat)", [project.name]) : tr("Project {0} ({1} chats)", [project.name, chats.length])}
+              aria-label={tCount(chats.length, "Project {0} (1 chat)", "Project {0} ({1} chats)", [project.name, chats.length])}
               title={expanded ? tr("Hide this project's chats") : tr("Show this project's chats")}
               data-testid="project-fold"
               className="hit-area-touch group/fold relative ml-1 inline-flex size-7 shrink-0 items-center justify-center rounded-md transition hover:bg-[var(--rail-hover)] focus-visible:outline-none focus-visible:shadow-[var(--focus-ring)]"
@@ -1052,13 +1052,16 @@ export function ConversationSidebar({
                     {tr("No chats of yours yet ·")}{" "}
                     <button
                       type="button"
-                      aria-label={tr(emptyState.count === 1 ? "Open {0} — {1} chat shared by your team" : "Open {0} — {1} chats shared by your team", [project.name, emptyState.count])}
+                      aria-label={tCount(
+                        emptyState.count,
+                        "Open {0} — {1} chat shared by your team",
+                        "Open {0} — {1} chats shared by your team",
+                        [project.name, emptyState.count],
+                      )}
                       className="rounded text-left text-[var(--color-link)] transition hover:text-[var(--color-text-primary)] focus-visible:outline-none focus-visible:shadow-[var(--focus-ring)]"
                       onClick={openHome}
                     >
-                      {emptyState.count === 1
-                        ? tr("1 shared by your team")
-                        : tr("{0} shared by your team", [formatNumber(emptyState.count)])}{" "}
+                      {tCount(emptyState.count, "1 shared by your team", "{0} shared by your team", [formatNumber(emptyState.count)])}{" "}
                       <span aria-hidden="true">&rarr;</span>
                     </button>
                   </>
@@ -1664,12 +1667,15 @@ export function ConversationSidebar({
           ? messageSearchPending
             ? tr("Searching…")
             : tr("Nothing matches “{0}”.", [trimmedQuery])
+          // The one-form numbers its placeholders apart ({0} is the query
+          // there), so this pair keeps its own comparison.
           : resultCount === 1
             ? tr("1 result for “{0}”", [trimmedQuery])
+            // never-one: one result reads "1 result for" above.
             : tr("{0} results for “{1}”", [resultCount, trimmedQuery])}
       </p>
       <p aria-hidden="true" className={`m-0 px-2.5 pb-1 pt-1.5 ${RAIL_HEADING_CLASS}`}>
-        {resultCount === 1 ? tr("1 result") : tr("{0} results", [resultCount])}
+        {tCount(resultCount, "1 result", "{0} results")}
       </p>
       {resultCount === 0 ? (
         messageSearchPending ? (

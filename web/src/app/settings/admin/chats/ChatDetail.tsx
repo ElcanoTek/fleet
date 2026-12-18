@@ -1,4 +1,4 @@
-import { formatList, getLanguage, t as tr } from "@/app/lib/i18n";
+import { formatList, getLanguage, t as tr, tCount } from "@/app/lib/i18n";
 // One chat on Settings → Admin → Chats: who owns it and what it is waiting
 // on, the conversation as its owner sees it (read-only), the ways an
 // administrator can step in, its patrols, its settings, and the record of
@@ -375,12 +375,12 @@ export function ChatBadges({ chat }: { chat: AdminChat }) {
     <>
       {chat.turn_running ? <ConnBadge variant="success">{tr("running")}</ConnBadge> : null}
       {chat.pending_approvals > 0 ? (
-        <ConnBadge variant="warn">{chat.pending_approvals === 1 ? tr("1 card waiting") : tr("{0} cards waiting", [chat.pending_approvals])}</ConnBadge>
+        <ConnBadge variant="warn">{tCount(chat.pending_approvals, "1 card waiting", "{0} cards waiting")}</ConnBadge>
       ) : null}
       {chat.last_turn_status === "error" ? <ConnBadge variant="warn">{tr("last turn failed")}</ConnBadge> : null}
       {chat.queued_inputs > 0 ? <ConnBadge>{tr("{0} queued", [chat.queued_inputs])}</ConnBadge> : null}
       {chat.active_patrols > 0 ? (
-        <ConnBadge>{chat.active_patrols === 1 ? tr("1 patrol") : tr("{0} patrols", [chat.active_patrols])}</ConnBadge>
+        <ConnBadge>{tCount(chat.active_patrols, "1 patrol", "{0} patrols")}</ConnBadge>
       ) : null}
       {chat.has_note ? <ConnBadge variant="overridden">{chat.note_seen ? tr("note seen") : tr("note pinned")}</ConnBadge> : null}
       {chat.multiplayer ? <ConnBadge>{tr("Multiplayer")}</ConnBadge> : null}
@@ -474,7 +474,12 @@ function AttentionCallout({ chat, cards }: { chat: AdminChat; cards: PendingCard
           </ul>
           {chat.pending_approvals > cards.length ? (
             <p className="mb-0 mt-1.5 text-[0.75rem] text-[var(--color-text-muted)]" data-testid="attention-more-cards">
-              {tr(chat.pending_approvals - cards.length === 1 ? "These are the {0} that have waited longest; 1 more is waiting." : "These are the {0} that have waited longest; {1} more are waiting.", [cards.length, chat.pending_approvals - cards.length])}
+              {tCount(
+                chat.pending_approvals - cards.length,
+                "These are the {0} that have waited longest; 1 more is waiting.",
+                "These are the {0} that have waited longest; {1} more are waiting.",
+                [cards.length, chat.pending_approvals - cards.length],
+              )}
             </p>
           ) : null}
         </>

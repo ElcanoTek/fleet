@@ -1,5 +1,5 @@
 import { formatNumber, t as tr } from "@/app/lib/i18n";
-import { rich } from "@/app/lib/i18n/rich";
+import { rich, richCount } from "@/app/lib/i18n/rich";
 import { useEffect, useState, type ReactNode } from "react";
 import { ConfirmDialog, NameChip, ReplyLine } from "./ConfirmDialog";
 import { TeamGlyph } from "./ShareGlyphs";
@@ -156,29 +156,53 @@ function useSharedFileCount(
 // team ("…with" + chip + ", along with …") left them neither.
 function unfileSharedText(title: string, team: ReactNode, count: number | null | undefined): ReactNode {
   if (count === 0) return rich("{0} will become temporary and expire unless pinned. It also stops being shared with {1}.", title, team);
-  if (count === 1) return rich("{0} will become temporary and expire unless pinned. It also stops being shared with {1}, along with 1 shared file.", title, team);
-  if (typeof count === "number") return rich("{0} will become temporary and expire unless pinned. It also stops being shared with {1}, along with {2} shared files.", title, team, formatNumber(count));
+  if (typeof count === "number") {
+    return richCount(
+      count,
+      "{0} will become temporary and expire unless pinned. It also stops being shared with {1}, along with 1 shared file.",
+      "{0} will become temporary and expire unless pinned. It also stops being shared with {1}, along with {2} shared files.",
+      title, team, formatNumber(count),
+    );
+  }
   return rich("{0} will become temporary and expire unless pinned. It also stops being shared with {1}, along with shared files.", title, team);
 }
 
 function moveSharedText(project: ReactNode, team: ReactNode, title: string, count: number | null | undefined): ReactNode {
   if (count === 0) return rich("{0} isn’t shared with {1}, so {2} will stop being shared. Teammates lose access, but their branches keep their copies.", project, team, title);
-  if (count === 1) return rich("{0} isn’t shared with {1}, so {2} will stop being shared, along with 1 shared file. Teammates lose access, but their branches keep their copies.", project, team, title);
-  if (typeof count === "number") return rich("{0} isn’t shared with {1}, so {2} will stop being shared, along with {3} shared files. Teammates lose access, but their branches keep their copies.", project, team, title, formatNumber(count));
+  if (typeof count === "number") {
+    return richCount(
+      count,
+      "{0} isn’t shared with {1}, so {2} will stop being shared, along with 1 shared file. Teammates lose access, but their branches keep their copies.",
+      "{0} isn’t shared with {1}, so {2} will stop being shared, along with {3} shared files. Teammates lose access, but their branches keep their copies.",
+      project, team, title, formatNumber(count),
+    );
+  }
   return rich("{0} isn’t shared with {1}, so {2} will stop being shared, along with shared files. Teammates lose access, but their branches keep their copies.", project, team, title);
 }
 
 function deleteSharedText(team: ReactNode, count: number | null | undefined): ReactNode {
   if (count === 0) return rich("The chat and its files are deleted. {0} will lose access to this chat. Teammates who branched it keep their copies.", team);
-  if (count === 1) return rich("The chat and its files are deleted. {0} will lose access to this chat and its 1 shared file. Teammates who branched it keep their copies.", team);
-  if (typeof count === "number") return rich("The chat and its files are deleted. {0} will lose access to this chat and its {1} shared files. Teammates who branched it keep their copies.", team, formatNumber(count));
+  if (typeof count === "number") {
+    return richCount(
+      count,
+      "The chat and its files are deleted. {0} will lose access to this chat and its 1 shared file. Teammates who branched it keep their copies.",
+      "The chat and its files are deleted. {0} will lose access to this chat and its {1} shared files. Teammates who branched it keep their copies.",
+      team, formatNumber(count),
+    );
+  }
   return rich("The chat and its files are deleted. {0} will lose access to this chat and its shared files. Teammates who branched it keep their copies.", team);
 }
 
 function archiveSharedText(team: ReactNode, count: number | null | undefined): ReactNode {
   if (count === 0) return rich("Archiving stops sharing this chat with {0}. Teammates who branched it keep their copies. If you unarchive it, it comes back as Only you.", team);
-  if (count === 1) return rich("Archiving stops sharing this chat with {0}, along with its 1 shared file. Teammates who branched it keep their copies. If you unarchive it, it comes back as Only you.", team);
-  if (typeof count === "number") return rich("Archiving stops sharing this chat with {0}, along with its {1} shared files. Teammates who branched it keep their copies. If you unarchive it, it comes back as Only you.", team, formatNumber(count));
+  if (typeof count === "number") {
+    return richCount(
+      count,
+      "Archiving stops sharing this chat with {0}, along with its 1 shared file. Teammates who branched it keep their copies. If you unarchive it, it comes back as Only you.",
+      "Archiving stops sharing this chat with {0}, along with its {1} shared files. Teammates who branched it keep their copies. If you unarchive it, it comes back as Only you.",
+      team, formatNumber(count),
+    );
+  }
   return rich("Archiving stops sharing this chat with {0}, along with its shared files. Teammates who branched it keep their copies. If you unarchive it, it comes back as Only you.", team);
 }
 

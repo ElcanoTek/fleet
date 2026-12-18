@@ -1,4 +1,4 @@
-import { t as tr } from "@/app/lib/i18n";
+import { t as tr, tCount } from "@/app/lib/i18n";
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Icon } from "./Icon";
 import {
@@ -140,9 +140,7 @@ export function attentionScheduleId(schedules: ChatSchedule[]): string | null {
 }
 
 export function pendingApprovalText(count: number): string {
-  return count === 1
-    ? tr("An action is waiting for your approval")
-    : tr("{0} actions are waiting for your approval", [count]);
+  return tCount(count, "An action is waiting for your approval", "{0} actions are waiting for your approval");
 }
 
 // The approval modes in the order the controls list them. The descriptions

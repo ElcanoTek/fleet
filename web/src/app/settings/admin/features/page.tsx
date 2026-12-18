@@ -1,4 +1,4 @@
-import { formatFixed } from "@/app/lib/i18n";
+import { formatFixed, tCount } from "@/app/lib/i18n";
 import { rich } from "@/app/lib/i18n/rich";
 import { localizeError } from "@/app/lib/i18n/errors";
 import { t as tr } from "@/app/lib/i18n";
@@ -303,35 +303,40 @@ type RolloutUiStatus =
 
 // A rollout's counts, each label written whole for its count so the noun,
 // the participle and the count in brackets agree in Spanish and Portuguese.
-// The bracketed count is at most the first, so one chat has one notified.
+// The bracketed count is at most the first, so one chat has one notified:
+// two counts, the first chosen by its own comparison, the second by tCount.
 function rolloutChatsText(chats: number, notified: number, applied: boolean): string {
   if (applied) {
     if (notified > 0) {
       if (chats === 1) return tr("1 chat updated (1 notified)");
-      return notified === 1 ? tr("{0} chats updated (1 notified)", [chats]) : tr("{0} chats updated ({1} notified)", [chats, notified]);
+      // never-one: {0} is the chats' count; one chat returns above.
+      return tCount(notified, "{0} chats updated (1 notified)", "{0} chats updated ({1} notified)", [chats, notified]);
     }
-    return chats === 1 ? tr("1 chat updated") : tr("{0} chats updated", [chats]);
+    return tCount(chats, "1 chat updated", "{0} chats updated");
   }
   if (notified > 0) {
     if (chats === 1) return tr("1 chat (1 active chat notified)");
-    return notified === 1 ? tr("{0} chats (1 active chat notified)", [chats]) : tr("{0} chats ({1} active chats notified)", [chats, notified]);
+    // never-one: {0} is the chats' count; one chat returns above.
+    return tCount(notified, "{0} chats (1 active chat notified)", "{0} chats ({1} active chats notified)", [chats, notified]);
   }
-  return chats === 1 ? tr("1 chat") : tr("{0} chats", [chats]);
+  return tCount(chats, "1 chat", "{0} chats");
 }
 
 function rolloutTasksText(tasks: number, recurring: number, applied: boolean): string {
   if (applied) {
     if (recurring > 0) {
       if (tasks === 1) return tr("1 scheduled task updated (1 recurring)");
-      return recurring === 1 ? tr("{0} scheduled tasks updated (1 recurring)", [tasks]) : tr("{0} scheduled tasks updated ({1} recurring)", [tasks, recurring]);
+      // never-one: {0} is the tasks' count; one task returns above.
+      return tCount(recurring, "{0} scheduled tasks updated (1 recurring)", "{0} scheduled tasks updated ({1} recurring)", [tasks, recurring]);
     }
-    return tasks === 1 ? tr("1 scheduled task updated") : tr("{0} scheduled tasks updated", [tasks]);
+    return tCount(tasks, "1 scheduled task updated", "{0} scheduled tasks updated");
   }
   if (recurring > 0) {
     if (tasks === 1) return tr("1 scheduled task (1 recurring)");
-    return recurring === 1 ? tr("{0} scheduled tasks (1 recurring)", [tasks]) : tr("{0} scheduled tasks ({1} recurring)", [tasks, recurring]);
+    // never-one: {0} is the tasks' count; one task returns above.
+    return tCount(recurring, "{0} scheduled tasks (1 recurring)", "{0} scheduled tasks ({1} recurring)", [tasks, recurring]);
   }
-  return tasks === 1 ? tr("1 scheduled task") : tr("{0} scheduled tasks", [tasks]);
+  return tCount(tasks, "1 scheduled task", "{0} scheduled tasks");
 }
 
 function formatModelRolloutSummary(r: ModelRolloutSummary): string {

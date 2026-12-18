@@ -1,5 +1,5 @@
 import { formatCredits } from "@/app/shared/lib/credits";
-import { formatFixed } from "@/app/lib/i18n";
+import { formatFixed, tCount } from "@/app/lib/i18n";
 import { t as tr } from "@/app/lib/i18n";
 // Settings → Admin → Overview (fleet-unified settings pass): the operator's
 // live single-pane view — system health from GET /api/admin/health-summary
@@ -79,12 +79,17 @@ const REFRESH_MS = 10_000;
 function healthItems(d: HealthSummary): AdminStat[] {
   const items: AdminStat[] = [
     { title: tr("Version"), value: d.fleet_version, sub: tr("up {0}", [formatUptime(d.uptime_seconds)]) },
-    { title: tr("DB pool"), value: `${d.db.in_use}/${d.db.pool_size}`, sub: d.db.idle === 1 ? tr("1 idle") : tr("{0} idle", [d.db.idle]) },
+    { title: tr("DB pool"), value: `${d.db.in_use}/${d.db.pool_size}`, sub: tCount(d.db.idle, "1 idle", "{0} idle") },
     {
       title: tr("LLM today"),
       value: formatCredits(d.llm.cost_today_usd, 2),
       // never-one: {1} is an average to three decimals ("0.012"), which reads plural.
-      sub: tr(d.llm.calls_today === 1 ? "1 call · {1} credits/call" : "{0} calls · {1} credits/call", [d.llm.calls_today, formatFixed(d.llm.avg_cost_per_call, 3)]),
+      sub: tCount(
+        d.llm.calls_today,
+        "1 call · {1} credits/call",
+        "{0} calls · {1} credits/call",
+        [d.llm.calls_today, formatFixed(d.llm.avg_cost_per_call, 3)],
+      ),
     },
     { title: tr("Active chats"), value: String(d.conversations_active) },
   ];
@@ -101,7 +106,7 @@ function healthItems(d: HealthSummary): AdminStat[] {
       {
         title: tr("Tasks today"),
         value: `${d.workers.completed_today} ✓`,
-        sub: d.workers.failed_today === 1 ? tr("1 failed") : tr("{0} failed", [d.workers.failed_today]),
+        sub: tCount(d.workers.failed_today, "1 failed", "{0} failed"),
       },
     );
   } else {

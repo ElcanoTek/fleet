@@ -1,5 +1,5 @@
 import { rich } from "@/app/lib/i18n/rich";
-import { t as tr } from "@/app/lib/i18n";
+import { t as tr, tCount } from "@/app/lib/i18n";
 import { useRef, useState } from "react";
 import { Menu } from "@/app/shared/ui/Menu";
 import { Icon } from "../Icon";
@@ -42,7 +42,7 @@ export function BulkBar({
     <div className={railCollapsed ? "sm:hidden" : ""}>
       <div className="mb-1.5 flex items-center gap-2 rounded-[var(--radius-md)] border border-[var(--color-border-strong)] bg-[var(--color-surface-2)] py-[0.4rem] pl-[0.65rem] pr-[0.3rem] motion-safe:animate-pop-up">
         <span className="min-w-0 flex-1 text-[0.8rem] font-medium tabular-nums text-[var(--color-text-primary)]">
-          {selectedIds.size === 1 ? tr("1 selected") : tr("{0} selected", [selectedIds.size])}
+          {tCount(selectedIds.size, "1 selected", "{0} selected")}
         </span>
         <div className="flex items-center gap-[0.15rem]">
           <button

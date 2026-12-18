@@ -1,7 +1,7 @@
 import { CreditsValue } from "@/app/shared/ui/CreditsValue";
 import { formatCredits } from "@/app/shared/lib/credits";
 import { rich } from "@/app/lib/i18n/rich";
-import { getLanguage } from "@/app/lib/i18n";
+import { getLanguage, tCount } from "@/app/lib/i18n";
 import { t as tr } from "@/app/lib/i18n";
 import { localizeServerMessage } from "@/app/lib/i18n/errors";
 import { engagementTierLabel, GONE_PRINCIPAL_STATES, usageSourceLabel, type EngagementTier } from "@/app/lib/i18n/ownedLabels";
@@ -219,8 +219,11 @@ function AdoptionTotalsTiles({ report }: { report: AdoptionReport }) {
         </span>
         <span className="usage-tile-sub">
           {seatsKnown
+            // The one-form numbers its placeholders apart ({0} is the
+            // adoption there), so this pair keeps its own comparison.
             ? t.registered_users === 1
               ? tr("1 seat · {0}% adoption", [adoptionPct])
+              // never-one: one seat reads "1 seat" above.
               : tr("{0} seats · {1}% adoption", [plain.format(t.registered_users), adoptionPct])
             : tr("seat roster unavailable")}
         </span>
@@ -246,8 +249,8 @@ function AdoptionTotalsTiles({ report }: { report: AdoptionReport }) {
         </span>
         <span className="usage-tile-sub">
         {[
-          t.task_iterations === 1 ? tr("1 task iteration") : tr("{0} task iterations", [compact.format(t.task_iterations)]),
-          t.chat_turns === 1 ? tr("1 chat turn") : tr("{0} chat turns", [compact.format(t.chat_turns)]),
+          tCount(t.task_iterations, "1 task iteration", "{0} task iterations", [compact.format(t.task_iterations)]),
+          tCount(t.chat_turns, "1 chat turn", "{0} chat turns", [compact.format(t.chat_turns)]),
         ].join(" · ")}
       </span>
       </Card>
@@ -332,7 +335,7 @@ function TrendColumns({
       <h3 className="usage-subheading">{title}</h3>
       <TimeColumns
         className="adoption-trend-svg"
-        label={tr(days.length === 1 ? "{0}, 1 day, peak {2}" : "{0}, {1} days, peak {2}", [title, days.length, fmt(peak)])}
+        label={tCount(days.length, "{0}, 1 day, peak {2}", "{0}, {1} days, peak {2}", [title, days.length, fmt(peak)])}
         keys={days}
         unit="day"
         values={values}
@@ -374,7 +377,12 @@ function Sparkline({ user, days }: { user: AdoptionUser; days: string[] }) {
     <svg
       className="adoption-spark"
       role="img"
-      aria-label={tr(days.length === 1 ? "Daily tokens for {0}: active {1} of 1 day" : "Daily tokens for {0}: active {1} of {2} days", [adoptionUserName(user), user.active_days, days.length])}
+      aria-label={tCount(
+        days.length,
+        "Daily tokens for {0}: active {1} of 1 day",
+        "Daily tokens for {0}: active {1} of {2} days",
+        [adoptionUserName(user), user.active_days, days.length],
+      )}
       viewBox={`0 0 ${W} ${H}`}
       preserveAspectRatio="none"
     >

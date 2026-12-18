@@ -1,6 +1,6 @@
 import { formatCredits } from "@/app/shared/lib/credits";
 import { rich } from "@/app/lib/i18n/rich";
-import { formatList, formatNumber, t as tr } from "@/app/lib/i18n";
+import { formatList, formatNumber, t as tr, tCount } from "@/app/lib/i18n";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
   CostForecast,
@@ -14,7 +14,6 @@ import { orchestratorApi } from "@/app/shared/lib/orchestratorApi";
 import { applyTemplateVars, humanizeVarName, promptableVars } from "@/app/shared/lib/taskTemplates";
 import { validateTaskForm, validateCronExpression } from "@/app/shared/lib/validation";
 import { cronInZone } from "@/app/shared/lib/cadenceZone";
-import { plural } from "@/app/shared/lib/format";
 import { buildPromptWithRecipients, splitPromptRecipients } from "./taskEmailBlock";
 import { RecipientsField, type RecipientsFieldHandle } from "./RecipientsField";
 import { isTerminal } from "./taskDisplay";
@@ -1017,13 +1016,13 @@ export function TaskCreateModal({
       ? tr("Sandbox only — no tools")
       : [
           // Each count is its own label: the participle agrees with it.
-          alwaysOnServers > 0 ? alwaysOnServers === 1 ? tr("1 always on") : tr("{0} always on", [alwaysOnServers]) : "",
-          remoteServers > 0 ? remoteServers === 1 ? tr("1 connected") : tr("{0} connected", [remoteServers]) : "",
-          enabledServers > 0 ? enabledServers === 1 ? tr("1 selected") : tr("{0} selected", [enabledServers]) : "",
+          alwaysOnServers > 0 ? tCount(alwaysOnServers, "1 always on", "{0} always on") : "",
+          remoteServers > 0 ? tCount(remoteServers, "1 connected", "{0} connected") : "",
+          enabledServers > 0 ? tCount(enabledServers, "1 selected", "{0} selected") : "",
           unavailableAlwaysOnServers > 0
-            ? unavailableAlwaysOnServers === 1 ? tr("1 unavailable") : tr("{0} unavailable", [unavailableAlwaysOnServers])
+            ? tCount(unavailableAlwaysOnServers, "1 unavailable", "{0} unavailable")
             : "",
-          fileCount > 0 ? plural(fileCount, "file") : "",
+          fileCount > 0 ? tCount(fileCount, "{0} file", "{0} files", [formatNumber(fileCount)]) : "",
         ]
           .filter(Boolean)
           .join(" · ");
@@ -1037,10 +1036,10 @@ export function TaskCreateModal({
   if (contextCount > 0) dirtyParts.push(tr("the context notes"));
   if (scheduleMode !== "now" || recurrence.trim() || scheduledDate) dirtyParts.push(tr("the schedule"));
   if (emails.length > 0)
-    dirtyParts.push(plural(emails.length, "email recipient"));
+    dirtyParts.push(tCount(emails.length, "{0} email recipient", "{0} email recipients", [formatNumber(emails.length)]));
   if (enabledServers > 0)
-    dirtyParts.push(plural(enabledServers, "enabled server"));
-  if (fileCount > 0) dirtyParts.push(plural(fileCount, "attachment"));
+    dirtyParts.push(tCount(enabledServers, "{0} enabled server", "{0} enabled servers", [formatNumber(enabledServers)]));
+  if (fileCount > 0) dirtyParts.push(tCount(fileCount, "{0} attachment", "{0} attachments", [formatNumber(fileCount)]));
   if (advancedCount > 0) dirtyParts.push(tr("the advanced settings"));
   const dirtyList = dirtyParts.length > 0 ? formatList(dirtyParts) : tr("your changes");
 
@@ -1386,7 +1385,7 @@ export function TaskCreateModal({
     : errorCount > 0
       ? {
           className: "task-footer-status task-footer-status--error",
-          text: errorCount === 1 ? tr("Fix 1 field above") : tr("Fix {0} fields above", [formatNumber(errorCount)]),
+          text: tCount(errorCount, "Fix 1 field above", "Fix {0} fields above", [formatNumber(errorCount)]),
         }
       : promptEmpty
         ? { className: "task-footer-status", text: tr("Add a prompt to launch") }
@@ -1678,7 +1677,7 @@ export function TaskCreateModal({
                 right={
                   contextCount > 0 ? (
                     <span className="task-count-chip">
-        {contextCount === 1 ? tr("1 set") : tr("{0} set", [contextCount])}
+        {tCount(contextCount, "1 set", "{0} set")}
       </span>
                   ) : undefined
                 }
@@ -2115,7 +2114,11 @@ export function TaskCreateModal({
                   <span className="task-field-label">{tr("Attachments")}</span>
                   {editing && editTask?.files && editTask.files.length > 0 ? (
                     <p className="field-hint task-hint-tight">
-                      {tr(editTask.files.length === 1 ? "This task has {0} existing attachment. Attach new files to replace it, or leave this empty to keep it." : "This task has {0} existing attachments. Attach new files to replace them, or leave this empty to keep them.", [editTask.files.length])}
+                      {tCount(
+                        editTask.files.length,
+                        "This task has {0} existing attachment. Attach new files to replace it, or leave this empty to keep it.",
+                        "This task has {0} existing attachments. Attach new files to replace them, or leave this empty to keep them.",
+                      )}
                     </p>
                   ) : null}
                   <FileUpload
@@ -2137,7 +2140,7 @@ export function TaskCreateModal({
                 right={
                   advancedCount > 0 ? (
                     <span className="task-count-chip">
-        {advancedCount === 1 ? tr("1 set") : tr("{0} set", [advancedCount])}
+        {tCount(advancedCount, "1 set", "{0} set")}
       </span>
                   ) : undefined
                 }

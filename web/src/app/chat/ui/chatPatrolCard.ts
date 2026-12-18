@@ -1,5 +1,5 @@
 import { createContext } from "react";
-import { t as tr } from "@/app/lib/i18n";
+import { t as tr, tCount } from "@/app/lib/i18n";
 import { formatTimeLeft } from "@/app/shared/lib/timeLeft";
 import type { ApprovalCardData, ApprovalCardItem, ChatSchedule } from "./history";
 import { formatScheduleCadence } from "./PatrolBanner";
@@ -110,7 +110,7 @@ function timerWords(seconds: number): string {
 
 function runLimitWords(n: number): string {
   if (n <= 0) return tr("None: it runs until you stop it");
-  return n === 1 ? tr("Stops after 1 run") : tr("Stops after {0} runs", [n]);
+  return tCount(n, "Stops after 1 run", "Stops after {0} runs");
 }
 
 /** Live: armed or paused. */

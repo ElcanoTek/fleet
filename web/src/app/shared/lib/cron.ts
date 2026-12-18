@@ -1,4 +1,4 @@
-import { formatDate, formatList, sentenceStart, t as tr } from "@/app/lib/i18n";
+import { formatDate, formatList, sentenceStart, t as tr, tCount } from "@/app/lib/i18n";
 import { getLanguage } from "@/app/lib/i18n";
 // Cron expression → human-readable description. Ported verbatim (logic-for-
 // logic) from moc's assets/js/utils.js. Translates a 5-field cron expression
@@ -55,7 +55,7 @@ function describeTime(minute: string, hour: string): string {
   if (minute === "*" && hour === "*") return tr("Every minute");
   // A step of 1 is every minute (hour, day): "every 1 minutes" is no sentence.
   const minEvery = minStep !== null && parseInt(minStep[1], 10) === 1;
-  if (minStep && hour === "*") return parseInt(minStep[1], 10) === 1 ? tr("Every minute") : tr("Every {0} minutes", [minStep[1]]);
+  if (minStep && hour === "*") return tCount(parseInt(minStep[1], 10), "Every minute", "Every {0} minutes", [minStep[1]]);
   if (minIsNum && hour === "*") return tr("At minute {0} of every hour", [parseInt(minute, 10)]);
   if ((minute === "*" || minEvery) && hourIsNum) {
     const h = parseInt(hour, 10);
@@ -114,7 +114,7 @@ function describeDom(dom: string): string {
     return tr("on the {0} of each month", [formatList(days)]);
   }
   const step = dom.match(/^\*\/(\d+)$/);
-  if (step) return parseInt(step[1], 10) === 1 ? tr("every day") : tr("every {0} days", [step[1]]);
+  if (step) return tCount(parseInt(step[1], 10), "every day", "every {0} days", [step[1]]);
   return tr("on day-of-month {0}", [dom]);
 }
 
@@ -130,7 +130,7 @@ function describeDow(dow: string): string {
     return tr("only on {0}", [formatList(days)]);
   }
   const step = dow.match(/^\*\/(\d+)$/);
-  if (step) return parseInt(step[1], 10) === 1 ? tr("every day of the week") : tr("every {0} days of the week", [step[1]]);
+  if (step) return tCount(parseInt(step[1], 10), "every day of the week", "every {0} days of the week", [step[1]]);
   const upper = dow.toUpperCase();
   if (CRON_DAY_NAMES[upper] !== undefined) return tr("only on {0}", [CRON_DAYS[CRON_DAY_NAMES[upper]]]);
   if (/^[A-Za-z]+-[A-Za-z]+$/.test(dow)) {

@@ -1,4 +1,4 @@
-import { formatNumber, t as tr } from "@/app/lib/i18n";
+import { formatNumber, t as tr, tCount } from "@/app/lib/i18n";
 import { rich } from "@/app/lib/i18n/rich";
 import type { ReactNode } from "react";
 // Pure helpers for the connector directory on the connections page (#538 +
@@ -402,16 +402,19 @@ export function probeNote(count: number | undefined, verified: boolean | undefin
   const tools = count && count > 0 ? count : 0;
   if (verified === undefined) {
     if (!tools) return "";
-    return tools === 1 ? tr("1 tool available.") : tr("{0} tools available.", [formatNumber(tools)]);
+    return tCount(tools, "1 tool available.", "{0} tools available.", [formatNumber(tools)]);
   }
   if (verified) {
     if (!tools) return tr("Key verified.");
-    return tools === 1 ? tr("1 tool available; key verified.") : tr("{0} tools available; key verified.", [formatNumber(tools)]);
+    return tCount(tools, "1 tool available; key verified.", "{0} tools available; key verified.", [formatNumber(tools)]);
   }
   if (!tools) return tr("The key could not be verified now — it is checked on your first call.");
-  return tools === 1
-    ? tr("1 tool available; the key could not be verified now — it is checked on your first call.")
-    : tr("{0} tools available; the key could not be verified now — it is checked on your first call.", [formatNumber(tools)]);
+  return tCount(
+    tools,
+    "1 tool available; the key could not be verified now — it is checked on your first call.",
+    "{0} tools available; the key could not be verified now — it is checked on your first call.",
+    [formatNumber(tools)],
+  );
 }
 
 // withProbeNote puts probeNote's sentence, if any, after a whole notice.
@@ -511,7 +514,7 @@ export function customTransportBadge(
 ): string | null {
   const suffix =
     typeof toolCount === "number" && toolCount > 0
-      ? ` · ${tr(toolCount === 1 ? "{0} tool" : "{0} tools", [toolCount])}`
+      ? ` · ${tCount(toolCount, "{0} tool", "{0} tools")}`
       : "";
   switch ((transport ?? "").trim().toLowerCase()) {
     case "http_tools":

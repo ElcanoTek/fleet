@@ -1,4 +1,4 @@
-import { sentenceStart, t as tr } from "@/app/lib/i18n";
+import { sentenceStart, t as tr, tCount } from "@/app/lib/i18n";
 // A patrol on Settings → Admin → Chats (ADR-0115): pause or resume it, edit
 // its instructions (compare-and-swap on the prompt's sha256, with a diff
 // before saving), or change its schedule (compare-and-swap on def_version,
@@ -256,9 +256,11 @@ export function PatrolPanel({ patrol, onDone }: { patrol: AdminPatrol; onDone: (
               ))}
               {preview.more > 0 ? (
                 <div className="mt-1 text-[var(--color-text-muted)]" data-testid="admin-patrol-diff-more">
-                  {preview.more === 1
-                    ? tr("… and 1 more line not shown. The whole change is saved.")
-                    : tr("… and {0} more lines not shown. The whole change is saved.", [preview.more])}
+                  {tCount(
+                    preview.more,
+                    "… and 1 more line not shown. The whole change is saved.",
+                    "… and {0} more lines not shown. The whole change is saved.",
+                  )}
                 </div>
               ) : null}
             </pre>

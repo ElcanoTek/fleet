@@ -1,4 +1,4 @@
-import { t as tr } from "@/app/lib/i18n";
+import { t as tr, tCount } from "@/app/lib/i18n";
 // Approval narrowing (docs/APPROVAL-NARROWING.md): on a pending card whose
 // tool declares a narrowable list argument, the readable card's rows that name
 // a staged value get a checkbox, and the person approves only the ticked ones.
@@ -38,7 +38,7 @@ export function narrowedApproveLabel(approved: number, total: number, whole = tr
 
 /** "3 of 5 selected": the live count shown above the rows. */
 export function selectedCountText(approved: number, total: number): string {
-  return approved === 1 ? tr("1 of {1} selected", [approved, total]) : tr("{0} of {1} selected", [approved, total]);
+  return tCount(approved, "1 of {1} selected", "{0} of {1} selected", [approved, total]);
 }
 
 /** A settled card's line for a narrowed approval: "Approved 3 of 5 · 2 left out". */
@@ -47,8 +47,8 @@ export function narrowedSummary(n: ApprovalNarrowed): string {
   const approved = n.approved.length;
   const left = n.staged.length - approved;
   return [
-    approved === 1 ? tr("Approved 1 of {1}", [approved, n.staged.length]) : tr("Approved {0} of {1}", [approved, n.staged.length]),
-    left === 1 ? tr("1 left out") : tr("{0} left out", [left]),
+    tCount(approved, "Approved 1 of {1}", "Approved {0} of {1}", [approved, n.staged.length]),
+    tCount(left, "1 left out", "{0} left out"),
   ].join(" · ");
 }
 
@@ -57,13 +57,19 @@ export function narrowedSummary(n: ApprovalNarrowed): string {
  * Spanish and Portuguese articles, participles and verbs agree with it. */
 export function coversOnlyText(approved: number, left: number): string {
   if (approved === 1) {
-    return left === 1
-      ? tr("Covers only the 1 selected; 1 left out of the call.")
-      : tr("Covers only the 1 selected; {1} left out of the call.", [approved, left]);
+    return tCount(
+      left,
+      "Covers only the 1 selected; 1 left out of the call.",
+      "Covers only the 1 selected; {1} left out of the call.",
+      [approved, left],
+    );
   }
-  return left === 1
-    ? tr("Covers only the {0} selected; 1 left out of the call.", [approved, left])
-    : tr("Covers only the {0} selected; {1} left out of the call.", [approved, left]);
+  return tCount(
+    left,
+    "Covers only the {0} selected; 1 left out of the call.",
+    "Covers only the {0} selected; {1} left out of the call.",
+    [approved, left],
+  );
 }
 
 /** The staged values a narrowed approval left out, as a set (for "Left out" rows). */

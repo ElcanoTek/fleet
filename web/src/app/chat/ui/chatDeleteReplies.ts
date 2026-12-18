@@ -1,4 +1,4 @@
-import { t as tr } from "@/app/lib/i18n";
+import { t as tr, tCount } from "@/app/lib/i18n";
 
 // What deleting a chat does to a reply that is still being written in it, for
 // the delete confirmations (QA #2102). Since the owner's delete stops the
@@ -26,7 +26,9 @@ export function deleteStopsReplyText(replying: boolean): string {
 export function bulkDeleteStopsRepliesText(total: number, replying: number): string {
   if (replying <= 0) return "";
   if (total === 1) return deleteStopsReplyText(true);
-  return replying === 1
-    ? tr("One of these chats is still replying; deleting it stops that reply.")
-    : tr("{0} of these chats are still replying; deleting them stops those replies.", [replying]);
+  return tCount(
+    replying,
+    "One of these chats is still replying; deleting it stops that reply.",
+    "{0} of these chats are still replying; deleting them stops those replies.",
+  );
 }

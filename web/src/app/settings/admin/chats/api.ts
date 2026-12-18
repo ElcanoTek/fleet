@@ -1,4 +1,4 @@
-import { t as tr } from "@/app/lib/i18n";
+import { t as tr, tCount } from "@/app/lib/i18n";
 import { getLanguage } from "@/app/lib/i18n";
 import { responseErrorText } from "@/app/lib/responseError";
 
@@ -246,13 +246,14 @@ export function attentionLabel(chat: AdminChat, nowSec: number): string[] {
     if (reason === "cards_waiting") {
       const waited = chat.waiting_since ? formatSpan(nowSec - chat.waiting_since) : "";
       out.push(
-        chat.pending_approvals === 1
-          ? waited
+        waited
+          // The waited pair numbers its placeholders apart ({0} is the wait
+          // in the one-form), so it keeps its own comparison.
+          ? chat.pending_approvals === 1
             ? tr("1 card waiting {0}", [waited])
-            : tr("1 card waiting")
-          : waited
-            ? tr("{0} cards waiting {1}", [chat.pending_approvals, waited])
-            : tr("{0} cards waiting", [chat.pending_approvals]),
+            // never-one: one card reads "1 card waiting" above.
+            : tr("{0} cards waiting {1}", [chat.pending_approvals, waited])
+          : tCount(chat.pending_approvals, "1 card waiting", "{0} cards waiting"),
       );
     } else if (reason === "turn_failed") {
       out.push(tr("last turn failed"));

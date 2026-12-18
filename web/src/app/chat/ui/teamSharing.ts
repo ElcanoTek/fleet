@@ -1,5 +1,5 @@
 import { localizeError } from "@/app/lib/i18n/errors";
-import { formatNumber, t as tr } from "@/app/lib/i18n";
+import { formatNumber, t as tr, tCount } from "@/app/lib/i18n";
 import { getLanguage } from "@/app/lib/i18n";
 // Shared types and fetch helpers for team sharing with files (docs/TEAM-SHARING.md).
 //
@@ -8,7 +8,6 @@ import { getLanguage } from "@/app/lib/i18n";
 // source of truth; every helper here is a thin, typed wrapper over one route.
 
 import { conversationApiUrl } from "@/app/lib/conversationApiUrl";
-import { plural } from "@/app/shared/lib/format";
 import type { ChatToastInput } from "./ChatToasts";
 
 /** One output: a workspace file the agent presented in a reply (a file chip). */
@@ -316,7 +315,7 @@ export async function updateProjectMyState(
 
 /** "1 file" / "3 files". */
 export function filesLabel(n: number): string {
-  return plural(n, "file", "files");
+  return tCount(n, "{0} file", "{0} files", [formatNumber(n)]);
 }
 
 /** "Oct 5" — a row's or a file's day (unix seconds); "" when unknown. */
@@ -342,8 +341,9 @@ function sharedToastText(
   team: string,
   sharedFiles: number,
 ): string {
-  if (sharedFiles === 1) return tr("“{0}” is shared with {1}, with 1 file.", [title, team]);
-  if (sharedFiles > 0) return tr("“{0}” is shared with {1}, with {2} files.", [title, team, formatNumber(sharedFiles)]);
+  if (sharedFiles > 0) {
+    return tCount(sharedFiles, "“{0}” is shared with {1}, with 1 file.", "“{0}” is shared with {1}, with {2} files.", [title, team, formatNumber(sharedFiles)]);
+  }
   return tr("“{0}” is shared with {1}. Files it creates will be shared too.", [title, team]);
 }
 
@@ -351,17 +351,17 @@ function sharedToastText(
  * confirm adds when the chat has shared files: one sentence per count, so
  * its verb agrees with it in Spanish and Portuguese. */
 export function sharedFilesStopText(n: number): string {
-  return n === 1
-    ? tr("1 shared file will stop being shared too.")
-    : tr("{0} shared files will stop being shared too.", [formatNumber(n)]);
+  return tCount(n, "1 shared file will stop being shared too.", "{0} shared files will stop being shared too.", [formatNumber(n)]);
 }
 
 /** "3 of 4 files shared" — how many of a chat's files are shared. Each count
  * picks its form: the participle agrees with the shared count, the noun
  * with the total. */
 export function sharedOfTotalText(shared: number, total: number): string {
+  // One file is shared or not: a yes or no, not a count.
   if (total === 1) return shared === 1 ? tr("The file is shared") : tr("The file is not shared");
-  return shared === 1 ? tr("1 of {1} files shared", [shared, formatNumber(total)]) : tr("{0} of {1} files shared", [formatNumber(shared), formatNumber(total)]);
+  // never-one: {1} is the total; one file returns above.
+  return tCount(shared, "1 of {1} files shared", "{0} of {1} files shared", [formatNumber(shared), formatNumber(total)]);
 }
 
 /**

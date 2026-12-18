@@ -454,6 +454,7 @@ export function ReadablePendingRecords({ items, selection }: { items: ApprovalCa
           type="search"
           data-testid="approval-card-search"
           aria-label={tr("Search the records on this card")}
+          // never-one: searchable past CARD_SEARCH_THRESHOLD (25) items.
           placeholder={tr("Search {0} records", [items.length])}
           value={query}
           onChange={(e) => setQuery(e.target.value)}

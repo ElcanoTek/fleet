@@ -182,41 +182,69 @@ A count decides the words around it in Spanish and Portuguese: the noun, its
 article and adjectives, the participle and the verb ("1 chat compartido
 pasará", "2 chats compartidos pasarán"). English often shows only the noun's
 "s", so a message written once for every count reads wrong at 1 or at 2
-("2 chats compartidos pasará a Solo tú"). Choose the whole message by its
-count, with the literal 1 in the one-form (`n === 1 ? t("1 shared chat will
-become Only you") : t("{0} shared chats will become Only you",
-[formatNumber(n)])`). A sentence with two counts has a message for each
-combination, or splits into labels joined with `" · "`, so each count picks
-its own words. `plural()` (`shared/lib/format`) writes a counted noun ("1
-chat", "2 chats") as a label: put it alone or between separators, never into
-a sentence whose other words would have to agree with it. A list fills a
-plural message ("At minutes {0} of every hour", "on the {0} of each month"),
-and one o'clock takes the singular article ("a la 01:30", "à 01:30"), so a
-time after "at" has a message for hour 1, and each time in a list carries
-its own ("a la 01:05 y a las 13:05"). The check fails on a message whose
-English puts a placeholder before a plural noun (`"{0} files"`, `"of {1}
-chats"`, `"{0} people"`) unless that placeholder's count is compared with 1
-around the call: in a `?:` or `&&` around it or inside its message, an `if`
-around it, or an earlier `if (…) return` (or `throw`) in its blocks. The
-comparison has to name the count the placeholder shows (the same variable,
-property chain or element, through formatters and the variable it was set
-from), so `page === 1 ? t("{0} files", [n])` fails. It also fails on a
-one-form that still puts the placeholder before the plural noun; on
-`plural()` filling a placeholder that has words beside it; and on any
-message, catalog entry or translation that hedges a plural (`task(s)`,
-`tarea(s)`, `cartão(ões)`, `vez/veces`), whether or not it holds its count:
-a message that names one thing or several chooses its words by how many
-(`labels.length === 1 ? t("MCP connector enabled ✓") : t("MCP connectors
-enabled ✓")`). `http(s)`, schemes such as `http/https` and abbreviations
-such as `GB/GBs` pass. A count that
-is never 1 (a fixed option list, a constant, a branch past a threshold)
-carries a `// never-one: <reason>` comment (`{/* never-one: <reason> */}` in
-JSX) on the call's line or just above it; the check also fails on such a
-marker with no counted message under it. The check reads the source, not values: a
-count that arrives through a function's return, a helper that calls
-`plural()` for its caller, and a participle that only Spanish and Portuguese
-show (`"{0} selected"`, "{0} seleccionados") are not caught, so pin those
-with a test at 1 and at 2.
+("2 chats compartidos pasará a Solo tú"). So a message with a count is
+written twice, whole, and `tCount` (`lib/i18n`) chooses one:
+`tCount(n, "1 shared chat will become Only you", "{0} shared chats will
+become Only you", [formatNumber(n)])`. The one-form is the message for
+exactly 1, in the words that say 1 (`"1 file"`, `"One action…"`, `"Every
+minute"`, or the count's placeholder with its singular noun, `"{0}
+attachment"`); the other-form is for every other count, 0 and 1.5 included.
+Both are string literals at the call, both take the same values, and `{0}`
+is n when none are given (a count shown formatted is passed formatted).
+`richCount` (`lib/i18n/rich`) does the same for a message whose values are
+elements. Their `n === 1` is written once, in `countForm`: English, Spanish
+and European Portuguese put exactly 1 in the singular, so two forms are
+enough. A language that puts other counts there (French 0 and 1.5, Russian
+21) or has more forms would choose in `countForm` with `Intl.PluralRules`,
+and its one-forms would show `{0}` rather than a written 1;
+`Intl.PluralRules("pt")` follows Brazilian Portuguese, where 0 is singular,
+while the catalogs are European Portuguese.
+
+A count's label ("2 chats") is
+`tCount(n, "{0} chat", "{0} chats", [formatNumber(n)])`: put it alone or
+between separators, never into a sentence whose other words would have to
+agree with it. A sentence with two counts has a message for each
+combination: the first count chooses with its own comparison and the second
+with `tCount`, and the message that still shows the first count carries a
+never-one comment naming the branch that leaves out 1 (`if (files === 1)
+return …;` then `// never-one: {0} is the files' count; one file returns
+above.` over `tCount(folders, "{0} files in 1 folder", "{0} files in {1}
+folders", [files, folders])`), or it splits into labels joined with
+`" · "`. A choice `tCount` cannot make keeps its own comparison with a short
+comment saying why: a zero form ("within a day"), a one-form that is another
+sentence (it names the one thing), or a pair whose one-form numbers its
+placeholders apart. A list fills a plural message ("At minutes {0} of every
+hour", "on the {0} of each month"), and one o'clock takes the singular
+article ("a la 01:30", "à 01:30"), so a time after "at" has a message for
+hour 1 (a clock, not a count, so not `tCount`), and each time in a list
+carries its own ("a la 01:05 y a las 13:05").
+
+The check fails on a message
+whose English puts a placeholder before a plural noun (`"{0} files"`, `"of
+{1} chats"`, `"{0} people"`) anywhere but as the other-form of a `tCount` or
+`richCount` whose n is the count that placeholder shows (the value names n,
+through formatters and the variable it was set from), so `n === 1 ? t("1
+file") : t("{0} files", [n])` by hand fails too; on a one-form that does not
+match its other-form (the same message, one that still puts n's placeholder
+before the plural noun, or one that fills a placeholder the other-form does
+not have); on a `tCount` whose messages are not string literals, and on
+`countForm` outside `lib/i18n`; on a count's label filling a placeholder
+that has words beside it; and on any message, catalog entry or translation
+that hedges a plural (`task(s)`, `tarea(s)`, `cartão(ões)`, `vez/veces`),
+whether or not it holds its count: a message that names one thing or
+several chooses its words by how many, with `tCount` too
+(`tCount(labels.length, "MCP connector enabled ✓", "MCP connectors enabled
+✓")`). `http(s)`, schemes such as `http/https` and abbreviations such as
+`GB/GBs` pass. A count that
+is never 1 there (a fixed option list, a constant, a branch past a
+threshold, a second count chosen by a branch around the call) carries a
+`// never-one: <reason>` comment (`{/* never-one: <reason> */}` in JSX) on
+the call's line or just above it; the check also fails on such a marker
+with no counted message under it. The check reads the source, not values: a
+count that arrives through a function's return, and a participle that only
+Spanish and Portuguese show (`"{0} selected"`, "{0} seleccionados"), are not
+caught, so write those with `tCount` too and pin them with a test at 1 and
+at 2.
 
 A sentence is one message, however many values or elements it holds. Built
 from pieces (`t("Owner:")` + a name + `t(". Only the owner can edit…")`, or

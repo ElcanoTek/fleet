@@ -552,6 +552,7 @@ function UploadPanel({
           onClick={() => void upload()}
           className={btnClass({ variant: "primary", sm: true })}
         >
+          {/* never-one: the count shows past one file; one (or none, disabled) reads "Upload". */}
           {busy ? tr("Uploading…") : picked.length > 1 ? tr("Upload {0} files", [picked.length]) : tr("Upload")}
         </button>
       </ConnForm>

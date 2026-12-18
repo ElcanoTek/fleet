@@ -1,5 +1,5 @@
 import { rich } from "@/app/lib/i18n/rich";
-import { t as tr } from "@/app/lib/i18n";
+import { t as tr, tCount } from "@/app/lib/i18n";
 // What a teammate sees when they open a chat someone shared with the team
 // (Item C4, ADR-0057).
 //
@@ -82,8 +82,7 @@ type TeamChatSnapshot = {
 // files that do not exist.
 function branchedToast(copiedFiles: number): string {
   if (copiedFiles <= 0) return tr("Branched into your own chat. No files came with it.");
-  if (copiedFiles === 1) return tr("Branched into your own chat. 1 shared file came with it.");
-  return tr("Branched into your own chat. {0} shared files came with it.", [copiedFiles]);
+  return tCount(copiedFiles, "Branched into your own chat. 1 shared file came with it.", "Branched into your own chat. {0} shared files came with it.");
 }
 
 export function TeamChatViewer({

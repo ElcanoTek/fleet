@@ -1,11 +1,10 @@
-import { formatFixed } from "@/app/lib/i18n";
+import { formatFixed, formatNumber, tCount } from "@/app/lib/i18n";
 import { rich } from "@/app/lib/i18n/rich";
 import { t as tr } from "@/app/lib/i18n";
 import { useCallback } from "react";
 import { orchestratorApi, type SLAReport } from "@/app/shared/lib/orchestratorApi";
 import { useCancellableFetch } from "@/app/shared/hooks/useCancellableFetch";
 import { usePageMemory } from "@/app/shared/hooks/usePageMemory";
-import { plural } from "@/app/shared/lib/format";
 import { Button } from "@/components/ui/button";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import {
@@ -141,7 +140,7 @@ function SLATable({ report }: { report: SLAReport }) {
         </TableBody>
       </Table>
       <p className="refresh-note">
-        {rich("Window: {0} · {1}", report.period, plural(report.tasks.length, "task bucket"))}
+        {rich("Window: {0} · {1}", report.period, tCount(report.tasks.length, "{0} task bucket", "{0} task buckets", [formatNumber(report.tasks.length)]))}
       </p>
     </div>
   );

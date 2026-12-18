@@ -1,6 +1,6 @@
 import { formatBundlePersona } from "@/app/chat/ui/userPersonas";
 import { rich } from "@/app/lib/i18n/rich";
-import { t as tr } from "@/app/lib/i18n";
+import { t as tr, tCount } from "@/app/lib/i18n";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { navigate } from "@/app/lib/navigation";
@@ -633,7 +633,7 @@ export default function PersonasPage() {
 
         {pending.length > 0 ? (
           <p className="mb-2 text-[0.76rem] text-[var(--color-text-secondary)]">
-        {pending.length === 1 ? tr("1 draft is waiting for your review.") : tr("{0} drafts are waiting for your review.", [pending.length])}
+        {tCount(pending.length, "1 draft is waiting for your review.", "{0} drafts are waiting for your review.")}
       </p>
         ) : null}
 

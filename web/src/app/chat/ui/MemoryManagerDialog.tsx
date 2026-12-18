@@ -1,5 +1,5 @@
 import { memoryKindLabel } from "@/app/lib/i18n/ownedLabels";
-import { getLanguage } from "@/app/lib/i18n";
+import { getLanguage, tCount } from "@/app/lib/i18n";
 import { t as tr } from "@/app/lib/i18n";
 // MemoryManagerDialog — chat's "Memories" modal (personal list and
 // the open project's team learnings) and the project picker for "Move to
@@ -38,8 +38,8 @@ const MEMORY_FILTERS: { id: MemoryFilter; label: string }[] = [
 /** The heading's count: "3 active · 1 pinned". Each count picks its own
  * label, so the participle agrees with it ("1 activo", "3 activos"). */
 export function activeCountText(active: number, pinned: number): string {
-  const pinnedText = pinned <= 0 ? "" : pinned === 1 ? tr(" · 1 pinned") : tr(" · {0} pinned", [pinned]);
-  return active === 1 ? tr("1 active{1}", [active, pinnedText]) : tr("{0} active{1}", [active, pinnedText]);
+  const pinnedText = pinned <= 0 ? "" : tCount(pinned, " · 1 pinned", " · {0} pinned");
+  return tCount(active, "1 active{1}", "{0} active{1}", [active, pinnedText]);
 }
 
 export function MemoryManagerDialog({
@@ -437,7 +437,7 @@ export function MemoryManagerDialog({
 
         <div className="picker-modal__foot">
           <span className="min-w-0 truncate text-[0.75rem] text-[var(--color-text-subtle)]">
-            {tr(memories.length === 1 ? "{0} memory saved" : "{0} memories saved", [memories.length])}
+            {tCount(memories.length, "{0} memory saved", "{0} memories saved")}
           </span>
           <a href="/settings/memory">
             {tr("Manage in Settings")}

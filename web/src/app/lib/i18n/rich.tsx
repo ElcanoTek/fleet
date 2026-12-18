@@ -1,5 +1,5 @@
 import { Fragment, isValidElement, type ReactNode } from "react";
-import { formatListParts, t } from "./index";
+import { countForm, formatListParts, t } from "./index";
 
 /** An element a message puts around words of its own: `{0:every}` in
  * "…reads them in {0:every} chat…" calls the value with "every", or with the
@@ -39,6 +39,13 @@ export function rich(source: string, ...values: readonly (ReactNode | RichWrap)[
     nodes.push(<Fragment key={index}>{value}</Fragment>);
   }
   return nodes;
+}
+
+/** tCount (lib/i18n) for a message whose values are elements: the one-form
+ * for a count of 1, the other-form for every other count, both filled with
+ * `values` as rich() fills them (`{0}` is n when none are given). */
+export function richCount(n: number, one: string, other: string, ...values: readonly (ReactNode | RichWrap)[]): ReactNode {
+  return rich(countForm(n, one, other), ...(values.length ? values : [n]));
 }
 
 /** A list of React nodes, written as formatList writes a list of words:

@@ -1,5 +1,5 @@
 import { skillDescription } from "@/app/lib/i18n/bundle";
-import { t as tr } from "@/app/lib/i18n";
+import { t as tr, tCount } from "@/app/lib/i18n";
 import { rich } from "@/app/lib/i18n/rich";
 // Composer — the chat message-input form extracted from ChatExperience
 // (issue #169 decomposition, slice 7). This is a *presentational* component:
@@ -1835,16 +1835,14 @@ export function Composer({
                                 <span className={POP_TITLE}>{tr("Patrol & schedule")}</span>
                                 <span className="truncate text-[0.7rem] text-[var(--color-text-muted)]">
                                   {activePatrolCount > 0
-                                    ? activePatrolCount === 1
-                                      ? tr("1 patrol or timer in this chat")
-                                      : tr("{0} patrols or timers in this chat", [activePatrolCount])
+                                    ? tCount(activePatrolCount, "1 patrol or timer in this chat", "{0} patrols or timers in this chat")
                                     : tr("Run this chat on a recurring schedule")}
                                 </span>
                               </span>
                             </span>
                             <span className="inline-flex shrink-0 items-center gap-1 text-[0.7rem] font-medium text-[var(--color-text-muted)]">
                               {armedPatrolCount > 0
-                                ? armedPatrolCount === 1 ? tr("1 active") : tr("{0} active", [armedPatrolCount])
+                                ? tCount(armedPatrolCount, "1 active", "{0} active")
                                 : activePatrolCount > 0
                                   ? tr("Paused")
                                   : tr("Set up")}

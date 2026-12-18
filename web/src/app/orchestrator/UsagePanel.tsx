@@ -8,7 +8,7 @@ import {
   type BudgetState,
 } from "@/app/lib/i18n/ownedLabels";
 import { localizeServerMessage } from "@/app/lib/i18n/errors";
-import { formatFixed } from "@/app/lib/i18n";
+import { formatFixed, tCount, formatNumber } from "@/app/lib/i18n";
 import { rich } from "@/app/lib/i18n/rich";
 import { getLanguage } from "@/app/lib/i18n";
 import { t as tr } from "@/app/lib/i18n";
@@ -33,7 +33,6 @@ import {
 } from "./usageCache";
 import { principalName } from "./principalName";
 import { downloadFile } from "@/app/shared/lib/downloadFile";
-import { plural } from "@/app/shared/lib/format";
 import { formatSlotDate, gridLabelGutter } from "./chartAxis";
 import { TimeColumns, type SlotDetails } from "./TimeColumns";
 import { usageTimeAxis, type UsageAxisSlot } from "./usageTimeAxis";
@@ -220,7 +219,7 @@ export function UsagePanel() {
             </>
           )}
           <p className="refresh-note">
-        {rich("{0} → {1} · sources: {2} · {3}", new Date(report.from).toISOString().slice(0, 10), new Date(report.to).toISOString().slice(0, 10), report.sources.map(usageSourceLabel).join(" + "), plural(report.buckets.length, "bucket"))}
+        {rich("{0} → {1} · sources: {2} · {3}", new Date(report.from).toISOString().slice(0, 10), new Date(report.to).toISOString().slice(0, 10), report.sources.map(usageSourceLabel).join(" + "), tCount(report.buckets.length, "{0} bucket", "{0} buckets", [formatNumber(report.buckets.length)]))}
       </p>
         </div>
       )}
@@ -652,8 +651,8 @@ function UsageTotals({ report }: { report: UsageReport }) {
         <span className="usage-tile-value">{compact.format(t.task_iterations + t.chat_turns)}</span>
         <span className="usage-tile-sub">
         {[
-          t.task_iterations === 1 ? tr("1 task iteration") : tr("{0} task iterations", [compact.format(t.task_iterations)]),
-          t.chat_turns === 1 ? tr("1 chat turn") : tr("{0} chat turns", [compact.format(t.chat_turns)]),
+          tCount(t.task_iterations, "1 task iteration", "{0} task iterations", [compact.format(t.task_iterations)]),
+          tCount(t.chat_turns, "1 chat turn", "{0} chat turns", [compact.format(t.chat_turns)]),
         ].join(" · ")}
       </span>
       </Card>

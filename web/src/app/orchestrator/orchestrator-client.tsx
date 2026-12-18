@@ -1,4 +1,4 @@
-import { t as tr } from "@/app/lib/i18n";
+import { t as tr, tCount } from "@/app/lib/i18n";
 import { signOutAfter } from "@/app/shared/signOut";
 import { useEffect, useRef, useState } from "react";
 import { orchestratorApi, type Task } from "@/app/shared/lib/orchestratorApi";
@@ -635,7 +635,7 @@ function OrchestratorInner({
                     other tabs fetch once and carry their own Refresh button,
                     so the note is true only here. */}
                     <p className="refresh-note">
-                      {dashboard.refreshSeconds === 1 ? tr("Auto-refresh every second") : tr("Auto-refresh every {0} seconds", [dashboard.refreshSeconds])}
+                      {tCount(dashboard.refreshSeconds, "Auto-refresh every second", "Auto-refresh every {0} seconds")}
                     </p>
                   </TabsContent>
                 </div>

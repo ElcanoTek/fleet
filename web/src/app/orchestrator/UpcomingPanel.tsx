@@ -1,5 +1,5 @@
 import { rich } from "@/app/lib/i18n/rich";
-import { formatNumber, t as tr } from "@/app/lib/i18n";
+import { formatNumber, t as tr, tCount } from "@/app/lib/i18n";
 import { getLanguage, sentenceStart } from "@/app/lib/i18n";
 import { useCallback, useEffect, useState } from "react";
 import { orchestratorApi, type UpcomingRun } from "@/app/shared/lib/orchestratorApi";
@@ -364,9 +364,12 @@ function UpcomingWeek({ runs, today }: { runs: UpcomingRun[]; today: Date }) {
       </div>
       <p className="refresh-note">
         {beyond > 0
-          ? beyond === 1
-            ? tr("{0} · 1 more scheduled run after this week", [weekLabel])
-            : tr("{0} · {1} more scheduled runs after this week", [weekLabel, formatNumber(beyond)])
+          ? tCount(
+            beyond,
+            "{0} · 1 more scheduled run after this week",
+            "{0} · {1} more scheduled runs after this week",
+            [weekLabel, formatNumber(beyond)],
+          )
           : weekLabel}
       </p>
     </div>
@@ -415,7 +418,7 @@ function UpcomingTimeline({ runs }: { runs: UpcomingRun[] }) {
         </div>
       ))}
       <p className="refresh-note">
-        {runs.length === 1 ? tr("Next 1 scheduled run") : tr("Next {0} scheduled runs", [formatNumber(runs.length)])}
+        {tCount(runs.length, "Next 1 scheduled run", "Next {0} scheduled runs", [formatNumber(runs.length)])}
       </p>
     </div>
   );

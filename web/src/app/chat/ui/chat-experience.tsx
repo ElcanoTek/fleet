@@ -5,7 +5,7 @@ import { prepareShortcut, shortcutHref } from "@/app/shared/sidebar/RailNav";
 import { writeDashboardView } from "./dashboard/prefs";
 import type { SidebarItem } from "@/app/shared/sidebar/layout";
 import { rich } from "@/app/lib/i18n/rich";
-import { t as tr } from "@/app/lib/i18n";
+import { t as tr, tCount } from "@/app/lib/i18n";
 // NOTE (lint hygiene): this large component used to disable three React
 // Compiler rules file-wide (react-hooks/set-state-in-effect,
 // react-hooks/purity, react-hooks/immutability). Those disables hid real
@@ -3944,7 +3944,7 @@ export function ChatExperience({
     changes: { pinned?: boolean; labels?: string[] },
   ) => {
     if (ids.length === 0) return;
-    const what = ids.length === 1 ? tr("the chat") : tr("the chats");
+    const what = tCount(ids.length, "the chat", "the chats");
     let response: Response;
     try {
       response = await fetch("/api/conversations/bulk", {
@@ -7295,9 +7295,14 @@ export function ChatExperience({
         ? input.title
           ? tr("cron \"{0}\" (timezone \"{1}\", title \"{2}\")", [input.cron, timezone, input.title])
           : tr("cron \"{0}\" (timezone \"{1}\")", [input.cron, timezone])
-        : seconds === 1
-          ? input.title ? tr("a one-shot timer in 1 second (title \"{0}\")", [input.title]) : tr("a one-shot timer in 1 second")
-          : input.title ? tr("a one-shot timer in {0} seconds (title \"{1}\")", [seconds, input.title]) : tr("a one-shot timer in {0} seconds", [seconds]);
+        : input.title
+          // The titled pair numbers its placeholders apart ({0} is the title
+          // in the one-form), so it keeps its own comparison.
+          ? seconds === 1
+            ? tr("a one-shot timer in 1 second (title \"{0}\")", [input.title])
+            // never-one: one second reads "a one-shot timer in 1 second" above.
+            : tr("a one-shot timer in {0} seconds (title \"{1}\")", [seconds, input.title])
+          : tCount(seconds, "a one-shot timer in 1 second", "a one-shot timer in {0} seconds");
       const synthesized = tr("{0}\n\nPlease also set up an in-chat patrol using `chat_patrol` ({1}) with those instructions so this chat keeps checking automatically.", [input.prompt, cadenceDesc]);
       await submitPrompt(synthesized);
       return true;
@@ -8724,7 +8729,11 @@ export function ChatExperience({
                   clears, and the server exempts it (store.DeleteAllUnpinned)
                   — so counting one here would over-promise a deletion that
                   never happens. */}
-              {tr(countDeletedByDeleteAllUnpinned(conversations, scheduleKindByConv) === 1 ? "{0} temporary conversation will be deleted. Pinned chats, chats in a project, shared chats and chats with a patrol or timer are kept. This can't be undone." : "{0} temporary conversations will be deleted. Pinned chats, chats in a project, shared chats and chats with a patrol or timer are kept. This can't be undone.", [countDeletedByDeleteAllUnpinned(conversations, scheduleKindByConv)])}
+              {tCount(
+                countDeletedByDeleteAllUnpinned(conversations, scheduleKindByConv),
+                "{0} temporary conversation will be deleted. Pinned chats, chats in a project, shared chats and chats with a patrol or timer are kept. This can't be undone.",
+                "{0} temporary conversations will be deleted. Pinned chats, chats in a project, shared chats and chats with a patrol or timer are kept. This can't be undone.",
+              )}
             </p>
             {/* Always there, and polite: the line arrives after the dialog
                 opened (the server is asked then), and a live region that

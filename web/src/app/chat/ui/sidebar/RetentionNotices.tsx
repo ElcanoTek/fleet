@@ -1,4 +1,4 @@
-import { t as tr } from "@/app/lib/i18n";
+import { t as tr, tCount } from "@/app/lib/i18n";
 import { Icon } from "../Icon";
 import { nearCap } from "../chatRetention";
 
@@ -37,9 +37,7 @@ export function RetentionNotices({
         >
           <Icon name="hourglass" className="size-3 shrink-0" />
           <span className="min-w-0 truncate">
-            {expiringCount === 1
-              ? tr("1 chat will be deleted soon.")
-              : tr("{0} chats will be deleted soon.", [expiringCount])}
+            {tCount(expiringCount, "1 chat will be deleted soon.", "{0} chats will be deleted soon.")}
           </span>
         </button>
       ) : null}
@@ -49,9 +47,12 @@ export function RetentionNotices({
           role="status"
           className="m-0 px-1.5 py-1 text-[var(--color-text-secondary)]"
         >
-          {temporaryCount === 1
-            ? tr("You have 1 temporary chat. Past {1}, the least recently active are deleted first.", [temporaryCount, cap])
-            : tr("You have {0} temporary chats. Past {1}, the least recently active are deleted first.", [temporaryCount, cap])}
+          {tCount(
+            temporaryCount,
+            "You have 1 temporary chat. Past {1}, the least recently active are deleted first.",
+            "You have {0} temporary chats. Past {1}, the least recently active are deleted first.",
+            [temporaryCount, cap],
+          )}
         </p>
       ) : null}
     </div>

@@ -1,6 +1,6 @@
 import { Icon } from "@/app/shared/ui/Icon";
 import { rich } from "@/app/lib/i18n/rich";
-import { t as tr } from "@/app/lib/i18n";
+import { t as tr, tCount } from "@/app/lib/i18n";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { validateFile } from "@/app/shared/lib/validation";
 import { DEFAULT_UPLOAD_MAX_BYTES } from "@/app/lib/uploadLimits";
@@ -119,7 +119,12 @@ export function FileUpload({
       setLimitError(
         overflow > 0
           // never-one: maxFiles is DEFAULT_MAX_FILES (10); no caller sets another.
-          ? tr(overflow === 1 ? "Up to {0} files per task — {1} file was not added." : "Up to {0} files per task — {1} files were not added.", [maxFiles, overflow])
+          ? tCount(
+            overflow,
+            "Up to {0} files per task — {1} file was not added.",
+            "Up to {0} files per task — {1} files were not added.",
+            [maxFiles, overflow],
+          )
           : "",
       );
       if (added.length > 0) update([...current, ...added]);

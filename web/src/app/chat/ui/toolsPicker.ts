@@ -1,4 +1,4 @@
-import { bundleText } from "@/app/lib/i18n";
+import { bundleText, tCount } from "@/app/lib/i18n";
 import { t as tr } from "@/app/lib/i18n";
 import { selectedAccounts } from "./mcpAccounts";
 // The Tools picker's rules, shared by the composer popover (ToolsPopover) and
@@ -87,11 +87,11 @@ export function countOn(rows: readonly PickerConnector[]): number {
 /** "1 on" / "3 on": how many connections are switched on, a label of its own
  * so its participle agrees with its count ("1 activada", "3 activadas"). */
 export function onCountText(n: number): string {
-  return n === 1 ? tr("1 on") : tr("{0} on", [n]);
+  return tCount(n, "1 on", "{0} on");
 }
 
 export function toolCountLabel(n: number): string {
-  return tr(n === 1 ? "{0} tool" : "{0} tools", [n]);
+  return tCount(n, "{0} tool", "{0} tools");
 }
 
 /** Resolve a row's category against the known list; unknown → Misc Tools. */
@@ -249,7 +249,7 @@ export function popoverSections<T extends PickerConnector>(
     return groupConnectors(matchAll(rows, query, cats), cats, true).map((g) => ({
       key: g.category.id,
       label: g.category.name,
-      count: tr(g.rows.length === 1 ? "{0} match" : "{0} matches", [g.rows.length]),
+      count: tCount(g.rows.length, "{0} match", "{0} matches"),
       rows: g.rows,
     }));
   }
@@ -347,13 +347,13 @@ export function statusKicker(s: ConnectorStatus): string {
 /**
  * The library's bulk-bar scope line. Only toggleable connections count.
  * "shown" when a search or status filter narrows the list; "in <category>"
- * when only a category does.
+ * when only a category does. Each is one message per count: the participle
+ * agrees with the connections ("3 conexiones mostradas").
  */
 export function libraryBulkScope(n: number, opts: { filtered: boolean; categoryName?: string }): string {
-  const noun = tr(n === 1 ? "{0} connection" : "{0} connections", [n]);
-  if (opts.filtered) return tr("Applies to {0} shown", [noun]);
-  if (opts.categoryName) return tr("Applies to {0} in {1}", [noun, opts.categoryName]);
-  return tr("Applies to {0}", [noun]);
+  if (opts.filtered) return tCount(n, "Applies to {0} connection shown", "Applies to {0} connections shown");
+  if (opts.categoryName) return tCount(n, "Applies to {0} connection in {1}", "Applies to {0} connections in {1}", [n, opts.categoryName]);
+  return tCount(n, "Applies to {0} connection", "Applies to {0} connections");
 }
 
 // ── Accounts ────────────────────────────────────────────────────────────

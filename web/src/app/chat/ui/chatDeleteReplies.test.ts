@@ -12,6 +12,8 @@ vi.mock("@/app/lib/i18n", async (original) => {
   return {
     ...i18n,
     t: (source: string, values?: readonly unknown[]) => i18n.translate(locale.current, source, values),
+    tCount: (n: number, one: string, other: string, values: readonly unknown[] = [n]) =>
+      i18n.translate(locale.current, i18n.countForm(n, one, other), values),
   };
 });
 
