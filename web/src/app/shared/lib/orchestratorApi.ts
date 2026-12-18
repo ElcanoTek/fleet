@@ -334,6 +334,8 @@ export type LogMessage = {
   tool_call_id?: string;
   tool_name?: string;
   is_error?: boolean;
+  // A call the run ended before starting (shared/lib/notRun.ts).
+  not_run?: boolean;
 };
 
 // Token fields are CUMULATIVE across the whole session (billing/display
@@ -383,6 +385,8 @@ export type TaskStreamFrame = {
   input?: string;
   output?: string;
   error?: boolean;
+  // tool_result for a call the run ended before starting (shared/lib/notRun.ts).
+  not_run?: boolean;
   status?: string;
   task_id?: string;
   cost_usd?: number;

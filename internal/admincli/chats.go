@@ -560,6 +560,8 @@ func transcriptLabel(e store.AdminTranscriptEntry, owner string) string {
 		return "earlier messages were summarized here"
 	case e.Type == "tool_call":
 		return "tool call: " + e.Tool
+	case e.Type == "tool_result" && e.NotRun:
+		return "tool result (not run): " + e.Tool
 	case e.Type == "tool_result" && e.IsErr:
 		return "tool result (error): " + e.Tool
 	case e.Type == "tool_result":

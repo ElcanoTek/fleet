@@ -94,6 +94,24 @@ func TestWorkflowTranscript_KeepsErrors(t *testing.T) {
 	}
 }
 
+// TestWorkflowTranscript_NotRunIsNotAnError: a call the run ended before
+// starting is marked not run, not kept as a pitfall.
+func TestWorkflowTranscript_NotRunIsNotAnError(t *testing.T) {
+	t.Parallel()
+
+	history := []agent.HistoryEntry{
+		entry(t, "assistant", "tool_call", agent.ToolCallContent{Name: "write_file", Input: `{"path":"a.txt"}`}),
+		entry(t, "tool", "tool_result", agent.ToolResultContent{Name: "write_file", Text: "Not run: the run ended before this call started, so it did nothing.", IsErr: true, NotRun: true}),
+	}
+	got := workflowTranscriptFromHistory(history)
+	if !strings.Contains(got, "[tool: write_file]") || !strings.Contains(got, "[not run]") {
+		t.Errorf("want the call marked not run:\n%s", got)
+	}
+	if strings.Contains(got, "[tool error:") {
+		t.Errorf("a call that was not run is not a pitfall:\n%s", got)
+	}
+}
+
 // TestWorkflowTranscript_Bounds keeps one enormous turn or a pasted payload
 // from crowding the rest of the run out of the budget.
 func TestWorkflowTranscript_Bounds(t *testing.T) {

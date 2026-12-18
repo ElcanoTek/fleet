@@ -252,6 +252,26 @@ func TestStagedToolResultRendersPaused(t *testing.T) {
 	}
 }
 
+// TestNotRunToolResultRendersNotRun: a call the turn ended before starting
+// comes back as an is_err result flagged not_run. It did nothing, so the line
+// says "not run", never "✗ failed".
+func TestNotRunToolResultRendersNotRun(t *testing.T) {
+	m := newModel(Config{ServerURL: "http://x", Email: "e@x.co"})
+	m.streaming = true
+	m.applyEvent(Event{Name: "tool.call", Data: map[string]any{"id": "call-2", "name": "write_file"}})
+	m.applyEvent(Event{Name: "tool.result", Data: map[string]any{
+		"id": "call-2", "name": "write_file", "is_err": true, "not_run": true,
+		"text": "Not run: the run ended before this call started, so it did nothing.",
+	}})
+	line := m.toolLines[0]
+	if !strings.Contains(line, "○ write_file") || !strings.Contains(line, "not run") {
+		t.Errorf("not-run result line = %q, want a not-run marker", line)
+	}
+	if strings.Contains(line, "✗") || strings.Contains(line, "failed") {
+		t.Errorf("a call that was not run must not render as failed: %q", line)
+	}
+}
+
 // TestBarLine pins the header/status row layout math: left + right lay out to
 // the full width, and a too-narrow terminal degrades to a single space gap
 // instead of a negative repeat panic.

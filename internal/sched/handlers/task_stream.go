@@ -207,9 +207,14 @@ func replayStoredLog(w http.ResponseWriter, taskID uuid.UUID, session *models.Lo
 			if name == "" {
 				name = toolNames[callID]
 			}
-			if !emit("tool_result", map[string]any{
+			frame := map[string]any{
 				"type": "tool_result", "call_id": callID, "name": name, "output": m.Content, "error": m.IsError,
-			}) {
+			}
+			// The live frame's not_run, replayed from the stored log.
+			if m.NotRun {
+				frame["not_run"] = true
+			}
+			if !emit("tool_result", frame) {
 				return
 			}
 		}

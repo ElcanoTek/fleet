@@ -42,6 +42,10 @@ type RunEntry struct {
 	ToolName   string
 	ToolInput  string // raw JSON the model emitted (tool_call only)
 	IsErr      bool   // tool_result only
+	// NotRun marks a tool_result for a call that was not run because its run
+	// had already ended (refuseAfterRunEnded, NotRunRefusal). tool_result only;
+	// always an error result.
+	NotRun bool
 	// Card is the validated spec of a card show_ui drew by reference
 	// (from_result, show_ui_source.go): display data on that show_ui
 	// result's entry, persisted so a reload redraws the card. Never sent to
@@ -62,6 +66,9 @@ const (
 	evtFieldInput = "input"
 	evtFieldText  = "text"
 	evtFieldIsErr = "is_err"
+	// evtFieldNotRun rides tool.result, true only, for a call that was not run
+	// because its run had already ended (RunEntry.NotRun).
+	evtFieldNotRun = "not_run"
 	// evtFieldCard rides tool.result for a show_ui card drawn by reference:
 	// the validated spec, as JSON text (RunEntry.Card).
 	evtFieldCard = "card"
@@ -206,6 +213,12 @@ type streamSink struct {
 	// cards resolved to until their results are recorded, one per occurrence
 	// of the id (show_ui_source.go).
 	shownCards map[string][]shownCard
+	// notRun counts, per call id, the calls refuseAfterRunEnded answered whose
+	// results are not recorded yet: those results carry the not-run flag
+	// (markNotRun). A provider may reuse a call id, so each occurrence is
+	// counted, and only a result with the refusal's own text takes one: a
+	// sibling under the same id that ran and failed is not flagged.
+	notRun map[string]int
 }
 
 func newStreamSink(obs Observer, attribution ...panicAttribution) *streamSink {
@@ -370,15 +383,21 @@ func (s *streamSink) onToolResult(id, name, text string, isErr bool) {
 		}
 	}
 	card := s.takeShownCard(id, name, text, isErr)
+	notRun := isErr && text == NotRunRefusal && s.notRun[id] > 0
+	if notRun {
+		if s.notRun[id]--; s.notRun[id] == 0 {
+			delete(s.notRun, id)
+		}
+	}
 	s.entries = append(s.entries, RunEntry{
 		Role: roleTool, Type: "tool_result",
-		ToolCallID: id, ToolName: name, Text: text, IsErr: isErr, Card: card,
+		ToolCallID: id, ToolName: name, Text: text, IsErr: isErr, Card: card, NotRun: notRun,
 	})
 	started, timed := s.toolStarts[id]
 	delete(s.toolStarts, id)
 	s.mu.Unlock()
 	if s.logSession != nil {
-		s.logSession.AddToolResult(id, name, text, isErr)
+		s.logSession.AddToolResult(id, name, text, isErr, notRun)
 	}
 	payload := map[string]any{
 		evtFieldID:    id,
@@ -392,6 +411,9 @@ func (s *streamSink) onToolResult(id, name, text string, isErr bool) {
 	if card != "" {
 		// Whole, unlike text: the browser draws the card from it.
 		payload[evtFieldCard] = card
+	}
+	if notRun {
+		payload[evtFieldNotRun] = true
 	}
 	s.emit("tool.result", payload)
 }
@@ -410,8 +432,23 @@ func (s *streamSink) noteToolStart(id string) {
 	s.mu.Unlock()
 }
 
+// noteToolNotRun flags a call whose result is the not-run refusal
+// (markNotRun). Nil-safe.
+func (s *streamSink) noteToolNotRun(id string) {
+	if s == nil || id == "" {
+		return
+	}
+	s.mu.Lock()
+	if s.notRun == nil {
+		s.notRun = make(map[string]int)
+	}
+	s.notRun[id]++
+	s.mu.Unlock()
+}
+
 // toolTimingKey carries the round's streamSink on the stream context, so the
-// tool dispatch wrapper (built before the sink exists) can stamp start times.
+// tool dispatch wrapper (built before the sink exists) can stamp start times
+// and the framing can flag calls it did not run (markNotRun).
 type toolTimingKey struct{}
 
 func withToolTiming(ctx context.Context, s *streamSink) context.Context {
@@ -424,6 +461,21 @@ func withToolTiming(ctx context.Context, s *streamSink) context.Context {
 func noteToolStart(ctx context.Context, id string) {
 	if s, ok := ctx.Value(toolTimingKey{}).(*streamSink); ok {
 		s.noteToolStart(id)
+	}
+}
+
+// markNotRun flags a call refuseAfterRunEnded answered, through the two seams
+// the dispatch context carries: the round's sink records its result as not run
+// (RunEntry.NotRun, "not_run" on the tool.result frame, LogMessage.NotRun), and
+// the dispatch's panic-containment state keeps its tool span from counting as
+// a tool error (endToolSpan). Either seam may be absent (a direct call in a
+// test); the refusal is the same.
+func markNotRun(ctx context.Context, callID string) {
+	if s, ok := ctx.Value(toolTimingKey{}).(*streamSink); ok {
+		s.noteToolNotRun(callID)
+	}
+	if state, ok := ctx.Value(toolPanicStateKey{}).(*toolPanicState); ok && state != nil {
+		state.notRun = true
 	}
 }
 

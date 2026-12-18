@@ -52,6 +52,7 @@ type discussLog struct {
 		Content  string `json:"content"`
 		ToolName string `json:"tool_name"`
 		IsError  bool   `json:"is_error"`
+		NotRun   bool   `json:"not_run"`
 	} `json:"messages"`
 	Cost *float64 `json:"cost"`
 }
@@ -123,7 +124,11 @@ func formatDigest(task discussTask, log discussLog) string {
 		who := firstNonEmpty(m.Role, "unknown")
 		if m.ToolName != "" {
 			who = "tool:" + m.ToolName
-			if m.IsError {
+			switch {
+			case m.NotRun:
+				// The run ended before the call started: it did nothing.
+				who += " (not run)"
+			case m.IsError:
 				who += " (error)"
 			}
 		}

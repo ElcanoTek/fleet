@@ -2695,6 +2695,8 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
         is_err: boolean;
         // A show_ui card drawn by reference: its validated spec (JSON text).
         card?: string;
+        // The call was not run: the turn ended before it started.
+        not_run?: boolean;
         // A card another participant's turn showed (docs/MULTIPLAYER-CHAT.md):
         // that turn's tool.call frames are not delivered to this viewer, so
         // the result carries the call's input and stands for both.
@@ -2709,6 +2711,7 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
           resultText: p.text,
           state: (p.is_err ? "error" : "done") as ToolCallState,
           ...(typeof p.card === "string" && p.card ? { card: p.card } : {}),
+          ...(p.not_run === true ? { notRun: true } : {}),
         }));
         let pythonStreams = m.pythonStreams;
         if (p.name === "run_python" && p.text) {

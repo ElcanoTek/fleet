@@ -1879,6 +1879,10 @@ type LogMessage struct {
 	ToolCallID  *string       `json:"tool_call_id,omitempty"`
 	ToolName    string        `json:"tool_name,omitempty"`
 	IsError     bool          `json:"is_error,omitempty"`
+	// NotRun marks a tool result for a call that was not run because its run
+	// had already ended (agentcore LogMessage.NotRun); it is also an error
+	// result. The run log draws it as not run rather than failed.
+	NotRun bool `json:"not_run,omitempty"`
 }
 
 // LogSession is an agent session with its messages.

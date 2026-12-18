@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { LogMessage } from "@/app/shared/lib/orchestratorApi";
+import { buildFilterIndex } from "./LogTimeline";
 import {
   buildTimeline,
   formatDuration,
@@ -172,6 +173,30 @@ describe("buildTimeline", () => {
     expect(orphan.kind === "tool" && orphan.tool).toMatchObject({ step: 3, name: "view_file", argsRaw: "" });
     const last = items[7];
     expect(last.kind === "assistant" && last.final).toBe(true);
+  });
+
+  // A call the run ended before starting (a stop, the run's own park) did
+  // nothing: it is not a failed step, so it is not ringed in the strip nor
+  // counted under Errors, whether the log carries the flag or only fleet's
+  // text (a record written without it).
+  it("does not count a call the run ended before starting as failed", () => {
+    const notRunText = "Not run: the run ended before this call started, so it did nothing.";
+    const log: LogMessage[] = [
+      { id: "u", role: "user", content: "## Task\nDo it", created_at: 100 },
+      { id: "a", role: "assistant", content: "", created_at: 101, tool_calls: [
+        { id: "c1", name: "sleep", arguments: '{"seconds":60}' },
+        { id: "c2", name: "write_file", arguments: '{"path":"a.txt"}' },
+        { id: "c3", name: "bash", arguments: '{"command":"ls"}' },
+      ] },
+      { id: "t1", role: "tool", tool_call_id: "c1", tool_name: "sleep", content: "Sleeping until 10:00.", created_at: 102 },
+      { id: "t2", role: "tool", tool_call_id: "c2", tool_name: "write_file", content: notRunText, is_error: true, not_run: true, created_at: 102 },
+      { id: "t3", role: "tool", tool_call_id: "c3", tool_name: "bash", content: notRunText, is_error: true, created_at: 102 },
+    ];
+    const tools = buildTimeline(log).flatMap((it) => (it.kind === "tool" ? [it.tool] : []));
+    expect(tools.map((t) => [t.name, t.notRun])).toEqual([["sleep", false], ["write_file", true], ["bash", true]]);
+    expect(tools.map(stepFailed)).toEqual([false, false, false]);
+    const { tags } = buildFilterIndex(buildTimeline(log));
+    expect(tags.some((t) => t.has("hl:errors"))).toBe(false);
   });
 });
 

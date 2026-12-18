@@ -251,6 +251,9 @@ type LogMessage struct {
 	ToolCallID  *string       `json:"tool_call_id,omitempty"`
 	ToolName    string        `json:"tool_name,omitempty"`
 	IsError     bool          `json:"is_error,omitempty"`
+	// NotRun marks a tool result for a call that was not run because its run
+	// had already ended (RunEntry.NotRun); it is also an error result.
+	NotRun bool `json:"not_run,omitempty"`
 }
 
 // SnapshotMessages returns a copy of the session's messages taken under lock,
@@ -370,7 +373,9 @@ func (ls *LogSession) AddToolCall(id, name, arguments string) {
 // error bit. Error text is not reliably self-describing (the Fast.io schema
 // failure was plain "invalid arguments: ..."), so inferring status from content
 // would make failed calls look successful to stored-log replay and verification.
-func (ls *LogSession) AddToolResult(id, name, content string, isError bool) {
+// notRun marks a call that was not run because its run had already ended, for
+// the same reason: the run log shows it as not run without reading its text.
+func (ls *LogSession) AddToolResult(id, name, content string, isError, notRun bool) {
 	if ls == nil {
 		return
 	}
@@ -385,6 +390,7 @@ func (ls *LogSession) AddToolResult(id, name, content string, isError bool) {
 		ToolCallID: &id,
 		ToolName:   name,
 		IsError:    isError,
+		NotRun:     notRun,
 	})
 	ls.UpdatedAt = now
 }

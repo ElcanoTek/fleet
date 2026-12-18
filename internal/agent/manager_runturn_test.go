@@ -26,6 +26,9 @@ import (
 type recordingSink struct {
 	mu     sync.Mutex
 	events []recordedEvent
+	// onEmit, when set, sees each event right after it is recorded, on the
+	// emitting goroutine, so a test can act at an exact point of the turn.
+	onEmit func(event string, payload any)
 }
 
 type recordedEvent struct {
@@ -35,8 +38,12 @@ type recordedEvent struct {
 
 func (r *recordingSink) Emit(event string, payload any) {
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	r.events = append(r.events, recordedEvent{event, payload})
+	onEmit := r.onEmit
+	r.mu.Unlock()
+	if onEmit != nil {
+		onEmit(event, payload)
+	}
 }
 
 func (r *recordingSink) names() []string {

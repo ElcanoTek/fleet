@@ -158,6 +158,33 @@ test("the streamed tool.call and tool.result render in the execution trail", asy
   await expect(conversation.locator("pre", { hasText: "CONTRACT_TOOL_OK" }).first()).toBeVisible();
 });
 
+test("a stop during a step's first call marks the calls it kept from starting as not run", async ({ page, context }) => {
+  // The "stopped-mid-step" recording: three calls in one step and a stop while
+  // the first ran, so the other two came back with fleet's fixed "Not run"
+  // result and the turn ended cancelled.
+  await context.addInitScript(() => window.localStorage.setItem("chat-show-stats", "1"));
+  await mockChatBoot(page);
+  await page.route("**/api/chat", (r: Route) => fulfillRecordedTurn(r, "stopped-mid-step", "conv-1"));
+  await page.goto("/chat");
+  await page.getByRole("heading", { name: /what can i help with/i }).waitFor({ timeout: 15_000 });
+
+  const composer = page.getByRole("textbox").first();
+  await composer.fill("Run the checks");
+  await composer.press("Enter");
+
+  const conversation = page.getByRole("region", { name: "Conversation" });
+  await expect(conversation.getByText("Turn stopped.")).toBeVisible({ timeout: 15_000 });
+  // The two calls that never started carry the tag; the one that ran does not.
+  const notRun = conversation.getByTestId("tool-chip-not-run");
+  await expect(notRun).toHaveCount(2);
+  await expect(notRun.first()).toHaveText("· not run");
+  await expect(conversation.getByRole("button", { name: /bash/ }).first()).not.toContainText("not run");
+  await conversation.getByRole("button", { name: /write_file · not run/ }).click();
+  await expect(
+    conversation.getByText("Not run: the run ended before this call started, so it did nothing."),
+  ).toBeVisible();
+});
+
 // A stopped turn must read the same after a reload as it did live. The live
 // stream ends in turn.cancelled; what Postgres keeps of the turn is the call,
 // its cancelled result and a turn_summary carrying `cancelled: true` — no

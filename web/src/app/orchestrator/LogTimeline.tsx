@@ -358,16 +358,27 @@ export function ToolOutput({
   argsRaw,
   resultRaw,
   isError,
+  notRun,
   pending,
 }: {
   name: string;
   argsRaw: string;
   resultRaw?: string;
   isError: boolean;
+  notRun?: boolean;
   pending?: boolean;
 }) {
   if (resultRaw === undefined) {
     return pending ? <div className="lt-waiting">{tr("Waiting for the result…")}</div> : null;
+  }
+  // A call the run ended before starting: fleet's own note that it did
+  // nothing, not the tool's error.
+  if (notRun) {
+    return (
+      <Section label={tr("Result")}>
+        <TextBlock text={resultRaw} />
+      </Section>
+    );
   }
   const parsed: ParsedResult = parseToolResult(name, resultRaw, isError);
   if (parsed.kind === "python" || parsed.kind === "shell") {
@@ -472,6 +483,8 @@ export const ToolStepCard = memo(function ToolStepCard({
       : "";
   const status = tool.pending ? (
     <Pill tone="running">{tr("Running…")}</Pill>
+  ) : tool.notRun ? (
+    <Pill tone="neutral">{tr("Not run\u0004step")}</Pill>
   ) : failed ? (
     <Pill tone="error">
       {(tool.repeats ?? 1) > 1 ? tr("Failed · {0} attempts", [tool.repeats]) : tr("Failed\u0004step")}
@@ -514,6 +527,7 @@ export const ToolStepCard = memo(function ToolStepCard({
             argsRaw={tool.argsRaw}
             resultRaw={tool.resultRaw}
             isError={tool.isError}
+            notRun={tool.notRun}
             pending={tool.pending}
           />
         </div>

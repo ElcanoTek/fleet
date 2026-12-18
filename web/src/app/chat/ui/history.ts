@@ -38,6 +38,13 @@ export type ToolCall = {
    * spec is `input`.
    */
   card?: string;
+  /**
+   * The call was not run: its turn ended before it started (a Stop, a limit,
+   * a server restart), so it did nothing. It rides the result (`not_run` on
+   * the tool.result event and the persisted tool_result row); the chip shows
+   * it as not run rather than failed (isNotRun, ToolChips.tsx).
+   */
+  notRun?: boolean;
   state: ToolCallState;
 };
 
@@ -1560,7 +1567,7 @@ export function historyToMessages(entries: HistoryEntry[]): Message[] {
   // would stay stuck on "APPROVAL_REQUIRED" even though the send succeeded
   // ("looks like nothing happened"). We re-apply these against tool_calls in
   // ANY message in a post-pass below.
-  const orphanResults: Array<{ id: string; name: string; text: string; is_err: boolean; card?: unknown }> = [];
+  const orphanResults: Array<{ id: string; name: string; text: string; is_err: boolean; card?: unknown; not_run?: unknown }> = [];
 
   const flush = () => {
     if (current) {
@@ -1797,7 +1804,7 @@ export function historyToMessages(entries: HistoryEntry[]): Message[] {
       // Track the highest persisted messages.id in this assistant group as its
       // branch point (#454); undefined until a persisted entry contributes one.
       stampEntry(current, e, { time: false });
-      const c = e.content as { id: string; name: string; text: string; is_err: boolean; card?: unknown };
+      const c = e.content as { id: string; name: string; text: string; is_err: boolean; card?: unknown; not_run?: unknown };
       if ((current.toolCalls ?? []).some((t) => t.id === c.id)) {
         current.toolCalls = applyToolResult(current.toolCalls ?? [], c.id, (t) => withResult(t, c));
       } else {
@@ -1866,9 +1873,12 @@ export function cardCallFromResult(
  * A tool call with its persisted result applied: the text, the state, and a
  * by-reference show_ui card's validated spec when the row carries one.
  */
-function withResult(t: ToolCall, c: { text: string; is_err: boolean; card?: unknown }): ToolCall {
+function withResult(t: ToolCall, c: { text: string; is_err: boolean; card?: unknown; not_run?: unknown }): ToolCall {
   const next: ToolCall = { ...t, resultText: c.text, state: c.is_err ? "error" : "done" };
   if (typeof c.card === "string" && c.card) next.card = c.card;
+  // The flag belongs to this result: one that replaces it says afresh.
+  delete next.notRun;
+  if (c.not_run === true) next.notRun = true;
   return next;
 }
 

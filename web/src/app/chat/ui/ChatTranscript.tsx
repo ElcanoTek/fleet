@@ -26,7 +26,7 @@ import { getPill, type ProtocolPill } from "./protocolPills";
 import { Icon } from "./Icon";
 import { createPortal } from "react-dom";
 import { useNarrowScreen } from "./useNarrowScreen";
-import { PythonOutput, ToolChip, isStagedForApproval, stagedApprovalIds, taskTrackerDisplayForMessage } from "./ToolChips";
+import { PythonOutput, ToolChip, isNotRun, isStagedForApproval, stagedApprovalIds, taskTrackerDisplayForMessage } from "./ToolChips";
 import { CopyButton, OtherUserTurnDetailsPill, SummaryBanner, TurnSummaryChip } from "./ChatChips";
 import { handleCleanCopy, serializeElementForClipboard } from "@/app/shared/lib/cleanCopy";
 import {
@@ -1088,6 +1088,7 @@ export function ChatTranscript({
                                           tc={tc}
                                           taskTrackerDisplay={taskTrackerDisplay}
                                           stagedForApproval={isStagedForApproval(tc, approvalIds)}
+                                          notRun={isNotRun(tc)}
                                         />
                                       ))}
                                     </div>

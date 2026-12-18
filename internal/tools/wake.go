@@ -97,7 +97,8 @@ Use when the task should continue after a known delay ("check the results in
 an hour", "give the deploy 10 minutes"). The run STOPS and releases its
 sandbox; at the deadline the task re-queues as a FRESH run that receives your
 note and the wake reason. Prefer finishing the task when nothing is left to
-wait for; do not sleep to poll rapidly (minimum 1 minute).`
+wait for; do not sleep to poll rapidly (minimum 1 minute). Call it last: tool
+calls after it in the same step do not run.`
 
 const wakeOnEventDescription = `Pause this task until a named event wakes it (or a timeout passes).
 
@@ -105,7 +106,8 @@ Use for a standing watch: "resume when the webhook fires". The run STOPS and
 releases its sandbox; POST /tasks/{id}/wake with your event key re-queues it
 as a FRESH run carrying your note and what woke it. A timeout (default 7
 days) always applies — on timeout you are woken and told the event never
-arrived. Do not use this to wait for a HUMAN decision — use ask for that.`
+arrived. Do not use this to wait for a HUMAN decision — use ask for that.
+Call it last: tool calls after it in the same step do not run.`
 
 // validateWakeNote enforces the note contract shared by both tools.
 func validateWakeNote(note string) (string, string) {

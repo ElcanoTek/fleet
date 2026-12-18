@@ -18,6 +18,7 @@ import { parseReplyMessage, parseSubmissionMessage } from "@/app/chat/ui/genui/m
 import { ADMIN_MESSAGE_KIND, APPROVAL_RESUME_KIND, CHAT_PATROL_KIND, SUMMARY_BOUNDARY } from "@/app/chat/ui/history";
 import { ReadOnlyFilesContext } from "@/app/chat/ui/LockedFiles";
 import { handleCleanCopy } from "@/app/shared/lib/cleanCopy";
+import { isNotRunResult } from "@/app/shared/lib/notRun";
 import { redactUnsharedFiles, type ReadOnlyFilePolicy } from "@/app/chat/ui/workspaceHref";
 import { usePageMemoryObject } from "@/app/shared/hooks/usePageMemory";
 import { Icon } from "@/app/shared/ui/Icon";
@@ -34,7 +35,7 @@ type Row =
   | { kind: "assistant"; id: number; at: number; text: string; truncated: boolean }
   | { kind: "admin"; id: number; at: number; text: string; sender?: string }
   | { kind: "patrol" | "resume" | "notice" | "fleet" | "summary"; id: number; at: number; text: string }
-  | { kind: "tool"; id: number; at: number; tool: string; text: string; result: boolean; error: boolean };
+  | { kind: "tool"; id: number; at: number; tool: string; text: string; result: boolean; error: boolean; notRun: boolean };
 
 // toRows shapes stored entries into what the chat draws. Consecutive
 // assistant text entries are one reply (a reply can be stored in several
@@ -43,7 +44,17 @@ export function toRows(entries: TranscriptEntry[]): Row[] {
   const rows: Row[] = [];
   for (const e of entries) {
     if (e.type === "tool_call" || e.type === "tool_result") {
-      rows.push({ kind: "tool", id: e.id, at: e.created_at, tool: e.tool ?? "", text: e.text, result: e.type === "tool_result", error: Boolean(e.is_error) });
+      rows.push({
+        kind: "tool",
+        id: e.id,
+        at: e.created_at,
+        tool: e.tool ?? "",
+        text: e.text,
+        result: e.type === "tool_result",
+        error: Boolean(e.is_error),
+        // A call the turn ended before starting did nothing: not a tool error.
+        notRun: e.type === "tool_result" && isNotRunResult(Boolean(e.is_error), e.not_run, e.text),
+      });
       continue;
     }
     if (e.type === SUMMARY_BOUNDARY) {
@@ -148,7 +159,9 @@ function ToolRow({
         <Icon name="tools" className="size-3.5 shrink-0 text-[var(--color-text-muted)]" />
         <span className="min-w-0 flex-1 truncate">
           {row.result
-            ? row.error
+            ? row.notRun
+              ? tr("Tool call not run · {0}", [row.tool])
+              : row.error
               ? tr("Tool error · {0}", [row.tool])
               : tr("Tool result · {0}", [row.tool])
             : tr("Tool call · {0}", [row.tool])}

@@ -28,6 +28,8 @@ import {
   type ToolCall,
   type TurnSummary,
 } from "./history";
+import { isNotRun } from "./ToolChips";
+import { NOT_RUN_TEXTS } from "@/app/shared/lib/notRun";
 import { showsEmptyReplyNotice } from "./transcriptRows";
 
 // Small helper so test fixtures read like a transcript.
@@ -490,6 +492,69 @@ describe("historyToMessages — a stopped turn replayed from history", () => {
     expect(stopped.cancelled).toBe(true);
     expect(stopped.summary?.cancelled).toBe(true);
     expect(showsEmptyReplyNotice(stopped)).toBe(false);
+  });
+
+  // A Stop that lands while the step's first call runs leaves the step's other
+  // calls unstarted: fleet answers each with a fixed "Not run" result flagged
+  // not_run (the chat-stream recording stopped-mid-step.sse). After a reload
+  // they still draw as not run, and the call the stop interrupted still as
+  // failed.
+  it("still draws the calls a stop kept from starting as not run", () => {
+    const notRunCall: HistoryEntry = {
+      id: 45,
+      role: "assistant",
+      type: "tool_call",
+      content: { id: "call_2", name: "write_file", input: '{"path":"notes.txt","content":"x"}' },
+    };
+    const notRunResult: HistoryEntry = {
+      id: 46,
+      role: "tool",
+      type: "tool_result",
+      content: { id: "call_2", name: "write_file", text: NOT_RUN_TEXTS[0], is_err: true, not_run: true },
+    };
+    const msgs = historyToMessages([
+      prompt,
+      sleepCall,
+      notRunCall,
+      cancelledResult,
+      notRunResult,
+      { ...summary({ cancelled: true }), id: 47 },
+    ]);
+    expect(msgs).toHaveLength(2);
+    const stopped = msgs[1];
+    expect(stopped.cancelled).toBe(true);
+    const [interrupted, notRun] = stopped.toolCalls ?? [];
+    expect(interrupted).toMatchObject({ id: "call_1", state: "error" });
+    expect(notRun).toMatchObject({ id: "call_2", state: "error", resultText: NOT_RUN_TEXTS[0], notRun: true });
+    expect(interrupted.notRun).toBeUndefined();
+    expect(isNotRun(interrupted)).toBe(false);
+    expect(isNotRun(notRun)).toBe(true);
+  });
+
+  // Crash recovery flags a call that never dispatched and was not answered
+  // before the restart: it draws as not run too, though the turn ended in an
+  // error, not a stop.
+  it("draws a call recovery flagged as not run as not run", () => {
+    const msgs = historyToMessages([
+      prompt,
+      sleepCall,
+      {
+        id: 43,
+        role: "tool",
+        type: "tool_result",
+        content: {
+          id: "call_1",
+          name: "run_python",
+          text: "[fleet] This tool call was refused or blocked before execution and then the server restarted. It did NOT execute; no side effect occurred.",
+          is_err: true,
+          not_run: true,
+        },
+      },
+      summary(),
+    ]);
+    const [recovered] = msgs[1].toolCalls ?? [];
+    expect(recovered).toMatchObject({ id: "call_1", state: "error", notRun: true });
+    expect(isNotRun(recovered)).toBe(true);
   });
 
   it("leaves a completed turn with no written reply to the safety net", () => {

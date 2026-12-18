@@ -48,6 +48,7 @@ import { formatDuration, unwrapDeferredCall } from "./logTimeline";
 import { errorMessage } from "@/app/shared/lib/errorMessage";
 import { saveBlob } from "@/app/shared/lib/downloadFile";
 import { copyText } from "@/app/shared/lib/clipboard";
+import { isNotRunResult } from "@/app/shared/lib/notRun";
 
 // The transcript itself — tool steps, events, the prompt, filters — renders in
 // LogTimeline.tsx; this file owns the modal around it. The ReactMarkdown
@@ -391,12 +392,16 @@ type ActivityEntry = {
   text: string;
   result?: string;
   isError?: boolean;
+  // The run ended before the call started (the frame's not_run).
+  notRun?: boolean;
   pending?: boolean;
   repeats?: number;
 };
 
+// A call that was not run is not a failed attempt, so it is never folded.
 function sameFailedCall(a: ActivityEntry, b: ActivityEntry) {
   return a.kind === "tool" && b.kind === "tool" && a.isError && b.isError &&
+    !a.notRun && !b.notRun &&
     a.name === b.name && a.text === b.text && a.result === b.result;
 }
 
@@ -639,12 +644,13 @@ function LiveTaskView({
               text: "",
               result,
               isError: !!frame.error,
+              notRun: isNotRunResult(!!frame.error, frame.not_run, frame.output),
               pending: false,
               repeats: 1,
             };
             return [...prev, entry].slice(-1000);
           }
-          const updated = { ...prev[idx], result, isError: !!frame.error, pending: false };
+          const updated = { ...prev[idx], result, isError: !!frame.error, notRun: isNotRunResult(!!frame.error, frame.not_run, frame.output), pending: false };
           const next = [...prev.slice(0, idx), updated, ...prev.slice(idx + 1)];
           const before = next[idx - 1];
           if (idx === next.length - 1 && before && sameFailedCall(before, updated)) {
@@ -863,6 +869,7 @@ function LiveTaskView({
                     argsRaw: e.text,
                     resultRaw: e.pending ? undefined : (e.result ?? ""),
                     isError: !!e.isError,
+                    notRun: e.notRun,
                     // A call still open when the run ended never gets its
                     // result: it shows no state, as in the stored transcript,
                     // rather than "Running…" after the run is over.

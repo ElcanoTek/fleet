@@ -72,14 +72,21 @@ type toolCallOutcome struct {
 }
 
 // runGovernedToolCall is the single governance framing every model-visible
-// tool call crosses: pre_tool_use hook gate → Policy.BeforeToolCall gate →
-// per-type validation → durable intent journal → execute → post_tool_use
-// append → model-output boundary → durable outcome journal → policy result
-// record. The order is load-bearing at every step — the comments below record
-// why — and the caller's outer panicContainedTool attributes and contains a
-// panic anywhere inside it.
+// tool call crosses: run-ended gate → pre_tool_use hook gate →
+// Policy.BeforeToolCall gate → per-type validation → durable intent journal →
+// execute → post_tool_use append → model-output boundary → durable outcome
+// journal → policy result record. The order is load-bearing at every step —
+// the comments below record why — and the caller's outer panicContainedTool
+// attributes and contains a panic anywhere inside it.
 func runGovernedToolCall(ctx context.Context, f toolCallFraming, params fantasy.ToolCall) (fantasy.ToolResponse, error) {
 	ctx = ensureOutputGovernanceState(ctx)
+	// A call whose run has already ended (a Stop, a time limit, a lost lease,
+	// shutdown, or the run's own park) is not run, and nothing below sees it:
+	// refuseAfterRunEnded says why the check sits here, first.
+	if ctx.Err() != nil {
+		//nolint:nilerr // deliberate: the refusal is the call's paired in-band result; a Go error would abort the step instead.
+		return refuseAfterRunEnded(ctx, f.name, params.ID), nil
+	}
 	// pre_tool_use hooks (#788) run BEFORE fleet's own gates, on the
 	// unmodified input. A block short-circuits without executing the tool or
 	// recording a result (matching the policy-block behavior below). Existing
@@ -184,6 +191,79 @@ func releaseAdmittedCall(policy Policy, name, input string) {
 	if o, ok := policyOrchestration(policy); ok {
 		o.releaseAdmittedToolCall(name, input)
 	}
+}
+
+// NotRunRefusal is the result of a tool call that was not run because its run
+// had already ended before the call started: a Stop, the turn or task time
+// limit, a lost lease, a shutdown, or the run's own park (a scheduled run's
+// sleep or wake_on_event ends the run that called it, so the calls after it in
+// the same step are not run either).
+//
+// Clients do not match this text: the result carries the structured not-run
+// flag (RunEntry.NotRun, "not_run" on the tool.result frame and in the stored
+// history and run log). The text is what the model reads, and it is persisted
+// in transcripts, so the web's fallback matcher for a record without the flag
+// (NOT_RUN_TEXTS in web/src/app/shared/lib/notRun.ts, which the chat chip, the
+// Operations Center log and the admin transcript share) must keep accepting
+// every text that ever shipped if this one changes: add the new text there,
+// keep the old. The chat stream contract records it
+// (testdata/contracts/chat-stream/stopped-mid-step.sse).
+const NotRunRefusal = "Not run: the run ended before this call started, so it did nothing."
+
+// refuseAfterRunEnded is the first gate of runGovernedToolCall: once the run's
+// context has ended, the call is answered with NotRunRefusal and nothing else
+// sees it.
+//
+// Why it is needed. Fantasy dispatches every call of a step without consulting
+// the context (processStepStream runs them one after another, or in a
+// goroutine each for a tool marked parallel) and checks it only once the whole
+// step has returned. So a Stop that lands while the step's first call runs
+// used to leave the rest to run anyway. Those that reach the sandbox
+// (exec.CommandContext) or an MCP server (the broker's live send) fail on the
+// ended context, but an in-process handler does its work regardless: sleep
+// records its park, a memory or note is written, a card is staged. Which of
+// them ran depended on how far the step had got, so a Stop mid-step was not
+// deterministic. A scheduled run's park ends its own run the same way: the
+// runner's wake handler cancels the claim's context (runner.wakeHandlerFor),
+// so a call after sleep or wake_on_event in the same step is refused too.
+//
+// Why here. Fantasy reaches every tool fleet registers through
+// panicContainedTool (outermost) and modelOutputBoundaryTool, and then this
+// framing, which policyGuardedTool (native, loader and confirm_audit tools,
+// and the disclosure bridges) and mcpTool (direct and deferred MCP) both run;
+// mcpTool refuses a tool hidden from interactive runs before it gets here. The
+// framing is where fleet already refuses a call before it runs, and the
+// refusal belongs ahead of its first gate: a pre_tool_use hook runs a command
+// in the sandbox, and the policy gate may stage an approval card or reserve a
+// send. A deferred MCP call crosses the framing twice, the tool_call bridge's
+// and then the logical tool's; the bridge's check answers first, and the
+// inner one only matters if the run ends between the two. The panic boundary
+// stays a panic boundary.
+//
+// What it does not do. A call that has already started is not interrupted: it
+// sees the ended context and stops as its own code allows (the sandbox kills
+// its exec, the broker abandons its send). There is no later step to protect:
+// fantasy returns the context's error once the step's calls have their
+// results, and Run ends the run as cancelled.
+//
+// How it is recorded. Like every other refusal, it is a paired error result,
+// not a Go error, so the step still has one result for each call; and no
+// policy, hook or journal sees the call: it runs no pre_tool_use or
+// post_tool_use hook, is neither admitted nor recorded by the policy (it uses
+// no tool budget and discharges nothing), and writes no journal intent or
+// outcome. markNotRun flags the call, so the run's transcript, the session
+// log and the stream carry it as a not-run error result with this text, and
+// its tool span is not counted as a tool error. The text is fixed and quotes
+// nothing, so it skips the content passes (governToolOutput): those may call
+// out under the run's context, which has ended, and a guardrail detector that
+// fails would replace it with a block notice. It is bounded and marked
+// governed like any other refusal, so the outer model-output boundary leaves
+// it as it is.
+func refuseAfterRunEnded(ctx context.Context, name, callID string) fantasy.ToolResponse {
+	resp := boundModelVisibleToolResponse(ctx, name, callID, fantasy.NewTextErrorResponse(NotRunRefusal))
+	markOutputGoverned(ctx)
+	markNotRun(ctx, callID)
+	return resp
 }
 
 // governedToolRefusal is the shared no-execute exit every pre-dispatch gate

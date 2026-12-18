@@ -103,6 +103,9 @@ func (e *containedBoundaryError) Unwrap() error { return ErrRunBoundaryPanic }
 type toolPanicState struct {
 	phase           string
 	recordAttempted bool
+	// notRun is set by markNotRun when the framing refused the call because
+	// its run had ended; the dispatch's tool span then records it as not run.
+	notRun bool
 }
 type toolPanicStateKey struct{}
 
@@ -174,8 +177,8 @@ func (t *panicContainedTool) Run(ctx context.Context, call fantasy.ToolCall) (re
 	// broker work underneath. Its deferred end is registered FIRST so it runs
 	// LAST, after the panic recovery below has settled resp/err.
 	ctx, span := startToolSpan(ctx, t.name, call)
-	defer func() { endToolSpan(span, resp, err) }()
 	state := &toolPanicState{phase: panicPhaseToolExecute}
+	defer func() { endToolSpan(span, resp, err, state.notRun) }()
 	ctx = context.WithValue(ctx, toolPanicStateKey{}, state)
 	defer func() {
 		if recovered := recover(); recovered != nil {

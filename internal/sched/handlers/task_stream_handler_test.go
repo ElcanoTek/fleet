@@ -161,8 +161,10 @@ func TestStreamTaskLogs_FallbackToStoredLog(t *testing.T) {
 		Title: "t",
 		Cost:  0.42,
 		Messages: []models.LogMessage{
-			{ID: "m1", Role: "assistant", Content: "doing the work", ToolCalls: []models.LogToolCall{{ID: "c1", Name: "bash", Arguments: "{}"}}},
+			{ID: "m1", Role: "assistant", Content: "doing the work", ToolCalls: []models.LogToolCall{{ID: "c1", Name: "bash", Arguments: "{}"}, {ID: "c2", Name: "write_file", Arguments: "{}"}}},
 			{ID: "m2", Role: "tool", Content: "failed", ToolCallID: strptr("c1"), IsError: true},
+			// A call the run ended before starting replays with the live frame's not_run.
+			{ID: "m3", Role: "tool", Content: "Not run: the run ended before this call started, so it did nothing.", ToolCallID: strptr("c2"), IsError: true, NotRun: true},
 		},
 	}); err != nil {
 		t.Fatalf("AddLog: %v", err)
@@ -179,6 +181,9 @@ func TestStreamTaskLogs_FallbackToStoredLog(t *testing.T) {
 		if !strings.Contains(body, want) {
 			t.Errorf("stored-log replay missing %q:\n%s", want, body)
 		}
+	}
+	if n := strings.Count(body, `"not_run":true`); n != 1 {
+		t.Errorf("stored-log replay carries not_run on %d frame(s), want only the call that was not run:\n%s", n, body)
 	}
 }
 

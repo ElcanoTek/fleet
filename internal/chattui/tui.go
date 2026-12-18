@@ -457,6 +457,10 @@ func (m *model) applyEvent(ev Event) {
 				// The card is drawn by the web chat; the terminal has no
 				// renderer for it, so say where it is rather than "done".
 				m.toolLines[n-1] = styleToolOK.Render("◧ "+name) + styleDim.Render(" interactive card · open this chat on the web to use it, or reply here")
+			} else if notRun, _ := ev.Data["not_run"].(bool); notRun {
+				// The turn ended before this call started (the stream's
+				// not_run): it did nothing, so it is neither done nor failed.
+				m.toolLines[n-1] = styleDim.Render("○ "+name) + styleDim.Render(" not run")
 			} else if isErr, _ := ev.Data["is_err"].(bool); isErr {
 				m.toolLines[n-1] = styleToolErr.Render("✗ "+name) + styleDim.Render(" failed")
 			} else {

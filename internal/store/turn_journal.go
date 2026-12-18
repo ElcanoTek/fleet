@@ -535,6 +535,37 @@ type synthesizedResult struct {
 // unknown-outcome otherwise — so replayHistory never produces provider-invalid
 // history (a ToolCallPart with no ToolResultPart) and never silently drops a
 // side-effectful call.
+// ledgerAnswers reads what the ledger shows each call was answered with during
+// the turn: a call id is present when a tool.result frame answered it, true
+// when every answer for it was the not-run refusal ("not_run").
+func ledgerAnswers(events []TurnEvent) map[string]bool {
+	answers := make(map[string]bool)
+	for _, ev := range events {
+		if ev.Name != "tool.result" {
+			continue
+		}
+		var p struct {
+			ID     string `json:"id"`
+			NotRun bool   `json:"not_run"`
+		}
+		if json.Unmarshal(ev.Data, &p) != nil || p.ID == "" {
+			continue
+		}
+		if prev, ok := answers[p.ID]; ok && !prev {
+			continue
+		}
+		answers[p.ID] = p.NotRun
+	}
+	return answers
+}
+
+// unansweredOrNotRun reports whether the ledger shows no answer for callID, or
+// only the not-run refusal (ledgerAnswers).
+func unansweredOrNotRun(answers map[string]bool, callID string) bool {
+	onlyNotRun, answered := answers[callID]
+	return !answered || onlyNotRun
+}
+
 func buildRecoveredEntries(journal []TurnJournalRow, events []TurnEvent) ([]agent.HistoryEntry, []synthesizedResult) {
 	intents := make(map[string]TurnJournalRow) // call_id -> intent
 	results := make(map[string]TurnJournalRow) // call_id -> result
@@ -580,6 +611,7 @@ func buildRecoveredEntries(journal []TurnJournalRow, events []TurnEvent) ([]agen
 		appendJSON("assistant", "tool_call", agent.ToolCallContent{ID: callID, Name: name, Input: input})
 		seenCall[callID] = true
 	}
+	answeredNotRun := ledgerAnswers(events)
 	var synthesized []synthesizedResult
 	emitResult := func(callID, name string) {
 		if r, ok := results[callID]; ok {
@@ -599,7 +631,17 @@ func buildRecoveredEntries(journal []TurnJournalRow, events []TurnEvent) ([]agen
 		}
 		maxSeq++
 		synthesized = append(synthesized, synthesizedResult{Seq: maxSeq, CallID: callID, ToolName: name, Content: text})
-		appendJSON("tool", "tool_result", agent.ToolResultContent{ID: callID, Name: name, Text: text, IsErr: true})
+		// The journal proves only that the call never dispatched, not why. A
+		// call a gate answered (a pre_tool_use hook or policy block, a
+		// validation refusal, a failed intent write) did nothing either, but it
+		// was refused and read as a failure during the turn: the ledger holds
+		// that answer, and it stays a failure. Flagged not run, like a call a
+		// stop kept from starting, is a never-dispatched call the ledger shows
+		// no answer for (the crash came first) or answered only as not run. The
+		// ledger is written async, so a refused call whose frame was lost reads
+		// as not run too.
+		notRun := text == recoveredNeverDispatchedText && unansweredOrNotRun(answeredNotRun, callID)
+		appendJSON("tool", "tool_result", agent.ToolResultContent{ID: callID, Name: name, Text: text, IsErr: true, NotRun: notRun})
 	}
 
 	for _, ev := range events {

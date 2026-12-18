@@ -96,7 +96,7 @@ message. An error is recorded by class only (`*url.Error`, `canceled`,
 | `task.run` | `runner.executeTask` | task/run id, attempt; error class of the run |
 | `agentcore.run` | `agentcore.Run` | run mode, conv/turn/task/run id |
 | `model.stream` / `model.generate` / `model.*_object` | `tracedModel`, wrapped around every model `buildAgent` uses (primary and fallbacks) | `gen_ai.system`, `gen_ai.request.model`, message and tool counts, input/output/cache-read tokens, finish reason |
-| `tool.call` | `panicContainedTool.Run`, the outermost dispatch boundary | `gen_ai.tool.name`, call id, input/output bytes, `is_error` |
+| `tool.call` | `panicContainedTool.Run`, the outermost dispatch boundary | `gen_ai.tool.name`, call id, input/output bytes, `is_error`; `not_run` for a call not run because its run had ended, which is not a `tool_error` |
 | `sandbox.exec` | `Sandbox.RunBash`/`RunPython`/`RunFileOp`, the front door every backend shares (podman, kubernetes, host) | op (`bash`, `python`, `fileop.write`, …), backend, timeout, exit code or status, input/output bytes |
 | `mcpbroker.call` (client) | `mcpbroker.Client.callMCP`, in the parent | server, tool, scoped |
 | `mcpbroker.call` / `.scope_open` / … (server) | the broker child's request loop | method, server, tool, scoped, `is_error` |
