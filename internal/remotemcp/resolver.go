@@ -6,6 +6,7 @@ import (
 
 	"github.com/ElcanoTek/fleet/internal/agent"
 	"github.com/ElcanoTek/fleet/internal/agentcore"
+	"github.com/ElcanoTek/fleet/internal/connstatus"
 	"github.com/ElcanoTek/fleet/internal/logging"
 	"github.com/ElcanoTek/fleet/internal/store"
 )
@@ -205,7 +206,7 @@ func (s *Service) AcquireTokenByID(ctx context.Context, email, serverID string) 
 // rather than after the token's natural expiry (#1006). Implements
 // agent.RemoteMCPStatusMarker. Runs in the credential-owning child like the
 // rest of the resolver; nothing about the credential crosses the wire.
-func (s *Service) MarkRemoteMCPUnauthorized(ctx context.Context, ownerEmail, serverID, detail string) error {
+func (s *Service) MarkRemoteMCPUnauthorized(ctx context.Context, ownerEmail, serverID string, detail connstatus.Detail) error {
 	return s.store.SetRemoteMCPStatus(ctx, ownerEmail, serverID, store.RemoteMCPStatusNeedsReauth, detail)
 }
 

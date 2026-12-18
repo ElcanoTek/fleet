@@ -1508,3 +1508,87 @@ describe("ConnectionsPage with remote MCP not configured", () => {
     expect(screen.getByText(/Nothing added yet/)).toBeInTheDocument();
   });
 });
+
+// FU-75 (QA #2102): why a seat needs its user again is a line the server
+// records in English (status_detail, worded by internal/connstatus), and the
+// row showed it as recorded ("signed out — reconnect to use" on a Spanish
+// page). Each reason the server words reads in the interface language: a row
+// recorded before this change as well, since the wording did not change.
+const STATUS_DETAILS = [
+  "signed out — reconnect to use",
+  "authorization expired — reconnect required",
+  "the authorization server no longer recognizes this client — reconnect required",
+  "this client is not permitted to refresh access — reconnect required",
+  "the login expired and the authorization server issued no refresh token — reconnect to use",
+  "the server rejected the stored credential (HTTP 401) — reconnect, or update the key, to use",
+];
+
+describe("a seat's status detail", () => {
+  for (const [language, shown] of [
+    [
+      "es",
+      [
+        "sesión cerrada; restablece la conexión para usarla",
+        "la autorización ha caducado; hay que restablecer la conexión",
+        "el servidor de autorización ya no reconoce este cliente; hay que restablecer la conexión",
+        "este cliente no tiene permiso para renovar el acceso; hay que restablecer la conexión",
+        "el inicio de sesión ha caducado y el servidor de autorización no emitió ningún token de actualización; restablece la conexión para usarla",
+        "el servidor rechazó la credencial guardada (HTTP 401); restablece la conexión o actualiza la clave para usarla",
+      ],
+    ],
+    [
+      "pt",
+      [
+        "sessão terminada; restabeleça a ligação para a utilizar",
+        "a autorização expirou; é necessário restabelecer a ligação",
+        "o servidor de autorização já não reconhece este cliente; é necessário restabelecer a ligação",
+        "este cliente não tem permissão para renovar o acesso; é necessário restabelecer a ligação",
+        "a sessão expirou e o servidor de autorização não emitiu nenhum token de atualização; restabeleça a ligação para a utilizar",
+        "o servidor recusou a credencial guardada (HTTP 401); restabeleça a ligação ou atualize a chave para a utilizar",
+      ],
+    ],
+  ] as const) {
+    it(`${language}: reads in the interface language`, async () => {
+      const servers = STATUS_DETAILS.map((detail, index) => ({
+        ...GAMMA_PRIMARY,
+        id: `s${index}`,
+        name: `conn${index}`,
+        status: "needs_reauth",
+        auth_kind: index === STATUS_DETAILS.length - 1 ? "api_key" : "oauth",
+        status_detail: detail,
+      }));
+      vi.stubGlobal("fetch", mockFetch(undefined, CATALOG, { ...EMPTY_LIST, servers }));
+      window.history.replaceState({}, "", `/settings/connections?lang=${language}`);
+      vi.resetModules();
+      try {
+        const { default: Localized } = await import("./page");
+        render(<Localized />);
+        for (const text of shown) {
+          expect(await screen.findByText(text)).toBeInTheDocument();
+        }
+        for (const detail of STATUS_DETAILS) {
+          expect(screen.queryByText(detail)).toBeNull();
+        }
+      } finally {
+        cleanup();
+        window.history.replaceState({}, "", "/settings/connections");
+        vi.resetModules();
+      }
+    });
+  }
+
+  it("en: reads as the server recorded it", async () => {
+    const servers = STATUS_DETAILS.map((detail, index) => ({
+      ...GAMMA_PRIMARY,
+      id: `s${index}`,
+      name: `conn${index}`,
+      status: "needs_reauth",
+      status_detail: detail,
+    }));
+    vi.stubGlobal("fetch", mockFetch(undefined, CATALOG, { ...EMPTY_LIST, servers }));
+    visit("");
+    for (const detail of STATUS_DETAILS) {
+      expect(await screen.findByText(detail)).toBeInTheDocument();
+    }
+  });
+});

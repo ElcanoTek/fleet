@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ElcanoTek/fleet/internal/connstatus"
 	"github.com/ElcanoTek/fleet/internal/secretbox"
 )
 
@@ -195,7 +196,7 @@ func TestEnsureFreshTokenNeedsReauthCarriesDetail(t *testing.T) {
 
 	const detail = "the authorization server no longer recognizes this client — reconnect required"
 	_, err := s.EnsureFreshToken(ctx, srv, 300, func(context.Context, RemoteMCPTokens) (RefreshResult, error) {
-		return RefreshResult{NeedReauth: true, ReauthDetail: detail}, nil
+		return RefreshResult{NeedReauth: true, ReauthDetail: connstatus.Detailf(detail)}, nil
 	})
 	if !errors.Is(err, ErrRemoteMCPNeedsReauth) {
 		t.Fatalf("err = %v, want ErrRemoteMCPNeedsReauth", err)
@@ -235,8 +236,8 @@ func TestEnsureFreshTokenNoRefreshTokenMarksNeedsReauth(t *testing.T) {
 	if srv.Status != RemoteMCPStatusNeedsReauth {
 		t.Errorf("status = %q, want needs_reauth", srv.Status)
 	}
-	if srv.StatusDetail != ReauthDetailNoRefreshToken {
-		t.Errorf("detail = %q, want %q", srv.StatusDetail, ReauthDetailNoRefreshToken)
+	if srv.StatusDetail != reauthDetailNoRefreshToken.String() {
+		t.Errorf("detail = %q, want %q", srv.StatusDetail, reauthDetailNoRefreshToken)
 	}
 	var fails int
 	if err := s.db.QueryRowContext(ctx, `SELECT failed_refresh_count FROM remote_mcp_oauth WHERE server_id = $1`, srv.ID).Scan(&fails); err != nil {
@@ -378,6 +379,11 @@ func TestClearOAuthTokensKeepsRegistration(t *testing.T) {
 	}
 	if got.Status != RemoteMCPStatusNeedsReauth {
 		t.Errorf("status = %q, want %q", got.Status, RemoteMCPStatusNeedsReauth)
+	}
+	// The words rows signed out before connstatus already hold, which the
+	// browser's inventory translates (FU-75).
+	if got.StatusDetail != "signed out — reconnect to use" {
+		t.Errorf("detail = %q, want the signed-out wording", got.StatusDetail)
 	}
 	if _, terr := s.GetOAuthTokens(ctx, got); !errors.Is(terr, ErrRemoteMCPNeedsReauth) {
 		t.Errorf("tokens after sign out: err = %v, want ErrRemoteMCPNeedsReauth", terr)

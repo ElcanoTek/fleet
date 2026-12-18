@@ -156,6 +156,7 @@
     "archived the chat",
     "at least one of soft_usd, hard_usd, soft_tokens, hard_tokens is required",
     "attachment name is unusable as a staged filename",
+    "authorization expired — reconnect required",
     "authorization server does not support dynamic client registration; provide a client_id (and secret) manually",
     "authorization session expired or already used — start the connection again",
     "bad json",
@@ -506,6 +507,7 @@
     "shared file id required",
     "shared file not found",
     "shared_file_write needs a signed-in user to record as the writer",
+    "signed out — reconnect to use",
     "skill id required",
     "skill not found",
     "skill unreadable",
@@ -549,6 +551,7 @@
     "the account's files could not be moved aside before the deletion, so nothing was deleted; the server log has the reason",
     "the account's user API keys could not be updated before the deletion; nothing was deleted",
     "the assistant could not draft this patrol; try again or edit the draft yourself",
+    "the authorization server no longer recognizes this client — reconnect required",
     "the browser session has ended",
     "the chat is archived or Lockdown",
     "the chat made with this client_request_id was deleted; retry with a new one",
@@ -560,6 +563,7 @@
     "the deletion did not complete and the account could not be read back; its files are held until that is confirmed, and the next maintenance pass puts them back or removes them",
     "the deletion was interrupted before it started; nothing was deleted",
     "the input could not be withdrawn from the queue",
+    "the login expired and the authorization server issued no refresh token — reconnect to use",
     "the message could not be queued behind the running turn; send it again",
     "the message could not be recorded against its turn; send it again",
     "the message is empty",
@@ -593,6 +597,7 @@
     "this chat is archived; unarchive it before starting a patrol or timer",
     "this chat is being deleted",
     "this chat is changing owner; try again in a moment",
+    "this client is not permitted to refresh access — reconnect required",
     "this connection needs to be re-authorized",
     "this conversation has no active or paused patrol/timer schedules",
     "this delivery is already being processed",
@@ -3712,6 +3717,12 @@
       "message": "the saved connector has no tool {0} to test",
       "fields": [
         "%q"
+      ]
+    },
+    {
+      "message": "the server rejected the stored credential (HTTP {0}) — reconnect, or update the key, to use",
+      "fields": [
+        "%d"
       ]
     },
     {

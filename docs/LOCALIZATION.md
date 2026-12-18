@@ -33,7 +33,10 @@ Known HTTP error messages are localized where the browser displays them,
 including a refusal that wraps another ("invalid setting value: …" around the
 setting's own reason) and one whose words come from a package outside the
 handlers (settings, budgets, the store's input checks, API keys, the sidebar,
-the shared file library, a chat turn refused for its model).
+the shared file library, a chat turn refused for its model). So is text the
+server records and a page shows later: an administrator request's result,
+why a recurring task's schedule stopped, and why a hosted connection needs
+its user again (Settings → Connections).
 System-check diagnostics, cost-forecast notes, the usage and adoption reports'
 notes, the server statistics' host warnings and the connection tests' details
 (Settings → Admin → Providers, and the guardrail test in Features) have a
@@ -531,6 +534,28 @@ error's validators (`ParseExecutionRequirements` and the functions it
 calls) listed too, so the whole reason reads in one language. A reason an
 administrator typed (pausing a task's schedule, the dead-task sweep) shows
 as typed.
+Why a hosted connection needs its user again (`status_detail`, shown under
+the connection in Settings → Connections, such as "signed out — reconnect
+to use") is written in three packages (the store, `internal/mcpoauth` and
+the agent's mount), so its helper has a package of its own:
+`internal/connstatus`. Every writer of the column takes a
+`connstatus.Detail`, which only `connstatus.Detailf` makes, and the
+inventory reads the format of every `Detailf` call in `internal` and
+`cmd`, `internal/connstatus` included (`check_connection_status_test.go`).
+It fails on a format that is not a literal or a constant, on a verb other
+than `%d` (a number; `%%` for a percent sign), since a name or an error's
+text would show untranslated inside the sentence, and on `Detailf` used
+other than as a direct call. The store writes a reason into the column in
+one statement, `setRemoteMCPStatus`, which binds the `Detail` it takes.
+`TestConnectionStatusDetailWrites` fails on any other Go string or
+migration (outside the frozen `sql/legacy`) that writes the column, except
+to set it to `''`: reads (`WHERE status_detail = …`) and clean-ups
+(`SET status_detail = ''`) pass, and a new row takes the column's default,
+the empty string. A row keeps the English it was written in,
+and the inventory holds only the words the code writes now, so a row
+written before a reason's words change shows the old words in English
+until the connection is signed in again: change one only with that in
+mind.
 That list is where the line is drawn: log lines, CLI output and API-only
 validation no form sends (task loop and worktree settings, retry policies)
 stay English, and so does text recorded

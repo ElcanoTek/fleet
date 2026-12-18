@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/ElcanoTek/fleet/internal/agent"
+	"github.com/ElcanoTek/fleet/internal/connstatus"
 	"github.com/ElcanoTek/fleet/internal/mcpoauth"
 	"github.com/ElcanoTek/fleet/internal/pgtext"
 	"github.com/ElcanoTek/fleet/internal/store"
@@ -154,12 +155,12 @@ func (f *fakeStore) RenameRemoteMCPAccount(_ context.Context, email, id, label s
 	return nil
 }
 
-func (f *fakeStore) SetRemoteMCPStatus(_ context.Context, email, id, status, detail string) error {
+func (f *fakeStore) SetRemoteMCPStatus(_ context.Context, email, id, status string, detail connstatus.Detail) error {
 	srv, ok := f.servers[id]
 	if !ok || srv.UserEmail != strings.ToLower(email) {
 		return store.ErrRemoteMCPNotFound
 	}
-	srv.Status, srv.StatusDetail = status, detail
+	srv.Status, srv.StatusDetail = status, detail.String()
 	return nil
 }
 
@@ -219,8 +220,8 @@ func (f *fakeStore) EnsureFreshToken(ctx context.Context, srv *store.RemoteMCPSe
 	if res.NeedReauth {
 		if s := f.servers[srv.ID]; s != nil {
 			s.Status = store.RemoteMCPStatusNeedsReauth
-			if res.ReauthDetail != "" {
-				s.StatusDetail = res.ReauthDetail
+			if !res.ReauthDetail.IsZero() {
+				s.StatusDetail = res.ReauthDetail.String()
 			}
 		}
 		return "", store.ErrRemoteMCPNeedsReauth
