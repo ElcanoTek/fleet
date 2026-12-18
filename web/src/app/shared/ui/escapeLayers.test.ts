@@ -1,13 +1,22 @@
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { renderHook } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi, type Mock } from "vitest";
+import { createElement, useState, type ChangeEvent } from "react";
+import { act, render, renderHook, screen } from "@testing-library/react";
 import { escapeLeftOver, escapeUsed, passEscapeOn, useCloseOnLeftOverEscape } from "./escapeLayers";
 import { jsxOpeningTags, propValue } from "@/test/jsxTags";
 
-function escape(): KeyboardEvent {
-  return new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+function escape(init: KeyboardEventInit = {}): KeyboardEvent {
+  return new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true, ...init });
+}
+
+// The Escape an input method sends while composing: isComposing, or the
+// keyCode 229 some browsers send instead.
+function composingEscapes(): KeyboardEvent[] {
+  const legacy = escape();
+  Object.defineProperty(legacy, "keyCode", { value: 229 });
+  return [escape({ isComposing: true }), legacy];
 }
 
 function mount(html: string): void {
@@ -44,6 +53,29 @@ describe("passEscapeOn", () => {
     const e = escape();
     expect(passEscapeOn(e, document.getElementById("panel"))).toBe(true);
     expect(escapeLeftOver(e)).toBe(true);
+  });
+
+  it("counts a key something used before the pass as taken: the panel stays", () => {
+    mount(`<div id="panel" role="dialog"></div><input id="in">`);
+    document.getElementById("in")!.focus();
+    const e = escape();
+    e.preventDefault();
+    expect(passEscapeOn(e, document.getElementById("panel"))).toBe(true);
+    expect(escapeUsed(e)).toBe(true);
+    expect(escapeLeftOver(e)).toBe(false);
+  });
+
+  it("keeps the panel open for an Escape the input method is composing with, and passes it to nobody", () => {
+    for (const where of ["in", "done"]) {
+      mount(`<div id="panel" role="dialog"><button id="done">Done</button></div><input id="in">`);
+      document.getElementById(where)!.focus();
+      for (const e of composingEscapes()) {
+        expect(passEscapeOn(e, document.getElementById("panel"))).toBe(true);
+        // Radix keeps the panel open for a default-prevented Escape.
+        expect(e.defaultPrevented).toBe(true);
+        expect(escapeLeftOver(e)).toBe(false);
+      }
+    }
   });
 
   it("leaves the key to the panel when the focus is in it", () => {
@@ -104,18 +136,23 @@ describe("two layers that pass the same key on", () => {
     expect(escapeLeftOver(e)).toBe(true);
     e.preventDefault();
     expect(escapeLeftOver(e)).toBe(false);
-    // Taken: one passing it after that has nothing to pass.
-    expect(passEscapeOn(e, document.getElementById("mode"))).toBe(false);
+    // One passing it after that waits too, and stays: the key is taken.
+    expect(passEscapeOn(e, document.getElementById("mode"))).toBe(true);
+    expect(escapeLeftOver(e)).toBe(false);
   });
 
-  it("close one at a time: the first to close on a key nothing took takes it", () => {
+  it.each([
+    ["the panel", "reorder mode"],
+    ["reorder mode", "the panel"],
+  ])("close one at a time, the newest first: %s, then %s opened over it", (older, newer) => {
     mount(`<div id="panel" role="dialog"></div><div id="mode"></div><input id="in">`);
     const field = document.getElementById("in")!;
     field.focus();
-    const closePanel = vi.fn();
-    const closeMode = vi.fn();
-    const panel = renderHook(() => useCloseOnLeftOverEscape(true, closePanel));
-    const mode = renderHook(() => useCloseOnLeftOverEscape(true, closeMode));
+    const close: Record<string, Mock<() => void>> = { [older]: vi.fn(), [newer]: vi.fn() };
+    const layer = (name: string) =>
+      renderHook(({ open }) => useCloseOnLeftOverEscape(open, close[name]), { initialProps: { open: true } });
+    const first = layer(older);
+    const second = layer(newer);
     const pass = (e: KeyboardEvent) => {
       passEscapeOn(e, document.getElementById("panel"));
       passEscapeOn(e, document.getElementById("mode"));
@@ -123,12 +160,78 @@ describe("two layers that pass the same key on", () => {
     document.addEventListener("keydown", pass, true);
     try {
       field.dispatchEvent(escape());
-      expect(closePanel).toHaveBeenCalledTimes(1);
-      expect(closeMode).not.toHaveBeenCalled();
+      expect(close[newer]).toHaveBeenCalledTimes(1);
+      expect(close[older]).not.toHaveBeenCalled();
+      // It closed: the next Escape is the older one's.
+      second.rerender({ open: false });
+      field.dispatchEvent(escape());
+      expect(close[older]).toHaveBeenCalledTimes(1);
+      expect(close[newer]).toHaveBeenCalledTimes(1);
     } finally {
       document.removeEventListener("keydown", pass, true);
-      panel.unmount();
-      mode.unmount();
+      first.unmount();
+      second.unmount();
+    }
+  });
+
+  it("empty a search field with text first, as the browser would without the pass, then close", () => {
+    // A patrols or log search beside the panel: the pass prevents the
+    // browser's own clear, so the layer's listener does it, and stays.
+    const closeLayer = vi.fn();
+    const changes: string[] = [];
+    function Page() {
+      const [query, setQuery] = useState("");
+      useCloseOnLeftOverEscape(true, closeLayer);
+      return createElement("input", {
+        type: "search",
+        "aria-label": "Search patrols",
+        value: query,
+        onChange: (e: ChangeEvent<HTMLInputElement>) => {
+          changes.push(e.target.value);
+          setQuery(e.target.value);
+        },
+      });
+    }
+    const surface = document.createElement("div");
+    const pass = (e: KeyboardEvent) => passEscapeOn(e, surface);
+    document.addEventListener("keydown", pass, true);
+    try {
+      render(createElement(Page));
+      const field = screen.getByRole("searchbox", { name: "Search patrols" }) as HTMLInputElement;
+      field.focus();
+      act(() => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(field, "deal");
+        field.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      act(() => {
+        field.dispatchEvent(escape());
+      });
+      expect(field.value).toBe("");
+      expect(changes).toEqual(["deal", ""]);
+      expect(closeLayer).not.toHaveBeenCalled();
+      act(() => {
+        field.dispatchEvent(escape());
+      });
+      expect(closeLayer).toHaveBeenCalledTimes(1);
+    } finally {
+      document.removeEventListener("keydown", pass, true);
+    }
+  });
+
+  it("close nothing for an Escape the input method is composing with", () => {
+    mount(`<div id="panel" role="dialog"></div><div id="mode"></div><input id="in">`);
+    const field = document.getElementById("in")!;
+    field.focus();
+    const closeLayer = vi.fn();
+    const layer = renderHook(() => useCloseOnLeftOverEscape(true, closeLayer));
+    const pass = (e: KeyboardEvent) => passEscapeOn(e, document.getElementById("panel"));
+    document.addEventListener("keydown", pass, true);
+    try {
+      for (const e of composingEscapes()) field.dispatchEvent(e);
+      expect(closeLayer).not.toHaveBeenCalled();
+    } finally {
+      document.removeEventListener("keydown", pass, true);
+      layer.unmount();
     }
   });
 });

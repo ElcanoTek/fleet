@@ -1,7 +1,7 @@
 import { t as tr } from "@/app/lib/i18n";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Icon } from "./Icon";
-import { escapeUsed, passEscapeOn, useCloseOnLeftOverEscape } from "@/app/shared/ui/escapeLayers";
+import { escapeUsed, isComposing, passEscapeOn, useCloseOnLeftOverEscape } from "@/app/shared/ui/escapeLayers";
 import { dragTargetIndex, movePinned } from "./conversationOrganization";
 
 // ChatReorderList is the rail's reorder mode (docs/CHAT-ORDER.md), for
@@ -151,7 +151,8 @@ export function ChatReorderList({
   useEffect(() => {
     const html = document.documentElement;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || escapeUsed(e)) return;
+      // An Escape the input method is composing with is its own.
+      if (e.key !== "Escape" || isComposing(e) || escapeUsed(e)) return;
       if (passEscapeOn(e, rootRef.current)) return;
       e.stopPropagation();
       e.preventDefault();

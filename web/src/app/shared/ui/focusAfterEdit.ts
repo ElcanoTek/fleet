@@ -71,14 +71,17 @@ const ROW_IDS = ["data-conversation-id", "data-project-id"];
 
 let stopFollowing: (() => void) | null = null;
 
+// How long the focus follows a row: a rename is answered well within it.
+const FOLLOW_MS = 5000;
+
 // A rename the server accepts can move its row a moment later: it bumps a
 // chat's last activity, so the activity sort moves it to Today, and a
 // project's list is read again. React then draws the row anew in its new
 // place, or moves its node there, and either way the focus on its ⋯ button
 // falls to <body>. So the focus follows the row, found again by its id in the
-// same section, each time the page is redrawn, until the person moves it
-// themselves: the focus going anywhere else, or a press of the pointer, ends
-// it, and so does the row going.
+// same section, each time the page is redrawn, until the person acts: a key,
+// a press of the pointer, or the focus going anywhere else ends it. So does
+// the row going, and FOLLOW_MS passing.
 function followRow(at: Element): void {
   stopFollowing?.();
   const row = at.closest(ROW_IDS.map((a) => `[${a}]`).join(", "));
@@ -101,13 +104,17 @@ function followRow(at: Element): void {
   };
   const stop = () => {
     observer.disconnect();
+    window.clearTimeout(timer);
     document.removeEventListener("focusin", onFocusIn, true);
     document.removeEventListener("pointerdown", stop, true);
+    document.removeEventListener("keydown", stop, true);
     if (stopFollowing === stop) stopFollowing = null;
   };
+  const timer = window.setTimeout(stop, FOLLOW_MS);
   observer.observe(document.body, { childList: true, subtree: true });
   document.addEventListener("focusin", onFocusIn, true);
   document.addEventListener("pointerdown", stop, true);
+  document.addEventListener("keydown", stop, true);
   stopFollowing = stop;
 }
 

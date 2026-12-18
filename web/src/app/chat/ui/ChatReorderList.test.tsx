@@ -233,6 +233,27 @@ describe("ChatReorderList", () => {
     }
   });
 
+  it("stays on for an Escape the input method is composing with, and leaves the key to it", () => {
+    // Escape in the composer while a Japanese or Chinese candidate is up
+    // cancels the candidate, and nothing else.
+    const onDone = vi.fn();
+    render(<ChatReorderList label="Pinned chats, in order" hint="Set the order." chats={chats} onReorder={() => {}} onDone={onDone} />);
+    const composer = document.createElement("textarea");
+    document.body.appendChild(composer);
+    try {
+      for (const target of [composer, screen.getByRole("button", { name: "Move Alpha down" })]) {
+        target.focus();
+        for (const ime of [{ isComposing: true }, { keyCode: 229 }]) {
+          // fireEvent answers false for a key something default-prevented.
+          expect(fireEvent.keyDown(target, { key: "Escape", ...ime })).toBe(true);
+        }
+      }
+      expect(onDone).not.toHaveBeenCalled();
+    } finally {
+      composer.remove();
+    }
+  });
+
   it("stays on for an Escape a Radix layer above closed on", () => {
     // Radix layers listen on the document in the capture phase and mark the
     // key used as they close: the mode hears it after them.

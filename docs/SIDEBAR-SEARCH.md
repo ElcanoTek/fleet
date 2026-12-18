@@ -66,7 +66,10 @@ This note records what shipped to fix that, and what was left out.
   **Clear search** button that returns focus to the field.
 - **Keyboard.** `↓` in the field moves to the first result, `↑`/`↓` walk the
   results, `↑` on the first returns to the field, and `Enter` in the field
-  opens the first result. A row's `⋯` menu stays reachable with `Tab`.
+  opens the first result. `Escape` in a field with text empties it and does
+  nothing else: the Customize panel beside it, the phone drawer or the
+  rail over the page stays for the next `Escape`. A row's `⋯` menu stays
+  reachable with `Tab`.
 - **Screen readers.** The list is a labelled region; a polite status line
   announces the number of results for the query.
 

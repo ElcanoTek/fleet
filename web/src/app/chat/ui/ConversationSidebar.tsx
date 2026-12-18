@@ -76,6 +76,7 @@ import { RenameInput } from "./sidebar/RenameInput";
 import { ConversationKebab, ProjectKebab, TeamChatKebab } from "./sidebar/rowMenus";
 import { ResultTag, SearchGroup, markMatches } from "./sidebar/searchParts";
 import { spokenShortcut } from "@/app/shared/ui/KeyboardShortcutsOverlay";
+import { escapeUsed, isComposing } from "@/app/shared/ui/escapeLayers";
 
 // How many projects the Projects section lists before "All N projects".
 const PROJECTS_SHOWN = 8;
@@ -1803,7 +1804,19 @@ export function ConversationSidebar({
   const resultRows = () =>
     Array.from(listRef.current?.querySelectorAll<HTMLElement>("[data-rail-row]") ?? []);
   const onSearchKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (!searching || e.nativeEvent.isComposing) return;
+    if (isComposing(e.nativeEvent)) return;
+    if (e.key === "Escape") {
+      // Escape empties a field that holds anything, and takes the key, so
+      // the phone drawer or the overlay rail the field sits in, or a layer
+      // beside it (the Customize panel), stays for the next Escape: one
+      // Escape, one layer. The browser's own clear leaves the key to them,
+      // and the drawer closed with it.
+      if (!sidebarQuery || escapeUsed(e.nativeEvent)) return;
+      e.preventDefault();
+      setSidebarQuery("");
+      return;
+    }
+    if (!searching) return;
     if (e.key === "ArrowDown") {
       const first = resultRows()[0];
       if (!first) return;

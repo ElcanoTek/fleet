@@ -285,7 +285,10 @@ the redesign needed.
   the sidebar (or the chat's title being renamed) closes on its own Escape
   and the panel stays, for the next one; where nothing there takes it (a
   sidebar row, a chart's bars), the panel closes (`passEscapeOn`,
-  `docs/WEB-UI-RULES.md`). In the panel's **Add** and **Pin** pickers
+  `docs/WEB-UI-RULES.md`). Escape in a search field with text (the
+  sidebar's, or one on the page) empties it first, and the next one closes
+  the panel. With reorder mode on as well, the one
+  opened last ends first. In the panel's **Add** and **Pin** pickers
   `Ctrl`/`⌘` + `K` still goes to search. On a touch screen, Enter (Done on
   the keyboard) in a name field puts the on-screen keyboard away.
 - **The start page** (once "Home") is where fleet opens. It is the last chat

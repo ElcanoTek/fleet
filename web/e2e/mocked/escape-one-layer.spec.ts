@@ -24,9 +24,15 @@ test.beforeEach(async ({ context }) => {
   await loginViaCookie(context);
 });
 
-async function boot(page: Page, width: number, path: string, routes?: (page: Page) => Promise<unknown>) {
+async function boot(
+  page: Page,
+  width: number,
+  path: string,
+  routes?: (page: Page) => Promise<unknown>,
+  conversations = CONVERSATIONS,
+) {
   await page.setViewportSize({ width, height: 860 });
-  await mockChatBoot(page, { conversations: CONVERSATIONS });
+  await mockChatBoot(page, { conversations });
   await page.route("**/api/me", (r: Route) => r.fulfill({ json: { email: "e2e@example.com", role: "member" } }));
   await page.route("**/api/projects", (r: Route) => r.fulfill({ json: { projects: [] } }));
   await page.route("**/api/sidebar", (r: Route) =>
@@ -405,6 +411,54 @@ test.describe("Escape with the focus on the page beside the open Customize panel
     await expect(title).toBeFocused();
   });
 
+  test("in the sidebar search, empties the field, then closes the panel", async ({ page }) => {
+    await boot(page, 1360, "/chat?c=c2");
+    await openPanelFromAccountMenu(page);
+    const search = page.getByTestId("search-input");
+    await search.click();
+    await search.fill("board");
+    await page.keyboard.press("Escape");
+    await expect(search).toHaveValue("");
+    await expect(panel(page)).toBeVisible();
+    await expect(search).toBeFocused();
+    // An empty field has nothing to clear: this one is the panel's.
+    await page.keyboard.press("Escape");
+    await expect(panel(page)).toHaveCount(0);
+    await expect(search).toBeFocused();
+  });
+
+  test("in a search field on the page, empties the field, then closes the panel", async ({ page }) => {
+    const now = Math.floor(Date.now() / 1000);
+    const patrol = {
+      id: "pt-1",
+      conversation_id: "c2",
+      title: "Deal delivery check",
+      conversation_title: "Revenue board",
+      cron: "0 */2 * * *",
+      timezone: "America/Detroit",
+      status: "active",
+      next_run_at: now + 1850,
+      run_count: 4,
+      approval_mode: "auto",
+      mine: true,
+    };
+    await boot(page, 1360, "/patrols", (p) =>
+      p.route("**/api/patrols", (r: Route) => r.fulfill({ json: { patrols: [patrol] } })),
+    );
+    const search = page.getByTestId("patrols-search");
+    await expect(search).toBeVisible();
+    await openPanelFromAccountMenu(page);
+    await search.click();
+    await search.fill("deal");
+    await page.keyboard.press("Escape");
+    await expect(search).toHaveValue("");
+    await expect(panel(page)).toBeVisible();
+    await expect(search).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(panel(page)).toHaveCount(0);
+    await expect(search).toBeFocused();
+  });
+
   test("on a bar of a usage chart (a list that is part of the page), closes its details, then the panel", async ({ page }) => {
     await page.setViewportSize({ width: 1360, height: 860 });
     await page.route("**/api/sidebar", (r: Route) => r.fulfill({ json: { layout: null, workspace_default: null } }));
@@ -459,6 +513,50 @@ test.describe("Escape with the focus on the page beside the open Customize panel
     await page.keyboard.press("Escape");
     await expect(panel(page)).toHaveCount(0);
     await expect(bar).toBeFocused();
+  });
+});
+
+// Reorder mode and the panel both stay open while the focus is elsewhere, and
+// both close on an Escape nothing beside them took: the one opened last
+// closes first, then the other.
+test.describe("the Customize panel and reorder mode, with the focus in the composer", () => {
+  const PINNED = [
+    { id: "c1", title: "Q3 pipeline review", pinned: true },
+    { id: "c2", title: "Revenue board", pinned: true },
+  ];
+  const list = (page: Page) => page.getByTestId("chat-reorder-list");
+  const startReorder = async (page: Page) => {
+    await page.getByTestId("pinned-reorder-toggle").click();
+    await expect(list(page)).toBeVisible();
+  };
+
+  test("reorder mode, then the panel: Escape closes the panel, then ends reorder mode", async ({ page }) => {
+    await boot(page, 1360, "/chat", undefined, PINNED);
+    await startReorder(page);
+    await openPanelFromAccountMenu(page);
+    const composer = page.locator("#promptInput");
+    await composer.click();
+    await expect(composer).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(panel(page)).toHaveCount(0);
+    await expect(list(page)).toBeVisible();
+    await expect(composer).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(list(page)).toHaveCount(0);
+  });
+
+  test("the panel, then reorder mode: Escape ends reorder mode, then closes the panel", async ({ page }) => {
+    await boot(page, 1360, "/chat", undefined, PINNED);
+    await openPanelFromAccountMenu(page);
+    await startReorder(page);
+    const composer = page.locator("#promptInput");
+    await composer.click();
+    await expect(composer).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(list(page)).toHaveCount(0);
+    await expect(panel(page)).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(panel(page)).toHaveCount(0);
   });
 });
 

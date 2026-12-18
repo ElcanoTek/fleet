@@ -340,10 +340,16 @@ they see).
     a layer does not decide: it passes the key on (`passEscapeOn`,
     `web/src/app/shared/ui/escapeLayers.ts`) and closes only if nothing took
     it, from a `window` listener that hears the key last
-    (`useCloseOnLeftOverEscape`). Whatever calls `preventDefault` or stops
-    the key after the pass took it: a menu, a dialog, a rename field, a
-    combobox closing its list. A list that is part of the page (a chart's
-    bars) takes nothing, so the panel closes. So a handler that is not
+    (`useCloseOnLeftOverEscape`). With both open and the focus outside both,
+    the one opened last closes, and the other stays for the next Escape.
+    Whatever calls `preventDefault` or stops the key after the pass took it
+    (so does one used before the pass): a menu, a dialog, a rename field, a
+    combobox closing its list, the sidebar search emptying itself. A list
+    that is part of the page (a chart's bars) takes nothing, so the panel
+    closes. A pass also prevents the browser's own Escape in a search field
+    with text (it empties the field), so with the focus in one (the patrols
+    search, say) the `window` listener empties it instead of closing, and
+    the layer stays for the next Escape. So a handler that is not
     going to close anything leaves the key untouched: a `DialogShell` under
     a stacked one checks that it is on top before it stops the key, or the
     dialog on top would skip it. A handler nearer the focus
@@ -355,7 +361,11 @@ they see).
     capture-phase listener on `<html>`. A new Radix layer that stays open
     while the focus is elsewhere (an `onInteractOutside` or
     `onFocusOutside` that calls `preventDefault`) passes Escape on too:
-    `escapeLayers.test.ts` fails until it does.
+    `escapeLayers.test.ts` fails until it does. An Escape the input method
+    is composing with (`isComposing`, or keyCode 229) is the input
+    method's: a handler that acts on Escape itself skips it
+    (`isComposing` in `escapeLayers.ts`), and a layer that passes keys on
+    stays open for it.
   Chat's own Escapes take their turn in one list (`chat-experience.tsx`,
   "shortcut catalog"): select mode, the drawer over a dashboard, a focused
   dashboard panel, then the view, then the phone drawer; each claims the key
@@ -373,8 +383,8 @@ they see).
   (`RenameInput`) to its row's ⋯ button, or the row, and follows the row if
   the saved name moves it (a chat's rename bumps its last activity, so it
   moves to Today; it is found again by `data-conversation-id` or
-  `data-project-id` in its section, until the person moves the focus or
-  presses the pointer); the chat's title, the admin team rename and the
+  `data-project-id` in its section, until the person presses a key or the
+  pointer or moves the focus, and for five seconds at most); the chat's title, the admin team rename and the
   message editor to the control the edit started from
   (`useFocusBackAfterEdit`). A message resent from the keyboard (Enter, or
   Resend pressed with a key) starts a new turn that hides Edit, so the focus

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { RenameInput } from "./RenameInput";
 
@@ -154,5 +154,26 @@ describe("RenameInput on a row the saved name moves", () => {
     act(move);
     await new Promise((r) => setTimeout(r, 0));
     expect(document.activeElement).toBe(screen.getByRole("link", { name: "Scratch notes" }));
+  });
+
+  it("stops following once the person presses a key", async () => {
+    const { move, kebab } = await renamed();
+    fireEvent.keyDown(kebab(), { key: "ArrowDown" });
+    act(move);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it("stops following after a few seconds: a row moved later is not the rename's", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const { move } = await renamed();
+      act(() => vi.advanceTimersByTime(6000));
+      act(move);
+      await new Promise((r) => setTimeout(r, 0));
+      expect(document.activeElement).toBe(document.body);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
