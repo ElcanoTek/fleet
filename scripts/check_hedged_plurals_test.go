@@ -4,6 +4,7 @@
 package scripts
 
 import (
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -33,12 +34,15 @@ var hedgedPlural = regexp.MustCompile(`\p{L}\((?:s|es|ies)\)`)
 var httpOrHTTPS = regexp.MustCompile(`(?i)\bhttps?\(s\)`)
 
 // hedgedPluralAllowed are literals that are not words: code another program
-// runs. Each entry names the file, the exact text allowed in it and why.
-var hedgedPluralAllowed = []struct {
-	path, text, why string
-}{
+// runs. Each entry names the file, the exact text allowed in it and why; the
+// check fails on an entry without a reason or one no literal uses.
+var hedgedPluralAllowed = []hedgedPluralAllowance{
 	{"internal/playwrightrunner/runner.go", ".join(s)", "JavaScript source run by the Playwright runner"},
 	{"internal/playwrightrunner/session.go", ".join(s)", "JavaScript source run by the Playwright session"},
+}
+
+type hedgedPluralAllowance struct {
+	path, text, why string
 }
 
 // TestNoHedgedPluralsInGoStrings fails on a Go string literal that hedges a
@@ -46,23 +50,14 @@ var hedgedPluralAllowed = []struct {
 // task(s)" (QA #2102). Test files are not read: their text is for the
 // person running them.
 func TestNoHedgedPluralsInGoStrings(t *testing.T) {
-	root := repoRoot(t)
-	findings := hedgedPluralFindings(t, root, hedgedPluralRoots)
-	for _, f := range findings {
-		t.Errorf("%s hedges a plural; choose the words by the count (internal/plural, or one message for 1 and one for more)", f)
-	}
-	// The allowlist must not outlive what it allows.
-	for _, a := range hedgedPluralAllowed {
-		data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(a.path)))
-		if err != nil || !strings.Contains(string(data), a.text) {
-			t.Errorf("hedgedPluralAllowed: %s no longer holds %q; remove the entry", a.path, a.text)
-		}
+	for _, problem := range hedgedPluralProblems(t, repoRoot(t), hedgedPluralRoots, hedgedPluralAllowed) {
+		t.Error(problem)
 	}
 }
 
-// TestHedgedPluralFindings runs the check on a small tree: what it refuses
+// TestHedgedPluralProblems runs the check on a small tree: what it refuses
 // and what it lets through.
-func TestHedgedPluralFindings(t *testing.T) {
+func TestHedgedPluralProblems(t *testing.T) {
 	root := t.TempDir()
 	files := map[string]string{
 		"internal/a/a.go": "package a\n\nimport \"fmt\"\n\n" +
@@ -85,25 +80,34 @@ func TestHedgedPluralFindings(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	got := hedgedPluralFindings(t, root, hedgedPluralRoots)
+	allowed := []hedgedPluralAllowance{
+		{"internal/playwrightrunner/runner.go", ".join(s)", "JavaScript source"},
+		// The text is in the file, but in code, not in a string literal.
+		{"internal/a/a.go", "len(s)", "not a string"},
+		{"cmd/x/main.go", "server(s)", ""},
+	}
+	got := hedgedPluralProblems(t, root, hedgedPluralRoots, allowed)
 	want := []string{
-		`cmd/x/main.go:3: "%d server(s)"`,
-		`internal/a/a.go:5: "%d task(s) already exist"`,
-		`internal/a/a.go:6: "%d match(es)"`,
-		`internal/a/a.go:7: "two entr(ies)"`,
+		`cmd/x/main.go: the allowlist entry for "server(s)" gives no reason; say why the text is not a hedged word`,
+		`internal/a/a.go: no string literal holds the allowlist entry "len(s)"; remove it`,
+		`internal/a/a.go:5: "%d task(s) already exist" hedges a plural; choose the words by the count (internal/plural, or one message for 1 and one for more)`,
+		`internal/a/a.go:6: "%d match(es)" hedges a plural; choose the words by the count (internal/plural, or one message for 1 and one for more)`,
+		`internal/a/a.go:7: "two entr(ies)" hedges a plural; choose the words by the count (internal/plural, or one message for 1 and one for more)`,
 		// Only .join(s) is allowed there: push(s) is not on the list.
-		"internal/playwrightrunner/runner.go:3: \"a.join(s); b.push(s)\"",
+		`internal/playwrightrunner/runner.go:3: "a.join(s); b.push(s)" hedges a plural; choose the words by the count (internal/plural, or one message for 1 and one for more)`,
 	}
 	if !slices.Equal(got, want) {
-		t.Errorf("findings:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+		t.Errorf("problems:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 }
 
-// hedgedPluralFindings lists each string literal under roots (non-test Go
-// files) that hedges a plural, as "path:line: text", sorted.
-func hedgedPluralFindings(t *testing.T, root string, roots []string) []string {
+// hedgedPluralProblems lists, sorted, each string literal under roots
+// (non-test Go files) that hedges a plural, as "path:line: text …", and each
+// allowlist entry without a reason or that no literal used.
+func hedgedPluralProblems(t *testing.T, root string, roots []string, allowed []hedgedPluralAllowance) []string {
 	t.Helper()
 	var out []string
+	used := make([]bool, len(allowed))
 	for _, dir := range roots {
 		err := filepath.WalkDir(filepath.Join(root, dir), func(path string, d fs.DirEntry, err error) error {
 			if err != nil {
@@ -135,8 +139,9 @@ func hedgedPluralFindings(t *testing.T, root string, roots []string) []string {
 					return true
 				}
 				words := httpOrHTTPS.ReplaceAllString(text, "")
-				for _, a := range hedgedPluralAllowed {
-					if a.path == rel {
+				for i, a := range allowed {
+					if a.path == rel && strings.Contains(words, a.text) {
+						used[i] = true
 						words = strings.ReplaceAll(words, a.text, "")
 					}
 				}
@@ -145,7 +150,7 @@ func hedgedPluralFindings(t *testing.T, root string, roots []string) []string {
 					if len(shown) > 120 {
 						shown = shown[:120] + "…"
 					}
-					out = append(out, rel+":"+strconv.Itoa(fset.Position(lit.Pos()).Line)+": "+strconv.Quote(shown))
+					out = append(out, fmt.Sprintf("%s:%d: %q hedges a plural; choose the words by the count (internal/plural, or one message for 1 and one for more)", rel, fset.Position(lit.Pos()).Line, shown))
 				}
 				return true
 			})
@@ -153,6 +158,14 @@ func hedgedPluralFindings(t *testing.T, root string, roots []string) []string {
 		})
 		if err != nil {
 			t.Fatal(err)
+		}
+	}
+	for i, a := range allowed {
+		if strings.TrimSpace(a.why) == "" {
+			out = append(out, fmt.Sprintf("%s: the allowlist entry for %q gives no reason; say why the text is not a hedged word", a.path, a.text))
+		}
+		if !used[i] {
+			out = append(out, fmt.Sprintf("%s: no string literal holds the allowlist entry %q; remove it", a.path, a.text))
 		}
 	}
 	slices.Sort(out)

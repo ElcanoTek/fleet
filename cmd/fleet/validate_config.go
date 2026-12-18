@@ -1489,18 +1489,20 @@ func checkCredentials(bundle *clientconfig.Bundle, bundleErr error) checkResult 
 		}
 	}
 	// A non-optional server whose gate var(s) are unset is a blocking failure.
-	blockingMissing := requiredGateVarsMissing(bundle)
+	blockingMissing, blockedServers := requiredGateVarsMissing(bundle)
 
 	present := len(referenced) - len(missing)
 	if len(blockingMissing) > 0 {
 		res.Blocking = true
 		res.Status = statusFail
-		missing := "required gate vars missing for non-optional servers"
-		if len(blockingMissing) == 1 {
-			missing = "a required gate var missing for a non-optional server"
-		}
-		res.Detail = fmt.Sprintf("%d/%d referenced vars present; %s: %s",
-			present, len(referenced), missing, strings.Join(blockingMissing, ", "))
+		// One var can gate several servers and one server several vars, so
+		// each count chooses its own words.
+		res.Detail = fmt.Sprintf("%d/%d referenced vars present; %s %s %s missing, so %s will not start",
+			present, len(referenced),
+			plural.Word(len(blockingMissing), "required gate var", "required gate vars"),
+			strings.Join(blockingMissing, ", "),
+			plural.Word(len(blockingMissing), "is", "are"),
+			plural.Count(blockedServers, "non-optional server", "non-optional servers"))
 		return res
 	}
 	if len(missingCreds) > 0 {
@@ -1544,19 +1546,21 @@ func missingEnvNames(names []string) []string {
 // blocking: a non-optional server the operator intends to ship would silently
 // fail to enable. Optional servers are excluded (a user opts into those per
 // conversation, so an absent credential just leaves them off). Returns names
-// only, never values.
-func requiredGateVarsMissing(bundle *clientconfig.Bundle) []string {
+// only, never values, and how many servers they keep from enabling.
+func requiredGateVarsMissing(bundle *clientconfig.Bundle) (missing []string, servers int) {
 	seen := map[string]bool{}
-	var missing []string
-	add := func(name string) {
+	// unset reports whether name is a gate var the env leaves empty, and
+	// lists it once.
+	unset := func(name string) bool {
 		name = strings.TrimSpace(name)
-		if name == "" || seen[name] {
-			return
+		if name == "" || strings.TrimSpace(envreg.Unregistered(name)) != "" {
+			return false
 		}
-		if strings.TrimSpace(envreg.Unregistered(name)) == "" {
+		if !seen[name] {
 			seen[name] = true
 			missing = append(missing, name)
 		}
+		return true
 	}
 	for i := range bundle.MCPCatalog {
 		s := &bundle.MCPCatalog[i]
@@ -1569,12 +1573,18 @@ func requiredGateVarsMissing(bundle *clientconfig.Bundle) []string {
 		// legitimately provision only one group, so a partial group is not a hard
 		// failure.
 		if len(s.EnabledGroups) == 0 {
+			blocked := false
 			for _, v := range s.EnabledEnv {
-				add(v)
+				if unset(v) {
+					blocked = true
+				}
+			}
+			if blocked {
+				servers++
 			}
 		}
 	}
-	return missing
+	return missing, servers
 }
 
 // ── 6. sandbox (blocking when container-backed) ──

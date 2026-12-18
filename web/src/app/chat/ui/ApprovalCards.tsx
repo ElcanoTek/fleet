@@ -2200,15 +2200,18 @@ function EnableMCPConnectorsCard({
       ? (s.connectors as unknown[]).filter((x): x is string => typeof x === "string")
       : [];
   const reason = typeof s.reason === "string" ? s.reason.trim() : "";
+  // The card's words agree with how many connectors it names (QA #2102:
+  // "MCP connector(s) enabled ✓").
+  const one = labels.length === 1;
 
   const title = executing
-    ? tr("Enabling connector(s)…")
+    ? one ? tr("Enabling the connector…") : tr("Enabling the connectors…")
     : approval.status === "pending"
-      ? tr("ACTION REQUIRED · Enable {0}?", [labels.length === 1 ? tr("MCP connector") : tr("MCP connectors")])
+      ? tr("ACTION REQUIRED · Enable {0}?", [one ? tr("MCP connector") : tr("MCP connectors")])
       : approval.status === "approved"
         ? approval.recorded
-          ? tr("Auto-enabled MCP connector(s) ✓")
-          : tr("MCP connector(s) enabled ✓")
+          ? one ? tr("Auto-enabled MCP connector ✓") : tr("Auto-enabled MCP connectors ✓")
+          : one ? tr("MCP connector enabled ✓") : tr("MCP connectors enabled ✓")
         : approval.status === "rejected"
           ? tr("Connector enablement declined")
           : approval.status === "execution_unknown"
@@ -2257,7 +2260,11 @@ function EnableMCPConnectorsCard({
       {approval.status === "pending" ? (
         executing ? (
           <div className="mt-2.5 flex items-center gap-2 text-[0.75rem] text-[var(--color-text-secondary)]">
-            <span>{tr("Enabling connector(s) and continuing turn…")}</span>
+            <span>
+              {one
+                ? tr("Enabling the connector and continuing the turn…")
+                : tr("Enabling the connectors and continuing the turn…")}
+            </span>
           </div>
         ) : (
           <div className="mt-2.5 flex flex-col gap-2">

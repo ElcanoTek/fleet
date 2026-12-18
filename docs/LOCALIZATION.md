@@ -202,8 +202,13 @@ comparison has to name the count the placeholder shows (the same variable,
 property chain or element, through formatters and the variable it was set
 from), so `page === 1 ? t("{0} files", [n])` fails. It also fails on a
 one-form that still puts the placeholder before the plural noun; on
-`plural()` filling a placeholder that has words beside it; and on a
-translation that hedges a plural (`tarea(s)`, `cartão(ões)`). A count that
+`plural()` filling a placeholder that has words beside it; and on any
+message, catalog entry or translation that hedges a plural (`task(s)`,
+`tarea(s)`, `cartão(ões)`, `vez/veces`), whether or not it holds its count:
+a message that names one thing or several chooses its words by how many
+(`labels.length === 1 ? t("MCP connector enabled ✓") : t("MCP connectors
+enabled ✓")`). `http(s)`, schemes such as `http/https` and abbreviations
+such as `GB/GBs` pass. A count that
 is never 1 (a fixed option list, a constant, a branch past a threshold)
 carries a `// never-one: <reason>` comment (`{/* never-one: <reason> */}` in
 JSX) on the call's line or just above it; the check also fails on such a
@@ -342,8 +347,9 @@ results) writes its counted words with `internal/plural` ("1 task", "2
 tasks"; "was" or "were"). `npm run check:localizations` fails on a server
 message, or its translation, that hedges a plural (`task(s)`, `tarea(s)`,
 `vez/veces`), and `TestNoHedgedPluralsInGoStrings` (`scripts/`) on such a
-hedge in any Go string literal outside tests. `http(s)` is a scheme and
-passes.
+hedge in any Go string literal outside tests, except the few its allowlist
+names with a reason (JavaScript source the Playwright runner sends);
+an entry no literal uses fails too. `http(s)` is a scheme and passes.
 
 The inventory (`web/src/app/lib/i18n/backend-messages.json`) is every
 message the handlers in `internal/httpapi`, `internal/sched/handlers` and

@@ -207,3 +207,56 @@ describe("the connectors card's list, in each language", () => {
     });
   }
 });
+
+// QA #2102 follow-up: the connector card read "MCP connector(s) enabled ✓"
+// whether it named one connector or three, and Spanish and Portuguese always
+// said "Conectores". Its words agree with how many connectors it names.
+describe("the connectors card's words agree with how many it names", () => {
+  const cases = {
+    en: {
+      1: ["Enabling the connector…", "Enabling the connector and continuing the turn…", "Auto-enabled MCP connector ✓", "MCP connector enabled ✓"],
+      2: ["Enabling the connectors…", "Enabling the connectors and continuing the turn…", "Auto-enabled MCP connectors ✓", "MCP connectors enabled ✓"],
+    },
+    es: {
+      1: ["Activando el conector…", "Activando el conector y continuando el turno…", "Conector MCP activado automáticamente ✓", "Conector MCP activado ✓"],
+      2: ["Activando los conectores…", "Activando los conectores y continuando el turno…", "Conectores MCP activados automáticamente ✓", "Conectores MCP activados ✓"],
+    },
+    pt: {
+      1: ["A ativar o conector…", "A ativar o conector e a continuar o turno…", "Conector MCP ativado automaticamente ✓", "Conector MCP ativado ✓"],
+      2: ["A ativar os conectores…", "A ativar os conectores e a continuar o turno…", "Conectores MCP ativados automaticamente ✓", "Conectores MCP ativados ✓"],
+    },
+  } as const;
+  for (const lang of ["en", "es", "pt"] as const) {
+    for (const count of [1, 2] as const) {
+      it(`${lang}, ${count}`, async () => {
+        const [enabling, continuing, autoEnabled, enabled] = cases[lang][count];
+        window.history.replaceState(null, "", `/?lang=${lang}`);
+        vi.resetModules();
+        try {
+          const { ApprovalCard: Localized } = await import("./ApprovalCards");
+          const labels = ["Gmail", "Slack"].slice(0, count);
+          const show = (approval: Partial<Approval>) =>
+            render(
+              <Localized
+                approval={{ id: "ap_3", tool: "enable_mcp_connectors", summary: { labels }, ...approval } as Approval}
+                conversationId="conv_1"
+                onResolved={() => {}}
+              />,
+            );
+          const running = show({ status: "pending", executing: true });
+          expect(screen.getByText(enabling)).toBeTruthy();
+          expect(screen.getByText(continuing)).toBeTruthy();
+          running.unmount();
+          const recorded = show({ status: "approved", recorded: true });
+          expect(screen.getByText(autoEnabled)).toBeTruthy();
+          recorded.unmount();
+          show({ status: "approved" });
+          expect(screen.getByText(enabled)).toBeTruthy();
+        } finally {
+          window.history.replaceState(null, "", "/");
+          vi.resetModules();
+        }
+      });
+    }
+  }
+});
