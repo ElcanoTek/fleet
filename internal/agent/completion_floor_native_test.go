@@ -50,7 +50,7 @@ func (f *geminiAPIFake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	resp, _ := json.Marshal(map[string]any{
 		"candidates":    []map[string]any{candidate},
-		"modelVersion":  "gemini-4-hydrogen",
+		"modelVersion":  "gemini-helium",
 		"usageMetadata": map[string]any{"promptTokenCount": 100, "candidatesTokenCount": 20, "thoughtsTokenCount": 400, "totalTokenCount": 520},
 	})
 	if strings.HasSuffix(r.URL.Path, ":streamGenerateContent") {
@@ -63,12 +63,12 @@ func (f *geminiAPIFake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 // The default model reached through a native google provider entry (the
-// Gemini API, not OpenRouter) is still Gemini 4, but the resolver strips the
+// Gemini API, not OpenRouter) is Gemini Helium, and the resolver strips the
 // entry's "google/" routing prefix, so the model reports the bare id
-// gemini-4-hydrogen. The output floor must recognise that id too: the
+// gemini-helium. The output floor must recognise that id too: the
 // compaction summary and the forced final summary below go through the real
-// google provider to a Gemini API fake that, like Gemini 4, answers only when
-// the cap reaches 32,768.
+// google provider to a Gemini API fake that answers only when the cap reaches
+// 32,768.
 func TestNativeGoogleGemini4_SummariesUseTheOutputFloor(t *testing.T) {
 	fake := &geminiAPIFake{}
 	srv := httptest.NewServer(fake)
@@ -84,8 +84,8 @@ func TestNativeGoogleGemini4_SummariesUseTheOutputFloor(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Resolve(%s): %v", agentcore.DefaultCoreModel, err)
 	}
-	if model.Model() != "gemini-4-hydrogen" {
-		t.Fatalf("native google model id = %q, want the bare Gemini API id gemini-4-hydrogen", model.Model())
+	if model.Model() != "gemini-helium" {
+		t.Fatalf("native google model id = %q, want the bare Gemini API id gemini-helium", model.Model())
 	}
 
 	msg := buildScheduledCompactionSummarizer(model)(context.Background(), agentcore.CompactionSummarizeInput{
@@ -109,7 +109,7 @@ func TestNativeGoogleGemini4_SummariesUseTheOutputFloor(t *testing.T) {
 
 	fake.mu.Lock()
 	defer fake.mu.Unlock()
-	wantPaths := []string{"/v1beta/models/gemini-4-hydrogen:generateContent", "/v1beta/models/gemini-4-hydrogen:streamGenerateContent"}
+	wantPaths := []string{"/v1beta/models/gemini-helium:generateContent", "/v1beta/models/gemini-helium:streamGenerateContent"}
 	if strings.Join(fake.paths, " ") != strings.Join(wantPaths, " ") {
 		t.Fatalf("Gemini API paths = %v, want %v", fake.paths, wantPaths)
 	}

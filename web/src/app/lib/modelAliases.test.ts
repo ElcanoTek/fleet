@@ -43,9 +43,10 @@ describe("tierForModel", () => {
 });
 
 describe("labelForModel", () => {
-  it("returns the display name for pinned slots (never an alias)", () => {
+  it("returns the display name for pinned slots and previous defaults (never an alias)", () => {
     expect(labelForModel(DEFAULT_MODEL)).toBe(DEFAULT_MODEL_LABEL);
     expect(labelForModel(ADVANCED_MODEL)).toBe(ADVANCED_MODEL_LABEL);
+    expect(labelForModel("google/gemini-4-hydrogen")).toBe("Google: Gemini 4 Hydrogen");
   });
 
   it("returns the raw slug for non-tier models", () => {

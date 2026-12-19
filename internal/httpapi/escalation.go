@@ -140,7 +140,7 @@ type modelContextWindowResolver interface {
 
 // compactionAddsHeadroom reports whether switching from currentModel to
 // fallbackModel actually increases the context window. When both tiers share
-// the same window (e.g. Gemini 4 Hydrogen and Gemini 4 Neon at 1M tokens),
+// the same window (e.g. Gemini Helium and Gemini 4 Neon at 1M tokens),
 // escalating on compaction adds cost without preventing future compactions.
 // Uses only cached/static window metadata so stream close never blocks on
 // network refreshes, and resolves explicit provider-prefixed routes when the

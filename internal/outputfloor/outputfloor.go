@@ -10,17 +10,18 @@ import "strings"
 
 // minCompletionTokens lists model names whose per-call output allowance must
 // not drop below a floor, by prefix of the model's own name (modelName), so a
-// floor holds on every route to the model. Gemini 4 counts thinking against
-// max_output_tokens and reasons at medium effort by default, so a cap below the
-// floor can be spent entirely on thinking and return a truncated or empty
-// answer; Google's Gemini 4 Argon migration guide says to raise any limit under
-// 32K to at least 32,768. The floor only RAISES a smaller configured cap — it
-// never lowers one — and the run's cost/token ceilings still bound spend.
-// Longest prefix first.
+// floor holds on every route to the model. Gemini Helium and Gemini 4 count
+// thinking against max_output_tokens and reason at medium effort by default,
+// so a cap below the floor can be spent entirely on thinking and return a
+// truncated or empty answer; Google's migration guidance says to raise any
+// limit under 32K to at least 32,768. The floor only RAISES a smaller
+// configured cap — it never lowers one — and the run's cost/token ceilings
+// still bound spend. Longest prefix first.
 var minCompletionTokens = []struct {
 	name   string
 	tokens int
 }{
+	{"gemini-helium", 32_768},
 	{"gemini-4", 32_768},
 }
 
@@ -43,10 +44,10 @@ func CompletionTokens(slug string, configured int64) int64 {
 // modelName is the model's own name in slug, whatever route the slug names:
 // its last path segment, lowercased, without OpenRouter's "~" alias sigil.
 // Callers pass the RESOLVED model's id, and that id depends on the route: the
-// OpenRouter slug google/gemini-4-hydrogen; the Gemini API's gemini-4-hydrogen
-// or models/gemini-4-hydrogen on a native google provider entry (the resolver
+// OpenRouter slug google/gemini-helium; the Gemini API's gemini-helium
+// or models/gemini-helium on a native google provider entry (the resolver
 // strips the entry's "<name>/" routing prefix); a gateway's
-// gemini/gemini-4-hydrogen. All of them name gemini-4-hydrogen.
+// gemini/gemini-helium. All of them name gemini-helium.
 func modelName(slug string) string {
 	m := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(slug)), "~")
 	return m[strings.LastIndex(m, "/")+1:]

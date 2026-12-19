@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/ElcanoTek/fleet/internal/agentcore"
 	"github.com/ElcanoTek/fleet/internal/sched/models"
 	"github.com/ElcanoTek/fleet/internal/store"
 )
@@ -634,11 +635,11 @@ func TestRunModelRollout_IgnoresInvalidWorkspaceSettingAndRejectsMalformedEnv(t 
 	if code != 0 {
 		t.Fatalf("exit=%d stderr=%s", code, errBuf.String())
 	}
-	if chatSt.lastModel != "google/gemini-4-hydrogen" {
-		t.Fatalf("unfiltered rollout used invalid workspace_settings row %q instead of valid default", chatSt.lastModel)
+	if chatSt.lastModel != agentcore.DefaultCoreModel {
+		t.Fatalf("unfiltered rollout used invalid workspace_settings row %q instead of valid default %q", chatSt.lastModel, agentcore.DefaultCoreModel)
 	}
-	if taskSt.lastOpts.Model == nil || *taskSt.lastOpts.Model != "google/gemini-4-hydrogen" {
-		t.Fatalf("task rollout model = %v, want google/gemini-4-hydrogen", taskSt.lastOpts.Model)
+	if taskSt.lastOpts.Model == nil || *taskSt.lastOpts.Model != agentcore.DefaultCoreModel {
+		t.Fatalf("task rollout model = %v, want %s", taskSt.lastOpts.Model, agentcore.DefaultCoreModel)
 	}
 
 	// Malformed env default must fail fast with exit 1 instead of bulk-updating chats/tasks.

@@ -256,11 +256,11 @@ canary (`.github/workflows/e2e-canary.yml`) runs both, across every model:
    Turn 1 via `liveReplayEntries`, sends a ~1,300-token user message, and calls
    `read_runbook`; Turn 3 synthesizes across both turns). By default, and in
    the blocking CI gate, it runs on the default pinned model
-   (`DefaultCoreModel`, `google/gemini-4-hydrogen`): the gate holds up pull
+   (`DefaultCoreModel`, `google/gemini-helium`): the gate holds up pull
    requests, so it measures the model a deployment runs on by default. With
    `FLEET_CACHE_LIVE_MODELS=all` (used by the nightly canary) it runs across the
-   full 5-model matrix (`google/gemini-4-hydrogen`, `anthropic/claude-haiku-5.5`,
-   `google/gemini-3.8-flash`, `anthropic/claude-opus-5.5`, and
+   full 5-model matrix (`google/gemini-helium`, `anthropic/claude-haiku-5.5`,
+   `google/gemini-3.8-flash`, `google/gemini-4-neon`, and
    `openai/gpt-6-luna-pro`).
 2. `TestPromptCacheLive_LongToolChainCrossTurn`: runs a 10-step sequential
    pagination tool chain in Turn 1 (>20 content blocks, exceeding Anthropic's

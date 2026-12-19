@@ -937,7 +937,7 @@ frontier model, which every new conversation starts on so you get the best
 reasoning and tool use out of the box — and the second is the **fallback model**,
 another smart frontier model that tasks and
 patrols fail over to automatically and that the assistant offers to switch to if
-a turn struggles. By default those two are **Gemini 4 Hydrogen** (new conversations
+a turn struggles. By default those two are **Gemini Helium** (new conversations
 start on it) and **Gemini 4 Neon** (the frontier fallback model); your admin
 can point either slot at a different model, and when your admin upgrades the
 workspace's primary or fallback model, existing conversations and recurring
