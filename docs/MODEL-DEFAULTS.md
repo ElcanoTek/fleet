@@ -88,9 +88,9 @@ Conversations and scheduled/recurring tasks persist their chosen `model` (and `f
 | `DefaultFallbackModel` / `DefaultMaxModel` (advanced/fallback frontier model for in-chat patrols, Operations Center task form pre-fill, and `suggest_advanced_model`) | `google/gemini-4-neon` | unchanged (`google/gemini-4-neon`) |
 
 - **Why: Gemini Helium upgrades our primary default frontier model at the same pricing tier as Hydrogen (`$1.50/M` in, `$7.50/M` out, `$0.075/M` cache reads — a 95% cache discount), with a 1,048,576-token context window (up to 65,536 output tokens) and a 32,768 minimum output floor (`gemini-helium` added to `internal/outputfloor`).**
-- **Endpoints & routing verified (2026-12-19):**
+- **Endpoints & live prompt caching verified (2026-12-19):**
   - OpenRouter serves `google/gemini-helium` across 5 first-party Google endpoints (`Google` ×2: `google-vertex/global`, `google-vertex/global/priority`; `Google AI Studio` ×3: `google-ai-studio`, `google-ai-studio/flex`, `google-ai-studio/priority`), all reporting `quantization: "unknown"` and pinned in `officialPoolSlugs` (`Order=["Google"], Only=["Google", "Google AI Studio"], AllowFallbacks=true`).
-  - Live `TestPromptCacheLive` verification runs via the blocking `prompt-cache-live` CI gate on `google/gemini-helium` (Google Vertex implicit prefix caching, `liveImplicitOnly`).
+  - Live `TestPromptCacheLive` verification against `google/gemini-helium` passed with **6/6 warm requests hitting cache (`73.9%` warm hit rate across turns, `84,206 / 113,984` tokens, peaking at `90.4%` on Turn 3 — `21,180 / 23,430` tokens; 0 cache writes, confirming Google Vertex implicit prefix caching)**.
 - Gemini 4 Hydrogen keeps its `officialPoolSlugs` entry, `modelContextWindows` row (`1,048,576`), `knownModelDisplayLabels` / `KNOWN_LABELS` display name, and `gemini-4` output floor so historical conversations, upgrade notices, and admin overrides keep working cleanly.
 
 ## 2026-11-30: Gemini 4 Neon as advanced/fallback frontier tier

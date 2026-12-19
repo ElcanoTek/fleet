@@ -8,7 +8,8 @@ import (
 
 // withMinInterval swaps the package-level gate width for one test and restores
 // it afterwards, so the tests exercise the gate without depending on the
-// production five-minute default.
+// production five-minute default. Callers must NOT call t.Parallel(): they
+// share the package-level maintenanceMinInterval atomic.
 func withMinInterval(t *testing.T, d time.Duration) {
 	t.Helper()
 	prev := maintenanceMinInterval.Load()
@@ -17,8 +18,6 @@ func withMinInterval(t *testing.T, d time.Duration) {
 }
 
 func TestClaimMaintenanceSlotFirstCallAlwaysWins(t *testing.T) {
-	t.Parallel()
-
 	withMinInterval(t, time.Hour)
 	var s Server
 
@@ -30,8 +29,6 @@ func TestClaimMaintenanceSlotFirstCallAlwaysWins(t *testing.T) {
 }
 
 func TestClaimMaintenanceSlotRateLimits(t *testing.T) {
-	t.Parallel()
-
 	withMinInterval(t, time.Hour)
 	var s Server
 
@@ -51,8 +48,6 @@ func TestClaimMaintenanceSlotRateLimits(t *testing.T) {
 // matters: N turns finishing at the same instant all read the same stale
 // timestamp, and a load-then-store check would let every one of them through.
 func TestClaimMaintenanceSlotConcurrentSingleWinner(t *testing.T) {
-	t.Parallel()
-
 	withMinInterval(t, time.Hour)
 	var s Server
 
@@ -87,8 +82,6 @@ func TestClaimMaintenanceSlotConcurrentSingleWinner(t *testing.T) {
 // A non-positive interval restores the pre-gate behaviour (every turn sweeps)
 // for operators who want it back.
 func TestClaimMaintenanceSlotDisabledGate(t *testing.T) {
-	t.Parallel()
-
 	withMinInterval(t, 0)
 	var s Server
 
@@ -104,8 +97,6 @@ func TestClaimMaintenanceSlotDisabledGate(t *testing.T) {
 // two drivers share one notion of "recently swept" instead of doing twice the
 // work.
 func TestNoteMaintenanceRunSuppressesPostTurnPass(t *testing.T) {
-	t.Parallel()
-
 	withMinInterval(t, time.Hour)
 	var s Server
 
