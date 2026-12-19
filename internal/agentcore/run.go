@@ -36,10 +36,11 @@ const maxEnforcementRounds = 20
 
 // RunConfig is the per-run configuration the loop reads. The DRIVERS build it.
 type RunConfig struct {
-	// TaskID / ConversationID are opaque run identities used only to attribute
-	// contained panics in structured operator telemetry. Scheduled drivers set
-	// TaskID; interactive drivers set ConversationID. Neither is sent to the
-	// model, tool arguments, or sandbox.
+	// TaskID / ConversationID are opaque run identities used to attribute
+	// contained panics in structured operator telemetry and (as a one-way
+	// SHA-256 digest) as OpenRouter's sticky-routing session_id. Scheduled
+	// drivers set TaskID; interactive drivers set ConversationID. Neither raw
+	// ID is sent to the model, tool arguments, or sandbox.
 	TaskID         string
 	ConversationID string
 	// Temperature for the model calls.
@@ -1161,6 +1162,8 @@ func runMaxCompletionTokens(cfg RunConfig) int64 {
 func newRunEngine(ctx context.Context, cfg RunConfig, deps Deps, logSession *LogSession) *engine {
 	fallbackModels := runFallbackModels(deps)
 	eng := &engine{
+		conversationID:         cfg.ConversationID,
+		taskID:                 cfg.TaskID,
 		model:                  deps.Model,
 		fallbackModels:         fallbackModels,
 		resilience:             loadResilienceConfig(ctx),

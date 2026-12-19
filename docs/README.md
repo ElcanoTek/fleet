@@ -403,6 +403,7 @@ above fails otherwise.
 - [`PROMPT-LIBRARY.md`](PROMPT-LIBRARY.md) — Hybrid prompt library
 - [`EMAIL-TEMPLATES.md`](EMAIL-TEMPLATES.md) — Email templates library: a bundle's recurring emails shown as an example beside their enforced rules
 - [`PROVIDER-AWARE-MODELS.md`](PROVIDER-AWARE-MODELS.md) — Active-provider model discovery, picker filtering, and unavailable-selection recovery
+- [`PROVIDER-TRANSPORT-FEATURES.md`](PROVIDER-TRANSPORT-FEATURES.md) — OpenRouter `session_id` sticky routing (hashed `ConversationID`/`TaskID`), direct OpenAI Brotli/Gzip request compression, and `charm.land/fantasy v0.48.6` transport upgrades
 - [`PROVIDERS.md`](PROVIDERS.md) — Multi-provider LLM configuration (#289)
 - [`PUSH-NOTIFICATIONS.md`](PUSH-NOTIFICATIONS.md) — Browser push notifications (Web Push)
 - [`RECURRENCE-END.md`](RECURRENCE-END.md) — Recurrence end conditions + horizon-based Upcoming projection

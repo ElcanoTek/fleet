@@ -606,7 +606,8 @@ func runPromptCacheTrajectory(t *testing.T, key, slug string, attempt int, budge
 	if err != nil {
 		t.Fatal(err)
 	}
-	system := liveCacheSystemPrompt(fmt.Sprintf("%s-%d-%d", slug, attempt, time.Now().UnixNano()))
+	nonce := fmt.Sprintf("%s-%d-%d", slug, attempt, time.Now().UnixNano())
+	system := liveCacheSystemPrompt(nonce)
 	tools := buildLiveCacheToolRoster()
 
 	userTurns := []string{
@@ -635,6 +636,7 @@ func runPromptCacheTrajectory(t *testing.T, key, slug string, attempt int, budge
 		history = append(history, fantasy.NewUserMessage(u), note)
 		session := NewLogSession()
 		res, err := Run(ctx, ModeInteractive, RunConfig{
+			ConversationID:     "live-cache-" + nonce,
 			NativeTools:        tools,
 			RuntimeDateInInput: true,
 		}, Deps{
@@ -964,7 +966,8 @@ func runLongToolChainTrajectory(t *testing.T, key, slug string, attempt int, bud
 	if err != nil {
 		t.Fatal(err)
 	}
-	system := liveCacheSystemPrompt(fmt.Sprintf("long-chain-%s-%d-%d", slug, attempt, time.Now().UnixNano()))
+	nonce := fmt.Sprintf("long-chain-%s-%d-%d", slug, attempt, time.Now().UnixNano())
+	system := liveCacheSystemPrompt(nonce)
 
 	const totalPages = 10
 	fetchPage := fantasy.NewAgentTool(
@@ -998,6 +1001,7 @@ func runLongToolChainTrajectory(t *testing.T, key, slug string, attempt int, bud
 
 	session1 := NewLogSession()
 	res1, err := Run(ctx, ModeInteractive, RunConfig{
+		ConversationID:     "live-cache-long-" + nonce,
 		NativeTools:        []fantasy.AgentTool{fetchPage},
 		RuntimeDateInInput: true,
 	}, Deps{
@@ -1023,6 +1027,7 @@ func runLongToolChainTrajectory(t *testing.T, key, slug string, attempt int, bud
 	)
 	session2 := NewLogSession()
 	if _, err := Run(ctx, ModeInteractive, RunConfig{
+		ConversationID:     "live-cache-long-" + nonce,
 		NativeTools:        []fantasy.AgentTool{fetchPage},
 		RuntimeDateInInput: true,
 	}, Deps{

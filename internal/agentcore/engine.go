@@ -3,6 +3,8 @@ package agentcore
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -36,6 +38,8 @@ type engine struct {
 	// logger is the run's context logger (its correlation ids), set by Run;
 	// nil logs through the default (#2052).
 	logger         *slog.Logger
+	conversationID string
+	taskID         string
 	model          fantasy.LanguageModel
 	fallbackModel  fantasy.LanguageModel
 	fallbackModels []fantasy.LanguageModel
@@ -242,8 +246,32 @@ func (e *engine) providerOptions(modelSlug string) fantasy.ProviderOptions {
 			"budget_tokens": ClampThinkingBudget(e.thinkingConfig.BudgetTokens),
 		}
 	}
+	if sid := openRouterSessionID(e.conversationID, e.taskID); sid != "" {
+		if opts.ExtraBody == nil {
+			opts.ExtraBody = make(map[string]any)
+		}
+		opts.ExtraBody["session_id"] = sid
+	}
 	opts.Provider = upstreamPinFor(modelSlug)
 	return fantasy.ProviderOptions{openrouter.Name: opts}
+}
+
+// openRouterSessionID derives an opaque, deterministic OpenRouter sticky-routing
+// session_id (<=256 chars) from the active conversation or task id. Hashing with
+// SHA-256 keeps raw internal Fleet UUIDs off the wire while letting OpenRouter
+// activate sticky upstream routing on the very first request of a multi-turn
+// conversation or scheduled run instead of waiting for an initial cache hit.
+func openRouterSessionID(conversationID, taskID string) string {
+	switch {
+	case strings.TrimSpace(conversationID) != "":
+		sum := sha256.Sum256([]byte("chat:" + strings.TrimSpace(conversationID)))
+		return "chat-" + hex.EncodeToString(sum[:16])
+	case strings.TrimSpace(taskID) != "":
+		sum := sha256.Sum256([]byte("task:" + strings.TrimSpace(taskID)))
+		return "task-" + hex.EncodeToString(sum[:16])
+	default:
+		return ""
+	}
 }
 
 // compactionHeadLen returns how many leading messages to preserve verbatim
