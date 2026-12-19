@@ -7576,5 +7576,6 @@
   "✓ 1 done": "✓ 1টি সম্পন্ন",
   "✓ {0} done": "✓ {0}টি সম্পন্ন",
   "✨ new": "✨ নতুন",
-  "🔗 Read-only shared conversation — anyone with this link can view it.": "🔗 শুধুমাত্র-পঠনযোগ্য শেয়ার করা কথোপকথন — এই লিঙ্ক থাকা যে কেউ এটি দেখতে পারবেন।"
+  "🔗 Read-only shared conversation — anyone with this link can view it.": "🔗 শুধুমাত্র-পঠনযোগ্য শেয়ার করা কথোপকথন — এই লিঙ্ক থাকা যে কেউ এটি দেখতে পারবেন।",
+  "This guide is in English. You can ask the assistant in {0} in your own language.": "এই নির্দেশিকাটি ইংরেজিতে লেখা। আপনি {0}-এ আপনার নিজের ভাষায় অ্যাসিস্ট্যান্টকে প্রশ্ন করতে পারেন।"
 }

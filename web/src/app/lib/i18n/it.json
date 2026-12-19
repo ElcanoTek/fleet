@@ -7576,5 +7576,6 @@
   "✓ 1 done": "✓ 1 completato",
   "✓ {0} done": "✓ {0} completati",
   "✨ new": "✨ nuovo",
-  "🔗 Read-only shared conversation — anyone with this link can view it.": "🔗 Conversazione condivisa in sola lettura — chiunque abbia questo link può visualizzarla."
+  "🔗 Read-only shared conversation — anyone with this link can view it.": "🔗 Conversazione condivisa in sola lettura — chiunque abbia questo link può visualizzarla.",
+  "This guide is in English. You can ask the assistant in {0} in your own language.": "Questa guida è in inglese. Puoi fare domande all’assistente in {0} nella tua lingua."
 }

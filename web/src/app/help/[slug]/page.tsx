@@ -1,3 +1,6 @@
+import { getLanguage, t as tr } from "@/app/lib/i18n";
+import { rich } from "@/app/lib/i18n/rich";
+import { Link } from "@/app/lib/Link";
 import { NotFound } from "@/app/shared/ui/NotFound";
 import { GUIDES, findGuide, readGuide } from "../guideContent";
 import { extractHeadings } from "../headings";
@@ -15,7 +18,8 @@ export default function GuidePage({ slug }: { slug: string }) {
   if (!guide) return <NotFound />;
 
   const content = readGuide(guide);
-  const headings = extractHeadings(content, readGuide(guide, "en"));
+  const headings = extractHeadings(content);
+  const language = getLanguage();
 
   return (
     <>
@@ -29,7 +33,18 @@ export default function GuidePage({ slug }: { slug: string }) {
             {guide.blurb}
           </p>
         </header>
-        <GuideMarkdown content={content} headings={headings} />
+        {language !== "en" ? (
+          <p
+            data-testid="guide-english-notice"
+            className="mb-7 rounded-[var(--radius-lg)] border border-[var(--color-border)] px-4 py-3 text-[0.85rem] leading-[1.6] text-[var(--color-text-secondary)]"
+          >
+            {rich(
+              "This guide is in English. You can ask the assistant in {0} in your own language.",
+              <Link href="/chat" className="underline underline-offset-2">{tr("Chat")}</Link>,
+            )}
+          </p>
+        ) : null}
+        <GuideMarkdown content={content} />
       </article>
     </>
   );

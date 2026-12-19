@@ -390,20 +390,45 @@ same PR.
   (e.g. `error_analysis`) stay excluded from the insert/upsert so a status
   write can never clobber them — every exclusion needs a reason string on
   its row, and the `sched/db` registry tests fail on schema↔registry drift.
-- **A user-visible change updates the user guides.** The two guides in
-  `internal/clientconfig/builtin_skills/fleet-guide/` are what `/help` renders
-  AND what the `fleet-guide` skill hands the assistant, so a stale sentence
-  there is a wrong answer given to a user in their own words. If your change
-  adds, renames, moves or removes something a person can see or press — a
-  control, a status badge, a card, a menu item, a shortcut, a limit, a default —
-  update the guide in the same PR and run `make sync-guides`. Two rules keep
-  this cheap: describe only what shipped (the same honesty bar as the rest of
-  this file), and say "by default" for anything an operator can configure. Where
-  a guide claim can be checked mechanically, check it — `scripts/` already pins
-  the shortcut tables against the shell's real bindings and the two guide copies
-  against each other, and that pattern is the reason to add a row rather than
-  trust a reviewer to notice. [`docs/USER-GUIDES.md`](docs/USER-GUIDES.md) has
-  the full contract.
+- **A user-visible change updates the user guides.** The two canonical English
+  guides in `internal/clientconfig/builtin_skills/fleet-guide/` (`chat.md` and
+  `operations-center.md`) are what `/help` renders AND what the `fleet-guide`
+  skill hands the assistant, so a stale sentence there is a wrong answer given
+  to a user in their own words. If your change adds, renames, moves or removes
+  something a person can see or press — a control, a status badge, a card, a
+  menu item, a shortcut, a limit, a default — update the English guide in the
+  same PR and run `make sync-guides`. Two rules keep this cheap: describe only
+  what shipped (the same honesty bar as the rest of this file), and say "by
+  default" for anything an operator can configure. Where a guide claim can be
+  checked mechanically, check it — `scripts/` already pins the shortcut tables
+  against the shell's real bindings, default model names, notification paths,
+  and the two guide copies against each other, and that pattern is the reason
+  to add a row rather than trust a reviewer to notice.
+  [`docs/USER-GUIDES.md`](docs/USER-GUIDES.md) has the full contract.
+- **Localization follows a three-tier policy.** Keep every tier consistent so
+  nothing ships half-translated across a subset of languages:
+  1. **Product UI & server-facing text — all 18 languages, strictly gated.**
+     Every UI string (`web/src/app/lib/i18n/*.json`), localized server error or
+     display message, push prefix, and `/help` chrome (nav, index, titles,
+     blurbs, English-guide notice) ships in all 18 interface languages (`en`,
+     `es`, `pt`, `de`, `fr`, `it`, `hi`, `bn`, `uk`, `zh`, `ja`, `ko`, `ru`,
+     `ar`, `he`, `pl`, `nl`, `tr`). Enforced mechanically by
+     `npm run check:localizations` and the Go message-catalog tests.
+  2. **Top-level GitHub READMEs — all 18 languages.** `README.md` plus
+     `docs/i18n/README.<lang>.md` (short repository landing pages; not embedded
+     in the Go binary or web JS bundle).
+  3. **Long-form user guides (`/help` & `fleet-guide` skill) — canonical
+     English only.** Maintain only the root `chat.md` and `operations-center.md`
+     files; **never** add partial per-locale guide forks (`es/`, `pt/`, etc.).
+     `scripts/check_guides_sync_test.go` rejects any subdirectory under
+     `fleet-guide/` or `web/src/app/help/guides/`. On non-English locales,
+     `/help/<slug>` keeps localized chrome, shows a localized notice pointing
+     readers to Chat in their own language, and isolates the English prose and
+     section links with `lang="en" dir="ltr"` so RTL languages (`ar`, `he`)
+     render cleanly; `fleet-guide/SKILL.md` directs the assistant to read the
+     canonical English guides and answer in the user's language. See
+     [`docs/LOCALIZATION.md`](docs/LOCALIZATION.md) and
+     [`docs/USER-GUIDES.md`](docs/USER-GUIDES.md).
 - **Orchestrator routes carry a contract.** `docs/openapi.yaml` and
   `web/src/api/generated/` are generated, never edited: a route added to,
   renamed in or removed from `buildOrchestratorMux` needs its entry in

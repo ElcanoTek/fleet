@@ -13,10 +13,10 @@
 // (tabIndex -1, out of the Tab order): a link to a section moves the focus to
 // its heading (useSectionFromHash).
 
-import { createContext, useContext, useMemo, type ReactNode } from "react";
+import { type ReactNode } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { slugify, type Heading } from "../headings";
+import { slugify } from "../headings";
 
 // react-markdown hands heading children as nodes; the guides' headings are
 // plain text, so flattening to a string is enough to slug them.
@@ -32,18 +32,12 @@ function textOf(children: ReactNode): string {
 // chat's AssistantContent follows.
 const REMARK_PLUGINS = [remarkGfm];
 
-const GuideAnchors = createContext<Readonly<Record<string, string>>>({});
-
 function SectionHeading({ children }: { children?: ReactNode }) {
-  const anchors = useContext(GuideAnchors);
-  const text = textOf(children);
-  return <h2 id={anchors[`2:${text}`] ?? slugify(text)} tabIndex={-1}>{children}</h2>;
+  return <h2 id={slugify(textOf(children))} tabIndex={-1}>{children}</h2>;
 }
 
 function SubsectionHeading({ children }: { children?: ReactNode }) {
-  const anchors = useContext(GuideAnchors);
-  const text = textOf(children);
-  return <h3 id={anchors[`3:${text}`] ?? slugify(text)} tabIndex={-1}>{children}</h3>;
+  return <h3 id={slugify(textOf(children))} tabIndex={-1}>{children}</h3>;
 }
 
 const COMPONENTS: Components = {
@@ -74,22 +68,13 @@ const COMPONENTS: Components = {
   },
 };
 
-export function GuideMarkdown({ content, headings = [] }: {
-  content: string;
-  headings?: readonly Heading[];
-}) {
-  const anchors = useMemo(
-    () => Object.fromEntries(headings.map((heading) => [`${heading.depth}:${heading.text}`, heading.id])),
-    [headings],
-  );
+export function GuideMarkdown({ content }: { content: string }) {
   return (
-    <GuideAnchors.Provider value={anchors}>
-      <div className="guide-prose" data-testid="guide-prose">
-        <ReactMarkdown remarkPlugins={REMARK_PLUGINS} components={COMPONENTS}>
-          {content}
-        </ReactMarkdown>
-      </div>
-    </GuideAnchors.Provider>
+    <div className="guide-prose" data-testid="guide-prose" lang="en" dir="ltr">
+      <ReactMarkdown remarkPlugins={REMARK_PLUGINS} components={COMPONENTS}>
+        {content}
+      </ReactMarkdown>
+    </div>
   );
 }
 

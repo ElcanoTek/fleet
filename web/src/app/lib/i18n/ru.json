@@ -7576,5 +7576,6 @@
   "The target MCP tool returned an error. Check the server logs for details.": "Целевой инструмент MCP вернул ошибку. Подробности смотрите в журналах сервера.",
   "Env gate (save to check)": "Проверка среды (сохраните для проверки)",
   "approval alert preferences unavailable": "настройки оповещений об одобрении недоступны",
-  "approval alert settings unavailable": "параметры оповещений об одобрении недоступны"
+  "approval alert settings unavailable": "параметры оповещений об одобрении недоступны",
+  "This guide is in English. You can ask the assistant in {0} in your own language.": "Это руководство написано на английском языке. Вы можете задать вопрос ассистенту в {0} на своём языке."
 }

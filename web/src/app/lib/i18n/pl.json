@@ -7576,5 +7576,6 @@
   "The target MCP tool returned an error. Check the server logs for details.": "Docelowe narzędzie MCP zwróciło błąd. Szczegóły znajdziesz w dziennikach serwera.",
   "Env gate (save to check)": "Bramka zmiennych (zapisz, aby sprawdzić)",
   "approval alert preferences unavailable": "preferencje alertów zatwierdzeń niedostępne",
-  "approval alert settings unavailable": "ustawienia alertów zatwierdzeń niedostępne"
+  "approval alert settings unavailable": "ustawienia alertów zatwierdzeń niedostępne",
+  "This guide is in English. You can ask the assistant in {0} in your own language.": "Ten przewodnik jest dostępny w języku angielskim. Możesz zadawać pytania asystentowi w {0} w swoim języku."
 }

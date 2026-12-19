@@ -31,14 +31,22 @@ func TestUserGuidesAreInSync(t *testing.T) {
 		webDir   = "web/src/app/help/guides"
 	)
 
-	// Walk locale directories as well as English. A localized web-only guide is
-	// just as much a fork as an English one the assistant cannot read.
+	// The user guides are canonical English only (see AGENTS.md and
+	// docs/USER-GUIDES.md): UI chrome is localized in all 18 languages, while
+	// the long-form guides live once in English so they cannot fork or drift
+	// across partial locale subsets, and the assistant answers in the user's
+	// language from the canonical English source. Reject any nested locale
+	// directory in either tree.
 	guides := guideMarkdownFiles(t, filepath.Join(root, skillDir))
 	if len(guides) == 0 {
 		t.Fatalf("no guide Markdown found under %s — did the fleet-guide skill move?", skillDir)
 	}
 
 	for _, name := range guides {
+		if strings.ContainsRune(filepath.ToSlash(name), '/') {
+			t.Errorf("%s/%s is in a subdirectory; user guides are canonical English only (no per-locale forks — see AGENTS.md and docs/USER-GUIDES.md)", skillDir, name)
+			continue
+		}
 		want := readFile(t, root, filepath.Join(skillDir, name))
 		got, err := os.ReadFile(filepath.Join(root, webDir, name))
 		if err != nil {
@@ -59,6 +67,10 @@ func TestUserGuidesAreInSync(t *testing.T) {
 		known[name] = true
 	}
 	for _, name := range webGuides {
+		if strings.ContainsRune(filepath.ToSlash(name), '/') {
+			t.Errorf("%s/%s is in a subdirectory; user guides are canonical English only (no per-locale forks — see AGENTS.md and docs/USER-GUIDES.md)", webDir, name)
+			continue
+		}
 		if !known[name] {
 			t.Errorf("%s/%s has no counterpart in %s — a guide the app shows but the assistant cannot read; add it to the skill",
 				webDir, name, skillDir)
@@ -73,7 +85,15 @@ func guideMarkdownFiles(t *testing.T, dir string) []string {
 		if err != nil {
 			return err
 		}
-		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".md") || entry.Name() == "SKILL.md" {
+		if entry.IsDir() {
+			if path != dir {
+				rel, _ := filepath.Rel(dir, path)
+				t.Errorf("%s/%s is a subdirectory; user guides are canonical English only (no per-locale forks — see AGENTS.md and docs/USER-GUIDES.md)", dir, rel)
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(entry.Name(), ".md") || entry.Name() == "SKILL.md" {
 			return nil
 		}
 		rel, err := filepath.Rel(dir, path)

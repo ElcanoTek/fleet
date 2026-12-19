@@ -55,3 +55,33 @@ test("an unknown guide slug 404s", async ({ page, context }) => {
   const response = await page.goto("/help/not-a-guide");
   expect(response?.status()).toBe(404);
 });
+
+// User guides are canonical English only: English omits the language notice,
+// while non-English locales keep localized /help chrome, show a localized
+// notice linking to Chat, and isolate the English guide body as lang="en" dir="ltr"
+// so RTL languages (ar/he) render the English prose and code cleanly.
+test("non-English and RTL locales show the English-guide notice and isolate LTR prose", async ({
+  page,
+  context,
+}) => {
+  await loginViaCookie(context);
+  await mockChatBoot(page);
+
+  await page.goto("/help/chat?lang=en");
+  await expect(page.getByTestId("guide-prose")).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByTestId("guide-english-notice")).toHaveCount(0);
+
+  await page.goto("/help/chat?lang=es");
+  await expect(page.locator("html")).toHaveAttribute("lang", "es");
+  const esNotice = page.getByTestId("guide-english-notice");
+  await expect(esNotice).toBeVisible({ timeout: 15_000 });
+  await expect(esNotice.getByRole("link", { name: "Chat" })).toHaveAttribute("href", "/chat");
+
+  await page.goto("/help/chat?lang=ar");
+  await expect(page.locator("html")).toHaveAttribute("lang", "ar");
+  await expect(page.locator("html")).toHaveAttribute("dir", "rtl");
+  await expect(page.getByTestId("guide-english-notice")).toBeVisible({ timeout: 15_000 });
+  const prose = page.getByTestId("guide-prose");
+  await expect(prose).toHaveAttribute("lang", "en");
+  await expect(prose).toHaveAttribute("dir", "ltr");
+});

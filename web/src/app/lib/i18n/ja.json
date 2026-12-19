@@ -7576,5 +7576,6 @@
   "The target MCP tool returned an error. Check the server logs for details.": "対象の MCP ツールがエラーを返しました。詳細はサーバーログを確認してください。",
   "Env gate (save to check)": "環境変数ゲート（保存して確認）",
   "approval alert preferences unavailable": "承認アラートの個人設定は利用できません",
-  "approval alert settings unavailable": "承認アラートの設定は利用できません"
+  "approval alert settings unavailable": "承認アラートの設定は利用できません",
+  "This guide is in English. You can ask the assistant in {0} in your own language.": "このガイドは英語で書かれています。{0} でアシスタントにご自身の言語で質問することもできます。"
 }

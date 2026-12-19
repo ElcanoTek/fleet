@@ -2,22 +2,18 @@ import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 
 import { describe, expect, it } from "vitest";
-import { LANGUAGES } from "@/app/lib/i18n";
 import { GUIDES, readGuide } from "./guideContent";
 import { extractHeadings } from "./headings";
 
 /**
- * Every link to a section of a guide lands on a section, in every language.
+ * Every link to a section of a guide lands on a section.
  *
  * Product pages point people at a guide's section ("How patrols work" on the
  * Launchpad is /help/chat#in-chat-patrols-and-timers), and so can the client
  * bundle's content and the server. A heading renamed in the guide turns such
  * a link into one that opens the guide at its top, which nobody notices until
- * a reader follows it. The anchors are the English headings' in every
- * language (headings.ts), so a section that exists in English exists in all
- * three only while the translations keep its place; this checks the ids each
- * language actually renders. (A guide's own "[x](#anchor)" links are checked
- * in headings.test.ts.)
+ * a reader follows it. (A guide's own "[x](#anchor)" links are checked in
+ * headings.test.ts.)
  */
 
 const REPO = join(import.meta.dirname ?? __dirname, "..", "..", "..", "..");
@@ -96,17 +92,15 @@ describe("links to a guide's section", () => {
     ]);
   });
 
-  for (const { value: language } of LANGUAGES) {
-    it(`name a section the guide has in ${language}`, () => {
-      const broken = links
-        .filter(({ guide, anchor }) => {
-          const found = GUIDES.find((g) => g.slug === guide);
-          if (!found) return true;
-          const ids = extractHeadings(readGuide(found, language), readGuide(found, "en")).map((h) => h.id);
-          return !ids.includes(anchor);
-        })
-        .map(({ file, guide, anchor }) => `${file}: /help${guide ? `/${guide}` : ""}#${anchor}`);
-      expect(broken).toEqual([]);
-    });
-  }
+  it("name a section the guide has", () => {
+    const broken = links
+      .filter(({ guide, anchor }) => {
+        const found = GUIDES.find((g) => g.slug === guide);
+        if (!found) return true;
+        const ids = extractHeadings(readGuide(found)).map((h) => h.id);
+        return !ids.includes(anchor);
+      })
+      .map(({ file, guide, anchor }) => `${file}: /help${guide ? `/${guide}` : ""}#${anchor}`);
+    expect(broken).toEqual([]);
+  });
 });

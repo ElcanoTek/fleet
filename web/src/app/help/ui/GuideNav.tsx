@@ -74,15 +74,19 @@ export function GuideNav({
           <span className="px-[0.6rem] pb-1 text-[0.62rem] uppercase tracking-[0.1em] text-[var(--color-text-muted)]">
             {tr("On this page")}
           </span>
-          {sections.map((heading) => (
-            <a
-              key={heading.id}
-              href={`#${heading.id}`}
-              className="rounded-[var(--radius-md)] px-[0.6rem] py-[0.28rem] text-[0.76rem] leading-[1.35] text-[var(--color-text-muted)] no-underline transition hover:bg-[var(--rail-hover)] hover:text-[var(--color-text-primary)] focus-visible:outline-none focus-visible:shadow-[var(--focus-ring)]"
-            >
-              {heading.text}
-            </a>
-          ))}
+          {/* Guide headings are canonical English; isolate LTR so RTL pages (ar/he)
+              do not reverse leading section numbers like "4. Run states". */}
+          <div className="grid gap-[0.1rem]" lang="en" dir="ltr">
+            {sections.map((heading) => (
+              <a
+                key={heading.id}
+                href={`#${heading.id}`}
+                className="rounded-[var(--radius-md)] px-[0.6rem] py-[0.28rem] text-[0.76rem] leading-[1.35] text-[var(--color-text-muted)] no-underline transition hover:bg-[var(--rail-hover)] hover:text-[var(--color-text-primary)] focus-visible:outline-none focus-visible:shadow-[var(--focus-ring)]"
+              >
+                {heading.text}
+              </a>
+            ))}
+          </div>
         </div>
       ) : null}
     </nav>

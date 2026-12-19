@@ -7576,5 +7576,6 @@
   "The target MCP tool returned an error. Check the server logs for details.": "目标 MCP 工具返回了错误。请查看服务器日志了解详情。",
   "Env gate (save to check)": "环境变量门控（保存以检查）",
   "approval alert preferences unavailable": "审批提醒偏好设置不可用",
-  "approval alert settings unavailable": "审批提醒设置不可用"
+  "approval alert settings unavailable": "审批提醒设置不可用",
+  "This guide is in English. You can ask the assistant in {0} in your own language.": "本指南为英文版。你可以在 {0} 中用自己的语言向助手提问。"
 }

@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen } from "@testing-library/react";
-import { LANGUAGES } from "@/app/lib/i18n";
 import { GUIDES, readGuide } from "../guideContent";
 import { extractHeadings } from "../headings";
 import { GuideMarkdown } from "./GuideMarkdown";
@@ -16,11 +15,11 @@ describe("GuideMarkdown", () => {
     expect(screen.getByRole("heading", { name: "4. Run states" }).id).toBe("4-run-states");
   });
 
-  it("uses canonical anchors for translated headings and contents links", () => {
-    render(<GuideMarkdown content={"## 4. Estados de ejecución\n\n[Estados](#4-run-states)\n"}
-      headings={[{ id: "4-run-states", text: "4. Estados de ejecución", depth: 2 }]} />);
-    expect(screen.getByRole("heading", { name: "4. Estados de ejecución" }).id).toBe("4-run-states");
-    expect(screen.getByRole("link", { name: "Estados" }).getAttribute("href")).toBe("#4-run-states");
+  it("isolates canonical English guide prose as lang=en dir=ltr for RTL pages", () => {
+    render(<GuideMarkdown content={"## 4. Run states\n\ntext\n"} />);
+    const prose = screen.getByTestId("guide-prose");
+    expect(prose.getAttribute("lang")).toBe("en");
+    expect(prose.getAttribute("dir")).toBe("ltr");
   });
 
   it("keeps rendered nodes across re-renders (hoisted component overrides)", () => {
@@ -54,24 +53,17 @@ describe("GuideMarkdown", () => {
   });
 });
 
-// A link to a section names the English heading's anchor in every language
-// (headings.ts). The page renders it only if each translated heading finds
-// its anchor by its text as written (a heading with formatting in it would
-// not), so the ids are checked as rendered, not only as extracted.
+// Every heading rendered by GuideMarkdown must carry the same id that
+// extractHeadings() computes, and tabindex=-1 so hash navigation focuses it.
 describe("the shipped guides, rendered", () => {
-  for (const { value: language } of LANGUAGES) {
-    it.each(GUIDES)(`$slug in ${language} gives every heading its English anchor, and the focus`, (guide) => {
-      const english = readGuide(guide, "en");
-      const content = readGuide(guide, language);
-      const { container } = render(
-        <GuideMarkdown content={content} headings={extractHeadings(content, english)} />,
-      );
-      const rendered = [...container.querySelectorAll<HTMLElement>("h2, h3")];
-      expect(rendered.map((h) => h.id)).toEqual(extractHeadings(english).map((h) => h.id));
-      // A followed link focuses its heading (useSectionFromHash), out of the Tab order.
-      expect(rendered.filter((h) => h.getAttribute("tabindex") !== "-1")).toEqual([]);
-    });
-  }
+  it.each(GUIDES)("$slug gives every heading its extracted anchor, and the focus", (guide) => {
+    const content = readGuide(guide);
+    const { container } = render(<GuideMarkdown content={content} />);
+    const rendered = [...container.querySelectorAll<HTMLElement>("h2, h3")];
+    expect(rendered.map((h) => h.id)).toEqual(extractHeadings(content).map((h) => h.id));
+    // A followed link focuses its heading (useSectionFromHash), out of the Tab order.
+    expect(rendered.filter((h) => h.getAttribute("tabindex") !== "-1")).toEqual([]);
+  });
 });
 
 describe("GuideNav", () => {
@@ -88,7 +80,7 @@ describe("GuideNav", () => {
     ).toBeNull();
   });
 
-  it("lists the open guide's sections, but not its subsections", () => {
+  it("lists the open guide's sections in an LTR English container, without subsections", () => {
     render(
       <GuideNav
         guides={guides}
@@ -98,7 +90,9 @@ describe("GuideNav", () => {
         ]}
       />,
     );
-    expect(screen.getByRole("link", { name: "One" }).getAttribute("href")).toBe("#one");
+    const sectionLink = screen.getByRole("link", { name: "One" });
+    expect(sectionLink.getAttribute("href")).toBe("#one");
+    expect(sectionLink.closest("[lang='en'][dir='ltr']")).toBeTruthy();
     expect(screen.queryByRole("link", { name: "Deep" })).toBeNull();
   });
 });

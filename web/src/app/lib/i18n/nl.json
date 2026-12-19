@@ -7576,5 +7576,6 @@
   "The target MCP tool returned an error. Check the server logs for details.": "De doel-MCP-tool heeft een fout geretourneerd. Controleer de serverlogs voor details.",
   "Env gate (save to check)": "Omgevingsvoorwaarde (sla op om te controleren)",
   "approval alert preferences unavailable": "voorkeuren voor goedkeuringsmeldingen niet beschikbaar",
-  "approval alert settings unavailable": "instellingen voor goedkeuringsmeldingen niet beschikbaar"
+  "approval alert settings unavailable": "instellingen voor goedkeuringsmeldingen niet beschikbaar",
+  "This guide is in English. You can ask the assistant in {0} in your own language.": "Deze handleiding is in het Engels. Je kunt de assistent in {0} in je eigen taal vragen stellen."
 }

@@ -7576,5 +7576,6 @@
   "The target MCP tool returned an error. Check the server logs for details.": "כלי ה-MCP היעד החזיר שגיאה. בדוק את יומני השרת לפרטים.",
   "Env gate (save to check)": "שער סביבה (שמור כדי לבדוק)",
   "approval alert preferences unavailable": "העדפות התראות האישור אינן זמינות",
-  "approval alert settings unavailable": "הגדרות התראות האישור אינן זמינות"
+  "approval alert settings unavailable": "הגדרות התראות האישור אינן זמינות",
+  "This guide is in English. You can ask the assistant in {0} in your own language.": "מדריך זה כתוב באנגלית. אפשר לשאול את העוזר ב-{0} בשפה שלכם."
 }

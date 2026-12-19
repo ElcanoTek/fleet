@@ -17,9 +17,12 @@ import { mockChatBoot } from "./_mocks";
 
 const ANCHOR = "in-chat-patrols-and-timers";
 
+// The guides are canonical English across all 18 interface languages while the
+// /help chrome and Launchpad UI stay localized, so the same section anchor
+// works in every language.
 const LANGUAGES = [
   { code: "en", heading: "In-chat patrols and timers", link: "How patrols work" },
-  { code: "es", heading: "Patrullas y temporizadores dentro del chat", link: "Cómo funcionan las patrullas" },
+  { code: "es", heading: "In-chat patrols and timers", link: "Cómo funcionan las patrullas" },
 ] as const;
 
 // The shell's reads, on the context, so the tab the Launchpad opens gets them

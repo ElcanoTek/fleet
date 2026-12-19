@@ -7576,5 +7576,6 @@
   "The target MCP tool returned an error. Check the server logs for details.": "Hedef MCP aracı bir hata döndürdü. Ayrıntılar için sunucu günlüklerini kontrol edin.",
   "Env gate (save to check)": "Ortam kapısı (kontrol etmek için kaydedin)",
   "approval alert preferences unavailable": "onay uyarısı tercihleri kullanılamıyor",
-  "approval alert settings unavailable": "onay uyarısı ayarları kullanılamıyor"
+  "approval alert settings unavailable": "onay uyarısı ayarları kullanılamıyor",
+  "This guide is in English. You can ask the assistant in {0} in your own language.": "Bu kılavuz İngilizcedir. {0} içinde asistana kendi dilinizde soru sorabilirsiniz."
 }

@@ -1,13 +1,12 @@
-import { getLanguage, t as tr, type Language } from "@/app/lib/i18n";
+import { t as tr } from "@/app/lib/i18n";
 // The guide Markdown is bundled at build time (Vite `?raw` imports). The copies
 // under ./guides are kept in sync with the fleet-guide skill's by
 // `make sync-guides`, and scripts/check_guides_sync_test.go fails on drift.
+// User guides are canonical English only (see AGENTS.md and docs/USER-GUIDES.md):
+// the /help chrome is localized in all 18 interface languages, while the guides
+// themselves stay a single English source of truth.
 import chatGuide from "./guides/chat.md?raw";
 import operationsCenterGuide from "./guides/operations-center.md?raw";
-import chatGuideEs from "./guides/es/chat.md?raw";
-import operationsCenterGuideEs from "./guides/es/operations-center.md?raw";
-import chatGuidePt from "./guides/pt/chat.md?raw";
-import operationsCenterGuidePt from "./guides/pt/operations-center.md?raw";
 
 /** A guide as the /help surface presents it. */
 export type Guide = {
@@ -44,23 +43,16 @@ export function findGuide(slug: string): Guide | undefined {
   return GUIDES.find((g) => g.slug === slug);
 }
 
-const CONTENT: Partial<Record<Language, Record<string, string>>> = {
-  en: { "chat.md": chatGuide, "operations-center.md": operationsCenterGuide },
-  es: { "chat.md": chatGuideEs, "operations-center.md": operationsCenterGuideEs },
-  pt: { "chat.md": chatGuidePt, "operations-center.md": operationsCenterGuidePt },
+const CONTENT: Record<string, string> = {
+  "chat.md": chatGuide,
+  "operations-center.md": operationsCenterGuide,
 };
 
-/** Languages that ship their own guide Markdown (others intentionally fall back to English). */
-export const GUIDE_LANGUAGES = Object.keys(CONTENT) as Language[];
-
-export function hasTranslatedGuide(language: Language): boolean {
-  return language !== "en" && language in CONTENT;
-}
-
 /**
- * One guide's Markdown. The filename comes from the GUIDES table above — never
- * from the request — so a bad URL segment is a not-found from findGuide.
+ * One guide's canonical English Markdown. The filename comes from the GUIDES
+ * table above — never from the request — so a bad URL segment is a not-found
+ * from findGuide.
  */
-export function readGuide(guide: Guide, language: Language = getLanguage()): string {
-  return CONTENT[language]?.[guide.file] ?? CONTENT.en?.[guide.file] ?? "";
+export function readGuide(guide: Guide): string {
+  return CONTENT[guide.file] ?? "";
 }

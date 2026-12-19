@@ -44,12 +44,15 @@ func TestBuiltinSkillFleetGuideReferencesResolve(t *testing.T) {
 		}
 	}
 
-	for _, locale := range []string{"es", "pt"} {
-		for _, name := range []string{"chat.md", "operations-center.md"} {
-			ref := "skills/fleet-guide/" + locale + "/" + name
-			if !strings.Contains(body, ref) {
-				t.Errorf("SKILL.md does not direct users to localized guide %s", ref)
-			}
+	// The guides are canonical English only; SKILL.md must tell the assistant
+	// to answer in the user's language while preserving exact technical identifiers.
+	for _, needle := range []string{
+		"skills/fleet-guide/chat.md",
+		"skills/fleet-guide/operations-center.md",
+		"user's language",
+	} {
+		if !strings.Contains(body, needle) {
+			t.Errorf("SKILL.md does not mention %q", needle)
 		}
 	}
 

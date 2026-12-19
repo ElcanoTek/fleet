@@ -7576,5 +7576,6 @@
   "The target MCP tool returned an error. Check the server logs for details.": "أرجعت أداة MCP المستهدفة خطأً. تحقّق من سجلات الخادم لمعرفة التفاصيل.",
   "Env gate (save to check)": "بوابة البيئة (احفظ للتحقق)",
   "approval alert preferences unavailable": "تفضيلات تنبيهات الموافقة غير متاحة",
-  "approval alert settings unavailable": "إعدادات تنبيهات الموافقة غير متاحة"
+  "approval alert settings unavailable": "إعدادات تنبيهات الموافقة غير متاحة",
+  "This guide is in English. You can ask the assistant in {0} in your own language.": "هذا الدليل باللغة الإنجليزية. يمكنك سؤال المساعد في {0} بلغتك."
 }
