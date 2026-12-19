@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ElcanoTek/fleet/internal/agentcore"
 	"github.com/ElcanoTek/fleet/internal/store"
 )
 
@@ -47,15 +48,16 @@ func TestChatSetModel_DryRunAndApply(t *testing.T) {
 		updated: 2,
 	}
 
+	targetModel := agentcore.DefaultCoreModel
 	var outBuf, errBuf bytes.Buffer
-	code := runChatSetModel(context.Background(), st, &outBuf, &errBuf, "google/gemini-4-hydrogen", "", true, false)
+	code := runChatSetModel(context.Background(), st, &outBuf, &errBuf, targetModel, "", true, false)
 	if code != 0 {
 		t.Fatalf("dry-run code = %d, want 0 (stderr=%s)", code, errBuf.String())
 	}
-	if !strings.Contains(outBuf.String(), "conv-1\talice@example.com\tmodel anthropic/claude-opus-5.5 → google/gemini-4-hydrogen") {
+	if !strings.Contains(outBuf.String(), "conv-1\talice@example.com\tmodel anthropic/claude-opus-5.5 → "+targetModel) {
 		t.Errorf("dry-run stdout missing conv-1 line: %s", outBuf.String())
 	}
-	if !strings.Contains(outBuf.String(), "conv-2\tbob@example.com\tmodel <none> → google/gemini-4-hydrogen") {
+	if !strings.Contains(outBuf.String(), "conv-2\tbob@example.com\tmodel <none> → "+targetModel) {
 		t.Errorf("dry-run stdout missing conv-2 line: %s", outBuf.String())
 	}
 	if !strings.Contains(errBuf.String(), "dry-run: 2 conversations would be re-assigned") {
@@ -67,12 +69,12 @@ func TestChatSetModel_DryRunAndApply(t *testing.T) {
 
 	outBuf.Reset()
 	errBuf.Reset()
-	code = runChatSetModel(context.Background(), st, &outBuf, &errBuf, "google/gemini-4-hydrogen", "anthropic/claude-opus-5.5", false, true)
+	code = runChatSetModel(context.Background(), st, &outBuf, &errBuf, targetModel, "anthropic/claude-opus-5.5", false, true)
 	if code != 0 {
 		t.Fatalf("apply code = %d, want 0 (stderr=%s)", code, errBuf.String())
 	}
-	if st.lastModel != "google/gemini-4-hydrogen" || st.lastFrom != "anthropic/claude-opus-5.5" {
-		t.Errorf("store call = (%q, %q), want (google/gemini-4-hydrogen, anthropic/claude-opus-5.5)", st.lastModel, st.lastFrom)
+	if st.lastModel != targetModel || st.lastFrom != "anthropic/claude-opus-5.5" {
+		t.Errorf("store call = (%q, %q), want (%s, anthropic/claude-opus-5.5)", st.lastModel, st.lastFrom, targetModel)
 	}
 	if !strings.Contains(errBuf.String(), "re-assigned model on 2 conversations") {
 		t.Errorf("apply stderr = %s", errBuf.String())

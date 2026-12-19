@@ -109,7 +109,11 @@ func TestCloneDroppedAtCleanup(t *testing.T) {
 			t.Fatal(err)
 		}
 	})
-	defer func() { _ = leaked.Close() }()
+	defer func() {
+		if leaked != nil {
+			_ = leaked.Close()
+		}
+	}()
 	if exists(t, name) {
 		t.Errorf("%s still exists after its test ended", name)
 	}

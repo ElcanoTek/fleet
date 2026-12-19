@@ -63,11 +63,11 @@ import (
 // the nightly canary's job (fullLiveCacheModels), where a provider's bad
 // hour costs a red canary, not every open pull request.
 var defaultLiveCacheModels = []string{
-	DefaultCoreModel, // google/gemini-4-hydrogen (Google implicit prefix cache, default frontier tier)
+	DefaultCoreModel, // google/gemini-helium (Google implicit prefix cache, default frontier tier)
 }
 
 var fullLiveCacheModels = []string{
-	DefaultCoreModel,             // google/gemini-4-hydrogen (Google implicit prefix cache, default frontier tier)
+	DefaultCoreModel,             // google/gemini-helium (Google implicit prefix cache, default frontier tier)
 	"anthropic/claude-haiku-5.5", // Anthropic fast tier (explicit rolling 4-breakpoint cache)
 	"google/gemini-3.8-flash",    // Google Gemini explicit stable-prefix + implicit cache
 	DefaultMaxModel,              // google/gemini-4-neon (Google implicit prefix cache, advanced/fallback frontier tier)
@@ -776,6 +776,12 @@ func TestPromptCacheLiveHits(t *testing.T) {
 		wantErr   bool
 	}{
 		{
+			name:    "implicit-only helium 4/6 hits (2 cold-replica misses) passes",
+			slug:    "google/gemini-helium",
+			records: makeRecords(1, 0, 8000, 0, 8500, 9000, 0, 9500),
+			wantErr: false,
+		},
+		{
 			name:    "implicit-only 4/6 hits (2 cold-replica misses) passes",
 			slug:    "google/gemini-4-neon",
 			records: makeRecords(1, 0, 8000, 0, 8500, 9000, 0, 9500),
@@ -846,9 +852,11 @@ func TestPromptCacheLiveHits(t *testing.T) {
 }
 
 // liveImplicitOnly lists models that take fleet's stable-prefix breakpoint but
-// have no explicit cache upstream (cache.go: Gemini 4 Hydrogen / Neon / Argon use
-// Google Vertex implicit prefix caching); see their use in TestPromptCacheLive.
+// have no explicit cache upstream (cache.go: Gemini Helium and Gemini 4
+// Hydrogen / Neon / Argon use Google Vertex implicit prefix caching); see
+// their use in TestPromptCacheLive.
 var liveImplicitOnly = map[string]bool{
+	"google/gemini-helium":     true,
 	"google/gemini-4-hydrogen": true,
 	"google/gemini-4-neon":     true,
 	"google/gemini-4-argon":    true,

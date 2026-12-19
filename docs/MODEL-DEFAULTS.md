@@ -1,6 +1,6 @@
-# Model defaults: Gemini 4 Hydrogen as primary default, Gemini 4 Neon as advanced/fallback frontier tier
+# Model defaults: Gemini Helium as primary default, Gemini 4 Neon as advanced/fallback frontier tier
 
-**Status:** shipped 2026-11-30 (previous swaps 2026-11-13, 2026-11-09, 2026-10-28, 2026-10-15, 2026-10-14, 2026-09-22 and 2026-09-21, recorded below). Design
+**Status:** shipped 2026-12-19 (previous swaps 2026-11-30, 2026-11-13, 2026-11-09, 2026-10-28, 2026-10-15, 2026-10-14, 2026-09-22 and 2026-09-21, recorded below). Design
 note for the default-model swaps, operator rollout across existing chats and tasks, and the checklist for the next one.
 
 ## Changing the defaults (checklist)
@@ -55,14 +55,14 @@ Conversations and scheduled/recurring tasks persist their chosen `model` (and `f
   # 2. Upgrade primary + fallback everywhere in one command (persists workspace_settings,
   #    refreshes the running server's live model tiers, updates all chats +
   #    upcoming/recurring tasks, and posts the upgrade notice in active chats):
-  fleet model set --model google/gemini-4-hydrogen --fallback-model google/gemini-4-neon --yes --json
+  fleet model set --model google/gemini-helium --fallback-model google/gemini-4-neon --yes --json
 
   # 3. Set DIFFERENT models for live chats vs scheduled/recurring tasks when needed:
-  fleet model set --chat-model google/gemini-4-hydrogen --task-model anthropic/claude-sonnet-4-6 --fallback-model google/gemini-4-neon --yes
+  fleet model set --chat-model google/gemini-helium --task-model anthropic/claude-sonnet-4-6 --fallback-model google/gemini-4-neon --yes
 
   # 4. Target ONLY live chats (or ONLY recurring tasks), or skip chat banners (--notify=false):
-  fleet model set --chat-model google/gemini-4-hydrogen --tasks=false --notify=false --yes
-  fleet model set --task-model google/gemini-4-hydrogen --chats=false --recurring-only --yes
+  fleet model set --chat-model google/gemini-helium --tasks=false --notify=false --yes
+  fleet model set --task-model google/gemini-helium --chats=false --recurring-only --yes
 
   # 5. Sync existing chats + tasks to the box's effective tiers after 'fleet update --yes':
   fleet model rollout --dry-run
@@ -79,6 +79,19 @@ Conversations and scheduled/recurring tasks persist their chosen `model` (and `f
   fleet model rollout --fallback-model google/gemini-4-neon --yes
   ```
   If a recurring cron task happens to be mid-run (`leased`, `running`, or `paused`) during a rollout, its historical run record keeps the model it actually executed on, while a durable per-occurrence override is committed in PostgreSQL inside the rollout transaction so its next spawned `scheduled` occurrence automatically inherits the upgraded primary/fallback model across restarts — without overriding any subsequent operator edits to scheduled tasks.
+
+## 2026-12-19: Gemini Helium as primary default tier
+
+| Slot | Before | After |
+|---|---|---|
+| `DefaultCoreModel` (chat default, pre-filled `task_model` tier, and auxiliary calls) | `google/gemini-4-hydrogen` | `google/gemini-helium` |
+| `DefaultFallbackModel` / `DefaultMaxModel` (advanced/fallback frontier model for in-chat patrols, Operations Center task form pre-fill, and `suggest_advanced_model`) | `google/gemini-4-neon` | unchanged (`google/gemini-4-neon`) |
+
+- **Why: Gemini Helium upgrades our primary default frontier model at the same pricing tier as Hydrogen (`$1.50/M` in, `$7.50/M` out, `$0.075/M` cache reads — a 95% cache discount), with a 1,048,576-token context window (up to 65,536 output tokens) and a 32,768 minimum output floor (`gemini-helium` added to `internal/outputfloor`).**
+- **Endpoints & live prompt caching verified (2026-12-19):**
+  - OpenRouter serves `google/gemini-helium` across 5 first-party Google endpoints (`Google` ×2: `google-vertex/global`, `google-vertex/global/priority`; `Google AI Studio` ×3: `google-ai-studio`, `google-ai-studio/flex`, `google-ai-studio/priority`), all reporting `quantization: "unknown"` and pinned in `officialPoolSlugs` (`Order=["Google"], Only=["Google", "Google AI Studio"], AllowFallbacks=true`).
+  - Live `TestPromptCacheLive` verification against `google/gemini-helium` passed with **6/6 warm requests hitting cache (`73.9%` warm hit rate across turns, `84,206 / 113,984` tokens, peaking at `90.4%` on Turn 3 — `21,180 / 23,430` tokens; 0 cache writes, confirming Google Vertex implicit prefix caching)**.
+- Gemini 4 Hydrogen keeps its `officialPoolSlugs` entry, `modelContextWindows` row (`1,048,576`), `knownModelDisplayLabels` / `KNOWN_LABELS` display name, and `gemini-4` output floor so historical conversations, upgrade notices, and admin overrides keep working cleanly.
 
 ## 2026-11-30: Gemini 4 Neon as advanced/fallback frontier tier
 

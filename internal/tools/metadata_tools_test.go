@@ -360,8 +360,10 @@ func TestMetadataTools_UseTheModelsOutputFloor(t *testing.T) {
 			slug    string
 			wantCap int64
 		}{
+			{"google/gemini-helium", 32_768},
 			{"google/gemini-4-hydrogen", 32_768},
 			{"google/gemini-4-neon", 32_768},
+			{"gemini-helium", 32_768},        // native google provider entry
 			{"gemini-4-hydrogen", 32_768},    // native google provider entry
 			{"models/gemini-4-neon", 32_768}, // the Gemini API's models/ form
 			{"anthropic/claude-haiku-5.5", tc.tight},
