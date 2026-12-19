@@ -64,15 +64,16 @@ const (
 	// providers, and prompt caches are per-upstream; and an alias slug defeats
 	// the send-side reasoning reconstruction (see isAliasModel).
 	//
-	// Google Gemini 4 Hydrogen (2026-11-13, upgrading from google/gemini-4-argon):
+	// Google Gemini Helium (2026-12-19, upgrading from google/gemini-4-hydrogen):
 	// $1.50/M input, $7.50/M output, $0.075/M cache reads (95% cache discount),
-	// 1,048,576-token context window, 32K minimum output floor, served across
-	// seven first-party Google endpoints on Google Vertex AI ("Google") and
-	// Google AI Studio ("Google AI Studio") with soft-pinned first-party failover.
-	// Users start on our smartest frontier model by default, with Claude Opus 5.5
-	// as the frontier fallback and operator-pinned free/cheaper models
+	// 1,048,576-token context window, 65,536 max output tokens, 32K minimum
+	// output floor, served across five first-party Google endpoints on Google
+	// Vertex AI ("Google") and Google AI Studio ("Google AI Studio") with
+	// soft-pinned first-party failover. Users start on our smartest default
+	// frontier model out of the box, with Gemini 4 Neon as the advanced/fallback
+	// frontier tier and operator-pinned free/cheaper models
 	// (`FLEET_PINNED_MODELS`) for spend optimization.
-	DefaultCoreModel = "google/gemini-4-hydrogen"
+	DefaultCoreModel = "google/gemini-helium"
 	// DefaultFallbackModel is the frontier fallback / advanced model — the second
 	// pinned picker slot, the automatic fallback for scheduled tasks and chat
 	// patrols, and the target of suggest_advanced_model when a turn struggles.
@@ -135,14 +136,15 @@ var modelContextWindows = []struct {
 	// accepts and hard-errors. Cold-start/offline only; a running fleet gets
 	// this from the live OpenRouter catalog.
 	//
-	// Gemini 4 Hydrogen is the primary default tier (DefaultCoreModel, 2026-11-13);
+	// Gemini Helium is the primary default tier (DefaultCoreModel, 2026-12-19);
 	// Gemini 4 Neon is the advanced/fallback frontier tier (DefaultFallbackModel,
-	// 2026-11-30); Gemini 4 Argon keeps its row alongside them so historical/override
-	// selections keep their full 1,048,576-token window.
+	// 2026-11-30); Gemini 4 Hydrogen and Argon keep their rows alongside them so
+	// historical/override selections keep their full 1,048,576-token window.
 	//
 	// 3.7 keeps its row alongside 3.8: the slug stays
 	// selectable (and stays the fallback an admin-configured tier may point
 	// at), and both serve the same 1,048,576 window.
+	{"google/gemini-helium", 1_048_576},
 	{"google/gemini-4-hydrogen", 1_048_576},
 	{"google/gemini-4-neon", 1_048_576},
 	{"google/gemini-4-argon", 1_048_576},
@@ -414,6 +416,7 @@ func recordObservedContextWindow(ctx context.Context, key observedContextKey, to
 // slugs to their human-readable OpenRouter display labels for upgrade notices
 // and operator CLI/UI summaries. Unknown slugs fall back to the raw slug.
 var knownModelDisplayLabels = map[string]string{
+	"google/gemini-helium":              "Google: Gemini Helium",
 	"google/gemini-4-hydrogen":          "Google: Gemini 4 Hydrogen",
 	"google/gemini-4-neon":              "Google: Gemini 4 Neon",
 	"google/gemini-4-argon":             "Google: Gemini 4 Argon",

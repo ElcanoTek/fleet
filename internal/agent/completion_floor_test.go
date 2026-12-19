@@ -46,12 +46,14 @@ func (m *thinkingModel) record(call fantasy.Call) bool {
 	return !isGemini4ID(m.slug) || capTokens >= gemini4Floor
 }
 
-// isGemini4ID reports whether id names a Gemini 4 model on any route: the
-// OpenRouter slug (google/gemini-4-hydrogen) or a native Gemini API id
-// (gemini-4-hydrogen, models/gemini-4-hydrogen).
+// isGemini4ID reports whether id names a Gemini Helium or Gemini 4 model on
+// any route: the OpenRouter slug (google/gemini-helium, google/gemini-4-hydrogen)
+// or a native Gemini API id (gemini-helium, models/gemini-helium,
+// gemini-4-hydrogen, models/gemini-4-hydrogen).
 func isGemini4ID(id string) bool {
 	id = strings.ToLower(id)
-	return strings.HasPrefix(id[strings.LastIndex(id, "/")+1:], "gemini-4")
+	name := id[strings.LastIndex(id, "/")+1:]
+	return strings.HasPrefix(name, "gemini-helium") || strings.HasPrefix(name, "gemini-4")
 }
 
 func (m *thinkingModel) onlyCap(t *testing.T) int64 {
@@ -125,6 +127,7 @@ func TestCompactionSummarizers_UseTheModelsOutputFloor(t *testing.T) {
 			}{
 				{agentcore.DefaultCoreModel, gemini4Floor},
 				{agentcore.DefaultFallbackModel, gemini4Floor},
+				{"gemini-helium", gemini4Floor},        // native google provider entry
 				{"gemini-4-hydrogen", gemini4Floor},    // native google provider entry
 				{"models/gemini-4-neon", gemini4Floor}, // the Gemini API's models/ form
 				{"anthropic/claude-opus-5.5", 4096},
@@ -158,6 +161,7 @@ func TestForcedFinalSummary_UsesTheModelsOutputFloor(t *testing.T) {
 	}{
 		{agentcore.DefaultCoreModel, gemini4Floor},
 		{agentcore.DefaultFallbackModel, gemini4Floor},
+		{"gemini-helium", gemini4Floor},
 		{"gemini-4-hydrogen", gemini4Floor},
 		{"anthropic/claude-opus-5.5", agentcore.DefaultMaxCompletionTokens},
 	} {

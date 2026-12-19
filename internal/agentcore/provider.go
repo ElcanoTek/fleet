@@ -342,8 +342,9 @@ type familyPin struct {
 }
 
 var canonicalUpstream = []familyPin{
-	// The default frontier tier (DefaultCoreModel, Gemini 4 Hydrogen; previously
-	// Gemini 4 Argon) lives here.
+	// The default frontier tier (DefaultCoreModel, Gemini Helium; previously
+	// Gemini 4 Hydrogen and Gemini 4 Argon) and advanced/fallback tier
+	// (DefaultFallbackModel, Gemini 4 Neon) live here.
 	// OpenRouter serves Gemini from two first-party Google upstreams — "Google"
 	// (Vertex AI) and "Google AI Studio". A soft pin prefers "Google" (Vertex AI)
 	// for implicit prompt-cache locality while allowing seamless failover onto
@@ -414,6 +415,17 @@ type officialPoolAllowlist struct {
 // Every name below must be OpenRouter's own routing name for the endpoint —
 // a misspelling narrows the pool to nothing.
 var officialPoolSlugs = map[string]officialPoolAllowlist{
+	// 2026-12-19: Google ×2 (google-vertex/global, google-vertex/global/priority),
+	// Google AI Studio ×3 (google-ai-studio, google-ai-studio/flex,
+	// google-ai-studio/priority) — five first-party Google endpoints, every
+	// quantization "unknown". DefaultCoreModel.
+	"google/gemini-helium": {
+		checked: "2026-12-19",
+		providers: []string{
+			upstreamProviderGoogle,
+			upstreamProviderGoogleAIStudio,
+		},
+	},
 	// 2026-11-30: Google ×2 (google-vertex/global, google-vertex/global/priority),
 	// Google AI Studio ×3 (google-ai-studio, google-ai-studio/flex,
 	// google-ai-studio/priority) — five first-party Google endpoints, every
@@ -429,7 +441,7 @@ var officialPoolSlugs = map[string]officialPoolAllowlist{
 	// google-vertex/us, google-vertex/global/priority), Google AI Studio ×3
 	// (google-ai-studio, google-ai-studio/flex, google-ai-studio/priority) —
 	// seven first-party Google endpoints, every quantization "unknown".
-	// DefaultCoreModel.
+	// DefaultCoreModel 2026-11-13–2026-12-19.
 	"google/gemini-4-hydrogen": {
 		checked: "2026-11-13",
 		providers: []string{

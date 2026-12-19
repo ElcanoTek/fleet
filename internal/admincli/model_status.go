@@ -32,14 +32,14 @@ Examples (SSH operator / agent workflows):
 
   # Upgrade primary + fallback everywhere (persists workspace_settings, hot-reloads server,
   # updates all chats + recurring/scheduled tasks, and posts upgrade notice in active chats):
-  fleet model set --model google/gemini-4-hydrogen --fallback-model google/gemini-4-neon --yes
+  fleet model set --model google/gemini-helium --fallback-model google/gemini-4-neon --yes
 
   # Set DIFFERENT models for live chats vs scheduled/recurring tasks:
-  fleet model set --chat-model google/gemini-4-hydrogen --task-model anthropic/claude-sonnet-4-6 --yes
+  fleet model set --chat-model google/gemini-helium --task-model anthropic/claude-sonnet-4-6 --yes
 
   # Update ONLY live chats (or ONLY recurring tasks), silently without chat banners:
-  fleet model set --chat-model google/gemini-4-hydrogen --tasks=false --notify=false --yes
-  fleet model set --task-model google/gemini-4-hydrogen --chats=false --recurring-only --yes
+  fleet model set --chat-model google/gemini-helium --tasks=false --notify=false --yes
+  fleet model set --task-model google/gemini-helium --chats=false --recurring-only --yes
 
   # Sync existing chats + tasks to the box's effective tiers (e.g. after fleet update):
   fleet model rollout --yes
