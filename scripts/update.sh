@@ -398,13 +398,23 @@ unit_functional_body() { grep -vE '^[[:space:]]*(#|$)' "$1" 2>/dev/null || true;
 [[ -e "$SRC_DIR/.git" ]] || die "no fleet source checkout at $SRC_DIR (run scripts/bootstrap.sh first)"
 
 # One update at a time: two concurrent runs would race on the checkout, the
-# staging dir and the sandbox image. fd 9 is reopened (not inherited) by the
-# self-update re-exec below, which releases and retakes the same lock.
+# staging dir and the sandbox image. The self-update re-exec below inherits
+# fd 9, and its `exec 9>` here closes that copy and takes the lock again on a
+# fresh one. That retake works only while no other process still holds the
+# lock: flock belongs to the open file, and every child inherits fd 9 (bash
+# cannot mark it close-on-exec). git is the child that outlives us: fetch,
+# merge and pull start `git maintenance run --auto`, which detaches into the
+# background (maintenance.autoDetach, on by default) still holding fd 9. On a
+# box due for repacking, the re-exec then found its own lock taken and died
+# with "another fleet update is running" (sandbox.reklaimfleet.com,
+# 2026-12-18). So every git this script runs, including those in the sourced
+# helpers, closes fd 9 first; maintenance still runs, just without the lock.
 if [[ "$DRY_RUN" != "1" ]] && command -v flock >/dev/null 2>&1; then
   _lock_dir="${FLEET_STATE_DIR:-$SRC_DIR/.fleet-state}"
   mkdir -p "$_lock_dir"
   exec 9>"$_lock_dir/update.lock"
   flock -n 9 || die "another fleet update is running on this box (${_lock_dir}/update.lock) — wait for it to finish"
+  git() { command git "$@" 9>&-; }
 fi
 
 if [[ "$REEXEC" == "1" ]]; then
