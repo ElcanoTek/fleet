@@ -1,6 +1,7 @@
 package agentcore
 
 import (
+	"strings"
 	"testing"
 
 	"charm.land/fantasy/providers/openrouter"
@@ -125,5 +126,44 @@ func TestProviderOptions_LongContextHeaderGating(t *testing.T) {
 		if eb := orExtraBody(t, e, slug); eb != nil && eb["anthropic_beta"] != nil {
 			t.Errorf("anthropic_beta should be absent for active slug %q, got %#v", slug, eb["anthropic_beta"])
 		}
+	}
+}
+
+func TestProviderOptions_OpenRouterSessionID(t *testing.T) {
+	// Neither ID set → session_id omitted.
+	if eb := orExtraBody(t, &engine{}, DefaultCoreModel); eb != nil && eb["session_id"] != nil {
+		t.Fatalf("empty IDs should omit session_id, got %#v", eb["session_id"])
+	}
+
+	// ConversationID produces a deterministic opaque chat-* digest without raw ID leakage.
+	convRaw := "conv-secret-12345"
+	eb1 := orExtraBody(t, &engine{conversationID: convRaw}, DefaultCoreModel)
+	eb2 := orExtraBody(t, &engine{conversationID: convRaw}, DefaultCoreModel)
+	sid1, ok := eb1["session_id"].(string)
+	if !ok || !strings.HasPrefix(sid1, "chat-") || len(sid1) != len("chat-")+32 {
+		t.Fatalf("conversation session_id = %#v, want chat-<32 hex>", eb1["session_id"])
+	}
+	if strings.Contains(sid1, convRaw) {
+		t.Fatalf("session_id %q leaked raw conversation id %q", sid1, convRaw)
+	}
+	if eb2["session_id"] != sid1 {
+		t.Fatalf("session_id not deterministic: %q vs %q", sid1, eb2["session_id"])
+	}
+
+	// TaskID produces a deterministic task-* digest.
+	taskRaw := "task-secret-99999"
+	ebTask := orExtraBody(t, &engine{taskID: taskRaw}, DefaultCoreModel)
+	sidTask, ok := ebTask["session_id"].(string)
+	if !ok || !strings.HasPrefix(sidTask, "task-") || len(sidTask) != len("task-")+32 {
+		t.Fatalf("task session_id = %#v, want task-<32 hex>", ebTask["session_id"])
+	}
+	if strings.Contains(sidTask, taskRaw) {
+		t.Fatalf("session_id %q leaked raw task id %q", sidTask, taskRaw)
+	}
+
+	// ConversationID takes precedence when both are populated.
+	ebBoth := orExtraBody(t, &engine{conversationID: convRaw, taskID: taskRaw}, DefaultCoreModel)
+	if ebBoth["session_id"] != sid1 {
+		t.Fatalf("both IDs set: got %v, want conversation session_id %q", ebBoth["session_id"], sid1)
 	}
 }

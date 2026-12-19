@@ -769,7 +769,9 @@ func TestGoogleReplayedCallCarriesItsSignature(t *testing.T) {
 	replayed := messagesForReplay([]fantasy.Message{
 		fantasy.NewUserMessage("task"),
 		{Role: fantasy.MessageRoleAssistant, Content: []fantasy.MessagePart{
-			fantasy.ReasoningPart{ProviderOptions: fantasy.ProviderOptions{google.Name: &google.ReasoningMetadata{Signature: "sig-1", ToolID: "c1"}}},
+			// fantasy v0.48.5 (#499) stores Google thought signatures base64-encoded
+			// in google.ReasoningMetadata.Signature so arbitrary bytes survive JSON.
+			fantasy.ReasoningPart{ProviderOptions: fantasy.ProviderOptions{google.Name: &google.ReasoningMetadata{Signature: "c2lnLTE=", ToolID: "c1"}}},
 			fantasy.ToolCallPart{ToolCallID: "c1", ToolName: "bash", Input: `{"command":"ls"}`},
 		}},
 		{Role: fantasy.MessageRoleTool, Content: []fantasy.MessagePart{

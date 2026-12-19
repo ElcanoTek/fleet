@@ -74,11 +74,11 @@ const (
 	// names. Keys only: Microsoft Entra ID sign-in is not supported. fantasy
 	// tells a reasoning model by its id alone, and only then sends
 	// max_completion_tokens and no temperature, which those models require: an
-	// id containing "gpt-5" in any case, or starting with o1, o3, o4 or oss or
-	// containing -o1, -o3, -o4 or -oss. So a GPT-5, o-series or gpt-oss
-	// deployment must carry its model in its name (gpt-5-prod, o4-mini), or
-	// Azure rejects every turn on it, and a newer reasoning family outside that
-	// match (GPT-6) is sent max_tokens and a temperature whatever its name.
+	// id containing "gpt-5" or "gpt-6" in any case, or starting with o1, o3,
+	// o4 or oss or containing -o1, -o3, -o4 or -oss (GPT-6 added in fantasy
+	// v0.46.1). So a GPT-5, GPT-6, o-series or gpt-oss deployment must carry
+	// its model in its name (gpt-5-prod, gpt-6-prod, o4-mini), or Azure rejects
+	// every turn on it.
 	ProviderTypeAzure ProviderType = "azure"
 	// ProviderTypeGoogle calls the Gemini API (Google AI Studio) with a Gemini
 	// API key, through fantasy's google provider. Model ids are Gemini's own
@@ -409,6 +409,10 @@ func buildProvider(cfg ProviderConfig) (fantasy.Provider, error) {
 		opts := []openai.Option{
 			openai.WithAPIKey(key),
 			openai.WithSDKOptions(providerOwnedOpenAIOptions(key)...),
+			// Compress multi-turn JSON request bodies (~4x smaller uploads);
+			// fantasy automatically falls back to uncompressed on HTTP 400/415
+			// and remembers what the endpoint accepts per client.
+			openai.WithRequestCompression(openai.EncodingBrotli, openai.EncodingGzip),
 		}
 		if base != "" {
 			opts = append(opts, openai.WithBaseURL(base))

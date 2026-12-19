@@ -76,6 +76,10 @@ func newOpenRouterProvider(apiKey string) (fantasy.Provider, error) {
 			next = rt
 		}
 	}
+	// Do not pass openai.WithRequestCompression directly here: fantasy wraps
+	// client.Transport OUTSIDE openRouterCacheControlTransport, which would hand
+	// compressed bytes to normalizeOpenRouterCacheControl and break explicit
+	// cache_control normalization.
 	return openai.New(
 		openai.WithName(openrouter.Name),
 		openai.WithBaseURL(openrouter.DefaultURL),
