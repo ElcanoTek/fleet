@@ -23,19 +23,16 @@ Read the one that covers the question, then answer from it:
 | `skills/fleet-guide/chat.md` | The chat surface: the sidebar (the rail, the same on every page), the Patrols page, transcript and composer; asking well; picking a model; getting data in (attachments, connectors, shared files); approval cards; memory and projects; sharing, branching, compacting; the prompt library; turning a conversation into a scheduled task; what to do when a turn goes wrong; keyboard shortcuts. |
 | `skills/fleet-guide/operations-center.md` | The background-tasks surface (formerly the Operations Center): reading the board and its counters; the anatomy of a task (prompt, schedule, recipients, tools, context); every run state including `DEAD_LETTERED` and the two paused states; running, editing and stopping a run; the five-step path when a run goes wrong; the admin Analytics page (spend and usage reports, CSV downloads, per-person and per-key budgets). |
 
-The interface and guides are available in English, Spanish and Portuguese.
-Use the version matching the user's interface language so control labels match
-what they see. If that language is not known, use the language of their question:
-
-| Language | Chat | Background tasks |
-| --- | --- | --- |
-| English | `skills/fleet-guide/chat.md` | `skills/fleet-guide/operations-center.md` |
-| Español | `skills/fleet-guide/es/chat.md` | `skills/fleet-guide/es/operations-center.md` |
-| Português | `skills/fleet-guide/pt/chat.md` | `skills/fleet-guide/pt/operations-center.md` |
+The interface is localized across 18 languages, while the canonical reference
+guides themselves are maintained once in English so they never drift across
+partial translations. Read the English guide and answer in the user's language
+(matching the language of their question or interface), translating explanations
+naturally while preserving exact command names, paths, code and status
+identifiers (such as `DEAD_LETTERED` or `PAUSED_AWAITING_INPUT`).
 
 The user can choose the interface language under **Settings → General → Language**.
 This browser preference does not translate their conversations, files or saved
-prompts. Preserve exact command names, paths and status identifiers when answering.
+prompts.
 
 Both are plain Markdown. `view_file` one of them — do not guess at their contents
 from this page, and do not read both when one will do.
@@ -73,7 +70,7 @@ the conversation-retention period. So:
   guide that has drifted — only when you actually know.
 - The guides avoid naming the product (a deployment may be white-labeled) and so
   should you: say "the platform", not "fleet", when answering a user.
-- Where a number is a deployment setting (the 14-day expiry for unpinned chats is
+- Where a number is a deployment setting (the 90-day expiry for unpinned chats is
   the common one), name it as a default rather than a law.
 
 ## When something has gone wrong

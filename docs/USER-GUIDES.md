@@ -40,20 +40,29 @@ quote is worth more than a page they have to find.
 drift in either direction (a web-only guide the assistant cannot read is a
 failure too).
 
-The English files remain at the guide root; `es/` and `pt/` hold the complete
-Spanish and Portuguese editions in both trees. `/help` reads the same language
-as the rest of the interface, chosen under **Settings → General → Language**.
-The built-in skill points the assistant to the matching language edition too.
-Language changes preserve the English section anchors, so a shared section URL
-still lands in the same place in all three languages. Heading-order, link-target
-and command-preservation tests cover every edition, the Spanish and Portuguese
-prose quotes with « » as the interface does (docs/LOCALIZATION.md), and the
-sync check walks locale directories in both directions. A link to a section
-written anywhere else (`/help/chat#in-chat-patrols-and-timers` in a page, in a
-guide, in a built-in skill such as this one, in the default bundle or in the
-server) is checked by `web/src/app/help/helpLinks.test.ts`: it must name a
-section each of the three editions renders, so renaming a heading fails CI
-until the links to it are updated.
+The guides are **canonical English only** — only root `chat.md` and
+`operations-center.md` exist in both trees, with no per-locale forks (`es/`,
+`pt/`, etc.). That keeps the product's 18 interface languages consistent instead
+of maintaining a drifting subset, avoids multiplying ~230 KB of Markdown across
+36 embedded/bundled copies, and pairs with the multilingual assistant:
+`fleet-guide/SKILL.md` tells the assistant to read the canonical English guide
+and answer in the user's language while preserving exact commands, paths and
+status identifiers.
+
+On `/help`, all surrounding chrome (navigation, index, guide titles and blurbs,
+"On this page", "You can also just ask.") is localized in all 18 interface
+languages chosen under **Settings → General → Language**. Every `/help/<slug>`
+page opens with a localized callout explaining that the preferred way to use
+the guides is to talk to the assistant directly in Chat; on non-English
+locales, that note explicitly explains in the user's language that the guide is
+in English and the assistant will look through the guides and translate the
+answer for them. The English prose (`GuideMarkdown`) and section links
+(`GuideNav`) carry `lang="en" dir="ltr"` so RTL locales (`ar`, `he`) render
+English text, numbers and code blocks cleanly. `scripts/check_guides_sync_test.go`
+fails CI on any drift between the two trees or on any subdirectory added under
+either guide folder, and `web/src/app/help/helpLinks.test.ts` verifies that
+every `/help/<guide>#<anchor>` link written anywhere in the repo names a section
+the guide actually renders.
 
 The copy is not laziness — neither direction of linking works:
 
@@ -186,13 +195,13 @@ but some of it can still be pinned:
 
 | Check | What it prevents |
 | --- | --- |
-| `scripts/check_guides_sync_test.go` | The two copies becoming a fork — the assistant citing a page the user is not reading. |
+| `scripts/check_guides_sync_test.go` | The two copies becoming a fork — the assistant citing a page the user is not reading — or a partial per-locale guide subdirectory creeping back into either tree. |
 | `scripts/check_shortcuts_doc_test.go` | A shortcut table naming a chord the shell does not bind. This one is not hypothetical: `docs/keyboard-shortcuts.md` advertised `Mod`+`F`/`N`/`J` long after the app stopped binding them, and that stale table was copied into the guide in good faith. The authority is the help-overlay catalog in `chat-experience.tsx`. |
 | `web/src/app/help/headings.test.ts` | An in-guide cross-reference pointing at a heading that no longer exists. |
 | `internal/clientconfig/builtin_skills_fleet_guide_test.go` | The skill citing a guide file that moved, and the guides losing the sections the skill's description promises. |
 | `scripts/check_notifications_guide_test.go` | A written path to the Browser notifications switch naming a settings section the switch is not in. Not hypothetical either: the switch moved to **Settings → General** and the guide kept sending people to **Settings → Connections**. The authority is `web/src/app/settings/page.tsx`. The same file pins the switch's own description to the trigger matrix in `docs/PUSH-NOTIFICATIONS.md`: a push added to or dropped from the matrix fails the check until the description, and the check's table, say so. The description had named three kinds of alert and missed four (progress notes, budget alerts, an approved action's outcome, a chat that did not continue on its own). |
 | `internal/store/chat_schedule_resume_test.go` | The Chat guide's **Pause and resume** rule drifting from the store: a pause keeps a schedule's next run, a resumed patrol runs at its next slot after the resume (the slots it missed are not made up), and a resumed timer waits its whole delay again. The authority is `applyChatSchedulePatch` in `internal/store/chat_schedules.go`. |
-| `web/src/app/launchpad/launchpadGuide.test.ts` | The Chat guide's **Patrol Launchpad** list drifting from the wizard's plan. Not hypothetical: the guide said "your first patrol in five steps" and numbered them 1 to 5, as the plan did under "Five steps, about two minutes", while the wizard's counter said **Step 2 of 7** on the plan and **Step 3 of 7** on the step both called 1. Each edition's numbered list must name the plan's steps, in its order, under the counter's numbers. The authority is `planSteps()` (derived from `STEPS`) in `web/src/app/launchpad/PatrolLaunchpad.tsx`. |
+| `web/src/app/launchpad/launchpadGuide.test.ts` | The Chat guide's **Patrol Launchpad** list drifting from the wizard's plan. Not hypothetical: the guide said "your first patrol in five steps" and numbered them 1 to 5, as the plan did under "Five steps, about two minutes", while the wizard's counter said **Step 2 of 7** on the plan and **Step 3 of 7** on the step both called 1. The guide's numbered list must name the plan's steps, in its order, under the counter's numbers. The authority is `planSteps()` (derived from `STEPS`) in `web/src/app/launchpad/PatrolLaunchpad.tsx`. |
 
 Add a row when a new claim is checkable. The pattern to look for is a guide
 sentence that restates a constant, an enum, or a list the code already owns.

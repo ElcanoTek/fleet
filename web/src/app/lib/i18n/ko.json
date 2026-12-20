@@ -7576,5 +7576,8 @@
   "The target MCP tool returned an error. Check the server logs for details.": "대상 MCP 도구에서 오류가 반환되었습니다. 자세한 내용은 서버 로그를 확인하세요.",
   "Env gate (save to check)": "환경 변수 게이트 (저장 후 확인)",
   "approval alert preferences unavailable": "승인 알림 환경설정을 사용할 수 없음",
-  "approval alert settings unavailable": "승인 알림 설정을 사용할 수 없음"
+  "approval alert settings unavailable": "승인 알림 설정을 사용할 수 없음",
+  "Prefer to just ask?": "직접 질문해 보시겠어요?",
+  "The easiest way to use this guide is to ask the assistant directly in {0} — it can look through the guides for you instead of you reading through them yourself.": "이 가이드를 활용하는 가장 쉬운 방법은 {0}에서 어시스턴트에게 직접 물어보는 것입니다. 직접 읽는 대신 어시스턴트가 가이드를 찾아 안내해 드립니다.",
+  "This guide is in English. The best way to use it is to talk to the assistant directly in {0} in your own language — it will look through the guides and translate the answer for you.": "이 가이드는 영어로 제공됩니다. 가장 좋은 활용 방법은 {0}에서 사용하시는 언어로 어시스턴트에게 직접 질문하는 것입니다. 어시스턴트가 가이드를 찾아 답변을 번역해 드립니다."
 }

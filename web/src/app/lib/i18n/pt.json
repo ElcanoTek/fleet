@@ -7576,5 +7576,8 @@
   "The target MCP tool returned an error. Check the server logs for details.": "A ferramenta MCP de destino retornou um erro. Verifique os logs do servidor para detalhes.",
   "Env gate (save to check)": "Trava de ambiente (salve para verificar)",
   "approval alert preferences unavailable": "preferências de alertas de aprovação indisponíveis",
-  "approval alert settings unavailable": "configurações de alertas de aprovação indisponíveis"
+  "approval alert settings unavailable": "configurações de alertas de aprovação indisponíveis",
+  "Prefer to just ask?": "Prefere perguntar diretamente?",
+  "The easiest way to use this guide is to ask the assistant directly in {0} — it can look through the guides for you instead of you reading through them yourself.": "A forma mais fácil de usar este guia é perguntar diretamente ao assistente no {0} — ele pode consultar os guias para você em vez de você ter que lê-los por conta própria.",
+  "This guide is in English. The best way to use it is to talk to the assistant directly in {0} in your own language — it will look through the guides and translate the answer for you.": "Este guia está em inglês. A melhor forma de usá-lo é falar diretamente com o assistente no {0} no seu próprio idioma — ele vai consultar os guias e traduzir a resposta para você."
 }

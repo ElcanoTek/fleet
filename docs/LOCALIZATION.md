@@ -31,7 +31,8 @@ never the shared branding cache.
 
 The interface catalogs cover chat, projects, approvals, tools, background
 tasks, dashboards, settings, administrator screens, accessibility labels,
-validation messages, help guides and built-in connector/skill descriptions.
+validation messages, `/help` chrome (navigation, overview, guide titles and
+blurbs, and the English-guide notice) and built-in connector/skill descriptions.
 Known HTTP error messages are localized where the browser displays them,
 including a refusal that wraps another ("invalid setting value: …" around the
 setting's own reason) and one whose words come from a package outside the
@@ -579,8 +580,33 @@ or a known message itself, so a library's text that ends like a Fleet
 message is not half-translated; the server-display inventory never
 translates captures.
 
-Guides live under `web/src/app/help/guides/{es,pt}` alongside the English
-sources; languages without translated guides yet (`de`, `fr`, `it`, `hi`, `bn`, `uk`, `zh`, `ja`, `ko`, `ru`, `ar`, `he`, `pl`, `nl`, `tr`) fall back cleanly to the English guide. Preserve their English section anchors and run `make sync-guides`
-after editing; see [USER-GUIDES.md](USER-GUIDES.md). Browser tests cover the
-three languages, narrow layouts, persistence, blocked storage and unchanged
-user content. Run the full web and Go gates before submitting changes.
+## Three-tier localization policy
+
+To keep all 18 languages consistent without maintaining drifting partial subsets:
+
+1. **Product UI & server-facing messages — all 18 languages.** Every interface
+   catalog (`web/src/app/lib/i18n/*.json`), localized server error/display
+   message, push notification prefix, and `/help` chrome stays complete across
+   all 18 languages and is gated mechanically by `npm run check:localizations`
+   and the Go message-catalog tests.
+2. **Top-level GitHub READMEs — all 18 languages.** `README.md` and
+   `docs/i18n/README.<lang>.md` cover all 18 languages as short repo landing
+   pages without bloating the binary or SPA bundle.
+3. **Long-form user guides (`/help` and the `fleet-guide` skill) — canonical
+   English only.** Only `internal/clientconfig/builtin_skills/fleet-guide/{chat,operations-center}.md`
+   (synced to `web/src/app/help/guides/` by `make sync-guides`) exist; partial
+   per-locale guide forks are forbidden and rejected by
+   `scripts/check_guides_sync_test.go`. Every `/help/<slug>` page opens with a
+   localized note encouraging users to talk to the assistant directly in Chat
+   instead of reading through the reference manual — and on non-English
+   locales, explicitly noting in the user's language that the guide is in
+   English and the assistant will search the guides and translate the answer
+   for them. `/help` keeps localized chrome in all 18 languages, wraps the
+   English guide body and section links in `lang="en" dir="ltr"` so RTL locales
+   (`ar`, `he`) render cleanly, and `fleet-guide/SKILL.md` instructs the
+   assistant to read the English guides and answer in the user's language. See
+   [USER-GUIDES.md](USER-GUIDES.md).
+
+Browser tests cover language switching, narrow layouts, persistence, blocked
+storage, unchanged user content, and non-English/RTL `/help` behavior. Run the
+full web and Go gates before submitting changes.

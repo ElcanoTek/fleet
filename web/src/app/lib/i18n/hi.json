@@ -7576,5 +7576,8 @@
   "✓ 1 done": "✓ 1 पूर्ण",
   "✓ {0} done": "✓ {0} पूर्ण",
   "✨ new": "✨ नया",
-  "🔗 Read-only shared conversation — anyone with this link can view it.": "🔗 केवल-पढ़ने के लिए साझा बातचीत — इस लिंक वाला कोई भी व्यक्ति इसे देख सकता है।"
+  "🔗 Read-only shared conversation — anyone with this link can view it.": "🔗 केवल-पढ़ने के लिए साझा बातचीत — इस लिंक वाला कोई भी व्यक्ति इसे देख सकता है।",
+  "Prefer to just ask?": "सीधे पूछना पसंद करेंगे?",
+  "The easiest way to use this guide is to ask the assistant directly in {0} — it can look through the guides for you instead of you reading through them yourself.": "इस गाइड का उपयोग करने का सबसे आसान तरीका {0} में सीधे असिस्टेंट से पूछना है — खुद पढ़ने के बजाय वह आपके लिए गाइड देखकर जवाब दे सकता है।",
+  "This guide is in English. The best way to use it is to talk to the assistant directly in {0} in your own language — it will look through the guides and translate the answer for you.": "यह गाइड अंग्रेज़ी में है। इसका उपयोग करने का सबसे अच्छा तरीका {0} में अपनी भाषा में सीधे असिस्टेंट से बात करना है — वह गाइड देखकर आपके लिए उत्तर का अनुवाद कर देगा।"
 }
