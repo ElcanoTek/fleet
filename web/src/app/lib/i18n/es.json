@@ -7577,7 +7577,6 @@
   "Env gate (save to check)": "Compuerta de entorno (guarda para comprobar)",
   "approval alert preferences unavailable": "preferencias de alertas de aprobación no disponibles",
   "approval alert settings unavailable": "configuración de alertas de aprobación no disponible",
-  "Ask the assistant": "Preguntar al asistente",
   "Prefer to just ask?": "¿Prefieres preguntar directamente?",
   "The easiest way to use this guide is to ask the assistant directly in {0} — it can look through the guides for you instead of you reading through them yourself.": "La forma más fácil de usar esta guía es preguntarle directamente al asistente en {0}: puede consultar las guías por ti en lugar de que tengas que leerlas.",
   "This guide is in English. The best way to use it is to talk to the assistant directly in {0} in your own language — it will look through the guides and translate the answer for you.": "Esta guía está en inglés. La mejor forma de usarla es hablar directamente con el asistente en {0} en tu propio idioma: consultará las guías y traducirá la respuesta para ti."

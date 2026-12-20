@@ -33,8 +33,8 @@ export default function GuidePage({ slug }: { slug: string }) {
             {guide.blurb}
           </p>
         </header>
-        <aside
-          aria-label={tr("Ask the assistant")}
+        <div
+          role="note"
           data-testid="guide-chat-tip"
           data-english-notice={language !== "en" ? "true" : undefined}
           className="mb-7 rounded-[var(--radius-lg)] border border-[color-mix(in_srgb,var(--color-primary)_30%,var(--color-border))] bg-[color-mix(in_srgb,var(--color-primary)_7%,transparent)] px-4 py-3 text-[0.85rem] leading-[1.6] text-[var(--color-text-secondary)]"
@@ -53,7 +53,7 @@ export default function GuidePage({ slug }: { slug: string }) {
                   <Link href="/chat" className="font-medium text-[var(--color-text-primary)] underline underline-offset-2">{tr("Chat")}</Link>,
                 )}
           </p>
-        </aside>
+        </div>
         <GuideMarkdown content={content} />
       </article>
     </>

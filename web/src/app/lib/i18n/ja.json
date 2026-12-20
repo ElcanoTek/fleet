@@ -7577,7 +7577,6 @@
   "Env gate (save to check)": "環境変数ゲート（保存して確認）",
   "approval alert preferences unavailable": "承認アラートの個人設定は利用できません",
   "approval alert settings unavailable": "承認アラートの設定は利用できません",
-  "Ask the assistant": "アシスタントに質問する",
   "Prefer to just ask?": "直接質問しますか？",
   "The easiest way to use this guide is to ask the assistant directly in {0} — it can look through the guides for you instead of you reading through them yourself.": "このガイドを活用する最も簡単な方法は、{0} でアシスタントに直接質問することです。ご自身で読み込む代わりに、アシスタントがガイドを調べて回答します。",
   "This guide is in English. The best way to use it is to talk to the assistant directly in {0} in your own language — it will look through the guides and translate the answer for you.": "このガイドは英語で書かれています。最も便利な使い方は、{0} でご自身の言語のままアシスタントに直接話しかけることです。アシスタントがガイドを調べて回答を翻訳します。"
