@@ -7577,5 +7577,8 @@
   "Env gate (save to check)": "Omgevingsvoorwaarde (sla op om te controleren)",
   "approval alert preferences unavailable": "voorkeuren voor goedkeuringsmeldingen niet beschikbaar",
   "approval alert settings unavailable": "instellingen voor goedkeuringsmeldingen niet beschikbaar",
-  "This guide is in English. You can ask the assistant in {0} in your own language.": "Deze handleiding is in het Engels. Je kunt de assistent in {0} in je eigen taal vragen stellen."
+  "Ask the assistant": "Vraag het de assistent",
+  "Prefer to just ask?": "Liever direct vragen?",
+  "The easiest way to use this guide is to ask the assistant directly in {0} — it can look through the guides for you instead of you reading through them yourself.": "De makkelijkste manier om deze handleiding te gebruiken is om het direct aan de assistent in {0} te vragen — die kan de handleidingen voor je doorzoeken in plaats van dat je ze zelf doorleest.",
+  "This guide is in English. The best way to use it is to talk to the assistant directly in {0} in your own language — it will look through the guides and translate the answer for you.": "Deze handleiding is in het Engels. De beste manier om deze te gebruiken is om direct in je eigen taal met de assistent in {0} te praten — die zoekt het op in de handleidingen en vertaalt het antwoord voor je."
 }

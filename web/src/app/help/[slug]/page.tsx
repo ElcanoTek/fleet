@@ -33,17 +33,27 @@ export default function GuidePage({ slug }: { slug: string }) {
             {guide.blurb}
           </p>
         </header>
-        {language !== "en" ? (
-          <p
-            data-testid="guide-english-notice"
-            className="mb-7 rounded-[var(--radius-lg)] border border-[var(--color-border)] px-4 py-3 text-[0.85rem] leading-[1.6] text-[var(--color-text-secondary)]"
-          >
-            {rich(
-              "This guide is in English. You can ask the assistant in {0} in your own language.",
-              <Link href="/chat" className="underline underline-offset-2">{tr("Chat")}</Link>,
-            )}
+        <aside
+          aria-label={tr("Ask the assistant")}
+          data-testid="guide-chat-tip"
+          data-english-notice={language !== "en" ? "true" : undefined}
+          className="mb-7 rounded-[var(--radius-lg)] border border-[color-mix(in_srgb,var(--color-primary)_30%,var(--color-border))] bg-[color-mix(in_srgb,var(--color-primary)_7%,transparent)] px-4 py-3 text-[0.85rem] leading-[1.6] text-[var(--color-text-secondary)]"
+        >
+          <p>
+            <strong className="font-semibold text-[var(--color-text-primary)]">
+              {tr("Prefer to just ask?")}
+            </strong>{" "}
+            {language === "en"
+              ? rich(
+                  "The easiest way to use this guide is to ask the assistant directly in {0} — it can look through the guides for you instead of you reading through them yourself.",
+                  <Link href="/chat" className="font-medium text-[var(--color-text-primary)] underline underline-offset-2">{tr("Chat")}</Link>,
+                )
+              : rich(
+                  "This guide is in English. The best way to use it is to talk to the assistant directly in {0} in your own language — it will look through the guides and translate the answer for you.",
+                  <Link href="/chat" className="font-medium text-[var(--color-text-primary)] underline underline-offset-2">{tr("Chat")}</Link>,
+                )}
           </p>
-        ) : null}
+        </aside>
         <GuideMarkdown content={content} />
       </article>
     </>

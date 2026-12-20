@@ -51,11 +51,13 @@ status identifiers.
 
 On `/help`, all surrounding chrome (navigation, index, guide titles and blurbs,
 "On this page", "You can also just ask.") is localized in all 18 interface
-languages chosen under **Settings → General → Language**. On non-English
-locales, `/help/<slug>` displays a localized notice explaining that the guide is
-in English and pointing readers to ask the assistant in Chat in their own
-language, and marks the English prose (`GuideMarkdown`) and section links
-(`GuideNav`) with `lang="en" dir="ltr"` so RTL locales (`ar`, `he`) render
+languages chosen under **Settings → General → Language**. Every `/help/<slug>`
+page opens with a localized callout explaining that the preferred way to use
+the guides is to talk to the assistant directly in Chat; on non-English
+locales, that note explicitly explains in the user's language that the guide is
+in English and the assistant will look through the guides and translate the
+answer for them. The English prose (`GuideMarkdown`) and section links
+(`GuideNav`) carry `lang="en" dir="ltr"` so RTL locales (`ar`, `he`) render
 English text, numbers and code blocks cleanly. `scripts/check_guides_sync_test.go`
 fails CI on any drift between the two trees or on any subdirectory added under
 either guide folder, and `web/src/app/help/helpLinks.test.ts` verifies that

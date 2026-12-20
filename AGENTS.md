@@ -421,13 +421,16 @@ same PR.
      English only.** Maintain only the root `chat.md` and `operations-center.md`
      files; **never** add partial per-locale guide forks (`es/`, `pt/`, etc.).
      `scripts/check_guides_sync_test.go` rejects any subdirectory under
-     `fleet-guide/` or `web/src/app/help/guides/`. On non-English locales,
-     `/help/<slug>` keeps localized chrome, shows a localized notice pointing
-     readers to Chat in their own language, and isolates the English prose and
-     section links with `lang="en" dir="ltr"` so RTL languages (`ar`, `he`)
-     render cleanly; `fleet-guide/SKILL.md` directs the assistant to read the
-     canonical English guides and answer in the user's language. See
-     [`docs/LOCALIZATION.md`](docs/LOCALIZATION.md) and
+     `fleet-guide/` or `web/src/app/help/guides/`. Every `/help/<slug>` page
+     opens with a localized callout encouraging users to talk to the assistant
+     directly in Chat instead of reading the manual — and on non-English
+     locales, explicitly noting in the user's language that the guide is in
+     English and the assistant will search it and translate the answer for them.
+     `/help` keeps localized chrome in all 18 languages, isolates the English
+     guide prose and section links with `lang="en" dir="ltr"` so RTL languages
+     (`ar`, `he`) render cleanly, and `fleet-guide/SKILL.md` directs the
+     assistant to read the canonical English guides and answer in the user's
+     language. See [`docs/LOCALIZATION.md`](docs/LOCALIZATION.md) and
      [`docs/USER-GUIDES.md`](docs/USER-GUIDES.md).
 - **Orchestrator routes carry a contract.** `docs/openapi.yaml` and
   `web/src/api/generated/` are generated, never edited: a route added to,

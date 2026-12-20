@@ -7577,5 +7577,8 @@
   "Env gate (save to check)": "Проверка среды (сохраните для проверки)",
   "approval alert preferences unavailable": "настройки оповещений об одобрении недоступны",
   "approval alert settings unavailable": "параметры оповещений об одобрении недоступны",
-  "This guide is in English. You can ask the assistant in {0} in your own language.": "Это руководство написано на английском языке. Вы можете задать вопрос ассистенту в {0} на своём языке."
+  "Ask the assistant": "Спросить у ассистента",
+  "Prefer to just ask?": "Проще просто спросить?",
+  "The easiest way to use this guide is to ask the assistant directly in {0} — it can look through the guides for you instead of you reading through them yourself.": "Проще всего работать с этим руководством, задавая вопросы напрямую ассистенту в {0} — он сам найдёт нужное в руководствах вместо того, чтобы вам читать их вручную.",
+  "This guide is in English. The best way to use it is to talk to the assistant directly in {0} in your own language — it will look through the guides and translate the answer for you.": "Это руководство написано на английском языке. Лучше всего общаться с ассистентом напрямую в {0} на своём языке — он найдёт ответ в руководствах и переведёт его для вас."
 }

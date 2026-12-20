@@ -7577,5 +7577,8 @@
   "✓ {0} done": "✓ {0} completati",
   "✨ new": "✨ nuovo",
   "🔗 Read-only shared conversation — anyone with this link can view it.": "🔗 Conversazione condivisa in sola lettura — chiunque abbia questo link può visualizzarla.",
-  "This guide is in English. You can ask the assistant in {0} in your own language.": "Questa guida è in inglese. Puoi fare domande all’assistente in {0} nella tua lingua."
+  "Ask the assistant": "Chiedi all’assistente",
+  "Prefer to just ask?": "Preferisci chiedere direttamente?",
+  "The easiest way to use this guide is to ask the assistant directly in {0} — it can look through the guides for you instead of you reading through them yourself.": "Il modo più semplice per usare questa guida è chiedere direttamente all’assistente in {0}: può consultare le guide al posto tuo anziché fartele leggere direttamente.",
+  "This guide is in English. The best way to use it is to talk to the assistant directly in {0} in your own language — it will look through the guides and translate the answer for you.": "Questa guida è in inglese. Il modo migliore per usarla è parlare direttamente con l’assistente in {0} nella tua lingua: consulterà le guide e tradurrà la risposta per te."
 }

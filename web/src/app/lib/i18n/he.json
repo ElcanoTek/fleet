@@ -7577,5 +7577,8 @@
   "Env gate (save to check)": "שער סביבה (שמור כדי לבדוק)",
   "approval alert preferences unavailable": "העדפות התראות האישור אינן זמינות",
   "approval alert settings unavailable": "הגדרות התראות האישור אינן זמינות",
-  "This guide is in English. You can ask the assistant in {0} in your own language.": "מדריך זה כתוב באנגלית. אפשר לשאול את העוזר ב-{0} בשפה שלכם."
+  "Ask the assistant": "לשאול את העוזר",
+  "Prefer to just ask?": "מעדיפים פשוט לשאול?",
+  "The easiest way to use this guide is to ask the assistant directly in {0} — it can look through the guides for you instead of you reading through them yourself.": "הדרך הקלה ביותר להשתמש במדריך הזה היא לשאול את העוזר ישירות ב-{0} — הוא יכול לעבור על המדריכים בשבילכם במקום שתקראו אותם בעצמכם.",
+  "This guide is in English. The best way to use it is to talk to the assistant directly in {0} in your own language — it will look through the guides and translate the answer for you.": "מדריך זה כתוב באנגלית. הדרך הטובה ביותר להשתמש בו היא לדבר ישירות עם העוזר ב-{0} בשפה שלכם — הוא יחפש במדריכים ויתרגם עבורכם את התשובה."
 }

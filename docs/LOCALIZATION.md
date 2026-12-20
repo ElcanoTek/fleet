@@ -596,12 +596,16 @@ To keep all 18 languages consistent without maintaining drifting partial subsets
    English only.** Only `internal/clientconfig/builtin_skills/fleet-guide/{chat,operations-center}.md`
    (synced to `web/src/app/help/guides/` by `make sync-guides`) exist; partial
    per-locale guide forks are forbidden and rejected by
-   `scripts/check_guides_sync_test.go`. Non-English `/help/<slug>` pages keep
-   localized chrome, display a localized notice inviting users to ask the
-   assistant in Chat in their own language, and wrap the English guide body and
-   section links in `lang="en" dir="ltr"` so RTL locales (`ar`, `he`) render
-   cleanly. `fleet-guide/SKILL.md` instructs the assistant to read the English
-   guides and answer in the user's language. See [USER-GUIDES.md](USER-GUIDES.md).
+   `scripts/check_guides_sync_test.go`. Every `/help/<slug>` page opens with a
+   localized note encouraging users to talk to the assistant directly in Chat
+   instead of reading through the reference manual — and on non-English
+   locales, explicitly noting in the user's language that the guide is in
+   English and the assistant will search the guides and translate the answer
+   for them. `/help` keeps localized chrome in all 18 languages, wraps the
+   English guide body and section links in `lang="en" dir="ltr"` so RTL locales
+   (`ar`, `he`) render cleanly, and `fleet-guide/SKILL.md` instructs the
+   assistant to read the English guides and answer in the user's language. See
+   [USER-GUIDES.md](USER-GUIDES.md).
 
 Browser tests cover language switching, narrow layouts, persistence, blocked
 storage, unchanged user content, and non-English/RTL `/help` behavior. Run the

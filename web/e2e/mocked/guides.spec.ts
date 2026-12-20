@@ -56,11 +56,12 @@ test("an unknown guide slug 404s", async ({ page, context }) => {
   expect(response?.status()).toBe(404);
 });
 
-// User guides are canonical English only: English omits the language notice,
-// while non-English locales keep localized /help chrome, show a localized
-// notice linking to Chat, and isolate the English guide body as lang="en" dir="ltr"
-// so RTL languages (ar/he) render the English prose and code cleanly.
-test("non-English and RTL locales show the English-guide notice and isolate LTR prose", async ({
+// User guides are canonical English only: every language gets the top note
+// recommending asking the assistant directly in Chat, and non-English locales
+// additionally explain in their own language that the guide is in English and
+// the assistant will translate for them, while isolating the English guide body
+// as lang="en" dir="ltr" so RTL languages (ar/he) render cleanly.
+test("guides show the chat-first note in every language and localize/isolate non-English and RTL locales", async ({
   page,
   context,
 }) => {
@@ -69,18 +70,25 @@ test("non-English and RTL locales show the English-guide notice and isolate LTR 
 
   await page.goto("/help/chat?lang=en");
   await expect(page.getByTestId("guide-prose")).toBeVisible({ timeout: 15_000 });
-  await expect(page.getByTestId("guide-english-notice")).toHaveCount(0);
+  const enTip = page.getByTestId("guide-chat-tip");
+  await expect(enTip).toBeVisible();
+  await expect(enTip).not.toHaveAttribute("data-english-notice", "true");
+  await expect(enTip.getByRole("link", { name: "Chat" })).toHaveAttribute("href", "/chat");
 
   await page.goto("/help/chat?lang=es");
   await expect(page.locator("html")).toHaveAttribute("lang", "es");
-  const esNotice = page.getByTestId("guide-english-notice");
-  await expect(esNotice).toBeVisible({ timeout: 15_000 });
-  await expect(esNotice.getByRole("link", { name: "Chat" })).toHaveAttribute("href", "/chat");
+  const esTip = page.getByTestId("guide-chat-tip");
+  await expect(esTip).toBeVisible({ timeout: 15_000 });
+  await expect(esTip).toHaveAttribute("data-english-notice", "true");
+  await expect(esTip).toContainText("inglés");
+  await expect(esTip.getByRole("link", { name: "Chat" })).toHaveAttribute("href", "/chat");
 
   await page.goto("/help/chat?lang=ar");
   await expect(page.locator("html")).toHaveAttribute("lang", "ar");
   await expect(page.locator("html")).toHaveAttribute("dir", "rtl");
-  await expect(page.getByTestId("guide-english-notice")).toBeVisible({ timeout: 15_000 });
+  const arTip = page.getByTestId("guide-chat-tip");
+  await expect(arTip).toBeVisible({ timeout: 15_000 });
+  await expect(arTip).toHaveAttribute("data-english-notice", "true");
   const prose = page.getByTestId("guide-prose");
   await expect(prose).toHaveAttribute("lang", "en");
   await expect(prose).toHaveAttribute("dir", "ltr");
