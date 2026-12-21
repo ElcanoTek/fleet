@@ -78,6 +78,14 @@ view and pinned notes are [ADR-0117](adr/0117-helping-a-chats-people.md)). Opera
     Manual approvals whatever the chat's mode, with the administrator
     recorded on the entry (`admin_email`), kind `admin_message`. The owner
     sees the turn's full work, as for their own turns.
+  - A Lockdown chat takes no admin messages, and can't be transferred.
+    Under `FLEET_LOCKDOWN_ONLY` that is every chat, including one created
+    before the switch was turned on, whose own `lockdown` column is still
+    false: the browser path refuses such a message (400), and the server
+    settles one the CLI recorded as failed instead of queueing it, since the
+    CLI writes through the store, which reads only the column. Every chat the
+    admin pages and the chat lists are sent reports `lockdown` as the server
+    applies it, so the pages offer a Lockdown chat's controls.
   - The clamp follows the administrator's work, not the one turn. A card the
     message stages records the administrator (`approvals.admin_email`,
     migration 0217), so when the owner settles it (or it times out, or an
