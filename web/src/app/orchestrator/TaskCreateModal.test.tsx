@@ -648,7 +648,7 @@ describe("TaskCreateModal — what the dirty-close guard names, in each language
   for (const [lang, lost] of [
     ["en", "You have unsaved changes — the prompt and the advanced settings will be lost if you close."],
     ["es", "Tienes cambios sin guardar: perderás la instrucción y la configuración avanzada si cierras."],
-    ["pt", "Tem alterações por salvar: perderá a instrução e as configurações avançadas se fechar."],
+    ["pt", "Você tem alterações não salvas: perderá a instrução e as configurações avançadas se fechar."],
   ] as const) {
     it(lang, async () => {
       window.history.replaceState(null, "", `/?lang=${lang}`);

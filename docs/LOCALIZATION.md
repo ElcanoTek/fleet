@@ -146,6 +146,33 @@ enum-like field (`status`, `state`, `kind`, `trigger`, `outcome`, …) rendered 
 it was sent. Machine text inside `<code>`, `<pre>`, `<kbd>`, `<Kbd>`, `<samp>`
 or `<CodeChip>` is left alone, as are identifiers (text with `_`, `/` or `@`).
 
+The Portuguese catalog is Brazilian Portuguese (see
+[Portuguese: a Brazilian catalog with three European rules](#portuguese-a-brazilian-catalog-with-three-european-rules)),
+so the check also fails on a `pt.json` value that has, as a whole word (case
+ignored), a word only European Portuguese writes: *ficheiro(s)*, *ecrã(s)*,
+*utilizador(a/es/as)*, *equipa(s)*, *registo(s)*, *palavra(s)-passe*,
+*telemóvel/telemóveis*, *folha(s) de cálculo*, *multimédia*,
+*planeamento(s)*, *contentor(es)*, *subtil* (*subtis*, *subtilmente*,
+*subtileza*), and any word ending in *-ámos*, the European spelling of a
+past tense (*acabámos*, which Brazilian Portuguese writes *acabamos*). It
+also fails on "estar a" with an infinitive, the European progressive: a form
+of *estar* in a simple tense (*estar*, *está*, *estão*, *estava*, *esteve*,
+*estivera*, *estará*, *estaria*, *esteja*, *estivesse*, *estiver*,
+*estando*, and the other persons of each but *vós*), then *a*, then a word
+ending in *-ar*, *-er* or *-ir* ("está a usar", which Brazilian Portuguese
+writes "está usando"). "está a par" passes, and so does "está a seguir" at
+the end of a sentence or clause ("O resumo está a seguir."); "está a seguir
+o plano" does not. *Equipa* is refused as the verb *equipar* too, which the
+catalog does not use; *equipamento* passes. A word both variants use in a
+sense of its own (*guardar*, *ligação*, *introduzir*, *falhado*) is not on
+the list, so review those by hand. The check reads catalogs only. The
+service worker's Portuguese push prefixes (`public/sw.js`) are each pinned
+in `serviceWorkerPush.test.ts`, which also fails when `sw.js` gains a
+Portuguese prefix the test does not pin, and
+`TestPortugueseFallbackMatchesCatalog` (`internal/webui`) requires the
+server's Portuguese fallback branding and page titles to equal `pt.json`'s
+translations of the same messages.
+
 Text that is not words in any language, such as a product name (`Git`), a
 language's own name (`Español`), an HTTP status code or an id, opts out with
 `translate="no"` on its element or any ancestor:

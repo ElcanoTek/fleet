@@ -70,7 +70,7 @@ const NOUNS = {
   run: { es: "f", pt: "f" }, // ejecución, execução
   patrol: { es: "f", pt: "f" }, // patrulla, patrulha
   turn: { es: "m", pt: "m" }, // turno
-  step: { es: "m", pt: "m" }, // paso, passo (of a run's log)
+  step: { es: "m", pt: "m" }, // paso, passo (of a run's log, of the Launchpad)
   reason: { es: "m", pt: "m" }, // motivo
   memory: { es: "m", pt: "f" }, // recuerdo, memória
   memories: { es: "m.pl", pt: "f.pl" },
@@ -120,6 +120,7 @@ const NOUNS = {
   types: { es: "m.pl", pt: "m.pl" }, // tipos
   call: { es: "f", pt: "f" }, // llamada, chamada (a tool call's chip)
   record: { es: "m", pt: "m" }, // registro (of an approved action's result card)
+  page: { es: "f", pt: "f" }, // página (of a paged list)
 };
 // Words that come before the word that agrees ("en pausa", "no compartida",
 // "sempre ativo"), and nouns of a state phrase that agree with nothing.
@@ -1554,6 +1555,46 @@ for (const file of files) {
 hedgedEntries();
 serverAmounts();
 quoteEntries();
+// The Portuguese catalog is Brazilian Portuguese (#2463), but European
+// words outlived the move in places (FU-86). Each pattern below matches only
+// as a whole word and only European Portuguese writes it, so the check
+// refuses it in pt.json. "equipa" is refused even as the verb "equipar"
+// (it equips), which the catalog does not use; "-ámos" is the European
+// spelling of a past tense ("acabámos"). "estar a" with an infinitive, in
+// any form of "estar", is the European progressive; "está a par" (is
+// aware), and "está a seguir" at the end of a sentence or clause (comes
+// next), are Brazilian too, so they pass. A word both variants use
+// with a sense of their own ("guardar", "ligação", "introduzir", "falhado")
+// is not listed: the check cannot tell its senses apart. public/sw.js's
+// Portuguese push prefixes are pinned in serviceWorkerPush.test.ts, and
+// internal/webui's TestPortugueseFallbackMatchesCatalog holds the server's
+// Portuguese fallback strings to pt.json.
+const EUROPEAN_PORTUGUESE = [
+  [/ficheiros?/, "arquivo"],
+  [/ecrãs?/, "tela"],
+  [/utilizador(?:a|es|as)?/, "usuário"],
+  [/equipas?/, "equipe"],
+  [/registos?/, "registro"],
+  [/palavras?-passe/, "senha"],
+  [/telemóve(?:l|is)/, "celular"],
+  [/folhas? de cálculo/, "planilha"],
+  [/multimédia/, "multimídia"],
+  [/planeamentos?/, "planejamento"],
+  [/contentor(?:es)?/, "contêiner"],
+  [/subti(?:l|s|lmente|leza)/, "sutil"],
+  [/\p{L}+ámos/, "-amos (acabamos)"],
+  [/(?:estar|estou|estás|está|estamos|estão|estava|estavas|estávamos|estavam|estive|estiveste|esteve|estivemos|estiveram|estivera|estiveras|estivéramos|estarei|estarás|estará|estaremos|estarão|estaria|estarias|estaríamos|estariam|esteja|estejas|estejamos|estejam|estivesse|estivesses|estivéssemos|estivessem|estiver|estiveres|estivermos|estiverem|estando) a (?!par(?![\p{L}\p{N}])|seguir\s*(?:[.,;:!?…)\]»”"]|$))\p{L}+(?:ar|er|ir)/, "the gerund (está usando)"],
+].map(([word, brazilian]) => [new RegExp(`(?<![\\p{L}\\p{N}])(?:${word.source})(?![\\p{L}\\p{N}])`, "iu"), brazilian]);
+function europeanPortuguese() {
+  for (const [source, value] of Object.entries(catalogs.find(([language]) => language === "pt")?.[1] ?? {})) {
+    if (typeof value !== "string") continue;
+    for (const [word, brazilian] of EUROPEAN_PORTUGUESE) {
+      const found = word.exec(value);
+      if (found) failures.push(`pt: ${JSON.stringify(source)} is ${JSON.stringify(value)}: "${found[0]}" is European Portuguese, and the Portuguese catalog is Brazilian; write ${brazilian}`);
+    }
+  }
+}
+europeanPortuguese();
 if (failures.length) {
   process.stderr.write([...new Set(failures)].join("\n") + "\n");
   process.exitCode = 1;

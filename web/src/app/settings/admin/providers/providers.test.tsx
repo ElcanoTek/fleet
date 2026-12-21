@@ -679,7 +679,7 @@ for (const [language, lines] of [
       "conectado — disponibiliza 1 modelo, mas o endpoint não indica 2 modelos da lista",
       "conectado — disponibiliza 12 modelos, mas o endpoint não indica 1 modelo da lista",
       "conectado — disponibiliza 12 modelos, mas o endpoint não indica 2 modelos da lista",
-      "conectado — chave aceite",
+      "conectado — chave aceita",
       "não é possível acessar o endpoint: dial tcp: connection refused",
     ],
   ],

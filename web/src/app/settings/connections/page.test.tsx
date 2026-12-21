@@ -1597,12 +1597,12 @@ describe("a seat's status detail", () => {
     [
       "pt",
       [
-        "sessão terminada; restabeleça a ligação para a utilizar",
-        "a autorização expirou; é necessário restabelecer a ligação",
-        "o servidor de autorização já não reconhece este cliente; é necessário restabelecer a ligação",
-        "este cliente não tem permissão para renovar o acesso; é necessário restabelecer a ligação",
-        "a sessão expirou e o servidor de autorização não emitiu nenhum token de atualização; restabeleça a ligação para a utilizar",
-        "o servidor recusou a credencial guardada (HTTP 401); restabeleça a ligação ou atualize a chave para a utilizar",
+        "sessão encerrada; reconecte para usá-la",
+        "a autorização expirou; é necessário reconectar",
+        "o servidor de autorização já não reconhece este cliente; é necessário reconectar",
+        "este cliente não tem permissão para renovar o acesso; é necessário reconectar",
+        "a sessão expirou e o servidor de autorização não emitiu nenhum token de atualização; reconecte para usá-la",
+        "o servidor recusou a credencial salva (HTTP 401); reconecte ou atualize a chave para usá-la",
       ],
     ],
   ] as const) {

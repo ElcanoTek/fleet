@@ -75,15 +75,15 @@ const notificationPrefixes = {
   },
   pt: {
     "✓ Task complete: ": "✓ Tarefa concluída: ",
-    "✗ Task failed: ": "✗ Tarefa falhada: ",
+    "✗ Task failed: ": "✗ Falha na tarefa: ",
     "⚠ Blocked: ": "⚠ Bloqueada: ",
     "⚠ Budget alert: ": "⚠ Alerta de orçamento: ",
     "✎ Progress note: ": "✎ Nota de progresso: ",
-    "⏸ Waiting for your answer: ": "⏸ A aguardar a sua resposta: ",
+    "⏸ Waiting for your answer: ": "⏸ Aguardando sua resposta: ",
     "⚠ Approval needed: ": "⚠ É necessária aprovação: ",
     "✗ Not applied: ": "✗ Não aplicado: ",
     "✓ Done: ": "✓ Concluído: ",
-    "⏸ Waiting for you: the chat did not continue on its own": "⏸ A aguardar a sua resposta: a conversa não continuou automaticamente",
+    "⏸ Waiting for you: the chat did not continue on its own": "⏸ Aguardando sua resposta: a conversa não continuou automaticamente",
   },
   de: {
     "✓ Task complete: ": "✓ Aufgabe abgeschlossen: ",

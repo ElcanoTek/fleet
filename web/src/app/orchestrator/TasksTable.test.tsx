@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { TasksTable, type TasksTableProps } from "./TasksTable";
 import type { TaskFilters } from "@/app/shared/hooks/useDashboardData";
 import type { Task } from "@/app/shared/lib/orchestratorApi";
-import { translate } from "@/app/lib/i18n";
+import { LANGUAGES, translate } from "@/app/lib/i18n";
 import { keepUnits } from "./taskDisplay";
 
 // #126: the search box is debounced (~300ms) so a keystroke storm does not fire
@@ -1042,6 +1042,19 @@ describe("TasksTable pagination names", () => {
       const words = (button.getAttribute("aria-label") ?? "").toLowerCase().split(/\s+/);
       const shown = (button.textContent ?? "").toLowerCase().trim().split(/\s+/);
       expect(shown.every((word) => words.includes(word)), `${button.textContent} in ${button.getAttribute("aria-label")}`).toBe(true);
+    }
+  });
+
+  // The buttons show the page's own words ("Next\u0004page"): a language
+  // whose "Next" is a step's word does not say it of a page, and Portuguese
+  // showed "Próximo" on a button named "Próxima página" (FU-86). A browser
+  // checks en, es and pt (e2e/mocked/a11y.spec.ts); this checks every
+  // language's words.
+  it.each(LANGUAGES.map(({ value }) => value))("shows words of each page button's name in %s", (lang) => {
+    for (const [shown, name] of [["Previous\u0004page", "Previous page"], ["Next\u0004page", "Next page"]]) {
+      const words = translate(lang, name).toLocaleLowerCase(lang).split(/\s+/);
+      const label = translate(lang, shown).toLocaleLowerCase(lang).trim().split(/\s+/);
+      expect(label.every((word) => words.includes(word)), `${translate(lang, shown)} in ${translate(lang, name)}`).toBe(true);
     }
   });
 });

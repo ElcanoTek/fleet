@@ -1,10 +1,13 @@
 package webui
 
 import (
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -332,4 +335,36 @@ func forwardLocaleTransaction(t *testing.T, start *response, callback *http.Requ
 		t.Fatal("authorization transaction changed")
 	}
 	return cookies
+}
+
+// TestPortugueseFallbackMatchesCatalog keeps the server's own Portuguese,
+// the fallback branding and the page titles it sets before the bundle
+// loads, the same as the web catalog's. pt.json is Brazilian Portuguese
+// (#2463) and web/tools/check-localizations.cjs refuses European words in
+// it; these strings outlived that move once, so each must equal pt.json's
+// translation of the same English message.
+func TestPortugueseFallbackMatchesCatalog(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("..", "..", "web", "src", "app", "lib", "i18n", "pt.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var catalog map[string]string
+	if err := json.Unmarshal(data, &catalog); err != nil {
+		t.Fatal(err)
+	}
+	for where, messages := range map[string]map[string]string{
+		"fallback branding": defaultBrandingMessages["pt"],
+		"page title":        pageTitleMessages["pt"],
+	} {
+		if len(messages) == 0 {
+			t.Fatalf("no Portuguese %s", where)
+		}
+		for source, value := range messages {
+			if want, ok := catalog[source]; !ok {
+				t.Errorf("%s %q is not in pt.json", where, source)
+			} else if value != want {
+				t.Errorf("%s %q is %q in Portuguese, but pt.json says %q", where, source, value, want)
+			}
+		}
+	}
 }
