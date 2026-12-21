@@ -283,7 +283,10 @@ func TestApprovalRecordOutcomesContract(t *testing.T) {
 		name string
 		a    store.Approval
 	}{
+		{"a record whose call is still running", store.Approval{Status: "approved", ResultText: store.NotifyRecordRunningPrefix + reason}},
 		{"a record that ran", store.Approval{Status: "approved", ResultText: notifyRecordResultPrefix + reason, IsErr: sql.NullBool{Valid: true}}},
+		// Written before is_err existed: it reads as ran, as it always has.
+		{"a record from before outcomes were recorded", store.Approval{Status: "approved", ResultText: notifyRecordResultPrefix + reason}},
 		{"a record whose call failed", store.Approval{Status: "approved", ResultText: notifyRecordResultPrefix + reason, IsErr: failed}},
 		{"a record whose call's outcome is unknown", store.Approval{Status: "approved", ResultText: store.NotifyRecordUnknownPrefix + reason}},
 		{"a record the run's end refused", store.Approval{Status: "approved", ResultText: store.RefusedRecordText(agentcore.NotRunRefusal), IsErr: failed}},

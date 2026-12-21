@@ -68,6 +68,90 @@ const recorded = {
   },
 };
 
+// A record as fleet writes it now: before its call runs, saying it is running.
+const RUNNING = "Running without asking: Autonomous mode is on for this chat.";
+const recordedRunning = {
+  event: "tool.action_recorded",
+  data: { ...recorded.data, result_text: RUNNING, record_running: true },
+};
+
+describe("a recorded call that is still running", () => {
+  it("is a running record, not a success, until its call returns", async () => {
+    const m = await replay([
+      { event: "tool.call", data: { id: "c1", name: "mcp_pages_deploy_page", input: "{}" } },
+      recordedRunning,
+      { event: "turn.completed", data: { model: "vendor/one" } },
+    ]);
+    const card = m.approvals?.find((a) => a.id === "ap-1");
+    expect(card).toMatchObject({ status: "execution_unknown", recorded: true, recordRunning: true, resultText: RUNNING });
+  });
+
+  it("says it ran once its call succeeded", async () => {
+    const m = await replay([
+      { event: "tool.call", data: { id: "c1", name: "mcp_pages_deploy_page", input: "{}" } },
+      recordedRunning,
+      { event: "tool.result", data: { id: "c1", name: "mcp_pages_deploy_page", text: "{\"ok\":true}", is_err: false } },
+      { event: "tool.action_record_ran", data: { approval_id: "ap-1", tool: "mcp_pages_deploy_page", result_text: RECORD } },
+      { event: "turn.completed", data: { model: "vendor/one" } },
+    ]);
+    const card = m.approvals?.find((a) => a.id === "ap-1");
+    expect(card).toMatchObject({ status: "approved", recorded: true, resultText: RECORD });
+    expect(card?.recordRunning).toBeUndefined();
+  });
+
+  it("says it failed, with the row's new text, once its call failed", async () => {
+    const m = await replay([
+      { event: "tool.call", data: { id: "c1", name: "mcp_pages_deploy_page", input: "{}" } },
+      recordedRunning,
+      { event: "tool.result", data: { id: "c1", name: "mcp_pages_deploy_page", text: "upstream 400", is_err: true } },
+      { event: "tool.action_record_settled", data: { approval_id: "ap-1", tool: "mcp_pages_deploy_page", is_err: true, result_text: RECORD } },
+      { event: "turn.completed", data: { model: "vendor/one" } },
+    ]);
+    const card = m.approvals?.find((a) => a.id === "ap-1");
+    expect(card).toMatchObject({ status: "failed", recorded: true, resultText: RECORD });
+    expect(card?.recordRunning).toBeUndefined();
+  });
+
+  it("says its outcome is unknown once its call returned one", async () => {
+    const m = await replay([
+      { event: "tool.call", data: { id: "c1", name: "mcp_pages_deploy_page", input: "{}" } },
+      recordedRunning,
+      {
+        event: "tool.action_record_settled",
+        data: { approval_id: "ap-1", tool: "mcp_pages_deploy_page", execution_unknown: true, result_text: UNKNOWN },
+      },
+      { event: "turn.completed", data: { model: "vendor/one" } },
+    ]);
+    const card = m.approvals?.find((a) => a.id === "ap-1");
+    expect(card).toMatchObject({ status: "execution_unknown", recorded: true, resultText: UNKNOWN });
+    expect(card?.recordRunning).toBeUndefined();
+  });
+
+  it("reloads as running, and a record from before records said so as ran", () => {
+    const running = hydrateResolvedApproval({
+      approval_id: "ap-1",
+      tool: "mcp_pages_deploy_page",
+      summary: {},
+      status: "approved",
+      result_text: RUNNING,
+      record_running: true,
+      recorded: true,
+    });
+    expect(running).toMatchObject({ status: "execution_unknown", recorded: true, recordRunning: true });
+    const old = hydrateResolvedApproval({
+      approval_id: "ap-2",
+      tool: "mcp_pages_deploy_page",
+      summary: {},
+      status: "approved",
+      result_text: RECORD,
+      is_err: false,
+      recorded: true,
+    });
+    expect(old).toMatchObject({ status: "approved", recorded: true });
+    expect(old.recordRunning).toBeUndefined();
+  });
+});
+
 describe("a recorded call refused before it ran, or that failed, or whose outcome is unknown", () => {
   it("turns the live record into a not-run record when the turn ended first", async () => {
     const m = await replay([

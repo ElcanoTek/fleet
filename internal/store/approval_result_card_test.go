@@ -62,9 +62,16 @@ func TestSetApprovalResultCard(t *testing.T) {
 	if ok, err := s.SetApprovalResultCard(ctx, user, c.ID, card); err != nil || ok {
 		t.Fatalf("a declined row: ok=%v err=%v, want refused", ok, err)
 	}
-	// A notify-mode record (approved, is_err false, the record text) takes it.
+	// A notify-mode record takes it once its call ran (approved, is_err
+	// false, the record text), not while it is still running.
 	d, _ := s.CreateApproval(ctx, conv.ID, user, "mcp_x_next_campaign_id", "call_4", `{}`, 0, ApprovalSeat{Server: "x"})
-	_ = s.ResolveApproval(ctx, user, d.ID, "approved", NotifyRecordResultPrefix+": this tool is declared notify-mode in the client bundle.")
+	_ = s.ResolveApprovalAsRunningRecord(ctx, user, d.ID, NotifyRecordRunningPrefix+": this tool is declared notify-mode in the client bundle.")
+	if ok, err := s.SetApprovalResultCard(ctx, user, d.ID, card); err != nil || ok {
+		t.Fatalf("a running notify record: ok=%v err=%v, want refused", ok, err)
+	}
+	if _, ok, err := s.SetApprovalRecordRan(ctx, user, d.ID); err != nil || !ok {
+		t.Fatalf("SetApprovalRecordRan: ok=%v err=%v", ok, err)
+	}
 	if ok, err := s.SetApprovalResultCard(ctx, user, d.ID, card); err != nil || !ok {
 		t.Fatalf("a notify record: ok=%v err=%v", ok, err)
 	}

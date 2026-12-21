@@ -16,7 +16,7 @@ type Entry = {
   status: string;
   result_text: string;
   recorded: boolean;
-  flags: { is_err?: boolean; not_run?: boolean; execution_unknown?: boolean };
+  flags: { is_err?: boolean; not_run?: boolean; execution_unknown?: boolean; record_running?: boolean };
 };
 
 // __dirname, not import.meta.url: under the jsdom environment the latter is
@@ -38,8 +38,9 @@ function hydrate(e: Entry, withFlags: boolean) {
 }
 
 describe("the rows a record ends as, read back", () => {
-  it("covers a declined record that was not run", () => {
+  it("covers a declined record that was not run, and a record whose call is still running", () => {
     expect(ENTRIES.some((e) => e.status === "rejected" && e.flags.not_run === true)).toBe(true);
+    expect(ENTRIES.some((e) => e.recorded && e.flags.record_running === true)).toBe(true);
   });
 
   it.each(ENTRIES.map((e) => [e.name, e] as const))("%s reads as the server flags it", (_, e) => {
@@ -55,7 +56,19 @@ describe("the rows a record ends as, read back", () => {
     expect(a.status).toBe(want);
     expect(a.recorded).toBe(e.recorded);
     expect(a.notRun ?? false).toBe(e.flags.not_run === true);
+    // A record whose call is still running is no success: its outcome is not
+    // recorded yet, and it says it is running.
+    expect(a.recordRunning ?? false).toBe(e.flags.record_running === true);
   });
+
+  it.each(ENTRIES.filter((e) => e.flags.record_running).map((e) => [e.name, e] as const))(
+    "%s never reads as a success, with the flag or without it",
+    (_, e) => {
+      expect(hydrate(e, true).status).toBe("execution_unknown");
+      expect(hydrate(e, false).status).toBe("execution_unknown");
+      expect(hydrate(e, false).recordRunning).toBeUndefined();
+    },
+  );
 
   it.each(ENTRIES.filter((e) => e.status === "rejected" && e.flags.not_run).map((e) => [e.name, e] as const))(
     "%s reads as not run from its flag, whatever its text",

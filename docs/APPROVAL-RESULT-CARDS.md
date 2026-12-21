@@ -185,7 +185,29 @@ redaction first). The outcome is recorded either way.
 ### Notify records
 
 A notify-mode record (#1153), like an Autonomous receipt, is written before
-its call runs, so it has no result yet:
+its call runs, so it has no result yet. It says so: the row is written
+approved with its outcome not recorded (`is_err` NULL) and a text opening
+"Running without asking" (`store.NotifyRecordRunningPrefix`,
+`ResolveApprovalAsRunningRecord`), the rest of it (why it ran without asking,
+the undo hint) as before. The live `tool.action_recorded` event carries
+`record_running: true`, and a reload's outcome flags say `record_running`.
+The card reads "{action} · running without asking" (an email's **Sending
+without asking…**), muted, with no ✓, until the call settles it; a client
+that does not know the flag reads the row as `execution_unknown` (no
+`is_err`), never as a success. Every settle below moves the row out of that
+state, and only a row still in it (approved, `is_err` NULL, no card, the
+running prefix: `unsettledRecordWhere`), so a late or repeated settle changes
+nothing. A record still running when fleet stopped is settled at the next
+boot, by `RecoverStrandedApprovals` (the same transaction that recovers a
+stranded approved call), as outcome unknown: its prefix becomes "Ran without
+asking, outcome unknown", never "Ran without asking", since its call may well
+have run. That is the same guarded UPDATE, so a settle and the recovery never
+both write one row, and the recovery leaves a conversation that has a turn
+running alone, as the rest of it does. A record written before this state
+existed opened with "Ran without asking" from the start; it keeps reading as
+it did, and is not rewritten. So one that was left unsettled by a crash under
+the earlier code still reads as ran: nothing in the row tells it from a record
+written before `is_err` existed, which reloads as a success.
 
 - The gate that wrote the record remembers the recorded call (tool, input,
   call id), for every record, whether or not the tool is in
@@ -204,18 +226,24 @@ its call runs, so it has no result yet:
   tool and input. Two records under one name are the same call repeated
   whole, and settle oldest first. The hand-over is deferred around the
   policy's own record, so a panic there still settles the record once.
-- For a member of `critical_tool_result_cards` whose call succeeded, the
-  stager stores the card on the record row (an approved row, `is_err` false,
-  with the record text) and pushes it to the open card as
-  `tool.action_record_card {approval_id, tool, result_card}`. That event is
+- A call that succeeded settles its record as ran (`SetApprovalRecordRan`:
+  `is_err` false, the text's leading "Running without asking" becomes "Ran
+  without asking"), and the open card is told
+  (`tool.action_record_ran {approval_id, tool, result_text}`). For a member
+  of `critical_tool_result_cards`, the stager then stores the card on the
+  record row (only once it reads ran: `SetApprovalResultCard` refuses a
+  running record) and pushes it to the open card as
+  `tool.action_record_card {approval_id, tool, result_card}`. Both events are
   under the `approval_cards` SSE capability, so a client that opted out of
-  approval cards does not get it.
+  approval cards does not get them, and like every record event they reach
+  only the record's own user.
 - A call that failed (any recorded tool) settles its record as failed
-  instead (`SetApprovalRecordFailed`: `is_err` true, the record text kept,
-  since the action did run without asking), so API and terminal clients no
-  longer read a success from its outcome flags, and the open card is told
-  (`tool.action_record_settled {approval_id, tool, is_err}`, same
-  capability). Failed includes a clean answer whose payload reports a
+  instead (`SetApprovalRecordFailed`: `is_err` true, the text's leading
+  "Running without asking" becomes "Ran without asking", since the action did
+  run without asking), so API and terminal clients
+  read a failure from its outcome flags, and the open card is told
+  (`tool.action_record_settled {approval_id, tool, is_err, result_text}`,
+  same capability). Failed includes a clean answer whose payload reports a
   failure: `{"success": false}` or a top-level `"error"` (#716), or an email
   provider's non-2xx `status_code` (#1714). The card says "{action} ·
   failed", still a record (📓) but with the danger border, so the failure is
@@ -237,10 +265,11 @@ its call runs, so it has no result yet:
   ("Gateway Timeout") is unknown, while a field that starts with one
   (`timeout_seconds` in an argument error) is a plain failure. The stager
   writes `SetApprovalRecordOutcomeUnknown`: `is_err` NULL, the outcome not
-  recorded, and the text's leading "Ran without asking" becomes "Ran without
-  asking, outcome unknown", the rest (why it ran without asking, the undo
-  hint) kept, since it may well have run. The prefix is what tells the row from a
-  record written before `is_err` existed, which reloads as a success. The
+  recorded, and the text's leading "Running without asking" becomes "Ran
+  without asking, outcome unknown", the rest (why it ran without asking, the
+  undo hint) kept, since it may well have run. The prefix is what tells the
+  row from a record written before `is_err` existed, which reloads as a
+  success, and from one still running. The
   row's outcome flags say `execution_unknown`, the open card is told
   (`tool.action_record_settled {approval_id, tool, execution_unknown,
   result_text}`), and the card says "{action} · ran without asking, outcome
@@ -268,7 +297,7 @@ returns a result, so no card is coming. The gates tell the stager instead
 (`agentcore.ActionRefusalRecorder.RecordActionRefused`, by call id, tool and
 input), for every record (notify-mode and Autonomous receipts, result-card
 tools or not), and drop the remembered call. The stager rewrites the row once
-(`SetApprovalRecordRefused`; only a row that is still an unsettled record)
+(`SetApprovalRecordRefused`; only a row that is still a running record)
 on a context the turn's end does not cancel: `is_err` true, and as its
 result `"Approved without asking. "` followed by the refusal the model read.
 The record's undo hint goes, since nothing ran to undo. The approvals table
@@ -331,19 +360,20 @@ Now every card reads a record through one helper, `approvalRecordView`
 - **The outcome** (`recordOutcome`) is read once: `not_run` for a record that
   was not run (the `not_run` flag, or the record fleet declined because it
   could not be written), then
-  `failed`, `unknown` (`execution_unknown`) or `ran`. A row that is not a
+  `failed`, `running` (`execution_unknown` with the `record_running` flag: its
+  call has not returned), `unknown` (`execution_unknown`) or `ran`. A row that is not a
   record (a person's decision, a pending card) has none, and its card reads
   as before.
-- **The title** is "{subject} · ran without asking", "{subject} · failed",
-  "{subject} · ran without asking, outcome unknown" or "{subject} · not run"
-  (`recordTitles`). The subject is what the card names the action by: the
+- **The title** is "{subject} · running without asking", "{subject} · ran
+  without asking", "{subject} · failed", "{subject} · ran without asking,
+  outcome unknown" or "{subject} · not run" (`recordTitles`). The subject is what the card names the action by: the
   generic card's action ("Deploy page"), a readable card's title ("Update 2
   deals", a chat_patrol card's "The patrol “Morning pacing”"), **Enable MCP
   connector** (or **connectors**), **Command**, **Schedule task**, **Change
   scheduled tasks** or **Stop scheduled tasks**, **Switch to {model}** and
-  **Preview the email**. The email send card keeps its own words: **Email
-  sent without asking**, **Send failed**, **Email may have been sent** and
-  **Not sent**. A readable card's record therefore says "Update 2 deals · not
+  **Preview the email**. The email send card keeps its own words: **Sending
+  without asking…**, **Email sent without asking**, **Send failed**, **Email
+  may have been sent** and **Not sent**. A readable card's record therefore says "Update 2 deals · not
   run" and "Update 2 deals · failed", the way its "ran without asking" title
   already read, where it said "Not run · Update 2 deals" and "Not applied ·
   Update 2 deals" before. The subjects fleet's own cards name are verb

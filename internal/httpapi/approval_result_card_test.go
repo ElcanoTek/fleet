@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -345,18 +347,33 @@ func TestApprovalResultCardPayload_OnlyOnARecordedSuccess(t *testing.T) {
 	}
 }
 
-// recordStageStore is a stageStore whose RecordAction rows resolve and can
-// take a result card.
+// recordStageStore is a stageStore whose RecordAction rows resolve as running
+// records, settle, and can take a result card.
 type recordStageStore struct {
 	stageStore
+	running []string
+	ran     []string
 	cards   map[string]string
 	failed  []string
 	unknown []string
 }
 
-func (s *recordStageStore) SetApprovalRecordFailed(_ context.Context, _, id string) (bool, error) {
+func (s *recordStageStore) ResolveApprovalAsRunningRecord(_ context.Context, _, id, text string) error {
+	if !strings.HasPrefix(text, store.NotifyRecordRunningPrefix) {
+		return fmt.Errorf("running record text %q", text)
+	}
+	s.running = append(s.running, id)
+	return nil
+}
+
+func (s *recordStageStore) SetApprovalRecordRan(_ context.Context, _, id string) (string, bool, error) {
+	s.ran = append(s.ran, id)
+	return store.NotifyRecordResultPrefix + ": x", true, nil
+}
+
+func (s *recordStageStore) SetApprovalRecordFailed(_ context.Context, _, id string) (string, bool, error) {
 	s.failed = append(s.failed, id)
-	return true, nil
+	return store.NotifyRecordResultPrefix + ": x", true, nil
 }
 
 func (s *recordStageStore) SetApprovalRecordOutcomeUnknown(_ context.Context, _, id string) (string, bool, error) {
@@ -376,12 +393,13 @@ func (s *recordStageStore) SetApprovalResultCard(_ context.Context, _, id, card 
 	return true, nil
 }
 
-// A notify-mode tool in critical_tool_result_cards: once its call returns,
-// the record stores the card the result carried and pushes it to the live
-// card. A failed call marks its record failed instead, and a call whose
-// outcome is unknown marks it so; an undeclared tool's success and a result
-// for another call (an unknown id, or the same id with another input) change
-// nothing.
+// A notify-mode tool in critical_tool_result_cards: the record is written as
+// running, and once its call returns it says it ran, stores the card the
+// result carried and pushes both to the live card, the success first. A failed
+// call marks its record failed instead, and a call whose outcome is unknown
+// marks it so; an undeclared tool's success settles its record as ran without
+// a card, and a result for another call (an unknown id, or the same id with
+// another input) changes nothing.
 func TestRecordActionResult_StoresTheRecordsCard(t *testing.T) {
 	useResultCardPolicy(t)
 	allocated := `{"campaign_id": "ELC07375", "result_card": {"outcome": "done", "title": "Campaign ID ELC07375 allocated", "items": []}}`
@@ -392,14 +410,28 @@ func TestRecordActionResult_StoresTheRecordsCard(t *testing.T) {
 	if err := a.RecordAction("mcp_deal_sheet_next_campaign_id", "call-1", `{"idempotency_key":"booking:abc"}`, ""); err != nil {
 		t.Fatal(err)
 	}
+	if recorded := eventNamed(sink, "tool.action_recorded"); !slices.Equal(st.running, []string{"ap-new"}) || recorded["record_running"] != true ||
+		!strings.HasPrefix(recorded["result_text"].(string), store.NotifyRecordRunningPrefix) {
+		t.Fatalf("record written %v, announced %v; want a running record", st.running, recorded)
+	}
 	a.RecordActionResult("mcp_deal_sheet_next_campaign_id", "call-unknown", `{"idempotency_key":"booking:abc"}`, allocated, agentcore.ActionSucceeded)
 	a.RecordActionResult("mcp_deal_sheet_next_campaign_id", "call-1", `{"idempotency_key":"booking:other"}`, allocated, agentcore.ActionSucceeded)
-	if len(st.cards) != 0 {
-		t.Fatalf("another call's result stored %v", st.cards)
+	if len(st.cards)+len(st.ran) != 0 {
+		t.Fatalf("another call's result settled %v, stored %v", st.ran, st.cards)
 	}
 	a.RecordActionResult("mcp_deal_sheet_next_campaign_id", "call-1", `{"idempotency_key":"booking:abc"}`, allocated, agentcore.ActionSucceeded)
-	if !strings.Contains(st.cards["ap-new"], "ELC07375 allocated") {
-		t.Fatalf("stored cards = %v, want the record's card", st.cards)
+	if !slices.Equal(st.ran, []string{"ap-new"}) || !strings.Contains(st.cards["ap-new"], "ELC07375 allocated") {
+		t.Fatalf("settled %v, stored cards = %v, want the record ran with its card", st.ran, st.cards)
+	}
+	ranAt, cardAt := slices.Index(sink.names, "tool.action_record_ran"), slices.Index(sink.names, "tool.action_record_card")
+	if ranAt < 0 || cardAt < ranAt {
+		t.Fatalf("live events = %v, want the success, then the card", sink.names)
+	}
+	if ev := eventNamed(sink, "tool.action_record_ran"); ev["approval_id"] != "ap-new" || ev["result_text"] != store.NotifyRecordResultPrefix+": x" || ev["user_email"] != "u@e.com" {
+		t.Fatalf("live success = %v, want the row's new text", ev)
+	}
+	if eventNamed(sink, "tool.action_record_settled") != nil {
+		t.Fatal("a success was sent as a settled failure or unknown outcome")
 	}
 	ev := eventNamed(sink, "tool.action_record_card")
 	if ev == nil || ev["approval_id"] != "ap-new" || ev["result_card"] == nil {
@@ -408,17 +440,31 @@ func TestRecordActionResult_StoresTheRecordsCard(t *testing.T) {
 	// The call id is spent: a second result is not stored again.
 	delete(st.cards, "ap-new")
 	a.RecordActionResult("mcp_deal_sheet_next_campaign_id", "call-1", `{"idempotency_key":"booking:abc"}`, allocated, agentcore.ActionSucceeded)
-	if len(st.cards) != 0 {
+	if len(st.cards) != 0 || len(st.ran) != 1 {
 		t.Fatal("a record takes its result once")
 	}
+}
+
+// A record's call that failed, or whose outcome is unknown, stores no card,
+// and its record says so, with the row's new text; a tool outside
+// critical_tool_result_cards stores no card from a success, and its record
+// says it ran all the same.
+func TestRecordActionResult_SettlesEveryOutcome(t *testing.T) {
+	useResultCardPolicy(t)
+	allocated := `{"campaign_id": "ELC07375", "result_card": {"outcome": "done", "title": "Campaign ID ELC07375 allocated", "items": []}}`
 
 	// A failed call stores no card: its record is marked failed.
 	st2 := &recordStageStore{}
 	a2 := &approvalStager{ctx: context.Background(), store: st2, conversationID: "c1", userEmail: "u@e.com", sink: &eventSink{}}
+	sink2 := a2.sink.(*eventSink)
 	_ = a2.RecordAction("mcp_deal_sheet_next_campaign_id", "call-2", `{}`, "")
 	a2.RecordActionResult("mcp_deal_sheet_next_campaign_id", "call-2", `{}`, allocated, agentcore.ActionFailed)
-	if len(st2.cards) != 0 || len(st2.failed) != 1 || len(st2.unknown) != 0 {
-		t.Fatalf("a failed call stored cards %v, marked failed %v, unknown %v", st2.cards, st2.failed, st2.unknown)
+	if len(st2.cards)+len(st2.ran) != 0 || len(st2.failed) != 1 || len(st2.unknown) != 0 {
+		t.Fatalf("a failed call stored cards %v, ran %v, marked failed %v, unknown %v", st2.cards, st2.ran, st2.failed, st2.unknown)
+	}
+	// The row now says it ran (and failed): the live card gets its text.
+	if ev := eventNamed(sink2, "tool.action_record_settled"); ev == nil || ev["is_err"] != true || ev["result_text"] != store.NotifyRecordResultPrefix+": x" {
+		t.Fatalf("live event = %v, want the failure with the row's text", ev)
 	}
 
 	// A call whose outcome is unknown stores no card either: its record says
@@ -436,13 +482,17 @@ func TestRecordActionResult_StoresTheRecordsCard(t *testing.T) {
 	}
 
 	// A notify tool that did not opt in stores no card from a result that
-	// succeeded, and its record is settled all the same.
+	// succeeded, and its record is settled as ran all the same.
 	st3 := &recordStageStore{}
-	a3 := &approvalStager{ctx: context.Background(), store: st3, conversationID: "c1", userEmail: "u@e.com", sink: &eventSink{}}
+	sink3 := &eventSink{}
+	a3 := &approvalStager{ctx: context.Background(), store: st3, conversationID: "c1", userEmail: "u@e.com", sink: sink3}
 	_ = a3.RecordAction("mcp_pages_deploy_page", "call-3", `{}`, "")
 	a3.RecordActionResult("mcp_pages_deploy_page", "call-3", `{}`, allocated, agentcore.ActionSucceeded)
-	if len(st3.cards)+len(st3.failed) != 0 || len(a3.recordIDs) != 0 {
-		t.Fatalf("an undeclared tool stored %v, failed %v (tracked %v)", st3.cards, st3.failed, a3.recordIDs)
+	if len(st3.cards)+len(st3.failed) != 0 || len(a3.recordIDs) != 0 || !slices.Equal(st3.ran, []string{"ap-new"}) {
+		t.Fatalf("an undeclared tool stored %v, failed %v, ran %v (tracked %v)", st3.cards, st3.failed, st3.ran, a3.recordIDs)
+	}
+	if eventNamed(sink3, "tool.action_record_ran") == nil || eventNamed(sink3, "tool.action_record_card") != nil {
+		t.Fatalf("live events = %v, want the success without a card", sink3.names)
 	}
 }
 

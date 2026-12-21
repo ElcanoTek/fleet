@@ -523,23 +523,26 @@ func (a *approvalStager) abandonRecord(toolName, approvalID string, err error) {
 
 // RecordActionResult implements agentcore.ActionResultRecorder: the call a
 // notify-mode record (or an Autonomous receipt) announced has returned, and
-// outcome is how the policy reads its result.
+// outcome is how the policy reads its result. The record said the call was
+// running (store.NotifyRecordRunningPrefix); it now says what became of it,
+// and the live card is told:
 //
+//   - A call that succeeded (agentcore.ActionSucceeded): the record says it
+//     ran without asking, as a success (store.SetApprovalRecordRan,
+//     tool.action_record_ran). For a tool in critical_tool_result_cards, the
+//     outcome card its result carries is then stored on the record and
+//     pushed to the live card as tool.action_record_card.
 //   - A call that failed (agentcore.ActionFailed, a failure in its payload
-//     included): the record keeps its text (the action did run without
-//     asking) and becomes a failed outcome (is_err), so it no longer reads as
-//     a success to any client.
+//     included): the record says it ran without asking (the action did run)
+//     as a failed outcome (is_err), so it no longer reads as a success to
+//     any client (store.SetApprovalRecordFailed, tool.action_record_settled).
 //   - A call whose outcome is unknown (agentcore.ActionOutcomeUnknown): the
-//     record says so (store.SetApprovalRecordOutcomeUnknown), its outcome not
-//     recorded, so a client shows neither a success nor a failure, which
-//     would invite running it again.
-//   - A call that succeeded, of a tool in critical_tool_result_cards: the
-//     outcome card its result carries is stored on the record and pushed to
-//     the live card as tool.action_record_card.
+//     record says so (store.SetApprovalRecordOutcomeUnknown,
+//     tool.action_record_settled), its outcome not recorded, so a client
+//     shows neither a success nor a failure, which would invite running it
+//     again.
 //
-// The live card is told a failure or an unknown outcome
-// (tool.action_record_settled). Anything else changes nothing: the record
-// stays as RecordAction wrote it.
+// A result for a call this stager recorded nothing for changes nothing.
 func (a *approvalStager) RecordActionResult(toolName, toolCallID, rawInput, resultText string, outcome agentcore.ActionOutcome) {
 	approvalID := a.takeRecord(recordKey{toolCallID: toolCallID, tool: toolName, rawInput: rawInput})
 	if approvalID == "" {
@@ -549,7 +552,7 @@ func (a *approvalStager) RecordActionResult(toolName, toolCallID, rawInput, resu
 	defer cancel()
 	switch outcome {
 	case agentcore.ActionFailed:
-		stored, err := a.store.SetApprovalRecordFailed(ctx, a.userEmail, approvalID)
+		text, stored, err := a.store.SetApprovalRecordFailed(ctx, a.userEmail, approvalID)
 		if !a.recordSettled(ctx, "failure", toolName, stored, err) {
 			return
 		}
@@ -557,6 +560,7 @@ func (a *approvalStager) RecordActionResult(toolName, toolCallID, rawInput, resu
 			"approval_id": approvalID,
 			"tool":        toolName,
 			"is_err":      true,
+			"result_text": text,
 		})
 		return
 	case agentcore.ActionOutcomeUnknown:
@@ -573,6 +577,18 @@ func (a *approvalStager) RecordActionResult(toolName, toolCallID, rawInput, resu
 		return
 	case agentcore.ActionSucceeded:
 	}
+	text, stored, err := a.store.SetApprovalRecordRan(ctx, a.userEmail, approvalID)
+	if !a.recordSettled(ctx, "success", toolName, stored, err) {
+		return
+	}
+	// A success of its own event, not tool.action_record_settled with is_err
+	// false: a client from before running records reads every settled event
+	// as a failure or an unknown outcome, and ignores an event it does not know.
+	a.emitUserScoped("tool.action_record_ran", map[string]any{
+		"approval_id": approvalID,
+		"tool":        toolName,
+		"result_text": text,
+	})
 	card := storeApprovalResultCard(ctx, a.store, a.userEmail, approvalID, toolName, withoutRetry(resultText))
 	if card == nil {
 		return
@@ -587,11 +603,11 @@ func (a *approvalStager) RecordActionResult(toolName, toolCallID, rawInput, resu
 // RecordActionRefused implements agentcore.ActionRefusalRecorder: a call this
 // stager recorded before it ran, as a notify-mode record (RecordAction) or an
 // Autonomous receipt (recordAutonomousAction), was refused before it ran. Both
-// records said the action ran without asking, the approval row approved with
-// the record text and the live card "ran without asking" (an email's "Email
-// sent ✓"), and they kept saying it. The record now holds the refusal the
-// model read, as a failed outcome (is_err), under the refused-record prefix
-// that keeps it a record (store.RefusedRecordText), and the live card is told
+// records said the action was running without asking (the approval row
+// approved with the running-record text, the live card "running without
+// asking"). The record now holds the refusal the model read, as a failed
+// outcome (is_err), under the refused-record prefix that keeps it a record
+// (store.RefusedRecordText), and the live card is told
 // (tool.action_record_settled). When the run's end refused the call
 // (runEnded) the refusal is agentcore.NotRunRefusal, and when fleet's own
 // checks of it panicked before it ran it is agentcore.NotRunCheckFailedRefusal:

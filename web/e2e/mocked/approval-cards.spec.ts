@@ -641,12 +641,13 @@ test("a settled card reads its result card, and Retry failed sends a user turn",
 
 // Every card reads a record the generic card's way (approvalRecord.ts), not
 // only the generic card: after a reload, an Autonomous email to its owner
-// that was sent, one whose send failed and one its turn's end kept from
-// running, and an optional connector turned on without asking, each show the
-// record's notebook and say what became of the call, never a person's
-// decision or a plain ✓. A chat_patrol card is never recorded today (it
-// always asks), but reads a record that was not run the same way.
-test("a specialized card reloads a record as a record: sent, failed, not sent, ran without asking, not run", async ({ page }) => {
+// that was sent, one still sending, one whose send failed and one its turn's
+// end kept from running, an optional connector turned on without asking, and
+// a deploy still running, each show the record's notebook and say what became
+// of the call (or that it is still running), never a person's decision or a
+// plain ✓. A chat_patrol card is never recorded today (it always asks), but
+// reads a record that was not run the same way.
+test("a specialized card reloads a record as a record: sent, sending, failed, not sent, ran without asking, running, not run", async ({ page }) => {
   await mockChatBoot(page, { conversations: [{ id: "conv-records", title: "Records thread" }] });
   await page.route(/\/api\/conversations\/conv-records(?:\?|$)/, (r: Route) => {
     if (r.request().method() !== "GET") return r.fulfill({ json: {} });
@@ -667,6 +668,24 @@ test("a specialized card reloads a record as a record: sent, failed, not sent, r
             is_err: false,
             recorded: true,
             result_text: "Ran without asking: this chat is in Autonomous mode. Email sent to owner@example.com.",
+          },
+          {
+            approval_id: "ap-email-running",
+            tool: "send_email",
+            summary: { tool: "send_email", to: ["owner@example.com"], subject: "Q4 numbers" },
+            status: "approved",
+            record_running: true,
+            recorded: true,
+            result_text: "Running without asking: this chat is in Autonomous mode.",
+          },
+          {
+            approval_id: "ap-deploy-running",
+            tool: "mcp_pages_deploy_page",
+            summary: { tool: "mcp_pages_deploy_page", args: [{ key: "slug", value: "q4" }] },
+            status: "approved",
+            record_running: true,
+            recorded: true,
+            result_text: "Running without asking: this tool is declared notify-mode in the client bundle.",
           },
           {
             approval_id: "ap-email-failed",
@@ -725,6 +744,19 @@ test("a specialized card reloads a record as a record: sent, failed, not sent, r
   await expect(sent.getByText("Email sent without asking", { exact: true })).toBeVisible();
   await expect(sent.getByText("📓")).toBeVisible();
   await expect(sent).not.toContainText("✓");
+
+  // A record whose call has not returned says so: no ✓, no "sent", muted.
+  const sending = page.locator('[data-approval-id="ap-email-running"]');
+  await expect(sending).toHaveAttribute("data-record-outcome", "running");
+  await expect(sending.getByText("Sending without asking…", { exact: true })).toBeVisible();
+  await expect(sending.getByText("📓")).toBeVisible();
+  await expect(sending).not.toContainText("✓");
+  await expect(sending).not.toContainText("Email sent");
+  await expect(sending).not.toHaveAttribute("style", /--color-danger-border/);
+  const deploying = page.locator('[data-approval-id="ap-deploy-running"]');
+  await expect(deploying).toHaveAttribute("data-record-outcome", "running");
+  await expect(deploying.getByTestId("generic-action-title")).toHaveText("Deploy page · running without asking");
+  await expect(deploying).not.toContainText("✓");
 
   // A send that failed is still a record, with the danger border so the
   // failure is seen.

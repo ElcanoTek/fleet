@@ -53,7 +53,11 @@ describer failure leaves this generic card. See
 A **notify-mode record** (#1153) or an **Autonomous-mode checked plan receipt**
 renders on the same chrome in an informational form: muted border, title
 "... · ran without asking", no buttons, and the persisted record text (plus any
-bundle-authored undo hint or structured `result_card`) as its body. It never
+bundle-authored undo hint or structured `result_card`) as its body. It is
+written as its call starts, so until the call returns its title says
+"... · running without asking" (an email's **Sending without asking…**), with
+no ✓; a record still running when fleet stopped reads "outcome unknown" after
+the restart, never "ran". It never
 masquerades as a past human click. Every other card reads a record the same
 way, from one helper: an Autonomous email to its owner reads **Email sent
 without asking**, and an optional connector turned on without asking reads
@@ -218,7 +222,8 @@ message holding its `tool_call_id`, falling back to the last assistant message
 for rows that predate call-id capture, mock turns, and promote cards. Notify
 records are recognized by their stable `"Ran without asking"` result prefix
 (which `"Ran without asking, outcome unknown"`, a record whose call's outcome
-is unknown, opens with too), or `"Approved without asking"` for a record whose
+is unknown, opens with too), `"Running without asking"` for a record whose
+call has not returned yet, or `"Approved without asking"` for a record whose
 call was refused before it ran, or the exact text `"Not run without asking:
 its record could not be written."` of a record row declined because its
 record could not be written (the approvals table stores no mode column; the

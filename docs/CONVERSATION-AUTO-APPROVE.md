@@ -79,9 +79,13 @@ high-consequence gates.
      transaction (`store.SetArchived`), and the sweep cancels instead of
      firing one in an archived chat, such as one a turn still running armed
      after the archive), persisting an approved audit record in
-     `chat.approvals` (`"Ran without asking: this chat is in Autonomous mode."`),
-     rendering a muted receipt card (`tool.action_recorded`), and attaching the
-     tool's structured `result_card` once execution finishes. The receipt is
+     `chat.approvals` (`"Running without asking: this chat is in Autonomous
+     mode."`, which becomes `"Ran without asking: …"` once the call succeeds),
+     rendering a muted receipt card (`tool.action_recorded`) that says the
+     action is running until its call returns, and attaching the
+     tool's structured `result_card` once execution finishes. A receipt still
+     running when fleet stopped reads as outcome unknown after the restart,
+     never as ran. The receipt is
      written before the call runs, so a call refused after it (the turn ended
      first, or its arguments or the turn journal refused it) has its receipt
      rewritten as a failed outcome with the refusal, and its card says the

@@ -3397,6 +3397,7 @@ export function ChatExperience({
           mcp_account?: string;
           tool_call_id?: string;
           recorded?: boolean;
+          record_running?: boolean;
           card?: unknown;
           resume_after_approval?: boolean;
           group_id?: string;

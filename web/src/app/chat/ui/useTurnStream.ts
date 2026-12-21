@@ -2786,9 +2786,14 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
       return;
     }
 
-    // A notify-mode critical tool (#1153) already RAN. The card is a record, not
-    // a question: it lands already approved, carries the bundle-authored undo
-    // line as its result, and has no countdown to miss — which was the point.
+    // A notify-mode critical tool (#1153) runs without asking. The card is a
+    // record, not a question: it lands already approved, carries the
+    // bundle-authored undo line in its result, and has no countdown to miss —
+    // which was the point. Fleet writes it before the call runs
+    // (record_running), so it says the call is running, with no outcome yet,
+    // until the call's result settles it (tool.action_record_ran,
+    // tool.action_record_settled). A record written after its action
+    // (an optional connector turned on without asking) ran already.
     if (event.event === "tool.action_recorded") {
       const p = payload as {
         approval_id: string;
@@ -2797,10 +2802,12 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
         card?: unknown;
         undo_hint?: string;
         result_text?: string;
+        record_running?: boolean;
         mcp_server?: string;
         mcp_account?: string;
         enabled_optional?: string[];
       };
+      const running = p.record_running === true;
       if (Array.isArray(p.enabled_optional)) {
         deps.onMcpServersUpdated?.(ctx.target, p.enabled_optional);
       }
@@ -2819,9 +2826,10 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
             tool: p.tool,
             summary: p.summary,
             card: parseApprovalCardData(p.card),
-            status: "approved" as ApprovalStatus,
+            status: (running ? "execution_unknown" : "approved") as ApprovalStatus,
             resultText: (p.result_text ?? "").trim() || fallback,
             recorded: true,
+            recordRunning: running || undefined,
             mcpServer: p.mcp_server,
             mcpAccount: p.mcp_account,
           },
@@ -2846,14 +2854,39 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
       return;
     }
 
+    // A recorded call whose card says it is running (record_running) ran and
+    // succeeded: the card says it ran without asking, with the row's new text.
+    // A success has an event of its own, so a client from before running
+    // records never reads it from tool.action_record_settled as a failure.
+    if (event.event === "tool.action_record_ran") {
+      const p = payload as { approval_id: string; result_text?: string };
+      const resultText = (p.result_text ?? "").trim();
+      patchAssistantMessage(ctx.target, ctx.assistantId, (m) => ({
+        ...m,
+        approvals: (m.approvals ?? []).map((a) =>
+          a.id === p.approval_id && a.recorded
+            ? {
+                ...a,
+                status: "approved" as ApprovalStatus,
+                resultText: resultText || a.resultText,
+                recordRunning: undefined,
+                notRun: undefined,
+              }
+            : a,
+        ),
+      }));
+      return;
+    }
+
     // A call fleet recorded as run without asking (a notify-mode record, or
     // Autonomous mode's receipt) failed, returned an outcome that leaves open
     // whether it took effect, or was refused before it ran: its card stops
-    // saying it ran as a success, and stays a record (no one decided it). It
-    // reads as not run when the turn ended first (the server's not_run flag,
-    // or the not-run text), as an unknown outcome (execution_unknown), and as
-    // failed otherwise. A call that ran and failed keeps its record text, so
-    // the event carries none.
+    // saying it is running, never reads as a success, and stays a record (no
+    // one decided it). It reads as not run when the turn ended first (the
+    // server's not_run flag, or the not-run text), as an unknown outcome
+    // (execution_unknown), and as failed otherwise. The event carries the
+    // row's new text (a server from before running records sent none for a
+    // call that ran and failed, whose text did not change).
     if (event.event === "tool.action_record_settled") {
       const p = payload as {
         approval_id: string;
@@ -2872,6 +2905,7 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
                 ...a,
                 status: (unknown ? "execution_unknown" : "failed") as ApprovalStatus,
                 resultText: resultText || a.resultText,
+                recordRunning: undefined,
                 notRun: (!unknown && isNotRunResult(true, p.not_run, resultText)) || undefined,
                 resultCard: undefined,
               }

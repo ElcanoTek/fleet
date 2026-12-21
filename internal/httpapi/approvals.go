@@ -144,9 +144,10 @@ type approvalStager struct {
 	// ran, oldest first. A provider may reuse a call id, so the id alone does
 	// not name the call a result or a refusal is for; agentcore names it the
 	// same way. A record is settled once: by the call's result
-	// (RecordActionResult: a failure, an unknown outcome, or the outcome card
-	// the result of a tool in critical_tool_result_cards carries), or by its
-	// refusal, when the call is refused before it runs (RecordActionRefused).
+	// (RecordActionResult: ran, with the outcome card the result of a tool in
+	// critical_tool_result_cards carries, failed, or an unknown outcome), or
+	// by its refusal, when the call is refused before it runs
+	// (RecordActionRefused).
 	// Guarded by recordMu.
 	recordMu  sync.Mutex
 	recordIDs map[recordKey][]string
@@ -448,25 +449,30 @@ func (a *approvalStager) seatFor(toolName string) store.ApprovalSeat {
 // preview tool whose card has a Dismiss button and nothing to approve.
 const previewEmailToolName = "preview_email"
 
-// notifyRecordResultPrefix opens every notify-mode record's result text
-// (#1153). It doubles as the marker the reload path uses to tag the row
+// notifyRecordResultPrefix opens the result text of a notify-mode record
+// (#1153) whose call ran (store.SetApprovalRecordRan, SetApprovalRecordFailed),
+// and of an optional connector turned on without asking; a record whose call
+// has not returned opens with store.NotifyRecordRunningPrefix instead. Those
+// prefixes double as the marker the reload path uses to tag the row
 // `recorded` (the approvals table has no mode column — the prefix is the one
-// durable trace of HOW the row resolved), so RecordAction and
+// durable trace of HOW the row resolved), so the writers and
 // isNotifyRecordResult must stay in lockstep.
 const notifyRecordResultPrefix = store.NotifyRecordResultPrefix
 
 // isNotifyRecordResult reports whether a resolved approval row is a
 // notify-mode record (or an Autonomous receipt) rather than a human decision:
-// its text opens with the record prefix (which the outcome-unknown prefix
-// opens with too, store.SetApprovalRecordOutcomeUnknown), or, for a record
-// whose call was refused before it ran, with the refused-record prefix the
-// rewrite keeps in its place (store.SetApprovalRecordRefused); or it is a
-// record row declined because its record could not be written
-// (abandonedRecordText). A prefix is a display marker, not proof: a person's
-// approved call stores the tool's own output, which could open the same way
-// (docs/APPROVAL-CARDS.md).
+// its text opens with the running-record prefix while its call has not
+// returned (store.NotifyRecordRunningPrefix), or with the record prefix once
+// it ran (which the outcome-unknown prefix opens with too,
+// store.SetApprovalRecordOutcomeUnknown), or, for a record whose call was
+// refused before it ran, with the refused-record prefix the rewrite keeps in
+// its place (store.SetApprovalRecordRefused); or it is a record row declined
+// because its record could not be written (abandonedRecordText). A prefix is
+// a display marker, not proof: a person's approved call stores the tool's own
+// output, which could open the same way (docs/APPROVAL-CARDS.md).
 func isNotifyRecordResult(resultText string) bool {
 	return strings.HasPrefix(resultText, notifyRecordResultPrefix) ||
+		strings.HasPrefix(resultText, store.NotifyRecordRunningPrefix) ||
 		strings.HasPrefix(resultText, store.NotifyRecordRefusedPrefix) ||
 		resultText == abandonedRecordText
 }
@@ -586,12 +592,16 @@ func (a *approvalStager) expiryUnixFor(toolName string) int64 {
 }
 
 // RecordAction implements agentcore.ActionRecorder (#1153): it posts a card
-// saying an action RAN, rather than one asking whether it may.
+// saying an action is RUNNING without asking, rather than one asking whether
+// it may, and the call's result then says what became of it.
 //
 // The row is created and resolved in the same breath — approved, with the undo
-// hint as its result text — so the record survives a page reload and sits in the
+// hint in its result text — so the record survives a page reload and sits in the
 // conversation exactly where a normal card would, but with no decision attached
-// and no countdown to miss. The undo line is bundle-authored: fleet does not
+// and no countdown to miss. It is written before the call runs, so it says the
+// call is running (store.NotifyRecordRunningPrefix, its outcome not recorded)
+// until the call's result or refusal settles it; one still running when the
+// process stops reads as outcome unknown after the next boot. The undo line is bundle-authored: fleet does not
 // know any client's reversal verb and must not invent one, and "we can always
 // roll back" is only true in practice if the card says how.
 //
@@ -619,18 +629,18 @@ func (a *approvalStager) RecordAction(toolName, toolCallID, rawInput, undoHint s
 	if err != nil {
 		return err
 	}
-	result := notifyRecordResultPrefix + ": this tool is declared notify-mode in the client bundle."
+	result := store.NotifyRecordRunningPrefix + ": this tool is declared notify-mode in the client bundle."
 	if hint := strings.TrimSpace(undoHint); hint != "" {
 		result += " " + hint
 	}
-	if err := a.store.ResolveApproval(a.ctx, a.userEmail, approval.ID, "approved", result); err != nil {
+	if err := a.store.ResolveApprovalAsRunningRecord(a.ctx, a.userEmail, approval.ID, result); err != nil {
 		a.abandonRecord(toolName, approval.ID, err)
 		return err
 	}
 	// The call runs next. Its result settles the record (RecordActionResult:
-	// a failure, an unknown outcome, or the outcome card a result card tool
-	// returns, docs/APPROVAL-RESULT-CARDS.md), and a refusal before it runs
-	// rewrites it (RecordActionRefused).
+	// ran, with the outcome card a result card tool returns
+	// (docs/APPROVAL-RESULT-CARDS.md), failed, or an unknown outcome), and a
+	// refusal before it runs rewrites it (RecordActionRefused).
 	a.trackRecord(recordKey{toolCallID: toolCallID, tool: toolName, rawInput: rawInput}, approval.ID)
 	a.emitUserScoped("tool.action_recorded", map[string]any{
 		"approval_id": approval.ID,
@@ -640,8 +650,11 @@ func (a *approvalStager) RecordAction(toolName, toolCallID, rawInput, undoHint s
 		// The exact persisted record text, so the live card and the reloaded
 		// card read identically (the client used to synthesize its own).
 		"result_text": result,
-		"mcp_server":  approval.MCPServer,
-		"mcp_account": approval.MCPAccount,
+		// The call has not run yet: the card says it is running until its
+		// result settles it (tool.action_record_ran, tool.action_record_settled).
+		"record_running": true,
+		"mcp_server":     approval.MCPServer,
+		"mcp_account":    approval.MCPAccount,
 	})
 	return nil
 }
@@ -754,7 +767,8 @@ func (a *approvalStager) LiveApprovalModeNotice(_ context.Context) string {
 }
 
 // recordAutonomousAction writes an Autonomous receipt for a call: a row
-// resolved approved, saying it ran without asking. rawInput is the input the
+// resolved approved, saying it is running without asking until the call's
+// result or refusal settles it (RecordAction says why). rawInput is the input the
 // row stores and summarizes (an email's materialized, with content_file
 // inlined and attachment paths made absolute); callInput is the input the
 // model wrote, which the call's result and refusal come back with, so the
@@ -778,11 +792,11 @@ func (a *approvalStager) recordAutonomousAction(toolName, toolCallID, callInput,
 		}
 	}
 	_, undoHint := agentcore.ApprovalModeForTool(toolName)
-	result := notifyRecordResultPrefix + ": this chat is in Autonomous mode."
+	result := store.NotifyRecordRunningPrefix + ": this chat is in Autonomous mode."
 	if hint := strings.TrimSpace(undoHint); hint != "" {
 		result += " " + hint
 	}
-	if err := a.store.ResolveApproval(a.ctx, a.userEmail, approval.ID, "approved", result); err != nil {
+	if err := a.store.ResolveApprovalAsRunningRecord(a.ctx, a.userEmail, approval.ID, result); err != nil {
 		a.abandonRecord(toolName, approval.ID, err)
 		return err
 	}
@@ -790,13 +804,14 @@ func (a *approvalStager) recordAutonomousAction(toolName, toolCallID, callInput,
 	// input: the one its result and refusal name it by.
 	a.trackRecord(recordKey{toolCallID: toolCallID, tool: toolName, rawInput: callInput}, approval.ID)
 	payload := withApprovalCard(map[string]any{
-		"approval_id": approval.ID,
-		"tool":        toolName,
-		"summary":     summarizeApprovalInput(toolName, rawInput, a.conversationID, true),
-		"undo_hint":   strings.TrimSpace(undoHint),
-		"result_text": result,
-		"mcp_server":  approval.MCPServer,
-		"mcp_account": approval.MCPAccount,
+		"approval_id":    approval.ID,
+		"tool":           toolName,
+		"summary":        summarizeApprovalInput(toolName, rawInput, a.conversationID, true),
+		"undo_hint":      strings.TrimSpace(undoHint),
+		"result_text":    result,
+		"record_running": true,
+		"mcp_server":     approval.MCPServer,
+		"mcp_account":    approval.MCPAccount,
 	}, approval)
 	a.emitUserScoped("tool.action_recorded", payload)
 	return nil
@@ -2722,8 +2737,9 @@ const approvalExecutingSentinel = store.ApprovalExecutingSentinel
 
 // approvalOutcomeFlags is the execution-outcome contract for an already-
 // resolved approval row. status remains consent; these flags tell the
-// client whether the attempt succeeded, failed, is still running, or was
-// never recorded (legacy rows). The TUI matches executing and
+// client whether the attempt succeeded, failed, is still running (executing
+// for a person's approved call, record_running for a record), or was never
+// recorded (legacy rows). The TUI matches executing and
 // execution_unknown by these exact keys. A declined row has none, but one:
 // a record row fleet declined because its record could not be written
 // (abandonRecord, abandonedRecordText) was not run, and no person declined
@@ -2760,6 +2776,14 @@ func approvalOutcomeFlags(a *store.Approval) map[string]any {
 	}
 	if a.ResultText == approvalExecutingSentinel {
 		return map[string]any{"executing": true}
+	}
+	if strings.HasPrefix(a.ResultText, store.NotifyRecordRunningPrefix) {
+		// A record whose call has not returned yet (RecordAction,
+		// recordAutonomousAction): neither a success nor a failure, and not
+		// a person's approved call still executing either, so none of those
+		// keys. Its result settles it; startup recovery makes one the last
+		// process left running outcome unknown (store.RecoverStrandedApprovals).
+		return map[string]any{"record_running": true}
 	}
 	if isNotifyRecordResult(a.ResultText) && !strings.HasPrefix(a.ResultText, store.NotifyRecordUnknownPrefix) {
 		// Pre-migration notify records have no IsErr but the prefix proves
