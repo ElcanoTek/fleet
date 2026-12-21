@@ -638,7 +638,7 @@ function ModelUsageTab() {
             <span className="text-[0.76rem] font-semibold uppercase tracking-[0.06em] text-[var(--color-success)]">
               {tr("Included / Zero-Cost Models")}</span>
             <Badge variant="success" className="font-[family-name:var(--font-code)] text-[0.74rem] font-semibold">
-              {/* never-one: credits show two decimals ("0,00 créditos"), which Spanish and Portuguese count in the plural. */}
+              {/* never-one: credits show two decimals ("0,00 créditos"), plural in Spanish and, by the European rule the Portuguese catalog keeps, in Portuguese (docs/LOCALIZATION.md). */}
               {rich("{0} billed", formatCredits(0))}
             </Badge>
           </div>
@@ -668,7 +668,7 @@ function ModelUsageTab() {
             <span className="text-[0.76rem] font-semibold uppercase tracking-[0.06em] text-[var(--color-text-secondary)]">
               {tr("Frontier / Billed Models")}</span>
             <Badge variant="outline" className="border-[var(--color-border-strong)] bg-[var(--color-surface-3)] font-[family-name:var(--font-code)] text-[0.74rem] font-semibold text-[var(--color-text-primary)]">
-        {/* never-one: credits show two decimals ("1,00 créditos"), which Spanish and Portuguese count in the plural. */}
+        {/* never-one: credits show two decimals ("1,00 créditos"), plural in Spanish and, by the European rule the Portuguese catalog keeps, in Portuguese (docs/LOCALIZATION.md). */}
         {rich("{0} billed", formatCredits(billedCost))}
       </Badge>
           </div>

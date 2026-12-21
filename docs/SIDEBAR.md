@@ -513,7 +513,8 @@ migration.
   or that is shared with their team, and dropped otherwise, like a chat that
   has left the scope.
 - **`/patrols` is a page** of the browser tier (`internal/webui/spa.go`),
-  titled in English, Spanish and Portuguese.
+  titled in each interface language (`localizedPageTitle`,
+  `internal/webui/language.go`).
 
 ## Storage and API
 

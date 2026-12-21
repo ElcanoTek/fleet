@@ -62,7 +62,7 @@ const QUOTED = /^(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|`[^`]*`|\[[\s\S]*\])$/;
 
 // Go's %q quotes a value as Go code does ("big.mov"). In a Spanish or
 // Portuguese sentence that value is a name a person reads, which those
-// languages quote «big.mov»: the server's 413 for a file over the upload
+// catalogs quote «big.mov»: the server's 413 for a file over the upload
 // limit read "big.mov" where the browser's own check for the same file read
 // «big.mov» (QA #2102). So a %q capture that is one plain quoted string is
 // quoted again in the interface language's marks. One with an escape (\",
