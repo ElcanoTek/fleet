@@ -151,7 +151,6 @@ func (s *enableMCPTestStore) AutoApproveEnableMCPConnectors(ctx context.Context,
 			if a.ResumeState == store.ApprovalResumeArmed {
 				a.ResumeState = store.ApprovalResumeSuperseded
 			}
-			out.Superseded++
 			out.SupersededIDs = append(out.SupersededIDs, a.ID)
 		}
 	}

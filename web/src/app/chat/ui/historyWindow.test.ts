@@ -11,6 +11,7 @@ import {
   prependOlderMessages,
   preludeMessages,
   preludeRetiredCount,
+  withEarlierPage,
   withEarlierTotals,
   type HistoryWindow,
 } from "./historyWindow";
@@ -274,6 +275,30 @@ describe("approval cards and a window", () => {
     const all = attachLeftoverApprovals([...page, ...shown], held.deferred);
     const copies = all.flatMap((m) => (m.approvals ?? []).filter((a) => a.id === "a-live"));
     expect(copies).toEqual([live]);
+  });
+
+  // "Load earlier messages" joins each page to the transcript as it is when
+  // the page lands (withEarlierPage): what the stream has shown since the
+  // reload is checked then, not when the request was sent.
+  it("joins an older page with its held-back cards, leaving out one the transcript shows", () => {
+    const shownCard = approval("a-shown", "send-shown", { recorded: true, resultText: "Ran without asking: live" });
+    const waiting = approval("a-waiting", "send-waiting");
+    const never = approval("a-never", "send-never");
+    const now: Message[] = [...messages, { id: 50, role: "assistant", content: "Done.", state: "done", approvals: [shownCard] }];
+    const page = historyToMessages([
+      user(20, "older"),
+      call(21, "send-shown", "send_email", "{}"),
+      call(22, "send-waiting", "send_email", "{}"),
+      reply(23, "Ok."),
+    ]);
+    const stale = approval("a-shown", "send-shown", { recorded: true, resultText: "Ran without asking: read" });
+    const joined = withEarlierPage(now, page, [stale, waiting, never], { first: false });
+    expect(joined.flatMap(approvalIds).sort()).toEqual(["a-shown", "a-waiting"]);
+    expect(joined.flatMap((m) => (m.approvals ?? []).filter((a) => a.id === "a-shown"))).toEqual([shownCard]);
+    // The first page: a card no page held goes to the last reply, once.
+    const first = withEarlierPage(now, page, [stale, waiting, never], { first: true });
+    expect(first.flatMap(approvalIds).sort()).toEqual(["a-never", "a-shown", "a-waiting"]);
+    expect(approvalIds(first[first.length - 1])).toEqual(["a-shown", "a-never"]);
   });
 });
 

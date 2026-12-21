@@ -39,6 +39,65 @@ describe("placeApproval", () => {
     expect(copies(out, "ap")).toEqual([{ message: 3, a: read }]);
   });
 
+  // The row is written in steps before it is announced: a record is inserted
+  // pending and then marked running, a staged card is inserted before it is
+  // grouped and given its described card. A reload between the steps reads a
+  // pending, incomplete copy; the announcement carries the finished row.
+  it("lets the announcement finish a copy nobody has decided, keeping what only the copy holds", () => {
+    const readEarly = card("ap", { toolCallId: "call-1", decisionError: "Try again." });
+    const reply: Message = { id: 3, role: "assistant", content: "", state: "streaming" };
+    const before: Message[] = [{ id: 2, role: "assistant", content: "", state: "done", approvals: [readEarly] }, reply];
+    const RUNNING = "Running without asking: x";
+    const asRecord = placeApproval(
+      before,
+      3,
+      card("ap", { status: "execution_unknown", recorded: true, recordRunning: true, resultText: RUNNING }),
+    );
+    expect(copies(asRecord, "ap")).toEqual([
+      {
+        message: 3,
+        a: card("ap", {
+          status: "execution_unknown",
+          recorded: true,
+          recordRunning: true,
+          resultText: RUNNING,
+          toolCallId: "call-1",
+          decisionError: "Try again.",
+        }),
+      },
+    ]);
+    const staged = placeApproval(before, 3, card("ap", { groupId: "g-1", expiresAt: 1_900_000_000 }));
+    expect(copies(staged, "ap")[0].a).toMatchObject({ groupId: "g-1", expiresAt: 1_900_000_000, toolCallId: "call-1" });
+  });
+
+  it("moves a copy someone decided as it is: answered, settled, or running", () => {
+    for (const decided of [
+      card("ap", { executing: true }),
+      card("ap", { status: "approved", resultText: "Done." }),
+      card("ap", { status: "rejected", resultText: "Cancelled." }),
+    ]) {
+      const out = placeApproval(
+        [
+          { id: 2, role: "assistant", content: "", state: "done", approvals: [decided] },
+          { id: 3, role: "assistant", content: "", state: "streaming" },
+        ],
+        3,
+        card("ap", { groupId: "g-1" }),
+      );
+      expect(copies(out, "ap")).toEqual([{ message: 3, a: decided }]);
+    }
+  });
+
+  it("lets a memory proposal's announcement finish a pending copy, and keeps an answered one", () => {
+    const reply: Message = { id: 3, role: "assistant", content: "", state: "streaming" };
+    const on = (p: MemoryProposal): Message[] => [{ id: 2, role: "assistant", content: "", state: "done", memoryProposals: [p] }, reply];
+    const announced: MemoryProposal = { id: "mp", content: "deploys on Fridays", status: "pending", kind: "preference" };
+    const pending = placeMemoryProposal(on({ id: "mp", content: "deploys on Fridays", status: "pending" }), 3, announced);
+    expect(pending[1].memoryProposals).toEqual([announced]);
+    const saved: MemoryProposal = { id: "mp", content: "deploys on Fridays", status: "saved" };
+    expect(placeMemoryProposal(on(saved), 3, announced)[1].memoryProposals).toEqual([saved]);
+  });
+
   it("leaves the transcript as it is when the reply is not in it", () => {
     const msgs: Message[] = [
       { id: 1, role: "user", content: "x", state: "done" },

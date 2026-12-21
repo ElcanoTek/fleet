@@ -1135,3 +1135,73 @@ for (const [server, superseded] of [
     await expect(page.getByText("Superseded by a newer call.")).toHaveCount(0);
   });
 }
+
+// A record's row is inserted pending, then marked running, then announced
+// (RecordAction). A reload in between reads it as a pending card. The replay's
+// announcement finishes that copy into the record, and the record then says
+// the call ran: no "Approve & run" is left on a call that already ran.
+test("a record read before its row was finished becomes the record, and says the call ran", async ({ page }) => {
+  const conv = "conv-race";
+  const running = "Running without asking: this tool is declared notify-mode in the client bundle.";
+  const ran = "Ran without asking: this tool is declared notify-mode in the client bundle.";
+  await mockChatBoot(page, { conversations: [{ id: conv, title: "Race" }] });
+  await page.route(new RegExp(`/api/conversations/${conv}(?:\\?|$)`), (r: Route) => {
+    if (r.request().method() !== "GET") return r.fulfill({ json: {} });
+    return r.fulfill({
+      json: {
+        conversation: { id: conv, title: "Race", persona: "default", model: "test-model", pinned: false },
+        history: [
+          { id: 1, role: "user", type: "text", content: { text: "hello" } },
+          { id: 2, role: "assistant", type: "text", content: { text: "Hi." } },
+          { id: 3, role: "user", type: "text", content: { text: "deploy it" } },
+        ],
+        pending_approvals: [
+          {
+            approval_id: "ap-race",
+            tool: "mcp_pages_deploy_page",
+            tool_call_id: "call-deploy",
+            summary: { tool: "mcp_pages_deploy_page", args: [{ key: "slug", value: "q4" }] },
+          },
+        ],
+        resolved_approvals: [],
+        pending_memory_proposals: [],
+      },
+    });
+  });
+  let probes = 0;
+  await page.route(`**/api/conversations/${conv}/inflight`, (r: Route) => {
+    probes++;
+    return r.fulfill({ json: probes === 1 ? { inflight: true, turn_id: "t-1" } : { inflight: false } });
+  });
+  await page.route(`**/api/conversations/${conv}/stream**`, (r: Route) =>
+    fulfillSse(r, [
+      { id: 1, event: "turn.started", data: { turn_id: "t-1" } },
+      { id: 2, event: "tool.call", data: { id: "call-deploy", name: "mcp_pages_deploy_page", input: '{"slug":"q4"}' } },
+      {
+        id: 3,
+        event: "tool.action_recorded",
+        data: {
+          approval_id: "ap-race",
+          tool: "mcp_pages_deploy_page",
+          summary: { tool: "mcp_pages_deploy_page" },
+          result_text: running,
+          record_running: true,
+        },
+      },
+      { id: 4, event: "tool.result", data: { id: "call-deploy", name: "mcp_pages_deploy_page", text: '{"ok":true}', is_err: false } },
+      { id: 5, event: "tool.action_record_ran", data: { approval_id: "ap-race", tool: "mcp_pages_deploy_page", result_text: ran } },
+      { id: 6, event: "text.delta", data: { text: "Deployed." } },
+      { id: 7, event: "turn.completed", data: { model: "test-model" } },
+    ]),
+  );
+  await page.goto("/chat");
+  const row = page.locator(`[data-conversation-id="${conv}"]`);
+  await row.waitFor({ timeout: 15_000 });
+  await row.click();
+
+  await expect(page.getByText("Deployed.")).toBeVisible({ timeout: 15_000 });
+  const cards = page.locator('[data-approval-id="ap-race"]');
+  await expect(cards).toHaveCount(1);
+  await expect(cards).toHaveAttribute("data-record-outcome", "ran");
+  await expect(cards.getByRole("button", { name: "Approve & run" })).toHaveCount(0);
+});

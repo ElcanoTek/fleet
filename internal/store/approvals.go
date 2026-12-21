@@ -33,8 +33,7 @@ type AutoApproveConnectorsRequest struct {
 
 // AutoApproveConnectorsResult reports what AutoApproveEnableMCPConnectors committed.
 type AutoApproveConnectorsResult struct {
-	Approval   *Approval
-	Superseded int64
+	Approval *Approval
 	// SupersededIDs are the pending connector cards it rejected, so a
 	// client can mark exactly those (tool.approval_superseded's
 	// approval_ids).
@@ -94,7 +93,6 @@ func (s *Store) AutoApproveEnableMCPConnectors(
 	if err != nil {
 		return out, err
 	}
-	out.Superseded = int64(len(out.SupersededIDs))
 
 	if _, err := tx.ExecContext(ctx,
 		`UPDATE conversations SET optional_mcp_servers_enabled = $1, updated_at = $2

@@ -20,15 +20,26 @@ import type { Approval, MemoryProposal, Message } from "./history";
 type Keyed = { id: string };
 
 // place puts `incoming` on the message assistantId, as the only card with its
-// id. A copy already in the transcript moves there as `keep` says (by default
-// as it is). The reload read that copy after the card was created, and nothing
-// the replay sends before the card's announcement can have changed it: every
-// event the client acts on about a card names it by id, none names it before
-// its announcement (tool.approval_card_fallback, just before it, is a
-// diagnostic no client acts on), and a supersede names the cards it rejected
-// (approval_ids), each older than the card it rejected them for. The one event
-// that names no id is an older server's supersede, which named only the tool:
-// placeApproval's `keep` undoes what that did to a card announced after it.
+// id. A copy already in the transcript moves there, as `keep` says.
+//
+// What the copy may be: the reload read it from the server after the card's
+// row was created, and the replay can have changed it before the card's
+// announcement only through an older server's supersede (below). Every other
+// event the client acts on names its card by id, and none names it before its
+// announcement (tool.approval_card_fallback, just before it, is a diagnostic
+// no client acts on). But the row is written in steps before it is announced:
+// a record is inserted pending, then marked running (RecordAction,
+// recordAutonomousAction), and a staged card is inserted before it is armed,
+// grouped, narrowed and given its described card (stage). A reload between
+// those steps reads a copy that is pending and incomplete, while the
+// announcement carries the row as it was finished.
+//
+// So a copy still undecided (pending, not running: nobody has answered it)
+// takes the announcement, merged over it so what only the copy holds (the
+// call id a reload read, a decision error) stays. A copy that is decided
+// (answered, settled, or running) moves as it is: it was read after the
+// announcement's row was finished, or a person's answer changed it, and it is
+// at least as new. A memory proposal follows the same rule.
 //
 // An empty reply made only to hold cards (Message.cardHolder) goes once its
 // last card has moved. With no message assistantId in the transcript the
@@ -39,7 +50,7 @@ function place<T extends Keyed>(
   incoming: T,
   read: (m: Message) => T[] | undefined,
   write: (m: Message, items: T[]) => Message,
-  keep: (existing: T) => T = (existing) => existing,
+  keep: (existing: T, incoming: T) => T,
 ): Message[] {
   if (!messages.some((m) => m.id === assistantId)) return messages;
   let existing: T | undefined;
@@ -61,16 +72,18 @@ function place<T extends Keyed>(
       const items = read(m) ?? [];
       const here = items.findIndex((c) => c.id === incoming.id);
       const found = here >= 0 ? items[here] : existing;
-      const card = found ? keep(found) : incoming;
+      const card = found ? keep(found, incoming) : incoming;
       return write(m, here >= 0 ? items.map((c, i) => (i === here ? card : c)) : [...items, card]);
     });
 }
 
 // placeApproval places an announced approval card (place). A copy that an
 // older server's supersede cancelled by tool (Approval.beforeToolSupersede)
-// is put back as it was: its announcement comes after that supersede, so the
-// supersede came before the card existed and did not reject it. Keeping the
-// cancelled copy would hide a card the server still holds pending.
+// is first put back as it was: its announcement comes after that supersede,
+// so the supersede came before the card existed and did not reject it.
+// Keeping the cancelled copy would hide a card the server still holds
+// pending. Then an undecided copy takes the announcement, and a decided one
+// moves as it is.
 export function placeApproval(messages: Message[], assistantId: number, incoming: Approval): Message[] {
   return place(
     messages,
@@ -78,7 +91,10 @@ export function placeApproval(messages: Message[], assistantId: number, incoming
     incoming,
     (m) => m.approvals,
     (m, approvals) => ({ ...m, approvals }),
-    (existing) => existing.beforeToolSupersede ?? existing,
+    (existing, announced) => {
+      const copy = existing.beforeToolSupersede ?? existing;
+      return copy.status === "pending" && !copy.executing ? { ...copy, ...announced } : copy;
+    },
   );
 }
 
@@ -89,6 +105,7 @@ export function placeMemoryProposal(messages: Message[], assistantId: number, in
     incoming,
     (m) => m.memoryProposals,
     (m, memoryProposals) => ({ ...m, memoryProposals }),
+    (existing, announced) => (existing.status === "pending" ? { ...existing, ...announced } : existing),
   );
 }
 

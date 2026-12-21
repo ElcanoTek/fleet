@@ -94,14 +94,13 @@ import {
 import { allocMessageIds } from "./messageIds";
 import {
   attachDeferredApprovals,
-  attachLeftoverApprovals,
   attachTranscriptCards,
   earlierPageQuery,
   historyReadQuery,
   parseHistoryPage,
-  prependOlderMessages,
   preludeMessages,
   preludeRetiredCount,
+  withEarlierPage,
   type HistoryWindow,
 } from "./historyWindow";
 import {
@@ -3746,16 +3745,12 @@ export function ChatExperience({
       const page = parseHistoryPage(data.history_page);
       const older = historyToMessages(data.history ?? []);
       // The cards still waiting for an older page. One the stream has put on
-      // screen since may stay in this list: both attach functions skip a card
-      // the transcript holds, against the transcript as it is then.
+      // screen since may stay in this list: withEarlierPage skips a card the
+      // transcript holds, against the transcript as it is when the page lands.
       const placed = attachDeferredApprovals(older, now.deferredApprovals);
-      setConvMessages(conversationId, (prev) => {
-        const onPage = attachDeferredApprovals(older, now.deferredApprovals, prev);
-        const merged = prependOlderMessages(prev, onPage.messages);
-        // The first message is loaded now: a settled card whose call no page
-        // held goes where it always went, the last reply.
-        return page ? merged : attachLeftoverApprovals(merged, onPage.deferred);
-      });
+      setConvMessages(conversationId, (prev) =>
+        withEarlierPage(prev, older, now.deferredApprovals, { first: !page }),
+      );
       setHistoryWindow(
         conversationId,
         page

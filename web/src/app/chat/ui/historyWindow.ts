@@ -387,6 +387,26 @@ export function attachLeftoverApprovals(messages: Message[], leftover: Approval[
 }
 
 /**
+ * withEarlierPage joins an older page of the conversation to the transcript
+ * as it is when the page lands: the page goes in front (prependOlderMessages)
+ * with the held-back cards whose calls it holds (attachDeferredApprovals),
+ * and once it is the first page (`first`: the first message is loaded now),
+ * the held-back cards no page held go where they always went, the last reply
+ * (attachLeftoverApprovals). A held-back card the transcript already shows is
+ * placed by neither: the stream's copy is the live one.
+ */
+export function withEarlierPage(
+  transcript: Message[],
+  page: Message[],
+  deferred: Approval[],
+  options: { first: boolean },
+): Message[] {
+  const placed = attachDeferredApprovals(page, deferred, transcript);
+  const merged = prependOlderMessages(transcript, placed.messages);
+  return options.first ? attachLeftoverApprovals(merged, placed.deferred) : merged;
+}
+
+/**
  * How many prelude messages are older than the compaction summary, when the
  * summary itself is older than the loaded part: the board reads a panel whose
  * card sits before the summary as retired, exactly as it does when the whole

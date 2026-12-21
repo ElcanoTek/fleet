@@ -69,7 +69,7 @@ func TestConnectorStagingNamesTheCardsItSuperseded(t *testing.T) {
 		ToolCallID: "call_3", ArgsJSON: `{}`, ResultText: "enabled",
 		MergedServers: []string{"deals"}, MaxPerHour: 10, MaxPending: 20,
 	})
-	if err != nil || res.Superseded != 1 || !slices.Equal(res.SupersededIDs, []string{second.ID}) {
-		t.Fatalf("AutoApproveEnableMCPConnectors superseded %d %v, %v; want [%s]", res.Superseded, res.SupersededIDs, err, second.ID)
+	if err != nil || !slices.Equal(res.SupersededIDs, []string{second.ID}) {
+		t.Fatalf("AutoApproveEnableMCPConnectors superseded %v, %v; want [%s]", res.SupersededIDs, err, second.ID)
 	}
 }

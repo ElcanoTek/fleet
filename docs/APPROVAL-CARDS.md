@@ -247,22 +247,36 @@ live updates while the first kept what the reload read: a record still saying
 "running" beside one that said "ran", or a pending card whose twin had been
 answered.
 
-The copy moves as it is. The reload read it from the server after the card
-was created, and nothing the replay sends before the card's announcement can
-have changed it: every event a client acts on about a card names it by id,
-and none names it before its announcement (`tool.approval_card_fallback`,
-sent just before it, is a diagnostic no client acts on). That includes a
-supersede: `tool.approval_superseded` carries `approval_ids`, the cards the server
+Which copy the card keeps follows from how its row is written. The row is
+written in steps before it is announced: a record is inserted pending, then
+marked running (`RecordAction`, `recordAutonomousAction`), and a staged card
+is inserted before it is armed, grouped, narrowed and given its described
+card (`stage`). A reload between those steps reads a copy that is pending and
+incomplete, and the announcement carries the finished row. So a copy nobody
+has decided (pending, not running) takes the announcement, merged over it so
+what only the copy holds (the call id the reload read, a decision error)
+stays; without that, a record read mid-write stayed an "Approve & run" card
+after its call ran. A decided copy (answered, settled, or running) moves as it
+is: its row was finished when the reload read it, or a person's answer changed
+it, so it is at least as new as the announcement. A memory proposal follows
+the same rule.
+
+Nothing else the replay sends before the announcement can change the copy:
+every event a client acts on about a card names it by id, and none names it
+before its announcement (`tool.approval_card_fallback`, sent just before it,
+is a diagnostic no client acts on). That includes a supersede:
+`tool.approval_superseded` carries `approval_ids`, the cards the server
 rejected, each staged before the card that replaced them, and a client marks
 only those. A server from before `approval_ids` named only the tool (with
 `kept_approval_ids`, the batch the same turn kept), and the web client then
 marks every other pending card of that tool. Replayed, that cancels the card
 the reload read pending for the turn that staged it, so the card keeps its
 copy from before, and its announcement, which comes after the supersede, puts
-that copy back: a supersede that came before a card's announcement came
-before the card existed. The other clients (`fleet acp`, `fleet chat`) build
-their pending lists from the stream's own announcements, which arrive after
-the supersede, so matching by tool cannot cancel a newer card there.
+that copy back before the rule above applies: a supersede that came before a
+card's announcement came before the card existed. The other clients (`fleet
+acp`, `fleet chat`) build their pending lists from the stream's own
+announcements, which arrive after the supersede, so matching by tool cannot
+cancel a newer card there.
 
 When only part of the conversation is loaded, a settled card whose call is in
 no loaded page is held back for the page that holds it
