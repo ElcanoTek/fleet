@@ -264,6 +264,7 @@
   "A Bedrock Base URL is an endpoint's origin with no path, query or credentials, such as https://bedrock-runtime.us-east-1.amazonaws.com.": "একটি Bedrock Base URL হলো পাথ, কোয়েরি বা ক্রেডেনশিয়াল ছাড়া একটি এন্ডপয়েন্টের অরিজিন, যেমন https://bedrock-runtime.us-east-1.amazonaws.com।",
   "A CRON_TZ= prefix needs a zone name and then the schedule, for example CRON_TZ=Europe/Madrid 0 9 * * *.": "একটি CRON_TZ= প্রিফিক্সের জন্য একটি জোন নাম এবং তারপরে শিডিউল প্রয়োজন, উদাহরণস্বরূপ CRON_TZ=Europe/Madrid 0 9 * * *।",
   "A China or ISO Region's endpoints are not under amazonaws.com: set the Base URL to its Bedrock Runtime endpoint.": "একটি China বা ISO Region-এর এন্ডপয়েন্টগুলো amazonaws.com-এর অধীনে নয়: Base URL-টি এর Bedrock Runtime এন্ডপয়েন্টে সেট করুন।",
+  "A Lockdown chat can’t be transferred.": "একটি Lockdown চ্যাট ট্রান্সফার করা যায় না।",
   "A Lockdown chat keeps its model.": "একটি Lockdown চ্যাট তার মডেল বজায় রাখে।",
   "A Lockdown chat takes no administrator messages. Pin a note to reach its owner instead.": "একটি Lockdown চ্যাট কোনো অ্যাডমিনিস্ট্রেটর বার্তা গ্রহণ করে না। এর পরিবর্তে মালিকের কাছে পৌঁছাতে একটি নোট পিন করুন।",
   "A chat in the recycle bin runs no patrols. Restore it to manage them.": "রিসাইকেল বিনে থাকা চ্যাটে কোনো প্যাট্রোল চলে না। সেগুলো পরিচালনা করতে এটি পুনরুদ্ধার করুন।",

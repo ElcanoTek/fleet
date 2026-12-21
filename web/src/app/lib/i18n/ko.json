@@ -263,6 +263,7 @@
   "A Bedrock Base URL is an endpoint's origin with no path, query or credentials, such as https://bedrock-runtime.us-east-1.amazonaws.com.": "Bedrock 기본 URL은 https://bedrock-runtime.us-east-1.amazonaws.com처럼 경로, 쿼리, 자격 증명이 없는 엔드포인트 오리진이어야 합니다.",
   "A CRON_TZ= prefix needs a zone name and then the schedule, for example CRON_TZ=Europe/Madrid 0 9 * * *.": "CRON_TZ= 접두사 뒤에는 시간대 이름과 일정이 와야 합니다(예: CRON_TZ=Asia/Seoul 0 9 * * *).",
   "A China or ISO Region's endpoints are not under amazonaws.com: set the Base URL to its Bedrock Runtime endpoint.": "중국 또는 ISO 리전의 엔드포인트는 amazonaws.com 하위가 아니므로 기본 URL에 해당 Bedrock Runtime 엔드포인트를 입력하세요.",
+  "A Lockdown chat can’t be transferred.": "잠금 모드 채팅은 이전할 수 없습니다.",
   "A Lockdown chat keeps its model.": "잠금 모드 채팅은 기존 모델을 유지합니다.",
   "A Lockdown chat takes no administrator messages. Pin a note to reach its owner instead.": "잠금 모드 채팅은 관리자 메시지를 받지 않습니다. 소유자에게 알리려면 대신 메모를 고정하세요.",
   "A chat in the recycle bin runs no patrols. Restore it to manage them.": "휴지통에 있는 채팅은 패트롤을 실행하지 않습니다. 관리하려면 먼저 복원하세요.",

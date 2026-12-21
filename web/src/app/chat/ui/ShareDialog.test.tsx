@@ -894,3 +894,46 @@ describe("ShareDialog — Multiplayer mode", () => {
     }
   });
 });
+
+describe("ShareDialog — Multiplayer mode on a Lockdown chat", () => {
+  const mpGet = (multiplayer: boolean) =>
+    vi.fn(async () => ({
+      ok: true,
+      json: async () => ({
+        multiplayer,
+        team_visible: false,
+        participants: ["bob@reklaim.com"],
+        excluded: ["carol@reklaim.com"],
+        roster: ["alice@reklaim.com", "bob@reklaim.com"],
+        owner_email: "alice@reklaim.com",
+        is_owner: true,
+      }),
+    }));
+
+  // A chat from before the server's Lockdown-only switch can already be in
+  // Multiplayer mode: its owner must still be able to turn it off and remove
+  // people, and is offered nothing that lets more people in.
+  it("keeps Turn off and Remove on a Lockdown chat already in Multiplayer mode, and offers no way in", async () => {
+    vi.stubGlobal("fetch", mpGet(true));
+    try {
+      renderDialog({ conversation: conversation({ multiplayer: true, lockdown: true }) });
+      const mpBlock = screen.getByTestId("share-multiplayer-block");
+      expect(within(mpBlock).getByTestId("multiplayer-toggle-btn").textContent).toBe("Turn off");
+      expect(await within(mpBlock).findByRole("button", { name: "Remove" })).toBeInTheDocument();
+      expect(within(mpBlock).queryByRole("textbox", { name: "Add person by email" })).toBeNull();
+      expect(within(mpBlock).queryByRole("button", { name: "Add back" })).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("offers no Multiplayer mode on a Lockdown chat that is not in it", async () => {
+    vi.stubGlobal("fetch", mpGet(false));
+    try {
+      renderDialog({ conversation: conversation({ multiplayer: false, lockdown: true }) });
+      expect(screen.queryByTestId("share-multiplayer-block")).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});

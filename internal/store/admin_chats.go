@@ -82,6 +82,11 @@ var (
 	// it for a chat whose own flag is false while FLEET_LOCKDOWN_ONLY is on,
 	// which this store cannot see.
 	ErrAdminLockdownKeepsModel = fmt.Errorf("%w: a Lockdown chat keeps its model", ErrAdminChatNotAllowed)
+	// ErrAdminChatNoMessages refuses an administrator's message to an
+	// archived or Lockdown chat. It is ErrAdminChatNotAllowed. The server
+	// also returns it for a chat whose own flag is false while
+	// FLEET_LOCKDOWN_ONLY is on, which this package cannot see.
+	ErrAdminChatNoMessages = fmt.Errorf("%w: an archived or Lockdown chat takes no admin messages", ErrAdminChatNotAllowed)
 )
 
 // AdminActor is the administrator making a change.
@@ -887,7 +892,7 @@ func (s *Store) CreateAdminRequest(ctx context.Context, in AdminRequestInput) (A
 		return AdminRequest{}, fmt.Errorf("%w: this chat is not in the recycle bin", ErrAdminChatNotAllowed)
 	}
 	if in.Kind == AdminRequestMessage && (chat.Archived || chat.Lockdown) {
-		return AdminRequest{}, fmt.Errorf("%w: an archived or Lockdown chat takes no admin messages", ErrAdminChatNotAllowed)
+		return AdminRequest{}, ErrAdminChatNoMessages
 	}
 	now := time.Now().Unix()
 	r := AdminRequest{

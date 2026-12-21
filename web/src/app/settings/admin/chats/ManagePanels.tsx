@@ -174,6 +174,18 @@ export function TransferPanel({ chat, onDone }: { chat: AdminChat; onDone: () =>
       setBusy(false);
     }
   };
+  if (chat.lockdown) {
+    // The server refuses it (including for a chat from before the server's
+    // Lockdown-only switch, which the server reports as Lockdown).
+    return (
+      <ConnPanel>
+        <ConnPanelHead title={tr("Hand over to someone else")} />
+        <p className="m-0 text-[0.8rem] text-[var(--color-text-secondary)]" data-testid="admin-transfer-off">
+          {tr("A Lockdown chat can’t be transferred.")}
+        </p>
+      </ConnPanel>
+    );
+  }
   return (
     <ConnPanel>
       <ConnPanelHead title={tr("Hand over to someone else")} />

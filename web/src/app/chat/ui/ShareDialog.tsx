@@ -953,8 +953,12 @@ export function ShareDialog({
           </section>
           ) : null}
 
-          {/* ── Multiplayer mode: live collaborative chat with add/remove people ── */}
-          {!conversation.lockdown ? (
+          {/* ── Multiplayer mode: live collaborative chat with add/remove people ──
+              A Lockdown chat can't be shared, but one can already be in
+              Multiplayer mode: a chat from before the server's Lockdown-only
+              switch was turned on. Its owner keeps Turn off and Remove, and is
+              offered nothing that widens who can take part. */}
+          {!conversation.lockdown || isMultiplayer ? (
             <section
               aria-label={tr("Multiplayer mode")}
               data-testid="share-multiplayer-block"
@@ -1055,7 +1059,7 @@ export function ShareDialog({
                           className="inline-flex items-center gap-1 rounded-full border border-[var(--color-border)] px-2 py-0.5 text-[0.72rem]"
                         >
                           {email}
-                          {isOwnerForMp ? (
+                          {isOwnerForMp && !conversation.lockdown ? (
                             <button
                               type="button"
                               disabled={working}
@@ -1073,7 +1077,7 @@ export function ShareDialog({
                       ))}
                     </div>
                   ) : null}
-                  {isOwnerForMp ? (
+                  {isOwnerForMp && !conversation.lockdown ? (
                     <div className="flex items-center gap-2">
                       <input
                         type="email"
