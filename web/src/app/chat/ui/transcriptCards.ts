@@ -23,10 +23,11 @@ type Keyed = { id: string };
 // id. A copy already in the transcript moves there as `keep` says (by default
 // as it is). The reload read that copy after the card was created, and nothing
 // the replay sends before the card's announcement can have changed it: every
-// event about a card names it by id, an id is first named by the card's own
-// announcement, and a supersede names the cards it rejected (approval_ids),
-// each older than the card it rejected them for. The one event that names no
-// id is an older server's supersede, which named only the tool:
+// event the client acts on about a card names it by id, none names it before
+// its announcement (tool.approval_card_fallback, just before it, is a
+// diagnostic no client acts on), and a supersede names the cards it rejected
+// (approval_ids), each older than the card it rejected them for. The one event
+// that names no id is an older server's supersede, which named only the tool:
 // placeApproval's `keep` undoes what that did to a card announced after it.
 //
 // An empty reply made only to hold cards (Message.cardHolder) goes once its

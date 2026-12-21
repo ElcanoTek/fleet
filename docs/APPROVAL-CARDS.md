@@ -249,9 +249,10 @@ answered.
 
 The copy moves as it is. The reload read it from the server after the card
 was created, and nothing the replay sends before the card's announcement can
-have changed it: every event about a card names it by id, and a card's id is
-first named by its own announcement. That includes a supersede:
-`tool.approval_superseded` carries `approval_ids`, the cards the server
+have changed it: every event a client acts on about a card names it by id,
+and none names it before its announcement (`tool.approval_card_fallback`,
+sent just before it, is a diagnostic no client acts on). That includes a
+supersede: `tool.approval_superseded` carries `approval_ids`, the cards the server
 rejected, each staged before the card that replaced them, and a client marks
 only those. A server from before `approval_ids` named only the tool (with
 `kept_approval_ids`, the batch the same turn kept), and the web client then
