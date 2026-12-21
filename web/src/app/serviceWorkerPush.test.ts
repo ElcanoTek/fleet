@@ -39,13 +39,15 @@ function loadWorker(language = "en", saved?: string, denyStorage = false, langua
   };
   // In a real worker scope `clients`, `location` and `registration` are also
   // bare globals.
-  new Function("self", "clients", "location", "registration", SOURCE)(
+  // The script's own notificationPrefixes comes back too, so a test can
+  // compare it with the prefixes it pins.
+  const prefixes = new Function("self", "clients", "location", "registration", `${SOURCE}\nreturn notificationPrefixes;`)(
     scope,
     scope.clients,
     scope.location,
     scope.registration,
-  );
-  return { listeners, showNotification };
+  ) as Record<string, Record<string, string>>;
+  return { listeners, showNotification, prefixes };
 }
 
 // push delivers one push event and returns what the worker showed. The
@@ -104,21 +106,30 @@ describe("sw.js push", () => {
   // The Portuguese prefixes are Brazilian Portuguese, as pt.json is (#2463).
   // "⏸ A aguardar a sua resposta" and "✗ Tarefa falhada" outlived that move
   // (FU-86), and tools/check-localizations.cjs reads catalogs, not this
-  // file, so every Portuguese prefix is pinned here.
-  it.each([
-    ["✓ Task complete: report", "✓ Tarefa concluída: report"],
-    ["✗ Task failed: report", "✗ Falha na tarefa: report"],
-    ["⚠ Blocked: report", "⚠ Bloqueada: report"],
-    ["⚠ Budget alert: report", "⚠ Alerta de orçamento: report"],
-    ["✎ Progress note: report", "✎ Nota de progresso: report"],
-    ["⏸ Waiting for your answer: report", "⏸ Aguardando sua resposta: report"],
-    ["⚠ Approval needed: report", "⚠ É necessária aprovação: report"],
-    ["✗ Not applied: report", "✗ Não aplicado: report"],
-    ["✓ Done: report", "✓ Concluído: report"],
+  // file, so every Portuguese prefix is pinned here, and a prefix sw.js
+  // adds fails the first case until it is pinned too.
+  const PT_PREFIXES: [string, string][] = [
+    ["✓ Task complete: ", "✓ Tarefa concluída: "],
+    ["✗ Task failed: ", "✗ Falha na tarefa: "],
+    ["⚠ Blocked: ", "⚠ Bloqueada: "],
+    ["⚠ Budget alert: ", "⚠ Alerta de orçamento: "],
+    ["✎ Progress note: ", "✎ Nota de progresso: "],
+    ["⏸ Waiting for your answer: ", "⏸ Aguardando sua resposta: "],
+    ["⚠ Approval needed: ", "⚠ É necessária aprovação: "],
+    ["✗ Not applied: ", "✗ Não aplicado: "],
+    ["✓ Done: ", "✓ Concluído: "],
     ["⏸ Waiting for you: the chat did not continue on its own", "⏸ Aguardando sua resposta: a conversa não continuou automaticamente"],
-  ])("shows %j in Brazilian Portuguese", async (english, portuguese) => {
-    const [title] = await push({ json: () => ({ title: english }) }, loadWorker("pt-BR", undefined, true));
-    expect(title).toBe(portuguese);
+  ];
+
+  it("pins every Portuguese prefix sw.js has", () => {
+    expect(loadWorker("pt-BR").prefixes.pt).toEqual(Object.fromEntries(PT_PREFIXES));
+  });
+
+  it.each(PT_PREFIXES)("shows %j in Brazilian Portuguese", async (english, portuguese) => {
+    // A prefix is followed by the task's name; the last is a whole title.
+    const name = english.endsWith(": ") ? "report" : "";
+    const [title] = await push({ json: () => ({ title: english + name }) }, loadWorker("pt-BR", undefined, true));
+    expect(title).toBe(portuguese + name);
   });
 
   it.each(["https://untrusted.example", "https://fleet.example.com.untrusted.example", "null", "", undefined])(

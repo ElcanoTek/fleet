@@ -862,7 +862,7 @@ describe("check-localizations, amounts", () => {
 // European words outlived the move ("ficheiros", "está a usar"). The check
 // refuses the words only European Portuguese uses, as whole words, and lets
 // through words both variants use ("equipe", "registro", "equipamento",
-// "guardar") and the Brazilian "está a par" and "está a seguir".
+// "guardar") and the Brazilian "está a par" and a closing "está a seguir.".
 const ptRoot = mkdtempSync(join(tmpdir(), "check-localizations-pt-"));
 afterAll(() => rmSync(ptRoot, { recursive: true, force: true }));
 const ptEntries: Record<string, [string, string]> = {
@@ -881,6 +881,9 @@ const ptEntries: Record<string, [string, string]> = {
   "Log": ["Registro", "Registro"],
   "Aware": ["Al tanto", "Está a par"],
   "The summary follows.": ["El resumen está a continuación.", "O resumo está a seguir."],
+  "It is following the plan": ["Está siguiendo el plan", "Está a seguir o plano"],
+  "It will be loading": ["Estará cargando", "Estará a carregar"],
+  "We just made it": ["Lo acabamos de hacer", "Acabámos de fazê-lo"],
   "Save": ["Guardar", "Guardar"],
 };
 const ptFiles: Record<string, string> = {
@@ -912,6 +915,9 @@ describe("check-localizations, European Portuguese", () => {
       refused("Password", "Palavra-passe", "Palavra-passe", "senha"),
       refused("Container", "Contentor", "Contentor", "contêiner"),
       refused("Subtle", "Subtil", "Subtil", "sutil"),
+      refused("It is following the plan", "Está a seguir o plano", "Está a seguir", "the gerund (está usando)"),
+      refused("It will be loading", "Estará a carregar", "Estará a carregar", "the gerund (está usando)"),
+      refused("We just made it", "Acabámos de fazê-lo", "Acabámos", "-amos (acabamos)"),
     ].sort());
   }, 30_000);
 });

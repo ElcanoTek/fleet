@@ -1559,9 +1559,11 @@ quoteEntries();
 // words outlived the move in places (FU-86). Each pattern below matches only
 // as a whole word and only European Portuguese writes it, so the check
 // refuses it in pt.json. "equipa" is refused even as the verb "equipar"
-// (it equips), which the catalog does not use. "estar a" with an infinitive
-// is the European progressive; "está a par" (is aware) and "está a seguir"
-// (comes next) are Brazilian too, so they pass. A word both variants use
+// (it equips), which the catalog does not use; "-ámos" is the European
+// spelling of a past tense ("acabámos"). "estar a" with an infinitive, in
+// any form of "estar", is the European progressive; "está a par" (is
+// aware), and "está a seguir" at the end of a sentence or clause (comes
+// next), are Brazilian too, so they pass. A word both variants use
 // with a sense of their own ("guardar", "ligação", "introduzir", "falhado")
 // is not listed: the check cannot tell its senses apart. public/sw.js's
 // Portuguese push prefixes are pinned in serviceWorkerPush.test.ts, and
@@ -1580,7 +1582,8 @@ const EUROPEAN_PORTUGUESE = [
   [/planeamentos?/, "planejamento"],
   [/contentor(?:es)?/, "contêiner"],
   [/subti(?:l|s|lmente|leza)/, "sutil"],
-  [/(?:estar|estou|está|estás|estamos|estão|estava|estavam|esteve|estiver|estiverem|esteja|estejam|estando) a (?!(?:par|seguir)(?![\p{L}\p{N}]))\p{L}+(?:ar|er|ir)/, "the gerund (está usando)"],
+  [/\p{L}+ámos/, "-amos (acabamos)"],
+  [/(?:estar|estou|estás|está|estamos|estão|estava|estavas|estávamos|estavam|estive|estiveste|esteve|estivemos|estiveram|estivera|estiveras|estivéramos|estarei|estarás|estará|estaremos|estarão|estaria|estarias|estaríamos|estariam|esteja|estejas|estejamos|estejam|estivesse|estivesses|estivéssemos|estivessem|estiver|estiveres|estivermos|estiverem|estando) a (?!par(?![\p{L}\p{N}])|seguir\s*(?:[.,;:!?…)\]»”"]|$))\p{L}+(?:ar|er|ir)/, "the gerund (está usando)"],
 ].map(([word, brazilian]) => [new RegExp(`(?<![\\p{L}\\p{N}])(?:${word.source})(?![\\p{L}\\p{N}])`, "iu"), brazilian]);
 function europeanPortuguese() {
   for (const [source, value] of Object.entries(catalogs.find(([language]) => language === "pt")?.[1] ?? {})) {
