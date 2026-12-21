@@ -1329,7 +1329,7 @@ function LaunchpadHeader({
       </div>
       {/* One column per step of STEPS. From sm up each step shows its name
           under its bar. An equal share of the bar is too narrow for some
-          translated names ("Herramientas", "Monitorização"), so a column is
+          translated names ("Herramientas", "Monitoramento"), so a column is
           at least as wide as its name and the others share what is left, and
           the name is never cut off. The name keeps the room it takes in
           semibold, the weight of the current step, so the columns do not

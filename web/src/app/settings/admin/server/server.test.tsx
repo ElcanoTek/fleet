@@ -339,7 +339,8 @@ for (const language of ["es", "pt"] as const) {
 // FU-70 (QA #2102): "{0} usados" and "{0} disponibles" agree with their amount
 // in Spanish and Portuguese, so one byte read "1 B usados". Each label has its
 // one-form; any amount above a byte is written with decimals ("1,00 KB"),
-// which both languages count in the plural.
+// which Spanish counts in the plural, and so does the Portuguese catalog, by
+// the European rule it keeps (docs/LOCALIZATION.md).
 const at = (n: number) => ({
   ...STATS,
   memory: { available: true, total_bytes: 8 * 1024 ** 3, used_bytes: n, available_bytes: n, swap_total_bytes: 2 * 1024 ** 3, swap_used_bytes: n },

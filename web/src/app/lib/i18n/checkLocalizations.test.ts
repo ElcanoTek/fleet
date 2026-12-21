@@ -593,11 +593,11 @@ describe("check-localizations, hedged plurals in every message and translation",
 });
 
 // QA #2102: titles and names reached Spanish and Portuguese pages in English
-// quotes (“Q3” where they write «Q3»): from translations that kept them, and
-// from quotes glued around a value in code. A translation quotes with « »
-// (“ ” only inside them) and never wraps a placeholder in straight quotes
-// unless a literal-quote marker says a program reads that value as it is;
-// code never glues quote marks around a value.
+// quotes (“Q3” where their catalogs write «Q3»): from translations that kept
+// them, and from quotes glued around a value in code. A translation quotes
+// with « » (“ ” only inside them) and never wraps a placeholder in straight
+// quotes unless a literal-quote marker says a program reads that value as it
+// is; code never glues quote marks around a value.
 const quoteRoot = mkdtempSync(join(tmpdir(), "check-localizations-quotes-"));
 afterAll(() => rmSync(quoteRoot, { recursive: true, force: true }));
 
@@ -688,7 +688,7 @@ for (const [file, text] of Object.entries(quoteFiles)) {
 describe("check-localizations, quote marks", () => {
   const GLUED = "glues quote marks around a value in code, so Spanish and Portuguese pages show English quotes; quote it with quoted() (lib/i18n), write the quotes into the whole message, or mark code quoting with // literal-quote: <reason>";
   const curly = (language: string, source: string, value: string, marks = "“ ”") =>
-    `${language}: ${JSON.stringify(source)} quotes with ${marks} in ${JSON.stringify(value)}; Spanish and European Portuguese quote with « », and “ ” only inside « »`;
+    `${language}: ${JSON.stringify(source)} quotes with ${marks} in ${JSON.stringify(value)}; the Spanish and Portuguese catalogs quote with « », and “ ” only inside « » (docs/LOCALIZATION.md)`;
   const straight = (language: string, source: string, quotedValue: string, value: string) =>
     `${language}: ${JSON.stringify(source)} wraps a value in straight quotes (${quotedValue}) in ${JSON.stringify(value)}; quote a name or a value a person reads with « », or mark a machine value the message quotes with // literal-quote: <reason> at its t() call`;
   it("refuses English quotes in a translation, straight quotes around its value, quotes glued around a value in code and a stray or reasonless literal-quote marker, and lets « », inner quotes, code words, selectors, machine text and marked code through", () => {

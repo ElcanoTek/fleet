@@ -98,13 +98,13 @@ const NOUNS = {
   conversation: { es: "f", pt: "f" }, // conversación, conversa
   conversations: { es: "f.pl", pt: "f.pl" }, // (the sidebar's list)
   panel: { es: "m", pt: "m" }, // panel, painel (a dashboard card)
-  file: { es: "m", pt: "m" }, // archivo, ficheiro
+  file: { es: "m", pt: "m" }, // archivo, arquivo
   attachment: { es: "m", pt: "m" }, // adjunto, anexo
   check: { es: "f", pt: "f" }, // comprobación, verificação
   budget: { es: "m", pt: "m" }, // presupuesto, orçamento
-  log: { es: "m", pt: "m" }, // registro, registo
+  log: { es: "m", pt: "m" }, // registro
   limit: { es: "m", pt: "m" }, // límite, limite
-  user: { es: "m", pt: "m" }, // usuario, utilizador
+  user: { es: "m", pt: "m" }, // usuario, usuário
   duration: { es: "f", pt: "f" }, // duración, duração
   access: { es: "m", pt: "m" }, // acceso, acesso
   value: { es: "m", pt: "m" }, // valor (a setting's)
@@ -119,7 +119,7 @@ const NOUNS = {
   tags: { es: "f.pl", pt: "f.pl" }, // etiquetas
   types: { es: "m.pl", pt: "m.pl" }, // tipos
   call: { es: "f", pt: "f" }, // llamada, chamada (a tool call's chip)
-  record: { es: "m", pt: "m" }, // registro, registo (of an approved action's result card)
+  record: { es: "m", pt: "m" }, // registro (of an approved action's result card)
 };
 // Words that come before the word that agrees ("en pausa", "no compartida",
 // "sempre ativo"), and nouns of a state phrase that agree with nothing.
@@ -240,8 +240,11 @@ function hedgedEntries() {
     }
   }
 }
-// Quote marks belong to the language: English writes “Q3”, Spanish and
-// European Portuguese «Q3», with “ ” only inside « » (and ‘ ’ inside those).
+// Quote marks belong to the language: English writes “Q3”, Spanish «Q3»,
+// with “ ” only inside « » (and ‘ ’ inside those). The Portuguese catalog
+// keeps that rule, the European usage, though it is Brazilian Portuguese
+// since #2463, which quotes “Q3”: moving it to “ ” is an open choice that
+// would take "pt" out of this rule (docs/LOCALIZATION.md, "Portuguese").
 // Titles, names and queries once reached Spanish and Portuguese pages in
 // English quotes from three places: a translation that kept them, a value
 // quoted in code (`“${title}”`) and English quotes in JSX text around a
@@ -296,7 +299,7 @@ function quoteEntries() {
       if (ROMANCE_LANGUAGES.has(language)) {
         const curly = curlyOutsideGuillemets(value);
         if (curly) {
-          failures.push(`${language}: ${JSON.stringify(source)} quotes with ${curly === "‘" ? "‘ ’" : "“ ”"} in ${JSON.stringify(value)}; Spanish and European Portuguese quote with « », and “ ” only inside « »`);
+          failures.push(`${language}: ${JSON.stringify(source)} quotes with ${curly === "‘" ? "‘ ’" : "“ ”"} in ${JSON.stringify(value)}; the Spanish and Portuguese catalogs quote with « », and “ ” only inside « » (docs/LOCALIZATION.md)`);
         }
       }
       const straight = PLACEHOLDER_IN_STRAIGHT_QUOTES.exec(value);

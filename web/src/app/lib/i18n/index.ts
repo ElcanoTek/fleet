@@ -149,8 +149,10 @@ export function t(source: string, values: readonly unknown[] = []): string {
 }
 
 /**
- * Quote marks belong to the language: English writes “Q3”, Spanish and
- * European Portuguese «Q3» (with “ ” only inside « »). A message that quotes
+ * Quote marks belong to the language: English writes “Q3”, Spanish «Q3»
+ * (with “ ” only inside « »). The Portuguese catalog writes «Q3» too, the
+ * European usage, though it is Brazilian Portuguese since #2463, which
+ * quotes “Q3” (an open choice, docs/LOCALIZATION.md). A message that quotes
  * a value writes the quotes in the message (t("Share “{0}”", [title])), and
  * its translations write their own. quoted() is for a quoted value no
  * message holds: a label or a list item ("search «zebra»", a log step's
@@ -194,15 +196,17 @@ export function tCount(n: number, one: string, other: string, values: readonly u
 /**
  * countForm is the one place a count chooses between a message's two forms:
  * tCount and richCount (lib/i18n/rich) call it, and the check refuses it
- * anywhere else, where it would hide both messages from the check. English,
- * Spanish and European Portuguese put exactly 1 in the singular and every
- * other count (0, 1.5, 2, 21) in the plural, so two forms are all they
- * need, and a one-form may say 1 in words. A language whose plural rules
- * put more counts in the singular (French 0 and 1.5, Russian 21) or have
- * more forms would choose here with Intl.PluralRules, and its singular
- * messages would show {0} rather than a written 1. Intl.PluralRules("pt")
- * follows Brazilian Portuguese, where 0 and 1.5 are singular too; the
- * catalogs are European Portuguese ("pt-PT").
+ * anywhere else, where it would hide both messages from the check. English
+ * and Spanish put exactly 1 in the singular and every other count (0, 1.5,
+ * 2, 21) in the plural, so two forms are all they need, and a one-form may
+ * say 1 in words. A language whose plural rules put more counts in the
+ * singular (French 0 and 1.5, Russian 21) or have more forms would choose
+ * here with Intl.PluralRules, and its singular messages would show {0}
+ * rather than a written 1. Portuguese gets the exactly-1 rule here, which
+ * is European Portuguese's (Intl.PluralRules("pt-PT")), though the catalog
+ * is Brazilian Portuguese since #2463: Intl.PluralRules("pt") and "pt-BR"
+ * put 0 and 1.5 in the singular too, and this does not follow them (an open
+ * choice, docs/LOCALIZATION.md; tCount.test.tsx pins both).
  */
 export function countForm(n: number, one: string, other: string): string {
   return n === 1 ? one : other;

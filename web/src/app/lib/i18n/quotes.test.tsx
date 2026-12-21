@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 
 // QA #2102: titles, names and queries reached Spanish and Portuguese pages
-// in English quotes (“Q3”), which those languages write «Q3»: the share
+// in English quotes (“Q3”), which their catalogs write «Q3»: the share
 // dialog's title, the approval card's "apply to every" choice, a log step's
 // search, a chat's name in the download, transfer and upload messages. Code
 // glued the quotes around the value, so no translation could change them.

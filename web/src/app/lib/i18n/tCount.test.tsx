@@ -48,9 +48,19 @@ describe("tCount", () => {
     expect(tCount(1, "Every minute", "Every {0} minutes")).toBe("Cada minuto");
   });
 
-  it("puts a fraction in the other-form, as English, Spanish and European Portuguese do", async () => {
+  // The Portuguese catalog is Brazilian Portuguese (#2463), whose plural rules
+  // put 0 and 1.5 in "one", but countForm keeps European Portuguese's rule,
+  // exactly 1, as docs/LOCALIZATION.md says ("Portuguese: a Brazilian catalog
+  // with three European rules"). This fails when countForm or the platform's
+  // rules change, so that section changes with them.
+  it("puts 0 and a fraction in the Portuguese other-form, by European Portuguese's rule rather than Intl's Brazilian one", async () => {
     const { countForm, tCount } = await i18n("pt");
-    expect(countForm(1.5, "one", "other")).toBe("other");
+    for (const n of [0, 0.5, 1, 1.5, 2]) {
+      expect(countForm(n, "one", "other"), `${n}`).toBe(new Intl.PluralRules("pt-PT").select(n) === "one" ? "one" : "other");
+    }
+    for (const locale of ["pt", "pt-BR"]) {
+      expect([0, 0.5, 1.5].map((n) => new Intl.PluralRules(locale).select(n)), locale).toEqual(["one", "one", "one"]);
+    }
     expect(tCount(1.5, "1 result", "{0} results", ["1,5"])).toBe("1,5 resultados");
   });
 });
