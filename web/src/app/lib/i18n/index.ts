@@ -151,7 +151,7 @@ export function t(source: string, values: readonly unknown[] = []): string {
 /**
  * Quote marks belong to the language: English writes “Q3”, Spanish «Q3»
  * (with “ ” only inside « »). The Portuguese catalog writes «Q3» too, the
- * European usage, though it is Brazilian Portuguese since #2463, which
+ * European usage, though it has been pt-BR since #2463, which
  * quotes “Q3” (an open choice, docs/LOCALIZATION.md). A message that quotes
  * a value writes the quotes in the message (t("Share “{0}”", [title])), and
  * its translations write their own. quoted() is for a quoted value no
@@ -202,11 +202,14 @@ export function tCount(n: number, one: string, other: string, values: readonly u
  * say 1 in words. A language whose plural rules put more counts in the
  * singular (French 0 and 1.5, Russian 21) or have more forms would choose
  * here with Intl.PluralRules, and its singular messages would show {0}
- * rather than a written 1. Portuguese gets the exactly-1 rule here, which
- * is European Portuguese's (Intl.PluralRules("pt-PT")), though the catalog
- * is Brazilian Portuguese since #2463: Intl.PluralRules("pt") and "pt-BR"
- * put 0 and 1.5 in the singular too, and this does not follow them (an open
- * choice, docs/LOCALIZATION.md; tCount.test.tsx pins both).
+ * rather than a written 1. Such languages ship today, and this is wrong for
+ * them: the French, Russian, Ukrainian, Polish, Arabic and Hebrew catalogs
+ * get the two-form rule ("2 результатов"; an open issue from QA #2102,
+ * FU-87). Portuguese gets the exactly-1 rule here too, which is European
+ * Portuguese's (Intl.PluralRules("pt-PT")), though the catalog has been
+ * Brazilian Portuguese since #2463: Intl.PluralRules("pt") and "pt-BR" put
+ * 0 and 1.5 in the singular, and this does not follow them (an open choice,
+ * docs/LOCALIZATION.md; tCount.test.tsx pins both).
  */
 export function countForm(n: number, one: string, other: string): string {
   return n === 1 ? one : other;

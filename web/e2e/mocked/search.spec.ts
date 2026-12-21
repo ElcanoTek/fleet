@@ -269,7 +269,8 @@ test("a search with no match says where it looked and offers to clear", async ({
 });
 
 // QA #2102: a quoted search reads in the language's own quote marks:
-// Spanish and Portuguese write «pacing», never English “pacing”.
+// Spanish and Portuguese pages, whose catalogs write «pacing», never show
+// the English message's “pacing”.
 for (const [lang, results, nothing] of [
   ["es", /^\d+ resultados para «pacing»$/, "No hay coincidencias para «zebra»."],
   ["pt", /^\d+ resultados para «pacing»$/, "Não há correspondências para «zebra»."],

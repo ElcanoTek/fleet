@@ -501,7 +501,7 @@ describe("check-localizations, words that agree with a noun", () => {
     const run = spawnSync(process.execPath, [join(WEB, "tools/check-localizations.cjs"), nounRoot], { encoding: "utf8" });
     expect(run.status).toBe(1);
     expect(run.stderr.trim().split("\n").sort()).toEqual([
-      '"Archived" is a word the catalogs translate per noun ("Archived\\u0004chats"); give its uses a noun and remove its entry without one from es.json and pt.json',
+      '"Archived" is a word the catalogs translate per noun ("Archived\\u0004chats"); give its uses a noun and remove its entry without one from every catalog',
       '"ok\\u0004widget" names the noun "widget", which tools/check-localizations.cjs does not know; add it to NOUNS with the gender and number of its Spanish and Portuguese word',
       'es: "activo" for "active\\u0004patrol" is masculine singular, but the es word for a patrol is feminine singular (NOUNS)',
       bare("src/app/accept.tsx:5", "Archived", '"Archived\\u0004chats"'),
@@ -578,12 +578,12 @@ describe("check-localizations, hedged plurals in every message and translation",
     expect(run.status).toBe(1);
     expect(run.stderr.trim().split("\n").sort()).toEqual([
       'backend-messages.json: "{0} task(s) already exist: {1}" hedges a plural; write the Go message once for 1 and once for more (internal/plural), then npm run gen:localizations',
-      'es.json, pt.json: "more field(s)" hedges a plural; write the message once for 1 and once for more where it is made, and remove this entry if nothing uses it',
-      'es.json, pt.json: "{0} action/actions left" hedges a plural; write the message once for 1 and once for more where it is made, and remove this entry if nothing uses it',
       translation("es", "Connector enabled", "Conector(es) activado(s)"),
       translation("es", "the 2 matches were removed", "Se eliminaron las 2 coincidencia(s)"),
       translation("es", "{0} has restarted itself {1} times{2}", "{0} se ha reiniciado {1} vez/veces{2}"),
       translation("es", "{0} tasks already exist: {1}", "Ya existen {0} tarea(s): {1}"),
+      'lib/i18n/*.json: "more field(s)" hedges a plural; write the message once for 1 and once for more where it is made, and remove this entry from every catalog if nothing uses it',
+      'lib/i18n/*.json: "{0} action/actions left" hedges a plural; write the message once for 1 and once for more where it is made, and remove this entry from every catalog if nothing uses it',
       translation("pt", "Connector enabled", "Conector/conectores ativado"),
       translation("pt", "Saved the change", "Alteração/alterações guardada"),
       translation("pt", "{0} has restarted itself {1} times{2}", "{0} reiniciou-se {1} vez/vezes{2}"),
@@ -601,6 +601,21 @@ describe("check-localizations, hedged plurals in every message and translation",
 const quoteRoot = mkdtempSync(join(tmpdir(), "check-localizations-quotes-"));
 afterAll(() => rmSync(quoteRoot, { recursive: true, force: true }));
 
+// German quotes „Q3“ and is not held to « », so its straight-quoted value is
+// refused with the language's own quote marks in the advice.
+const germanQuotes = {
+  Delete: "Löschen",
+  "“{0}”": "„{0}“",
+  "Delete “{0}”?": "„{0}“ löschen?",
+  'Run "{0}"': 'Ausführen "{0}"',
+  "Mode '{0}'": "Modus „{0}“",
+  "Reset with “Reset”": "Mit „Zurücksetzen“ zurücksetzen",
+  "Name ‘{0}’": "Name „{0}“",
+  "Say “the {0} template”": "Sag „die Vorlage ‚{0}‘“",
+  "Rock ’n’ roll": "Rock ’n’ roll",
+  'Pick "archive" or "unarchive"': 'Wähle "archive" oder "unarchive"',
+  'Use the template "{0}"': 'Verwende die Vorlage "{0}"',
+};
 const quoteCatalog = (language: "es" | "pt") => JSON.stringify({
   Delete: "Eliminar",
   "“{0}”": "«{0}»",
@@ -618,6 +633,7 @@ const quoteCatalog = (language: "es" | "pt") => JSON.stringify({
 const quoteFiles: Record<string, string> = {
   "src/app/lib/i18n/es.json": quoteCatalog("es"),
   "src/app/lib/i18n/pt.json": quoteCatalog("pt"),
+  "src/app/lib/i18n/de.json": JSON.stringify(germanQuotes),
   "src/app/lib/i18n/backend-messages.json": JSON.stringify({ exact: [], formatted: [] }),
   "src/app/lib/i18n/server-display-messages.json": JSON.stringify({ exact: [], formatted: [] }),
   "src/app/refuse/template-quotes.tsx": "export const a = (title: string) => `“${title}”`;",
@@ -689,12 +705,13 @@ describe("check-localizations, quote marks", () => {
   const GLUED = "glues quote marks around a value in code, so Spanish and Portuguese pages show English quotes; quote it with quoted() (lib/i18n), write the quotes into the whole message, or mark code quoting with // literal-quote: <reason>";
   const curly = (language: string, source: string, value: string, marks = "“ ”") =>
     `${language}: ${JSON.stringify(source)} quotes with ${marks} in ${JSON.stringify(value)}; the Spanish and Portuguese catalogs quote with « », and “ ” only inside « » (docs/LOCALIZATION.md)`;
-  const straight = (language: string, source: string, quotedValue: string, value: string) =>
-    `${language}: ${JSON.stringify(source)} wraps a value in straight quotes (${quotedValue}) in ${JSON.stringify(value)}; quote a name or a value a person reads with « », or mark a machine value the message quotes with // literal-quote: <reason> at its t() call`;
+  const straight = (language: string, source: string, quotedValue: string, value: string, marks = "« »") =>
+    `${language}: ${JSON.stringify(source)} wraps a value in straight quotes (${quotedValue}) in ${JSON.stringify(value)}; quote a name or a value a person reads with ${marks}, or mark a machine value the message quotes with // literal-quote: <reason> at its t() call`;
   it("refuses English quotes in a translation, straight quotes around its value, quotes glued around a value in code and a stray or reasonless literal-quote marker, and lets « », inner quotes, code words, selectors, machine text and marked code through", () => {
     const run = spawnSync(process.execPath, [join(WEB, "tools/check-localizations.cjs"), quoteRoot], { encoding: "utf8" });
     expect(run.status).toBe(1);
     expect(run.stderr.trim().split("\n").sort()).toEqual([
+      straight("de", 'Run "{0}"', '"{0}"', 'Ausführen "{0}"', "the language's own quote marks"),
       curly("es", "Delete “{0}”?", "¿Eliminar “{0}”?"),
       straight("es", "Mode '{0}'", "'{0}'", "Modo '{0}'"),
       curly("es", "Name ‘{0}’", "Nombre ‘{0}’", "‘ ’"),
