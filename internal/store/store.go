@@ -2810,6 +2810,11 @@ type TurnMetric struct {
 	CachedTokens        int
 	CacheCreationTokens int
 	Cancelled           bool
+	// Model is the conversation's model when the turn ran ('' for the
+	// deployment default, as conversations.model has it). The usage report
+	// names the turn's model by it, so switching the chat's model later does
+	// not move this turn's spend to the new model (migration 0221).
+	Model string
 }
 
 // RecordTurn writes a turn_metrics row. Called once per turn by httpapi's
@@ -2826,10 +2831,10 @@ func (s *Store) RecordTurn(ctx context.Context, m TurnMetric) error {
 	_, err := s.db.ExecContext(ctx,
 		`INSERT INTO turn_metrics
 		   (conversation_id, user_email, completed_at, cost_usd,
-		    prompt_tokens, completion_tokens, cached_tokens, cache_creation_tokens, cancelled)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+		    prompt_tokens, completion_tokens, cached_tokens, cache_creation_tokens, cancelled, model)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
 		m.ConversationID, normalizeEmail(m.UserEmail), m.CompletedAt,
-		m.CostUSD, m.PromptTokens, m.CompletionTokens, m.CachedTokens, m.CacheCreationTokens, m.Cancelled,
+		m.CostUSD, m.PromptTokens, m.CompletionTokens, m.CachedTokens, m.CacheCreationTokens, m.Cancelled, m.Model,
 	)
 	return err
 }

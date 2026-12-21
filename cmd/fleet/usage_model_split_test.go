@@ -128,7 +128,7 @@ func seedUsageSplit(t *testing.T, schedStore *storage.Storage, chatStore *store.
 
 	// Chat spend: a model-a chat on Monday, a zero-rated model's chat on
 	// Tuesday, a default-model chat on Tuesday, and a deleted chat's turn on
-	// Sunday (its conversation row is gone).
+	// Sunday (its conversation row is gone; it ran on the default model).
 	conv := func(model string) string {
 		c, err := chatStore.CreateConversation(ctx, account, "c", "", model, false)
 		if err != nil {
@@ -137,8 +137,8 @@ func seedUsageSplit(t *testing.T, schedStore *storage.Storage, chatStore *store.
 		return c.ID
 	}
 	for _, m := range []store.TurnMetric{
-		{ConversationID: conv(modelA), CompletedAt: at(8, 10, 0, 0).Unix(), CostUSD: 0.5, PromptTokens: 50, CompletionTokens: 5, CachedTokens: 20},
-		{ConversationID: conv("vendor/model-c:free"), CompletedAt: at(9, 10, 0, 0).Unix(), PromptTokens: 800, CompletionTokens: 80},
+		{ConversationID: conv(modelA), CompletedAt: at(8, 10, 0, 0).Unix(), CostUSD: 0.5, PromptTokens: 50, CompletionTokens: 5, CachedTokens: 20, Model: modelA},
+		{ConversationID: conv("vendor/model-c:free"), CompletedAt: at(9, 10, 0, 0).Unix(), PromptTokens: 800, CompletionTokens: 80, Model: "vendor/model-c:free"},
 		{ConversationID: conv(""), CompletedAt: at(9, 11, 0, 0).Unix(), CostUSD: 0.75, PromptTokens: 75, CompletionTokens: 7},
 		{ConversationID: uuid.NewString(), CompletedAt: at(7, 22, 0, 0).Unix(), PromptTokens: 60, CompletionTokens: 6},
 	} {
@@ -185,7 +185,7 @@ func checkSplitMatchesTimeReport(t *testing.T, groupBy string, split, plain sche
 		if sum != splitTokens(b.PromptTokens, b.CompletionTokens) {
 			t.Errorf("bucket %s: its models hold %d tokens, the bucket %d", b.Key, sum, splitTokens(b.PromptTokens, b.CompletionTokens))
 		}
-		// No zero-rated model here recorded a cost, so the costs add up too.
+		// Each model's part is its recorded cost, so the costs add up too.
 		if !nearUSD(cost, b.CostUSD) {
 			t.Errorf("bucket %s: its models cost %v, the bucket %v", b.Key, cost, b.CostUSD)
 		}

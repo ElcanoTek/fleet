@@ -1189,7 +1189,7 @@ var Operations = map[string]apispec.Operation{
 			"iteration, keyed by the created_by / created_by_key_id / model each " +
 			"row carries, so a deleted or pruned task's spend still counts), " +
 			"chat-side from the turn_metrics session log (keyed by user " +
-			"email, project, conversation model). Admin-only — spend data is global" +
+			"email, project, and the model each turn ran on). Admin-only — spend data is global" +
 			" across all principals. Like /sla-report, the gate is enforced " +
 			"in-handler on the admin permission so both the admin API key and an " +
 			"admin-role dashboard session are accepted (#458). group_by defaults to" +

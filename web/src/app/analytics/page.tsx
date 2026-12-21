@@ -726,11 +726,11 @@ function ModelUsageTab() {
         </summary>
         <ul className="mt-1.5 list-disc space-y-1 pb-1 pl-4">
           <li>
-        {rich("{0} Chat turns are grouped by each conversation's currently active model setting (whereas background task steps record the exact model used per step). If a conversation's model is switched later (or bulk-migrated), earlier turns in that conversation are grouped under the conversation's current model.", <strong className="text-[var(--color-text-primary)]">
+        {rich("{0} Each chat turn is grouped under the model its conversation was set to when the turn ran (background task steps record the exact model used per step), so switching a conversation's model later, or migrating it in bulk, does not move its earlier turns. Turns recorded before per-turn models were kept are grouped under the model their conversation had at that point.", <strong className="text-[var(--color-text-primary)]">
               {tr("How Model Attribution Works:")}</strong>)}
       </li>
           <li>
-        {rich("{0} When a user deletes a conversation, its messages are removed, but its completed turn metrics are retained for accurate monthly token and cost accounting and appear under {1}.", <strong className="text-[var(--color-text-primary)]">
+        {rich("{0} When a user deletes a conversation, its messages are removed, but its completed turn metrics are retained for accurate monthly token and cost accounting and stay under the model each turn ran on. Default-model turns, and turns of conversations deleted before per-turn models were kept, appear under {1}.", <strong className="text-[var(--color-text-primary)]">
               {tr("Deleted Chats Are Included in Spend & Token Totals:")}</strong>, <code className="font-[family-name:var(--font-code)] text-[0.75rem]">
               {tr("(deleted chats & default-model turns)")}
             </code>)}

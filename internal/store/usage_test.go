@@ -42,10 +42,10 @@ func seedChatUsage(t *testing.T, s *Store) {
 
 	day := func(d int) int64 { return time.Date(2026, 6, d, 12, 0, 0, 0, time.UTC).Unix() }
 	turns := []TurnMetric{
-		{ConversationID: convProj.ID, UserEmail: "alice@example.com", CompletedAt: day(1), CostUSD: 1.0, PromptTokens: 100, CompletionTokens: 10, CachedTokens: 5},
-		{ConversationID: convProj.ID, UserEmail: "alice@example.com", CompletedAt: day(2), CostUSD: 2.0, PromptTokens: 200, CompletionTokens: 20},
+		{ConversationID: convProj.ID, UserEmail: "alice@example.com", CompletedAt: day(1), CostUSD: 1.0, PromptTokens: 100, CompletionTokens: 10, CachedTokens: 5, Model: "model-x"},
+		{ConversationID: convProj.ID, UserEmail: "alice@example.com", CompletedAt: day(2), CostUSD: 2.0, PromptTokens: 200, CompletionTokens: 20, Model: "model-x"},
 		{ConversationID: convDefault.ID, UserEmail: "alice@example.com", CompletedAt: day(8), CostUSD: 4.0, PromptTokens: 400, CompletionTokens: 40},
-		{ConversationID: convBob.ID, UserEmail: "bob@example.com", CompletedAt: day(8), CostUSD: 8.0, PromptTokens: 800, CompletionTokens: 80, CachedTokens: 7, Cancelled: true},
+		{ConversationID: convBob.ID, UserEmail: "bob@example.com", CompletedAt: day(8), CostUSD: 8.0, PromptTokens: 800, CompletionTokens: 80, CachedTokens: 7, Cancelled: true, Model: "model-x"},
 	}
 	for _, m := range turns {
 		if err := s.RecordTurn(ctx, m); err != nil {
@@ -316,8 +316,9 @@ func TestUsageSummaryRangeFiltering(t *testing.T) {
 }
 
 // TestUsageSummarySplit covers split=model on the chat side: each (day or
-// week, model) cell keyed by the conversation's model, a deleted chat's and a
-// default-model chat's turns under the empty key, a bucket boundary on each
+// week, model) cell keyed by the model the turn recorded, a deleted chat's
+// turns kept under theirs, a default-model chat's turns under the empty key,
+// a bucket boundary on each
 // side of Sunday→Monday midnight UTC, and both totals: a time bucket's cells
 // add up to UsageSummary's day/week row and a model's cells to its
 // group_by=model row.
@@ -341,8 +342,8 @@ func TestUsageSummarySplit(t *testing.T) {
 		t.Fatalf("CreateConversation: %v", err)
 	}
 	for _, m := range []TurnMetric{
-		{ConversationID: gone.ID, UserEmail: "bob@example.com", CompletedAt: time.Date(2026, 6, 7, 23, 59, 59, 0, time.UTC).Unix(), CostUSD: 0.5, PromptTokens: 50, CompletionTokens: 5},
-		{ConversationID: live.ID, UserEmail: "bob@example.com", CompletedAt: time.Date(2026, 6, 8, 0, 0, 0, 0, time.UTC).Unix(), CostUSD: 0.25, PromptTokens: 25, CompletionTokens: 2},
+		{ConversationID: gone.ID, UserEmail: "bob@example.com", CompletedAt: time.Date(2026, 6, 7, 23, 59, 59, 0, time.UTC).Unix(), CostUSD: 0.5, PromptTokens: 50, CompletionTokens: 5, Model: "model-y"},
+		{ConversationID: live.ID, UserEmail: "bob@example.com", CompletedAt: time.Date(2026, 6, 8, 0, 0, 0, 0, time.UTC).Unix(), CostUSD: 0.25, PromptTokens: 25, CompletionTokens: 2, Model: "model-y"},
 	} {
 		if err := s.RecordTurn(ctx, m); err != nil {
 			t.Fatalf("RecordTurn: %v", err)
@@ -365,14 +366,14 @@ func TestUsageSummarySplit(t *testing.T) {
 		{"day", map[string]cell{
 			"2026-06-01|model-x": {1, 100, 10, 5, 1},
 			"2026-06-02|model-x": {2, 200, 20, 0, 1},
-			"2026-06-07|":        {0.5, 50, 5, 0, 1},
+			"2026-06-07|model-y": {0.5, 50, 5, 0, 1},
 			"2026-06-08|":        {4, 400, 40, 0, 1},
 			"2026-06-08|model-x": {8, 800, 80, 7, 1},
 			"2026-06-08|model-y": {0.25, 25, 2, 0, 1},
 		}},
 		{"week", map[string]cell{
-			"2026-06-01|":        {0.5, 50, 5, 0, 1},
 			"2026-06-01|model-x": {3, 300, 30, 5, 2},
+			"2026-06-01|model-y": {0.5, 50, 5, 0, 1},
 			"2026-06-08|":        {4, 400, 40, 0, 1},
 			"2026-06-08|model-x": {8, 800, 80, 7, 1},
 			"2026-06-08|model-y": {0.25, 25, 2, 0, 1},
@@ -432,4 +433,64 @@ func TestUsageSummarySplit(t *testing.T) {
 			}
 		}
 	})
+}
+
+// TestUsageSummaryKeepsEachTurnsModel is F-81: a chat runs $50 of turns on a
+// paid model, then switches to a zero-rated one. The report names each turn's
+// model by the model it ran on, so the paid spend stays on the paid model in
+// group_by=model and split=model (the /analytics billed spend reads them) and
+// is not filed under the zero-rated model, where it would count as included.
+// A row recorded before the column existed (model NULL) still falls back to
+// the conversation's model.
+func TestUsageSummaryKeepsEachTurnsModel(t *testing.T) {
+	t.Parallel()
+
+	s := newTestStore(t)
+	seedAccount(t, s, "alice@example.com")
+	ctx := context.Background()
+
+	const paid, free = "anthropic/claude-opus-4-6", "meta-llama/llama-4-maverick:free"
+	conv, err := s.CreateConversation(ctx, "alice@example.com", "switched", "", paid, false)
+	if err != nil {
+		t.Fatalf("CreateConversation: %v", err)
+	}
+	legacy, err := s.CreateConversation(ctx, "alice@example.com", "legacy", "", "model-z", false)
+	if err != nil {
+		t.Fatalf("CreateConversation: %v", err)
+	}
+	at := time.Date(2026, 6, 3, 12, 0, 0, 0, time.UTC).Unix()
+	if err := s.RecordTurn(ctx, TurnMetric{ConversationID: conv.ID, UserEmail: "alice@example.com", CompletedAt: at, CostUSD: 50, PromptTokens: 1000, CompletionTokens: 100, Model: paid}); err != nil {
+		t.Fatalf("RecordTurn: %v", err)
+	}
+	if err := s.SetModel(ctx, "alice@example.com", conv.ID, free); err != nil {
+		t.Fatalf("SetModel: %v", err)
+	}
+	if err := s.RecordTurn(ctx, TurnMetric{ConversationID: conv.ID, UserEmail: "alice@example.com", CompletedAt: at + 60, PromptTokens: 500, CompletionTokens: 50, Model: free}); err != nil {
+		t.Fatalf("RecordTurn: %v", err)
+	}
+	if _, err := s.db.ExecContext(ctx, `INSERT INTO turn_metrics (conversation_id, user_email, completed_at, cost_usd) VALUES ($1, 'alice@example.com', $2, 7)`, legacy.ID, at); err != nil {
+		t.Fatalf("insert a row with no model: %v", err)
+	}
+
+	rows, err := s.UsageSummary(ctx, chatUsageFrom, chatUsageTo, "model")
+	if err != nil {
+		t.Fatalf("UsageSummary: %v", err)
+	}
+	m := usageRowMap(rows)
+	if len(m) != 3 || !usageAlmostEqual(m[paid].CostUSD, 50) || m[paid].Turns != 1 ||
+		!usageAlmostEqual(m[free].CostUSD, 0) || m[free].Turns != 1 || !usageAlmostEqual(m["model-z"].CostUSD, 7) {
+		t.Errorf("group_by=model = %+v, want $50 on %s, $0 on %s, $7 on model-z", rows, paid, free)
+	}
+
+	cells, err := s.UsageSummarySplit(ctx, chatUsageFrom, chatUsageTo, "day", "model")
+	if err != nil {
+		t.Fatalf("UsageSummarySplit: %v", err)
+	}
+	byModel := map[string]float64{}
+	for _, c := range cells {
+		byModel[c.Key] += c.CostUSD
+	}
+	if len(byModel) != 3 || !usageAlmostEqual(byModel[paid], 50) || !usageAlmostEqual(byModel[free], 0) || !usageAlmostEqual(byModel["model-z"], 7) {
+		t.Errorf("split=model = %+v, want $50 on %s, $0 on %s, $7 on model-z", cells, paid, free)
+	}
 }

@@ -85,11 +85,17 @@ func (s *Store) UsageByUserDay(ctx context.Context, from, to time.Time) ([]UserD
 // interpolating caller input. conversations/projects are LEFT-joined so a
 // metric row whose conversation was deleted still counts (under the empty
 // key) — spend must never silently disappear from the report.
+//
+// A turn's model is the one its row recorded (the conversation's model when
+// the turn ran, migration 0221), never the conversation's current model:
+// switching a chat's model must not move its earlier turns' spend to the new
+// model. Only a row with no model of its own (its conversation was gone when
+// 0221 ran) falls back to the join, and so to the empty key.
 var chatUsageGroupExpr = map[string]string{
 	"user":    "m.user_email",
 	"key":     "''",
 	"project": "COALESCE(c.project_id, '')",
-	"model":   "COALESCE(c.model, '')",
+	"model":   "COALESCE(m.model, c.model, '')",
 	"day":     "to_char(date_trunc('day', to_timestamp(m.completed_at) AT TIME ZONE 'UTC'), 'YYYY-MM-DD')",
 	"week":    "to_char(date_trunc('week', to_timestamp(m.completed_at) AT TIME ZONE 'UTC'), 'YYYY-MM-DD')",
 }
@@ -159,8 +165,8 @@ type UsageSplitRow struct {
 // bucket is split by (model) — the Models & Cost chart's model mix per day or
 // week. Both are keys of chatUsageGroupExpr, so a bucket starts where
 // UsageSummary's day/week bucket starts and a turn's model is the one its
-// group_by=model row has (its conversation's model; the empty key when the
-// conversation is gone or uses the default model). Only those fixed
+// group_by=model row has (the conversation's model when the turn ran; the
+// empty key for the default model). Only those fixed
 // expressions reach the query.
 func (s *Store) UsageSummarySplit(ctx context.Context, from, to time.Time, groupBy, split string) ([]UsageSplitRow, error) {
 	bucketExpr, ok := chatUsageGroupExpr[groupBy]

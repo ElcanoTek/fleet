@@ -252,7 +252,10 @@ still tell the rows apart.
 On **Models & Cost**, two cards compare included (zero-cost) models with billed
 ones for the range you pick. Tokens on models marked **No price data** in the
 table count toward neither card, so when there are any a line under the cards
-says how many and what share of the volume they are.
+says how many and what share of the volume they are. A chat's spend counts
+under the model the chat was set to when each message ran, so switching a
+chat to an included model later does not turn its earlier billed spend into
+included spend.
 
 Above the table, **Model mix over time** stacks a column for each day of the
 range (for each week, named by its Monday, over 90 days), so you can see which

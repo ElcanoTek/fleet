@@ -207,9 +207,8 @@ func (h *Handlers) GetUsageReport(w http.ResponseWriter, r *http.Request) {
 // are summed from those same rows by mergeUsage, so a bucket's figures are
 // the ones group_by=day|week gives and its models' tokens add up to its
 // own. A model's part is named and priced as its group_by=model bucket is:
-// the meters' model keys as they are, and a zero-rated model's cost as 0, so
-// where a zero-rated model recorded a cost the parts' costs add up to less
-// than the bucket's, as the group_by=model buckets do against the totals.
+// the meters' model keys and costs as they are, so the parts' costs add up to
+// the bucket's.
 func (h *Handlers) writeUsageSplit(w http.ResponseWriter, r *http.Request, groupBy, split string, from, to time.Time) {
 	ctx := r.Context()
 	taskCells, err := h.storage.TaskUsageSplit(ctx, from, to, groupBy, split)
@@ -273,10 +272,9 @@ func (h *Handlers) writeUsageSplit(w http.ResponseWriter, r *http.Request, group
 	})
 }
 
-// splitByModel sums meter cells into one part per model — tokens as
-// recorded, cost 0 for a zero-rated model (as mergeUsage prices its
-// group_by=model bucket) — and marks the parts whose tokens recorded no cost
-// on a model that is not zero-rated. Largest first: tokens, then cost, then
+// splitByModel sums meter cells into one part per model — tokens and cost as
+// recorded, as mergeUsage sums its buckets — and marks the parts whose tokens
+// recorded no cost on a model that is not zero-rated. Largest first: tokens, then cost, then
 // the key, so the order is the same on every call.
 func splitByModel(cells []models.UsageSplitRow) []models.UsageModelSplit {
 	byKey := map[string]*models.UsageModelSplit{}
@@ -293,9 +291,6 @@ func splitByModel(cells []models.UsageSplitRow) []models.UsageModelSplit {
 	out := make([]models.UsageModelSplit, 0, len(byKey))
 	for _, p := range byKey {
 		zeroRated := p.Key != "" && agentcore.IsZeroRatedModel(p.Key)
-		if zeroRated {
-			p.CostUSD = 0
-		}
 		p.Unpriced = !zeroRated && p.CostUSD == 0 && p.PromptTokens+p.CompletionTokens > 0
 		out = append(out, *p)
 	}
@@ -369,7 +364,14 @@ func csvWindowStamp(from, to time.Time) string {
 // A chat row's tokens are also kept apart (ChatPromptTokens,
 // ChatCompletionTokens), so tokens split between tasks and chat as cost does.
 // Neither side's subtotal is ever recomputed from the other — they are summed
-// as recorded.
+// as recorded, and no bucket's cost is rewritten afterwards: a step on a
+// zero-rated model already recorded $0 (its pricing override, or the
+// provider's $0 for a ":free" slug), so whatever cost a bucket holds was
+// billed, and every grouping of the same window sums to the same total —
+// the one the budgets and the adoption report count. Zeroing a model's
+// bucket here once let that report's totals disagree with the user, day and
+// project groupings, and erased paid spend filed under a model that is
+// zero-rated now (F-81).
 func mergeUsage(groupBy string, taskRows, chatRows []models.UsageBucket) []models.UsageBucket {
 	byKey := map[string]*models.UsageBucket{}
 	order := []string{}
@@ -407,11 +409,6 @@ func mergeUsage(groupBy string, taskRows, chatRows []models.UsageBucket) []model
 	out := make([]models.UsageBucket, 0, len(order))
 	for _, key := range order {
 		b := byKey[key]
-		if b.Key != "" && agentcore.IsZeroRatedModel(b.Key) {
-			b.TaskCostUSD = 0
-			b.ChatCostUSD = 0
-			b.CostUSD = 0
-		}
 		finalizeUsageCacheFields(b)
 		out = append(out, *b)
 	}

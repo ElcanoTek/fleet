@@ -66,8 +66,8 @@ func assertTurnMetric(t *testing.T, m store.TurnMetric, completions int, cancell
 	if m.Cancelled != cancelled {
 		t.Errorf("turn_metrics cancelled = %v, want %v", m.Cancelled, cancelled)
 	}
-	if m.ConversationID == "" || m.UserEmail != "u@x.com" {
-		t.Errorf("turn_metrics attribution = %q/%q", m.ConversationID, m.UserEmail)
+	if m.ConversationID == "" || m.UserEmail != "u@x.com" || m.Model != spendTestModel {
+		t.Errorf("turn_metrics attribution = %q/%q/%q, want the turn's model %q", m.ConversationID, m.UserEmail, m.Model, spendTestModel)
 	}
 }
 
@@ -173,6 +173,39 @@ func TestRetriedTurnRecordsOnlyItsOwnSpend(t *testing.T) {
 	}
 	assertTurnMetric(t, rows[0], 1, false)
 	assertTurnMetric(t, rows[1], 1, false)
+}
+
+// TestSwitchedChatRecordsEachTurnsModel (F-81): a chat runs a paid turn, then
+// switches to a zero-rated model for its next one. Each turn's spend row keeps
+// the model that turn ran on, so the usage report files the paid turn's spend
+// under the paid model however the chat is set later.
+func TestSwitchedChatRecordsEachTurnsModel(t *testing.T) {
+	const freeModel = "meta-llama/llama-4-maverick:free"
+	srv, st := newSpendHarness(t, fakellm.Scenario{Steps: []fakellm.Step{fakellm.TextStep("Paid answer.")}})
+	postSpendTurn(t, srv, map[string]any{"message": "a question", "model": spendTestModel})
+	first := st.recordedTurnMetrics()
+	if len(first) != 1 {
+		t.Fatalf("RecordTurn rows after the paid turn = %d, want 1", len(first))
+	}
+	body := postSpendTurn(t, srv, map[string]any{
+		"conversation_id": first[0].ConversationID,
+		"message":         "and now [[echo:Free answer.]]",
+		"model":           freeModel,
+	})
+	if !strings.Contains(body, "event: turn.completed") {
+		t.Fatalf("second turn stream missing turn.completed:\n%s", body)
+	}
+	rows := st.recordedTurnMetrics()
+	if len(rows) != 2 {
+		t.Fatalf("RecordTurn rows = %d, want 2 (one per turn)", len(rows))
+	}
+	assertTurnMetric(t, rows[0], 1, false)
+	if rows[1].Model != freeModel || rows[1].ConversationID != rows[0].ConversationID {
+		t.Errorf("second turn's row = %q in %q, want %q in %q", rows[1].Model, rows[1].ConversationID, freeModel, rows[0].ConversationID)
+	}
+	if rows[1].CostUSD != 0 {
+		t.Errorf("zero-rated turn recorded $%v, want $0", rows[1].CostUSD)
+	}
 }
 
 // bufferHasEvent reports whether a turn's buffer has emitted an event named
