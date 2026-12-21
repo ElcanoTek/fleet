@@ -194,15 +194,15 @@ export function tCount(n: number, one: string, other: string, values: readonly u
 /**
  * countForm is the one place a count chooses between a message's two forms:
  * tCount and richCount (lib/i18n/rich) call it, and the check refuses it
- * anywhere else, where it would hide both messages from the check. English,
- * Spanish and European Portuguese put exactly 1 in the singular and every
- * other count (0, 1.5, 2, 21) in the plural, so two forms are all they
- * need, and a one-form may say 1 in words. A language whose plural rules
- * put more counts in the singular (French 0 and 1.5, Russian 21) or have
- * more forms would choose here with Intl.PluralRules, and its singular
+ * anywhere else, where it would hide both messages from the check. English
+ * and Spanish put exactly 1 in the singular and every other count (0, 1.5,
+ * 2, 21) in the plural, so two forms are all they need, and a one-form may
+ * say 1 in words; Portuguese is given the same two. A language whose plural
+ * rules put more counts in the singular (French 0 and 1.5, Russian 21) or
+ * have more forms would choose here with Intl.PluralRules, and its singular
  * messages would show {0} rather than a written 1. Intl.PluralRules("pt")
- * follows Brazilian Portuguese, where 0 and 1.5 are singular too; the
- * catalogs are European Portuguese ("pt-PT").
+ * follows Brazilian Portuguese, the catalogs' variety (pt-BR), where 0 and
+ * 1.5 are singular too, which this does not follow.
  */
 export function countForm(n: number, one: string, other: string): string {
   return n === 1 ? one : other;

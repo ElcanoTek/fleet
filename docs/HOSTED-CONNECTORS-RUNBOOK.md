@@ -257,14 +257,34 @@ configured on this server), and `authorization_failed` (fleet refused to
 finish: the sign-in was started too long ago or already used, the vendor
 refused the code exchange, another account started it, the connection was
 removed meanwhile, the account may not change connections, or the server
-failed). A vendor's own code is passed on as it sent it:
-`access_denied` reads as access not granted, `server_error` and
-`temporarily_unavailable` as the vendor being busy, and `invalid_request`,
-`unauthorized_client`, `unsupported_response_type`, `invalid_scope` and
-`invalid_target` as a problem with the connection's setup, with the code
-named for whoever checks it. Any other code is shown inside a general
-message. The vendor's `error_description` is not shown, and the reason behind
-`authorization_failed` is neither shown nor written to `fleet.log`.
+failed). A vendor's own code is passed on as it sent it, when it is shaped
+like a code (letters, digits, `.`, `_` and `-`, at most 64; anything else
+becomes `authorization_failed`): `access_denied` reads as access not granted
+(Entra ID also sends it when the organization requires an administrator's
+consent), `server_error` and `temporarily_unavailable` as the vendor being
+busy, and `invalid_request`, `unauthorized_client`,
+`unsupported_response_type`, `invalid_scope`, `invalid_target`,
+`invalid_client` and `invalid_resource` as a problem with the connection's
+setup, with the code named for whoever checks it. Any other code is shown
+inside a general message. The vendor's `error_description` is not shown.
+
+The reason behind `authorization_failed` is not shown either; `fleet.log`
+has it. A database failure is logged as an internal error, and every other
+refusal as one warning, `remote-mcp: oauth callback refused`, with `user`
+(who was signing in) and `reason`: `flow_expired_or_used` (the sign-in was
+started too long ago, or has been finished already), `user_mismatch` (another
+account started it), `server_gone` (the connection was removed meanwhile),
+`account_gone`, `exchange_refused` (the vendor's token endpoint refused the
+code), `exchange_transport` (the token endpoint could not be reached, or did
+not answer with a token) or `other`. The two exchange reasons add
+`server_id` and `endpoint_host`, and `exchange_refused` adds `http_status`
+and `oauth_error`: the vendor's code when it is one of RFC 6749's token
+errors, `invalid_target`, GitHub's `bad_verification_code`,
+`incorrect_client_credentials` or `redirect_uri_mismatch`, or `http_<status>`
+for a refusal that named none, and otherwise `other`. The line never
+carries the vendor's text: `invalid_client` or `unauthorized_client` points
+at the connection's client registration, `invalid_grant` at a code that
+expired or was used twice (start the sign-in again).
 
 ## Adding a vendor to the directory
 

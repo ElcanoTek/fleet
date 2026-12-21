@@ -24,12 +24,15 @@ vi.mock("../useIsAdmin", () => ({
 // The page reports every action outcome as a toast, so capturing them is the
 // only way to assert what the user was actually told.
 const toasts: string[] = [];
+// How long each toast stays, by the same index (undefined: the default).
+const toastDurations: (number | undefined)[] = [];
 // The real useToast returns a STABLE showToast (useCallback), and the page's
 // toast effects list it as a dependency — so the mock must be stable too. A
 // fresh function per render would re-fire those effects on every render and
 // mask exactly the repeat-delivery behaviour these tests check.
-const stableShowToast = (message: string) => {
+const stableShowToast = (message: string, _type?: string, durationMs?: number) => {
   toasts.push(message);
+  toastDurations.push(durationMs);
 };
 const stableToastValue = { showToast: stableShowToast };
 vi.mock("@/app/shared/ui/Toast", async (importOriginal) => ({
@@ -248,8 +251,9 @@ describe("ConnectionsPage ?connector= deep link", () => {
 // The toast says what happened in words (oauthCallbackError.ts), and the
 // one-shot param is stripped like ?connector=.
 describe("ConnectionsPage OAuth callback ?error=", () => {
-  it("words the code the callback sent", async () => {
+  it("words the code the callback sent, until it is dismissed", async () => {
     toasts.length = 0;
+    toastDurations.length = 0;
     vi.stubGlobal("fetch", mockFetch());
     visit("?error=backend_unreachable");
     await waitFor(() =>
@@ -257,6 +261,9 @@ describe("ConnectionsPage OAuth callback ?error=", () => {
         "The server couldn’t finish the sign-in. Try signing in again in a moment. If it fails again, tell your administrator.",
       ]),
     );
+    // The address drops ?error=, so the toast is the only place the message
+    // (which can name a code to pass on) is left: it stays until dismissed.
+    expect(toastDurations).toEqual([0]);
     await waitFor(() => expect(window.location.search).toBe(""));
   });
 
@@ -1532,9 +1539,12 @@ describe("ConnectionsPage with remote MCP not configured", () => {
       }),
     );
     toasts.length = 0;
+    toastDurations.length = 0;
     visit("");
     await waitFor(() => expect(toasts.length).toBe(1));
     expect(screen.getByText(/Nothing added yet/)).toBeInTheDocument();
+    // An error of the page's own goes after 6 s, as it did.
+    expect(toastDurations).toEqual([6000]);
   });
 });
 

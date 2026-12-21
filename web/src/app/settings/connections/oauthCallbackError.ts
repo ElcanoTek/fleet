@@ -18,38 +18,46 @@ const FLEET_ERRORS: Readonly<Record<string, string>> = {
 };
 
 // The service's own codes, passed on as it sent them: an authorization
-// endpoint's errors (RFC 6749 §4.1.2.1), and invalid_target (RFC 8707 §2),
-// which an MCP server's authorization server answers for the resource a
-// connection asks a token for.
+// endpoint's errors (RFC 6749 §4.1.2.1), invalid_target (RFC 8707 §2), which
+// an MCP server's authorization server answers for the resource a connection
+// asks a token for, and two Microsoft Entra ID sends when the app
+// registration behind a connection does not fit the request (invalid_client,
+// invalid_resource).
 const SERVICE_BUSY = t("The service couldn’t handle the sign-in right now. Wait a moment, then try signing in again.");
 const PROVIDER_ERRORS: Readonly<Record<string, string>> = {
-  access_denied: t("Access wasn’t granted: the sign-in was cancelled, or the service refused it. To connect, sign in again and allow access."),
+  // Entra ID also answers access_denied when an organization requires an
+  // administrator's consent, which the person signing in cannot give.
+  access_denied: t("Access wasn’t granted: the sign-in was cancelled, or the service refused it. To connect, sign in again and allow access. If you can’t, tell your administrator."),
   server_error: SERVICE_BUSY,
   temporarily_unavailable: SERVICE_BUSY,
 };
 // The connection's setup, not the person signing in, is what these refuse,
-// so signing in again does not help: the message names the code for the
-// administrator who checks it.
+// so signing in again does not help: the message names the code for whoever
+// set the connection up, the person who added it or an administrator.
 const SETUP_ERRORS = new Set([
   "invalid_request",
   "unauthorized_client",
   "unsupported_response_type",
   "invalid_scope",
   "invalid_target",
+  "invalid_client",
+  "invalid_resource",
 ]);
 
-// What a service's code can be: RFC 6749's error characters (printable
-// ASCII but " and \) without the space, and short, as codes are. A link can
-// carry any text in ?error=, so a value with spaces, a sentence, is not shown
-// as if the service had said it.
-const SERVICE_CODE = /^[!#-[\]-~]{1,64}$/;
+// What a service's code looks like: letters, digits, "_", "-" and ".", and
+// short (access_denied, admin_policy_enforced, OAUTH_APP_BLOCKED). A link can
+// carry any text in ?error=, so a value of another shape (a sentence, an
+// address, a phone number) is not shown as if the service had said it. The
+// gateway applies the same shape before it passes a service's code on
+// (providerErrorCode, internal/webui/mcp_oauth_errors.go).
+const SERVICE_CODE = /^[A-Za-z0-9._-]{1,64}$/;
 
 /** The sentence Settings → Connections shows for a failed sign-in's ?error= code. */
 export function oauthCallbackErrorMessage(code: string): string {
   if (Object.hasOwn(FLEET_ERRORS, code)) return FLEET_ERRORS[code];
   if (Object.hasOwn(PROVIDER_ERRORS, code)) return PROVIDER_ERRORS[code];
   if (SETUP_ERRORS.has(code)) {
-    return t("The service turned down this connection’s sign-in request ({0}). Ask your administrator to check the connection’s settings.", [code]);
+    return t("The service turned down this connection’s sign-in request ({0}). If you added this connection, check its settings. Otherwise, ask your administrator to check them.", [code]);
   }
   if (SERVICE_CODE.test(code)) {
     return t("The service refused the sign-in with the error code {0}. Try signing in again. If it fails again, tell your administrator.", [code]);

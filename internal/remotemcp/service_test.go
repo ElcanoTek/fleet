@@ -512,8 +512,8 @@ func TestCompleteMatchesOnlyTheInitiatingAccount(t *testing.T) {
 		{"kate@x.com", "Kate@x.com"},
 	} {
 		_, state := begin(c.initiator)
-		if _, err := svc.Complete(ctx, c.completer, state, "code"); err == nil {
-			t.Errorf("%q completed the flow %q began", c.completer, c.initiator)
+		if _, err := svc.Complete(ctx, c.completer, state, "code"); !errors.Is(err, ErrCallbackUserMismatch) {
+			t.Errorf("%q completing the flow %q began: err %v, want ErrCallbackUserMismatch", c.completer, c.initiator, err)
 		}
 	}
 
@@ -524,6 +524,61 @@ func TestCompleteMatchesOnlyTheInitiatingAccount(t *testing.T) {
 	}
 	if done.ID != serverID || done.Status != store.RemoteMCPStatusConnected {
 		t.Errorf("completed server = %s %q, want %s connected", done.ID, done.Status, serverID)
+	}
+}
+
+// A code exchange that fails says which connection and which token endpoint
+// it was, beside the failure itself: chat-server logs those, never the
+// failure's text (which can quote the authorization code).
+func TestCompleteNamesTheFailedExchange(t *testing.T) {
+	fs := newFakeStore()
+	srv := oauthTestServer(t, "rotate")
+	svc := newTestService(t, fs, srv)
+	ctx := context.Background()
+	server, _, err := svc.AddServer(ctx, AddServerInput{Email: "u@x.com", Name: "acme", URL: srv.URL + "/mcp"})
+	if err != nil {
+		t.Fatalf("AddServer: %v", err)
+	}
+	refusing := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": "invalid_grant", "error_description": "code already redeemed"})
+	}))
+	t.Cleanup(refusing.Close)
+	closed := httptest.NewServer(http.NotFoundHandler())
+	closed.Close()
+
+	for _, tc := range []struct {
+		name, endpoint, oauthCode string
+	}{
+		{"refused", refusing.URL + "/token", "invalid_grant"},
+		{"unreachable", closed.URL + "/token", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fs.servers[server.ID].TokenEndpoint = tc.endpoint
+			if _, err := svc.Authorize(ctx, "u@x.com", server.ID); err != nil {
+				t.Fatalf("Authorize: %v", err)
+			}
+			var state string
+			for k := range fs.flows {
+				state = k
+			}
+			_, err := svc.Complete(ctx, "u@x.com", state, "code-1")
+			var exchange *CodeExchangeError
+			if !errors.As(err, &exchange) {
+				t.Fatalf("err %v, want a *CodeExchangeError", err)
+			}
+			endpoint, _ := url.Parse(tc.endpoint)
+			if want := endpoint.Host; exchange.ServerID != server.ID || exchange.EndpointHost != want {
+				t.Errorf("exchange error names %s at %s, want %s at %s", exchange.ServerID, exchange.EndpointHost, server.ID, want)
+			}
+			if !strings.HasPrefix(err.Error(), "exchange authorization code: ") {
+				t.Errorf("err text %q lost its prefix", err)
+			}
+			var refusal *mcpoauth.OAuthError
+			if got := errors.As(err, &refusal); got != (tc.oauthCode != "") || (got && refusal.Code != tc.oauthCode) {
+				t.Errorf("OAuthError %v in %v, want code %q", refusal, err, tc.oauthCode)
+			}
+		})
 	}
 }
 

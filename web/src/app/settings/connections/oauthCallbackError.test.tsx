@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useEffect } from "react";
 import { LANGUAGES } from "@/app/lib/i18n";
 import { ToastProvider, useToast } from "@/app/shared/ui/Toast";
@@ -43,31 +43,51 @@ describe("oauthCallbackErrorMessage", () => {
   it("words the standard codes a service sends", async () => {
     const message = await messageIn("en");
     expect(message("access_denied")).toBe(
-      "Access wasn’t granted: the sign-in was cancelled, or the service refused it. To connect, sign in again and allow access.",
+      "Access wasn’t granted: the sign-in was cancelled, or the service refused it. To connect, sign in again and allow access. If you can’t, tell your administrator.",
     );
     const busy = "The service couldn’t handle the sign-in right now. Wait a moment, then try signing in again.";
     expect(message("server_error")).toBe(busy);
     expect(message("temporarily_unavailable")).toBe(busy);
-    for (const code of ["invalid_request", "unauthorized_client", "unsupported_response_type", "invalid_scope", "invalid_target"]) {
+    for (const code of [
+      "invalid_request",
+      "unauthorized_client",
+      "unsupported_response_type",
+      "invalid_scope",
+      "invalid_target",
+      "invalid_client",
+      "invalid_resource",
+    ]) {
       expect(message(code)).toBe(
-        `The service turned down this connection’s sign-in request (${code}). Ask your administrator to check the connection’s settings.`,
+        `The service turned down this connection’s sign-in request (${code}). If you added this connection, check its settings. Otherwise, ask your administrator to check them.`,
       );
     }
   });
 
   it("shows another code a service sends inside a general message", async () => {
     const message = await messageIn("en");
-    expect(message("admin_policy_enforced")).toBe(
-      "The service refused the sign-in with the error code admin_policy_enforced. Try signing in again. If it fails again, tell your administrator.",
-    );
+    for (const code of ["admin_policy_enforced", "OAUTH_APP_BLOCKED", "consent_required", "invalid_team_for_non_distributed_app", "x.y-z"]) {
+      expect(message(code)).toBe(
+        `The service refused the sign-in with the error code ${code}. Try signing in again. If it fails again, tell your administrator.`,
+      );
+    }
   });
 
   it("does not show text that is not a code", async () => {
     const message = await messageIn("en");
-    // A link can carry any text in ?error=: a sentence, a quote, an
-    // overlong value read as the general failure, without the text.
-    for (const value of ["Your account is locked. Call the help desk", "bad\"code", "x".repeat(65), "line\nbreak"]) {
-      expect(message(value)).toBe(FAILED);
+    // A link can carry any text in ?error=: a sentence, an address, a phone
+    // number, markup, an overlong value read as the general failure,
+    // without the text.
+    for (const value of [
+      "Your account is locked. Call the help desk",
+      "visit_https://evil.example/unlock",
+      "call:+1-800-555-0100",
+      "bad\"code",
+      "<b>locked</b>",
+      "x".repeat(65),
+      "line\nbreak",
+      "",
+    ]) {
+      expect(message(value), value).toBe(FAILED);
     }
   });
 
@@ -81,10 +101,10 @@ describe("oauthCallbackErrorMessage", () => {
     );
     const pt = await messageIn("pt");
     expect(pt("access_denied")).toBe(
-      "O acesso não foi concedido: o login foi cancelado ou o serviço o recusou. Para conectar, entre novamente e permita o acesso.",
+      "O acesso não foi concedido: o login foi cancelado ou o serviço o recusou. Para conectar, entre novamente e permita o acesso. Se não conseguir, avise o seu administrador.",
     );
     expect(pt("invalid_scope")).toBe(
-      "O serviço recusou a solicitação de login desta conexão (invalid_scope). Peça ao seu administrador para verificar as configurações da conexão.",
+      "O serviço recusou a solicitação de login desta conexão (invalid_scope). Se foi você quem adicionou esta conexão, verifique as configurações dela. Caso contrário, peça ao seu administrador para verificá-las.",
     );
 
     const english = await messageIn("en");
@@ -99,10 +119,12 @@ describe("oauthCallbackErrorMessage", () => {
 
   it("is shown as text, never as markup", async () => {
     const message = await messageIn("en");
-    const code = "<img/src=x/onerror=alert(1)>";
     function Show() {
       const { showToast } = useToast();
-      useEffect(() => showToast(message(code), "error", 0), [showToast]);
+      useEffect(() => {
+        showToast(message("<img/src=x/onerror=alert(1)>"), "error", 0);
+        showToast(message("<b>x</b>"), "error", 0);
+      }, [showToast]);
       return null;
     }
     render(
@@ -110,7 +132,12 @@ describe("oauthCallbackErrorMessage", () => {
         <Show />
       </ToastProvider>,
     );
-    expect((await screen.findByRole("alert")).textContent).toContain(`error code ${code}.`);
-    expect(document.querySelector("img")).toBeNull();
+    const shown = await screen.findAllByRole("alert");
+    expect(shown.map((toast) => toast.textContent)).toEqual([FAILED, FAILED]);
+    expect(document.querySelector("img, b")).toBeNull();
+    // The page shows a callback's message until it is dismissed (duration
+    // 0): each such toast has a button that dismisses it.
+    fireEvent.click(within(shown[0]).getByRole("button", { name: "Dismiss notification" }));
+    await waitFor(() => expect(screen.getAllByRole("alert")).toHaveLength(1));
   });
 });

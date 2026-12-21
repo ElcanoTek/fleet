@@ -1,16 +1,20 @@
 package httpapi
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/ElcanoTek/fleet/internal/agentcore"
 	"github.com/ElcanoTek/fleet/internal/clientconfig"
+	"github.com/ElcanoTek/fleet/internal/logging"
 	"github.com/ElcanoTek/fleet/internal/mcpoauth"
 	"github.com/ElcanoTek/fleet/internal/remotemcp"
+	"github.com/ElcanoTek/fleet/internal/safe"
 	"github.com/ElcanoTek/fleet/internal/store"
 )
 
@@ -329,10 +333,85 @@ func (s *Server) remoteMCPOAuthCallback(w http.ResponseWriter, r *http.Request) 
 	}
 	server, err := s.remoteMCP.Complete(r.Context(), user, req.State, req.Code)
 	if err != nil {
+		logOAuthCallbackRefused(r.Context(), user, err)
 		s.remoteMCPError(w, r, err)
 		return
 	}
 	writeJSON(w, r, map[string]any{"ok": true, "server_id": server.ID, "name": server.Name, "status": server.Status})
+}
+
+// logOAuthCallbackRefused writes the one line an administrator reads when a
+// person reports that a connection's sign-in "couldn't be completed": the
+// page they saw says only that (the gateway sends authorization_failed for
+// every refusal here), and nothing else recorded why. Every value is fleet's
+// own: reason is one of oauthCallbackRefusalReason's, oauth_error one of
+// loggedOAuthErrorCodes or "other", and the rest are the connection's id,
+// the token endpoint's host and an HTTP status. Never the error's text, the
+// provider's error_description or a response body: those can carry what the
+// provider echoed of the request, the authorization code among it. A database
+// failure is logged as an internal error already (writeInternalErrorFromHelper),
+// and ErrDisabled is a configuration the page words itself.
+func logOAuthCallbackRefused(ctx context.Context, user string, err error) {
+	if errors.Is(err, remotemcp.ErrDisabled) || IsDatabaseError(err) {
+		return
+	}
+	attrs := []any{"user", safe.LogSafe(user), "reason", oauthCallbackRefusalReason(err)}
+	var exchange *remotemcp.CodeExchangeError
+	if errors.As(err, &exchange) {
+		attrs = append(attrs, "server_id", safe.LogSafe(exchange.ServerID), "endpoint_host", safe.LogSafe(exchange.EndpointHost))
+	}
+	var refusal *mcpoauth.OAuthError
+	if errors.As(err, &refusal) {
+		attrs = append(attrs, "oauth_error", loggedOAuthErrorCode(refusal.Code), "http_status", refusal.HTTPStatus)
+	}
+	logging.From(ctx).Warn("remote-mcp: oauth callback refused", attrs...)
+}
+
+// oauthCallbackRefusalReason names why Complete refused a sign-in.
+func oauthCallbackRefusalReason(err error) string {
+	var refusal *mcpoauth.OAuthError
+	var exchange *remotemcp.CodeExchangeError
+	switch {
+	case errors.Is(err, store.ErrOAuthFlowNotFound):
+		return "flow_expired_or_used"
+	case errors.Is(err, remotemcp.ErrCallbackUserMismatch):
+		return "user_mismatch"
+	case errors.Is(err, store.ErrRemoteMCPNotFound):
+		return "server_gone"
+	case errors.Is(err, store.ErrUserNotFound):
+		return "account_gone"
+	case errors.As(err, &refusal):
+		// The token endpoint answered with an OAuth error.
+		return "exchange_refused"
+	case errors.As(err, &exchange):
+		// The token request failed otherwise: the endpoint could not be
+		// reached, or its answer was not a token.
+		return "exchange_transport"
+	default:
+		return "other"
+	}
+}
+
+// loggedOAuthErrorCodes are the token-endpoint error codes the refusal line
+// names as the provider sent them: RFC 6749 §5.2's, RFC 8707's
+// invalid_target, and GitHub's own spellings. Any other code is logged as
+// "other": the provider writes that field, so a value of its choosing does
+// not go into the log.
+var loggedOAuthErrorCodes = []string{
+	"invalid_request", "invalid_client", "invalid_grant", "unauthorized_client",
+	"unsupported_grant_type", "invalid_scope", "invalid_target",
+	"bad_verification_code", "incorrect_client_credentials", "redirect_uri_mismatch",
+}
+
+// tokenHTTPStatusCode is the code mcpoauth gives a refusal whose body named
+// none (http_<status>).
+var tokenHTTPStatusCode = regexp.MustCompile(`^http_[1-5][0-9]{2}$`)
+
+func loggedOAuthErrorCode(code string) string {
+	if slices.Contains(loggedOAuthErrorCodes, code) || tokenHTTPStatusCode.MatchString(code) {
+		return code
+	}
+	return "other"
 }
 
 // remoteMCPError maps service/store errors to HTTP statuses. fleet's own error

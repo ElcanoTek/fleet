@@ -41,6 +41,26 @@ import (
 // no public base URL to build the OAuth redirect URI from.
 var ErrDisabled = errors.New("remote MCP OAuth is not configured")
 
+// ErrCallbackUserMismatch is Complete's error when the signed-in user
+// finishing a sign-in is not the one who started it.
+var ErrCallbackUserMismatch = errors.New("oauth callback user mismatch")
+
+// CodeExchangeError is Complete's error when the token endpoint did not
+// exchange the authorization code for tokens: the request failed, or the
+// endpoint refused it (Err is then a *mcpoauth.OAuthError). ServerID and
+// EndpointHost (the token endpoint's host) say which connection and which
+// endpoint, so the log line chat-server writes for a refused sign-in can name
+// them without quoting the error's text.
+type CodeExchangeError struct {
+	ServerID     string
+	EndpointHost string
+	Err          error
+}
+
+func (e *CodeExchangeError) Error() string { return "exchange authorization code: " + e.Err.Error() }
+
+func (e *CodeExchangeError) Unwrap() error { return e.Err }
+
 // ErrManualClientRequired is returned when an authorization server offers no
 // dynamic client registration and the user supplied no manual client_id.
 var ErrManualClientRequired = errors.New("authorization server does not support dynamic client registration; provide a client_id (and secret) manually")
@@ -1145,7 +1165,7 @@ func (s *Service) Complete(ctx context.Context, email, state, code string) (*sto
 	// CSRF / account-linking defense: the browser session completing the flow
 	// MUST be the same user that initiated it.
 	if !pgtext.SameEmail(flow.UserEmail, email) {
-		return nil, fmt.Errorf("oauth callback user mismatch")
+		return nil, ErrCallbackUserMismatch
 	}
 	server, err := s.store.GetRemoteMCPServer(ctx, flow.UserEmail, flow.ServerID)
 	if err != nil {
@@ -1165,7 +1185,11 @@ func (s *Service) Complete(ctx context.Context, email, state, code string) (*sto
 	fc := s.flowConfig(server, clientSecret)
 	tok, err := fc.Exchange(ctx, s.httpClient, code, flow.CodeVerifier)
 	if err != nil {
-		return nil, fmt.Errorf("exchange authorization code: %w", err)
+		exchange := &CodeExchangeError{ServerID: server.ID, Err: err}
+		if u, perr := url.Parse(fc.TokenEndpoint); perr == nil {
+			exchange.EndpointHost = u.Host
+		}
+		return nil, exchange
 	}
 	// The row's first token generation. Same contract as refreshFunc: the whole
 	// live set, so the client secret stays live across the swap.

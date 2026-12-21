@@ -26,7 +26,7 @@ const cases = [
   {
     language: "en",
     callback: "?error=access_denied&error_description=The+user+declined",
-    toast: "Access wasn’t granted: the sign-in was cancelled, or the service refused it. To connect, sign in again and allow access.",
+    toast: "Access wasn’t granted: the sign-in was cancelled, or the service refused it. To connect, sign in again and allow access. If you can’t, tell your administrator.",
     absent: "The user declined",
   },
   {
@@ -41,10 +41,17 @@ const cases = [
     toast: "O serviço recusou o login com o código de erro admin_policy_enforced. Tente entrar novamente. Se falhar de novo, avise o seu administrador.",
     absent: "A autorização falhou",
   },
+  {
+    // Not shaped like a code: the gateway passes it on as authorization_failed.
+    language: "en",
+    callback: "?error=visit_https://evil.example/unlock",
+    toast: "The sign-in couldn’t be completed. Try signing in again. If it fails again, tell your administrator.",
+    absent: "evil.example",
+  },
 ] as const;
 
 for (const c of cases) {
-  test(`${c.language}: a failed sign-in says why in the interface language`, async ({ page, context }) => {
+  test(`${c.language} ${c.callback}: a failed sign-in says why in the interface language`, async ({ page, context }) => {
     await loginViaCookie(context);
     await context.addInitScript((code) => localStorage.setItem("elcano.language", code), c.language);
     await mockConnections(page);

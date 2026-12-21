@@ -1591,8 +1591,12 @@ function ConnectionsPageInner() {
   // Every action outcome (including the OAuth callback's one-shot
   // ?connected / ?error result) surfaces as a toast — visible from anywhere
   // on this long page; there is no inline banner copy.
+  // The callback's error (seq 0, read once from ?error=) stays until it is
+  // dismissed: it can name a code to pass on to an administrator, and the
+  // address no longer carries it, so a toast gone after 6 s left nothing to
+  // read it from again.
   useEffect(() => {
-    if (errorBanner.text) showToast(errorBanner.text, "error", 6000);
+    if (errorBanner.text) showToast(errorBanner.text, "error", errorBanner.seq === 0 ? 0 : 6000);
   }, [errorBanner, showToast]);
   useEffect(() => {
     if (noticeBanner.text) showToast(noticeBanner.text, "success");
