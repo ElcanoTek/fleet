@@ -101,6 +101,7 @@ import { formatBytes } from "./formatters";
 import { requestFollowBottom } from "./stickToBottom";
 import { joinTextSegments } from "./textSegments";
 import { foldNarration, settleDone, settleDoneMessages, settleNarration } from "./turnNarration";
+import { patchApproval, placeApproval, placeMemoryProposal } from "./transcriptCards";
 import type { ConversationSummary, MCPServerInfo } from "./chat-experience";
 import type { PerConvComposerState } from "./usePerConvComposerState";
 import type { TurnStreamState } from "./useTurnStreamState";
@@ -2759,30 +2760,28 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
       const isSendApproval =
         p.tool === "send_email" || p.tool.endsWith("_send_email");
       if (isSendApproval) pendingApprovalScrollRef.current = p.approval_id;
-      patchAssistantMessage(ctx.target, ctx.assistantId, (m) => ({
-        ...m,
-        approvals: [
-          ...(m.approvals ?? []),
-          {
-            id: p.approval_id,
-            tool: p.tool,
-            summary: p.summary,
-            status: "pending",
-            expiresAt: p.expires_at,
-            mcpServer: p.mcp_server,
-            mcpAccount: p.mcp_account,
-            noSessionApproval: p.no_session_approval === true || undefined,
-            resumeAfterApproval: p.resume_after_approval === true || undefined,
-            card: parseApprovalCardData(p.card),
-            cardSha256: parseApprovalCardSha256(p.card_sha256),
-            groupId: p.group_id || undefined,
-            progressUpdates: p.progress_updates === true || undefined,
-            narrowable: parseApprovalNarrowable(p.narrowable),
-            stoppable: p.stoppable === true || undefined,
-            privateOption: p.private_option === true || undefined,
-          },
-        ],
-      }));
+      // One card per approval: a reload mid-turn already put this one on
+      // the message before, and the replay moves it here (placeApproval).
+      setConvMessages(ctx.target, (curr) =>
+        placeApproval(curr, ctx.assistantId, {
+          id: p.approval_id,
+          tool: p.tool,
+          summary: p.summary,
+          status: "pending",
+          expiresAt: p.expires_at,
+          mcpServer: p.mcp_server,
+          mcpAccount: p.mcp_account,
+          noSessionApproval: p.no_session_approval === true || undefined,
+          resumeAfterApproval: p.resume_after_approval === true || undefined,
+          card: parseApprovalCardData(p.card),
+          cardSha256: parseApprovalCardSha256(p.card_sha256),
+          groupId: p.group_id || undefined,
+          progressUpdates: p.progress_updates === true || undefined,
+          narrowable: parseApprovalNarrowable(p.narrowable),
+          stoppable: p.stoppable === true || undefined,
+          privateOption: p.private_option === true || undefined,
+        }),
+      );
       return;
     }
 
@@ -2817,40 +2816,38 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
       const fallback = (p.undo_hint ?? "").trim()
         ? tr("Ran without asking. {0}", [(p.undo_hint ?? "").trim()])
         : tr("Ran without asking.");
-      patchAssistantMessage(ctx.target, ctx.assistantId, (m) => ({
-        ...m,
-        approvals: [
-          ...(m.approvals ?? []),
-          {
-            id: p.approval_id,
-            tool: p.tool,
-            summary: p.summary,
-            card: parseApprovalCardData(p.card),
-            status: (running ? "execution_unknown" : "approved") as ApprovalStatus,
-            resultText: (p.result_text ?? "").trim() || fallback,
-            recorded: true,
-            recordRunning: running || undefined,
-            mcpServer: p.mcp_server,
-            mcpAccount: p.mcp_account,
-          },
-        ],
-      }));
+      // One card per record: a reload mid-turn already put this one on the
+      // message before (its call is not in history yet), and the replay
+      // moves it here rather than adding a second (placeApproval).
+      setConvMessages(ctx.target, (curr) =>
+        placeApproval(curr, ctx.assistantId, {
+          id: p.approval_id,
+          tool: p.tool,
+          summary: p.summary,
+          card: parseApprovalCardData(p.card),
+          status: (running ? "execution_unknown" : "approved") as ApprovalStatus,
+          resultText: (p.result_text ?? "").trim() || fallback,
+          recorded: true,
+          recordRunning: running || undefined,
+          mcpServer: p.mcp_server,
+          mcpAccount: p.mcp_account,
+        }),
+      );
       return;
     }
 
     // The call a notify-mode record announced has returned, and its result
     // carried an outcome card (docs/APPROVAL-RESULT-CARDS.md): the record
-    // shows it. A card that fails the client check changes nothing.
+    // shows it. A card that fails the client check changes nothing. Like
+    // every event about a record, it reaches the record wherever it is
+    // (patchApproval), not only on this turn's reply.
     if (event.event === "tool.action_record_card") {
       const p = payload as { approval_id: string; result_card?: unknown };
       const resultCard = parseApprovalResultCardData(p.result_card);
       if (!resultCard) return;
-      patchAssistantMessage(ctx.target, ctx.assistantId, (m) => ({
-        ...m,
-        approvals: (m.approvals ?? []).map((a) =>
-          a.id === p.approval_id && a.recorded ? { ...a, resultCard } : a,
-        ),
-      }));
+      setConvMessages(ctx.target, (curr) =>
+        patchApproval(curr, p.approval_id, (a) => (a.recorded ? { ...a, resultCard } : a)),
+      );
       return;
     }
 
@@ -2861,10 +2858,9 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
     if (event.event === "tool.action_record_ran") {
       const p = payload as { approval_id: string; result_text?: string };
       const resultText = (p.result_text ?? "").trim();
-      patchAssistantMessage(ctx.target, ctx.assistantId, (m) => ({
-        ...m,
-        approvals: (m.approvals ?? []).map((a) =>
-          a.id === p.approval_id && a.recorded
+      setConvMessages(ctx.target, (curr) =>
+        patchApproval(curr, p.approval_id, (a) =>
+          a.recorded
             ? {
                 ...a,
                 status: "approved" as ApprovalStatus,
@@ -2874,7 +2870,7 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
               }
             : a,
         ),
-      }));
+      );
       return;
     }
 
@@ -2897,10 +2893,9 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
       };
       const resultText = (p.result_text ?? "").trim();
       const unknown = p.execution_unknown === true;
-      patchAssistantMessage(ctx.target, ctx.assistantId, (m) => ({
-        ...m,
-        approvals: (m.approvals ?? []).map((a) =>
-          a.id === p.approval_id && a.recorded
+      setConvMessages(ctx.target, (curr) =>
+        patchApproval(curr, p.approval_id, (a) =>
+          a.recorded
             ? {
                 ...a,
                 status: (unknown ? "execution_unknown" : "failed") as ApprovalStatus,
@@ -2911,7 +2906,7 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
               }
             : a,
         ),
-      }));
+      );
       return;
     }
 
@@ -2948,27 +2943,18 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
         kind?: string;
         supersedes_content?: string;
       };
-      patchAssistantMessage(ctx.target, ctx.assistantId, (m) => {
-        // Idempotent against the re-hydrated proposal a focus-event
-        // loadConversation may have just dropped on this same message.
-        const existing = m.memoryProposals ?? [];
-        if (existing.some((mp) => mp.id === p.proposal_id)) {
-          return m;
-        }
-        return {
-          ...m,
-          memoryProposals: [
-            ...existing,
-            {
-              id: p.proposal_id,
-              content: p.content,
-              kind: p.kind,
-              supersedesContent: p.supersedes_content,
-              status: "pending",
-            },
-          ],
-        };
-      });
+      // Idempotent against the re-hydrated proposal a loadConversation may
+      // have just dropped on this message, or (a reload mid-turn) on the
+      // message before: one card, on this turn's reply (placeMemoryProposal).
+      setConvMessages(ctx.target, (curr) =>
+        placeMemoryProposal(curr, ctx.assistantId, {
+          id: p.proposal_id,
+          content: p.content,
+          kind: p.kind,
+          supersedesContent: p.supersedes_content,
+          status: "pending",
+        }),
+      );
       return;
     }
 

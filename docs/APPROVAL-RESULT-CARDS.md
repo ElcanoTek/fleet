@@ -203,7 +203,25 @@ stranded approved call), as outcome unknown: its prefix becomes "Ran without
 asking, outcome unknown", never "Ran without asking", since its call may well
 have run. That is the same guarded UPDATE, so a settle and the recovery never
 both write one row, and the recovery leaves a conversation that has a turn
-running alone, as the rest of it does. A record written before this state
+running alone, as the rest of it does. A settle whose write fails (a store error, or
+the write timing out: `recordSettled`) would leave the row running until that
+boot. The stager notes it instead, in the server's
+`approvalPersistenceFailures` (the set a person's call whose outcome write
+failed is noted in), and tells the open card
+`tool.action_record_settled {approval_id, tool, execution_unknown,
+result_text}`, with the text the row will have once the boot settles it
+(`store.UnknownRecordText`). A reload reads a running record in that set as
+`execution_unknown` with the same text (`Server.outcomeWriteFailed`), so the
+card says outcome unknown, whether the call succeeded, failed or was refused:
+that is what the row will say, and it never claims a success. A record row
+that could be neither declined nor rewritten after its own write failed
+(`abandonRecord`) is noted the same way. A panic after the record is written
+and before it reaches the gate keeps the call from running and from being
+handed over, so the stager settles that record itself, as not run because
+fleet's own check failed (`settleRecordOnPanic`,
+`agentcore.NotRunCheckFailedRefusal`), and lets the panic go on. The set is
+per process and starts empty at boot, when the recovery above has settled
+those rows. A record written before this state
 existed opened with "Ran without asking" from the start; it keeps reading as
 it did, and is not rewritten. So one that was left unsettled by a crash under
 the earlier code still reads as ran: nothing in the row tells it from a record

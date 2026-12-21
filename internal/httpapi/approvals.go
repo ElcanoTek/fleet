@@ -151,6 +151,15 @@ type approvalStager struct {
 	// Guarded by recordMu.
 	recordMu  sync.Mutex
 	recordIDs map[recordKey][]string
+	// recordTexts holds the text each tracked record was written with, by
+	// approval id, so a settle whose write fails can tell the live card what
+	// the row reads as from then on (unsettledRecord). Guarded by recordMu.
+	recordTexts map[string]string
+	// persistenceFailures is the server's approvalPersistenceFailures: a
+	// record whose settling write failed is noted there, so a reload reads it
+	// as outcome unknown rather than as running until the next boot
+	// (Server.approvalOutcomeFlags). nil notes nothing (tests).
+	persistenceFailures *sync.Map
 	// modelAllowed reports whether a lockdown conversation may use a model
 	// (config.LockdownAllows). A suggestion never offers the advanced model to
 	// a lockdown chat whose allow-list excludes it: accepting would pin a slug
@@ -637,11 +646,13 @@ func (a *approvalStager) RecordAction(toolName, toolCallID, rawInput, undoHint s
 		a.abandonRecord(toolName, approval.ID, err)
 		return err
 	}
+	call := recordKey{toolCallID: toolCallID, tool: toolName, rawInput: rawInput}
+	defer a.settleRecordOnPanic(call, approval.ID, result)
 	// The call runs next. Its result settles the record (RecordActionResult:
 	// ran, with the outcome card a result card tool returns
 	// (docs/APPROVAL-RESULT-CARDS.md), failed, or an unknown outcome), and a
 	// refusal before it runs rewrites it (RecordActionRefused).
-	a.trackRecord(recordKey{toolCallID: toolCallID, tool: toolName, rawInput: rawInput}, approval.ID)
+	a.trackRecord(call, approval.ID, result)
 	a.emitUserScoped("tool.action_recorded", map[string]any{
 		"approval_id": approval.ID,
 		"tool":        toolName,
@@ -800,9 +811,11 @@ func (a *approvalStager) recordAutonomousAction(toolName, toolCallID, callInput,
 		a.abandonRecord(toolName, approval.ID, err)
 		return err
 	}
+	call := recordKey{toolCallID: toolCallID, tool: toolName, rawInput: callInput}
+	defer a.settleRecordOnPanic(call, approval.ID, result)
 	// Settled like a notify-mode record (RecordAction), by the call's own
 	// input: the one its result and refusal name it by.
-	a.trackRecord(recordKey{toolCallID: toolCallID, tool: toolName, rawInput: callInput}, approval.ID)
+	a.trackRecord(call, approval.ID, result)
 	payload := withApprovalCard(map[string]any{
 		"approval_id":    approval.ID,
 		"tool":           toolName,
@@ -2808,10 +2821,26 @@ var notRunResultTexts = map[string]bool{
 }
 
 func (s *Server) approvalOutcomeFlags(a *store.Approval) map[string]any {
-	if _, failed := s.approvalPersistenceFailures.Load(a.ID); failed && !a.IsErr.Valid && a.ResultText == approvalExecutingSentinel {
+	if s.outcomeWriteFailed(a) {
 		return map[string]any{"execution_unknown": true}
 	}
 	return approvalOutcomeFlags(a)
+}
+
+// outcomeWriteFailed reports whether a still reads as running only because
+// this process failed to write its outcome (approvalPersistenceFailures): a
+// person's approved call whose executing sentinel stands, or a record whose
+// running text does (approvalStager.unsettledRecord). Nothing will settle
+// either before the next boot (store.RecoverStrandedApprovals), and its call
+// may have taken effect, so it reads as outcome unknown meanwhile.
+func (s *Server) outcomeWriteFailed(a *store.Approval) bool {
+	if a == nil || a.IsErr.Valid || a.Status != "approved" {
+		return false
+	}
+	if _, failed := s.approvalPersistenceFailures.Load(a.ID); !failed {
+		return false
+	}
+	return a.ResultText == approvalExecutingSentinel || strings.HasPrefix(a.ResultText, store.NotifyRecordRunningPrefix)
 }
 
 // approvalClientState is the idempotent POST body: consent plus the
@@ -2827,6 +2856,11 @@ func (s *Server) approvalClientState(a *store.Approval) map[string]any {
 	}
 	if out["execution_unknown"] == true && a.ResultText == approvalExecutingSentinel {
 		out["result_text"] = "Execution outcome could not be recorded. Verify the external result before taking further action."
+	}
+	if s.outcomeWriteFailed(a) && strings.HasPrefix(a.ResultText, store.NotifyRecordRunningPrefix) {
+		// A record whose settling write failed reads as the row will once
+		// it is settled as outcome unknown, so it says so in its words too.
+		out["result_text"] = store.UnknownRecordText(a.ResultText)
 	}
 	// The outcome card the call's own result carried, for a tool in
 	// critical_tool_result_cards whose success fleet recorded. Absent for

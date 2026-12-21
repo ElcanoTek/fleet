@@ -861,6 +861,18 @@ const NotifyRecordRefusedPrefix = "Approved without asking"
 // prefix, so the row is still a record to every reader of that prefix.
 const NotifyRecordUnknownPrefix = NotifyRecordResultPrefix + ", outcome unknown"
 
+// UnknownRecordText is the text of a running record (one that opens with
+// NotifyRecordRunningPrefix) once its outcome is unknown: the prefix becomes
+// NotifyRecordUnknownPrefix, the rest kept, as SetApprovalRecordOutcomeUnknown
+// and RecoverStrandedApprovals write it. Any other text is returned unchanged.
+func UnknownRecordText(running string) string {
+	rest, ok := strings.CutPrefix(running, NotifyRecordRunningPrefix)
+	if !ok {
+		return running
+	}
+	return NotifyRecordUnknownPrefix + rest
+}
+
 // RefusedRecordText is the result text SetApprovalRecordRefused writes for
 // refusal: NotifyRecordRefusedPrefix, then the refusal as the model read it,
 // so a reader can match a known refusal (the not-run text) exactly.

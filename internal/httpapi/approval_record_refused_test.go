@@ -515,16 +515,28 @@ func TestRecordsOfOneCallSettleInOrder(t *testing.T) {
 	a := &approvalStager{}
 	first := recordKey{toolCallID: "call-1", tool: "mcp_x_y", rawInput: `{"a":1}`}
 	other := recordKey{toolCallID: "call-1", tool: "mcp_x_y", rawInput: `{"a":2}`}
-	a.trackRecord(first, "ap-1")
-	a.trackRecord(other, "ap-other")
-	a.trackRecord(first, "ap-2")
+	a.trackRecord(first, "ap-1", "Running without asking: 1")
+	a.trackRecord(other, "ap-other", "Running without asking: other")
+	a.trackRecord(first, "ap-2", "Running without asking: 2")
 	for _, want := range []string{"ap-1", "ap-2", ""} {
 		if got := a.takeRecord(first); got != want {
 			t.Fatalf("takeRecord = %q, want %q", got, want)
 		}
 	}
+	if got := a.recordText("ap-2"); got != "Running without asking: 2" || a.recordText("ap-2") != "" {
+		t.Fatalf("recordText(ap-2) = %q, want its text, once", got)
+	}
 	if got := a.takeRecord(other); got != "ap-other" || len(a.recordIDs) != 0 {
 		t.Fatalf("takeRecord(other) = %q, records left %v", got, a.recordIDs)
+	}
+	// A record its own writer settles is forgotten, and only that one.
+	a.trackRecord(first, "ap-3", "x")
+	a.trackRecord(first, "ap-4", "y")
+	if !a.untrackRecord(first, "ap-3") || a.untrackRecord(first, "ap-3") || a.untrackRecord(other, "ap-4") {
+		t.Fatal("untrackRecord forgets the named row of the named call, once")
+	}
+	if got := a.takeRecord(first); got != "ap-4" || a.recordText("ap-3") != "" {
+		t.Fatalf("takeRecord after untrack = %q", got)
 	}
 }
 

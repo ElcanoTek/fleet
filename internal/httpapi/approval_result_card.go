@@ -24,6 +24,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -422,15 +423,50 @@ var (
 )
 
 // trackRecord remembers the record row a notify-mode record or an Autonomous
-// receipt wrote for a call, before the call runs, so its result or its
-// refusal can settle it (recordIDs).
-func (a *approvalStager) trackRecord(call recordKey, approvalID string) {
+// receipt wrote for a call, before the call runs, and the text it was written
+// with, so its result or its refusal can settle it (recordIDs, recordTexts).
+func (a *approvalStager) trackRecord(call recordKey, approvalID, text string) {
 	a.recordMu.Lock()
 	defer a.recordMu.Unlock()
 	if a.recordIDs == nil {
 		a.recordIDs = map[recordKey][]string{}
 	}
+	if a.recordTexts == nil {
+		a.recordTexts = map[string]string{}
+	}
 	a.recordIDs[call] = append(a.recordIDs[call], approvalID)
+	a.recordTexts[approvalID] = text
+}
+
+// untrackRecord forgets the record row approvalID tracked for call, if it is,
+// and reports whether it was: that row is settled by its caller, never by a
+// result or refusal of call.
+func (a *approvalStager) untrackRecord(call recordKey, approvalID string) bool {
+	a.recordMu.Lock()
+	defer a.recordMu.Unlock()
+	delete(a.recordTexts, approvalID)
+	ids := a.recordIDs[call]
+	i := slices.Index(ids, approvalID)
+	if i < 0 {
+		return false
+	}
+	ids = slices.Delete(slices.Clone(ids), i, i+1)
+	if len(ids) == 0 {
+		delete(a.recordIDs, call)
+	} else {
+		a.recordIDs[call] = ids
+	}
+	return true
+}
+
+// recordText returns, once, the text record row approvalID was written with
+// (trackRecord), or "".
+func (a *approvalStager) recordText(approvalID string) string {
+	a.recordMu.Lock()
+	defer a.recordMu.Unlock()
+	text := a.recordTexts[approvalID]
+	delete(a.recordTexts, approvalID)
+	return text
 }
 
 // takeRecord returns, once, the oldest record row tracked for call that is
@@ -519,6 +555,59 @@ func (a *approvalStager) abandonRecord(toolName, approvalID string, err error) {
 	logging.From(ctx).Warn("approval record: the row of an unwritten record could not be settled",
 		"tool", safe.LogSafe(toolName), "err", redactedForLog(err), "decline_err", redactedForLog(rerr),
 		"rewrite_err", redactedForLog(serr), "rewritten", stored)
+	if serr != nil {
+		// Neither write went through: if the record's own write had
+		// committed, the row says its call is running, and nothing settles
+		// it before the next boot. A reload reads it as outcome unknown
+		// meanwhile (unsettledRecord). Its card was never shown live.
+		a.notePersistenceFailure(approvalID)
+	}
+}
+
+// notePersistenceFailure notes that this process failed to write the outcome
+// of record row approvalID (Server.approvalPersistenceFailures).
+func (a *approvalStager) notePersistenceFailure(approvalID string) {
+	if a.persistenceFailures != nil {
+		a.persistenceFailures.Store(approvalID, true)
+	}
+}
+
+// unsettledRecord settles, for this process, a record whose settling write
+// failed (a store error, or the write timing out): its row still says its
+// call is running, and nothing settles it before the next boot, when
+// store.RecoverStrandedApprovals makes it outcome unknown. Until then it is
+// noted (notePersistenceFailure), so a reload reads it as outcome unknown
+// (Server.outcomeWriteFailed), and the live card is told the same, with the
+// text the row will have (store.UnknownRecordText of the text it was written
+// with, runningText). Outcome unknown, even for a call that failed or was not
+// run: it is what the row will say, and it never claims a success.
+func (a *approvalStager) unsettledRecord(toolName, approvalID, runningText string) {
+	a.notePersistenceFailure(approvalID)
+	payload := map[string]any{
+		"approval_id":       approvalID,
+		"tool":              toolName,
+		"execution_unknown": true,
+	}
+	if runningText != "" {
+		payload["result_text"] = store.UnknownRecordText(runningText)
+	}
+	a.emitUserScoped("tool.action_record_settled", payload)
+}
+
+// settleRecordOnPanic is deferred by RecordAction and recordAutonomousAction
+// once the record row says its call is running. A panic before they return
+// keeps the record from the gate that would hand its call over, and the call
+// does not run (agentcore answers it as fleet's own check failing,
+// agentcore.NotRunCheckFailedRefusal), so nothing would settle the row: it
+// is settled here as not run for that reason, and the panic goes on.
+func (a *approvalStager) settleRecordOnPanic(call recordKey, approvalID, runningText string) {
+	r := recover()
+	if r == nil {
+		return
+	}
+	a.untrackRecord(call, approvalID)
+	a.settleRefused(call.tool, approvalID, runningText, agentcore.NotRunCheckFailedRefusal)
+	panic(r)
 }
 
 // RecordActionResult implements agentcore.ActionResultRecorder: the call a
@@ -548,12 +637,13 @@ func (a *approvalStager) RecordActionResult(toolName, toolCallID, rawInput, resu
 	if approvalID == "" {
 		return
 	}
+	running := a.recordText(approvalID)
 	ctx, cancel := a.recordWriteContext()
 	defer cancel()
 	switch outcome {
 	case agentcore.ActionFailed:
 		text, stored, err := a.store.SetApprovalRecordFailed(ctx, a.userEmail, approvalID)
-		if !a.recordSettled(ctx, "failure", toolName, stored, err) {
+		if !a.recordSettled(ctx, "failure", toolName, approvalID, running, stored, err) {
 			return
 		}
 		a.emitUserScoped("tool.action_record_settled", map[string]any{
@@ -565,7 +655,7 @@ func (a *approvalStager) RecordActionResult(toolName, toolCallID, rawInput, resu
 		return
 	case agentcore.ActionOutcomeUnknown:
 		text, stored, err := a.store.SetApprovalRecordOutcomeUnknown(ctx, a.userEmail, approvalID)
-		if !a.recordSettled(ctx, "unknown outcome", toolName, stored, err) {
+		if !a.recordSettled(ctx, "unknown outcome", toolName, approvalID, running, stored, err) {
 			return
 		}
 		a.emitUserScoped("tool.action_record_settled", map[string]any{
@@ -578,7 +668,7 @@ func (a *approvalStager) RecordActionResult(toolName, toolCallID, rawInput, resu
 	case agentcore.ActionSucceeded:
 	}
 	text, stored, err := a.store.SetApprovalRecordRan(ctx, a.userEmail, approvalID)
-	if !a.recordSettled(ctx, "success", toolName, stored, err) {
+	if !a.recordSettled(ctx, "success", toolName, approvalID, running, stored, err) {
 		return
 	}
 	// A success of its own event, not tool.action_record_settled with is_err
@@ -630,10 +720,17 @@ func (a *approvalStager) RecordActionRefused(toolName, toolCallID, rawInput, ref
 	if runEnded || text == "" {
 		text = agentcore.NotRunRefusal
 	}
+	a.settleRefused(toolName, approvalID, a.recordText(approvalID), text)
+}
+
+// settleRefused rewrites record row approvalID, whose call was refused before
+// it ran, with refusal (RecordActionRefused says how), and tells the live
+// card. runningText is the text the record was written with.
+func (a *approvalStager) settleRefused(toolName, approvalID, runningText, text string) {
 	ctx, cancel := a.recordWriteContext()
 	defer cancel()
 	stored, err := a.store.SetApprovalRecordRefused(ctx, a.userEmail, approvalID, text)
-	if !a.recordSettled(ctx, "refusal", toolName, stored, err) {
+	if !a.recordSettled(ctx, "refusal", toolName, approvalID, runningText, stored, err) {
 		return
 	}
 	payload := map[string]any{
@@ -648,11 +745,14 @@ func (a *approvalStager) RecordActionRefused(toolName, toolCallID, rawInput, ref
 	a.emitUserScoped("tool.action_record_settled", payload)
 }
 
-// recordSettled logs a write that did not settle a record (what names it) and
-// reports whether it did.
-func (a *approvalStager) recordSettled(ctx context.Context, what, toolName string, stored bool, err error) bool {
+// recordSettled logs a write that did not settle record row approvalID (what
+// names it) and reports whether it did. A write that failed leaves the row
+// running, so the record is settled for this process instead
+// (unsettledRecord, with runningText, the text it was written with).
+func (a *approvalStager) recordSettled(ctx context.Context, what, toolName, approvalID, runningText string, stored bool, err error) bool {
 	if err != nil {
 		logging.From(ctx).Error("approval record: "+what+" not stored", "tool", safe.LogSafe(toolName), "err", redactedForLog(err))
+		a.unsettledRecord(toolName, approvalID, runningText)
 		return false
 	}
 	if !stored {

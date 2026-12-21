@@ -231,6 +231,20 @@ text is the durable trace of how the row resolved), and carry
 `recorded: true` so the card renders its informational form
 (docs/APPROVAL-RESULT-CARDS.md says what each reads as).
 
+A reload in the middle of a turn reads that turn's cards before its tool
+calls are in the history, so each lands on the message before (the fallback
+above), and the stream then replays the turn from its first event, announcing
+the same cards again (`tool.approval_required`, `tool.action_recorded`, and a
+memory proposal's `memory.proposed`). The announcement moves the copy already
+on screen to the turn's reply, as it is (it was read after the announcement),
+rather than adding a second card, and every later event about a card
+(`tool.action_record_ran`, `tool.action_record_settled`,
+`tool.action_record_card`) updates it wherever it is
+(`web/src/app/chat/ui/transcriptCards.ts`). Before, the second copy took the
+live updates while the first kept what the reload read: a record still saying
+"running" beside one that said "ran", or a pending card whose twin had been
+answered.
+
 The prefix is a display marker, not proof of how a row resolved. A person's
 approved call stores the tool's own output as its result, so output that
 happens to open with one of these prefixes reloads tagged `recorded`, and its

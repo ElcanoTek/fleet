@@ -1558,9 +1558,9 @@ an action that ran without asking is a receipt, not a decision, whatever kind
 of card it is: it is marked with a notebook icon, and its title says the action
 ran without asking ("Enable MCP connector · ran without asking"; an email to
 yourself reads **Email sent without asking**). The card appears as the action
-starts, so until it finishes the card says it is still running ("Enable MCP
-connector · running without asking"; an email reads **Sending without
-asking…**), with no ✓, and then what became of it. The card of an action that ran
+starts, so until it finishes the card says it is still running (an email to
+yourself reads **Sending without asking…**, another action "… · running
+without asking"), with no ✓, and then what became of it. The card of an action that ran
 without asking and then failed says it failed, not that it ran, including when
 the service it called refused the request. When it cannot be known whether such
 an action took effect (the connection dropped or timed out after the request

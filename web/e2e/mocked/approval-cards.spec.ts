@@ -1,7 +1,7 @@
 import { test, expect } from "@playwright/test";
 import type { Page, Route } from "@playwright/test";
 import { loginViaCookie } from "./_session";
-import { mockChatBoot } from "./_mocks";
+import { fulfillSse, mockChatBoot } from "./_mocks";
 
 // Mocked e2e for the approval-card cluster after the cards rework:
 //
@@ -932,4 +932,79 @@ test("a running card stops after its current item and offers to run the rest", a
   await expect(card.getByTestId("approval-stopping")).toBeVisible();
   await expect(card.getByTestId("generic-action-title")).toHaveText("Stopped after 1 of 3 · 1 updated", { timeout: 10_000 });
   await expect(card.getByTestId("approval-retry-failed")).toHaveText("Run the remaining 2");
+});
+
+// A reload in the middle of a turn reads the turn's record while its call is
+// not in the conversation's history yet, so the record lands on the message
+// before; the stream's replay then announces it again on the turn's own
+// reply, and its later events say what became of the call. There is one
+// card, and it ends saying the call ran: no copy is left saying it is running.
+test("a record read in the middle of its turn is one card, and ends saying the call ran", async ({ page }) => {
+  const conv = "conv-midturn";
+  const running = "Running without asking: this tool is declared notify-mode in the client bundle.";
+  const ran = "Ran without asking: this tool is declared notify-mode in the client bundle.";
+  await mockChatBoot(page, { conversations: [{ id: conv, title: "Deploy thread" }] });
+  await page.route(new RegExp(`/api/conversations/${conv}(?:\\?|$)`), (r: Route) => {
+    if (r.request().method() !== "GET") return r.fulfill({ json: {} });
+    return r.fulfill({
+      json: {
+        conversation: { id: conv, title: "Deploy thread", persona: "default", model: "test-model", pinned: false },
+        history: [
+          { id: 1, role: "user", type: "text", content: { text: "check the page" } },
+          { id: 2, role: "assistant", type: "text", content: { text: "It is up." } },
+          { id: 3, role: "user", type: "text", content: { text: "deploy it" } },
+        ],
+        pending_approvals: [],
+        resolved_approvals: [
+          {
+            approval_id: "ap-midturn",
+            tool: "mcp_pages_deploy_page",
+            tool_call_id: "call-deploy",
+            summary: { tool: "mcp_pages_deploy_page", args: [{ key: "slug", value: "q4" }] },
+            status: "approved",
+            record_running: true,
+            recorded: true,
+            result_text: running,
+          },
+        ],
+      },
+    });
+  });
+  let probes = 0;
+  await page.route(`**/api/conversations/${conv}/inflight`, (r: Route) => {
+    probes++;
+    return r.fulfill({ json: probes === 1 ? { inflight: true, turn_id: "t-deploy" } : { inflight: false } });
+  });
+  await page.route(`**/api/conversations/${conv}/stream**`, (r: Route) =>
+    fulfillSse(r, [
+      { id: 1, event: "turn.started", data: { turn_id: "t-deploy" } },
+      { id: 2, event: "tool.call", data: { id: "call-deploy", name: "mcp_pages_deploy_page", input: '{"slug":"q4"}' } },
+      {
+        id: 3,
+        event: "tool.action_recorded",
+        data: {
+          approval_id: "ap-midturn",
+          tool: "mcp_pages_deploy_page",
+          summary: { tool: "mcp_pages_deploy_page", args: [{ key: "slug", value: "q4" }] },
+          result_text: running,
+          record_running: true,
+        },
+      },
+      { id: 4, event: "tool.result", data: { id: "call-deploy", name: "mcp_pages_deploy_page", text: '{"ok":true}', is_err: false } },
+      { id: 5, event: "tool.action_record_ran", data: { approval_id: "ap-midturn", tool: "mcp_pages_deploy_page", result_text: ran } },
+      { id: 6, event: "text.delta", data: { text: "Deployed." } },
+      { id: 7, event: "turn.completed", data: { model: "test-model" } },
+    ]),
+  );
+  await page.goto("/chat");
+  const row = page.locator(`[data-conversation-id="${conv}"]`);
+  await row.waitFor({ timeout: 15_000 });
+  await row.click();
+
+  await expect(page.getByText("Deployed.")).toBeVisible({ timeout: 15_000 });
+  const cards = page.locator('[data-approval-id="ap-midturn"]');
+  await expect(cards).toHaveCount(1);
+  await expect(cards).toHaveAttribute("data-record-outcome", "ran");
+  await expect(cards.getByTestId("generic-action-title")).toHaveText("Deploy page · ran without asking");
+  await expect(page.getByText("Deploy page · running without asking")).toHaveCount(0);
 });
