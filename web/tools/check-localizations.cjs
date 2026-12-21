@@ -1567,8 +1567,8 @@ quoteEntries();
 // with a sense of their own ("guardar", "ligação", "introduzir", "falhado")
 // is not listed: the check cannot tell its senses apart. public/sw.js's
 // Portuguese push prefixes are pinned in serviceWorkerPush.test.ts, and
-// internal/webui's TestPortugueseFallbackMatchesCatalog holds the server's
-// Portuguese fallback strings to pt.json.
+// internal/webui's TestServerFallbackMatchesCatalog holds the server's
+// fallback strings to pt.json (and to every other catalog).
 const EUROPEAN_PORTUGUESE = [
   [/ficheiros?/, "arquivo"],
   [/ecrãs?/, "tela"],
