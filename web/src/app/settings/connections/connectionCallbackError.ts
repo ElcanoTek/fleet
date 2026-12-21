@@ -44,16 +44,20 @@ const SETUP_ERRORS = new Set([
   "invalid_resource",
 ]);
 
-// What a service's code looks like: letters, digits, "_", "-" and ".", and
-// short (access_denied, admin_policy_enforced, OAUTH_APP_BLOCKED). A link can
-// carry any text in ?error=, so a value of another shape (a sentence, an
-// address, a phone number) is not shown as if the service had said it. The
-// gateway applies the same shape before it passes a service's code on
-// (providerErrorCode, internal/webui/mcp_oauth_errors.go).
-const SERVICE_CODE = /^[A-Za-z0-9._-]{1,64}$/;
+// What a service's code looks like: a letter, then letters, digits and
+// underscores, up to 64 characters (access_denied, admin_policy_enforced,
+// OAUTH_APP_BLOCKED). A link can carry any text in ?error=, so a value of
+// another shape (a sentence, a domain, a phone number) is not shown as if the
+// service had said it. The gateway applies the same shape before it passes a
+// service's code on (providerErrorCode, internal/webui/mcp_oauth_errors.go).
+const SERVICE_CODE = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
 
-/** The sentence Settings → Connections shows for a failed sign-in's ?error= code. */
-export function oauthCallbackErrorMessage(code: string): string {
+/**
+ * The sentence Settings → Connections shows for a failed sign-in's ?error=
+ * code, or null when the address carries none.
+ */
+export function connectionCallbackErrorText(code: string | null): string | null {
+  if (!code) return null;
   if (Object.hasOwn(FLEET_ERRORS, code)) return FLEET_ERRORS[code];
   if (Object.hasOwn(PROVIDER_ERRORS, code)) return PROVIDER_ERRORS[code];
   if (SETUP_ERRORS.has(code)) {

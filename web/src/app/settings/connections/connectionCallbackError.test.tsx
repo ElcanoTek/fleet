@@ -20,7 +20,7 @@ afterEach(() => {
 async function messageIn(language: string) {
   window.history.replaceState(null, "", `/?lang=${language}`);
   vi.resetModules();
-  return (await import("./oauthCallbackError")).oauthCallbackErrorMessage;
+  return (await import("./connectionCallbackError")).connectionCallbackErrorText;
 }
 
 // Every code internal/webui's mcpOAuthErrors holds (TestMCPOAuthErrorsWorded
@@ -29,7 +29,7 @@ const FLEET_CODES = ["missing_code_or_state", "backend_unreachable", "authorizat
 
 const FAILED = "The sign-in couldn’t be completed. Try signing in again. If it fails again, tell your administrator.";
 
-describe("oauthCallbackErrorMessage", () => {
+describe("connectionCallbackErrorText", () => {
   it("words each code fleet's gateway writes", async () => {
     const message = await messageIn("en");
     expect(Object.fromEntries(FLEET_CODES.map((code) => [code, message(code)]))).toEqual({
@@ -65,7 +65,13 @@ describe("oauthCallbackErrorMessage", () => {
 
   it("shows another code a service sends inside a general message", async () => {
     const message = await messageIn("en");
-    for (const code of ["admin_policy_enforced", "OAUTH_APP_BLOCKED", "consent_required", "invalid_team_for_non_distributed_app", "x.y-z"]) {
+    for (const code of [
+      "admin_policy_enforced",
+      "OAUTH_APP_BLOCKED",
+      "consent_required",
+      "invalid_team_for_non_distributed_app",
+      "x".repeat(64),
+    ]) {
       expect(message(code)).toBe(
         `The service refused the sign-in with the error code ${code}. Try signing in again. If it fails again, tell your administrator.`,
       );
@@ -74,21 +80,32 @@ describe("oauthCallbackErrorMessage", () => {
 
   it("does not show text that is not a code", async () => {
     const message = await messageIn("en");
-    // A link can carry any text in ?error=: a sentence, an address, a phone
+    // A link can carry any text in ?error=: a sentence, a domain, a phone
     // number, markup, an overlong value read as the general failure,
-    // without the text.
+    // without the text. A code starts with a letter and holds only letters,
+    // digits and underscores.
     for (const value of [
       "Your account is locked. Call the help desk",
       "visit_https://evil.example/unlock",
+      "evil.example",
       "call:+1-800-555-0100",
+      "1-800-555-0100",
+      "Account.locked.call.1-800-555-0100",
+      "x.y-z",
+      "_access_denied",
       "bad\"code",
       "<b>locked</b>",
       "x".repeat(65),
       "line\nbreak",
-      "",
     ]) {
       expect(message(value), value).toBe(FAILED);
     }
+  });
+
+  it("is null when the address carries no code", async () => {
+    const message = await messageIn("en");
+    expect(message(null)).toBeNull();
+    expect(message("")).toBeNull();
   });
 
   it("reads in the interface language", async () => {
@@ -122,8 +139,8 @@ describe("oauthCallbackErrorMessage", () => {
     function Show() {
       const { showToast } = useToast();
       useEffect(() => {
-        showToast(message("<img/src=x/onerror=alert(1)>"), "error", 0);
-        showToast(message("<b>x</b>"), "error", 0);
+        showToast(message("<img/src=x/onerror=alert(1)>") ?? "", "error", 0);
+        showToast(message("<b>x</b>") ?? "", "error", 0);
       }, [showToast]);
       return null;
     }

@@ -358,7 +358,7 @@ func logOAuthCallbackRefused(ctx context.Context, user string, err error) {
 	attrs := []any{"user", safe.LogSafe(user), "reason", oauthCallbackRefusalReason(err)}
 	var exchange *remotemcp.CodeExchangeError
 	if errors.As(err, &exchange) {
-		attrs = append(attrs, "server_id", safe.LogSafe(exchange.ServerID), "endpoint_host", safe.LogSafe(exchange.EndpointHost))
+		attrs = append(attrs, "server_id", safe.LogSafe(exchange.ServerID), "endpoint_host", loggedEndpointHost(exchange.EndpointHost))
 	}
 	var refusal *mcpoauth.OAuthError
 	if errors.As(err, &refusal) {
@@ -401,6 +401,21 @@ var loggedOAuthErrorCodes = []string{
 	"invalid_request", "invalid_client", "invalid_grant", "unauthorized_client",
 	"unsupported_grant_type", "invalid_scope", "invalid_target",
 	"bad_verification_code", "incorrect_client_credentials", "redirect_uri_mismatch",
+}
+
+// asciiHostName is a host name the refusal line writes as it is: letters,
+// digits, hyphens and dots, at most 253 characters (a DNS name's limit).
+var asciiHostName = regexp.MustCompile(`^[A-Za-z0-9.-]{1,253}$`)
+
+// loggedEndpointHost is the token endpoint's host for the refusal line, or
+// "invalid": the host comes from the provider's metadata, so one written
+// with other characters (bidirectional controls, other scripts, an address
+// in brackets) or longer than a host name can be is not written to the log.
+func loggedEndpointHost(host string) string {
+	if !asciiHostName.MatchString(host) {
+		return "invalid"
+	}
+	return host
 }
 
 // tokenHTTPStatusCode is the code mcpoauth gives a refusal whose body named

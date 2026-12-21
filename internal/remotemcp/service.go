@@ -48,9 +48,9 @@ var ErrCallbackUserMismatch = errors.New("oauth callback user mismatch")
 // CodeExchangeError is Complete's error when the token endpoint did not
 // exchange the authorization code for tokens: the request failed, or the
 // endpoint refused it (Err is then a *mcpoauth.OAuthError). ServerID and
-// EndpointHost (the token endpoint's host) say which connection and which
-// endpoint, so the log line chat-server writes for a refused sign-in can name
-// them without quoting the error's text.
+// EndpointHost (the token endpoint's host name, without a port) say which
+// connection and which endpoint, so the log line chat-server writes for a
+// refused sign-in can name them without quoting the error's text.
 type CodeExchangeError struct {
 	ServerID     string
 	EndpointHost string
@@ -1187,7 +1187,7 @@ func (s *Service) Complete(ctx context.Context, email, state, code string) (*sto
 	if err != nil {
 		exchange := &CodeExchangeError{ServerID: server.ID, Err: err}
 		if u, perr := url.Parse(fc.TokenEndpoint); perr == nil {
-			exchange.EndpointHost = u.Host
+			exchange.EndpointHost = u.Hostname()
 		}
 		return nil, exchange
 	}

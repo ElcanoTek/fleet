@@ -64,6 +64,12 @@ func TestOAuthCallbackRefusalIsLogged(t *testing.T) {
 			map[string]any{"reason": "exchange_refused", "oauth_error": "other", "http_status": float64(400)}},
 		{"endpoint unreachable", exchange(errors.New(transportFailure)),
 			map[string]any{"reason": "exchange_transport", "server_id": "srv-acme", "endpoint_host": "login.example.com"}},
+		{"host with a direction control", &remotemcp.CodeExchangeError{ServerID: "srv-acme", EndpointHost: "login.example.com\u202egnp.exe", Err: errors.New(transportFailure)},
+			map[string]any{"reason": "exchange_transport", "endpoint_host": "invalid"}},
+		{"overlong host", &remotemcp.CodeExchangeError{ServerID: "srv-acme", EndpointHost: strings.Repeat("a", 254), Err: errors.New(transportFailure)},
+			map[string]any{"reason": "exchange_transport", "endpoint_host": "invalid"}},
+		{"longest host", &remotemcp.CodeExchangeError{ServerID: "srv-acme", EndpointHost: strings.Repeat("a", 253), Err: errors.New(transportFailure)},
+			map[string]any{"reason": "exchange_transport", "endpoint_host": strings.Repeat("a", 253)}},
 		{"anything else", errors.New("unseal client secret: " + transportFailure), map[string]any{"reason": "other"}},
 		{"not configured", remotemcp.ErrDisabled, nil},
 		{"database", fmt.Errorf("consume flow: %w", &pgconn.PgError{Code: "57P01", Message: "terminating connection"}), nil},
@@ -94,7 +100,7 @@ func TestOAuthCallbackRefusalIsLogged(t *testing.T) {
 				t.Errorf("oauth_error present = %v, want %v", ok, !ok)
 			}
 			raw := out.buf.String()
-			for _, text := range []string{echoedCode, "AADSTS54005", "dial tcp", "unseal"} {
+			for _, text := range []string{echoedCode, "AADSTS54005", "dial tcp", "unseal", "\u202e", "gnp.exe"} {
 				if strings.Contains(raw, text) {
 					t.Errorf("the log carries %q: %s", text, raw)
 				}

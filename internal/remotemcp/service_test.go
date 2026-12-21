@@ -568,7 +568,7 @@ func TestCompleteNamesTheFailedExchange(t *testing.T) {
 				t.Fatalf("err %v, want a *CodeExchangeError", err)
 			}
 			endpoint, _ := url.Parse(tc.endpoint)
-			if want := endpoint.Host; exchange.ServerID != server.ID || exchange.EndpointHost != want {
+			if want := endpoint.Hostname(); exchange.ServerID != server.ID || exchange.EndpointHost != want {
 				t.Errorf("exchange error names %s at %s, want %s at %s", exchange.ServerID, exchange.EndpointHost, server.ID, want)
 			}
 			if !strings.HasPrefix(err.Error(), "exchange authorization code: ") {

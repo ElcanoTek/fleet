@@ -44,17 +44,21 @@ its user again (Settings → Connections).
 A redirect that names its outcome with a code (`/login?e=`, and the `?error=`
 a failed connection sign-in sends Settings → Connections back with) carries
 only the code, and the page words it: fleet's own codes and the standard
-OAuth ones each have a sentence, and any other code a vendor sends (letters,
-digits, `.`, `_` and `-`, at most 64) is shown inside a general message; the
-gateway passes a value of another shape on as `authorization_failed`. It
-writes that `?error=` in one function, with only the codes `mcpOAuthErrors`
-lists (any other as `authorization_failed`) or a vendor's code-shaped one.
-`TestMCPOAuthErrorsWorded` (`internal/webui`) fails on `?error=` written
-elsewhere in the package, on an `mcpOAuthError` that list does not hold, and
-on a listed code Settings → Connections does not word.
-`TestLoginErrorCodesWorded` reads the `/login?e=` codes the package writes
-as literals, and fails on one the sign-in page does not word and on a code
-that reaches `/login?e=` any other way.
+OAuth ones each have a sentence, and any other code a vendor sends (a
+letter, then letters, digits and underscores, up to 64 characters) is shown
+inside a general message; the gateway passes a value of another shape on as
+`authorization_failed`. It writes that `?error=` in one function, with only
+the codes `mcpOAuthErrors` lists (any other as `authorization_failed`) or a
+vendor's code-shaped one. `TestMCPOAuthErrorsWorded` (`internal/webui`)
+fails on a string literal holding `?error=` anywhere else in the package,
+on an `mcpOAuthError` that list does not hold, and on a listed code
+Settings → Connections does not word. `TestLoginErrorCodesWorded` reads the
+codes in the package's `/login?e=` string literals and in its calls to the
+sign-in handlers' `back` and `fail`, and fails on one the sign-in page does
+not word, on such a call with anything but a literal, and on a `/login?`
+literal joined to a value or formatted outside those two. Both read string
+literals: a URL built another way (`url.Values`, a value from elsewhere) is
+not checked.
 System-check diagnostics, cost-forecast notes, the usage and adoption reports'
 notes, the server statistics' host warnings and the connection tests' details
 (Settings → Admin → Providers, and the guardrail test in Features) have a
@@ -221,14 +225,13 @@ attachment"`); the other-form is for every other count, 0 and 1.5 included.
 Both are string literals at the call, both take the same values, and `{0}`
 is n when none are given (a count shown formatted is passed formatted).
 `richCount` (`lib/i18n/rich`) does the same for a message whose values are
-elements. Their `n === 1` is written once, in `countForm`: English and
-Spanish put exactly 1 in the singular, so two forms are enough, and
-Portuguese is given the same two. A language that puts other counts there
-(French 0 and 1.5, Russian 21) or has more forms would choose in
-`countForm` with `Intl.PluralRules`, and its one-forms would show `{0}`
-rather than a written 1; `Intl.PluralRules("pt")` follows Brazilian
-Portuguese, the catalogs' variety (pt-BR since #2463), and puts 0 in the
-singular too, which `countForm` does not.
+elements. Their `n === 1` is written once, in `countForm`: English, Spanish
+and European Portuguese put exactly 1 in the singular, so two forms are
+enough. A language that puts other counts there (French 0 and 1.5, Russian
+21) or has more forms would choose in `countForm` with `Intl.PluralRules`,
+and its one-forms would show `{0}` rather than a written 1;
+`Intl.PluralRules("pt")` follows Brazilian Portuguese, where 0 is singular,
+while the catalogs are European Portuguese.
 
 A count's label ("2 chats") is
 `tCount(n, "{0} chat", "{0} chats", [formatNumber(n)])`: put it alone or
@@ -311,10 +314,9 @@ Which amount is 1 follows how it is written, not its value. Spanish (RAE,
 *Ortografía*, "escritura con cifras") and European Portuguese
 (Ciberdúvidas, "1,5 milhões") put a noun or a participle after a number
 written with decimals in the plural ("1,5 millones", "1,0 KB usados");
-only a bare 1 takes the singular. Brazilian Portuguese, the catalogs'
-variety, agrees with the integer part ("1,5 milhão"), which the choice
-below does not follow: a Portuguese amount takes its form as a Spanish one
-does. So an amount's one-form is chosen by the amount in its smallest
+only a bare 1 takes the singular. Brazilian Portuguese agrees with the
+integer part ("1,5 milhão"), which the catalogs, European Portuguese, do
+not follow. So an amount's one-form is chosen by the amount in its smallest
 unit, `tCount(bytes, "1 B used", "{0} used", [formatBytes(bytes)])`:
 `formatBytes` (`chat/ui/formatters.ts`, `settings/admin/lib.ts`,
 `orchestrator/logTimeline.ts`) writes every unit above a byte with
@@ -379,9 +381,9 @@ caught, so write those as whole messages too and pin them with a test in
 each language.
 
 Quote marks belong to the language. English quotes a title, a name or a
-search with “ ” (“Q3”); Spanish writes « » («Q3»), the first choice of the
-Real Academia Española, with “ ” only for a quote inside one («la
-plantilla “Q3”»), and so, for now, do the Portuguese catalogs. A message that
+search with “ ” (“Q3”); Spanish and European Portuguese write « » («Q3»),
+the first choice of the Real Academia Española and the norm in Portugal,
+with “ ” only for a quote inside one («la plantilla “Q3”»). A message that
 quotes a value writes the quotes in the message, so each translation writes
 its own: `t("Share “{0}”", [title])`, translated `"Compartir «{0}»"`;
 with `rich`, the quotes stay in the message and the element holds the value
@@ -394,12 +396,12 @@ message is `"“{0}”"`, translated `"«{0}»"`. So does one quoted name that
 fills many messages, some of them shared with uses that do not quote it:
 the dialog that moves, archives or deletes a chat fills twelve messages
 with the chat's title, and its `"Delete {0}?"` is also the heading of the
-project dialogs, which name a project unquoted. The Portuguese catalogs
-are Brazilian Portuguese (pt-BR, #2463) but kept the « » of the European
-Portuguese they were written in. Brazilian Portuguese quotes with “ ”, so
-moving their quotes as well changes every Portuguese entry that writes « »
-to “ ”, and the check's « » rule (`curlyOutsideGuillemets` in
-`tools/check-localizations.cjs`) then applies to Spanish alone. Quote marks glued around a value in code
+project dialogs, which name a project unquoted. The catalogs are European
+Portuguese today. Brazilian Portuguese quotes with “ ”, so if the catalogs
+move to pt-BR (an open choice from QA #2102), every Portuguese entry that
+writes « » changes to “ ”, and the check's « » rule
+(`curlyOutsideGuillemets` in `tools/check-localizations.cjs`) applies to
+Spanish alone. Quote marks glued around a value in code
 (`` `“${title}”` ``, `“{title}”` or `&quot;{title}&quot;` in JSX, `"“" +
 title`) reached Spanish and Portuguese pages as English quotes (QA #2102),
 and so did a translation that kept them. The check fails on a translation

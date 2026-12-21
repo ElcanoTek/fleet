@@ -252,8 +252,9 @@ func TestMCPOAuthCallback(t *testing.T) {
 	// The provider's own code is passed on as it came (the page words the
 	// standard ones and shows any other inside a general message); its
 	// error_description is not, and neither is an ?error= value that is not
-	// shaped like a code: a link can put any text there, and the page would
-	// show it as the code the provider sent.
+	// shaped like a code (a letter, then letters, digits and underscores, up
+	// to 64): a link can put any text there, and the page would show it as
+	// the code the provider sent.
 	for target, want := range map[string]string{
 		"/api/oauth/mcp/callback?error=access_denied":                                   "?error=access_denied",
 		"/api/oauth/mcp/callback?error=invalid_scope&error_description=Scope+x+refused": "?error=invalid_scope",
@@ -261,6 +262,11 @@ func TestMCPOAuthCallback(t *testing.T) {
 		"/api/oauth/mcp/callback?error=OAUTH_APP_BLOCKED":                               "?error=OAUTH_APP_BLOCKED",
 		"/api/oauth/mcp/callback?error=visit_https://evil.example/unlock":               "?error=authorization_failed",
 		"/api/oauth/mcp/callback?error=call:%2B1-800-555-0100":                          "?error=authorization_failed",
+		"/api/oauth/mcp/callback?error=evil.example":                                    "?error=authorization_failed",
+		"/api/oauth/mcp/callback?error=1-800-555-0100":                                  "?error=authorization_failed",
+		"/api/oauth/mcp/callback?error=Account.locked.call.1-800-555-0100":              "?error=authorization_failed",
+		"/api/oauth/mcp/callback?error=x.y-z":                                           "?error=authorization_failed",
+		"/api/oauth/mcp/callback?error=_access_denied":                                  "?error=authorization_failed",
 		"/api/oauth/mcp/callback?error=Your+account+is+locked":                          "?error=authorization_failed",
 		"/api/oauth/mcp/callback?error=" + strings.Repeat("a", 65):                      "?error=authorization_failed",
 		"/api/oauth/mcp/callback?code=c1":                                               "?error=missing_code_or_state",

@@ -258,14 +258,14 @@ finish: the sign-in was started too long ago or already used, the vendor
 refused the code exchange, another account started it, the connection was
 removed meanwhile, the account may not change connections, or the server
 failed). A vendor's own code is passed on as it sent it, when it is shaped
-like a code (letters, digits, `.`, `_` and `-`, at most 64; anything else
-becomes `authorization_failed`): `access_denied` reads as access not granted
-(Entra ID also sends it when the organization requires an administrator's
-consent), `server_error` and `temporarily_unavailable` as the vendor being
-busy, and `invalid_request`, `unauthorized_client`,
-`unsupported_response_type`, `invalid_scope`, `invalid_target`,
-`invalid_client` and `invalid_resource` as a problem with the connection's
-setup, with the code named for whoever checks it. Any other code is shown
+like a code (a letter, then letters, digits and underscores, up to 64
+characters; anything else becomes `authorization_failed`): `access_denied`
+reads as access not granted (Entra ID also sends it when the organization
+requires an administrator's consent), `server_error` and
+`temporarily_unavailable` as the vendor being busy, and `invalid_request`,
+`unauthorized_client`, `unsupported_response_type`, `invalid_scope`,
+`invalid_target`, `invalid_client` and `invalid_resource` as a problem with
+the connection's setup, with the code named for whoever checks it. Any other code is shown
 inside a general message. The vendor's `error_description` is not shown.
 
 The reason behind `authorization_failed` is not shown either; `fleet.log`
@@ -277,7 +277,9 @@ account started it), `server_gone` (the connection was removed meanwhile),
 `account_gone`, `exchange_refused` (the vendor's token endpoint refused the
 code), `exchange_transport` (the token endpoint could not be reached, or did
 not answer with a token) or `other`. The two exchange reasons add
-`server_id` and `endpoint_host`, and `exchange_refused` adds `http_status`
+`server_id` and `endpoint_host` (the token endpoint's host name, or
+`invalid` when it is not one: only letters, digits, hyphens and dots, at
+most 253 characters, are written), and `exchange_refused` adds `http_status`
 and `oauth_error`: the vendor's code when it is one of RFC 6749's token
 errors, `invalid_target`, GitHub's `bad_verification_code`,
 `incorrect_client_credentials` or `redirect_uri_mismatch`, or `http_<status>`

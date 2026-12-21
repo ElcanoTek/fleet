@@ -7,6 +7,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import { StrictMode } from "react";
 import ConnectionsPage from "./page";
 import { jsonResponse } from "@/test/fetch";
 
@@ -248,7 +249,7 @@ describe("ConnectionsPage ?connector= deep link", () => {
 
 // FU-83 (QA #2102): a failed sign-in sends the page back with ?error=<code>,
 // which it showed as it came ("Authorization failed: backend_unreachable").
-// The toast says what happened in words (oauthCallbackError.ts), and the
+// The toast says what happened in words (connectionCallbackError.ts), and the
 // one-shot param is stripped like ?connector=.
 describe("ConnectionsPage OAuth callback ?error=", () => {
   it("words the code the callback sent, until it is dismissed", async () => {
@@ -265,6 +266,24 @@ describe("ConnectionsPage OAuth callback ?error=", () => {
     // (which can name a code to pass on) is left: it stays until dismissed.
     expect(toastDurations).toEqual([0]);
     await waitFor(() => expect(window.location.search).toBe(""));
+  });
+
+  it("toasts the callback's error once under StrictMode", async () => {
+    // Development StrictMode runs the toast effect twice on mount; a toast
+    // that stays until dismissed would then need dismissing twice.
+    toasts.length = 0;
+    vi.stubGlobal("fetch", mockFetch());
+    window.history.replaceState({}, "", "/settings/connections?error=backend_unreachable");
+    render(
+      <StrictMode>
+        <ConnectionsPage />
+      </StrictMode>,
+    );
+    await waitFor(() => expect(window.location.search).toBe(""));
+    await screen.findByText(/Nothing added yet/);
+    expect(toasts).toEqual([
+      "The server couldn’t finish the sign-in. Try signing in again in a moment. If it fails again, tell your administrator.",
+    ]);
   });
 
   it("does not show a sentence a link carries in its place", async () => {
