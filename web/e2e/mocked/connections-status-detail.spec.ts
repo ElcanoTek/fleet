@@ -54,8 +54,8 @@ const languages = [
   },
   {
     code: "pt",
-    signedOut: "sessão terminada; restabeleça a ligação para a utilizar",
-    rejected: "o servidor recusou a credencial guardada (HTTP 401); restabeleça a ligação ou atualize a chave para a utilizar",
+    signedOut: "sessão encerrada; reconecte para usá-la",
+    rejected: "o servidor recusou a credencial salva (HTTP 401); reconecte ou atualize a chave para usá-la",
   },
   { code: "en", signedOut: SIGNED_OUT, rejected: REJECTED },
 ] as const;

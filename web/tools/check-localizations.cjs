@@ -1554,6 +1554,50 @@ for (const file of files) {
 hedgedEntries();
 serverAmounts();
 quoteEntries();
+// The Portuguese catalog is Brazilian Portuguese (#2463), but European
+// words outlived the move in places (FU-86). These words, and "estar a" with
+// an infinitive for something in progress, are European only, so the check
+// refuses them in pt.json and in the service worker's Portuguese push
+// prefixes. A word both variants use with a sense of its own ("guardar",
+// "ligação", "repor", "transferir") is not listed: the check cannot tell its
+// senses apart. internal/webui's TestPortugueseFallbackBrandingIsBrazilian
+// checks the server's Portuguese fallback branding with the same list.
+const EUROPEAN_PORTUGUESE = [
+  [/ficheiros?/, "arquivo"],
+  [/ecrãs?/, "tela"],
+  [/utilizador(?:a|es|as)?/, "usuário"],
+  [/(?:à|da|na|pela|sua|uma|esta|essa|cada|outra|nossa|minha|de|em|com|para|sem|por) equipas?|equipas/, "equipe"],
+  [/registos?/, "registro"],
+  [/palavras?-passe/, "senha"],
+  [/telemóve(?:l|is)/, "celular"],
+  [/folhas? de cálculo/, "planilha"],
+  [/multimédia/, "multimídia"],
+  [/planeamentos?/, "planejamento"],
+  [/(?:estar|estou|está|estás|estamos|estão|estava|estavam|esteve|estiver|estiverem|esteja|estejam|estando) a (?!par(?![\p{L}\p{N}]))\p{L}+(?:ar|er|ir)/, "the gerund (está usando)"],
+].map(([word, brazilian]) => [new RegExp(`(?<![\\p{L}\\p{N}])(?:${word.source})(?![\\p{L}\\p{N}])`, "iu"), brazilian]);
+function europeanPortuguese() {
+  const refuse = (where, value) => {
+    for (const [word, brazilian] of EUROPEAN_PORTUGUESE) {
+      const found = word.exec(value);
+      if (found) failures.push(`${where} ${JSON.stringify(value)} says "${found[0]}", which is European Portuguese; the Portuguese catalog is Brazilian: write ${brazilian}`);
+    }
+  };
+  for (const [language, catalog] of catalogs) {
+    if (language !== "pt") continue;
+    for (const [source, value] of Object.entries(catalog)) {
+      if (typeof value === "string") refuse(`pt: ${JSON.stringify(source)} is`, value);
+    }
+  }
+  const worker = path.join(root, "public/sw.js");
+  if (root !== defaultRoot && !fs.existsSync(worker)) return;
+  const prefixes = /^ {2}pt: \{\n([\s\S]*?)^ {2}\},$/m.exec(fs.readFileSync(worker, "utf8"));
+  if (!prefixes) {
+    failures.push("public/sw.js: no Portuguese push prefixes (pt: { … }) to check; keep the block's shape or update europeanPortuguese()");
+    return;
+  }
+  for (const [, value] of prefixes[1].matchAll(/^\s*"(?:[^"\\]|\\.)*":\s*"((?:[^"\\]|\\.)*)",?$/gm)) refuse("public/sw.js: pt", JSON.parse(`"${value}"`));
+}
+europeanPortuguese();
 if (failures.length) {
   process.stderr.write([...new Set(failures)].join("\n") + "\n");
   process.exitCode = 1;

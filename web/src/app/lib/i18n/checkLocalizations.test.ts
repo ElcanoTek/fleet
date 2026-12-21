@@ -86,12 +86,12 @@ afterAll(() => rmSync(countRoot, { recursive: true, force: true }));
 
 const catalog = (language: "es" | "pt") => JSON.stringify({
   Delete: "Eliminar",
-  "1 file": language === "es" ? "1 archivo" : "1 ficheiro",
-  "1 file in {1}": language === "es" ? "1 archivo en {1}" : "1 ficheiro em {1}",
-  "{0} file": language === "es" ? "{0} archivo" : "{0} ficheiro",
-  "{0} files": language === "es" ? "{0} archivos" : "{0} ficheiros",
-  "{0} files in 1 folder": language === "es" ? "{0} archivos en 1 carpeta" : "{0} ficheiros em 1 pasta",
-  "{0} files in {1} folders": language === "es" ? "{0} archivos en {1} carpetas" : "{0} ficheiros em {1} pastas",
+  "1 file": language === "es" ? "1 archivo" : "1 arquivo",
+  "1 file in {1}": language === "es" ? "1 archivo en {1}" : "1 arquivo em {1}",
+  "{0} file": language === "es" ? "{0} archivo" : "{0} arquivo",
+  "{0} files": language === "es" ? "{0} archivos" : "{0} arquivos",
+  "{0} files in 1 folder": language === "es" ? "{0} archivos en 1 carpeta" : "{0} arquivos em 1 pasta",
+  "{0} files in {1} folders": language === "es" ? "{0} archivos en {1} carpetas" : "{0} arquivos em {1} pastas",
   "1 shared chat": language === "es" ? "1 chat compartido" : "1 chat partilhado",
   "{0} shared chats": language === "es" ? "{0} chats compartidos" : "{0} chats partilhados",
   "{0} will become Only you": language === "es" ? "{0} pasará a Solo tú" : "{0} passará a Apenas para si",
@@ -534,7 +534,7 @@ const serverCatalog = (language: "es" | "pt") => JSON.stringify({
   // Schemes and abbreviations joined by a slash are not a hedge.
   "Up to 2 GB/GBs per file over http/https or ws/wss; IDs/ID listed": language === "es"
     ? "Hasta 2 GB/GBs por archivo por http/https o ws/wss; IDs/ID indicados"
-    : "Até 2 GB/GBs por ficheiro por http/https ou ws/wss; IDs/ID indicados",
+    : "Até 2 GB/GBs por arquivo por http/https ou ws/wss; IDs/ID indicados",
   // Entries no message made today uses, and a message without its count.
   "more field(s)": language === "es" ? "campos más" : "mais campos",
   "{0} action/actions left": language === "es" ? "Quedan {0} acciones" : "Restam {0} ações",
@@ -855,5 +855,65 @@ describe("check-localizations, amounts", () => {
       writtenOne("src/app/refuse/written-one.tsx:3", "1 B used", "1 B usados", "usados"),
       writtenOne("src/app/refuse/written-one.tsx:4", "1 included", "1 incluidos", "incluidos"),
     ]);
+  }, 30_000);
+});
+
+// FU-86: the Portuguese catalog is Brazilian Portuguese (#2463), and
+// European words outlived the move ("ficheiros", "está a usar"). The check
+// refuses the words only European Portuguese uses, in pt.json and in the
+// service worker's Portuguese push prefixes, and lets through words both
+// variants use, "equipe", "registro" and "está a par".
+const ptRoot = mkdtempSync(join(tmpdir(), "check-localizations-pt-"));
+afterAll(() => rmSync(ptRoot, { recursive: true, force: true }));
+const ptEntries: Record<string, [string, string]> = {
+  "Files": ["Archivos", "Ficheiros"],
+  "Your team": ["Tu equipo", "A sua equipa"],
+  "Teams": ["Equipos", "Equipas"],
+  "Using it": ["Usándolo", "Está a usar"],
+  "Spreadsheets": ["Hojas de cálculo", "Folhas de cálculo"],
+  "Password": ["Contraseña", "Palavra-passe"],
+  "Your team, again": ["Tu equipo, otra vez", "A sua equipe, outra vez"],
+  "Log": ["Registro", "Registro"],
+  "Aware": ["Al tanto", "Está a par"],
+  "Save": ["Guardar", "Guardar"],
+};
+const ptFiles: Record<string, string> = {
+  "src/app/lib/i18n/es.json": JSON.stringify(Object.fromEntries(Object.entries(ptEntries).map(([source, [es]]) => [source, es]))),
+  "src/app/lib/i18n/pt.json": JSON.stringify(Object.fromEntries(Object.entries(ptEntries).map(([source, [, pt]]) => [source, pt]))),
+  "src/app/lib/i18n/backend-messages.json": JSON.stringify({ exact: [], formatted: [] }),
+  "src/app/lib/i18n/server-display-messages.json": JSON.stringify({ exact: [], formatted: [] }),
+  "src/app/accept.tsx": 'import { t } from "@/app/lib/i18n";\nexport const a = () => t("Save");',
+  "public/sw.js": [
+    "const notificationPrefixes = {",
+    "  es: {",
+    '    "⏸ Waiting for your answer: ": "⏸ Esperando tu respuesta: ",',
+    "  },",
+    "  pt: {",
+    '    "⏸ Waiting for your answer: ": "⏸ Está a aguardar a sua resposta: ",',
+    '    "✓ Done: ": "✓ Concluído: ",',
+    "  },",
+    "};",
+  ].join("\n"),
+};
+for (const [file, text] of Object.entries(ptFiles)) {
+  mkdirSync(dirname(join(ptRoot, file)), { recursive: true });
+  writeFileSync(join(ptRoot, file), text + "\n");
+}
+
+describe("check-localizations, European Portuguese", () => {
+  it("refuses words and the progressive only European Portuguese uses, in pt.json and the push prefixes, and lets words both variants use through", () => {
+    const run = spawnSync(process.execPath, [join(WEB, "tools/check-localizations.cjs"), ptRoot], { encoding: "utf8" });
+    expect(run.status).toBe(1);
+    const refused = (where: string, value: string, word: string, brazilian: string) =>
+      `${where} ${JSON.stringify(value)} says "${word}", which is European Portuguese; the Portuguese catalog is Brazilian: write ${brazilian}`;
+    expect(run.stderr.trim().split("\n").sort()).toEqual([
+      refused('pt: "Files" is', "Ficheiros", "Ficheiros", "arquivo"),
+      refused('pt: "Password" is', "Palavra-passe", "Palavra-passe", "senha"),
+      refused('pt: "Spreadsheets" is', "Folhas de cálculo", "Folhas de cálculo", "planilha"),
+      refused('pt: "Teams" is', "Equipas", "Equipas", "equipe"),
+      refused('pt: "Using it" is', "Está a usar", "Está a usar", "the gerund (está usando)"),
+      refused('pt: "Your team" is', "A sua equipa", "sua equipa", "equipe"),
+      refused("public/sw.js: pt", "⏸ Está a aguardar a sua resposta: ", "Está a aguardar", "the gerund (está usando)"),
+    ].sort());
   }, 30_000);
 });

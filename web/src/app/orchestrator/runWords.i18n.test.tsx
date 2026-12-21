@@ -120,7 +120,7 @@ const COPY: Record<Lang, {
     timerBy: (w) => `temporizador · até ${w}`,
     eventBy: (w) => `evento «deploy-finished» · até ${w}`,
     timerWakes: (w) => `temporizador · retoma ${w}`,
-    eventWakes: (w) => `à espera de «deploy-done» · retoma ${w}`,
+    eventWakes: (w) => `aguardando «deploy-done» · retoma ${w}`,
     sleeping: "em espera",
     stopped: ["parada", "Parado por"],
     triggers: ["orçamento de reenvio", "janela de contexto"],

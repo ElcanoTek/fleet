@@ -164,27 +164,30 @@ func localizedBranding(b Branding, locale string) Branding {
 	return b
 }
 
+// pageTitleMessages translates the page titles fleet itself sets; a title
+// from a bundle passes through unchanged.
+var pageTitleMessages = map[string]map[string]string{
+	"es": {"Analytics": "Analítica", "Guides": "Guías", "Patrols": "Patrullas", "Chat guide": "Guía del chat", "Background tasks guide": "Guía de tareas en segundo plano"},
+	"pt": {"Analytics": "Análise", "Guides": "Guias", "Patrols": "Patrulhas", "Chat guide": "Guia do chat", "Background tasks guide": "Guia de tarefas em segundo plano"},
+	"de": {"Analytics": "Analysen", "Guides": "Anleitungen", "Patrols": "Patrouillen", "Chat guide": "Chat-Anleitung", "Background tasks guide": "Anleitung für Hintergrundaufgaben"},
+	"fr": {"Analytics": "Analytique", "Guides": "Guides", "Patrols": "Patrouilles", "Chat guide": "Guide du chat", "Background tasks guide": "Guide des tâches en arrière-plan"},
+	"it": {"Analytics": "Analisi", "Guides": "Guide", "Patrols": "Pattuglie", "Chat guide": "Guida alla chat", "Background tasks guide": "Guida alle attività in background"},
+	"hi": {"Analytics": "एनालिटिक्स", "Guides": "गाइड", "Patrols": "पेट्रोल", "Chat guide": "चैट गाइड", "Background tasks guide": "बैकग्राउंड कार्य गाइड"},
+	"bn": {"Analytics": "অ্যানালিটিক্স", "Guides": "গাইড", "Patrols": "প্যাট্রোল", "Chat guide": "চ্যাট গাইড", "Background tasks guide": "ব্যাকগ্রাউন্ড টাস্ক গাইড"},
+	"uk": {"Analytics": "Аналітика", "Guides": "Посібники", "Patrols": "Патрулі", "Chat guide": "Посібник із чату", "Background tasks guide": "Посібник із фонових завдань"},
+	"zh": {"Analytics": "数据分析", "Guides": "指南", "Patrols": "巡检", "Chat guide": "聊天指南", "Background tasks guide": "后台任务指南"},
+	"ja": {"Analytics": "アナリティクス", "Guides": "ガイド", "Patrols": "パトロール", "Chat guide": "チャットガイド", "Background tasks guide": "バックグラウンドタスクガイド"},
+	"ko": {"Analytics": "분석", "Guides": "가이드", "Patrols": "패트롤", "Chat guide": "채팅 가이드", "Background tasks guide": "백그라운드 작업 가이드"},
+	"ru": {"Analytics": "Аналитика", "Guides": "Руководства", "Patrols": "Патрули", "Chat guide": "Руководство по чату", "Background tasks guide": "Руководство по фоновым задачам"},
+	"ar": {"Analytics": "التحليلات", "Guides": "الأدلة", "Patrols": "الدوريات", "Chat guide": "دليل المحادثة", "Background tasks guide": "دليل المهام في الخلفية"},
+	"he": {"Analytics": "אנליטיקה", "Guides": "מדריכים", "Patrols": "סיורים", "Chat guide": "מדריך צ׳אט", "Background tasks guide": "מדריך משימות רקע"},
+	"pl": {"Analytics": "Analityka", "Guides": "Przewodniki", "Patrols": "Patrole", "Chat guide": "Przewodnik po czacie", "Background tasks guide": "Przewodnik po zadaniach w tle"},
+	"nl": {"Analytics": "Analyse", "Guides": "Handleidingen", "Patrols": "Patrouilles", "Chat guide": "Chathandleiding", "Background tasks guide": "Handleiding voor achtergrondtaken"},
+	"tr": {"Analytics": "Analitik", "Guides": "Kılavuzlar", "Patrols": "Devriyeler", "Chat guide": "Sohbet kılavuzu", "Background tasks guide": "Arka plan görevleri kılavuzu"},
+}
+
 func localizedPageTitle(title, locale string) string {
-	messages := map[string]map[string]string{
-		"es": {"Analytics": "Analítica", "Guides": "Guías", "Patrols": "Patrullas", "Chat guide": "Guía del chat", "Background tasks guide": "Guía de tareas en segundo plano"},
-		"pt": {"Analytics": "Análise", "Guides": "Guias", "Patrols": "Patrulhas", "Chat guide": "Guia do chat", "Background tasks guide": "Guia de tarefas em segundo plano"},
-		"de": {"Analytics": "Analysen", "Guides": "Anleitungen", "Patrols": "Patrouillen", "Chat guide": "Chat-Anleitung", "Background tasks guide": "Anleitung für Hintergrundaufgaben"},
-		"fr": {"Analytics": "Analytique", "Guides": "Guides", "Patrols": "Patrouilles", "Chat guide": "Guide du chat", "Background tasks guide": "Guide des tâches en arrière-plan"},
-		"it": {"Analytics": "Analisi", "Guides": "Guide", "Patrols": "Pattuglie", "Chat guide": "Guida alla chat", "Background tasks guide": "Guida alle attività in background"},
-		"hi": {"Analytics": "एनालिटिक्स", "Guides": "गाइड", "Patrols": "पेट्रोल", "Chat guide": "चैट गाइड", "Background tasks guide": "बैकग्राउंड कार्य गाइड"},
-		"bn": {"Analytics": "অ্যানালিটিক্স", "Guides": "গাইড", "Patrols": "প্যাট্রোল", "Chat guide": "চ্যাট গাইড", "Background tasks guide": "ব্যাকগ্রাউন্ড টাস্ক গাইড"},
-		"uk": {"Analytics": "Аналітика", "Guides": "Посібники", "Patrols": "Патрулі", "Chat guide": "Посібник із чату", "Background tasks guide": "Посібник із фонових завдань"},
-		"zh": {"Analytics": "数据分析", "Guides": "指南", "Patrols": "巡检", "Chat guide": "聊天指南", "Background tasks guide": "后台任务指南"},
-		"ja": {"Analytics": "アナリティクス", "Guides": "ガイド", "Patrols": "パトロール", "Chat guide": "チャットガイド", "Background tasks guide": "バックグラウンドタスクガイド"},
-		"ko": {"Analytics": "분석", "Guides": "가이드", "Patrols": "패트롤", "Chat guide": "채팅 가이드", "Background tasks guide": "백그라운드 작업 가이드"},
-		"ru": {"Analytics": "Аналитика", "Guides": "Руководства", "Patrols": "Патрули", "Chat guide": "Руководство по чату", "Background tasks guide": "Руководство по фоновым задачам"},
-		"ar": {"Analytics": "التحليلات", "Guides": "الأدلة", "Patrols": "الدوريات", "Chat guide": "دليل المحادثة", "Background tasks guide": "دليل المهام في الخلفية"},
-		"he": {"Analytics": "אנליטיקה", "Guides": "מדריכים", "Patrols": "סיורים", "Chat guide": "מדריך צ׳אט", "Background tasks guide": "מדריך משימות רקע"},
-		"pl": {"Analytics": "Analityka", "Guides": "Przewodniki", "Patrols": "Patrole", "Chat guide": "Przewodnik po czacie", "Background tasks guide": "Przewodnik po zadaniach w tle"},
-		"nl": {"Analytics": "Analyse", "Guides": "Handleidingen", "Patrols": "Patrouilles", "Chat guide": "Chathandleiding", "Background tasks guide": "Handleiding voor achtergrondtaken"},
-		"tr": {"Analytics": "Analitik", "Guides": "Kılavuzlar", "Patrols": "Devriyeler", "Chat guide": "Sohbet kılavuzu", "Background tasks guide": "Arka plan görevleri kılavuzu"},
-	}
-	if value := messages[locale][title]; value != "" {
+	if value := pageTitleMessages[locale][title]; value != "" {
 		return value
 	}
 	return title
@@ -208,10 +211,10 @@ var defaultBrandingMessages = map[string]map[string]string{
 		"An AI workspace with real tool use.":                       "Un espacio de trabajo de IA que usa herramientas reales.",
 	},
 	"pt": {
-		"Fleet — your team's AI workspace":                                                        "Fleet: o espaço de trabalho de IA da sua equipa",
-		"Persistent multi-turn conversations with real tool use across files, data, and the web.": "Conversas persistentes com vários turnos e uso real de ferramentas para ficheiros, dados e a Web.",
+		"Fleet — your team's AI workspace":                                                        "Fleet: o espaço de trabalho de IA da sua equipe",
+		"Persistent multi-turn conversations with real tool use across files, data, and the web.": "Conversas persistentes com vários turnos e uso real de ferramentas para arquivos, dados e a Web.",
 		"Welcome aboard.": "Boas-vindas a bordo.",
-		"Sign in to your workspace and pick up where you left off.": "Inicie sessão no seu espaço de trabalho e retome onde ficou.",
+		"Sign in to your workspace and pick up where you left off.": "Entre no seu espaço de trabalho e continue de onde parou.",
 		"An AI workspace with real tool use.":                       "Um espaço de trabalho de IA que usa ferramentas reais.",
 	},
 	"de": {

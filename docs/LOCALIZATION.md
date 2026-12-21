@@ -146,6 +146,17 @@ enum-like field (`status`, `state`, `kind`, `trigger`, `outcome`, …) rendered 
 it was sent. Machine text inside `<code>`, `<pre>`, `<kbd>`, `<Kbd>`, `<samp>`
 or `<CodeChip>` is left alone, as are identifiers (text with `_`, `/` or `@`).
 
+The Portuguese catalog is Brazilian Portuguese, so the check also fails on a
+word only European Portuguese uses, in `pt.json` and in the service worker's
+Portuguese push prefixes (`public/sw.js`): *ficheiro*, *ecrã*, *utilizador*,
+*equipa* as a noun, *registo*, *palavra-passe*, *telemóvel*, *folha de
+cálculo*, *multimédia*, *planeamento*, and "estar a" with an infinitive ("está
+a usar", which Brazilian Portuguese writes "está usando"). A word both
+variants use in a sense of its own (*guardar*, *ligação*, *repor*,
+*transferir*) is not on the list, so review those by hand.
+`TestPortugueseFallbackBrandingIsBrazilian` (`internal/webui`) checks the
+server's Portuguese fallback branding against the same list.
+
 Text that is not words in any language, such as a product name (`Git`), a
 language's own name (`Español`), an HTTP status code or an id, opts out with
 `translate="no"` on its element or any ancestor:

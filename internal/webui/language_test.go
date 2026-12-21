@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -332,4 +333,47 @@ func forwardLocaleTransaction(t *testing.T, start *response, callback *http.Requ
 		t.Fatal("authorization transaction changed")
 	}
 	return cookies
+}
+
+// europeanPortuguese is the list web/tools/check-localizations.cjs
+// (EUROPEAN_PORTUGUESE) refuses in pt.json: words, and "estar a" with an
+// infinitive, that only European Portuguese uses. Fleet's Portuguese is
+// Brazilian (#2463); the server's fallback strings outlived that move once.
+var europeanPortuguese = regexp.MustCompile(`(?i)(?:^|[^\p{L}\p{N}])(` +
+	`ficheiros?|ecrãs?|utilizador(?:a|es|as)?|` +
+	`(?:à|da|na|pela|sua|uma|esta|essa|cada|outra|nossa|minha|de|em|com|para|sem|por) equipas?|equipas|` +
+	`registos?|palavras?-passe|telemóve(?:l|is)|folhas? de cálculo|multimédia|planeamentos?|` +
+	`(?:estar|estou|está|estás|estamos|estão|estava|estavam|esteve|estiver|estiverem|esteja|estejam|estando) a \p{L}+(?:ar|er|ir)` +
+	`)(?:$|[^\p{L}\p{N}])`)
+
+func TestPortugueseFallbackBrandingIsBrazilian(t *testing.T) {
+	shown := map[string]string{}
+	for source, value := range defaultBrandingMessages["pt"] {
+		shown["branding "+source] = value
+	}
+	for source, value := range pageTitleMessages["pt"] {
+		shown["page title "+source] = value
+	}
+	for where, value := range shown {
+		for _, found := range europeanPortuguese.FindAllStringSubmatch(value, -1) {
+			if !isAPar(found[1]) {
+				t.Errorf("%s: %q says %q, which is European Portuguese; fleet's Portuguese is Brazilian", where, value, found[1])
+			}
+		}
+	}
+	for value, european := range map[string]bool{
+		"o espaço de trabalho da sua equipa": true, "para ficheiros e a Web": true, "A conversa está a carregar.": true,
+		"o espaço de trabalho da sua equipe": false, "para arquivos e a Web": false, "Está a par das mudanças.": false,
+	} {
+		found := europeanPortuguese.FindStringSubmatch(value)
+		if got := found != nil && !isAPar(found[1]); got != european {
+			t.Errorf("%q: European Portuguese = %v, want %v", value, got, european)
+		}
+	}
+}
+
+// isAPar lets "está a par" (is aware) through: RE2 has no lookahead to keep
+// it out of the pattern, as check-localizations.cjs does.
+func isAPar(match string) bool {
+	return strings.HasSuffix(strings.ToLower(match), " a par")
 }

@@ -12,7 +12,7 @@ for (const locale of ["es", "pt"] as const) {
   it(`${locale}: bundle branding wins on the login page without overriding engine UI`, async () => {
     window.history.replaceState({}, "", `/login?lang=${locale}`);
     vi.resetModules();
-    const welcome = locale === "es" ? "Bienvenido a este equipo." : "Bem-vindo a esta equipa.";
+    const welcome = locale === "es" ? "Bienvenido a este equipo." : "Bem-vindo a esta equipe.";
     const bootstrap = document.createElement("script");
     bootstrap.id = "fleet-bootstrap";
     bootstrap.type = "application/json";
@@ -42,7 +42,7 @@ for (const locale of ["es", "pt"] as const) {
     const { localizeBranding, localizeBundlePill, refreshClientConfig } = await import("@/app/lib/useClientConfig");
     const { formatBundlePersona, personaLabel } = await import("@/app/chat/ui/userPersonas");
     const { categoryName, orderedCategories } = await import("@/app/chat/ui/toolsPicker");
-    const custom = locale === "es" ? "Texto propio del equipo" : "Texto próprio da equipa";
+    const custom = locale === "es" ? "Texto propio del equipo" : "Texto próprio da equipe";
     const catalog = { Save: custom, Assistant: `${custom} persona`, "Welcome aboard.": `${custom} bienvenida`, "Work on {topic}": `${custom} {topic}` };
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, json: async () => ({ localizations: { [locale]: catalog }, branding: { login_title: "Welcome aboard." } }) }));
     expect(await refreshClientConfig()).toBe(true);
