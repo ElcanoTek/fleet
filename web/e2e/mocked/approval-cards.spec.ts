@@ -1,7 +1,7 @@
 import { test, expect } from "@playwright/test";
 import type { Page, Route } from "@playwright/test";
 import { loginViaCookie } from "./_session";
-import { mockChatBoot } from "./_mocks";
+import { fulfillSse, mockChatBoot } from "./_mocks";
 
 // Mocked e2e for the approval-card cluster after the cards rework:
 //
@@ -641,12 +641,13 @@ test("a settled card reads its result card, and Retry failed sends a user turn",
 
 // Every card reads a record the generic card's way (approvalRecord.ts), not
 // only the generic card: after a reload, an Autonomous email to its owner
-// that was sent, one whose send failed and one its turn's end kept from
-// running, and an optional connector turned on without asking, each show the
-// record's notebook and say what became of the call, never a person's
-// decision or a plain ✓. A chat_patrol card is never recorded today (it
-// always asks), but reads a record that was not run the same way.
-test("a specialized card reloads a record as a record: sent, failed, not sent, ran without asking, not run", async ({ page }) => {
+// that was sent, one still sending, one whose send failed and one its turn's
+// end kept from running, an optional connector turned on without asking, and
+// a deploy still running, each show the record's notebook and say what became
+// of the call (or that it is still running), never a person's decision or a
+// plain ✓. A chat_patrol card is never recorded today (it always asks), but
+// reads a record that was not run the same way.
+test("a specialized card reloads a record as a record: sent, sending, failed, not sent, ran without asking, running, not run", async ({ page }) => {
   await mockChatBoot(page, { conversations: [{ id: "conv-records", title: "Records thread" }] });
   await page.route(/\/api\/conversations\/conv-records(?:\?|$)/, (r: Route) => {
     if (r.request().method() !== "GET") return r.fulfill({ json: {} });
@@ -667,6 +668,24 @@ test("a specialized card reloads a record as a record: sent, failed, not sent, r
             is_err: false,
             recorded: true,
             result_text: "Ran without asking: this chat is in Autonomous mode. Email sent to owner@example.com.",
+          },
+          {
+            approval_id: "ap-email-running",
+            tool: "send_email",
+            summary: { tool: "send_email", to: ["owner@example.com"], subject: "Q4 numbers" },
+            status: "approved",
+            record_running: true,
+            recorded: true,
+            result_text: "Running without asking: this chat is in Autonomous mode.",
+          },
+          {
+            approval_id: "ap-deploy-running",
+            tool: "mcp_pages_deploy_page",
+            summary: { tool: "mcp_pages_deploy_page", args: [{ key: "slug", value: "q4" }] },
+            status: "approved",
+            record_running: true,
+            recorded: true,
+            result_text: "Running without asking: this tool is declared notify-mode in the client bundle.",
           },
           {
             approval_id: "ap-email-failed",
@@ -725,6 +744,19 @@ test("a specialized card reloads a record as a record: sent, failed, not sent, r
   await expect(sent.getByText("Email sent without asking", { exact: true })).toBeVisible();
   await expect(sent.getByText("📓")).toBeVisible();
   await expect(sent).not.toContainText("✓");
+
+  // A record whose call has not returned says so: no ✓, no "sent", muted.
+  const sending = page.locator('[data-approval-id="ap-email-running"]');
+  await expect(sending).toHaveAttribute("data-record-outcome", "running");
+  await expect(sending.getByText("Sending without asking…", { exact: true })).toBeVisible();
+  await expect(sending.getByText("📓")).toBeVisible();
+  await expect(sending).not.toContainText("✓");
+  await expect(sending).not.toContainText("Email sent");
+  await expect(sending).not.toHaveAttribute("style", /--color-danger-border/);
+  const deploying = page.locator('[data-approval-id="ap-deploy-running"]');
+  await expect(deploying).toHaveAttribute("data-record-outcome", "running");
+  await expect(deploying.getByTestId("generic-action-title")).toHaveText("Deploy page · running without asking");
+  await expect(deploying).not.toContainText("✓");
 
   // A send that failed is still a record, with the danger border so the
   // failure is seen.
@@ -900,4 +932,276 @@ test("a running card stops after its current item and offers to run the rest", a
   await expect(card.getByTestId("approval-stopping")).toBeVisible();
   await expect(card.getByTestId("generic-action-title")).toHaveText("Stopped after 1 of 3 · 1 updated", { timeout: 10_000 });
   await expect(card.getByTestId("approval-retry-failed")).toHaveText("Run the remaining 2");
+});
+
+// A reload in the middle of a turn reads the turn's record while its call is
+// not in the conversation's history yet, so the record lands on the message
+// before; the stream's replay then announces it again on the turn's own
+// reply, and its later events say what became of the call. There is one
+// card, and it ends saying the call ran: no copy is left saying it is running.
+test("a record read in the middle of its turn is one card, and ends saying the call ran", async ({ page }) => {
+  const conv = "conv-midturn";
+  const running = "Running without asking: this tool is declared notify-mode in the client bundle.";
+  const ran = "Ran without asking: this tool is declared notify-mode in the client bundle.";
+  await mockChatBoot(page, { conversations: [{ id: conv, title: "Deploy thread" }] });
+  await page.route(new RegExp(`/api/conversations/${conv}(?:\\?|$)`), (r: Route) => {
+    if (r.request().method() !== "GET") return r.fulfill({ json: {} });
+    return r.fulfill({
+      json: {
+        conversation: { id: conv, title: "Deploy thread", persona: "default", model: "test-model", pinned: false },
+        history: [
+          { id: 1, role: "user", type: "text", content: { text: "check the page" } },
+          { id: 2, role: "assistant", type: "text", content: { text: "It is up." } },
+          { id: 3, role: "user", type: "text", content: { text: "deploy it" } },
+        ],
+        pending_approvals: [],
+        resolved_approvals: [
+          {
+            approval_id: "ap-midturn",
+            tool: "mcp_pages_deploy_page",
+            tool_call_id: "call-deploy",
+            summary: { tool: "mcp_pages_deploy_page", args: [{ key: "slug", value: "q4" }] },
+            status: "approved",
+            record_running: true,
+            recorded: true,
+            result_text: running,
+          },
+        ],
+      },
+    });
+  });
+  let probes = 0;
+  await page.route(`**/api/conversations/${conv}/inflight`, (r: Route) => {
+    probes++;
+    return r.fulfill({ json: probes === 1 ? { inflight: true, turn_id: "t-deploy" } : { inflight: false } });
+  });
+  await page.route(`**/api/conversations/${conv}/stream**`, (r: Route) =>
+    fulfillSse(r, [
+      { id: 1, event: "turn.started", data: { turn_id: "t-deploy" } },
+      { id: 2, event: "tool.call", data: { id: "call-deploy", name: "mcp_pages_deploy_page", input: '{"slug":"q4"}' } },
+      {
+        id: 3,
+        event: "tool.action_recorded",
+        data: {
+          approval_id: "ap-midturn",
+          tool: "mcp_pages_deploy_page",
+          summary: { tool: "mcp_pages_deploy_page", args: [{ key: "slug", value: "q4" }] },
+          result_text: running,
+          record_running: true,
+        },
+      },
+      { id: 4, event: "tool.result", data: { id: "call-deploy", name: "mcp_pages_deploy_page", text: '{"ok":true}', is_err: false } },
+      { id: 5, event: "tool.action_record_ran", data: { approval_id: "ap-midturn", tool: "mcp_pages_deploy_page", result_text: ran } },
+      { id: 6, event: "text.delta", data: { text: "Deployed." } },
+      { id: 7, event: "turn.completed", data: { model: "test-model" } },
+    ]),
+  );
+  await page.goto("/chat");
+  const row = page.locator(`[data-conversation-id="${conv}"]`);
+  await row.waitFor({ timeout: 15_000 });
+  await row.click();
+
+  await expect(page.getByText("Deployed.")).toBeVisible({ timeout: 15_000 });
+  const cards = page.locator('[data-approval-id="ap-midturn"]');
+  await expect(cards).toHaveCount(1);
+  await expect(cards).toHaveAttribute("data-record-outcome", "ran");
+  await expect(cards.getByTestId("generic-action-title")).toHaveText("Deploy page · ran without asking");
+  await expect(page.getByText("Deploy page · running without asking")).toHaveCount(0);
+});
+
+// The first turn of a conversation: no reply exists yet, so a reload in the
+// middle of it parks the record on an empty reply made to hold it. The
+// replay moves the record to the turn's reply, and the holder goes with it:
+// no "finished without a written reply" is left behind.
+test("a record read in the middle of a conversation's first turn leaves no empty reply behind", async ({ page }) => {
+  const conv = "conv-first";
+  const running = "Running without asking: this tool is declared notify-mode in the client bundle.";
+  const ran = "Ran without asking: this tool is declared notify-mode in the client bundle.";
+  await mockChatBoot(page, { conversations: [{ id: conv, title: "First" }] });
+  await page.route(new RegExp(`/api/conversations/${conv}(?:\\?|$)`), (r: Route) => {
+    if (r.request().method() !== "GET") return r.fulfill({ json: {} });
+    return r.fulfill({
+      json: {
+        conversation: { id: conv, title: "First", persona: "default", model: "test-model", pinned: false },
+        history: [{ id: 1, role: "user", type: "text", content: { text: "deploy it" } }],
+        pending_approvals: [],
+        resolved_approvals: [
+          {
+            approval_id: "ap-first",
+            tool: "mcp_pages_deploy_page",
+            tool_call_id: "call-deploy",
+            summary: { tool: "mcp_pages_deploy_page", args: [{ key: "slug", value: "q4" }] },
+            status: "approved",
+            record_running: true,
+            recorded: true,
+            result_text: running,
+          },
+        ],
+        pending_memory_proposals: [],
+      },
+    });
+  });
+  let probes = 0;
+  await page.route(`**/api/conversations/${conv}/inflight`, (r: Route) => {
+    probes++;
+    return r.fulfill({ json: probes === 1 ? { inflight: true, turn_id: "t-1" } : { inflight: false } });
+  });
+  await page.route(`**/api/conversations/${conv}/stream**`, (r: Route) =>
+    fulfillSse(r, [
+      { id: 1, event: "turn.started", data: { turn_id: "t-1" } },
+      { id: 2, event: "tool.call", data: { id: "call-deploy", name: "mcp_pages_deploy_page", input: '{"slug":"q4"}' } },
+      {
+        id: 3,
+        event: "tool.action_recorded",
+        data: {
+          approval_id: "ap-first",
+          tool: "mcp_pages_deploy_page",
+          summary: { tool: "mcp_pages_deploy_page" },
+          result_text: running,
+          record_running: true,
+        },
+      },
+      { id: 4, event: "tool.result", data: { id: "call-deploy", name: "mcp_pages_deploy_page", text: '{"ok":true}', is_err: false } },
+      { id: 5, event: "tool.action_record_ran", data: { approval_id: "ap-first", tool: "mcp_pages_deploy_page", result_text: ran } },
+      { id: 6, event: "text.delta", data: { text: "Deployed." } },
+      { id: 7, event: "turn.completed", data: { model: "test-model" } },
+    ]),
+  );
+  await page.goto("/chat");
+  const row = page.locator(`[data-conversation-id="${conv}"]`);
+  await row.waitFor({ timeout: 15_000 });
+  await row.click();
+
+  await expect(page.getByText("Deployed.")).toBeVisible({ timeout: 15_000 });
+  const cards = page.locator('[data-approval-id="ap-first"]');
+  await expect(cards).toHaveCount(1);
+  await expect(cards).toHaveAttribute("data-record-outcome", "ran");
+  await expect(page.getByText("The assistant finished without a written reply.")).toHaveCount(0);
+});
+
+// A reload in the middle of a turn that superseded the tool's older card and
+// staged a new one: the reload reads the new card pending, then the replay
+// delivers the supersede before the new card's announcement. The supersede
+// names the cards it rejected, so the new card stays approvable; an older
+// server's, which named only the tool, is undone by the announcement.
+for (const [server, superseded] of [
+  ["names the cards it rejected", { tool: "mcp_pages_deploy_page", count: 1, approval_ids: ["ap-old"] }],
+  ["names only the tool (an older server)", { tool: "mcp_pages_deploy_page", count: 1 }],
+] as const) {
+  test(`a card staged after a supersede stays approvable after a mid-turn reload, when the supersede ${server}`, async ({ page }) => {
+    const conv = "conv-supersede";
+    const summary = { tool: "mcp_pages_deploy_page", args: [{ key: "slug", value: "q4" }] };
+    await mockChatBoot(page, { conversations: [{ id: conv, title: "Deploy thread" }] });
+    await page.route(new RegExp(`/api/conversations/${conv}(?:\\?|$)`), (r: Route) => {
+      if (r.request().method() !== "GET") return r.fulfill({ json: {} });
+      return r.fulfill({
+        json: {
+          conversation: { id: conv, title: "Deploy thread", persona: "default", model: "test-model", pinned: false },
+          history: [
+            { id: 1, role: "user", type: "text", content: { text: "deploy q3" } },
+            { id: 2, role: "assistant", type: "text", content: { text: "Needs your approval." } },
+            { id: 3, role: "user", type: "text", content: { text: "make it q4 instead" } },
+          ],
+          pending_approvals: [{ approval_id: "ap-new", tool: "mcp_pages_deploy_page", tool_call_id: "call-new", summary }],
+          resolved_approvals: [],
+          pending_memory_proposals: [],
+        },
+      });
+    });
+    let probes = 0;
+    await page.route(`**/api/conversations/${conv}/inflight`, (r: Route) => {
+      probes++;
+      return r.fulfill({ json: probes === 1 ? { inflight: true, turn_id: "t-2" } : { inflight: false } });
+    });
+    await page.route(`**/api/conversations/${conv}/stream**`, (r: Route) =>
+      fulfillSse(r, [
+        { id: 1, event: "turn.started", data: { turn_id: "t-2" } },
+        { id: 2, event: "tool.call", data: { id: "call-new", name: "mcp_pages_deploy_page", input: '{"slug":"q4"}' } },
+        { id: 3, event: "tool.approval_superseded", data: superseded },
+        { id: 4, event: "tool.approval_required", data: { approval_id: "ap-new", tool: "mcp_pages_deploy_page", summary } },
+        { id: 5, event: "text.delta", data: { text: "Approve the q4 deploy above." } },
+        { id: 6, event: "turn.completed", data: { model: "test-model" } },
+      ]),
+    );
+    await page.goto("/chat");
+    const row = page.locator(`[data-conversation-id="${conv}"]`);
+    await row.waitFor({ timeout: 15_000 });
+    await row.click();
+
+    await expect(page.getByText("Approve the q4 deploy above.")).toBeVisible({ timeout: 15_000 });
+    const cards = page.locator('[data-approval-id="ap-new"]');
+    await expect(cards).toHaveCount(1);
+    await expect(cards.getByRole("button", { name: "Approve & run" })).toHaveCount(1);
+    await expect(page.getByText("Superseded by a newer call.")).toHaveCount(0);
+  });
+}
+
+// A record's row is inserted pending, then marked running, then announced
+// (RecordAction). A reload in between reads it as a pending card. The replay's
+// announcement finishes that copy into the record, and the record then says
+// the call ran: no "Approve & run" is left on a call that already ran.
+test("a record read before its row was finished becomes the record, and says the call ran", async ({ page }) => {
+  const conv = "conv-race";
+  const running = "Running without asking: this tool is declared notify-mode in the client bundle.";
+  const ran = "Ran without asking: this tool is declared notify-mode in the client bundle.";
+  await mockChatBoot(page, { conversations: [{ id: conv, title: "Race" }] });
+  await page.route(new RegExp(`/api/conversations/${conv}(?:\\?|$)`), (r: Route) => {
+    if (r.request().method() !== "GET") return r.fulfill({ json: {} });
+    return r.fulfill({
+      json: {
+        conversation: { id: conv, title: "Race", persona: "default", model: "test-model", pinned: false },
+        history: [
+          { id: 1, role: "user", type: "text", content: { text: "hello" } },
+          { id: 2, role: "assistant", type: "text", content: { text: "Hi." } },
+          { id: 3, role: "user", type: "text", content: { text: "deploy it" } },
+        ],
+        pending_approvals: [
+          {
+            approval_id: "ap-race",
+            tool: "mcp_pages_deploy_page",
+            tool_call_id: "call-deploy",
+            summary: { tool: "mcp_pages_deploy_page", args: [{ key: "slug", value: "q4" }] },
+          },
+        ],
+        resolved_approvals: [],
+        pending_memory_proposals: [],
+      },
+    });
+  });
+  let probes = 0;
+  await page.route(`**/api/conversations/${conv}/inflight`, (r: Route) => {
+    probes++;
+    return r.fulfill({ json: probes === 1 ? { inflight: true, turn_id: "t-1" } : { inflight: false } });
+  });
+  await page.route(`**/api/conversations/${conv}/stream**`, (r: Route) =>
+    fulfillSse(r, [
+      { id: 1, event: "turn.started", data: { turn_id: "t-1" } },
+      { id: 2, event: "tool.call", data: { id: "call-deploy", name: "mcp_pages_deploy_page", input: '{"slug":"q4"}' } },
+      {
+        id: 3,
+        event: "tool.action_recorded",
+        data: {
+          approval_id: "ap-race",
+          tool: "mcp_pages_deploy_page",
+          summary: { tool: "mcp_pages_deploy_page" },
+          result_text: running,
+          record_running: true,
+        },
+      },
+      { id: 4, event: "tool.result", data: { id: "call-deploy", name: "mcp_pages_deploy_page", text: '{"ok":true}', is_err: false } },
+      { id: 5, event: "tool.action_record_ran", data: { approval_id: "ap-race", tool: "mcp_pages_deploy_page", result_text: ran } },
+      { id: 6, event: "text.delta", data: { text: "Deployed." } },
+      { id: 7, event: "turn.completed", data: { model: "test-model" } },
+    ]),
+  );
+  await page.goto("/chat");
+  const row = page.locator(`[data-conversation-id="${conv}"]`);
+  await row.waitFor({ timeout: 15_000 });
+  await row.click();
+
+  await expect(page.getByText("Deployed.")).toBeVisible({ timeout: 15_000 });
+  const cards = page.locator('[data-approval-id="ap-race"]');
+  await expect(cards).toHaveCount(1);
+  await expect(cards).toHaveAttribute("data-record-outcome", "ran");
+  await expect(cards.getByRole("button", { name: "Approve & run" })).toHaveCount(0);
 });

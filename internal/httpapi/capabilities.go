@@ -72,6 +72,9 @@ var capabilityForEvent = map[string]SSECapability{
 	// A record whose call failed, returned an unknown outcome, or was refused
 	// before it ran: the card's new outcome.
 	"tool.action_record_settled": CapApprovalCards,
+	// A record whose call ran and succeeded: the card stops saying it is
+	// running.
+	"tool.action_record_ran": CapApprovalCards,
 }
 
 const (

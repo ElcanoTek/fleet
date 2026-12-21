@@ -26,19 +26,25 @@ type supersedeBatchStore struct {
 	tool   map[string]string
 }
 
-func (s *supersedeBatchStore) SupersedePendingApprovals(_ context.Context, _, _, tool string, keep ...string) (int64, error) {
+func (s *supersedeBatchStore) SupersedePendingApprovals(_ context.Context, _, _, tool string, keep ...string) ([]string, error) {
 	s.tools = append(s.tools, tool)
 	s.keeps = append(s.keeps, slices.Clone(keep))
 	if s.failOnce {
 		s.failOnce = false
-		return 0, errors.New("database unavailable")
+		return nil, errors.New("database unavailable")
 	}
+	var rejected []string
 	for id, st := range s.status {
 		if st == "pending" && s.tool[id] == tool && !slices.Contains(keep, id) {
 			s.status[id] = "rejected"
+			rejected = append(rejected, id)
 		}
 	}
-	return s.superseded, nil
+	// superseded stands for cards from earlier turns this fake never staged.
+	for i := int64(1); i <= s.superseded; i++ {
+		rejected = append(rejected, fmt.Sprintf("older-%d", i))
+	}
+	return rejected, nil
 }
 
 func (s *supersedeBatchStore) CreateApproval(_ context.Context, conv, user, tool, call, args string, expiry int64, _ store.ApprovalSeat) (*store.Approval, error) {
@@ -172,6 +178,14 @@ func TestStage_SupersededEventNamesTheKeptBatch(t *testing.T) {
 	}
 	if got, _ := evs[1]["kept_approval_ids"].([]string); !slices.Equal(got, []string{"ap-1"}) {
 		t.Fatalf("second event kept_approval_ids = %v, want [ap-1]", evs[1]["kept_approval_ids"])
+	}
+	// Each event names the cards it rejected, the ones the store returned, so
+	// a client marks those and no card staged after them (a reload replays
+	// this event while the newer card is already on screen).
+	for i, ev := range evs {
+		if got, _ := ev["approval_ids"].([]string); !slices.Equal(got, []string{"older-1"}) {
+			t.Fatalf("event %d approval_ids = %v, want [older-1]", i, ev["approval_ids"])
+		}
 	}
 }
 

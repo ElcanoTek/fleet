@@ -72,7 +72,7 @@ type chatStore interface {
 	SetThinkingConfig(ctx context.Context, userEmail, convID string, cfg *store.ThinkingConfig) error
 	SetOptionalMCPServers(ctx context.Context, userEmail, convID string, servers []string) error
 	AutoApproveEnableMCPConnectors(ctx context.Context, req store.AutoApproveConnectorsRequest) (store.AutoApproveConnectorsResult, error)
-	StageEnableMCPConnectorsApproval(ctx context.Context, userEmail, convID, toolName, toolCallID, argsJSON string, expiresAt int64, stagedByResume bool, buildArgs func(supersededArgsJSON []string) string) (*store.Approval, int64, error)
+	StageEnableMCPConnectorsApproval(ctx context.Context, userEmail, convID, toolName, toolCallID, argsJSON string, expiresAt int64, stagedByResume bool, buildArgs func(supersededArgsJSON []string) string) (*store.Approval, []string, error)
 	SetConversationMCPAccounts(ctx context.Context, userEmail, convID string, accounts map[string]string) error
 	// Per-user connector availability preferences (unified connector UX).
 	SetConnectorPref(ctx context.Context, userEmail string, p store.ConnectorPref) error
@@ -264,19 +264,27 @@ type chatStore interface {
 	// result carried (docs/APPROVAL-RESULT-CARDS.md): on an approved call
 	// still executing, or on a notify-mode record. False when nothing changed.
 	SetApprovalResultCard(ctx context.Context, userEmail, approvalID, cardJSON string) (bool, error)
-	// SetApprovalRecordRefused rewrites a notify-mode record or Autonomous
-	// receipt whose call was refused before it ran: the refusal becomes its
-	// failed outcome, and the row stays a record. False when the row is no
-	// longer such a record.
+	// ResolveApprovalAsRunningRecord resolves a pending row as a notify-mode
+	// record or Autonomous receipt whose call is about to run: approved, its
+	// text saying it is running without asking, its outcome not recorded
+	// until the call's result or refusal settles it (the four writes below).
+	ResolveApprovalAsRunningRecord(ctx context.Context, userEmail, approvalID, resultText string) error
+	// SetApprovalRecordRefused rewrites such a running record whose call was
+	// refused before it ran: the refusal becomes its failed outcome, and the
+	// row stays a record. False when the row is no longer a running record.
 	SetApprovalRecordRefused(ctx context.Context, userEmail, approvalID, refusal string) (bool, error)
-	// SetApprovalRecordFailed marks such a record whose call ran and failed
-	// as a failed outcome, keeping its text. False when the row is no longer
-	// such a record.
-	SetApprovalRecordFailed(ctx context.Context, userEmail, approvalID string) (bool, error)
-	// SetApprovalRecordOutcomeUnknown marks such a record whose call ran and
-	// returned an outcome that leaves open whether it took effect: its
+	// SetApprovalRecordRan settles such a running record whose call ran and
+	// succeeded: its text says it ran, and its outcome is a success. It
+	// returns the new text; false when the row is no longer a running record.
+	SetApprovalRecordRan(ctx context.Context, userEmail, approvalID string) (string, bool, error)
+	// SetApprovalRecordFailed settles such a running record whose call ran and
+	// failed: its text says it ran, and its outcome is a failure. It returns
+	// the new text; false when the row is no longer a running record.
+	SetApprovalRecordFailed(ctx context.Context, userEmail, approvalID string) (string, bool, error)
+	// SetApprovalRecordOutcomeUnknown settles such a running record whose call
+	// ran and returned an outcome that leaves open whether it took effect: its
 	// outcome is not recorded, and its text says the outcome is unknown. It
-	// returns the new text; false when the row is no longer such a record.
+	// returns the new text; false when the row is no longer a running record.
 	SetApprovalRecordOutcomeUnknown(ctx context.Context, userEmail, approvalID string) (string, bool, error)
 	GetApproval(ctx context.Context, userEmail, approvalID string) (*store.Approval, error)
 	ClaimApproval(ctx context.Context, userEmail, approvalID, newStatus, resultText string) (bool, error)
@@ -315,7 +323,7 @@ type chatStore interface {
 	// check on ClaimApproval is what makes the deny authoritative.
 	ListExpiredApprovals(ctx context.Context, now int64) ([]store.Approval, error)
 	LatestApprovalByTool(ctx context.Context, convID, toolName string) (*store.Approval, error)
-	SupersedePendingApprovals(ctx context.Context, userEmail, convID, toolName string, keepIDs ...string) (int64, error)
+	SupersedePendingApprovals(ctx context.Context, userEmail, convID, toolName string, keepIDs ...string) ([]string, error)
 	// Resume after approval (docs/RESUME-AFTER-APPROVAL.md): arm a staged
 	// card of an opted-in tool, and claim the settled armed cards of a
 	// conversation into one resume queue row (or a recorded skip), atomically.

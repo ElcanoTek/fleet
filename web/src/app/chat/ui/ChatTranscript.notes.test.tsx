@@ -66,7 +66,7 @@ function props(messages: Message[], over: Partial<ChatTranscriptProps> = {}): Ch
     lastAssistantMessageId: 2,
     editLastUserSignal: null,
     selectedModel: "vendor/model",
-    patchAssistantMessage: noop,
+    patchConvMessages: noop,
     resendUserMessage: noop,
     retryLastUserMessage: noop,
     regenerateLastAssistant: noop,

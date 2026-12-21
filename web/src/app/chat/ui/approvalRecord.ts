@@ -16,24 +16,31 @@ import type { Approval } from "./history";
 // written, "Approved — outcome not recorded" for one whose outcome is
 // unknown).
 
-/** What became of a recorded call. */
-export type RecordOutcome = "ran" | "failed" | "unknown" | "not_run";
+/**
+ * What became of a recorded call. "running" is a record whose call has not
+ * returned yet: fleet writes the record before the call runs, so until its
+ * result settles it, it may still fail, or never take effect.
+ */
+export type RecordOutcome = "running" | "ran" | "failed" | "unknown" | "not_run";
 
 /** Every outcome a record can show. */
-export const RECORD_OUTCOMES: readonly RecordOutcome[] = ["ran", "failed", "unknown", "not_run"];
+export const RECORD_OUTCOMES: readonly RecordOutcome[] = ["running", "ran", "failed", "unknown", "not_run"];
 
 /**
- * The outcome of a settled record, or null for every other card (a person's
+ * The outcome of a record, or null for every other card (a person's
  * decision, or a card still waiting). A record that was not run says so
  * whatever its status: its turn ended before it started, fleet's checks of it
  * failed, or its record could not be written. The last is the one record
- * fleet declines (status "rejected"), so a declined record is not run too.
+ * fleet declines (status "rejected"), so a declined record is not run too. A
+ * record whose call is still running has no outcome yet (the server's
+ * `record_running`, read as `recordRunning` with an outcome not recorded):
+ * it never reads as ran.
  */
 export function recordOutcome(approval: Approval): RecordOutcome | null {
   if (approval.recorded !== true || approval.status === "pending") return null;
   if (approval.notRun || approval.status === "rejected") return "not_run";
   if (approval.status === "failed") return "failed";
-  if (approval.status === "execution_unknown") return "unknown";
+  if (approval.status === "execution_unknown") return approval.recordRunning ? "running" : "unknown";
   return "ran";
 }
 
@@ -47,6 +54,7 @@ export type RecordTitles = Record<RecordOutcome, string>;
  */
 export function recordTitles(subject: string): RecordTitles {
   return {
+    running: tr("{0} · running without asking", [subject]),
     ran: tr("{0} · ran without asking", [subject]),
     failed: tr("{0} · failed", [subject]),
     unknown: tr("{0} · ran without asking, outcome unknown", [subject]),
@@ -65,7 +73,8 @@ export type ApprovalRecordView = {
   /**
    * The card's frame: muted, like every record, so it never reads as an
    * approval. A call that ran and failed takes the danger border too, so the
-   * failure is seen; one that was not run did nothing and stays muted.
+   * failure is seen; one that was not run did nothing, and one still running
+   * has no outcome yet, and both stay muted.
    */
   style: CSSProperties;
 };

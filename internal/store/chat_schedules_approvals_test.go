@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"slices"
 	"testing"
 	"time"
 
@@ -271,8 +272,8 @@ func TestScheduledFireLeavesEveryParticipantsCardWaiting(t *testing.T) {
 	// The turn the patrol queued is the patrol owner's, so a card it stages
 	// can only replace the owner's own (SupersedePendingApprovals matches the
 	// stager's user): the participant's card for the same tool stays.
-	if n, err := s.SupersedePendingApprovals(ctx, patrolCardUser, conv.ID, "update_deal"); err != nil || n != 1 {
-		t.Fatalf("SupersedePendingApprovals = %d, %v; want only the owner's card replaced", n, err)
+	if ids, err := s.SupersedePendingApprovals(ctx, patrolCardUser, conv.ID, "update_deal"); err != nil || !slices.Equal(ids, []string{mine.ID}) {
+		t.Fatalf("SupersedePendingApprovals = %v, %v; want only the owner's card %s replaced", ids, err, mine.ID)
 	}
 	sameWaitingCard(t, s, theirs)
 	if got := storedCard(t, s, patrolCardUser, mine.ID); got.Status != "rejected" || got.ResumeState != ApprovalResumeSuperseded {

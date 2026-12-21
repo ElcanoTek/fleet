@@ -279,8 +279,10 @@ export function attachTranscriptCards(
       options.moreNotLoaded &&
       card.toolCallId &&
       // "pending" covers a card still running too: it stays pending, flagged
-      // executing, until its result lands (hydrateResolvedApproval).
-      card.status !== "pending"
+      // executing, until its result lands (hydrateResolvedApproval). A record
+      // whose call is still running is the turn in flight's, like them.
+      card.status !== "pending" &&
+      !card.recordRunning
     ) {
       deferred.push(card);
       continue;
@@ -317,20 +319,36 @@ export function attachTranscriptCards(
       state: "done",
       approvals: orphaned,
       memoryProposals: lastAssistantIdx < 0 ? memoryCards : [],
+      cardHolder: true,
     });
   }
   return { messages: next, deferred };
 }
 
+/** The ids of the approval cards the transcript holds. */
+function approvalIdsIn(messages: Message[]): Set<string> {
+  const ids = new Set<string>();
+  for (const m of messages) for (const a of m.approvals ?? []) ids.add(a.id);
+  return ids;
+}
+
 /**
  * attachDeferredApprovals places the deferred cards whose tool call a newly
  * loaded page holds, and returns the ones still waiting for an older page.
+ *
+ * A deferred card already in `transcript` is neither placed nor kept: the
+ * stream put it there (a reload in the middle of its turn read it settled,
+ * then the turn's replay announced it again), and that copy is the live one.
+ * The deferred copy is what the reload read, and placing it would show the
+ * card twice.
  */
 export function attachDeferredApprovals(
   page: Message[],
   deferred: Approval[],
+  transcript: Message[] = [],
 ): { messages: Message[]; deferred: Approval[] } {
   if (deferred.length === 0) return { messages: page, deferred };
+  const shown = approvalIdsIn(transcript);
   const messageForCall = new Map<string, number>();
   page.forEach((m, idx) => {
     for (const tc of m.toolCalls ?? []) messageForCall.set(tc.id, idx);
@@ -338,6 +356,7 @@ export function attachDeferredApprovals(
   const next = page.slice();
   const waiting: Approval[] = [];
   for (const card of deferred) {
+    if (shown.has(card.id)) continue;
     const idx = card.toolCallId ? messageForCall.get(card.toolCallId) : undefined;
     if (idx === undefined) {
       waiting.push(card);
@@ -351,17 +370,40 @@ export function attachDeferredApprovals(
 /**
  * attachLeftoverApprovals places the deferred cards no page held, once the
  * first message is loaded: on the last assistant message, where a card with
- * no matching call has always gone.
+ * no matching call has always gone. A card the transcript already holds stays
+ * where it is (attachDeferredApprovals says why).
  */
 export function attachLeftoverApprovals(messages: Message[], leftover: Approval[]): Message[] {
-  if (leftover.length === 0) return messages;
+  const shown = approvalIdsIn(messages);
+  const cards = leftover.filter((a) => !shown.has(a.id));
+  if (cards.length === 0) return messages;
   for (let i = messages.length - 1; i >= 0; i--) {
     if (messages[i].role !== "assistant") continue;
     const next = messages.slice();
-    next[i] = { ...next[i], approvals: [...(next[i].approvals ?? []), ...leftover] };
+    next[i] = { ...next[i], approvals: [...(next[i].approvals ?? []), ...cards] };
     return next;
   }
   return messages;
+}
+
+/**
+ * withEarlierPage joins an older page of the conversation to the transcript
+ * as it is when the page lands: the page goes in front (prependOlderMessages)
+ * with the held-back cards whose calls it holds (attachDeferredApprovals),
+ * and once it is the first page (`first`: the first message is loaded now),
+ * the held-back cards no page held go where they always went, the last reply
+ * (attachLeftoverApprovals). A held-back card the transcript already shows is
+ * placed by neither: the stream's copy is the live one.
+ */
+export function withEarlierPage(
+  transcript: Message[],
+  page: Message[],
+  deferred: Approval[],
+  options: { first: boolean },
+): Message[] {
+  const placed = attachDeferredApprovals(page, deferred, transcript);
+  const merged = prependOlderMessages(transcript, placed.messages);
+  return options.first ? attachLeftoverApprovals(merged, placed.deferred) : merged;
 }
 
 /**

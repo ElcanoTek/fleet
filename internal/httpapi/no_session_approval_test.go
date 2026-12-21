@@ -100,8 +100,8 @@ type stageStore struct {
 	created *store.Approval
 }
 
-func (s *stageStore) SupersedePendingApprovals(context.Context, string, string, string, ...string) (int64, error) {
-	return 0, nil
+func (s *stageStore) SupersedePendingApprovals(context.Context, string, string, string, ...string) ([]string, error) {
+	return nil, nil
 }
 
 func (s *stageStore) CreateApproval(_ context.Context, conv, user, tool, call, args string, expiry int64, _ store.ApprovalSeat) (*store.Approval, error) {

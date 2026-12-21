@@ -61,17 +61,17 @@ func (s *enableMCPTestStore) ListConnectorPrefs(_ context.Context, _ string) (ma
 	return s.prefs, nil
 }
 
-func (s *enableMCPTestStore) SupersedePendingApprovals(_ context.Context, userEmail, convID, toolName string, _ ...string) (int64, error) {
+func (s *enableMCPTestStore) SupersedePendingApprovals(_ context.Context, userEmail, convID, toolName string, _ ...string) ([]string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	var n int64
+	var ids []string
 	for _, a := range s.approvals {
 		if a.ConversationID == convID && a.ToolName == toolName && a.Status == "pending" && (userEmail == "" || pgtext.SameEmail(a.UserEmail, userEmail)) {
 			a.Status = "superseded"
-			n++
+			ids = append(ids, a.ID)
 		}
 	}
-	return n, nil
+	return ids, nil
 }
 
 func (s *enableMCPTestStore) CreateApproval(_ context.Context, convID, user, toolName, callID, argsJSON string, expiry int64, _ store.ApprovalSeat) (*store.Approval, error) {
@@ -151,7 +151,7 @@ func (s *enableMCPTestStore) AutoApproveEnableMCPConnectors(ctx context.Context,
 			if a.ResumeState == store.ApprovalResumeArmed {
 				a.ResumeState = store.ApprovalResumeSuperseded
 			}
-			out.Superseded++
+			out.SupersededIDs = append(out.SupersededIDs, a.ID)
 		}
 	}
 	s.nextApproval++
@@ -198,17 +198,16 @@ func (s *enableMCPTestStore) AutoApproveEnableMCPConnectors(ctx context.Context,
 	return out, nil
 }
 
-func (s *enableMCPTestStore) StageEnableMCPConnectorsApproval(_ context.Context, userEmail, convID, toolName, toolCallID, argsJSON string, expiresAt int64, _ bool, buildArgs func(supersededArgsJSON []string) string) (*store.Approval, int64, error) {
+func (s *enableMCPTestStore) StageEnableMCPConnectorsApproval(_ context.Context, userEmail, convID, toolName, toolCallID, argsJSON string, expiresAt int64, _ bool, buildArgs func(supersededArgsJSON []string) string) (*store.Approval, []string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.failCreateAppr {
-		return nil, 0, fmt.Errorf("create approval failed")
+		return nil, nil, fmt.Errorf("create approval failed")
 	}
 	if s.failArmResume {
-		return nil, 0, fmt.Errorf("arm resume failed")
+		return nil, nil, fmt.Errorf("arm resume failed")
 	}
-	var superseded int64
-	var supersededArgs []string
+	var superseded, supersededArgs []string
 	for _, a := range s.approvals {
 		if a.ConversationID == convID && a.ToolName == toolName && a.Status == "pending" {
 			a.Status = "rejected"
@@ -216,7 +215,7 @@ func (s *enableMCPTestStore) StageEnableMCPConnectorsApproval(_ context.Context,
 				a.ResumeState = store.ApprovalResumeSuperseded
 			}
 			supersededArgs = append(supersededArgs, a.ArgsJSON)
-			superseded++
+			superseded = append(superseded, a.ID)
 		}
 	}
 	if buildArgs != nil && len(supersededArgs) > 0 {

@@ -1257,8 +1257,13 @@ result, `agentcore.NotRunRefusal`:
   before the call runs: a notify-mode tool's record, and Autonomous mode's
   receipt (`RecordedSentinel`) from the send, bash, browser,
   connector_studio, chat_patrol or critical-tool gate. Each says the action
-  ran without asking: a `chat.approvals` row resolved approved, a live card,
-  and an entry waiting for the call's result (`notifyRecordedCalls`).
+  is running without asking: a `chat.approvals` row resolved approved, its
+  outcome not recorded yet and its text opening "Running without asking"
+  (`ResolveApprovalAsRunningRecord`), a live card that says so, and an entry
+  waiting for the call's result (`notifyRecordedCalls`). Its result or its
+  refusal settles it; a record still running when the process stopped is
+  settled at the next boot as outcome unknown, never ran
+  (`RecoverStrandedApprovals`).
   Undoing an admission used to hand back only the `send_email` payload held
   in flight, so a call refused after admission left the record saying it
   ran. Now every refusal after admission (the run's end, the tool's argument
@@ -1296,8 +1301,10 @@ result, `agentcore.NotRunRefusal`:
   `handOverRecordResult`, deferred so a panic in the policy's own record
   still settles it once), with the policy's reading of it
   (`classifyActionResult`, the one `recordToolResult` accounts the call
-  by). A failure, including a clean answer whose payload reports one, is
-  marked failed, its record text kept (`SetApprovalRecordFailed`). An
+  by). A success is marked ran (`SetApprovalRecordRan`, the text now
+  opening "Ran without asking", and `tool.action_record_ran` to the live
+  card). A failure, including a clean answer whose payload reports one, is
+  marked failed, the text saying it ran (`SetApprovalRecordFailed`). An
   outcome the policy cannot read as either (a transport failure after the
   request may have gone out, a provider 5xx, a timeout marker, a contained
   panic in the call: `callOutcomeUnknown`) is left unrecorded (`is_err` NULL,

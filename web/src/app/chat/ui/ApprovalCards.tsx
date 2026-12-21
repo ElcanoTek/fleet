@@ -913,6 +913,7 @@ export function ApprovalCard({
     isPreviewOnly
       ? recordTitles(tr("Preview the email"))
       : {
+          running: tr("Sending without asking…"),
           ran: tr("Email sent without asking"),
           failed: tr("Send failed"),
           unknown: tr("Email may have been sent"),
