@@ -243,6 +243,35 @@ describe("ConnectionsPage ?connector= deep link", () => {
   });
 });
 
+// FU-83 (QA #2102): a failed sign-in sends the page back with ?error=<code>,
+// which it showed as it came ("Authorization failed: backend_unreachable").
+// The toast says what happened in words (oauthCallbackError.ts), and the
+// one-shot param is stripped like ?connector=.
+describe("ConnectionsPage OAuth callback ?error=", () => {
+  it("words the code the callback sent", async () => {
+    toasts.length = 0;
+    vi.stubGlobal("fetch", mockFetch());
+    visit("?error=backend_unreachable");
+    await waitFor(() =>
+      expect(toasts).toEqual([
+        "The server couldn’t finish the sign-in. Try signing in again in a moment. If it fails again, tell your administrator.",
+      ]),
+    );
+    await waitFor(() => expect(window.location.search).toBe(""));
+  });
+
+  it("does not show a sentence a link carries in its place", async () => {
+    toasts.length = 0;
+    vi.stubGlobal("fetch", mockFetch());
+    visit("?error=Your%20account%20is%20locked.%20Call%20the%20help%20desk");
+    await waitFor(() =>
+      expect(toasts).toEqual([
+        "The sign-in couldn’t be completed. Try signing in again. If it fails again, tell your administrator.",
+      ]),
+    );
+  });
+});
+
 describe("ConnectionsPage guided api_key add", () => {
   const PAGERDUTY_LIKE = {
     name: "pdlike",

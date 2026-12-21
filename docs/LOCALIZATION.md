@@ -41,6 +41,13 @@ the shared file library, a chat turn refused for its model). So is text the
 server records and a page shows later: an administrator request's result,
 why a recurring task's schedule stopped, and why a hosted connection needs
 its user again (Settings → Connections).
+A redirect that names its outcome with a code (`/login?e=`, and the `?error=`
+a failed connection sign-in sends Settings → Connections back with) carries
+only the code, and the page words it: fleet's own codes and the standard
+OAuth ones each have a sentence, and any other code a vendor sends is shown
+inside a general message. `TestMCPOAuthErrorsWorded` and
+`TestLoginErrorCodesWorded` (`internal/webui`) fail on a code the gateway
+sends that the page does not word.
 System-check diagnostics, cost-forecast notes, the usage and adoption reports'
 notes, the server statistics' host warnings and the connection tests' details
 (Settings → Admin → Providers, and the guardrail test in Features) have a

@@ -249,21 +249,64 @@ func TestMCPOAuthCallback(t *testing.T) {
 	if got := e.chat.last(t); got.Method != "POST" || got.Body != `{"code":"c1","state":"s1"}` {
 		t.Fatalf("%s %q", got.Method, got.Body)
 	}
+	// The provider's own code is passed on as it came (the page words the
+	// standard ones and shows any other inside a general message); its
+	// error_description is not.
 	for target, want := range map[string]string{
-		"/api/oauth/mcp/callback?error=access_denied": "?error=access_denied",
-		"/api/oauth/mcp/callback?code=c1":             "?error=missing_code_or_state",
+		"/api/oauth/mcp/callback?error=access_denied":                                   "?error=access_denied",
+		"/api/oauth/mcp/callback?error=invalid_scope&error_description=Scope+x+refused": "?error=invalid_scope",
+		"/api/oauth/mcp/callback?error=vendor_policy_blocked":                           "?error=vendor_policy_blocked",
+		"/api/oauth/mcp/callback?code=c1":                                               "?error=missing_code_or_state",
 	} {
 		if got := e.do(signedIn(t, req("GET", target, ""))).Header.Get("Location"); got != testOrigin+"/settings/connections"+want {
 			t.Errorf("%s: %q", target, got)
 		}
 	}
-	e.chat.respond = func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(400)
-		_, _ = io.WriteString(w, `{"detail":"state expired"}`)
+}
+
+// When chat-server refuses to finish a sign-in, the page gets one of fleet's
+// codes (mcpOAuthErrors), each of which it words in the interface language,
+// and never chat-server's text: a detail used to go into ?error= as it came
+// ("state expired", or remote_mcp_disabled's English sentence naming two
+// environment variables), and so did any JSON "error" chat-server answered
+// (not_a_member, read_only), which the page showed as bare codes (QA #2102).
+func TestMCPOAuthCallbackRefusalCodes(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status int
+		body   string
+		want   mcpOAuthError
+	}{
+		{"json detail", 400, `{"detail":"state expired"}`, mcpOAuthFailed},
+		{"provider code relayed in detail", 400, `{"error":"authorization_failed","detail":"access_denied"}`, mcpOAuthFailed},
+		{"hosted connections off", 503, `{"error":"remote_mcp_disabled","detail":"remote MCP OAuth is not configured on this server (set FLEET_MCP_OAUTH_ENCRYPTION_KEY and FLEET_PUBLIC_BASE_URL)"}`, mcpOAuthDisabled},
+		{"expired flow", 409, "authorization session expired or already used — start the connection again\n", mcpOAuthFailed},
+		{"failed exchange", 400, "exchange authorization code: token endpoint answered 400\n", mcpOAuthFailed},
+		{"not a member", 403, `{"error":"not_a_member"}`, mcpOAuthFailed},
+		{"viewer", 403, `{"error":"read_only"}`, mcpOAuthFailed},
+		{"server error", 500, "internal server error\n", mcpOAuthFailed},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newTestEnv(t, withOrigin(testOrigin))
+			e.chat.respond = func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(tc.status)
+				_, _ = io.WriteString(w, tc.body)
+			}
+			got := e.do(signedIn(t, req("GET", "/api/oauth/mcp/callback?code=c&state=s", ""))).Header.Get("Location")
+			if want := testOrigin + "/settings/connections?error=" + string(tc.want); got != want {
+				t.Fatalf("Location %q, want %q", got, want)
+			}
+		})
 	}
-	if got := e.do(signedIn(t, req("GET", "/api/oauth/mcp/callback?code=c&state=s", ""))).Header.Get("Location"); got != testOrigin+"/settings/connections?error=state%20expired" {
-		t.Fatalf("%q", got)
-	}
+
+	t.Run("no chat backend", func(t *testing.T) {
+		e := newTestEnv(t, withOrigin(testOrigin))
+		e.g.chat = nil
+		got := e.do(signedIn(t, req("GET", "/api/oauth/mcp/callback?code=c&state=s", ""))).Header.Get("Location")
+		if want := testOrigin + "/settings/connections?error=" + string(mcpOAuthBackendUnreachable); got != want {
+			t.Fatalf("Location %q, want %q", got, want)
+		}
+	})
 }
 
 // The password form's body is capped (64 KiB) before it is parsed, in either

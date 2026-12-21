@@ -247,6 +247,25 @@ admin consent not granted, `90100` a stale sign-in page (start again in a
 private window, or complete the new user's first sign-in at
 myaccount.microsoft.com first).
 
+When a sign-in fails after the vendor's page, the browser comes back to
+**Settings → Connections** with a code in `?error=`, and the toast says what
+happened in the interface language. fleet's own codes:
+`missing_code_or_state` (the vendor sent the browser back with neither a code
+nor an error), `backend_unreachable` (no chat backend behind the web gateway
+to finish the exchange), `remote_mcp_disabled` (hosted connections are not
+configured on this server), and `authorization_failed` (fleet refused to
+finish: the sign-in was started too long ago or already used, the vendor
+refused the code exchange, another account started it, the connection was
+removed meanwhile, the account may not change connections, or the server
+failed). A vendor's own code is passed on as it sent it:
+`access_denied` reads as access not granted, `server_error` and
+`temporarily_unavailable` as the vendor being busy, and `invalid_request`,
+`unauthorized_client`, `unsupported_response_type`, `invalid_scope` and
+`invalid_target` as a problem with the connection's setup, with the code
+named for whoever checks it. Any other code is shown inside a general
+message. The vendor's `error_description` is not shown, and the reason behind
+`authorization_failed` is neither shown nor written to `fleet.log`.
+
 ## Adding a vendor to the directory
 
 The catalog rules are in [`MCP-CATALOG.md`](MCP-CATALOG.md). Before listing a

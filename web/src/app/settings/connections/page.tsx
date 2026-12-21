@@ -40,6 +40,7 @@ import {
   type MS365Config,
 } from "./catalog";
 import { CredentialAccountAdmin } from "./CredentialAccountAdmin";
+import { oauthCallbackErrorMessage } from "./oauthCallbackError";
 import {
   btnClass,
   ClampText,
@@ -340,6 +341,7 @@ function readConnectorAnchor(): string | null {
 // readCallbackBanner derives the one-shot notice/error from the OAuth callback's
 // ?connected / ?error query params. Computed lazily during render (not in an
 // effect) so it doesn't trip react-hooks/set-state-in-effect; guarded for SSR.
+// ?error= is a code, which oauthCallbackErrorMessage words.
 function readCallbackBanner(): { notice: string | null; error: string | null } {
   if (typeof window === "undefined") return { notice: null, error: null };
   const params = new URLSearchParams(window.location.search);
@@ -350,11 +352,9 @@ function readCallbackBanner(): { notice: string | null; error: string | null } {
       error: null,
     };
   }
-  if (params.get("error")) {
-    return {
-      notice: null,
-      error: tr("Authorization failed: {0}", [localizeError(params.get("error") ?? "")]),
-    };
+  const failure = params.get("error");
+  if (failure) {
+    return { notice: null, error: oauthCallbackErrorMessage(failure) };
   }
   return { notice: null, error: null };
 }
