@@ -150,7 +150,8 @@ describe("formatBytes", () => {
   // Portuguese ("1 B usado", "2 B usados"), and its one-form is chosen by the
   // size in bytes. That holds only while each formatter writes a bare 1 for
   // one byte alone: one of any larger unit is written with decimals ("1.0
-  // KB"), which both languages count in the plural (docs/LOCALIZATION.md).
+  // KB"), which Spanish counts in the plural, and so does the Portuguese
+  // catalog, by the European rule it keeps (docs/LOCALIZATION.md).
   it("writes a bare 1 only for one byte, in each byte formatter", () => {
     for (const format of [formatBytes, formatAdminBytes, formatLogBytes]) {
       expect(format(1)).toBe("1 B");

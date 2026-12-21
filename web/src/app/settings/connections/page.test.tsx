@@ -7,6 +7,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import { StrictMode } from "react";
 import ConnectionsPage from "./page";
 import { jsonResponse } from "@/test/fetch";
 
@@ -24,12 +25,15 @@ vi.mock("../useIsAdmin", () => ({
 // The page reports every action outcome as a toast, so capturing them is the
 // only way to assert what the user was actually told.
 const toasts: string[] = [];
+// How long each toast stays, by the same index (undefined: the default).
+const toastDurations: (number | undefined)[] = [];
 // The real useToast returns a STABLE showToast (useCallback), and the page's
 // toast effects list it as a dependency — so the mock must be stable too. A
 // fresh function per render would re-fire those effects on every render and
 // mask exactly the repeat-delivery behaviour these tests check.
-const stableShowToast = (message: string) => {
+const stableShowToast = (message: string, _type?: string, durationMs?: number) => {
   toasts.push(message);
+  toastDurations.push(durationMs);
 };
 const stableToastValue = { showToast: stableShowToast };
 vi.mock("@/app/shared/ui/Toast", async (importOriginal) => ({
@@ -240,6 +244,57 @@ describe("ConnectionsPage ?connector= deep link", () => {
     visit("?connector=nonexistent");
     await screen.findByLabelText("Search connections");
     expect(screen.queryByTestId("dir-form-browserbase")).toBeNull();
+  });
+});
+
+// FU-83 (QA #2102): a failed sign-in sends the page back with ?error=<code>,
+// which it showed as it came ("Authorization failed: backend_unreachable").
+// The toast says what happened in words (connectionCallbackError.ts), and the
+// one-shot param is stripped like ?connector=.
+describe("ConnectionsPage OAuth callback ?error=", () => {
+  it("words the code the callback sent, until it is dismissed", async () => {
+    toasts.length = 0;
+    toastDurations.length = 0;
+    vi.stubGlobal("fetch", mockFetch());
+    visit("?error=backend_unreachable");
+    await waitFor(() =>
+      expect(toasts).toEqual([
+        "The server couldn’t finish the sign-in. Try signing in again in a moment. If it fails again, tell your administrator.",
+      ]),
+    );
+    // The address drops ?error=, so the toast is the only place the message
+    // (which can name a code to pass on) is left: it stays until dismissed.
+    expect(toastDurations).toEqual([0]);
+    await waitFor(() => expect(window.location.search).toBe(""));
+  });
+
+  it("toasts the callback's error once under StrictMode", async () => {
+    // Development StrictMode runs the toast effect twice on mount; a toast
+    // that stays until dismissed would then need dismissing twice.
+    toasts.length = 0;
+    vi.stubGlobal("fetch", mockFetch());
+    window.history.replaceState({}, "", "/settings/connections?error=backend_unreachable");
+    render(
+      <StrictMode>
+        <ConnectionsPage />
+      </StrictMode>,
+    );
+    await waitFor(() => expect(window.location.search).toBe(""));
+    await screen.findByText(/Nothing added yet/);
+    expect(toasts).toEqual([
+      "The server couldn’t finish the sign-in. Try signing in again in a moment. If it fails again, tell your administrator.",
+    ]);
+  });
+
+  it("does not show a sentence a link carries in its place", async () => {
+    toasts.length = 0;
+    vi.stubGlobal("fetch", mockFetch());
+    visit("?error=Your%20account%20is%20locked.%20Call%20the%20help%20desk");
+    await waitFor(() =>
+      expect(toasts).toEqual([
+        "The sign-in couldn’t be completed. Try signing in again. If it fails again, tell your administrator.",
+      ]),
+    );
   });
 });
 
@@ -1503,9 +1558,12 @@ describe("ConnectionsPage with remote MCP not configured", () => {
       }),
     );
     toasts.length = 0;
+    toastDurations.length = 0;
     visit("");
     await waitFor(() => expect(toasts.length).toBe(1));
     expect(screen.getByText(/Nothing added yet/)).toBeInTheDocument();
+    // An error of the page's own goes after 6 s, as it did.
+    expect(toastDurations).toEqual([6000]);
   });
 });
 

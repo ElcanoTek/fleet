@@ -351,9 +351,14 @@ func (g *Gateway) elcanoLoginRedirect(w http.ResponseWriter, r *http.Request, re
 // handleMCPOAuthCallback completes a per-user remote MCP OAuth flow (#443):
 // the provider redirects the browser here, the code+state are POSTed to
 // chat-server, and the user lands back on Settings → Connections with the
-// outcome in the query.
+// outcome in the query: ?connected=<name>, or ?error=<code>. That code is the
+// provider's own when it sent one shaped like a code (access_denied, …; RFC
+// 6749 §4.1.2.1), passed on as it came, and otherwise one of mcpOAuthErrors
+// (mcp_oauth_errors.go). Only a code goes there, never a sentence: not the
+// provider's error_description, not chat-server's text. The page words each
+// code it knows in the interface language and shows any other provider code
+// inside a general message.
 func (g *Gateway) handleMCPOAuthCallback(w http.ResponseWriter, r *http.Request) {
-	settings := func(q string) { temporaryRedirect(w, g.redirectURL(r, "/settings/connections"+q)) }
 	s := g.session(r)
 	if s == nil {
 		temporaryRedirect(w, g.redirectURL(r, "/login"))
@@ -361,12 +366,12 @@ func (g *Gateway) handleMCPOAuthCallback(w http.ResponseWriter, r *http.Request)
 	}
 	q := r.URL.Query()
 	if e := q.Get("error"); e != "" {
-		settings("?error=" + encodeURIComponent(e))
+		g.providerRefusedConnection(w, r, e)
 		return
 	}
 	code, state := q.Get("code"), q.Get("state")
 	if code == "" || state == "" {
-		settings("?error=missing_code_or_state")
+		g.failConnection(w, r, mcpOAuthMissingCodeOrState)
 		return
 	}
 	h, who := http.Header{}, sessionPrincipal(s)
@@ -377,7 +382,7 @@ func (g *Gateway) handleMCPOAuthCallback(w http.ResponseWriter, r *http.Request)
 	}{code, state})
 	status, hdr, resp, ok := g.callCapture(g.chat, call{method: http.MethodPost, target: "/oauth/mcp/callback", header: h, who: who, body: body, contentLength: n})
 	if !ok {
-		settings("?error=backend_unreachable")
+		g.failConnection(w, r, mcpOAuthBackendUnreachable)
 		return
 	}
 	if status == http.StatusUnauthorized && hdr.Get("X-Session-Revoked") == "1" {
@@ -388,18 +393,10 @@ func (g *Gateway) handleMCPOAuthCallback(w http.ResponseWriter, r *http.Request)
 			Name string `json:"name"`
 		}
 		_ = json.Unmarshal(resp, &data)
-		settings("?connected=" + encodeURIComponent(firstNonEmpty(data.Name, "1")))
+		temporaryRedirect(w, g.redirectURL(r, "/settings/connections?connected="+encodeURIComponent(firstNonEmpty(data.Name, "1"))))
 		return
 	}
-	detail := "authorization_failed"
-	var data struct {
-		Detail string `json:"detail"`
-		Error  string `json:"error"`
-	}
-	if json.Unmarshal(resp, &data) == nil {
-		detail = firstNonEmpty(data.Detail, data.Error, detail)
-	}
-	settings("?error=" + encodeURIComponent(detail))
+	g.failConnection(w, r, mcpOAuthRefusal(resp))
 }
 
 // loginClientFor returns the sign-in limiter's key for r, and whether the

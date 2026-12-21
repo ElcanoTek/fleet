@@ -837,6 +837,14 @@ describe("chat settings", () => {
     expect(calls.some((c) => c.url === "/api/admin/chat-requests/req-9")).toBe(true);
   }, 8000);
 
+  it("offers no transfer on a Lockdown chat, and says why", async () => {
+    detailChat = { ...CHAT, lockdown: true };
+    await openChat("settings");
+    expect((await screen.findByTestId("admin-transfer-off")).textContent).toContain("can’t be transferred");
+    expect(screen.queryByTestId("admin-transfer-email")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Transfer" })).toBeNull();
+  });
+
   it("transfers to a new owner with a reason", async () => {
     await openChat("settings");
     const transfer = (await screen.findByRole("button", { name: "Transfer" })) as HTMLButtonElement;

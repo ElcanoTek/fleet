@@ -205,8 +205,9 @@ the binary's own routes and probes (`cmd/fleet`).
   again". The failure itself is logged.
 - **Translation.** Every fixed sentence shown in the web UI is in the
   browser's message catalog (`web/src/app/lib/i18n/backend-messages.json`)
-  with its Spanish and Portuguese translations, so `localizeError` shows it
-  in the reader's language.
+  with its translation in every interface language's catalog (the
+  localization check fails on one that is missing), so `localizeError` shows
+  it in the reader's language.
 
 `TestNoErrorTextInResponses` (`internal/httpapi/error_text_guard_test.go`)
 keeps error text out of these places. It fails when `x.Error()`, or an error

@@ -362,7 +362,6 @@ const makeHarness = (opts: {
     markConvUploadDone: noop,
     getPendingAttachmentsForKey: () => [],
     promoteComposerKey: noop,
-    setMessagesByConv: noop,
     setConversations: noop,
     setActiveConversationId: noop,
     setSelectedPersona: noop,

@@ -32,7 +32,7 @@ type Entry = {
   status: string;
   result_text: string;
   recorded: boolean;
-  flags: { is_err?: boolean; not_run?: boolean; execution_unknown?: boolean };
+  flags: { is_err?: boolean; not_run?: boolean; execution_unknown?: boolean; record_running?: boolean };
 };
 
 // __dirname, not import.meta.url: under the jsdom environment the latter is
@@ -69,9 +69,12 @@ const DECISIONS: Entry[] = [
 
 // What a record's row says became of its call, read from the contract alone
 // (not from approvalRecord.ts, which this pins): not run when the server flags
-// it or declined it, failed or ran by its is_err, and unknown with neither.
+// it or declined it, still running while the server says so (its call has not
+// returned: fleet writes a record before its call runs), failed or ran by its
+// is_err, and unknown with neither.
 function outcomeOf(e: Entry): RecordOutcome {
   if (e.flags.not_run === true || e.status === "rejected") return "not_run";
+  if (e.flags.record_running === true) return "running";
   if (e.flags.is_err === true) return "failed";
   if (e.flags.is_err === false) return "ran";
   return "unknown";
@@ -79,6 +82,7 @@ function outcomeOf(e: Entry): RecordOutcome {
 
 function titles(subject: string): RecordTitles {
   return {
+    running: `${subject} · running without asking`,
     ran: `${subject} · ran without asking`,
     failed: `${subject} · failed`,
     unknown: `${subject} · ran without asking, outcome unknown`,
@@ -95,6 +99,7 @@ type Sample = {
 };
 
 const EMAIL_SEND: RecordTitles = {
+  running: "Sending without asking…",
   ran: "Email sent without asking",
   failed: "Send failed",
   unknown: "Email may have been sent",
@@ -198,7 +203,7 @@ describe("every card reads a record the same way", () => {
   });
 
   it("is read with every outcome a record can end as", () => {
-    expect(new Set(RECORDS.map(outcomeOf))).toEqual(new Set<RecordOutcome>(["ran", "failed", "unknown", "not_run"]));
+    expect(new Set(RECORDS.map(outcomeOf))).toEqual(new Set<RecordOutcome>(["running", "ran", "failed", "unknown", "not_run"]));
   });
 
   for (const s of SAMPLES) {
@@ -214,6 +219,11 @@ describe("every card reads a record the same way", () => {
         expect(card.style.borderColor).toBe(want === "failed" ? "var(--color-danger-border)" : "var(--color-border-strong)");
         // Never a person's decision, and never a success it did not have.
         expect(card.textContent).not.toMatch(/✓|declined|cancelled|dismissed|not recorded|Approved —/i);
+        // A call still running has no outcome yet: the card never says it
+        // ran, sent, failed or is unknown.
+        if (want === "running") {
+          expect(card.textContent).not.toMatch(/ran without asking|sent without asking|failed|outcome unknown|may have been sent/i);
+        }
       });
 
       it.each(DECISIONS.map((e) => [e.name, e] as const))("%s is no record", (_, e) => {
@@ -252,15 +262,27 @@ describe("every card reads a record the same way", () => {
 describe("a record's title, in each language", () => {
   const cases = {
     es: {
-      email: ["Correo enviado sin preguntar", "Error de envío", "Puede que el correo se haya enviado", "Sin enviar"],
-      readable: ["Update 2 deals · ejecutado sin preguntar", "Update 2 deals · fallido", "Update 2 deals · ejecutado sin preguntar, resultado desconocido", "Update 2 deals · no ejecutado"],
+      email: ["Enviando sin preguntar…", "Correo enviado sin preguntar", "Error de envío", "Puede que el correo se haya enviado", "Sin enviar"],
+      readable: [
+        "Update 2 deals · en ejecución sin preguntar",
+        "Update 2 deals · ejecutado sin preguntar",
+        "Update 2 deals · fallido",
+        "Update 2 deals · ejecutado sin preguntar, resultado desconocido",
+        "Update 2 deals · no ejecutado",
+      ],
     },
     pt: {
-      email: ["Email enviado sem perguntar", "Falha no envio", "O email pode ter sido enviado", "Não enviado"],
-      readable: ["Update 2 deals · executado sem perguntar", "Update 2 deals · falhou", "Update 2 deals · executado sem perguntar, resultado desconhecido", "Update 2 deals · não executado"],
+      email: ["Enviando sem perguntar…", "Email enviado sem perguntar", "Falha no envio", "O email pode ter sido enviado", "Não enviado"],
+      readable: [
+        "Update 2 deals · em execução sem perguntar",
+        "Update 2 deals · executado sem perguntar",
+        "Update 2 deals · falhou",
+        "Update 2 deals · executado sem perguntar, resultado desconhecido",
+        "Update 2 deals · não executado",
+      ],
     },
   } as const;
-  const outcomes: readonly RecordOutcome[] = ["ran", "failed", "unknown", "not_run"];
+  const outcomes: readonly RecordOutcome[] = ["running", "ran", "failed", "unknown", "not_run"];
   const entryFor = (o: RecordOutcome) => RECORDS.find((e) => outcomeOf(e) === o) as Entry;
   for (const lang of ["es", "pt"] as const) {
     it(lang, async () => {

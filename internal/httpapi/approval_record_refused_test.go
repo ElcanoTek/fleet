@@ -167,19 +167,22 @@ func stageReceipt(t *testing.T, a *approvalStager, sink *eventSink, callID, inpu
 	return approvalID
 }
 
-// An Autonomous receipt, on the real store: Stage records the call as run
-// without asking, then the call is refused before it runs, or runs and fails,
-// or runs with an outcome that leaves open whether it took effect. The
-// approvals row stops saying the action ran as a success, and so does every
-// reader of it, live and after a reload: a failed outcome, flagged not run
-// when the run's end refused it, or an outcome not recorded, whose text says
-// it is unknown. It stays a record (recorded), since no one decided it.
+// An Autonomous receipt, on the real store: Stage records the call as running
+// without asking (it has not run yet, so a reload reads it as running, not as
+// a success), then the call is refused before it runs, or runs and succeeds,
+// or runs and fails, or runs with an outcome that leaves open whether it took
+// effect. The approvals row says what became of the call, and so does every
+// reader of it, live and after a reload: a success, a failed outcome, flagged
+// not run when the run's end refused it, or an outcome not recorded, whose
+// text says it is unknown. It stays a record (recorded), since no one decided
+// it.
 func TestAnAutonomousReceiptSaysWhatBecameOfItsCall(t *testing.T) {
 	const user = "alice@example.com"
 	const input = `{"plan_id":"p1"}`
 	s := serverFixture(t)
 	seedUsers(t, s, user)
 	ctx := context.Background()
+	const running = "Running without asking: this chat is in Autonomous mode."
 	const record = "Ran without asking: this chat is in Autonomous mode."
 	failed := sql.NullBool{Bool: true, Valid: true}
 	for _, tc := range []struct {
@@ -187,11 +190,16 @@ func TestAnAutonomousReceiptSaysWhatBecameOfItsCall(t *testing.T) {
 		// settle tells the stager what became of the call.
 		settle   func(a *approvalStager, callID string)
 		wantText string
-		// wantErr is the row's is_err: failed, or not valid for an outcome
-		// not recorded.
+		// wantErr is the row's is_err: a success or a failure, or not valid
+		// for an outcome not recorded.
 		wantErr  sql.NullBool
 		runEnded bool
 	}{
+		{name: "it ran and succeeded", callID: "call-ran",
+			settle: func(a *approvalStager, callID string) {
+				a.RecordActionResult("mcp_deals_execute_plan", callID, input, `{"success":true}`, agentcore.ActionSucceeded)
+			},
+			wantText: record, wantErr: sql.NullBool{Valid: true}},
 		{name: "the run ended", callID: "call-stop", runEnded: true,
 			settle: func(a *approvalStager, callID string) {
 				a.RecordActionRefused("mcp_deals_execute_plan", callID, input, agentcore.NotRunRefusal, true)
@@ -219,8 +227,14 @@ func TestAnAutonomousReceiptSaysWhatBecameOfItsCall(t *testing.T) {
 			sink := &eventSink{}
 			a := autonomousStagerOn(turnCtx, t, s, user, sink)
 			approvalID := stageReceipt(t, a, sink, tc.callID, input)
-			if recorded := eventNamed(sink, "tool.action_recorded"); recorded["result_text"] != record {
+			if recorded := eventNamed(sink, "tool.action_recorded"); recorded["result_text"] != running || recorded["record_running"] != true {
 				t.Fatalf("receipt = %v", recorded)
+			}
+			// Before its call returns, the receipt reads as running on a
+			// reload: neither a success nor a failure.
+			if card := reloadedCard(t, s, user, approvalID, a.conversationID); card["recorded"] != true ||
+				card["record_running"] != true || card["result_text"] != running || card["is_err"] != nil || card["execution_unknown"] != nil || card["executing"] != nil {
+				t.Fatalf("running receipt reloads as %v, want a running record", card)
 			}
 			// The turn has ended by the time the record is settled.
 			stop()
@@ -238,31 +252,59 @@ func TestAnAutonomousReceiptSaysWhatBecameOfItsCall(t *testing.T) {
 				t.Fatalf("resolved cards = %v", cards)
 			}
 			card := cards[0]
-			if card["recorded"] != true || card["result_text"] != tc.wantText {
-				t.Fatalf("resolved card = %v, want a record with the row's text", card)
+			if card["recorded"] != true || card["result_text"] != tc.wantText || card["record_running"] != nil {
+				t.Fatalf("resolved card = %v, want a settled record with the row's text", card)
 			}
-			ev := eventNamed(sink, "tool.action_record_settled")
-			if ev == nil || ev["approval_id"] != approvalID {
-				t.Fatalf("live event = %v", ev)
+			event := "tool.action_record_settled"
+			if tc.wantErr.Valid && !tc.wantErr.Bool {
+				event = "tool.action_record_ran"
 			}
-			if text, ok := ev["result_text"]; ok && text != tc.wantText {
-				t.Fatalf("live event result_text = %q, want the row's %q", text, tc.wantText)
+			ev := eventNamed(sink, event)
+			if ev == nil || ev["approval_id"] != approvalID || ev["result_text"] != tc.wantText {
+				t.Fatalf("live event %s = %v, want the row's text %q", event, ev, tc.wantText)
 			}
-			for _, view := range []map[string]any{card, ev} {
-				if !tc.wantErr.Valid {
-					if view["execution_unknown"] != true || view["is_err"] != nil {
-						t.Fatalf("%v: want an unknown outcome, neither a success nor a failure", view)
-					}
-					continue
-				}
-				if view["is_err"] != true || view["execution_unknown"] != nil {
-					t.Fatalf("%v: want a failed outcome", view)
-				}
-				if _, notRun := view["not_run"]; notRun != tc.runEnded {
-					t.Fatalf("%v: not_run present = %v, want %v", view, notRun, tc.runEnded)
-				}
-			}
+			checkSettledReceipt(t, card, ev, tc.wantErr, tc.runEnded)
 		})
+	}
+}
+
+// reloadedCard reads the user's approval approvalID back as a reload shows it.
+func reloadedCard(t *testing.T, s *Server, user, approvalID, convID string) map[string]any {
+	t.Helper()
+	row, err := s.store.GetApproval(context.Background(), user, approvalID)
+	if err != nil || row == nil {
+		t.Fatalf("GetApproval: %v %v", row, err)
+	}
+	return s.formatResolvedApprovalCards([]store.Approval{*row}, convID, false, true)[0]
+}
+
+// checkSettledReceipt checks a settled receipt's reloaded card and live event
+// say what became of its call: a success (wantErr false), a failure (true,
+// not run when the run ended) or an unknown outcome (not valid).
+func checkSettledReceipt(t *testing.T, card, ev map[string]any, wantErr sql.NullBool, runEnded bool) {
+	t.Helper()
+	if wantErr.Valid && !wantErr.Bool {
+		if card["is_err"] != false || card["execution_unknown"] != nil || card["not_run"] != nil {
+			t.Fatalf("%v: want a success", card)
+		}
+		if ev["is_err"] != nil || ev["execution_unknown"] != nil || ev["not_run"] != nil {
+			t.Fatalf("%v: want a success", ev)
+		}
+		return
+	}
+	for _, view := range []map[string]any{card, ev} {
+		if !wantErr.Valid {
+			if view["execution_unknown"] != true || view["is_err"] != nil {
+				t.Fatalf("%v: want an unknown outcome, neither a success nor a failure", view)
+			}
+			continue
+		}
+		if view["is_err"] != true || view["execution_unknown"] != nil {
+			t.Fatalf("%v: want a failed outcome", view)
+		}
+		if _, notRun := view["not_run"]; notRun != runEnded {
+			t.Fatalf("%v: not_run present = %v, want %v", view, notRun, runEnded)
+		}
 	}
 }
 
@@ -288,39 +330,45 @@ func TestARefusalUnderAReusedCallIDRewritesOnlyItsOwnRecord(t *testing.T) {
 	a.RecordActionRefused("mcp_deals_execute_plan", "call_0", in2, agentcore.NotRunRefusal, true)
 	a.RecordActionResult("mcp_deals_execute_plan", "call_0", in1, `{"success":false}`, agentcore.ActionFailed)
 	const record = "Ran without asking: this chat is in Autonomous mode."
+	failed := sql.NullBool{Valid: true, Bool: true}
 	for _, want := range []struct {
 		id, text string
-		isErr    bool
+		isErr    sql.NullBool
 	}{
-		{rowA, record, true},
-		{rowB, record, false},
-		{rowC, store.RefusedRecordText(agentcore.NotRunRefusal), true},
+		{rowA, record, failed},
+		// Its result has not come: still running.
+		{rowB, "Running without asking: this chat is in Autonomous mode.", sql.NullBool{}},
+		{rowC, store.RefusedRecordText(agentcore.NotRunRefusal), failed},
 	} {
 		row, err := s.store.GetApproval(ctx, user, want.id)
 		if err != nil || row == nil {
 			t.Fatalf("GetApproval(%s): %v %v", want.id, row, err)
 		}
-		if row.ResultText != want.text || !row.IsErr.Valid || row.IsErr.Bool != want.isErr {
-			t.Errorf("row %s = %q is_err %+v, want %q is_err %v", want.id, row.ResultText, row.IsErr, want.text, want.isErr)
+		if row.ResultText != want.text || row.IsErr != want.isErr {
+			t.Errorf("row %s = %q is_err %+v, want %q is_err %+v", want.id, row.ResultText, row.IsErr, want.text, want.isErr)
 		}
 	}
 }
 
-// abandonStore is a refusedRecordStore whose approved resolution fails, as it
-// does when the turn ends between creating a record's row and resolving it.
-// It keeps every resolution, and the state of the context each ran on.
+// abandonStore is a refusedRecordStore whose resolution as a running record
+// fails, as it does when the turn ends between creating a record's row and
+// resolving it. It keeps every resolution, and the state of the context each
+// ran on.
 type abandonStore struct {
 	refusedRecordStore
 	resolved       []string
 	resolveCtxErrs []error
 }
 
+func (s *abandonStore) ResolveApprovalAsRunningRecord(ctx context.Context, _, id, result string) error {
+	s.resolved = append(s.resolved, id+" approved "+result)
+	s.resolveCtxErrs = append(s.resolveCtxErrs, ctx.Err())
+	return fmt.Errorf("resolve approval: %w", context.Canceled)
+}
+
 func (s *abandonStore) ResolveApproval(ctx context.Context, _, id, status, result string) error {
 	s.resolved = append(s.resolved, id+" "+status+" "+result)
 	s.resolveCtxErrs = append(s.resolveCtxErrs, ctx.Err())
-	if status == "approved" {
-		return fmt.Errorf("resolve approval: %w", context.Canceled)
-	}
 	return nil
 }
 
@@ -380,23 +428,20 @@ func TestARecordThatCouldNotBeWrittenLeavesNoPendingCard(t *testing.T) {
 	}
 }
 
-// resolveFailStore fails an approved record's resolution on the real store,
-// as the turn's end does when it lands between creating a record's row and
-// resolving it. commit makes the resolution commit before it reports its
-// error, as a write does whose commit the turn's end cancelled while it was
-// answered. stop, when set, ends the turn as the resolution fails.
+// resolveFailStore fails a record's resolution on the real store, as the
+// turn's end does when it lands between creating a record's row and resolving
+// it. commit makes the resolution commit before it reports its error, as a
+// write does whose commit the turn's end cancelled while it was answered.
+// stop, when set, ends the turn as the resolution fails.
 type resolveFailStore struct {
 	chatStore
 	commit bool
 	stop   func()
 }
 
-func (s resolveFailStore) ResolveApproval(ctx context.Context, user, id, status, result string) error {
-	if status != "approved" {
-		return s.chatStore.ResolveApproval(ctx, user, id, status, result)
-	}
+func (s resolveFailStore) ResolveApprovalAsRunningRecord(ctx context.Context, user, id, result string) error {
 	if s.commit {
-		if err := s.chatStore.ResolveApproval(ctx, user, id, status, result); err != nil {
+		if err := s.chatStore.ResolveApprovalAsRunningRecord(ctx, user, id, result); err != nil {
 			return err
 		}
 	}
@@ -470,16 +515,28 @@ func TestRecordsOfOneCallSettleInOrder(t *testing.T) {
 	a := &approvalStager{}
 	first := recordKey{toolCallID: "call-1", tool: "mcp_x_y", rawInput: `{"a":1}`}
 	other := recordKey{toolCallID: "call-1", tool: "mcp_x_y", rawInput: `{"a":2}`}
-	a.trackRecord(first, "ap-1")
-	a.trackRecord(other, "ap-other")
-	a.trackRecord(first, "ap-2")
+	a.trackRecord(first, "ap-1", "Running without asking: 1")
+	a.trackRecord(other, "ap-other", "Running without asking: other")
+	a.trackRecord(first, "ap-2", "Running without asking: 2")
 	for _, want := range []string{"ap-1", "ap-2", ""} {
 		if got := a.takeRecord(first); got != want {
 			t.Fatalf("takeRecord = %q, want %q", got, want)
 		}
 	}
+	if got := a.recordText("ap-2"); got != "Running without asking: 2" || a.recordText("ap-2") != "" {
+		t.Fatalf("recordText(ap-2) = %q, want its text, once", got)
+	}
 	if got := a.takeRecord(other); got != "ap-other" || len(a.recordIDs) != 0 {
 		t.Fatalf("takeRecord(other) = %q, records left %v", got, a.recordIDs)
+	}
+	// A record its own writer settles is forgotten, and only that one.
+	a.trackRecord(first, "ap-3", "x")
+	a.trackRecord(first, "ap-4", "y")
+	if !a.untrackRecord(first, "ap-3") || a.untrackRecord(first, "ap-3") || a.untrackRecord(other, "ap-4") {
+		t.Fatal("untrackRecord forgets the named row of the named call, once")
+	}
+	if got := a.takeRecord(first); got != "ap-4" || a.recordText("ap-3") != "" {
+		t.Fatalf("takeRecord after untrack = %q", got)
 	}
 }
 
@@ -544,5 +601,24 @@ func TestAnAutonomousEmailReceiptIsSettledByTheCallsOwnInput(t *testing.T) {
 				t.Fatalf("receipt not settled: failed=%v unknown=%v refused=%v", st.failed, st.unknown, st.refused)
 			}
 		})
+	}
+}
+
+// Every event a record sends reaches only the person whose turn wrote it: in
+// a Multiplayer chat another viewer never gets it, and its owner gets it
+// without the user_email tag (sanitizeTurnEventForViewer). An event missing
+// from that list would go to every viewer as it was emitted.
+func TestRecordEventsStayWithTheirUser(t *testing.T) {
+	t.Parallel()
+	const owner, mate = "owner@example.com", "mate@example.com"
+	for _, name := range []string{"tool.action_recorded", "tool.action_record_ran", "tool.action_record_card", "tool.action_record_settled"} {
+		data := []byte(`{"approval_id":"ap-1","tool":"mcp_pages_deploy_page","result_text":"Ran without asking: x","user_email":"` + owner + `"}`)
+		if out, ok := sanitizeTurnEventForViewer(name, data, mate, owner); ok {
+			t.Errorf("%s reached another viewer: %s", name, out)
+		}
+		out, ok := sanitizeTurnEventForViewer(name, data, owner, owner)
+		if !ok || strings.Contains(string(out), "user_email") || !strings.Contains(string(out), "ap-1") {
+			t.Errorf("%s to its own user = %s, %v; want it without the tag", name, out, ok)
+		}
 	}
 }

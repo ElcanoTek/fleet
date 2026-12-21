@@ -80,10 +80,6 @@ export function createTurnStreamHarness(opts: {
     markConvUploadDone: noop,
     getPendingAttachmentsForKey: () => [],
     promoteComposerKey: noop,
-    setMessagesByConv: (updater) => {
-      const next = typeof updater === "function" ? updater(store) : updater;
-      for (const [convId, messages] of next) store.set(convId, messages);
-    },
     setConversations: noop,
     setActiveConversationId: noop,
     setSelectedPersona: noop,

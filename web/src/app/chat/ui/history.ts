@@ -469,11 +469,20 @@ export type Approval = {
   status: ApprovalStatus;
   resultText?: string;
   /**
-   * True for a notify-mode record (#1153): the tool already RAN and this card
-   * records that fact (plus the bundle-authored undo hint in resultText) —
-   * it never asked and nothing was approved by a human.
+   * True for a notify-mode record (#1153): the tool runs without asking and
+   * this card records that fact (plus the bundle-authored undo hint in
+   * resultText) — it never asked and nothing was approved by a human.
    */
   recorded?: boolean;
+  /**
+   * True while a record's call has not returned (the server's
+   * `record_running`): the record is written before its call runs, so it
+   * says the call is running, not that it ran, until the call's result
+   * settles it. Its status is "execution_unknown" meanwhile, the outcome not
+   * recorded yet, so a reader that does not know the flag never reads it as
+   * a success.
+   */
+  recordRunning?: boolean;
   /**
    * True when the call this card records was not run: the gates let it through
    * (a notify-mode record, or Autonomous mode's receipt), and then its turn
@@ -586,6 +595,14 @@ export type Approval = {
    * group no longer holds it. Client-side only.
    */
   decisionError?: string;
+  /**
+   * The card as it was before a supersede that named only its tool cancelled
+   * it (an older server's tool.approval_superseded, with no approval_ids).
+   * That cancel is a guess: when the card's own announcement arrives after
+   * it, the supersede came before the card existed, and placeApproval puts
+   * this copy back. Client-side only.
+   */
+  beforeToolSupersede?: Approval;
 };
 
 /** The narrowable list argument of a pending card and its staged values. */
@@ -683,6 +700,8 @@ export type ApprovalOutcomePayload = {
   is_err?: boolean;
   executing?: boolean;
   execution_unknown?: boolean;
+  /** A record whose call has not returned yet (no is_err: not a success). */
+  record_running?: boolean;
   /** The result's outcome card (critical_tool_result_cards); success only. */
   result_card?: unknown;
   /** What a narrowed approval approved (docs/APPROVAL-NARROWING.md). */
@@ -762,6 +781,7 @@ export function hydrateResolvedApproval(p: {
   mcp_account?: string;
   tool_call_id?: string;
   recorded?: boolean;
+  record_running?: boolean;
   not_run?: boolean;
   card?: unknown;
   card_sha256?: unknown;
@@ -797,6 +817,7 @@ export function hydrateResolvedApproval(p: {
     status,
     resultText: p.result_text,
     recorded: p.recorded,
+    recordRunning: (p.recorded === true && p.record_running === true && status === "execution_unknown") || undefined,
     notRun:
       isNotRunResult(status === "failed", p.not_run, p.result_text) ||
       isUnwrittenRecord(status, p.not_run, p.result_text) ||
@@ -1161,6 +1182,13 @@ export type Message = {
   contextPressure?: ContextPressureNotice;
   /** Set when older context was proactively summarized to make room (#209). Informational. */
   contextCompacted?: ContextCompactedNotice;
+  /**
+   * true for the empty reply a reload made to hold cards when the
+   * conversation had no reply yet (attachTranscriptCards). It is not a reply:
+   * once its last card moves to the turn's own reply (placeApproval,
+   * placeMemoryProposal) it goes. Client-side only.
+   */
+  cardHolder?: boolean;
 };
 
 /**

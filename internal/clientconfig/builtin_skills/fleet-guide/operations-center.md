@@ -98,10 +98,12 @@ open from the account menu, beside **Settings**.
 **Español**, **Português**, **Deutsch**, **Français**, **Italiano**,
 **हिन्दी**, **বাংলা**, **Українська**, **中文**, **日本語**, **한국어**,
 **Русский**, **العربية**, **עברית**, **Polski**, **Nederlands**, or **Türkçe**
-(**العربية** and **עברית** use right-to-left layout; these guides are available
-in **English**, **Español**, and **Português**, and fall back to English for the
-other languages). The choice belongs to this browser; before a choice is saved, the first supported
-language from your browser's preference list is used, otherwise English.
+(**العربية** and **עברית** use right-to-left layout). These guides are in
+English only; in any other language each one opens with a note, in that
+language, saying so and suggesting you ask the assistant in **Chat**, which
+looks through the guides and answers in your language. The choice belongs
+to this browser; before a choice is saved, the first supported language
+from your browser's preference list is used, otherwise English.
 Changing it reloads the current page, preserving its path and section, and
 writes `lang` in the URL so the choice also works without browser storage. Your
 task prompts, reports, and other saved content are not translated.

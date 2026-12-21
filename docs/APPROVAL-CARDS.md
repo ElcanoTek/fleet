@@ -53,7 +53,11 @@ describer failure leaves this generic card. See
 A **notify-mode record** (#1153) or an **Autonomous-mode checked plan receipt**
 renders on the same chrome in an informational form: muted border, title
 "... · ran without asking", no buttons, and the persisted record text (plus any
-bundle-authored undo hint or structured `result_card`) as its body. It never
+bundle-authored undo hint or structured `result_card`) as its body. It is
+written as its call starts, so until the call returns its title says
+"... · running without asking" (an email's **Sending without asking…**), with
+no ✓; a record still running when fleet stopped reads "outcome unknown" after
+the restart, never "ran". It never
 masquerades as a past human click. Every other card reads a record the same
 way, from one helper: an Autonomous email to its owner reads **Email sent
 without asking**, and an optional connector turned on without asking reads
@@ -218,13 +222,68 @@ message holding its `tool_call_id`, falling back to the last assistant message
 for rows that predate call-id capture, mock turns, and promote cards. Notify
 records are recognized by their stable `"Ran without asking"` result prefix
 (which `"Ran without asking, outcome unknown"`, a record whose call's outcome
-is unknown, opens with too), or `"Approved without asking"` for a record whose
+is unknown, opens with too), `"Running without asking"` for a record whose
+call has not returned yet, or `"Approved without asking"` for a record whose
 call was refused before it ran, or the exact text `"Not run without asking:
 its record could not be written."` of a record row declined because its
 record could not be written (the approvals table stores no mode column; the
 text is the durable trace of how the row resolved), and carry
 `recorded: true` so the card renders its informational form
 (docs/APPROVAL-RESULT-CARDS.md says what each reads as).
+
+A reload in the middle of a turn reads that turn's cards before its tool
+calls are in the history, so each lands on the message before (the fallback
+above), or, on a conversation's first turn, on an empty reply made to hold
+them. The stream then replays the turn from its first event, announcing the
+same cards again (`tool.approval_required`, `tool.action_recorded`, and a
+memory proposal's `memory.proposed`). The announcement moves the copy already
+on screen to the turn's reply rather than adding a second card, and every
+later event about a card (`tool.action_record_ran`,
+`tool.action_record_settled`, `tool.action_record_card`) updates it wherever
+it is, as does the answer a person gives the card
+(`web/src/app/chat/ui/transcriptCards.ts`). The empty reply made to hold
+cards goes once its last card has moved. Before, the second copy took the
+live updates while the first kept what the reload read: a record still saying
+"running" beside one that said "ran", or a pending card whose twin had been
+answered.
+
+Which copy the card keeps follows from how its row is written. The row is
+written in steps before it is announced: a record is inserted pending, then
+marked running (`RecordAction`, `recordAutonomousAction`), and a staged card
+is inserted before it is armed, grouped, narrowed and given its described
+card (`stage`). A reload between those steps reads a copy that is pending and
+incomplete, and the announcement carries the finished row. So a copy nobody
+has decided (pending, not running) takes the announcement, merged over it so
+what only the copy holds (the call id the reload read, a decision error)
+stays; without that, a record read mid-write stayed an "Approve & run" card
+after its call ran. A decided copy (answered, settled, or running) moves as it
+is: its row was finished when the reload read it, or a person's answer changed
+it, so it is at least as new as the announcement. A memory proposal follows
+the same rule.
+
+Nothing else the replay sends before the announcement can change the copy:
+every event a client acts on about a card names it by id, and none names it
+before its announcement (`tool.approval_card_fallback`, sent just before it,
+is a diagnostic no client acts on). That includes a supersede:
+`tool.approval_superseded` carries `approval_ids`, the cards the server
+rejected, each staged before the card that replaced them, and a client marks
+only those. A server from before `approval_ids` named only the tool (with
+`kept_approval_ids`, the batch the same turn kept), and the web client then
+marks every other pending card of that tool. Replayed, that cancels the card
+the reload read pending for the turn that staged it, so the card keeps its
+copy from before, and its announcement, which comes after the supersede, puts
+that copy back before the rule above applies: a supersede that came before a
+card's announcement came before the card existed. The other clients (`fleet
+acp`, `fleet chat`) build their pending lists from the stream's own
+announcements, which arrive after the supersede, so matching by tool cannot
+cancel a newer card there.
+
+When only part of the conversation is loaded, a settled card whose call is in
+no loaded page is held back for the page that holds it
+(docs/CHAT-HISTORY-WINDOW.md). If the turn's
+replay has put that card on screen by the time its page loads, the copy held
+back is dropped rather than placed beside the live one; a record whose call
+is still running is never held back, like a pending card.
 
 The prefix is a display marker, not proof of how a row resolved. A person's
 approved call stores the tool's own output as its result, so output that

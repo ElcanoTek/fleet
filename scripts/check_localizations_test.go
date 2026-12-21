@@ -283,7 +283,7 @@ func checkLocalizationInventory(t *testing.T, root, filename string, messages ma
 	actual, _ := json.Marshal(got)
 	expected, _ := json.Marshal(want)
 	if string(actual) != string(expected) {
-		t.Fatal("HTTP error localization inventory is stale: run cd web && npm run gen:localizations, then translate new keys in es.json and pt.json")
+		t.Fatal("HTTP error localization inventory is stale: run cd web && npm run gen:localizations, then translate new keys in every catalog (web/src/app/lib/i18n/*.json)")
 	}
 }
 

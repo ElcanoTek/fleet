@@ -279,6 +279,7 @@ func (s *Server) projectConversations(w http.ResponseWriter, r *http.Request, p 
 		writeInternalError(w, r, err)
 		return
 	}
+	s.presentConversations(list)
 	// Previews are display sugar — a failure degrades to titles-only rather
 	// than failing the home.
 	previews, err := s.store.ListProjectConversationPreviews(r.Context(), user, p.ID)
@@ -319,6 +320,7 @@ func (s *Server) projectTeamConversations(w http.ResponseWriter, r *http.Request
 		writeInternalError(w, r, err)
 		return
 	}
+	s.presentConversations(list)
 	// Each row says whether the viewer has branched it ("You branched this",
 	// ADR-0079). The row itself still opens the owner's live chat.
 	ids := make([]string, 0, len(list))

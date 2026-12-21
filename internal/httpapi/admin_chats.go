@@ -246,6 +246,16 @@ func (s *Server) executeAdminRequest(ctx context.Context, st adminChatStore, r s
 	log := adminRequestLogger(ctx, r).With("actor", safe.LogSafe(r.Actor))
 	switch r.Kind {
 	case store.AdminRequestMessage:
+		// A message recorded by `fleet chats send` went through the store
+		// alone, which knows only the chat's own lockdown flag; under
+		// FLEET_LOCKDOWN_ONLY every chat is a Lockdown chat (lockdownApplies
+		// of a false flag is the switch), and a Lockdown chat takes no admin
+		// messages, so the request is settled as failed, not queued, with the
+		// store's own result text for that refusal.
+		if s.lockdownApplies(false) {
+			s.finishAdminRequest(ctx, st, r, store.AdminRequestFailed, adminResult("the chat is archived or Lockdown"), "")
+			return true
+		}
 		row, ok, err := st.QueueAdminMessage(ctx, r.ID)
 		if err != nil {
 			log.Error("admin requests: queue message failed", "err", safe.LogSafe(err.Error()))
@@ -691,6 +701,9 @@ func (s *Server) handleAdminChats(w http.ResponseWriter, r *http.Request) {
 		writeInternalError(w, r, err)
 		return
 	}
+	for i := range chats {
+		chats[i] = s.presentAdminChat(chats[i])
+	}
 	writeJSON(w, r, map[string]any{"chats": chats})
 }
 
@@ -926,7 +939,7 @@ func (s *Server) adminChatDetail(w http.ResponseWriter, r *http.Request, st admi
 		return
 	}
 	writeJSON(w, r, map[string]any{
-		"chat": chat, "patrols": patrols, "queue": qs, "actions": actions,
+		"chat": s.presentAdminChat(chat), "patrols": patrols, "queue": qs, "actions": actions,
 		"pending_cards": cards, "note": note,
 	})
 }
@@ -990,11 +1003,21 @@ func (s *Server) adminChatPatch(w http.ResponseWriter, r *http.Request, st admin
 			// this chat (the next scheduler pass carries it out after that
 			// one), or another server process is carrying it out. The page
 			// follows the request, as for a stop or a transfer.
-			writeJSONStatus(w, r, http.StatusAccepted, map[string]any{"chat": after, "request": got})
+			writeJSONStatus(w, r, http.StatusAccepted, map[string]any{"chat": s.presentAdminChat(after), "request": got})
 			return
 		}
 	}
-	writeJSON(w, r, map[string]any{"chat": after})
+	writeJSON(w, r, map[string]any{"chat": s.presentAdminChat(after)})
+}
+
+// presentAdminChat is chat as the admin pages are sent it: Lockdown is
+// whether the chat runs under Lockdown (lockdownApplies), not the chat's own
+// flag alone, so a chat created before FLEET_LOCKDOWN_ONLY was turned on gets
+// a Lockdown chat's controls (no admin message, no model switch, no
+// transfer).
+func (s *Server) presentAdminChat(chat store.AdminChat) store.AdminChat {
+	chat.Lockdown = s.lockdownApplies(chat.Lockdown)
+	return chat
 }
 
 func (s *Server) adminChatRequest(w http.ResponseWriter, r *http.Request, st adminChatStore, chat store.AdminChat) {
@@ -1013,6 +1036,14 @@ func (s *Server) adminChatRequest(w http.ResponseWriter, r *http.Request, st adm
 	payload := ""
 	switch body.Kind {
 	case store.AdminRequestMessage:
+		// The store refuses a message to a Lockdown chat by the chat's own
+		// flag, which is still false on a chat created before
+		// FLEET_LOCKDOWN_ONLY was turned on; the server-wide switch makes
+		// that chat a Lockdown chat all the same.
+		if s.lockdownApplies(chat.Lockdown) {
+			adminChatError(w, r, store.ErrAdminChatNoMessages)
+			return
+		}
 		payload = body.Message
 	case store.AdminRequestTransfer:
 		payload = body.ToEmail

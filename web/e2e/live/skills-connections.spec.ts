@@ -132,6 +132,7 @@ test("sharing: grantee sees a shared connection surface", async ({ page, login }
   // now lists the person's chats, and a chat shared with the team describes
   // itself with words that begin the same way.
   await expect(page.locator("main").getByText("Shared with you")).toHaveCount(0);
-  await expect(page.getByText(/Authorization failed/)).toHaveCount(0);
+  // No error toast, whatever its words (a failed sign-in's now says why).
+  await expect(page.locator(".toast--error")).toHaveCount(0);
   void creds; // fixture import kept for parity with sibling specs
 });

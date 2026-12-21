@@ -1,9 +1,10 @@
 # Interface languages
 
-Fleet supports 18 interface languages: English (`en`), Spanish (`es`), Portuguese (`pt`), German (`de`), French (`fr`), Italian (`it`), Hindi (`hi`), Bengali (`bn`), Ukrainian (`uk`), Simplified Chinese (`zh`), Japanese (`ja`), Korean (`ko`), Russian (`ru`), Arabic (`ar`, RTL), Hebrew (`he`, RTL; legacy tag `iw` normalizes to `he`), Polish (`pl`), Dutch (`nl`), and Turkish (`tr`). Choose **Language** on the
+Fleet supports 18 interface languages: English (`en`), Spanish (`es`), Brazilian Portuguese (`pt`), German (`de`), French (`fr`), Italian (`it`), Hindi (`hi`), Bengali (`bn`), Ukrainian (`uk`), Simplified Chinese (`zh`), Japanese (`ja`), Korean (`ko`), Russian (`ru`), Arabic (`ar`, RTL), Hebrew (`he`, RTL; legacy tag `iw` normalizes to `he`), Polish (`pl`), Dutch (`nl`), and Turkish (`tr`). Choose **Language** on the
 sign-in screen or in **Settings → General**. The choice reloads the current
-page, retaining its path, query parameters and fragment so every menu, cached
-label and guide uses the same language. Finish or save an open draft first.
+page, retaining its path, query parameters and fragment so every menu and
+cached label, and the guides' localized chrome and note, use the same
+language. Finish or save an open draft first.
 
 The browser resolves `?lang=en|es|pt|de|fr|it|hi|bn|uk|zh|ja|ko|ru|ar|he|pl|nl|tr`, then `localStorage["elcano.language"]`,
 then the host-only `elcano_language` cookie, then walks its full preferred
@@ -41,6 +42,24 @@ the shared file library, a chat turn refused for its model). So is text the
 server records and a page shows later: an administrator request's result,
 why a recurring task's schedule stopped, and why a hosted connection needs
 its user again (Settings → Connections).
+A redirect that names its outcome with a code (`/login?e=`, and the `?error=`
+a failed connection sign-in sends Settings → Connections back with) carries
+only the code, and the page words it: fleet's own codes and the standard
+OAuth ones each have a sentence, and any other code a vendor sends (a
+letter, then letters, digits and underscores, up to 64 characters) is shown
+inside a general message; the gateway passes a value of another shape on as
+`authorization_failed`. It writes that `?error=` in one function, with only
+the codes `mcpOAuthErrors` lists (any other as `authorization_failed`) or a
+vendor's code-shaped one. `TestMCPOAuthErrorsWorded` (`internal/webui`)
+fails on a string literal holding `?error=` anywhere else in the package,
+on an `mcpOAuthError` that list does not hold, and on a listed code
+Settings → Connections does not word. `TestLoginErrorCodesWorded` reads the
+codes in the package's `/login?e=` string literals and in its calls to the
+sign-in handlers' `back` and `fail`, and fails on one the sign-in page does
+not word, on such a call with anything but a literal, and on a `/login?`
+literal joined to a value or formatted outside those two. Both read string
+literals: a URL built another way (`url.Values`, a value from elsewhere) is
+not checked.
 System-check diagnostics, cost-forecast notes, the usage and adoption reports'
 notes, the server statistics' host warnings and the connection tests' details
 (Settings → Admin → Providers, and the guardrail test in Features) have a
@@ -207,13 +226,18 @@ attachment"`); the other-form is for every other count, 0 and 1.5 included.
 Both are string literals at the call, both take the same values, and `{0}`
 is n when none are given (a count shown formatted is passed formatted).
 `richCount` (`lib/i18n/rich`) does the same for a message whose values are
-elements. Their `n === 1` is written once, in `countForm`: English, Spanish
-and European Portuguese put exactly 1 in the singular, so two forms are
-enough. A language that puts other counts there (French 0 and 1.5, Russian
-21) or has more forms would choose in `countForm` with `Intl.PluralRules`,
-and its one-forms would show `{0}` rather than a written 1;
-`Intl.PluralRules("pt")` follows Brazilian Portuguese, where 0 is singular,
-while the catalogs are European Portuguese.
+elements. Their `n === 1` is written once, in `countForm`: English and
+Spanish put exactly 1 in the singular, so two forms are enough. A language
+that puts other counts there (French 0 and 1.5, Russian 21) or has more
+forms would choose in `countForm` with `Intl.PluralRules`, and its one-forms
+would show `{0}` rather than a written 1. Such languages ship today: the
+French, Russian, Ukrainian, Polish, Arabic and Hebrew catalogs go through
+the two-form rule, which is wrong for them ("2 результатов", "2 wyników";
+an open issue from QA #2102, FU-87). Brazilian Portuguese, the Portuguese
+catalog's language, is one of them too: `Intl.PluralRules("pt")` puts 0
+and 1.5 in the singular. `countForm` does not follow it: for Portuguese it
+keeps European Portuguese's rule, exactly 1
+([Portuguese](#portuguese-a-brazilian-catalog-with-three-european-rules)).
 
 A count's label ("2 chats") is
 `tCount(n, "{0} chat", "{0} chats", [formatNumber(n)])`: put it alone or
@@ -296,10 +320,13 @@ Which amount is 1 follows how it is written, not its value. Spanish (RAE,
 *Ortografía*, "escritura con cifras") and European Portuguese
 (Ciberdúvidas, "1,5 milhões") put a noun or a participle after a number
 written with decimals in the plural ("1,5 millones", "1,0 KB usados");
-only a bare 1 takes the singular. Brazilian Portuguese agrees with the
-integer part ("1,5 milhão"), which the catalogs, European Portuguese, do
-not follow. So an amount's one-form is chosen by the amount in its smallest
-unit, `tCount(bytes, "1 B used", "{0} used", [formatBytes(bytes)])`:
+only a bare 1 takes the singular. Brazilian Portuguese, the Portuguese
+catalog's language, agrees with the integer part ("1,5 milhão"), as
+`Intl.PluralRules("pt")` does; the one-forms keep the European rule for
+Portuguese too, so a Portuguese page reads "1,0 KB utilizados"
+([Portuguese](#portuguese-a-brazilian-catalog-with-three-european-rules)).
+So an amount's one-form is chosen by the amount in its smallest unit,
+`tCount(bytes, "1 B used", "{0} used", [formatBytes(bytes)])`:
 `formatBytes` (`chat/ui/formatters.ts`, `settings/admin/lib.ts`,
 `orchestrator/logTimeline.ts`) writes every unit above a byte with
 decimals below 10 ("1.0 KB", "1.00 GB"), so a bare 1 is one byte and
@@ -363,9 +390,12 @@ caught, so write those as whole messages too and pin them with a test in
 each language.
 
 Quote marks belong to the language. English quotes a title, a name or a
-search with “ ” (“Q3”); Spanish and European Portuguese write « » («Q3»),
-the first choice of the Real Academia Española and the norm in Portugal,
-with “ ” only for a quote inside one («la plantilla “Q3”»). A message that
+search with “ ” (“Q3”); Spanish writes « » («Q3»), the first choice of the
+Real Academia Española, with “ ” only for a quote inside one («la plantilla
+“Q3”»). The Portuguese catalog writes « » too, which is the norm in
+Portugal; Brazilian Portuguese, the catalog's language, quotes with “ ”
+([Portuguese](#portuguese-a-brazilian-catalog-with-three-european-rules)).
+A message that
 quotes a value writes the quotes in the message, so each translation writes
 its own: `t("Share “{0}”", [title])`, translated `"Compartir «{0}»"`;
 with `rich`, the quotes stay in the message and the element holds the value
@@ -378,14 +408,9 @@ message is `"“{0}”"`, translated `"«{0}»"`. So does one quoted name that
 fills many messages, some of them shared with uses that do not quote it:
 the dialog that moves, archives or deletes a chat fills twelve messages
 with the chat's title, and its `"Delete {0}?"` is also the heading of the
-project dialogs, which name a project unquoted. The catalogs are European
-Portuguese today. Brazilian Portuguese quotes with “ ”, so if the catalogs
-move to pt-BR (an open choice from QA #2102), every Portuguese entry that
-writes « » changes to “ ”, and the check's « » rule
-(`curlyOutsideGuillemets` in `tools/check-localizations.cjs`) applies to
-Spanish alone. Quote marks glued around a value in code
-(`` `“${title}”` ``, `“{title}”` or `&quot;{title}&quot;` in JSX, `"“" +
-title`) reached Spanish and Portuguese pages as English quotes (QA #2102),
+project dialogs, which name a project unquoted. Quote marks glued around a
+value in code (`` `“${title}”` ``, `“{title}”` or `&quot;{title}&quot;` in
+JSX, `"“" + title`) reached Spanish and Portuguese pages as English quotes (QA #2102),
 and so did a translation that kept them. The check fails on a translation
 that quotes with “ ” or ‘ ’ outside « », on one that wraps a placeholder in
 straight quotes (`"{0}"`, `'{0}'`), and on quote marks glued around a value
@@ -579,6 +604,55 @@ starts with a value counts only when that value is one token (a setting key)
 or a known message itself, so a library's text that ends like a Fleet
 message is not half-translated; the server-display inventory never
 translates captures.
+
+## Portuguese: a Brazilian catalog with three European rules
+
+The Portuguese catalog (`pt.json`) has been Brazilian Portuguese (pt-BR)
+since #2463, and `formatNumber`, `formatDate` and `formatList` format for
+`"pt"`, which `Intl` reads as Brazilian Portuguese ("20.000"). Every
+Portuguese tag (`pt-BR`, `pt-PT`, `pt-AO`, …) selects that catalog, and its
+pages declare `lang="pt"`. Three rules in the code still follow European
+Portuguese (pt-PT), which the catalog mostly followed before #2463. Moving
+any of them to Brazilian usage is an open choice from QA #2102, and each is
+work of its own in the code, the check, the catalogs and their tests:
+
+- **Which count is singular.** `countForm` (`lib/i18n`) gives the one-form
+  to exactly 1, as `Intl.PluralRules("pt-PT")` does.
+  `Intl.PluralRules("pt")` and `Intl.PluralRules("pt-BR")` say "one" for
+  every number whose integer part is 0 or 1: 0, 0.5, 1.5, and 1 written
+  with decimals. So a Portuguese page reads "0 resultados" and "1,5
+  resultados". Following pt-BR needs a `countForm` that chooses by the
+  interface language's plural rules, the same work the French, Russian and
+  other catalogs above need (FU-87), so it waits on that. Then every
+  one-form that writes 1 (about 170 of them, such as "1 result") would show
+  `{0}` instead, and since the check refuses a translation whose
+  placeholders differ from its message's, each changes in the source and in
+  all 17 catalogs.
+- **An amount written with decimals.** This does not follow from the count
+  rule. An amount's form is chosen by its smallest unit
+  (`tCount(bytes, "1 B used", "{0} used", …)`): 1024 bytes are "other"
+  under any rule and read "1,0 KB utilizados". Credits, costs and
+  percentage points, always written with decimals ("1,00 créditos"), take
+  the plural form under a never-one comment (`credits.ts`, `modelCost.ts`,
+  `usageBars.ts`, `analytics/page.tsx`). Brazilian Portuguese agrees with
+  the integer part ("1,5 milhão", "1,0 KB utilizado"). Following it means
+  choosing those forms by the number as shown instead of the smallest
+  unit, and giving each never-one site a one-form.
+- **Quote marks.** 150 Portuguese entries quote with « », `quoted()`'s
+  `"«{0}»"` among them, and the check requires « » for Portuguese as it does
+  for Spanish (`curlyOutsideGuillemets`, for each language in
+  `ROMANCE_LANGUAGES`, in `tools/check-localizations.cjs`). #2463 kept
+  them because that check and `quotes.test.tsx` required them. Brazilian
+  Portuguese quotes with “ ” (‘ ’ inside). To move, those entries change to
+  “ ”, and the « » rule needs a language set of its own:
+  `ROMANCE_LANGUAGES` also chooses the catalogs the noun-gender (`NOUNS`)
+  and amount checks read, which Portuguese stays in. The tests that read
+  « » on Portuguese pages (`quotes.test.tsx`, `search.spec.ts`, …) change
+  too.
+
+`tCount.test.tsx` pins the first rule against `Intl.PluralRules`, so a
+change to `countForm` or to the platform's Portuguese plural rules fails
+there until this section is updated.
 
 ## Three-tier localization policy
 

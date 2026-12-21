@@ -274,6 +274,11 @@ func (s *Server) handleConversationGet(w http.ResponseWriter, r *http.Request, u
 	}
 	autonomousAccepted := s.hasAcceptedAutonomous(r.Context(), user)
 	conv = s.sanitizeConversationForViewer(r.Context(), user, isOwner, autonomousAccepted, conv)
+	if lockdown := s.lockdownApplies(conv.Lockdown); lockdown != conv.Lockdown {
+		presented := *conv // conv may be the caller's; the response gets a copy
+		presented.Lockdown = lockdown
+		conv = &presented
+	}
 	var uiAutoSubmits []store.UIAutoSubmit
 	if isAutonomousConv {
 		var err error

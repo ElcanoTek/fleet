@@ -124,6 +124,7 @@ func (s *Server) handleListConversations(w http.ResponseWriter, r *http.Request,
 			writeInternalError(w, r, err)
 			return
 		}
+		s.presentConversations(list)
 		writeJSON(w, r, map[string]any{"conversations": list})
 		return
 	}
@@ -136,6 +137,7 @@ func (s *Server) handleListConversations(w http.ResponseWriter, r *http.Request,
 			writeInternalError(w, r, err)
 			return
 		}
+		s.presentConversations(list)
 		writeJSON(w, r, map[string]any{"conversations": list})
 		return
 	}
@@ -147,6 +149,7 @@ func (s *Server) handleListConversations(w http.ResponseWriter, r *http.Request,
 		writeInternalError(w, r, err)
 		return
 	}
+	s.presentConversations(list)
 	autonomousAccepted := s.hasAcceptedAutonomous(r.Context(), user)
 	for i := range list {
 		if len(list[i].OptionalMCPServersEnabled) > 0 {
@@ -158,6 +161,17 @@ func (s *Server) handleListConversations(w http.ResponseWriter, r *http.Request,
 		}
 	}
 	writeJSON(w, r, map[string]any{"conversations": list})
+}
+
+// presentConversations sets each chat's Lockdown to whether it runs under
+// Lockdown (lockdownApplies), not its own flag alone, before a response
+// describes it: the browser offers a chat's controls (share, transfer, patrol
+// target, model picker) by that field, and a chat created before
+// FLEET_LOCKDOWN_ONLY was turned on is a Lockdown chat all the same.
+func (s *Server) presentConversations(list []store.Conversation) {
+	for i := range list {
+		list[i].Lockdown = s.lockdownApplies(list[i].Lockdown)
+	}
 }
 
 // labelFilter is the ?label= filter of the chat list and of the all_matching

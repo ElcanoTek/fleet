@@ -78,6 +78,19 @@ view and pinned notes are [ADR-0117](adr/0117-helping-a-chats-people.md)). Opera
     Manual approvals whatever the chat's mode, with the administrator
     recorded on the entry (`admin_email`), kind `admin_message`. The owner
     sees the turn's full work, as for their own turns.
+  - A Lockdown chat takes no admin messages, and can't be transferred.
+    Under `FLEET_LOCKDOWN_ONLY` that is every chat, including one created
+    before the switch was turned on, whose own `lockdown` column is still
+    false: the browser path refuses such a message (400), and the server
+    settles one the CLI recorded as failed instead of queueing it, since the
+    CLI writes through the store, which reads only the column. Every chat the
+    admin pages and the chat lists are sent reports `lockdown` as the server
+    applies it, so the pages offer a Lockdown chat's controls: no message
+    box and no transfer form, and in the owner's share dialog a chat already
+    in Multiplayer mode keeps only Turn off and Remove. The CLI does not read
+    the server's configuration, so `fleet chats list` and `show` print the
+    stored column, and `fleet chats send` without `--wait` records the
+    request and exits 0; the server then settles it as failed.
   - The clamp follows the administrator's work, not the one turn. A card the
     message stages records the administrator (`approvals.admin_email`,
     migration 0217), so when the owner settles it (or it times out, or an
@@ -141,7 +154,7 @@ view and pinned notes are [ADR-0117](adr/0117-helping-a-chats-people.md)). Opera
   `chat.admin_actions` with its actor and surface, and is announced in the
   chat.
 - **In the chat.** An admin message renders as *Message from an administrator ·
-  email*, never as the owner's bubble. The chat guide (en/es/pt) explains it.
+  email*, never as the owner's bubble. The chat guide explains it.
 
 ### Patrols: `fleet patrol` (and the patrol panels on the Chats page)
 

@@ -232,7 +232,6 @@ const makeTab = (server: Server, election: RecoveryElection): Tab => {
     markConvUploadDone: noop,
     getPendingAttachmentsForKey: () => [],
     promoteComposerKey: noop,
-    setMessagesByConv: noop,
     setConversations: noop,
     setActiveConversationId: noop,
     setSelectedPersona: noop,

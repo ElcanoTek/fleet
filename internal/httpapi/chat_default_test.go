@@ -632,7 +632,7 @@ func (s *fakeChatStore) AutoApproveEnableMCPConnectors(_ context.Context, req st
 		ResumeClaimed: claimed,
 	}, nil
 }
-func (s *fakeChatStore) StageEnableMCPConnectorsApproval(_ context.Context, userEmail, convID, toolName, toolCallID, argsJSON string, expiresAt int64, _ bool, _ func(supersededArgsJSON []string) string) (*store.Approval, int64, error) {
+func (s *fakeChatStore) StageEnableMCPConnectorsApproval(_ context.Context, userEmail, convID, toolName, toolCallID, argsJSON string, expiresAt int64, _ bool, _ func(supersededArgsJSON []string) string) (*store.Approval, []string, error) {
 	return &store.Approval{
 		ID:             "appr-staged",
 		ConversationID: convID,
@@ -643,7 +643,7 @@ func (s *fakeChatStore) StageEnableMCPConnectorsApproval(_ context.Context, user
 		Status:         "pending",
 		ExpiresAt:      expiresAt,
 		ResumeState:    store.ApprovalResumeArmed,
-	}, 0, nil
+	}, nil, nil
 }
 func (s *fakeChatStore) SetAutoApprove(_ context.Context, _, convID string, enabled bool) error {
 	s.mu.Lock()

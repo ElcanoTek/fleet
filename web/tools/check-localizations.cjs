@@ -98,13 +98,13 @@ const NOUNS = {
   conversation: { es: "f", pt: "f" }, // conversación, conversa
   conversations: { es: "f.pl", pt: "f.pl" }, // (the sidebar's list)
   panel: { es: "m", pt: "m" }, // panel, painel (a dashboard card)
-  file: { es: "m", pt: "m" }, // archivo, ficheiro
+  file: { es: "m", pt: "m" }, // archivo, arquivo
   attachment: { es: "m", pt: "m" }, // adjunto, anexo
   check: { es: "f", pt: "f" }, // comprobación, verificação
   budget: { es: "m", pt: "m" }, // presupuesto, orçamento
-  log: { es: "m", pt: "m" }, // registro, registo
+  log: { es: "m", pt: "m" }, // registro
   limit: { es: "m", pt: "m" }, // límite, limite
-  user: { es: "m", pt: "m" }, // usuario, utilizador
+  user: { es: "m", pt: "m" }, // usuario, usuário
   duration: { es: "f", pt: "f" }, // duración, duração
   access: { es: "m", pt: "m" }, // acceso, acesso
   value: { es: "m", pt: "m" }, // valor (a setting's)
@@ -119,7 +119,7 @@ const NOUNS = {
   tags: { es: "f.pl", pt: "f.pl" }, // etiquetas
   types: { es: "m.pl", pt: "m.pl" }, // tipos
   call: { es: "f", pt: "f" }, // llamada, chamada (a tool call's chip)
-  record: { es: "m", pt: "m" }, // registro, registo (of an approved action's result card)
+  record: { es: "m", pt: "m" }, // registro (of an approved action's result card)
 };
 // Words that come before the word that agrees ("en pausa", "no compartida",
 // "sempre ativo"), and nouns of a state phrase that agree with nothing.
@@ -170,7 +170,7 @@ for (const source of keys) {
 }
 for (const source of keys) {
   const pairs = source.includes(NOUN_CONTEXT) ? null : nounPairs.get(bareWord(source));
-  if (pairs) failures.push(`${JSON.stringify(source)} is a word the catalogs translate per noun (${pairs.map((p) => JSON.stringify(p)).join(", ")}); give its uses a noun and remove its entry without one from es.json and pt.json`);
+  if (pairs) failures.push(`${JSON.stringify(source)} is a word the catalogs translate per noun (${pairs.map((p) => JSON.stringify(p)).join(", ")}); give its uses a noun and remove its entry without one from every catalog`);
 }
 // A count picks its whole message, in Go as in the browser, so no message
 // and no translation hedges a plural: "task(s)", "tarea(s)",
@@ -178,9 +178,9 @@ for (const source of keys) {
 // vez/veces", "vez/vezes"). "http(s)" and "http/https" are schemes, and
 // "GB/GBs" an abbreviation, not a count. Checked here: the server's
 // messages (backend-messages.json, server-display-messages.json, generated
-// from the Go handlers), and every entry of es.json and pt.json, its
-// English and its translations, whether the browser, the server or a
-// bundle uses it (hedgedEntries, after the file loop). Each message the
+// from the Go handlers), and every entry of the catalogs, its English and
+// its translations, whether the browser, the server or a bundle uses it
+// (hedgedEntries, after the file loop). Each message the
 // browser's t() calls use is checked where it is used (the literal loop,
 // below). The Go side has its own check of every string literal
 // (scripts/check_hedged_plurals_test.go).
@@ -231,7 +231,7 @@ for (const file of ["backend-messages.json", "server-display-messages.json"]) {
 function hedgedEntries() {
   for (const source of keys) {
     if (!reportedHedges.has(source) && hedgesPlural(englishText(source))) {
-      failures.push(`es.json, pt.json: ${JSON.stringify(source)} hedges a plural; write the message once for 1 and once for more where it is made, and remove this entry if nothing uses it`);
+      failures.push(`lib/i18n/*.json: ${JSON.stringify(source)} hedges a plural; write the message once for 1 and once for more where it is made, and remove this entry from every catalog if nothing uses it`);
     }
     for (const [language, catalog] of catalogs) {
       if (typeof catalog[source] === "string" && hedgesPlural(catalog[source])) {
@@ -240,8 +240,12 @@ function hedgedEntries() {
     }
   }
 }
-// Quote marks belong to the language: English writes “Q3”, Spanish and
-// European Portuguese «Q3», with “ ” only inside « » (and ‘ ’ inside those).
+// Quote marks belong to the language: English writes “Q3”, Spanish «Q3»,
+// with “ ” only inside « » (and ‘ ’ inside those). The Portuguese catalog
+// keeps that rule, the European usage, though it has been Brazilian
+// Portuguese since #2463, which quotes “Q3”: moving it to “ ” is an open
+// choice that would take "pt" out of this rule (docs/LOCALIZATION.md,
+// "Portuguese").
 // Titles, names and queries once reached Spanish and Portuguese pages in
 // English quotes from three places: a translation that kept them, a value
 // quoted in code (`“${title}”`) and English quotes in JSX text around a
@@ -296,12 +300,12 @@ function quoteEntries() {
       if (ROMANCE_LANGUAGES.has(language)) {
         const curly = curlyOutsideGuillemets(value);
         if (curly) {
-          failures.push(`${language}: ${JSON.stringify(source)} quotes with ${curly === "‘" ? "‘ ’" : "“ ”"} in ${JSON.stringify(value)}; Spanish and European Portuguese quote with « », and “ ” only inside « »`);
+          failures.push(`${language}: ${JSON.stringify(source)} quotes with ${curly === "‘" ? "‘ ’" : "“ ”"} in ${JSON.stringify(value)}; the Spanish and Portuguese catalogs quote with « », and “ ” only inside « » (docs/LOCALIZATION.md)`);
         }
       }
       const straight = PLACEHOLDER_IN_STRAIGHT_QUOTES.exec(value);
       if (straight && !literalQuoted.has(source)) {
-        failures.push(`${language}: ${JSON.stringify(source)} wraps a value in straight quotes (${straight[0]}) in ${JSON.stringify(value)}; quote a name or a value a person reads with « », or mark a machine value the message quotes with // literal-quote: <reason> at its t() call`);
+        failures.push(`${language}: ${JSON.stringify(source)} wraps a value in straight quotes (${straight[0]}) in ${JSON.stringify(value)}; quote a name or a value a person reads with ${ROMANCE_LANGUAGES.has(language) ? "« »" : "the language's own quote marks"}, or mark a machine value the message quotes with // literal-quote: <reason> at its t() call`);
       }
     }
   }

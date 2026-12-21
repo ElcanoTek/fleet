@@ -21,7 +21,10 @@ The transfer is direct. There is no offer for the new owner to accept.
 
 The new owner must have an enabled account that is not a read-only viewer.
 They can be on any team, or none. An archived chat or a Lockdown chat is
-refused (409), and the menu does not offer the item on one; a target that
+refused (409), and the menu does not offer the item on one. Under
+`FLEET_LOCKDOWN_ONLY` every chat is a Lockdown chat, including one created
+before the switch whose own flag is still false, so a transfer is refused
+before it touches the workspace; a target that
 cannot take the chat is refused (400) with one message whatever the reason.
 A chat that is not idle is refused (409) until it is: a turn running in it,
 or a turn or approval that still holds its workspace. A participant's turn has

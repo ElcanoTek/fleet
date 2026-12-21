@@ -101,6 +101,7 @@ import { formatBytes } from "./formatters";
 import { requestFollowBottom } from "./stickToBottom";
 import { joinTextSegments } from "./textSegments";
 import { foldNarration, settleDone, settleDoneMessages, settleNarration } from "./turnNarration";
+import { patchApproval, placeApproval, placeMemoryProposal, supersedeApprovals } from "./transcriptCards";
 import type { ConversationSummary, MCPServerInfo } from "./chat-experience";
 import type { PerConvComposerState } from "./usePerConvComposerState";
 import type { TurnStreamState } from "./useTurnStreamState";
@@ -581,7 +582,6 @@ export interface TurnStreamDeps {
   getPendingAttachmentsForKey: PerConvComposerState["getPendingAttachmentsForKey"];
   promoteComposerKey: PerConvComposerState["promoteComposerKey"];
   // Component state setters.
-  setMessagesByConv: Dispatch<SetStateAction<Map<string, Message[]>>>;
   setConversations: Dispatch<SetStateAction<ConversationSummary[]>>;
   setActiveConversationId: Dispatch<SetStateAction<string | null>>;
   setSelectedPersona: Dispatch<SetStateAction<string>>;
@@ -774,7 +774,6 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
     markConvUploadDone,
     getPendingAttachmentsForKey,
     promoteComposerKey,
-    setMessagesByConv,
     setConversations,
     setActiveConversationId,
     setSelectedPersona,
@@ -2759,36 +2758,39 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
       const isSendApproval =
         p.tool === "send_email" || p.tool.endsWith("_send_email");
       if (isSendApproval) pendingApprovalScrollRef.current = p.approval_id;
-      patchAssistantMessage(ctx.target, ctx.assistantId, (m) => ({
-        ...m,
-        approvals: [
-          ...(m.approvals ?? []),
-          {
-            id: p.approval_id,
-            tool: p.tool,
-            summary: p.summary,
-            status: "pending",
-            expiresAt: p.expires_at,
-            mcpServer: p.mcp_server,
-            mcpAccount: p.mcp_account,
-            noSessionApproval: p.no_session_approval === true || undefined,
-            resumeAfterApproval: p.resume_after_approval === true || undefined,
-            card: parseApprovalCardData(p.card),
-            cardSha256: parseApprovalCardSha256(p.card_sha256),
-            groupId: p.group_id || undefined,
-            progressUpdates: p.progress_updates === true || undefined,
-            narrowable: parseApprovalNarrowable(p.narrowable),
-            stoppable: p.stoppable === true || undefined,
-            privateOption: p.private_option === true || undefined,
-          },
-        ],
-      }));
+      // One card per approval: a reload mid-turn already put this one on
+      // the message before, and the replay moves it here (placeApproval).
+      setConvMessages(ctx.target, (curr) =>
+        placeApproval(curr, ctx.assistantId, {
+          id: p.approval_id,
+          tool: p.tool,
+          summary: p.summary,
+          status: "pending",
+          expiresAt: p.expires_at,
+          mcpServer: p.mcp_server,
+          mcpAccount: p.mcp_account,
+          noSessionApproval: p.no_session_approval === true || undefined,
+          resumeAfterApproval: p.resume_after_approval === true || undefined,
+          card: parseApprovalCardData(p.card),
+          cardSha256: parseApprovalCardSha256(p.card_sha256),
+          groupId: p.group_id || undefined,
+          progressUpdates: p.progress_updates === true || undefined,
+          narrowable: parseApprovalNarrowable(p.narrowable),
+          stoppable: p.stoppable === true || undefined,
+          privateOption: p.private_option === true || undefined,
+        }),
+      );
       return;
     }
 
-    // A notify-mode critical tool (#1153) already RAN. The card is a record, not
-    // a question: it lands already approved, carries the bundle-authored undo
-    // line as its result, and has no countdown to miss — which was the point.
+    // A notify-mode critical tool (#1153) runs without asking. The card is a
+    // record, not a question: it lands already approved, carries the
+    // bundle-authored undo line in its result, and has no countdown to miss —
+    // which was the point. Fleet writes it before the call runs
+    // (record_running), so it says the call is running, with no outcome yet,
+    // until the call's result settles it (tool.action_record_ran,
+    // tool.action_record_settled). A record written after its action
+    // (an optional connector turned on without asking) ran already.
     if (event.event === "tool.action_recorded") {
       const p = payload as {
         approval_id: string;
@@ -2797,10 +2799,12 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
         card?: unknown;
         undo_hint?: string;
         result_text?: string;
+        record_running?: boolean;
         mcp_server?: string;
         mcp_account?: string;
         enabled_optional?: string[];
       };
+      const running = p.record_running === true;
       if (Array.isArray(p.enabled_optional)) {
         deps.onMcpServersUpdated?.(ctx.target, p.enabled_optional);
       }
@@ -2810,50 +2814,73 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
       const fallback = (p.undo_hint ?? "").trim()
         ? tr("Ran without asking. {0}", [(p.undo_hint ?? "").trim()])
         : tr("Ran without asking.");
-      patchAssistantMessage(ctx.target, ctx.assistantId, (m) => ({
-        ...m,
-        approvals: [
-          ...(m.approvals ?? []),
-          {
-            id: p.approval_id,
-            tool: p.tool,
-            summary: p.summary,
-            card: parseApprovalCardData(p.card),
-            status: "approved" as ApprovalStatus,
-            resultText: (p.result_text ?? "").trim() || fallback,
-            recorded: true,
-            mcpServer: p.mcp_server,
-            mcpAccount: p.mcp_account,
-          },
-        ],
-      }));
+      // One card per record: a reload mid-turn already put this one on the
+      // message before (its call is not in history yet), and the replay
+      // moves it here rather than adding a second (placeApproval).
+      setConvMessages(ctx.target, (curr) =>
+        placeApproval(curr, ctx.assistantId, {
+          id: p.approval_id,
+          tool: p.tool,
+          summary: p.summary,
+          card: parseApprovalCardData(p.card),
+          status: (running ? "execution_unknown" : "approved") as ApprovalStatus,
+          resultText: (p.result_text ?? "").trim() || fallback,
+          recorded: true,
+          recordRunning: running || undefined,
+          mcpServer: p.mcp_server,
+          mcpAccount: p.mcp_account,
+        }),
+      );
       return;
     }
 
     // The call a notify-mode record announced has returned, and its result
     // carried an outcome card (docs/APPROVAL-RESULT-CARDS.md): the record
-    // shows it. A card that fails the client check changes nothing.
+    // shows it. A card that fails the client check changes nothing. Like
+    // every event about a record, it reaches the record wherever it is
+    // (patchApproval), not only on this turn's reply.
     if (event.event === "tool.action_record_card") {
       const p = payload as { approval_id: string; result_card?: unknown };
       const resultCard = parseApprovalResultCardData(p.result_card);
       if (!resultCard) return;
-      patchAssistantMessage(ctx.target, ctx.assistantId, (m) => ({
-        ...m,
-        approvals: (m.approvals ?? []).map((a) =>
-          a.id === p.approval_id && a.recorded ? { ...a, resultCard } : a,
+      setConvMessages(ctx.target, (curr) =>
+        patchApproval(curr, p.approval_id, (a) => (a.recorded ? { ...a, resultCard } : a)),
+      );
+      return;
+    }
+
+    // A recorded call whose card says it is running (record_running) ran and
+    // succeeded: the card says it ran without asking, with the row's new text.
+    // A success has an event of its own, so a client from before running
+    // records never reads it from tool.action_record_settled as a failure.
+    if (event.event === "tool.action_record_ran") {
+      const p = payload as { approval_id: string; result_text?: string };
+      const resultText = (p.result_text ?? "").trim();
+      setConvMessages(ctx.target, (curr) =>
+        patchApproval(curr, p.approval_id, (a) =>
+          a.recorded
+            ? {
+                ...a,
+                status: "approved" as ApprovalStatus,
+                resultText: resultText || a.resultText,
+                recordRunning: undefined,
+                notRun: undefined,
+              }
+            : a,
         ),
-      }));
+      );
       return;
     }
 
     // A call fleet recorded as run without asking (a notify-mode record, or
     // Autonomous mode's receipt) failed, returned an outcome that leaves open
     // whether it took effect, or was refused before it ran: its card stops
-    // saying it ran as a success, and stays a record (no one decided it). It
-    // reads as not run when the turn ended first (the server's not_run flag,
-    // or the not-run text), as an unknown outcome (execution_unknown), and as
-    // failed otherwise. A call that ran and failed keeps its record text, so
-    // the event carries none.
+    // saying it is running, never reads as a success, and stays a record (no
+    // one decided it). It reads as not run when the turn ended first (the
+    // server's not_run flag, or the not-run text), as an unknown outcome
+    // (execution_unknown), and as failed otherwise. The event carries the
+    // row's new text (a server from before running records sent none for a
+    // call that ran and failed, whose text did not change).
     if (event.event === "tool.action_record_settled") {
       const p = payload as {
         approval_id: string;
@@ -2864,46 +2891,40 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
       };
       const resultText = (p.result_text ?? "").trim();
       const unknown = p.execution_unknown === true;
-      patchAssistantMessage(ctx.target, ctx.assistantId, (m) => ({
-        ...m,
-        approvals: (m.approvals ?? []).map((a) =>
-          a.id === p.approval_id && a.recorded
+      setConvMessages(ctx.target, (curr) =>
+        patchApproval(curr, p.approval_id, (a) =>
+          a.recorded
             ? {
                 ...a,
                 status: (unknown ? "execution_unknown" : "failed") as ApprovalStatus,
                 resultText: resultText || a.resultText,
+                recordRunning: undefined,
                 notRun: (!unknown && isNotRunResult(true, p.not_run, resultText)) || undefined,
                 resultCard: undefined,
               }
             : a,
         ),
-      }));
+      );
       return;
     }
 
     if (event.event === "tool.approval_superseded") {
-      const p = payload as { tool: string; kept_approval_ids?: string[] };
-      // kept_approval_ids: the batch the same turn staged for this tool stays
-      // pending server-side; only the tool's other pending cards were voided.
-      const kept = new Set(Array.isArray(p.kept_approval_ids) ? p.kept_approval_ids : []);
-      setMessagesByConv((prev) => {
-        const existing = prev.get(ctx.target);
-        if (!existing) return prev;
-        const next = existing.map((msg) => {
-          if (!msg.approvals?.length) return msg;
-          const touched = msg.approvals.map((ap) =>
-            ap.tool === p.tool && ap.status === "pending" && !ap.executing && !kept.has(ap.id)
-              ? {
-                  ...ap,
-                  status: "rejected" as ApprovalStatus,
-                  resultText: tr("Superseded by a newer call."),
-                }
-              : ap,
-          );
-          return { ...msg, approvals: touched };
-        });
-        return new Map(prev).set(ctx.target, next);
-      });
+      const p = payload as { tool: string; approval_ids?: unknown; kept_approval_ids?: unknown };
+      // approval_ids: exactly the cards the server rejected. A reload in the
+      // middle of the turn replays this event while the card that replaced
+      // them is already on screen, pending, and matching by tool would
+      // cancel it too. An older server sent only the tool, and
+      // kept_approval_ids, the batch the same turn staged for it, which stays
+      // pending (supersedeApprovals).
+      const ids = (v: unknown) =>
+        Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : undefined;
+      setConvMessages(ctx.target, (curr) =>
+        supersedeApprovals(
+          curr,
+          { tool: p.tool, approvalIds: ids(p.approval_ids), keptIds: ids(p.kept_approval_ids) },
+          tr("Superseded by a newer call."),
+        ),
+      );
       return;
     }
 
@@ -2914,27 +2935,18 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
         kind?: string;
         supersedes_content?: string;
       };
-      patchAssistantMessage(ctx.target, ctx.assistantId, (m) => {
-        // Idempotent against the re-hydrated proposal a focus-event
-        // loadConversation may have just dropped on this same message.
-        const existing = m.memoryProposals ?? [];
-        if (existing.some((mp) => mp.id === p.proposal_id)) {
-          return m;
-        }
-        return {
-          ...m,
-          memoryProposals: [
-            ...existing,
-            {
-              id: p.proposal_id,
-              content: p.content,
-              kind: p.kind,
-              supersedesContent: p.supersedes_content,
-              status: "pending",
-            },
-          ],
-        };
-      });
+      // Idempotent against the re-hydrated proposal a loadConversation may
+      // have just dropped on this message, or (a reload mid-turn) on the
+      // message before: one card, on this turn's reply (placeMemoryProposal).
+      setConvMessages(ctx.target, (curr) =>
+        placeMemoryProposal(curr, ctx.assistantId, {
+          id: p.proposal_id,
+          content: p.content,
+          kind: p.kind,
+          supersedesContent: p.supersedes_content,
+          status: "pending",
+        }),
+      );
       return;
     }
 

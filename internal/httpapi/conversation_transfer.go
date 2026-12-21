@@ -323,6 +323,13 @@ func (s *Server) recoverWorkspaceForTransfer(convID string) error {
 // errTransfer* refusals when the transfer did not happen.
 func (s *Server) transferConversation(ctx context.Context, conv *store.Conversation, toEmail string) (*store.ConversationTransfer, error) {
 	convID := conv.ID
+	// A Lockdown chat can't be transferred. The store refuses one by the
+	// chat's own flag, which is still false on a chat created before
+	// FLEET_LOCKDOWN_ONLY was turned on, so the server-wide switch is checked
+	// here, before anything below clears the owner's skills or moves the chat.
+	if s.lockdownApplies(conv.Lockdown) {
+		return nil, errTransferNotAllowed
+	}
 	// The chat must be idle, and stay idle until the transfer is done. A
 	// participant's turn swaps the owner's private subtrees (attachments,
 	// personal skills) out of the workspace and back

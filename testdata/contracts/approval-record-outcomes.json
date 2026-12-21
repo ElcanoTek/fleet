@@ -1,6 +1,24 @@
 [
   {
+    "name": "a record whose call is still running",
+    "status": "approved",
+    "result_text": "Running without asking: this chat is in Autonomous mode.",
+    "recorded": true,
+    "flags": {
+      "record_running": true
+    }
+  },
+  {
     "name": "a record that ran",
+    "status": "approved",
+    "result_text": "Ran without asking: this chat is in Autonomous mode.",
+    "recorded": true,
+    "flags": {
+      "is_err": false
+    }
+  },
+  {
+    "name": "a record from before outcomes were recorded",
     "status": "approved",
     "result_text": "Ran without asking: this chat is in Autonomous mode.",
     "recorded": true,

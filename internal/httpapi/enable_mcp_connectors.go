@@ -603,20 +603,7 @@ func (s *Server) autoApproveEnableMCPConnectors(
 		}
 		return nil, fmt.Errorf("auto-approve enable connectors: %w", err)
 	}
-	if autoRes.Superseded > 0 {
-		if turnStager != nil {
-			turnStager.emitUserScoped("tool.approval_superseded", map[string]any{
-				"tool":  tools.EnableMCPConnectorsToolName,
-				"count": autoRes.Superseded,
-			})
-		} else if buf != nil {
-			buf.Emit("tool.approval_superseded", map[string]any{
-				"tool":       tools.EnableMCPConnectorsToolName,
-				"count":      autoRes.Superseded,
-				"user_email": user,
-			})
-		}
-	}
+	emitConnectorsSuperseded(turnStager, buf, user, autoRes.SupersededIDs)
 	if len(conv.ParticipantOptionalMCPServers) > 0 {
 		conv.ParticipantOptionalMCPServers = merged
 	}
@@ -779,7 +766,7 @@ func (s *Server) stageEnableMCPConnectorsApproval(
 	}
 	var currentArgs stagedEnableMCPConnectorsArgs
 	_ = json.Unmarshal([]byte(rawInput), &currentArgs)
-	approval, superseded, err := s.store.StageEnableMCPConnectorsApproval(
+	approval, supersededIDs, err := s.store.StageEnableMCPConnectorsApproval(
 		ctx, user, conv.ID, tools.EnableMCPConnectorsToolName, toolCallID, rawInput, expiry,
 		turnStager != nil && turnStager.inputKind == agent.InputKindApprovalResume,
 		func(supersededArgsJSON []string) string {
@@ -789,20 +776,7 @@ func (s *Server) stageEnableMCPConnectorsApproval(
 	if err != nil {
 		return nil, fmt.Errorf("stage connector approval: %w", err)
 	}
-	if superseded > 0 {
-		if turnStager != nil {
-			turnStager.emitUserScoped("tool.approval_superseded", map[string]any{
-				"tool":  tools.EnableMCPConnectorsToolName,
-				"count": superseded,
-			})
-		} else if buf != nil {
-			buf.Emit("tool.approval_superseded", map[string]any{
-				"tool":       tools.EnableMCPConnectorsToolName,
-				"count":      superseded,
-				"user_email": user,
-			})
-		}
-	}
+	emitConnectorsSuperseded(turnStager, buf, user, supersededIDs)
 
 	if turnStager != nil {
 		turnStager.emitUserScoped("tool.approval_required", approvalRequiredEvent(approval, approval.ArgsJSON, conv.ID, true))
@@ -947,4 +921,20 @@ func alreadyEnabledMessage(names []string) string {
 		return fmt.Sprintf("Connector %s is already enabled in this conversation — its tools are already active.", names[0])
 	}
 	return fmt.Sprintf("Connectors %s are already enabled in this conversation — their tools are already active.", strings.Join(names, ", "))
+}
+
+// emitConnectorsSuperseded tells the stream which pending connector cards
+// staging a new one rejected (supersededEvent): to the turn's person through
+// the stager, or, with no stager, on the buffer tagged with whose they were.
+func emitConnectorsSuperseded(turnStager *approvalStager, buf *turnBuffer, user string, superseded []string) {
+	if len(superseded) == 0 {
+		return
+	}
+	ev := supersededEvent(tools.EnableMCPConnectorsToolName, superseded)
+	if turnStager != nil {
+		turnStager.emitUserScoped("tool.approval_superseded", ev)
+	} else if buf != nil {
+		ev["user_email"] = user
+		buf.Emit("tool.approval_superseded", ev)
+	}
 }

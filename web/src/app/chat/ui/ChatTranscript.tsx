@@ -41,6 +41,7 @@ import { ConnectorNamesContext } from "./approvalToolLabel";
 import { ApprovalGroupCard } from "./ApprovalGroupCard";
 import { retryFailedPrompt } from "./ApprovalResultCard";
 import { approvalRenderItems } from "./approvalGroups";
+import { patchApproval, patchMemoryProposal } from "./transcriptCards";
 import { MessageMinimap, MINIMAP_MAX, type MinimapEntry } from "./MessageMinimap";
 // The assistant markdown pipeline (react-markdown + micromark, ~43 KiB
 // transfer) is lazy-loaded: nothing renders it until a transcript message is
@@ -188,11 +189,11 @@ export type ChatTranscriptProps = {
   viewerEmail?: string;
 
   // Turn / message actions
-  patchAssistantMessage: (
-    convId: string,
-    assistantId: number,
-    updater: (message: Message) => Message,
-  ) => void;
+  // Updates one conversation's messages. A card's answer is written by the
+  // card's id, wherever the card is when the answer lands: a mid-turn reload's
+  // replay moves a card to the turn's reply, and an answer patched onto the
+  // message it was rendered on would be lost (patchApproval).
+  patchConvMessages: (convId: string, updater: (messages: Message[]) => Message[]) => void;
   resendUserMessage: (userMessageId: number, editedContent: string) => void | Promise<void>;
   retryLastUserMessage: (opts?: { model?: string }) => void | Promise<void>;
   // An approval card of a critical_tool_resume tool resolved: fleet starts a
@@ -370,7 +371,7 @@ export function ChatTranscript({
   selectedModel,
   isConversationOwner = true,
   viewerEmail,
-  patchAssistantMessage,
+  patchConvMessages,
   resendUserMessage,
   retryLastUserMessage,
   followApprovalResume,
@@ -1506,12 +1507,9 @@ export function ChatTranscript({
                                 <div className="grid gap-1.5">
                                   {approvalRenderItems(message.approvals, splitApprovalGroups).map((item) => {
                                     const onResolved = (next: Approval) => {
-                                      patchAssistantMessage(currentConvKey, message.id, (m) => ({
-                                        ...m,
-                                        approvals: (m.approvals ?? []).map((a) =>
-                                          a.id === next.id ? next : a,
-                                        ),
-                                      }));
+                                      patchConvMessages(currentConvKey, (messages) =>
+                                        patchApproval(messages, next.id, () => next),
+                                      );
                                       if (approvalMayHaveChangedSchedules(next)) {
                                         const convId = realConvId(currentConvKey);
                                         if (convId) onSchedulesChanged?.(convId);
@@ -1569,12 +1567,9 @@ export function ChatTranscript({
                                       proposal={mp}
                                       project={memoryProject}
                                       onResolved={(next) => {
-                                        patchAssistantMessage(currentConvKey, message.id, (m) => ({
-                                          ...m,
-                                          memoryProposals: (m.memoryProposals ?? []).map((p) =>
-                                            p.id === next.id ? next : p,
-                                          ),
-                                        }));
+                                        patchConvMessages(currentConvKey, (messages) =>
+                                          patchMemoryProposal(messages, next.id, () => next),
+                                        );
                                         if (next.status === "saved") {
                                           void loadMemories();
                                         }
