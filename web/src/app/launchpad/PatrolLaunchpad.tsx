@@ -1249,7 +1249,7 @@ export function PatrolLaunchpad({ onClose }: { onClose: () => void }) {
                 aria-describedby={state.step === "schedule" && scheduleProblem ? SCHEDULE_PROBLEM_ID : undefined}
                 data-testid="launchpad-next"
               >
-                {state.step === "why" ? tr("Show me the plan") : state.step === "welcome" ? tr("Let’s go") : tr("Next")}
+                {state.step === "why" ? tr("Show me the plan") : state.step === "welcome" ? tr("Let’s go") : tr("Next\u0004step")}
                 <Icon name="arrow-right" className="size-4" />
               </Button>
             )}

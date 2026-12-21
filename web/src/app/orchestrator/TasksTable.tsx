@@ -754,9 +754,12 @@ export function TasksTable({
             disabled={page <= 1}
             onClick={() => onPage(page - 1)}
           >
-            {/* The whole word: a name must hold the words a button shows
-                (WCAG 2.5.3), and "Prev" is not a word of "Previous page". */}
-            {tr("Previous")}
+            {/* A name must hold the words its button shows (WCAG 2.5.3):
+                "Prev" is not a word of "Previous page". The page's own
+                word, as the name has it: a language whose "Next" means a
+                step does not say it of a page (pt "Próximo", "Próxima
+                página"). */}
+            {tr("Previous\u0004page")}
           </Button>
           <span className="page-info">
         {rich("Page {0} of {1}", page, totalPages)}
@@ -770,7 +773,7 @@ export function TasksTable({
             disabled={page >= totalPages}
             onClick={() => onPage(page + 1)}
           >
-            {tr("Next")}
+            {tr("Next\u0004page")}
           </Button>
         </div>
         <div className="page-size-selector">

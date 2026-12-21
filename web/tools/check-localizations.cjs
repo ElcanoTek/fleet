@@ -70,7 +70,7 @@ const NOUNS = {
   run: { es: "f", pt: "f" }, // ejecución, execução
   patrol: { es: "f", pt: "f" }, // patrulla, patrulha
   turn: { es: "m", pt: "m" }, // turno
-  step: { es: "m", pt: "m" }, // paso, passo (of a run's log)
+  step: { es: "m", pt: "m" }, // paso, passo (of a run's log, of the Launchpad)
   reason: { es: "m", pt: "m" }, // motivo
   memory: { es: "m", pt: "f" }, // recuerdo, memória
   memories: { es: "m.pl", pt: "f.pl" },
@@ -120,6 +120,7 @@ const NOUNS = {
   types: { es: "m.pl", pt: "m.pl" }, // tipos
   call: { es: "f", pt: "f" }, // llamada, chamada (a tool call's chip)
   record: { es: "m", pt: "m" }, // registro (of an approved action's result card)
+  page: { es: "f", pt: "f" }, // página (of a paged list)
 };
 // Words that come before the word that agrees ("en pausa", "no compartida",
 // "sempre ativo"), and nouns of a state phrase that agree with nothing.
