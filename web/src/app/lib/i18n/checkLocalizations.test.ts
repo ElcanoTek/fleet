@@ -860,21 +860,27 @@ describe("check-localizations, amounts", () => {
 
 // FU-86: the Portuguese catalog is Brazilian Portuguese (#2463), and
 // European words outlived the move ("ficheiros", "está a usar"). The check
-// refuses the words only European Portuguese uses, in pt.json and in the
-// service worker's Portuguese push prefixes, and lets through words both
-// variants use, "equipe", "registro" and "está a par".
+// refuses the words only European Portuguese uses, as whole words, and lets
+// through words both variants use ("equipe", "registro", "equipamento",
+// "guardar") and the Brazilian "está a par" and "está a seguir".
 const ptRoot = mkdtempSync(join(tmpdir(), "check-localizations-pt-"));
 afterAll(() => rmSync(ptRoot, { recursive: true, force: true }));
 const ptEntries: Record<string, [string, string]> = {
   "Files": ["Archivos", "Ficheiros"],
+  "The team": ["El equipo", "A equipa"],
   "Your team": ["Tu equipo", "A sua equipa"],
+  "Team": ["Equipo", "Equipa"],
   "Teams": ["Equipos", "Equipas"],
   "Using it": ["Usándolo", "Está a usar"],
   "Spreadsheets": ["Hojas de cálculo", "Folhas de cálculo"],
   "Password": ["Contraseña", "Palavra-passe"],
+  "Container": ["Contenedor", "Contentor"],
+  "Subtle": ["Sutil", "Subtil"],
   "Your team, again": ["Tu equipo, otra vez", "A sua equipe, outra vez"],
+  "Equipment list": ["Lista de equipos", "Lista de equipamento"],
   "Log": ["Registro", "Registro"],
   "Aware": ["Al tanto", "Está a par"],
+  "The summary follows.": ["El resumen está a continuación.", "O resumo está a seguir."],
   "Save": ["Guardar", "Guardar"],
 };
 const ptFiles: Record<string, string> = {
@@ -883,17 +889,6 @@ const ptFiles: Record<string, string> = {
   "src/app/lib/i18n/backend-messages.json": JSON.stringify({ exact: [], formatted: [] }),
   "src/app/lib/i18n/server-display-messages.json": JSON.stringify({ exact: [], formatted: [] }),
   "src/app/accept.tsx": 'import { t } from "@/app/lib/i18n";\nexport const a = () => t("Save");',
-  "public/sw.js": [
-    "const notificationPrefixes = {",
-    "  es: {",
-    '    "⏸ Waiting for your answer: ": "⏸ Esperando tu respuesta: ",',
-    "  },",
-    "  pt: {",
-    '    "⏸ Waiting for your answer: ": "⏸ Está a aguardar a sua resposta: ",',
-    '    "✓ Done: ": "✓ Concluído: ",',
-    "  },",
-    "};",
-  ].join("\n"),
 };
 for (const [file, text] of Object.entries(ptFiles)) {
   mkdirSync(dirname(join(ptRoot, file)), { recursive: true });
@@ -901,19 +896,22 @@ for (const [file, text] of Object.entries(ptFiles)) {
 }
 
 describe("check-localizations, European Portuguese", () => {
-  it("refuses words and the progressive only European Portuguese uses, in pt.json and the push prefixes, and lets words both variants use through", () => {
+  it("refuses whole words and the progressive only European Portuguese uses, and lets words both variants use through", () => {
     const run = spawnSync(process.execPath, [join(WEB, "tools/check-localizations.cjs"), ptRoot], { encoding: "utf8" });
     expect(run.status).toBe(1);
-    const refused = (where: string, value: string, word: string, brazilian: string) =>
-      `${where} ${JSON.stringify(value)} says "${word}", which is European Portuguese; the Portuguese catalog is Brazilian: write ${brazilian}`;
+    const refused = (source: string, value: string, word: string, brazilian: string) =>
+      `pt: ${JSON.stringify(source)} is ${JSON.stringify(value)}: "${word}" is European Portuguese, and the Portuguese catalog is Brazilian; write ${brazilian}`;
     expect(run.stderr.trim().split("\n").sort()).toEqual([
-      refused('pt: "Files" is', "Ficheiros", "Ficheiros", "arquivo"),
-      refused('pt: "Password" is', "Palavra-passe", "Palavra-passe", "senha"),
-      refused('pt: "Spreadsheets" is', "Folhas de cálculo", "Folhas de cálculo", "planilha"),
-      refused('pt: "Teams" is', "Equipas", "Equipas", "equipe"),
-      refused('pt: "Using it" is', "Está a usar", "Está a usar", "the gerund (está usando)"),
-      refused('pt: "Your team" is', "A sua equipa", "sua equipa", "equipe"),
-      refused("public/sw.js: pt", "⏸ Está a aguardar a sua resposta: ", "Está a aguardar", "the gerund (está usando)"),
+      refused("Files", "Ficheiros", "Ficheiros", "arquivo"),
+      refused("The team", "A equipa", "equipa", "equipe"),
+      refused("Your team", "A sua equipa", "equipa", "equipe"),
+      refused("Team", "Equipa", "Equipa", "equipe"),
+      refused("Teams", "Equipas", "Equipas", "equipe"),
+      refused("Using it", "Está a usar", "Está a usar", "the gerund (está usando)"),
+      refused("Spreadsheets", "Folhas de cálculo", "Folhas de cálculo", "planilha"),
+      refused("Password", "Palavra-passe", "Palavra-passe", "senha"),
+      refused("Container", "Contentor", "Contentor", "contêiner"),
+      refused("Subtle", "Subtil", "Subtil", "sutil"),
     ].sort());
   }, 30_000);
 });

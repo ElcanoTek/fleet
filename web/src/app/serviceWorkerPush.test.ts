@@ -101,6 +101,26 @@ describe("sw.js push", () => {
     expect(trTitle).toBe("✓ Tamamlandı: report");
   });
 
+  // The Portuguese prefixes are Brazilian Portuguese, as pt.json is (#2463).
+  // "⏸ A aguardar a sua resposta" and "✗ Tarefa falhada" outlived that move
+  // (FU-86), and tools/check-localizations.cjs reads catalogs, not this
+  // file, so every Portuguese prefix is pinned here.
+  it.each([
+    ["✓ Task complete: report", "✓ Tarefa concluída: report"],
+    ["✗ Task failed: report", "✗ Falha na tarefa: report"],
+    ["⚠ Blocked: report", "⚠ Bloqueada: report"],
+    ["⚠ Budget alert: report", "⚠ Alerta de orçamento: report"],
+    ["✎ Progress note: report", "✎ Nota de progresso: report"],
+    ["⏸ Waiting for your answer: report", "⏸ Aguardando sua resposta: report"],
+    ["⚠ Approval needed: report", "⚠ É necessária aprovação: report"],
+    ["✗ Not applied: report", "✗ Não aplicado: report"],
+    ["✓ Done: report", "✓ Concluído: report"],
+    ["⏸ Waiting for you: the chat did not continue on its own", "⏸ Aguardando sua resposta: a conversa não continuou automaticamente"],
+  ])("shows %j in Brazilian Portuguese", async (english, portuguese) => {
+    const [title] = await push({ json: () => ({ title: english }) }, loadWorker("pt-BR", undefined, true));
+    expect(title).toBe(portuguese);
+  });
+
   it.each(["https://untrusted.example", "https://fleet.example.com.untrusted.example", "null", "", undefined])(
     "ignores a language message from untrusted origin %s",
     async (origin) => {

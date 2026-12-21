@@ -146,16 +146,25 @@ enum-like field (`status`, `state`, `kind`, `trigger`, `outcome`, …) rendered 
 it was sent. Machine text inside `<code>`, `<pre>`, `<kbd>`, `<Kbd>`, `<samp>`
 or `<CodeChip>` is left alone, as are identifiers (text with `_`, `/` or `@`).
 
-The Portuguese catalog is Brazilian Portuguese, so the check also fails on a
-word only European Portuguese uses, in `pt.json` and in the service worker's
-Portuguese push prefixes (`public/sw.js`): *ficheiro*, *ecrã*, *utilizador*,
-*equipa* as a noun, *registo*, *palavra-passe*, *telemóvel*, *folha de
-cálculo*, *multimédia*, *planeamento*, and "estar a" with an infinitive ("está
-a usar", which Brazilian Portuguese writes "está usando"). A word both
-variants use in a sense of its own (*guardar*, *ligação*, *repor*,
-*transferir*) is not on the list, so review those by hand.
-`TestPortugueseFallbackBrandingIsBrazilian` (`internal/webui`) checks the
-server's Portuguese fallback branding against the same list.
+The Portuguese catalog is Brazilian Portuguese (see
+[Portuguese: a Brazilian catalog with three European rules](#portuguese-a-brazilian-catalog-with-three-european-rules)),
+so the check also fails on a `pt.json` value that has, as a whole word
+(case ignored), a word only European Portuguese writes: *ficheiro(s)*,
+*ecrã(s)*, *utilizador(a/es/as)*, *equipa(s)*, *registo(s)*,
+*palavra(s)-passe*, *telemóvel/telemóveis*, *folha(s) de cálculo*,
+*multimédia*, *planeamento(s)*, *contentor(es)* and *subtil* (*subtis*,
+*subtilmente*, *subtileza*). It also fails on "estar a" with an infinitive,
+the European progressive: a form of *estar* (*está*, *estão*, *estava*, …),
+then *a*, then a word ending in *-ar*, *-er* or *-ir* ("está a usar", which
+Brazilian Portuguese writes "está usando"); "está a par" and "está a seguir"
+pass. *Equipa* is refused as the verb *equipar* too, which the catalog does
+not use; *equipamento* passes. A word both variants use in a sense of its
+own (*guardar*, *ligação*, *introduzir*, *falhado*) is not on the list, so
+review those by hand. The check reads catalogs only. The service worker's
+Portuguese push prefixes (`public/sw.js`) are each pinned in
+`serviceWorkerPush.test.ts`, and `TestPortugueseFallbackMatchesCatalog`
+(`internal/webui`) requires the server's Portuguese fallback branding and
+page titles to equal `pt.json`'s translations of the same messages.
 
 Text that is not words in any language, such as a product name (`Git`), a
 language's own name (`Español`), an HTTP status code or an id, opts out with

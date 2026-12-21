@@ -58,7 +58,7 @@ const TASK_STATES: [string, Words][] = [
 const RUN_STATES: [string, Words][] = [
   ["leased", { en: "leased", es: "reservada", pt: "reservada" }],
   ["succeeded", { en: "succeeded", es: "completada", pt: "concluída" }],
-  ["failed", { en: "failed", es: "fallida", pt: "falhada" }],
+  ["failed", { en: "failed", es: "fallida", pt: "com falha" }],
   ["stopped", { en: "stopped", es: "detenida", pt: "parada" }],
   ["sleeping", { en: "sleeping", es: "en espera", pt: "em espera" }],
 ];
@@ -334,7 +334,7 @@ const SITES: { file: string; key: string; count: number; words: Words }[] = [
   { file: "app/shared/ui/StatusChip.tsx", key: "cancelled\u0004task", count: 1, words: { en: "cancelled", es: "cancelada", pt: "cancelada" } },
   { file: "app/shared/ui/StatusChip.tsx", key: "completed\u0004patrol", count: 1, words: { en: "completed", es: "completada", pt: "concluída" } },
   { file: "app/shared/ui/StatusChip.tsx", key: "dead_lettered\u0004task", count: 1, words: { en: "dead_lettered", es: "apartada por fallos repetidos", pt: "suspensa por falhas repetidas" } },
-  { file: "app/shared/ui/StatusChip.tsx", key: "failed\u0004run", count: 1, words: { en: "failed", es: "fallida", pt: "falhada" } },
+  { file: "app/shared/ui/StatusChip.tsx", key: "failed\u0004run", count: 1, words: { en: "failed", es: "fallida", pt: "com falha" } },
   { file: "app/shared/ui/StatusChip.tsx", key: "leased\u0004run", count: 1, words: { en: "leased", es: "reservada", pt: "reservada" } },
   { file: "app/shared/ui/StatusChip.tsx", key: "leased\u0004task", count: 1, words: { en: "leased", es: "reservada", pt: "reservada" } },
   { file: "app/shared/ui/StatusChip.tsx", key: "scheduled\u0004task", count: 1, words: { en: "scheduled", es: "programada", pt: "agendada" } },
