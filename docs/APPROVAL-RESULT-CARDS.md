@@ -218,7 +218,7 @@ that could be neither declined nor rewritten after its own write failed
 (`abandonRecord`) is noted the same way. A panic after the record is written
 and before it reaches the gate keeps the call from running and from being
 handed over, so the stager settles that record itself, as not run because
-fleet's own check failed (`settleRecordOnPanic`,
+fleet's own check failed (`settleRecordNotHandedOver`,
 `agentcore.NotRunCheckFailedRefusal`), and lets the panic go on. The set is
 per process and starts empty at boot, when the recovery above has settled
 those rows. A record written before this state

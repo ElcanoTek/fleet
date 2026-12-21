@@ -594,20 +594,21 @@ func (a *approvalStager) unsettledRecord(toolName, approvalID, runningText strin
 	a.emitUserScoped("tool.action_record_settled", payload)
 }
 
-// settleRecordOnPanic is deferred by RecordAction and recordAutonomousAction
-// once the record row says its call is running. A panic before they return
-// keeps the record from the gate that would hand its call over, and the call
-// does not run (agentcore answers it as fleet's own check failing,
-// agentcore.NotRunCheckFailedRefusal), so nothing would settle the row: it
-// is settled here as not run for that reason, and the panic goes on.
-func (a *approvalStager) settleRecordOnPanic(call recordKey, approvalID, runningText string) {
-	r := recover()
-	if r == nil {
+// settleRecordNotHandedOver is deferred by RecordAction and
+// recordAutonomousAction once the record row says its call is running, and
+// they set *handedOver just before they return it to the gate. Unset, they
+// are leaving another way: a panic unwinding through them, which keeps the
+// record from the gate that would hand its call over, and the call does not
+// run (agentcore answers it as fleet's own check failing,
+// agentcore.NotRunCheckFailedRefusal). Nothing would settle the row, so it
+// is settled here as not run for that reason. No recover: the panic goes on
+// to agentcore's boundary unchanged once this returns.
+func (a *approvalStager) settleRecordNotHandedOver(call recordKey, approvalID, runningText string, handedOver *bool) {
+	if *handedOver {
 		return
 	}
 	a.untrackRecord(call, approvalID)
 	a.settleRefused(call.tool, approvalID, runningText, agentcore.NotRunCheckFailedRefusal)
-	panic(r)
 }
 
 // RecordActionResult implements agentcore.ActionResultRecorder: the call a

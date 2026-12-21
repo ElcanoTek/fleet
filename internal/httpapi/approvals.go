@@ -647,7 +647,8 @@ func (a *approvalStager) RecordAction(toolName, toolCallID, rawInput, undoHint s
 		return err
 	}
 	call := recordKey{toolCallID: toolCallID, tool: toolName, rawInput: rawInput}
-	defer a.settleRecordOnPanic(call, approval.ID, result)
+	handedOver := false
+	defer a.settleRecordNotHandedOver(call, approval.ID, result, &handedOver)
 	// The call runs next. Its result settles the record (RecordActionResult:
 	// ran, with the outcome card a result card tool returns
 	// (docs/APPROVAL-RESULT-CARDS.md), failed, or an unknown outcome), and a
@@ -667,6 +668,7 @@ func (a *approvalStager) RecordAction(toolName, toolCallID, rawInput, undoHint s
 		"mcp_server":     approval.MCPServer,
 		"mcp_account":    approval.MCPAccount,
 	})
+	handedOver = true
 	return nil
 }
 
@@ -812,7 +814,8 @@ func (a *approvalStager) recordAutonomousAction(toolName, toolCallID, callInput,
 		return err
 	}
 	call := recordKey{toolCallID: toolCallID, tool: toolName, rawInput: callInput}
-	defer a.settleRecordOnPanic(call, approval.ID, result)
+	handedOver := false
+	defer a.settleRecordNotHandedOver(call, approval.ID, result, &handedOver)
 	// Settled like a notify-mode record (RecordAction), by the call's own
 	// input: the one its result and refusal name it by.
 	a.trackRecord(call, approval.ID, result)
@@ -827,6 +830,7 @@ func (a *approvalStager) recordAutonomousAction(toolName, toolCallID, callInput,
 		"mcp_account":    approval.MCPAccount,
 	}, approval)
 	a.emitUserScoped("tool.action_recorded", payload)
+	handedOver = true
 	return nil
 }
 
