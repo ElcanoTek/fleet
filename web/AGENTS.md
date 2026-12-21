@@ -28,7 +28,11 @@ in `web/` runs on the server.
   decision (`/` → `/chat`, `/admin`, the `/chat` membership gate, a missing
   `/shared/{token}`) are redirected by Go before the page is served. Keep
   URLs stable: `/chat`, `/patrols`, `/orchestrator`, `/analytics`, `/settings/...`, `/admin`,
-  `/help/...`, `/shared/{token}`, `/login`, `/no-access`.
+  `/help/...`, `/shared/{token}`, `/login`, `/no-access`. A new page also
+  goes in Go's page list (`pagePaths` or `helpGuides` in
+  `internal/webui/spa.go`), or a reload of it is a 404 and sign-in drops it:
+  `TestServerPagesMatchAppRoutes` reads App.tsx and fails until it does, and
+  `src/pageLinks.test.ts` fails on a link to a path the router lacks.
 
 ## Commands (run from `web/`; verified)
 

@@ -439,7 +439,7 @@ export function MemoryManagerDialog({
           <span className="min-w-0 truncate text-[0.75rem] text-[var(--color-text-subtle)]">
             {tCount(memories.length, "{0} memory saved", "{0} memories saved")}
           </span>
-          <a href="/settings/memory">
+          <a href="/settings/memories">
             {tr("Manage in Settings")}
             <Icon name="external-link" className="size-3" />
           </a>

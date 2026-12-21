@@ -3,6 +3,9 @@ import { t as tr } from "@/app/lib/i18n";
 // (what the app/ directory structure was). URLs are unchanged; the Go server
 // renders index.html for each of them and does the server-side work first
 // (auth gate, redirects, the membership check, the shared snapshot).
+// A page added to route(), settingsPages or GUIDE_TITLES is added to the
+// server's list too (pagePaths or helpGuides in internal/webui/spa.go), or a
+// reload of it is a 404: TestServerPagesMatchAppRoutes reads this table.
 import { Component, type ErrorInfo, type ReactNode, Suspense, lazy, useEffect } from "react";
 import { usePathname } from "@/app/lib/navigation";
 import { getBootstrap } from "@/app/lib/bootstrap";

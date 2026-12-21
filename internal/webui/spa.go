@@ -177,18 +177,21 @@ func (s *spa) etag(name string, data []byte) string {
 
 // ── pages ──────────────────────────────────────────────────────────────────
 
-// helpGuides are the /help/{slug} pages (help/guideContent.ts).
+// helpGuides are the /help/{slug} pages (GUIDE_TITLES in web/src/App.tsx,
+// help/guideContent.ts).
 var helpGuides = map[string]string{"chat": "Chat", "operations-center": "Background tasks"}
 
-// pagePaths are the client routes the SPA renders. Anything else gets the
-// SPA's not-found page with a 404 status.
+// pagePaths are the client routes the SPA renders (route() and settingsPages
+// in web/src/App.tsx). Anything else gets the SPA's not-found page with a 404
+// status, and only these are kept through sign-in (returnRoute). A page added
+// to App.tsx goes here too: TestServerPagesMatchAppRoutes fails until it does.
 var pagePaths = map[string]bool{
 	"/chat": true, "/patrols": true, "/orchestrator": true, "/analytics": true, "/login": true, "/no-access": true,
 	"/settings": true, "/settings/admin": true, "/settings/admin/alerts": true, "/settings/admin/doctor": true,
 	"/settings/admin/features": true, "/settings/admin/sidebar": true,
 	"/settings/admin/providers": true, "/settings/admin/server": true,
-	"/settings/admin/users": true, "/settings/admin/chats": true, "/settings/connections": true,
-	"/settings/shared-files": true, "/settings/skills": true, "/settings/team": true,
+	"/settings/admin/users": true, "/settings/admin/chats": true, "/settings/admin/sweep": true,
+	"/settings/connections": true, "/settings/shared-files": true, "/settings/skills": true, "/settings/team": true,
 	"/settings/personas": true, "/settings/memories": true, "/settings/prompts": true, "/help": true,
 }
 
