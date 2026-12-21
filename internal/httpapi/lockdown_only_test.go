@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -409,4 +410,32 @@ func TestLockdownOnly_ResponsesReportTheChatAsLockdown(t *testing.T) {
 	}
 	read("owner@x", http.MethodGet, "/conversations/"+conv.ID+"?omit_history=1", "", &userOne)
 	findIn("GET /conversations/{id}", []lockdownChat{userOne.Conversation})
+}
+
+// A branch copies its parent's own lockdown flag, false for a chat from before
+// the switch; the branch is a Lockdown chat all the same, and the response
+// that creates it says so.
+func TestLockdownOnly_BranchResponseReportsLockdown(t *testing.T) {
+	_, st, _, h, conv := lockdownOnlyAdminFixture(t)
+	ids, err := st.AppendHistory(t.Context(), conv.ID, []agent.HistoryEntry{
+		{Role: "user", Type: "text", Content: json.RawMessage(`{"text":"q1"}`)},
+		{Role: "assistant", Type: "text", Content: json.RawMessage(`{"text":"a1"}`)},
+	})
+	if err != nil || len(ids) != 2 {
+		t.Fatalf("AppendHistory = %v, %v", ids, err)
+	}
+	rec := adminDo(t, h, "owner@x", http.MethodPost, "/conversations/"+conv.ID+"/branch", `{"branch_point_message_id":`+strconv.FormatInt(ids[1], 10)+`}`)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("branch = %d %s", rec.Code, rec.Body.String())
+	}
+	var branch struct {
+		ID       string `json:"id"`
+		Lockdown bool   `json:"lockdown"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &branch); err != nil {
+		t.Fatal(err)
+	}
+	if branch.ID == "" || !branch.Lockdown {
+		t.Fatalf("branch response = %+v, want a new chat reported as Lockdown", branch)
+	}
 }

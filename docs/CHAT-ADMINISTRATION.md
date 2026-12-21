@@ -85,7 +85,12 @@ view and pinned notes are [ADR-0117](adr/0117-helping-a-chats-people.md)). Opera
     settles one the CLI recorded as failed instead of queueing it, since the
     CLI writes through the store, which reads only the column. Every chat the
     admin pages and the chat lists are sent reports `lockdown` as the server
-    applies it, so the pages offer a Lockdown chat's controls.
+    applies it, so the pages offer a Lockdown chat's controls: no message
+    box and no transfer form, and in the owner's share dialog a chat already
+    in Multiplayer mode keeps only Turn off and Remove. The CLI does not read
+    the server's configuration, so `fleet chats list` and `show` print the
+    stored column, and `fleet chats send` without `--wait` records the
+    request and exits 0; the server then settles it as failed.
   - The clamp follows the administrator's work, not the one turn. A card the
     message stages records the administrator (`approvals.admin_email`,
     migration 0217), so when the owner settles it (or it times out, or an

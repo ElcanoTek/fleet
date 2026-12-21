@@ -263,6 +263,7 @@
   "A Bedrock Base URL is an endpoint's origin with no path, query or credentials, such as https://bedrock-runtime.us-east-1.amazonaws.com.": "عنوان URL الأساسي لـ Bedrock هو أصل نقطة النهاية دون مسار أو استعلام أو بيانات اعتماد، مثل https://bedrock-runtime.us-east-1.amazonaws.com.",
   "A CRON_TZ= prefix needs a zone name and then the schedule, for example CRON_TZ=Europe/Madrid 0 9 * * *.": "تحتاج البادئة CRON_TZ= إلى اسم منطقة زمنية يتبعه الجدول الزمني، مثل CRON_TZ=Europe/Madrid 0 9 * * *.",
   "A China or ISO Region's endpoints are not under amazonaws.com: set the Base URL to its Bedrock Runtime endpoint.": "نقاط النهاية لمناطق الصين أو ISO لا تتبع amazonaws.com: اضبط عنوان URL الأساسي على نقطة نهاية Bedrock Runtime الخاصة بها.",
+  "A Lockdown chat can’t be transferred.": "لا يمكن نقل محادثة في وضع العزل.",
   "A Lockdown chat keeps its model.": "تحتفظ المحادثة في وضع العزل بنموذجها.",
   "A Lockdown chat takes no administrator messages. Pin a note to reach its owner instead.": "لا تقبل المحادثة في وضع العزل رسائل المسؤولين. ثبّت ملاحظة للتواصل مع مالكها بدلًا من ذلك.",
   "A chat in the recycle bin runs no patrols. Restore it to manage them.": "لا تشغّل المحادثة الموجودة في سلة المحذوفات أي دوريات. استعدها لإدارتها.",

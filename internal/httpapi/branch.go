@@ -141,6 +141,11 @@ func (s *Server) handleConversationBranch(w http.ResponseWriter, r *http.Request
 	// chose, and it stays private until its owner shares it (ADR-0057 §5) —
 	// the branch of an "Only you" chat must not come out as a Multiplayer chat
 	// the team can open, nor a teammate's branch filed into a team project.
+	// The branch copies its parent's own lockdown flag; under
+	// FLEET_LOCKDOWN_ONLY it is a Lockdown chat whatever that flag says, and
+	// the response describes it so, as every other response that describes
+	// a chat does (presentConversations).
+	branch.Lockdown = s.lockdownApplies(branch.Lockdown)
 	writeJSONStatus(w, r, http.StatusCreated, branch)
 }
 

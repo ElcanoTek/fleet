@@ -263,6 +263,7 @@
   "A Bedrock Base URL is an endpoint's origin with no path, query or credentials, such as https://bedrock-runtime.us-east-1.amazonaws.com.": "Bedrock Base URL 应为不包含路径、查询参数或凭据的端点源地址，例如 https://bedrock-runtime.us-east-1.amazonaws.com。",
   "A CRON_TZ= prefix needs a zone name and then the schedule, for example CRON_TZ=Europe/Madrid 0 9 * * *.": "CRON_TZ= 前缀后需先填写时区名称，再填写计划表达式，例如 CRON_TZ=Europe/Madrid 0 9 * * *。",
   "A China or ISO Region's endpoints are not under amazonaws.com: set the Base URL to its Bedrock Runtime endpoint.": "中国区域或 ISO 区域的端点不在 amazonaws.com 下：请将 Base URL 设置为其对应的 Bedrock Runtime 端点。",
+  "A Lockdown chat can’t be transferred.": "锁定模式对话无法转移。",
   "A Lockdown chat keeps its model.": "锁定模式对话会保留其当前模型。",
   "A Lockdown chat takes no administrator messages. Pin a note to reach its owner instead.": "锁定模式对话不接收管理员消息。请改为置顶备注以联系对话所有者。",
   "A chat in the recycle bin runs no patrols. Restore it to manage them.": "回收站中的对话不会运行任何巡检。请先还原对话再进行管理。",
