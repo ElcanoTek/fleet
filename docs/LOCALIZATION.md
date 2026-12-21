@@ -26,7 +26,16 @@ success or failure, so an older browser preference cannot replace it. This
 display-only cookie is cleared with the OIDC temporary cookies and on logout.
 Server-rendered page metadata uses the request preference, falling back to
 the browser's `Accept-Language` header (evaluated in quality order). Each response localizes a copy of branding,
-never the shared branding cache.
+never the shared branding cache. The gateway translates only a few strings
+itself, before the bundle loads: the titles of the pages it names (Patrols,
+Analytics, the guides) and fleet's own fallback branding in the share
+metadata (`pageTitleMessages` and `defaultBrandingMessages`,
+`internal/webui/language.go`). Each is a copy of the web catalog's
+translation of the same English text, which the SPA shows once it loads, so
+change the catalog and copy its value: `TestServerFallbackMatchesCatalog`
+fails when a copy differs from its catalog in any language, and
+`TestPageTitlesMatchCatalog` renders every titled page in every language
+and expects the catalog's title.
 
 ## Translated surfaces
 
@@ -169,9 +178,9 @@ the list, so review those by hand. The check reads catalogs only. The
 service worker's Portuguese push prefixes (`public/sw.js`) are each pinned
 in `serviceWorkerPush.test.ts`, which also fails when `sw.js` gains a
 Portuguese prefix the test does not pin, and
-`TestPortugueseFallbackMatchesCatalog` (`internal/webui`) requires the
-server's Portuguese fallback branding and page titles to equal `pt.json`'s
-translations of the same messages.
+`TestServerFallbackMatchesCatalog` (`internal/webui`) requires the
+server's fallback branding and page titles to equal `pt.json`'s (and every
+other catalog's) translations of the same messages.
 
 Text that is not words in any language, such as a product name (`Git`), a
 language's own name (`Español`), an HTTP status code or an id, opts out with

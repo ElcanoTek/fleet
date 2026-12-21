@@ -2,16 +2,22 @@ package webui
 
 import (
 	"encoding/json"
+	"html"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
+	"sort"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/goccy/go-yaml"
+
+	"github.com/ElcanoTek/fleet/internal/clientconfig"
 	"github.com/ElcanoTek/fleet/internal/websession"
 )
 
@@ -337,34 +343,189 @@ func forwardLocaleTransaction(t *testing.T, start *response, callback *http.Requ
 	return cookies
 }
 
-// TestPortugueseFallbackMatchesCatalog keeps the server's own Portuguese,
-// the fallback branding and the page titles it sets before the bundle
-// loads, the same as the web catalog's. pt.json is Brazilian Portuguese
-// (#2463) and web/tools/check-localizations.cjs refuses European words in
-// it; these strings outlived that move once, so each must equal pt.json's
-// translation of the same English message.
-func TestPortugueseFallbackMatchesCatalog(t *testing.T) {
-	data, err := os.ReadFile(filepath.Join("..", "..", "web", "src", "app", "lib", "i18n", "pt.json"))
+// webCatalogs reads the SPA's message catalogs, one per language
+// (web/src/app/lib/i18n/<language>.json, docs/LOCALIZATION.md). They are
+// the reviewed copy, checked by web/tools/check-localizations.cjs, that the
+// SPA translates with once it loads.
+func webCatalogs(t *testing.T) map[string]map[string]string {
+	t.Helper()
+	paths, err := filepath.Glob(filepath.Join("..", "..", "web", "src", "app", "lib", "i18n", "*.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	var catalog map[string]string
-	if err := json.Unmarshal(data, &catalog); err != nil {
+	catalogs := map[string]map[string]string{}
+	for _, path := range paths {
+		language := strings.TrimSuffix(filepath.Base(path), ".json")
+		// Inventories of the server's English messages, not languages.
+		if language == "backend-messages" || language == "server-display-messages" {
+			continue
+		}
+		if normalizeLanguage(language) != language {
+			t.Errorf("the web has a %s catalog, but the server does not accept %q as a page language", filepath.Base(path), language)
+			continue
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var catalog map[string]string
+		if err := json.Unmarshal(data, &catalog); err != nil {
+			t.Fatalf("%s: %v", path, err)
+		}
+		catalogs[language] = catalog
+	}
+	if len(catalogs) == 0 {
+		t.Fatal("no web catalogs found")
+	}
+	return catalogs
+}
+
+// fallbackBrandingSources is the English branding fleet itself ships: the
+// gateway's defaults, the ones /brand/meta serves without a bundle or for a
+// field a bundle leaves unset (clientconfig.DefaultBranding), and the
+// generic config/default bundle's. A deployment's own bundle translates its
+// own copy. The app name is a name, not text to translate.
+func fallbackBrandingSources(t *testing.T) []string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join("..", "..", "config", "default", "manifest.yaml"))
+	if err != nil {
 		t.Fatal(err)
 	}
-	for where, messages := range map[string]map[string]string{
-		"fallback branding": defaultBrandingMessages["pt"],
-		"page title":        pageTitleMessages["pt"],
+	var manifest struct {
+		Branding struct {
+			LoginTitle       string `yaml:"login_title"`
+			LoginTagline     string `yaml:"login_tagline"`
+			ShareTitle       string `yaml:"share_title"`
+			ShareDescription string `yaml:"share_description"`
+		} `yaml:"branding"`
+	}
+	if err := yaml.Unmarshal(data, &manifest); err != nil {
+		t.Fatal(err)
+	}
+	engine := clientconfig.DefaultBranding()
+	var sources []string
+	for _, source := range []string{
+		DefaultBranding.LoginTitle, DefaultBranding.LoginTagline, DefaultBranding.ShareTitle, DefaultBranding.ShareDescription,
+		engine.LoginTitle, engine.LoginTagline, engine.ShareTitle, engine.ShareDescription,
+		manifest.Branding.LoginTitle, manifest.Branding.LoginTagline, manifest.Branding.ShareTitle, manifest.Branding.ShareDescription,
 	} {
-		if len(messages) == 0 {
-			t.Fatalf("no Portuguese %s", where)
+		if source != "" && source != engine.AppName && source != DefaultBranding.AppName && !slices.Contains(sources, source) {
+			sources = append(sources, source)
 		}
-		for source, value := range messages {
-			if want, ok := catalog[source]; !ok {
-				t.Errorf("%s %q is not in pt.json", where, source)
-			} else if value != want {
-				t.Errorf("%s %q is %q in Portuguese, but pt.json says %q", where, source, value, want)
+	}
+	if len(sources) == 0 {
+		t.Fatal("no fallback branding found")
+	}
+	return sources
+}
+
+// TestServerFallbackMatchesCatalog keeps the server's own translations the
+// same as the web catalog's, in every language. The server renders them
+// before the bundle loads (the page titles it sets, and the fallback
+// branding in the share metadata); the SPA then translates the same English
+// message with its catalog. So a copy that differs shows one title before
+// the bundle and another after, and the copies drift apart: the reviewed
+// catalogs moved on and 69 of these 170 values had not. The catalog is the
+// source: each value here must equal its translation.
+func TestServerFallbackMatchesCatalog(t *testing.T) {
+	t.Parallel()
+	catalogs := webCatalogs(t)
+	for _, set := range []struct {
+		where    string
+		messages map[string]map[string]string
+		required []string
+	}{
+		{"fallback branding", defaultBrandingMessages, fallbackBrandingSources(t)},
+		// TestPageTitlesMatchCatalog finds the titles from the pages.
+		{"page title", pageTitleMessages, nil},
+	} {
+		sources := map[string]bool{}
+		for _, source := range set.required {
+			sources[source] = true
+		}
+		for language, messages := range set.messages {
+			if catalogs[language] == nil {
+				t.Errorf("%s has %q, which has no web catalog", set.where, language)
 			}
+			for source := range messages {
+				if set.required != nil && !slices.Contains(set.required, source) {
+					t.Errorf("%s translates %q in %s, which is not fleet's own text", set.where, source, language)
+				}
+				sources[source] = true
+			}
+		}
+		for language, catalog := range catalogs {
+			for source := range sources {
+				got, ok := set.messages[language][source]
+				switch want := catalog[source]; {
+				case want == "":
+					t.Errorf("%s.json has no translation of the %s %q", language, set.where, source)
+				case !ok:
+					t.Errorf("%s %q has no %s value; %s.json says %q", set.where, source, language, language, want)
+				case got != want:
+					t.Errorf("%s %q is %q in %s, but %s.json says %q", set.where, source, got, language, language, want)
+				}
+			}
+		}
+	}
+}
+
+// TestPageTitlesMatchCatalog renders every page the server titles, in every
+// language, and expects the catalog's translation of the English title, then
+// the app name. That is the title the SPA sets once it loads, from the same
+// catalog key; App.test.ts pins those keys on the web side.
+func TestPageTitlesMatchCatalog(t *testing.T) {
+	catalogs := webCatalogs(t)
+	e := newTestEnv(t)
+	title := func(target string) string {
+		t.Helper()
+		body := readBody(t, e.do(signedIn(t, req("GET", target, ""))))
+		_, rest, ok := strings.Cut(body, "<title>")
+		value, _, closed := strings.Cut(rest, "</title>")
+		if !ok || !closed {
+			return ""
+		}
+		return html.UnescapeString(value)
+	}
+	paths := make([]string, 0, len(pagePaths)+len(helpGuides))
+	for path := range pagePaths {
+		paths = append(paths, path)
+	}
+	for slug := range helpGuides {
+		paths = append(paths, "/help/"+slug)
+	}
+	sort.Strings(paths)
+	titled := map[string]bool{}
+	for _, path := range paths {
+		source, ok := strings.CutSuffix(title(path+"?lang=en"), " — Fleet")
+		if !ok {
+			continue // the server leaves this page's title to the SPA
+		}
+		titled[source] = true
+		for language, catalog := range catalogs {
+			want := catalog[source] + " — Fleet"
+			if got := title(path + "?lang=" + language); got != want {
+				t.Errorf("%s in %s: title %q, want %q (%s.json's %q)", path, language, got, want, language, source)
+			}
+		}
+	}
+	if len(titled) == 0 {
+		t.Fatal("no page carries a title of its own")
+	}
+	// pageTitleMessages holds those titles and nothing else.
+	for language, messages := range pageTitleMessages {
+		for source := range messages {
+			if !titled[source] {
+				t.Errorf("pageTitleMessages[%q] translates %q, which no page has as its title", language, source)
+			}
+		}
+	}
+	// The share metadata carries the fallback branding, translated the same.
+	for language, catalog := range catalogs {
+		body := readBody(t, e.do(req("GET", "/login?lang="+language, "")))
+		want := `<meta property="og:description" content="` + html.EscapeString(catalog[DefaultBranding.ShareDescription]) + `">`
+		if !strings.Contains(body, want) {
+			t.Errorf("/login in %s: missing %s", language, want)
 		}
 	}
 }
