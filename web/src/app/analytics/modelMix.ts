@@ -14,9 +14,11 @@ import { classifyModelBucket, modelDisplayName, type ModelTier, type PinnedModel
 //   - Tokens: the window's five largest models by tokens among those with a
 //     price (included or billed), then "Other" for the rest of them, then
 //     "No price data" for the models the table marks so.
-//   - Cost: the five largest billed models by cost, then "Other" for the
-//     rest. Included models count 0 credits, as in the table, and models
-//     with no price data are left out.
+//   - Cost: the five models that cost the most, then "Other" for the rest.
+//     Credits are as recorded, as in the table: an included model records 0
+//     when it runs, so it has a segment only for credits it was charged
+//     (before it was rated free, F-81). Models with no price data are left
+//     out.
 // A model's tier and name are the table's (modelTiers.ts), read off the
 // window's totals: a model billed over the range stays billed on a day its
 // runs recorded no cost.
@@ -74,7 +76,7 @@ export function seriesClass(slot: number): string {
 }
 
 function chartedCost(tier: ModelTier, cost: number): number {
-  return tier === "billed" ? cost : 0;
+  return tier === "unpriced" ? 0 : cost;
 }
 
 function tokensOf(m: { prompt_tokens: number; completion_tokens: number }): number {
@@ -202,8 +204,7 @@ export function mixColumns(report: UsageReport, plan: MixPlan, measure: MixMeasu
       measure === "tokens" ? tokensOf(m) : chartedCost(tierOf(m), m.cost_usd);
     const costText = (m: UsageModelSplit): string => {
       const tier = tierOf(m);
-      if (tier === "included") return formatCredits(0);
-      if (tier === "unpriced" || m.unpriced) return tr("No price data");
+      if (tier === "unpriced" || (tier !== "included" && m.unpriced)) return tr("No price data");
       return formatCredits(m.cost_usd);
     };
     const parts: Part[] = [];

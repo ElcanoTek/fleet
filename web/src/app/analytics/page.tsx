@@ -246,32 +246,26 @@ function MonthlyAllowanceBanner() {
   // Left out, the "included · billed" line did not add up to the month's
   // total (#2105 QA: "0 included · 390 billed" under 405 tokens).
   let unpricedTokens = 0;
-  let includedCostUSD = 0;
-  let includedChatCostUSD = 0;
-  let includedTaskCostUSD = 0;
   for (const b of buckets) {
     const t = b.prompt_tokens + b.completion_tokens;
     const tier = classifyModelBucket(b, pinnedModels);
     if (tier === "included") {
       includedTokens += t;
-      includedCostUSD += b.cost_usd;
-      includedChatCostUSD += b.chat_cost_usd;
-      includedTaskCostUSD += b.task_cost_usd;
     } else if (tier === "billed") {
       billedTokens += t;
     } else {
       unpricedTokens += t;
     }
   }
-  const billedCostUSD = Math.max(0, totalCostUSD - includedCostUSD);
-  const billedChatCostUSD = Math.max(
-    0,
-    (monthUsage?.totals?.chat_cost_usd ?? 0) - includedChatCostUSD,
-  );
-  const billedTaskCostUSD = Math.max(
-    0,
-    (monthUsage?.totals?.task_cost_usd ?? 0) - includedTaskCostUSD,
-  );
+  // Billed spend is every credit the month recorded. An included model's runs
+  // record 0 credits when they run (its $0 price), so a cost on its bucket was
+  // charged: spend from before the model was rated free, or from turns
+  // recorded under it before each turn kept its own model. Subtracting it hid
+  // real spend from this card and the soft spend limit while the budgets and
+  // Spend & Budgets counted it (F-81).
+  const billedCostUSD = totalCostUSD;
+  const billedChatCostUSD = monthUsage?.totals?.chat_cost_usd ?? 0;
+  const billedTaskCostUSD = monthUsage?.totals?.task_cost_usd ?? 0;
   const includedSharePct =
     totalTokens > 0 ? (includedTokens / totalTokens) * 100 : 0;
   const limitPct = softLimit > 0 ? (billedCostUSD / softLimit) * 100 : 0;
@@ -581,6 +575,10 @@ function ModelUsageTab() {
     (acc, b) => acc + b.chat_turns + b.task_iterations,
     0,
   );
+  // Each card's credits are what its models recorded: an included model
+  // records 0 when it runs, so a cost on it was charged (see
+  // MonthlyAllowanceBanner) and shows on its card, and the two cards add up
+  // to the range's spend.
   const includedCost = includedBuckets.reduce((acc, b) => acc + b.cost_usd, 0);
   const billedCost = Math.max(0, totalCost - includedCost);
 
@@ -639,7 +637,7 @@ function ModelUsageTab() {
               {tr("Included / Zero-Cost Models")}</span>
             <Badge variant="success" className="font-[family-name:var(--font-code)] text-[0.74rem] font-semibold">
               {/* never-one: credits show two decimals ("0,00 créditos"), which Spanish and Portuguese count in the plural. */}
-              {rich("{0} billed", formatCredits(0))}
+              {rich("{0} billed", formatCredits(includedCost))}
             </Badge>
           </div>
           <div className="mt-2 flex items-baseline gap-3">
@@ -726,7 +724,7 @@ function ModelUsageTab() {
         </summary>
         <ul className="mt-1.5 list-disc space-y-1 pb-1 pl-4">
           <li>
-        {rich("{0} Each chat turn is grouped under the model its conversation was set to when the turn ran (background task steps record the exact model used per step), so switching a conversation's model later, or migrating it in bulk, does not move its earlier turns. Turns recorded before per-turn models were kept are grouped under the model their conversation had at that point.", <strong className="text-[var(--color-text-primary)]">
+        {rich("{0} Each chat turn is grouped under the model its conversation was set to when the turn ran, or under the model that answered if the turn fell back to another one (background task steps record the exact model used per step), so switching a conversation's model later, or migrating it in bulk, does not move its earlier turns. Turns recorded before per-turn models were kept are grouped under the model their conversation had at that point.", <strong className="text-[var(--color-text-primary)]">
               {tr("How Model Attribution Works:")}</strong>)}
       </li>
           <li>
@@ -847,10 +845,10 @@ function ModelUsageTab() {
                   <TableCell className="num text-right tabular-nums">{plain.format(b.chat_turns)}</TableCell>
                   <TableCell className="num text-right tabular-nums">{plain.format(b.task_iterations)}</TableCell>
                   <TableCell className="num text-right tabular-nums">
-                    {isIncluded ? formatCredits(0) : isUnpriced ? "—" : formatCredits(b.cost_usd)}
+                    {isUnpriced ? "—" : formatCredits(b.cost_usd)}
                   </TableCell>
                   <TableCell className="num text-right tabular-nums">
-                    {isIncluded ? formatCredits(0) : isUnpriced || totalSteps === 0 ? "—" : formatCredits(avgCost)}
+                    {isUnpriced || totalSteps === 0 ? "—" : formatCredits(avgCost)}
                   </TableCell>
                 </TableRow>
               );

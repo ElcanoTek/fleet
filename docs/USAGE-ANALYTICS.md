@@ -59,9 +59,13 @@ Aggregation happens strictly over rows the governed core already writes:
   cost, token, and time meters remain.
 - **A chat turn keeps the model it ran on** (migration 0221,
   `turn_metrics.model`, F-81). `store.RecordTurn` writes the conversation's
-  model as the turn launched (`''` for the deployment default), and
-  `group_by=model` and `split=model` read it, so switching a chat's model, or
-  migrating conversations in bulk, no longer moves its earlier turns' spend.
+  model as the turn launched (`''` for the deployment default), or the model
+  that answered when the turn fell back to another one (`TurnResult.FellBack`:
+  a patrol's fallback model, a model failover; not the same model on another
+  provider), so paid fallback spend in a chat on a zero-rated model is filed
+  under the paid model. `group_by=model` and `split=model` read it, so
+  switching a chat's model, or migrating conversations in bulk, no longer
+  moves its earlier turns' spend.
   Before 0221 the report joined the conversation's current model: $50 of
   turns on a paid model in a chat later switched to a `:free` one were filed
   under the free model, and /analytics, which treats that model as included,
@@ -71,13 +75,22 @@ Aggregation happens strictly over rows the governed core already writes:
   keeps `NULL` and falls back to the join, i.e. the empty key.
 - **Costs are summed as recorded, in every grouping.** A step on a zero-rated
   model records $0 when it runs (the pin's `$0` pricing override, or the
-  provider's $0 for a `:free` slug, docs/PINNED-MODELS.md), so the handler
+  provider's $0 for a `:free` slug, docs/PINNED-MODELS.md). An override
+  matches its `openrouter/` counterpart too (`PricingConfig.lookup`, exact slug
+  first): the OpenRouter route strips that prefix before the model runs, so a
+  `$0` override written as `openrouter/x` used to miss steps priced as `x`
+  and record OpenRouter's list price. `IsZeroRatedModel` reads the same
+  lookup, so a model is zero-rated exactly when its steps record $0. So the handler
   never rewrites a bucket's cost afterwards: every `group_by` of a window
   totals the same, as do the budgets and the adoption report. It used to
   zero a zero-rated model's `group_by=model` bucket, which made that
   report's totals disagree with the user, day and project ones whenever the
-  bucket held a cost. /analytics still shows an included model at 0 credits
-  in its own tiers (`modelTiers.ts`).
+  bucket held a cost. /analytics counts recorded credits the same way: the
+  billed-spend card and the soft spend limit read the month's total, and an
+  included model's row, card and chart segment show the credits it recorded
+  (0 for runs priced as included; any other amount was charged before it was
+  marked free). It used to subtract an included model's credits, which hid
+  that spend from the soft limit while the budgets counted it.
 - Task usage survives task deletion and retention the same way (migration
   0210). Spend recorded for a task counts toward budgets and usage after the
   task is deleted — by whoever may delete it
@@ -716,13 +729,19 @@ plus a trailing `TOTAL` row. Same admin gate + `group_by`/`from`/`to` params as 
 
 ## Deferred (deliberately, part 1)
 
-- Chat-side per-model attribution finer than the conversation's model
-  setting: since 0221 a turn records the model its chat was set to when it
-  ran, not the slug the provider finally answered with (a provider fallback,
-  the deployment default's real slug), so default-model turns stay under the
-  empty key. Rows from before 0221 carry the chat's model at the upgrade, so a
-  chat switched before then still has its older turns under its later model;
-  nothing records which model those turns really ran on.
+- Chat-side per-model attribution finer than one model per turn: since 0221
+  a turn records the model its chat was set to when it ran, or the model it
+  finished on when it fell back to another one; a turn that fell back part
+  way is filed whole under the model it finished on. Default-model turns
+  stay under the empty key (the deployment default's real slug is not
+  recorded, so its rows match the chat's stored form). Rows from before 0221
+  carry the chat's model at the upgrade, so a chat switched before then
+  still has its older turns under its later model; nothing records which
+  model those turns really ran on.
+- Task-side fallback attribution: a task iteration's model is the task's
+  model even when the run fell back to another one, so a zero-rated task's
+  paid fallback spend is filed under the zero-rated model (it still counts
+  in every total and in billed spend, since costs are summed as recorded).
 - `split=model` for the CSV export, and splits by anything but model or of
   anything but day and week: the model mix needs only this one, and a CSV
   with one row per bucket and model is a different file shape.

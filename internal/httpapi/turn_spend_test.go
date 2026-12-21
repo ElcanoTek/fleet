@@ -314,3 +314,54 @@ func TestCompletedTurnRecordsSpendBeforePostTurnWork(t *testing.T) {
 		t.Fatalf("RecordTurn rows after the turn = %d, want 1 (exactly once)", len(after))
 	}
 }
+
+// fallbackEngine runs the fake engine's turn, then reports that it finished
+// on fallback, at cost, as agent.Manager does when a patrol's fallback model
+// served the turn.
+type fallbackEngine struct {
+	fakeEngine
+	fallback string
+	cost     float64
+}
+
+func (e *fallbackEngine) RunTurn(ctx context.Context, in TurnInput, sink agent.EventSink) (*TurnResult, error) {
+	res, err := e.fakeEngine.RunTurn(ctx, in, sink)
+	if res != nil {
+		res.Model, res.FellBack, res.CostUSD = e.fallback, true, e.cost
+		res.PromptTokens, res.CompletionTokens = 10, 5
+	}
+	return res, err
+}
+
+// TestFallbackTurnRecordsTheModelThatServedIt (F-81): a turn in a chat on a
+// zero-rated model that the paid fallback model answered records its spend
+// under the fallback, the model that billed it, so the usage report does not
+// count that spend as included.
+func TestFallbackTurnRecordsTheModelThatServedIt(t *testing.T) {
+	const freeModel, paidFallback = "meta-llama/llama-4-maverick:free", "anthropic/claude-opus-4.8"
+	st := newFakeChatStore()
+	srv := newDefaultChatServer(t, &fallbackEngine{fallback: paidFallback, cost: 0.75}, st)
+	postSpendTurn(t, srv, map[string]any{"message": "check the pacing", "model": freeModel})
+	eventually(t, func() bool { return len(st.recordedTurnMetrics()) == 1 }, "the turn's spend row")
+	row := st.recordedTurnMetrics()[0]
+	if row.Model != paidFallback || row.CostUSD != 0.75 {
+		t.Fatalf("spend row = %q at $%v, want %q at $0.75", row.Model, row.CostUSD, paidFallback)
+	}
+}
+
+func TestSpendModel(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		res  *TurnResult
+		want string
+	}{
+		{"no result", nil, "chat/model"},
+		{"served by the chat's model", &TurnResult{Model: "resolved/model"}, "chat/model"},
+		{"fell back", &TurnResult{Model: "fallback/model", FellBack: true}, "fallback/model"},
+		{"fell back to an unnamed model", &TurnResult{FellBack: true}, "chat/model"},
+	} {
+		if got := spendModel("chat/model", tc.res); got != tc.want {
+			t.Errorf("%s: spendModel = %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}

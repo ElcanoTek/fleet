@@ -223,6 +223,12 @@ type TurnResult struct {
 	CostUSD             float64
 	// Model is the resolved OpenRouter slug this turn actually ran against.
 	Model string
+	// FellBack is true when the turn finished on another model than the one
+	// its input resolved to (a patrol's fallback model, a model failover):
+	// Model then names the model that served it, and the spend it recorded
+	// belongs to that model, not to the conversation's (F-81). A failover to
+	// the same model on another provider is not one.
+	FellBack bool
 	// Cancelled is true when the turn ended because the caller's ctx was
 	// cancelled. Partial history and cost are still returned.
 	Cancelled bool
@@ -2234,13 +2240,22 @@ func (m *Manager) RunTurn(ctx context.Context, in TurnInput, sink EventSink) (*T
 	res, runErr := RunInteractiveTurn(ctx, tc, turnSink{sink: sink, senderEmail: in.SenderEmail})
 	effectiveModelSlug := defaultIfEmpty(strings.TrimSpace(res.ModelSlug), modelSlug)
 
-	if runErr != nil {
-		return m.failedTurnResult(ctx, runErr, res, userEntry, in.SenderEmail, effectiveModelSlug, startedAt, sink, in.CommitTerminal)
+	var (
+		tr    *TurnResult
+		trErr error
+	)
+	switch {
+	case runErr != nil:
+		tr, trErr = m.failedTurnResult(ctx, runErr, res, userEntry, in.SenderEmail, effectiveModelSlug, startedAt, sink, in.CommitTerminal)
+	case res.Cancelled:
+		tr, trErr = m.cancelledTurnResult(res, userEntry, in.SenderEmail, effectiveModelSlug, startedAt, ctx.Err(), sink, in.CommitTerminal)
+	default:
+		tr, trErr = m.completedTurnResult(res, userEntry, in.SenderEmail, effectiveModelSlug, startedAt, sink, in.CommitTerminal)
 	}
-	if res.Cancelled {
-		return m.cancelledTurnResult(res, userEntry, in.SenderEmail, effectiveModelSlug, startedAt, ctx.Err(), sink, in.CommitTerminal)
+	if tr != nil {
+		tr.FellBack = effectiveModelSlug != modelSlug
 	}
-	return m.completedTurnResult(res, userEntry, in.SenderEmail, effectiveModelSlug, startedAt, sink, in.CommitTerminal)
+	return tr, trErr
 }
 
 func userEntrySender(userEntry HistoryEntry) string {
