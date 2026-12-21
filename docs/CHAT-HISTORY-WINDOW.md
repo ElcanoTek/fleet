@@ -135,8 +135,11 @@ something later replaced are dropped, call and result together, and
   was in flight, and a turn already loaded is never added twice.
 - **Approval cards.** A settled card whose tool call is older than the loaded
   part waits for the page that holds its call instead of piling onto the last
-  reply. A card still waiting on the reader, or still running, is always
-  shown.
+  reply. A card still waiting on the reader, or still running (a record whose
+  call has not returned included), is always shown. A waiting card the
+  transcript already shows when its page loads (a mid-turn reload's replay
+  put it on the turn's reply, docs/APPROVAL-CARDS.md) is dropped, not shown
+  twice.
 - **A server that names no page** (an older one) is treated as having
   returned the whole conversation, as before.
 

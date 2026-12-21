@@ -33,8 +33,12 @@ type AutoApproveConnectorsRequest struct {
 
 // AutoApproveConnectorsResult reports what AutoApproveEnableMCPConnectors committed.
 type AutoApproveConnectorsResult struct {
-	Approval      *Approval
-	Superseded    int64
+	Approval   *Approval
+	Superseded int64
+	// SupersededIDs are the pending connector cards it rejected, so a
+	// client can mark exactly those (tool.approval_superseded's
+	// approval_ids).
+	SupersededIDs []string
 	ResumeInput   *InputQueueRow
 	ResumeClaimed []ApprovalResumeItem
 	ResumeSkipped string
@@ -74,7 +78,7 @@ func (s *Store) AutoApproveEnableMCPConnectors(
 	}
 
 	now := time.Now().Unix()
-	supRes, err := tx.ExecContext(ctx,
+	out.SupersededIDs, err = queryIDs(ctx, tx,
 		`UPDATE approvals
 		    SET status = 'rejected',
 		        result_text = 'Superseded by a newer call to this tool.',
@@ -83,13 +87,14 @@ func (s *Store) AutoApproveEnableMCPConnectors(
 		  WHERE conversation_id = $2
 		    AND tool_name = $3
 		    AND ($4 = '' OR LOWER(user_email) = LOWER($4))
-		    AND status = 'pending'`,
+		    AND status = 'pending'
+		  RETURNING id`,
 		now, req.ConversationID, req.ToolName, strings.TrimSpace(req.UserEmail),
 	)
 	if err != nil {
 		return out, err
 	}
-	out.Superseded, _ = supRes.RowsAffected()
+	out.Superseded = int64(len(out.SupersededIDs))
 
 	if _, err := tx.ExecContext(ctx,
 		`UPDATE conversations SET optional_mcp_servers_enabled = $1, updated_at = $2
@@ -326,15 +331,15 @@ func (s *Store) StageEnableMCPConnectorsApproval(
 	expiresAt int64,
 	stagedByResume bool,
 	buildArgs func(supersededArgsJSON []string) string,
-) (*Approval, int64, error) {
+) (*Approval, []string, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return nil, 0, err
+		return nil, nil, err
 	}
 	defer func() { _ = tx.Rollback() }()
 
 	if _, err := s.lockAndVerifyOwnedOrMultiplayerTx(ctx, tx, userEmail, convID); err != nil {
-		return nil, 0, err
+		return nil, nil, err
 	}
 
 	now := time.Now().Unix()
@@ -348,27 +353,27 @@ func (s *Store) StageEnableMCPConnectorsApproval(
 		    AND tool_name = $3
 		    AND ($4 = '' OR LOWER(user_email) = LOWER($4))
 		    AND status = 'pending'
-		  RETURNING COALESCE(args_json, '')`,
+		  RETURNING id, COALESCE(args_json, '')`,
 		now, convID, toolName, strings.TrimSpace(userEmail),
 	)
 	if err != nil {
-		return nil, 0, err
+		return nil, nil, err
 	}
-	var supersededArgs []string
+	var supersededArgs, superseded []string
 	for rows.Next() {
-		var raw string
-		if err := rows.Scan(&raw); err != nil {
+		var id, raw string
+		if err := rows.Scan(&id, &raw); err != nil {
 			_ = rows.Close()
-			return nil, 0, err
+			return nil, nil, err
 		}
+		superseded = append(superseded, id)
 		supersededArgs = append(supersededArgs, raw)
 	}
 	if err := rows.Err(); err != nil {
 		_ = rows.Close()
-		return nil, 0, err
+		return nil, nil, err
 	}
 	_ = rows.Close()
-	superseded := int64(len(supersededArgs))
 	if buildArgs != nil && len(supersededArgs) > 0 {
 		if mergedJSON := buildArgs(supersededArgs); mergedJSON != "" {
 			argsJSON = mergedJSON
@@ -388,11 +393,11 @@ func (s *Store) StageEnableMCPConnectorsApproval(
 		id, convID, userEmail, toolName, toolCallID, argsJSON,
 		now, expiresArg, ApprovalResumeArmed, stagedByResume,
 	); err != nil {
-		return nil, 0, err
+		return nil, nil, err
 	}
 
 	if err := tx.Commit(); err != nil {
-		return nil, 0, err
+		return nil, nil, err
 	}
 	return &Approval{
 		ID: id, ConversationID: convID, UserEmail: userEmail,
@@ -1419,19 +1424,20 @@ func (s *Store) CountUserMessagesAfterResolution(ctx context.Context, convID, ca
 // approval for the same tool — e.g. retrying a preview_email after
 // the first call contained garbage. Without this the UI accumulates
 // stacked cards and the user has to dismiss each one manually.
-// Returns the number of rows updated so the caller can decide
-// whether to log or inject a history entry.
+// Returns the ids of the rows it rejected, so the caller can tell a client
+// exactly which cards were superseded (tool.approval_superseded's
+// approval_ids) and decide whether to log or inject a history entry.
 //
 // keepIDs are pending cards that must stay pending: a batch the same turn
 // staged over one tool (one card per deal) is several decisions, not a retry,
 // so the stager passes the cards it staged itself this turn (live 2026-11-23:
 // four rule updates staged together, three rejected as "superseded" while the
 // agent told the user all four were waiting).
-func (s *Store) SupersedePendingApprovals(ctx context.Context, userEmail, convID, toolName string, keepIDs ...string) (int64, error) {
+func (s *Store) SupersedePendingApprovals(ctx context.Context, userEmail, convID, toolName string, keepIDs ...string) ([]string, error) {
 	if keepIDs == nil {
 		keepIDs = []string{}
 	}
-	res, err := s.db.ExecContext(ctx,
+	return queryIDs(ctx, s.db,
 		`UPDATE approvals
 		   SET status = 'rejected',
 		       result_text = 'Superseded by a newer call to this tool.',
@@ -1444,14 +1450,31 @@ func (s *Store) SupersedePendingApprovals(ctx context.Context, userEmail, convID
 		   AND tool_name = $3
 		   AND ($4 = '' OR LOWER(user_email) = LOWER($4))
 		   AND status = 'pending'
-		   AND NOT (id = ANY($5::text[]))`,
+		   AND NOT (id = ANY($5::text[]))
+		 RETURNING id`,
 		time.Now().Unix(), convID, toolName, strings.TrimSpace(userEmail), keepIDs,
 	)
+}
+
+// queryIDs runs a statement that returns one id column (an UPDATE …
+// RETURNING id) and collects the ids.
+func queryIDs(ctx context.Context, q interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}, query string, args ...any) ([]string, error) {
+	rows, err := q.QueryContext(ctx, query, args...)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
-	n, _ := res.RowsAffected()
-	return n, nil
+	defer func() { _ = rows.Close() }()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
 }
 
 // supersedePendingModelSuggestionsTx resolves any pending suggest_advanced_model

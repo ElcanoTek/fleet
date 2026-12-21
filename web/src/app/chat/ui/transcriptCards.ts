@@ -6,46 +6,70 @@ import type { Approval, MemoryProposal, Message } from "./history";
 // A reload in the middle of a turn reads the turn's cards from the
 // conversation before the turn's tool calls are in its history, so each card
 // lands on the message before (historyWindow's fallback for a card whose call
-// it cannot find). The stream then replays the turn from its first event, and
-// that replay announces the same cards again, on the turn's own reply. Every
-// event after the announcement names its card by id. So the announcement moves
-// the copy already on screen to the reply rather than adding a second one
-// (placeApproval, placeMemoryProposal), and every later event updates the
-// card wherever it is (patchApproval). Before, the second copy took the live
-// updates while the first kept saying what the reload read, such as "running"
-// next to "ran", or a pending card a click could no longer answer.
+// it cannot find), or, when the conversation has no reply yet, on an empty
+// reply made to hold them (Message.cardHolder). The stream then replays the
+// turn from its first event, and that replay announces the same cards again,
+// on the turn's own reply. Every event after the announcement names its card
+// by id. So the announcement moves the copy already on screen to the reply
+// rather than adding a second one (placeApproval, placeMemoryProposal), and
+// every later event updates the card wherever it is (patchApproval). Before,
+// the second copy took the live updates while the first kept saying what the
+// reload read, such as "running" next to "ran", or a pending card a click
+// could no longer answer.
 
 type Keyed = { id: string };
 
 // place puts `incoming` on the message assistantId, as the only card with its
-// id. A copy already in the transcript moves there as it is: the announcement
-// is the card's first event, so a copy that exists was read from the server
-// after it (the conversation's cards are the same payloads, complete), or is
-// the same announcement replayed, and it is at least as new. A card the reload
-// read as settled stays settled until the replay's own later events reach it.
+// id. A copy already in the transcript moves there as `keep` says (by default
+// as it is). The reload read that copy after the card was created, and nothing
+// the replay sends before the card's announcement can have changed it: every
+// event about a card names it by id, an id is first named by the card's own
+// announcement, and a supersede names the cards it rejected (approval_ids),
+// each older than the card it rejected them for. The one event that names no
+// id is an older server's supersede, which named only the tool:
+// placeApproval's `keep` undoes what that did to a card announced after it.
+//
+// An empty reply made only to hold cards (Message.cardHolder) goes once its
+// last card has moved. With no message assistantId in the transcript the
+// transcript is returned as it is: the card stays where it was.
 function place<T extends Keyed>(
   messages: Message[],
   assistantId: number,
   incoming: T,
   read: (m: Message) => T[] | undefined,
   write: (m: Message, items: T[]) => Message,
+  keep: (existing: T) => T = (existing) => existing,
 ): Message[] {
+  if (!messages.some((m) => m.id === assistantId)) return messages;
   let existing: T | undefined;
+  const emptied = new Set<number>();
   const without = messages.map((m) => {
     const items = read(m);
     if (m.id === assistantId || !items?.some((c) => c.id === incoming.id)) return m;
     existing ??= items.find((c) => c.id === incoming.id);
-    return write(m, items.filter((c) => c.id !== incoming.id));
+    const left = write(m, items.filter((c) => c.id !== incoming.id));
+    if (left.cardHolder && !left.content && !left.approvals?.length && !left.memoryProposals?.length) {
+      emptied.add(m.id);
+    }
+    return left;
   });
-  return without.map((m) => {
-    if (m.id !== assistantId) return m;
-    const items = read(m) ?? [];
-    const here = items.findIndex((c) => c.id === incoming.id);
-    const card = (here >= 0 ? items[here] : existing) ?? incoming;
-    return write(m, here >= 0 ? items.map((c, i) => (i === here ? card : c)) : [...items, card]);
-  });
+  return without
+    .filter((m) => !emptied.has(m.id))
+    .map((m) => {
+      if (m.id !== assistantId) return m;
+      const items = read(m) ?? [];
+      const here = items.findIndex((c) => c.id === incoming.id);
+      const found = here >= 0 ? items[here] : existing;
+      const card = found ? keep(found) : incoming;
+      return write(m, here >= 0 ? items.map((c, i) => (i === here ? card : c)) : [...items, card]);
+    });
 }
 
+// placeApproval places an announced approval card (place). A copy that an
+// older server's supersede cancelled by tool (Approval.beforeToolSupersede)
+// is put back as it was: its announcement comes after that supersede, so the
+// supersede came before the card existed and did not reject it. Keeping the
+// cancelled copy would hide a card the server still holds pending.
 export function placeApproval(messages: Message[], assistantId: number, incoming: Approval): Message[] {
   return place(
     messages,
@@ -53,6 +77,7 @@ export function placeApproval(messages: Message[], assistantId: number, incoming
     incoming,
     (m) => m.approvals,
     (m, approvals) => ({ ...m, approvals }),
+    (existing) => existing.beforeToolSupersede ?? existing,
   );
 }
 
@@ -66,18 +91,77 @@ export function placeMemoryProposal(messages: Message[], assistantId: number, in
   );
 }
 
+// patchCards applies update to the item id in the list `read` gives on every
+// message that has it. A transcript it leaves as it was is returned as it was.
+function patchCards<T extends Keyed>(
+  messages: Message[],
+  id: string,
+  update: (item: T) => T,
+  read: (m: Message) => T[] | undefined,
+  write: (m: Message, items: T[]) => Message,
+): Message[] {
+  let changed = false;
+  const out = messages.map((m) => {
+    const items = read(m);
+    if (!items?.some((c) => c.id === id)) return m;
+    const next = items.map((c) => (c.id === id ? update(c) : c));
+    if (next.every((c, i) => c === items[i])) return m;
+    changed = true;
+    return write(m, next);
+  });
+  return changed ? out : messages;
+}
+
 // patchApproval applies update to the card approvalId on every message that
-// has it. A transcript it leaves as it was is returned as it was.
+// has it, wherever the card has moved.
 export function patchApproval(
   messages: Message[],
   approvalId: string,
   update: (a: Approval) => Approval,
 ): Message[] {
+  return patchCards(messages, approvalId, update, (m) => m.approvals, (m, approvals) => ({ ...m, approvals }));
+}
+
+// patchMemoryProposal applies update to the proposal proposalId on every
+// message that has it, as patchApproval does for approval cards.
+export function patchMemoryProposal(
+  messages: Message[],
+  proposalId: string,
+  update: (p: MemoryProposal) => MemoryProposal,
+): Message[] {
+  return patchCards(
+    messages,
+    proposalId,
+    update,
+    (m) => m.memoryProposals,
+    (m, memoryProposals) => ({ ...m, memoryProposals }),
+  );
+}
+
+// supersedeApprovals marks the pending cards a tool.approval_superseded event
+// rejected. A server that names them (approval_ids) gets exactly those. An
+// older one named only the tool, minus the batch the same turn kept
+// (kept_approval_ids): every other pending card of the tool is marked, and
+// keeps its copy from before (Approval.beforeToolSupersede), so a card whose
+// own announcement follows is put back (placeApproval). A card still running
+// is never marked.
+export function supersedeApprovals(
+  messages: Message[],
+  ev: { tool: string; approvalIds?: string[]; keptIds?: string[] },
+  resultText: string,
+): Message[] {
+  const named = ev.approvalIds ? new Set(ev.approvalIds) : undefined;
+  const kept = new Set(ev.keptIds ?? []);
   let changed = false;
   const out = messages.map((m) => {
     const approvals = m.approvals;
-    if (!approvals?.some((a) => a.id === approvalId)) return m;
-    const next = approvals.map((a) => (a.id === approvalId ? update(a) : a));
+    if (!approvals?.length) return m;
+    const next = approvals.map((a): Approval => {
+      if (a.status !== "pending" || a.executing) return a;
+      if (named) return named.has(a.id) ? { ...a, status: "rejected", resultText } : a;
+      if (a.tool !== ev.tool || kept.has(a.id)) return a;
+      return { ...a, status: "rejected", resultText, beforeToolSupersede: a };
+    });
     if (next.every((a, i) => a === approvals[i])) return m;
     changed = true;
     return { ...m, approvals: next };

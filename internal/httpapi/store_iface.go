@@ -72,7 +72,7 @@ type chatStore interface {
 	SetThinkingConfig(ctx context.Context, userEmail, convID string, cfg *store.ThinkingConfig) error
 	SetOptionalMCPServers(ctx context.Context, userEmail, convID string, servers []string) error
 	AutoApproveEnableMCPConnectors(ctx context.Context, req store.AutoApproveConnectorsRequest) (store.AutoApproveConnectorsResult, error)
-	StageEnableMCPConnectorsApproval(ctx context.Context, userEmail, convID, toolName, toolCallID, argsJSON string, expiresAt int64, stagedByResume bool, buildArgs func(supersededArgsJSON []string) string) (*store.Approval, int64, error)
+	StageEnableMCPConnectorsApproval(ctx context.Context, userEmail, convID, toolName, toolCallID, argsJSON string, expiresAt int64, stagedByResume bool, buildArgs func(supersededArgsJSON []string) string) (*store.Approval, []string, error)
 	SetConversationMCPAccounts(ctx context.Context, userEmail, convID string, accounts map[string]string) error
 	// Per-user connector availability preferences (unified connector UX).
 	SetConnectorPref(ctx context.Context, userEmail string, p store.ConnectorPref) error
@@ -323,7 +323,7 @@ type chatStore interface {
 	// check on ClaimApproval is what makes the deny authoritative.
 	ListExpiredApprovals(ctx context.Context, now int64) ([]store.Approval, error)
 	LatestApprovalByTool(ctx context.Context, convID, toolName string) (*store.Approval, error)
-	SupersedePendingApprovals(ctx context.Context, userEmail, convID, toolName string, keepIDs ...string) (int64, error)
+	SupersedePendingApprovals(ctx context.Context, userEmail, convID, toolName string, keepIDs ...string) ([]string, error)
 	// Resume after approval (docs/RESUME-AFTER-APPROVAL.md): arm a staged
 	// card of an opted-in tool, and claim the settled armed cards of a
 	// conversation into one resume queue row (or a recorded skip), atomically.

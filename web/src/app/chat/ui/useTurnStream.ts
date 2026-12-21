@@ -101,7 +101,7 @@ import { formatBytes } from "./formatters";
 import { requestFollowBottom } from "./stickToBottom";
 import { joinTextSegments } from "./textSegments";
 import { foldNarration, settleDone, settleDoneMessages, settleNarration } from "./turnNarration";
-import { patchApproval, placeApproval, placeMemoryProposal } from "./transcriptCards";
+import { patchApproval, placeApproval, placeMemoryProposal, supersedeApprovals } from "./transcriptCards";
 import type { ConversationSummary, MCPServerInfo } from "./chat-experience";
 import type { PerConvComposerState } from "./usePerConvComposerState";
 import type { TurnStreamState } from "./useTurnStreamState";
@@ -582,7 +582,6 @@ export interface TurnStreamDeps {
   getPendingAttachmentsForKey: PerConvComposerState["getPendingAttachmentsForKey"];
   promoteComposerKey: PerConvComposerState["promoteComposerKey"];
   // Component state setters.
-  setMessagesByConv: Dispatch<SetStateAction<Map<string, Message[]>>>;
   setConversations: Dispatch<SetStateAction<ConversationSummary[]>>;
   setActiveConversationId: Dispatch<SetStateAction<string | null>>;
   setSelectedPersona: Dispatch<SetStateAction<string>>;
@@ -775,7 +774,6 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
     markConvUploadDone,
     getPendingAttachmentsForKey,
     promoteComposerKey,
-    setMessagesByConv,
     setConversations,
     setActiveConversationId,
     setSelectedPersona,
@@ -2911,28 +2909,22 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
     }
 
     if (event.event === "tool.approval_superseded") {
-      const p = payload as { tool: string; kept_approval_ids?: string[] };
-      // kept_approval_ids: the batch the same turn staged for this tool stays
-      // pending server-side; only the tool's other pending cards were voided.
-      const kept = new Set(Array.isArray(p.kept_approval_ids) ? p.kept_approval_ids : []);
-      setMessagesByConv((prev) => {
-        const existing = prev.get(ctx.target);
-        if (!existing) return prev;
-        const next = existing.map((msg) => {
-          if (!msg.approvals?.length) return msg;
-          const touched = msg.approvals.map((ap) =>
-            ap.tool === p.tool && ap.status === "pending" && !ap.executing && !kept.has(ap.id)
-              ? {
-                  ...ap,
-                  status: "rejected" as ApprovalStatus,
-                  resultText: tr("Superseded by a newer call."),
-                }
-              : ap,
-          );
-          return { ...msg, approvals: touched };
-        });
-        return new Map(prev).set(ctx.target, next);
-      });
+      const p = payload as { tool: string; approval_ids?: unknown; kept_approval_ids?: unknown };
+      // approval_ids: exactly the cards the server rejected. A reload in the
+      // middle of the turn replays this event while the card that replaced
+      // them is already on screen, pending, and matching by tool would
+      // cancel it too. An older server sent only the tool, and
+      // kept_approval_ids, the batch the same turn staged for it, which stays
+      // pending (supersedeApprovals).
+      const ids = (v: unknown) =>
+        Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : undefined;
+      setConvMessages(ctx.target, (curr) =>
+        supersedeApprovals(
+          curr,
+          { tool: p.tool, approvalIds: ids(p.approval_ids), keptIds: ids(p.kept_approval_ids) },
+          tr("Superseded by a newer call."),
+        ),
+      );
       return;
     }
 

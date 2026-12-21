@@ -206,13 +206,15 @@ describe("approval cards and a window", () => {
     const pending = approval("a-pending", "send-old", { status: "pending" });
     // A running card is still "pending", flagged executing (hydrateResolvedApproval).
     const running = approval("a-running", "send-old", { status: "pending", executing: true });
+    // A record whose call is still running is approved, flagged recordRunning.
+    const record = approval("a-record", "send-old", { recorded: true, recordRunning: true });
     const noCall = approval("a-legacy", undefined);
-    const { messages: out, deferred } = attachTranscriptCards(messages, [pending, running, noCall], [], {
+    const { messages: out, deferred } = attachTranscriptCards(messages, [pending, running, record, noCall], [], {
       moreNotLoaded: true,
       placeholderId,
     });
     expect(deferred).toEqual([]);
-    expect(approvalIds(out[1])).toEqual(["a-pending", "a-running", "a-legacy"]);
+    expect(approvalIds(out[1])).toEqual(["a-pending", "a-running", "a-record", "a-legacy"]);
   });
 
   it("with the whole conversation loaded, an unmatched card goes to the last reply as it always did", () => {
@@ -231,7 +233,9 @@ describe("approval cards and a window", () => {
       placeholderId,
     });
     expect(out).toHaveLength(2);
-    expect(out[1]).toMatchObject({ id: 999_999, role: "assistant", content: "" });
+    // Marked as a holder, not a reply: it goes once the turn's replay moves
+    // its cards to the turn's own reply (placeApproval).
+    expect(out[1]).toMatchObject({ id: 999_999, role: "assistant", content: "", cardHolder: true });
     expect(approvalIds(out[1])).toEqual(["a1"]);
     expect(out[1].memoryProposals).toEqual([memory]);
   });
@@ -248,6 +252,28 @@ describe("approval cards and a window", () => {
     const all = attachLeftoverApprovals(out, deferred);
     expect(approvalIds(all[1])).toEqual(["a-old", "a-older"]);
     expect(attachLeftoverApprovals(out, [])).toBe(out);
+  });
+
+  // A reload in the middle of a turn holds back a settled card of that turn
+  // whose call is in no loaded page; the turn's replay then announces it on
+  // the turn's reply, and the live copy takes the replay's updates. The copy
+  // held back is what the reload read: an older page, or the first message,
+  // loading later must not add it beside the live one.
+  it("does not place a held-back card the transcript already shows", () => {
+    const settled = approval("a-live", "send-live", { recorded: true, resultText: "Ran without asking: x" });
+    const held = attachTranscriptCards(messages, [settled], [], { moreNotLoaded: true, placeholderId });
+    expect(held.deferred).toEqual([settled]);
+    // The replay put the card on the turn's reply, and it moved on since.
+    const live = { ...settled, resultText: "Ran without asking: x (again)" };
+    const shown: Message[] = [...held.messages, { id: 50, role: "assistant", content: "Done.", state: "done", approvals: [live] }];
+    const page = historyToMessages([user(20, "older"), call(21, "send-live", "send_email", "{}"), reply(22, "Ok.")]);
+    const onPage = attachDeferredApprovals(page, held.deferred, shown);
+    expect(onPage.messages.flatMap(approvalIds)).toEqual([]);
+    expect(onPage.deferred).toEqual([]);
+    // Nor once the first message is loaded and leftovers go to the last reply.
+    const all = attachLeftoverApprovals([...page, ...shown], held.deferred);
+    const copies = all.flatMap((m) => (m.approvals ?? []).filter((a) => a.id === "a-live"));
+    expect(copies).toEqual([live]);
   });
 });
 

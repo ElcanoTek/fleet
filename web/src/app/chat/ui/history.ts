@@ -595,6 +595,14 @@ export type Approval = {
    * group no longer holds it. Client-side only.
    */
   decisionError?: string;
+  /**
+   * The card as it was before a supersede that named only its tool cancelled
+   * it (an older server's tool.approval_superseded, with no approval_ids).
+   * That cancel is a guess: when the card's own announcement arrives after
+   * it, the supersede came before the card existed, and placeApproval puts
+   * this copy back. Client-side only.
+   */
+  beforeToolSupersede?: Approval;
 };
 
 /** The narrowable list argument of a pending card and its staged values. */
@@ -1174,6 +1182,13 @@ export type Message = {
   contextPressure?: ContextPressureNotice;
   /** Set when older context was proactively summarized to make room (#209). Informational. */
   contextCompacted?: ContextCompactedNotice;
+  /**
+   * true for the empty reply a reload made to hold cards when the
+   * conversation had no reply yet (attachTranscriptCards). It is not a reply:
+   * once its last card moves to the turn's own reply (placeApproval,
+   * placeMemoryProposal) it goes. Client-side only.
+   */
+  cardHolder?: boolean;
 };
 
 /**

@@ -3744,15 +3744,17 @@ export function ChatExperience({
         return;
       }
       const page = parseHistoryPage(data.history_page);
-      const placed = attachDeferredApprovals(
-        historyToMessages(data.history ?? []),
-        now.deferredApprovals,
-      );
+      const older = historyToMessages(data.history ?? []);
+      // The cards still waiting for an older page. One the stream has put on
+      // screen since may stay in this list: both attach functions skip a card
+      // the transcript holds, against the transcript as it is then.
+      const placed = attachDeferredApprovals(older, now.deferredApprovals);
       setConvMessages(conversationId, (prev) => {
-        const merged = prependOlderMessages(prev, placed.messages);
+        const onPage = attachDeferredApprovals(older, now.deferredApprovals, prev);
+        const merged = prependOlderMessages(prev, onPage.messages);
         // The first message is loaded now: a settled card whose call no page
         // held goes where it always went, the last reply.
-        return page ? merged : attachLeftoverApprovals(merged, placed.deferred);
+        return page ? merged : attachLeftoverApprovals(merged, onPage.deferred);
       });
       setHistoryWindow(
         conversationId,
@@ -6682,7 +6684,6 @@ export function ChatExperience({
     markConvUploadDone,
     getPendingAttachmentsForKey,
     promoteComposerKey,
-    setMessagesByConv,
     setConversations,
     setActiveConversationId,
     setSelectedPersona,
@@ -9639,7 +9640,7 @@ export function ChatExperience({
               selectedModel={selectedModel}
               isConversationOwner={isActiveConversationOwner}
               viewerEmail={userEmail}
-              patchAssistantMessage={patchAssistantMessage}
+              patchConvMessages={setConvMessages}
               resendUserMessage={resendUserMessage}
               retryLastUserMessage={retryLastUserMessage}
               followApprovalResume={(convId, executing) =>

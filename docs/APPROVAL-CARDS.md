@@ -233,17 +233,42 @@ text is the durable trace of how the row resolved), and carry
 
 A reload in the middle of a turn reads that turn's cards before its tool
 calls are in the history, so each lands on the message before (the fallback
-above), and the stream then replays the turn from its first event, announcing
-the same cards again (`tool.approval_required`, `tool.action_recorded`, and a
+above), or, on a conversation's first turn, on an empty reply made to hold
+them. The stream then replays the turn from its first event, announcing the
+same cards again (`tool.approval_required`, `tool.action_recorded`, and a
 memory proposal's `memory.proposed`). The announcement moves the copy already
-on screen to the turn's reply, as it is (it was read after the announcement),
-rather than adding a second card, and every later event about a card
-(`tool.action_record_ran`, `tool.action_record_settled`,
-`tool.action_record_card`) updates it wherever it is
-(`web/src/app/chat/ui/transcriptCards.ts`). Before, the second copy took the
+on screen to the turn's reply rather than adding a second card, and every
+later event about a card (`tool.action_record_ran`,
+`tool.action_record_settled`, `tool.action_record_card`) updates it wherever
+it is, as does the answer a person gives the card
+(`web/src/app/chat/ui/transcriptCards.ts`). The empty reply made to hold
+cards goes once its last card has moved. Before, the second copy took the
 live updates while the first kept what the reload read: a record still saying
 "running" beside one that said "ran", or a pending card whose twin had been
 answered.
+
+The copy moves as it is. The reload read it from the server after the card
+was created, and nothing the replay sends before the card's announcement can
+have changed it: every event about a card names it by id, and a card's id is
+first named by its own announcement. That includes a supersede:
+`tool.approval_superseded` carries `approval_ids`, the cards the server
+rejected, each staged before the card that replaced them, and a client marks
+only those. A server from before `approval_ids` named only the tool (with
+`kept_approval_ids`, the batch the same turn kept), and the web client then
+marks every other pending card of that tool. Replayed, that cancels the card
+the reload read pending for the turn that staged it, so the card keeps its
+copy from before, and its announcement, which comes after the supersede, puts
+that copy back: a supersede that came before a card's announcement came
+before the card existed. The other clients (`fleet acp`, `fleet chat`) build
+their pending lists from the stream's own announcements, which arrive after
+the supersede, so matching by tool cannot cancel a newer card there.
+
+When only part of the conversation is loaded, a settled card whose call is in
+no loaded page is held back for the page that holds it
+(docs/CHAT-HISTORY-WINDOW.md). If the turn's
+replay has put that card on screen by the time its page loads, the copy held
+back is dropped rather than placed beside the live one; a record whose call
+is still running is never held back, like a pending card.
 
 The prefix is a display marker, not proof of how a row resolved. A person's
 approved call stores the tool's own output as its result, so output that

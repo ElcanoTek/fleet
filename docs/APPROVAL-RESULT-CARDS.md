@@ -215,11 +215,14 @@ result_text}`, with the text the row will have once the boot settles it
 card says outcome unknown, whether the call succeeded, failed or was refused:
 that is what the row will say, and it never claims a success. A record row
 that could be neither declined nor rewritten after its own write failed
-(`abandonRecord`) is noted the same way. A panic after the record is written
-and before it reaches the gate keeps the call from running and from being
-handed over, so the stager settles that record itself, as not run because
-fleet's own check failed (`settleRecordNotHandedOver`,
-`agentcore.NotRunCheckFailedRefusal`), and lets the panic go on. The set is
+(`abandonRecord`) is noted the same way. A panic inside the record's writer
+(`RecordAction`, `recordAutonomousAction`), after the row is written and
+before the writer returns it to the gate, keeps the call from running and the
+record from being handed over, so the writer settles that record itself, as
+not run because fleet's own check failed (`settleRecordNotHandedOver`,
+`agentcore.NotRunCheckFailedRefusal`), and lets the panic go on. Every event
+the writer sends, an Autonomous receipt's `tool.auto_resolved` included, goes
+out before that hand-over. The set is
 per process and starts empty at boot, when the recovery above has settled
 those rows. A record written before this state
 existed opened with "Ran without asking" from the start; it keeps reading as

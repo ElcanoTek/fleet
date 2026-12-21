@@ -1,7 +1,7 @@
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { useTurnStream } from "./useTurnStream";
-import { hydrateResolvedApproval, type Message } from "./history";
+import { hydrateResolvedApproval, type Approval, type Message } from "./history";
 import { closedStream, createTurnStreamHarness } from "./turnStreamTestHarness";
 
 // A call fleet recorded as run without asking (a notify-mode record, or
@@ -218,6 +218,92 @@ describe("a record a reload read in the middle of its turn", () => {
       ],
     );
     expect(messages.flatMap((m) => m.memoryProposals ?? []).filter((p) => p.id === "mp-1")).toHaveLength(1);
+  });
+
+  // The buffer the replay comes from keeps a bounded tail: when the
+  // announcement has gone from it, the replay starts with later events, and
+  // they reach the card where the reload put it.
+  it("says it ran when the replay starts after the announcement", async () => {
+    const messages = await reattachReplay(before(hydrated), [
+      { event: "turn.started", data: { turn_id: "t-replay" } },
+      { event: "tool.action_record_ran", data: { approval_id: "ap-1", tool: "mcp_pages_deploy_page", result_text: RECORD } },
+      { event: "turn.completed", data: { model: "vendor/one" } },
+    ]);
+    const found = copies(messages);
+    expect(found).toHaveLength(1);
+    expect(found[0].message).toBe(2);
+    expect(found[0].a).toMatchObject({ status: "approved", recorded: true, resultText: RECORD });
+    expect(found[0].a.recordRunning).toBeUndefined();
+  });
+
+  // The first turn of a conversation: no reply exists, so the reload parks
+  // the record on an empty reply made to hold it, which goes once the
+  // announcement moves the record (no "finished without a written reply").
+  it("leaves no empty reply behind on a conversation's first turn", async () => {
+    const messages = await reattachReplay(
+      [
+        { id: 1, role: "user", content: "deploy the page", state: "done" },
+        { id: 2, role: "assistant", content: "", state: "done", approvals: [hydrated], cardHolder: true },
+      ],
+      [
+        { event: "turn.started", data: { turn_id: "t-replay" } },
+        recordedRunning,
+        { event: "tool.action_record_ran", data: { approval_id: "ap-1", tool: "mcp_pages_deploy_page", result_text: RECORD } },
+        { event: "text.delta", data: { text: "Deployed." } },
+        { event: "turn.completed", data: { model: "vendor/one" } },
+      ],
+    );
+    expect(messages.some((m) => m.id === 2)).toBe(false);
+    expect(messages.filter((m) => m.role === "assistant")).toHaveLength(1);
+    const found = copies(messages);
+    expect(found).toHaveLength(1);
+    expect(found[0].a).toMatchObject({ resultText: RECORD });
+  });
+});
+
+// A reload in the middle of a turn that superseded the tool's older card and
+// staged a new one: the reload reads the new card pending, and the replay
+// delivers the supersede before the new card's announcement.
+describe("a card a reload read in the middle of the turn that superseded the one before it", () => {
+  const older: Approval = { id: "ap-a", tool: "send_email", summary: { tool: "send_email" }, status: "rejected", resultText: "Superseded" };
+  const newer: Approval = { id: "ap-b", tool: "send_email", summary: { tool: "send_email" }, status: "pending", toolCallId: "call-b" };
+  const read: Message[] = [
+    { id: 1, role: "user", content: "draft it", state: "done" },
+    { id: 2, role: "assistant", content: "Drafted.", state: "done", approvals: [older, newer] },
+    { id: 3, role: "user", content: "change the subject", state: "done" },
+  ];
+  const announced = {
+    event: "tool.approval_required",
+    data: { approval_id: "ap-b", tool: "send_email", summary: { tool: "send_email" } },
+  };
+  const cardsB = (messages: Message[]) => messages.flatMap((m) => (m.approvals ?? []).filter((a) => a.id === "ap-b"));
+
+  it("stays pending when the supersede names the cards it rejected", async () => {
+    const messages = await reattachReplay(read, [
+      { event: "turn.started", data: { turn_id: "t-replay" } },
+      { event: "tool.approval_superseded", data: { tool: "send_email", count: 1, approval_ids: ["ap-a"] } },
+      announced,
+    ]);
+    expect(cardsB(messages)).toEqual([newer]);
+  });
+
+  it("stays pending when an older server's supersede names only the tool", async () => {
+    const messages = await reattachReplay(read, [
+      { event: "turn.started", data: { turn_id: "t-replay" } },
+      { event: "tool.approval_superseded", data: { tool: "send_email", count: 1 } },
+      announced,
+    ]);
+    expect(cardsB(messages)).toEqual([newer]);
+  });
+
+  it("is rejected when a later supersede names it", async () => {
+    const messages = await reattachReplay(read, [
+      { event: "turn.started", data: { turn_id: "t-replay" } },
+      { event: "tool.approval_superseded", data: { tool: "send_email", count: 1, approval_ids: ["ap-a"] } },
+      announced,
+      { event: "tool.approval_superseded", data: { tool: "send_email", count: 1, approval_ids: ["ap-b"] } },
+    ]);
+    expect(cardsB(messages)).toMatchObject([{ status: "rejected" }]);
   });
 });
 

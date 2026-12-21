@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/ElcanoTek/fleet/internal/agentcore"
+	"github.com/ElcanoTek/fleet/internal/config"
 	"github.com/ElcanoTek/fleet/internal/store"
 )
 
@@ -104,37 +105,75 @@ func TestARecordWhoseSettleFailsReadsAsOutcomeUnknown(t *testing.T) {
 	}
 }
 
-// panicOnRecordedSink panics when the record is announced: anything that
-// goes wrong after a record is written and before it is handed to the gate.
-type panicOnRecordedSink struct{ eventSink }
+// panicOnEventSink panics when the event `on` is emitted: anything that goes
+// wrong after a record is written and before its writer hands it to the gate.
+type panicOnEventSink struct {
+	eventSink
+	on string
+}
 
-func (p *panicOnRecordedSink) Emit(name string, payload any) {
-	if name == "tool.action_recorded" {
+func (p *panicOnEventSink) Emit(name string, payload any) {
+	if name == p.on {
 		panic("announce failed")
 	}
 	p.eventSink.Emit(name, payload)
+}
+
+// interruptedRecord is one record writer, and the event a panic interrupts
+// it at.
+type interruptedRecord struct {
+	name, tool, input, panicOn string
+	write                      func(a *approvalStager) error
+}
+
+func interruptedRecords() []interruptedRecord {
+	const page, plan = `{"slug":"s"}`, `{"plan_id":"p1"}`
+	notify := func(a *approvalStager) error { return a.RecordAction("mcp_pages_deploy_page", "call-1", page, "") }
+	autonomous := func(a *approvalStager) error {
+		a.convApprovalMode = store.ConversationApprovalAutonomous
+		a.liveApprovalMode = func(context.Context) string { return store.ConversationApprovalAutonomous }
+		return a.recordAutonomousAction("mcp_deals_execute_plan", "call-1", plan, plan)
+	}
+	return []interruptedRecord{
+		{name: "a notify-mode record", tool: "mcp_pages_deploy_page", input: page, panicOn: "tool.action_recorded", write: notify},
+		{name: "an Autonomous receipt", tool: "mcp_deals_execute_plan", input: plan, panicOn: "tool.action_recorded", write: autonomous},
+		// The receipt's auto_resolved is the writer's last step before the
+		// hand-over (recordAutonomousAction), so it is covered too.
+		{name: "an Autonomous receipt at its auto_resolved", tool: "mcp_deals_execute_plan", input: plan, panicOn: "tool.auto_resolved", write: autonomous},
+	}
+}
+
+// writeInterrupted runs the writer and returns what it panicked with.
+func writeInterrupted(a *approvalStager, write func(a *approvalStager) error) (recovered any) {
+	defer func() { recovered = recover() }()
+	_ = write(a)
+	return nil
 }
 
 // A panic after a record is written and before it reaches the gate keeps its
 // call from running (agentcore answers it as fleet's own check failing) and
 // from ever settling the record: the stager settles it then, as not run for
 // that reason, and lets the panic go on. When that write fails too, the
-// record is noted, and reads as outcome unknown.
+// record is noted, and reads as outcome unknown. Both writers: a notify-mode
+// record (RecordAction) and an Autonomous receipt (recordAutonomousAction).
 func TestARecordInterruptedBeforeItsCallIsSettled(t *testing.T) {
 	useResultCardPolicy(t)
-	const tool, input = "mcp_pages_deploy_page", `{"slug":"s"}`
-	record := func(a *approvalStager) (recovered any) {
-		defer func() { recovered = recover() }()
-		_ = a.RecordAction(tool, "call-1", input, "")
-		return nil
+	for _, tc := range interruptedRecords() {
+		t.Run(tc.name, func(t *testing.T) {
+			checkInterruptedRecordSettled(t, tc)
+			checkInterruptedRecordUnsettled(t, tc)
+		})
 	}
+}
 
+func checkInterruptedRecordSettled(t *testing.T, tc interruptedRecord) {
+	t.Helper()
 	st := &refusedRecordStore{}
-	sink := &panicOnRecordedSink{}
+	sink := &panicOnEventSink{on: tc.panicOn}
 	srv := &Server{}
 	a := &approvalStager{ctx: context.Background(), store: st, conversationID: "c1", userEmail: "u@e.com", sink: sink,
 		persistenceFailures: &srv.approvalPersistenceFailures}
-	if r := record(a); r != "announce failed" {
+	if r := writeInterrupted(a, tc.write); r != "announce failed" {
 		t.Fatalf("recovered %v, want the panic to go on", r)
 	}
 	if st.refused["ap-new"] != agentcore.NotRunCheckFailedRefusal || len(a.recordIDs) != 0 {
@@ -148,15 +187,19 @@ func TestARecordInterruptedBeforeItsCallIsSettled(t *testing.T) {
 		t.Fatal("a record that was settled is noted as unsettled")
 	}
 	// A result for the call afterwards finds no record.
-	a.RecordActionResult(tool, "call-1", input, `{"ok":true}`, agentcore.ActionSucceeded)
+	a.RecordActionResult(tc.tool, "call-1", tc.input, `{"ok":true}`, agentcore.ActionSucceeded)
 	if len(st.ran) != 0 {
 		t.Fatalf("a result settled the record again: %v", st.ran)
 	}
+}
 
-	failing := &panicOnRecordedSink{}
+func checkInterruptedRecordUnsettled(t *testing.T, tc interruptedRecord) {
+	t.Helper()
+	srv := &Server{}
+	failing := &panicOnEventSink{on: tc.panicOn}
 	b := &approvalStager{ctx: context.Background(), store: &unsettledRecordStore{}, conversationID: "c1", userEmail: "u@e.com", sink: failing,
 		persistenceFailures: &srv.approvalPersistenceFailures}
-	if r := record(b); r != "announce failed" {
+	if r := writeInterrupted(b, tc.write); r != "announce failed" {
 		t.Fatalf("recovered %v, want the panic to go on", r)
 	}
 	if _, noted := srv.approvalPersistenceFailures.Load("ap-new"); !noted {
@@ -164,6 +207,25 @@ func TestARecordInterruptedBeforeItsCallIsSettled(t *testing.T) {
 	}
 	if ev := eventNamed(&failing.eventSink, "tool.action_record_settled"); ev == nil || ev["execution_unknown"] != true {
 		t.Fatalf("live event = %v, want an unknown outcome", ev)
+	}
+}
+
+// A turn's stager notes a record whose settle failed in its server's set, the
+// one a reload reads (Server.outcomeWriteFailed): a stager wired to any other
+// set, or none, leaves that record reading as running.
+func TestTheTurnStagerNotesUnsettledRecordsInItsServer(t *testing.T) {
+	ctx := context.Background()
+	fs := newEnableMCPTestStore()
+	srv := New(&config.Config{}, &fakeEngine{}, fs)
+	defer srv.StopBackground()
+	const user = "ana@example.com"
+	conv, err := fs.CreateConversation(ctx, user, "deploys", "victoria", "openrouter/auto", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := srv.newTurnStager(ctx, conv, user, newTurnBuffer(conv.ID, "turn-1"))
+	if a.persistenceFailures != &srv.approvalPersistenceFailures {
+		t.Fatalf("the turn's stager notes failures in %p, want its server's set %p", a.persistenceFailures, &srv.approvalPersistenceFailures)
 	}
 }
 

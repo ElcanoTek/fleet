@@ -830,6 +830,14 @@ func (a *approvalStager) recordAutonomousAction(toolName, toolCallID, callInput,
 		"mcp_account":    approval.MCPAccount,
 	}, approval)
 	a.emitUserScoped("tool.action_recorded", payload)
+	// The receipt's auto_resolved goes out before the hand-over too: every
+	// step between the row's write and handedOver is covered by the deferred
+	// settle, and nothing of the writer's runs after it.
+	a.emitUserScoped("tool.auto_resolved", map[string]any{
+		"tool": toolName,
+		"mode": "approve",
+		"via":  "conversation_autonomous",
+	})
 	handedOver = true
 	return nil
 }
@@ -1197,15 +1205,11 @@ func (a *approvalStager) tryPreResolveAfterMaterialize(toolName, toolCallID, cal
 			return "", false
 		}
 		if a.isAutonomous() {
+			// recordAutonomousAction emits tool.auto_resolved itself.
 			if err := a.recordAutonomousAction(toolName, toolCallID, callInput, rawInput); err != nil {
 				a.logAutonomousRecordFailure("autonomous-mode email record failed; falling back to a blocking approval card", toolName, err)
 				return "", false
 			}
-			a.emitUserScoped("tool.auto_resolved", map[string]any{
-				"tool": toolName,
-				"mode": "approve",
-				"via":  "conversation_autonomous",
-			})
 			return agentcore.RecordedSentinel, true
 		}
 		if a.isPatrolOrPatrolResume() && agentcore.SessionApprovalAllowed(toolName) {
@@ -1250,15 +1254,11 @@ func (a *approvalStager) tryPreResolveAfterMaterialize(toolName, toolCallID, cal
 		!agentcore.AutonomousBlocked(toolName) &&
 		!agentcore.IsAutonomousHardBlocked(toolName, rawInput) &&
 		!a.isDynamicRemoteServerTool(toolName) {
+		// recordAutonomousAction emits tool.auto_resolved itself.
 		if err := a.recordAutonomousAction(toolName, toolCallID, callInput, rawInput); err != nil {
 			a.logAutonomousRecordFailure("autonomous-mode record failed; falling back to a blocking approval card", toolName, err)
 			return "", false
 		}
-		a.emitUserScoped("tool.auto_resolved", map[string]any{
-			"tool": toolName,
-			"mode": "approve",
-			"via":  "conversation_autonomous",
-		})
 		return agentcore.RecordedSentinel, true
 	}
 
@@ -1317,29 +1317,39 @@ func (a *approvalStager) supersedeOlderCards(toolName, toolCallID string, batch 
 	if batch {
 		keep, twins = a.turnStagedFor(toolName, key)
 	}
-	n, err := a.store.SupersedePendingApprovals(a.ctx, a.userEmail, a.conversationID, toolName, keep...)
+	superseded, err := a.store.SupersedePendingApprovals(a.ctx, a.userEmail, a.conversationID, toolName, keep...)
 	if err != nil {
 		logging.From(a.ctx).Error("supersede approvals failed", "tool", safe.LogSafe(toolName), "conv_id", safe.LogSafe(a.conversationID), "err", err)
 		return
 	}
 	a.forgetTwins(toolName, toolCallID, a.rejectedTwins(twins))
-	if n == 0 {
+	if len(superseded) == 0 {
 		return
 	}
-	a.rememberSuperseded(toolCallID, n)
-	// Tell the UI to mark the old card as resolved. The client already
-	// handles rejected approvals — this just nudges any open stream to
-	// refresh its approval state.
-	ev := map[string]any{
-		"tool":  toolName,
-		"count": n,
-	}
+	a.rememberSuperseded(toolCallID, int64(len(superseded)))
+	// Tell the UI to mark the old cards as resolved (supersededEvent).
+	ev := supersededEvent(toolName, superseded)
 	// The batch this turn staged stays pending: clients drop only the tool's
 	// cards NOT listed here (Codex P2 on #2231).
 	if len(keep) > 0 {
 		ev["kept_approval_ids"] = keep
 	}
 	a.emitUserScoped("tool.approval_superseded", ev)
+}
+
+// supersededEvent is tool.approval_superseded's payload: the tool, how many
+// of its cards were rejected, and approval_ids, exactly which ones. A client
+// marks only the listed cards: a stream replayed after a reload re-delivers
+// the event when the card that replaced them is already on screen, still
+// pending, and a rule that matched by tool would cancel that card too. A
+// client that finds no approval_ids (an older server) falls back to the
+// tool, minus kept_approval_ids.
+func supersededEvent(toolName string, superseded []string) map[string]any {
+	return map[string]any{
+		"tool":         toolName,
+		"count":        len(superseded),
+		"approval_ids": superseded,
+	}
 }
 
 // keepsTurnBatch reports whether the cards one turn stages for toolName form a
@@ -1786,13 +1796,10 @@ func (a *approvalStager) stageSuggestionGated(reason, source string) (string, st
 
 	// Supersede any older pending cards for this same tool so the UI
 	// stays clean if a rare race writes two in quick succession.
-	if n, err := a.store.SupersedePendingApprovals(a.ctx, a.userEmail, a.conversationID, tools.SuggestAdvancedModelToolName); err != nil {
+	if superseded, err := a.store.SupersedePendingApprovals(a.ctx, a.userEmail, a.conversationID, tools.SuggestAdvancedModelToolName); err != nil {
 		logging.From(a.ctx).Error("supersede suggestions failed", "conv_id", safe.LogSafe(a.conversationID), "err", err)
-	} else if n > 0 {
-		a.emitUserScoped("tool.approval_superseded", map[string]any{
-			"tool":  tools.SuggestAdvancedModelToolName,
-			"count": n,
-		})
+	} else if len(superseded) > 0 {
+		a.emitUserScoped("tool.approval_superseded", supersededEvent(tools.SuggestAdvancedModelToolName, superseded))
 	}
 
 	// suggest_advanced_model has no agent-emitted tool_call to thread

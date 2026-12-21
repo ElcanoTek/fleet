@@ -22,8 +22,8 @@ func (s *frozenSuggestionStore) Get(context.Context, string, string) (*store.Con
 func (s *frozenSuggestionStore) LatestApprovalByTool(context.Context, string, string) (*store.Approval, error) {
 	return nil, nil
 }
-func (s *frozenSuggestionStore) SupersedePendingApprovals(context.Context, string, string, string, ...string) (int64, error) {
-	return 0, nil
+func (s *frozenSuggestionStore) SupersedePendingApprovals(context.Context, string, string, string, ...string) ([]string, error) {
+	return nil, nil
 }
 func (s *frozenSuggestionStore) CreateApproval(_ context.Context, conv, user, tool, call, args string, expiry int64, _ store.ApprovalSeat) (*store.Approval, error) {
 	s.approval = &store.Approval{ID: "a", ConversationID: conv, UserEmail: user, ToolName: tool, ToolCallID: call, ArgsJSON: args, ExpiresAt: expiry, Status: "pending"}
