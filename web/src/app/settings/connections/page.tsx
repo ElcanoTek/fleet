@@ -40,6 +40,7 @@ import {
   type MS365Config,
 } from "./catalog";
 import { CredentialAccountAdmin } from "./CredentialAccountAdmin";
+import { connectionCallbackErrorText } from "./connectionCallbackError";
 import {
   btnClass,
   ClampText,
@@ -340,6 +341,7 @@ function readConnectorAnchor(): string | null {
 // readCallbackBanner derives the one-shot notice/error from the OAuth callback's
 // ?connected / ?error query params. Computed lazily during render (not in an
 // effect) so it doesn't trip react-hooks/set-state-in-effect; guarded for SSR.
+// ?error= is a code, which connectionCallbackErrorText words.
 function readCallbackBanner(): { notice: string | null; error: string | null } {
   if (typeof window === "undefined") return { notice: null, error: null };
   const params = new URLSearchParams(window.location.search);
@@ -350,13 +352,7 @@ function readCallbackBanner(): { notice: string | null; error: string | null } {
       error: null,
     };
   }
-  if (params.get("error")) {
-    return {
-      notice: null,
-      error: tr("Authorization failed: {0}", [localizeError(params.get("error") ?? "")]),
-    };
-  }
-  return { notice: null, error: null };
+  return { notice: null, error: connectionCallbackErrorText(params.get("error")) };
 }
 
 async function fetchCatalog(): Promise<CatalogResponse | null> {
@@ -1591,11 +1587,28 @@ function ConnectionsPageInner() {
   // Every action outcome (including the OAuth callback's one-shot
   // ?connected / ?error result) surfaces as a toast — visible from anywhere
   // on this long page; there is no inline banner copy.
+  // The callback's error (seq 0, read once from ?error=) stays until it is
+  // dismissed: it can name a code to pass on to an administrator, and the
+  // address no longer carries it, so a toast gone after 6 s left nothing to
+  // read it from again.
+  //
+  // Each banner record is toasted once: React's development StrictMode runs
+  // these effects twice on mount, which showed the callback's toast twice,
+  // and one that stays until dismissed then had to be dismissed twice. The
+  // ref keeps the last record toasted across that replay; a new
+  // setError/setNotice call makes a new record, so a repeated message still
+  // toasts again.
+  const toastedError = useRef<typeof errorBanner | null>(null);
+  const toastedNotice = useRef<typeof noticeBanner | null>(null);
   useEffect(() => {
-    if (errorBanner.text) showToast(errorBanner.text, "error", 6000);
+    if (!errorBanner.text || toastedError.current === errorBanner) return;
+    toastedError.current = errorBanner;
+    showToast(errorBanner.text, "error", errorBanner.seq === 0 ? 0 : 6000);
   }, [errorBanner, showToast]);
   useEffect(() => {
-    if (noticeBanner.text) showToast(noticeBanner.text, "success");
+    if (!noticeBanner.text || toastedNotice.current === noticeBanner) return;
+    toastedNotice.current = noticeBanner;
+    showToast(noticeBanner.text, "success");
   }, [noticeBanner, showToast]);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);

@@ -41,6 +41,24 @@ the shared file library, a chat turn refused for its model). So is text the
 server records and a page shows later: an administrator request's result,
 why a recurring task's schedule stopped, and why a hosted connection needs
 its user again (Settings → Connections).
+A redirect that names its outcome with a code (`/login?e=`, and the `?error=`
+a failed connection sign-in sends Settings → Connections back with) carries
+only the code, and the page words it: fleet's own codes and the standard
+OAuth ones each have a sentence, and any other code a vendor sends (a
+letter, then letters, digits and underscores, up to 64 characters) is shown
+inside a general message; the gateway passes a value of another shape on as
+`authorization_failed`. It writes that `?error=` in one function, with only
+the codes `mcpOAuthErrors` lists (any other as `authorization_failed`) or a
+vendor's code-shaped one. `TestMCPOAuthErrorsWorded` (`internal/webui`)
+fails on a string literal holding `?error=` anywhere else in the package,
+on an `mcpOAuthError` that list does not hold, and on a listed code
+Settings → Connections does not word. `TestLoginErrorCodesWorded` reads the
+codes in the package's `/login?e=` string literals and in its calls to the
+sign-in handlers' `back` and `fail`, and fails on one the sign-in page does
+not word, on such a call with anything but a literal, and on a `/login?`
+literal joined to a value or formatted outside those two. Both read string
+literals: a URL built another way (`url.Values`, a value from elsewhere) is
+not checked.
 System-check diagnostics, cost-forecast notes, the usage and adoption reports'
 notes, the server statistics' host warnings and the connection tests' details
 (Settings → Admin → Providers, and the guardrail test in Features) have a
