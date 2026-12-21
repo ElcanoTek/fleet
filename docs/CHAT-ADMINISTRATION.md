@@ -141,7 +141,7 @@ view and pinned notes are [ADR-0117](adr/0117-helping-a-chats-people.md)). Opera
   `chat.admin_actions` with its actor and surface, and is announced in the
   chat.
 - **In the chat.** An admin message renders as *Message from an administrator ·
-  email*, never as the owner's bubble. The chat guide (en/es/pt) explains it.
+  email*, never as the owner's bubble. The chat guide explains it.
 
 ### Patrols: `fleet patrol` (and the patrol panels on the Chats page)
 

@@ -615,14 +615,18 @@ A message a link puts in the composer is never sent until you press Send.
 **Español**, **Português**, **Deutsch**, **Français**, **Italiano**,
 **हिन्दी**, **বাংলা**, **Українська**, **中文**, **日本語**, **한국어**,
 **Русский**, **العربية**, **עברית**, **Polski**, **Nederlands**, or **Türkçe**.
-**العربية** and **עברית** use right-to-left (RTL) layout. These guides are
-translated into **English**, **Español**, and **Português**; the other languages
-fall back to English for the guides. Your choice is saved in this browser. Before you choose, the
-platform walks your browser's preferred languages and uses the first supported
-one, otherwise English. Changing the language reloads the current page and
-keeps its path and section; the URL's `lang` parameter also preserves the
-choice when browser storage is unavailable. Conversations, files, prompts you
-saved, and other content you wrote stay in their original language.
+**العربية** and **עברית** use right-to-left (RTL) layout. These guides are in
+English only, whatever the interface language. Each guide opens with a
+**Prefer to just ask?** note suggesting you ask the assistant in **Chat**,
+which looks through the guides for you; in any other language the note, in
+that language, also says the guide is in English and that the assistant
+answers in your language. Your choice is saved in this browser. Before you
+choose, the platform walks your browser's preferred languages and uses the
+first supported one, otherwise English. Changing the language reloads the
+current page and keeps its path and section; the URL's `lang` parameter also
+preserves the choice when browser storage is unavailable. Conversations,
+files, prompts you saved, and other content you wrote stay in their original
+language.
 
 **Settings → General → Browser notifications** turns on alerts in the browser
 you are using, even while the tab is in the background. By default you get one
