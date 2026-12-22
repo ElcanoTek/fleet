@@ -184,7 +184,9 @@ var helpGuides = map[string]string{"chat": "Chat", "operations-center": "Backgro
 // pagePaths are the client routes the SPA renders (route() and settingsPages
 // in web/src/App.tsx). Anything else gets the SPA's not-found page with a 404
 // status, and only these are kept through sign-in (returnRoute). A page added
-// to App.tsx goes here too: TestServerPagesMatchAppRoutes fails until it does.
+// to App.tsx goes here too: TestServerPagesMatchAppRoutes fails until it does
+// for a route written as App.tsx says, and TestPageLinksServed for any page
+// web/src links to.
 var pagePaths = map[string]bool{
 	"/chat": true, "/patrols": true, "/orchestrator": true, "/analytics": true, "/login": true, "/no-access": true,
 	"/settings": true, "/settings/admin": true, "/settings/admin/alerts": true, "/settings/admin/doctor": true,

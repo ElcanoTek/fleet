@@ -4,6 +4,7 @@
 package webui
 
 import (
+	"io/fs"
 	"net/http"
 	"net/url"
 	"os"
@@ -23,11 +24,20 @@ import (
 // reload, a bookmark or a direct visit got the not-found page with a 404, and
 // a signed-out visit to it lost the page on its way through sign-in.
 //
-// The tests below read App.tsx itself rather than a list exported from it: a
-// route is written there as a path literal and nowhere else, so reading every
-// literal in route() and settingsPages finds a new route in whatever shape it
-// is written, with nothing to regenerate. If the table changes shape, the
-// reader fails loudly instead of finding nothing.
+// Two nets hold the copy to the app, reading the web sources directly (no
+// exported list to regenerate):
+//
+//   - TestServerPagesMatchAppRoutes reads App.tsx's route table: the quoted
+//     paths and the paths a regular expression is anchored at inside route(),
+//     the quoted keys of settingsPages, and the keys of GUIDE_TITLES (App.tsx
+//     states this as the rule for writing a route). A route written another
+//     way (a helper, a second table, a computed key) is not seen by it; a
+//     table that changes shape fails the reader loudly.
+//   - TestPageLinksServed reads every page link written in web/src (the
+//     settings nav, the settings search, dialogs, the guides) and requires the
+//     server to serve it. That catches a page the first net cannot see as soon
+//     as anything links to it: the settings nav's link to the sweep page would
+//     have, whatever shape App.tsx took.
 
 // TestTaskSweepPageServed is that page: served on a direct load and kept
 // through sign-in.
@@ -63,27 +73,39 @@ func TestTaskSweepPageServed(t *testing.T) {
 }
 
 // appRoutes is the SPA's route table as web/src/App.tsx writes it: exact
-// paths, prefixes (a literal ending in "/", such as "/shared/"), and the
+// paths, prefixes (a path ending in "/", such as "/shared/"), and the
 // /help/{slug} guides.
 type appRoutes struct {
 	exact, prefixes, guides []string
 }
 
-// appSource is web/src/App.tsx, the SPA's router.
-var appSource = filepath.Join("..", "..", "web", "src", "App.tsx")
+var (
+	// webSrc is the web app's source tree; appSource its router.
+	webSrc    = filepath.Join("..", "..", "web", "src")
+	appSource = filepath.Join(webSrc, "App.tsx")
+)
 
-// block returns the text from the line that starts with start to the first
-// line after it that is exactly end: one top-level declaration of App.tsx.
-func block(t *testing.T, src, start, end string) string {
+func readSource(t *testing.T, name string) string {
+	t.Helper()
+	raw, err := os.ReadFile(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw)
+}
+
+// block returns the text of file from the line that starts with start to the
+// first line after it that is exactly end: one top-level declaration.
+func block(t *testing.T, file, src, start, end string) string {
 	t.Helper()
 	i := strings.Index(src, "\n"+start)
 	if i < 0 {
-		t.Fatalf("%s: no %q: the route table moved; point this test at it", appSource, start)
+		t.Fatalf("%s: no %q: the declaration moved; point this test at it", file, start)
 	}
 	rest := src[i+1:]
 	j := strings.Index(rest, "\n"+end+"\n")
 	if j < 0 {
-		t.Fatalf("%s: %q does not end with a line %q", appSource, start, end)
+		t.Fatalf("%s: %q does not end with a line %q", file, start, end)
 	}
 	return rest[:j]
 }
@@ -92,51 +114,59 @@ var (
 	// pathLiteral is a quoted absolute path, in any of the three quotes.
 	// Imports are "@/…", never "/…".
 	pathLiteral = regexp.MustCompile("[\"'`](/[A-Za-z0-9/_.-]*)[\"'`]")
-	// pathPattern is a regular expression literal anchored at a path prefix,
-	// such as /^\/help\/([^/]+)$/: a prefix route.
-	pathPattern = regexp.MustCompile(`/\^((?:\\/[A-Za-z0-9_.-]+)+)\\/`)
-	// guideKey is a GUIDE_TITLES key: `chat:` or `"operations-center":`.
-	guideKey = regexp.MustCompile(`(?m)^\s*"?([a-z0-9-]+)"?\s*:`)
+	// pathPattern is a regular expression literal anchored at a path: a
+	// prefix (/^\/help\/([^/]+)$/) or a whole path (/^\/x$/).
+	pathPattern = regexp.MustCompile(`/\^((?:\\/[A-Za-z0-9_.-]+)+)(\\/|\$)`)
+	// objectKey is a plain object key on its own line: `chat:`,
+	// `"operations-center":` or `'release_notes':`.
+	objectKey = regexp.MustCompile(`(?m)^\s*["']?([A-Za-z0-9_-]+)["']?\s*:`)
+	// guideSlug is a GUIDES entry's slug (help/guideContent.ts).
+	guideSlug = regexp.MustCompile(`(?m)^\s*slug:\s*["']([^"']+)["']`)
 )
 
-// readAppRoutes reads the route table from App.tsx: every quoted path, and
-// every path a regular expression is anchored at, in route() and in the
-// settingsPages table it looks paths up in; and the GUIDE_TITLES keys that
-// decide which /help/{slug} is a guide. Reading every path literal (not one
-// shape of if) means a route added in any form counts.
-func readAppRoutes(t *testing.T) appRoutes {
-	t.Helper()
-	raw, err := os.ReadFile(appSource)
-	if err != nil {
-		t.Fatal(err)
-	}
-	src := string(raw)
-	table := block(t, src, "export function route(", "}") + block(t, src, "const settingsPages", "};")
+// pathsIn returns the exact paths and the prefixes text names: its quoted
+// paths (one ending in "/", other than / itself, is a prefix) and the paths
+// its regular expressions are anchored at. Both are sorted and without duplicates.
+func pathsIn(text string) (exact, prefixes []string) {
 	seen := map[string]bool{}
-	var r appRoutes
-	for _, m := range pathLiteral.FindAllStringSubmatch(table, -1) {
-		p := m[1]
+	add := func(p string) {
 		if seen[p] {
-			continue
+			return
 		}
 		seen[p] = true
-		if strings.HasSuffix(p, "/") {
-			r.prefixes = append(r.prefixes, p)
+		if p != "/" && strings.HasSuffix(p, "/") {
+			prefixes = append(prefixes, p)
 		} else {
-			r.exact = append(r.exact, p)
+			exact = append(exact, p)
 		}
 	}
-	for _, m := range pathPattern.FindAllStringSubmatch(table, -1) {
-		if p := strings.ReplaceAll(m[1], `\/`, "/") + "/"; !seen[p] {
-			seen[p] = true
-			r.prefixes = append(r.prefixes, p)
-		}
+	for _, m := range pathLiteral.FindAllStringSubmatch(text, -1) {
+		add(m[1])
 	}
-	for _, m := range guideKey.FindAllStringSubmatch(block(t, src, "const GUIDE_TITLES", "};"), -1) {
+	for _, m := range pathPattern.FindAllStringSubmatch(text, -1) {
+		p := strings.ReplaceAll(m[1], `\/`, "/")
+		if m[2] != "$" {
+			p += "/"
+		}
+		add(p)
+	}
+	sort.Strings(exact)
+	sort.Strings(prefixes)
+	return exact, prefixes
+}
+
+// readAppRoutes reads the route table from App.tsx, as far as the rule
+// App.tsx states: the quoted paths and anchored regular expressions inside
+// route(), the quoted keys of settingsPages, and the keys of GUIDE_TITLES.
+func readAppRoutes(t *testing.T) appRoutes {
+	t.Helper()
+	src := readSource(t, appSource)
+	table := block(t, appSource, src, "export function route(", "}") + block(t, appSource, src, "const settingsPages", "};")
+	var r appRoutes
+	r.exact, r.prefixes = pathsIn(table)
+	for _, m := range objectKey.FindAllStringSubmatch(block(t, appSource, src, "const GUIDE_TITLES", "};"), -1) {
 		r.guides = append(r.guides, m[1])
 	}
-	sort.Strings(r.exact)
-	sort.Strings(r.prefixes)
 	sort.Strings(r.guides)
 	// A reading that finds nothing would pass everything below.
 	for _, want := range []string{"/chat", "/settings", "/settings/admin"} {
@@ -148,6 +178,24 @@ func readAppRoutes(t *testing.T) appRoutes {
 		t.Fatalf("%s: read no guide from GUIDE_TITLES", appSource)
 	}
 	return r
+}
+
+// guideSlugs are the guides the /help index and the guide nav link to
+// (GUIDES in web/src/app/help/guideContent.ts).
+func guideSlugs(t *testing.T) []string {
+	t.Helper()
+	file := filepath.Join(webSrc, "app", "help", "guideContent.ts")
+	src := readSource(t, file)
+	found := guideSlug.FindAllStringSubmatch(block(t, file, src, "export const GUIDES", "] as const;"), -1)
+	slugs := make([]string, 0, len(found))
+	for _, m := range found {
+		slugs = append(slugs, m[1])
+	}
+	if len(slugs) == 0 {
+		t.Fatalf("%s: read no slug from GUIDES", file)
+	}
+	sort.Strings(slugs)
+	return slugs
 }
 
 // TestServerPagesMatchAppRoutes fails when the server's page list and the
@@ -168,14 +216,18 @@ func TestServerPagesMatchAppRoutes(t *testing.T) {
 			extra = append(extra, p)
 		}
 	}
-	for _, slug := range app.guides {
-		if _, ok := helpGuides[slug]; !ok {
-			missing = append(missing, "/help/"+slug)
+	// The guides: the router's GUIDE_TITLES, and GUIDES, which the /help
+	// index and the guide nav link to.
+	for list, slugs := range map[string][]string{"GUIDE_TITLES": app.guides, "GUIDES": guideSlugs(t)} {
+		for _, slug := range slugs {
+			if _, ok := helpGuides[slug]; !ok {
+				missing = append(missing, "/help/"+slug+" ("+list+")")
+			}
 		}
-	}
-	for slug := range helpGuides {
-		if !slices.Contains(app.guides, slug) {
-			extra = append(extra, "/help/"+slug)
+		for slug := range helpGuides {
+			if !slices.Contains(slugs, slug) {
+				extra = append(extra, "/help/"+slug+" (not in "+list+")")
+			}
 		}
 	}
 	// A prefix route has its own case in servePage, not a pagePaths entry:
@@ -196,10 +248,10 @@ func TestServerPagesMatchAppRoutes(t *testing.T) {
 	sort.Strings(missing)
 	sort.Strings(extra)
 	if len(missing) > 0 {
-		t.Errorf("web/src/App.tsx routes these pages but internal/webui does not serve them (add them to pagePaths or helpGuides in spa.go):\n  %s", strings.Join(missing, "\n  "))
+		t.Errorf("web/src routes these pages but internal/webui does not serve them (add them to pagePaths or helpGuides in spa.go):\n  %s", strings.Join(missing, "\n  "))
 	}
 	if len(extra) > 0 {
-		t.Errorf("internal/webui serves these pages but web/src/App.tsx no longer routes them (remove them from spa.go):\n  %s", strings.Join(extra, "\n  "))
+		t.Errorf("internal/webui serves these pages but web/src no longer routes them (remove them from spa.go):\n  %s", strings.Join(extra, "\n  "))
 	}
 }
 
@@ -229,7 +281,7 @@ func TestEveryAppRouteServed(t *testing.T) {
 		}
 	}
 	// The unknown stays unknown: a 404 with the not-found verdict.
-	for _, p := range []string{"/nope", "/settings/admin/nope", "/settings/admin/sweep/x", "/help/nope", "/chat/x"} {
+	for _, p := range []string{"/nope", "/settings/admin/nope", "/settings/admin/sweep/x", "/help/nope", "/help/constructor", "/chat/x"} {
 		res := e.do(signedIn(t, req("GET", p, "")))
 		if res.StatusCode != http.StatusNotFound || !bootstrapOf(t, readBody(t, res)).NotFound {
 			t.Errorf("%s: %d, want 404", p, res.StatusCode)
@@ -237,6 +289,117 @@ func TestEveryAppRouteServed(t *testing.T) {
 		if returnRoute(p) {
 			t.Errorf("%s: kept through sign-in", p)
 		}
+	}
+}
+
+// TestClientAliasesServed holds the aliases the SPA's router resolves on its
+// own (resolveAlias in web/src/app/lib/navigation.tsx) to the server's: a
+// link to one is a full load whenever it is opened from outside the app, so
+// every path it names must be one the server answers, by a redirect of its
+// own (/, adminAlias, a task link) or as a page.
+func TestClientAliasesServed(t *testing.T) {
+	file := filepath.Join(webSrc, "app", "lib", "navigation.tsx")
+	exact, prefixes := pathsIn(block(t, file, readSource(t, file), "export function resolveAlias(", "}"))
+	if !slices.Contains(exact, "/admin") {
+		t.Fatalf("%s: read no /admin alias from resolveAlias (got %v); update this test", file, exact)
+	}
+	for _, p := range exact {
+		if p != "/" && !adminAlias(p) && !pagePaths[p] {
+			t.Errorf("%s: resolveAlias names %s, which the server neither redirects nor serves (a link to it is a 404 on a full load)", file, p)
+		}
+	}
+	for _, p := range prefixes {
+		if p != "/orchestrator/tasks/" {
+			t.Errorf("%s: resolveAlias names the prefix %s, which the server does not redirect (servePage handles /orchestrator/tasks/ only)", file, p)
+		}
+	}
+}
+
+var (
+	// pageLink is a path into the app written in web/src: a quoted path, or
+	// a Markdown link's target. A path that runs into ${…} is read up to
+	// there; a path ending in "/" is the front of a link built at run time
+	// and is skipped.
+	pageLink = regexp.MustCompile("[\"'`(](/[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*)(/?)")
+	// webSourceFile is a file the links are read from; tests are not (they
+	// write made-up paths on purpose).
+	webSourceFile, webTestFile = regexp.MustCompile(`\.(tsx?|md)$`), regexp.MustCompile(`[._]test\.|\.spec\.`)
+)
+
+// TestPageLinksServed is the second net: every link into the app written in
+// web/src (components, helpers, the guides and design notes; not tests) is
+// served by the server, through the server's own redirects, and is kept
+// through sign-in. A link counts when its first segment is one of the app's
+// areas (the first segments of App.tsx's routes); /api/… and the like are not
+// pages.
+func TestPageLinksServed(t *testing.T) {
+	app := readAppRoutes(t)
+	areas := map[string]bool{}
+	for _, p := range append(slices.Clone(app.exact), app.prefixes...) {
+		areas[strings.SplitN(p, "/", 3)[1]] = true
+	}
+	links := map[string][]string{} // path → files
+	err := filepath.WalkDir(webSrc, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		name := d.Name()
+		if d.IsDir() {
+			if name == "node_modules" || name == "generated" {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !webSourceFile.MatchString(name) || webTestFile.MatchString(name) {
+			return nil
+		}
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		rel, _ := filepath.Rel(webSrc, path)
+		for _, m := range pageLink.FindAllStringSubmatch(string(raw), -1) {
+			p := m[1]
+			if m[2] == "/" || !areas[strings.SplitN(p, "/", 3)[1]] {
+				continue
+			}
+			if !slices.Contains(links[p], rel) {
+				links[p] = append(links[p], rel)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(links["/settings/admin/sweep"], filepath.Join("app", "settings", "SetNav.tsx")) {
+		t.Fatalf("the scan did not read the settings nav's link to /settings/admin/sweep (got %v)", links["/settings/admin/sweep"])
+	}
+
+	e := newTestEnv(t, withOrigin(testOrigin))
+	var bad []string
+	for p, files := range links {
+		target := p
+		res := e.do(signedIn(t, req("GET", target, "")))
+		for hops := 0; hops < 3 && (res.StatusCode == http.StatusTemporaryRedirect || res.StatusCode == http.StatusPermanentRedirect); hops++ {
+			u, err := url.Parse(res.Header.Get("Location"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			target = u.RequestURI()
+			res = e.do(signedIn(t, req("GET", target, "")))
+		}
+		body := readBody(t, res)
+		switch {
+		case res.StatusCode != http.StatusOK || !strings.Contains(body, `id="fleet-bootstrap"`) || bootstrapOf(t, body).NotFound:
+			bad = append(bad, p+": "+http.StatusText(res.StatusCode)+" (linked from "+strings.Join(files, ", ")+")")
+		case p != "/login" && p != "/no-access" && !strings.HasPrefix(p, "/shared/") && !returnRoute(p):
+			bad = append(bad, p+": dropped on the way through sign-in (linked from "+strings.Join(files, ", ")+")")
+		}
+	}
+	sort.Strings(bad)
+	if len(bad) > 0 {
+		t.Errorf("web/src links to pages the server does not serve (add them to pagePaths or helpGuides in spa.go, or fix the link):\n  %s", strings.Join(bad, "\n  "))
 	}
 }
 

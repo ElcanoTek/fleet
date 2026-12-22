@@ -3,9 +3,16 @@ import { t as tr } from "@/app/lib/i18n";
 // (what the app/ directory structure was). URLs are unchanged; the Go server
 // renders index.html for each of them and does the server-side work first
 // (auth gate, redirects, the membership check, the shared snapshot).
-// A page added to route(), settingsPages or GUIDE_TITLES is added to the
-// server's list too (pagePaths or helpGuides in internal/webui/spa.go), or a
-// reload of it is a 404: TestServerPagesMatchAppRoutes reads this table.
+//
+// The server keeps its own list of these pages (pagePaths and helpGuides in
+// internal/webui/spa.go); a page missing there is a 404 on a reload and is
+// dropped on the way through sign-in. TestServerPagesMatchAppRoutes holds the
+// two together, and it reads only what this rule allows: write each route
+// inside route() as a quoted path or a regular expression anchored at one
+// (/^\/help\/…/, /^\/x$/), or as a quoted key of settingsPages, and each guide
+// as a plain key of GUIDE_TITLES. A route written another way (a helper, a
+// second table, a computed key) is invisible to it. TestPageLinksServed is
+// the second net: every page link written in web/src must be served.
 import { Component, type ErrorInfo, type ReactNode, Suspense, lazy, useEffect } from "react";
 import { usePathname } from "@/app/lib/navigation";
 import { getBootstrap } from "@/app/lib/bootstrap";
@@ -106,7 +113,8 @@ export function route(pathname: string): { page: ReactNode; title?: string } {
   if (path.startsWith("/shared/")) return { page: <SharedPage /> };
   if (path === "/help") return { page: <HelpLayout><HelpIndex /></HelpLayout>, title: tr("Guides") };
   const guide = /^\/help\/([^/]+)$/.exec(path);
-  if (guide && GUIDE_TITLES[guide[1]]) {
+  // Own keys only: /help/constructor is not a guide.
+  if (guide && Object.hasOwn(GUIDE_TITLES, guide[1])) {
     return { page: <HelpLayout><GuidePage slug={guide[1]} /></HelpLayout>, title: GUIDE_TITLES[guide[1]] };
   }
   const settings = settingsPages[path];

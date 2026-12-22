@@ -30,9 +30,13 @@ in `web/` runs on the server.
   URLs stable: `/chat`, `/patrols`, `/orchestrator`, `/analytics`, `/settings/...`, `/admin`,
   `/help/...`, `/shared/{token}`, `/login`, `/no-access`. A new page also
   goes in Go's page list (`pagePaths` or `helpGuides` in
-  `internal/webui/spa.go`), or a reload of it is a 404 and sign-in drops it:
-  `TestServerPagesMatchAppRoutes` reads App.tsx and fails until it does, and
-  `src/pageLinks.test.ts` fails on a link to a path the router lacks.
+  `internal/webui/spa.go`), or a reload of it is a 404 and sign-in drops it.
+  Write the route the way App.tsx's header comment says (a quoted path or an
+  anchored regular expression inside `route()`, a quoted `settingsPages`
+  key, a `GUIDE_TITLES` key): `TestServerPagesMatchAppRoutes` reads those
+  and fails until the server has the page. `TestPageLinksServed` (Go) and
+  `src/pageLinks.test.ts` fail on a link written in `src/` that the server
+  does not serve or the router does not route.
 
 ## Commands (run from `web/`; verified)
 
