@@ -16,6 +16,8 @@ import {
   parseCardSpec,
   parseSubmissionMessage,
   isStoredCopyOf,
+  passwordFieldIds,
+  storedFormKey,
   UI_SUBMISSION_PREFIX,
   type CardSpec,
   type Component,
@@ -525,5 +527,65 @@ describe("isStoredCopyOf", () => {
   it("matches plain text only exactly", () => {
     expect(isStoredCopyOf("keep it short", "keep it short")).toBe(true);
     expect(isStoredCopyOf("keep it short ", "keep it short")).toBe(false);
+  });
+});
+
+// The stored form mirrors the server's vaulting (vaultSubmissionMap and
+// collectPasswordComponentIDs in internal/httpapi/connector_studio.go).
+describe("storedFormKey", () => {
+  const card = {
+    components: [
+      { type: "text_input", id: "user", label: "User" },
+      { type: "text_input", id: "Api_Key", label: "Key", format: "Password" },
+      {
+        type: "repeater",
+        id: "seats",
+        fields: [
+          { type: "text_input", id: "login", label: "Login" },
+          { type: "text_input", id: "secret", label: "Secret", format: "password" },
+        ],
+      },
+      { type: "tabs", tabs: [{ label: "More", children: [{ type: "text_input", id: "pin", format: "password" }] }] },
+    ],
+  };
+  const ids = passwordFieldIds(card);
+
+  it("finds password fields at every level, as written and lowercased", () => {
+    expect([...ids].sort()).toEqual(["Api_Key", "api_key", "pin", "secret"]);
+  });
+
+  it("gives an answer as sent and its vaulted, re-encoded copy the same key", () => {
+    const sent = buildSubmissionMessage("c", "go", {
+      user: "ann",
+      Api_Key: "k-1",
+      seats: [{ login: "a", secret: "s-1" }],
+      pin: "1234",
+    });
+    // Go's json.Marshal: sorted keys; each vaulted value names its path.
+    const stored = buildSubmissionMessage("c", "go", {
+      Api_Key: "$secret:Api_Key",
+      pin: "$secret:pin",
+      seats: [{ login: "a", secret: "$secret:seats[0].secret" }],
+      user: "ann",
+    });
+    expect(storedFormKey(sent, ids)).toBe(storedFormKey(stored, ids));
+  });
+
+  it("tells apart answers that differ anywhere but a password", () => {
+    const a = buildSubmissionMessage("c", "go", { user: "ann", Api_Key: "k-1" });
+    expect(storedFormKey(a, ids)).toBe(storedFormKey(buildSubmissionMessage("c", "go", { user: "ann", Api_Key: "k-2" }), ids));
+    expect(storedFormKey(a, ids)).not.toBe(storedFormKey(buildSubmissionMessage("c", "go", { user: "bob", Api_Key: "k-1" }), ids));
+    expect(storedFormKey(a, ids)).not.toBe(storedFormKey(buildSubmissionMessage("c", "stop", { user: "ann", Api_Key: "k-1" }), ids));
+    expect(storedFormKey(a, ids)).not.toBe(storedFormKey(buildSubmissionMessage("d", "go", { user: "ann", Api_Key: "k-1" }), ids));
+  });
+
+  it("leaves a blank password as the server does: unvaulted, and not equal to a filled one", () => {
+    const blank = buildSubmissionMessage("c", "go", { user: "ann", Api_Key: "" });
+    const filled = buildSubmissionMessage("c", "go", { user: "ann", Api_Key: "k-1" });
+    expect(storedFormKey(blank, ids)).not.toBe(storedFormKey(filled, ids));
+  });
+
+  it("keeps any other message as it is", () => {
+    expect(storedFormKey("connect the portal", ids)).toBe("connect the portal");
   });
 });

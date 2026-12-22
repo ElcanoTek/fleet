@@ -1274,7 +1274,8 @@ describe("a queued card answer held across a page load", () => {
     await act(async () => {
       expect(await first.result.current.submitPrompt(text, { fromCard: true, onUnsent: vi.fn(), onHeld })).toBe(true);
     });
-    expect(onHeld).toHaveBeenCalledWith(CONV, sid);
+    // No row in this transcript has a stored id yet: the baseline is 0.
+    expect(onHeld).toHaveBeenCalledWith(CONV, sid, 0);
     first.unmount();
 
     // A new page load: the in-page watcher is gone; the row is removed.

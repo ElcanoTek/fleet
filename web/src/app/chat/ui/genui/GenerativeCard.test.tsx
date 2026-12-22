@@ -1447,7 +1447,7 @@ describe("holds and other tabs", () => {
     });
     render(<GenerativeCard cardId="w" spec={s} onSubmit={() => {}} onResumeHeld={onResumeHeld} />);
     expect(screen.getByTestId("genui-awaiting")).toBeTruthy();
-    expect(onResumeHeld).toHaveBeenCalledWith("conv1", expect.any(Function), "sub-9", expect.any(Function), expect.any(Function));
+    expect(onResumeHeld).toHaveBeenCalledWith("conv1", expect.any(Function), "sub-9", expect.any(Function), expect.any(Function), undefined, expect.any(Function));
     const matches = onResumeHeld.mock.calls[0][1] as (t: string) => boolean;
     expect(matches(onSubmit.mock.calls[0][0])).toBe(true);
     expect(matches("something else")).toBe(false);
@@ -1534,7 +1534,7 @@ describe("holds and other tabs", () => {
     const onResumeHeld = vi.fn();
     render(<GenerativeCard cardId="off" spec={s} onSubmit={() => {}} onResumeHeld={onResumeHeld} />);
     expect(screen.getByTestId("genui-awaiting")).toBeTruthy();
-    expect(onResumeHeld).toHaveBeenCalledWith("c1", expect.any(Function), "s9", expect.any(Function), expect.any(Function));
+    expect(onResumeHeld).toHaveBeenCalledWith("c1", expect.any(Function), "s9", expect.any(Function), expect.any(Function), undefined, expect.any(Function));
     // Taken: the chat no longer holds it.
     expect(retryHoldPending("off", "s9")).toBe(false);
   });

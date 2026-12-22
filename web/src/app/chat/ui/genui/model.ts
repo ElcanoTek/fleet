@@ -804,6 +804,81 @@ export function isStoredCopyOf(stored: string, sent: string): boolean {
   );
 }
 
+// The component keys the server walks for password fields
+// (collectPasswordComponentIDs in internal/httpapi/connector_studio.go).
+const PASSWORD_WALK_KEYS = ["children", "fields", "tabs", "columns", "left", "right"];
+
+/**
+ * The ids of a card's `format: "password"` fields, found the way the server
+ * finds the ones it vaults (collectPasswordComponentIDs): every nesting
+ * level, each id as written and lowercased.
+ */
+export function passwordFieldIds(spec: { components?: unknown }): Set<string> {
+  const out = new Set<string>();
+  const walk = (node: unknown) => {
+    if (Array.isArray(node)) {
+      for (const item of node) walk(item);
+      return;
+    }
+    if (!node || typeof node !== "object") return;
+    const c = node as Record<string, unknown>;
+    const id = typeof c.id === "string" ? c.id.trim() : "";
+    if (typeof c.format === "string" && c.format.trim().toLowerCase() === "password" && id) {
+      out.add(id);
+      out.add(id.toLowerCase());
+    }
+    for (const k of PASSWORD_WALK_KEYS) if (k in c) walk(c[k]);
+  };
+  walk(spec.components);
+  return out;
+}
+
+// Stands in for any vaulted value in a stored-form key: the placeholder the
+// server wrote, or the password this client sent that it will write one for.
+const VAULTED_MASK = "\u0000vaulted";
+
+function storedFormValue(v: unknown, passwordIds: ReadonlySet<string>, key?: string): unknown {
+  if (typeof v === "string") {
+    const t = v.trim();
+    if (t.startsWith(VAULTED_PREFIX)) return VAULTED_MASK;
+    // vaultSubmissionMap: a non-blank string under a password field's id,
+    // at any depth (objects, and objects inside arrays).
+    if (key !== undefined && t !== "" && (passwordIds.has(key) || passwordIds.has(key.toLowerCase()))) return VAULTED_MASK;
+    return v;
+  }
+  if (Array.isArray(v)) return v.map((item) => storedFormValue(item, passwordIds));
+  if (v !== null && typeof v === "object") {
+    const o = v as Record<string, unknown>;
+    const out: Record<string, unknown> = {};
+    // Sorted: the server re-encodes a vaulted answer with Go's sorted keys.
+    for (const k of Object.keys(o).sort()) out[k] = storedFormValue(o[k], passwordIds, k);
+    return out;
+  }
+  return v;
+}
+
+/**
+ * A card answer's values as the server stores them, up to the vaulted values
+ * themselves: keys sorted, every password field's value (and any
+ * "$secret:<field>" placeholder) replaced by one mask. The answer as sent and
+ * its stored copy give the same key, and so do two answers that differ only
+ * in a password, which once stored cannot be told apart either.
+ */
+export function storedValuesKey(values: Values, passwordIds: ReadonlySet<string>): string {
+  return JSON.stringify(storedFormValue(values, passwordIds));
+}
+
+/**
+ * A user message in its stored form (storedValuesKey for a card answer; any
+ * other text is stored as sent). The digest of this, unlike the digest of the
+ * text, matches the sent answer against the copy the server keeps.
+ */
+export function storedFormKey(text: string, passwordIds: ReadonlySet<string>): string {
+  const s = parseSubmissionMessage(text);
+  if (!s) return text;
+  return `${UI_SUBMISSION_PREFIX} card=${s.cardId} action=${s.actionId}${s.autoSubmitted ? " auto=1" : ""}\n${storedValuesKey(s.values, passwordIds)}`;
+}
+
 /**
  * Retry of a card answer's failed turn, offered to the card that owns it (a
  * window event): the card sets `handled` and `done` — its own send of the
@@ -822,7 +897,9 @@ export type ResendDetail = { cardId: string; actionId: string; message: string; 
  * (virtualized) transcript: the hold the card would have set, kept here until
  * the card mounts and takes it over (takeRetryHold). Per page, by card id.
  */
-export type RetryHold = { conv: string; sid: string; actionId: string; message: string };
+// after: the last stored message id the chat knew of when it sent the retry
+// (see GenerativeCardProps.onResumeHeld).
+export type RetryHold = { conv: string; sid: string; actionId: string; message: string; after?: number };
 const retryHolds = new Map<string, RetryHold>();
 
 export function noteRetryHold(cardId: string, hold: RetryHold): void {
