@@ -759,6 +759,51 @@ export function parseSubmissionMessage(text: string): Submission | null {
   }
 }
 
+// The placeholder the server stores in place of a vaulted card field
+// (vaultSubmissionMap in internal/httpapi/connector_studio.go).
+const VAULTED_PREFIX = "$secret:";
+
+function sameVaultedValue(stored: unknown, sent: unknown): boolean {
+  if (typeof stored === "string" && stored.startsWith(VAULTED_PREFIX)) {
+    // The server vaults only a non-blank string, and keeps one that is
+    // already a placeholder as is.
+    return typeof sent === "string" && (sent === stored || sent.trim() !== "");
+  }
+  if (Array.isArray(stored)) {
+    return Array.isArray(sent) && stored.length === sent.length && stored.every((v, i) => sameVaultedValue(v, sent[i]));
+  }
+  if (stored !== null && typeof stored === "object") {
+    if (sent === null || typeof sent !== "object" || Array.isArray(sent)) return false;
+    const s = stored as Record<string, unknown>;
+    const t = sent as Record<string, unknown>;
+    const keys = Object.keys(s);
+    return keys.length === Object.keys(t).length && keys.every((k) => Object.hasOwn(t, k) && sameVaultedValue(s[k], t[k]));
+  }
+  return stored === sent;
+}
+
+/**
+ * Whether `stored`, a user message as the server keeps it, is the card answer
+ * this client sent as `sent`. Plain text must match exactly. A card answer
+ * may not: before storing it the server replaces each password field's value
+ * with "$secret:<field>" and re-encodes the JSON (vaultUISubmissionSecrets),
+ * so the same answer is matched by card, action and values, a placeholder
+ * standing for the value it replaced.
+ */
+export function isStoredCopyOf(stored: string, sent: string): boolean {
+  if (stored === sent) return true;
+  const a = parseSubmissionMessage(stored);
+  if (!a) return false;
+  const b = parseSubmissionMessage(sent);
+  if (!b) return false;
+  return (
+    a.cardId === b.cardId &&
+    a.actionId === b.actionId &&
+    a.autoSubmitted === b.autoSubmitted &&
+    sameVaultedValue(a.values, b.values)
+  );
+}
+
 /**
  * Retry of a card answer's failed turn, offered to the card that owns it (a
  * window event): the card sets `handled` and `done` — its own send of the

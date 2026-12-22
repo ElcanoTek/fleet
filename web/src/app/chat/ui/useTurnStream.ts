@@ -53,6 +53,7 @@ import { mcpAccountOverrides } from "./mcpAccounts";
 import { allocMessageIds } from "./messageIds";
 import {
   dropRetryHold,
+  isStoredCopyOf,
   noteRetryHold,
   parseReplyMessage,
   parseSubmissionMessage,
@@ -74,8 +75,10 @@ import {
  */
 export type SentText = string | ((text: string) => boolean);
 
+// candidate is a message as the server holds it, which for a card answer may
+// have its password fields vaulted (isStoredCopyOf).
 function isSentText(candidate: string, sent: SentText): boolean {
-  return typeof sent === "string" ? candidate === sent : sent(candidate);
+  return typeof sent === "string" ? isStoredCopyOf(candidate, sent) : sent(candidate);
 }
 
 // What Send now did to the running turn (POST .../send-now's "interrupt").
@@ -5110,8 +5113,11 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
         }
         // Same hand-off as the reattach path: a follow-up the user queued
         // while this turn ran drains as its own turn, and this is the only
-        // moment we learn about it.
-        void followQueueDrain(finalTarget);
+        // moment we learn about it. A direct send the server queued instead
+        // (streamTurn's "queued" branch) is work this tab has not shown, as
+        // in the busy path: an empty first snapshot then means it already
+        // ran, so the follower reloads the transcript.
+        void followQueueDrain(finalTarget, accepted.queued ? { unseen: true } : undefined);
       }
     }
     // True only when the server accepted the POST (streamTurn flips

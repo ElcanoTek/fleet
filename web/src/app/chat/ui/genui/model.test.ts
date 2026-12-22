@@ -15,6 +15,7 @@ import {
   isWebUrl,
   parseCardSpec,
   parseSubmissionMessage,
+  isStoredCopyOf,
   UI_SUBMISSION_PREFIX,
   type CardSpec,
   type Component,
@@ -485,5 +486,44 @@ describe("Autonomous auto_submit spec field and auto=1 submission marker", () =>
       values: { deal: "d2" },
     });
     expect(parsedManual?.autoSubmitted).toBeUndefined();
+  });
+});
+
+// The server stores a card answer with its password fields vaulted
+// ("$secret:<field>") and its JSON re-encoded (vaultUISubmissionSecrets).
+describe("isStoredCopyOf", () => {
+  const sent = buildSubmissionMessage("c1", "go", {
+    user: "ann",
+    password: "hunter2",
+    accounts: [{ name: "a", api_key: "k1" }],
+  });
+
+  it("matches the vaulted, re-encoded copy of the answer it sent", () => {
+    const stored = buildSubmissionMessage("c1", "go", {
+      accounts: [{ api_key: "$secret:accounts[0].api_key", name: "a" }],
+      password: "$secret:password",
+      user: "ann",
+    });
+    expect(isStoredCopyOf(stored, sent)).toBe(true);
+    expect(isStoredCopyOf(sent, sent)).toBe(true);
+  });
+
+  it("does not match another answer: a different visible value, field, card or action", () => {
+    const vaulted = { accounts: [{ api_key: "$secret:accounts[0].api_key", name: "a" }], password: "$secret:password" };
+    expect(isStoredCopyOf(buildSubmissionMessage("c1", "go", { ...vaulted, user: "bob" }), sent)).toBe(false);
+    expect(isStoredCopyOf(buildSubmissionMessage("c1", "go", { ...vaulted, user: "ann", extra: 1 }), sent)).toBe(false);
+    expect(isStoredCopyOf(buildSubmissionMessage("c2", "go", { ...vaulted, user: "ann" }), sent)).toBe(false);
+    expect(isStoredCopyOf(buildSubmissionMessage("c1", "stop", { ...vaulted, user: "ann" }), sent)).toBe(false);
+  });
+
+  it("does not let a placeholder stand for a blank or non-string value, which the server never vaults", () => {
+    const stored = buildSubmissionMessage("c1", "go", { password: "$secret:password" });
+    expect(isStoredCopyOf(stored, buildSubmissionMessage("c1", "go", { password: "  " }))).toBe(false);
+    expect(isStoredCopyOf(stored, buildSubmissionMessage("c1", "go", { password: 4 }))).toBe(false);
+  });
+
+  it("matches plain text only exactly", () => {
+    expect(isStoredCopyOf("keep it short", "keep it short")).toBe(true);
+    expect(isStoredCopyOf("keep it short ", "keep it short")).toBe(false);
   });
 });
