@@ -36,6 +36,8 @@ import {
   collect,
   initialValues,
   normalizeValues,
+  parseReplyMessage,
+  parseSubmissionMessage,
   passwordFieldIds,
   storedFormKey,
   storedValuesKey,
@@ -46,6 +48,7 @@ import {
   RESEND_EVENT,
   takeRetryHold,
   type ResendDetail,
+  type StoredBaseline,
   submissionBytes,
   newItem,
   optionsOf,
@@ -191,20 +194,25 @@ export type GenerativeCardProps = {
   // pressed Unlock), so server checks for it stop.
   // model: send on this model rather than the selected one (a resend that is
   // part of a switch to the advanced model).
+  // card.sameAnswer: whether a message is this answer, as sent or as the
+  // server stores it (password fields vaulted), so the chat can tell how
+  // many copies of it the history held before this send.
+  // card.onLanded: the server holds a stored copy of a send it had held.
   onSubmit?: (
     message: string,
     onUnsent?: () => void,
-    onHeld?: (convId: string, submissionId: string, after?: number) => void,
+    onHeld?: (convId: string, submissionId: string, baseline?: StoredBaseline) => void,
     stillHeld?: () => boolean,
     model?: string,
+    card?: { sameAnswer?: (content: string) => boolean; onLanded?: () => void },
   ) => void | Promise<void | boolean>;
   /**
    * Resumes the server watch on a hold restored after a page load (the
    * in-page watcher did not survive it): onUnsent releases the hold if the
    * queue row turns out to be gone without reaching the transcript.
-   * `after` is the last stored message the chat knew of when it sent: a
-   * stored copy newer than that is this send, landed (onLanded), even when it
-   * reads exactly like the answer before it.
+   * `baseline` is what the chat knew the history held when it sent
+   * (StoredBaseline): a stored copy beyond it is this send, landed
+   * (onLanded), even when it reads exactly like the answer before it.
    */
   onResumeHeld?: (
     convId: string,
@@ -212,7 +220,7 @@ export type GenerativeCardProps = {
     submissionId: string,
     onUnsent: () => void,
     stillHeld?: () => boolean,
-    after?: number,
+    baseline?: StoredBaseline,
     onLanded?: () => void,
   ) => void;
   /** Server-owned Autonomous 10s auto-submit state for this card, if any. */
@@ -483,11 +491,20 @@ function storedAnswerKeyOf(
 /**
  * Whether a draft's resend is the transcript's answer: its `sent` marker is
  * that answer's stored-form key (or, for a draft marked before markers were
- * stored-form, its plain key).
+ * stored-form, its plain key), and no hold is waiting on a send of it. A
+ * resend that changed only a password reads exactly like the answer before
+ * it, so the marker matches while that resend is still queued, or after it
+ * failed and the transcript rolled back: its hold is what says it has not
+ * landed, and the edit session the draft keeps (Edit mode, the fields
+ * changed, the server errors already answered) must survive it.
  */
 function draftSpent(storeId: string, d: StoredDraft, answerKey: string, storedKey: string): boolean {
   const sent = draftSent(storeId, d);
-  return sent !== undefined && (sent === keyDigest(storedKey) || sent === keyDigest(answerKey));
+  return (
+    sent !== undefined &&
+    (sent === keyDigest(storedKey) || sent === keyDigest(answerKey)) &&
+    loadPending(storeId, answerKey, storedKey) === null
+  );
 }
 
 const PENDING_PREFIX = "fleet.genui.pending.";
@@ -503,8 +520,11 @@ const PENDING_TTL_MS = 6 * 60 * 60 * 1000;
 // stable across a history reload, so they are left out). If the answer has
 // changed by the time the card mounts, the held message echoed while the
 // card was unmounted (virtualized off-screen) and the hold is spent. An
-// identical resend cannot be told apart from the answer before it; that
-// hold is shown only under Edit, can be dismissed, and expires.
+// identical resend cannot be told apart from the answer before it: its hold
+// ends when the chat reports the send landed (`landed`, set by landedHeld)
+// and the transcript shows the answer it was held for (`heldAs`, the digest
+// of that answer's stored-form key, storedAnswerKeyOf). Until then it is
+// shown only under Edit, can be dismissed, and expires.
 // A hold is also kept in memory for the page's life: it guards against a
 // duplicate queued answer, so it must survive a remount even when storage is
 // full or blocked (localStorage then only carries it across a reload).
@@ -516,14 +536,12 @@ const PENDING_TTL_MS = 6 * 60 * 60 * 1000;
 // A digest, not the text: an answer can be 256 KiB, and several held answers
 // must not fill the storage quota (and so lose their watches).
 // `stored` digests the answer's stored form (storedFormKey), which is what
-// the history holds once the server has vaulted its password fields; `after`
-// is the last stored message id the chat knew of when it sent, so a reloaded
-// page can tell this send's copy from an identical earlier answer.
-type PendingWatch = { conv: string; sid: string; digest: string; stored?: string; after?: number };
-const pendingMemory = new Map<
-  string,
-  { action: string; at: number; after: string; send?: string; watch?: PendingWatch }
->();
+// the history holds once the server has vaulted its password fields;
+// `baseline` is what the chat knew the history held when it sent, so a
+// reloaded page can tell this send's copy from an identical earlier answer.
+type PendingWatch = { conv: string; sid: string; digest: string; stored?: string; baseline?: StoredBaseline };
+type Hold = { action: string; at: number; after: string; send?: string; watch?: PendingWatch; heldAs?: string; landed?: boolean };
+const pendingMemory = new Map<string, Hold>();
 
 /** Forgets in-memory holds (tests; the page itself never needs to). */
 export function resetPendingHolds() {
@@ -542,16 +560,29 @@ function holdTTL(watch: unknown): number {
   return watch ? WATCHED_HOLD_TTL_MS : PENDING_TTL_MS;
 }
 
-function loadPending(cardId: string, currentKey: string): string | null {
+// A landed hold whose answer the transcript now shows (currentStoredKey) is
+// spent; one whose answer it does not show yet still holds, or a card with no
+// answer on screen would open as a blank form over an answer that ran.
+function landedAndShown(v: { heldAs?: unknown; landed?: unknown }, currentStoredKey: string | undefined): boolean {
+  return v.landed === true && currentStoredKey !== undefined && v.heldAs === keyDigest(currentStoredKey);
+}
+
+function loadPending(cardId: string, currentKey: string, currentStoredKey?: string): string | null {
   const mem = pendingMemory.get(cardId);
   if (mem) {
-    if (Date.now() - mem.at <= holdTTL(mem.watch) && mem.after === keyDigest(currentKey)) return mem.action;
+    if (Date.now() - mem.at <= holdTTL(mem.watch) && mem.after === keyDigest(currentKey)) {
+      if (!landedAndShown(mem, currentStoredKey)) return mem.action;
+      // Spent: stored too, or a remount would read it back.
+      pendingMemory.delete(cardId);
+      if (pendingStored(cardId)?.send === mem.send) window.localStorage.removeItem(PENDING_PREFIX + cardId);
+      return null;
+    }
     pendingMemory.delete(cardId);
   }
   try {
     const raw = window.localStorage.getItem(PENDING_PREFIX + cardId);
     if (!raw) return null;
-    const v = JSON.parse(raw) as { action?: unknown; at?: unknown; after?: unknown; watch?: unknown };
+    const v = JSON.parse(raw) as { action?: unknown; at?: unknown; after?: unknown; watch?: unknown; heldAs?: unknown; landed?: unknown };
     if (typeof v.action !== "string" || typeof v.at !== "number" || Date.now() - v.at > holdTTL(v.watch)) {
       window.localStorage.removeItem(PENDING_PREFIX + cardId);
       return null;
@@ -559,23 +590,46 @@ function loadPending(cardId: string, currentKey: string): string | null {
     // A hold typed against another answer is not this tab's: its answer has
     // moved on here. It is left in place (not removed) for a tab whose
     // transcript has not caught up yet; the TTL clears it.
-    return v.after === keyDigest(currentKey) ? v.action : null;
+    if (v.after !== keyDigest(currentKey)) return null;
+    if (!landedAndShown(v, currentStoredKey)) return v.action;
+    window.localStorage.removeItem(PENDING_PREFIX + cardId);
+    return null;
   } catch {
     return null;
   }
 }
 
-function savePending(cardId: string, action: string | null, afterKey = "", send?: string) {
+/** The stored copy of the card's hold, if it parses. */
+function pendingStored(cardId: string): { send?: unknown; heldAs?: unknown; landed?: unknown } | null {
+  try {
+    const raw = window.localStorage.getItem(PENDING_PREFIX + cardId);
+    const v: unknown = raw ? JSON.parse(raw) : null;
+    return v && typeof v === "object" ? (v as { send?: unknown; heldAs?: unknown; landed?: unknown }) : null;
+  } catch {
+    return null;
+  }
+}
+
+// heldAs: the stored-form key of the answer the send carries (see Hold).
+function savePending(cardId: string, action: string | null, afterKey = "", send?: string, heldAs?: string) {
   const after = keyDigest(afterKey);
-  // Re-saving the same send's hold keeps the server watch it was given.
+  // Re-saving the same send's hold keeps the server watch it was given, the
+  // answer it holds for, and whether it landed.
   const prev = send ? pendingWatch(cardId) : null;
   const watch = prev && prev.send === send ? prev.watch : undefined;
-  if (action) pendingMemory.set(cardId, { action, at: Date.now(), after, send, watch });
+  const mem = pendingMemory.get(cardId);
+  const stored = mem ? null : pendingStored(cardId);
+  const same = send !== undefined && (mem ? mem.send === send : stored?.send === send);
+  const keptAs = same ? (mem ? mem.heldAs : typeof stored?.heldAs === "string" ? stored.heldAs : undefined) : undefined;
+  const held = heldAs !== undefined ? keyDigest(heldAs) : keptAs;
+  const landed = same && (mem ? mem.landed === true : stored?.landed === true) ? true : undefined;
+  const hold: Hold | null = action ? { action, at: Date.now(), after, send, watch, heldAs: held, landed } : null;
+  if (hold) pendingMemory.set(cardId, hold);
   else pendingMemory.delete(cardId);
   try {
     // A hold is small, but a full quota would still refuse it and leave
     // other tabs unaware of the send: make room by dropping drafts.
-    if (action) putDraft(PENDING_PREFIX + cardId, JSON.stringify({ action, at: Date.now(), after, send, watch }));
+    if (hold) putDraft(PENDING_PREFIX + cardId, JSON.stringify(hold));
     else window.localStorage.removeItem(PENDING_PREFIX + cardId);
   } catch {
     // Convenience only, like drafts.
@@ -606,6 +660,15 @@ function notePendingWatch(cardId: string, send: string, watch: PendingWatch) {
   }
 }
 
+function isBaseline(b: unknown): b is StoredBaseline {
+  return (
+    !!b &&
+    typeof b === "object" &&
+    Number.isSafeInteger((b as StoredBaseline).after) &&
+    Number.isSafeInteger((b as StoredBaseline).pending)
+  );
+}
+
 /** The stored hold's send id and server watch, if it has one. */
 function pendingWatch(cardId: string): { send: string; watch: PendingWatch } | null {
   const ok = (w: unknown): w is PendingWatch =>
@@ -614,7 +677,7 @@ function pendingWatch(cardId: string): { send: string; watch: PendingWatch } | n
     typeof (w as PendingWatch).sid === "string" &&
     typeof (w as PendingWatch).digest === "string" &&
     ((w as PendingWatch).stored === undefined || typeof (w as PendingWatch).stored === "string") &&
-    ((w as PendingWatch).after === undefined || typeof (w as PendingWatch).after === "number");
+    ((w as PendingWatch).baseline === undefined || isBaseline((w as PendingWatch).baseline));
   const mem = pendingMemory.get(cardId);
   if (mem) return mem.send && ok(mem.watch) ? { send: mem.send, watch: mem.watch } : null;
   try {
@@ -666,37 +729,26 @@ const UNSENT_EVENT = "genui:unsent";
 const LANDED_EVENT = "genui:landed";
 
 /**
- * The server holds a stored copy of a held send newer than the hold: the
- * send landed, so its hold is spent even when the answer it left reads
- * exactly like the one before (a resend that changed only a password).
+ * The chat proved a held send landed (a stored copy beyond what it knew of
+ * when it sent). The hold is marked, not dropped: it ends once the card's
+ * transcript shows the answer it was held for (loadPending), so a card whose
+ * transcript has not caught up does not open for a duplicate answer, and an
+ * answer that reads exactly like the one before it (a resend that changed
+ * only a password) still ends it. The card that sent may have unmounted
+ * (virtualized transcript), so the mark is stored, and the mounted instance
+ * is told.
  */
 function landedHeld(storeId: string, send: string) {
   if (pendingSend(storeId) !== send) return;
-  savePending(storeId, null);
-  window.dispatchEvent(new CustomEvent(LANDED_EVENT, { detail: storeId }));
-}
-
-/**
- * A new answer reached this card's transcript. A hold this page set against
- * an answer that reads exactly like the new one would read as still pending
- * on every remount (loadPending compares answers, not messages), so it goes
- * now. Any other stored hold is left for a tab whose transcript has not
- * caught up: here it reads as stale.
- */
-function dropSpentHold(storeId: string, answerKey: string) {
+  const mem = pendingMemory.get(storeId);
+  if (mem) pendingMemory.set(storeId, { ...mem, landed: true });
   try {
-    const raw = window.localStorage.getItem(PENDING_PREFIX + storeId);
-    const v = raw ? (JSON.parse(raw) as { send?: unknown; after?: unknown }) : null;
-    if (
-      typeof v?.send === "string" &&
-      v.send.startsWith(`${PAGE_LOAD}-`) &&
-      v.after === keyDigest(answerKey)
-    ) {
-      window.localStorage.removeItem(PENDING_PREFIX + storeId);
-    }
+    const v = pendingStored(storeId);
+    if (v?.send === send) putDraft(PENDING_PREFIX + storeId, JSON.stringify({ ...v, landed: true }));
   } catch {
     // Convenience only, like the hold itself.
   }
+  window.dispatchEvent(new CustomEvent(LANDED_EVENT, { detail: storeId }));
 }
 
 /** The server proved a held send never arrived: release that send's hold. */
@@ -804,6 +856,13 @@ function CardBody({
   useEffect(() => {
     answerKeyRef.current = answerKey;
   }, [answerKey]);
+  // The same answer in the form the server stores it (storedAnswerKeyOf):
+  // what a hold's `heldAs` and a draft's `sent` marker are compared with.
+  const storedKey = storedAnswerKeyOf(submission, reply, passwordIds);
+  const storedKeyRef = useRef(storedKey);
+  useEffect(() => {
+    storedKeyRef.current = storedKey;
+  }, [storedKey]);
   const [seenSubmission, setSeenSubmission] = useState(submissionKey);
   // The message id of the answer last seen, to tell a rollback (a withdrawn
   // resend uncovers an OLDER message) from a new answer with the same values.
@@ -819,7 +878,7 @@ function CardBody({
   // card unmounts), and a remount must not re-enable a button whose message
   // is still queued.
   const [awaiting, setAwaitingState] = useState<string | null>(() =>
-    readOnly ? null : loadPending(storeId, answerKey),
+    readOnly ? null : loadPending(storeId, answerKey, storedKey),
   );
   const setAwaiting = useCallback(
     (a: string | null, send?: string) => {
@@ -854,10 +913,12 @@ function CardBody({
       // records the answer it was typed against, so once this answer holds,
       // the next load finds it stale and drops it.
       // Only this tab's copy of the hold goes: the stored one stays for a tab
-      // whose transcript has not caught up, and reads as stale here, unless
-      // it would not (dropSpentHold).
+      // whose transcript has not caught up, and reads as stale here. One held
+      // for an answer that reads exactly like this one still reads as
+      // pending: a new message with the same answer is not proof that it is
+      // the held send's (an earlier message gaining its id looks the same),
+      // so that hold ends when the chat reports the send landed.
       pendingMemory.delete(storeId);
-      if (!readOnly && !rolledBack) dropSpentHold(storeId, answerKey);
     }
     // Either kind of answer counts: a refused quick reply withdrawn over an
     // older submission is a rollback too.
@@ -866,7 +927,7 @@ function CardBody({
     if (
       edit &&
       edit.after === keyDigest(answerKey) &&
-      !draftSpent(storeId, edit, answerKey, storedAnswerKeyOf(submission, reply, passwordIds))
+      !draftSpent(storeId, edit, answerKey, storedKey)
     ) {
       replaceValues(normalizeValues(spec, edit.values));
       // Editing is a mode of an answered card; with none left it is just open.
@@ -1017,7 +1078,7 @@ function CardBody({
       if (e.key !== key && e.key !== null) return;
       // This tab's in-memory copy is stale once another tab wrote the key.
       pendingMemory.delete(storeId);
-      setAwaitingState(loadPending(storeId, answerKeyRef.current));
+      setAwaitingState(loadPending(storeId, answerKeyRef.current, storedKeyRef.current));
     };
     window.addEventListener("storage", onStorage);
     return () => window.removeEventListener("storage", onStorage);
@@ -1030,6 +1091,10 @@ function CardBody({
   const watchMatcher = (watch: PendingWatch) => (text: string) =>
     keyDigest(text) === watch.digest ||
     (watch.stored !== undefined && keyDigest(storedFormKey(text, passwordIds)) === watch.stored);
+
+  // The stored-form key of the answer a message carries (a hold's heldAs).
+  const heldAsOf = (message: string) =>
+    storedAnswerKeyOf(parseSubmissionMessage(message), parseReplyMessage(message), passwordIds);
 
   // A hold restored from an earlier page load lost the in-page watcher that
   // would release it if its queue row were removed: resume that watch.
@@ -1044,7 +1109,7 @@ function CardBody({
       watch.sid,
       () => releaseHeld(storeId, send),
       () => pendingSend(storeId) === send,
-      watch.after,
+      watch.baseline,
       () => landedHeld(storeId, send),
     );
     // The resume is keyed by the held send; onResumeHeld is re-created
@@ -1060,13 +1125,13 @@ function CardBody({
     const r = takeRetryHold(cardId);
     if (!r) return;
     const send = nextSendId();
-    savePending(storeId, r.actionId, answerKeyRef.current, send);
+    savePending(storeId, r.actionId, answerKeyRef.current, send, heldAsOf(r.message));
     const watch: PendingWatch = {
       conv: r.conv,
       sid: r.sid,
       digest: keyDigest(r.message),
       stored: keyDigest(storedFormKey(r.message, passwordIds)),
-      ...(r.after !== undefined ? { after: r.after } : {}),
+      ...(r.baseline !== undefined ? { baseline: r.baseline } : {}),
     };
     notePendingWatch(storeId, send, watch);
     // The hold was just taken from the chat's retry store (an external
@@ -1079,7 +1144,7 @@ function CardBody({
       r.sid,
       () => releaseHeld(storeId, send),
       () => pendingSend(storeId) === send,
-      r.after,
+      r.baseline,
       () => landedHeld(storeId, send),
     );
     // Once per mount; the hold is then the card's own.
@@ -1094,7 +1159,7 @@ function CardBody({
     const due = pendingExpiry(storeId);
     if (due === null) return;
     const timer = window.setTimeout(
-      () => setAwaitingState(loadPending(storeId, answerKeyRef.current)),
+      () => setAwaitingState(loadPending(storeId, answerKeyRef.current, storedKeyRef.current)),
       Math.max(0, due - Date.now()) + 1000,
     );
     return () => window.clearTimeout(timer);
@@ -1111,12 +1176,14 @@ function CardBody({
     return () => window.removeEventListener(UNSENT_EVENT, onUnsent);
   }, [awaiting, storeId]);
 
-  // The held send landed (landedHeld): the transcript has, or is about to
-  // have, its answer. Nothing to tell the user; the hold just ends.
+  // The held send landed (landedHeld). Nothing to tell the user: the hold
+  // ends now if the transcript shows the answer it was held for, and
+  // otherwise when it does (a new answer arriving ends any hold).
   useEffect(() => {
     if (!awaiting) return;
     const onLanded = (e: Event) => {
-      if ((e as CustomEvent<string>).detail === storeId) setAwaitingState(null);
+      if ((e as CustomEvent<string>).detail !== storeId) return;
+      setAwaitingState(loadPending(storeId, answerKeyRef.current, storedKeyRef.current));
     };
     window.addEventListener(LANDED_EVENT, onLanded);
     return () => window.removeEventListener(LANDED_EVENT, onLanded);
@@ -1309,7 +1376,7 @@ function CardBody({
     // only once its whole turn has run, and the same card open in another
     // tab must lock now (storage events reach it), or a click there could
     // queue a duplicate. Refused (or thrown), it is taken back below.
-    if (!readOnly) savePending(storeId, actionId, answerKeyRef.current, sendId);
+    if (!readOnly) savePending(storeId, actionId, answerKeyRef.current, sendId, heldAsOf(message));
     const release = () => {
       if (!readOnly && pendingSend(storeId) === sendId) savePending(storeId, null);
     };
@@ -1317,26 +1384,45 @@ function CardBody({
       const onUnsent = () => {
         if (!readOnly) releaseHeld(storeId, sendId);
       };
-      const onHeld = (conv: string, sid: string, after?: number) => {
+      // Set once the chat holds the send (queued, or its arrival not yet
+      // known); a send it does not hold ran in a turn of its own.
+      let heldByChat = false;
+      const onHeld = (conv: string, sid: string, baseline?: StoredBaseline) => {
+        heldByChat = true;
         if (!readOnly)
           notePendingWatch(storeId, sendId, {
             conv,
             sid,
             digest: keyDigest(message),
             stored: keyDigest(storedFormKey(message, passwordIds)),
-            ...(after !== undefined ? { after } : {}),
+            ...(baseline !== undefined ? { baseline } : {}),
           });
       };
       const stillHeld = () => !readOnly && pendingSend(storeId) === sendId;
+      // Copies of this answer, in whichever form: what the chat counts to
+      // tell whether the history holds this send (StoredBaseline).
+      const stored = storedFormKey(message, passwordIds);
+      const card = {
+        sameAnswer: (content: string) => content === message || storedFormKey(content, passwordIds) === stored,
+        onLanded: () => {
+          if (!readOnly) landedHeld(storeId, sendId);
+        },
+      };
       // The model goes along only on a resend that switches models; a click
       // sends on the selected model, as it always has.
-      const accepted = await (model === undefined
-        ? onSubmit(message, onUnsent, onHeld, stillHeld)
-        : onSubmit(message, onUnsent, onHeld, stillHeld, model));
+      const accepted = await onSubmit(message, onUnsent, onHeld, stillHeld, model, card);
       if (accepted === false) {
         release();
         if (!readOnly) markDraftSent(storeId, "");
         setNotice(tr("Not sent. Try again."));
+      } else if (!heldByChat) {
+        // The send ran in its own turn, so it landed: its hold lasts only
+        // until the transcript shows the answer (at once, if it already
+        // does), even one that reads exactly like the answer before it.
+        if (!readOnly) landedHeld(storeId, sendId);
+        if (submissionKeyRef.current === keyAtClick && !readOnly) {
+          setAwaitingState(loadPending(storeId, answerKeyRef.current, storedKeyRef.current));
+        }
       } else if (submissionKeyRef.current === keyAtClick) {
         // Hold the actions until the message reaches the transcript (a
         // queued message is accepted long before it is echoed), so a second
@@ -1451,7 +1537,7 @@ function CardBody({
   const onConfirm = (action: Action) => {
     // Another tab may have sent from this card while the confirmation was
     // open: its hold turns the buttons off here too, Yes included.
-    const held = awaiting ?? (readOnly ? null : loadPending(storeId, answerKeyRef.current));
+    const held = awaiting ?? (readOnly ? null : loadPending(storeId, answerKeyRef.current, storedKeyRef.current));
     if (held) {
       setAwaitingState(held);
       setConfirming(null);

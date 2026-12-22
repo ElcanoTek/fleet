@@ -893,13 +893,25 @@ export const RESEND_EVENT = "genui:resend";
 export type ResendDetail = { cardId: string; actionId: string; message: string; model?: string; handled?: boolean; done?: Promise<void> };
 
 /**
+ * What a sender knew the history held when it sent an answer, so a later
+ * check can tell that send's stored copy from an earlier copy of the same
+ * answer (a resend that changed only a password is stored exactly like the
+ * answer before it): `after` is the newest stored message id it had, and
+ * `pending` how many copies of the answer it showed that were stored but had
+ * no id yet (a turn's ids arrive only when it ends). The server stores a
+ * queued answer after everything sent before it, so the send landed when
+ * the history holds more than `pending` copies newer than `after`.
+ */
+export type StoredBaseline = { after: number; pending: number };
+
+/**
  * A Retry the server queued while its card was scrolled out of the
  * (virtualized) transcript: the hold the card would have set, kept here until
  * the card mounts and takes it over (takeRetryHold). Per page, by card id.
  */
-// after: the last stored message id the chat knew of when it sent the retry
-// (see GenerativeCardProps.onResumeHeld).
-export type RetryHold = { conv: string; sid: string; actionId: string; message: string; after?: number };
+// baseline: what the chat knew the history held when it sent the retry
+// (StoredBaseline).
+export type RetryHold = { conv: string; sid: string; actionId: string; message: string; baseline?: StoredBaseline };
 const retryHolds = new Map<string, RetryHold>();
 
 export function noteRetryHold(cardId: string, hold: RetryHold): void {

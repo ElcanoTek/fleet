@@ -15,6 +15,10 @@ import {
 import { loadFixture } from "./fixtures";
 import { panelBeside } from "@/test/panelBeside";
 
+// What a card hands the chat with each send: its test for a copy of the
+// answer, and how to end the send's hold once it landed.
+const cardOptions = expect.objectContaining({ sameAnswer: expect.any(Function), onLanded: expect.any(Function) });
+
 type Case = { name: string; valid: boolean; card: unknown };
 
 beforeEach(() => {
@@ -152,7 +156,7 @@ describe("interaction", () => {
     render(<GenerativeCard cardId="c" spec={spec(form)} onSubmit={onSubmit} />);
     await user.click(screen.getByRole("button", { name: "Not now" }));
     // A quick reply carries a marker naming its card, then the fixed text.
-    expect(onSubmit).toHaveBeenCalledWith(buildReplyMessage("c", "nah", "Skip the order."), expect.any(Function), expect.any(Function), expect.any(Function));
+    expect(onSubmit).toHaveBeenCalledWith(buildReplyMessage("c", "nah", "Skip the order."), expect.any(Function), expect.any(Function), expect.any(Function), undefined, cardOptions);
   });
 
   it("re-checks the gates at confirmation time", async () => {
@@ -453,7 +457,7 @@ describe("third Codex pass", () => {
     });
     const view = render(<GenerativeCard cardId="qr" spec={s} onSubmit={onSubmit} />);
     await user.click(screen.getByRole("button", { name: "Option A" }));
-    expect(onSubmit).toHaveBeenCalledWith(buildReplyMessage("qr", "a", "A please"), expect.any(Function), expect.any(Function), expect.any(Function));
+    expect(onSubmit).toHaveBeenCalledWith(buildReplyMessage("qr", "a", "A please"), expect.any(Function), expect.any(Function), expect.any(Function), undefined, cardOptions);
     expect(await screen.findByTestId("genui-awaiting")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Option B" })).toBeNull();
     view.rerender(
@@ -1568,7 +1572,7 @@ describe("holds and other tabs", () => {
       await detail.done;
     });
     expect(detail.handled).toBe(true);
-    expect(onSubmit).toHaveBeenCalledWith(message, expect.any(Function), expect.any(Function), expect.any(Function));
+    expect(onSubmit).toHaveBeenCalledWith(message, expect.any(Function), expect.any(Function), expect.any(Function), undefined, cardOptions);
     // Held like a click: a second press cannot queue a duplicate.
     expect(screen.getByTestId("genui-awaiting")).toBeTruthy();
     // Another card's retry is not this card's to take.
@@ -1595,6 +1599,7 @@ describe("holds and other tabs", () => {
       expect.any(Function),
       expect.any(Function),
       "adv/model",
+      cardOptions,
     );
   });
 
@@ -2162,6 +2167,8 @@ describe("self-contained interactive calculators, reactive tables/charts, and co
       expect.any(Function),
       expect.any(Function),
       expect.any(Function),
+      undefined,
+      cardOptions,
     );
   });
 

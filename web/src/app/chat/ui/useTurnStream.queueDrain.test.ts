@@ -269,6 +269,30 @@ describe("followQueueDrain", () => {
     expect(h.loadConversationCalls).toEqual([]);
   });
 
+  // The server names the turn a claimed row runs in. When that is the turn
+  // the follower streamed, the row's work is on screen: no reload.
+  it("does not reload when the running row's own turn is the one it streamed", async () => {
+    const h = makeHarness({
+      initial: answeredTranscript(),
+      persisted: drainedHistory(),
+      queue: [[{ ...queuedRow("q1", "running"), turn_id: "t2" }], []],
+      inflight: [{ inflight: true, turn_id: "t2" }],
+      streamBodies: [
+        () =>
+          closedStream([
+            sse(1, "turn.started", { turn_id: "t2", input_id: "q1", queued: true }),
+            sse(2, "user.message", { text: "keep it clear and concise" }),
+            sse(3, "text.delta", { text: "Rewritten for the client." }),
+            sse(4, "turn.completed", { cost_usd: 0.02, duration_ms: 20 }),
+          ]),
+      ],
+    });
+    const { result } = renderHook(() => useTurnStream(h.deps));
+    await result.current.followQueueDrain(CONV);
+    expect(convSlot(h, CONV).map((m) => m.content)).toContain("Rewritten for the client.");
+    expect(h.loadConversationCalls).toEqual([]);
+  });
+
   it("text.replace retracts a superseded pre-audit draft", async () => {
     const h = makeHarness({
       initial: answeredTranscript(),
@@ -1274,8 +1298,9 @@ describe("a queued card answer held across a page load", () => {
     await act(async () => {
       expect(await first.result.current.submitPrompt(text, { fromCard: true, onUnsent: vi.fn(), onHeld })).toBe(true);
     });
-    // No row in this transcript has a stored id yet: the baseline is 0.
-    expect(onHeld).toHaveBeenCalledWith(CONV, sid, 0);
+    // No row in this transcript has a stored id yet, and none is a copy of
+    // this answer: nothing stored before it to tell apart.
+    expect(onHeld).toHaveBeenCalledWith(CONV, sid, { after: 0, pending: 0 });
     first.unmount();
 
     // A new page load: the in-page watcher is gone; the row is removed.

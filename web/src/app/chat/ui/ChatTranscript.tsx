@@ -106,7 +106,7 @@ import {
 import { useStickToBottom, requestHoldPosition } from "./stickToBottom";
 import { assistantDisplayContent } from "./turnNarration";
 import { ReplyBubble, SubmissionBubble } from "./genui/SubmissionBubble";
-import type { AutoSubmitPauseResult, UIAutoSubmitState } from "./genui/model";
+import type { AutoSubmitPauseResult, StoredBaseline, UIAutoSubmitState } from "./genui/model";
 import { answerOf, cardSpecOf, deriveGenUiState, GenUiContext, isRenderableCardCall } from "./genui/transcript";
 import { DashboardTranscriptContext } from "./dashboard/context";
 import type { TranscriptModelCatalog } from "./useChatModelCatalog";
@@ -145,9 +145,11 @@ export type ChatTranscriptProps = {
     opts?: {
       fromCard?: boolean;
       onUnsent?: () => void;
-      onHeld?: (convId: string, submissionId: string) => void;
+      onHeld?: (convId: string, submissionId: string, baseline?: StoredBaseline) => void;
       stillHeld?: () => boolean;
       model?: string;
+      sameAnswer?: (content: string) => boolean;
+      onLanded?: () => void;
     },
   ) => void | Promise<void | boolean>;
   /** Resumes the watch on a card answer held across a page load. */
@@ -157,6 +159,8 @@ export type ChatTranscriptProps = {
     submissionId: string,
     onUnsent: () => void,
     stillHeld?: () => boolean,
+    baseline?: StoredBaseline,
+    onLanded?: () => void,
   ) => void;
   setPrompt: Dispatch<SetStateAction<string>>;
 
@@ -1235,8 +1239,8 @@ export function ChatTranscript({
                                           autoSubmit={owns ? (uiAutoSubmits?.get(tc.id) ?? null) : null}
                                           onPauseAutoSubmit={owns ? onPauseAutoSubmit : undefined}
                                           onAutoSubmitDue={owns ? onAutoSubmitDue : undefined}
-                                          onSubmit={(text, onUnsent, onHeld, stillHeld, model) =>
-                                            submitPrompt(text, { fromCard: true, onUnsent, onHeld, stillHeld, model })
+                                          onSubmit={(text, onUnsent, onHeld, stillHeld, model, card) =>
+                                            submitPrompt(text, { fromCard: true, onUnsent, onHeld, stillHeld, model, ...card })
                                           }
                                           onResumeHeld={resumeHeldCardSend}
                                         />

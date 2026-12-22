@@ -27,6 +27,7 @@ const queuedAck = () =>
     202,
   );
 
+// A claimed row names the turn it runs in (claimed rows only).
 const row = (state: string) => ({
   id: "q2",
   client_input_id: "c-q2",
@@ -35,6 +36,7 @@ const row = (state: string) => ({
   position: 1,
   message_preview: "and the totals",
   has_attachments: false,
+  turn_id: state === "queued" ? "" : "t2",
 });
 
 const initial = (): Message[] => [
@@ -64,8 +66,12 @@ describe("an idle tab's message queued behind someone else's turn", () => {
   // to what is running: Turn 1, not the queued message's turn. That turn
   // drains and finishes while Turn 1 is still on its way to the screen, so
   // the next snapshot is empty. Streaming Turn 1 showed nothing of the
-  // queued message: the transcript must still be reloaded.
-  it("reloads the transcript when the queued turn finished while the follower streamed the one before it", async () => {
+  // queued message: the transcript must still be reloaded. The snapshot can
+  // list the row as already "running" too: the server claims it as Turn 1
+  // ends, before its own turn registers, while /inflight still names Turn 1.
+  it.each(["queued", "running"])(
+    "reloads the transcript when the %s row's turn finished while the follower streamed the one before it",
+    async (state) => {
     const h = createTurnStreamHarness({ conversationId: CONV, initial: initial(), persisted: persisted() });
     let turn1Streamed = false;
     vi.stubGlobal(
@@ -73,7 +79,7 @@ describe("an idle tab's message queued behind someone else's turn", () => {
       vi.fn(async (input: RequestInfo | URL) => {
         const url = String(input);
         if (url === "/api/chat") return queuedAck();
-        if (url.includes("/queue")) return json({ items: turn1Streamed ? [] : [row("queued")] });
+        if (url.includes("/queue")) return json({ items: turn1Streamed ? [] : [row(state)] });
         if (url.includes("/inflight")) return json(turn1Streamed ? { inflight: false } : { inflight: true, turn_id: "t1" });
         if (url.includes("/stream")) {
           turn1Streamed = true;
@@ -98,7 +104,8 @@ describe("an idle tab's message queued behind someone else's turn", () => {
     await vi.waitFor(() => expect(turn1Streamed).toBe(true), { timeout: 5000, interval: 10 });
     await vi.waitFor(() => expect(h.loadConversationCalls).toContain(CONV), { timeout: 5000, interval: 10 });
     expect((h.store.get(CONV) ?? []).map((m) => m.content)).toContain("Totals: 42.");
-  });
+    },
+  );
 
   // While the tab is still refreshing the conversation list after the ack, a
   // focus or visibility reattach (or the patrol poller) attaches to the

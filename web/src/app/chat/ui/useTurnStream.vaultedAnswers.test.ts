@@ -1,6 +1,6 @@
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { buildSubmissionMessage } from "./genui/model";
+import { buildSubmissionMessage, storedFormKey } from "./genui/model";
 import type { HistoryEntry, Message } from "./history";
 import { useTurnStream } from "./useTurnStream";
 import { closedStream, createTurnStreamHarness } from "./turnStreamTestHarness";
@@ -28,6 +28,14 @@ const priorHistory = (): HistoryEntry[] => [
   { id: 10, role: "user", type: "text", content: { text: "connect the portal" } },
   { id: 11, role: "assistant", type: "text", content: { text: "Fill in the card." } },
 ];
+
+// The card's test for a copy of an answer it sent (GenerativeCard's
+// sameAnswer): both sides compared as the server stores them.
+const PASSWORDS = new Set(["password"]);
+const sameAnswerAs = (sent: string) => {
+  const stored = storedFormKey(sent, PASSWORDS);
+  return (content: string) => content === sent || storedFormKey(content, PASSWORDS) === stored;
+};
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -130,7 +138,7 @@ describe("a held password resend resumed on a page that loaded after it drained"
     const onUnsent = vi.fn();
     const onLanded = vi.fn();
     act(() =>
-      result.current.resumeHeldCardSend(CONV, (t) => t === stored, "sub-1", onUnsent, () => true, 13, onLanded),
+      result.current.resumeHeldCardSend(CONV, (t) => t === stored, "sub-1", onUnsent, () => true, { after: 13, pending: 0 }, onLanded),
     );
     await vi.waitFor(() => expect(onLanded).toHaveBeenCalledTimes(1), { timeout: 5000, interval: 10 });
     expect(onUnsent).not.toHaveBeenCalled();
@@ -158,9 +166,136 @@ describe("a held password resend resumed on a page that loaded after it drained"
     const onUnsent = vi.fn();
     const onLanded = vi.fn();
     act(() =>
-      result.current.resumeHeldCardSend(CONV, (t) => t === stored, "sub-1", onUnsent, () => true, 13, onLanded),
+      result.current.resumeHeldCardSend(CONV, (t) => t === stored, "sub-1", onUnsent, () => true, { after: 13, pending: 0 }, onLanded),
     );
     await vi.waitFor(() => expect(onUnsent).toHaveBeenCalledTimes(1), { timeout: 5000, interval: 10 });
     expect(onLanded).not.toHaveBeenCalled();
+  });
+});
+
+describe("a password resend sent before the first answer's turn ended", () => {
+  // The first answer's turn is still running in this tab: its row is on
+  // screen as typed (the server's echo of its stored copy has not arrived)
+  // and has no stored id yet. The user edits only the password and resends;
+  // the server queues it.
+  const firstSent = buildSubmissionMessage("pw", "go", { user: "ann", password: "hunter2" });
+  const firstStored = buildSubmissionMessage("pw", "go", { password: "$secret:password", user: "ann" });
+  const resend = buildSubmissionMessage("pw", "go", { user: "ann", password: "hunter3" });
+  const running = (): Message[] => [
+    ...prior().map((m, i) => ({ ...m, dbId: 10 + i })),
+    { id: 3, role: "user", content: firstSent, state: "done" },
+    { id: 4, role: "assistant", content: "", state: "streaming" },
+  ];
+
+  // That resend drained after the first answer's turn; a later page load
+  // finds both stored, identical once vaulted. The hold this tab stored
+  // must still let that page see the resend landed.
+  it("lets a page loaded after both ran see the resend landed", async () => {
+    const h = createTurnStreamHarness({ conversationId: CONV, initial: running(), persisted: priorHistory() });
+    h.deps.streamingConvsRef.current.add(CONV);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === "/api/chat") {
+          return json(
+            {
+              queued: true,
+              input: { id: "q2", client_input_id: "c-q2", mode: "queued", state: "queued", position: 1 },
+              conversation_id: CONV,
+            },
+            202,
+          );
+        }
+        if (url.includes("/queue")) return json({ items: [] });
+        if (url.includes("/inflight")) return json({ inflight: true, turn_id: "t1" });
+        return new Response("{}", { status: 404 });
+      }),
+    );
+    const { result, unmount } = renderHook(() => useTurnStream(h.deps));
+    const onHeld = vi.fn();
+    await act(async () => {
+      expect(
+        await result.current.submitPrompt(resend, {
+          fromCard: true,
+          onUnsent: vi.fn(),
+          onHeld,
+          stillHeld: () => true,
+          sameAnswer: sameAnswerAs(resend),
+        }),
+      ).toBe(true);
+    });
+    expect(onHeld).toHaveBeenCalledTimes(1);
+    const [conv, sid, baseline] = onHeld.mock.calls[0];
+    unmount();
+    vi.unstubAllGlobals();
+
+    // The later page load: both answers stored, the queue empty.
+    const both: HistoryEntry[] = [
+      ...priorHistory(),
+      { id: 12, role: "user", type: "text", content: { text: firstStored } },
+      { id: 13, role: "assistant", type: "text", content: { text: "Wrong password." } },
+      { id: 14, role: "user", type: "text", content: { text: firstStored } },
+      { id: 15, role: "assistant", type: "text", content: { text: "Connected." } },
+    ];
+    const { historyToMessages } = await import("./history");
+    const later = createTurnStreamHarness({ conversationId: CONV, initial: historyToMessages(both), persisted: both });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes("/queue")) return json({ items: [] });
+        if (url.includes("/api/conversations/")) return json({ history: both });
+        return new Response("{}", { status: 404 });
+      }),
+    );
+    const reloaded = renderHook(() => useTurnStream(later.deps));
+    const onUnsent = vi.fn();
+    const onLanded = vi.fn();
+    act(() =>
+      reloaded.result.current.resumeHeldCardSend(conv, sameAnswerAs(resend), sid, onUnsent, () => true, baseline, onLanded),
+    );
+    await vi.waitFor(() => expect(onLanded.mock.calls.length + onUnsent.mock.calls.length).toBe(1), {
+      timeout: 5000,
+      interval: 10,
+    });
+    expect(onUnsent).not.toHaveBeenCalled();
+    expect(onLanded).toHaveBeenCalledTimes(1);
+  });
+
+  // The resend's POST is lost instead, and the server never got it: the
+  // history holds only the first answer's stored copy, which this tab shows
+  // as typed. That copy is the first answer's, not the resend's.
+  it("does not hold a lost resend as sent on the strength of the first answer's copy", async () => {
+    const stored: HistoryEntry[] = [
+      ...priorHistory(),
+      { id: 12, role: "user", type: "text", content: { text: firstStored } },
+    ];
+    const h = createTurnStreamHarness({ conversationId: CONV, initial: running(), persisted: stored });
+    h.deps.streamingConvsRef.current.add(CONV);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === "/api/chat") throw new TypeError("network error");
+        if (url.includes("/queue")) return json({ items: [] });
+        if (url.includes("/api/conversations/")) return json({ history: stored });
+        return new Response("{}", { status: 404 });
+      }),
+    );
+    const { result } = renderHook(() => useTurnStream(h.deps));
+    const onHeld = vi.fn();
+    let sent: boolean | undefined;
+    await act(async () => {
+      sent = await result.current.submitPrompt(resend, {
+        fromCard: true,
+        onUnsent: vi.fn(),
+        onHeld,
+        stillHeld: () => true,
+        sameAnswer: sameAnswerAs(resend),
+      });
+    });
+    expect(sent).toBe(false);
+    expect(onHeld).not.toHaveBeenCalled();
   });
 });

@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup as cleanupRender, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import GenerativeCard, { resetPendingHolds } from "./GenerativeCard";
-import { buildSubmissionMessage, parseCardSpec, type CardSpec } from "./model";
+import { buildSubmissionMessage, parseCardSpec, type CardSpec, type StoredBaseline } from "./model";
 
 // "Edit and resend" on a card answer with a password field, changing only the
 // password. The server stores every answer to this card with the password
@@ -40,20 +40,29 @@ type OnResumeHeld = (
   sid: string,
   onUnsent: () => void,
   stillHeld?: () => boolean,
-  after?: number,
+  baseline?: StoredBaseline,
   onLanded?: () => void,
 ) => void;
 
+type OnSubmit = (
+  message: string,
+  onUnsent?: () => void,
+  onHeld?: (c: string, sid: string, baseline?: StoredBaseline) => void,
+  stillHeld?: () => boolean,
+  model?: string,
+  card?: { sameAnswer?: (content: string) => boolean; onLanded?: () => void },
+) => Promise<boolean>;
+
+const BASELINE: StoredBaseline = { after: 13, pending: 0 };
+
 // Edits only the password and resends it while a turn is running: the chat
-// queues it and reports the queue row (and the last stored message before it).
+// queues it and reports the queue row (and what the history held before it).
 async function resendNewPassword() {
   const user = userEvent.setup();
-  const onSubmit = vi.fn(
-    async (_m: string, _u?: () => void, onHeld?: (c: string, sid: string, after?: number) => void) => {
-      onHeld?.("conv1", "sub-1", 13);
-      return true;
-    },
-  );
+  const onSubmit = vi.fn<OnSubmit>(async (_m, _u, onHeld) => {
+    onHeld?.("conv1", "sub-1", BASELINE);
+    return true;
+  });
   const view = render(<GenerativeCard cardId="pw" spec={portal} submission={answer(1)} onSubmit={onSubmit} />);
   await user.click(screen.getByRole("button", { name: "Edit and resend" }));
   const box = screen.getByLabelText(/Password/);
@@ -61,7 +70,8 @@ async function resendNewPassword() {
   await user.type(box, "hunter3");
   await user.click(screen.getByRole("button", { name: "Connect" }));
   expect(await screen.findByTestId("genui-awaiting")).toBeTruthy();
-  return { view, sent: onSubmit.mock.calls[0][0] };
+  const [sent, onUnsent, , , , card] = onSubmit.mock.calls[0];
+  return { view, sent, onUnsent: onUnsent!, onLanded: card?.onLanded };
 }
 
 // A later page load finds the hold in storage, set by an earlier one.
@@ -92,18 +102,76 @@ describe("a held password resend resumed after a page load", () => {
   });
 });
 
-describe("a password resend that drained into the transcript", () => {
-  it("leaves the card answered when it remounts on the same page", async () => {
-    const { view } = await resendNewPassword();
-    // The queued resend drained: a new message, stored like the one before.
-    view.rerender(<GenerativeCard cardId="pw" spec={portal} submission={answer(2)} onSubmit={() => {}} />);
-    expect(screen.queryByTestId("genui-awaiting")).toBeNull();
-    // Scrolled out of the virtualized transcript and back.
+describe("a password resend still waiting in the queue", () => {
+  // Scrolled out of the virtualized transcript and back before it drained:
+  // the transcript still shows the answer before it, which reads exactly
+  // like the resend once stored. The edit session (its draft: Edit mode, the
+  // fields changed, the server errors already answered; never the password,
+  // which a draft does not keep) must survive, and stay open if the send is
+  // dropped.
+  it("keeps the edit open through a remount, and open if the send never arrives", async () => {
+    const { view, onUnsent } = await resendNewPassword();
     view.unmount();
+    render(<GenerativeCard cardId="pw" spec={portal} submission={answer(1)} onSubmit={() => {}} />);
+    // Held, and shown as held: that line renders only under Edit.
+    expect(screen.getByTestId("genui-awaiting")).toBeTruthy();
+    // Removed from the queue: the chat reports it never arrived.
+    await act(async () => onUnsent());
+    expect(screen.getByText("Not sent. Try again.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Cancel edit" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Connect" })).toBeTruthy();
+  });
+
+  // A transcript reload gives every message a new local id, so the answer
+  // shown reappears as a "new" message with the same stored values. That is
+  // not the queued resend arriving.
+  it("keeps holding when the answer before it reappears under a new id", async () => {
+    const { view } = await resendNewPassword();
+    view.rerender(<GenerativeCard cardId="pw" spec={portal} submission={answer(5)} onSubmit={() => {}} />);
+    view.unmount();
+    render(<GenerativeCard cardId="pw" spec={portal} submission={answer(5)} onSubmit={() => {}} />);
+    expect(screen.getByTestId("genui-awaiting")).toBeTruthy();
+  });
+});
+
+describe("a password resend that failed outright", () => {
+  // Sent directly (no turn running) and refused: the transcript showed the
+  // optimistic answer, then withdrew it. The editor must reopen, not lock on
+  // the answer before it as if the resend were that answer.
+  it("reopens the editor", async () => {
+    const user = userEvent.setup();
+    let finish: (sent: boolean) => void = () => {};
+    const onSubmit = vi.fn<OnSubmit>(() => new Promise<boolean>((resolve) => (finish = resolve)));
+    const view = render(<GenerativeCard cardId="pw" spec={portal} submission={answer(1)} onSubmit={onSubmit} />);
+    await user.click(screen.getByRole("button", { name: "Edit and resend" }));
+    const box = screen.getByLabelText(/Password/);
+    await user.clear(box);
+    await user.type(box, "hunter3");
+    await user.click(screen.getByRole("button", { name: "Connect" }));
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+    const optimistic = { cardId: "pw", actionId: "go", values: { user: "ann", password: "hunter3" }, messageId: 2 };
+    view.rerender(<GenerativeCard cardId="pw" spec={portal} submission={optimistic} onSubmit={onSubmit} />);
+    expect(screen.queryByRole("button", { name: "Cancel edit" })).toBeNull();
+    // Refused: the optimistic answer is withdrawn, then the send reports it.
+    view.rerender(<GenerativeCard cardId="pw" spec={portal} submission={answer(1)} onSubmit={onSubmit} />);
+    await act(async () => finish(false));
+    expect(screen.getByText("Not sent. Try again.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Cancel edit" })).toBeTruthy();
+  });
+});
+
+describe("a password resend that drained into the transcript", () => {
+  it("is released once the chat reports it landed, even while the card is unmounted", async () => {
+    const { view, onLanded } = await resendNewPassword();
+    expect(onLanded).toBeTypeOf("function");
+    // Scrolled out of view while it drained; the queue watcher finds it.
+    view.unmount();
+    act(() => onLanded?.());
     render(<GenerativeCard cardId="pw" spec={portal} submission={answer(2)} onSubmit={() => {}} />);
     expect(screen.queryByTestId("genui-awaiting")).toBeNull();
     expect(screen.queryByRole("button", { name: "Cancel edit" })).toBeNull();
     expect(screen.getByRole("button", { name: "Edit and resend" })).toBeTruthy();
+    expect(window.localStorage.getItem("fleet.genui.pending.pw")).toBeNull();
   });
 
   it("is released quietly after a page load once the chat finds it landed", async () => {
@@ -115,8 +183,8 @@ describe("a password resend that drained into the transcript", () => {
       landed = args[6];
     });
     render(<GenerativeCard cardId="pw" spec={portal} submission={answer(2)} onSubmit={() => {}} onResumeHeld={onResumeHeld} />);
-    // The watch carries the last stored message before the send.
-    expect(onResumeHeld.mock.calls[0][5]).toBe(13);
+    // The watch carries what the history held before the send.
+    expect(onResumeHeld.mock.calls[0][5]).toEqual(BASELINE);
     expect(landed).toBeTypeOf("function");
     await act(async () => landed?.());
     expect(screen.queryByTestId("genui-awaiting")).toBeNull();
@@ -127,5 +195,38 @@ describe("a password resend that drained into the transcript", () => {
     render(<GenerativeCard cardId="pw" spec={portal} submission={answer(2)} onSubmit={() => {}} />);
     expect(screen.queryByTestId("genui-awaiting")).toBeNull();
     expect(screen.queryByRole("button", { name: "Cancel edit" })).toBeNull();
+  });
+});
+
+describe("a card's first answer, queued, reported landed before the transcript shows it", () => {
+  // The page loaded before the queued answer drained; the chat then finds
+  // its stored copy, but the transcript has not been reloaded yet. Opening
+  // the card now would offer a blank form over an answer that already ran.
+  it("stays held until the transcript shows the answer", async () => {
+    const user = userEvent.setup();
+    const onSubmit = vi.fn<OnSubmit>(async (_m, _u, onHeld) => {
+      onHeld?.("conv1", "sub-1", BASELINE);
+      return true;
+    });
+    render(<GenerativeCard cardId="pw" spec={portal} onSubmit={onSubmit} />);
+    await user.type(screen.getByLabelText(/User/), "ann");
+    await user.type(screen.getByLabelText(/Password/), "hunter2");
+    await user.click(screen.getByRole("button", { name: "Connect" }));
+    expect(await screen.findByTestId("genui-awaiting")).toBeTruthy();
+    reloadWithHold();
+    let landed: (() => void) | undefined;
+    const onResumeHeld = vi.fn<OnResumeHeld>((...args) => {
+      landed = args[6];
+    });
+    const view = render(<GenerativeCard cardId="pw" spec={portal} onSubmit={onSubmit} onResumeHeld={onResumeHeld} />);
+    expect(screen.getByTestId("genui-awaiting")).toBeTruthy();
+    await act(async () => landed?.());
+    // Still held: no blank form to answer again.
+    expect(screen.getByTestId("genui-awaiting")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Connect" })).toBeNull();
+    // The transcript catches up.
+    view.rerender(<GenerativeCard cardId="pw" spec={portal} submission={answer(3)} onSubmit={onSubmit} onResumeHeld={onResumeHeld} />);
+    expect(screen.queryByTestId("genui-awaiting")).toBeNull();
+    expect(screen.getByRole("button", { name: "Edit and resend" })).toBeTruthy();
   });
 });
