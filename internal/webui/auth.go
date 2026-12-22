@@ -170,12 +170,7 @@ func (g *Gateway) registerAuth(mux *http.ServeMux) {
 			unauthorized(w)
 			return
 		}
-		accepted, ver := g.memberAutonomousAcceptance(s)
-		writeJSON(w, http.StatusOK, bootSession{
-			Email:                   s.Email,
-			AutonomousAccepted:      accepted,
-			AutonomousPolicyVersion: ver,
-		})
+		writeJSON(w, http.StatusOK, g.buildBootSession(s))
 	})
 	// GET /api/version — the deploy-drift probe: the build id in the body and
 	// in X-App-Version (decorate sets it on every response).

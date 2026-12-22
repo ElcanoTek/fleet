@@ -21,6 +21,7 @@
 package webui
 
 import (
+	"context"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -138,8 +139,23 @@ func (g *Gateway) BuildID() string { return g.spa.buildID }
 // BundlePresent reports whether a real SPA bundle is embedded.
 func (g *Gateway) BundlePresent() bool { return g.spa.present }
 
-// session resolves the request's cookies.
+type sessionContextKey struct{}
+
+func withRequestSession(r *http.Request, s *websession.Session) *http.Request {
+	return r.WithContext(context.WithValue(r.Context(), sessionContextKey{}, s))
+}
+
+func requestSession(r *http.Request) *websession.Session {
+	s, _ := r.Context().Value(sessionContextKey{}).(*websession.Session)
+	return s
+}
+
+// session resolves the request's cookies, preferring the (possibly refreshed)
+// session ServeHTTP already resolved for this request.
 func (g *Gateway) session(r *http.Request) *websession.Session {
+	if s := requestSession(r); s != nil {
+		return s
+	}
 	return g.sessions.Resolve(cookieValue(r, websession.CookieName), cookieValue(r, g.sessions.ElcanoCookieName))
 }
 
@@ -266,7 +282,11 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if sess != nil {
 		if tok, maxAge, ok := g.sessions.HMAC.Refresh(sess); ok {
 			setCookie(w, websession.CookieName, tok, maxAge, g.secureRequest(r), "")
+			if refreshed := g.sessions.HMAC.Verify(tok); refreshed != nil {
+				sess = refreshed
+			}
 		}
+		r = withRequestSession(r, sess)
 	}
 
 	if strings.HasPrefix(path, "/api/") {

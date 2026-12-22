@@ -113,6 +113,7 @@ import {
 import { isToggleable, type PickerCategory } from "./toolsPicker";
 import { useIsAdmin } from "@/app/settings/useIsAdmin";
 import { bootstrapFailureDestination } from "./bootstrapFailure";
+import { notifySessionExpired, recordSessionDeadlines } from "@/app/shared/sessionExpiry";
 import {
   AUTONOMOUS_ACCEPTED_EVENT,
   AutonomousRiskModal,
@@ -3140,6 +3141,10 @@ export function ChatExperience({
         fetch("/api/conversations", { cache: "no-store" }),
         fetch("/api/conversations?archived=true", { cache: "no-store" }),
       ]);
+      if (activeRes.status === 401 || archivedRes.status === 401) {
+        notifySessionExpired();
+        return;
+      }
       if (refreshSeq <= conversationsRefreshAppliedSeqRef.current) return;
       conversationsRefreshAppliedSeqRef.current = refreshSeq;
       let nextArchived: ConversationSummary[] | null = null;
@@ -3347,6 +3352,10 @@ export function ChatExperience({
         signal: options.signal,
       });
       if (!response.ok) {
+        if (response.status === 401) {
+          notifySessionExpired();
+          return;
+        }
         if (
           options.fallbackToTeamChatView &&
           (response.status === 404 || response.status === 403)
@@ -8225,8 +8234,11 @@ export function ChatExperience({
           const sessionData = (await sessionResponse.json()) as {
             email: string;
             autonomous_accepted?: boolean;
+            expires_at?: number;
+            idle_expires_at?: number;
           };
           if (cancelled) return;
+          recordSessionDeadlines(sessionData);
           setUserEmail(sessionData.email);
           if (
             typeof sessionData.autonomous_accepted === "boolean" &&
@@ -8352,8 +8364,13 @@ export function ChatExperience({
           }
           return;
         }
-        const sessionData = (await sessionResponse.json()) as { email: string };
+        const sessionData = (await sessionResponse.json()) as {
+          email: string;
+          expires_at?: number;
+          idle_expires_at?: number;
+        };
         if (cancelled) return;
+        recordSessionDeadlines(sessionData);
         setUserEmail(sessionData.email);
       } catch {
         // Offline / transient: keep showing the cached session; the next

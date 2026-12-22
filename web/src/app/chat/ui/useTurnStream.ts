@@ -2,6 +2,7 @@ import { localizeError } from "@/app/lib/i18n/errors";
 import { t as tr } from "@/app/lib/i18n";
 import { findHeldUploads, uploadFiles } from "@/app/chat/lib/attachmentUpload";
 import { isNotRunResult } from "@/app/shared/lib/notRun";
+import { isSessionExpired, notifySessionExpired, SessionExpiredError } from "@/app/shared/sessionExpiry";
 import type { Dispatch, RefObject, SetStateAction } from "react";
 import { useEffect, useRef, useState } from "react";
 import {
@@ -969,6 +970,10 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
     if (!url) return null;
     try {
       const res = await fetch(url, signal ? { signal } : undefined);
+      if (res.status === 401) {
+        notifySessionExpired();
+        return null;
+      }
       if (!res.ok) return null;
       const body = (await res.json()) as { items?: QueuedInput[] };
       const items = body.items ?? [];
@@ -980,18 +985,31 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
     }
   };
   const removeQueuedInput = async (convId: string, inputId: string) => {
+    let unauthorized = false;
     try {
       const url = conversationApiPath(convId, "queue", inputId);
-      if (url) await fetch(url, { method: "DELETE" });
+      if (url) {
+        const res = await fetch(url, { method: "DELETE" });
+        if (res.status === 401) {
+          unauthorized = true;
+          notifySessionExpired();
+        }
+      }
     } finally {
-      void refreshQueue(convId);
+      if (!unauthorized) void refreshQueue(convId);
     }
   };
   const sendNowQueuedInput = async (convId: string, inputId: string): Promise<SendNowInterrupt | undefined> => {
+    let unauthorized = false;
     try {
       const url = conversationApiPath(convId, "queue", inputId, "send-now");
       if (!url) return undefined;
       const res = await fetch(url, { method: "POST" });
+      if (res.status === 401) {
+        unauthorized = true;
+        notifySessionExpired();
+        return undefined;
+      }
       if (!res.ok) return undefined;
       const body = (await res.json().catch(() => null)) as { interrupt?: unknown } | null;
       const v = body?.interrupt;
@@ -999,7 +1017,7 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
     } catch {
       return undefined;
     } finally {
-      void refreshQueue(convId);
+      if (!unauthorized) void refreshQueue(convId);
     }
   };
 
@@ -1098,6 +1116,7 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
         cache: "no-store",
         signal: recoveryRequestSignal(),
       });
+      if (res.status === 401) notifySessionExpired();
       if (indeterminateStatus(res.status)) return "unreachable";
       if (!res.ok) return "absent";
       const data = (await res.json()) as { history?: HistoryEntry[] | null };
@@ -1140,6 +1159,10 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
     if (!url) return queued ? "no" : "unknown";
     try {
       const res = await fetch(url, { cache: "no-store", signal: recoveryRequestSignal() });
+      if (res.status === 401) {
+        notifySessionExpired();
+        return "unknown";
+      }
       if (!res.ok) return "unknown";
       const data = (await res.json()) as { history?: HistoryEntry[] | null };
       const persisted = (data.history ?? []).filter(
@@ -1185,6 +1208,7 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
         cache: "no-store",
         signal: recoveryRequestSignal(),
       });
+      if (res.status === 401) notifySessionExpired();
       if (indeterminateStatus(res.status)) return { kind: "unreachable" };
       if (!res.ok)
         return {
@@ -1233,6 +1257,7 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
         cache: "no-store",
         signal: recoveryRequestSignal(),
       });
+      if (res.status === 401) notifySessionExpired();
       if (indeterminateStatus(res.status)) return { kind: "unreachable" };
       if (!res.ok) return { kind: "unknown" };
       const body = (await res.json()) as Partial<TurnOutcome>;
@@ -3304,6 +3329,10 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
         cache: "no-store",
         signal: recoveryRequestSignal(),
       });
+      if (probe.status === 401) {
+        notifySessionExpired();
+        return false;
+      }
       if (!probe.ok) return false;
       const info = (await probe.json()) as {
         inflight?: boolean;
@@ -3449,6 +3478,7 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
         connected = true;
         window.clearTimeout(connectTimer);
         if (!response.ok) {
+          if (response.status === 401) notifySessionExpired();
           // A failed reattach (server restart, expired retain buffer) must
           // not strand the conversation in "streaming": that locks the
           // composer and routes every next submit down the queue path
@@ -3863,6 +3893,10 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
         // Same answer as a failed probe: nothing to say about this socket.
         if (!probeUrl) return "healthy";
         const probe = await fetch(probeUrl, { cache: "no-store" });
+        if (probe.status === 401) {
+          notifySessionExpired();
+          return "healthy";
+        }
         if (!probe.ok) return "healthy";
         const info = (await probe.json()) as {
           inflight?: boolean;
@@ -4025,6 +4059,10 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
     });
 
     if (!response.ok || !response.body) {
+      if (response.status === 401) {
+        notifySessionExpired();
+        throw new SessionExpiredError();
+      }
       const errorText = await response.text();
       if (response.status === 429) {
         const retry = (response.headers.get("Retry-After") ?? "").replace(/\D/g, "");
@@ -4244,7 +4282,12 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
         // mode=edit_last drops the previous user turn AND its assistant
         // tail, so submitPrompt below can start fresh with the edit as the
         // current-last user message.
-        await fetch(truncateUrl, { method: "POST" });
+        const res = await fetch(truncateUrl, { method: "POST" });
+        if (res.status === 401) {
+          notifySessionExpired();
+          setConvMessages(targetKey, history);
+          return;
+        }
       } catch {
         /* non-fatal */
       }
@@ -4291,7 +4334,12 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
       try {
         // mode=edit_last drops the last user turn AND its assistant tail
         // server-side, so the re-submit below starts from a clean point.
-        await fetch(truncateUrl, { method: "POST" });
+        const res = await fetch(truncateUrl, { method: "POST" });
+        if (res.status === 401) {
+          notifySessionExpired();
+          setConvMessages(targetKey, history);
+          return;
+        }
       } catch {
         // Non-fatal — the turn still works, history just contains the
         // cancelled tail (the model can handle it).
@@ -4543,6 +4591,11 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
             ...(dashboardView ? { view: "dashboard", board: dashboardBoard ?? [] } : {}),
           }),
         });
+        if (res.status === 401) {
+          notifySessionExpired();
+          restoreComposer();
+          return false;
+        }
         const kind = classifyQueueSubmitResponse(res);
         if (kind === "error") {
           restoreComposer(); // give the text back
@@ -4663,11 +4716,18 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
     // Upload any pending attachments FIRST. If it fails, we bail out with
     // the text still in the composer so the user can retry without losing
     // their message. Empty list → no-op, fast path unchanged.
+    const originalPendingAttachments = !fromCard
+      ? getPendingAttachmentsForKey(composerKey)
+      : [];
     let uploadedAttachments: UploadedAttachmentMeta[] = [];
-    if (!fromCard && getPendingAttachmentsForKey(composerKey).length > 0) {
+    if (!fromCard && originalPendingAttachments.length > 0) {
       try {
         uploadedAttachments = await uploadPendingAttachments(composerKey);
       } catch (err) {
+        if (err instanceof SessionExpiredError) {
+          setAttachmentErrorForKey(composerKey, null);
+          return false;
+        }
         setAttachmentErrorForKey(
           composerKey,
           errorMessage(err, tr("Upload failed.")),
@@ -4768,7 +4828,8 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
     // and they can click into it from there. The ref is updated
     // synchronously so the conv-event handler (which can race the
     // React commit) sees the right "current view" value.
-    if (!convId && activeConversationIdRef.current === null) {
+    const activatedPendingSlot = !convId && activeConversationIdRef.current === null;
+    if (activatedPendingSlot) {
       activeConversationIdRef.current = initialTarget;
       setActiveConversationId(initialTarget);
     }
@@ -4856,6 +4917,24 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
       void loadMemories();
     } catch (error) {
       const target = resolveTarget();
+      if (error instanceof SessionExpiredError) {
+        // The server rejected the POST with HTTP 401: nothing was created or
+        // started. Remove the optimistic bubbles and restore the user's draft
+        // and pending attachments behind the SessionExpiredModal so nothing
+        // is lost and no cryptic failure bubble appears.
+        setConvMessages(target, (current) =>
+          current.filter((m) => m.id !== baseId && m.id !== assistantId),
+        );
+        if (activatedPendingSlot && activeConversationIdRef.current === initialTarget) {
+          activeConversationIdRef.current = null;
+          setActiveConversationId(null);
+        }
+        restoreComposer();
+        if (!fromCard && originalPendingAttachments.length > 0) {
+          setPendingAttachmentsForKey(composerKey, originalPendingAttachments);
+        }
+        return false;
+      }
       if (!accepted.value) {
         // The server never took this submission: say so on its bubble, so a
         // generative-UI card does not count it as an answer (#1700). The
@@ -5122,7 +5201,9 @@ export function useTurnStream(deps: TurnStreamDeps): UseTurnStream {
         // (streamTurn's "queued" branch) is work this tab has not shown, as
         // in the busy path: an empty first snapshot then means it already
         // ran, so the follower reloads the transcript.
-        void followQueueDrain(finalTarget, accepted.queued ? { unseen: true } : undefined);
+        if (!isSessionExpired()) {
+          void followQueueDrain(finalTarget, accepted.queued ? { unseen: true } : undefined);
+        }
       }
     }
     // True only when the server accepted the POST (streamTurn flips

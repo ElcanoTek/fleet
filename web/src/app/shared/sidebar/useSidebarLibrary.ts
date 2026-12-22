@@ -12,6 +12,7 @@ import {
 import { conversationApiUrl } from "@/app/lib/conversationApiUrl";
 import { fetchMe } from "@/app/shared/lib/account";
 import { readPref, writePref } from "@/app/shared/lib/storage";
+import { notifySessionExpired } from "@/app/shared/sessionExpiry";
 
 // useSidebarLibrary — what the sidebar lists, for a page that is not Chat
 // (docs/SIDEBAR.md). Chat holds its chats, teammates' chats and projects in
@@ -78,6 +79,10 @@ function seed(): { library: SidebarLibrary; warm: boolean } {
 async function readJSON<T>(url: string): Promise<T | null> {
   try {
     const res = await fetch(url, { cache: "no-store" });
+    if (res.status === 401) {
+      notifySessionExpired();
+      return null;
+    }
     if (!res.ok) return null;
     return (await res.json()) as T;
   } catch {
@@ -264,7 +269,9 @@ export function useSidebarLibrary(userEmail: string, onError: (message: string) 
       setLibrary(apply);
       let ok = false;
       try {
-        ok = (await request()).ok;
+        const res = await request();
+        if (res.status === 401) notifySessionExpired();
+        ok = res.ok;
       } catch {
         ok = false;
       }
@@ -355,6 +362,7 @@ export function useSidebarLibrary(userEmail: string, onError: (message: string) 
           pendingOrders.current.delete(nextScope);
           try {
             const res = await post("/api/conversations/order", { scope: nextScope, conversation_ids: nextIds }, "PUT");
+            if (res.status === 401) notifySessionExpired();
             if (!res.ok) ok = false;
           } catch {
             ok = false;

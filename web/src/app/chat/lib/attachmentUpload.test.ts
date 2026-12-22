@@ -1,5 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import {
+  __resetSessionExpiryForTests,
+  isSessionExpired,
+  SessionExpiredError,
+} from "@/app/shared/sessionExpiry";
 import { findHeldUploads, sha256Hex, uploadFiles } from "./attachmentUpload";
 
 // A scripted XMLHttpRequest: each send() plays the next outcome.
@@ -38,6 +43,7 @@ const ok = (names: string[]) => ({
 });
 
 afterEach(() => {
+  __resetSessionExpiryForTests();
   vi.unstubAllGlobals();
   outcomes = [];
   sends = 0;
@@ -67,6 +73,19 @@ describe("uploadFiles", () => {
     await expect(uploadFiles([{ file: new Blob(["x"]), name: "a" }], () => {}, [0, 0])).rejects.toThrow(/too big/);
     expect(sends).toBe(1);
   });
+
+  it("notifies session expiry and throws a clean error on HTTP 401 without retrying", async () => {
+    vi.stubGlobal("XMLHttpRequest", FakeXHR);
+    outcomes = [{ status: 401, body: JSON.stringify({ error: "Unauthorized" }) }];
+    const err = await uploadFiles([{ file: new Blob(["x"]), name: "report.xlsx" }], () => {}, [0, 0]).catch(
+      (e: unknown) => e,
+    );
+    expect(err).toBeInstanceOf(SessionExpiredError);
+    expect((err as Error).message).toBe("Your session has expired. Sign in again to continue.");
+    expect((err as Error).message).not.toMatch(/Unauthorized/);
+    expect(sends).toBe(1);
+    expect(isSessionExpired()).toBe(true);
+  });
 });
 
 describe("findHeldUploads", () => {
@@ -85,11 +104,24 @@ describe("findHeldUploads", () => {
     expect(got[1]).toBeNull();
   });
 
-  it("treats any failure as nothing held", async () => {
+  it("treats non-auth failures as nothing held", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => { throw new TypeError("Failed to fetch"); }));
     expect(await findHeldUploads([{ file: new Blob(["a"]), name: "a" }])).toEqual([null]);
     vi.stubGlobal("fetch", vi.fn(async () => new Response("nope", { status: 404 })));
     expect(await findHeldUploads([{ file: new Blob(["a"]), name: "a" }])).toEqual([null]);
+    expect(isSessionExpired()).toBe(false);
+  });
+
+  it("notifies session expiry and throws SessionExpiredError on HTTP 401 from /api/attachments/reuse", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(JSON.stringify({ error: "Unauthorized" }), { status: 401 })),
+    );
+    const err = await findHeldUploads([{ file: new Blob(["aaa"]), name: "report.xlsx" }]).catch(
+      (e: unknown) => e,
+    );
+    expect(err).toBeInstanceOf(SessionExpiredError);
+    expect(isSessionExpired()).toBe(true);
   });
 });
 

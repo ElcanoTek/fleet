@@ -17,6 +17,7 @@ import { Component, type ErrorInfo, type ReactNode, Suspense, lazy, useEffect } 
 import { usePathname } from "@/app/lib/navigation";
 import { getBootstrap } from "@/app/lib/bootstrap";
 import { PushKeyRenewal } from "@/app/shared/PushKeyRenewal";
+import { SessionExpiredModal } from "@/app/shared/SessionExpiredModal";
 import { UpdateNotice } from "@/app/shared/UpdateNotice";
 import { ErrorScreen } from "@/app/shared/ui/ErrorScreen";
 import { NotFound } from "@/app/shared/ui/NotFound";
@@ -172,6 +173,7 @@ export function App() {
         <Suspense fallback={null}>{page}</Suspense>
       </ErrorBoundary>
       <PushKeyRenewal />
+      <SessionExpiredModal />
       <UpdateNotice appName={appName} />
     </>
   );

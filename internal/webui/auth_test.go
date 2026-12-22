@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ElcanoTek/fleet/internal/httpmw"
 	"github.com/ElcanoTek/fleet/internal/principal"
@@ -229,14 +230,120 @@ func TestRedirectURLPrefersCanonicalOriginOverForwardedHeaders(t *testing.T) {
 func TestSessionAndVersionEndpoints(t *testing.T) {
 	e := newTestEnv(t)
 	res := e.do(signedIn(t, req("GET", "/api/session", "")))
-	if b := readBody(t, res); !strings.Contains(b, `"email":"alice@example.com"`) {
-		t.Fatalf("%q", b)
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("/api/session status %d", res.StatusCode)
 	}
+	var got struct {
+		Email         string `json:"email"`
+		ExpiresAt     int64  `json:"expires_at"`
+		IdleExpiresAt int64  `json:"idle_expires_at"`
+	}
+	b := readBody(t, res)
+	if err := json.Unmarshal([]byte(b), &got); err != nil {
+		t.Fatalf("unmarshal %q: %v", b, err)
+	}
+	now := time.Now().Unix()
+	if got.Email != "alice@example.com" {
+		t.Fatalf("email = %q", got.Email)
+	}
+	if got.ExpiresAt < now+websession.AbsoluteSeconds-10 || got.ExpiresAt > now+websession.AbsoluteSeconds+10 {
+		t.Fatalf("expires_at = %d, expected ~%d", got.ExpiresAt, now+websession.AbsoluteSeconds)
+	}
+	if got.IdleExpiresAt < now+websession.IdleSeconds-10 || got.IdleExpiresAt > now+websession.IdleSeconds+10 {
+		t.Fatalf("idle_expires_at = %d, expected ~%d", got.IdleExpiresAt, now+websession.IdleSeconds)
+	}
+
 	res = e.do(signedIn(t, req("GET", "/api/version", "")))
-	b, _ := io.ReadAll(res.Body)
-	if !strings.Contains(string(b), `"buildId":"`+testBuildID+`"`) || res.Header.Get(BuildIDHeader) != testBuildID || res.Header.Get("Cache-Control") != "no-store" {
-		t.Fatalf("%q %v", b, res.Header)
+	vb, _ := io.ReadAll(res.Body)
+	if !strings.Contains(string(vb), `"buildId":"`+testBuildID+`"`) || res.Header.Get(BuildIDHeader) != testBuildID || res.Header.Get("Cache-Control") != "no-store" {
+		t.Fatalf("%q %v", vb, res.Header)
 	}
+}
+
+func TestSessionExpiryMetadata(t *testing.T) {
+	t.Run("HMAC refresh updates idle_expires_at in both /api/session and bootSession", func(t *testing.T) {
+		e := newTestEnv(t)
+		mintedAt := time.Now().Add(-5 * time.Minute)
+		tok, err := websession.NewHMAC(testSecret).WithClock(func() time.Time { return mintedAt }).Mint("alice@example.com", "epoch-1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantExp := mintedAt.Unix() + websession.AbsoluteSeconds
+		oldIdle := mintedAt.Unix() + websession.IdleSeconds
+
+		res := e.do(withCookie(req("GET", "/api/session", ""), websession.CookieName, tok))
+		if res.StatusCode != http.StatusOK {
+			t.Fatalf("status %d", res.StatusCode)
+		}
+		var payload struct {
+			Email         string `json:"email"`
+			ExpiresAt     int64  `json:"expires_at"`
+			IdleExpiresAt int64  `json:"idle_expires_at"`
+		}
+		if err := json.Unmarshal([]byte(readBody(t, res)), &payload); err != nil {
+			t.Fatal(err)
+		}
+		if payload.ExpiresAt != wantExp {
+			t.Fatalf("expires_at = %d, want %d", payload.ExpiresAt, wantExp)
+		}
+		if payload.IdleExpiresAt <= oldIdle {
+			t.Fatalf("idle_expires_at = %d, expected refresh past %d", payload.IdleExpiresAt, oldIdle)
+		}
+
+		// The initial page bootstrap carries the same metadata.
+		page := e.do(withCookie(req("GET", "/chat", ""), websession.CookieName, tok))
+		if page.StatusCode != http.StatusOK {
+			t.Fatalf("page status %d", page.StatusCode)
+		}
+		html := readBody(t, page)
+		const marker = `<script type="application/json" id="fleet-bootstrap">`
+		start := strings.Index(html, marker)
+		if start < 0 {
+			t.Fatalf("missing bootstrap script in %q", html)
+		}
+		raw := html[start+len(marker):]
+		raw = raw[:strings.Index(raw, `</script>`)]
+		var boot Bootstrap
+		if err := json.Unmarshal([]byte(raw), &boot); err != nil {
+			t.Fatalf("unmarshal boot: %v", err)
+		}
+		if boot.Session == nil || boot.Session.ExpiresAt != wantExp || boot.Session.IdleExpiresAt <= oldIdle {
+			t.Fatalf("boot.Session = %+v, want exp=%d idle>%d", boot.Session, wantExp, oldIdle)
+		}
+	})
+
+	t.Run("elcano_auth session exposes expires_at and omits idle_expires_at", func(t *testing.T) {
+		e := newTestEnv(t)
+		res := e.do(withCookie(req("GET", "/api/session", ""), websession.DefaultElcanoCookieName, e.mintElcano(t, "carol@example.com")))
+		if res.StatusCode != http.StatusOK {
+			t.Fatalf("status %d", res.StatusCode)
+		}
+		body := readBody(t, res)
+		if strings.Contains(body, `"idle_expires_at"`) {
+			t.Fatalf("elcano_auth should omit idle_expires_at, got %s", body)
+		}
+		var payload map[string]any
+		if err := json.Unmarshal([]byte(body), &payload); err != nil {
+			t.Fatal(err)
+		}
+		exp, ok := payload["expires_at"].(float64)
+		if !ok || int64(exp) <= time.Now().Unix() {
+			t.Fatalf("expires_at = %v", payload["expires_at"])
+		}
+	})
+
+	t.Run("expired cookie answers 401 on /api/session", func(t *testing.T) {
+		e := newTestEnv(t)
+		expiredAt := time.Now().Add(-(websession.AbsoluteSeconds + 60) * time.Second)
+		tok, err := websession.NewHMAC(testSecret).WithClock(func() time.Time { return expiredAt }).Mint("alice@example.com", "epoch-1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		res := e.do(withCookie(req("GET", "/api/session", ""), websession.CookieName, tok))
+		if res.StatusCode != http.StatusUnauthorized {
+			t.Fatalf("status %d, want 401", res.StatusCode)
+		}
+	})
 }
 
 func TestMCPOAuthCallback(t *testing.T) {

@@ -242,6 +242,22 @@ type bootSession struct {
 	Email                   string `json:"email"`
 	AutonomousAccepted      bool   `json:"autonomous_accepted"`
 	AutonomousPolicyVersion int    `json:"autonomous_policy_version"`
+	ExpiresAt               int64  `json:"expires_at,omitempty"`
+	IdleExpiresAt           int64  `json:"idle_expires_at,omitempty"`
+}
+
+func (g *Gateway) buildBootSession(sess *websession.Session) bootSession {
+	accepted, policyVer := g.memberAutonomousAcceptance(sess)
+	bs := bootSession{
+		Email:                   sess.Email,
+		AutonomousAccepted:      accepted,
+		AutonomousPolicyVersion: policyVer,
+		ExpiresAt:               int64(sess.Exp),
+	}
+	if sess.Idle > 0 {
+		bs.IdleExpiresAt = int64(sess.Idle)
+	}
+	return bs
 }
 
 type bootLogin struct {
@@ -334,12 +350,8 @@ func (g *Gateway) servePage(w http.ResponseWriter, r *http.Request, sess *webses
 
 	boot.Branding = g.branding.get()
 	if sess != nil {
-		accepted, policyVer := g.memberAutonomousAcceptance(sess)
-		boot.Session = &bootSession{
-			Email:                   sess.Email,
-			AutonomousAccepted:      accepted,
-			AutonomousPolicyVersion: policyVer,
-		}
+		bs := g.buildBootSession(sess)
+		boot.Session = &bs
 		// Resolve private bundle copy through the same member gate as the SPA.
 		// It is request-local, never placed in the shared branding cache.
 		if boot.Branding.HasLocalizations {
