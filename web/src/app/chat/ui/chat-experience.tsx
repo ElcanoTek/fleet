@@ -113,6 +113,7 @@ import {
 import { isToggleable, type PickerCategory } from "./toolsPicker";
 import { useIsAdmin } from "@/app/settings/useIsAdmin";
 import { bootstrapFailureDestination } from "./bootstrapFailure";
+import { notifySessionExpired, recordSessionDeadlines } from "@/app/shared/sessionExpiry";
 import {
   AUTONOMOUS_ACCEPTED_EVENT,
   AutonomousRiskModal,
@@ -801,6 +802,7 @@ export function ChatExperience({
     markConvUploadDone,
     getPendingAttachmentsForKey,
     promoteComposerKey,
+    recoveredConvKey,
   } = usePerConvComposerState(currentConvKey);
   // Per-submission pending keys: every brand-new chat submission gets
   // its own `__pending__:<n>` key so two new chats in flight at the
@@ -3140,6 +3142,10 @@ export function ChatExperience({
         fetch("/api/conversations", { cache: "no-store" }),
         fetch("/api/conversations?archived=true", { cache: "no-store" }),
       ]);
+      if (activeRes.status === 401 || archivedRes.status === 401) {
+        notifySessionExpired();
+        return;
+      }
       if (refreshSeq <= conversationsRefreshAppliedSeqRef.current) return;
       conversationsRefreshAppliedSeqRef.current = refreshSeq;
       let nextArchived: ConversationSummary[] | null = null;
@@ -3347,6 +3353,10 @@ export function ChatExperience({
         signal: options.signal,
       });
       if (!response.ok) {
+        if (response.status === 401) {
+          notifySessionExpired();
+          return;
+        }
         if (
           options.fallbackToTeamChatView &&
           (response.status === 404 || response.status === 403)
@@ -8225,8 +8235,11 @@ export function ChatExperience({
           const sessionData = (await sessionResponse.json()) as {
             email: string;
             autonomous_accepted?: boolean;
+            expires_at?: number;
+            idle_expires_at?: number;
           };
           if (cancelled) return;
+          recordSessionDeadlines(sessionData);
           setUserEmail(sessionData.email);
           if (
             typeof sessionData.autonomous_accepted === "boolean" &&
@@ -8274,7 +8287,16 @@ export function ChatExperience({
         const ownerLink =
           linkRoute === "boot" || linkRoute === "live" ? teamLinkId : null;
         if (cancelled) return;
-        const home = await entryHome;
+        // Back from a same-tab sign-in with an unsent draft: the chat it was
+        // typed in opens, not Home or the most recent one. Its id is not in
+        // the URL (?c= is stripped), so sign-in could not lead back to it.
+        const recoveredChat =
+          recoveredConvKey !== null &&
+          (isPendingKey(recoveredConvKey) ||
+            convs.some((c) => c.id === recoveredConvKey))
+            ? recoveredConvKey
+            : null;
+        const home = recoveredChat === null ? await entryHome : null;
         if (cancelled) return;
         // A Home chat of the person's own opens in the boot's place; any other
         // Home (a teammate's chat, a project, a page) opens once it settles.
@@ -8288,7 +8310,9 @@ export function ChatExperience({
           deepLinkConvId ??
           ownerLink ??
           homeChat ??
-          (newChatLink ? null : (convs[0]?.id ?? null));
+          (newChatLink || isPendingKey(recoveredChat ?? convs[0]?.id ?? null)
+            ? null
+            : (recoveredChat ?? convs[0]?.id ?? null));
         if (!target) {
           setActiveConversationId(null);
           openNewChatLink();
@@ -8352,8 +8376,13 @@ export function ChatExperience({
           }
           return;
         }
-        const sessionData = (await sessionResponse.json()) as { email: string };
+        const sessionData = (await sessionResponse.json()) as {
+          email: string;
+          expires_at?: number;
+          idle_expires_at?: number;
+        };
         if (cancelled) return;
+        recordSessionDeadlines(sessionData);
         setUserEmail(sessionData.email);
       } catch {
         // Offline / transient: keep showing the cached session; the next
@@ -8456,9 +8485,10 @@ export function ChatExperience({
     // clobber the active conversation. It calls loadMcpServerCatalogPreview
     // and loadConversation through their latest-refs (see the ref bundle
     // above). initialUserEmail is a per-mount constant (the bootstrap
-    // carries it per request), so listing it keeps exhaustive-deps honest
-    // without changing the mount-once behavior.
-  }, [initialUserEmail, refreshServerConfig, refreshSkills]);
+    // carries it per request) and recoveredConvKey is read once at mount, so
+    // listing them keeps exhaustive-deps honest without changing the
+    // mount-once behavior.
+  }, [initialUserEmail, recoveredConvKey, refreshServerConfig, refreshSkills]);
 
   // The write sits outside the state updater: an updater must stay pure
   // (StrictMode runs it twice), and a storage that throws (#2002) must not

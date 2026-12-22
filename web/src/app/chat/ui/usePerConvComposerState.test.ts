@@ -1,5 +1,11 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { act, renderHook } from "@testing-library/react";
+import { setBootstrapForTest } from "@/app/lib/bootstrap";
+import {
+  __resetSessionExpiryForTests,
+  clearSessionExpired,
+  notifySessionExpired,
+} from "@/app/shared/sessionExpiry";
 import { usePerConvComposerState } from "./usePerConvComposerState";
 import type { PendingAttachment } from "./ChatChips";
 
@@ -165,5 +171,93 @@ describe("usePerConvComposerState", () => {
     // A different conversation is unaffected by the poisoned key.
     rerender({ key: "b" });
     expect(result.current.prompt).toBe("");
+  });
+});
+
+describe("draft recovery across a same-tab sign-in", () => {
+  const signedInAs = (email: string) => setBootstrapForTest({ session: { email } });
+  // The full-page navigation: React state and module state are gone, only
+  // sessionStorage is left, and the new page is rendered for `email`.
+  const reloadAs = (email: string) => {
+    __resetSessionExpiryForTests();
+    signedInAs(email);
+  };
+
+  beforeEach(() => {
+    window.sessionStorage.clear();
+    __resetSessionExpiryForTests();
+    signedInAs("alice@example.com");
+  });
+  afterEach(() => {
+    window.sessionStorage.clear();
+    __resetSessionExpiryForTests();
+    setBootstrapForTest(null);
+  });
+
+  it("stores drafts only once the session expires, and restores them once", () => {
+    const first = renderHook(({ key }) => usePerConvComposerState(key), {
+      initialProps: { key: "conv-b" },
+    });
+    act(() => first.result.current.setPrompt("draft b"));
+    first.rerender({ key: "conv-a" });
+    act(() => first.result.current.setPrompt("draft a"));
+    expect(window.sessionStorage).toHaveLength(0);
+
+    act(() => notifySessionExpired());
+    // A refused send gives its text back after the expiry was noticed.
+    act(() => first.result.current.setPrompt("draft a, given back"));
+    expect(window.sessionStorage).toHaveLength(1);
+    first.unmount();
+
+    reloadAs("alice@example.com");
+    const second = renderHook(() => usePerConvComposerState("conv-a"));
+    expect(second.result.current.prompt).toBe("draft a, given back");
+    expect(second.result.current.promptByConv.get("conv-b")).toBe("draft b");
+    expect(second.result.current.recoveredConvKey).toBe("conv-a");
+    expect(window.sessionStorage).toHaveLength(0);
+    second.unmount();
+
+    const third = renderHook(() => usePerConvComposerState("conv-a"));
+    expect(third.result.current.prompt).toBe("");
+    expect(third.result.current.recoveredConvKey).toBeNull();
+  });
+
+  it("keeps a not-yet-created chat's draft as the new-chat draft", () => {
+    const first = renderHook(() => usePerConvComposerState("__pending__:3"));
+    act(() => first.result.current.setPrompt("brand new"));
+    act(() => notifySessionExpired());
+    first.unmount();
+
+    reloadAs("alice@example.com");
+    const { result } = renderHook(() => usePerConvComposerState("__pending__"));
+    expect(result.current.prompt).toBe("brand new");
+    expect(result.current.recoveredConvKey).toBe("__pending__");
+  });
+
+  it("never shows one account's draft to another, and drops it", () => {
+    const first = renderHook(() => usePerConvComposerState("conv-a"));
+    act(() => first.result.current.setPrompt("alice's words"));
+    act(() => notifySessionExpired());
+    first.unmount();
+
+    reloadAs("bob@example.com");
+    const { result } = renderHook(() => usePerConvComposerState("conv-a"));
+    expect(result.current.prompt).toBe("");
+    expect(window.sessionStorage).toHaveLength(0);
+  });
+
+  it("recovering in place keeps text and attached files, and clears the stored copy", () => {
+    const { result } = renderHook(() => usePerConvComposerState("conv-a"));
+    act(() => {
+      result.current.setPrompt("still here");
+      result.current.setPendingAttachments([att("f1")]);
+    });
+    act(() => notifySessionExpired());
+    expect(window.sessionStorage).toHaveLength(1);
+
+    act(() => clearSessionExpired());
+    expect(result.current.prompt).toBe("still here");
+    expect(result.current.pendingAttachments).toHaveLength(1);
+    expect(window.sessionStorage).toHaveLength(0);
   });
 });

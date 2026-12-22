@@ -60,8 +60,12 @@ export type DialogShellProps = {
   labelledBy?: string;
   describedBy?: string;
   // Accessible name for the scrim's dismiss affordance, e.g. "Close projects".
-  scrimLabel: string;
+  // Optional when dismissible is false.
+  scrimLabel?: string;
   onDismiss: () => void;
+  // False for blocking gates that cannot be dismissed by Escape or clicking
+  // the scrim (e.g. SessionExpiredModal). Defaults to true.
+  dismissible?: boolean;
   // Every layer is on the dialog layer or above it (the stacking layers in
   // globals.css), so a dialog covers the sidebar wherever the sidebar floats
   // over the page and wherever the dialog was opened from. The shell used to
@@ -101,6 +105,7 @@ export function DialogShell({
   describedBy,
   scrimLabel,
   onDismiss,
+  dismissible = true,
   layer = "modal",
   align = "center",
   className,
@@ -130,7 +135,7 @@ export function DialogShell({
     onDismissRef.current();
   }, []);
   const onTop = useCallback(() => isTopDialogLayer(panelRef), []);
-  useDialogDismiss(true, dismiss, onTop);
+  useDialogDismiss(dismissible, dismiss, onTop);
 
   useEffect(() => {
     const onTab = (event: KeyboardEvent) => {
@@ -201,13 +206,20 @@ export function DialogShell({
         align === "top" ? "items-start pt-[10vh]" : "items-center",
       ].join(" ")}
     >
-      <button
-        aria-label={scrimLabel}
-        className="absolute inset-0 bg-[var(--color-overlay-strong)] backdrop-blur-[2px]"
-        type="button"
-        tabIndex={-1}
-        onClick={onDismiss}
-      />
+      {dismissible ? (
+        <button
+          aria-label={scrimLabel}
+          className="absolute inset-0 bg-[var(--color-overlay-strong)] backdrop-blur-[2px]"
+          type="button"
+          tabIndex={-1}
+          onClick={onDismiss}
+        />
+      ) : (
+        <div
+          aria-hidden="true"
+          className="absolute inset-0 bg-[var(--color-overlay-strong)] backdrop-blur-[2px]"
+        />
+      )}
       <div
         ref={panelRef}
         tabIndex={-1}

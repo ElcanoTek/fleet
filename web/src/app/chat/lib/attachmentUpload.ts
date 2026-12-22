@@ -14,6 +14,7 @@
 
 import { localizeError } from "@/app/lib/i18n/errors";
 import { t as tr } from "@/app/lib/i18n";
+import { notifySessionExpired, SessionExpiredError } from "@/app/shared/sessionExpiry";
 
 // Server-trusted attachment metadata returned by POST /api/attachments.
 export type UploadedAttachment = {
@@ -47,7 +48,9 @@ export async function sha256Hex(file: Blob): Promise<string | null> {
 
 // findHeldUploads asks the server which files it already holds for this user.
 // The result has one entry per file, in order: the attachment to use, or null
-// to upload it. Any failure here means "upload everything", never an error.
+// to upload it. Non-auth failures mean "upload everything", never an error;
+// HTTP 401 notifies session expiry and throws SessionExpiredError so the caller
+// does not silently fall through to a doomed multipart upload.
 export async function findHeldUploads(
   files: { file: Blob; name: string }[],
 ): Promise<(UploadedAttachment | null)[]> {
@@ -68,6 +71,10 @@ export async function findHeldUploads(
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ files: asked.map(({ sha256, name, size, mime }) => ({ sha256, name, size, mime })) }),
     });
+    if (res.status === 401) {
+      notifySessionExpired();
+      throw new SessionExpiredError();
+    }
     if (!res.ok) return none;
     const data = (await res.json()) as { attachments?: (UploadedAttachment | null)[] };
     const got = data.attachments ?? [];
@@ -77,7 +84,8 @@ export async function findHeldUploads(
       out[a.index] = got[k] ?? null;
     });
     return out;
-  } catch {
+  } catch (err) {
+    if (err instanceof SessionExpiredError) throw err;
     return none;
   }
 }
@@ -85,6 +93,7 @@ export async function findHeldUploads(
 type AttemptResult =
   | { kind: "ok"; attachments: UploadedAttachment[] }
   | { kind: "retry" }
+  | { kind: "unauthorized" }
   | { kind: "fail"; message: string };
 
 // Status codes worth another try: the server is restarting or its proxy
@@ -107,6 +116,11 @@ function uploadOnce(form: FormData, onProgress: (fraction: number) => void): Pro
         } catch {
           resolve({ kind: "fail", message: tr("Attachment upload failed: {0}", [xhr.statusText || String(xhr.status)]) });
         }
+        return;
+      }
+      if (xhr.status === 401) {
+        notifySessionExpired();
+        resolve({ kind: "unauthorized" });
         return;
       }
       if (RETRYABLE_STATUS.has(xhr.status)) {
@@ -151,6 +165,7 @@ export async function uploadFiles(
       }
       return result.attachments;
     }
+    if (result.kind === "unauthorized") throw new SessionExpiredError();
     if (result.kind === "fail") throw new Error(result.message);
     if (attempt >= retryDelaysMs.length) {
       throw new Error(tr("The upload was interrupted several times. Check your connection, then send again."));

@@ -11,6 +11,7 @@
 
 import { useEffect, useState } from "react";
 import { getBootstrap } from "@/app/lib/bootstrap";
+import { recordSessionDeadlines } from "@/app/shared/sessionExpiry";
 
 export function useSessionEmail(): string {
   const [email, setEmail] = useState(() => getBootstrap().session?.email ?? "");
@@ -27,7 +28,12 @@ export function useSessionEmail(): string {
           return;
         }
         if (!res.ok) return;
-        const data = (await res.json()) as { email?: string };
+        const data = (await res.json()) as {
+          email?: string;
+          expires_at?: number;
+          idle_expires_at?: number;
+        };
+        recordSessionDeadlines(data);
         if (!stale && data.email) setEmail(data.email);
       } catch {
         // Transient failure: the email stays empty (see above).

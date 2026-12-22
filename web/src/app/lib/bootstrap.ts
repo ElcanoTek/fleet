@@ -29,6 +29,8 @@ export type Bootstrap = {
     email: string;
     autonomous_accepted?: boolean;
     autonomous_policy_version?: number;
+    expires_at?: number;
+    idle_expires_at?: number;
   } | null;
   login: {
     /** False on a Fleet that signs in through central Auth only (Go PasswordLoginEnabled). */
