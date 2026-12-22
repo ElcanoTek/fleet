@@ -317,7 +317,10 @@ describe("AnalyticsPage", () => {
     );
   });
 
-  it("treats pinned free:true models as Included (0 credits) even when historical cost_usd > 0 and labels empty key clearly", async () => {
+  // F-81: an included model's runs record 0 credits, so a cost on its bucket
+  // was charged (before it was rated free); billed spend, the soft limit and
+  // the table count it, as the budgets and Spend & Budgets do.
+  it("keeps a pinned free:true model Included but counts its recorded cost_usd as billed, and labels empty key clearly", async () => {
     mockPinnedModels = [
       { slug: "qwen/qwen3.6-plus", label: "Custom Zero Model", free: true },
     ];
@@ -367,10 +370,10 @@ describe("AnalyticsPage", () => {
 
     const banner = await screen.findByTestId("analytics-monthly-banner");
     await waitFor(() => {
-      expect(within(banner).getByTestId("monthly-billed-spend").textContent).toBe("0.00 credits");
+      expect(within(banner).getByTestId("monthly-billed-spend").textContent).toBe("15.00 credits");
     });
     expect(within(banner).getByTestId("monthly-included-share").textContent).toBe("80.0%");
-    expect(within(banner).getByText(/^0\.0% of the 100\.00 credits soft spend limit/)).toBeTruthy();
+    expect(within(banner).getByText(/^15\.0% of the 100\.00 credits soft spend limit/)).toBeTruthy();
     // The default-model bucket has no price data: named, so the parts add up
     // to the 10M total.
     expect(within(banner).getByTestId("monthly-tier-split").textContent).toBe(
@@ -384,7 +387,8 @@ describe("AnalyticsPage", () => {
     const rows = within(table).getAllByTestId("model-breakdown-row");
     expect(rows[0].textContent).toContain("Custom Zero Model (openrouter/qwen/qwen3.6-plus)");
     expect(rows[0].textContent).toContain("Included (0 credits)");
-    expect(rows[0].textContent).toContain("0.00 credits");
+    expect(rows[0].textContent).toContain("15.00 credits");
+    expect(within(screen.getByTestId("tier-card-included")).getByText("15.00 credits billed")).toBeTruthy();
     expect(rows[1].textContent).toContain("(deleted chats & default-model turns)");
     expect(rows[1].textContent).toContain("No price data");
   });

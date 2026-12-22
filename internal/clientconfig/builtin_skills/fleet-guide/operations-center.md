@@ -231,8 +231,10 @@ for other roles. The top of the page summarizes the current UTC month to date:
 token usage, the share used on included (zero-cost) models, billed spend, the prompt
 cache hit rate, and an advisory monthly spend limit you can set with **Set
 monthly spend limit** (**Edit monthly spend limit** once one is set). The
-limit is measured against billed spend, so included models count 0 credits, and it
-only colours this summary: nothing is refused when spend passes it. The line
+limit is measured against billed spend, every credit the month recorded, and it
+only colours this summary: nothing is refused when spend passes it. Included
+models record 0 credits when they run, so they add to billed spend only for
+credits they were charged before they were marked free. The line
 under the included share splits the month's tokens into included and billed;
 tokens on models with no price data are neither, so when there are any the line
 names them too, and its parts add up to the month's total. The figures are
@@ -254,7 +256,12 @@ still tell the rows apart.
 On **Models & Cost**, two cards compare included (zero-cost) models with billed
 ones for the range you pick. Tokens on models marked **No price data** in the
 table count toward neither card, so when there are any a line under the cards
-says how many and what share of the volume they are.
+says how many and what share of the volume they are. Each card shows the
+credits its models recorded, so the two add up to the range's spend. A chat's
+spend counts under the model the chat was set to when each message ran (or the
+model that answered, when a message fell back to another one), so switching a
+chat to an included model later does not turn its earlier billed spend into
+included spend.
 
 Above the table, **Model mix over time** stacks a column for each day of the
 range (for each week, named by its Monday, over 90 days), so you can see which
@@ -262,9 +269,10 @@ models a spike went to, or how the mix moved after a change. Pick its
 **Measure**: **Tokens** stacks the five included or billed models with the
 most tokens in the range, then **Other** for the rest and, when there are any,
 **No price data**;
-**Cost (credits)** stacks the five billed models that cost the most, then
-**Other**, and leaves out included models (0 credits) and those with no price
-data. A model keeps its colour on every day and in both measures, and the
+**Cost (credits)** stacks the five models that cost the most, then
+**Other**, and leaves out those with no price data; included models record 0
+credits, so they appear only for credits charged before they were marked
+free. A model keeps its colour on every day and in both measures, and the
 legend above the chart names each colour. Point at or tap a column, or reach
 the chart with `Tab` and move with the arrow keys, to see that day's or week's
 models with their tokens, cost and share of the column, and the total, or

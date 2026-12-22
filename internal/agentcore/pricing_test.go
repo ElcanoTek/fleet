@@ -401,3 +401,32 @@ func TestIsZeroRatedModel(t *testing.T) {
 		t.Error("expected empty slug to not be zero-rated")
 	}
 }
+
+// TestComputeCostFromUsage_OverrideMatchesOpenRouterCounterpart (F-81): the
+// OpenRouter route strips its "openrouter/" prefix before the model runs, so
+// a step on "openrouter/x" is priced as "x". A $0 override written as
+// "openrouter/x" (as a bundle or a pinned free model may write it) must still
+// price that step at $0, not at OpenRouter's list price, and a bare override
+// prices a prefixed slug the same way. An exact override wins over its
+// counterpart.
+func TestComputeCostFromUsage_OverrideMatchesOpenRouterCounterpart(t *testing.T) {
+	usage := fantasy.Usage{InputTokens: 1_000_000, OutputTokens: 1_000_000}
+	prefixed := PricingConfig{Overrides: []PricingOverride{{Model: "openrouter/qwen/qwen3.6-plus"}}}
+	if got := computeCostFromUsage("qwen/qwen3.6-plus", usage, ptr(14.5), prefixed); got != 0 {
+		t.Errorf("bare step under a prefixed $0 override = %v, want 0", got)
+	}
+	bare := PricingConfig{Overrides: []PricingOverride{{Model: "qwen/qwen3.6-plus", InputCostPerMillionTokens: 2}}}
+	if got := computeCostFromUsage("openrouter/qwen/qwen3.6-plus", usage, ptr(14.5), bare); !approxEqual(got, 2) {
+		t.Errorf("prefixed step under a bare override = %v, want 2", got)
+	}
+	both := PricingConfig{Overrides: []PricingOverride{
+		{Model: "openrouter/qwen/qwen3.6-plus", InputCostPerMillionTokens: 9},
+		{Model: "qwen/qwen3.6-plus", InputCostPerMillionTokens: 3},
+	}}
+	if got := computeCostFromUsage("qwen/qwen3.6-plus", usage, nil, both); !approxEqual(got, 3) {
+		t.Errorf("exact override = %v, want 3 (exact wins over the counterpart)", got)
+	}
+	if got := computeCostFromUsage("other/model", usage, ptr(1.25), prefixed); !approxEqual(got, 1.25) {
+		t.Errorf("unlisted model = %v, want the OpenRouter cost 1.25", got)
+	}
+}

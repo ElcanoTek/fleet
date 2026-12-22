@@ -113,6 +113,15 @@ describe("the model mix", () => {
     ]);
   });
 
+  // F-81: an included model records 0 credits when it runs, so credits on it
+  // were charged (before it was rated free) and are stacked like any other.
+  it("stacks the credits an included model recorded, as the table counts them", () => {
+    const charged = report([bucket("2026-12-01", [split("inc/a", 1000, 1.5), split("bil/c", 500, 0.5)])]);
+    const [day] = mixColumns(charged, mixPlan(charged.totals.models, PINNED), "cost");
+    expect(day.segments?.map((s) => `${s.series}=${s.value}`)).toEqual(["inc/a=1.5", "bil/c=0.5"]);
+    expect(day.total).toBe(2);
+  });
+
   it("keeps each model's colour across days and across a switch of measure", () => {
     const colours = new Map<string, Set<string>>();
     for (const measure of ["tokens", "cost"] as const) {

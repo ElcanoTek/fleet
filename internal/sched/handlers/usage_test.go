@@ -299,7 +299,12 @@ func TestUsageReportCSVExport(t *testing.T) {
 	}
 }
 
-func TestUsageReportZeroesZeroRatedModels(t *testing.T) {
+// TestUsageReportKeepsRecordedSpendOnZeroRatedModels is F-81: the report
+// sums each model's spend as recorded (a zero-rated model records $0 when it
+// runs, so any cost on its bucket was billed) and never zeroes a bucket after
+// the fact, so group_by=model totals the same as group_by=user and day over
+// the same rows — the spend the budgets and the adoption report count.
+func TestUsageReportKeepsRecordedSpendOnZeroRatedModels(t *testing.T) {
 	t.Cleanup(func() { agentcore.ConfigurePricing(agentcore.PricingConfig{}) })
 	agentcore.ConfigurePricing(agentcore.PricingConfig{
 		Overrides: []agentcore.PricingOverride{
@@ -309,30 +314,52 @@ func TestUsageReportZeroesZeroRatedModels(t *testing.T) {
 	})
 
 	h, _ := setupTest(t)
-	h.SetChatUsageProvider(func(_ context.Context, _, _ time.Time, _ string) ([]models.UsageBucket, error) {
+	// Two turns, keyed by whatever the grouping asks for: $14.50 recorded on
+	// qwen before it was rated $0, $25 on Opus.
+	h.SetChatUsageProvider(func(_ context.Context, _, _ time.Time, groupBy string) ([]models.UsageBucket, error) {
+		key := func(model string) string {
+			switch groupBy {
+			case "model":
+				return model
+			case "user":
+				return "alice@example.com"
+			case "day":
+				return "2026-06-03"
+			}
+			return ""
+		}
 		return []models.UsageBucket{
-			{Key: "qwen/qwen3.6-plus", ChatCostUSD: 14.50, PromptTokens: 1_000_000, CompletionTokens: 200_000, ChatTurns: 20},
-			{Key: "anthropic/claude-opus-4-6", ChatCostUSD: 25.00, PromptTokens: 500_000, CompletionTokens: 100_000, ChatTurns: 5},
+			{Key: key("qwen/qwen3.6-plus"), ChatCostUSD: 14.50, PromptTokens: 1_000_000, CompletionTokens: 200_000, ChatTurns: 20},
+			{Key: key("anthropic/claude-opus-4-6"), ChatCostUSD: 25.00, PromptTokens: 500_000, CompletionTokens: 100_000, ChatTurns: 5},
 		}, nil
 	})
 
-	req := httptest.NewRequest("GET", "/admin/usage?group_by=model", nil)
-	req.Header.Set("X-API-Key", "admin-key")
-	w := httptest.NewRecorder()
-	h.GetUsageReport(w, req)
-	if w.Code != http.StatusOK {
-		t.Fatalf("got %d (body: %s)", w.Code, w.Body.String())
+	report := func(groupBy string) models.UsageReport {
+		t.Helper()
+		req := httptest.NewRequest("GET", "/admin/usage?group_by="+groupBy, nil)
+		req.Header.Set("X-API-Key", "admin-key")
+		w := httptest.NewRecorder()
+		h.GetUsageReport(w, req)
+		if w.Code != http.StatusOK {
+			t.Fatalf("group_by=%s: got %d (body: %s)", groupBy, w.Code, w.Body.String())
+		}
+		var rep models.UsageReport
+		if err := json.Unmarshal(w.Body.Bytes(), &rep); err != nil {
+			t.Fatalf("decode: %v", err)
+		}
+		return rep
 	}
-	var rep models.UsageReport
-	if err := json.Unmarshal(w.Body.Bytes(), &rep); err != nil {
-		t.Fatalf("decode: %v", err)
+
+	byModel := report("model")
+	for _, b := range byModel.Buckets {
+		if b.Key == "qwen/qwen3.6-plus" && (b.CostUSD != 14.50 || b.ChatCostUSD != 14.50) {
+			t.Errorf("zero-rated model bucket = %+v, want its recorded $14.50", b)
+		}
 	}
-	if rep.Totals.CostUSD != 25.00 || rep.Totals.ChatCostUSD != 25.00 {
-		t.Fatalf("expected totals to exclude zero-rated model spend, got %+v", rep.Totals)
-	}
-	for _, b := range rep.Buckets {
-		if b.Key == "qwen/qwen3.6-plus" && (b.CostUSD != 0 || b.ChatCostUSD != 0 || b.TaskCostUSD != 0) {
-			t.Fatalf("expected zero-rated model bucket cost to be 0, got %+v", b)
+	for _, groupBy := range []string{"model", "user", "day"} {
+		rep := report(groupBy)
+		if rep.Totals.CostUSD != 39.50 || rep.Totals.ChatCostUSD != 39.50 {
+			t.Errorf("group_by=%s totals = $%.2f (chat $%.2f), want $39.50 as every grouping", groupBy, rep.Totals.CostUSD, rep.Totals.ChatCostUSD)
 		}
 	}
 }
@@ -652,9 +679,10 @@ func TestUsageReportSplitParamValidation(t *testing.T) {
 }
 
 // TestUsageReportSplitByModel: with split=model each day bucket carries its
-// task and chat spend split by model, priced as group_by=model prices it (a
-// zero-rated model at 0), unpriced tokens marked, largest first; the bucket's
-// own figures are the day's; and totals carry the window's split.
+// task and chat spend split by model, at the cost each recorded (a zero-rated
+// model's recorded cost included, as on group_by=model), unpriced tokens
+// marked, largest first; the bucket's own figures are the day's, and its
+// models' costs add up to them; and totals carry the window's split.
 func TestUsageReportSplitByModel(t *testing.T) {
 	t.Cleanup(func() { agentcore.ConfigurePricing(agentcore.PricingConfig{}) })
 	agentcore.ConfigurePricing(agentcore.PricingConfig{
@@ -718,12 +746,12 @@ func TestUsageReportSplitByModel(t *testing.T) {
 	}
 	d1, d2 := rep.Buckets[0], rep.Buckets[1]
 	// The day's own figures, as group_by=day gives them (the zero-rated
-	// model's recorded $0.50 included, as there).
+	// model's recorded $0.50 included, as there and in its split).
 	if d1.CostUSD != 3.5 || d1.TaskCostUSD != 2 || d1.ChatCostUSD != 1.5 || d1.PromptTokens != 1300 || d1.TaskIterations != 1 || d1.ChatTurns != 3 || d1.CachedTokens != 40 {
 		t.Errorf("June 1 = %+v", d1)
 	}
 	want1 := []models.UsageModelSplit{
-		{Key: "free/model", CostUSD: 0, PromptTokens: 1000, CompletionTokens: 100},
+		{Key: "free/model", CostUSD: 0.5, PromptTokens: 1000, CompletionTokens: 100},
 		{Key: "billed/model", CostUSD: 3, PromptTokens: 300, CompletionTokens: 30},
 	}
 	want2 := []models.UsageModelSplit{

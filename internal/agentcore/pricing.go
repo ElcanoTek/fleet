@@ -58,20 +58,11 @@ func LookupModelPrice(slug string) (ModelPrice, bool) {
 	if strings.HasSuffix(key, ":free") {
 		return ModelPrice{}, true
 	}
-	cfg := pricingConfig()
-	candidates := []string{key}
-	if bare := strings.TrimPrefix(key, "openrouter/"); bare != key {
-		candidates = append(candidates, bare)
-	} else {
-		candidates = append(candidates, "openrouter/"+key)
-	}
-	for _, cand := range candidates {
-		if o, ok := cfg.lookup(cand); ok {
-			return ModelPrice{
-				InputPerM:  o.InputCostPerMillionTokens,
-				OutputPerM: o.OutputCostPerMillionTokens,
-			}, true
-		}
+	if o, ok := pricingConfig().lookup(key); ok {
+		return ModelPrice{
+			InputPerM:  o.InputCostPerMillionTokens,
+			OutputPerM: o.OutputCostPerMillionTokens,
+		}, true
 	}
 	for known, price := range KnownModelPricing {
 		if strings.ToLower(known) == key {
@@ -275,8 +266,32 @@ func normalizeSlug(slug string) string {
 // lookup returns the override for modelSlug (case-insensitively) and whether one
 // matched. First match wins, so an operator listing the same model twice gets the
 // earlier entry — the order matches the manifest.
+//
+// An override for the exact slug wins; otherwise one for its openrouter/
+// counterpart (the bare slug for "openrouter/x", "openrouter/x" for a bare
+// one) applies. The OpenRouter route strips its own "openrouter/" prefix
+// before the model runs (selectProvider), so a step on "openrouter/x" is
+// priced as "x": an override the manifest or a pinned model wrote with the
+// prefix must still price it, or a $0 model would record OpenRouter's list
+// price (F-81). IsZeroRatedModel reads the same pair, so a model is zero-rated
+// exactly when its steps are priced at $0.
 func (c PricingConfig) lookup(modelSlug string) (PricingOverride, bool) {
 	slug := normalizeSlug(modelSlug)
+	if slug == "" {
+		return PricingOverride{}, false
+	}
+	if o, ok := c.lookupExact(slug); ok {
+		return o, true
+	}
+	if bare := strings.TrimPrefix(slug, "openrouter/"); bare != slug {
+		return c.lookupExact(bare)
+	}
+	return c.lookupExact("openrouter/" + slug)
+}
+
+// lookupExact is lookup without the openrouter/ counterpart; slug is
+// already normalized.
+func (c PricingConfig) lookupExact(slug string) (PricingOverride, bool) {
 	if slug == "" {
 		return PricingOverride{}, false
 	}
@@ -372,9 +387,10 @@ func ResolveStepCost(modelSlug string, usage fantasy.Usage, orCost *float64) flo
 
 // IsZeroRatedModel reports whether slug is configured as a zero-rated ($0.00)
 // model under the active pricing policy or carries an explicit ":free" suffix.
-// It checks both the exact slug and its bare/openrouter-prefixed counterpart so
-// chat turns and task runs match regardless of whether the route prefix was
-// recorded.
+// It finds the override as pricing does (lookup: the exact slug, else its
+// bare/openrouter-prefixed counterpart), so chat turns and task runs match
+// regardless of whether the route prefix was recorded, and a model reported
+// zero-rated is one whose steps record $0.
 func IsZeroRatedModel(slug string) bool {
 	s := normalizeSlug(slug)
 	if s == "" {
@@ -383,20 +399,11 @@ func IsZeroRatedModel(slug string) bool {
 	if strings.HasSuffix(s, ":free") {
 		return true
 	}
-	cfg := pricingConfig()
-	candidates := []string{s}
-	if bare := strings.TrimPrefix(s, "openrouter/"); bare != s {
-		candidates = append(candidates, bare)
-	} else {
-		candidates = append(candidates, "openrouter/"+s)
-	}
-	for _, cand := range candidates {
-		if o, ok := cfg.lookup(cand); ok {
-			return o.InputCostPerMillionTokens <= 0 &&
-				o.OutputCostPerMillionTokens <= 0 &&
-				o.CacheReadCostPerMillionTokens <= 0 &&
-				o.CacheWriteCostPerMillionTokens <= 0
-		}
+	if o, ok := pricingConfig().lookup(s); ok {
+		return o.InputCostPerMillionTokens <= 0 &&
+			o.OutputCostPerMillionTokens <= 0 &&
+			o.CacheReadCostPerMillionTokens <= 0 &&
+			o.CacheWriteCostPerMillionTokens <= 0
 	}
 	return false
 }

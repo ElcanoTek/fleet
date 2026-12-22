@@ -1281,9 +1281,11 @@ func turnContext(turnCtx, parent context.Context, convID, turnID, user string) c
 // completed turn, a cancelled one (flagged as such; a Stop before the first
 // completion records a zero-usage row), and a turn that ended in an error
 // after the provider billed it (a provider failure after paid steps, a
-// history save that failed). Its own context: turnCtx may already be
-// cancelled by a Stop, and the row must still land.
-func (s *Server) recordTurnSpend(turnCtx context.Context, convID, user string, res *TurnResult) {
+// history save that failed). model is the model the turn ran on
+// (spendModel), which the row keeps so the usage report names the turn's
+// model even after the chat switches. Its own context: turnCtx may already be cancelled
+// by a Stop, and the row must still land.
+func (s *Server) recordTurnSpend(turnCtx context.Context, convID, user, model string, res *TurnResult) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(turnCtx), 10*time.Second)
 	defer cancel()
 	if err := s.store.RecordTurn(ctx, store.TurnMetric{
@@ -1296,10 +1298,25 @@ func (s *Server) recordTurnSpend(turnCtx context.Context, convID, user string, r
 		CachedTokens:        res.CachedTokens,
 		CacheCreationTokens: res.CacheCreationTokens,
 		Cancelled:           res.Cancelled,
+		Model:               model,
 	}); err != nil {
 		logging.From(turnCtx).Error("RecordTurn failed", "err", err)
 	}
 	metrics.RecordTurnUsage(res.Model, res.CostUSD, res.PromptTokens, res.CompletionTokens, res.CachedTokens)
+}
+
+// spendModel is the model a turn's spend row names: the conversation's
+// model the turn launched on, in the form the chat stores it (the form its
+// earlier rows, the pinned models and the task side use), unless the turn
+// finished on another model (a patrol's fallback, a model failover). Then
+// the model that served it is the one that billed it, and its row says so:
+// paid fallback spend filed under a zero-rated chat model would be counted
+// as included (F-81).
+func spendModel(turnModel string, res *TurnResult) string {
+	if res != nil && res.FellBack && strings.TrimSpace(res.Model) != "" {
+		return res.Model
+	}
+	return turnModel
 }
 
 func (s *Server) runTurnAsync(
@@ -1419,12 +1436,15 @@ func (s *Server) runTurnAsync(
 	turnCtx, turnPersona, personaLayer, turnStager, availableOptional, senderEmail, injectedContext := s.prepareTurnExecutionContext(
 		turnCtx, conv, user, inputKind, userInput, injectedContext, buf, commits.hasCommittedUser,
 	)
+	// The model the turn runs on, kept for its spend row: conv.Model can be
+	// changed for the chat's next turn while this one runs.
+	turnModel := conv.Model
 	res, err := s.agent.RunTurn(turnCtx, TurnInput{
 		UserMessage:                 userInput,
 		InjectedContext:             injectedContext,
 		Persona:                     turnPersona,
 		UserPersona:                 personaLayer,
-		Model:                       conv.Model,
+		Model:                       turnModel,
 		History:                     history,
 		Memories:                    memories,
 		ProjectInstructions:         projectInstructions,
@@ -1474,7 +1494,7 @@ func (s *Server) runTurnAsync(
 			return
 		}
 		spendRecorded = true
-		s.recordTurnSpend(turnCtx, conv.ID, user, res)
+		s.recordTurnSpend(turnCtx, conv.ID, user, spendModel(turnModel, res), res)
 	}
 	if err == nil || res.Billed() {
 		defer recordSpend()

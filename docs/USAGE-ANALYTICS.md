@@ -23,7 +23,7 @@ Aggregation happens strictly over rows the governed core already writes:
 | Source | Table | Meters | Dimensions |
 |---|---|---|---|
 | Scheduled tasks (sched DB) | `task_iterations` (⟕ `users`) | `cost_usd`, `prompt_tokens`, `completion_tokens` per iteration | creator (`created_by` → username, UUID fallback for deleted users), API key (`created_by_key_id`), model — all three carried on the iteration row (below) — and iteration `started_at` |
-| Interactive chat (chat store DB) | `turn_metrics` (⟕ `conversations` ⟕ `projects`) | `cost_usd`, `prompt_tokens`, `completion_tokens`, `cached_tokens` per turn | user email, project (id + name), conversation model, turn `completed_at` |
+| Interactive chat (chat store DB) | `turn_metrics` (⟕ `conversations` ⟕ `projects`) | `cost_usd`, `prompt_tokens`, `completion_tokens`, `cached_tokens` per turn | user email, project (id + name), model (the conversation's model when the turn ran, on the row since migration 0221), turn `completed_at` |
 
 - `internal/sched/db/usage.go` — `Database.TaskUsage(ctx, from, to, groupBy)`.
 - `internal/store/usage.go` — `Store.UsageSummary(ctx, from, to, groupBy)`.
@@ -54,8 +54,43 @@ Aggregation happens strictly over rows the governed core already writes:
 - Chat usage survives conversation deletion. `turn_metrics` intentionally has
   no cascading conversation foreign key (chat migration 038): deleting or
   expiring transcript content must not erase already-incurred accounting.
-  Model/project attribution falls into the documented empty bucket once the
-  joined conversation is gone; user, cost, token, and time meters remain.
+  Project attribution falls into the documented empty bucket once the
+  joined conversation is gone; the model stays on the row (below), and user,
+  cost, token, and time meters remain.
+- **A chat turn keeps the model it ran on** (migration 0221,
+  `turn_metrics.model`, F-81). `store.RecordTurn` writes the conversation's
+  model as the turn launched (`''` for the deployment default), or the model
+  that answered when the turn fell back to another one (`TurnResult.FellBack`:
+  a patrol's fallback model, a model failover; not the same model on another
+  provider), so paid fallback spend in a chat on a zero-rated model is filed
+  under the paid model. `group_by=model` and `split=model` read it, so
+  switching a chat's model, or migrating conversations in bulk, no longer
+  moves its earlier turns' spend.
+  Before 0221 the report joined the conversation's current model: $50 of
+  turns on a paid model in a chat later switched to a `:free` one were filed
+  under the free model, and /analytics, which treats that model as included,
+  dropped them from billed spend and the soft spend limit. 0221 copies each
+  existing row's conversation model as it is at the upgrade (the model the
+  report already showed for it); a row whose conversation was already gone
+  keeps `NULL` and falls back to the join, i.e. the empty key.
+- **Costs are summed as recorded, in every grouping.** A step on a zero-rated
+  model records $0 when it runs (the pin's `$0` pricing override, or the
+  provider's $0 for a `:free` slug, docs/PINNED-MODELS.md). An override
+  matches its `openrouter/` counterpart too (`PricingConfig.lookup`, exact slug
+  first): the OpenRouter route strips that prefix before the model runs, so a
+  `$0` override written as `openrouter/x` used to miss steps priced as `x`
+  and record OpenRouter's list price. `IsZeroRatedModel` reads the same
+  lookup, so a model is zero-rated exactly when its steps record $0. So the handler
+  never rewrites a bucket's cost afterwards: every `group_by` of a window
+  totals the same, as do the budgets and the adoption report. It used to
+  zero a zero-rated model's `group_by=model` bucket, which made that
+  report's totals disagree with the user, day and project ones whenever the
+  bucket held a cost. /analytics counts recorded credits the same way: the
+  billed-spend card and the soft spend limit read the month's total, and an
+  included model's row, card and chart segment show the credits it recorded
+  (0 for runs priced as included; any other amount was charged before it was
+  marked free). It used to subtract an included model's credits, which hid
+  that spend from the soft limit while the budgets counted it.
 - Task usage survives task deletion and retention the same way (migration
   0210). Spend recorded for a task counts toward budgets and usage after the
   task is deleted — by whoever may delete it
@@ -446,17 +481,16 @@ by time bucket and model in one query each
 (`TaskUsageSplit` in `internal/sched/db/usage.go`, `UsageSummarySplit` in
 `internal/store/usage.go`). Both take their bucket and model SQL from the
 fixed expression maps `group_by` already uses, so the day/week boundaries
-(UTC `date_trunc`) and the model attribution (a run's model, a chat's model
-override, `""` for model-less task iterations, deleted chats and
-default-model turns) are those of `group_by=day|week` and `group_by=model`;
+(UTC `date_trunc`) and the model attribution (a run's model, the chat's model
+when the turn ran, `""` for model-less task iterations, default-model turns
+and turns of chats deleted before 0221) are those of `group_by=day|week` and `group_by=model`;
 the request's values only pick a map entry and never reach the SQL. The
 handler builds the time buckets from the split rows themselves
 (`writeUsageSplit`), so a bucket's tokens, iterations and turns are the sum of
 its models' by construction, and the window's per-model totals match
 `group_by=model`. Cost follows the two reports it comes from: a bucket's cost
-is the recorded cost, as on `group_by=day|week`, and a zero-rated model's part
-is 0, as on `group_by=model`, so where a zero-rated model recorded a cost the
-parts add up to less than the bucket. A part's `unpriced` flag is the
+is the recorded cost, as on `group_by=day|week`, and so is each model's part,
+as on `group_by=model`, so the parts' costs add up to the bucket's. A part's `unpriced` flag is the
 server's view: tokens with no recorded cost on a model the server's pricing
 does not rate at $0 (`agentcore.IsZeroRatedModel`). The table's tiers are
 decided in the browser (`modelTiers.ts`: pinned free models, the `:free`
@@ -695,10 +729,19 @@ plus a trailing `TOTAL` row. Same admin gate + `group_by`/`from`/`to` params as 
 
 ## Deferred (deliberately, part 1)
 
-- Chat-side per-model attribution finer than the conversation's model override
-  (`turn_metrics` does not record the per-turn model actually used). The
-  model mix inherits it: a chat's turns are charted under its override, or
-  under the deleted-chats and default-model row.
+- Chat-side per-model attribution finer than one model per turn: since 0221
+  a turn records the model its chat was set to when it ran, or the model it
+  finished on when it fell back to another one; a turn that fell back part
+  way is filed whole under the model it finished on. Default-model turns
+  stay under the empty key (the deployment default's real slug is not
+  recorded, so its rows match the chat's stored form). Rows from before 0221
+  carry the chat's model at the upgrade, so a chat switched before then
+  still has its older turns under its later model; nothing records which
+  model those turns really ran on.
+- Task-side fallback attribution: a task iteration's model is the task's
+  model even when the run fell back to another one, so a zero-rated task's
+  paid fallback spend is filed under the zero-rated model (it still counts
+  in every total and in billed spend, since costs are summed as recorded).
 - `split=model` for the CSV export, and splits by anything but model or of
   anything but day and week: the model mix needs only this one, and a CSV
   with one row per bucket and model is a different file shape.

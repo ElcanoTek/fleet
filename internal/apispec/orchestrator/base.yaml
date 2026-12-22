@@ -694,11 +694,12 @@ components:
       description: >-
         One model's part of a day or week bucket of the usage report
         (split=model). `key` is the model as the group_by=model buckets name
-        it: a task iteration's model, a chat turn's conversation model, and
-        the empty key for task iterations with no model and chat turns whose
-        conversation was deleted or used the default model. `cost_usd` is task
-        and chat spend together, 0 for a zero-rated model as on its
-        group_by=model bucket.
+        it: a task iteration's model, the model a chat turn's conversation
+        was set to when the turn ran, and the empty key for task iterations
+        with no model, chat turns on the default model and chat turns
+        recorded before migration 0221 whose conversation was already gone.
+        `cost_usd` is task and chat spend together, as recorded (a zero-rated
+        model records 0 when it runs), as on its group_by=model bucket.
       properties:
         key: { type: string }
         cost_usd: { type: number }

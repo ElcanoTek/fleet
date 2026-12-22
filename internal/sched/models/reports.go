@@ -77,10 +77,11 @@ type UsageBucket struct {
 // UsageModelSplit is one model's part of a day or week bucket of the usage
 // report, asked for with split=model (the Models & Cost chart, #2105 QA). Key
 // is the model as the group_by=model buckets name it: a task iteration's
-// model, a chat turn's conversation model, and the empty key for iterations
-// with no model and chat turns whose conversation is gone or ran on the
-// default model. CostUSD is task and chat spend together, 0 for a zero-rated
-// model as on its group_by=model bucket. Unpriced marks tokens that recorded
+// model, the conversation's model when a chat turn ran, and the empty key for
+// iterations with no model, chat turns on the default model and chat turns
+// recorded before 0221 whose conversation was already gone. CostUSD is task
+// and chat spend together, as recorded (a zero-rated model recorded $0 when
+// it ran). Unpriced marks tokens that recorded
 // no cost on a model the server's pricing does not rate at $0
 // (agentcore.IsZeroRatedModel: a ":free" slug or a zero price in the pricing
 // configuration), so no price was known for them (#289). The Models & Cost

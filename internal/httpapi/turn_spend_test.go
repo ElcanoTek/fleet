@@ -66,8 +66,8 @@ func assertTurnMetric(t *testing.T, m store.TurnMetric, completions int, cancell
 	if m.Cancelled != cancelled {
 		t.Errorf("turn_metrics cancelled = %v, want %v", m.Cancelled, cancelled)
 	}
-	if m.ConversationID == "" || m.UserEmail != "u@x.com" {
-		t.Errorf("turn_metrics attribution = %q/%q", m.ConversationID, m.UserEmail)
+	if m.ConversationID == "" || m.UserEmail != "u@x.com" || m.Model != spendTestModel {
+		t.Errorf("turn_metrics attribution = %q/%q/%q, want the turn's model %q", m.ConversationID, m.UserEmail, m.Model, spendTestModel)
 	}
 }
 
@@ -175,6 +175,39 @@ func TestRetriedTurnRecordsOnlyItsOwnSpend(t *testing.T) {
 	assertTurnMetric(t, rows[1], 1, false)
 }
 
+// TestSwitchedChatRecordsEachTurnsModel (F-81): a chat runs a paid turn, then
+// switches to a zero-rated model for its next one. Each turn's spend row keeps
+// the model that turn ran on, so the usage report files the paid turn's spend
+// under the paid model however the chat is set later.
+func TestSwitchedChatRecordsEachTurnsModel(t *testing.T) {
+	const freeModel = "meta-llama/llama-4-maverick:free"
+	srv, st := newSpendHarness(t, fakellm.Scenario{Steps: []fakellm.Step{fakellm.TextStep("Paid answer.")}})
+	postSpendTurn(t, srv, map[string]any{"message": "a question", "model": spendTestModel})
+	first := st.recordedTurnMetrics()
+	if len(first) != 1 {
+		t.Fatalf("RecordTurn rows after the paid turn = %d, want 1", len(first))
+	}
+	body := postSpendTurn(t, srv, map[string]any{
+		"conversation_id": first[0].ConversationID,
+		"message":         "and now [[echo:Free answer.]]",
+		"model":           freeModel,
+	})
+	if !strings.Contains(body, "event: turn.completed") {
+		t.Fatalf("second turn stream missing turn.completed:\n%s", body)
+	}
+	rows := st.recordedTurnMetrics()
+	if len(rows) != 2 {
+		t.Fatalf("RecordTurn rows = %d, want 2 (one per turn)", len(rows))
+	}
+	assertTurnMetric(t, rows[0], 1, false)
+	if rows[1].Model != freeModel || rows[1].ConversationID != rows[0].ConversationID {
+		t.Errorf("second turn's row = %q in %q, want %q in %q", rows[1].Model, rows[1].ConversationID, freeModel, rows[0].ConversationID)
+	}
+	if rows[1].CostUSD != 0 {
+		t.Errorf("zero-rated turn recorded $%v, want $0", rows[1].CostUSD)
+	}
+}
+
 // bufferHasEvent reports whether a turn's buffer has emitted an event named
 // name.
 func bufferHasEvent(b *turnBuffer, name string) bool {
@@ -279,5 +312,56 @@ func TestCompletedTurnRecordsSpendBeforePostTurnWork(t *testing.T) {
 	}
 	if after := st.recordedTurnMetrics(); len(after) != 1 {
 		t.Fatalf("RecordTurn rows after the turn = %d, want 1 (exactly once)", len(after))
+	}
+}
+
+// fallbackEngine runs the fake engine's turn, then reports that it finished
+// on fallback, at cost, as agent.Manager does when a patrol's fallback model
+// served the turn.
+type fallbackEngine struct {
+	fakeEngine
+	fallback string
+	cost     float64
+}
+
+func (e *fallbackEngine) RunTurn(ctx context.Context, in TurnInput, sink agent.EventSink) (*TurnResult, error) {
+	res, err := e.fakeEngine.RunTurn(ctx, in, sink)
+	if res != nil {
+		res.Model, res.FellBack, res.CostUSD = e.fallback, true, e.cost
+		res.PromptTokens, res.CompletionTokens = 10, 5
+	}
+	return res, err
+}
+
+// TestFallbackTurnRecordsTheModelThatServedIt (F-81): a turn in a chat on a
+// zero-rated model that the paid fallback model answered records its spend
+// under the fallback, the model that billed it, so the usage report does not
+// count that spend as included.
+func TestFallbackTurnRecordsTheModelThatServedIt(t *testing.T) {
+	const freeModel, paidFallback = "meta-llama/llama-4-maverick:free", "anthropic/claude-opus-4.8"
+	st := newFakeChatStore()
+	srv := newDefaultChatServer(t, &fallbackEngine{fallback: paidFallback, cost: 0.75}, st)
+	postSpendTurn(t, srv, map[string]any{"message": "check the pacing", "model": freeModel})
+	eventually(t, func() bool { return len(st.recordedTurnMetrics()) == 1 }, "the turn's spend row")
+	row := st.recordedTurnMetrics()[0]
+	if row.Model != paidFallback || row.CostUSD != 0.75 {
+		t.Fatalf("spend row = %q at $%v, want %q at $0.75", row.Model, row.CostUSD, paidFallback)
+	}
+}
+
+func TestSpendModel(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		res  *TurnResult
+		want string
+	}{
+		{"no result", nil, "chat/model"},
+		{"served by the chat's model", &TurnResult{Model: "resolved/model"}, "chat/model"},
+		{"fell back", &TurnResult{Model: "fallback/model", FellBack: true}, "fallback/model"},
+		{"fell back to an unnamed model", &TurnResult{FellBack: true}, "chat/model"},
+	} {
+		if got := spendModel("chat/model", tc.res); got != tc.want {
+			t.Errorf("%s: spendModel = %q, want %q", tc.name, got, tc.want)
+		}
 	}
 }
