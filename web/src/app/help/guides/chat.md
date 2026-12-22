@@ -611,6 +611,19 @@ longer than about 2,000 characters also lands on the start page, except the
 link for your team, which still opens its chat without the rest of the link.
 A message a link puts in the composer is never sent until you press Send.
 
+If your session expires while a Fleet page is open, a **Session expired**
+dialog covers the page until you sign in again. It offers two ways back:
+
+- **Sign in in a new tab** keeps this page as it is. Sign in there with the
+  same account, then switch back to this tab: the dialog closes by itself, and
+  your unsent message and its attached files are still in the composer, ready
+  to send.
+- **Sign in again** signs in on this page, which reloads it. When you are back
+  in Chat in the same tab, signed in with the same account, the chat you were
+  in opens with your unsent message text in the composer. Attached files are
+  not kept, so attach them again; other unsaved changes on the page are lost
+  too.
+
 **Settings → General → Language** selects the interface language: **English**,
 **Español**, **Português**, **Deutsch**, **Français**, **Italiano**,
 **हिन्दी**, **বাংলা**, **Українська**, **中文**, **日本語**, **한국어**,

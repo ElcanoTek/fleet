@@ -26,9 +26,12 @@ function currentReturnTo(): string | null {
 
 // SessionExpiredModal sits once in the root layout (App.tsx) alongside
 // UpdateNotice. It owns the tab's proactive /api/session watch and shows a
-// clear, non-destructive modal whenever the session expires — keeping the
-// user's chat and unsent draft visible behind the scrim until they click
-// "Sign in again".
+// clear, non-destructive modal whenever the session expires. Two ways back:
+//   - "Sign in in a new tab" leaves this page alive. Coming back to it probes
+//     /api/session (sessionExpiry.ts), which closes the modal with the draft
+//     and its attached files still in the composer.
+//   - "Sign in again" navigates this tab. The unsent message text survives in
+//     sessionStorage (draftRecovery.ts); attached files cannot.
 export function SessionExpiredModal() {
   const pathname = usePathname() ?? "";
   const enabled = !isSignedOutPath(pathname);
@@ -73,16 +76,31 @@ export function SessionExpiredModal() {
           >
             {tr("Session expired")}
           </h2>
-          <p
+          <div
             id={descId}
-            className="m-0 mt-1 text-[0.875rem] leading-relaxed text-[var(--color-text-secondary)]"
+            className="mt-1 space-y-2 text-[0.875rem] leading-relaxed text-[var(--color-text-secondary)]"
           >
-            {tr("Your session has expired. Sign in again to continue.")}
-          </p>
+            <p className="m-0">{tr("Your session has expired. Sign in again to continue.")}</p>
+            <p className="m-0">
+              {tr(
+                "To keep everything on this page, including attached files, sign in in a new tab, then come back here. Signing in on this page brings back your unsent chat messages, but not attached files or other unsaved changes.",
+              )}
+            </p>
+          </div>
         </div>
       </div>
 
-      <div className="flex items-center justify-end gap-2 px-5 py-3">
+      <div className="flex flex-wrap items-center justify-end gap-2 px-5 py-3">
+        <Button asChild variant="outline" size="sm">
+          <a
+            href="/login"
+            target="_blank"
+            rel="noopener noreferrer"
+            data-testid="session-expired-signin-new-tab"
+          >
+            {tr("Sign in in a new tab")}
+          </a>
+        </Button>
         <Button
           ref={signInBtnRef}
           type="button"

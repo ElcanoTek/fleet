@@ -1,4 +1,12 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { getBootstrap } from "@/app/lib/bootstrap";
+import {
+  clearDraftRecovery,
+  readDraftRecovery,
+  saveDraftRecovery,
+} from "@/app/shared/draftRecovery";
+import { useSessionExpired } from "@/app/shared/sessionExpiry";
+import { isPendingKey, PENDING_CONV_KEY } from "./workspaceHref";
 import type { PendingAttachment } from "./ChatChips";
 
 // usePerConvComposerState groups the four per-conversation composer state
@@ -57,7 +65,22 @@ export type PerConvComposerState = {
   // the conversation-event handler can re-key both families back-to-back
   // without an SSE event observing a half-renamed state.
   promoteComposerKey: (oldKey: string, newKey: string) => void;
+  // The composer key that was on screen when the session expired, when this
+  // mount took drafts back after a same-tab sign-in; null otherwise. The chat
+  // reopens it, so the draft is in front of the user again.
+  recoveredConvKey: string | null;
 };
+
+// A per-submission key (`__pending__:<n>`) means nothing after a reload, so
+// its draft is kept as the new-chat view's, unless that has one of its own.
+function recoverableDrafts(promptByConv: ReadonlyMap<string, string>): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const [key, text] of promptByConv) {
+    if (!isPendingKey(key)) out.set(key, text);
+    else if (key === PENDING_CONV_KEY || !out.has(PENDING_CONV_KEY)) out.set(PENDING_CONV_KEY, text);
+  }
+  return out;
+}
 
 // setSlot / clearSlot are the two Map writes every setter below funnels
 // through. Both return `prev` unchanged when the write is a no-op so React
@@ -86,9 +109,30 @@ export function usePerConvComposerState(currentConvKey: string): PerConvComposer
   // Setters are derived below and use closure-captured currentConvKey
   // so an async submit in conv A clears A's slot even if the user
   // navigated to B in the meantime.
-  const [promptByConv, setPromptByConv] = useState<Map<string, string>>(
-    () => new Map<string, string>(),
+  const [recovered] = useState(() =>
+    readDraftRecovery(getBootstrap().session?.email ?? ""),
   );
+  const [promptByConv, setPromptByConv] = useState<Map<string, string>>(
+    () => new Map(recovered?.drafts ?? []),
+  );
+  // While the session is expired, keep the stored drafts equal to the
+  // composer's: the only ways off the page (Sign in again, a reload) drop
+  // React state. The text a refused send gives back lands after the expiry is
+  // noticed, hence the promptByConv dependency.
+  const sessionExpired = useSessionExpired();
+  useEffect(() => {
+    if (!sessionExpired) return;
+    saveDraftRecovery(
+      getBootstrap().session?.email ?? "",
+      isPendingKey(currentConvKey) ? PENDING_CONV_KEY : currentConvKey,
+      recoverableDrafts(promptByConv),
+    );
+  }, [sessionExpired, promptByConv, currentConvKey]);
+  // Signed in (on mount, or again from another tab): the drafts are in memory,
+  // so the stored copy has done its job and must not come back later.
+  useEffect(() => {
+    if (!sessionExpired) clearDraftRecovery();
+  }, [sessionExpired]);
   const [pendingAttachmentsByConv, setPendingAttachmentsByConv] = useState<
     Map<string, PendingAttachment[]>
   >(() => new Map<string, PendingAttachment[]>());
@@ -238,5 +282,6 @@ export function usePerConvComposerState(currentConvKey: string): PerConvComposer
     markConvUploadDone,
     getPendingAttachmentsForKey,
     promoteComposerKey,
+    recoveredConvKey: recovered?.activeKey ?? null,
   };
 }

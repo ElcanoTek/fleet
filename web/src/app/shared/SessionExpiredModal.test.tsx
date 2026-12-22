@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setBootstrapForTest } from "@/app/lib/bootstrap";
 import { __resetSessionExpiryForTests, notifySessionExpired } from "./sessionExpiry";
@@ -57,6 +57,27 @@ describe("SessionExpiredModal", () => {
     fireEvent.click(signInBtn);
     // Passes pathname + search (omitting #hash, which Go's safeReturnPath rejects).
     expect(assign).toHaveBeenCalledWith("/login?return_to=%2Fchat%3Fc%3Dconv_123");
+  });
+
+  it("offers sign-in in a new tab, and closes when this tab is returned to signed in", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => Response.json({ email: "alice@example.com" })),
+    );
+    render(<SessionExpiredModal />);
+    act(() => notifySessionExpired());
+
+    const link = screen.getByRole("link", { name: "Sign in in a new tab" });
+    expect(link).toHaveAttribute("href", "/login");
+    expect(link).toHaveAttribute("target", "_blank");
+    expect(link).toHaveAttribute("rel", "noopener noreferrer");
+    expect(screen.getByRole("dialog")).toHaveAccessibleDescription(
+      /including attached files, sign in in a new tab, then come back here/,
+    );
+
+    act(() => void window.dispatchEvent(new Event("focus")));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(assign).not.toHaveBeenCalled();
   });
 
   it("never renders or starts probing on signed-out pages", async () => {

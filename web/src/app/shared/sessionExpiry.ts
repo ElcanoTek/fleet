@@ -18,6 +18,11 @@ import { t as tr } from "@/app/lib/i18n";
 //     payload or GET /api/session) and probes GET /api/session when the tab
 //     wakes (visibilitychange / focus / online). Only a real HTTP 401 flips
 //     the flag; HTTP 200 refreshes the stored deadlines.
+//   - Recovery: while expired, every wake probes again. When the user has
+//     signed back in from another tab the probe answers 200 and the flag
+//     clears, so this page carries on with its draft and attached files still
+//     in memory. Only for the same account: this page shows that account's
+//     data, so someone else's sign-in leaves it expired.
 
 export type SessionDeadlineMetadata = {
   expires_at?: unknown;
@@ -134,6 +139,26 @@ export function notifySessionExpired(): void {
 }
 
 /**
+ * Marks the browser session as live again (signed back in from another tab).
+ * The old deadlines have passed, so they are dropped; the caller records the
+ * new session's.
+ */
+export function clearSessionExpired(): void {
+  if (!sessionExpired) return;
+  sessionExpired = false;
+  expiresAtMs = null;
+  idleExpiresAtMs = null;
+  emit();
+}
+
+// The new session belongs to the account this page was rendered for (true
+// when the page does not know its account).
+function sameAccount(email: unknown): boolean {
+  const own = getBootstrap().session?.email;
+  return !own || (typeof email === "string" && email.toLowerCase() === own.toLowerCase());
+}
+
+/**
  * Updates the known session deadlines from a boot payload or GET /api/session
  * response (unix epoch seconds) and re-arms the proactive deadline timer.
  */
@@ -162,12 +187,12 @@ export function recordSessionDeadlines(
  *
  * ONLY HTTP 401 marks the session expired. HTTP 403 (valid session, not
  * provisioned), 5xx (restarting/unreachable server), and network errors leave
- * the session untouched so we never cause a login loop.
+ * the state untouched so we never cause a login loop. While expired, HTTP 200
+ * for the same account clears it.
  *
- * Resolves to false when the session is confirmed expired (401), true otherwise.
+ * Resolves to false while the session is expired, true otherwise.
  */
 export function probeSession(): Promise<boolean> {
-  if (sessionExpired) return Promise.resolve(false);
   if (!inFlight) {
     inFlight = fetchSessionProbe().finally(() => {
       inFlight = null;
@@ -178,6 +203,9 @@ export function probeSession(): Promise<boolean> {
 
 async function fetchSessionProbe(): Promise<boolean> {
   lastProbedAt = Date.now();
+  // Only a probe sent after the expiry can prove a new sign-in; one already
+  // in flight may be answering for the old session.
+  const startedExpired = sessionExpired;
   try {
     const res = await fetch("/api/session", { cache: "no-store" });
     if (res.status === 401) {
@@ -185,7 +213,13 @@ async function fetchSessionProbe(): Promise<boolean> {
       return false;
     }
     if (res.ok) {
-      const data = (await res.json().catch(() => null)) as SessionDeadlineMetadata | null;
+      const data = (await res.json().catch(() => null)) as
+        | (SessionDeadlineMetadata & { email?: unknown })
+        | null;
+      if (sessionExpired) {
+        if (!startedExpired || !data || !sameAccount(data.email)) return false;
+        clearSessionExpired();
+      }
       if (data) recordSessionDeadlines(data);
       if (!sessionExpired) {
         const deadline = earliestDeadlineMs();
@@ -195,7 +229,7 @@ async function fetchSessionProbe(): Promise<boolean> {
           scheduleDeadlineTimer(POST_PROBE_BACKOFF_MS);
         }
       }
-      return true;
+      return !sessionExpired;
     }
     // 403, 5xx, etc.: never mark expired. Back off if locally overdue.
     if (!sessionExpired) {
@@ -204,7 +238,7 @@ async function fetchSessionProbe(): Promise<boolean> {
         scheduleDeadlineTimer(POST_PROBE_BACKOFF_MS);
       }
     }
-    return true;
+    return !sessionExpired;
   } catch {
     // Offline or transient network error: never mark expired.
     if (!sessionExpired) {
@@ -213,7 +247,7 @@ async function fetchSessionProbe(): Promise<boolean> {
         scheduleDeadlineTimer(POST_PROBE_BACKOFF_MS);
       }
     }
-    return true;
+    return !sessionExpired;
   }
 }
 
@@ -231,13 +265,14 @@ export function startSessionExpiryWatch(): () => void {
   }
 
   const probeOnWake = () => {
-    if (sessionExpired) return;
     if (typeof document !== "undefined" && document.visibilityState === "hidden") {
       return;
     }
     const deadline = earliestDeadlineMs();
     const overdue = deadline !== null && Date.now() >= deadline;
-    if (!overdue && lastProbedAt > 0 && Date.now() - lastProbedAt < WAKE_PROBE_COOLDOWN_MS) {
+    // Expired: probe on every wake, so coming back from the sign-in tab
+    // recovers at once.
+    if (!sessionExpired && !overdue && lastProbedAt > 0 && Date.now() - lastProbedAt < WAKE_PROBE_COOLDOWN_MS) {
       return;
     }
     void probeSession();

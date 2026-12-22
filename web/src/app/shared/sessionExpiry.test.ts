@@ -84,10 +84,76 @@ describe("sessionExpiry", () => {
     expect(result.current).toBe(true);
     expect(fetchMock).toHaveBeenLastCalledWith("/api/session", { cache: "no-store" });
 
-    // Once expired, further probes are no-ops.
-    const callsBefore = fetchMock.mock.calls.length;
-    await act(() => probeSession());
-    expect(fetchMock).toHaveBeenCalledTimes(callsBefore);
+    // Once expired, the same answers leave it expired.
+    for (const status of [401, 403, 502]) {
+      fetchMock.mockResolvedValueOnce(jsonResponse({ error: "x" }, status));
+      expect(await act(() => probeSession())).toBe(false);
+      expect(result.current).toBe(true);
+    }
+    fetchMock.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    expect(await act(() => probeSession())).toBe(false);
+    expect(result.current).toBe(true);
+  });
+
+  it.each(["focus", "visibilitychange"])(
+    "recovers on %s when /api/session answers 200 after a sign-in in another tab",
+    async (wake) => {
+      vi.useFakeTimers();
+      const t0 = 1_750_000_000_000;
+      vi.setSystemTime(t0);
+      setBootstrapForTest({
+        session: { email: "alice@example.com", expires_at: t0 / 1000 + 10 },
+      });
+      const { result } = renderHook(() => useSessionExpired());
+      const stop = startSessionExpiryWatch();
+      const comeBack = () =>
+        act(async () => {
+          (wake === "focus" ? window : document).dispatchEvent(new Event(wake));
+          await vi.advanceTimersByTimeAsync(0);
+        });
+
+      fetchMock.mockResolvedValueOnce(jsonResponse({ error: "Unauthorized" }, 401));
+      await act(() => vi.advanceTimersByTimeAsync(10_000 + DEADLINE_BUFFER_MS));
+      expect(result.current).toBe(true);
+
+      // Back before signing in: still expired. The next return follows within
+      // the wake cooldown and must probe all the same.
+      fetchMock.mockResolvedValueOnce(jsonResponse({ error: "Unauthorized" }, 401));
+      await comeBack();
+      expect(result.current).toBe(true);
+
+      const renewed = Date.now() / 1000 + 600;
+      fetchMock.mockResolvedValueOnce(
+        jsonResponse({ email: "alice@example.com", expires_at: renewed }),
+      );
+      await comeBack();
+      expect(result.current).toBe(false);
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+
+      // The new session's deadline is watched like the first one's.
+      fetchMock.mockResolvedValueOnce(jsonResponse({ error: "Unauthorized" }, 401));
+      await act(() => vi.advanceTimersByTimeAsync(600_000 + DEADLINE_BUFFER_MS));
+      expect(result.current).toBe(true);
+      stop();
+    },
+  );
+
+  it("stays expired when a different account signed in", async () => {
+    setBootstrapForTest({ session: { email: "alice@example.com" } });
+    notifySessionExpired();
+    fetchMock.mockResolvedValueOnce(jsonResponse({ email: "bob@example.com" }));
+    expect(await probeSession()).toBe(false);
+    expect(isSessionExpired()).toBe(true);
+  });
+
+  it("a 200 to a probe sent before the expiry does not clear it", async () => {
+    let resolve!: (res: Response) => void;
+    fetchMock.mockImplementationOnce(() => new Promise<Response>((r) => (resolve = r)));
+    const probe = probeSession();
+    notifySessionExpired();
+    resolve(jsonResponse({ email: "alice@example.com" }));
+    expect(await probe).toBe(false);
+    expect(isSessionExpired()).toBe(true);
   });
 
   it("deduplicates overlapping in-flight probes", async () => {
