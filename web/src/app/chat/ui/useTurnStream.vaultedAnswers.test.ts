@@ -184,7 +184,9 @@ describe("a password resend sent before the first answer's turn ended", () => {
   const running = (): Message[] => [
     ...prior().map((m, i) => ({ ...m, dbId: 10 + i })),
     { id: 3, role: "user", content: firstSent, state: "done" },
-    { id: 4, role: "assistant", content: "", state: "streaming" },
+    // The turn has asked the model (its reply is streaming), so it stored
+    // the first answer first.
+    { id: 4, role: "assistant", content: "Connecting", state: "streaming" },
   ];
 
   // That resend drained after the first answer's turn; a later page load

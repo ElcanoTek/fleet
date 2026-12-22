@@ -665,7 +665,8 @@ function isBaseline(b: unknown): b is StoredBaseline {
     !!b &&
     typeof b === "object" &&
     Number.isSafeInteger((b as StoredBaseline).after) &&
-    Number.isSafeInteger((b as StoredBaseline).pending)
+    Number.isSafeInteger((b as StoredBaseline).pending) &&
+    ((b as StoredBaseline).unsure === undefined || Number.isSafeInteger((b as StoredBaseline).unsure))
   );
 }
 
@@ -864,6 +865,9 @@ function CardBody({
     storedKeyRef.current = storedKey;
   }, [storedKey]);
   const [seenSubmission, setSeenSubmission] = useState(submissionKey);
+  // The answer (values, not message) last seen, to tell a transcript reload
+  // re-numbering the same answer from a new one.
+  const [seenAnswerKey, setSeenAnswerKey] = useState(answerKey);
   // The message id of the answer last seen, to tell a rollback (a withdrawn
   // resend uncovers an OLDER message) from a new answer with the same values.
   const [seenMessageId, setSeenMessageId] = useState<number | null>(submission?.messageId ?? reply?.messageId ?? null);
@@ -887,8 +891,26 @@ function CardBody({
     },
     [storeId, readOnly],
   );
-  if (seenSubmission !== submissionKey) {
+  const heldOnReId =
+    seenSubmission !== submissionKey &&
+    seenAnswerKey === answerKey &&
+    !!(submission || reply) &&
+    !readOnly &&
+    loadPending(storeId, answerKey, storedKey) !== null &&
+    pendingWatch(storeId) !== null;
+  if (heldOnReId) {
+    // The same answer under a new message id (a transcript reload numbers
+    // every message afresh) while a send the chat queued is still held
+    // against it. The same answer is no proof that send arrived, so the
+    // edit, its values and the hold stand as they are (a smaller id is not a
+    // rollback either) until the chat reports the send landed, which ends
+    // both. A direct send's hold has no queue watch: the same answer
+    // arriving is its own echo, and the usual arrival handles it.
     setSeenSubmission(submissionKey);
+    setSeenMessageId(submission?.messageId ?? reply?.messageId ?? null);
+  } else if (seenSubmission !== submissionKey) {
+    setSeenSubmission(submissionKey);
+    setSeenAnswerKey(answerKey);
     // The transcript can move BACK to an earlier answer: a resend from
     // "Edit and resend" was refused and its optimistic message withdrawn. If
     // the stored draft was typed against the answer now current, it is that
@@ -900,9 +922,14 @@ function CardBody({
     const rolledBack =
       withdrawn ||
       (!!submission && submission.messageId !== undefined && seenMessageId !== null && submission.messageId < seenMessageId);
+    // A hold still waiting on this answer outlives the new message (one
+    // whose answer reads exactly like it is not proof the held send landed).
+    // Any other hold is stale against the new answer (loadPending drops
+    // this tab's copy of it).
+    const heldNow = readOnly ? null : loadPending(storeId, answerKey, storedKey);
     if (submission || reply) {
       setEditing(false);
-      setAwaitingState(null);
+      setAwaitingState(heldNow);
       // A confirmation opened before this answer arrived (from another tab,
       // say) belongs to an edit session that is over; so does a "Not sent"
       // notice from an earlier attempt — the answer is in now.
@@ -912,13 +939,10 @@ function CardBody({
       // refused and vanish, and the user's values must survive that. A draft
       // records the answer it was typed against, so once this answer holds,
       // the next load finds it stale and drops it.
-      // Only this tab's copy of the hold goes: the stored one stays for a tab
-      // whose transcript has not caught up, and reads as stale here. One held
-      // for an answer that reads exactly like this one still reads as
-      // pending: a new message with the same answer is not proof that it is
-      // the held send's (an earlier message gaining its id looks the same),
-      // so that hold ends when the chat reports the send landed.
-      pendingMemory.delete(storeId);
+      // The stored hold stays for a tab whose transcript has not caught up.
+      // One held for an answer that reads exactly like this one still holds:
+      // a new message with the same answer is not proof that it is the held
+      // send's, so that hold ends when the chat reports the send landed.
     }
     // Either kind of answer counts: a refused quick reply withdrawn over an
     // older submission is a rollback too.
@@ -1179,11 +1203,27 @@ function CardBody({
   // The held send landed (landedHeld). Nothing to tell the user: the hold
   // ends now if the transcript shows the answer it was held for, and
   // otherwise when it does (a new answer arriving ends any hold).
+  // An edit that was the held send's ends with it: the answer it was typed
+  // as is in, so the card shows that answer, answered, as a remount would.
+  const endSentEdit = useRef(() => {});
+  useEffect(() => {
+    endSentEdit.current = () => {
+      if (!editing || (!submission && !reply)) return;
+      setEditing(false);
+      setShowErrors(false);
+      replaceValues(normalizeValues(spec, submission?.values ?? null));
+      saveDraft(storeId, null);
+      clearedRef.current = new Set();
+      setClearedServerErrors(clearedRef.current);
+    };
+  });
   useEffect(() => {
     if (!awaiting) return;
     const onLanded = (e: Event) => {
       if ((e as CustomEvent<string>).detail !== storeId) return;
-      setAwaitingState(loadPending(storeId, answerKeyRef.current, storedKeyRef.current));
+      const held = loadPending(storeId, answerKeyRef.current, storedKeyRef.current);
+      setAwaitingState(held);
+      if (held === null) endSentEdit.current();
     };
     window.addEventListener(LANDED_EVENT, onLanded);
     return () => window.removeEventListener(LANDED_EVENT, onLanded);
@@ -1413,6 +1453,8 @@ function CardBody({
       const accepted = await onSubmit(message, onUnsent, onHeld, stillHeld, model, card);
       if (accepted === false) {
         release();
+        // A rollback before this may have shown the hold just released.
+        setAwaitingState(readOnly ? null : loadPending(storeId, answerKeyRef.current, storedKeyRef.current));
         if (!readOnly) markDraftSent(storeId, "");
         setNotice(tr("Not sent. Try again."));
       } else if (!heldByChat) {
